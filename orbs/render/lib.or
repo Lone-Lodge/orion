@@ -1911,7 +1911,8 @@ define held_beside(on: Vec2, deep: f32, alone: Vec4, before_air: Air, depths_bef
 # What is held, brought as near to what is seen now as that differs round about.
 define as_near(was: f32, now: f32, middle: f32, squares: f32) -> f32:
     reach = sqrt(max(squares - middle * middle, 0)) * 3 + abs(now - middle) + 0.02 * middle + 0.002
-    clamp(was, middle - reach, middle + reach)
+    # A little at a time. The light in the blocks changes a block at a time when something moves, and that must not show.
+    mix_one(was, clamp(was, middle - reach, middle + reach), 0.12)
 
 define mix4(a: Vec4, b: Vec4, part: f32) -> Vec4:
     add4(scale4(a, 1 - part), scale4(b, part))
@@ -2551,12 +2552,13 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture,
     # What is thinner than a pixel is seen in one picture and not in the next, and there what is held is right: it is
     # brighter now and darker then. What goes fast lies between other pixels each time without being thin. Light that has
     # changed is off to the same side each time, and is soon let in.
-    unsteady = clamp(said - how_before + (if how is not how_before then 0.2 else if how is 0 then -0.02 else -0.25), 0, 0.99)
+    # That it is right now and then says nothing, or the edge of a shadow that goes past would be kept in rags.
+    unsteady = clamp(said - how_before + (if how is 0 then -0.02 else if how_before is 0 then 0 else if how is not how_before then 0.3 else -0.25), 0, 0.99)
     steady = said < begins and clear < 0.03
     trusted = if steady then soft_step(0.3, 0.7, unsteady) * (1 - soft_step(0.5, 2, pace)) else 0
     fresh = if said >= begins then 0.4 else 0
     new = max(max(part, fresh), max(max(0.2 * soft_step(0.5, 2, pace), min(clear * 2, 0.9)), soft_step(0.04, 0.16, off) * 0.6 * (1 - trusted)))
-    told_with(from_hues(mix(mix(fits, was, trusted), now, new)), how + (if steady then unsteady else 0) + (if goes then goes_by else 0))
+    told_with(from_hues(mix(mix(fits, was, trusted), now, new)), (if how is 0 and unsteady > 0 then how_before else how) + (if steady then unsteady else 0) + (if goes then goes_by else 0))
 
 # Said in the fourth number of what is held where nothing is held yet.
 begins = 3
@@ -3026,7 +3028,7 @@ type LitBy: whole: list of Lamp, marks: list of SurfaceMark, marks_placed: list 
 # A lamp with shadows: which it is, where it stood and how far it reached when they were drawn,
 # how `strong` they are, since they come and go softly, and which faces are `left` to draw, a bit for each.
 # `now` is where it stands, which its shadows may be a little behind.
-type Slot: lamp: number, now: Vec3, at: Vec3, reach: f32, strong: f32, left: number, drawn: truth, age: f32
+type Slot: lamp: number, now: Vec3, at: Vec3, reach: f32, strong: f32, left: number, drawn: truth, age: f32, old: f32, busy: number
 
 # How a list was the last time, and for how many pictures it has been the same.
 type KeptList: stamp: number, quiet: number
@@ -4491,7 +4493,7 @@ define choose_slots(edit r: Render, v: View, air: Air):
                     break
     r.lit_by = w
 
-define no_slot() -> Slot: Slot{lamp: -1, now: vec3(0, 0, 0), at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0}
+define no_slot() -> Slot: Slot{lamp: -1, now: vec3(0, 0, 0), at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0, old: 0, busy: 0}
 
 # The lamp that was number `n` and stood at `was` in the picture before, or -1.
 define lamp_close_to(all: list of Lamp, n: number, was: Vec3) -> number:
@@ -4511,7 +4513,7 @@ define to_follow(slots: list of Slot, all: list of Lamp, eye: Vec3, ahead: Vec3,
 define far_behind(s: Slot, l: Lamp) -> f32:
     away = distance(l.at, s.at)
     other = abs(l.reach - s.reach) > s.reach * 0.1
-    if away <= 0.03 and not other then 0 else if other then away + 0.1 else away
+    if away <= 0.008 and not other then 0 else if other then away + 0.1 else away
 
 define test_lamps_that_are_carried_take_turns():
     # Ten that walk, some far from the eye: one of them in each picture, and nobody is left behind for long.
@@ -4545,11 +4547,11 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
         r.lit_by.slots = loop s in r.lit_by.slots: collect if s.lamp >= 0 then Slot{..s, left: all_faces} else s
         r.lit_by.standing = standing
     few = faces_now(r, v) is 1
-    follow = if v.step is 0 then to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, 1000) else to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, if few then 0.06 else 0.015, if few then 1 else 4)
+    follow = if v.step is 0 then to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, 1000) else to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, if few then 1 else 4)
     loop k in follow:
         s = r.lit_by.slots[k]
         l = r.lit_by.all[s.lamp]
-        r.lit_by.slots[k] = Slot{..s, at: l.at, reach: l.reach, left: all_faces, age: 0}
+        r.lit_by.slots[k] = Slot{..s, at: l.at, reach: l.reach, left: all_faces, age: 0, old: 0, busy: if moves then all_faces else 0}
         draw_faces(edit r, v, air, Facing{slot: k, faces: [0, 1, 2, 3, 4, 5]}, still, moving, moves)
     edit rest = faces_now(r, v)
     loop k, s in r.lit_by.slots:
@@ -4557,32 +4559,33 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
             faces = first_of(keep([0, 1, 2, 3, 4, 5], (f: number) -> truth: (s.left >> f & 1) is 1), rest)
             draw_faces(edit r, v, air, Facing{slot: k, faces: faces}, still, moving, moves)
             rest -= length(faces)
-    if not moves: return
-    there = keep(loop k in 0 until length(r.lit_by.slots): collect k, (k: number) -> truth: r.lit_by.slots[k].drawn)
-    loop:
-        if rest <= 0 or length(there) is 0 or v.step is 0: break
-        turn = r.lit_by.turn
-        r.lit_by.turn = turn + 1
-        many = min(faces_now(r, v), 6)
-        # Six turns by one lamp when there is one face for each.
-        round = if many is 1 then turn // 6 else turn
-        k = if round % 2 is 0 then most_lit(r, v, air, there) else there[round // 2 % length(there)]
-        draw_faces(edit r, v, air, Facing{slot: k, faces: if many is 1 then [turn % 6] else [0, 1, 2, 3, 4, 5]}, still, moving, true)
-        rest -= many
+    if v.step is 0: return
+    # What moves throws its shadow anew in each picture, or it would hop. Only the faces it is seen in are drawn, and
+    # those it was seen in the last time; when there are too many lamps they take turns, by how much they
+    # light and how long they have waited.
+    edit worths: list of f32 = []
+    edit busy: list of number = []
+    loop k, s in r.lit_by.slots:
+        now = if s.lamp >= 0 and s.drawn and moves then faces_with(moving, s, v.eye.from) else 0
+        old = s.old + v.step
+        r.lit_by.slots[k] = Slot{..s, old: old}
+        busy = append(busy, now)
+        worths = append(worths, if (now | s.busy) is 0 or s.lamp < 0 or has(follow, k) then 0 else (0.001 + lamp_worth(r.lit_by.all[s.lamp], v.eye.from, air.ahead)) * old)
+    loop k in most_worth(worths, if few then 1 else 4):
+        s = r.lit_by.slots[k]
+        draw_faces(edit r, v, air, Facing{slot: k, faces: keep([0, 1, 2, 3, 4, 5], (f: number) -> truth: ((busy[k] | s.busy) >> f & 1) is 1)}, still, moving, moves)
+        r.lit_by.slots[k] = Slot{..r.lit_by.slots[k], old: 0, busy: busy[k]}
+
+# Which ways of a lamp something of `all` is seen, a bit for each. What does not say how far it reaches may be anywhere.
+define faces_with(all: list of Copies, s: Slot, eye: Vec3) -> number:
+    edit out = 0
+    loop f in 0 until 6:
+        seen = sight_of(seen_by_lamp(s.at, s.reach, f), eye, 0, 0, 0, 0)
+        if any(in_sight(all, seen), (c: Copies) -> truth: c.items.count > 0): out += 1 << f
+    out
 
 define first_of(xs: list of number, n: number) -> list of number:
     loop i in 0 until min(n, length(xs)): collect xs[i]
-
-define most_lit(r: Render, v: View, air: Air, there: list of number) -> number:
-    edit best = there[0]
-    edit most: f32 = -1
-    loop k in there:
-        s = r.lit_by.slots[k]
-        worth = if s.lamp < 0 then 0 as f32 else lamp_worth(r.lit_by.all[s.lamp], v.eye.from, air.ahead)
-        if worth > most:
-            most = worth
-            best = k
-    best
 
 # A square of one picture that is laid on another, in their pixels.
 type Tile: x: f32, y: f32, size: f32, wide: f32, high: f32, from_x: f32, from_y: f32, over_x: f32, over_y: f32
