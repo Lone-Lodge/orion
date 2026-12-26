@@ -2812,6 +2812,51 @@ define consts_in_defaults(params: [table], seen: [table]) -> [table]:
         out = append(out, if has(p, "default") and length(names) > 0 then set(p, "default", subst_expr(get_map(p, "default"), names, values)) else p)
     out
 
+# Does this go round, or call something in the program that does?
+define goes_round(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "" or own_is_leaf(node): return false
+    if kind is "Loop" or kind is "ForRange" or kind is "ForIn": return true
+    if kind is "Call":
+        callee = get(node, "callee")
+        round_key = otir_k1("goesround", callee)
+        if not slot_has(round_key):
+            # A function that calls itself is asked about while it is looked through.
+            slot_set(round_key, 0)
+            if slot_has(otir_k1("topfn", callee)):
+                decl: table = slot_get(otir_k1("topfn", callee))
+                slot_set(round_key, if goes_round(get_map(decl, "body")) then 1 else 0)
+        if slot_get_number(round_key) is 1: return true
+    loop kid in own_kids(node, "read", "read"):
+        if goes_round(kid.n): return true
+    false
+
+# `book = read_book(..)` at the top of a file stands for what it says wherever it is
+# read. When that is a function that goes round, it is worked out the first time and
+# kept: `made` answers with the function that keeps it, or with nothing.
+define kept_at_top(value: table, made: text) -> table:
+    if get(value, "kind") is not "Call" or not slot_has(otir_k1("topfn", get(value, "callee"))): return {}
+    decl: table = slot_get(otir_k1("topfn", get(value, "callee")))
+    if not has(decl, "ret") or length(get_list(decl, "generics")) > 0 or not goes_round(value): return {}
+    ret = get_map(decl, "ret")
+    if get_or(ret, "kind", "") is "" or get_or(ret, "name", "") is "Unit": return {}
+    line = dfv_line(value)
+    col = dfv_col(value)
+    key = {"kind": "Str", "value": made, "line": line, "col": col}
+    many = {"kind": "List", "elem": ret}
+    # In a list of one, whose type says what a number is.
+    there = {"kind": "Unary", "op": "not", "operand": {"kind": "Call", "callee": "slot_has", "args": [key], "line": line, "col": col}, "line": line, "col": col}
+    keep_it = {"kind": "Call", "callee": "slot_set", "args": [key, {"kind": "ListLit", "items": [value], "line": line, "col": col}], "line": line, "col": col}
+    read = {"kind": "Call", "callee": "slot_get", "args": [key], "line": line, "col": col}
+    held = {"kind": "MutLet", "name": "__held", "value": read, "decl_type": many, "line": line, "col": col}
+    first = {"kind": "Index", "object": {"kind": "Ident", "name": "__held", "line": line, "col": col}, "index": {"kind": "Int", "value": "0", "line": line, "col": col}, "line": line, "col": col}
+    body = {"kind": "Block", "stmts": [
+        {"kind": "IfBlock", "cond": there, "then": {"kind": "Block", "stmts": [{"kind": "ExprStmt", "expr": keep_it}]}, "else": {"kind": "Block", "stmts": []}, "line": line, "col": col},
+        held,
+        {"kind": "ExprStmt", "expr": first}
+    ]}
+    {"kind": "Fn", "name": made, "generics": [], "params": [], "ret": ret, "body": body, "uses": "", "defers": 0, "edits": 0, "line": line, "col": col}
+
 # The `NAME = value` that `orb` reads. A name only one orb has is seen from
 # everywhere; of several, its own comes first, then those of the orbs it uses.
 define consts_seen_by(orb: text, all: [table]) -> [table]:
@@ -14188,6 +14233,9 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # programs are untouched.
     cn_src = get_list(apart, "decls")
     cn_total = length(cn_src)
+    loop d in cn_src:
+        if get(d, "kind") is "Fn": slot_set(otir_k1("topfn", get(d, "name")), d)
+    edit cn_kept: [table] = []
     edit all_consts: [table] = []
     edit cn_orb = ""
     loop cni in 0 until cn_total:
@@ -14195,7 +14243,10 @@ public define ast_program_to_ir(program: table) -> IRModule:
         if get(cnd, "kind") is "OrbMark":
             cn_orb = get(cnd, "name")
         if get(cnd, "kind") is "Const":
-            all_consts = append(all_consts, {"name": get(cnd, "name"), "value": get_map(cnd, "value"), "orb": cn_orb})
+            cn_value = get_map(cnd, "value")
+            cn_made = kept_at_top(cn_value, "__top_{cni}")
+            cn_kept = append(cn_kept, cn_made)
+            all_consts = append(all_consts, {"name": get(cnd, "name"), "value": if has(cn_made, "name") then {"kind": "Call", "callee": "__top_{cni}", "args": [], "line": dfv_line(cn_value), "col": dfv_col(cn_value)} else cn_value, "orb": cn_orb})
             cn_key = otir_k1("constin", get(cnd, "name"))
             edit owners: [text] = if slot_has(cn_key) then slot_get(cn_key) else []
             # The last one would be what all of the orb reads, also above it.
@@ -14208,12 +14259,16 @@ public define ast_program_to_ir(program: table) -> IRModule:
     if length(all_consts) > 0:
         edit cn_out = part(cn_src, 0, 0)
         edit cn_seen = consts_seen_by("", all_consts)
+        edit cn_next = 0
         loop cnj in 0 until cn_total:
             edit cnd2 = cn_src[cnj]
             cnk = get(cnd2, "kind")
             if cnk is "OrbMark":
                 cn_seen = consts_seen_by(get(cnd2, "name"), all_consts)
-            if cnk is not "Const":
+            if cnk is "Const":
+                if has(cn_kept[cn_next], "name"): cn_out = append(cn_out, cn_kept[cn_next])
+                cn_next += 1
+            else:
                 # (`or cnk is "System"` used to be here. The parser emits no
                 # System decl - the keyword is gone - so the test could only
                 # ever answer false.)
