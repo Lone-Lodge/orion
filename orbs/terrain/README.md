@@ -53,7 +53,7 @@ had of its own, and fills in all that is too small to draw. Rivers find their wa
 ## Walls, houses and bridges
 
 ```orion
-town = build(lines_to_build(land), ground_of(land), land_rules(land))
+town = build(lines_to_build(land), ground_of(land), land_rules(land, town_rules))
 ```
 
 `rebuild` with the same three follows a change, also when it was the ground that changed.
@@ -95,7 +95,7 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 | lines | `draw_land` `spring_line` |
 | biomes | `usual_biomes` `biome_at` |
 | near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` |
-| building | `lines_to_build` `land_rules` `plain_land_rules` |
+| building | `lines_to_build` `land_rules` |
 
 ## What it does not do
 

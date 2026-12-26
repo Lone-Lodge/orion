@@ -45,7 +45,7 @@ castle = build(lines, on_floor(floor), castle_rules)
 ```
 
 A rock may have many storeys over each other. `new_floor` follows one of them outwards from a place on it, and
-[`rules`](../rules) and [`plan`](../plan) build there as on any ground.
+[`rules`](../rules) and [`plan`](../../kits/plan) build there as on any ground.
 
 | | |
 |---|---|

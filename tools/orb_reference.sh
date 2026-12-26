@@ -40,6 +40,15 @@ for n in $all; do
     case " $ordered " in *" $n "*) ;; *) ordered="$ordered $n";; esac
 done
 
+kits=""
+for d in "$ROOT"/kits/*/; do
+    n="$(basename "$d")"
+    [ -f "$d/lib.or" ] || continue
+    case " $ordered " in *" $n "*) ;; *) kits="$kits $n";; esac
+done
+
+lib_of() { [ -f "$ROOT/orbs/$1/lib.or" ] && echo "$ROOT/orbs/$1/lib.or" || echo "$ROOT/kits/$1/lib.or"; }
+
 # The four escapes and the `backtick`->code conversion, shared by every pass.
 AWK_LIB='
     function esc(s){ gsub(/&/,"\\&amp;",s); gsub(/</,"\\&lt;",s); gsub(/>/,"\\&gt;",s); return s }
@@ -62,7 +71,7 @@ blurb() {
         function stripname(s){ sub("^" name " ", "", s); sub(/^[ ]*[^A-Za-z0-9(]+[ ]*/, "", s); return s }
         /^[ \t]*#/ { l = $0; sub(/^[ \t]*#[ ]?/, "", l); if (!incmt) { allcmt = l; incmt = 1 } else { allcmt = allcmt " " l } next }
         { if (allcmt != "") print codetags(esc(stripname(firstsentence(allcmt)))); exit }
-    ' "$ROOT/orbs/$1/lib.or"
+    ' "$(lib_of "$1")"
 }
 
 # Every exported type: one-line records printed whole, multi-line sum types
@@ -88,7 +97,7 @@ types() {
         intype && /^[ \t]+[A-Za-z0-9_(]/ { v = $0; sub(/^[ \t]+/, "", v); variants = (variants == "") ? esc(v) : variants " | " esc(v); next }
         /^[^ \t]/ { flush() }
         END { flush() }
-    ' "$ROOT/orbs/$1/lib.or"
+    ' "$(lib_of "$1")"
 }
 
 # Every exported function: signature, the WHOLE comment above it (the code
@@ -116,7 +125,7 @@ funcs() {
         /^[ \t]+# no example:/ { next }
         { allcmt = ""; incmt = 0 }
         END { flush() }
-    ' "$ROOT/orbs/$1/lib.or"
+    ' "$(lib_of "$1")"
 }
 
 section() {
@@ -124,6 +133,7 @@ section() {
     echo "<h2 id=\"$orb\"><code>$orb</code></h2>"
     b="$(blurb "$orb")"
     [ -n "$b" ] && echo "<p class=\"orb-blurb\">$b</p>"
+    [ -n "${2:-}" ] && echo "$2"
     t="$(types "$orb")"
     if [ -n "$t" ]; then
         echo '<h3 class="sub">Types</h3>'
@@ -164,12 +174,23 @@ HEAD
         echo "<li><a href=\"#$orb\"><code>$orb</code></a></li>"
     done
     echo '</ol>'
+    if [ -n "$kits" ]; then
+        echo '<h2 class="toc-h">The kits</h2>'
+        echo '<ol>'
+        for kit in $kits; do
+            echo "<li><a href=\"#$kit\"><code>$kit</code></a></li>"
+        done
+        echo '</ol>'
+    fi
     echo '</nav>'
 
     echo '<main id="ref">'
     echo '<p>Bring an orb in with <code>use text</code>. Any function is also callable method-style, so <code>trim(s)</code> and <code>s.trim()</code> are the same call. The built-ins the guide uses (<code>print_line</code>, <code>len</code>, <code>push</code>, <code>get</code>, file and CLI functions) need no <code>use</code> at all.</p>'
     for orb in $ordered; do
         section "$orb"
+    done
+    for kit in $kits; do
+        section "$kit" "<p>A kit in <code>kits/</code>: it is found only where a program says <code>use $kit</code>.</p>"
     done
     echo '</main>'
     echo ''
@@ -182,5 +203,5 @@ if [ "$MODE" = "stdout" ]; then
     emit | sed 's/\xe2\x80\x94/-/g; s/\xe2\x80\x93/-/g'
 else
     emit | sed 's/\xe2\x80\x94/-/g; s/\xe2\x80\x93/-/g' > "$OUT"
-    echo "wrote docs/reference.html ($(grep -c 'class="fn"' "$OUT") entries across $(echo $ordered | wc -w) orbs)"
+    echo "wrote docs/reference.html ($(grep -c 'class="fn"' "$OUT") entries across $(echo $ordered | wc -w) orbs and $(echo $kits | wc -w) kits)"
 fi
