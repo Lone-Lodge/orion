@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation as Turn, Slerp
 import igl
-from man import BONES, M, Man, makehuman_weights, nrm
+from man import BONES, M, Man, nrm
 import rig as horse_rig
 import bake_flesh
 
@@ -70,11 +70,10 @@ class Rig(horse_rig.Rig):
         t = dict(turns)
         t["waist"], t["neck"] = half(t["hips"], t["chest"]), half(t["chest"], t["head"])
         for s in ("_l", "_r"):
-            t["shoulder" + s] = half(t["chest"], t["uarm" + s]); t["elbow" + s] = half(t["uarm" + s], t["farm" + s])
+            t["shoulder" + s] = half(t["chest"], t["uarm" + s] * self.twist(t["chest"].inv() * t["uarm" + s], "uarm" + s, "farm" + s).inv())
+            t["elbow" + s] = half(t["uarm" + s], t["farm" + s])
             t["hip" + s] = half(t["hips"], t["thigh" + s]); t["knee" + s] = half(t["thigh" + s], t["shin" + s])
-            along = nrm(h.rest[h.index["hand" + s]] - h.rest[h.index["farm" + s]])
-            q = (t["farm" + s].inv() * t["hand" + s]).as_quat()
-            t["twist" + s] = t["farm" + s] * Turn.from_quat([*(along * (q[:3] @ along)), q[3] + 1e-9])
+            t["twist" + s] = t["farm" + s] * self.twist(t["farm" + s].inv() * t["hand" + s], "farm" + s, "hand" + s)
             t["grip" + s] = t["curl" + s] = t["hand" + s]; t["toes" + s] = t["foot" + s]
         how = np.array([t[b].as_matrix() for b in BONES])
         at = h.rest.copy()
@@ -83,6 +82,12 @@ class Rig(horse_rig.Rig):
                 # What only bends half goes along with what it sits on.
                 at[i] = at[u] + how[self.carries(i, u)] @ (h.rest[i] - h.rest[u])
         return at, how
+
+    def twist(self, turn, a, b):
+        """how much of a turn is about the bone itself, that goes from `a` to `b`"""
+        along = nrm(self.h.rest[self.h.index[b]] - self.h.rest[self.h.index[a]])
+        q = turn.as_quat()
+        return Turn.from_quat([*(along * (q[:3] @ along)), q[3] + 1e-9])
 
     def carries(self, i, u):
         return self.h.index["chest"] if BONES[u] == "waist" else u
@@ -102,7 +107,7 @@ def finer(m):
 
 def main(folder, out, many=130):
     t0 = time.time()
-    m = Man("male", 1.0, -.35, .5, makehuman_weights(folder))
+    m = Man("male", 1.0, -.35, .5, folder)
     frames(m, out + ".manne")
     r = Rig(m)
     v, t, share = finer(m)
@@ -113,8 +118,8 @@ def main(folder, out, many=130):
     hard = np.clip(share[:, [I[b] for b in ("head", "hand_l", "hand_r", "grip_l", "grip_r", "curl_l", "curl_r", "foot_l", "foot_r", "toes_l", "toes_r")]].sum(1) * 1.5, 0, 1)
     soft = horse_rig.even(A, 1 - hard, 10)
     d = m.far(v, start=np.full(len(v), .012))
-    lift = horse_rig.even(A, d, 60) - horse_rig.even(A, d, 3)
-    v = v + n * (np.clip(lift * .8, -.004, .003) * soft)[:, None]
+    lift = horse_rig.even(A, d, 90) - horse_rig.even(A, d, 3)
+    v = v + n * (np.clip(lift * 1.5, -.007, .006) * soft)[:, None]
     n = nrm(igl.per_vertex_normals(v, t))
     print("skin", len(v), len(t), round(time.time() - t0))
     np.savez("/tmp/h/man_skin.npz", v=v, t=t, share=share)
