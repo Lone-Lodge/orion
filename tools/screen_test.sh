@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass dazzle window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -84,6 +84,8 @@ limit 100 "$work/stream" > "$work/stream.txt" 2>&1
 judge stream "$work/stream.txt" "stream: came"
 limit 100 "$work/trail" > "$work/trail.txt" 2>&1
 judge trail "$work/trail.txt" "trail: left behind"
+limit 100 "$work/dazzle" > "$work/dazzle.txt" 2>&1
+judge dazzle "$work/dazzle.txt" "dazzle: shown"
 limit 100 "$work/glass" > "$work/glass.txt" 2>&1
 judge glass "$work/glass.txt" "glass: seen through"
 limit 100 "$work/sea" > "$work/sea.txt" 2>&1
@@ -120,7 +122,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window aside; do
+    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass dazzle window aside; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -149,6 +151,7 @@ else
     judge "page, material" "$work/material.page.txt" "material: worn"
     judge "page, stream" "$work/stream.page.txt" "stream: came"
     judge "page, trail" "$work/trail.page.txt" "trail: left behind"
+    judge "page, dazzle" "$work/dazzle.page.txt" "dazzle: shown"
     judge "page, aside" "$work/aside.page.txt" "aside: brought"
     judge "page, glass" "$work/glass.page.txt" "glass: seen through"
     judge "page, sea" "$work/sea.page.txt" "sea: rolled"

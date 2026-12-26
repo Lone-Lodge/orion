@@ -51,6 +51,7 @@ int PAGE(card_picture)(int width, int height, const void *pixels);
 int PAGE(card_light_picture)(int width, int height);
 int PAGE(card_picture_size)(int id);
 int PAGE(card_takes)(int format);
+int PAGE(card_peak)(void);
 int PAGE(card_layers)(int format, int width, int height, int layers, int levels);
 void PAGE(card_layers_fill)(int id, int layer, int level, int from, int at, int row, int top, int high);
 void PAGE(card_picture_part)(int to, int x, int y, int from, int from_x, int from_y, int width, int height);
@@ -192,6 +193,7 @@ i64 gpu_buffer_get(i64 id, void *list) { page_card_read((int)id, (void *)list_it
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { return page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0); }
 i64 gpu_light_picture(i64 w, i64 h) { return page_card_light_picture((int)w, (int)h); }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
+i64 gpu_peak(void) { return page_card_peak(); }
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) { return page_card_layers((int)format, (int)w, (int)h, (int)layers, (int)levels); }
 i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) { page_card_layers_fill((int)id, (int)layer, (int)level, (int)from, (int)at, (int)row, (int)top, (int)high); return 0; }
 i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) { page_card_picture_part((int)to, (int)x, (int)y, (int)from, (int)from_x, (int)from_y, (int)w, (int)h); return 0; }
