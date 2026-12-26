@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
+  a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
+  has no room or cannot be read, `clearer`, `calm` and `size` are the player's. `add_font` takes the place of `with_fonts`.
+- **`widgets` orb** - a bag, a talk, meters, tasks, a compass, notices and a settings menu, each made from the game's data.
+  `examples/looks` shows one game's menus as stone, neon, a storybook and candy.
 - **`language` orb** - what a game says stands in files, one for each language, and changes while it runs: plurals and
   gender, numbers, dates and the clock for 47 languages by Unicode's CLDR, the next language where a line is missing,
   recordings and subtitles that follow, and `line_faults`, which finds what is missing before the player does. The unused
@@ -113,11 +118,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
   lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
   `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
-- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
-  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
-  by itself. `play(..., settings: made)` opens the window it asks for.
-- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
-- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
