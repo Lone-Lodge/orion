@@ -1,0 +1,941 @@
+# errand - a small evening on an island: somebody asks for help, there are things to find, make and
+# buy, and a wolf that can be fed or scared. What there is, what is asked for and what is said
+# stands in errand.goods, errand.quests and errand.talks. This is what holds them together.
+#
+#   orbit run errand.or            in a window
+#   orbit run errand.or -- check   plays it through, and says what is wrong in the texts
+#   orbit web errand.or            for the page
+
+use dialogue
+use gpu
+use grip
+use inventory
+use math
+use quest
+use save
+use shader
+use steer
+use typeface
+use ui
+use widgets
+use window
+
+type Page: walking, in_bag, in_shop, in_chest, at_fire, in_settings
+
+# Everything one can wish for. `choose` in `heed` has to answer all of them.
+type Wish: use_place, walk_to(f32), open(Page), close, take_out(number), put_in(number), take_other(number), put_other(number), pick(number), pick_other(number), wear_it, take_off(text), sell_it, buy_it, make(text), answer(text), read_on, setting(number), begin_again
+
+# What is kept when one goes away. All of it is values, so `save_game` takes it as it is.
+type Kept: x: f32, bag: Bag, shop: Bag, chest: Bag, quests: Quests, talks: Talks, facts: table of number, keys: table of list of text
+
+type Game: k: Kept, page: Page, ui: Ui, sea: list of Look, steering: Steering, waits: text, target: f32, walks: f32, faces: f32, chosen: number, other: number, news: list of Notice, lit_at: f32, wolf: f32, kept_at: f32
+
+define main():
+    if has(arguments, "check"):
+        loop fault in faults(): print_line(fault)
+        return
+    show("Den släckta fyren", 1280, 800, (_s: Screen) -> Game: opened(), frame)
+
+# --- The texts ---
+
+goods_book = with_goods(embed "errand.goods")
+quest_book = with_quests(embed "errand.quests")
+talk_book = with_talks(embed "errand.talks")
+
+define with_goods(source: text) -> GoodsBook:
+    choose read_goods(source):
+        ok(book) then book
+        error(why) then:
+            require why is ""
+            GoodsBook{goods: [], index: {}, recipes: [], finds: [], find_index: {}}
+
+define with_quests(source: text) -> QuestBook:
+    choose read_quests(source):
+        ok(book) then book
+        error(why) then:
+            require why is ""
+            QuestBook{quests: [], index: {}}
+
+define with_talks(source: text) -> TalkBook:
+    choose read_talks(source):
+        ok(book) then book
+        error(why) then:
+            require why is ""
+            TalkBook{talks: [], index: {}}
+
+# What all three ask the game for by name: a goal that is reached, a line that was said, how many there are
+# in the bag, and else what the game itself has written down.
+define known(k: Kept, name: text) -> number:
+    if name is "torch in hand": return if has(states_worn(k.bag, goods_book), "lit") then 1 else 0
+    own = if has(k.facts, name) then k.facts[name] else 0
+    quest_fact(k.quests, name, talk_fact(k.talks, name, count_goods(k.bag, name) + own))
+
+# What a talk or a quest adds: goods to the bag, and the rest is written down.
+define gain(edit k: Kept, adds: table of number):
+    added = add_goods(edit k.bag, goods_book, adds)
+    loop name, count in added.rest: k.facts[name] = (if has(k.facts, name) then k.facts[name] else 0) + count
+
+# --- The game ---
+
+type Place: name: text, at: f32, icon: text, says: text
+
+define places(k: Kept) -> list of Place:
+    edit out: list of Place = []
+    if known(k, "lens") + known(k, "lit") is 0: out = append(out, Place{name: "lens", at: -4.15, icon: "eye", says: "Ta linsen"})
+    if known(k, "wolf fed") + known(k, "wolf scared") is 0: out = append(out, Place{name: "wolf", at: -3.05, icon: "moon", says: "Möt vargen"})
+    if known(k, "lit") is 0: out = append(out, Place{name: "door", at: 4.3, icon: "fire", says: "Tänd fyren"})
+    out + [
+        Place{name: "rut", at: -1.2, icon: "chat-circle-dots", says: "Prata med Rut"},
+        Place{name: "fire", at: 0, icon: "hammer", says: "Gör något vid elden"},
+        Place{name: "ask", at: 1.35, icon: "coins", says: "Prata med Ask"},
+        Place{name: "beach", at: 2.35, icon: "hand-grabbing", says: "Leta på stranden"},
+        Place{name: "chest", at: 3.05, icon: "cube", says: "Öppna kistan"}
+    ]
+
+reach = 0.36
+
+define place_near(k: Kept) -> maybe Place:
+    edit best: maybe Place = none
+    edit far: f32 = reach
+    loop p in places(k):
+        if abs(p.at - k.x) < far:
+            far = abs(p.at - k.x)
+            best = some(p)
+    best
+
+define new_kept() -> Kept:
+    edit shop = new_bag(10)
+    loop name in ["oil", "oil", "rope", "rope", "rope", "wax", "wax", "fish", "hat"]: _ = put_goods(edit shop, goods_book, name)
+    _ = put_goods(edit shop, goods_book, "coin", 40)
+    edit chest = new_bag(8)
+    loop name in ["oil", "coin", "coin", "coin", "coin", "coin", "rope", "shell"]: _ = put_goods(edit chest, goods_book, name)
+    Kept{x: -0.92, bag: new_bag(12, carries: 16), shop: shop, chest: chest, quests: new_quests(), talks: new_talks(), facts: {"visits": 0}, keys: {}}
+
+define usual_steering() -> Steering:
+    new_steering([action("use", ["e", "south"]), action("bag", ["i", "north"]), action("settings", ["o", "start"])])
+
+define opened() -> Game:
+    choose load_game("Errand/evening", new_kept(), []):
+        ok(k) then game_of(k)
+        error(_why) then game_of(new_kept())
+
+define game_of(k: Kept) -> Game:
+    edit ui = new_ui(theme: embed "keeper.theme" as Theme)
+    add_font(edit ui, "cinzel", load_font_blob(embed "../looks/cinzel.ttf"))
+    add_font(edit ui, "spectral", load_font_blob(embed "../looks/spectral.ttf"))
+    add_icons(edit ui, embed "../looks/phosphor.icons" as Icons)
+    edit steering = usual_steering()
+    steering.actions = loop a in steering.actions: collect (if has(k.keys, a.name) then Action{..a, keys: k.keys[a.name]} else a)
+    steering.ways = loop a in steering.ways: collect (if has(k.keys, a.name) then Action{..a, keys: k.keys[a.name]} else a)
+    gone: f32 = if known(k, "wolf fed") > 0 then 1 else if known(k, "wolf scared") > 0 then 2 else 0
+    Game{k: Kept{..k, talks: Talks{..k.talks, talk: "", line: "", page: 0}}, page: walking, ui: ui, sea: [], steering: steering, waits: "", target: k.x, walks: 0, faces: 1, chosen: 0, other: 0, news: [], lit_at: if known(k, "lit") > 0 then 0 else -1, wolf: gone, kept_at: 0}
+
+# --- What is shown ---
+
+define shown_goods(g: Goods, count: number, times: f32 = 1) -> Item:
+    Item{name: g.says, icon: g.icon, count: count, rank: g.rank, sort: g.sort, says: g.about, price: if g.price > 0 then "{worth_of(goods_book, g.name, 1, times)}" else "", stats: (loop name, value in g.stats: collect Stat{name: name, value: to_whole(value), lower: false}) + (if g.weight > 0 then [Stat{name: "Vikt", value: g.weight, lower: true}] else [])}
+
+define shown_stack(held: maybe Stack) -> maybe Item:
+    choose held:
+        none then none
+        some(s) then:
+            choose goods_named(goods_book, s.name):
+                some(g) then some(shown_goods(g, s.count))
+                none then none
+
+define shown_bag(b: Bag) -> list of maybe Item:
+    loop held in b.slots: collect shown_stack(held)
+
+define chosen_goods(b: Bag, at: number) -> maybe Goods:
+    if at < 0 or at >= length(b.slots): return none
+    choose b.slots[at]:
+        some(s) then goods_named(goods_book, s.name)
+        none then none
+
+define coins(b: Bag) -> Part<Wish>:
+    row([toned(icon("coins", 20), accent_tint), words("{count_goods(b, "coin")}")], gap: 6)
+
+define head(says: text, g: Game) -> Part<Wish>:
+    row([grow(title(says)), coins(g.k.bag), small(button("Stäng", close))])
+
+define bag_page(g: Game, wide: f32) -> Part<Wish>:
+    weight = bag_weight(g.k.bag, goods_book)
+    card_of: list of Part<Wish> = choose chosen_goods(g.k.bag, g.chosen):
+        none then []
+        some(it) then:
+            worn_now: maybe Item = if it.worn is "" then none else shown_stack(worn_at(g.k.bag, it.worn))
+            [broad(item_card(shown_goods(it, 1), worn: worn_now, below: if it.worn is "" then [] else [button("Ta på", wear_it, main: true)]), 260)]
+    edit on: list of Part<Wish> = []
+    loop w in g.k.bag.worn:
+        choose shown_stack(some(w.stack)):
+            some(it) then:
+                on = append(on, tip(item_slot(it, take_off(w.place), size: 58), "Ta av"))
+            none then continue
+    menu([
+        head("Ryggsäck", g),
+        row([grow(column([bag(shown_bag(g.k.bag), g.chosen, (i: number) -> Wish: pick(i), (i: number) -> Wish: put_in(i), size: 64)] + (if length(on) > 0 then [toned(small(words("Du bär")), quiet_tint), row(on)] else [])), least: 230)] + card_of, gap: 16),
+        row([small(words("Vikt")), grow(bar(weight / g.k.bag.carries, "", name: "weight")), small(words("{round(weight * 10) / 10} av {g.k.bag.carries}"))])
+    ], back: [close], wide: min(wide - 16, 720))
+
+define shop_page(g: Game, wide: f32) -> Part<Wish>:
+    theirs = chosen_goods(g.k.shop, g.other)
+    mine = chosen_goods(g.k.bag, g.chosen)
+    buys: list of Part<Wish> = choose theirs:
+        some(it) then [item_card(shown_goods(it, 1), below: if it.name is "coin" then [] else [off(button("Köp för {worth_of(goods_book, it.name)}", buy_it, main: true), when: count_goods(g.k.bag, "coin") < worth_of(goods_book, it.name) or room_in_bag(g.k.bag, goods_book, it.name) is 0)])]
+        none then []
+    sells: list of Part<Wish> = choose mine:
+        some(it) then [item_card(shown_goods(it, 1, 0.5), below: if it.name is "coin" then [] else [off(button("Sälj för {worth_of(goods_book, it.name, 1, 0.5)}", sell_it), when: count_goods(g.k.shop, "coin") < worth_of(goods_book, it.name, 1, 0.5) or worth_of(goods_book, it.name, 1, 0.5) is 0)])]
+        none then []
+    menu([
+        head("Asks vagn", g),
+        side_by_side(290, [
+            column([toned(words("Till salu"), accent_tint), bag(shown_bag(g.k.shop), g.other, (i: number) -> Wish: pick_other(i), (_i: number) -> Wish: close, size: 58)] + buys),
+            column([toned(words("Ditt"), accent_tint), bag(shown_bag(g.k.bag), g.chosen, (i: number) -> Wish: pick(i), (i: number) -> Wish: put_in(i), size: 58)] + sells)
+        ], gap: 20)
+    ], back: [close], wide: min(wide - 16, 760))
+
+define chest_page(g: Game, wide: f32) -> Part<Wish>:
+    menu([
+        head("Kistan", g),
+        toned(small(words("Tryck på en sak för att flytta den, eller dra den dit du vill.")), quiet_tint),
+        side_by_side(290, [
+            column([toned(words("I kistan"), accent_tint), bag(shown_bag(g.k.chest), -1, (i: number) -> Wish: take_other(i), (i: number) -> Wish: put_other(i), size: 58)]),
+            column([toned(words("Ditt"), accent_tint), bag(shown_bag(g.k.bag), -1, (i: number) -> Wish: take_out(i), (i: number) -> Wish: put_in(i), size: 58)])
+        ], gap: 20)
+    ], back: [close], wide: min(wide - 16, 700))
+
+define says_of(name: text) -> text:
+    choose goods_named(goods_book, name):
+        some(g) then g.says
+        none then name
+
+define icon_of(name: text) -> text:
+    choose goods_named(goods_book, name):
+        some(g) then g.icon
+        none then "star"
+
+define fire_page(g: Game, wide: f32) -> Part<Wish>:
+    rows = loop r in goods_book.recipes:
+        missing = lacks_for(g.k.bag, r.needs)
+        parts: list of Part<Wish> = loop name, count in r.needs:
+            there = min(count, count_goods(g.k.bag, name))
+            collect row([icon(icon_of(name), 18), toned(words("{says_of(name)} {there}/{count}"), if there < count then bad_tint else good_tint)], gap: 6)
+        made: list of text = loop name, _count in r.makes: collect name
+        collect panel([row([toned(icon(icon_of(made[0]), 34), accent_tint), grow(column([words(r.says), row(parts, gap: 14)], gap: 4), least: 180), off(button("Gör", make(r.name), main: true), when: length(missing) > 0)], gap: 14)])
+    menu([head("Vid elden", g)] + rows, back: [close], wide: min(wide - 16, 560))
+
+define talk_view(g: Game, said: SaidNow, wide: f32) -> Part<Wish>:
+    answers = loop i, a in said.answers: collect (if a.open then keyed(button(a.says, answer(a.name)), "{i + 1}") else off(button("{a.says} ({lower(a.hint)})", answer(a.name))))
+    below: list of Part<Wish> = if length(answers) > 0 then [side_by_side(170, answers)] else [keyed(button(if said.more then "Mer" else "Hej då", read_on), key_for(g.steering, "use"), key_for(g.steering, "use", pad: true))]
+    talk(said.who, said.says, below, face: said.face, wide: min(wide - 24, 700))
+
+define key_names() -> list of text: ["left", "right", "use", "bag", "settings"]
+
+define key_says(name: text) -> text:
+    choose name:
+        "left" then "Gå åt vänster"
+        "right" then "Gå åt höger"
+        "use" then "Gör det som går"
+        "bag" then "Ryggsäck"
+        _ then "Inställningar"
+
+define key_shown(g: Game, name: text) -> text:
+    if g.waits is name: return "Tryck på en knapp"
+    pad = hands_on(g.ui) is "pad"
+    key = key_for(g.steering, name, pad: pad)
+    if key is "" then "-" else if pad then button_called(key) else upper(key)
+
+define settings_page(g: Game, wide: f32) -> Part<Wish>:
+    keys = loop name in key_names(): collect Setting{name: name, says: key_says(name), hint: "", group: "Knappar", held: a_key(key_shown(g, name))}
+    others = [
+        Setting{name: "size", says: "Storlek på allt", hint: "", group: "Läsbarhet", held: a_level(g.ui.size, 0.8, 1.4, 0.1)},
+        Setting{name: "calm", says: "Mindre rörelse", hint: "", group: "Läsbarhet", held: a_switch(g.ui.calm)}
+    ]
+    menu([
+        title("Inställningar"),
+        settings_form(keys + others, (i: number) -> Wish: setting(i)),
+        side_by_side(150, [hold_for(button("Börja om", begin_again), 0.8), button("Klar", close, main: true)])
+    ], back: [close], wide: min(wide - 16, 460))
+
+define whole_view(g: Game, s: Screen) -> Part<Wish>:
+    wide = s.width / (s.scale * g.ui.size)
+    narrow = wide < 720
+    knows = (name: text) -> number: known(g.k, name)
+    said = said_now(g.k.talks, talk_book, knows)
+    edit inside: list of Part<Wish> = []
+    lists: list of Part<Wish> = loop name in quests_now(g.k.quests):
+        goals = goals_now(g.k.quests, quest_book, name, knows)
+        collect task_list(quest_says(name), (loop goal in goals: collect Task{says: goal.says, count: goal.count, all: goal.all}), wide: if narrow then min(270, wide - 24) else 290)
+    if g.page is walking and said is none:
+        choose place_near(g.k):
+            some(p) then:
+                at = place_on(s, g, p.at)
+                can = p.name is not "door" or ready_to_light(g.k)
+                inside = append(inside, over(max(120, min(s.width - 120, at.x)), at.y, if can then prompt(p.says, use_place, key_for(g.steering, "use"), key_for(g.steering, "use", pad: true)) else panel([toned(words("Dörren väntar på olja, veke och lins"), quiet_tint)])))
+            none then:
+                inside = inside
+        loop p in places(g.k):
+            at = place_on(s, g, p.at)
+            # Those one is not beside can be pressed too, and one walks there.
+            if abs(p.at - g.k.x) >= reach and at.x > 30 and at.x < s.width - 30: inside = append(inside, over(at.x, at.y, tip(small(card([icon(p.icon, 20)], walk_to(p.at))), p.says)))
+        doors = [
+            tip(keyed(card([icon("backpack", 28)], open(in_bag)), key_for(g.steering, "bag"), key_for(g.steering, "bag", pad: true)), "Ryggsäck"),
+            tip(keyed(card([icon("gear", 28)], open(in_settings)), key_for(g.steering, "settings"), key_for(g.steering, "settings", pad: true)), "Inställningar")
+        ]
+        inside = append(inside, pinned(bottom_right, panel([row([coins(g.k.bag)] + doors)])))
+    # On a phone the news lie under the first quest, else each has a corner of its own.
+    told: Part<Wish> = notices(if narrow then part(g.news, max(0, length(g.news) - 2), length(g.news)) else g.news, s.time, wide: min(270, wide - 24))
+    shown_lists = if g.page is not walking then [] else if narrow then part(lists, 0, min(1, length(lists))) else lists
+    if narrow: inside = append(inside, pinned(top, column(shown_lists + [told])))
+    else: inside = inside + [pinned(top_right, column(shown_lists)), pinned(top_left, told)]
+    if known(g.k, "lit") > 0 and s.time - g.lit_at < 9 and g.lit_at > 0: inside = append(inside, pinned(top, column([gap(250), banner("Fyren lyser", "Och båten hittade hem")])))
+    choose said:
+        some(it) then:
+            inside = append(inside, pinned(bottom, talk_view(g, it, wide), 20))
+        none then:
+            inside = inside
+    choose g.page:
+        walking then:
+            inside = inside
+        in_bag then:
+            inside = append(inside, bag_page(g, wide))
+        in_shop then:
+            inside = append(inside, shop_page(g, wide))
+        in_chest then:
+            inside = append(inside, chest_page(g, wide))
+        at_fire then:
+            inside = append(inside, fire_page(g, wide))
+        in_settings then:
+            inside = append(inside, settings_page(g, wide))
+    screen(inside, keys: true)
+
+define quest_says(name: text) -> text:
+    loop q in quest_book.quests:
+        if q.name is name: return q.says
+    name
+
+define ready_to_light(k: Kept) -> truth:
+    known(k, "lighthouse.oil") + known(k, "lighthouse.wick") + known(k, "lighthouse.lens") is 3 and known(k, "lit") is 0
+
+# --- What happens ---
+
+define notify(edit g: Game, now: f32, picture: text, name: text, says: text, tint: Tint):
+    g.news = append(part(g.news, max(0, length(g.news) - 5), length(g.news)), Notice{icon: picture, title: name, says: says, tint: tint, at: now})
+
+define tell_gained(edit g: Game, now: f32, adds: table of number):
+    loop name, count in adds:
+        if goods_named(goods_book, name) is not none:
+            notify(edit g, now, icon_of(name), says_of(name), if count > 0 then "+{count}" else "{count}", if count > 0 then good_tint else quiet_tint)
+
+define after_talk(edit g: Game, news: TalkNews, now: f32):
+    gain(edit g.k, news.adds)
+    tell_gained(edit g, now, news.adds)
+    if has(news.tells, "shop"):
+        end_talk(edit g.k.talks)
+        g.page = in_shop
+
+define use_the_place(edit g: Game, now: f32):
+    knows = (name: text) -> number: known(g.k, name)
+    choose place_near(g.k):
+        none then return
+        some(p) then:
+            choose p.name:
+                "fire" then:
+                    g.page = at_fire
+                "chest" then:
+                    g.page = in_chest
+                "beach" then:
+                    times = known(g.k, "beach searched")
+                    if times >= 6:
+                        notify(edit g, now, "wind", "Bara sand kvar", "", quiet_tint)
+                    else:
+                        found = found_goods(goods_book, "beach", times)
+                        g.k.facts["beach searched"] = times + 1
+                        gain(edit g.k, found)
+                        tell_gained(edit g, now, found)
+                "lens" then:
+                    gain(edit g.k, {"lens": 1})
+                    tell_gained(edit g, now, {"lens": 1})
+                "door" then:
+                    if ready_to_light(g.k):
+                        if add_goods(edit g.k.bag, goods_book, {"oil": -3, "wick": -1, "lens": -1}).done:
+                            g.k.facts["lit"] = 1
+                            g.lit_at = now
+                _ then:
+                    news = begin_talk(edit g.k.talks, talk_book, p.name, knows)
+                    after_talk(edit g, news, now)
+                    g.faces = if p.at < g.k.x then -1 else 1
+
+define heed(edit g: Game, did: Did<Wish>, now: f32):
+    knows = (name: text) -> number: known(g.k, name)
+    choose did.what:
+        use_place then use_the_place(edit g, now)
+        walk_to(x) then:
+            g.target = x
+        open(page) then:
+            g.page = page
+        close then:
+            g.page = walking
+            g.waits = ""
+        pick(i) then:
+            g.chosen = i
+        pick_other(i) then:
+            g.other = i
+        take_out(_i) then hand_over(edit g.k, did, 0)
+        take_other(_i) then hand_over(edit g.k, did, 0)
+        put_in(to) then:
+            hand_over(edit g.k, did, 0)
+            g.chosen = to
+        put_other(_to) then hand_over(edit g.k, did, 0)
+        wear_it then _ = wear_stack(edit g.k.bag, goods_book, g.chosen)
+        take_off(place) then:
+            if not undress(edit g.k.bag, goods_book, place): notify(edit g, now, "backpack", "Ryggsäcken är full", "", bad_tint)
+        buy_it then hand_over(edit g.k, did, g.other)
+        sell_it then hand_over(edit g.k, did, g.chosen)
+        make(name) then:
+            if make_goods(edit g.k.bag, goods_book, name, "fire"):
+                choose recipe_named(goods_book, name):
+                    some(r) then tell_gained(edit g, now, r.makes)
+                    none then return
+        answer(name) then:
+            news = answer_talk(edit g.k.talks, talk_book, name, knows)
+            after_talk(edit g, news, now)
+        read_on then:
+            news = next_said(edit g.k.talks, talk_book, knows)
+            after_talk(edit g, news, now)
+        setting(i) then:
+            names = key_names()
+            if i < length(names): g.waits = names[i]
+            else if i is length(names): g.ui.size = did.value
+            else: g.ui.calm = did.on
+        begin_again then:
+            g = Game{..game_of(new_kept()), sea: g.sea, kept_at: now}
+
+# What goes from one bag to another. Both are held by themselves while it happens.
+define hand_over(edit k: Kept, did: Did<Wish>, chosen: number):
+    edit bag = k.bag
+    edit shop = k.shop
+    edit chest = k.chest
+    choose did.what:
+        take_out(i) then to_first_place(edit bag, edit chest, i)
+        take_other(i) then to_first_place(edit chest, edit bag, i)
+        put_in(to) then:
+            loop what in did.carried:
+                choose what:
+                    pick(from) then _ = move_stack(edit bag, goods_book, from, to)
+                    take_out(from) then _ = move_stack(edit bag, goods_book, from, to)
+                    take_other(from) then _ = give_over(edit chest, edit bag, goods_book, from, to)
+                    _ then continue
+        put_other(to) then:
+            loop what in did.carried:
+                choose what:
+                    take_out(from) then _ = give_over(edit bag, edit chest, goods_book, from, to)
+                    take_other(from) then _ = move_stack(edit chest, goods_book, from, to)
+                    _ then continue
+        buy_it then:
+            choose chosen_goods(shop, chosen):
+                some(it) then _ = buy_goods(edit bag, edit shop, goods_book, it.name)
+                none then return
+        sell_it then:
+            choose chosen_goods(bag, chosen):
+                some(it) then _ = buy_goods(edit shop, edit bag, goods_book, it.name, times: 0.5)
+                none then return
+        _ then return
+    k.bag = bag
+    k.shop = shop
+    k.chest = chest
+
+# All of it moves over to where there is room.
+define to_first_place(edit from: Bag, edit to: Bag, i: number):
+    choose from.slots[i]:
+        none then return
+        some(s) then:
+            left = put_stack(edit to, goods_book, s)
+            from.slots[i] = if left is 0 then none else some(Stack{..s, count: left})
+
+define follow(edit g: Game, step: f32, now: f32):
+    kept = g.k
+    loop n in follow_quests(edit g.k.quests, quest_book, (name: text) -> number: known(kept, name), step):
+        gain(edit g.k, n.adds)
+        tell_gained(edit g, now, n.adds)
+        choose n.what:
+            quest_begins then notify(edit g, now, "scroll", "Nytt uppdrag", n.says, accent_tint)
+            goal_reached then notify(edit g, now, "check-circle", n.says, "Klart", good_tint)
+            goal_lost then notify(edit g, now, "warning", n.says, "Inte längre", warning_tint)
+            quest_done then notify(edit g, now, "crown", n.says, "Uppdraget är klart", accent_tint)
+            quest_failed then notify(edit g, now, "skull", n.says, "Det gick inte", bad_tint)
+
+define frame(it: Game, s: Screen) -> Game:
+    edit g = it
+    if length(g.sea) is 0: g.sea = [look(shader_of(whole), shader_of(paint))]
+    step = min(s.step, 0.1)
+    edit seen = s
+    # A key that somebody chooses is not for the menu.
+    if g.waits is not "":
+        choose key_just_used(s):
+            some(key) then:
+                if key is not "escape": _ = give_key(edit g.steering, g.waits, key)
+                g.k.keys = keys_chosen(g.steering)
+                g.waits = ""
+            none then:
+                g.waits = g.waits
+        seen = Screen{..s, events: [], down: []}
+    loop did in ask(edit g.ui, seen, whole_view(g, seen)): heed(edit g, did, s.time)
+    mine = rest_of(g.ui, seen)
+    st = steered(edit g.steering, mine)
+    talking = g.k.talks.talk is not ""
+    edit go = 0.0
+    if g.page is walking and not talking:
+        go = st.go.x
+        loop e in mine.events:
+            # A press on the ground is a place to walk to.
+            if e.what is "mouse_down" and hands_on(g.ui) is not "pad": g.target = x_at(s, g, e.x)
+        if abs(go) > 0.1: g.target = g.k.x
+        else if abs(g.target - g.k.x) > 0.02: go = max(-1, min(1, (g.target - g.k.x) * 8))
+    # Nobody gets past the wolf.
+    least: f32 = if g.wolf is 0 then -2.7 else -4.45
+    g.k.x = max(least, min(4.7, g.k.x + go * step * 0.95))
+    if g.k.x is least: g.target = least
+    g.walks += abs(go) * step * 9
+    if abs(go) > 0.1: g.faces = if go > 0 then 1 else -1
+    follow(edit g, step, s.time)
+    # The wolf goes where it goes when nobody talks to it any more.
+    if g.k.talks.talk is "":
+        if known(g.k, "wolf fed") > 0: g.wolf = min(1, g.wolf + step * 0.3)
+        if known(g.k, "wolf scared") > 0: g.wolf = if g.wolf < 1.2 then 1.2 else min(2, g.wolf + step * 0.5)
+    if s.time - g.kept_at > 3:
+        g.kept_at = s.time
+        _ = save_game("Errand/evening", g.k)
+    draw_sea(g, s)
+    draw_ui(edit g.ui, s)
+    g
+
+# --- The place, painted ---
+
+# What the painter knows. `eye` is what stands in the middle, `wolf` 0 in the wood, up to 1 on its way
+# to the fire as a friend, and above 1 on its way out of the picture.
+type Air: wide: f32, tall: f32, time: f32, eye: f32, me: f32, walks: f32, faces: f32, torch: f32, hat: f32, lit: f32, wolf: f32, lens: f32, chest: f32, _spare: f32
+
+type Spot: at: Vec4, uv: Vec2
+
+define half_wide(s: Screen) -> f32: s.width / max(1, s.height)
+
+define eye_x(g: Game, s: Screen) -> f32:
+    room = half_wide(s) - 0.35
+    max(-4.6 + min(room, 4), min(4.9 - min(room, 4), g.k.x))
+
+define place_on(s: Screen, g: Game, x: f32) -> Vec2:
+    vec2((x - eye_x(g, s) + half_wide(s)) * s.height / 2, (1 - ground_at(x) - 0.62) * s.height / 2)
+
+define x_at(s: Screen, g: Game, x: f32) -> f32: x / s.height * 2 - half_wide(s) + eye_x(g, s)
+
+define draw_sea(g: Game, s: Screen):
+    lit: f32 = if known(g.k, "lit") is 0 then 0 else min(1, (s.time - g.lit_at) / 2.5)
+    worn = (place: text) -> f32: if worn_at(g.k.bag, place) is none then 0 else 1
+    air = Air{wide: half_wide(s), tall: s.height, time: if g.ui.calm then 3 else s.time, eye: eye_x(g, s), me: g.k.x, walks: g.walks, faces: g.faces, torch: worn("hand"), hat: worn("head"), lit: lit, wolf: g.wolf, lens: if known(g.k, "lens") + known(g.k, "lit") is 0 then 1 else 0, chest: if g.page is in_chest then 1 else 0, _spare: 0}
+    draw(g.sea[0], 3, 1, [one(air)])
+
+define whole(corner: number, _item: number) -> Spot:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Spot{at: vec4(x, y, 0, 1), uv: vec2(x, y)}
+
+define chance(x: f32) -> f32:
+    a = sin(x * 127.1) * 437.58
+    a - floor(a)
+
+define chance2(x: f32, y: f32) -> f32:
+    a = sin(x * 127.1 + y * 311.7) * 437.58
+    a - floor(a)
+
+define hill(x: f32) -> f32:
+    k = floor(x)
+    f = x - k
+    u = f * f * (3 - 2 * f)
+    chance(k) * (1 - u) + chance(k + 1) * u
+
+define cloudy(x: f32, y: f32) -> f32:
+    kx = floor(x)
+    ky = floor(y)
+    fx = x - kx
+    fy = y - ky
+    u = fx * fx * (3 - 2 * fx)
+    v = fy * fy * (3 - 2 * fy)
+    a = chance2(kx, ky) * (1 - u) + chance2(kx + 1, ky) * u
+    b = chance2(kx, ky + 1) * (1 - u) + chance2(kx + 1, ky + 1) * u
+    a * (1 - v) + b * v
+
+define mixed(a: Vec3, b: Vec3, k: f32) -> Vec3:
+    add(scale(a, 1 - k), scale(b, k))
+
+define soft(from: f32, to: f32, x: f32) -> f32:
+    t = max(0, min(1, (x - from) / (to - from)))
+    t * t * (3 - 2 * t)
+
+# How far outside a line with round ends something is.
+define limb(p: Vec2, a: Vec2, b: Vec2, thick: f32) -> f32:
+    way = sub2(b, a)
+    from = sub2(p, a)
+    k = max(0, min(1, dot2(from, way) / dot2(way, way)))
+    distance2(from, scale2(way, k)) - thick
+
+define block(p: Vec2, middle: Vec2, half: Vec2) -> f32:
+    max(abs(p.x - middle.x) - half.x, abs(p.y - middle.y) - half.y)
+
+# How high the ground is: the wood in the west, down to the beach, and up on the rock of the lighthouse.
+define ground_at(x: f32) -> f32:
+    -0.5 + 0.03 * sin(x * 2.1) - 0.05 * soft(1.8, 2.5, x) + 0.17 * soft(3.4, 4.1, x) + 0.04 * soft(-2.6, -3.4, x)
+
+type Coat: colour: Vec3, glows: f32
+
+# Lays a thing over what is there.
+define laid(c: Coat, far: f32, colour: Vec3, glows: f32, edge: f32) -> Coat:
+    k = soft(edge, 0 - edge, far)
+    Coat{colour: mixed(c.colour, colour, k), glows: c.glows * (1 - k) + glows * k}
+
+define sky(p: Vec2, air: Air) -> Vec3:
+    up = soft(-0.15, 1, p.y)
+    edit c = mixed(vec3(0.36, 0.3, 0.38), vec3(0.03, 0.055, 0.13), sqrt(up))
+    c = mixed(c, vec3(0.75, 0.42, 0.3), soft(0.35, -0.12, p.y) * 0.55 * (1 - 0.4 * air.lit))
+    # Stars, few near the edge of the sea.
+    gx = floor(p.x * 26 + air.eye * 1.2)
+    gy = floor(p.y * 26)
+    star = chance2(gx, gy)
+    in_cell = vec2(p.x * 26 + air.eye * 1.2 - gx - 0.3 - 0.4 * chance2(gy, gx), p.y * 26 - gy - 0.5)
+    if star > 0.93: c = add(c, scale(vec3(0.9, 0.92, 1), soft(0.09, 0.0, magnitude2(in_cell)) * up * (0.55 + 0.45 * sin(air.time * 1.5 + star * 900))))
+    moon = distance2(p, vec2(-0.55, 0.62))
+    c = mixed(c, vec3(0.98, 0.94, 0.82), soft(0.082, 0.078, moon) * (0.94 - 0.18 * cloudy(p.x * 22, p.y * 22)))
+    c = add(c, scale(vec3(0.35, 0.36, 0.42), exp(0 - moon * 4.5) * 0.6))
+    cloud = cloudy(p.x * 1.6 + air.time * 0.02 + air.eye * 0.1, p.y * 7) * 0.65 + cloudy(p.x * 4 + air.time * 0.03, p.y * 17) * 0.35
+    mixed(c, vec3(0.5, 0.4, 0.44), soft(0.5, 0.85, cloud) * soft(0.85, 0.2, p.y) * 0.45)
+
+lamp_x = 4.62
+lamp_y = 0.55
+
+define flicker(time: f32) -> f32: 0.88 + 0.07 * sin(time * 11) + 0.05 * sin(time * 17.3)
+
+define falls(p: Vec2, x: f32, y: f32, near: f32) -> f32:
+    d = distance2(p, vec2(x, y)) / near
+    1 / (1 + d * d * 6)
+
+define paint(s: Spot, air: Air) -> Vec4:
+    p = vec2(s.uv.x * air.wide, s.uv.y)
+    # `w` is the same place, counted along the island.
+    w = vec2(p.x + air.eye, p.y)
+    edge = 1.6 / air.tall
+    edit back = sky(p, air)
+    sea = -0.13
+    # The beam turns in the air.
+    turn = air.time * 0.5
+    way = cos(turn)
+    ray = sub2(w, vec2(lamp_x, lamp_y))
+    along = ray.x * (if way > 0 then 1 else 0 - 1)
+    beam = air.lit * abs(way) * soft(0.05 + 0.13 * max(0, along), 0, abs(ray.y + 0.03 * along)) * soft(0, 0.12, along) * exp(0 - max(0, along) * 0.33)
+    back = add(back, scale(vec3(1, 0.86, 0.55), beam * 0.75))
+    # Islands far away, and the sea with what lies on it.
+    far = sea + 0.02 + 0.09 * hill(w.x * 0.9 + 3 - air.eye * 0.7) * hill(w.x * 0.35 + 9 - air.eye * 0.2)
+    back = mixed(back, vec3(0.13, 0.15, 0.23), soft(edge, 0 - edge, p.y - far))
+    if p.y < sea:
+        deep = (sea - p.y)
+        wave = cloudy(p.x * 7 / (0.25 + deep * 3) + air.eye * 2, deep * 90 / (0.3 + deep * 2) - air.time * 1.1)
+        mirror = sky(vec2(p.x + (wave - 0.5) * 0.06, sea + deep * 1.6), air)
+        back = scale(mixed(mirror, vec3(0.04, 0.09, 0.14), 0.45 + 0.2 * wave), 0.92)
+        moonway = soft(0.05 + deep * 0.55, 0, abs(p.x + 0.55)) * soft(0.52, 0.8, wave)
+        back = add(back, scale(vec3(0.85, 0.82, 0.72), moonway * 0.5))
+        back = add(back, scale(vec3(1, 0.8, 0.45), air.lit * abs(way) * soft(0.62, 0.9, wave) * 0.35))
+    # A boat that waits, and comes in when there is light.
+    boat = vec2(p.x + 0.15 - 0.35 * air.lit + air.eye * 0.25 - 0.6, p.y - sea + 0.035 - 0.004 * sin(air.time * 1.3))
+    hull = max(abs(boat.x) - 0.06 - boat.y * 0.5, max(0 - boat.y - 0.012, boat.y - 0.014))
+    sail = max(0 - boat.x - 0.002, max(boat.x * 1.6 + boat.y - 0.12, 0.022 - boat.y))
+    back = mixed(back, vec3(0.05, 0.05, 0.08), soft(edge, 0 - edge, min(hull, limb(boat, vec2(0, 0), vec2(0, 0.12), 0.002))))
+    back = mixed(back, vec3(0.62, 0.55, 0.5), soft(edge, 0 - edge, sail) * 0.9)
+    back = add(back, scale(vec3(1, 0.7, 0.35), exp(0 - distance2(boat, vec2(-0.045, 0.02)) * 60) * 0.9))
+
+    # Hills behind, in mist.
+    behind = -0.3 + 0.16 * hill(w.x * 1.1 + 5) * soft(2.2, 0.6, w.x) + 0.12 * soft(-1.6, -3.4, w.x)
+    trees = behind + 0.13 * soft(-1.2, -2.6, w.x) * abs(sin(w.x * 7 + hill(w.x * 3) * 3)) * (0.4 + 0.6 * hill(w.x * 5))
+    back = mixed(back, vec3(0.1, 0.14, 0.18), soft(edge * 2, 0 - edge * 2, p.y - trees))
+    back = mixed(back, vec3(0.27, 0.27, 0.34), soft(0.16, 0, abs(p.y + 0.38)) * 0.28)
+
+    # --- What light falls on ---
+    fire = flicker(air.time)
+    edit c = Coat{colour: back, glows: 1}
+    g = ground_at(w.x)
+
+    # The wood: trunks and crowns, two rows of them.
+    if w.x < -2.1:
+        loop n in 0 until 6:
+            # Two rows, and in each the tree that stands here with one on either side.
+            row = floor(n / 3.0)
+            size = 0.34 + row * 0.12
+            cell = floor(w.x / size + row * 0.5) + n - row * 3 - 1
+            middle = (cell + 0.5 - row * 0.5 + (chance(cell + row * 40) - 0.5) * 0.5) * size
+            if middle < -2.5 - row * 0.8:
+                t = vec2(w.x - middle, p.y - ground_at(middle))
+                high = 0.75 + 0.45 * chance(cell * 3 + row)
+                c = laid(c, limb(t, vec2(0, -0.05), vec2(0.01, high), 0.012 + 0.012 * row), vec3(0.13, 0.1, 0.1), 0, edge)
+                step_y = t.y * 9 - floor(t.y * 9)
+                skirt = abs(t.x) - (high + 0.08 - t.y) * 0.26 * (0.55 + 0.45 * (1 - step_y))
+                crown = max(skirt, 0.17 - t.y)
+                c = laid(c, crown, scale(vec3(0.075, 0.15, 0.14), 0.75 + 0.25 * row + 0.35 * cloudy(t.x * 60, t.y * 60)), 0, edge)
+
+    # Rut's cottage.
+    h = vec2(w.x + 1.75, p.y - ground_at(-1.75))
+    if abs(h.x) < 0.6:
+        wall = block(h, vec2(0, 0.16), vec2(0.3, 0.2))
+        planks = 0.86 + 0.14 * soft(0.04, 0.12, abs(h.x * 16 - floor(h.x * 16) - 0.5))
+        c = laid(c, wall, scale(vec3(0.5, 0.15, 0.12), planks), 0, edge)
+        c = laid(c, block(h, vec2(0.17, 0.56), vec2(0.035, 0.09)), vec3(0.3, 0.27, 0.27), 0, edge)
+        roof = max(abs(h.x) * 0.62 + h.y - 0.6, 0.34 - h.y)
+        c = laid(c, roof, scale(vec3(0.16, 0.15, 0.18), 0.85 + 0.3 * chance2(floor(h.x * 24), floor(h.y * 30))), 0, edge)
+        c = laid(c, block(h, vec2(-0.12, 0.2), vec2(0.075, 0.075)), vec3(0.85, 0.8, 0.7), 0, edge)
+        pane = max(block(h, vec2(-0.12, 0.2), vec2(0.06, 0.06)), 0.004 - min(abs(h.x + 0.12), abs(h.y - 0.2)))
+        c = laid(c, pane, scale(vec3(1, 0.72, 0.36), 0.95 + 0.05 * fire), 1, edge)
+        c = laid(c, block(h, vec2(0.13, 0.1), vec2(0.062, 0.135)), vec3(0.2, 0.27, 0.27), 0, edge)
+        loop k in 0 until 3:
+            age = air.time * 0.13 + k / 3
+            a = age - floor(age)
+            puff = distance2(h, vec2(0.17 + a * 0.16 + 0.02 * sin(a * 9), 0.67 + a * 0.4)) - 0.02 - a * 0.05
+            c = Coat{colour: mixed(c.colour, vec3(0.42, 0.42, 0.5), soft(0.03, -0.03, puff) * 0.35 * (1 - a)), glows: c.glows}
+
+    # Ask's wagon, with a cloth over it and a lantern.
+    v = vec2(w.x - 1.72, p.y - ground_at(1.72))
+    if abs(v.x) < 0.55:
+        c = laid(c, limb(v, vec2(0.18, 0.1), vec2(0.18, 0.5), 0.008), vec3(0.3, 0.2, 0.13), 0, edge)
+        c = laid(c, limb(v, vec2(-0.27, 0.1), vec2(-0.27, 0.46), 0.008), vec3(0.3, 0.2, 0.13), 0, edge)
+        c = laid(c, block(v, vec2(-0.04, 0.17), vec2(0.27, 0.05)), scale(vec3(0.42, 0.27, 0.16), 0.85 + 0.2 * soft(0.05, 0.2, abs(v.y * 30 - floor(v.y * 30) - 0.5))), 0, edge)
+        loop k in 0 until 5:
+            at = -0.24 + k * 0.095
+            goods_colour = mixed(vec3(0.6, 0.35, 0.18), vec3(0.25, 0.42, 0.42), chance(k + 2))
+            c = laid(c, limb(v, vec2(at, 0.24), vec2(at, 0.25 + 0.05 * chance(k + 7)), 0.027), goods_colour, 0, edge)
+        hang = 0.42 - 0.02 * abs(sin(v.x * 34)) + 0.03 * soft(-0.3, 0.2, v.x)
+        cloth = max(abs(v.x + 0.045) - 0.3, max(v.y - 0.52 - 0.05 * cos(v.x * 5), hang - v.y))
+        stripes = if (v.x * 9 - floor(v.x * 9)) > 0.5 then vec3(0.75, 0.68, 0.55) else vec3(0.2, 0.38, 0.42)
+        c = laid(c, cloth, stripes, 0, edge)
+        loop k in 0 until 2:
+            hub = vec2(-0.2 + k * 0.32, 0.075)
+            d = distance2(v, hub)
+            spokes = abs(sin(angle_of(sub2(v, hub)) * 4)) * d
+            c = laid(c, max(abs(d - 0.07) - 0.011, 0 - 1), vec3(0.24, 0.16, 0.11), 0, edge)
+            c = laid(c, max(d - 0.065, spokes - 0.006), vec3(0.24, 0.16, 0.11), 0, edge)
+        c = laid(c, distance2(v, vec2(-0.3, 0.37)) - 0.022, vec3(1, 0.8, 0.45), 1, edge)
+
+    # The lighthouse on its rock.
+    l = vec2(w.x - lamp_x, p.y - ground_at(lamp_x))
+    if abs(l.x) < 0.5:
+        half = 0.14 - l.y * 0.055
+        band = if (l.y * 3.4 - floor(l.y * 3.4)) > 0.5 then vec3(0.82, 0.78, 0.72) else vec3(0.62, 0.17, 0.14)
+        round = 0.62 + 0.38 * soft(1.05, -0.4, l.x / half)
+        c = laid(c, max(abs(l.x) - half, max(l.y - 0.86, 0 - l.y - 0.05)), scale(band, round * (0.93 + 0.12 * cloudy(l.x * 40, l.y * 40))), 0, edge)
+        c = laid(c, block(l, vec2(0, 0.87), vec2(0.135, 0.014)), vec3(0.14, 0.15, 0.18), 0, edge)
+        rail = max(block(l, vec2(0, 0.91), vec2(0.13, 0.032)), min(abs(l.y - 0.94) - 0.003, abs(l.x * 40 - floor(l.x * 40) - 0.5) * 0.02 - 0.0025))
+        c = laid(c, rail, vec3(0.14, 0.15, 0.18), 0, edge)
+        glass = block(l, vec2(0, 0.955), vec2(0.07, 0.075))
+        c = laid(c, glass, mixed(vec3(0.13, 0.2, 0.26), vec3(1, 0.9, 0.65), air.lit), 0.25 + 0.75 * air.lit, edge)
+        c = laid(c, max(glass, 0.003 - abs(abs(l.x) - 0.035)), vec3(0.14, 0.15, 0.18), 0, edge)
+        c = laid(c, max(abs(l.x) * 0.9 + l.y - 1.12, 1.025 - l.y), vec3(0.45, 0.13, 0.12), 0, edge)
+        c = laid(c, distance2(l, vec2(0, 1.125)) - 0.013, vec3(0.14, 0.15, 0.18), 0, edge)
+        loop k in 0 until 2:
+            small_pane = max(abs(l.x) - 0.018, abs(l.y - 0.38 - k * 0.27) - 0.032)
+            c = laid(c, small_pane, mixed(vec3(0.07, 0.09, 0.13), vec3(1, 0.75, 0.4), air.lit), air.lit, edge)
+        door = min(block(l, vec2(-0.03, 0.08), vec2(0.045, 0.1)), distance2(l, vec2(-0.03, 0.18)) - 0.045)
+        c = laid(c, door, vec3(0.16, 0.24, 0.27), 0, edge)
+        c = laid(c, distance2(l, vec2(-0.005, 0.09)) - 0.006, vec3(0.8, 0.6, 0.3), 0, edge)
+
+    # The chest.
+    k0 = vec2(w.x - 3.05, p.y - ground_at(3.05))
+    lid = 0.12 + air.chest * 0.05
+    c = laid(c, block(k0, vec2(0, 0.045), vec2(0.09, 0.055)), vec3(0.4, 0.25, 0.14), 0, edge)
+    c = laid(c, max(distance2(vec2(k0.x, (k0.y - lid + 0.015) * 1.6), vec2(0, 0)) - 0.092, lid - 0.015 - k0.y), vec3(0.46, 0.29, 0.16), 0, edge)
+    c = laid(c, max(block(k0, vec2(0, 0.08), vec2(0.09, 0.1)), abs(abs(k0.x) - 0.05) - 0.008) + (if k0.y > lid + 0.04 then 1 else 0), vec3(0.72, 0.53, 0.26), 0, edge)
+    c = laid(c, block(k0, vec2(0, 0.09), vec2(0.014, 0.018)), vec3(0.9, 0.7, 0.35), 0, edge)
+
+    # Rut, with a shawl and a staff, and Ask in a cap.
+    r = vec2((w.x + 1.2) * (if air.me < -1.2 then 0 - 1 else 1), p.y - ground_at(-1.2))
+    c = body(c, r, air.time, vec3(0.36, 0.25, 0.42), vec3(0.72, 0.7, 0.68), 1, edge)
+    c = laid(c, limb(r, vec2(0.1, 0), vec2(0.105, 0.29), 0.005), vec3(0.36, 0.25, 0.16), 0, edge)
+    a = vec2((w.x - 1.35) * (if air.me < 1.35 then 0 - 1 else 1), p.y - ground_at(1.35))
+    c = body(c, a, air.time + 2, vec3(0.2, 0.34, 0.36), vec3(0.25, 0.17, 0.12), 2, edge)
+
+    # The lens, that glitters in the wood.
+    if air.lens > 0:
+        q = vec2(w.x + 4.15, p.y - ground_at(-4.15) - 0.05)
+        c = laid(c, magnitude2(vec2(q.x, q.y * 0.8)) - 0.04, vec3(0.55, 0.8, 0.85), 0.75, edge)
+        c = laid(c, abs(magnitude2(vec2(q.x, q.y * 0.8)) - 0.04) - 0.005, vec3(0.75, 0.55, 0.28), 0.3, edge)
+
+    # The wolf: in its place, on its way to the fire, or gone.
+    friend = min(1, air.wolf)
+    there = if air.wolf > 1.01 then -3.05 - (air.wolf - 1.2) * 3 else -3.05 + friend * 2.72
+    runs = if air.wolf > 0.01 and air.wolf < 0.99 or air.wolf > 1.01 and air.wolf < 1.99 then 1 else 0
+    side: f32 = if air.wolf > 1.01 then 0 - 1 else 1
+    o = vec2((w.x - there) * side, p.y - ground_at(there) - runs * 0.012 * abs(sin(air.time * 12)))
+    if air.wolf < 1.99 and abs(o.x) < 0.4: c = wolf(c, o, air.time, runs, edge)
+
+    # The one who is steered.
+    m = vec2((w.x - air.me) * air.faces, p.y - ground_at(air.me) - 0.008 * abs(sin(air.walks)))
+    c = body(c, m, air.time + air.walks * 0.3, vec3(0.72, 0.5, 0.2), vec3(0.42, 0.22, 0.12), 0, edge)
+    stride = sin(air.walks) * 0.035
+    c = laid(c, min(limb(m, vec2(0.012, 0.05), vec2(0.012 + stride, 0.0), 0.012), limb(m, vec2(-0.012, 0.05), vec2(-0.012 - stride, 0.0), 0.012)), vec3(0.12, 0.13, 0.17), 0, edge)
+    if air.hat > 0:
+        c = laid(c, limb(m, vec2(-0.055, 0.292), vec2(0.05, 0.3), 0.009), vec3(0.95, 0.75, 0.2), 0, edge)
+        c = laid(c, max(distance2(m, vec2(0, 0.297)) - 0.043, 0.295 - m.y), vec3(0.95, 0.75, 0.2), 0, edge)
+    if air.torch > 0:
+        c = laid(c, limb(m, vec2(0.075, 0.13), vec2(0.095, 0.24), 0.007), vec3(0.36, 0.23, 0.13), 0, edge)
+        c = flame(c, sub2(m, vec2(0.097, 0.25)), air.time * 1.3, 0.55, edge)
+        c = laid(c, limb(m, vec2(0.03, 0.17), vec2(0.08, 0.15), 0.013), vec3(0.62, 0.42, 0.17), 0, edge)
+
+    # The fire, between stones.
+    f = vec2(w.x, p.y - ground_at(0))
+    c = laid(c, min(limb(f, vec2(-0.07, 0.0), vec2(0.05, 0.03), 0.013), limb(f, vec2(0.07, 0.0), vec2(-0.05, 0.03), 0.013)), vec3(0.24, 0.13, 0.08), 0, edge)
+    c = flame(c, f, air.time, 1, edge)
+
+    # The ground lies over their feet, with grass on it.
+    blade = 0.028 * hill(w.x * 60) * hill(w.x * 7 + 3) * (1 - soft(1.9, 2.3, w.x) * soft(3.7, 3.4, w.x)) * (1 + 0.3 * sin(air.time * 1.4 + w.x * 5))
+    under = g + blade - 0.012 - p.y
+    sand = soft(1.7, 2.3, w.x) * soft(3.7, 3.3, w.x)
+    grass = scale(vec3(0.17, 0.25, 0.16), 0.78 + 0.3 * cloudy(w.x * 90 + p.y * 30, p.y * 34) + 0.25 * cloudy(w.x * 7 + 2, p.y * 13))
+    beach = scale(vec3(0.6, 0.5, 0.38), 0.88 + 0.12 * cloudy(w.x * 160, p.y * 190) + 0.12 * cloudy(w.x * 6, p.y * 40))
+    rock = scale(vec3(0.3, 0.31, 0.35), 0.6 + 0.35 * cloudy(w.x * 11 + p.y * 5, p.y * 17 - w.x * 4) + 0.35 * cloudy(w.x * 47 - p.y * 19, p.y * 53))
+    soil = mixed(mixed(grass, beach, sand), rock, soft(3.5, 3.9, w.x))
+    c = laid(c, 0 - under, scale(soil, 0.35 + 0.65 * soft(0.3, 0, under)), 0, edge)
+    loop k in 0 until 6:
+        stone = vec2(-0.105 + k * 0.042, 0.004 * sin(k * 2.0))
+        c = laid(c, distance2(f, stone) - 0.017 - 0.005 * chance(k), scale(vec3(0.33, 0.33, 0.37), 0.7 + 0.5 * chance(k + 5)), 0, edge)
+
+    # --- The light ---
+    at = vec2(w.x, p.y)
+    warm = falls(at, 0, ground_at(0) + 0.1, 0.85) * 1.9 * fire + falls(at, -1.87, ground_at(-1.75) + 0.2, 0.35) * 0.9 + falls(at, 1.42, ground_at(1.42) + 0.37, 0.4) * 1.0 + air.torch * falls(at, air.me + 0.1 * air.faces, ground_at(air.me) + 0.28, 0.6) * 1.6 * fire
+    cold = 0.36 + 0.1 * soft(-0.5, 0.4, p.y)
+    white = air.lit * (0.28 + 0.25 * soft(0.2, 1, abs(way))) * soft(5.5, 0, abs(w.x - lamp_x))
+    lights = add(add(scale(vec3(0.62, 0.78, 1.15), cold), scale(vec3(1, 0.62, 0.3), warm)), scale(vec3(1, 0.88, 0.62), white))
+    edit out = mixed(vec3(c.colour.x * lights.x, c.colour.y * lights.y, c.colour.z * lights.z), c.colour, c.glows)
+    # The air glows where there are lamps.
+    bloom = exp(0 - distance2(at, vec2(0, ground_at(0) + 0.1)) * 5) * 0.3 * fire + exp(0 - distance2(at, vec2(1.42, ground_at(1.42) + 0.37)) * 10) * 0.22 + exp(0 - distance2(at, vec2(-1.87, ground_at(-1.75) + 0.2)) * 8) * 0.18 + air.torch * exp(0 - distance2(at, vec2(air.me + 0.1 * air.faces, ground_at(air.me) + 0.28)) * 7) * 0.32 * fire
+    out = add(out, scale(vec3(1, 0.58, 0.25), bloom))
+    out = add(out, scale(vec3(1, 0.86, 0.55), air.lit * exp(0 - distance2(at, vec2(lamp_x, lamp_y + 0.02)) * 5) * 0.75 + beam * 0.12))
+    # Sparks over the fire.
+    loop k in 0 until 5:
+        age = air.time * (0.25 + 0.1 * chance(k)) + chance(k + 11)
+        up = age - floor(age)
+        spark = distance2(f, vec2(0.05 * sin(up * 7 + k * 2.0) + (chance(k + floor(age)) - 0.5) * 0.1, 0.1 + up * 0.5))
+        out = add(out, scale(vec3(1, 0.6, 0.25), soft(0.006, 0.001, spark) * (1 - up)))
+    dim = 1 - 0.13 * dot2(s.uv, s.uv)
+    grain = (chance2(p.x * 311, p.y * 173) - 0.5) * 0.012
+    vec4(shown(out.x * dim) + grain, shown(out.y * dim) + grain, shown(out.z * dim) + grain, 1)
+
+# Bright things turn pale and are not cut off.
+define shown(x: f32) -> f32:
+    y = max(0, x) * 1.12
+    if y < 0.7 then y else 0.7 + 0.3 * (1 - exp(0 - (y - 0.7) / 0.3))
+
+define angle_of(v: Vec2) -> f32: atan2(v.y, v.x + 0.00001)
+
+define flame(c0: Coat, p: Vec2, time: f32, size: f32, edge: f32) -> Coat:
+    q = scale2(p, 1 / size)
+    sway = 0.02 * sin(time * 7 + q.y * 20) * q.y * 8
+    x = abs(q.x + sway)
+    high = 0.16 + 0.025 * sin(time * 9) + 0.015 * sin(time * 15)
+    outer = max(x - 0.052 * sqrt(max(0, 1 - q.y / high)) * (0.6 + 0.6 * soft(-0.01, 0.05, q.y)), max(0 - q.y - 0.005, q.y - high))
+    inner = max(x - 0.028 * sqrt(max(0, 1 - q.y / (high * 0.62))), max(0 - q.y, q.y - high * 0.62))
+    c = laid(c0, outer * size, vec3(1, 0.5, 0.14), 1, edge * 2.5)
+    laid(c, inner * size, vec3(1, 0.88, 0.5), 1, edge * 2.5)
+
+# Somebody seen from the side: 0 bare hair, 1 a shawl over the head, 2 a cap.
+define body(c0: Coat, r: Vec2, time: f32, cloth: Vec3, hair: Vec3, on_head: f32, edge: f32) -> Coat:
+    breath = sin(time * 1.6) * 0.003
+    top = 0.215 + breath
+    folds = 0.85 + 0.15 * sin(r.x * 90 + r.y * 14)
+    coat = max(abs(r.x) - 0.066 + r.y * 0.15, max(r.y - top, 0.022 - r.y))
+    edit c = laid(c0, coat, scale(cloth, folds), 0, edge)
+    c = laid(c, limb(r, vec2(0.0, 0.185), vec2(0.045, 0.11), 0.014), scale(cloth, 0.8), 0, edge)
+    c = laid(c, distance2(r, vec2(0.05, 0.103)) - 0.011, vec3(0.86, 0.65, 0.52), 0, edge)
+    head = vec2(0.004, 0.255 + breath)
+    c = laid(c, distance2(r, sub2(head, vec2(0.009, -0.006))) - 0.044, if on_head > 0.5 and on_head < 1.5 then scale(cloth, 0.75) else hair, 0, edge)
+    c = laid(c, distance2(r, add2(head, vec2(0.009, -0.004))) - 0.034, vec3(0.9, 0.69, 0.55), 0, edge)
+    c = laid(c, distance2(r, add2(head, vec2(0.044, -0.004))) - 0.007, vec3(0.88, 0.62, 0.5), 0, edge)
+    c = laid(c, distance2(r, add2(head, vec2(0.026, 0.005))) - 0.0042, vec3(0.08, 0.06, 0.08), 0, edge)
+    if on_head > 1.5:
+        c = laid(c, max(distance2(r, add2(head, vec2(0, 0.012))) - 0.042, head.y + 0.014 - r.y), vec3(0.14, 0.2, 0.28), 0, edge)
+        c = laid(c, limb(r, add2(head, vec2(0.02, 0.016)), add2(head, vec2(0.056, 0.013)), 0.005), vec3(0.1, 0.14, 0.2), 0, edge)
+        c = laid(c, max(distance2(r, add2(head, vec2(0.012, -0.014))) - 0.032, r.y - head.y + 0.013), hair, 0, edge)
+    c
+
+define wolf(c0: Coat, o: Vec2, time: f32, runs: f32, edge: f32) -> Coat:
+    s = runs * sin(time * 12) * 0.05
+    fur = scale(vec3(0.46, 0.44, 0.45), 0.72 + 0.2 * cloudy(o.x * 210 + o.y * 60, o.y * 70) + 0.25 * soft(0.08, 0.19, o.y))
+    dark = scale(fur, 0.65)
+    tail = sin(time * 3) * 0.012
+    edit c = laid(c0, min(limb(o, vec2(-0.09, 0.12), vec2(-0.1 + s, 0.0), 0.012), limb(o, vec2(0.075, 0.12), vec2(0.07 - s, 0.0), 0.012)), dark, 0, edge)
+    c = laid(c, limb(o, vec2(-0.11, 0.135), vec2(-0.21, 0.08 + tail), 0.02), dark, 0, edge)
+    c = laid(c, min(limb(o, vec2(-0.105, 0.12), vec2(-0.12 - s, 0.0), 0.013), limb(o, vec2(0.09, 0.12), vec2(0.095 + s, 0.0), 0.013)), fur, 0, edge)
+    c = laid(c, min(limb(o, vec2(-0.09, 0.135), vec2(0.0, 0.13), 0.041), limb(o, vec2(0.03, 0.135), vec2(0.09, 0.145), 0.047)), fur, 0, edge)
+    c = laid(c, limb(o, vec2(0.1, 0.16), vec2(0.145, 0.205), 0.034), fur, 0, edge)
+    c = laid(c, min(limb(o, vec2(0.135, 0.23), vec2(0.128, 0.265), 0.009), limb(o, vec2(0.155, 0.23), vec2(0.158, 0.265), 0.009)), dark, 0, edge)
+    c = laid(c, min(distance2(o, vec2(0.15, 0.21)) - 0.033, limb(o, vec2(0.16, 0.2), vec2(0.21, 0.186), 0.014)), fur, 0, edge)
+    c = laid(c, distance2(o, vec2(0.222, 0.19)) - 0.007, vec3(0.05, 0.05, 0.07), 0, edge)
+    laid(c, distance2(o, vec2(0.164, 0.217)) - 0.0055, vec3(1, 0.78, 0.3), 1, edge)
+
+# --- Does it hold together? ---
+
+# Reads the texts, looks for names that nobody gives, plays the errand through both ways, and
+# sees that every page has room for its words.
+define faults() -> list of text:
+    edit out = theme_faults(embed "keeper.theme" as Theme)
+    given = quest_adds(quest_book) + talk_adds(talk_book) + ["lit", "torch in hand"]
+    loop name in quest_asks(quest_book) + talk_asks(talk_book):
+        if not has(given, name) and goods_named(goods_book, name) is none and not contains(name, "."): out = append(out, "nobody gives `{name}`")
+    loop fed in [true, false]:
+        k = played(fed)
+        if known(k, "lighthouse.done") is 0 or known(k, "wolf.done") is 0 or known(k, "shells.done") is 0: out = append(out, "it cannot be played to its end, fed: {fed}")
+        loop wide in [390, 1280]:
+            loop page in [walking, in_bag, in_shop, in_chest, at_fire, in_settings]:
+                edit g = Game{..game_of(k), page: page}
+                s = Screen{width: wide, height: 800, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
+                _ = ask(edit g.ui, s, whole_view(g, s))
+                loop t in cut_short(g.ui): out = append(out, "{wide} wide, {page}: `{t}` is cut short")
+    out
+
+define talked(edit k: Kept, who: text, answers: list of text):
+    knows = (name: text) -> number: known(k, name)
+    gain(edit k, begin_talk(edit k.talks, talk_book, who, knows).adds)
+    loop a in answers:
+        loop _i in 0 until 4: gain(edit k, next_said(edit k.talks, talk_book, (name: text) -> number: known(k, name)).adds)
+        gain(edit k, answer_talk(edit k.talks, talk_book, a, (name: text) -> number: known(k, name)).adds)
+    end_talk(edit k.talks)
+    lets_pass(edit k)
+
+define lets_pass(edit k: Kept):
+    loop _i in 0 until 3:
+        kept = k
+        loop n in follow_quests(edit k.quests, quest_book, (name: text) -> number: known(kept, name)): gain(edit k, n.adds)
+
+define played(fed: truth) -> Kept:
+    edit k = new_kept()
+    talked(edit k, "rut", ["hello.why", "why.help_then"])
+    talked(edit k, "ask", ["trade.shells", "shells.yes"])
+    edit bag = k.bag
+    edit chest = k.chest
+    edit shop = k.shop
+    loop i in 0 until length(chest.slots): to_first_place(edit chest, edit bag, i)
+    k.bag = bag
+    loop i in 0 until 6: gain(edit k, found_goods(goods_book, "beach", i))
+    lets_pass(edit k)
+    talked(edit k, "ask", ["trade.give"])
+    bag = k.bag
+    loop name in ["oil", "wax", "rope", if fed then "fish" else "rope"]: _ = buy_goods(edit bag, edit shop, goods_book, name)
+    k.bag = bag
+    _ = make_goods(edit k.bag, goods_book, "wick_of_rope", "fire")
+    if not fed:
+        _ = make_goods(edit k.bag, goods_book, "torch_of_wood", "fire")
+        loop i, held in k.bag.slots:
+            choose held:
+                some(st) then:
+                    if st.name is "torch": _ = wear_stack(edit k.bag, goods_book, i)
+                none then continue
+    talked(edit k, "wolf", [if fed then "growl.fish" else "growl.fire"])
+    gain(edit k, {"lens": 1})
+    lets_pass(edit k)
+    if ready_to_light(k):
+        if add_goods(edit k.bag, goods_book, {"oil": -3, "wick": -1, "lens": -1}).done: k.facts["lit"] = 1
+    lets_pass(edit k)
+    k

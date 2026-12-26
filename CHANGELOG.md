@@ -23,6 +23,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
 - **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
   spruce of a quarter of a million triangles is five thousand from a hundred metres.
+- **`inventory`, `quest` and `dialogue` orbs** - what a game has, asks for and says stands in texts that are checked when they are
+  read. A bag stacks, weighs, wears, makes, trades and finds. A quest follows what happens by asking the game for numbers by
+  name. A talk picks the line that suits how it is now. None knows of the others, and a game takes the ones it wants.
+  `examples/errand` is a small evening on an island with all three.
+- **Keys of one's own** - `give_key`, `key_for` and `keys_chosen` in `steer`, and `a_key` in the settings menu of `widgets`. The
+  action that had the key gets the old one, so none is left without.
 - **`vfx` takes effects as text** - parts, blows and lamps in a few words each, changed with `learn` while they go on. A mote
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
   lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
