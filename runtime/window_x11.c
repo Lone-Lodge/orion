@@ -4,7 +4,18 @@
  * building needs no headers: what is used of them is written out here.
  */
 #include "screen.h"
+#include <dirent.h>
 #include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/hidraw.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
 
 typedef struct _XDisplay Display;
 typedef unsigned long XID;
@@ -62,7 +73,9 @@ static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
 #include "screen_events.h"
+#include "pads.h"
 static int keeps, kept_now, in_front;
+static void pads_begin(void);
 
 /* X counts keys from 8. */
 static int key_of_scan_x(unsigned code) { return key_of_evdev((int)code - 8); }
@@ -99,6 +112,7 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
         pXMoveResizeWindow(display, window, old.x, old.y, (unsigned)width, (unsigned)height);
     }
     pXFlush(display);
+    pads_begin();
     still_open = 1;
     return 1;
 }
@@ -261,6 +275,268 @@ static void window_appear(const window_place *p) {
     pXFlush(display);
 }
 
+/* ---- Pads ----
+ * Linux tells every pad the same way, as events, and lets it shake. Those from Sony are taken as
+ * they are (hidraw) where this one may, which is where Steam or the like has set it so: only then
+ * can their light and triggers be told. A thread of its own does it all. */
+static pthread_mutex_t pads_guard = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t pads_worker;
+static int pads_pipe[2], pads_run;
+static volatile int pads_over;
+static void pads_lock(void) { pthread_mutex_lock(&pads_guard); }
+static void pads_unlock(void) { pthread_mutex_unlock(&pads_guard); }
+static void pads_wake(void) { if (pads_run && write(pads_pipe[1], "x", 1) < 0) return; }
+static void phone_shakes(double strength, int ms) { (void)strength, (void)ms; }
+static double pads_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec * 1000 + (double)now.tv_nsec / 1e6;
+}
+
+typedef struct {
+    int file, raw, kind, effect;
+    int later;                /* its right stick is Z and RZ, and the triggers have axes of their own */
+    char name[300];
+    struct input_absinfo ways[ABS_CNT];
+    pad_now now;
+    unsigned keys;
+    double heard;
+} pad_device;
+static pad_device pad_devices[PADS];
+
+#define HAS(bits, n) (bits[(n) / 8] >> ((n) % 8) & 1)
+
+static double way_at(const pad_device *d, int code, int value) {
+    double low = d->ways[code].minimum, high = d->ways[code].maximum;
+    return high > low ? (value - low) / (high - low) : 0;
+}
+
+/* One event of a pad that Linux knows. 1 when all that happened at once has been said. */
+static int pad_event(pad_device *d, int type, int code, int value) {
+    pad_now *p = &d->now;
+    if (type == EV_SYN && code == SYN_REPORT) {
+        p->down = d->keys;
+        if (p->pull[0] > 0.3) p->down |= 1u << B_L2;
+        if (p->pull[1] > 0.3) p->down |= 1u << B_R2;
+        sticks_down(p);
+        return 1;
+    }
+    if (type == EV_KEY) {
+        static const unsigned char keys[] = {B_SOUTH, B_EAST, 99, B_NORTH, B_WEST, 99, B_L1, B_R1, B_L2, B_R2, B_BACK, B_START, 99, B_L3, B_R3};
+        int is = code >= BTN_SOUTH && code <= BTN_THUMBR ? keys[code - BTN_SOUTH] : code >= BTN_DPAD_UP && code <= BTN_DPAD_RIGHT ? B_UP + code - BTN_DPAD_UP : 99;
+        /* Those made as an Xbox pad call X and Y north and west, by their letters. */
+        if (d->kind != PAD_DUALSENSE && d->kind != PAD_DUALSHOCK && d->kind != PAD_SWITCH) is = is == B_NORTH ? B_WEST : is == B_WEST ? B_NORTH : is;
+        if (is == 99) return 0;
+        d->keys = value ? d->keys | 1u << is : d->keys & ~(1u << is);
+    }
+    if (type != EV_ABS) return 0;
+    double at = way_at(d, code, value);
+    if (code == ABS_X) p->stick[0] = at * 2 - 1;
+    if (code == ABS_Y) p->stick[1] = 1 - at * 2;
+    if (code == (d->later ? ABS_Z : ABS_RX)) p->stick[2] = at * 2 - 1;
+    if (code == (d->later ? ABS_RZ : ABS_RY)) p->stick[3] = 1 - at * 2;
+    if (code == (d->later ? ABS_BRAKE : ABS_Z)) p->pull[0] = at;
+    if (code == (d->later ? ABS_GAS : ABS_RZ)) p->pull[1] = at;
+    if (code == ABS_HAT0X) d->keys = (d->keys & ~(1u << B_LEFT | 1u << B_RIGHT)) | (value < 0 ? 1u << B_LEFT : value > 0 ? 1u << B_RIGHT : 0);
+    if (code == ABS_HAT0Y) d->keys = (d->keys & ~(1u << B_UP | 1u << B_DOWN)) | (value < 0 ? 1u << B_UP : value > 0 ? 1u << B_DOWN : 0);
+    return 0;
+}
+
+static int kind_of_maker(unsigned maker, unsigned which) {
+    if (maker == 0x054C) return which == 0x0CE6 || which == 0x0DF2 ? PAD_DUALSENSE : PAD_DUALSHOCK;
+    return maker == 0x045E ? PAD_XBOX : maker == 0x057E ? PAD_SWITCH : PAD_OTHER;
+}
+
+static void pad_takes(pad_device *d, int wireless) {
+    pads_lock();
+    int i = pad_free();
+    if (i >= 0) {
+        d->heard = pads_ms();
+        pad_devices[i] = *d;
+        pads[i] = (pad_slot){.now = d->now, .wireless = wireless};
+    }
+    pads_unlock();
+    if (i < 0) close(d->file);
+}
+
+static void pad_closes(int i) {
+    close(pad_devices[i].file);
+    pads_lock();
+    pad_devices[i] = (pad_device){0};
+    pad_gone(i);
+    pads_unlock();
+}
+
+static void pad_opens_raw(const char *name) {
+    pad_device d = {.raw = 1, .file = open(name, O_RDWR | O_NONBLOCK | O_CLOEXEC)};
+    struct hidraw_devinfo is;
+    if (d.file < 0) return;
+    int known = ioctl(d.file, HIDIOCGRAWINFO, &is) == 0 && (is.vendor & 0xFFFF) == 0x054C;
+    unsigned which = known ? is.product & 0xFFFF : 0;
+    if (which != 0x0CE6 && which != 0x0DF2 && which != 0x05C4 && which != 0x09CC && which != 0x0BA0) {
+        close(d.file);
+        return;
+    }
+    d.kind = kind_of_maker(0x054C, which);
+    d.now = (pad_now){.kind = d.kind, .can = CAN_SHAKE | CAN_LIGHT, .battery = -1};
+    strcpy(d.name, name);
+    pad_takes(&d, is.bustype == BUS_BLUETOOTH);
+}
+
+static void pad_opens(const char *name, int raw_from_sony) {
+    unsigned char keys[KEY_CNT / 8] = {0}, ways[ABS_CNT / 8] = {0}, forces[FF_CNT / 8 + 1] = {0};
+    struct input_id is = {0};
+    pad_device d = {.file = open(name, O_RDWR | O_NONBLOCK | O_CLOEXEC), .effect = -1};
+    if (d.file < 0) return;
+    ioctl(d.file, EVIOCGBIT(EV_KEY, sizeof keys), keys);
+    ioctl(d.file, EVIOCGBIT(EV_ABS, sizeof ways), ways);
+    ioctl(d.file, EVIOCGBIT(EV_FF, sizeof forces), forces);
+    ioctl(d.file, EVIOCGID, &is);
+    if (!HAS(keys, BTN_SOUTH) || !HAS(ways, ABS_X) || (raw_from_sony && is.vendor == 0x054C)) {
+        close(d.file);
+        return;
+    }
+    d.kind = kind_of_maker(is.vendor, is.product);
+    d.later = HAS(ways, ABS_GAS) && HAS(ways, ABS_BRAKE);
+    d.now = (pad_now){.kind = d.kind, .can = HAS(forces, FF_RUMBLE) ? CAN_SHAKE : 0, .battery = -1};
+    for (int i = 0; i < ABS_CNT; i++)
+        if (HAS(ways, i) && ioctl(d.file, EVIOCGABS(i), &d.ways[i]) == 0) pad_event(&d, EV_ABS, i, d.ways[i].value);
+    strcpy(d.name, name);
+    pad_takes(&d, 0);
+}
+
+static void pads_in(const char *folder, const char *begins, int raw) {
+    DIR *all = opendir(folder);
+    struct dirent *e;
+    char name[300];
+    while (all && (e = readdir(all))) {
+        if (strncmp(e->d_name, begins, strlen(begins))) continue;
+        snprintf(name, sizeof name, "%s/%s", folder, e->d_name);
+        int have = 0, sony = 0;
+        for (int i = 0; i < PADS; i++) have |= !strcmp(pad_devices[i].name, name), sony |= pad_devices[i].raw;
+        if (!have && raw) pad_opens_raw(name);
+        if (!have && !raw) pad_opens(name, sony);
+    }
+    if (all) closedir(all);
+}
+
+/* A new device comes as a file, and a moment later one may open it: so the folders are looked
+ * through a few times after they have changed, and not else. */
+static void pads_look(void) {
+    static struct timespec before[2];
+    static int looks = 3;
+    struct stat now[2] = {0};
+    stat("/dev", &now[0]);
+    stat("/dev/input", &now[1]);
+    for (int i = 0; i < 2; i++) {
+        if (now[i].st_mtim.tv_sec != before[i].tv_sec || now[i].st_mtim.tv_nsec != before[i].tv_nsec) looks = 3;
+        before[i] = now[i].st_mtim;
+    }
+    if (looks-- <= 0) {
+        looks = 0;
+        return;
+    }
+    pads_in("/dev", "hidraw", 1);
+    /* What could not be opened as it is a moment ago is not taken twice. */
+    for (int i = 0, raw = 0; i < 2 * PADS; i++) {
+        raw |= pad_devices[i % PADS].raw;
+        if (i >= PADS && raw && !pad_devices[i % PADS].raw && (pad_devices[i % PADS].kind == PAD_DUALSENSE || pad_devices[i % PADS].kind == PAD_DUALSHOCK)) pad_closes(i % PADS);
+    }
+    pads_in("/dev/input", "event", 0);
+}
+
+static void pad_sends(int i, const pad_do *what) {
+    pad_device *d = &pad_devices[i];
+    if (d->raw) {
+        unsigned char out[78];
+        int n = pad_writes(what, d->kind, pads[i].wireless, pads[i].turn_no, out);
+        if (write(d->file, out, (size_t)n) < 0) return;
+        return;
+    }
+    if (!(d->now.can & CAN_SHAKE)) return;
+    /* It is stopped by what is sent after it. */
+    struct ff_effect shake = {.type = FF_RUMBLE, .id = (short)d->effect, .replay = {.length = 60000},
+                              .u.rumble = {(unsigned short)(what->deep * 257), (unsigned short)(what->fine * 257)}};
+    int go = what->deep || what->fine;
+    if (go && ioctl(d->file, EVIOCSFF, &shake) < 0) return;
+    if (go) d->effect = shake.id;
+    struct input_event play = {.type = EV_FF, .code = (unsigned short)d->effect, .value = go};
+    if (d->effect >= 0 && write(d->file, &play, sizeof play) < 0) return;
+}
+
+/* Sends what is news, and answers when it changes again by itself. */
+static double pads_send(void) {
+    double soonest = 0;
+    for (int i = 0; i < PADS; i++) {
+        pad_do what;
+        double until;
+        pads_lock();
+        int news = pad_has_news(&pads[i], pads_ms(), &what, &until);
+        pads_unlock();
+        if (news) pad_sends(i, &what);
+        if (until && (!soonest || until < soonest)) soonest = until;
+    }
+    return soonest;
+}
+
+/* What has come from one pad. 0 when it is gone. */
+static int pad_hears(int i) {
+    pad_device *d = &pad_devices[i];
+    unsigned char said[128];
+    struct input_event e;
+    ssize_t n;
+    while ((n = d->raw ? read(d->file, said, sizeof said) : read(d->file, &e, sizeof e)) > 0) {
+        pad_now is = d->now;
+        double now = pads_ms();
+        if (d->raw ? !pad_reads(&is, d->kind, pads[i].wireless, said, (int)n) : !pad_event(d, e.type, e.code, e.value)) continue;
+        if (!d->raw) is = d->now;
+        pads_lock();
+        pad_said(i, &is, now - d->heard);
+        pads_unlock();
+        d->heard = now;
+    }
+    return n < 0 && (errno == EAGAIN || errno == EINTR);
+}
+
+static void *pads_work(void *unused) {
+    (void)unused;
+    double look_at = 0;
+    while (!pads_over) {
+        if (pads_ms() >= look_at) pads_look(), look_at = pads_ms() + 1500;
+        double until = pads_send(), wait = (until && until < look_at ? until : look_at) - pads_ms();
+        struct pollfd on[PADS + 1] = {{.fd = pads_pipe[0], .events = POLLIN}};
+        int which[PADS + 1], n = 1;
+        for (int i = 0; i < PADS; i++) if (pad_devices[i].name[0]) which[n] = i, on[n++] = (struct pollfd){.fd = pad_devices[i].file, .events = POLLIN};
+        poll(on, (nfds_t)n, wait < 1 ? 1 : (int)wait);
+        char many[64];
+        if (on[0].revents && read(pads_pipe[0], many, sizeof many) < 0) continue;
+        for (int k = 1; k < n; k++) if (on[k].revents && !pad_hears(which[k])) pad_closes(which[k]);
+    }
+    /* Nothing shakes or pushes back when the program is gone. */
+    pads_lock();
+    pads_in_front = 0;
+    pads_unlock();
+    pads_send();
+    return NULL;
+}
+
+static void pads_end(void) {
+    if (!pads_run) return;
+    pads_over = 1;
+    pads_wake();
+    pads_run = 0;
+    pthread_join(pads_worker, NULL);
+}
+
+static void pads_begin(void) {
+    if (pads_run || pads_over || pipe(pads_pipe)) return;
+    fcntl(pads_pipe[0], F_SETFL, O_NONBLOCK);
+    fcntl(pads_pipe[1], F_SETFL, O_NONBLOCK);
+    pads_run = 1;
+    if (pthread_create(&pads_worker, NULL, pads_work, NULL)) pads_run = 0;
+    atexit(pads_end);
+}
+
 i64 wnd_pump(void) {
     if (!display) return 0;
     while (pXPending(display)) {
@@ -268,12 +544,14 @@ i64 wnd_pump(void) {
         pXNextEvent(display, &e);
         read_event(&e);
     }
+    pads_tell(in_front);
     look_with_mouse();
     return still_open;
 }
 
 i64 wnd_close(void) {
     still_open = 0;
+    pads_end();
     if (!display) return 0;
     pXDestroyWindow(display, window);
     pXCloseDisplay(display);
