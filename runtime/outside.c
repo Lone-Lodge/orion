@@ -183,23 +183,37 @@ static void let_go(out_line *l) {
     l->late_n = 0;
 }
 
+static out_sock reach(const char *host, const char *port, const struct addrinfo *want) {
+    struct addrinfo *all = NULL;
+    out_sock s = NO_SOCK;
+    if (getaddrinfo(host, port, want, &all) != 0) return NO_SOCK;
+    for (struct addrinfo *a = all; a; a = a->ai_next) {
+        s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (s == NO_SOCK) continue;
+        if (connect(s, a->ai_addr, (int)a->ai_addrlen) == 0) break;
+        sock_close(s);
+        s = NO_SOCK;
+    }
+    freeaddrinfo(all);
+    return s;
+}
+
 /* It holds the line until it has said OPEN or SHUT. */
 THREAD come_through(void *given) {
     out_line *l = (out_line *)given;
-    struct addrinfo want, *all = NULL;
+    struct addrinfo want;
     out_sock s = NO_SOCK;
     memset(&want, 0, sizeof want);
     want.ai_family = AF_UNSPEC;
     want.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(l->host, l->port, &want, &all) == 0)
-        for (struct addrinfo *a = all; a; a = a->ai_next) {
-            s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-            if (s == NO_SOCK) continue;
-            if (connect(s, a->ai_addr, (int)a->ai_addrlen) == 0) break;
-            sock_close(s);
-            s = NO_SOCK;
-        }
-    if (all) freeaddrinfo(all);
+    /* `localhost` is two addresses, and Windows takes two seconds to say that nobody is at the
+     * newer one, where few programs listen. So the old one is asked first there. */
+    if (!strcmp(l->host, "localhost")) {
+        want.ai_family = AF_INET;
+        s = reach(l->host, l->port, &want);
+        want.ai_family = AF_INET6;
+    }
+    if (s == NO_SOCK) s = reach(l->host, l->port, &want);
     if (s != NO_SOCK) no_waiting(s);
     l->sock = s;
     if (__atomic_exchange_n(&l->is_left, 2, __ATOMIC_ACQ_REL) == 1) {
