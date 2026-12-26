@@ -573,6 +573,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
   through, `solid:` corners that answer a `Surface`. `gone_from` is gone, `own_going` takes the same corners as the look,
   `write_deep` takes `told`, `write_going` takes `air`. `hair_look`, `fur_look` and `new_paint` answer a `Look`.
+- **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
+  the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
+- **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
+  `loop parallel` join and leave without a lock, each with a stretch of its own.
+- **`f(edit xs[i])`** changes an item of a list where it lies.
 - **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
   anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
   a seventh smaller.
@@ -652,10 +657,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Nothing smears after what moves.** What the pictures before saw is held only where it is surely the same thing: what
   moves and cannot say how is drawn from this picture alone, and what was hidden is not believed. `tests/screen/ghost.or`
   holds what is drawn against the same moment without any picture before it.
+- **Light goes along with what moves** in `render`: what light bounces is held by the same rule as the picture itself, and a
+  box that is lifted no longer takes the shade from the ground with it.
+- **`held_one` in `extras` tells how arms and legs were**, not only where the person stood, so nothing is left round who plays.
+- **Mist lies on what is solid even when it is given to `draw_scene` after what one sees through.**
 - **`list of Part<Around<g>>`** - types inside types may end together, as in `>>`.
 - **`contains` reads past a zero byte** - it stopped there, and `index_of` did not.
 - **A name at the top of a file is worked out once** - `book = read_book(embed "x.rules")` was read anew each time the name
   was used. What a function with a loop in it answers is now kept from the first time.
+- **A code from a friend, a broken picture over the net, or a number without an end** in an effect or a mind no longer stops a
+  game (`meet`, `stream`, `vfx`, `mind`).
 - **`flex` in `flesh`** - a tight muscle no longer flings its flesh away when pictures are fewer than about forty a second.
 - **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
   when one of them lies in the other.
