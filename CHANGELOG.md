@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`steam` orb** - the Steam on the player's computer: friends, rooms and invitations, play through Steam's own net without
+  a server or a port, achievements, counts, leaderboards and files in the cloud. Valve's library is the maker's own copy, found
+  through `ORION_STEAM` and laid beside the game by `orbit package`. Without Steam the game runs as usual.
 - **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
   the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
 - **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
