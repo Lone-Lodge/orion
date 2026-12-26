@@ -19,12 +19,14 @@ use material (Materials, remake)
 use math
 use moving
 use people
+use playing
 use png
 use recipes
 use render
 use scene
 use shape (Mesh)
-use sound (new_speakers)
+use sound (Speakers, new_speakers)
+use sounding
 use stands
 use steer
 use ui
@@ -34,7 +36,7 @@ use worlds
 
 # `at`, `turned` and `tilt` are where one stands and how one looks. `goal` is the stand one is led to, by its number, and
 # -1 is none. `pulls` is the one whose slider is held. `chooses` is while the list of rooms is open. `lines` is the text of the room, `fault` what is wrong with it.
-type Visit: room: Things<Mine>, at: Vec3, turned: f32, tilt: f32, near: number, goal: number, pulls: number, reads: truth, chooses: truth, measures: number, lines: list of text, fault: text, yards: list of Moves, folks: list of Lodgers
+type Visit: room: Things<Mine>, at: Vec3, turned: f32, tilt: f32, near: number, goal: number, pulls: number, reads: truth, chooses: truth, measures: number, lines: list of text, fault: text, yards: list of Moves, folks: list of Lodgers, matches: list of Tables
 
 # What moves on stand number `stand`.
 type Moves: stand: number, yard: Yard
@@ -42,7 +44,10 @@ type Moves: stand: number, yard: Yard
 # Who lives on stand number `stand`.
 type Lodgers: stand: number, folk: Folk
 
-type Art: shown: Shown, metal: Given, cloth: Given, slid: table of f32, waits: list of text, trial: Trial, moving: MovingArt, burning: BurningArt, living: LivingArt, worlds: WorldArt
+# What is played on stand number `stand`.
+type Tables: stand: number, match: Match
+
+type Art: shown: Shown, metal: Given, cloth: Given, slid: table of f32, waits: list of text, trial: Trial, moving: MovingArt, burning: BurningArt, living: LivingArt, worlds: WorldArt, sounding: SoundArt, games: GameArt
 
 # What a stand costs is the card's time with it less the time without it. `turns` counts pictures.
 type Trial: stand: number, turns: number, with_it: number, without: number
@@ -57,6 +62,8 @@ effects_text = embed "scenes/effects.scene"
 water_text = embed "scenes/water.scene"
 figures_text = embed "scenes/figures.scene"
 worlds_text = embed "scenes/worlds.scene"
+sound_text = embed "scenes/sound.scene"
+games_text = embed "scenes/games.scene"
 
 tick = 1 / 60
 
@@ -83,7 +90,7 @@ define plugs() -> list of Plug<Visit, Art, Wish>:
     [Plug{..plug("choosing", choosing), over: words_over}, plug("pulling", pulling), Plug{..plug("walking", walking), draw: draw_room}, plug("moving", moving_on)]
 
 define new_visit() -> Visit:
-    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, chooses: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}\n{effects_text}\n{water_text}\n{figures_text}\n{worlds_text}", "\n"), fault: "", yards: [], folks: []}
+    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, chooses: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}\n{effects_text}\n{water_text}\n{figures_text}\n{worlds_text}\n{sound_text}\n{games_text}", "\n"), fault: "", yards: [], folks: [], matches: []}
 
 define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
     edit v = before
@@ -96,7 +103,8 @@ define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
 define with_rooms(first: Scene<Has<Mine> >) -> Scene<Has<Mine> >:
     if any(first.things, (it: Thing<Has<Mine> >) -> truth: it.path is "light"): return first
     edit all = first
-    loop more in [embed "scenes/light.scene" as Scene<Has<Mine> >, embed "scenes/physics.scene" as Scene<Has<Mine> >, embed "scenes/effects.scene" as Scene<Has<Mine> >, embed "scenes/water.scene" as Scene<Has<Mine> >, embed "scenes/figures.scene" as Scene<Has<Mine> >, embed "scenes/worlds.scene" as Scene<Has<Mine> >]:
+    loop more in [embed "scenes/light.scene" as Scene<Has<Mine> >, embed "scenes/physics.scene" as Scene<Has<Mine> >, embed "scenes/effects.scene" as Scene<Has<Mine> >, embed "scenes/water.scene" as Scene<Has<Mine> >, embed "scenes/figures.scene" as Scene<Has<Mine> >, embed "scenes/worlds.scene" as Scene<Has<Mine> >,
+        embed "scenes/sound.scene" as Scene<Has<Mine> >, embed "scenes/games.scene" as Scene<Has<Mine> >]:
         n = length(all.things)
         all = Scene{things: all.things + (loop it in more.things: collect Thing{..it, under: if it.under < 0 then -1 else it.under + n})}
     all
@@ -245,7 +253,22 @@ define moving_on(before: Visit, _t: Turn<Wish>) -> Visit:
             none then _ = 0
     v.yards = out
     v.folks = lived_on(v)
+    v.matches = played_on(v)
     v
+
+define played_on(v: Visit) -> list of Tables:
+    edit out: list of Tables = []
+    loop i, id in stands_of(v.room):
+        choose games_on(v.room, id):
+            some(games) then:
+                place = place_in(v.room, id)
+                board = Board{at: add(place.at, vec3(0, table_high, 0)), turned: place.turned}
+                if room_at(board.at.z) is not room_at(v.at.z) and distance(board.at, v.at) > 14: continue
+                known = keep(v.matches, (m: Tables) -> truth: m.stand is i and m.match.games is games)
+                now = if length(known) > 0 then known[0].match else new_match(games, board, slid(v.room, id))
+                out = append(out, Tables{stand: i, match: match_on(now, slid(v.room, id))})
+            none then _ = 0
+    out
 
 # Figures take little time, so all in the room live, and are seen from the door.
 define lived_on(v: Visit) -> list of Lodgers:
@@ -309,7 +332,7 @@ define prepare(s: Screen) -> Art:
     cloth = keep_data([Wear{age: 0.4}])
     never = keep_data([Wear{age: 0.4}])
     side = if min(s.width, s.height) / s.scale < 600 then 512 else 1024
-    Art{shown: new_shown(materials: all_materials(metal, cloth, never), side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}, moving: new_moving_art(), burning: new_burning_art(tables()), living: new_living_art(), worlds: new_world_art()}
+    Art{shown: new_shown(materials: all_materials(metal, cloth, never), side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}, moving: new_moving_art(), burning: new_burning_art(tables()), living: new_living_art(), worlds: new_world_art(), sounding: new_sound_art(), games: new_game_art()}
 
 define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
     edit art = stage.art
@@ -341,7 +364,9 @@ define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
         flies = stir(edit art.burning.fx, view(see.screen, eye, Daylight{..sky, bright: sky.bright * bright}, art.shown.lamps + lit))
     moves = what_moves(see, edit art, room, view(see.screen, eye, day(12)))
     show_things(edit art.shown, room, see.screen, eye, also: moves + flies, bright: bright, lit: lit)
-    Stage{..stage, art: art}
+    edit speakers = stage.speakers
+    hear(edit art.sounding, edit speakers, sources_in(v), seen.at, vec3(cos(seen.turned), 0, sin(seen.turned)), see.screen.step)
+    Stage{..stage, art: art, speakers: speakers}
 
 # The floor and the tables that sparks bounce on and smoke goes round, as the scene has them.
 define tables() -> list of Copy:
@@ -373,7 +398,23 @@ define what_moves(see: Sight<Visit>, edit art: Art, room: Things<Mine>, eye: Vie
         if m.stand >= length(all) or has_now(room, all[m.stand]).hidden is some(true): continue
         known = keep(see.was.folks, (o: Lodgers) -> truth: o.stand is m.stand)
         out = out + drawn_folk(edit art.living, "{m.stand}", if length(known) > 0 then known[0].folk else m.folk, m.folk, see.part, slid(room, all[m.stand]), eye)
+    loop m in see.now.matches:
+        if m.stand >= length(all) or has_now(room, all[m.stand]).hidden is some(true): continue
+        known = keep(see.was.matches, (o: Tables) -> truth: o.stand is m.stand)
+        out = out + drawn_match(art.games, "{m.stand}", if length(known) > 0 then known[0].match else m.match, m.match, see.part)
+    loop it in sources_in(see.now): out = out + drawn_sound(art.sounding, it)
     out + worlds_seen(see, edit art, room)
+
+# All that can be heard in the room one is in.
+define sources_in(v: Visit) -> list of Source:
+    edit out: list of Source = []
+    loop i, id in stands_of(v.room):
+        choose sounds_on(v.room, id):
+            some(sings) then:
+                place = place_in(v.room, id)
+                if room_at(place.at.z) is room_at(v.at.z) or distance(place.at, v.at) < 14: out = append(out, Source{stand: i, sings: sings, at: add(place.at, vec3(0, table_high, 0)), turned: place.turned, much: slid(v.room, id)})
+            none then _ = 0
+    out
 
 # The worlds do not go on by steps: they are as their sliders say.
 define worlds_seen(see: Sight<Visit>, edit art: Art, room: Things<Mine>) -> list of Copies:
