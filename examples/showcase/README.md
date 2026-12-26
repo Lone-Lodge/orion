@@ -9,6 +9,7 @@ shown stands free in the room the way that suits it, behind a low desk with a nu
 ```sh
 orbit run examples/showcase/showcase.or             # in a window
 orbit package examples/showcase/showcase.or web     # a page
+orbit run examples/showcase/showcase.or -- flaws    # what flickers and trails at each stand, and why
 orbit run examples/showcase/showcase.or -- check    # pulls every slider and changes the text, without a window
 ```
 
