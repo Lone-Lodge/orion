@@ -18,6 +18,7 @@ rebuilds itself to a fixpoint, `orbit` is built, and the smoke suite runs.
 ```sh
 bash tools/gates.sh              # every gate, and exactly what CI runs
 bash tools/gates.sh negative lsp # only the ones whose name contains a word
+PART=2/4 bash tools/gates.sh     # the second of four shares; CI runs them on a machine each
 ```
 
 Each gate is also a script of its own in `tools/`, run from the repo root. A new

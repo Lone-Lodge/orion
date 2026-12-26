@@ -28,9 +28,13 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
+build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1")) > "$work/$1.log" 2>&1 || { cat "$work/$1.log"; return 1; }; }
+export -f live build
+export ROOT work
+
 for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass dazzle ghost flaws window; do
-    (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-done
+    echo "$name"
+done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
 # Vulkan checks every call when its layer is there.
 layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"

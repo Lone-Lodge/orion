@@ -9,6 +9,11 @@ WebAssembly.instantiate(fs.readFileSync(wasm), { env: host.env }).then(({ instan
   const page = host.start(instance);
   page.main();
   page.begin(...ports.map(BigInt));
-  const turns = setInterval(page.turn, 5);
-  setTimeout(() => { clearInterval(turns); page.finish(); process.exit(0); }, 3500);
+  const begun = Date.now();
+  setInterval(() => {
+    page.turn();
+    if (!page.played_enough(BigInt(Date.now() - begun))) return;
+    page.finish();
+    process.exit(0);
+  }, 5);
 });
