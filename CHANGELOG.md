@@ -10,6 +10,56 @@ versions follow [Semantic Versioning](https://semver.org/).
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
   lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
   `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
+- **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
+  colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
+  program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
+- **`halved` in `detail`** - half as many triangles for a mesh that bends.
+- **Looks with holes** - `look(.., holes: true)` in `gpu`: pixels without colour throw no shadow and hide nothing.
+- **No stop when the eye is somewhere else at once, or sees farther** - the light round about is made there a few layers in each
+  picture and changed when it is whole. A quick zoom over a continent drew 1,170 lists in one picture, and now 130.
+- **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
+  itself, unless something bends in another way in its shadow than where it is seen.
+- **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
+  they are put together sooner, and far away a tree keeps its whole trunk.
+- **`turf` orb** - grass by the million blades. Only the ground lies in memory: the graphics card makes each blade where it
+  is drawn, and far away fewer and wider ones. `examples/meadow` is a square kilometre with more than sixty million.
+- **`near_and_far` in `render`** - a list for what is close by and a simpler one for what is far. The light between things
+  and the shadows take the form that is as fine as they are, also of `coarser`: a forest seen from above draws a fifth of the
+  triangles in its shadows.
+- **A small thing in a `mixed` list is left out as a small thing**, and not as large as the largest in the list: a town in
+  the continent sends a quarter fewer corners to the picture and the shadows, and two fifths fewer to the light.
+  `Render.settles` chooses whether what is nearest is found before anything is lit.
+- **Light from thing to thing in `render` asks one pixel in four in each picture**, another of them each time, and
+  gathers the rest from the pictures before. A mirror in water shows thin trees whole, and what is thinner than a pixel
+  no longer flickers.
+- **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
+  finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
+- **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
+  tiles with sixteen drawings for all their edges, layers, mist, and an eye that follows. Pictures are written as text,
+  painted by a function or read from files. `examples/lantern` is a wood with a cave under it to dig in.
+- **`shine` orb** - light in the plane by Holographic Radiance Cascades: whatever is drawn can glow, throw soft
+  shadows and pass light on, for the same price however many lamps there are.
+- **`tiles` orb** - maps of tiles as text, ground for `physics` that one can dig in, and somebody who runs and jumps.
+- **`sound` hears walls and rooms** - `hear_walls` lets a stone wall dull what is behind it, a door let it through, a
+  hall ring as it is built and a cliff answer. What rushes past changes pitch by itself. Making the sound costs a
+  third less than before. `examples/listen` is a house to walk through with the ears.
+- **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
+  and are unpacked as they are heard.
+- **`trail` orb** - what fast things leave behind them: light along a sword, smoke after a rocket, and air that
+  bends what is seen through it. A stroke of four pictures is still an arc.
+- **`glass` orb** - glass that bends what is behind it, clear, coloured or frosted, in panes, blocks, balls and
+  bottles. `render` has `through` and `seen_through` for looks of one's own, and a game without glass pays nothing.
+- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
+  are seen by the eye and by the sun. It costs nothing at the start.
+- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
+  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
+- **`--times`** - what each picture's time goes to, by orb and function in the program and by shader on the card:
+  `orbit run --times` keeps it as text, and the meter of a page built with `orbit web --times` shows it with a strip of
+  the last pictures. A press on one of them tells of that picture.
+- **`examples/stress`** - how much the engine manages in sixty pictures a second: one thing at a
+  time is turned up, stones, blocks, grass, trees, people, falling bodies, water and lamps, until
+  pictures come late, and the page tells how many it was and whether the program or the card
+  held it back. `tools/speed_test.sh` counts a small scene of each.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
@@ -42,19 +92,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
-- **`kits/` beside `orbs/`** - for what a game may choose and the engine should not carry: `use` finds it there as it
-  finds an orb, but a kit never comes by itself, and an orb with the same name goes first.
-- **`flat` orb** - games in the plane: a hundred thousand moving pictures in one draw, animated by the card, maps of
-  tiles with sixteen drawings for all their edges, layers, mist, and an eye that follows. Pictures are written as text,
-  painted by a function or read from files. `examples/lantern` is a wood with a cave under it to dig in.
-- **`shine` orb** - light in the plane by Holographic Radiance Cascades: whatever is drawn can glow, throw soft
-  shadows and pass light on, for the same price however many lamps there are.
-- **`tiles` orb** - maps of tiles as text, ground for `physics` that one can dig in, and somebody who runs and jumps.
-- **`sound` hears walls and rooms** - `hear_walls` lets a stone wall dull what is behind it, a door let it through, a
-  hall ring as it is built and a cliff answer. What rushes past changes pitch by itself. Making the sound costs a
-  third less than before. `examples/listen` is a house to walk through with the ears.
-- **`ogg` orb** - the sound in an .ogg file (Vorbis), and `recording_in` takes one like a .wav. Long ones stay squeezed
-  and are unpacked as they are heard.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
@@ -395,6 +432,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
+  copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
+- **More loops over numbers run several items at a time**, natively and in a page: over a part of a
+  list, `xs[at + i]` and `xs[row * wide + i]`, over a list in a record, `b.weights[at + i] = v`, and with
+  `abs`, `min` or `clamp` in them. On one machine in the cloud 4 to 180 times faster, and a `brain` learns in a seventh of the time.
 - **A game is compiled faster.** `orbit run`, `build` and `web` compile only what a program
   uses of the orbs that came with Orion, and what a number may hold is worked out by going
   again only through the functions it matters to. `orbit check` and `orbit test` still go
@@ -447,10 +489,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
   before it draws fewer pixels, and does not keep fewer where that made nothing faster.
-- **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **Clouds seen from below** were one even grey. They now hang lower in some places, let light
   through where they are thin, and are darker under each lump.
 - **The sea of `examples/clouds`** cut what stands in it into hard streaks far away: waves that are
