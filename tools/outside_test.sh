@@ -58,7 +58,7 @@ for who in program page; do
     grep -q '^twitch PONG :tmi.twitch.tv' $who.asked || wrong "$who did not answer the ping"
     has $who.asked 'http POST /letter application/json a "b" \c {"a": "b"}'
     has $who.asked 'http GET /no none - '
-    has $who.asked 'http POST /tally application/json - {"tally":1,"game":"Orion reach test","version":"1","counts":{"fell":1},"measured":{}}'
+    has $who.asked 'http POST /tally text/plain - {"tally":1,"game":"Orion reach test","version":"1","counts":{"fell":1},"measured":{}}'
     has $who.asked "http POST /hook multipart/form-data 4 {\"content\":\"look @everyone\",\"allowed_mentions\":{\"parse\":[]},\"username\":\"Isle\"} $picture"
 done
 has program.txt 'now listening to lodge on Twitch; listening to TikTok LIVE through TikFinity; '
