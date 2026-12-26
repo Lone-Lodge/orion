@@ -39,7 +39,8 @@ fixpunkt, `orbit` byggs, och röktestsviten körs.
 ```sh
 orbit run hello.or      # kompilera, länka, kör
 orbit build hello.or    # lämnar ./hello bredvid källan
-orbit new myapp         # ett projekt; run / build / test fungerar inuti det
+orbit new mittspel      # ett tomt spel; med `3d` eller `2d` efter finns någon att styra
+cd mittspel && orbit run
 ```
 
 Ingen projektfil, ingen utdatasökväg att namnge, ingen clang-rad att skriva.
