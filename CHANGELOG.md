@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`grip` orb** - what the hands feel: `shake`, `glow` and `push_back` for DualSense, DualShock, Xbox pads and telephones, each
+  doing what it can. Also the touch pad, how a pad is turned, its battery, and what its buttons are called.
+  `examples/grip` is a pad to try it all on.
+- **`window`** reads pads on Linux and Mac too, and DualSense and DualShock as they are on Windows. Fingers on a Windows screen
+  come one by one. `turn` tells how a pad or a telephone is turned, and `steer` aims with it.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
