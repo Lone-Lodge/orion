@@ -1102,6 +1102,18 @@ i64 gpu_clear(double r, double g, double b, double a, i64 once) {
     return 0;
 }
 
+/* Whether all that a look needs is made, so that nobody waits for it. */
+i64 gpu_made(i64 id) {
+    int all = 1;
+    MAKING_LOCK();
+    for (int i = 0; i < 4; i++) {
+        making *it = thing_at(id)->pipelines[i];
+        if (it && !it->done) all = 0;
+    }
+    MAKING_GIVE();
+    return all;
+}
+
 /* What is drawn next covers all of the target, so what was there is not taken in. */
 i64 gpu_fresh(void) {
     fresh_wanted = 1;

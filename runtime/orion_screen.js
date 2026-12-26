@@ -705,6 +705,7 @@ function screenCard(device, adapter, canvas, canWait) {
       it.deep = deep;
       it.pipeline = (format, flat) => (left.cut && made[`${format} ${flat} ${left.cut}`]) || (made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
       it.pixels = pixels;
+      it.left = 0;
       // The same look for the kinds it is drawn on, without what the function `name` does.
       it.cut = async (name) => {
         const less = shaderWithout(pixels, name), kinds = Object.keys(made).filter((kind) => kind.split(' ').length === 2);
@@ -715,7 +716,11 @@ function screenCard(device, adapter, canvas, canWait) {
       // What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there.
       const sorts = deep ? [false] : how & 4 && how & 24 ? [true] : [false, true];
       for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : [FORMAT, LIGHT])
-        for (const flat of sorts) begin(async () => { made[`${format} ${flat}`] = await device.createRenderPipelineAsync(plan(format, flat)); });
+        for (const flat of sorts) {
+          it.left++;
+          const one = (async () => { made[`${format} ${flat}`] = await device.createRenderPipelineAsync(plan(format, flat)); })().catch(() => {}).then(() => { it.left--; });
+          if (canWait && !(how & 64)) making.push(one);
+        }
       return keep(it);
     },
     work(turns) {
@@ -748,6 +753,7 @@ function screenCard(device, adapter, canvas, canWait) {
       target = id;
       this.part(0, 0, 0, 0);
     },
+    made: (id) => (things[id].left === 0 ? 1 : 0),
     // What is drawn next covers all of the target, so what was there is not taken in.
     fresh() { fresh = true; },
     // What is drawn from here on, until the next target, goes on this part of it.
@@ -1326,6 +1332,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_clear: (r, g, b, a, once) => card.clear(r, g, b, a, once),
     card_target: (id) => card.target(id),
     card_fresh: () => card.fresh(),
+    card_made: (id) => card.made(id),
     card_part: (x, y, width, height) => card.part(x, y, width, height),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),

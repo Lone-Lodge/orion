@@ -61,6 +61,7 @@ void PAGE(card_give)(int slot, int id, int bytes);
 void PAGE(card_clear)(double r, double g, double b, double a, int once);
 void PAGE(card_target)(int id);
 void PAGE(card_fresh)(void);
+int PAGE(card_made)(int id);
 void PAGE(card_part)(int x, int y, int width, int height);
 void PAGE(card_draw)(int look, int corners, int items);
 void PAGE(card_draw_counted)(int look, int counted);
@@ -218,6 +219,7 @@ i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, 
 i64 gpu_work(const char *turns, const void *words, const char *shapes) { shaders_new = 1; return page_card_work(turns, text_bytes(turns)); }
 i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) { page_card_give((int)slot, (int)id, (int)(count * bytes)); return 0; }
 i64 gpu_clear(double r, double g, double b, double a, i64 once) { page_card_clear(r, g, b, a, (int)once); return 0; }
+i64 gpu_made(i64 id) { return page_card_made((int)id); }
 i64 gpu_fresh(void) { page_card_fresh(); return 0; }
 i64 gpu_target(i64 id) { page_card_target((int)id); return 0; }
 i64 gpu_part(i64 x, i64 y, i64 w, i64 h) { page_card_part((int)x, (int)y, (int)w, (int)h); return 0; }
