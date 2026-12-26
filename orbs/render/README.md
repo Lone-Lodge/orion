@@ -88,6 +88,8 @@ define main():
   the usual, light that bounces and mirrors of what is in the picture. `by_device()` is `middle` on a telephone and `full` on
   others, and goes down where that is what makes it too slow. Any switch can be another: `Effort{..simple(), glow: true}`.
   `use_effort` changes it while the game goes on. What is switched off is neither made nor given room on the card.
+- **On an HDR screen sun, fire and lamps are stronger than white**, up to three times, and the rest is as on any other.
+  It is `dazzles` in the effort: on in `full`, and it costs nothing where the screen cannot. In a page only, so far.
 
   | on a telephone, `examples/apples` | `simple` | `middle` | `full` |
   |---|---|---|---|
@@ -171,7 +173,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `gone_from` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `gone_from` `lit` `lit_leaf` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
