@@ -4,7 +4,9 @@
 // orion_host.js, which says what `carrier` is, for one that needs it. The answer can be waited for:
 // it is there when the program has ended `main`, or when one with a window has made its first
 // picture and goes on. Only then may the page call into the program, but for what is to be so
-// already in the first picture: `first(exports)` is called right before it.
+// already in the first picture: `first(exports)` is called right before it. A browser may take
+// the graphics card away, most often from a telephone that was put down. Then the program begins
+// anew: `first` is called again, and the exports that the page has go to the new one.
 
 // The numbers of runtime/screen.h.
 const EVENT = { keyDown: 1, keyUp: 2, move: 3, down: 4, up: 5, wheel: 6, text: 7, resize: 8, focus: 10, blur: 11, command: 12, paste: 13, fingerDown: 14, fingerMove: 15, fingerUp: 16, stick: 17, look: 18 };
@@ -27,7 +29,8 @@ const PAD = KEYS.length;
 function screenWindow(canvas) {
   const events = [], held = new Set();
   let now = {}, stops = null;
-  const scale = () => devicePixelRatio || 1;
+  // No card has to have pictures that are larger than this.
+  const scale = () => Math.min(devicePixelRatio || 1, 8192 / Math.max(canvas.clientWidth, canvas.clientHeight, 1));
   const add = (kind, key = 0, x = 0, y = 0, text = '') => {
     const last = events[events.length - 1];
     if (last && last.kind === kind && last.key === key) {
@@ -417,7 +420,7 @@ function screenCard(device, adapter, canvas, canWait) {
       device.queue.onSubmittedWorkDone().then(() => {
         behind--;
         tally.took = performance.now() - since;
-      });
+      }, () => {});   // the card was lost
     },
     // The browser takes picture after picture whether or not the card keeps up. A new one
     // waits until at most one is left, so that the time between them is what they take.
@@ -767,20 +770,46 @@ const orionMeter = {
 };
 
 async function orionScreen(canvas, wasm, write, carrier, first) {
-  const program = await screenProgram(canvas, wasm, write, carrier);
-  return program.start(first);
+  const code = await WebAssembly.compile(wasm), begun = [];
+  let now = null, last = null;
+  const begin = async () => {
+    const program = await screenProgram(canvas, code, write, carrier);
+    const said = await program.start(first);
+    now = last = said.exports;
+    program.lost = () => again(program);
+    return said;
+  };
+  const again = async (program) => {
+    now = null;
+    program.drop();
+    // A card that is lost time after time is lost by the program.
+    if (begun.push(performance.now()) > 3 && begun.at(-1) - begun.at(-4) < 60000) return write('orion: the graphics card was lost time after time\n', true);
+    while (document.hidden) await new Promise((done) => { document.addEventListener('visibilitychange', done, { once: true }); });
+    try {
+      await begin();
+    } catch (e) {
+      if (!(e instanceof OrionExit)) write(`orion: it could not begin anew: ${e.message}\n`, true);
+    }
+  };
+  const said = await begin(), exports = {};
+  // Nobody may call into one that has not made its first picture.
+  for (const [name, what] of Object.entries(said.exports)) {
+    const call = (...given) => (now ? now[name](...given) : 0);
+    Object.defineProperty(exports, name, { enumerable: true, get: typeof what === 'function' ? () => call : () => last[name] });
+  }
+  return { ...said, exports };
 }
 
 // A program that is ready to start in the canvas. While a page is worked on, orion_live.js
 // makes one for each version of the code, and stops one when the next has begun.
 async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const live = typeof orionLive === 'undefined' ? null : orionLive, soon = live ? live.soon : requestAnimationFrame.bind(globalThis);
-  const module = await WebAssembly.compile(wasm), host = orionHost(write, carrier, version), page = screenWindow(canvas);
+  const module = wasm instanceof WebAssembly.Module ? wasm : await WebAssembly.compile(wasm), host = orionHost(write, carrier, version), page = screenWindow(canvas);
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
   // A page may not stand still, so what waits for the card stops the program and goes on
   // with it later. Not every browser can yet.
   const waits = asked.has('card_read') || asked.has('card_ready'), canWait = 'Suspending' in WebAssembly;
-  let hasPicture = false, pictured = null, says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, failed = null;
+  let hasPicture = false, pictured = null, says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, left = false, failed = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -799,6 +828,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       };
       device.lost.then(({ reason, message }) => {
         if (reason === 'destroyed') return;
+        if (program.lost && !left) return program.lost();
         write(`orion: the graphics card was lost: ${message}\n`, true);
         failed = new OrionExit(1);
       });
@@ -825,7 +855,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     window_height: () => canvas.height,
     window_scale: page.scale,
     window_run: () => { soon(turn); },
-    window_close: () => { open = false; page.close(); },
+    window_close: () => { open = false; left = true; page.close(); },
     event_next: () => page.next(),
     event_key: () => page.now.key,
     event_x: () => page.now.x,
@@ -934,6 +964,13 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const program = {
     canvas,
     held: [],   // the keys that are down already
+    lost: null, // what to do when the card is taken away, once the program goes on
+    drop: () => {
+      open = false;
+      page.close();
+      host.close();
+      if (card) card.close();
+    },
     start: async (first) => {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
@@ -960,11 +997,6 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
         open = true;
         page.open(program.keys());
         turn();
-      },
-      drop: () => {
-        program.stop();
-        host.close();
-        if (card) card.close();
       },
       again: (wasm, version) => screenProgram(canvas, wasm, write, carrier, version),
     });
