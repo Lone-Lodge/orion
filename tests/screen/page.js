@@ -69,6 +69,15 @@ server.listen(0, '127.0.0.1', async () => {
     await (await browser.newBrowserCDPSession()).send('Browser.crashGpuProcess');
     while (Date.now() < until && (await said()).split('has a size').length < 3 && !/seen:/.test(await said())) await page.waitForTimeout(20);
     if ((await said()).split('has a size').length !== 3) console.log('FAIL the program did not begin anew when the card was lost');
+    // A folder that is dropped comes with all it holds.
+    const dropped = fs.mkdtempSync(path.join(require('os').tmpdir(), 'orion-')), hand = await context.newCDPSession(page);
+    fs.mkdirSync(path.join(dropped, 'snow/in'), { recursive: true });
+    fs.writeFileSync(path.join(dropped, 'snow/mod.config'), '');
+    fs.writeFileSync(path.join(dropped, 'snow/in/a.txt'), 'a\nö');
+    for (const type of ['dragEnter', 'dragOver', 'drop']) await hand.send('Input.dispatchDragEvent', { type, x: 100, y: 50, data: { items: [], files: [path.join(dropped, 'snow')], dragOperationsMask: 1 } });
+    await page.waitForTimeout(600);
+    if (!(await said()).includes('given: snow/in/a.txt 4, snow/mod.config 0')) console.log('FAIL a folder that is dropped does not come whole');
+    fs.rmSync(dropped, { recursive: true });
     // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas');

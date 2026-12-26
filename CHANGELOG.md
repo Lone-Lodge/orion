@@ -21,6 +21,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
   lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
   `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
+- **`mods` orb** - a player puts a folder or a .zip beside the game, or drops it on the page, and it changes settings,
+  words, looks, sounds, models and rules. In an order the player picks, each with a switch, and told in plain words when
+  two do not agree or one is broken. A mod is only read: it reaches no file, no net and nothing of the machine.
+  `examples/magic` has four.
+- **`laid_over` in `config`** - one text over another that says only what differs. Faults are told with the name of the file
+  they stand in.
+- **`files_in`, `folder_beside`, `given_files` in `assets`**, and **`read_zip` in `ship`**.
 - **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
   a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
   has no room or cannot be read, `clearer`, `calm` and `size` are the player's. `add_font` takes the place of `with_fonts`.
@@ -149,6 +156,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
   lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
   `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
+- **The picture in `settings`** - the file names a level, `simple`, `middle`, `full` or `by_device`, and turns single parts on or
+  off; `render_by` begins with it and `set_render` changes it while the game goes on. `examples/hall` has a menu for it.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
@@ -583,6 +592,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **A line that calls a function two orbs give out** - whether it leaves an answer that nobody looks at is asked of the
   one that `use` names, and not of the other.
+- **`ability`** - rules that set each other off more and more no longer fill the memory, and no number in a book is too large to
+  count with.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
