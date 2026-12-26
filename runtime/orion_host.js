@@ -177,6 +177,77 @@ function orionSaves() {
   };
 }
 
+// The lines of orbs/meet, straight from page to page, with nobody between them. The program
+// says at place -1 what is to be done and is told there what came of it: `invite 3 <finders>`
+// and `join 3 <finders> <their ways>` are answered with `ways 3 <ours>`, `take 3 <their ways>`
+// opens the line that was invited to, and then comes `open 3`. At its end comes `gone 3`.
+function orionMeeting() {
+  const came = [], peers = new Map(), told = (text) => came.push({ place: -1, letter: new TextEncoder().encode(text) });
+  // Of all that a browser says of itself only this is needed, and it can be sent by hand:
+  // a name, a password, the hash of its key, and where it may be reached.
+  const waysOf = (sdp) => {
+    const one = (name) => new RegExp(`^a=${name}:(.*)$`, 'm').exec(sdp)[1].trim();
+    const hash = one('fingerprint').split(' ')[1].split(':').map((hex) => String.fromCharCode(parseInt(hex, 16))).join('');
+    const at = [...sdp.matchAll(/^a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ (\w+)/gim)].map(([, ip, port, how]) => `${how},${ip},${port}`);
+    return [one('ice-ufrag'), one('ice-pwd'), btoa(hash), ...new Set(at)].slice(0, 12).join(' ');
+  };
+  const sdpOf = (ways, answers) => {
+    const [name, password, hash, ...at] = ways;
+    if (!/^[\w+/=-]{4,}$/.test(name) || !/^[\w+/=-]{22,}$/.test(password)) throw new Error('no way');
+    const lines = ['v=0', 'o=- 1 1 IN IP4 127.0.0.1', 's=-', 't=0 0', 'a=group:BUNDLE 0', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0',
+      `a=ice-ufrag:${name}`, `a=ice-pwd:${password}`, `a=fingerprint:sha-256 ${[...atob(hash)].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join(':').toUpperCase()}`,
+      `a=setup:${answers ? 'active' : 'actpass'}`, 'a=mid:0', 'a=sctp-port:5000', 'a=max-message-size:262144'];
+    at.slice(0, 9).forEach((one, i) => {
+      const [, how, ip, port] = /^(host|srflx|prflx),([\w.:-]+),(\d+)$/.exec(one) || [];
+      if (how) lines.push(`a=candidate:${i + 1} 1 udp ${(how === 'host' ? 2113937151 : 1677729535) - i * 256} ${ip} ${port} typ ${how}${how === 'host' ? '' : ' raddr 0.0.0.0 rport 0'}`);
+    });
+    return { type: answers ? 'answer' : 'offer', sdp: lines.map((line) => `${line}\r\n`).join('') };
+  };
+  const drop = (id, tells) => {
+    const it = peers.get(id);
+    if (!it) return;
+    peers.delete(id);
+    it.pc.close();
+    if (tells) told(`gone ${id}`);
+  };
+  const begin = async (id, finders, ways) => {
+    drop(id);
+    const pc = new RTCPeerConnection({ iceServers: finders === '-' ? [] : finders.split(',').map((at) => ({ urls: `stun:${at}` })) });
+    // As over UDP: a letter that was lost is not sent again, and holds nobody up.
+    const line = pc.createDataChannel('orion', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 }), it = { pc, line };
+    peers.set(id, it);
+    const ends = () => { if (peers.get(id) === it) drop(id, true); };
+    line.binaryType = 'arraybuffer';
+    line.onopen = () => { if (peers.get(id) === it) told(`open ${id}`); };
+    line.onclose = ends;
+    line.onmessage = ({ data }) => { if (typeof data !== 'string' && came.length < 4096) came.push({ place: Number(id), letter: new Uint8Array(data) }); };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') ends(); };
+    try {
+      if (ways) await pc.setRemoteDescription(sdpOf(ways, false));
+      await pc.setLocalDescription();
+      // A finder that does not answer is not waited for long.
+      if (pc.iceGatheringState !== 'complete') await new Promise((done) => { pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') done(); }); setTimeout(done, 2500); });
+      if (peers.get(id) === it) told(`ways ${id} ${waysOf(pc.localDescription.sdp)}`);
+    } catch { ends(); }
+  };
+  const asked = (text) => {
+    const [what, id, ...rest] = text.split(' ');
+    if (what === 'invite') begin(id, rest[0]);
+    if (what === 'join') begin(id, rest[0], rest.slice(1));
+    if (what === 'take') { try { peers.get(id)?.pc.setRemoteDescription(sdpOf(rest, true)).catch(() => drop(id, true)); } catch { drop(id, true); } }
+    if (what === 'drop') drop(id);
+    if (what === 'close') for (const one of [...peers.keys()]) drop(one);
+  };
+  return {
+    came, state: () => 1,
+    send: (place, letter) => {
+      if (place < 0) return asked(new TextDecoder().decode(letter));
+      const line = peers.get(String(place))?.line;
+      if (line?.readyState === 'open' && line.bufferedAmount < 65536) line.send(letter);
+    },
+  };
+}
+
 // Work aside (orbs/aside): a worker runs the same program with a memory of its own, and what
 // it is asked and answers are letters (runtime/orion_aside.c). `host.module` is the program,
 // compiled; without it, or where there are no workers, the program does the work itself.
@@ -301,20 +372,23 @@ function orionHost(write, carrier, version = 0) {
       });
     },
     // Letters for orbs/wire: over a WebSocket, to where the page came from if there is no
-    // address, or by `carrier` if the address is `page:`.
+    // address, or by `carrier` if the address is `page:`. What goes to place -1 is said to the
+    // line itself. After a space comes the language it is to speak.
     host_wire_open: (at, n) => {
       const address = new TextDecoder().decode(bytes(at, n)), safe = globalThis.location?.protocol === 'https:';
-      let line = carrier && { came: carrier.came, state: () => 1, send: (place, letter) => carrier.send(place, letter) };
-      if (address !== 'page:') {
+      let line = carrier && { came: carrier.came, state: () => 1, send: (place, letter) => { if (place >= 0) carrier.send(place, letter); } };
+      if (address === 'meet:') line = globalThis.RTCPeerConnection && orionMeeting();
+      else if (address !== 'page:') {
         let socket;
         try {
-          socket = new WebSocket(address.includes('://') ? address : `${safe ? 'wss' : 'ws'}://${address || location.host}`);
+          const [to, speaks] = address.split(' ');
+          socket = new WebSocket(to.includes('://') ? to : `${safe ? 'wss' : 'ws'}://${to || location.host}`, speaks ? [speaks] : []);
         } catch { return -1; }
         const came = [];
         socket.binaryType = 'arraybuffer';
         socket.onmessage = (e) => { if (typeof e.data !== 'string' && came.length < 4096) came.push({ place: 0, letter: new Uint8Array(e.data) }); };
         // What would only wait behind the rest is dropped: a newer one is soon on its way.
-        line = { came, state: () => Math.min(socket.readyState, 2), send: (_, letter) => { if (socket.readyState === 1 && socket.bufferedAmount < 65536) socket.send(letter); } };
+        line = { came, state: () => Math.min(socket.readyState, 2), send: (place, letter) => { if (place < 0) socket.close(); else if (socket.readyState === 1 && socket.bufferedAmount < 65536) socket.send(letter); } };
       }
       return line ? lines.push(line) - 1 : -1;
     },
@@ -327,6 +401,8 @@ function orionHost(write, carrier, version = 0) {
     host_aside_begin: aside.begin,
     host_aside_forget: aside.forget,
     host_entropy: (at, n) => { crypto.getRandomValues(bytes(at, n)); },
+    // What the reader has set the browser to, for orbs/language. Never more than fits.
+    host_language: (at, room) => new TextEncoder().encodeInto(globalThis.navigator?.language || '', bytes(at, room)).written,
     host_save_put: (at, n, from, size) => saves.put(word(at, n), bytes(from, size)),
     host_save_size: (at, n) => { fetched = saves.get(word(at, n)); return fetched ? fetched.length : -1; },
     host_save_names: (at, n) => { fetched = new TextEncoder().encode(saves.names(word(at, n)).join('\n')); return fetched.length; },

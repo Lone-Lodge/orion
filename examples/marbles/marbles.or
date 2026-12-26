@@ -5,16 +5,19 @@
 #   orbit run marbles.or            a window, and a game that others can come to: a page at
 #                                   http://<this computer>:4200/, or a window with
 #   orbit run marbles.or -- join 192.168.1.20
+#   orbit run marbles.or -- invite  a game for those who are given its code, and they say
+#   orbit run marbles.or -- meet <code>
 #   orbit run marbles.or -- serve   a game with no window, that nobody at it plays
 #   orbit run marbles.or -- count   that all of them have the same world, and what it costs
 #
 # The arrows or W, A, S and D roll the marble, and space hops.
 
 use gpu
+use meet
 use physics (Body, Space, body, box, ball, hull, fixed, new_space, ray, simulate)
 use players
 use render
-use wire (Wire, open_wire, wire_to, wire_by_page, wire_wait, close_wire)
+use wire (Wire, open_wire, wire_to, wire_by_page, wire_wait, no_wire)
 use window
 use world (World, Column, Id, new_world, new_column, create, remove, exists, put)
 
@@ -136,15 +139,19 @@ usual_port = 4200
 # suddenly somewhere else, and it slides there instead of jumping.
 type Seen: at: Vec3, off: Vec3
 
-type Play: game: Together<Table, Push>, wire: Wire, seen: list of Seen, eye: Vec3
+type Play: game: Together<Table, Push>, meeting: Meeting, seen: list of Seen, eye: Vec3
 
-define new_play(joins: truth, wire: Wire) -> Play:
+# Who may help two to find each other. `no_help` asks nobody outside.
+define who_helps() -> Help: no_help()
+
+define new_play(joins: truth, meeting: Meeting) -> Play:
     game = if joins then join_game(name_of_game, new_table(), still) else host_game(name_of_game, new_table(), still, most: seats)
-    Play{game: game, wire: wire, seen: [], eye: vec3(0, 0, 0)}
+    Play{game: game, meeting: meeting, seen: [], eye: vec3(0, 0, 0)}
 
 define played(edit p: Play, seconds: number, mine: Push):
     before = p.game.rewound
-    carry(edit p.wire, edit p.game)
+    keep_meeting(edit p.meeting)
+    carry(edit p.meeting.wire, edit p.game)
     play_on(edit p.game, seconds, mine, stepped)
     slides = p.game.rewound is not before
     edit seen: list of Seen = []
@@ -160,8 +167,8 @@ define played(edit p: Play, seconds: number, mine: Push):
 
 # --- For the page, which says how it wants to play and what the finger does ---
 
-# 0 is alone, 1 hosts and 2 joins with letters that the page carries, and 3 joins the
-# host that the page came from.
+# 0 is alone, 1 hosts and 2 joins with letters that the page carries, 3 joins the host that
+# the page came from, 4 invites with a code and 5 comes by the code that was typed in.
 public define take_part(how: number): slot_set("how", how)
 
 # To send only every so many turns, in parts of so many bytes, for a net with a limit.
@@ -170,6 +177,25 @@ public define send_seldom(turns: number, part: number):
     slot_set("part", part)
 
 public define finger(x: f32, z: f32, hops: truth): slot_set("finger", Push{x: x, z: z, hops: hops})
+
+# A code or a reply, a byte at a time.
+public define type_in(byte: number): slot_set("typed", append(slot_get("typed", []), byte))
+
+define typed() -> text:
+    out: list of number = slot_get("typed", [])
+    slot_set("typed", [])
+    text_of(out)
+
+public define take_reply() -> truth:
+    edit play = at_play()
+    slot_set("play", 0)
+    took = hear_reply(edit play.meeting, typed())
+    slot_set("play", play)
+    took
+
+public define code() -> text: at_play().meeting.code
+public define reply() -> text: at_play().meeting.reply
+public define trouble() -> text: at_play().meeting.why
 
 define at_play() -> Play:
     slot_get("play")
@@ -203,17 +229,15 @@ public define mark_at(step: number) -> number:
 define begin_as(how: number):
     edit play = at_play()
     leave_game(edit play.game)
-    carry(edit play.wire, edit play.game)
-    close_wire(edit play.wire)
-    wire = if how is 3 then wire_to("") else if how is 0 then nobody_comes() else wire_by_page()
-    edit new = new_play(how >= 2, wire)
+    carry(edit play.meeting.wire, edit play.game)
+    close_meeting(edit play.meeting)
+    meeting = if how is 4 then invite(0, help: who_helps()) else if how is 5 then come_by(typed(), who_helps()) else plain_meeting(if how is 3 then wire_to("") else if how is 0 then no_wire() else wire_by_page())
+    edit new = new_play(how >= 2 and how is not 4, meeting)
     if slot_get_number("seldom") > 0:
         new.game.mail_every = slot_get_number("seldom")
         new.game.part_bytes = slot_get_number("part")
         new.game.parts_a_mail = 1
     slot_set("play", new)
-
-define nobody_comes() -> Wire: Wire{why: "", socket: -1, door: -1, folder: "", lines: [], address: "", port: 0, page: -1, tried_ms: 0}
 
 # --- How it is drawn ---
 
@@ -282,11 +306,20 @@ define main():
     if has(arguments, "serve"):
         serve()
         return
-    at = if length(arguments) > 1 and arguments[length(arguments) - 2] is "join" then arguments[length(arguments) - 1] else ""
+    last = if length(arguments) > 1 then arguments[length(arguments) - 1] else ""
+    before = if length(arguments) > 1 then arguments[length(arguments) - 2] else ""
+    if last is "invite" or before is "meet":
+        edit meeting = if last is "invite" then invite(0, ".", who_helps()) else come_by(last, who_helps())
+        keep_meeting(edit meeting)
+        print_line(if meeting.why is not "" then meeting.why else if last is "invite" then "the code is\n{meeting.code}" else "on the way")
+        slot_set("play", new_play(last is not "invite", meeting))
+        show("Marbles", 1280, 800, begin, frame)
+        return
+    at = if before is "join" then last else ""
     # A page is told how to play when it has begun.
     wire = if at is not "" then wire_to(if contains(at, ":") then at else "{at}:{usual_port}") else open_wire(usual_port, ".")
     if wire.why is "" and at is "": print_line("others can join at http://<this computer>:{usual_port}/")
-    slot_set("play", new_play(at is not "", wire))
+    slot_set("play", new_play(at is not "", plain_meeting(wire)))
     show("Marbles", 1280, 800, begin, frame)
 
 define serve():

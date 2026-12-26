@@ -48,7 +48,7 @@ const files = fs.readdirSync(TESTS).filter((f) => /^test_\d+.*\.or$/.test(f)
   && (!filter || filter.some((s) => f.includes(s)))).sort();
 
 // What a test embeds lies beside it.
-for (const f of fs.readdirSync(TESTS)) if (/\.scene$/.test(f)) fs.copyFileSync(path.join(TESTS, f), path.join(TMP, f));
+for (const f of fs.readdirSync(TESTS)) if (!/\.or$/.test(f)) fs.copyFileSync(path.join(TESTS, f), path.join(TMP, f));
 
 const checked = { ...process.env, ORION_LEAKS: '1' };
 const run = (exe, args, timeout, env = checked) => new Promise((done) => {
@@ -213,7 +213,7 @@ async function dam() {
 // Rules that are given as text do the same in a page, where the page has to give them.
 async function magic() {
   const source = path.join(TMP, 'magic.or');
-  for (const name of ['magic.or', 'magic.rules']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
+  for (const name of ['magic.or', 'magic.rules', 'magic.effects']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
   await run(ORBIT, ['web', source], 180000);
   const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], 180000)).out);
   const { orionHost } = require('../runtime/orion_host.js');

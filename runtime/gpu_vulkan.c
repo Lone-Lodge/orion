@@ -13,8 +13,8 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #else
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <pthread.h>
-#include <time.h>
 #include <unistd.h>
 #ifdef __ANDROID__
 struct ANativeWindow;
@@ -24,6 +24,7 @@ typedef struct _XDisplay Display;
 typedef unsigned long Window, VisualID;
 #endif
 #endif
+#include <time.h>
 #include "../vendor/vulkan_min.h"
 #include "screen.h"
 
@@ -144,9 +145,59 @@ static int fail(const char *format, ...) {
     return 0;
 }
 
+/* The driver lets go of a card that hung, that was updated or that was pulled out. All that
+ * was kept on it is gone, so the program begins anew, as a page does. How many times, and
+ * when the first of them was, is told to the next one in ORION_CARD_LOST. One that loses
+ * the card time after time is what makes it hang. */
+#define BEGIN_ANEW 3
+static void begin_anew(void) {
+#ifndef __ANDROID__
+    const char *before = getenv("ORION_CARD_LOST");
+    long long times = 0, since = 0, now = (long long)time(NULL);
+    char mark[64];
+    if (!surface) return; /* nobody plays: a tool is to say that it failed */
+    if (before) sscanf(before, "%lld %lld", &times, &since);
+    if (now - since > 60) times = 0, since = now;
+    if (++times > BEGIN_ANEW) return;
+    snprintf(mark, sizeof mark, "%lld %lld", times, since);
+    fprintf(stderr, "orion: the graphics card was lost, the program begins anew\n");
+    fflush(NULL);
+#ifdef _WIN32
+    static WCHAR self[32768];
+    STARTUPINFOW as;
+    PROCESS_INFORMATION next;
+    DWORD length = GetModuleFileNameW(NULL, self, 32768);
+    if (!length || length >= 32768) return;
+    SetEnvironmentVariableA("ORION_CARD_LOST", mark);
+    ShowWindow((HWND)wnd_handle(1), SW_HIDE);
+    Sleep(1000); /* the driver has to come back first */
+    GetStartupInfoW(&as);
+    if (!CreateProcessW(self, GetCommandLineW(), NULL, NULL, TRUE, 0, NULL, NULL, &as, &next)) return;
+    /* No goodbye to a driver that no longer answers. */
+    TerminateProcess(GetCurrentProcess(), 0);
+#else
+    static char *given[4096];
+    static char words[1 << 20];
+    FILE *mine = fopen("/proc/self/cmdline", "rb");
+    size_t bytes = mine ? fread(words, 1, sizeof words, mine) : 0;
+    int n = 0;
+    if (mine) fclose(mine);
+    if (!bytes || bytes == sizeof words) return;
+    for (size_t at = 0; at < bytes && n < 4095; at += strlen(words + at) + 1) given[n++] = words + at;
+    given[n] = NULL;
+    setenv("ORION_CARD_LOST", mark, 1);
+    sleep(1); /* the driver has to come back first */
+    /* Its window goes with the line to the screen, and its ports are free again. */
+    for (int file = 3; file < 4096; file++) fcntl(file, F_SETFD, FD_CLOEXEC);
+    execv("/proc/self/exe", given);
+#endif
+#endif
+}
+
 /* The card is gone, or its memory is. There is nothing to go on with. */
 static void must(VkResult r, const char *what) {
     if (r >= 0) return;
+    if (r == VK_ERROR_DEVICE_LOST) begin_anew();
     fprintf(stderr, "orion: the graphics card would not %s (%s)\n", what,
             r == VK_ERROR_OUT_OF_DEVICE_MEMORY ? "its memory is used up" : r == VK_ERROR_OUT_OF_HOST_MEMORY ? "the computer's memory is used up"
             : r == VK_ERROR_DEVICE_LOST ? "the driver stopped answering" : "Vulkan said no");
@@ -677,10 +728,11 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
 }
 
 static const VkFormat layer_formats[PIXELS_COUNT] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_BC7_SRGB_BLOCK,
-                                                      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK};
+                                                      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK,
+                                                      VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_UNORM_BLOCK};
 
 i64 gpu_takes(i64 format) {
-    return format < PIXELS_BC7 || (format == PIXELS_ASTC ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
+    return format < PIXELS_BC7 || (format == PIXELS_ASTC || format == PIXELS_ASTC_PLAIN ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
 }
 
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
@@ -697,14 +749,14 @@ i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
     return id;
 }
 
-/* One of the smaller versions of one layer, out of the kept list `from`. */
-i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+/* One of the smaller versions of one layer, or `high` rows of it from `top` on, out of the kept list `from`. */
+i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) {
     thing *t = thing_at(id);
     pass_end();
     in_order();
-    uint32_t w = t->width >> level, h = t->height >> level;
+    uint32_t w = t->width >> level;
     VkBufferImageCopy part = {(VkDeviceSize)at, (uint32_t)(row / pixels_bytes(format) * pixels_side(format)), 0, {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)layer, 1},
-                              {0, 0, 0}, {w ? w : 1, h ? h : 1, 1}};
+                              {0, (int32_t)top, 0}, {w ? w : 1, (uint32_t)high, 1}};
     pvkCmdCopyBufferToImage(commands(), thing_at(from)->buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
     in_order();
     return 0;

@@ -179,15 +179,15 @@ define depth_at(shards: list of Shard, p: Vec3) -> f32:
         if beside_it + y * y < (near + reach) * (near + reach): near = min(near, distance(p, nearest_on(p, shards[i].a, shards[i].b, shards[i].c)))
     if inside then 0 - near else near
 
-define rooms_for(long: f32, step: f32) -> number: clamp(to_whole(floor(long / step + 0.5)), 1, 40)
+define rooms_for(long: f32, step: f32) -> number: clamp(whole_below(long / step + 0.5), 1, 40)
 
 define hang_in(l: Lattice, p: Vec3) -> Hang:
     x = clamp((p.x - l.low.x) / l.step.x, 0, l.nx)
     y = clamp((p.y - l.low.y) / l.step.y, 0, l.ny)
     z = clamp((p.z - l.low.z) / l.step.z, 0, l.nz)
-    i = min(to_whole(floor(x)), l.nx - 1)
-    j = min(to_whole(floor(y)), l.ny - 1)
-    k = min(to_whole(floor(z)), l.nz - 1)
+    i = min(whole_below(x), l.nx - 1)
+    j = min(whole_below(y), l.ny - 1)
+    k = min(whole_below(z), l.nz - 1)
     Hang{cell: (k * l.ny + j) * l.nx + i, x: x - i, y: y - j, z: z - k}
 
 # Places all over the form, none nearer to another than `room`: its corners first, for what
@@ -200,7 +200,7 @@ define spread_over(m: Mesh, room: f32) -> list of Vec3:
         a = m.corners[f.a].at
         b = m.corners[f.b].at
         c = m.corners[f.c].at
-        many = to_whole(floor(max(distance(a, b), max(distance(b, c), distance(c, a))) / room)) + 1
+        many = whole_below(max(distance(a, b), max(distance(b, c), distance(c, a))) / room) + 1
         loop i in 0 to many:
             loop j in 0 to many - i:
                 p = add(a, add(scale(sub(b, a), i / many), scale(sub(c, a), j / many)))
@@ -459,7 +459,10 @@ define other_of(s: Soft, there: truth) -> Other:
     loop v in s.speed:
         speed = add(speed, v)
         fast = max(fast, dot(v, v))
-    Other{at: s.at, speed: scale(speed, 1 / length(s.speed)), spin: vec3(0, 0, 0), back: undone(s.form), wide: reach_now(s), mass: s.mass, awake: s.still < soft_rest, there: there, fast: sqrt(fast), deep: s.deep, cells: s.cells, lattice: s.lattice}
+    wide = reach_now(s)
+    # One without numbers stands aside, for it would take all that it touches with it.
+    if not (is_somewhere(s.at) and wide < 1.0e6 and fast < 1.0e12): return nobody_there()
+    Other{at: s.at, speed: scale(speed, 1 / length(s.speed)), spin: vec3(0, 0, 0), back: undone(s.form), wide: wide, mass: s.mass, awake: s.still < soft_rest, there: there, fast: sqrt(fast), deep: s.deep, cells: s.cells, lattice: s.lattice}
 
 # One of a bunch: the bumps of the bunch that are near it, others of the bunch, those that
 # rest, and which of the partners wears it, or -1.
@@ -474,13 +477,14 @@ type Bunch: empty: Soft, softs: list of Soft, members: list of Member, forms: li
 # before `simulate`.
 # no example: changes what it is given - proven by test_jelly_comes_to_rest_and_has_its_form
 public define move_softs(edit softs: Column<Soft>, edit bodies: Column<Body>, space: Space, world: World, ground: function(Vec3) -> f32, dt: f32):
-    if dt <= 0: return
+    if not (dt > 0): return
+    dt_now: f32 = min(dt, 0.25)
     others = loop i, s in softs.items: collect other_of(s, softs.turns[i] is world.turns[i])
-    edit bunches = bunches_of(edit softs.items, others, bodies, space, world, dt)
-    move_all(edit bunches, others, ground, space, dt)
+    edit bunches = bunches_of(edit softs.items, others, bodies, space, world, dt_now)
+    move_all(edit bunches, others, ground, space, dt_now)
     loop b in bunches:
         loop k, m in b.members: softs.items[m.slot] = b.softs[k]
-        let_bodies_know(edit bodies, b, dt)
+        let_bodies_know(edit bodies, b, dt_now)
 
 define move_all(edit bunches: list of Bunch, others: list of Other, ground: function(Vec3) -> f32, space: Space, dt: f32):
     loop parallel i in 0 until length(bunches): bunches[i] = moved(bunches[i], others, ground, space, dt)
@@ -492,7 +496,7 @@ define let_bodies_know(edit bodies: Column<Body>, bunch: Bunch, dt: f32):
     loop s in bunch.softs:
         if s.still < soft_rest: rests = false
     loop p in bunch.partners:
-        if p.met and p.light > 0:
+        if p.met and p.light > 0 and is_somewhere(p.at) and is_somewhere(p.speed) and is_somewhere(p.spin):
             b = bodies.items[p.slot]
             # They come to rest together.
             bodies.items[p.slot] = if rests then Body{..b, speed: vec3(0, 0, 0), spin: vec3(0, 0, 0), still: 1} else Body{..b, at: sub(p.at, scale(p.speed, dt)), turned: spun(p.turned, scale(p.spin, 0 - dt)), speed: sub(p.speed, scale(p.falls, dt)), spin: p.spin, still: 0}
@@ -563,7 +567,7 @@ define bunch_with(edit items: list of Soft, crew: list of number, others: list o
         if is_worn(items[i], bodies, world): m.wears = partner_for(edit out, items[i].wearer, bodies, space)
         loop id in around[i]:
             b = bodies.items[id.slot]
-            if not b.ghost and not (m.wears >= 0 and id.slot is items[i].wearer.slot) and not has(items[i].skips, id):
+            if not b.ghost and can_be(b) and not (m.wears >= 0 and id.slot is items[i].wearer.slot) and not has(items[i].skips, id):
                 partner = partner_for(edit out, id, bodies, space)
                 loop n in 0 until length(out.bumps):
                     if out.bumps[n].of is partner and distance(out.bumps[n].at, o.at) < room + out.bumps[n].reach + magnitude(b.speed) * dt: m.bumps = append(m.bumps, n)
@@ -1334,6 +1338,7 @@ public define is_quiet(s: Soft) -> truth:
 # All of it somewhere else, turned from how it stands, and without speed.
 # no example: too much to write out - proven by test_moved_and_turned_it_is_the_same
 public define moved_to(s: Soft, at: Vec3, turned: Quat = quat_none()) -> Soft:
+    if not is_somewhere(at): return s
     points = loop p in s.points: collect add(at, turn(turned, sub(p, s.at)))
     whole = quat_times(turned, s.turned)
     Soft{..s, points: points, was: points, speed: loop _p in points: collect vec3(0, 0, 0), at: at, turned: whole, form: ways_of(whole), still: 0}
@@ -1346,6 +1351,7 @@ public define lighter(s: Soft, turns: number) -> Soft:
 # A blow at a place in the world: so many metres a second, less and less out to `wide`.
 # no example: too much to write out - proven by test_tin_keeps_its_dent_and_jelly_does_not
 public define shove(s: Soft, at: Vec3, speed: Vec3, wide: f32) -> Soft:
+    if not (is_somewhere(speed) and is_somewhere(at) and wide > 0): return s
     edit out = s
     loop i, p in s.points:
         away = distance(p, at) / wide
@@ -1430,7 +1436,7 @@ define way_through(from: Vec3, line: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f32:
 # A hand has a place of the skin and pulls it to `to`, until `let_be`.
 # no example: too much to write out - proven by test_a_hand_takes_hold_and_pulls
 public define grab(s: Soft, place: number, to: Vec3) -> Soft:
-    Soft{..s, held: clamp(place, 0, length(s.skin) - 1), hand: to}
+    if is_somewhere(to) then Soft{..s, held: clamp(place, 0, length(s.skin) - 1), hand: to} else s
 
 public define let_be(s: Soft) -> Soft:
     example let_be(soft_of(cushion_mesh(vec3(1, 1, 1), 0, 1), vec3(0, 2, 0), 1, jelly, coat(vec3(1, 1, 1)))).held is 0 - 1
@@ -1449,8 +1455,8 @@ public type Mud: at: Vec3, across: number, along: number, cell: f32, deep: f32, 
 # The ground of `physics` is to lie `deep` lower there, or nothing sinks in.
 public define new_mud(at: Vec3, wide: f32, long: f32, cell: f32 = 0.1, deep: f32 = 0.4, firm: f32 = 45000) -> Mud:
     example length(new_mud(vec3(0, 0, 0), 2, 1, 0.5).heights) is 15
-    across = to_whole(floor(wide / cell + 0.5)) + 1
-    along_it = to_whole(floor(long / cell + 0.5)) + 1
+    across = whole_below(wide / cell + 0.5) + 1
+    along_it = whole_below(long / cell + 0.5) + 1
     Mud{at: at, across: across, along: along_it, cell: cell, deep: deep, firm: firm, heights: loop _i in 0 until across * along_it: collect at.y, plates: []}
 
 # How high it is at a place. Outside of it the ground is as high as the mud was.
@@ -1459,8 +1465,8 @@ public define mud_height(m: Mud, p: Vec3) -> f32:
     x = (p.x - m.at.x) / m.cell
     z = (p.z - m.at.z) / m.cell
     if x < 0 or z < 0 or x >= m.across - 1 or z >= m.along - 1: return m.at.y
-    i = to_whole(floor(x))
-    k = to_whole(floor(z))
+    i = whole_below(x)
+    k = whole_below(z)
     u = x - i
     v = z - k
     first = k * m.across + i
@@ -1508,10 +1514,10 @@ define print_of(m: Mud, b: Body, id: Id, bodies: Column<Body>, space: Space) -> 
         high = vec3(max(high.x, bump.at.x + bump.reach), 0, max(high.z, bump.at.z + bump.reach))
         bumps = append(bumps, Bump{..bump, ways: ways_of(quat_times(b.turned, bump.own_turned))})
     # With two more all round, for what is pushed up beside it.
-    x0 = clamp(to_whole(floor((low.x - m.at.x) / m.cell)) - 1, 0, m.across - 1)
-    z0 = clamp(to_whole(floor((low.z - m.at.z) / m.cell)) - 1, 0, m.along - 1)
-    x1 = clamp(to_whole(floor((high.x - m.at.x) / m.cell)) + 2, 0, m.across - 1)
-    z1 = clamp(to_whole(floor((high.z - m.at.z) / m.cell)) + 2, 0, m.along - 1)
+    x0 = clamp(whole_below((low.x - m.at.x) / m.cell) - 1, 0, m.across - 1)
+    z0 = clamp(whole_below((low.z - m.at.z) / m.cell) - 1, 0, m.along - 1)
+    x1 = clamp(whole_below((high.x - m.at.x) / m.cell) + 2, 0, m.across - 1)
+    z1 = clamp(whole_below((high.z - m.at.z) / m.cell) + 2, 0, m.along - 1)
     across = x1 - x0 + 1
     along_it = z1 - z0 + 1
     edit bottom: f32 = 1.0e9
@@ -1660,10 +1666,10 @@ public define mark_mud(edit mud: Mud, softs: Column<Soft>, world: World, dt: f32
                     press_round(edit mud, p, wide, deep)
 
 define press_round(edit m: Mud, p: Vec3, wide: f32, deep: f32):
-    x0 = max(to_whole(floor((p.x - wide - m.at.x) / m.cell)), 0)
-    z0 = max(to_whole(floor((p.z - wide - m.at.z) / m.cell)), 0)
-    x1 = min(to_whole(floor((p.x + wide - m.at.x) / m.cell)) + 1, m.across - 1)
-    z1 = min(to_whole(floor((p.z + wide - m.at.z) / m.cell)) + 1, m.along - 1)
+    x0 = max(whole_below((p.x - wide - m.at.x) / m.cell), 0)
+    z0 = max(whole_below((p.z - wide - m.at.z) / m.cell), 0)
+    x1 = min(whole_below((p.x + wide - m.at.x) / m.cell) + 1, m.across - 1)
+    z1 = min(whole_below((p.z + wide - m.at.z) / m.cell) + 1, m.along - 1)
     loop k in z0 to z1:
         loop i in x0 to x1:
             x = m.at.x + i * m.cell - p.x
@@ -1855,6 +1861,23 @@ define test_jelly_comes_to_rest_and_has_its_form():
     require abs(highest(s) - lowest(s) - 1) < 0.06
 
 # The higher it comes up again, the more of the blow it gave back.
+# What has no numbers comes from a fault in a game, and one must not take the rest along.
+define test_one_without_numbers_stands_aside():
+    edit t = new_try()
+    good = add_soft(edit t, jelly_cube(vec3(0, 0.6, 0)))
+    none: f32 = 0
+    nan = none / none
+    nowhere = vec3(nan, 0, 0)
+    bad = add_soft(edit t, jelly_cube(vec3(0.5, 1.8, 0)))
+    edit broken = t.softs.items[bad.slot]
+    broken.speed[3] = nowhere
+    t.softs.items[bad.slot] = broken
+    s = t.softs.items[good.slot]
+    t.softs.items[good.slot] = moved_to(shove(shove(grab(s, 0, nowhere), nowhere, nowhere, 1), s.at, vec3(1, 0, 0), nan), nowhere)
+    go_on_for(edit t, 60)
+    s_now = t.softs.items[good.slot]
+    require is_somewhere(s_now.at) and lowest(s_now) > -0.05 and highest(s_now) < 1.3
+
 define test_a_ball_flattens_and_jumps():
     edit t = new_try()
     id = add_soft(edit t, soft_of(round_mesh(0.5, 6), vec3(0, 3, 0), 0.25, rubber, white_coat()))

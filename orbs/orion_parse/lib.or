@@ -836,6 +836,35 @@ define psr_embed_dir(line: number) -> text:
             cut = i
     if cut < 0 then "" else text_of(bytes_part(path_bytes, 0, cut + 1))
 
+# `embed beside "bark.jpg"`: the file does not go into the program but in a folder beside it,
+# and the answer is its path from there, `beside/bark-4f1c09aa.jpg`. The name has a sum of what is in
+# it, so two orbs may each have a `bark.jpg`, and a browser never shows an old one. The driver writes the
+# pairs last in what it makes, and `orbit` copies them.
+define psr_beside(full: text, content: text) -> text:
+    edit name = ""
+    loop i in 0 until bytes_count(full):
+        b = byte_at(full, i)
+        # Only what is the same in a web address and on every disk.
+        is_plain = (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b is 45 or b is 46 or b is 95
+        name = if b is 47 or b is 92 then "" else name + (if is_plain then text_of(bytes_part(bytes_of(full), i, i + 1)) else "_")
+    edit dot = bytes_count(name)
+    loop i in 0 until bytes_count(name):
+        if byte_at(name, i) is 46: dot = i
+    edit sum = bytes_count(content) + 7
+    loop i in 0 until bytes_count(content): sum = (sum * 257 + byte_at(content, i)) % 4294967291
+    path = "beside/{part(name, 0, dot)}-{psr_hex(sum)}{part(name, dot, bytes_count(name))}"
+    told = if slot_has("psr:beside") then slot_get("psr:beside") else ""
+    line = "; beside {path} {full}\n"
+    if not contains(told, line): slot_set("psr:beside", told + line)
+    path
+
+define psr_hex(n: number) -> text:
+    edit out = ""
+    loop i in 0 until 8:
+        digit = n >> (7 - i) * 4 & 15
+        out = out + part("0123456789abcdef", digit, digit + 1)
+    out
+
 # Is this a name that only stands for itself: no word of the language, no call
 # and no `Name\{..}`?
 define psr_is_plain_name(tokens: [table], position: number) -> truth:
@@ -935,7 +964,8 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
     # `embed "path"` - the file's bytes as a text constant, read at COMPILE
     # time, path relative to the file the embed is written in. Assets are
     # FILES; the binary carries their bytes; no generated code, no loading.
-    is_embed = is_ident and value is "embed" and psr_peek_kind(tokens, position + 1) is "str"
+    is_beside = is_ident and value is "embed" and psr_peek_kind(tokens, position + 1) is "ident" and psr_peek_value(tokens, position + 1) is "beside" and psr_peek_kind(tokens, position + 2) is "str"
+    is_embed = is_beside or (is_ident and value is "embed" and psr_peek_kind(tokens, position + 1) is "str")
     is_lbracket = kind is "symbol" and value is "["
     is_lbrace = kind is "symbol" and value is "\{"
     # Parenthesised expression - just parse the inner expr and consume `)`.
@@ -1036,13 +1066,16 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
     is_false = is_ident and value is "false"
     if is_embed:
         embed_line = psr_peek_line(tokens, position)
-        embed_rel = psr_peek_value(tokens, position + 1)
+        embed_at = if is_beside then position + 2 else position + 1
+        embed_rel = psr_peek_value(tokens, embed_at)
         embed_full = psr_embed_dir(embed_line) + embed_rel
         embed_content = file_read(embed_full)
         if embed_content is "":
-            result = {"node": {"kind": "Error", "found": embed_rel, "why": "embed: cannot read `{embed_full}` (path is relative to the file the embed is written in)", "line": embed_line, "col": psr_peek_col(tokens, position)}, "next": position + 2}
+            result = {"node": {"kind": "Error", "found": embed_rel, "why": "embed: cannot read `{embed_full}` (path is relative to the file the embed is written in)", "line": embed_line, "col": psr_peek_col(tokens, position)}, "next": embed_at + 1}
+        else if is_beside:
+            result = {"node": {"kind": "Str", "value": psr_beside(embed_full, embed_content)}, "next": embed_at + 1}
         else:
-            result = {"node": {"kind": "Str", "value": embed_content, "embed": embed_full}, "next": position + 2}
+            result = {"node": {"kind": "Str", "value": embed_content, "embed": embed_full}, "next": embed_at + 1}
     if is_ident and not is_call and not is_if and not is_match_expr and not is_for and not is_fn_lambda and not is_true and not is_false and not is_perform and not is_embed:
         next_kind = psr_peek_kind(tokens, position + 1)
         next_value = psr_peek_value(tokens, position + 1)
@@ -3558,11 +3591,11 @@ public define self_parse(all_tokens: [table]) -> table:
             if psr_peek_kind(tokens, cn_cursor) is "symbol" and psr_peek_value(tokens, cn_cursor) is "=":
                 cn_cursor = cn_cursor + 1
             cn_val = psr_parse_expr(tokens, cn_cursor)
-            decls = append(decls, {"kind": "Const", "name": cn_name, "value": get_map(cn_val, "node")})
+            decls = append(decls, {"kind": "Const", "name": cn_name, "value": get_map(cn_val, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(cn_val, "next")
         if is_top_const:
             tc_val = psr_parse_expr(tokens, cursor + 2)
-            decls = append(decls, {"kind": "Const", "name": value_here, "value": get_map(tc_val, "node")})
+            decls = append(decls, {"kind": "Const", "name": value_here, "value": get_map(tc_val, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(tc_val, "next")
         if is_effect:
             cursor = psr_skip_effect(tokens, cursor)

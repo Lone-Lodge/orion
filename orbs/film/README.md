@@ -87,13 +87,15 @@ as it. The file is read by [`config`](../config), so what is misspelled is told 
 | time | `tell_film` `tell_on` `is_told` `go_to` `skip_ahead` `begins_at` |
 | what is on | `place_in` `wish_to` `lines_now` `mouth_of` `dial_now` `cues_now` `film_eye` `sound_film` |
 | choices | `asked` `take_way` `play_done` `stood_at` `fact_now` |
-| to work on it | `change_film` `film_script` `film_faults` `every_end` |
+| to work on it | `change_film` `with_lines` `film_script` `film_faults` `every_end` |
 
 - **A `Telling` is a value.** Everything is worked out from the text and what was chosen.
   Keep an old one and a choice is undone; save it and the film goes on from there.
 - **`go_to` drags the time** back and forth, up to where somebody has yet to choose.
 - **`change_film` takes a new text** in the middle of the film, and it goes on in the same moment
   with the same choices.
+- **`with_lines`** gives the film in another language, with the length of each recording, and `change_film` takes it
+  up in the middle of a line. The words come from [`language`](../language), by the names that stand in `says`.
 - **`stood_at`** tells where the game has taken the one who is played. Say it in every turn
   of the played part, and the film goes on from there.
 - **`film_faults`** finds what is well written but wrong: a way to a scene that is not there,

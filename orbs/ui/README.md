@@ -45,10 +45,13 @@ define frame(it: Game, s: Screen) -> Game:
 
 | | |
 |---|---|
-| to choose in | `button` `card` (a button with anything in it) `toggle` `slider` `amount` `choice` `field` `tabs` `slot` |
-| to look at | `title` `words` `bar` `ring` `image` `patch` `divider` |
-| to place | `menu` `panel` `column` `row` `grid` `screen` `pinned` `over` `gap` `space` `pane` `popup` `layers` `stands` `long_list` |
-| the same, a little different | `off` `tip` `tinted` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `pointed` |
+| to choose in | `button` `card` (a button with anything in it) `prompt` `toggle` `slider` `amount` `choice` `field` `tabs` `slot` |
+| to look at | `title` `words` `spelled` `icon` `bar` `ring` `image` `patch` `divider` |
+| to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` |
+| the same, a little different | `off` `tip` `toned` `tinted` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` |
+
+The orb `widgets` has what most games need made out of these: a bag, a talk, meters, tasks,
+a settings menu.
 
 **`menu` or `panel`?** A menu lies in front of all before it, dims it, and takes the keys and
 the pad. A panel is a box to have there while one plays, for mouse and finger. Several things
@@ -112,9 +115,71 @@ the keyboard comes up when a field is touched.
 shown as text, a line each, and `press(view, "Sound", value: 0.3)` answers with the `Did`
 the game would have got, or with what there is to press. `carry(view, "Oil", "into(4)")` drags.
 
-**Colours and letters**: `night()` and `day_theme()` are records to change, `ui.theme =
-Theme{..night(), accent: vec4(0.4, 0.8, 1, 1)}`. `with_fonts` takes other TrueType fonts; its
-own have the letters of western Europe, and a sign they lack is shown as a box.
+## How it looks
+
+All of the look is one `Theme`: colours, corners, frame, surface, shadow, room, letters and how
+things move. No part has a colour or a size of its own, so another theme is another game. It
+can lie in a file beside the program, and the compiler checks it:
+
+```orion
+edit ui = new_ui(theme: embed "stone.theme" as Theme)
+add_font(edit ui, "cinzel", load_font_blob(embed "cinzel.ttf"))   # titles = "cinzel"
+add_icons(edit ui, embed "game.icons" as Icons)                   # icon("sword")
+```
+
+`night()` and `day_theme()` are themes to begin from: `Theme{..night(), accent: vec4(0.4, 0.8, 1, 1)}`.
+
+| | |
+|---|---|
+| colours | `panel` `control` `track` `ink` `faint` `accent` `on_accent` `good` `bad` `warning` `veil` `ranks`; `_low` is the same at its lower edge |
+| shape | `corners` rounded, sliced or notched, `corner` `control_corner` `line`, `frame` plain, double, bracket or lip |
+| surface | `finish` smooth_finish, stone_finish, paper_finish or line_finish (as a screen), and `finish_much`; `shadow` `glow` |
+| room | `gap` `pad` `control_high` `bar_high` `parts` (a bar in so many pieces) |
+| letters | `letters` `titles` `text_size` `title_size` `small_size` `spread` `capitals` `centred_titles` |
+| movement | `arrival` appears, rises, slides, unfolds or pops, `quick` and `bounce` |
+
+- **Say what a colour means**: `toned(words("-9"), bad_tint)` follows the theme, `tinted` with a
+  colour of your own does not.
+- **`theme_faults(theme)`** lists what cannot be read: text with too little contrast, controls too small for a finger.
+- **What the player decides**: `ui.size` makes all of it larger, `ui.calm` takes the movement
+  away, `ui.margin` keeps it from the edges of a television, and `clearer(theme)` is the same
+  look with stronger colours and no patterns.
+- The fonts that come with it have the letters of western Europe. A sign that a font lacks is
+  shown as a box.
+
+## It makes room by itself
+
+Nothing is given a place in pixels. A button that is too long goes on below, a name stands over
+its control when they have no room side by side, `tiles(68, ...)` puts as many beside each other
+as there is room for, and `side_by_side(200, ...)` becomes a column on a telephone. `cut_short(ui)`
+lists what had no room all the same: ask it in a test with every language and a narrow window.
+
+`arriving(part, name, later: 0.1)` lets a part come and go as the theme moves, and glide to its
+new place when the list it is in changes order.
+
+## Keys on the screen
+
+`keyed(card(...), "1", "west")` is pressed with that key or that button of a pad, and shows the
+one of what the player has in their hands, or none with a finger. `hands_on(ui)` tells which.
+`hold_for(button(...), 0.8)` has to be held, for what cannot be undone.
+
+## Other languages
+
+The words come from the orb [`language`](../language), and since a menu is made anew for every picture, all of it
+changes language in the next one:
+
+```orion
+choose_language(edit g.lines, "ar")
+g.ui.mirrored = goes_left(g.lines)
+```
+
+- **`add_letters(edit ui, font)`** gives one more font, for the signs that the others lack. `python tools/font_for.py`
+  makes one with just the letters a game's lines use. Arabic letters join, and marks stand on theirs.
+- **`ui.mirrored`** is for a language written from right to left: rows, sliders, scrolling and `pinned` change sides,
+  and the arrow keys with them. What does not: pictures, icons, `layers`, and what stands `over` a place in the game.
+  An icon that means *forward* is chosen by the game, with `ui.mirrored`.
+- A line can hold both directions, as an English name in Hebrew, and a field can be written in either.
+- Chinese and Japanese break between the signs, but not before a full stop. Thai needs U+200B between its words.
 
 ## How it is drawn
 
@@ -127,7 +192,7 @@ at every size and nothing is made anew when they grow. A menu over two panels,
 
 - Write on more than one line in a field.
 - Change the size of a `pane` by its corner.
-- Text from right to left, and signs that join, as in Arabic.
+- Signs that change places or join in other ways than Arabic, as in Hindi and Khmer.
 
 `tools/screen_test.sh` looks at what it draws, natively and in a page. `examples/menu` has
 the menus of a whole game, and `examples/harbours` is a small strategy game with the rest.
