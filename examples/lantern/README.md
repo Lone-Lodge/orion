@@ -3,7 +3,7 @@
 A small wanderer with a lamp in a wood, with a cave under it. All of it is in the plane:
 [`flat`](../../orbs/flat) draws it, [`shine`](../../orbs/shine) lights it, [`tiles`](../../orbs/tiles) is the ground
 and who runs there, and [`physics`](../../orbs/physics) moves crates, lamps and the bridge. There is no
-picture file: `lantern.or` paints every picture when it starts.
+picture file: the kit [`lampwood`](../../kits/lampwood) paints every picture when it starts.
 
 ```sh
 orbit run examples/lantern/lantern.or                # in a window

@@ -38,9 +38,10 @@ and the smoke suite runs.
 ```sh
 orbit run hello.or      # compile, link, run
 orbit build hello.or    # leaves ./hello beside the source
-orbit new myapp         # a project; run / build / test work inside it
-orbit phone hello.or    # a game on a phone on the same wifi: scan the code it shows
-orbit launch            # the same from a window, with your projects as cards
+orbit new mygame        # an empty game; `orbit new mygame 3d` or `2d` has somebody to steer
+cd mygame && orbit run
+orbit phone             # the same on a phone on the same wifi: scan the code it shows
+orbit launch            # and from a window, with your projects as cards
 ```
 
 No project file, no output path to name, no clang line to write.

@@ -46,6 +46,8 @@ way. E takes and lets go, F throws. The mouse turns the view while it is pressed
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
   [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
+- **`go_by(edit a, t.hands, t.step)`** is the same for a game made with [`engine`](../engine), which has
+  read the keys already. Give the engine `figure_actions()`, and see [`templates/3d`](../../templates/3d).
 - **Actions of your own** go after those of the figure, and `go_on` says when they are wanted:
 
 ```orion
