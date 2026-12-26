@@ -517,7 +517,29 @@ function screenCard(device, adapter, canvas, canWait, write) {
     return group.made;
   };
 
-  const shows = () => context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
+  // A screen that can shows light stronger than white, as many times as PEAK, when a picture has asked for it.
+  const PEAK = 3, dazzles = globalThis.matchMedia?.('(dynamic-range: high)') ?? { matches: false };
+  let asked = false, bright = false;
+  const shows = () => context.configure({ device, format: bright ? LIGHT : FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque', toneMapping: { mode: bright ? 'extended' : 'standard' } });
+  // The picture before asked, so that all of this one is drawn on the same sort of screen.
+  const brighten = () => {
+    if ((asked && dazzles.matches) !== bright) {
+      bright = !bright;
+      if (context) shows();
+      if (bright && context && context.getConfiguration?.().toneMapping?.mode !== 'extended') {
+        bright = false;
+        shows();
+      }
+      pictureEnd(screen);
+      screen = pictureOf(screen.width, screen.height, bright ? LIGHT : FORMAT);
+    }
+    asked = false;
+  };
+  // How bright a pixel of light is as a byte: 16 bits with an exponent in five of them.
+  const byteOf = (half) => {
+    const over = half >> 10 & 31, value = over ? 2 ** (over - 25) * (1024 + (half & 1023)) : 0;
+    return half & 32768 ? 0 : Math.min(Math.round(value * 255), 255);
+  };
 
   screen = pictureOf(1, 1);
   return {
@@ -535,8 +557,9 @@ function screenCard(device, adapter, canvas, canWait, write) {
     begin(width, height) {
       if (screen.width !== width || screen.height !== height) {
         pictureEnd(screen);
-        screen = pictureOf(width, height);
+        screen = pictureOf(width, height, bright ? LIGHT : FORMAT);
       }
+      brighten();
       target = 0;
       part = null;
       clear = [0, 0, 0, 1];
@@ -612,6 +635,10 @@ function screenCard(device, adapter, canvas, canWait, write) {
       if (pixels) device.queue.writeTexture({ texture: it.texture }, pixels, { bytesPerRow: width * 4 }, [width, height]);
       return keep(it);
     },
+    peak() {
+      asked = true;
+      return bright ? PEAK : 1;
+    },
     lightPicture(width, height) { return this.picture(width, height, null, LIGHT); },
     takes: (format) => (!LAYERS[format][1] || device.features.has(LAYERS[format][1]) ? 1 : 0),
     layers(format, width, height, layers, levels) {
@@ -634,7 +661,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
     },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
-      const it = thing(id), row = Math.ceil(it.width * 4 / 256) * 256;
+      const it = thing(id), light = it.format === LIGHT, row = Math.ceil(it.width * (light ? 8 : 4) / 256) * 256;
       target = passTarget;
       if (clear && !id) passBegin();
       passEnd();
@@ -646,8 +673,10 @@ function screenCard(device, adapter, canvas, canWait, write) {
       await copy.mapAsync(GPUMapMode.READ);
       const from = new Uint8Array(copy.getMappedRange());
       const out = picture ? new Uint8Array(bytes) : from.slice();
-      if (picture) for (let y = 0; y < it.height; y++) out.set(from.subarray(y * row, y * row + it.width * 4), y * it.width * 4);
+      if (light) for (let y = 0; y < it.height; y++) out.set(new Uint16Array(from.buffer, y * row, it.width * 4).map(byteOf), y * it.width * 4);
+      else if (picture) for (let y = 0; y < it.height; y++) out.set(from.subarray(y * row, y * row + it.width * 4), y * it.width * 4);
       copy.destroy();
+      if (!id && !context) brighten();   // without a window this is where a picture ends
       return out;
     },
     // `how` is LOOK_DEEP and the others of runtime/screen.h.
@@ -668,7 +697,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
       });
       // One that went wrong is made once more when it is used, and then the page says why.
       it.pipeline = (format) => (it.refused[format] ? null : it.made[format] ||= device.createRenderPipeline(plan(format)));
-      for (const format of how & 8 ? [LIGHT] : how & 16 ? [FORMAT] : [FORMAT, LIGHT]) begin(it, format, () => device.createRenderPipelineAsync(plan(format)));
+      for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : [FORMAT, LIGHT]) begin(it, format, () => device.createRenderPipelineAsync(plan(format)));
       return keep(it);
     },
     work(turns) {
@@ -1147,6 +1176,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       return 0;
     },
     card_takes: (format) => card.takes(format),
+    card_peak: () => card.peak(),
     card_layers: (format, width, height, layers, levels) => {
       const id = card.layers(format, width, height, layers, levels);
       if (typeof id !== 'string') return id;

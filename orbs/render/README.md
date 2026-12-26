@@ -88,6 +88,8 @@ define main():
   the usual, light that bounces and mirrors of what is in the picture. `by_device()` is `middle` on a telephone and `full` on
   others, and goes down where that is what makes it too slow. Any switch can be another: `Effort{..simple(), glow: true}`.
   `use_effort` changes it while the game goes on. What is switched off is neither made nor given room on the card.
+- **On an HDR screen sun, fire and lamps are stronger than white**, up to three times, and the rest is as on any other.
+  It is `dazzles` in the effort: on in `full`, and it costs nothing where the screen cannot. In a page only, so far.
 
   | on a telephone, `examples/apples` | `simple` | `middle` | `full` |
   |---|---|---|---|
