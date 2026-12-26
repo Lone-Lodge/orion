@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`mods` orb** - a player puts a folder or a .zip beside the game, or drops it on the page, and it changes settings,
+  words, looks, sounds, models and rules. In an order the player picks, each with a switch, and told in plain words when
+  two do not agree or one is broken. A mod is only read: it reaches no file, no net and nothing of the machine.
+  `examples/magic` has four.
+- **`laid_over` in `config`** - one text over another that says only what differs. Faults are told with the name of the file
+  they stand in.
+- **`files_in`, `folder_beside`, `given_files` in `assets`**, and **`read_zip` in `ship`**.
 - **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
   each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
   by itself. `play(..., settings: made)` opens the window it asks for.
@@ -448,6 +455,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`ability`** - rules that set each other off more and more no longer fill the memory, and no number in a book is too large to
+  count with.
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them
   before it draws fewer pixels, and does not keep fewer where that made nothing faster.
