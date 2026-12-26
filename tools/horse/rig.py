@@ -110,6 +110,18 @@ class Rig:
             wt[a:b, 0] *= 1 + (by - 1) * .35
         return line, out, wt, short - 1
 
+    def core(self, v):
+        """How far places are from what lies under all muscles, when each goes with a corner of `v`."""
+        h, trunks = self.h, trunk_bones(self.h, v)
+
+        def far(p, at, how):
+            # Where the trunk is here: the same place on it before it moved.
+            back = np.zeros_like(p)
+            for b in np.flatnonzero(trunks.any(0)):
+                back += trunks[:, b, None] * ((p - at[b]) @ how[b] + h.rest[b])
+            return trunk(back)
+        return far
+
     @property
     def rest_long(self):
         if not hasattr(self, "_long"):
@@ -202,7 +214,8 @@ def learn(rig, v, n, share, A, soft, many=130, keep=6, seed=3):
     r = np.random.default_rng(seed)
     M = len(rig.m)
     names = [h.parts[m][0] for m in rig.m]
-    still = h.far(v)
+    core = rig.core(v)
+    still = h.far(v, start=core(v, h.rest, np.tile(np.eye(3), (len(h.names), 1, 1))))
     rest = np.tile(np.eye(3), (len(h.names), 1, 1))
     full = np.zeros((len(v), 2 * M))
     # How tight: one after the other on a horse that stands, the left and the right at once.
@@ -210,21 +223,16 @@ def learn(rig, v, n, share, A, soft, many=130, keep=6, seed=3):
         k = names.index(names[j][:-2] + "_r")
         tight = np.zeros(M); tight[[j, k]] = 1
         line, out, wt, _ = rig.shape(h.rest, rest, tight)
-        y = np.clip(still - h.far(v, line=line, out=out, wt=wt), -.05, .05)
+        y = np.clip(still - h.far(v, line=line, out=out, wt=wt, start=core(v, h.rest, rest)), -.05, .05)
         left = np.clip(.5 + v[:, 0] / .04, 0, 1)
         full[:, M + j], full[:, M + k] = y * left, y * (1 - left)
     # How short: held by chance.
-    trunks = trunk_bones(h, v)
     X, Y = [], []
     for i in range(many):
         at, how = rig.held(rig.by_chance(r))
         line, out, wt, short = rig.shape(at, how, np.zeros(M))
         p = rig.carried(v, share, at, how)
-        # Where the trunk is here: the same place on it before it moved.
-        back = np.zeros_like(p)
-        for b in np.flatnonzero(trunks.any(0)):
-            back += trunks[:, b, None] * ((p - at[b]) @ how[b] + h.rest[b])
-        d = h.far(p, start=trunk(back), line=line, out=out, wt=wt) - still
+        d = h.far(p, start=core(p, at, how), line=line, out=out, wt=wt) - still
         # Skin is drawn tight over what is under it, and does not go into folds.
         Y.append((even(A, np.clip(-d, -.04, .04), 8) * soft).astype("f4"))
         X.append(short)

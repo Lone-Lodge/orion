@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
+  the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
+- **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
+  spruce of a quarter of a million triangles is five thousand from a hundred metres.
 - **`vfx` takes effects as text** - parts, blows and lamps in a few words each, changed with `learn` while they go on. A mote
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
   lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
@@ -28,6 +32,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `examples/grip` is a pad to try it all on.
 - **`window`** reads pads on Linux and Mac too, and DualSense and DualShock as they are on Windows. Fingers on a Windows screen
   come one by one. `turn` tells how a pad or a telephone is turned, and `steer` aims with it.
+- **`brawn` kit** - a person of 46 muscles a side in any pose of `motion`, whose muscles work out from the pose and from what is lifted
+  what they have to do. `examples/brawn` lifts, squats and runs, and `tools/brawn` lays the muscles under the skin of any body.
 - **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
   way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
@@ -39,6 +45,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `want` in `assets` or for `stream`, alike in a window and in a page.
 - **`texels` orb** - pictures packed on the card, BC7 and BC5 or ASTC and EAC. It was a part of `material`.
 - **`open_jpg` and `jpg_rows`** in `jpg` - a picture read a few rows at a time.
+- **`extras` orb** - crowds of people from Blender in clothes that can be mixed. The card works out their movements, in five
+  finenesses by distance: 7,500 people take 10 ms a picture in a page. `examples/bustle` is a market day.
+- **Something to do in `throng`** - `Spot`s say what can be done at a place, and people find a free one, go there and do it.
+- **`villagers` kit** - men and women of a medieval town, no two alike.
 - **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
   than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
   anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.
@@ -163,6 +173,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
 - **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
   and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
+- **They kneel, sit, talk, greet, drink and sell when told** - `act` in `adventure`, 19 recordings in `mimic`. `act_at`
+  sits down on the very seat one points at.
+- **Jumps and landings are recordings** - two feet up from standing, a long step out of a run, and down into the knees.
+- **`ride` puts a rider on any horse** - up by the mane and the stirrup, and a seat for walk, trot, canter and gallop:
+  `gets_on`, `rides_on`, `gets_off`.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`actor` in `kits/`** - a man made by hand for film: Einar, by Blender Studio (CC-BY). Skin with pores and wrinkles that
