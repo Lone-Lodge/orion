@@ -17,7 +17,7 @@ enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK };
 
 @interface OrionThing : NSObject
 @property int kind;
-@property NSUInteger bytes;
+@property NSUInteger bytes, from; /* from: of a part, where in the buffer of another it begins */
 @property(strong) id<MTLBuffer> buffer;
 @property(strong) id<MTLTexture> picture, depth;
 /* A look, and the same on a picture of light, made out of `how_made` when it is needed. */
@@ -167,6 +167,17 @@ i64 gpu_room(i64 bytes) {
     }
 }
 
+i64 gpu_share(i64 whole, i64 from, i64 bytes) {
+    @autoreleasepool {
+        OrionThing *t = [OrionThing new];
+        t.kind = THING_BUFFER;
+        t.bytes = (NSUInteger)bytes;
+        t.from = (NSUInteger)from;
+        t.buffer = thing_at(whole).buffer;
+        return keep(t);
+    }
+}
+
 i64 gpu_buffer_set(i64 id, const void *list) {
     @autoreleasepool {
         OrionThing *t = thing_at(id);
@@ -183,7 +194,7 @@ i64 gpu_buffer_part(i64 which, i64 at, const void *list) {
         OrionGift *g = lend_list(list);
         pass_end();
         id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
-        [copy copyFromBuffer:g.buffer sourceOffset:g.from toBuffer:thing_at(which).buffer destinationOffset:(NSUInteger)at size:g.bytes];
+        [copy copyFromBuffer:g.buffer sourceOffset:g.from toBuffer:thing_at(which).buffer destinationOffset:thing_at(which).from + (NSUInteger)at size:g.bytes];
         [copy endEncoding];
         return 0;
     }
@@ -193,7 +204,7 @@ i64 gpu_buffer_get(i64 id, void *list) {
     @autoreleasepool {
         OrionThing *t = thing_at(id);
         send(1);
-        memcpy((void *)list_items(list), t.buffer.contents, MIN(list_bytes(list), t.bytes));
+        memcpy((void *)list_items(list), (char *)t.buffer.contents + t.from, MIN(list_bytes(list), t.bytes));
         return 0;
     }
 }
@@ -406,6 +417,7 @@ i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) {
         if (id >= 0) {
             OrionThing *t = thing_at(id);
             g.buffer = t.buffer;
+            g.from = t.from;
             g.picture = t.picture;
         }
         g.count = (uint32_t)count;
@@ -493,7 +505,7 @@ i64 gpu_draw(i64 look, i64 corners, i64 items) {
 
 i64 gpu_draw_counted(i64 look, i64 counted) {
     draw_ready(look);
-    [pass drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:thing_at(counted).buffer indirectBufferOffset:0];
+    [pass drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:thing_at(counted).buffer indirectBufferOffset:thing_at(counted).from];
     return 0;
 }
 
@@ -512,7 +524,7 @@ static void run(i64 work, i64 turns, i64 counted) {
             else if (gifts[i]) [counting setBuffer:gifts[i].buffer offset:gifts[i].from atIndex:i];
         }
         MTLSize group = MTLSizeMake(64, 1, 1);
-        if (turns < 0) [counting dispatchThreadgroupsWithIndirectBuffer:thing_at(counted).buffer indirectBufferOffset:0 threadsPerThreadgroup:group];
+        if (turns < 0) [counting dispatchThreadgroupsWithIndirectBuffer:thing_at(counted).buffer indirectBufferOffset:thing_at(counted).from threadsPerThreadgroup:group];
         else [counting dispatchThreadgroups:MTLSizeMake((NSUInteger)(turns + 63) / 64, 1, 1) threadsPerThreadgroup:group];
         [counting endEncoding];
         gifts_done();

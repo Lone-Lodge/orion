@@ -678,6 +678,8 @@ function screenCard(device, adapter, canvas, canWait, write) {
       const bytes = Math.max(size, 256), at = rested.findIndex((it) => it.buffer.size === bytes);
       return keep(at < 0 ? { kind: 1, number: ++numbers, buffer: bufferOf(bytes), bytes } : { ...rested.splice(at, 1)[0], bytes });
     },
+    // A list that lies in a part of another, for the card to write and read.
+    share: (whole, offset, bytes) => keep({ kind: 1, number: things[whole].number, buffer: things[whole].buffer, offset, bytes, borrowed: true }),
     bufferSet(id, items) {
       const it = things[id], bytes = items.length || 256;
       if (it.given === sends) send();   // what is written down already reads the old ones
@@ -691,7 +693,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
     },
     bufferPart(id, at, items) {
       if (things[id].given === sends) send();
-      put(things[id].buffer, at, items);
+      put(things[id].buffer, (things[id].offset || 0) + at, items);
     },
     picture(width, height, pixels, format = FORMAT) {
       const most = device.limits.maxTextureDimension2D;
@@ -733,7 +735,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
       const picture = it.kind === 2, size = picture ? row * it.height : Math.min(bytes, it.bytes);
       const copy = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
       if (picture) commands().copyTextureToBuffer({ texture: it.texture }, { buffer: copy, bytesPerRow: row }, [it.width, it.height]);
-      else commands().copyBufferToBuffer(it.buffer, 0, copy, 0, size);
+      else commands().copyBufferToBuffer(it.buffer, it.offset || 0, copy, 0, size);
       send();
       await copy.mapAsync(GPUMapMode.READ);
       const from = new Uint8Array(copy.getMappedRange());
@@ -837,7 +839,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
       order.draws++;
       tally.drawn(things[look].name, thing(target), 0);
       things[counted].given = sends;
-      pass.drawIndirect(things[counted].buffer, 0);
+      pass.drawIndirect(things[counted].buffer, things[counted].offset || 0);
     },
     // A start may wait for the card: then what is heavy is left to `rest`, and the answer is 1.
     run(work, turns, mayWait) {
@@ -855,13 +857,13 @@ function screenCard(device, adapter, canvas, canWait, write) {
       tally.run(it.name, 0);
       countWith(it, giftsSet(it), 0);
       things[counted].given = sends;
-      counting.dispatchWorkgroupsIndirect(things[counted].buffer, 0);
+      counting.dispatchWorkgroupsIndirect(things[counted].buffer, things[counted].offset || 0);
     },
     forget(id) {
       const it = things[id];
       if (!it) return;
       if (passTarget === id) passEnd();
-      if (it.kind === 1) rested.push(it);
+      if (it.kind === 1 && !it.borrowed) rested.push(it);
       if (it.kind === 2) pictureEnd(it);
       things[id] = null;
     },
@@ -1244,6 +1246,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_lend: (at, n) => card.lend(bytes(at, n)),
     card_buffer: (at, n) => card.buffer(bytes(at, n)),
     card_room: (n) => card.room(n),
+    card_share: (whole, from, bytes) => card.share(whole, from, bytes),
     card_buffer_set: (id, at, n) => card.bufferSet(id, bytes(at, n)),
     card_buffer_part: (id, from, at, n) => card.bufferPart(id, from, bytes(at, n)),
     card_read: canWait ? new WebAssembly.Suspending(read) : () => {
