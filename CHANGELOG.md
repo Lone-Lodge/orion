@@ -509,6 +509,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
+  anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
+  a seventh smaller.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
