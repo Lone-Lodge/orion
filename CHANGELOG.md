@@ -22,9 +22,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`"island"`, a line of `terrain`** - a ring with open sea far out from it, and the land inside left as it was.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
   and the cave rings by its own size.
-- **`examples/embers`** - the winter fire: a ride through a dense wood in the mist to a market town at dusk, where one gets off
-  and lights the fire. With it `kits/vale`, a valley with a path, and `kits/saddled`, a horse with saddle and bridle.
-- **`gathers` in `throng`** - something begins, as a dance: those near who can come to it.
 - **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
   way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
 - **`steam` orb** - the Steam on the player's computer: friends, rooms and invitations, play through Steam's own net without
@@ -645,6 +642,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`list of Part<Around<g>>`** - types inside types may end together, as in `>>`.
+- **`contains` reads past a zero byte** - it stopped there, and `index_of` did not.
+- **A name at the top of a file is worked out once** - `book = read_book(embed "x.rules")` was read anew each time the name
+  was used. What a function with a loop in it answers is now kept from the first time.
 - **`flex` in `flesh`** - a tight muscle no longer flings its flesh away when pictures are fewer than about forty a second.
 - **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
   when one of them lies in the other.
