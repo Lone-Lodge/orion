@@ -1,0 +1,579 @@
+# oldwood - an old spruce forest. Every tree, plant, log and stone was measured from a real one, and
+# each leaf and needle is a shape of its own.
+#
+#   Oldwood  oldwood  load_more            brings it in
+#   wood_round                             what stands around the eye, for `draw_scene`
+#   stand  Lying  lying  wood_floor          what one places by hand, and the ground itself
+#   on_slope  wood_light  wood_fog
+#
+#   edit w = oldwood()
+#   draw_scene(edit r, v, wood_round(edit w, v.eye.from, v.time, high_at, open_at))
+#
+# `high_at(x, z)` is how high the ground is and `open_at(x, z)` how open the forest is there: 0 is
+# dense, 0.5 has no trees but bushes, and from 1 nothing grows. See README.md.
+
+use detail
+use gpu
+use material
+use math
+use render
+use shape
+
+# --- What was measured ---
+
+# The shapes of wood.bin by their names. `on` of a corner is a place in a picture: x has the number of the
+# picture before the point, and y is 2 more for a leaf and 4 more for a needle.
+type Wood: names: list of text, shapes: list of Mesh
+
+define little(b: text, at: number, count: number) -> number:
+    edit out = 0
+    loop i in 0 until count: out = out | byte_at(b, at + i) << i * 8
+    out
+
+define real_of(bits: number) -> f32:
+    power = bits >> 23 & 255
+    if power is 0: return 0
+    size = (bits & 8388607 | 8388608) * pow(2, power - 150)
+    if bits >> 31 is 1 then 0 - size else size
+
+define signed(x: number) -> f32: (if x > 127 then x - 256 else x) / 127
+
+# Leaves are lit from behind too, and needles are too narrow for bumps.
+define sheet_kind(sheet: number) -> f32:
+    if sheet is 2 or sheet is 6 or sheet is 8 or sheet is 10 then 4 else if sheet >= 11 and sheet <= 17 then 2 else 0
+
+# All of one kind of number lie together in the file, and each is how far it is from the one before, so
+# that they take little room once packed. `at` goes on past them.
+define steps_in(b: text, edit at: number, count: number) -> list of number:
+    start = at
+    at += count * 2
+    edit sum = 0
+    loop i in 0 until count:
+        n = byte_at(b, start + i) | byte_at(b, start + count + i) << 8
+        sum = (sum + (if n & 1 is 1 then 0 - (n + 1) // 2 else n // 2) + 65536) & 65535
+        collect sum
+
+define small_steps_in(b: text, edit at: number, count: number) -> list of f32:
+    start = at
+    at += count
+    edit sum = 0
+    loop i in 0 until count:
+        sum = (sum + byte_at(b, start + i)) & 255
+        collect signed(sum)
+
+define wood_in(b: text) -> Wood:
+    edit w = Wood{names: [], shapes: []}
+    edit at = 8
+    loop _n in 0 until little(b, 4, 4):
+        edit long = 0
+        loop:
+            if long >= 16 or byte_at(b, at + long) is 0: break
+            long += 1
+        w.names = append(w.names, text_of(bytes_part(b, at, at + long)))
+        corners = little(b, at + 16, 4)
+        faces = little(b, at + 20, 4)
+        needles = little(b, at + 24, 4)
+        r = loop k in 0 until 8: collect real_of(little(b, at + 28 + k * 4, 4))
+        at += 60
+        edit m = Mesh{corners: [], faces: []}
+        places = places_in(b, edit at, corners, r)
+        u = steps_in(b, edit at, corners)
+        v = steps_in(b, edit at, corners)
+        x = small_steps_in(b, edit at, corners)
+        y = small_steps_in(b, edit at, corners)
+        z = small_steps_in(b, edit at, corners)
+        loop i, p in places:
+            sheet = byte_at(b, at + i)
+            m.corners = append(m.corners, Corner{at: p, facing: vec3(x[i], y[i], z[i]), on: vec2(sheet + u[i] / 65536, sheet_kind(sheet) + v[i] / 65536)})
+        at += corners
+        # A triangle says how many before the next new corner each of its own is, 0 for the new one.
+        edit next = 0
+        edit last: list of u32 = []
+        loop i in 0 until faces * 3:
+            back = byte_at(b, at + i) | byte_at(b, at + faces * 3 + i) << 8
+            last = append(last, (next - back) as u32)
+            if back is 0: next += 1
+        loop i in 0 until faces: m.faces = append(m.faces, Face{a: last[i * 3], b: last[i * 3 + 1], c: last[i * 3 + 2]})
+        at += faces * 6
+        feet = places_in(b, edit at, needles, r)
+        loop i, foot in feet: add_needle(edit m, b, at + i, needles, foot, r)
+        at += needles * 11
+        w.shapes = append(w.shapes, m)
+    w
+
+define places_in(b: text, edit at: number, count: number, r: list of f32) -> list of Vec3:
+    x = steps_in(b, edit at, count)
+    y = steps_in(b, edit at, count)
+    z = steps_in(b, edit at, count)
+    loop i in 0 until count: collect vec3(r[0] + x[i] / 65535 * r[3], r[1] + y[i] / 65535 * r[4], r[2] + z[i] / 65535 * r[5])
+
+# A needle is two triangles: from its foot over its two sides to its tip. The bytes of it lie `apart`.
+define add_needle(edit m: Mesh, b: text, at: number, apart: number, foot: Vec3, r: list of f32):
+    byte = loop k in 0 until 11: collect byte_at(b, at + k * apart)
+    way = scale(vec3(signed(byte[0]), signed(byte[1]), signed(byte[2])), r[6])
+    ahead = norm(way)
+    right = norm(cross(ahead, if abs(ahead.y) < 0.9 then vec3(0, 1, 0) else vec3(1, 0, 0)))
+    turned = byte[3] / 256 * 6.2831853
+    side = scale(add(scale(right, cos(turned)), scale(cross(ahead, right), sin(turned))), byte[4] / 255 * r[7])
+    facing = vec3(signed(byte[5]), signed(byte[6]), signed(byte[7]))
+    on = vec2(byte[8] + byte[9] / 256, sheet_kind(byte[8]) + byte[10] / 256)
+    middle = add(foot, scale(way, 0.5))
+    first = length(m.corners)
+    loop p in [foot, add(middle, side), add(foot, way), sub(middle, side)]: m.corners = append(m.corners, Corner{at: p, facing: facing, on: on})
+    m.faces = append(m.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 3) as u32})
+    m.faces = append(m.faces, Face{a: (first + 1) as u32, b: (first + 2) as u32, c: (first + 3) as u32})
+
+define shape_of(w: Wood, name: text) -> Mesh:
+    loop i, n in w.names:
+        if n is name: return w.shapes[i]
+    require has(w.names, name)
+    new_mesh()
+
+# --- Chance ---
+
+define luck(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+define either(i: number, turn: number) -> f32: luck(i, turn) * 2 - 1
+
+define turned_by(i: number, turn: number) -> Quat: quat_about(vec3(0, 1, 0), luck(i, turn) * 6.2831853)
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# --- Put together ---
+
+# `m` laid in `all`, each corner lifted by what the ground is there.
+define lay(edit all: Mesh, m: Mesh, at: Vec3, turned: Quat, size: f32):
+    first = length(all.corners)
+    loop c in m.corners: all.corners = append(all.corners, Corner{..c, at: add(at, turn(turned, scale(c.at, size))), facing: turn(turned, c.facing)})
+    loop f in m.faces: all.faces = append(all.faces, Face{a: f.a + first as u32, b: f.b + first as u32, c: f.c + first as u32})
+
+type Sown: name: text, many: number, small: f32, large: f32, out: f32, lean: f32
+
+define sown(name: text, many: number, small: f32, large: f32, out: f32 = 1, lean: f32 = 0.2) -> Sown:
+    Sown{name: name, many: many, small: small, large: large, out: out, lean: lean}
+
+# What grows together, a metre or so across.
+define clump(w: Wood, seed: number, kinds: list of Sown) -> Mesh:
+    edit all = new_mesh()
+    loop k, s in kinds:
+        m = shape_of(w, s.name)
+        loop j in 0 until s.many:
+            i = seed * 100000 + k * 1000 + j
+            far = sqrt(luck(i, 1)) * s.out
+            way = luck(i, 2) * 6.2831853
+            lean = quat_about(norm(vec3(either(i, 5), 0, either(i, 6))), s.lean * luck(i, 7))
+            size = s.small + (s.large - s.small) * luck(i, 3)
+            lay(edit all, m, vec3(cos(way) * far, -0.01, sin(way) * far), quat_times(lean, turned_by(i, 4)), size * (1.15 - 0.35 * far / max(s.out, 0.1)))
+    all
+
+# --- How it looks ---
+
+type Blown: way: Vec3, time: f32
+
+define moved(place: Vec3, up: f32, b: Blown) -> Vec3:
+    gust = 0.6 + 0.4 * sin(place.x * 0.17 + place.z * 0.11 - b.time * 0.8)
+    much = min(up * up, 1) * 0.035 * gust + max(up - 1, 0) * 0.004 * gust
+    shake = sin(b.time * 2.3 + place.x * 2.1 + place.z * 1.7) + 0.5 * sin(b.time * 5.1 + place.x * 7 + place.y * 5)
+    add(scale(b.way, much * (0.5 + 0.5 * shake)), vec3(0, much * 0.3 * shake, 0))
+
+public define stand_plant(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
+    at = items[to_whole(parts[item].item)].at
+    s = stand_cut(corner, item, corners, faces, items, parts, air)
+    if air.mist < 0: return s
+    put_at(s, add(s.place, moved(s.place, s.place.y - at.y, blown)), air)
+
+public define stand_tree(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
+    at = items[to_whole(parts[item].item)].at
+    s = stand_cut(corner, item, corners, faces, items, parts, air)
+    if air.mist < 0 or s.on.y < 2: return s
+    put_at(s, add(s.place, scale(moved(s.place, s.place.y - at.y, blown), 0.6)), air)
+
+# The same, and where the wind had them in the picture before.
+define plant_gone(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown, blown_before: Blown) -> Surface:
+    gone_from(stand_plant(corner, item, corners, faces, items, parts, air, blown), stand_plant(corner, item, corners, faces, items, parts, air, blown_before))
+
+define tree_gone(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown, blown_before: Blown) -> Surface:
+    gone_from(stand_tree(corner, item, corners, faces, items, parts, air, blown), stand_tree(corner, item, corners, faces, items, parts, air, blown_before))
+
+define put_at(s: Surface, place: Vec3, air: Air) -> Surface:
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{..s, at: at, place: place, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w)}
+
+define right_of(p: Vec3) -> Vec3: vec3(change_across(p.x), change_across(p.y), change_across(p.z))
+define down_of(p: Vec3) -> Vec3: vec3(change_down(p.x), change_down(p.y), change_down(p.z))
+
+# What shines through a leaf from behind.
+define through_leaf(place: Vec3, colour: Vec3, air: Air, near_shade: Picture, far_shade: Picture) -> Vec3:
+    toward = max(dot(norm(sub(place, air.eye)), air.sun), 0)
+    sun = sun_at(place, air.sun, air, near_shade, far_shade)
+    ahead = if air.mist < 0 then 0.25 else 0.2 + 0.7 * toward * toward
+    scale(times(times(colour, vec3(1.3, 1.25, 0.5)), air.sunlight), sun * ahead)
+
+define paint_wood(s: Surface, air: Air, tints: Layers, bumps: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    sheet = to_whole(floor(s.on.x))
+    needle = s.on.y >= 4
+    leaf = s.on.y >= 2
+    on = vec2(s.on.x - floor(s.on.x), s.on.y - (if needle then 4 else if leaf then 2 else 0))
+    across = vec2(change_across(s.on.x), change_across(s.on.y))
+    down = vec2(change_down(s.on.x), change_down(s.on.y))
+    tint = spread_at(tints, sheet, on, across, down)
+    edit facing = norm(s.facing)
+    back = norm(sub(air.eye, s.place))
+    if leaf and not needle and dot(facing, back) < 0: facing = scale(facing, -1)
+    if not needle:
+        b = spread_at(bumps, sheet, on, across, down)
+        pr = right_of(s.place)
+        pd = down_of(s.place)
+        turns = across.x * down.y - across.y * down.x
+        if abs(turns) > 0.00000000001:
+            along = scale(sub(scale(pr, down.y), scale(pd, across.y)), 1 / turns)
+            up = scale(sub(scale(pd, across.x), scale(pr, down.x)), 1 / turns)
+            lx = b.x * 2 - 1
+            ly = b.y * 2 - 1
+            facing = norm(add(facing, add(scale(norm(along), lx * 1.2), scale(norm(up), 0 - ly * 1.2))))
+    # The colour of a copy is for its leaves. Bark and stone only get lighter or darker.
+    edit colour = if leaf then times(vec3(tint.x, tint.y, tint.z), s.paint) else scale(vec3(tint.x, tint.y, tint.z), 0.7 + 0.6 * s.paint.y)
+    # Some of the flowers are red.
+    if sheet is 16 and tint.z > tint.y * 1.5: colour = vec3(tint.x * 1.5, tint.y * 0.1, tint.z * 0.1)
+    # Little light gets in under leaves, or in to the stem of a tree.
+    inside = if needle then 0.3 + 0.7 * soft(0.1, 2.2, sqrt(s.own.x * s.own.x + s.own.z * s.own.z)) else if leaf then 0.42 + 0.58 * soft(0.02, 0.36, s.own.y) else 1
+    colour = scale(colour, inside)
+    # A wet glint on a leaf smaller than a pixel would only flicker.
+    edit rough = clamp(tint.w, if leaf then 0.6 else 0.45, 1)
+    if not leaf:
+        # Moss on what lies still, where it faces up.
+        moss = soft(0.5, 0.85, facing.y * 0.55 + noise(scale(s.place, 2.3)) * 0.75 - (if sheet <= 5 then s.own.y * 0.12 else 0))
+        near = vec2(s.place.x * 1.9, s.place.z * 1.9 + s.place.y * 1.2)
+        m = spread_at(tints, 27, near, vec2(change_across(near.x), change_across(near.y)), vec2(change_down(near.x), change_down(near.y)))
+        deep = 0.35 + 3.2 * m.y
+        colour = mix(colour, scale(vec3(m.x * 0.33, m.y * 0.46, m.z * 0.36), min(deep, 1.6)), moss * 0.85)
+        lump = spread_at(bumps, 27, near, vec2(change_across(near.x), change_across(near.y)), vec2(change_down(near.x), change_down(near.y)))
+        facing = norm(add(facing, scale(vec3(lump.x * 2 - 1, 0, 1 - lump.y * 2), moss * 1.5)))
+        rough = rough + (0.95 - rough) * moss
+    k = Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}
+    light = lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    all = if leaf then add(light, scale(through_leaf(s.place, colour, air, near_shade, far_shade), if needle then 0.4 else 1)) else light
+    finished(all, s.place, air)
+
+define paint_ground(s: Surface, air: Air, tints: Layers, bumps: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    on = vec2(p.x * 0.45, p.z * 0.45)
+    across = vec2(change_across(on.x), change_across(on.y))
+    down = vec2(change_down(on.x), change_down(on.y))
+    litter = spread_at(tints, 26, on, across, down)
+    l = spread_at(bumps, 26, on, across, down)
+    two = vec2(p.x * 0.8 + 0.3, p.z * 0.8)
+    a2 = vec2(change_across(two.x), change_across(two.y))
+    d2 = vec2(change_down(two.x), change_down(two.y))
+    moss = spread_at(tints, 27, two, a2, d2)
+    m = spread_at(bumps, 27, two, a2, d2)
+    large = noise(vec3(p.x * 0.5, 1, p.z * 0.5)) * 0.6 + noise(vec3(p.x * 1.9, 4, p.z * 1.9)) * 0.4
+    part = soft(0.36, 0.56, large + (moss.y - 0.15) * 0.5)
+    colour = mix(scale(vec3(litter.x, litter.y, litter.z), 0.5), vec3(moss.x * 0.34, moss.y * 0.52, moss.z * 0.34), part)
+    lean = mix(vec3(l.x * 2 - 1, 0, 1 - l.y * 2), vec3(m.x * 2 - 1, 0, 1 - m.y * 2), part)
+    k = Skin{colour: colour, facing: norm(add(norm(s.facing), scale(lean, 1.3))), rough: 0.95, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air)
+
+# --- What there is ---
+
+# One kind of thing: with all its pieces for those close by, and only the coarser of them for those
+# farther off, so that the card has fewer to choose among. `extra` are placed by hand.
+type Kind: name: text, near: Model, far: Model, extra: list of Copy
+
+# What grows on a square of the ground, a list for each kind.
+type Square: across: number, down: number, grows: list of list of Copy
+
+# How they are drawn: as they are seen, as they throw shadows and as they have moved.
+type Looks: seen: Look, deep: Look, went: Look
+
+# `trees` and `plants` in squares round the eye, and `shown` what the card has of them, sorted anew
+# when the eye has gone some way from `eye`.
+public type Oldwood: materials: Materials, trees: list of Kind, plants: list of Kind, tree_squares: list of Square, plant_squares: list of Square, shown: list of Copies, held: list of Given, eye: Vec3, wood: Wood, tree_looks: Looks, plant_looks: Looks, way: Vec3, left: number
+
+tree_kinds = ["fir_a", "fir_b", "fir_c", "pine_a", "young_a", "young_c"]
+plant_kinds = ["thicket", "flowers", "ferns", "moss", "sticks", "seedlings", "bushes", "red flowers"]
+
+# How far off a tree and a plant have all their pieces, and where the last ones stand.
+trees_near = 22
+plants_near = 7
+trees_far = 115
+plants_far = 46
+
+# So many metres the eye goes before all is sorted out anew.
+sorts_after = 3
+
+tree_step = 5.2
+plant_step = 0.95
+# So many steps to a square each way.
+trees_in = 4
+plants_in = 10
+
+fir_paint = Vec3{x: 0.46, y: 0.66, z: 0.42}
+young_paint = Vec3{x: 0.4, y: 0.6, z: 0.4}
+plant_paint = Vec3{x: 0.25, y: 0.42, z: 0.29}
+flower_paint = Vec3{x: 0.5, y: 0.75, z: 0.45}
+
+define plants_of(w: Wood, kind: number) -> Mesh:
+    kinds: list of Sown = choose kind:
+        0 then [sown("sprig_c", 15, 1.3, 2.1), sown("sprig_b", 22, 1.4, 2.4, 1.05), sown("sprig_a", 16, 1.4, 2.4, 1.1)]
+        1 then [sown("sprig_c", 8, 1.6, 2.4), sown("flower_a", 1, 0.8, 1.1), sown("flower_b", 2, 0.8, 1.1), sown("flower_c", 3, 0.9, 1.2), sown("herb_a", 8, 0.9, 1.3)]
+        2 then [sown("fern_a", 2, 1, 1.4, 0.6, 0.15), sown("fern_b", 2, 0.7, 1.1, 0.8, 0.15), sown("fern_c", 3, 0.8, 1.2, 0.9), sown("herb_b", 8, 0.8, 1.4), sown("grass_c", 7, 0.8, 1.3)]
+        3 then [sown("moss_a", 60, 1.6, 3), sown("moss_b", 60, 1.6, 3), sown("herb_c", 16, 0.7, 1.2), sown("herb_a", 9, 0.7, 1.1), sown("stick_b", 2, 0.5, 0.9, 0.8, 0.05), sown("grass_a", 8, 0.7, 1.1)]
+        4 then [sown("stick_a", 2, 0.6, 1, 0.8, 0.05), sown("stick_c", 3, 0.6, 1, 0.9, 0.05), sown("flake_a", 3, 0.7, 1.1, 1, 0.1), sown("flake_b", 2, 0.7, 1, 1, 0.1), sown("grass_b", 9, 0.8, 1.3), sown("sprig_a", 16, 1, 1.8)]
+        5 then [sown("small_a", 1, 0.8, 1, 0.1), sown("sprig_b", 12, 1.2, 2), sown("fern_c", 2, 0.8, 1.1, 0.8), sown("herb_b", 6, 0.8, 1.2)]
+        6 then [sown("tall_shrub_a", 1, 0.8, 1, 0.1), sown("tall_shrub_b", 1, 0.7, 0.9, 0.7), sown("small_c", 1, 1, 1.4, 1), sown("sprig_b", 14, 1.2, 2), sown("fern_c", 2, 0.8, 1.2, 0.9)]
+        _ then [sown("flower_a", 2, 0.8, 1, 0.3), sown("flower_b", 2, 0.8, 1, 0.35), sown("flower_c", 3, 0.9, 1.3, 0.45), sown("herb_a", 5, 0.9, 1.3, 0.45)]
+    clump(w, kind, kinds)
+
+# A pixel of a thousand is a thousandth of a metre for each metre away: what is always farther off than
+# `far` never asks for finer pieces than this.
+define kind_of(name: text, m: Mesh, far: f32) -> Kind:
+    d = crown_in_pieces(m)
+    Kind{name: name, near: fine_model(d), far: fine_model(for_afar(d, far * 0.0012)), extra: []}
+
+# The forest, with nothing in it yet: `load_more` brings in a part at a time until it says no, so that a
+# page can go on meanwhile. `side` is how many pixels wide its pictures are, 256 for a phone, and
+# `way` is how the wind goes.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define oldwood(side: number = 512, way: Vec3 = Vec3{x: 0.8, y: 0, z: 0.4}) -> Oldwood:
+    m = new_materials(side, photos_in(embed "sheets.bin"))
+    Oldwood{materials: m, trees: [], plants: [], tree_squares: [], plant_squares: [], shown: [], held: [], eye: vec3(0, 0, 0), wood: wood_in(embed "wood.bin"), way: way,
+        tree_looks: Looks{seen: own_form(shader_of(stand_tree), shader_of(paint_wood)), deep: own_depth(shader_of(stand_tree)), went: own_going(shader_of(tree_gone))},
+        plant_looks: Looks{seen: own_form(shader_of(stand_plant), shader_of(paint_wood)), deep: own_depth(shader_of(stand_plant)), went: own_going(shader_of(plant_gone))},
+        left: length(tree_kinds) + length(plant_kinds)}
+
+# Two files for each picture: its colours, and how it leans with how rough it is.
+define photos_in(b: text) -> list of Source:
+    edit at = 8
+    edit files: list of text = []
+    loop _n in 0 until little(b, 4, 4):
+        long = little(b, at, 4)
+        files = append(files, text_of(bytes_part(b, at + 4, at + 4 + long)))
+        at += 4 + long
+    loop i in 0 until length(files) // 2: collect photo("{i}", files[i * 2], files[i * 2 + 1], 1)
+
+# Brings in the next part, and answers whether there is more to come.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define load_more(edit w: Oldwood) -> truth:
+    if length(w.trees) < length(tree_kinds):
+        name = tree_kinds[length(w.trees)]
+        w.trees = append(w.trees, kind_of(name, shape_of(w.wood, name), trees_near))
+        return true
+    if length(w.plants) < length(plant_kinds):
+        n = length(w.plants)
+        w.plants = append(w.plants, kind_of(plant_kinds[n], plants_of(w.wood, n), plants_near))
+        return true
+    load_material(edit w.materials)
+
+# --- Where everything stands ---
+
+# Leans as the ground does there.
+# no example: takes a function - proven by examples/oldwood
+public define on_slope(c: Copy, high: function(f32, f32) -> f32) -> Copy:
+    x = c.at.x
+    z = c.at.z
+    up = norm(vec3(high(x - 0.6, z) - high(x + 0.6, z), 1.2, high(x, z - 0.6) - high(x, z + 0.6)))
+    axis = cross(vec3(0, 1, 0), up)
+    much = magnitude(axis)
+    if much < 0.0001: return c
+    Copy{..c, turned: quat_times(quat_about(scale(axis, 1 / much), atan2(much, up.y)), c.turned)}
+
+define a_copy(at: Vec3, i: number, size: f32, paint: Vec3, sink: f32) -> Copy:
+    tone = 0.85 + 0.3 * luck(i, 31)
+    Copy{at: add(at, vec3(0, 0 - sink * size, 0)), turned: turned_by(i, 32), size: vec3(size, size * (0.95 + 0.12 * luck(i, 33)), size), paint: scale(paint, tone)}
+
+# A number of its own for each place in a grid without end.
+define number_at(x: number, z: number) -> number: wrapped(x * 73856093 + z * 19349663) & 268435455
+
+define put_in(edit s: Square, kind: number, c: Copy):
+    s.grows[kind] = append(s.grows[kind], c)
+
+define trees_on(across: number, down: number, high: function(f32, f32) -> f32, open: function(f32, f32) -> f32) -> Square:
+    edit s = Square{across: across, down: down, grows: loop _k in tree_kinds: collect []}
+    loop n in 0 until trees_in * trees_in:
+        i = across * trees_in + n % trees_in
+        j = down * trees_in + n // trees_in
+        k = number_at(i, j)
+        x = (i + 0.1 + 0.8 * luck(k, 1)) * tree_step
+        z = (j + 0.1 + 0.8 * luck(k, 2)) * tree_step
+        if open(x, z) >= 0.5: continue
+        # Here and there they stand farther apart, and the sun comes down.
+        if noise(vec3(x * 0.035, 41, z * 0.035)) > 0.48 and luck(k, 5) < 0.75: continue
+        c = luck(k, 3)
+        kind = if c < 0.12 then 0 else if c < 0.3 then 1 else if c < 0.48 then 2 else if c < 0.58 then 3 else if c < 0.84 then 4 else 5
+        size = if kind is 0 or kind is 3 then 1.2 + 0.6 * luck(k, 4) else if kind < 3 then 0.85 + 0.4 * luck(k, 4) else 0.8 + 0.7 * luck(k, 4)
+        put_in(edit s, kind, a_copy(vec3(x, high(x, z), z), k + 40, size, fir_paint, 0.12))
+    s
+
+define plants_on(across: number, down: number, high: function(f32, f32) -> f32, open: function(f32, f32) -> f32) -> Square:
+    edit s = Square{across: across, down: down, grows: loop _k in plant_kinds: collect []}
+    loop n in 0 until plants_in * plants_in:
+        i = across * plants_in + n % plants_in
+        j = down * plants_in + n // plants_in
+        k = number_at(i, j)
+        x = (i + luck(k, 11)) * plant_step
+        z = (j + luck(k, 12)) * plant_step
+        gap = open(x, z)
+        if gap >= 1 or luck(k, 16) < (gap - 0.6) * 2.5: continue
+        edit kind = plant_at(x, z, k)
+        # Only what is low grows where it is open, as beside a path.
+        if gap > 0.6 and (kind < 3 or kind is 5): kind = if luck(k, 17) < 0.6 then 3 else 4
+        size = (0.7 + 0.45 * luck(k, 15)) * (1 - 0.4 * soft(0.6, 1, gap))
+        put_in(edit s, kind, on_slope(a_copy(vec3(x, high(x, z), z), k, size, if kind is 5 then young_paint else plant_paint, 0.02), high))
+        # Higher bushes and young firs in groups between the stems.
+        if gap < 0.3 and luck(k, 51) < 0.6 and noise(vec3(x * 0.16, 31, z * 0.16)) > 0.5:
+            tall = if luck(k, 53) < 0.55 then 6 else 5
+            p = vec3(x + either(k, 55) * 0.5, 0, z + either(k, 56) * 0.5)
+            put_in(edit s, tall, on_slope(a_copy(vec3(p.x, high(p.x, p.z), p.z), k + 9000, 0.8 + 0.9 * luck(k, 54), if tall is 5 then young_paint else plant_paint, 0.02), high))
+    s
+
+define plant_at(x: f32, z: f32, k: number) -> number:
+    if noise(vec3(x * 0.35, 7, z * 0.35)) > 0.55: return if noise(vec3(x * 0.6, 17, z * 0.6)) * 0.7 + luck(k, 13) * 0.3 > 0.6 then 1 else 0
+    other = noise(vec3(x * 0.6, 17, z * 0.6)) * 0.7 + luck(k, 13) * 0.3
+    if other > 0.56 then 2 else if other > 0.44 then 3 else if other > 0.3 then 4 else if luck(k, 14) < 0.4 then 5 else 3
+
+# The squares within `far` of the eye: those there were, and new ones where it has come nearer.
+define squares_round(old: list of Square, eye: Vec3, far: f32, wide: f32, make: function(number, number) -> Square) -> list of Square:
+    edit out: list of Square = []
+    loop s in old where is_near(s.across, s.down, eye, far, wide): out = append(out, s)
+    had = length(out)
+    loop j in to_whole(floor((eye.z - far) / wide)) to to_whole(floor((eye.z + far) / wide)):
+        loop i in to_whole(floor((eye.x - far) / wide)) to to_whole(floor((eye.x + far) / wide)):
+            if not is_near(i, j, eye, far, wide): continue
+            edit there = false
+            loop n in 0 until had:
+                if out[n].across is i and out[n].down is j:
+                    there = true
+                    break
+            if not there: out = append(out, make(i, j))
+    out
+
+define is_near(i: number, j: number, eye: Vec3, far: f32, wide: f32) -> truth:
+    x = clamp(eye.x, i * wide, (i + 1) * wide) - eye.x
+    z = clamp(eye.z, j * wide, (j + 1) * wide) - eye.z
+    x * x + z * z < far * far
+
+# What stands around the eye, for `draw_scene`. `high(x, z)` is how high the ground is, and `open(x, z)` how
+# open the forest is there: 0 is dense, from 0.5 there are no trees, from 0.6 the plants get low and few,
+# and from 1 nothing grows. Both have to answer the same each time; `grow_anew` when they no longer do.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define wood_round(edit w: Oldwood, eye: Vec3, time: f32, high: function(f32, f32) -> f32, open: function(f32, f32) -> f32) -> list of Copies:
+    if length(w.shown) is 0 or distance(eye, w.eye) > sorts_after:
+        w.tree_squares = squares_round(w.tree_squares, eye, trees_far, tree_step * trees_in, (i: number, j: number) -> Square: trees_on(i, j, high, open))
+        w.plant_squares = squares_round(w.plant_squares, eye, plants_far, plant_step * plants_in, (i: number, j: number) -> Square: plants_on(i, j, high, open))
+        loop g in w.held: forget(g)
+        w.held = []
+        w.shown = []
+        show_kinds(edit w, w.trees, w.tree_squares, eye, trees_near, w.tree_looks)
+        show_kinds(edit w, w.plants, w.plant_squares, eye, plants_near, w.plant_looks)
+        w.eye = eye
+    in_wind(w, w.shown, time)
+
+define in_wind(w: Oldwood, all: list of Copies, time: f32) -> list of Copies:
+    blown = one(Blown{way: w.way, time: time})
+    loop c in all:
+        edit more = c.more
+        more["blown"] = blown
+        collect Copies{..c, more: more}
+
+define show_kinds(edit w: Oldwood, kinds: list of Kind, squares: list of Square, eye: Vec3, near: f32, looks: Looks):
+    loop n, kind in kinds:
+        edit close: list of Copy = []
+        edit away: list of Copy = []
+        loop s in squares:
+            loop c in s.grows[n]:
+                if distance(c.at, eye) < near + sorts_after: close = append(close, c)
+                else: away = append(away, c)
+        loop c in kind.extra:
+            if distance(c.at, eye) < near + sorts_after: close = append(close, c)
+            else: away = append(away, c)
+        if length(close) > 0: show(edit w, kind.near, close, looks)
+        if length(away) > 0: show(edit w, kind.far, away, looks)
+
+define show(edit w: Oldwood, m: Model, these: list of Copy, looks: Looks):
+    items = keep_data(these)
+    w.held = append(w.held, items)
+    w.shown = append(w.shown, in_wood(w, Model{..m, reach: m.reach * 1.15}, items, looks))
+
+define in_wood(w: Oldwood, m: Model, items: Given, looks: Looks) -> Copies:
+    leafy(Copies{..copies(m, items, matte), look: some(looks.seen), depth: some(looks.deep), went: some(looks.went), more: {"tints": w.materials.tints, "bumps": w.materials.bumps}})
+
+# When the ground is another, or the forest more open.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define grow_anew(edit w: Oldwood):
+    w.tree_squares = []
+    w.plant_squares = []
+    w.shown = []
+
+# --- By hand ---
+
+# One more of `name` where one wants it: a tree is `fir_a`, `fir_b`, `fir_c`, `pine_a`, `young_a` or `young_c`,
+# and a plant `thicket`, `flowers`, `ferns`, `moss`, `sticks`, `seedlings`, `bushes` or `red flowers`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define stand(edit w: Oldwood, name: text, x: f32, z: f32, size: f32, high: function(f32, f32) -> f32):
+    seed = number_at(to_whole(floor(x * 100)), to_whole(floor(z * 100)))
+    loop i, k in w.trees where k.name is name: w.trees[i] = Kind{..k, extra: append(k.extra, a_copy(vec3(x, high(x, z), z), seed, size, fir_paint, 0.12))}
+    loop i, k in w.plants where k.name is name: w.plants[i] = Kind{..k, extra: append(k.extra, on_slope(a_copy(vec3(x, high(x, z), z), seed, size, if name is "red flowers" then flower_paint else plant_paint, 0.02), high))}
+    w.shown = []
+
+# A thing that lies on the ground, `up` metres over it: `log_a`, `log_b`, `stump_a`, `stump_b`, `roots_a` and `rock_a` to
+# `rock_e`. `turn` is in radians.
+public type Lying: name: text, x: f32, z: f32, turn: f32, size: f32, up: f32
+
+# All that lies at a place, as one. It takes a while: make it once.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define lying(w: Oldwood, things: list of Lying, high: function(f32, f32) -> f32) -> Copies:
+    edit all = new_mesh()
+    loop s in things: lay(edit all, shape_of(w.wood, s.name), vec3(s.x, high(s.x, s.z) + s.up, s.z), quat_about(vec3(0, 1, 0), s.turn), s.size)
+    c = in_wood(w, fine_model(in_pieces(all)), keep_data([copy(vec3(0, 0, 0), even, even)]), w.tree_looks)
+    in_wind(w, [c], 0)[0]
+
+# The ground with needles, leaves and moss on it: `c` is a model from `cut_model` of `patchwork`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define wood_floor(w: Oldwood, c: Copies) -> Copies:
+    Copies{..c, look: some(own_look(shader_of(paint_ground), cut: true)), more: {"tints": w.materials.tints, "bumps": w.materials.bumps}}
+
+even = Vec3{x: 1, y: 1, z: 1}
+
+# --- The light in there ---
+
+# A low warm sun and little light from above, for a dense forest. `sun` is the way to it.
+public define wood_light(sun: Vec3) -> Daylight:
+    example wood_light(vec3(0, 2, 0)).sun.y is 1
+    plain = day(9.5)
+    Daylight{..plain, sun: norm(sun), sunlight: scale(times(plain.sunlight, vec3(1.2, 1, 0.7)), 2.9), above: times(plain.above, vec3(0.85, 1, 1.1)), horizon: times(plain.horizon, vec3(0.3, 0.42, 0.55)), fog: 300, haze: 0.0006, bright: 0.85, reach: 26, clouds: 0.5}
+
+# Blue haze between the stems, lying from `low` and up.
+public define wood_fog(low: f32, thick: f32 = 0.009) -> Fog:
+    example wood_fog(3).mist.low is 3
+    Fog{..new_fog(thick), mist: Mist{..new_mist(thick), sinks: 0.07, low: low, paint: vec3(0.2, 0.42, 0.75)}}
+
+# --- Tests ---
+
+define test_all_that_was_measured_is_read():
+    w = wood_in(embed "wood.bin")
+    loop name in tree_kinds:
+        m = shape_of(w, name)
+        edit high: f32 = 0
+        loop c in m.corners: high = max(high, c.at.y)
+        require high > 5 and high < 25
+        loop f in m.faces: require f.a < length(m.corners) and f.b < length(m.corners) and f.c < length(m.corners)
+    require length(photos_in(embed "sheets.bin")) is 28
+
+define flat_ground(_x: f32, _z: f32) -> f32: 0
+define path_of_two(x: f32, _z: f32) -> f32: if abs(x) < 2 then 1 else 0
+
+define test_nothing_grows_on_a_path():
+    edit many = 0
+    loop square in [trees_on(0, 0, flat_ground, path_of_two), trees_on(-1, 0, flat_ground, path_of_two), plants_on(0, 0, flat_ground, path_of_two)]:
+        loop these in square.grows:
+            loop c in these:
+                many += 1
+                # A bush in a group stands up to half a metre from the place that was asked about.
+                require abs(c.at.x) > 1.4
+    require many > 40

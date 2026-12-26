@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
+  the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
+- **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
+  spruce of a quarter of a million triangles is five thousand from a hundred metres.
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
   before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur,
   people, crowds and figures from Blender do it too, and what has the usual form needs to say nothing.
