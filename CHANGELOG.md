@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.
+- **`engine` draws what stands in a scene** - forms, materials, glass, skin, words and light are written in the `.scene`, and
+  the game needs no drawing of its own.
+- **`examples/showcase`, Orion Showcase** - what the engine can do, in numbered stands with a slider, their text to change
+  and what they cost the card. The room of materials is the first.
+- **A page can say how long the graphics card took** - `gpu_told` answers there too when the program asks for it.
 - **`engine`, one way to start a game** - `start_game` takes the game's own value and a list of plugs, and does the rest:
   steering with keys, pad and fingers, menu, settings, sound and saving. `docs/ENGINE.md` tells how a game is put together.
 - **`examples/arena`** - a small whole match to begin from: two heroes, one lane, towers and a heart to break. With it the kit
