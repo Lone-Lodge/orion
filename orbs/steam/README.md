@@ -61,8 +61,9 @@ it first. If whoever opened the room leaves, the game is over for the others.
 
 ## Watch out for
 
-- **Tried against a stand-in, never against Steam itself.** `tools/steam_test.sh` plays it with
-  `tests/steam/stand_in.c`, which answers as Valve's documentation says.
+- **What has been tried against Steam itself:** on Windows with SDK 1.65, that it answers, who plays, how
+  many friends there are, and that a room opens. All the rest has only met the stand-in of
+  `tools/steam_test.sh`, `tests/steam/stand_in.c`, and its names and layouts are those of Valve's headers.
 - **An id is a whole number of 64 bits.** `as number` loses the end of one that is read from text.
 - **Steam's window over the game** needs Steam to have started the game, or to have been there before it.
 - `keep_on_steam` may say no: the player can turn the cloud off. Keep the file on the computer too.
