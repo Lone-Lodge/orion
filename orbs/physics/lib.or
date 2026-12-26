@@ -1866,13 +1866,13 @@ public define simulate(edit bodies: Column<Body>, edit space: Space, world: Worl
     if notice(edit bodies.items, edit space, turns, edit stirred, rooms) or news:
         gather(edit bodies.items, edit space, turns, stirred, rooms, news, dt)
     kinds = kinds_of(bodies.items, turns, stirred)
-    edit live: list of u32 = []
+    edit live: list of Link = []
     busy = meet_all(edit space.touches, edit space.fits, edit space.nears, edit space.solids, edit space.tight, bodies.items, space.forms, space.leaves, space.firsts, kinds, turns, dt, edit live)
     if dt <= 0: return
     if not busy:
         note_felt(edit space.touches, live)
         return
-    groups = who_is_awake(edit bodies.items, kinds, space.touches, live, space.ties)
+    groups = who_is_awake(edit bodies.items, kinds, live, space.ties)
     move_all(edit bodies.items, edit space, live, turns, kinds, groups, dt)
     see_all(edit space.seen, bodies.items, kinds, turns, groups.awake)
 
@@ -1945,29 +1945,39 @@ define notice(edit bodies: list of Body, edit space: Space, turns: list of u32, 
         space.seen = append(space.seen, nobody)
     all_wake = space.gravity is not space.felt
     space.felt = space.gravity
-    loop slot in 0 until length(bodies):
+    seen = space.seen
+    quiet = space.quiet
+    forms = space.forms
+    edit found: list of u8 = loop _b in bodies: collect 0 as u8
+    loop parallel slot in 0 until length(bodies):
         turn = turns[slot]
         if turn is 0:
-            if space.seen[slot].turn is not 0:
-                again = true
-                space.seen[slot] = nobody
-            stirred = append(stirred, false)
+            if seen[slot].turn is not 0: found[slot] = (asks_again + is_gone) as u8
         else:
-            known = space.seen[slot].turn is turn
-            changed = not known or changed_since(space.seen[slot], bodies[slot])
-            moves = bodies[slot].still > 0 and (dot(bodies[slot].speed, bodies[slot].speed) > 0 or dot(bodies[slot].spin, bodies[slot].spin) > 0)
-            if changed or all_wake or (moves and bodies[slot].still >= rest_after):
-                bodies[slot] = Body{..bodies[slot], still: 0}
-            stirred = append(stirred, changed)
-            if slot < length(space.quiet) and space.quiet[slot] and (changed or is_moving(bodies[slot])): again = true
+            known = seen[slot].turn is turn
+            changed = not known or changed_since(seen[slot], bodies[slot])
+            goes_on = is_moving(bodies[slot])
+            moves = bodies[slot].still >= rest_after and (dot(bodies[slot].speed, bodies[slot].speed) > 0 or dot(bodies[slot].spin, bodies[slot].spin) > 0)
             # Ground has no room to move in: who is near what is asked anew.
-            if is_land(bodies[slot].shape.parts, space.forms) and (changed or is_moving(bodies[slot])): again = true
-            if known and changed and (meets_others(space.seen[slot], bodies[slot]) or space.seen[slot].parts is not bodies[slot].shape.parts): again = true
-            if not known:
-                again = true
-                space.seen[slot] = seen_of(bodies[slot], turn)
-            else if bodies[slot].still < rest_after and not rooms[slot]: again = true
+            anew = not known or ((changed or goes_on) and ((slot < length(quiet) and quiet[slot]) or is_land(bodies[slot].shape.parts, forms))) or (changed and (meets_others(seen[slot], bodies[slot]) or seen[slot].parts is not bodies[slot].shape.parts))
+            wakes = changed or all_wake or moves
+            leaves_room = (bodies[slot].still < rest_after or wakes) and not rooms[slot]
+            found[slot] = ((if changed then is_changed else 0) + (if anew or leaves_room then asks_again else 0) + (if wakes then is_woken else 0) + (if known then 0 else is_new)) as u8
+    loop slot, f in found:
+        if f > 0:
+            if f & asks_again is not 0: again = true
+            if f & is_gone is not 0: space.seen[slot] = nobody
+            if f & is_woken is not 0: rouse(edit bodies, slot)
+            if f & is_new is not 0: space.seen[slot] = seen_of(bodies[slot], turns[slot])
+    stirred = loop f in found: collect f & is_changed is not 0
     again
+
+# What `notice` finds out about a body, a bit for each.
+is_changed = 1
+asks_again = 2
+is_woken = 4
+is_new = 8
+is_gone = 16
 
 define changed_since(was: Seen, b: Body) -> truth:
     differs(was.at, b.at) or was.turned.x is not b.turned.x or was.turned.y is not b.turned.y or was.turned.z is not b.turned.z or was.turned.w is not b.turned.w or differs(was.size, b.shape.size) or was.round is not b.shape.round or was.hull is not b.shape.hull or was.parts is not b.shape.parts or meets_others(was, b)
@@ -1983,26 +1993,33 @@ define differs(a: Vec3, b: Vec3) -> truth: a.x is not b.x or a.y is not b.y or a
 # begins to move after that is asked for anew.
 define gather(edit bodies: list of Body, edit space: Space, turns: list of u32, stirred: list of truth, rooms: list of truth, all_new: truth, dt: f32):
     quiet = space.quiet
-    calm: list of truth = loop slot in 0 until length(bodies): collect turns[slot] is not 0 and not all_new and not stirred[slot] and not is_moving(bodies[slot]) and ((slot < length(quiet) and quiet[slot]) or is_covered(bodies, space, slot))
-    held: list of truth = loop slot in 0 until length(bodies): collect calm[slot] or (turns[slot] is not 0 and not all_new and not stirred[slot] and slot < length(quiet) and not quiet[slot] and not is_land(bodies[slot].shape.parts, space.forms) and rooms[slot])
     old_firsts = space.firsts
     old_covers = space.covers
+    forms = space.forms
+    edit calm: list of truth = loop _b in bodies: collect false
+    edit held: list of truth = loop _b in bodies: collect false
+    edit parts: list of u32 = loop _b in bodies: collect 0 as u32
+    loop parallel slot in 0 until length(bodies):
+        if turns[slot] is not 0:
+            parts[slot] = parts_in(bodies[slot].shape, forms) as u32
+            if not all_new and not stirred[slot]:
+                was_quiet = slot < length(quiet) and quiet[slot]
+                calm[slot] = not is_moving(bodies[slot]) and (was_quiet or is_covered(bodies, space, slot))
+                held[slot] = calm[slot] or (slot < length(quiet) and not was_quiet and not is_land(bodies[slot].shape.parts, forms) and rooms[slot])
     edit leaves: list of Leaf = []
     edit firsts: list of u32 = []
-    edit covers: list of Cover = []
-    room = vec3(loose, loose, loose)
-    loop slot in 0 until length(bodies):
+    loop slot, many in parts:
         firsts = append(firsts, length(leaves) as u32)
-        if turns[slot] is not 0:
-            loop part in 0 until parts_in(bodies[slot].shape, space.forms):
-                leaves = append(leaves, Leaf{slot: slot, part: part})
-                if held[slot]:
-                    covers = append(covers, old_covers[old_firsts[slot] + part])
-                else:
-                    solid = solid_of(bodies, slot, part, space.forms)
-                    c = cover_of(solid, scale(speed_at(bodies[slot].speed, bodies[slot].spin, bodies[slot].at, solid.at), dt * 5))
-                    covers = append(covers, Cover{low: sub(c.low, room), high: add(c.high, room)})
+        loop part in 0 until many: leaves = append(leaves, Leaf{slot: slot, part: part})
     firsts = append(firsts, length(leaves) as u32)
+    edit covers: list of Cover = loop _l in leaves: collect no_cover
+    loop parallel k in 0 until length(leaves):
+        slot = leaves[k].slot
+        if held[slot]: covers[k] = old_covers[old_firsts[slot] + leaves[k].part]
+        else:
+            solid = solid_of(bodies, slot, leaves[k].part, forms)
+            c = cover_of(solid, scale(speed_at(bodies[slot].speed, bodies[slot].spin, bodies[slot].at, solid.at), dt * 5))
+            covers[k] = Cover{low: Vec3{x: c.low.x - loose, y: c.low.y - loose, z: c.low.z - loose}, high: Vec3{x: c.high.x + loose, y: c.high.y + loose, z: c.high.z + loose}}
     slots: list of u32 = loop k in 0 until length(leaves): collect k as u32
     space.tree = tree_of(covers, in_order(covers, slots))
     space.leaves = leaves
@@ -2045,9 +2062,21 @@ define is_taken(forms: Forms, bodies: list of Body, slot: number, part: number) 
 no_cover = Cover{low: Vec3{x: 0, y: 0, z: 0}, high: Vec3{x: 0, y: 0, z: 0}}
 no_solid = Solid{at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, from: Vec3{x: 1.0e30, y: 0, z: 0}, size: Vec3{x: 0, y: 0, z: 0}, round: 0, hull: 0, three: 0, flat: false, wide: Vec3{x: 0, y: 0, z: 0}, inner: 0}
 
+# A touch there is something to know about: its place, whose it is, and how it stands with them.
+type Link: at: u32, a: u32, b: u32, how: u8
+no_link = Link{at: 0, a: 0, b: 0, how: 0}
+is_nothing = 0
+is_only_near = 1
+is_touching = 2
+is_parted = 3
+is_over = 4
+
+define link_of(t: Touch, at: number) -> Link:
+    Link{at: at, a: t.a, b: t.b, how: if t.land is nobody_here then is_nothing else if t.count > 0 then is_touching else if t.state is 3 then is_parted else if t.state > 0 or t.felt > 0 then is_over else is_only_near}
+
 # Only what somebody who moves has to do with is looked at. Answers whether there is anything
 # to do, and puts in `live` which touches there is anything to know about.
-define meet_all(edit touches: list of Touch, edit fits: list of Fit, edit nears: list of Pair, edit solids: list of Solid, edit tight: list of Cover, bodies: list of Body, forms: Forms, leaves: list of Leaf, firsts: list of u32, kinds: list of u8, turns: list of u32, dt: f32, edit live: list of u32) -> truth:
+define meet_all(edit touches: list of Touch, edit fits: list of Fit, edit nears: list of Pair, edit solids: list of Solid, edit tight: list of Cover, bodies: list of Body, forms: Forms, leaves: list of Leaf, firsts: list of u32, kinds: list of u8, turns: list of u32, dt: f32, edit live: list of Link) -> truth:
     edit any_moves = false
     moves: list of truth = loop k in kinds: collect k & (is_on_its_way + is_stirred) is not 0
     loop m in moves:
@@ -2071,10 +2100,12 @@ define meet_all(edit touches: list of Touch, edit fits: list of Fit, edit nears:
                     if touches[i].count > 0: fits[i] = fit_of(touches[i], bodies[a], bodies[b])
     # Most that are near each other do not touch, and never did.
     hits = if any_moves then who_hits(nears, moves, bodies, firsts, solids, tight, forms, dt) else []
+    edit links: list of Link = loop _i in 0 until length(touches): collect no_link
+    loop parallel i in 0 until length(touches): links[i] = link_of(touches[i], i)
     edit empty: list of u32 = []
-    loop i in 0 until length(touches):
-        if touches[i].land is nobody_here: empty = append(empty, i as u32)
-        else if touches[i].count > 0 or touches[i].state > 0 or touches[i].felt > 0: live = append(live, i as u32)
+    loop i, link in links:
+        if link.how >= is_touching: live = append(live, link)
+        else if link.how is is_nothing: empty = append(empty, i as u32)
         else:
             nears = append(nears, Pair{a: touches[i].a, b: touches[i].b, part_a: touches[i].part_a, part_b: touches[i].part_b, land: touches[i].land})
             touches[i] = no_touch
@@ -2089,15 +2120,16 @@ define meet_all(edit touches: list of Touch, edit fits: list of Fit, edit nears:
         if n < length(empty):
             touches[empty[n]] = news[n]
             fits[empty[n]] = new_fits[n]
-            live = append(live, empty[n])
+            live = append(live, link_of(news[n], to_whole(empty[n])))
         else:
             touches = append(touches, news[n])
             fits = append(fits, new_fits[n])
-            live = append(live, (length(touches) - 1) as u32)
+            live = append(live, link_of(news[n], length(touches) - 1))
     # Two with many parts have not parted while any of these still meet.
     if any_moves and length(forms.groups) > 0:
-        live = by_two(touches, live, true)
-        keep_together(edit touches, live, moves)
+        two_by_two = by_two(touches, loop link in live: collect link.at, true)
+        keep_together(edit touches, two_by_two, moves)
+        live = loop i in two_by_two: collect link_of(touches[i], to_whole(i))
     any_moves
 
 # A touch of two that are near each other, with nothing known yet.
@@ -2243,18 +2275,17 @@ type Groups: awake: list of truth, first: list of u32
 
 # Those that touch sleep and wake together: a tower does not hang in the air when what is
 # under it goes. Answers who is awake, and only somebody with a mass can be.
-define who_is_awake(edit bodies: list of Body, kinds: list of u8, touches: list of Touch, live: list of u32, ties: list of Tie) -> Groups:
+define who_is_awake(edit bodies: list of Body, kinds: list of u8, live: list of Link, ties: list of Tie) -> Groups:
     edit above: list of u32 = loop slot in 0 until length(bodies): collect slot as u32
-    # Most only are near each other.
-    edit met_now: list of u32 = []
-    loop i in live:
-        a = touches[i].a
-        b = touches[i].b
+    edit any_by_itself = false
+    loop link in live:
+        a = to_whole(link.a)
+        b = to_whole(link.b)
         ka = to_whole(kinds[a])
         kb = to_whole(kinds[b])
-        parted = touches[i].state is 3
-        if (parted or touches[i].count > 0) and (ka | kb) & is_ghost is 0:
-            if touches[i].count > 0 and ka & kb & is_heavy is not 0: met_now = append(met_now, i)
+        parted = link.how is is_parted
+        if (parted or link.how is is_touching) and (ka | kb) & is_ghost is 0:
+            if (ka | kb) & is_by_itself is not 0: any_by_itself = true
             # In a heap somebody always just touches somebody and then does not. That is
             # nothing to wake for, unless one of them went away.
             gone = parted and (ka | kb) & (is_stirred + is_going) is not 0
@@ -2266,17 +2297,20 @@ define who_is_awake(edit bodies: list of Body, kinds: list of u8, touches: list 
     loop t in ties:
         by_itself[t.a] = false
         by_itself[t.b] = false
-    edit roused: list of u32 = []
-    loop i in met_now:
-        a = to_whole(touches[i].a)
-        b = to_whole(touches[i].b)
-        if by_itself[a] and is_resting(bodies[a]) and stir_of(bodies[b]) > bodies[a].wakes_at: roused = append(roused, a as u32)
-        if by_itself[b] and is_resting(bodies[b]) and stir_of(bodies[a]) > bodies[b].wakes_at: roused = append(roused, b as u32)
-    loop slot in roused: rouse(edit bodies, slot)
-    loop i in met_now:
-        a = to_whole(touches[i].a)
-        b = to_whole(touches[i].b)
-        if above[a] is not above[b] and not (by_itself[a] and is_resting(bodies[a])) and not (by_itself[b] and is_resting(bodies[b])): join_two(edit above, a, b)
+    if any_by_itself:
+        edit roused: list of u32 = []
+        loop link in live:
+            a = to_whole(link.a)
+            b = to_whole(link.b)
+            if link.how is is_touching and holds_both(kinds, a, b):
+                if by_itself[a] and is_resting(bodies[a]) and stir_of(bodies[b]) > bodies[a].wakes_at: roused = append(roused, a as u32)
+                if by_itself[b] and is_resting(bodies[b]) and stir_of(bodies[a]) > bodies[b].wakes_at: roused = append(roused, b as u32)
+        loop slot in roused: rouse(edit bodies, slot)
+    loop link in live:
+        a = to_whole(link.a)
+        b = to_whole(link.b)
+        if link.how is is_touching and above[a] is not above[b] and holds_both(kinds, a, b):
+            if not (by_itself[a] and is_resting(bodies[a])) and not (by_itself[b] and is_resting(bodies[b])): join_two(edit above, a, b)
     loop t in ties:
         ka = to_whole(kinds[t.a])
         kb = to_whole(kinds[t.b])
@@ -2297,6 +2331,9 @@ define who_is_awake(edit bodies: list of Body, kinds: list of u8, touches: list 
     loop parallel slot in 0 until length(bodies):
         if awake[slot] and not by_itself[slot] and bodies[slot].still is not shortest[above[slot]]: bodies[slot] = Body{..bodies[slot], still: shortest[above[slot]]}
     Groups{awake: awake, first: above}
+
+# Does a touch between these two hold them together?
+define holds_both(kinds: list of u8, a: number, b: number) -> truth: kinds[a] & kinds[b] & is_heavy is not 0 and (kinds[a] | kinds[b]) & is_ghost is 0
 
 define rouse(edit bodies: list of Body, slot: number):
     if bodies[slot].still is not 0: bodies[slot] = Body{..bodies[slot], still: 0}
@@ -2360,7 +2397,7 @@ define heavy(way: Vec3, ra: Vec3, rb: Vec3, ea: Ease, eb: Ease) -> f32:
 # job `j` are those from `slot_starts[j]` until the next one's, and its touches likewise.
 # `number_of` is a body's place in its job, from 1: 0 is in none. `hold_of` is the place of each touch in its job, from 1.
 # Joints have the same: `ties`, `tie_starts` and `tie_of`.
-type Jobs: slots: list of u32, slot_starts: list of u32, touches: list of u32, touch_starts: list of u32, job_of: list of u32, number_of: list of u32, hold_of: list of u32, ties: list of u32, tie_starts: list of u32, tie_of: list of u32
+type Jobs: slots: list of u32, slot_starts: list of u32, touches: list of Link, touch_starts: list of u32, job_of: list of u32, number_of: list of u32, hold_of: list of u32, ties: list of u32, tie_starts: list of u32, tie_of: list of u32
 
 # What came out of a job, in the order of its slots and of its touches.
 type Done: paces: list of Pace, pushes: list of Pushes, pulls: list of Pull
@@ -2368,7 +2405,7 @@ type Done: paces: list of Pace, pushes: list of Pushes, pulls: list of Pull
 # So many bodies make a job, or more when they all touch.
 enough = 64
 
-define jobs_of(kinds: list of u8, touches: list of Touch, live: list of u32, ties: list of Tie, groups: Groups) -> Jobs:
+define jobs_of(kinds: list of u8, many: number, live: list of Link, ties: list of Tie, groups: Groups) -> Jobs:
     n = length(kinds)
     edit job_of: list of u32 = []
     edit jobs = 0
@@ -2389,21 +2426,20 @@ define jobs_of(kinds: list of u8, touches: list of Touch, live: list of u32, tie
     whose: list of u32 = loop slot in 0 until n: collect if groups.awake[slot] then job_of[slot] + 1 else 0
     slot_starts = starts_of(whose, jobs)
     number_of = numbers_of(whose, jobs)
-    edit felt_now: list of u32 = []
+    edit pushing: list of Link = []
     edit whose_touch: list of u32 = []
-    loop i in live:
-        a = touches[i].a
-        b = touches[i].b
-        if touches[i].count > 0 and (groups.awake[a] or groups.awake[b]) and (kinds[a] | kinds[b]) & is_ghost is 0:
-            felt_now = append(felt_now, i as u32)
-            whose_touch = append(whose_touch, if groups.awake[a] then job_of[a] + 1 else job_of[b] + 1)
+    loop link in live:
+        awake_a = groups.awake[link.a]
+        if link.how is is_touching and (awake_a or groups.awake[link.b]) and (kinds[link.a] | kinds[link.b]) & is_ghost is 0:
+            pushing = append(pushing, link)
+            whose_touch = append(whose_touch, whose[if awake_a then link.a else link.b])
     touch_starts = starts_of(whose_touch, jobs)
-    edit hold_of: list of u32 = loop _t in touches: collect 0 as u32
-    loop n, k in numbers_of(whose_touch, jobs): hold_of[felt_now[n]] = k
+    edit hold_of: list of u32 = loop _i in 0 until many: collect 0 as u32
+    loop n, k in numbers_of(whose_touch, jobs): hold_of[pushing[n].at] = k
     edit whose_tie: list of u32 = []
     loop t in ties: whose_tie = append(whose_tie, if groups.awake[t.a] then job_of[t.a] + 1 else if groups.awake[t.b] then job_of[t.b] + 1 else 0)
     tie_starts = starts_of(whose_tie, jobs)
-    Jobs{slots: sorted_by_job(whose, slot_starts), slot_starts: slot_starts, touches: loop n in sorted_by_job(whose_touch, touch_starts): collect felt_now[n], touch_starts: touch_starts, job_of: job_of, number_of: number_of, hold_of: hold_of, ties: sorted_by_job(whose_tie, tie_starts), tie_starts: tie_starts, tie_of: numbers_of(whose_tie, jobs)}
+    Jobs{slots: sorted_by_job(whose, slot_starts), slot_starts: slot_starts, touches: if jobs is 1 then pushing else loop n in sorted_by_job(whose_touch, touch_starts): collect pushing[n], touch_starts: touch_starts, job_of: job_of, number_of: number_of, hold_of: hold_of, ties: sorted_by_job(whose_tie, tie_starts), tie_starts: tie_starts, tie_of: numbers_of(whose_tie, jobs)}
 
 # Where each job's part of a list starts, and last where they all end. `whose` has the
 # job from 1, and 0 for what is in none.
@@ -2432,8 +2468,8 @@ define sorted_by_job(whose: list of u32, starts: list of u32) -> list of u32:
             next[j - 1] = next[j - 1] + 1
     out
 
-define move_all(edit bodies: list of Body, edit space: Space, live: list of u32, turns: list of u32, kinds: list of u8, groups: Groups, dt: f32):
-    all = jobs_of(kinds, space.touches, live, space.ties, groups)
+define move_all(edit bodies: list of Body, edit space: Space, live: list of Link, turns: list of u32, kinds: list of u8, groups: Groups, dt: f32):
+    all = jobs_of(kinds, length(space.touches), live, space.ties, groups)
     edit done: list of Done = []
     loop _j in 1 until length(all.slot_starts): done = append(done, Done{paces: [], pushes: [], pulls: []})
     touches = space.touches
@@ -2514,9 +2550,9 @@ define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, numb
     edit na: list of u32 = []
     edit nb: list of u32 = []
     loop place in places:
-        i = all.touches[first_touch + place]
-        a = touches[i].a
-        b = touches[i].b
+        i = all.touches[first_touch + place].at
+        a = all.touches[first_touch + place].a
+        b = all.touches[first_touch + place].b
         ka = all.number_of[a] + 0
         kb = all.number_of[b] + 0
         if ka is 0 or kb is 0:
@@ -2534,8 +2570,9 @@ define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, numb
     made = made_ready(touches, mine, paces, eases, kins, na, nb, length(who), length(paces) - 1)
     Crew{who: who, places: places, ready: made.ready, paces: paces, eases: eases, grips: made.grips, pushes: made.pushes}
 
-# What each touch of a crew pushed with, in its place in the job.
-define hand_in(edit out: list of Pushes, places: list of u32, ready: Ready, grips: list of Grips, pushes: list of Four):
+# What each touch of a crew pushed with.
+define handed_in(many: number, ready: Ready, grips: list of Grips, pushes: list of Four) -> list of Pushes:
+    edit out: list of Pushes = loop _i in 0 until many: collect no_push
     loop f in 0 until length(ready.meets):
         m = ready.meets[f]
         g = grips[f]
@@ -2546,7 +2583,8 @@ define hand_in(edit out: list of Pushes, places: list of u32, ready: Ready, grip
                 n1 = if m.count > 1 then lane_of(pushes[m.first + 1], lane) else 0.0
                 n2 = if m.count > 2 then lane_of(pushes[m.first + 2], lane) else 0.0
                 n3 = if m.count > 3 then lane_of(pushes[m.first + 3], lane) else 0.0
-                out[places[i]] = Pushes{n0: n0, n1: n1, n2: n2, n3: n3, su: lane_of(g.su, lane), st: lane_of(g.st, lane), twist: lane_of(g.twist, lane), total: lane_of(g.total, lane)}
+                out[i] = Pushes{n0: n0, n1: n1, n2: n2, n3: n3, su: lane_of(g.su, lane), st: lane_of(g.st, lane), twist: lane_of(g.twist, lane), total: lane_of(g.total, lane)}
+    out
 
 no_push = Pushes{n0: 0, n1: 0, n2: 0, n3: 0, su: 0, st: 0, twist: 0, total: 0}
 
@@ -2601,9 +2639,7 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
     if ready.bounces: throw_back(edit paces, edit grips, ready)
     # The last look can give more than the most there is, and the next step begins with it.
     loop k in 0 until n: if dot(paces[k].v, paces[k].v) > most_speed * most_speed: paces[k] = held_back(paces[k], h)
-    edit out: list of Pushes = loop _i in 0 until many: collect no_push
-    hand_in(edit out, crew.places, ready, grips, pushes)
-    Done{paces: paces, pushes: out, pulls: pulls}
+    Done{paces: paces, pushes: handed_in(many, ready, grips, pushes), pulls: pulls}
 
 no_soft = Slack{rate: 0, mass: 1, had: 0}
 
@@ -2634,21 +2670,19 @@ type Post: crew: u32, place: u32
 define is_large(all: Jobs, j: number) -> truth:
     all.touch_starts[j + 1] - all.touch_starts[j] >= large and all.tie_starts[j + 1] is all.tie_starts[j]
 
-# In which half of a slab each body of the job lies.
-define halves_of(all: Jobs, j: number, bodies: list of Body, slabs: number) -> list of u32:
-    first = all.slot_starts[j]
-    n = all.slot_starts[j + 1] - first
-    edit low = bodies[all.slots[first]].at
+# In which half of a slab each body of the job lies. `ats` is where they are.
+define halves_of(ats: list of Vec3, slabs: number) -> list of u32:
+    n = length(ats)
+    edit low = ats[0]
     edit high = low
-    loop k in 0 until n:
-        p = bodies[all.slots[first + k]].at
+    loop p in ats:
         low = least(low, p)
         high = most(high, p)
     wide = sub(high, low)
     way = if wide.x >= wide.y and wide.x >= wide.z then vec3(1, 0, 0) else if wide.z >= wide.y then vec3(0, 0, 1) else vec3(0, 1, 0)
     from = dot(low, way)
     fine: f32 = marks * 0.999 / most_of(dot(wide, way), 0.001)
-    edit marked: list of u32 = loop k in 0 until n: collect to_whole((dot(bodies[all.slots[first + k]].at, way) - from) * fine) as u32
+    edit marked: list of u32 = loop p in ats: collect to_whole((dot(p, way) - from) * fine) as u32
     # As many bodies in each half.
     edit before: list of u32 = loop _m in 0 until marks: collect 0 as u32
     loop m in marked: before[m] = before[m] + 1
@@ -2662,24 +2696,24 @@ define halves_of(all: Jobs, j: number, bodies: list of Body, slabs: number) -> l
 
 # The crew of each touch of the job, from 1: a slab, then after all of those a seam, and last
 # those left.
-define cut_up(all: Jobs, j: number, touches: list of Touch, halves: list of u32, slabs: number) -> list of u32:
-    edit out: list of u32 = []
-    loop place in all.touch_starts[j] until all.touch_starts[j + 1]:
-        i = all.touches[place]
-        ka = all.number_of[touches[i].a] + 0
-        kb = all.number_of[touches[i].b] + 0
+define cut_up(all: Jobs, j: number, halves: list of u32, slabs: number) -> list of u32:
+    first = to_whole(all.touch_starts[j])
+    edit out: list of u32 = loop _i in first until all.touch_starts[j + 1]: collect 0 as u32
+    loop parallel n in 0 until length(out):
+        ka = all.number_of[all.touches[first + n].a] + 0
+        kb = all.number_of[all.touches[first + n].b] + 0
         ha = halves[(if ka is 0 then kb else ka) - 1] + 0
         hb = halves[(if kb is 0 then ka else kb) - 1] + 0
-        out = append(out, (if ha // 2 is hb // 2 then ha // 2 + 1 else if (ha + 1) // 2 is (hb + 1) // 2 then slabs + (ha + 1) // 2 else 2 * slabs) as u32)
+        out[n] = (if ha // 2 is hb // 2 then ha // 2 + 1 else if (ha + 1) // 2 is (hb + 1) // 2 then slabs + (ha + 1) // 2 else 2 * slabs) as u32
     out
 
 # Who is in a crew that is no slab, and in `here` the number each of them has in it, from 1.
-define those_in(all: Jobs, j: number, touches: list of Touch, places: list of u32, edit here: list of u32) -> list of u32:
+define those_in(all: Jobs, j: number, places: list of u32, edit here: list of u32) -> list of u32:
     edit who: list of u32 = []
+    first = to_whole(all.touch_starts[j])
     loop place in places:
-        i = all.touches[all.touch_starts[j] + place]
         loop side in 0 until 2:
-            k: number = all.number_of[if side is 0 then touches[i].a else touches[i].b] + 0
+            k: number = all.number_of[if side is 0 then all.touches[first + place].a else all.touches[first + place].b] + 0
             if k > 0:
                 if here[k - 1] is 0:
                     who = append(who, (k - 1) as u32)
@@ -2691,16 +2725,18 @@ define worked_together(all: Jobs, j: number, bodies: list of Body, touches: list
     n = all.slot_starts[j + 1] - first
     many = all.touch_starts[j + 1] - all.touch_starts[j]
     edit slabs = first_of(many // slab, most_slabs)
-    edit halves = halves_of(all, j, bodies, slabs)
-    edit cut = cut_up(all, j, touches, halves, slabs)
+    edit ats: list of Vec3 = loop _k in 0 until n: collect Vec3{x: 0, y: 0, z: 0}
+    loop parallel k in 0 until n: ats[k] = bodies[all.slots[first + k]].at
+    edit halves = halves_of(ats, slabs)
+    edit cut = cut_up(all, j, halves, slabs)
     loop:
         # With slabs so thin that many reach over one there is too much left.
         edit left = 0
         loop c in cut: if c is 2 * slabs: left += 1
         if slabs <= 2 or left * 20 <= many: break
         slabs = slabs // 2
-        halves = halves_of(all, j, bodies, slabs)
-        cut = cut_up(all, j, touches, halves, slabs)
+        halves = halves_of(ats, slabs)
+        cut = cut_up(all, j, halves, slabs)
     starts = starts_of(cut, 2 * slabs)
     order = sorted_by_job(cut, starts)
     home: list of u32 = loop half in halves: collect half // 2 + 1
@@ -2717,19 +2753,19 @@ define worked_together(all: Jobs, j: number, bodies: list of Body, touches: list
         places = append(places, mine)
         if c < slabs: whos = append(whos, part(home_order, home_starts[c], home_starts[c + 1]))
         else if c < 2 * slabs - 1:
-            who = those_in(all, j, touches, mine, edit seam_here)
+            who = those_in(all, j, mine, edit seam_here)
             loop k in who: seam_of[k] = c as u32
             whos = append(whos, who)
-        else: whos = append(whos, those_in(all, j, touches, mine, edit left_here))
+        else: whos = append(whos, those_in(all, j, mine, edit left_here))
     # From where each has a body: a slab from who moved it last, the others from the slab or the seam.
-    edit froms: list of list of Post = []
-    loop c, who in whos:
+    edit froms: list of list of Post = loop _who in whos: collect []
+    loop parallel c in 0 until length(whos):
         edit from: list of Post = []
-        loop k in who:
+        loop k in whos[c]:
             at_home = Post{crew: home[k] - 1, place: home_here[k] - 1}
             at_seam = if seam_here[k] > 0 then Post{crew: seam_of[k], place: seam_here[k] - 1} else at_home
             from = append(from, if c < slabs and left_here[k] > 0 then Post{crew: 2 * slabs - 1, place: left_here[k] - 1} else if c < slabs or c is 2 * slabs - 1 then at_seam else at_home)
-        froms = append(froms, from)
+        froms[c] = from
     edit crews: list of Crew = loop _c in 0 until 2 * slabs: collect no_crew()
     loop parallel c in 0 until 2 * slabs: crews[c] = crew_of(all, j, whos[c], places[c], if c < slabs then home_here else if c < 2 * slabs - 1 then seam_here else left_here, bodies, touches)
     edit homes: list of Now = loop c in 0 until slabs: collect Now{paces: crews[c].paces, grips: crews[c].grips, pushes: crews[c].pushes}
@@ -2747,12 +2783,13 @@ define worked_together(all: Jobs, j: number, bodies: list of Body, touches: list
             if length(places[last]) > 0: 
                 others = betweens
                 looked_at(edit betweens[slabs - 1], crews[last], froms[last], homes, others, slabs, what, its_bodies, gravity, h)
-    edit paces: list of Pace = []
-    loop k in 0 until n: paces = append(paces, homes[home[k] - 1].paces[home_here[k] - 1])
+    edit paces: list of Pace = loop _k in 0 until n: collect no_pace
+    loop parallel k in 0 until n: paces[k] = homes[home[k] - 1].paces[home_here[k] - 1]
+    edit handed: list of list of Pushes = loop _c in 0 until 2 * slabs: collect []
+    loop parallel c in 0 until 2 * slabs: handed[c] = if c < slabs then handed_in(length(places[c]), crews[c].ready, homes[c].grips, homes[c].pushes) else handed_in(length(places[c]), crews[c].ready, betweens[c - slabs].grips, betweens[c - slabs].pushes)
+    place_in = numbers_of(cut, 2 * slabs)
     edit out: list of Pushes = loop _i in 0 until many: collect no_push
-    loop c in 0 until 2 * slabs:
-        now = if c < slabs then homes[c] else betweens[c - slabs]
-        hand_in(edit out, places[c], crews[c].ready, now.grips, now.pushes)
+    loop parallel i in 0 until many: out[i] = handed[cut[i] - 1][place_in[i] - 1]
     Done{paces: paces, pushes: out, pulls: []}
 
 type Falling: pull: f32, drag: f32
@@ -3251,8 +3288,10 @@ define keep_pushes(edit touches: list of Touch, all: Jobs, done: list of Done, a
             if touches[i].felt is not felt_now(touches[i]): touches[i] = Touch{..touches[i], felt: felt_now(touches[i])}
 
 # Who is felt from now on, still is, or no longer.
-define note_felt(edit touches: list of Touch, live: list of u32):
-    loop i in live: touches[i] = Touch{..touches[i], felt: felt_now(touches[i])}
+define note_felt(edit touches: list of Touch, live: list of Link):
+    loop link in live:
+        i = link.at
+        touches[i] = Touch{..touches[i], felt: felt_now(touches[i])}
 
 define felt_now(t: Touch) -> number:
     if is_felt(t) then (if t.felt is 0 then 1 else 2) else if t.felt is 1 or t.felt is 2 then 3 else 0
