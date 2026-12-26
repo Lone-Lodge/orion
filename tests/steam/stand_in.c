@@ -68,9 +68,15 @@ static u64 answer(int kind, const void *bytes, int size) {
 static Room *room_at(u64 id) { for (int i = 0; i < 8; i++) if (id && all->rooms[i].id == id) return &all->rooms[i]; return 0; }
 
 API int SteamAPI_InitFlat(char *why) {
-    const char *who = getenv("STAND_IN"), *path = getenv("STAND_IN_STATE"), *app = getenv("SteamAppId");
+    const char *who = getenv("STAND_IN"), *path = getenv("STAND_IN_STATE");
     if (!who || !path) { strcpy(why, "Steam is not running"); return 2; }
-    if (!app || strcmp(app, "480")) { strcpy(why, "another game"); return 1; }
+    char app[16] = "";
+#ifdef _WIN32
+    GetEnvironmentVariableA("SteamAppId", app, sizeof app);
+#else
+    if (getenv("SteamAppId")) strncpy(app, getenv("SteamAppId"), 15);
+#endif
+    if (strcmp(app, "480")) { strcpy(why, "another game"); return 1; }
     me = FIRST + (u64)atoi(who);
 #ifdef _WIN32
     HANDLE f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_ALWAYS, 0, 0);
@@ -233,7 +239,7 @@ API void SteamAPI_ISteamMatchmaking_LeaveLobby(S s, u64 id) {
     let();
 }
 static char want_key[32], want_value[64];
-API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(S s, int far) { (void)s; (void)far; want_key[0] = 0; }
+API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter(S s, int distance) { (void)s; (void)distance; want_key[0] = 0; }
 API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(S s, T key, T value, int how) { (void)s; (void)how; strncpy(want_key, key, 31); strncpy(want_value, value, 63); }
 static T word_in(Room *r, T key) { for (int i = 0; r && i < r->words; i++) if (!strcmp(r->key[i], key)) return r->value[i]; return ""; }
 static u64 found[8];
