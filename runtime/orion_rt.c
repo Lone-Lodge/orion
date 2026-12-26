@@ -136,8 +136,6 @@ static void lock_give(thread_lock *lock) { pthread_mutex_unlock(lock); }
 /* For whoever takes a free place among the open files or child processes. */
 static thread_lock handle_lock = THREAD_LOCK_NEW;
 
-/* Several turns may fail at once. The first one here says why and ends the
- * program; the others wait for that. */
 /* What stopped the program, in the words it was told with, for whoever has asked to be
  * called when it stops (fault.c). */
 static char stop_words[600];
@@ -153,6 +151,8 @@ static void has_failed(void) {
         fprintf(where, __VA_ARGS__); \
     } while (0)
 
+/* Several turns may fail at once. The first one here says why and ends the
+ * program; the others wait for that. */
 static void trap_enter(void) {
     static thread_lock lock = THREAD_LOCK_NEW;
     static ORION_TLS int trapped = 0;
