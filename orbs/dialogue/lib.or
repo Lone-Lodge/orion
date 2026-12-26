@@ -1,0 +1,425 @@
+# dialogue - talks between somebody in a game and the one who plays it.
+#
+#   TalkBook  read_talks  talk_faults  talk_asks  talk_adds  talk_lines
+#   Talks  new_talks  begin_talk  next_said  answer_talk  end_talk  TalkNews
+#   said_now  SaidNow  TalkAnswer  talk_fact
+#
+#   book = read_talks(file_read("island.talks"))
+#   news = begin_talk(edit g.talks, book, "rut", (name: text) -> number: known(g, name))
+#   choose said_now(g.talks, book, (name: text) -> number: known(g, name)):
+#       some(it) then ...   # it.who, it.says, it.answers
+#       none then ...       # nobody talks
+#
+# Which line is said first is found out of what the game knows: the one that has the most to say
+# about how it is just now. How the text is written: README.md.
+
+use scene
+
+# --- What is written ---
+
+# All that a talk, a line or an answer in the text can say. What belongs to which is in the README.
+public type TalkEntry: sort_of: text, who: maybe text, face: maybe text, says: maybe list of text, does: maybe text, needs: maybe table of number, lacks: maybe table of number, once: maybe truth, weight: maybe number, opens: maybe truth, to: maybe list of text, adds: maybe table of number, tells: maybe list of text, hint: maybe text
+
+type AnswerWritten: name: text, says: text, needs: table of number, lacks: table of number, once: truth, to: list of text, adds: table of number, tells: list of text, hint: text
+
+type LineWritten: name: text, who: text, face: text, says: list of text, does: text, needs: table of number, lacks: table of number, once: truth, weight: number, opens: truth, to: list of text, adds: table of number, tells: list of text, answers: list of AnswerWritten
+
+type TalkWritten: name: text, lines: list of LineWritten
+
+public type TalkBook: talks: list of TalkWritten, index: table of number
+
+talk_words = "template talk:\n    sort_of = \"talk\"\ntemplate line:\n    sort_of = \"line\"\ntemplate answer:\n    sort_of = \"answer\"\n"
+
+# Talks from their text, or from what `config_from` gives for a file. What is wrong is told with its place.
+public define read_talks(source: text) -> result TalkBook:
+    example is_ok(read_talks("talk rut:\n    line hello:\n        says = [\"Hello\"]"))
+    mark = text_of([1])
+    whole = if starts_with(source, mark) then source else "{mark}talks\n{source}\n"
+    choose "{whole}{mark}the words for talks\n{talk_words}" as result Scene<TalkEntry>:
+        error(why) then error(why)
+        ok(scene) then book_of_talks(scene)
+
+define book_of_talks(scene: Scene<TalkEntry>) -> result TalkBook:
+    edit book = TalkBook{talks: [], index: {}}
+    loop i, t in scene.things:
+        e = t.has
+        stray = stray_in_talk(e)
+        if stray is not "": return error("`{t.path}` - `{stray}` is not for {if e.sort_of is "answer" then "an" else "a"} `{e.sort_of}`")
+        over = if t.under < 0 then "" else scene.things[t.under].has.sort_of
+        if e.sort_of is "talk" and over is not "": return error("`{t.path}` - a talk does not stand in something else")
+        if e.sort_of is "line" and over is not "talk": return error("`{t.path}` - a line stands in a talk")
+        if e.sort_of is "answer" and over is not "line": return error("`{t.path}` - an answer stands in a line")
+        if e.sort_of is not "talk" and length(list_or(e.says)) is 0: return error("`{t.path}` - nothing is said")
+        if e.sort_of is "answer" and length(list_or(e.says)) > 1: return error("`{t.path}` - an answer says one thing")
+        if e.sort_of is "talk":
+            book.index[t.path] = length(book.talks)
+            book.talks = append(book.talks, TalkWritten{name: t.path, lines: lines_written(scene, i)})
+    faults = talk_faults(book)
+    if length(faults) > 0 then error(faults[0]) else ok(book)
+
+define lines_written(scene: Scene<TalkEntry>, at: number) -> list of LineWritten:
+    talk = scene.things[at]
+    edit gone_to: list of text = []
+    loop t in scene.things:
+        if t.under is at: gone_to = gone_to + list_or(t.has.to)
+        else if t.under >= 0:
+            if scene.things[t.under].under is at: gone_to = gone_to + list_or(t.has.to)
+    edit out: list of LineWritten = []
+    loop i, t in scene.things:
+        if t.under is at:
+            e = t.has
+            name = part(t.path, length(talk.path) + 1, length(t.path))
+            edit answers: list of AnswerWritten = []
+            loop a in scene.things:
+                if a.under is i: answers = append(answers, AnswerWritten{name: part(a.path, length(talk.path) + 1, length(a.path)), says: list_or(a.has.says)[0], needs: known_or(a.has.needs), lacks: known_or(a.has.lacks), once: truth_or(a.has.once, false), to: list_or(a.has.to), adds: known_or(a.has.adds), tells: list_or(a.has.tells), hint: words_or(a.has.hint, "")})
+            weight = choose e.weight:
+                some(n) then n
+                none then 0
+            # What one is sent to is not where a talk begins, if the text does not say so.
+            out = append(out, LineWritten{name: name, who: words_or(e.who, words_or(talk.has.who, talk.path)), face: words_or(e.face, words_or(talk.has.face, "")), says: list_or(e.says), does: words_or(e.does, ""), needs: known_or(e.needs), lacks: known_or(e.lacks), once: truth_or(e.once, false), weight: weight, opens: truth_or(e.opens, not has(gone_to, name)), to: list_or(e.to), adds: known_or(e.adds), tells: list_or(e.tells), answers: answers})
+    out
+
+# A field that means nothing for this kind, or "". Better told than left without effect.
+define stray_in_talk(e: TalkEntry) -> text:
+    if e.sort_of is "talk":
+        if e.says is not none: return "says"
+        if e.needs is not none: return "needs"
+        if e.lacks is not none: return "lacks"
+        if e.once is not none: return "once"
+        if e.to is not none: return "to"
+        if e.adds is not none: return "adds"
+        if e.tells is not none: return "tells"
+    if e.sort_of is "answer":
+        if e.who is not none: return "who"
+        if e.face is not none: return "face"
+    if e.sort_of is not "line":
+        if e.does is not none: return "does"
+        if e.weight is not none: return "weight"
+        if e.opens is not none: return "opens"
+    if e.sort_of is not "answer" and e.hint is not none: return "hint"
+    ""
+
+define words_or(x: maybe text, other: text) -> text:
+    choose x:
+        some(found) then found
+        none then other
+
+define truth_or(x: maybe truth, other: truth) -> truth:
+    choose x:
+        some(found) then found
+        none then other
+
+define known_or(x: maybe table of number) -> table of number:
+    choose x:
+        some(found) then found
+        none then {}
+
+define list_or(x: maybe list of text) -> list of text:
+    choose x:
+        some(found) then found
+        none then []
+
+# What is well written but cannot be meant: a way to a line that is not there, a line nobody can come
+# to, a talk that can never end. `read_talks` asks this itself.
+public define talk_faults(book: TalkBook) -> list of text:
+    # no example: needs a book - proven by test_what_is_wrong_in_talks_is_told
+    edit out: list of text = []
+    loop t in book.talks:
+        names = loop l in t.lines: collect l.name
+        if length(names) is 0: out = append(out, "`{t.name}` - there is no line in it")
+        edit seen = loop l in keep(t.lines, (l: LineWritten) -> truth: l.opens): collect l.name
+        if length(names) > 0 and length(seen) is 0: out = append(out, "`{t.name}` - every line is one that another goes to; say `opens = true` in the one it begins with")
+        # Those that end by themselves, and then all that can come to them.
+        edit ending = loop l in keep(t.lines, (l: LineWritten) -> truth: may_end(l)): collect l.name
+        loop l in t.lines:
+            loop name in goes_from(l):
+                if not has(names, name): out = append(out, "`{t.name}.{l.name}` - there is no line `{name}` in the talk to go to")
+            if length(l.answers) > 0 and length(l.to) > 0: out = append(out, "`{t.name}.{l.name}` - it has answers, so they say where to go, and not the line")
+        loop _round in 0 until length(t.lines):
+            loop l in t.lines:
+                loop name in goes_from(l):
+                    if has(seen, l.name) and not has(seen, name): seen = append(seen, name)
+                    if has(ending, name) and not has(ending, l.name): ending = append(ending, l.name)
+        if length(seen) > 0:
+            loop l in t.lines:
+                if not has(seen, l.name): out = append(out, "`{t.name}.{l.name}` - nothing goes to it, and the talk does not begin with it")
+                else if not has(ending, l.name): out = append(out, "`{t.name}.{l.name}` - there is no way out of the talk from here")
+    out
+
+define goes_from(l: LineWritten) -> list of text:
+    edit out = l.to
+    loop a in l.answers: out = out + a.to
+    out
+
+# Without answers a talk ends when there is nowhere to go. With them, one that can always be given has to end it.
+define may_end(l: LineWritten) -> truth:
+    if length(l.answers) is 0: return length(l.to) is 0
+    loop a in l.answers:
+        if length(a.to) is 0: return true
+    false
+
+# Every name the talks ask the game for, once each, to hold against what it knows.
+public define talk_asks(book: TalkBook) -> list of text:
+    # no example: needs a book - proven by test_talks_list_their_names
+    edit out: list of text = []
+    loop t in book.talks:
+        loop l in t.lines:
+            out = names_with(names_with(out, l.needs), l.lacks)
+            loop a in l.answers: out = names_with(names_with(out, a.needs), a.lacks)
+    out
+
+# Every name they add to.
+public define talk_adds(book: TalkBook) -> list of text:
+    # no example: needs a book - proven by test_talks_list_their_names
+    edit out: list of text = []
+    loop t in book.talks:
+        loop l in t.lines:
+            out = names_with(out, l.adds)
+            loop a in l.answers: out = names_with(out, a.adds)
+    out
+
+define names_with(names: list of text, facts: table of number) -> list of text:
+    edit out = names
+    loop name, _n in facts:
+        if not has(out, name): out = append(out, name)
+    out
+
+# All that is said in them, in the order of the text: for whoever translates, reads aloud or checks it.
+public define talk_lines(book: TalkBook) -> list of text:
+    # no example: needs a book - proven by test_talks_list_their_names
+    edit out: list of text = []
+    loop t in book.talks:
+        loop l in t.lines:
+            out = out + l.says
+            loop a in l.answers: out = append(out, a.says)
+    out
+
+# --- How it goes ---
+
+# What has been said, so many times each, and where one is in the talk that is on. `talk` is "" when
+# nobody talks. A value like others: keep it with `save`.
+public type Talks: said: table of number, talk: text, line: text, page: number
+
+# What came of it: `adds` is for `add_goods` or the game's own facts, and `tells` are words that
+# the game knows, such as "opens the shop".
+public type TalkNews: adds: table of number, tells: list of text
+
+public define new_talks() -> Talks:
+    example new_talks().talk is ""
+    Talks{said: {}, talk: "", line: "", page: 0}
+
+define times_said(t: Talks, name: text) -> number:
+    if has(t.said, name) then t.said[name] else 0
+
+define holds_now(needs: table of number, lacks: table of number, knows: function(text) -> number) -> truth:
+    loop name, n in needs:
+        if knows(name) < n: return false
+    loop name, n in lacks:
+        if knows(name) >= n: return false
+    true
+
+define may_say(t: Talks, talk: text, l: LineWritten, knows: function(text) -> number) -> truth:
+    if l.once and times_said(t, "{talk}.{l.name}") > 0: return false
+    holds_now(l.needs, l.lacks, knows)
+
+# Begins to talk to somebody. Of the lines a talk can begin with, and that suit how it is, the one with most
+# `weight` is said, then the one that asks for most, then the one that has been said least. If none does, nobody
+# talks. `knows` gives the number that has a name, and 0 for what nobody has heard of.
+# no example: changes what it is given - proven by test_the_line_that_suits_best
+public define begin_talk(edit t: Talks, book: TalkBook, talk: text, knows: function(text) -> number) -> TalkNews:
+    end_talk(edit t)
+    if not has(book.index, talk): return TalkNews{adds: {}, tells: []}
+    edit best = ""
+    edit top = -1
+    edit least = 0
+    loop l in book.talks[book.index[talk]].lines:
+        if l.opens and may_say(t, talk, l, knows):
+            worth = max(0, l.weight + 1000) * 1000 + length(l.needs) + length(l.lacks)
+            times = times_said(t, "{talk}.{l.name}")
+            if worth > top or worth is top and times < least:
+                best = l.name
+                top = worth
+                least = times
+    if best is "": return TalkNews{adds: {}, tells: []}
+    t.talk = talk
+    say_line(edit t, book, best)
+
+define line_named(book: TalkBook, talk: text, name: text) -> maybe LineWritten:
+    if not has(book.index, talk): return none
+    loop l in book.talks[book.index[talk]].lines:
+        if l.name is name: return some(l)
+    none
+
+define say_line(edit t: Talks, book: TalkBook, name: text) -> TalkNews:
+    choose line_named(book, t.talk, name):
+        none then TalkNews{adds: {}, tells: []}
+        some(l) then:
+            t.line = name
+            t.page = 0
+            whole = "{t.talk}.{name}"
+            t.said[whole] = times_said(t, whole) + 1
+            TalkNews{adds: l.adds, tells: l.tells}
+
+# Goes to the first of the lines that suits, or ends the talk.
+define go_to_line(edit t: Talks, book: TalkBook, names: list of text, knows: function(text) -> number) -> TalkNews:
+    loop name in names:
+        choose line_named(book, t.talk, name):
+            some(l) then:
+                if may_say(t, t.talk, l, knows): return say_line(edit t, book, name)
+            none then continue
+    end_talk(edit t)
+    TalkNews{adds: {}, tells: []}
+
+# On to what is said next: the next page, the next line, or the end. While there are answers to
+# choose from it waits for one of them.
+# no example: changes what it is given - proven by test_a_talk_goes_its_way
+public define next_said(edit t: Talks, book: TalkBook, knows: function(text) -> number) -> TalkNews:
+    choose line_named(book, t.talk, t.line):
+        none then:
+            end_talk(edit t)
+            TalkNews{adds: {}, tells: []}
+        some(l) then:
+            if t.page + 1 < length(l.says):
+                t.page += 1
+                return TalkNews{adds: {}, tells: []}
+            if length(keep(answers_to(t, l, knows), (a: TalkAnswer) -> truth: a.open)) > 0: return TalkNews{adds: {}, tells: []}
+            go_to_line(edit t, book, l.to, knows)
+
+# Gives an answer, by its `name` in `said_now`. Nothing happens if it cannot be given now.
+# no example: changes what it is given - proven by test_a_talk_goes_its_way
+public define answer_talk(edit t: Talks, book: TalkBook, name: text, knows: function(text) -> number) -> TalkNews:
+    choose line_named(book, t.talk, t.line):
+        none then TalkNews{adds: {}, tells: []}
+        some(l) then:
+            if t.page + 1 < length(l.says): return TalkNews{adds: {}, tells: []}
+            loop a in l.answers:
+                if a.name is name and may_answer(t, a, knows):
+                    whole = "{t.talk}.{name}"
+                    t.said[whole] = times_said(t, whole) + 1
+                    # What the answer adds is known when the next line is chosen.
+                    gained = a.adds
+                    next = go_to_line(edit t, book, a.to, (n: text) -> number: knows(n) + (if has(gained, n) then gained[n] else 0))
+                    edit adds = a.adds
+                    loop n, count in next.adds: adds[n] = (if has(adds, n) then adds[n] else 0) + count
+                    return TalkNews{adds: adds, tells: a.tells + next.tells}
+            TalkNews{adds: {}, tells: []}
+
+# Goes away in the middle of it.
+# no example: changes what it is given - proven by test_a_talk_goes_its_way
+public define end_talk(edit t: Talks):
+    t.talk = ""
+    t.line = ""
+    t.page = 0
+
+# --- What there is to show ---
+
+# One answer. `open` is false for one that is seen but cannot be given, and `hint` says why.
+public type TalkAnswer: name: text, says: text, open: truth, hint: text
+
+# What is said just now: `who` says it, `does` is a word for how. `page` of `pages`, from 1, and the answers
+# come with the last. `more` is true when there is something to read on to.
+public type SaidNow: who: text, face: text, does: text, says: text, page: number, pages: number, more: truth, answers: list of TalkAnswer
+
+define may_answer(t: Talks, a: AnswerWritten, knows: function(text) -> number) -> truth:
+    if a.once and times_said(t, "{t.talk}.{a.name}") > 0: return false
+    holds_now(a.needs, a.lacks, knows)
+
+define answers_to(t: Talks, l: LineWritten, knows: function(text) -> number) -> list of TalkAnswer:
+    edit out: list of TalkAnswer = []
+    loop a in l.answers:
+        open = may_answer(t, a, knows)
+        if open or a.hint is not "": out = append(out, TalkAnswer{name: a.name, says: a.says, open: open, hint: if open then "" else a.hint})
+    out
+
+# `none` when nobody talks. The words are as they stand in the text: names of lines go to `say_named` in `language`.
+public define said_now(t: Talks, book: TalkBook, knows: function(text) -> number) -> maybe SaidNow:
+    # no example: needs a book - proven by test_a_talk_goes_its_way
+    choose line_named(book, t.talk, t.line):
+        none then none
+        some(l) then:
+            # A new version of the text may have fewer pages than the one that was kept.
+            page = min(t.page, length(l.says) - 1)
+            last = page + 1 is length(l.says)
+            answers = if last then answers_to(t, l, knows) else []
+            some(SaidNow{who: l.who, face: l.face, does: l.does, says: l.says[page], page: page + 1, pages: length(l.says), more: not last or length(l.to) > 0 and length(answers) is 0, answers: answers})
+
+# What quests, talks and the game may ask of what has been said, by name: "rut.hello" is how many times that
+# line was said, and "rut.hello.ask" how many times that answer was given. `other` is the answer for any other name.
+public define talk_fact(t: Talks, name: text, other: number = 0) -> number:
+    example talk_fact(new_talks(), "oil", 3) is 3
+    if has(t.said, name) then t.said[name] else other
+
+# --- Tests ---
+
+test_talks = "talk rut:\n    who = \"Rut\"\n    line hello:\n        says = [\"Good day.\", \"The light is out.\"]\n        once = true\n        answer ask:\n            says = [\"What swims there?\"]\n            adds = \{\"brave\": 1}\n            to = [\"eyes\"]\n        answer pay:\n            says = [\"Here is a coin\"]\n            needs = \{\"coin\": 1}\n            hint = \"You have no coin\"\n            adds = \{\"coin\": -1}\n            to = [\"thanks\"]\n        answer leave:\n            says = [\"Not my problem\"]\n    line eyes:\n        says = [\"Eyes.\"]\n        adds = \{\"oil\": 1}\n        tells = [\"thunder\"]\n        to = [\"brave\", \"hurry\"]\n    line brave:\n        says = [\"You are brave.\"]\n        needs = \{\"brave\": 5}\n    line hurry:\n        who = \"Ask\"\n        says = [\"Hurry.\"]\n    line thanks:\n        says = [\"Thank you.\"]\n    line again:\n        says = [\"You again.\"]\n    line weather:\n        says = [\"Nice weather.\"]\n    line lit:\n        says = [\"It shines!\"]\n        needs = \{\"lit\": 1}\n"
+
+define tested() -> TalkBook:
+    choose read_talks(test_talks):
+        ok(book) then book
+        error(why) then:
+            require why is ""
+            TalkBook{talks: [], index: {}}
+
+define fault_in(source: text) -> text:
+    choose read_talks(source):
+        ok(_book) then ""
+        error(why) then why
+
+define heard_with(t: Talks, coins: number) -> text:
+    choose said_now(t, tested(), (n: text) -> number: if n is "coin" then coins else 0):
+        none then "nobody"
+        some(it) then "{it.who}: {it.says}{join((loop a in it.answers: collect if a.open then " [{a.name}]" else " ({a.hint})"), "")}{if it.more then " ..." else ""}"
+
+define test_a_talk_goes_its_way():
+    book = tested()
+    edit t = new_talks()
+    require heard_with(t, 0) is "nobody"
+    poor = (_n: text) -> number: 0
+    _ = begin_talk(edit t, book, "rut", poor)
+    require heard_with(t, 0) is "Rut: Good day. ..."
+    # No answer before all is said.
+    _ = answer_talk(edit t, book, "hello.ask", poor)
+    _ = next_said(edit t, book, poor)
+    require heard_with(t, 0) is "Rut: The light is out. [hello.ask] (You have no coin) [hello.leave]"
+    require heard_with(t, 1) is "Rut: The light is out. [hello.ask] [hello.pay] [hello.leave]"
+    _ = next_said(edit t, book, poor)
+    require length(answer_talk(edit t, book, "hello.pay", poor).adds) is 0
+    news = answer_talk(edit t, book, "hello.ask", poor)
+    require news.adds is {"brave": 1, "oil": 1} and news.tells is ["thunder"] and heard_with(t, 0) is "Rut: Eyes. ..."
+    _ = next_said(edit t, book, poor)
+    require heard_with(t, 0) is "Ask: Hurry."
+    _ = next_said(edit t, book, poor)
+    require heard_with(t, 0) is "nobody" and talk_fact(t, "rut.hello.ask") is 1 and talk_fact(t, "rut.eyes") is 1
+
+define test_the_line_that_suits_best():
+    book = tested()
+    edit t = new_talks()
+    edit heard: list of text = []
+    loop i in 0 until 5:
+        _ = begin_talk(edit t, book, "rut", (n: text) -> number: if n is "lit" and i is 3 then 1 else 0)
+        heard = append(heard, t.line)
+    # What is said once goes first, then they take turns, and what fits the moment goes before them.
+    require heard is ["hello", "again", "weather", "lit", "again"]
+    require length(begin_talk(edit t, book, "nobody", (_n: text) -> number: 0).adds) is 0 and t.talk is ""
+
+define test_an_answer_counts_at_once():
+    book = tested()
+    edit t = new_talks()
+    _ = begin_talk(edit t, book, "rut", (_n: text) -> number: 0)
+    _ = next_said(edit t, book, (_n: text) -> number: 0)
+    _ = answer_talk(edit t, book, "hello.ask", (n: text) -> number: if n is "brave" then 4 else 0)
+    _ = next_said(edit t, book, (n: text) -> number: if n is "brave" then 5 else 0)
+    require t.line is "brave"
+
+define test_what_is_wrong_in_talks_is_told():
+    require contains(fault_in("talk a:\n    line b:\n        says = [\"x\"]\n        to = [\"c\"]\n"), "no line `c`")
+    require contains(fault_in("talk a:\n    line b:\n        says = [\"x\"]\n        to = [\"b\"]\n"), "opens = true")
+    require contains(fault_in("talk a:\n    line b:\n        says = [\"x\"]\n        opens = true\n        to = [\"b\"]\n"), "no way out")
+    require contains(fault_in("talk a:\n    line b:\n        says = [\"x\"]\n    line c:\n        says = [\"y\"]\n        to = [\"c\"]\n"), "nothing goes to it")
+    require contains(fault_in("talk a:\n    line b:\n        hint = \"x\"\n        says = [\"x\"]\n"), "`hint` is not for a `line`")
+    require contains(fault_in("talk a:\n    line b\n"), "nothing is said")
+
+define test_talks_list_their_names():
+    book = tested()
+    require talk_asks(book) is ["coin", "brave", "lit"] and talk_adds(book) is ["brave", "coin", "oil"]
+    require length(talk_lines(book)) is 12 and talk_lines(book)[2] is "What swims there?"
