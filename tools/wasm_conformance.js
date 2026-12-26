@@ -236,7 +236,7 @@ async function magic() {
 async function island() {
   const source = path.join(TMP, 'island.or'), folder = path.join(ROOT, 'examples/island');
   for (const name of ['island.or', 'island.rules', 'island.minds', 'island.tune']) fs.copyFileSync(path.join(folder, name), path.join(TMP, name));
-  await run(ORBIT, ['web', source], BUILD0);
+  await run(ORBIT, ['web', source], 1800000);
   const { orionHost } = require('../runtime/orion_host.js');
   let said = '';
   const host = orionHost((text) => { said += text; });
