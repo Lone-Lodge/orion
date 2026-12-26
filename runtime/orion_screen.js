@@ -374,7 +374,7 @@ function screenCard(device, adapter, canvas, canWait) {
   // For `layers`: it goes on for ever, between the smaller versions, and sees well at a slant.
   const round = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 });
   const gifts = [];
-  let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null, part = null;
+  let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, fresh = false, once = false, passFlat = false, screen = null, part = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
   let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0;
   // Every buffer and picture has a number of its own, for the groups that are kept.
@@ -452,22 +452,30 @@ function screenCard(device, adapter, canvas, canWait) {
     pass.setViewport(x, y, w, h, 0, 1);
     pass.setScissorRect(x, y, w, h);
   };
-  const passBegin = () => {
-    if (pass && passTarget === target && !clear) return;
+  const passBegin = (flat = false) => {
+    if (pass && passTarget === target && !clear && !fresh && (flat || !passFlat)) return;
     passEnd();
     const it = thing(target), first = !it.depth;
-    if (first) {
+    // A card in a telephone takes what a pass draws on in from the memory and out again, so a pass that
+    // does not ask how deep it is there has only the colours, and what is drawn over is not taken in.
+    if (!flat && !clear && it.deepGone === 2) throw new Error('more is drawn on a picture that was to be drawn on once');
+    if (flat) {
+      if (clear) it.deepGone = 1;
+    } else if (first) {
       it.depth = device.createTexture({ size: [it.width, it.height], format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT });
       it.depthView = it.depth.createView();
     }
     pass = commands().beginRenderPass({
-      colorAttachments: [{ view: it.view, loadOp: clear ? 'clear' : 'load', clearValue: clear || undefined, storeOp: 'store' }],
-      depthStencilAttachment: { view: it.depthView, depthLoadOp: clear || first ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: 'store' },
+      colorAttachments: [{ view: it.view, loadOp: clear || fresh ? 'clear' : 'load', clearValue: clear || undefined, storeOp: 'store' }],
+      depthStencilAttachment: flat ? undefined : { view: it.depthView, depthLoadOp: clear || first || it.deepGone ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: clear && once ? 'discard' : 'store' },
       timestampWrites: clock.pass(` ${it.width}×${it.height}`),
     });
     tally.now.passes++;
     passTarget = target;
+    passFlat = flat;
+    if (!flat) it.deepGone = clear && once ? 2 : 0;
     clear = null;
+    fresh = once = false;
     partSet();
   };
 
@@ -672,16 +680,20 @@ function screenCard(device, adapter, canvas, canWait) {
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
       // A pipeline is for one kind of picture. Those it is said to be for are made beforehand, the other one when it is needed.
       const made = {};
-      const plan = (format) => ({
+      const plan = (format, flat) => ({
         layout: it.layout,
         vertex,
         fragment: { module, targets: [{ format, blend }] },
         primitive: { topology: 'triangle-list' },
-        depthStencil: { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
+        depthStencil: flat ? undefined : { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
       });
       // One that went wrong is made once more when it is used, and then the page says why.
-      it.pipeline = (format) => (made[format] ||= device.createRenderPipeline(plan(format)));
-      for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : [FORMAT, LIGHT]) begin(async () => { made[format] = await device.createRenderPipelineAsync(plan(format)); });
+      it.deep = deep;
+      it.pipeline = (format, flat) => (made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
+      // What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there.
+      const sorts = deep ? [false] : how & 4 ? [true] : [false, true];
+      for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : [FORMAT, LIGHT])
+        for (const flat of sorts) begin(async () => { made[`${format} ${flat}`] = await device.createRenderPipelineAsync(plan(format, flat)); });
       return keep(it);
     },
     work(turns) {
@@ -703,15 +715,19 @@ function screenCard(device, adapter, canvas, canWait) {
       gifts[slot] = it.kind === 2 ? { name: `,${it.number}`, resource: it.view }
         : { name: `,${it.number}:${it.offset || 0}:${bytes}`, resource: { buffer: it.buffer, offset: it.offset || 0, size: bytes } };
     },
-    clear(r, g, b, a) {
+    clear(r, g, b, a, all) {
       clear = [r, g, b, a];
+      once = all !== 0;
       passBegin();
     },
     target(id) {
       if (clear) passBegin();   // the background that was asked for is for the one before
+      fresh = false;
       target = id;
       this.part(0, 0, 0, 0);
     },
+    // What is drawn next covers all of the target, so what was there is not taken in.
+    fresh() { fresh = true; },
     // What is drawn from here on, until the next target, goes on this part of it.
     part(x, y, width, height) {
       if (clear) passBegin();
@@ -721,9 +737,9 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     ready(look) {
       const it = things[look];
-      passBegin();
+      passBegin(!it.deep);
       clock.draws(it.name);
-      pass.setPipeline(it.pipeline(thing(target).format));
+      pass.setPipeline(it.pipeline(thing(target).format, passFlat));
       pass.setBindGroup(0, giftsSet(it));
     },
     draw(look, corners, items) {
@@ -1167,8 +1183,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
     card_work: (a, n) => card.work(text(a, n)),
     card_give: (slot, id, n) => card.give(slot, id, n),
-    card_clear: (r, g, b, a) => card.clear(r, g, b, a),
+    card_clear: (r, g, b, a, once) => card.clear(r, g, b, a, once),
     card_target: (id) => card.target(id),
+    card_fresh: () => card.fresh(),
     card_part: (x, y, width, height) => card.part(x, y, width, height),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),
