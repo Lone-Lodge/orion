@@ -391,12 +391,12 @@ function screenCard(device, adapter, canvas, canWait) {
   let making = [];
   const begin = (made) => { if (canWait) making.push(made().catch(() => {})); };
 
-  // A telephone's driver gives up on orders that take long, and the card is lost. So heavy work is
-  // cut in slices, and sent a part at a time, also in the middle of a picture. `heavy` is how many
-  // turns are written down, and `limit` how many may be: about what the card does in 50 ms, which is
-  // learnt during a start, when each part is waited for.
-  const SLICE = 1 << 18, SLICES = 2048;
-  let heavy = 0, limit = SLICE, cutting = null, slowest = 0;
+  // An Adreno 7xx stands still in some work of four million turns, and after two seconds the card
+  // is lost. A sixteenth of it takes 7 ms. So work is cut in slices that are sent one by one, also
+  // in the middle of a picture, and a start waits for every eighth. Small work is sent together
+  // until it is `HEAVY`.
+  const SLICE = 1 << 18, SLICES = 2048, HEAVY = 1 << 22;
+  let heavy = 0, cutting = null, slowest = 0;
   const firsts = device.createBuffer({ size: SLICES * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   device.queue.writeBuffer(firsts, 0, Uint32Array.from({ length: SLICES * 64 }, (_, i) => (i % 64 ? 0 : i / 64 * SLICE)));
   const firstLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true } }] });
@@ -558,7 +558,7 @@ function screenCard(device, adapter, canvas, canWait) {
     heavy += some * 64;
     cutting.from += some;
     if (cutting.from >= groups) cutting = null;
-    if (heavy >= limit) send();
+    if (groups > SLICE / 64 || heavy >= HEAVY) send();
   };
   const ordered = (name, turns) => {
     order.turns += turns;
@@ -738,14 +738,10 @@ function screenCard(device, adapter, canvas, canWait) {
     // Does what `run` left, and waits for each part of it.
     async rest() {
       while (cutting) {
-        const from = sends;
-        while (cutting && sends === from) slice();
-        if (sends === from) return;
+        for (let i = 0; i < 8 && cutting; i++) slice();
         const since = performance.now();
         await device.queue.onSubmittedWorkDone();
-        const took = performance.now() - since;
-        slowest = Math.max(slowest, took);
-        limit = Math.round(Math.min(Math.max(limit * Math.min(Math.max(50 / took, 0.25), 2), SLICE), SLICE * 16));
+        slowest = Math.max(slowest, performance.now() - since);
       }
     },
     memory: () => ({ holds, most }),
@@ -753,7 +749,7 @@ function screenCard(device, adapter, canvas, canWait) {
     story() {
       const million = (n) => `${(n / 1e6).toFixed(1)} million`, mb = (n) => `${Math.round(n / 1e6)} MB`;
       const sent = last.map((it) => `picture ${it.picture + 1}: ${million(it.turns)} turns${it.by ? ` (${it.by})` : ''}, ${it.draws} draws`);
-      return `picture ${shown + 1}, ${((performance.now() - began) / 1000).toFixed(1)} s from the start, ${mb(holds)} on the card, at most ${mb(most)}, the slowest part ${Math.round(slowest)} ms. Sent last: ${sent.join('; ') || 'nothing'}`;
+      return `picture ${shown + 1}, ${((performance.now() - began) / 1000).toFixed(1)} s from the start, ${mb(holds)} on the card, at most ${mb(most)}, the slowest eight parts ${Math.round(slowest)} ms. Sent last: ${sent.join('; ') || 'nothing'}`;
     },
     give(slot, id, bytes) {
       const it = id < 0 ? lent[-id - 1] : things[id];

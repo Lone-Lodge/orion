@@ -55,9 +55,9 @@ const nothing = () => {};
 // A thing that takes any call and answers with another of its kind.
 const dull = (own = {}) => new Proxy(own, { get: (it, name) => (name in it ? it[name] : name === 'then' ? undefined : () => dull()) });
 
-// The most turns of computing that lay in one sending. A telephone's driver gives up on what takes
-// more than about two seconds, and then the card is lost.
-const sent = { turns: 0, most: 0 }, TOO_MUCH = 16 << 20;
+// The most turns of computing that lay in one sending. A telephone may stand still in too many,
+// and then the card is lost.
+const sent = { turns: 0, most: 0 }, TOO_MUCH = 5 << 20;
 const counting = () => dull({ dispatchWorkgroups: (across, down = 1) => { sent.turns += across * down * 64; } });
 
 function fakeDevice() {
