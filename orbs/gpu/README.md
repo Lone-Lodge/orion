@@ -54,9 +54,13 @@ define main():
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back, `copy_part(from, from_x, from_y, w, h, to, x, y)` moves a part of one to another |
 | `new_layers(format, w, h, n)` | `n` pictures of one size with their smaller versions, read as `Layers`; `fill_layer` puts something in each |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
+| `screen_peak()` | how many times stronger than white the screen shows light: 1 on most, 3 in a page on an HDR screen from the picture after one asks |
 
 `times_written(g)` is another number when what is kept has been written since, by the program or by
 the card, so what follows from it need not be made anew as long as it is the same.
+
+**When a driver refuses a shader** in a page, as a telephone's may do with one that is right but long, the page
+names the shader and the program goes on without what it does. Keep a `work` short: split it in two.
 
 **When the card is lost**, because the driver was updated or stopped answering, the program begins
 anew: `begin` is called again, and only what was saved is still there. So it is in a page, on Windows

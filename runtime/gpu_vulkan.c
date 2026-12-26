@@ -45,7 +45,7 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
-    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
+    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
     X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
     X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 #define VK_SWAP(X) \
@@ -70,6 +70,7 @@ typedef struct {
     making *pipelines[2]; /* on colours, and the same look on light */
     VkShaderModule vertex, pixel;
     int how, bright;            /* LOOK_..., and whether a picture holds light */
+    uint32_t drawn_in, drawn_times; /* the picture it was last drawn on in, and how often */
     VkPipelineLayout layout;
     VkDescriptorSetLayout set;
     int slots;
@@ -99,6 +100,10 @@ typedef struct {
     VkQueryPool stamp_clock; /* with `--times`: when each pass began, and the last ended */
     int passes_now;
     char (*passes)[48];
+    /* What is heavy is sent a part at a time, each with commands of its own. `commands` is the
+     * one that is written down now, number `part` of these. */
+    VkCommandBuffer *parts;
+    int part_count, part;
 } moment;
 
 /* What a slot of the next draw gets: a stretch of a buffer, or a picture. */
@@ -229,7 +234,7 @@ static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown;
 static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
 static int second_turns, draws, runs, told_draws, told_runs;
-static uint32_t drawn_width, drawn_height, told_width, told_height;
+static uint32_t drawn_width, drawn_height, told_width, told_height, drawn_most, pictures_drawn;
 /* Of the program's time: writing down what the card is to do, and handing it over. */
 static double orders, handing, second_orders, second_handing, told_orders, told_handing;
 
@@ -320,7 +325,8 @@ static void turn_done(void) {
     turn_at = now;
     waited = orders = handing = 0;
     draws = runs = 0;
-    drawn_width = drawn_height = 0;
+    drawn_width = drawn_height = drawn_most = 0;
+    pictures_drawn++;
 }
 
 /* How the last second went, a line for each: pictures, program, worst, draws, runs, wide, high,
@@ -431,6 +437,20 @@ static void thing_later(thing *t) {
     memset(t, 0, sizeof *t);
 }
 
+/* The next list of commands of this moment, to write in. */
+static void part_begin(moment *m) {
+    if (m->part == m->part_count) {
+        m->parts = realloc(m->parts, (size_t)(m->part_count + 1) * sizeof *m->parts);
+        if (!m->parts) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+        VkCommandBufferAllocateInfo one = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, m->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+        must(pvkAllocateCommandBuffers(device, &one, &m->parts[m->part_count++]), "take commands");
+    }
+    m->commands = m->parts[m->part];
+    VkCommandBufferBeginInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
+}
+
 /* Clears away after the picture that these commands were for before. */
 static void commands_begin(moment *m) {
     if (m->waiting) {
@@ -447,9 +467,8 @@ static void commands_begin(moment *m) {
     lent_now = 0;
     for (int i = 0; i < m->set_count; i++) pvkResetDescriptorPool(device, m->sets[i], 0);
     m->set_now = 0;
-    VkCommandBufferBeginInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
+    m->part = 0;
+    part_begin(m);
     recording = 1;
     unordered = 1;
     if (m->stamps) clock_read(m);
@@ -499,6 +518,23 @@ static void pass_end(void) {
     written();
 }
 
+/* An Adreno 7xx stands still in some work of four million turns, and after two seconds the card is
+ * lost. A sixteenth of it takes 7 ms. So work goes in slices of `SLICE` groups of 64 turns, and
+ * small work together until it is `HEAVY` turns. All that was lent is there until the last is done, and the
+ * fence of the last is for all of them. */
+#define SLICE 4096
+#define HEAVY (4 << 20)
+static i64 heavy;
+static void send_part(void) {
+    moment *m = &moments[moment_now];
+    must(pvkEndCommandBuffer(m->commands), "take commands");
+    VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &m->commands, 0, NULL};
+    must(pvkQueueSubmit(queue, 1, &info, VK_NULL_HANDLE), "do its work");
+    heavy = 0;
+    m->part++;
+    part_begin(m);
+}
+
 /* Sends what is written down; `wait` until the card has done it. */
 static void send(VkSemaphore first, VkSemaphore then, int wait) {
     pass_end();
@@ -510,6 +546,7 @@ static void send(VkSemaphore first, VkSemaphore then, int wait) {
     must(pvkQueueSubmit(queue, 1, &info, m->fence), "do its work");
     m->waiting = 1;
     recording = 0;
+    heavy = 0;
     if (wait) must(WAIT(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX)), "finish");
     moment_now = (moment_now + 1) % MOMENTS;
 }
@@ -591,10 +628,27 @@ i64 gpu_buffer(const void *list) {
     return id;
 }
 
+/* What is made in many steps gives back a room for each, and none is free until the card is done.
+ * One as large that these commands are done with is taken again instead of a new one. */
+static int room_again(thing *t) {
+    commands();
+    moment *m = &moments[moment_now];
+    for (int i = 0; i < m->dead_count; i++) {
+        thing *old = &m->dead[i];
+        if (old->kind != THING_BUFFER || old->room != t->room) continue;
+        t->buffer = old->buffer;
+        t->memory = old->memory;
+        *old = m->dead[--m->dead_count];
+        return 1;
+    }
+    return 0;
+}
+
 i64 gpu_room(i64 bytes) {
     i64 id = thing_new(THING_BUFFER);
     thing *t = thing_at(id);
     t->room = t->bytes = (VkDeviceSize)(bytes < 256 ? 256 : bytes);
+    if (room_again(t)) return id;
     buffer_make(&t->buffer, &t->memory, t->room, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     return id;
 }
@@ -735,6 +789,9 @@ i64 gpu_takes(i64 format) {
     return format < PIXELS_BC7 || (format == PIXELS_ASTC || format == PIXELS_ASTC_PLAIN ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
 }
 
+/* A window is not shown brighter than white yet. */
+i64 gpu_peak(void) { return 1; }
+
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
     if (w > card.limits.maxImageDimension2D || h > card.limits.maxImageDimension2D || layers > card.limits.maxImageArrayLayers)
         return fail("this card takes up to %u layers of pictures, up to %u pixels wide and high", card.limits.maxImageArrayLayers, card.limits.maxImageDimension2D);
@@ -829,7 +886,7 @@ static VkResult look_made(const thing *t, int bright, VkPipeline *made) {
 }
 
 static VkResult work_made(const thing *t, VkPipeline *made) {
-    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
+    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
     return pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
 }
@@ -1050,10 +1107,6 @@ static int pass_begin(void) {
     thing *t = thing_at(target);
     picture_as_target(t);
     in_order();
-    /* The largest one with light in it and the shape of the screen: a card that is late gets a smaller one. */
-    const thing *full = thing_at(screen_picture);
-    if (t->bright && t->width > drawn_width && llabs((i64)t->width * full->height - (i64)t->height * full->width) < 2 * (i64)(full->width > full->height ? full->width : full->height))
-        drawn_width = t->width, drawn_height = t->height;
     clock_begin("clear");
     clock_named = 0;
     VkClearValue clears[2];
@@ -1103,12 +1156,23 @@ i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64
     return 0;
 }
 
+/* The picture things are drawn in, which is smaller for a card that is late: of those with light in them and shaped as
+   the screen, the one that is drawn on the most. What is gathered over many pictures is as large as the screen, and
+   drawn on once in each. */
+static void drawn_on(thing *t) {
+    const thing *full = thing_at(screen_picture);
+    if (!t->bright || llabs((i64)t->width * full->height - (i64)t->height * full->width) >= 2 * (i64)(full->width > full->height ? full->width : full->height)) return;
+    if (t->drawn_in != pictures_drawn) t->drawn_in = pictures_drawn, t->drawn_times = 0;
+    if (++t->drawn_times > drawn_most) drawn_most = t->drawn_times, drawn_width = t->width, drawn_height = t->height;
+}
+
 static void draw_ready(i64 look) {
     thing *t = thing_at(look);
     /* A pass is called what is first drawn in it. */
     if (pass_begin() || unnamed) stamp(t->name, thing_at(target));
     unnamed = 0;
     draws++;
+    drawn_on(thing_at(target));
     if (clock_open && !clock_named) {
         moment *m = &moments[moment_now];
         char name[64];
@@ -1151,7 +1215,14 @@ static void run_done(void) {
 
 i64 gpu_run(i64 work, i64 turns) {
     i64 groups = (turns + 63) / 64;
-    TIMED(orders, run_ready(work); pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1); run_done());
+    /* A card takes no more than 65,535 groups beside each other, and there a new row begins. */
+    for (i64 from = 0, some; from < groups; from += some) {
+        some = groups - from < SLICE ? groups - from : SLICE;
+        if (from % 65535 + some > 65535) some = 65535 - from % 65535;
+        TIMED(orders, run_ready(work); pvkCmdDispatchBase(commands(), (uint32_t)(from % 65535), (uint32_t)(from / 65535), 0, (uint32_t)some, 1, 1); run_done());
+        heavy += some * 64;
+        if (groups > SLICE || heavy >= HEAVY) TIMED(handing, send_part());
+    }
     return 0;
 }
 
@@ -1440,8 +1511,6 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     for (int i = 0; i < MOMENTS; i++) {
         VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, family};
         must(pvkCreateCommandPool(device, &pool, NULL, &moments[i].pool), "start");
-        VkCommandBufferAllocateInfo one = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, moments[i].pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
-        must(pvkAllocateCommandBuffers(device, &one, &moments[i].commands), "start");
         VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, 0};
         must(pvkCreateFence(device, &fence, NULL, &moments[i].fence), "start");
         VkSemaphoreCreateInfo sign = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
@@ -1486,6 +1555,7 @@ i64 gpu_close(void) {
         pvkDestroyCommandPool(device, m->pool, NULL);
         if (m->stamp_clock) pvkDestroyQueryPool(device, m->stamp_clock, NULL);
         free(m->passes);
+        free(m->parts);
         free(m->dead);
         free(m->rings);
         free(m->sets);

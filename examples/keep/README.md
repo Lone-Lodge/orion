@@ -26,3 +26,6 @@ ring is one of them. Over their heads yellow grows as they get surer, red is som
 
 Try to change `keep.minds`: give `catch` 4 in `tasks` and none goes round, take away `search`
 and they go home at once, or raise `takes` for watchmen who are half asleep.
+
+Who is steered moves by recordings of real people: the data was obtained from mocap.cs.cmu.edu, and the
+database was created with funding from NSF EIA-0196217.

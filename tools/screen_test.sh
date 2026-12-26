@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass dazzle window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -52,6 +52,8 @@ limit 100 "$work/adventure" > "$work/adventure.txt" 2>&1
 judge adventure "$work/adventure.txt" "adventure: drawn"
 limit 100 "$work/mannequin" > "$work/mannequin.txt" 2>&1
 judge mannequin "$work/mannequin.txt" "mannequin: drawn"
+limit 100 "$work/running" > "$work/running.txt" 2>&1
+judge running "$work/running.txt" "running: drawn"
 limit 100 "$work/hair" > "$work/hair.txt" 2>&1
 judge hair "$work/hair.txt" "hair: grown"
 limit 100 "$work/flesh" > "$work/flesh.txt" 2>&1
@@ -84,6 +86,8 @@ limit 100 "$work/stream" > "$work/stream.txt" 2>&1
 judge stream "$work/stream.txt" "stream: came"
 limit 100 "$work/trail" > "$work/trail.txt" 2>&1
 judge trail "$work/trail.txt" "trail: left behind"
+limit 100 "$work/dazzle" > "$work/dazzle.txt" 2>&1
+judge dazzle "$work/dazzle.txt" "dazzle: shown"
 limit 100 "$work/glass" > "$work/glass.txt" 2>&1
 judge glass "$work/glass.txt" "glass: seen through"
 limit 100 "$work/sea" > "$work/sea.txt" 2>&1
@@ -120,11 +124,15 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window aside; do
+    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass dazzle window aside refused; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
+    # Both are named, and all else goes on.
+    [ "$(grep -c "driver refuses the shader \`never \(made\|seen\)\`" "$work/refused.page.txt")" -ge 2 ] || { echo "  page, refused: FAIL the shaders are not named"; fail=1; }
+    grep -v "driver refuses the shader" "$work/refused.page.txt" > "$work/refused_after.txt"
+    judge "page, refused" "$work/refused_after.txt" "refused: gone on"
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
     judge "page, vfx" "$work/vfx.page.txt" "vfx: flown"
@@ -133,6 +141,7 @@ else
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
     judge "page, mannequin" "$work/mannequin.page.txt" "mannequin: drawn"
+    judge "page, running" "$work/running.page.txt" "running: drawn"
     judge "page, hair" "$work/hair.page.txt" "hair: grown"
     judge "page, flesh" "$work/flesh.page.txt" "flesh: worked"
     judge "page, soft" "$work/soft.page.txt" "soft: drawn"
@@ -149,6 +158,7 @@ else
     judge "page, material" "$work/material.page.txt" "material: worn"
     judge "page, stream" "$work/stream.page.txt" "stream: came"
     judge "page, trail" "$work/trail.page.txt" "trail: left behind"
+    judge "page, dazzle" "$work/dazzle.page.txt" "dazzle: shown"
     judge "page, aside" "$work/aside.page.txt" "aside: brought"
     judge "page, glass" "$work/glass.page.txt" "glass: seen through"
     judge "page, sea" "$work/sea.page.txt" "sea: rolled"
