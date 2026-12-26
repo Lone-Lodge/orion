@@ -1,0 +1,367 @@
+# trail - what fast things leave behind them: a sword, a rocket, an arrow, magic.
+#
+#   Trails  new_trails  swing  follow  leave  move_trails  clear_trails
+#   Trail  light_trail  smoke_trail  air_trail
+#
+#   edit t = new_trails()
+#   swing(edit t, "sword", hilt, tip, light_trail(vec3(4, 6, 9)))
+#   follow(edit t, "rocket 3", tail, smoke_trail(vec3(0.8, 0.8, 0.8)))
+#   draw_scene(edit r, v, all + leave(edit t, v))
+#
+# The program only keeps where each thing was, a few dozen places. The card draws a smooth
+# curve through them, so a sword that is seen three times in a stroke still leaves an arc.
+# See README.md.
+
+use gpu
+use math
+use render
+use shader
+use shape
+
+# How it looks. `paint` is its colour when it is new and `cools` just before it is gone, after
+# `lasts` seconds. For light they may be far above 1. `wide` is how wide the trail of `follow`
+# is, in metres, and `grows` how many times wider it gets. `covers` is 0 for light, that is
+# added, and 1 for smoke, that hides what is behind and is lit by the sun. `bends` is how many
+# metres what is behind it is moved aside. `torn` is how ragged it gets, 0 to 1, `sways` how
+# many metres it drifts from where it was left, and `needs` how fast a thing has to go, in
+# metres a second, to leave all of it.
+public type Trail: paint: Vec3, cools: Vec3, lasts: f32, wide: f32, grows: f32, covers: f32, bends: f32, torn: f32, sways: f32, needs: f32
+
+# Where a thing was: both ends of its edge, when, how far it had gone and how strong the trail
+# is there.
+type Knot: low: Vec3, born: f32, high: Vec3, gone: f32, strong: f32
+
+# A piece of a trail, from knot `at` to the next. `first` and `last` are the ends of the whole.
+type Section: at: i32, first: i32, last: i32, style: i32
+
+# A trail as the card has it.
+type Style: trail: Trail, time: f32, swings: f32
+
+# `told` says that it was told in this picture: one that is not has ended.
+type Ribbon: name: text, trail: Trail, swings: truth, knots: list of Knot, told: truth
+
+# All trails there are, kept from one picture to the next.
+public type Trails: ribbons: list of Ribbon, open: table of number, time: f32, plain: Look, bent: Look, strip: Model
+
+# How many straight pieces there are from one knot to the next.
+cuts = 6
+
+# --- How it looks, on the card ---
+
+type Band: at: Vec4, place: Vec3, old: f32, on: Vec2, gone: f32, strong: f32, aside: Vec3, swings: f32, colour: Vec3, covers: f32, bends: f32, torn: f32, fine: f32
+
+# A smooth curve through `b` and `c`, that knows what comes before and after them.
+define curve(a: Vec3, b: Vec3, c: Vec3, d: Vec3, t: f32) -> Vec3:
+    one_time = scale(sub(c, a), t)
+    squared = scale(add(sub(scale(a, 2), scale(b, 5)), sub(scale(c, 4), d)), t * t)
+    cubed = scale(add(sub(scale(b, 3), a), sub(d, scale(c, 3))), t * t * t)
+    add(b, scale(add(one_time, add(squared, cubed)), 0.5))
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define blend(a: f32, b: f32, part: f32) -> f32:
+    a + (b - a) * part
+
+# A slow whirl, another at every place, to be drifted by.
+define drifts(p: Vec3, time: f32) -> Vec3:
+    vec3(sin(p.y * 1.3 + p.z * 0.7 + time), 0.6 * sin(p.x * 1.1 - p.z * 0.9 + time * 0.8), sin(p.x * 0.8 + p.y * 1.2 - time * 0.9))
+
+# no example: runs on the card - proven by tools/screen_test.sh
+define band_corner(corner: number, item: number, sections: list of Section, knots: list of Knot, styles: list of Style, air: Air, near_shade: Picture, far_shade: Picture, mist_picture: Picture) -> Band:
+    s = sections[item]
+    style = styles[s.style]
+    trail = style.trail
+    to = square_corner(corner % 6)
+    t = (corner // 6 + to.x * 0.5 + 0.5) / cuts
+    a = knots[max(s.at - 1, s.first)]
+    b = knots[s.at]
+    c = knots[s.at + 1]
+    d = knots[min(s.at + 2, s.last)]
+    old = clamp((style.time - blend(b.born, c.born, t)) / trail.lasts, 0, 1)
+    low = curve(a.low, b.low, c.low, d.low, t)
+    high = curve(a.high, b.high, c.high, d.high, t)
+    ahead = sub(curve(a.high, b.high, c.high, d.high, t + 0.05), curve(a.high, b.high, c.high, d.high, t - 0.05))
+    # A thing without an edge of its own leaves a band that turns its broad side to the eye.
+    middle = add(low, scale(drifts(low, style.time), trail.sways * old))
+    across = cross(ahead, sub(air.eye, middle))
+    long = magnitude(across)
+    side = if long < 0.000001 then norm(cross(air.ahead, vec3(0, 1, 0))) else scale(across, 1 / long)
+    # Far away it is still as wide as a pixel, and fainter instead.
+    real = trail.wide * 0.5 * blend(1, trail.grows, sqrt(old))
+    wide = max(real, distance(air.eye, middle) * air.lens.y * 0.0011)
+    aside = if style.swings > 0 then norm(sub(high, low)) else side
+    place = if style.swings > 0 then mix(low, high, to.y * 0.5 + 0.5) else add(middle, scale(side, to.y * wide))
+    paint = mix(trail.paint, trail.cools, soft(0, 0.7, old))
+    edit colour = scale(paint, through_mist(place, air, mist_picture))
+    if trail.covers > 0:
+        sun = sun_at(place, vec3(0, 1, 0), air, near_shade, far_shade)
+        through = max(dot(norm(sub(place, air.eye)), air.sun), 0)
+        light = add(scale(mix(air.horizon, air.above, 0.4), 0.9), scale(air.sunlight, sun * (0.5 + 0.7 * pow(through, 6))))
+        lit_there = in_mist(finished(times(paint, light), place, air), place, air, mist_picture)
+        colour = mix(colour, vec3(lit_there.x, lit_there.y, lit_there.z), trail.covers)
+    Band{at: mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1)), place: place, old: old, on: vec2(to.x, to.y), gone: blend(b.gone, c.gone, t), strong: blend(b.strong, c.strong, t) * min(real / wide, 1),
+        aside: aside, swings: style.swings, colour: colour, covers: trail.covers, bends: trail.bends, torn: trail.torn, fine: 2.2 / (trail.wide * max(trail.grows, 1))}
+
+define puffs_at(p: Vec3, fine: f32) -> f32:
+    noise(scale(p, fine)) * 0.6 + noise(scale(p, fine * 2.7)) * 0.4
+
+# How much there is of it at a pixel, 0 to 1.
+define thick_at(s: Band, air: Air, depths: Picture) -> f32:
+    # What a sword leaves is strongest along its point, and what flies strongest in the middle.
+    edge = if s.swings > 0 then soft(-1, 0.75, s.on.y) * soft(1, 0.86, s.on.y) else 1 - s.on.y * s.on.y
+    left = 1 - s.old
+    edit thick: f32 = 0
+    if s.covers > 0.5:
+        # Smoke is eaten from its edges in puffs, and fades only as it spreads.
+        puffs = (1 - puffs_at(s.place, s.fine)) * s.torn * (0.95 + 0.5 * s.old)
+        thick = soft(0, 0.55, edge - puffs) * soft(0, 0.03, s.old) * left
+    else:
+        # Light dies away at once, and is torn in long shreds the way it went.
+        shreds = noise(vec3(s.gone * 1.3, s.on.y * 4, s.old)) * 0.6 + noise(vec3(s.gone * 4.1, s.on.y * 9, s.old * 2 + 5)) * 0.4
+        thick = edge * edge * left * left * blend(1, soft(s.old * 0.7 + 0.1, s.old * 0.5 + 0.55, shreds), s.torn)
+    thick = thick * s.strong * soft(0, 0.25, s.gone)
+    # Soft before what is solid behind it. Only how far away that is counts here.
+    if thick < 0.002: return 0
+    thick * clamp(behind_at(s.place, air, depths, depths).w / 0.15, 0, 1)
+
+# Light and smoke with one way of drawing: light is so strong a colour that next to nothing of
+# it is needed, and then next to nothing is hidden behind it.
+define band_paint(s: Band, air: Air, depths: Picture) -> Vec4:
+    thick = thick_at(s, air, depths)
+    hides = blend(0.04, 1, s.covers)
+    # The side of a puff that faces the sun is lighter.
+    round = if s.covers > 0.5 and thick > 0 then 1 + (puffs_at(s.place, s.fine) - puffs_at(add(s.place, scale(air.sun, 0.35 / s.fine)), s.fine)) * 1.1 else 1
+    c = scale(s.colour, round / hides)
+    vec4(c.x, c.y, c.z, thick * hides)
+
+# The same through air that bends.
+define bent_paint(s: Band, air: Air, depths: Picture, behind: Picture) -> Vec4:
+    thick = thick_at(s, air, depths)
+    if thick <= 0: return vec4(0, 0, 0, 0)
+    much = s.bends * soft(0, 0.3, thick) * (0.6 + 0.4 * sin(s.gone * 5 + s.on.y * 4))
+    moved = add(s.place, scale(s.aside, much))
+    edit under = behind_at(moved, air, depths, behind)
+    if under.w < 0: under = behind_at(s.place, air, depths, behind)
+    c = add(scale(vec3(under.x, under.y, under.z), 1 - s.covers * thick), scale(s.colour, thick))
+    vec4(c.x, c.y, c.z, soft(0, 0.12, thick))
+
+# --- For the program ---
+
+# Once, when the card is there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_trails() -> Trails:
+    nothing: list of Corner = []
+    no_faces: list of Face = []
+    Trails{ribbons: [], open: {}, time: 0, plain: look(shader_of(band_corner), shader_of(band_paint)), bent: look(shader_of(band_corner), shader_of(bent_paint)),
+        strip: Model{corners: keep_data(nothing), faces: keep_data(no_faces), count: cuts * 6, reach: 0, cut: none}}
+
+# Light, as from a sword or a spell: `paint` far above 1 glows.
+public define light_trail(paint: Vec3, lasts: f32 = 0.25) -> Trail:
+    example light_trail(vec3(4, 6, 9)).covers is 0
+    Trail{paint: paint, cools: vec3(paint.x * 0.3, paint.y * 0.25, paint.z * 0.5), lasts: lasts, wide: 0.12, grows: 0.3, covers: 0, bends: 0, torn: 0.6, sways: 0, needs: 0}
+
+# Smoke, as after a rocket. Near the ground and in among walls `smoke` in `vfx` goes with the air;
+# this is for what flies far, and costs next to nothing.
+public define smoke_trail(paint: Vec3, lasts: f32 = 4) -> Trail:
+    example smoke_trail(vec3(1, 1, 1)).covers is 1
+    Trail{paint: paint, cools: paint, lasts: lasts, wide: 0.3, grows: 6, covers: 1, bends: 0, torn: 0.8, sways: 0.35, needs: 0}
+
+# Air that is torn aside: one sees it by what is behind it.
+public define air_trail(bends: f32 = 0.15, lasts: f32 = 0.2) -> Trail:
+    example air_trail(0.2).bends is 0.2
+    Trail{paint: vec3(0.1, 0.11, 0.12), cools: vec3(0, 0, 0), lasts: lasts, wide: 0.4, grows: 1.5, covers: 0, bends: bends, torn: 0.3, sways: 0, needs: 0}
+
+# An edge that cuts through the air, from `low` to `high`, as from the hilt of a sword to its point.
+# Say it for every picture under the same name: when it is not said the trail ends and fades
+# away, and the next time a new one begins. With `needs` in the trail it can always be said.
+# no example: changes what it is given - proven by test_what_goes_slowly_leaves_nothing_when_speed_is_needed
+public define swing(edit t: Trails, name: text, low: Vec3, high: Vec3, trail: Trail):
+    tell_where(edit t, name, low, high, trail, true)
+
+# A thing that flies and leaves a band `trail.wide` across behind it, said as `swing` is.
+# no example: changes what it is given - proven by test_a_trail_ends_when_it_is_not_told_and_fades_away
+public define follow(edit t: Trails, name: text, at: Vec3, trail: Trail):
+    tell_where(edit t, name, at, at, trail, false)
+
+define tell_where(edit t: Trails, name: text, low: Vec3, high: Vec3, trail: Trail, swings: truth):
+    require trail.lasts > 0
+    now = Knot{low: low, born: t.time, high: high, gone: 0, strong: 1}
+    if not has(t.open, name):
+        t.open[name] = length(t.ribbons)
+        t.ribbons = append(t.ribbons, Ribbon{name: name, trail: trail, swings: swings, knots: [now], told: true})
+        return
+    i = t.open[name]
+    edit r = t.ribbons[i]
+    r.trail = trail
+    r.told = true
+    r.knots = gone_to(r.knots, now, trail)
+    t.ribbons[i] = r
+
+# Where it is now. The last knot goes along with the thing until it has come so far that
+# another is needed: some forty are enough for all that is seen of it, and more where it turns.
+define gone_to(knots: list of Knot, now: Knot, trail: Trail) -> list of Knot:
+    edit out = knots
+    n = length(out)
+    if n < 1: return [now]
+    prior = if n > 1 then out[n - 2] else out[0]
+    last = out[n - 1]
+    far = distance(now.high, last.high)
+    took = now.born - last.born
+    fast = if took > 0 then far / took else 0
+    strong = if trail.needs <= 0 then 1 else if took <= 0 then last.strong else soft(trail.needs * 0.35, trail.needs, fast)
+    turned = n > 1 and far > 0.01 and dot(norm(sub(last.high, prior.high)), norm(sub(now.high, last.high))) < 0.985
+    next = Knot{..now, gone: last.gone + far, strong: strong}
+    if n > 1 and not turned and last.born - prior.born < trail.lasts / 40: out[n - 1] = next
+    else: out = append(out, next)
+    out
+
+# What is left when all that is older than the trail lasts is gone. The knot before the oldest
+# that is seen stays, for the piece in between.
+define still_seen(r: Ribbon, time: f32) -> list of Knot:
+    edit first = 0
+    loop i, k in r.knots:
+        if time - k.born >= r.trail.lasts: first = i
+    if first is 0: return r.knots
+    loop i in first until length(r.knots): collect r.knots[i]
+
+# Moves time on, and answers what to draw, last in the list that `draw_scene` gets. It comes
+# after `swing` and `follow`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define leave(edit t: Trails, v: View) -> list of Copies:
+    grow_older(edit t)
+    drawn = drawn_now(t, v)
+    t.time += v.step
+    drawn
+
+# Lets go of what has faded away, and ends what was not told of.
+define grow_older(edit t: Trails):
+    edit left: list of Ribbon = []
+    edit open: table of number = {}
+    loop r in t.ribbons:
+        knots = still_seen(r, t.time)
+        if r.told or length(knots) > 1:
+            if r.told: open[r.name] = length(left)
+            left = append(left, Ribbon{..r, knots: knots, told: false})
+    t.ribbons = left
+    t.open = open
+
+define drawn_now(t: Trails, v: View) -> list of Copies:
+    edit knots: list of Knot = []
+    edit styles: list of Style = []
+    edit plain: list of Section = []
+    edit bent: list of Section = []
+    loop which in farthest_first(t.ribbons, v.eye.from):
+        r = t.ribbons[which]
+        first = length(knots)
+        last = first + length(r.knots) - 1
+        loop k in r.knots: knots = append(knots, k)
+        loop i in first until last:
+            s = Section{at: i as i32, first: first as i32, last: last as i32, style: length(styles) as i32}
+            if r.trail.bends > 0: bent = append(bent, s)
+            else: plain = append(plain, s)
+        styles = append(styles, Style{trail: r.trail, time: t.time, swings: if r.swings then 1 else 0})
+    more = {"knots": data(knots), "styles": data(styles)}
+    # What bends shows what is behind it anew, so the others come after.
+    loop i, sections in [bent, plain]:
+        if length(sections) > 0:
+            items = data(sections)
+            edit mine = more
+            mine["sections"] = items
+            collect Copies{..copies(t.strip, items, matte), look: some(if i is 0 then t.bent else t.plain), more: mine, shade: false, until: 1000}
+
+# The places of those that are drawn, the one farthest away first.
+define farthest_first(ribbons: list of Ribbon, eye: Vec3) -> list of number:
+    edit out: list of number = []
+    edit far: list of f32 = []
+    loop i, r in ribbons:
+        n = length(r.knots)
+        if n > 1:
+            here = distance(r.knots[n - 1].high, eye)
+            out = append(out, i)
+            far = append(far, here)
+            edit k = length(out) - 1
+            loop:
+                if k < 1: break
+                if far[k - 1] >= here: break
+                out[k] = out[k - 1]
+                far[k] = far[k - 1]
+                k -= 1
+            out[k] = i
+            far[k] = here
+    out
+
+# For a world whose middle moves, as `move_picture` in `render`: `by` is what was added to
+# every place.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define move_trails(edit t: Trails, by: Vec3):
+    t.ribbons = loop r in t.ribbons:
+        collect Ribbon{..r, knots: loop k in r.knots: collect Knot{..k, low: add(k.low, by), high: add(k.high, by)}}
+
+# Takes all of them away, as when time is turned back.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define clear_trails(edit t: Trails):
+    t.ribbons = []
+    t.open = {}
+
+# ----- Tests (`orbit test` runs these) -----
+
+define no_trails() -> Trails:
+    nothing = Look{id: 0, name: "", inputs: []}
+    none_given = Given{id: 0, shape: "list", bytes: 0, count: 0, width: 0, height: 0}
+    Trails{ribbons: [], open: {}, time: 0, plain: nothing, bent: nothing, strip: Model{corners: none_given, faces: none_given, count: cuts * 6, reach: 0, cut: none}}
+
+# A picture of `step` seconds in which nothing is drawn.
+define picture_on(edit t: Trails, step: f32):
+    grow_older(edit t)
+    t.time += step
+
+define test_a_trail_ends_when_it_is_not_told_and_fades_away():
+    edit t = no_trails()
+    glow = light_trail(vec3(1, 1, 1), 0.25)
+    loop i in 0 until 10:
+        follow(edit t, "arrow", vec3(i, 0, 0), glow)
+        picture_on(edit t, 0.02)
+    require length(t.ribbons) is 1 and length(t.ribbons[0].knots) is 10
+    picture_on(edit t, 0.02)
+    # The next arrow of the same name does not go on from where the first one ended.
+    follow(edit t, "arrow", vec3(50, 0, 0), glow)
+    require length(t.ribbons) is 2 and length(t.ribbons[1].knots) is 1
+    loop _i in 0 until 14: picture_on(edit t, 0.02)
+    require length(t.ribbons) is 0
+
+define test_few_knots_are_kept_and_more_where_it_turns():
+    straight = smoke_trail(vec3(1, 1, 1), 4)
+    edit t = no_trails()
+    loop i in 0 until 600:
+        follow(edit t, "straight", vec3(i * 0.1, 0, 0), straight)
+        follow(edit t, "round", vec3(cos(i * 0.1) * 3, sin(i * 0.1) * 3, 0), straight)
+        picture_on(edit t, 1 / 120)
+    require length(t.ribbons[0].knots) < 60
+    require length(t.ribbons[1].knots) > 60
+    # It reaches all the way to the thing.
+    require t.ribbons[0].knots[length(t.ribbons[0].knots) - 1].high.x > 59.8
+
+define test_what_goes_slowly_leaves_nothing_when_speed_is_needed():
+    glow = Trail{..light_trail(vec3(1, 1, 1)), needs: 5}
+    edit t = no_trails()
+    loop i in 0 until 5:
+        swing(edit t, "slow", vec3(0, 0, 0), vec3(i * 0.01, 1, 0), glow)
+        swing(edit t, "fast", vec3(0, 0, 0), vec3(i * 0.2, 1, 0), glow)
+        picture_on(edit t, 0.02)
+    require t.ribbons[0].knots[4].strong is 0 and t.ribbons[1].knots[4].strong is 1
+
+define test_the_farthest_is_drawn_first():
+    edit t = no_trails()
+    loop i in 0 until 2:
+        loop name, x in {"a": 5, "b": 30, "c": 12}: follow(edit t, name, vec3(x, i, 0), light_trail(vec3(1, 1, 1)))
+        picture_on(edit t, 0.02)
+    order = loop w in farthest_first(t.ribbons, vec3(0, 0, 0)): collect t.ribbons[w].name
+    require join(order, "") is "bca"
+
+define test_a_curve_goes_through_its_knots():
+    b = vec3(1, 2, 0)
+    c = vec3(2, 0, 1)
+    require distance(curve(vec3(0, 0, 0), b, c, vec3(3, 1, 0), 0), b) < 0.0001 and distance(curve(vec3(0, 0, 0), b, c, vec3(3, 1, 0), 1), c) < 0.0001
+    require distance(curve(vec3(0, 0, 0), vec3(1, 0, 0), vec3(2, 0, 0), vec3(3, 0, 0), 0.5), vec3(1.5, 0, 0)) < 0.0001
