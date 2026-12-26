@@ -1,0 +1,739 @@
+# inventory - what somebody carries, wears, makes, finds, buys and sells.
+#
+#   GoodsBook  read_goods  Goods  goods_named  goods_faults
+#   Bag  Stack  new_bag  put_goods  put_stack  take_goods  count_goods  add_goods
+#   move_stack  give_over  tidy_bag  room_in_bag  bag_weight
+#   wear_stack  undress  worn_at  stats_worn  states_worn
+#   Recipe  recipe_named  recipes_with  lacks_for  make_goods
+#   found_goods  buy_goods  worth_of
+#
+#   book = read_goods(file_read("things.goods"))
+#   edit bag = new_bag(20, carries: 40)
+#   left = put_goods(edit bag, book, "oil", 3)          # how many had no room
+#
+# A bag is a value that knows no rules of its own: they stand in the text. How it is
+# written: README.md.
+
+use config
+use math
+use scene
+
+# --- What is written ---
+
+# All that a thing in the text can say. What belongs to which kind is in the README.
+public type GoodsEntry: sort_of: text, says: maybe text, about: maybe text, icon: maybe text, sort: maybe text, rank: maybe number, stack: maybe number, weight: maybe f32, price: maybe f32, stats: maybe table of f32, worn: maybe text, puts: maybe list of text, marks: maybe list of text, needs: maybe table of number, makes: maybe table of number, at: maybe text, always: maybe table of number, chances: maybe table of f32, one_of: maybe table of f32, rolls: maybe number
+
+# A kind of thing. `stack` is how many lie in one place, `worn` where on the body it goes ("" for
+# nowhere), `puts` the states of `ability` one is in while it is worn.
+public type Goods: name: text, says: text, about: text, icon: text, sort: text, rank: number, stack: number, weight: f32, price: f32, stats: table of f32, worn: text, puts: list of text, marks: list of text
+
+# How something is made: what goes into it, what comes out and where one has to be, "" for anywhere.
+public type Recipe: name: text, says: text, needs: table of number, makes: table of number, at: text
+
+# What can be found: `always`, each of `chances` by itself, and one of `one_of` by weight, `rolls` times.
+type Findings: always: table of number, chances: table of f32, one_of: table of f32, rolls: number
+
+public type GoodsBook: goods: list of Goods, index: table of number, recipes: list of Recipe, finds: list of Findings, find_index: table of number
+
+goods_words = "template goods:\n    sort_of = \"goods\"\ntemplate recipe:\n    sort_of = \"recipe\"\ntemplate find:\n    sort_of = \"find\"\n"
+
+# The things of a game from their text, or from what `config_from` gives for a file. What is
+# wrong is told with its place, and a name that is nobody's too.
+public define read_goods(source: text) -> result GoodsBook:
+    example is_ok(read_goods("goods oil"))
+    mark = text_of([1])
+    whole = if starts_with(source, mark) then source else "{mark}goods\n{source}\n"
+    choose "{whole}{mark}the words for goods\n{goods_words}" as result Scene<GoodsEntry>:
+        error(why) then error(why)
+        ok(scene) then book_of_goods(scene)
+
+define book_of_goods(scene: Scene<GoodsEntry>) -> result GoodsBook:
+    edit book = GoodsBook{goods: [], index: {}, recipes: [], finds: [], find_index: {}}
+    loop t in scene.things:
+        e = t.has
+        if t.under >= 0: return error("`{t.path}` - nothing stands in something else here")
+        stray = stray_field(e)
+        if stray is not "": return error("`{t.path}` - `{stray}` is not for a `{e.sort_of}`")
+        if e.sort_of is "goods":
+            stack = goods_or(e.stack, 1)
+            if stack < 1: return error("`{t.path}` - `stack` is at least 1")
+            book.index[t.path] = length(book.goods)
+            book.goods = append(book.goods, Goods{name: t.path, says: text_or(e.says, t.path), about: text_or(e.about, ""), icon: text_or(e.icon, ""), sort: text_or(e.sort, ""), rank: goods_or(e.rank, 0), stack: stack, weight: share_or(e.weight, 0), price: share_or(e.price, 0), stats: shares_or(e.stats), worn: text_or(e.worn, ""), puts: texts_or(e.puts), marks: texts_or(e.marks)})
+        else if e.sort_of is "recipe":
+            if e.needs is none or e.makes is none: return error("`{t.path}` - a recipe says what it `needs` and what it `makes`")
+            book.recipes = append(book.recipes, Recipe{name: t.path, says: text_or(e.says, t.path), needs: counts_or(e.needs), makes: counts_or(e.makes), at: text_or(e.at, "")})
+        else:
+            book.find_index[t.path] = length(book.finds)
+            book.finds = append(book.finds, Findings{always: counts_or(e.always), chances: shares_or(e.chances), one_of: shares_or(e.one_of), rolls: goods_or(e.rolls, 1)})
+    faults = goods_faults(book)
+    if length(faults) > 0 then error(faults[0]) else ok(book)
+
+# A field that means nothing for this kind, or "". Better told than left without effect.
+define stray_field(e: GoodsEntry) -> text:
+    if e.sort_of is not "goods":
+        if e.about is not none: return "about"
+        if e.icon is not none: return "icon"
+        if e.sort is not none: return "sort"
+        if e.rank is not none: return "rank"
+        if e.stack is not none: return "stack"
+        if e.weight is not none: return "weight"
+        if e.price is not none: return "price"
+        if e.stats is not none: return "stats"
+        if e.worn is not none: return "worn"
+        if e.puts is not none: return "puts"
+        if e.marks is not none: return "marks"
+    if e.sort_of is not "recipe":
+        if e.needs is not none: return "needs"
+        if e.makes is not none: return "makes"
+        if e.at is not none: return "at"
+    if e.sort_of is not "find":
+        if e.always is not none: return "always"
+        if e.chances is not none: return "chances"
+        if e.one_of is not none: return "one_of"
+        if e.rolls is not none: return "rolls"
+    else if e.says is not none: return "says"
+    ""
+
+define text_or(x: maybe text, other: text) -> text:
+    choose x:
+        some(found) then found
+        none then other
+
+define goods_or(x: maybe number, other: number) -> number:
+    choose x:
+        some(found) then found
+        none then other
+
+define share_or(x: maybe f32, other: f32) -> f32:
+    choose x:
+        some(found) then found
+        none then other
+
+define shares_or(x: maybe table of f32) -> table of f32:
+    choose x:
+        some(found) then found
+        none then {}
+
+define counts_or(x: maybe table of number) -> table of number:
+    choose x:
+        some(found) then found
+        none then {}
+
+define texts_or(x: maybe list of text) -> list of text:
+    choose x:
+        some(found) then found
+        none then []
+
+# Names in the text that are nobody's, and numbers that cannot be meant. `read_goods` asks this
+# itself: it is for a book that has been put together in another way.
+public define goods_faults(book: GoodsBook) -> list of text:
+    # no example: needs a book - proven by test_what_is_wrong_in_goods_is_told
+    edit out: list of text = []
+    loop r in book.recipes:
+        out = out + strangers(book, r.name, r.needs) + strangers(book, r.name, r.makes)
+    loop name, i in book.find_index:
+        f = book.finds[i]
+        out = out + strangers(book, name, f.always)
+        loop what, share in f.chances:
+            if not has(book.index, what): out = append(out, "`{name}` - there are no goods `{what}`")
+            if share <= 0 or share > 1: out = append(out, "`{name}` - the chance of `{what}` is above 0 and at most 1")
+        loop what, share in f.one_of:
+            if what is not "nothing" and not has(book.index, what): out = append(out, "`{name}` - there are no goods `{what}`")
+            if share <= 0: out = append(out, "`{name}` - the weight of `{what}` is above 0")
+    out
+
+define strangers(book: GoodsBook, path: text, wanted: table of number) -> list of text:
+    edit out: list of text = []
+    loop name, count in wanted:
+        if not has(book.index, name): out = append(out, "`{path}` - there are no goods `{name}`")
+        if count < 1: out = append(out, "`{path}` - there is at least 1 of `{name}`")
+    out
+
+# What the text says of a kind of thing.
+public define goods_named(book: GoodsBook, name: text) -> maybe Goods:
+    # no example: needs a book - proven by test_goods_are_read
+    if has(book.index, name) then some(book.goods[book.index[name]]) else none
+
+# --- Bags ---
+
+# So many of a kind in one place. `own` is what is so for just these, as how worn a sword is:
+# two stacks with different `own` are not put together.
+public type Stack: name: text, count: number, own: table of f32
+
+public type WornStack: place: text, stack: Stack
+
+# `slots` are its places, in the order they are shown. `carries` is the most it bears, 0 for no end,
+# and `only` the marks or sorts it takes, as a quiver does, [] for all.
+public type Bag: slots: list of maybe Stack, worn: list of WornStack, carries: f32, only: list of text
+
+# An empty bag with so many places.
+public define new_bag(places: number, carries: f32 = 0, only: list of text = []) -> Bag:
+    example length(new_bag(3).slots) is 3
+    edit slots: list of maybe Stack = []
+    loop i in 0 until places: slots = append(slots, none)
+    Bag{slots: slots, worn: [], carries: carries, only: only}
+
+define takes_sort(bag: Bag, g: Goods) -> truth:
+    if length(bag.only) is 0: return true
+    loop mark in bag.only:
+        if g.sort is mark or has(g.marks, mark): return true
+    false
+
+# What all in it weighs, and what is worn.
+public define bag_weight(bag: Bag, book: GoodsBook) -> f32:
+    # no example: needs a book - proven by test_weight_is_the_end_of_it
+    edit sum: f32 = 0
+    loop held in bag.slots:
+        choose held:
+            some(s) then sum += weight_of_goods(book, s.name) * s.count
+            none then continue
+    loop w in bag.worn: sum += weight_of_goods(book, w.stack.name) * w.stack.count
+    sum
+
+define weight_of_goods(book: GoodsBook, name: text) -> f32:
+    if has(book.index, name) then book.goods[book.index[name]].weight else 0
+
+# How many more of it there is room for, by places and by weight.
+public define room_in_bag(bag: Bag, book: GoodsBook, name: text) -> number:
+    # no example: needs a book - proven by test_things_stack
+    choose goods_named(book, name):
+        none then 0
+        some(g) then room_for_stack(bag, book, g, {})
+
+define room_for_stack(bag: Bag, book: GoodsBook, g: Goods, own: table of f32) -> number:
+    if not takes_sort(bag, g): return 0
+    edit room = 0
+    loop held in bag.slots:
+        choose held:
+            none then room += g.stack
+            some(s) then:
+                if s.name is g.name and s.own is own: room += max(0, g.stack - s.count)
+    min(room, bearable(bag, book, g.weight))
+
+# How many of that weight can be borne besides what is there.
+define bearable(bag: Bag, book: GoodsBook, weight: f32) -> number:
+    if bag.carries <= 0 or weight <= 0: return 1000000000
+    # A hair more, so that ten of 0.1 go where 1 is the most.
+    max(0, to_whole(floor((bag.carries - bag_weight(bag, book)) / weight + 0.001)))
+
+# Puts so many in it, first where there are such already. Answers how many had no room.
+# no example: changes what it is given - proven by test_things_stack
+public define put_goods(edit bag: Bag, book: GoodsBook, name: text, count: number = 1) -> number:
+    put_stack(edit bag, book, Stack{name: name, count: count, own: {}})
+
+# The same for things with something of their own. Goods that the book does not know have no room.
+# no example: changes what it is given - proven by test_what_is_its_own_stays_apart
+public define put_stack(edit bag: Bag, book: GoodsBook, stack: Stack) -> number:
+    choose goods_named(book, stack.name):
+        none then stack.count
+        some(g) then:
+            fits = max(0, min(stack.count, room_for_stack(bag, book, g, stack.own)))
+            edit left = fits
+            loop i in 0 until length(bag.slots):
+                choose bag.slots[i]:
+                    some(s) then:
+                        if s.name is g.name and s.own is stack.own and s.count < g.stack and left > 0:
+                            more = min(left, g.stack - s.count)
+                            bag.slots[i] = some(Stack{..s, count: s.count + more})
+                            left -= more
+                    none then continue
+            loop i in 0 until length(bag.slots):
+                if left > 0 and bag.slots[i] is none:
+                    more = min(left, g.stack)
+                    bag.slots[i] = some(Stack{..stack, count: more})
+                    left -= more
+            stack.count - fits
+
+# How many there are in the places of the bag. What is worn is not counted.
+public define count_goods(bag: Bag, name: text) -> number:
+    example count_goods(new_bag(3), "oil") is 0
+    edit sum = 0
+    loop held in bag.slots:
+        choose held:
+            some(s) then:
+                if s.name is name: sum += s.count
+            none then continue
+    sum
+
+# Takes so many out of it, from the end, and answers how many there were to take.
+# no example: changes what it is given - proven by test_things_stack
+public define take_goods(edit bag: Bag, name: text, count: number = 1) -> number:
+    edit left = max(0, count)
+    loop k in 0 until length(bag.slots):
+        i = length(bag.slots) - 1 - k
+        choose bag.slots[i]:
+            some(s) then:
+                if s.name is name and left > 0:
+                    less = min(left, s.count)
+                    bag.slots[i] = if s.count is less then none else some(Stack{..s, count: s.count - less})
+                    left -= less
+            none then continue
+    max(0, count) - left
+
+# What came of `add_goods`: `rest` is what was no goods, or had no room, or was not there to take.
+# What a quest or a talk `adds`: numbers above 0 are put in, those below are taken. All of it is
+# done or nothing. Names that are no goods are left in `rest`, for the game's own facts.
+public type Added: done: truth, rest: table of number
+
+# no example: changes what it is given - proven by test_what_a_talk_adds
+public define add_goods(edit bag: Bag, book: GoodsBook, adds: table of number) -> Added:
+    edit after = bag
+    edit rest: table of number = {}
+    edit whole = true
+    loop name, count in adds:
+        if not has(book.index, name): rest[name] = count
+        else if count < 0:
+            if take_goods(edit after, name, -count) < -count: whole = false
+    loop name, count in adds:
+        if has(book.index, name) and count > 0:
+            if put_goods(edit after, book, name, count) > 0: whole = false
+    if whole: bag = after
+    Added{done: whole, rest: rest}
+
+# Moves what lies in one place to another: on more of the same it is put together, on an empty
+# place it is laid down, and else the two change places. `count` moves just so many of them.
+# no example: changes what it is given - proven by test_things_are_moved
+public define move_stack(edit bag: Bag, book: GoodsBook, from: number, to: number, count: number = 0) -> truth:
+    if from is to or from < 0 or to < 0 or from >= length(bag.slots) or to >= length(bag.slots): return false
+    edit pair = Moved{from: bag.slots[from], to: bag.slots[to], done: false}
+    settle(edit pair, book, count)
+    bag.slots[from] = pair.from
+    bag.slots[to] = pair.to
+    pair.done
+
+# The same from one bag to another, as when a chest stands open. Not if the other bag does not
+# take such things, or cannot bear them.
+# no example: changes what it is given - proven by test_bags_give_to_each_other
+public define give_over(edit bag: Bag, edit other: Bag, book: GoodsBook, from: number, to: number, count: number = 0) -> truth:
+    if from < 0 or to < 0 or from >= length(bag.slots) or to >= length(other.slots): return false
+    edit pair = Moved{from: bag.slots[from], to: other.slots[to], done: false}
+    settle(edit pair, book, count)
+    if not pair.done or not stack_belongs(other, book, pair.to) or not stack_belongs(bag, book, pair.from): return false
+    kept = bag
+    kept_other = other
+    bag.slots[from] = pair.from
+    other.slots[to] = pair.to
+    if too_heavy(bag, kept, book) or too_heavy(other, kept_other, book):
+        bag = kept
+        other = kept_other
+        return false
+    true
+
+define stack_belongs(bag: Bag, book: GoodsBook, held: maybe Stack) -> truth:
+    choose held:
+        none then true
+        some(s) then:
+            choose goods_named(book, s.name):
+                some(g) then takes_sort(bag, g)
+                none then false
+
+# Heavier than it bears, and not because it was so already.
+define too_heavy(bag: Bag, was: Bag, book: GoodsBook) -> truth:
+    now = bag_weight(bag, book)
+    bag.carries > 0 and now > bag.carries + 0.001 and now > bag_weight(was, book)
+
+type Moved: from: maybe Stack, to: maybe Stack, done: truth
+
+define settle(edit m: Moved, book: GoodsBook, count: number):
+    choose m.from:
+        none then return
+        some(s) then:
+            wanted = if count <= 0 then s.count else min(count, s.count)
+            top = choose goods_named(book, s.name):
+                some(g) then g.stack
+                none then 1
+            choose m.to:
+                none then:
+                    m.to = some(Stack{..s, count: wanted})
+                    m.from = less_of(s, wanted)
+                    m.done = true
+                some(there) then:
+                    if there.name is s.name and there.own is s.own and there.count < top:
+                        more = min(wanted, top - there.count)
+                        m.to = some(Stack{..there, count: there.count + more})
+                        m.from = less_of(s, more)
+                        m.done = true
+                    else if wanted is s.count:
+                        m.to = some(s)
+                        m.from = some(there)
+                        m.done = true
+
+define less_of(s: Stack, count: number) -> maybe Stack:
+    if s.count > count then some(Stack{..s, count: s.count - count}) else none
+
+# Puts together what is the same, in the order the text has the goods, and leaves the empty places last.
+# no example: changes what it is given - proven by test_a_bag_is_tidied
+public define tidy_bag(edit bag: Bag, book: GoodsBook):
+    edit fresh = Bag{..new_bag(length(bag.slots)), only: bag.only}
+    edit strange: list of Stack = []
+    loop g in book.goods:
+        loop held in bag.slots:
+            choose held:
+                some(s) then:
+                    if s.name is g.name: _ = put_stack(edit fresh, book, s)
+                none then continue
+    loop held in bag.slots:
+        choose held:
+            some(s) then:
+                if not has(book.index, s.name): strange = append(strange, s)
+            none then continue
+    # What an older book knew of is kept, though this one does not.
+    loop i in 0 until length(fresh.slots):
+        if fresh.slots[i] is none and length(strange) > 0:
+            fresh.slots[i] = some(strange[0])
+            strange = part(strange, 1, length(strange))
+    bag.slots = fresh.slots
+
+# --- What is worn ---
+
+# Puts on one of what lies in a place of the bag. What was worn there comes back to the bag, and
+# nothing happens if it cannot be worn or there is no room for the old.
+# no example: changes what it is given - proven by test_things_are_worn
+public define wear_stack(edit bag: Bag, book: GoodsBook, from: number) -> truth:
+    if from < 0 or from >= length(bag.slots): return false
+    choose bag.slots[from]:
+        none then false
+        some(s) then:
+            choose goods_named(book, s.name):
+                none then false
+                some(g) then:
+                    if g.worn is "": return false
+                    kept = bag
+                    bag.slots[from] = less_of(s, 1)
+                    if worn_at(bag, g.worn) is not none and not undress(edit bag, book, g.worn, from):
+                        bag = kept
+                        return false
+                    bag.worn = append(bag.worn, WornStack{place: g.worn, stack: Stack{..s, count: 1}})
+                    true
+
+# Takes off what is worn there, to the place `to` if it is empty. False if there is nothing, or no room.
+# no example: changes what it is given - proven by test_things_are_worn
+public define undress(edit bag: Bag, book: GoodsBook, place: text, to: number = -1) -> truth:
+    choose worn_at(bag, place):
+        none then false
+        some(s) then:
+            # It is borne already, so only the places count.
+            edit rest: list of WornStack = []
+            loop w in bag.worn:
+                if w.place is not place: rest = append(rest, w)
+            if to >= 0 and to < length(bag.slots):
+                if bag.slots[to] is none:
+                    bag.slots[to] = some(s)
+                    bag.worn = rest
+                    return true
+            edit trial = Bag{..bag, worn: rest}
+            if put_stack(edit trial, book, s) > 0: return false
+            bag = trial
+            true
+
+# What is worn there: "hand", "head", what the text says.
+public define worn_at(bag: Bag, place: text) -> maybe Stack:
+    example worn_at(new_bag(1), "hand") is none
+    loop w in bag.worn:
+        if w.place is place: return some(w.stack)
+    none
+
+# The stats of all that is worn, added up.
+public define stats_worn(bag: Bag, book: GoodsBook) -> table of f32:
+    # no example: needs a book - proven by test_things_are_worn
+    edit sum: table of f32 = {}
+    loop w in bag.worn:
+        choose goods_named(book, w.stack.name):
+            some(g) then:
+                loop name, value in g.stats:
+                    before: f32 = if has(sum, name) then sum[name] else 0
+                    sum[name] = before + value
+            none then continue
+    sum
+
+# The states that what is worn puts one in, for `put_on` and `take_off` in `ability`.
+public define states_worn(bag: Bag, book: GoodsBook) -> list of text:
+    # no example: needs a book - proven by test_things_are_worn
+    edit out: list of text = []
+    loop w in bag.worn:
+        choose goods_named(book, w.stack.name):
+            some(g) then:
+                loop state in g.puts:
+                    if not has(out, state): out = append(out, state)
+            none then continue
+    out
+
+# --- Making ---
+
+public define recipe_named(book: GoodsBook, name: text) -> maybe Recipe:
+    # no example: needs a book - proven by test_things_are_made
+    loop r in book.recipes:
+        if r.name is name: return some(r)
+    none
+
+# The recipes that a kind of goods goes into.
+public define recipes_with(book: GoodsBook, name: text) -> list of Recipe:
+    # no example: needs a book - proven by test_things_are_made
+    keep(book.recipes, (r: Recipe) -> truth: has(r.needs, name))
+
+# What there is too little of, and how many are missing. Nothing in it: it can be made.
+public define lacks_for(bag: Bag, needs: table of number) -> table of number:
+    example lacks_for(new_bag(2), {"oil": 2}) is {"oil": 2}
+    edit out: table of number = {}
+    loop name, count in needs:
+        there = count_goods(bag, name)
+        if there < count: out[name] = count - there
+    out
+
+# Makes it, if one stands `at` the right place, has what it takes and has room for it. All of
+# it is done or nothing.
+# no example: changes what it is given - proven by test_things_are_made
+public define make_goods(edit bag: Bag, book: GoodsBook, recipe: text, at: text = "") -> truth:
+    choose recipe_named(book, recipe):
+        none then false
+        some(r) then:
+            if r.at is not "" and r.at is not at: return false
+            edit after = bag
+            loop name, count in r.needs:
+                if take_goods(edit after, name, count) < count: return false
+            loop name, count in r.makes:
+                if put_goods(edit after, book, name, count) > 0: return false
+            bag = after
+            true
+
+# --- Finding ---
+
+# What there is to find, as in a chest or on a troll. The same `seed` finds the same, so a game over
+# the net or a saved one cannot be tried again for better luck.
+public define found_goods(book: GoodsBook, find: text, seed: number) -> table of number:
+    # no example: needs a book - proven by test_things_are_found
+    edit out: table of number = {}
+    if not has(book.find_index, find): return out
+    f = book.finds[book.find_index[find]]
+    edit turn = 0
+    loop name, count in f.always: out[name] = count
+    loop _roll in 0 until f.rolls:
+        loop name, share in f.chances:
+            turn += 1
+            if luck(seed, turn) < share: out[name] = (if has(out, name) then out[name] else 0) + 1
+        edit all: f32 = 0
+        loop _name, share in f.one_of: all += share
+        turn += 1
+        edit at: f32 = luck(seed, turn) * all
+        edit drawn = false
+        loop name, share in f.one_of:
+            at -= share
+            if at < 0 and not drawn:
+                drawn = true
+                if name is not "nothing": out[name] = (if has(out, name) then out[name] else 0) + 1
+    out
+
+# From 0 to 1, the same for the same two numbers.
+define luck(seed: number, turn: number) -> f32:
+    edit h = wrapped((seed + 1) * 2654435761 + turn * 40503) & 4294967295
+    loop _i in 0 until 3:
+        h = wrapped((h ^ (h >> 15)) * 2246822519) & 4294967295
+        h = h ^ (h >> 13)
+    (h % 1000003) / 1000003
+
+# --- Trade ---
+
+# The price of so many, `times` what the text says: 0.5 is what a shop gives for old things. Whole coins,
+# up when one buys (`times` at least 1) and down when one sells.
+public define worth_of(book: GoodsBook, name: text, count: number = 1, times: f32 = 1) -> number:
+    # no example: needs a book - proven by test_things_are_bought
+    choose goods_named(book, name):
+        none then 0
+        some(g) then:
+            price = g.price * times * count
+            if times >= 1 then to_whole(ceil(price - 0.001)) else to_whole(floor(price + 0.001))
+
+# So many go from one bag to the other, and coins the other way. Both have to have them, and
+# have room: all of it is done or nothing. To sell, let the shop be the one who buys.
+# no example: changes what it is given - proven by test_things_are_bought
+public define buy_goods(edit buyer: Bag, edit seller: Bag, book: GoodsBook, name: text, count: number = 1, times: f32 = 1, coin: text = "coin") -> truth:
+    price = worth_of(book, name, count, times)
+    edit a = buyer
+    edit b = seller
+    if count < 1 or count_goods(a, coin) < price or count_goods(b, name) < count: return false
+    # What has something of its own keeps it.
+    loop k in 0 until length(b.slots):
+        i = length(b.slots) - 1 - k
+        missing = count - (count_goods(seller, name) - count_goods(b, name))
+        choose b.slots[i]:
+            some(s) then:
+                if s.name is name and missing > 0:
+                    some_of = min(missing, s.count)
+                    b.slots[i] = less_of(s, some_of)
+                    # The coins lie where the goods may go, so they are taken first.
+                    if missing is count: _ = take_goods(edit a, coin, price)
+                    if put_stack(edit a, book, Stack{..s, count: some_of}) > 0: return false
+            none then continue
+    if put_goods(edit b, book, coin, price) > 0: return false
+    buyer = a
+    seller = b
+    true
+
+# --- Tests ---
+
+test_goods = "goods coin:\n    stack = 1000\ngoods oil:\n    says = \"Oil\"\n    stack = 5\n    weight = 0.5\n    price = 4\ngoods stick:\n    stack = 10\n    weight = 1\ngoods torch:\n    price = 9\n    weight = 1\n    worn = \"hand\"\n    puts = [\"lit\"]\n    stats = \{\"light\": 6}\ngoods axe:\n    worn = \"hand\"\n    weight = 3\n    price = 25\n    marks = [\"weapon\"]\n    stats = \{\"harm\": 7, \"light\": 1}\ngoods hat:\n    worn = \"head\"\n    stats = \{\"harm\": 1}\nrecipe torch_of_oil:\n    needs = \{\"stick\": 1, \"oil\": 2}\n    makes = \{\"torch\": 1}\n    at = \"fire\"\nfind wolf:\n    always = \{\"coin\": 2}\n    chances = \{\"hat\": 0.25}\n    one_of = \{\"stick\": 1, \"oil\": 2, \"nothing\": 1}\n"
+
+define tested() -> GoodsBook:
+    choose read_goods(test_goods):
+        ok(book) then book
+        error(why) then:
+            require why is ""
+            GoodsBook{goods: [], index: {}, recipes: [], finds: [], find_index: {}}
+
+define fault_in(source: text) -> text:
+    choose read_goods(source):
+        ok(_book) then ""
+        error(why) then why
+
+define names_in(bag: Bag) -> list of text:
+    loop held in bag.slots: collect said_stack(held)
+
+define said_stack(held: maybe Stack) -> text:
+    choose held:
+        some(s) then "{s.count} {s.name}"
+        none then ""
+
+define test_goods_are_read():
+    book = tested()
+    choose goods_named(book, "oil"):
+        some(g) then:
+            require g.says is "Oil" and g.stack is 5
+        none then:
+            require false
+    require goods_named(book, "gold") is none
+
+define test_what_is_wrong_in_goods_is_told():
+    require contains(fault_in("goods oil:\n    makes = \{\"oil\": 1}\n"), "`makes` is not for")
+    require contains(fault_in("recipe soup:\n    needs = \{\"water\": 1}\n    makes = \{\"soup\": 1}\n"), "no goods `water`")
+    require contains(fault_in("goods oil:\n    wieght = 1\n"), "wieght")
+    require contains(fault_in("goods oil\nfind box:\n    chances = \{\"oil\": 2}\n"), "at most 1")
+
+define test_things_stack():
+    book = tested()
+    edit bag = new_bag(3)
+    require put_goods(edit bag, book, "oil", 7) is 0
+    require names_in(bag) is ["5 oil", "2 oil", ""]
+    require room_in_bag(bag, book, "oil") is 8 and put_goods(edit bag, book, "oil", 9) is 1
+    require count_goods(bag, "oil") is 15 and take_goods(edit bag, "oil", 6) is 6
+    require names_in(bag) is ["5 oil", "4 oil", ""]
+    require take_goods(edit bag, "oil", 100) is 9 and put_goods(edit bag, book, "gold") is 1
+
+define test_weight_is_the_end_of_it():
+    book = tested()
+    edit bag = new_bag(9, carries: 5)
+    require put_goods(edit bag, book, "axe", 2) is 1
+    require put_goods(edit bag, book, "oil", 9) is 5 and bag_weight(bag, book) is 5
+    require put_goods(edit bag, book, "coin", 500) is 0
+
+define test_a_quiver_takes_its_own():
+    book = tested()
+    edit rack = new_bag(4, only: ["weapon"])
+    require put_goods(edit rack, book, "oil") is 1 and put_goods(edit rack, book, "axe") is 0
+
+define test_what_is_its_own_stays_apart():
+    book = tested()
+    edit bag = new_bag(4)
+    _ = put_stack(edit bag, book, Stack{name: "oil", count: 2, own: {"age": 3}})
+    _ = put_goods(edit bag, book, "oil", 2)
+    require names_in(bag) is ["2 oil", "2 oil", "", ""]
+    require not move_stack(edit bag, book, 0, 0) and move_stack(edit bag, book, 0, 1)
+    choose bag.slots[1]:
+        some(s) then:
+            require s.own is {"age": 3}
+        none then:
+            require false
+
+define test_things_are_moved():
+    book = tested()
+    edit bag = new_bag(4)
+    _ = put_goods(edit bag, book, "oil", 8)
+    _ = put_goods(edit bag, book, "stick", 2)
+    # Together, the rest stays.
+    require move_stack(edit bag, book, 0, 1) and names_in(bag) is ["3 oil", "5 oil", "2 stick", ""]
+    # They change places.
+    require move_stack(edit bag, book, 0, 2) and names_in(bag) is ["2 stick", "5 oil", "3 oil", ""]
+    # A part of them.
+    require move_stack(edit bag, book, 1, 3, 2) and names_in(bag) is ["2 stick", "3 oil", "3 oil", "2 oil"]
+    require not move_stack(edit bag, book, 1, 0, 1) and not move_stack(edit bag, book, 1, 9)
+
+define test_bags_give_to_each_other():
+    book = tested()
+    edit bag = new_bag(2)
+    edit chest = new_bag(1, carries: 2)
+    _ = put_goods(edit bag, book, "axe")
+    _ = put_goods(edit bag, book, "stick", 3)
+    require not give_over(edit bag, edit chest, book, 0, 0) and not give_over(edit bag, edit chest, book, 1, 0)
+    require give_over(edit bag, edit chest, book, 1, 0, 2) and names_in(chest) is ["2 stick"] and names_in(bag) is ["1 axe", "1 stick"]
+
+define test_a_bag_is_tidied():
+    book = tested()
+    edit bag = new_bag(5)
+    _ = put_goods(edit bag, book, "stick", 2)
+    _ = put_goods(edit bag, book, "oil", 6)
+    bag.slots[3] = some(Stack{name: "gone", count: 1, own: {}})
+    _ = take_goods(edit bag, "oil", 0)
+    require move_stack(edit bag, book, 0, 4)
+    tidy_bag(edit bag, book)
+    require names_in(bag) is ["5 oil", "1 oil", "2 stick", "1 gone", ""]
+
+define test_things_are_worn():
+    book = tested()
+    edit bag = new_bag(2)
+    _ = put_goods(edit bag, book, "torch")
+    _ = put_goods(edit bag, book, "axe")
+    require wear_stack(edit bag, book, 0) and states_worn(bag, book) is ["lit"]
+    # The new one takes the place of the old, which comes back where the new lay.
+    require wear_stack(edit bag, book, 1) and names_in(bag) is ["", "1 torch"] and states_worn(bag, book) is []
+    _ = put_goods(edit bag, book, "hat")
+    require wear_stack(edit bag, book, 0) and stats_worn(bag, book) is {"harm": 8, "light": 1}
+    _ = put_goods(edit bag, book, "oil", 5)
+    require not undress(edit bag, book, "hand") and worn_at(bag, "hand") is not none
+    require take_goods(edit bag, "oil", 5) is 5 and undress(edit bag, book, "hand") and names_in(bag) is ["1 axe", "1 torch"]
+    require not undress(edit bag, book, "feet") and not wear_stack(edit bag, book, 9)
+
+define test_things_are_made():
+    book = tested()
+    edit bag = new_bag(3)
+    _ = put_goods(edit bag, book, "oil", 3)
+    choose recipe_named(book, "torch_of_oil"):
+        some(r) then:
+            require lacks_for(bag, r.needs) is {"stick": 1}
+        none then:
+            require false
+    require not make_goods(edit bag, book, "torch_of_oil", "fire") and count_goods(bag, "oil") is 3
+    _ = put_goods(edit bag, book, "stick")
+    require not make_goods(edit bag, book, "torch_of_oil") and make_goods(edit bag, book, "torch_of_oil", "fire")
+    require names_in(bag) is ["1 oil", "1 torch", ""] and length(recipes_with(book, "stick")) is 1
+
+define test_things_are_found():
+    book = tested()
+    require found_goods(book, "wolf", 7) is found_goods(book, "wolf", 7) and length(found_goods(book, "bear", 7)) is 0
+    edit hats = 0
+    edit oils = 0
+    loop seed in 0 until 2000:
+        found = found_goods(book, "wolf", seed)
+        require found["coin"] is 2
+        if has(found, "hat"): hats += 1
+        if has(found, "oil"): oils += 1
+    require hats > 430 and hats < 570 and oils > 920 and oils < 1080
+
+define test_things_are_bought():
+    book = tested()
+    edit me = new_bag(2)
+    edit shop = new_bag(3)
+    _ = put_goods(edit me, book, "coin", 30)
+    _ = put_goods(edit shop, book, "axe", 1)
+    _ = put_goods(edit shop, book, "oil", 5)
+    require not buy_goods(edit me, edit shop, book, "axe", 2) and buy_goods(edit me, edit shop, book, "axe")
+    require names_in(me) is ["5 coin", "1 axe"] and count_goods(shop, "coin") is 25
+    require not buy_goods(edit me, edit shop, book, "oil", 2) and count_goods(me, "coin") is 5
+    # Back again for half.
+    require buy_goods(edit shop, edit me, book, "axe", times: 0.5) and names_in(me) is ["17 coin", ""]
+
+define test_what_a_talk_adds():
+    book = tested()
+    edit bag = new_bag(2)
+    _ = put_goods(edit bag, book, "coin", 5)
+    first = add_goods(edit bag, book, {"coin": -3, "oil": 2, "met rut": 1})
+    require first.done and first.rest is {"met rut": 1} and names_in(bag) is ["2 coin", "2 oil"]
+    require not add_goods(edit bag, book, {"coin": -3}).done and count_goods(bag, "coin") is 2

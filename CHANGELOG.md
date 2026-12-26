@@ -31,9 +31,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
 - **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
   spruce of a quarter of a million triangles is five thousand from a hundred metres.
+- **`inventory`, `quest` and `dialogue` orbs** - what a game has, asks for and says stands in texts that are checked when they are
+  read. A bag stacks, weighs, wears, makes, trades and finds. A quest follows what happens by asking the game for numbers by
+  name. A talk picks the line that suits how it is now. None knows of the others, and a game takes the ones it wants.
+  `examples/errand` is a small evening on an island with all three.
+- **Keys of one's own** - `give_key`, `key_for` and `keys_chosen` in `steer`, and `a_key` in the settings menu of `widgets`. The
+  action that had the key gets the old one, so none is left without.
 - **`vfx` takes effects as text** - parts, blows and lamps in a few words each, changed with `learn` while they go on. A mote
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
-  lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
+  lie in one list that the card moves by itself, up to a million. `new_vfx(plain: true)` is the light form without air.
   `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
 - **`mods` orb** - a player puts a folder or a .zip beside the game, or drops it on the page, and it changes settings,
   words, looks, sounds, models and rules. In an order the player picks, each with a switch, and told in plain words when
@@ -558,6 +564,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
+  anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
+  a seventh smaller.
+- **A list of constants is made once** - `[1, 0, -1][i]`, and a list that a file names, lies in the program when it is only
+  read, instead of being made anew at each use. Two whole games run 3 to 5 % faster.
+- **Towns are kits** - `rules` builds what stands along a line, and knows nothing of walls and houses. Those are in the new
+  kit `town` (`draw_town`, `town_rules`, `plain_rules`), and `plan`, `sketch` and `country` lie in `kits/` too: write
+  `use town`, `use plan` and so on. `land_rules` in `terrain` takes the rules it is to build on, `land_rules(land, town_rules)`,
+  in place of `plain_land_rules`. A `Line` that is `stiff` is straight between its corners, and `drawn` takes the
+  size of any line.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
@@ -615,10 +631,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
+  when one of them lies in the other.
+- **A parameter that holds a function** is called by its name also when two types have a choice of that name.
+- **A function held in a name** is called with what it is given: it got the defaults of a declared function with the same
+  name, and arguments given by name ended up in the wrong places. Names are refused there now.
 - **A line that calls a function two orbs give out** - whether it leaves an answer that nobody looks at is asked of the
   one that `use` names, and not of the other.
 - **`ability`** - rules that set each other off more and more no longer fill the memory, and no number in a book is too large to
   count with.
+- **Effects start on telephones** - the shader that moved every mote was more than a phone's driver takes; it is four short ones.
+- **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.

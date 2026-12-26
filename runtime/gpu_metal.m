@@ -277,6 +277,9 @@ i64 gpu_takes(i64 format) {
     return [device supportsFamily:MTLGPUFamilyApple2];
 }
 
+/* A window is not shown brighter than white yet. */
+i64 gpu_peak(void) { return 1; }
+
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
     @autoreleasepool {
         if (w > 16384 || h > 16384 || layers > 2048) return fail(@"this card takes up to 2048 layers of pictures, up to 16384 pixels wide and high");

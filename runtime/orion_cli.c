@@ -572,8 +572,10 @@ const char *exe_path(void) {
     if (!GetModuleFileNameA(NULL, buf, (DWORD)sizeof buf)) buf[0] = 0;
 #elif defined(__APPLE__)
     {
-        unsigned int n = (unsigned int)sizeof buf;
-        if (_NSGetExecutablePath(buf, &n) != 0) buf[0] = 0;
+        /* As it was typed, `dir/../orbit.exe` too, and the folders beside it are sought from its name. */
+        char typed[4096];
+        unsigned int n = (unsigned int)sizeof typed;
+        if (_NSGetExecutablePath(typed, &n) != 0 || !realpath(typed, buf)) buf[0] = 0;
     }
 #else
     {

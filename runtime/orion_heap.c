@@ -1459,10 +1459,29 @@ long long orion_lanes_own(void *record, long long at) {
 }
 
 /* The record of `count` fields with `word` in field `at`: itself, if only the name
- * that is given the answer has it. */
+ * that is given the answer has it, and else a copy. */
+static long long *field_copy(const long long *fields, long long at, long long word, long long count) {
+    long long *made = (long long *)orion_new(count * 8, KIND_FIELDS);
+    const heap_head *cell = (const heap_head *)fields - 1;
+    for (long long i = 0; i < count; i++) made[i] = fields[i];
+    made[at] = word;
+    if (cell->kind != KIND_WIDE) {
+        unsigned char held = cell->holds & (unsigned char)~(at < 8 ? 1u << at : 0u);
+        for (unsigned int left = held; left; left &= left - 1) orion_hold(fields[__builtin_ctz(left)]);
+        ((heap_head *)made)[-1].holds = held;
+        return made;
+    }
+    for (long long i = 0; i < count; i++)
+        if (i != at && field_holds(fields, i)) {
+            orion_hold(fields[i]);
+            field_mark(made, i, 1);
+        }
+    return made;
+}
+
 long long orion_field_back(long long record, long long at, long long word, long long count) {
     long long *fields = (long long *)(uintptr_t)record;
-    if (has_holders(value_at(record), 1)) {
+    if (word != record && has_holders(value_at(record), 1)) {
         long long was = field_holds(fields, at) ? fields[at] : 0;
         field_mark(fields, at, 0);
         orion_keep_field(fields, at, word);
@@ -1470,12 +1489,22 @@ long long orion_field_back(long long record, long long at, long long word, long 
         if (was) orion_drop(was);
         return record;
     }
-    long long *made = (long long *)orion_new(count * 8, KIND_FIELDS);
-    for (long long i = 0; i < count; i++) {
-        made[i] = i == at ? word : fields[i];
-        if (i == at || field_holds(fields, i)) orion_keep_field(made, i, made[i]);
-    }
+    long long *made = field_copy(fields, at, word, count);
+    orion_keep_field(made, at, word);
     return (long long)(uintptr_t)made;
+}
+
+/* The same with a word that holds nothing: a number, a truth. */
+long long orion_field_put(long long record, long long at, long long word, long long count) {
+    long long *fields = (long long *)(uintptr_t)record;
+    if (!has_holders(value_at(record), 1)) return (long long)(uintptr_t)field_copy(fields, at, word, count);
+    long long was = field_holds(fields, at) ? fields[at] : 0;
+    fields[at] = word;
+    if (was) {
+        field_mark(fields, at, 0);
+        orion_drop(was);
+    }
+    return record;
 }
 
 /* Texts of the same hash, which are all but always the same text. */
