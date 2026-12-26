@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`inventory`, `quest` and `dialogue` orbs** - what a game has, asks for and says stands in texts that are checked when they are
+  read. A bag stacks, weighs, wears, makes, trades and finds. A quest follows what happens by asking the game for numbers by
+  name. A talk picks the line that suits how it is now. None knows of the others, and a game takes the ones it wants.
+  `examples/errand` is a small evening on an island with all three.
+- **Keys of one's own** - `give_key`, `key_for` and `keys_chosen` in `steer`, and `a_key` in the settings menu of `widgets`. The
+  action that had the key gets the old one, so none is left without.
 - **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
   a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
   has no room or cannot be read, `clearer`, `calm` and `size` are the player's. `add_font` takes the place of `with_fonts`.
