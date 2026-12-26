@@ -1,0 +1,260 @@
+# engine - the common start of a game made with Orion Engine. A game says what it is made of,
+# and the engine does what every game needs: time, steering, a menu, settings, sound, saving.
+#
+#   start_game  Engine
+#   Plug  plug  Turn  Sight  Stage  began
+#   MenuWords  english  swedish
+#   run_plugs, to play it without a window
+#
+# What one plays is a value of the game's own type, and a plug is some functions that take it
+# from one step to the next. It rests on `play`, which has the time, the scene from its file
+# and the bridge. See README.md, and docs/ENGINE.md for how the whole is put together.
+
+use bridge
+use gpu
+use play
+use save
+use settings
+use sound
+use steer
+use ui
+use widgets
+use window
+
+# What a step is told. `hands` is what somebody wants as long as they want it, and `began` the
+# actions that were begun since the step before. `did` is what they chose in what `over` shows.
+# `step` is how long it is in seconds, always the same.
+public type Turn given wish: hands: Steer, began: list of text, did: list of Did<wish>, step: f32, screen: Screen
+
+# What is on the machine and not in the game: what the game has on the graphics card, the
+# speakers, and how much the picture is to be given ("simple", "middle", "full", or "" when
+# the one who plays leaves it to the engine).
+public type Stage given art: art: art, speakers: Speakers, detail: text
+
+# A part of a game that hooks itself in. `step` takes the game a sixtieth of a second on, `over`
+# is what lies over the picture of words and buttons, and `draw` draws and lets sound. They go in the
+# order they stand in the list. `name` is for the one who reads it.
+public type Plug given game, art, wish: name: text, step: function(game, Turn<wish>) -> game, over: function(game, Screen, Steering) -> list of Part<wish>, draw: function(Sight<game>, Stage<art>) -> Stage<art>
+
+# The words of the menu.
+public type MenuWords: menu: text, go_on: text, again: text, sound: text, all: text, picture: text, detail: text, details: list of text, size: text
+
+# A whole game. `fresh` is a new one, `stand` puts the scene in it, `prepare` puts what it needs on the
+# card, once. `keeps` is a name to keep it by when the player leaves, "" for a game that always begins
+# anew; what is chosen in the menu is kept by `title`.
+public type Engine given game, parts, art, wish: title: text, settings: Settings, scene: Scene<parts>, file: text, actions: list of Action, keeps: text, theme: Theme, says: MenuWords, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, prepare: function(Screen) -> art, plugs: list of Plug<game, art, wish>
+
+type MenuWish: open_menu, go_on, again, changed(number)
+
+# What is around the game while it runs.
+type Machine given wish: ui: Ui, menu: Ui, steering: Steering, mine: Settings, now: Settings, open: truth, hands: Steer, began: list of text, did: list of Did<wish>, since: f32
+
+public define english() -> MenuWords:
+    example english().menu is "Menu"
+    MenuWords{menu: "Menu", go_on: "Go on", again: "Begin again", sound: "Sound", all: "Everything", picture: "Picture", detail: "Detail", details: ["By itself", "Simple", "Middle", "Full"], size: "Size of words"}
+
+public define swedish() -> MenuWords:
+    example swedish().menu is "Meny"
+    MenuWords{menu: "Meny", go_on: "Fortsätt", again: "Börja om", sound: "Ljud", all: "Allt", picture: "Bild", detail: "Detaljer", details: ["Av sig själv", "Enkel", "Lagom", "Full"], size: "Storlek på ord"}
+
+details = ["", "simple", "middle", "full"]
+
+# A plug that only has a step. Give it more with `Plug{..plug("map", step), over: small_map}`.
+public define plug given game, art, wish (name: text, step: function(game, Turn<wish>) -> game) -> Plug<game, art, wish>:
+    # no example: needs a type for its words - proven by test_plugs_go_in_their_order
+    Plug{name: name, step: step, over: (_g: game, _s: Screen, _t: Steering) -> list of Part<wish>: [], draw: (_see: Sight<game>, stage: Stage<art>) -> Stage<art>: stage}
+
+# Whether an action was begun since the step before, for what is done once for each press.
+public define began given wish (t: Turn<wish>, name: text) -> truth:
+    # no example: needs a type for its words - proven by test_plugs_go_in_their_order
+    has(t.began, name)
+
+# One step of all the plugs, as the engine takes it. A test or a program that plays a game
+# without a window calls it as many times as it likes.
+public define run_plugs given game, art, wish (plugs: list of Plug<game, art, wish>, g: game, t: Turn<wish>) -> game:
+    # no example: needs a type for its words - proven by test_plugs_go_in_their_order
+    edit now = g
+    loop p in plugs:
+        step: function(game, Turn<wish>) -> game = p.step
+        now = step(now, t)
+    now
+
+# Runs the game until its window is closed, or in a page or an app for as long as it is open.
+# no example: opens a window - proven by examples/arena
+public define start_game given game, parts, art, wish (e: Engine<game, parts, art, wish>):
+    kept: Settings = kept_or("{e.title}/settings", no_settings())
+    made = Play{title: e.title, settings: e.settings, scene: e.scene, file: e.file, fresh: () -> game: first_game(e), stand: e.stand, has_now: (_g: game, _path: text) -> maybe parts: none, step: (g: game, m: Machine<wish>, s: Screen, i: number) -> game: one_step(e, g, m, s, i), prepare: (s: Screen) -> Stage<art>: first_stage(e, s), draw: (see: Sight<game>, m: Machine<wish>, stage: Stage<art>) -> Stage<art>: one_picture(e, see, m, stage)}
+    play_with(made, new_machine(e, kept), (around: Around<game, parts, Machine<wish> >) -> Around<game, parts, Machine<wish> >: before_steps(e, around), (m: Machine<wish>, s: Screen) -> Machine<wish>: drawn_over(m, s))
+
+define kept_or given item (name: text, other: item) -> item:
+    choose load_game(name, other, []):
+        ok(kept) then kept
+        error(_why) then other
+
+define first_game given game, parts, art, wish (e: Engine<game, parts, art, wish>) -> game:
+    fresh: function() -> game = e.fresh
+    if e.keeps is "" then fresh() else kept_or(e.keeps, fresh())
+
+define first_stage given game, parts, art, wish (e: Engine<game, parts, art, wish>, s: Screen) -> Stage<art>:
+    prepare: function(Screen) -> art = e.prepare
+    Stage{art: prepare(s), speakers: new_speakers(), detail: ""}
+
+define new_machine given game, parts, art, wish (e: Engine<game, parts, art, wish>, mine: Settings) -> Machine<wish>:
+    edit m = Machine{ui: new_ui(theme: e.theme), menu: new_ui(theme: e.theme), steering: new_steering(e.actions), mine: mine, now: e.settings, open: false, hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], since: 0}
+    put_to_use(edit m, e.settings, e.actions)
+    m
+
+define put_to_use given wish (edit m: Machine<wish>, made: Settings, actions: list of Action):
+    m.now = settings_over(m.mine, made)
+    set_steering(edit m.steering, actions, m.now)
+    m.ui.size = size_in(m.now)
+    m.menu.size = size_in(m.now)
+
+define size_in(s: Settings) -> f32:
+    choose screen_of(s).size:
+        some(x) then x
+        none then 1
+
+define detail_in(s: Settings) -> text:
+    choose screen_of(s).detail:
+        some(x) then x
+        none then ""
+
+define loud_in(s: Settings, group: text) -> f32:
+    if group is "":
+        return choose sound_of(s).loud:
+            some(x) then x
+            none then 1
+    choose sound_of(s).groups:
+        some(all) then (if has(all, group) then all[group] else 1)
+        none then 1
+
+define groups_in(s: Settings) -> list of text:
+    choose sound_of(s).groups:
+        some(all) then (loop name, _loud in all: collect name)
+        none then []
+
+# --- The menu ---
+
+define settings_list(says: MenuWords, s: Settings) -> list of Setting:
+    pick = max(0, position(details, detail_in(s)))
+    [Setting{name: "detail", says: says.detail, hint: "", group: says.picture, held: one_of(says.details, pick)}, Setting{name: "size", says: says.size, hint: "", group: says.picture, held: a_level(size_in(s), 0.7, 1.5, 0.1)}, Setting{name: "loud", says: says.all, hint: "", group: says.sound, held: a_level(loud_in(s, ""), 0, 1, 0.05)}] + (loop g in groups_in(s): collect Setting{name: "group {g}", says: g, hint: "", group: says.sound, held: a_level(loud_in(s, g), 0, 1, 0.05)})
+
+define position(all: list of text, name: text) -> number:
+    loop i, one_name in all:
+        if one_name is name: return i
+    -1
+
+define changed_by(mine: Settings, name: text, did: Did<MenuWish>) -> Settings:
+    edit on = screen_of(mine)
+    edit heard = sound_of(mine)
+    if name is "detail": on.detail = some(details[clamp(did.pick, 0, 3)])
+    else if name is "size": on.size = some(did.value)
+    else if name is "loud": heard.loud = some(did.value)
+    else:
+        edit groups: table of f32 = {}
+        choose heard.groups:
+            some(all) then:
+                groups = all
+            none then:
+                groups = {}
+        groups[part(name, 6, length(name))] = did.value
+        heard.groups = some(groups)
+    Settings{..mine, screen: some(on), sound: some(heard)}
+
+define menu_view(title_of: text, says: MenuWords, s: Settings, is_open: truth) -> Part<MenuWish>:
+    if not is_open: return screen([pinned(top_right, small(button(says.menu, open_menu)))])
+    screen([menu([title(title_of), settings_form(settings_list(says, s), (i: number) -> MenuWish: changed(i)), side_by_side(130, [hold_for(button(says.again, again), 0.8), button(says.go_on, go_on, main: true)])], back: [go_on], wide: 420)])
+
+# --- One picture ---
+
+# What was done since the last picture goes first to the menu, then to the game's own buttons,
+# and what is left is steering.
+define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wish>, was: Around<game, parts, Machine<wish> >) -> Around<game, parts, Machine<wish> >:
+    edit m = was.kept
+    edit g = was.now
+    edit again_now = false
+    edit keep_now = false
+    if was.stepped > 0:
+        m.began = []
+        m.did = []
+    loop did in ask(edit m.menu, was.left, menu_view(e.title, e.says, m.now, m.open)):
+        choose did.what:
+            open_menu then:
+                m.open = true
+                keep_now = true
+            go_on then:
+                m.open = false
+            again then:
+                again_now = true
+                m.open = false
+            changed(i) then:
+                m.mine = changed_by(m.mine, settings_list(e.says, m.now)[i].name, did)
+                put_to_use(edit m, e.settings, e.actions)
+                _ = save_game("{e.title}/settings", m.mine)
+    left = rest_of(m.menu, was.left)
+    if again_now:
+        fresh: function() -> game = e.fresh
+        stand: function(game, Scene<parts>) -> game = e.stand
+        g = stand(fresh(), e.scene)
+        keep_now = true
+    if not m.open:
+        m.did = m.did + ask(edit m.ui, left, game_view(e, g, left, m.steering))
+        rest = rest_of(m.ui, left)
+        if pressed(rest, "escape") or pressed(rest, "start"):
+            m.open = true
+            keep_now = true
+        held_before = m.hands.down
+        m.hands = steered(edit m.steering, rest)
+        loop name in m.hands.down:
+            if not has(held_before, name) and not has(m.began, name): m.began = append(m.began, name)
+    m.since += was.left.step
+    if e.keeps is not "" and (keep_now or m.since > 20):
+        m.since = 0
+        _ = save_game(e.keeps, g)
+    Around{..was, now: g, kept: m, left: left, still: m.open}
+
+define game_view given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, s: Screen, t: Steering) -> Part<wish>:
+    edit inside: list of Part<wish> = []
+    loop p in e.plugs:
+        over_it: function(game, Screen, Steering) -> list of Part<wish> = p.over
+        inside = inside + over_it(g, s, t)
+    screen(inside + thumb_parts(t, s))
+
+define one_step given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, m: Machine<wish>, s: Screen, i: number) -> game:
+    # What is done once is done in the first step of a picture, and not again in the second.
+    run_plugs(e.plugs, g, Turn{hands: m.hands, began: if i is 0 then m.began else [], did: if i is 0 then m.did else [], step: s.step, screen: s})
+
+define one_picture given game, parts, art, wish (e: Engine<game, parts, art, wish>, see: Sight<game>, m: Machine<wish>, before: Stage<art>) -> Stage<art>:
+    edit stage = before
+    stage.detail = detail_in(m.now)
+    set_speakers(edit stage.speakers, m.now)
+    loop p in e.plugs:
+        draw_it: function(Sight<game>, Stage<art>) -> Stage<art> = p.draw
+        stage = draw_it(see, stage)
+    speak(edit stage.speakers)
+    stage
+
+define drawn_over given wish (before: Machine<wish>, s: Screen) -> Machine<wish>:
+    edit m = before
+    if not m.open: draw_ui(edit m.ui, s)
+    draw_ui(edit m.menu, s)
+    m
+
+# --- Tests ---
+
+type EngineTestWish: more
+
+define test_plugs_go_in_their_order():
+    add_one: Plug<number, truth, EngineTestWish> = plug("adds", (g: number, _t: Turn<EngineTestWish>) -> number: g + 1)
+    doubles: Plug<number, truth, EngineTestWish> = plug("doubles", (g: number, t: Turn<EngineTestWish>) -> number: if began(t, "jump") then g * 2 else g)
+    turn = Turn{hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: ["jump"], did: [], step: 1 / 60, screen: Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.016, events: [], down: [], mouse_x: 0, mouse_y: 0}}
+    require run_plugs([add_one, doubles], 3, turn) is 8 and run_plugs([doubles, add_one], 3, turn) is 7
+
+define test_what_is_chosen_lies_over_what_was_made():
+    did = Did{what: go_on, name: "", value: 0.3, on: false, pick: 1, written: "", carried: [], place: vec2(0, 0)}
+    made = Settings{..no_settings(), sound: some(Heard{loud: none, groups: some({"music": 0.5})})}
+    all = settings_list(english(), made)
+    require all[3].name is "group music"
+    after = settings_over(changed_by(changed_by(no_settings(), "group music", did), "detail", did), made)
+    require abs(loud_in(after, "music") - 0.3) < 0.001 and loud_in(after, "") is 1 and detail_in(after) is "simple" and size_in(after) is 1
