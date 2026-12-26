@@ -345,6 +345,10 @@ choose config_from("lamp.config") as result Lamp:   # läses när programmet kö
     error(why) then print_line(why)                 # `lamp.config:3:8 - ...`
 ```
 
+`embed "bark.jpg"` lägger filens innehåll i programmet, som en text. `embed beside "bark.jpg"` gör det inte:
+filen läggs i mappen `beside` bredvid det som byggs, och svaret är sökvägen dit. Programmet blir litet och startar
+fort, och hämtar filen med `want` i `assets` eller genom `stream` när den behövs. Det går lika till i ett program som i en sida.
+
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker
 i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben ställer dem i en
 `world` och ändrar dem medan spelet går. Formen står i `orbs/config/README.md`.

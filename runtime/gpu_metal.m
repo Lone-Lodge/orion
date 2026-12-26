@@ -268,11 +268,12 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) { return picture_new(w, h, pix
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, NULL, LIGHT); }
 
 static const MTLPixelFormat layer_formats[PIXELS_COUNT] = {MTLPixelFormatRGBA8Unorm_sRGB, MTLPixelFormatRGBA8Unorm, MTLPixelFormatBC7_RGBAUnorm_sRGB,
-                                                            MTLPixelFormatBC5_RGUnorm, MTLPixelFormatASTC_4x4_sRGB, MTLPixelFormatEAC_RG11Unorm};
+                                                            MTLPixelFormatBC5_RGUnorm, MTLPixelFormatASTC_4x4_sRGB, MTLPixelFormatEAC_RG11Unorm,
+                                                            MTLPixelFormatBC7_RGBAUnorm, MTLPixelFormatASTC_4x4_LDR};
 
 i64 gpu_takes(i64 format) {
     if (format < PIXELS_BC7) return 1;
-    if (format < PIXELS_ASTC) return [device supportsFamily:MTLGPUFamilyMac2];
+    if (format < PIXELS_ASTC || format == PIXELS_BC7_PLAIN) return [device supportsFamily:MTLGPUFamilyMac2];
     return [device supportsFamily:MTLGPUFamilyApple2];
 }
 
@@ -295,16 +296,16 @@ i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
     }
 }
 
-/* One of the smaller versions of one layer, out of the kept list `from`. */
-i64 gpu_layers_fill(i64 which, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+/* One of the smaller versions of one layer, or `high` rows of it from `top` on, out of the kept list `from`. */
+i64 gpu_layers_fill(i64 which, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) {
     @autoreleasepool {
         id<MTLTexture> to = thing_at(which).picture;
-        NSUInteger w = MAX(to.width >> level, 1), h = MAX(to.height >> level, 1), side = (NSUInteger)pixels_side(format);
+        NSUInteger w = MAX(to.width >> level, 1), h = (NSUInteger)high, side = (NSUInteger)pixels_side(format);
         pass_end();
         id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
         [copy copyFromBuffer:thing_at(from).buffer sourceOffset:(NSUInteger)at sourceBytesPerRow:(NSUInteger)row
              sourceBytesPerImage:(NSUInteger)row * ((h + side - 1) / side) sourceSize:MTLSizeMake(w, h, 1)
-                   toTexture:to destinationSlice:(NSUInteger)layer destinationLevel:(NSUInteger)level destinationOrigin:MTLOriginMake(0, 0, 0)];
+                   toTexture:to destinationSlice:(NSUInteger)layer destinationLevel:(NSUInteger)level destinationOrigin:MTLOriginMake(0, (NSUInteger)top, 0)];
         [copy endEncoding];
         return 0;
     }
