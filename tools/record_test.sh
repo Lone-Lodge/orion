@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# `orbit run --record`: what a program measures, counts and says, as text at its end and as a
+# file for ui.perfetto.dev.
+set -eu
+cd "$(dirname "$0")/.."
+work=dist/.record_test
+rm -rf "$work"
+mkdir -p "$work"
+cat > "$work/wolves.or" <<'OR'
+define main() -> number:
+    loop turn in 0 until 10:
+        measure "step":
+            loop parallel i in 0 until 4:
+                measure "one wolf": _ = i * 2
+        log_number("wolves awake", turn)
+        loop i in 0 until 20: log_warn("wolf {i} is stuck", at: vec3(1, 2, 3))
+        log_turn()
+    log_debug("nobody sees this")
+    log_error("the well is dry")
+    0
+OR
+(cd "$work" && ../../dist/orbit.exe run --record wolves.or > out.txt 2> err.txt) || { cat "$work"/*.txt; exit 1; }
+fail=0
+# says what is wanted, in which file
+says() { grep -qE "$1" "$work/$2" || { echo "  record: FAIL nothing says \"$1\" in $2"; cat "$work/$2"; fail=1; }; }
+says 'warn wolves  wolf 0 is stuck at 1, 2, 3  wolves.or:7:' out.txt
+says '195 more from wolves.or:7:' out.txt
+says 'seconds, 10 pictures' err.txt
+says '^  step .* 1\.0$' err.txt
+says 'one wolf' err.txt
+says 'wolves awake .* 9\.00$' err.txt
+says 'error wolves  the well is dry' err.txt
+says 'wolves.trace' err.txt
+if grep -q "nobody sees" "$work"/*.txt; then echo "  record: FAIL debug is shown without being asked for"; fail=1; fi
+for name in "one wolf" "wolves awake" "the well is dry" "program"; do
+    grep -aq "$name" "$work/wolves.trace" || { echo "  record: FAIL no \"$name\" in the file"; fail=1; }
+done
+(cd "$work" && ORION_LOG=wolves=debug ../../dist/orbit.exe run wolves.or > debug.txt 2>&1)
+says 'debug wolves  nobody sees this' debug.txt
+[ "$fail" = 0 ] && echo "  record: ok"
+exit "$fail"

@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`measure "find paths":`** - times the lines under it, also in `loop parallel`. The measuring ends whichever way they are
+  left. With `log_number` and the log lines it makes one recording: `orbit run --record game.or` ends with what took the
+  longest and writes a file for ui.perfetto.dev.
 - **A page tells how fast it goes by itself** - an artifact that has a database gets the meter's numbers there, answers what is
   asked in it, also with a picture, and keeps what the page adds with `orionMeter.send`. Nothing is sent anywhere else.
 - **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.

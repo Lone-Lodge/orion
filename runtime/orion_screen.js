@@ -1341,7 +1341,7 @@ const orionMeter = {
 //   asks/now          { seq, list: [{ what }, ...] }, written by who wants to know more, `seq` a new one each time
 //   answers/<seq>-<visit>   what came of it, one for each in the list
 //   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`
-// `what` is `watch` (a row for each second, `seconds` long), `measure` (the short round of
+// `what` is `record` (what the program measures, counts and says for `seconds`), `watch` (a row for each second, `seconds` long), `measure` (the short round of
 // "Measure all"), `whole` (the long one), `picture` (what the canvas shows, `wide` pixels),
 // `text` (all as text, by function with --times), or `call` (one of the page's own functions,
 // `name` with `given`, so that two ways of drawing can be compared).
@@ -1418,10 +1418,21 @@ const orionSends = {
       if (!meter.open) meter.trial = null;
       return { text };
     }
+    if (one.what === 'record') {
+      this.exports.orion_page_record(1);
+      await this.wait(Math.min(one.seconds || 5, 60) * 1000);
+      this.exports.orion_page_record(0);
+      return { text: this.said('orion_page_recorded') };
+    }
     if (one.what === 'picture') return { picture: await new Promise((done, fail) => { this.looks = { wide: one.wide || 960, done, fail }; }) };
     if (one.what === 'text') return { text: meter.text() };
     if (one.what === 'call') return { gave: String(await this.exports[one.name](...(one.given || []))) };
     return { fault: `nobody knows what ${one.what} is` };
+  },
+  // A text that the program's own C gives.
+  said(name) {
+    const from = this.exports[name](), all = new Uint8Array(this.exports.memory.buffer);
+    return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
   },
   // A picture is made, and is fetched from the card: the canvas forgets its own at once.
   async pictured(card, canvas) {

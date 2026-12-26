@@ -42,8 +42,8 @@ const folder = process.argv[2], says = (what, good, more = '') => { console.log(
     says('another program on the card does not hide what a pass takes', JSON.stringify(spread['paint 64x64']) === '[2,3,5]', JSON.stringify(spread));
     await page.evaluate(() => orionMeter.send('mark', { times: [1, 2] }));
     says('a page can add what it found', JSON.parse((await find('own/mark-')).text).times[1] === 2);
-    await page.evaluate(() => write('asks/now', { seq: 7, list: [{ what: 'watch', seconds: 2 }, { what: 'picture', wide: 160 }, { what: 'dance' }] }));
-    const answer = await find('answers/7-', 'done'), [watched, seen, odd] = JSON.parse(answer.text);
+    await page.evaluate(() => write('asks/now', { seq: 7, list: [{ what: 'watch', seconds: 2 }, { what: 'picture', wide: 160 }, { what: 'dance' }, { what: 'record', seconds: 4 }] }));
+    const answer = await find('answers/7-', 'done'), [watched, seen, odd, recorded] = JSON.parse(answer.text);
     says('an ask is answered', watched.rows.length === 1 && watched.rows[0].pictures > 0, answer.text.slice(0, 300));
     const lit = await page.evaluate(async (from) => {
       const image = new Image();
@@ -55,6 +55,7 @@ const folder = process.argv[2], says = (what, good, more = '') => { console.log(
     }, seen.picture);
     says('a picture of the canvas comes with something on it', lit.wide === 160 && lit.kinds > 20, JSON.stringify(lit));
     says('an ask nobody knows is said to be so', /dance/.test(odd.fault), JSON.stringify(odd));
+    says('what the program measures can be asked for', / seconds, \d+ pictures/.test(recorded.text), JSON.stringify(recorded));
     if (process.env.KEEP) require('fs').writeFileSync(process.env.KEEP, JSON.stringify({ told, answer }));
   } finally {
     await browser.close();
