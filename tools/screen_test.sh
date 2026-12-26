@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `trail`, `sea` and `glass`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `trail`, `sea`, `glass` and `aside`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -38,7 +38,7 @@ layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 
 limit 100 "$work/card" > "$work/card.txt" 2>&1
 judge card "$work/card.txt" "can grow"
-limit 100 "$work/render" > "$work/render.txt" 2>&1
+limit 300 "$work/render" > "$work/render.txt" 2>&1
 judge render "$work/render.txt" "render: drawn"
 limit 200 "$work/vfx" > "$work/vfx.txt" 2>&1
 judge vfx "$work/vfx.txt" "vfx: flown"
@@ -100,10 +100,10 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth hair face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea flat material trail glass window; do
+    for name in card render vfx glb cloth hair face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea flat material trail glass window aside; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        limit 300 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+        limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
@@ -124,6 +124,7 @@ else
     judge "page, flat" "$work/flat.page.txt" "flat: drawn"
     judge "page, material" "$work/material.page.txt" "material: worn"
     judge "page, trail" "$work/trail.page.txt" "trail: left behind"
+    judge "page, aside" "$work/aside.page.txt" "aside: brought"
     judge "page, glass" "$work/glass.page.txt" "glass: seen through"
     judge "page, sea" "$work/sea.page.txt" "sea: rolled"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"

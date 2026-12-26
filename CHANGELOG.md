@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`aside` orb** - work another core does while the program goes on: a thread natively, a worker in a web page, with the
+  same code and the same answer. `make_aside` in `roam` makes a country that way and `vista` does it by itself: on a
+  trip in a page a picture takes 3.2 ms of the program instead of 5.1, and 39 squares are missing instead of 224.
+  What is large is sent once, and after that only what has changed: gliding over the continent takes 8 ms a picture
+  instead of 14, and the worst of them about 40 instead of 110.
 - **`dress` orb** - fills a street, a yard, a room or a glade with things that stand where somebody would have put them, from
   rules like `by wall: crate 3, barrel` and `on crate: jug`. **`playset`** has 37 goods for it and rules for markets, homes, farms
   and forests, and the towns and woods of `examples/continent` are dressed with them.
@@ -541,6 +546,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
   It may read the parameters before it: `seed: number = length(t.all)` found `t` only where the
   caller had a `t` of its own.
+- **A fraction out of a function that is handed over**, `apply(half, 5)` with `T` told by nothing else, was read as a
+  whole number: 2 instead of 2.5.
+- **`stone()` is the function `stone`** of an orb also where a type of the program has a choice `stone` that holds
+  nothing. It was taken for the choice, and the message told of a field that is not there.
+- **A number out of a list in a bare table**, `get_list(t, "k")[0]`, is a whole number where one is wanted. In a page a
+  number below 0 came back as four billion, and `x: number = ..` was refused.
 - **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
 - **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
 - **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
