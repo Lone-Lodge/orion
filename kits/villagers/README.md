@@ -13,7 +13,7 @@ stroll(edit t, dt)                             # each step
 at_work(edit t, edit w, dt)
 go_about(edit v, t, w, dt, eye.from)
 
-draw_scene(edit r, view, houses + dressed(v, eye.from))
+draw_scene(edit r, view, houses + all_dressed(v, eye.from))
 ```
 
 - **A `Spot` says what can be done there**, and they find one that is free, go there and do it: `sell` `buy` `watch`
