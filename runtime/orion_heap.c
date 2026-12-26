@@ -79,9 +79,25 @@ static int class_count = 0;
 static unsigned char class_of[HEAP_SMALL / 16 + 1];
 
 static heap_block heap_shut = {BLOCK_FREE, 0, 0, 0, 0, 0, BLOCK_SIZE, 0, 0};
-static heap_block *heap_open_block[HEAP_CLASSES]; /* where cells are taken */
-static unsigned int heap_roomy[HEAP_CLASSES];     /* others with free cells */
-static heap_head *heap_waiting = NULL;
+/* Whose the blocks with small cells are. The program has one of these, and so has each
+ * helper that does work aside (orion_aside.c): it makes values that only it reaches, so
+ * neither has to wait for the other but when a whole block is taken or given back. */
+typedef struct {
+    heap_block *open[HEAP_CLASSES];   /* where cells are taken */
+    unsigned int roomy[HEAP_CLASSES]; /* others with free cells */
+    heap_head *waiting;               /* values to be taken apart */
+} heap_part;
+static heap_part heap_program;
+#if defined(__wasm__)
+#define HERE (&heap_program)
+#else
+static int volatile heap_parts = 0; /* there are helpers */
+static ORION_TLS heap_part *heap_own = NULL;
+#define HERE (heap_parts && heap_own ? heap_own : &heap_program)
+#endif
+#define heap_open_block (HERE->open)
+#define heap_roomy (HERE->roomy)
+#define heap_waiting (HERE->waiting)
 
 static void heap_out_of_memory(void) {
     fflush(stdout);
@@ -101,6 +117,16 @@ static void heap_out_of_memory(void) {
 static thread_lock heap_lock = THREAD_LOCK_NEW;
 static void heap_enter(void) { if (THREADS_LIVE) lock_take(&heap_lock); }
 static void heap_leave(void) { if (THREADS_LIVE) lock_give(&heap_lock); }
+
+/* Whole blocks are taken by one at a time, helpers and all. */
+#if defined(__wasm__)
+#define blocks_enter() ((void)0)
+#define blocks_leave() ((void)0)
+#else
+static thread_lock blocks_lock = THREAD_LOCK_NEW;
+#define blocks_enter() int several = heap_parts; if (several) lock_take(&blocks_lock)
+#define blocks_leave() if (several) lock_give(&blocks_lock)
+#endif
 
 #define HEAP_LAPSED 0xffff      /* `far` of a value that is in heap_lapsed */
 #define OWN_NOTES 256
@@ -263,12 +289,19 @@ static void heap_open(void) {
 #endif
 }
 
+/* What was given back to the system and is asked for again was given back too soon: a game
+ * takes and leaves the same lists in every step. So many blocks more are kept, and when much
+ * lies idle, a little fewer each time. */
+static size_t heap_again = 0, heap_furthest = 0;
+
 /* Blocks that are taken get the pages they lack. */
 static void blocks_lend(size_t b, size_t count) {
     for (size_t i = b; i < b + count;) {
         size_t from = i;
         while (i < b + count && !heap_info[i].committed) heap_info[i++].committed = 1;
         heap_lent += i - from;
+        if (from < heap_furthest) heap_again += i - from;
+        if (i > heap_furthest) heap_furthest = i;
         if (i == from) i++;
         else if (!os_commit(heap_base + (from << BLOCK_SHIFT), (i - from) << BLOCK_SHIFT)) heap_out_of_memory();
     }
@@ -301,13 +334,15 @@ static size_t blocks_take(size_t count, size_t fill) {
 }
 
 static void blocks_release(size_t b, size_t count) {
-    size_t limit = HEAP_KEEP + heap_lent / 32;
+    if (heap_again > heap_lent / 2) heap_again = heap_lent / 2;
+    size_t limit = HEAP_KEEP + heap_lent / 32 + heap_again;
     for (size_t i = b; i < b + count; i++) {
         heap_info[i].state = BLOCK_FREE;
         if (heap_info[i].committed) heap_idle++;
     }
     if (b < heap_first) heap_first = b;
 #if !defined(__wasm__)
+    if (heap_idle > limit) heap_again -= heap_again / 64;
     for (size_t i = b + count; i > b && heap_idle > limit;) {
         size_t end = i;
         while (i > b && heap_idle > limit && heap_info[i - 1].committed) {
@@ -363,10 +398,12 @@ __attribute__((noinline)) static heap_head *cell_refill(int class) {
     if (b) {
         roomy_remove(&heap_info[--b]);
     } else {
+        blocks_enter();
         b = blocks_take(1, 1);
         if (b == heap_blocks) heap_out_of_memory();
         heap_block fresh = {BLOCK_SMALL, (unsigned char)class, 1, 0, 0, 0, 0, 0, 0};
         heap_info[b] = fresh;
+        blocks_leave();
     }
     heap_open_block[class] = &heap_info[b];
     return cell_take(&heap_info[b]);
@@ -385,6 +422,7 @@ static heap_head *large_take(size_t size, size_t room) {
     size_t fill = (size + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
     size_t span = (room + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
     if (size > heap_blocks << BLOCK_SHIFT) heap_out_of_memory();
+    blocks_enter();
     size_t b = blocks_take(span, fill);
     if (b == heap_blocks && span > fill) b = blocks_take(span = fill, fill);
     if (b == heap_blocks) heap_out_of_memory();
@@ -395,6 +433,7 @@ static heap_head *large_take(size_t size, size_t room) {
         heap_info[b + i].state = BLOCK_REST;
         heap_info[b + i].next = (unsigned int)i;
     }
+    blocks_leave();
     os_large_pages(heap_base + (b << BLOCK_SHIFT), span << BLOCK_SHIFT);
     return (heap_head *)(heap_base + (b << BLOCK_SHIFT));
 }
@@ -429,12 +468,21 @@ static int large_widen(heap_head *cell, size_t size) {
     size_t b = (size_t)((unsigned char *)cell - heap_base) >> BLOCK_SHIFT;
     size_t fill = (size + BLOCK_SIZE - 1) >> BLOCK_SHIFT;
     heap_block *info = &heap_info[b];
-    if (info->state != BLOCK_LARGE || (fill > info->next && !large_stretch(b, fill))) return 0;
-    if (fill > info->live) {
+    if (info->state != BLOCK_LARGE) return 0;
+    blocks_enter();
+    int fits = fill <= info->next || large_stretch(b, fill);
+    if (fits && fill > info->live) {
         blocks_lend(b + info->live, fill - info->live);
         info->live = (unsigned int)fill;
     }
-    return 1;
+    blocks_leave();
+    return fits;
+}
+
+static void blocks_back(size_t b, size_t count) {
+    blocks_enter();
+    blocks_release(b, count);
+    blocks_leave();
 }
 
 static void cell_give(heap_head *cell) {
@@ -448,7 +496,7 @@ static void cell_give(heap_head *cell) {
     info->live -= info->state == BLOCK_SMALL;
 #else
     if (info->state == BLOCK_LARGE) {
-        blocks_release(b, info->next);
+        blocks_back(b, info->next);
         return;
     }
     *(unsigned int *)(cell + 1) = info->free;
@@ -457,7 +505,7 @@ static void cell_give(heap_head *cell) {
     if (info == heap_open_block[info->class]) return;
     if (info->live == 0) {
         if (info->listed) roomy_remove(info);
-        blocks_release(b, 1);
+        blocks_back(b, 1);
     } else if (!info->listed) {
         roomy_add(b);
     }
@@ -466,7 +514,7 @@ static void cell_give(heap_head *cell) {
 
 /* While several threads run, each keeps a few free cells of every size and its
  * own chain of waiting values, so that it seldom has to stand in line for the
- * lock. All of it goes back in heap_thread_done(). */
+ * lock. */
 static ORION_TLS heap_head *own_waiting = NULL;
 static ORION_TLS struct { heap_head *first; int count, took; } own_cells[HEAP_CLASSES];
 
@@ -550,11 +598,10 @@ static inline heap_head *waiting_after(const heap_head *cell) {
     return at ? (heap_head *)(heap_base + at - 16) : NULL;
 }
 
-/* `waiting` is the chain of the thread that asks, or heap_waiting while there
- * is only one. */
+/* `waiting` is the chain of the thread that asks in a parallel loop, or else heap_waiting. */
 static inline void value_done(heap_head *cell, heap_head **waiting) {
     if (!cell->holds && cell->kind != KIND_TABLE) {
-        if (waiting == &heap_waiting) cell_give(cell); else own_free(cell);
+        if (waiting == &own_waiting) own_free(cell); else cell_give(cell);
         return;
     }
     size_t behind = *waiting ? ((size_t)((unsigned char *)*waiting - heap_base) >> 4) + 1 : 0;
@@ -704,7 +751,7 @@ static inline void value_end(heap_head *cell, heap_head **waiting) {
 }
 
 /* The same while several threads run. */
-void orion_drop_shared(heap_head *cell) { if (count_down(cell) == 0) value_end(cell, &own_waiting); }
+void orion_drop_shared(heap_head *cell) { if (count_down(cell) == 0) value_end(cell, THREADS_LIVE ? &own_waiting : &heap_waiting); }
 
 void orion_drop(long long word) {
     heap_head *cell = value_at(word);
@@ -779,14 +826,17 @@ static heap_head *heap_take(size_t size, size_t room) {
     return size > HEAP_SMALL ? large_take(size, room) : small_take(class_of[(size + 15) / 16]);
 }
 
-/* This thread has run its last turn, and gives back what it kept for itself. */
+/* This thread has run its last turn. The next loop is often near, so it keeps some of the
+ * free cells for that and gives back the others. */
+#define OWN_KEPT 16384 /* bytes of each size */
 static void heap_thread_done(void) {
     if (own_waiting) heap_tidy(&own_waiting, 0x7fffffffffffffffLL);
     for (int i = 0; i < OWN_NOTES; i++)
         if (own_notes[i].cell) note_settle(i);
     for (int c = 0; c < class_count; c++) {
+        int keep = (int)(OWN_KEPT / class_size[c]) < own_batch(c) ? (int)(OWN_KEPT / class_size[c]) : own_batch(c);
         own_cells[c].took = 0;
-        if (own_cells[c].first) own_shrink(c, 0);
+        if (own_cells[c].count > keep) own_shrink(c, keep);
     }
 }
 
@@ -815,7 +865,7 @@ static void *value_new(long long size, long long room, long long kind) {
         room = size;
     }
     heap_head *cell = heap_take((size_t)size + sizeof *cell, (size_t)room + sizeof *cell);
-    heap_head head = {0, (unsigned char)kind, 0, heap_loop};
+    heap_head head = {0, (unsigned char)kind, 0, THREADS_LIVE ? heap_loop : 0};
     *cell = head;
     if (kind == KIND_WIDE) {
         long long count;

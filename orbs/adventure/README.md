@@ -55,6 +55,13 @@ if wants(go_on(edit a, s), "pause"): ...
 
 - **With a menu** of [`ui`](../ui), give `go_on` the screen that `rest_of` answers, and put
   `thumb_parts(a.steering, s)` in yours for the buttons of a telephone.
+- **It moves as real people did**, in recordings that come with [`mimic`](../mimic), when it stands, walks, runs,
+  stops and turns. `a.recorded = false` leaves that to the rules of `motion`. Name where the recordings come
+  from in your game: the line to use is in the README of `mimic`.
+- **`act_begins(edit a, "kneel")`** and it kneels, sits, talks, drinks or waves: the names are in the README of `mimic`.
+  `act_begins_at(edit a, "sit 1", seat, ahead)` sits down on that very seat. `act_ends(edit a)` lets it rise, and so does
+  who steers it away. `acting(a)` is the name of what it does now, or "".
+- **On a horse** it sits by [`ride`](../ride), see "On a horse of another kind" there.
 - **`a.inside = true`** looks through its eyes, and `a.how = over_shoulder()` past its shoulder.
 
 ## When you want more

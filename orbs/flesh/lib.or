@@ -1,0 +1,543 @@
+# flesh - bodies with muscles under the skin. They shorten, swell, slide and tremble as the
+# body moves, and the skin goes with them.
+#
+#   Flesh  read_flesh  bone_of  muscle_of
+#   Held  bones_held  at_rest_held
+#   Tone  new_tone  flex  strike
+#   Fleshes  flesh_on_card  flesh_with  Living  living  drawn_flesh  drawn_muscles  Peep
+#
+#   horse = read_flesh(embed "horse.flesh")                 # once
+#   it = flesh_on_card(horse)
+#   held = bones_held(horse, turns, at, turned)              # every step
+#   flex(edit tone, horse, held, wants, 1 / 60)
+#   draw_scene(edit r, v, scene + drawn_flesh(it, [living(held, tone)]))
+#
+# What a muscle does to the skin was worked out when the body was made, by tools/horse: in
+# hundreds of ways of standing the whole body was put together anew from its parts, and
+# each corner learnt which few muscles move it, and how. Here is only the sum of that, so it costs
+# the processor a few hundred numbers a step, and the card some more for each corner.
+# See README.md.
+
+use gpu
+use math
+use render
+use shape (Corner, Face, Mesh, round_at)
+
+# --- What a body is ---
+
+# A bone hangs on the bone `up`, -1 for none, and begins `at` when nobody has moved.
+public type FleshBone: name: text, up: number, at: Vec3
+
+# A place on a muscle: the bone it goes with, where it is, how far it reaches along the skin and
+# out through it, and which way out is.
+public type FleshPlace: bone: number, at: Vec3, wide: f32, thick: f32, out: Vec3
+
+# When a muscle works: all the time a little, while its leg carries, while it swings, or with the back.
+public type Duty: always, carries, swings, backs
+
+# `long` is how long it is at rest, over its places. A `sheet` lies flat over what is under it.
+public type Muscle: name: text, sheet: truth, duty: Duty, places: list of FleshPlace, long: f32
+
+# What holds a corner: four bones in `bones` and `much`, a byte for each. Six muscles are in `by`
+# and the low half of `by_too`, 0 to M - 1 for how short one is and from M on for how tight, and what each
+# does is in `does`: how far out, and how that leans. The two it hangs on are in the high half
+# of `by_too`, and how much in `hangs`.
+public type FleshPull: bones: u32, much: u32, by: u32, by_too: u32, hangs: u32, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32
+
+# In a corner `on.y` is how much light gets to it, 0 to 1. `fine` comes first and coarser after.
+public type FleshPelt: mesh: Mesh, pulls: list of FleshPull
+public type Flesh: bones: list of FleshBone, muscles: list of Muscle, pelts: list of FleshPelt
+
+define int_at(s: text, at: number) -> number:
+    x = byte_at(s, at) + byte_at(s, at + 1) * 256 + byte_at(s, at + 2) * 65536 + byte_at(s, at + 3) * 16777216
+    if x >= 2147483648 then x - 4294967296 else x
+
+define whole_at(s: text, at: number) -> u32: (byte_at(s, at) + byte_at(s, at + 1) * 256 + byte_at(s, at + 2) * 65536 + byte_at(s, at + 3) * 16777216) as u32
+define small_at(s: text, at: number) -> number: byte_at(s, at) + byte_at(s, at + 1) * 256
+define real_at(s: text, at: number) -> f32: int_at(s, at) / 1000000
+define vec_at(s: text, at: number) -> Vec3: vec3(real_at(s, at), real_at(s, at + 4), real_at(s, at + 8))
+
+define signed_at(s: text, at: number) -> number:
+    x = byte_at(s, at) + 0
+    if x > 127 then x - 256 else x
+
+# A body out of the bytes of a `.flesh`.
+# no example: needs a file - proven by test_a_horse_is_whole in `stallion`
+public define read_flesh(s: text) -> Flesh:
+    require part(s, 0, 8) is "FLESH001"
+    bone_count = int_at(s, 8)
+    muscle_count = int_at(s, 12)
+    levels = int_at(s, 16)
+    named = int_at(s, 20)
+    names = split(trim(part(s, 24, 24 + named)), "\n")
+    edit at = 24 + named
+    edit bones: list of FleshBone = []
+    loop i in 0 until bone_count:
+        bones = append(bones, FleshBone{name: names[i], up: int_at(s, at), at: vec_at(s, at + 4)})
+        at += 16
+    edit muscles: list of Muscle = []
+    loop i in 0 until muscle_count:
+        sheet = int_at(s, at) is 1
+        d = int_at(s, at + 4)
+        many = int_at(s, at + 8)
+        at += 12
+        edit places: list of FleshPlace = []
+        loop _k in 0 until many:
+            places = append(places, FleshPlace{bone: int_at(s, at), at: vec_at(s, at + 4), wide: real_at(s, at + 16), thick: real_at(s, at + 20), out: vec_at(s, at + 24)})
+            at += 36
+        edit long: f32 = 0
+        loop k in 1 until many: long += distance(places[k - 1].at, places[k].at)
+        muscles = append(muscles, Muscle{name: names[bone_count + i], sheet: sheet, duty: if d is 1 then carries else if d is 2 then swings else if d is 3 then backs else always, places: places, long: long})
+    edit pelts: list of FleshPelt = []
+    loop _i in 0 until levels:
+        corners = int_at(s, at)
+        faces = int_at(s, at + 4)
+        pelts = append(pelts, pelt_at(s, at + 8, corners, faces))
+        at += 8 + corners * 52 + faces * 6
+    Flesh{bones: bones, muscles: muscles, pelts: pelts}
+
+# The parts of a pelt lie one after the other: places, facings, light, bones, their shares, muscles, how
+# far, how it leans, what it hangs on and how much.
+define pelt_at(s: text, first: number, corners: number, faces: number) -> FleshPelt:
+    facing = first + corners * 6
+    free = facing + corners * 3
+    bones = free + corners
+    much = bones + corners * 4
+    by = much + corners * 4
+    far = by + corners * 6
+    lean = far + corners * 6
+    swing = lean + corners * 18
+    hangs = swing + corners * 2
+    ends = hangs + corners * 2
+    step = 2.6 / 65535
+    edit c: list of Corner = []
+    edit p: list of FleshPull = []
+    edit f: list of Face = []
+    does = (i: number, k: number) -> u32: (byte_at(s, far + i * 6 + k) + byte_at(s, lean + i * 18 + k * 3) * 256 + byte_at(s, lean + i * 18 + k * 3 + 1) * 65536 + byte_at(s, lean + i * 18 + k * 3 + 2) * 16777216) as u32
+    loop i in 0 until corners:
+        a = first + i * 6
+        n = facing + i * 3
+        c = append(c, Corner{
+            at: vec3(small_at(s, a) * step - 1, small_at(s, a + 2) * step - 0.1, small_at(s, a + 4) * step - 1),
+            facing: norm(vec3(signed_at(s, n), signed_at(s, n + 1), signed_at(s, n + 2))), on: vec2(0, byte_at(s, free + i) / 255)})
+        p = append(p, FleshPull{
+            bones: whole_at(s, bones + i * 4), much: whole_at(s, much + i * 4), by: whole_at(s, by + i * 6),
+            by_too: (small_at(s, by + i * 6 + 4) + small_at(s, swing + i * 2) * 65536) as u32, hangs: small_at(s, hangs + i * 2) as u32,
+            a: does(i, 0), b: does(i, 1), c: does(i, 2), d: does(i, 3), e: does(i, 4), f: does(i, 5)})
+    loop i in 0 until faces:
+        a = ends + i * 6
+        f = append(f, Face{a: small_at(s, a) as i32, b: small_at(s, a + 2) as i32, c: small_at(s, a + 4) as i32})
+    FleshPelt{mesh: Mesh{corners: c, faces: f}, pulls: p}
+
+# Which bone or muscle has this name. It has to be there.
+# no example: needs a body - proven by test_a_horse_is_whole in `stallion`
+public define bone_of(f: Flesh, name: text) -> number:
+    loop i, b in f.bones: if b.name is name: return i
+    stop_with("no bone is called `{name}`")
+
+# no example: needs a body - proven by test_a_horse_is_whole in `stallion`
+public define muscle_of(f: Flesh, name: text) -> number:
+    loop i, m in f.muscles: if m.name is name: return i
+    stop_with("no muscle is called `{name}`")
+
+# --- How it is held ---
+
+# Where a bone begins and how it is turned from how it is at rest, in the world.
+public type Held: at: Vec3, turned: Quat
+
+# Every bone, when each is turned as `turns` says against the one it hangs on. The first is `at`.
+# no example: needs a body - proven by test_bones_hang_together
+public define bones_held(f: Flesh, turns: list of Quat, at: Vec3, turned: Quat) -> list of Held:
+    edit out: list of Held = []
+    loop i, b in f.bones:
+        if b.up < 0: out = append(out, Held{at: at, turned: quat_times(turned, turns[i])})
+        else:
+            on = out[b.up]
+            out = append(out, Held{at: add(on.at, turn(on.turned, sub(b.at, f.bones[b.up].at))), turned: quat_times(on.turned, turns[i])})
+    out
+
+# As it was made, with the ground at 0.
+# no example: needs a body - proven by test_bones_hang_together
+public define at_rest_held(f: Flesh) -> list of Held:
+    loop b in f.bones: collect Held{at: b.at, turned: quat_none()}
+
+define place_now(f: Flesh, held: list of Held, p: FleshPlace) -> Vec3:
+    h = held[p.bone]
+    add(h.at, turn(h.turned, sub(p.at, f.bones[p.bone].at)))
+
+# How the muscles are: how much `short`er than at rest each is, as a part of it, and how
+# `tight`, 0 to 1. `off` is where its belly hangs against where it belongs, `speed` how fast
+# that changes, and `was` and `went` where the belly was and how fast it went.
+public type Tone: short: list of f32, tight: list of f32, off: list of Vec3, speed: list of Vec3, was: list of Vec3, went: list of Vec3, fresh: truth
+
+# no example: needs a body - proven by test_a_muscle_swells_and_swings
+public define new_tone(f: Flesh) -> Tone:
+    none_of = loop _m in f.muscles: collect 0.0 as f32
+    still = loop _m in f.muscles: collect vec3(0, 0, 0)
+    Tone{short: none_of, tight: none_of, off: still, speed: still, was: still, went: still, fresh: true}
+
+# How many times a second a slack muscle swings, and a tight one.
+slack_swings = 4.2
+tight_swings = 9.0
+# How much is left of the swing: 1 is none.
+settles = 0.32
+most_off = 0.028
+# What the flesh is pushed with at the most, in metres a second each second: a bone that is
+# jerked away does not leave it behind at once.
+most_push = 60.0
+
+# A step of time: each muscle takes its length from the bones, gets as tight as `wants`
+# says, and its flesh is left behind when they start and swings on when they stop.
+# no example: changes what it is given - proven by test_a_muscle_swells_and_swings
+public define flex(edit t: Tone, f: Flesh, held: list of Held, wants: list of f32, dt: f32):
+    require length(wants) is length(f.muscles)
+    loop i, m in f.muscles:
+        edit long: f32 = 0
+        edit before = place_now(f, held, m.places[0])
+        edit middle = vec3(0, 0, 0)
+        n = length(m.places)
+        loop k in 1 until n:
+            here = place_now(f, held, m.places[k])
+            long += distance(before, here)
+            if k is n // 2: middle = here
+            before = here
+        t.short[i] = clamp(m.long / max(long, 0.001) - 1, -0.45, 0.6)
+        # Quick to get tight and slower to let go.
+        change = clamp(wants[i], 0, 1) - t.tight[i]
+        tight = t.tight[i] + change * min(1, dt * (if change > 0 then 22 else 11))
+        t.tight[i] = tight
+        if t.fresh or dt <= 0 or distance(middle, t.was[i]) > 1:
+            t.off[i] = vec3(0, 0, 0)
+            t.speed[i] = vec3(0, 0, 0)
+            t.went[i] = vec3(0, 0, 0)
+        else:
+            goes = scale(sub(middle, t.was[i]), 1 / dt)
+            jerk = scale(sub(goes, t.went[i]), 1 / dt)
+            pushed = scale(jerk, 1 / (1 + magnitude(jerk) / most_push))
+            hard = 6.2832 * (slack_swings + (tight_swings - slack_swings) * tight)
+            pull = add(scale(t.off[i], hard * hard), scale(t.speed[i], 2 * settles * hard))
+            speed = sub(t.speed[i], scale(add(pull, scale(pushed, 0.75)), dt))
+            off = add(t.off[i], scale(speed, dt))
+            # It does not stop dead at its farthest: the farther off, the harder it is held.
+            far = magnitude(off)
+            t.off[i] = off
+            t.speed[i] = if far > most_off then sub(speed, scale(off, min(1, dt * 60) * (far - most_off) / far / 0.02)) else speed
+            t.went[i] = goes
+        t.was[i] = middle
+    t.fresh = false
+
+# A blow that goes up through the flesh, as when a hoof meets the ground: `push` in metres a
+# second at `at`, and less of it the farther away a muscle is.
+# no example: changes what it is given - proven by test_a_muscle_swells_and_swings
+public define strike(edit t: Tone, at: Vec3, push: Vec3, reach: f32):
+    loop i in 0 until length(t.speed):
+        near = 1 - distance(t.was[i], at) / reach
+        if near > 0: t.speed[i] = add(t.speed[i], scale(push, near))
+
+# --- On the card ---
+
+# A body on the graphics card. Make it once for each kind.
+public type Fleshes: flesh: Flesh, pelts: list of Model, pulls: list of Given, look: Look, depth: Look, went: Look, inner: Look, core: Look, tube: Model, whole_until: f32, plain_from: f32
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define flesh_on_card(f: Flesh) -> Fleshes: flesh_with(f, own_form(shader_of(stand_flesh), shader_of(paint_flesh)))
+
+# The same with a look of your own: `own_form(shader_of(stand_flesh), shader_of(yours))`. In its `Surface`
+# `own` is where the corner is at rest, `on.x` how much its muscles swell there, in centimetres, `on.y`
+# how much light gets to it, and `turned` what `extra` of its `Living` was.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define flesh_with(f: Flesh, look: Look) -> Fleshes:
+    Fleshes{
+        flesh: f, pelts: loop p in f.pelts: collect Model{..model(p.mesh), reach: 2}, pulls: loop p in f.pelts: collect keep_data(p.pulls),
+        look: look, depth: own_depth(shader_of(stand_flesh)), went: own_going(shader_of(flesh_gone)), inner: own_form(shader_of(stand_muscle), shader_of(paint_muscle)), core: own_form(shader_of(stand_core), shader_of(paint_core)),
+        tube: Model{..model(tube_mesh()), reach: 3}, whole_until: 9, plain_from: 24}
+
+# One to draw. `swells` is how much its muscles show: 1 is as they are, and 0 none of it.
+public type Living: held: list of Held, tone: Tone, swells: f32, paint: Vec3, extra: Quat
+
+public define living(held: list of Held, tone: Tone, paint: Vec3 = vec3(0.3, 0.17, 0.1), swells: f32 = 1) -> Living:
+    example living([], Tone{short: [], tight: [], off: [], speed: [], was: [], went: [], fresh: true}).swells is 1
+    Living{held: held, tone: tone, swells: swells, paint: paint, extra: quat_none()}
+
+# All that moves the corners, in one list, since a page gives a look only eight. For each body: two for
+# every bone, how it is turned and how far it brings what it has turned. Then for every muscle how far
+# off it is and, last, how short, and once more with how tight.
+define moves_of(it: Fleshes, all: list of Living) -> list of Vec4:
+    edit out: list of Vec4 = []
+    loop l in all:
+        loop i, h in l.held:
+            to = sub(h.at, turn(h.turned, it.flesh.bones[i].at))
+            out = append(append(out, vec4(h.turned.x, h.turned.y, h.turned.z, h.turned.w)), vec4(to.x, to.y, to.z, 0))
+        loop i, o in l.tone.off: out = append(out, vec4(o.x * l.swells, o.y * l.swells, o.z * l.swells, l.tone.short[i] * l.swells))
+        loop x in l.tone.tight: out = append(out, vec4(0, 0, 0, x * l.swells))
+    out
+
+# In an item `size` is how many bones and muscles there are, and its number.
+define flesh_items(it: Fleshes, all: list of Living) -> list of Copy:
+    loop i, l in all: collect Copy{at: l.held[0].at, turned: l.extra, size: vec3(length(it.flesh.bones), length(it.flesh.muscles), i), paint: l.paint}
+
+coat = Material{rough: 0.4, metal: 0, glow: 0, grain: 0, fine: 1}
+
+# Everybody in `all`, for `draw_scene`. The farther away, the fewer corners. `first` leaves out the finest.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_flesh(it: Fleshes, all: list of Living, first: number = 0) -> list of Copies:
+    if length(all) is 0: return []
+    items = data(flesh_items(it, all))
+    moves = data(moves_of(it, all))
+    loop k in 0 until length(it.pelts):
+        n = max(k, min(first, length(it.pelts) - 1))
+        collect Copies{
+            ..copies(it.pelts[n], items, coat), look: some(it.look), depth: some(it.depth), went: some(it.went), more: {"pulls": it.pulls[n], "moves": moves},
+            from: if k is 0 then 0 else if k is 1 then it.whole_until else it.plain_from, until: if k is 0 then it.whole_until else if k is 1 then it.plain_from else 100000}
+
+define byte_of(x: u32, k: number) -> number: to_whole((x >> ((k * 8) as u32)) & 255)
+
+define signed_of(x: u32, k: number) -> f32:
+    b = byte_of(x, k)
+    (if b > 127 then b - 256 else b) / 127
+
+# Where a corner is when the bones and the muscles have moved it. `inside` metres are taken off.
+define flesh_at(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, pulls: list of FleshPull, moves: list of Vec4, inside: f32) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    n = if which is 0 then face.a else if which is 1 then face.b else face.c
+    c = corners[n]
+    p = pulls[n]
+    it = items[item]
+    bones = to_whole(it.size.x + 0.5)
+    muscles = to_whole(it.size.y + 0.5)
+    who = to_whole(it.size.z + 0.5)
+    bent = who * (bones + muscles) * 2
+    first = bent + bones * 2
+    edit far: f32 = 0
+    edit tight: f32 = 0
+    edit lean = c.facing
+    loop k in 0 until 6:
+        does = if k is 0 then p.a else if k is 1 then p.b else if k is 2 then p.c else if k is 3 then p.d else if k is 4 then p.e else p.f
+        by = if k < 4 then byte_of(p.by, k) else byte_of(p.by_too, k - 4)
+        much = moves[first + by].w
+        out = signed_of(does, 0) * 0.05 * much
+        far += out
+        if by >= muscles: tight += out
+        lean = add(lean, scale(vec3(signed_of(does, 1), signed_of(does, 2), signed_of(does, 3)), 1.2 * much))
+    edit place = vec3(0, 0, 0)
+    edit facing = vec3(0, 0, 0)
+    edit out_way = vec3(0, 0, 0)
+    loop k in 0 until 4:
+        share = byte_of(p.much, k) / 255
+        if share > 0:
+            b = bent + byte_of(p.bones, k) * 2
+            turned = Quat{x: moves[b].x, y: moves[b].y, z: moves[b].z, w: moves[b].w}
+            to = moves[b + 1]
+            place = add(place, scale(add(vec3(to.x, to.y, to.z), turn(turned, c.at)), share))
+            facing = add(facing, scale(turn(turned, lean), share))
+            out_way = add(out_way, scale(turn(turned, c.facing), share))
+    out_way = norm(out_way)
+    edit off = vec3(0, 0, 0)
+    loop k in 0 until 2:
+        m = moves[first + byte_of(p.by_too, 2 + k)]
+        off = add(off, scale(vec3(m.x, m.y, m.z), byte_of(p.hangs, k) / 255))
+    place = add(add(place, off), scale(out_way, far - inside))
+    paint = vec3(pow(it.paint.x, 2.2), pow(it.paint.y, 2.2), pow(it.paint.z, 2.2))
+    Surface{at: vec4(0, 0, 0, 1), place: place, facing: norm(facing), paint: paint, on: vec2(tight * 100, c.on.y), own: c.at, deep: 0, across: vec3(0, 0, 0), turned: it.turned}
+
+# no example: runs on the card - proven by tools/screen_test.sh
+public define stand_flesh(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, pulls: list of FleshPull, moves: list of Vec4) -> Surface:
+    s = flesh_at(corner, item, corners, faces, items, pulls, moves, 0)
+    seen = mat_vec4(air.seen, vec4(s.place.x, s.place.y, s.place.z, 1))
+    Surface{..s, at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, deep: dot(sub(s.place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w)}
+
+# The same, and where it was in the picture before.
+define flesh_gone(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, pulls: list of FleshPull, moves: list of Vec4, moves_before: list of Vec4) -> Surface:
+    gone_from(stand_flesh(corner, item, corners, faces, items, air, pulls, moves), stand_flesh(corner, item, corners, faces, items, air, pulls, moves_before))
+
+define eased(a: f32, b: f32, x: f32) -> f32:
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Bare skin with some fat in it, for a body that has no look of its own.
+define paint_flesh(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    k = Skin{colour: scale(s.paint, 0.4 + 0.6 * s.on.y), facing: norm(s.facing), rough: 0.45, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
+# --- Under the skin ---
+
+# A round window through the skin: where it is on the picture, -1 to 1 to the right and up, how large
+# against the height of it, and `edge` how wide the seam round it is.
+public type Peep: x: f32, y: f32, size: f32, wide_by_high: f32, edge: f32, much: f32
+
+# A muscle at one of the places it is drawn from.
+type Rib: at: Vec3, wide: f32, out: Vec3, thick: f32, along: Vec3, tight: f32
+
+ribs = 17
+round_it = 14
+
+define tube_mesh() -> Mesh:
+    edit m = Mesh{corners: [], faces: []}
+    loop r in 0 until ribs:
+        loop k in 0 to round_it: m.corners = append(m.corners, Corner{at: vec3(r, k, 0), facing: vec3(0, 1, 0), on: vec2(r / (ribs - 1), k / round_it)})
+    each = round_it + 1
+    loop r in 0 until ribs - 1:
+        loop k in 0 until round_it:
+            a = r * each + k
+            m.faces = append(append(m.faces, Face{a: a, b: a + 1, c: a + each}), Face{a: a + 1, b: a + each + 1, c: a + each})
+    m
+
+define on_spline(a: f32, b: f32, c: f32, d: f32, u: f32) -> f32:
+    0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u * u * u)
+
+define vec_on(a: Vec3, b: Vec3, c: Vec3, d: Vec3, u: f32) -> Vec3: vec3(on_spline(a.x, b.x, c.x, d.x, u), on_spline(a.y, b.y, c.y, d.y, u), on_spline(a.z, b.z, c.z, d.z, u))
+
+# The same swelling as the skin was taught with, so that both go together.
+swells_by = 0.42
+
+define ribs_of(it: Fleshes, l: Living) -> list of Rib:
+    edit out: list of Rib = []
+    loop i, m in it.flesh.muscles:
+        n = length(m.places)
+        line = loop p in m.places: collect place_now(it.flesh, l.held, p)
+        ways = loop p in m.places: collect turn(l.held[p.bone].turned, p.out)
+        by = clamp(sqrt(1 + l.tone.short[i] * l.swells) * (1 + swells_by * l.tone.tight[i] * l.swells), 0.72, 1.75) - 1
+        loop r in 0 until ribs:
+            x = r / (ribs - 1) * (n - 1)
+            k = min(to_whole(floor(x)), n - 2)
+            u = x - k
+            b = line[k]
+            c = line[k + 1]
+            a = if k > 0 then line[k - 1] else sub(scale(b, 2), c)
+            d = if k + 2 < n then line[k + 2] else sub(scale(c, 2), b)
+            belly = 1 - (2 * r / (ribs - 1) - 1) * (2 * r / (ribs - 1) - 1)
+            p = m.places[k]
+            q = m.places[k + 1]
+            soft = eased(0, 1, u)
+            out = append(out, Rib{
+                at: add(vec_on(a, b, c, d, u), scale(l.tone.off[i], belly * l.swells)), along: norm(sub(vec_on(a, b, c, d, min(u + 0.05, 1)), vec_on(a, b, c, d, max(u - 0.05, 0)))),
+                out: norm(mix(ways[k], ways[k + 1], u)), wide: (p.wide + (q.wide - p.wide) * soft) * (1 + by * belly * 0.35), thick: (p.thick + (q.thick - p.thick) * soft) * (1 + by * belly), tight: if m.sheet then -1 - l.tone.tight[i] else l.tone.tight[i]})
+    out
+
+# What is under the skin of `l`, seen through the window `p`. Put it last of all in the scene.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_muscles(it: Fleshes, l: Living, p: Peep) -> list of Copies:
+    count = length(it.flesh.muscles)
+    middle = l.held[0].at
+    items = loop i in 0 until count: collect Copy{at: middle, turned: quat_none(), size: vec3(i, 0, 0), paint: vec3(1, 1, 1)}
+    peep = data([p])
+    [
+        Copies{..copies(it.pelts[1], data(flesh_items(it, [l])), coat), look: some(it.core), shade: false, more: {"pulls": it.pulls[1], "moves": data(moves_of(it, [l])), "peep": peep}},
+        Copies{..copies(it.tube, data(items), coat), look: some(it.inner), shade: false, more: {"ribs_now": data(ribs_of(it, l)), "peep": peep}}]
+
+# It is drawn over the skin, but as far away as it is among its own.
+define seen_through(place: Vec3, air: Air) -> Vec4:
+    seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    near = add(place, scale(norm(sub(air.eye, place)), 0.55))
+    before = mat_vec4(air.seen, vec4(near.x, near.y, near.z, 1))
+    vec4(seen.x, seen.y, before.z / before.w * seen.w, seen.w)
+
+define stand_core(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, pulls: list of FleshPull, moves: list of Vec4) -> Surface:
+    # Where no muscle does anything, as on a head or a hand, there is nothing to see, and the skin stays.
+    face = faces[corner // 3]
+    which = corner % 3
+    p = pulls[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    edit does: f32 = 0
+    loop k in 0 until 6: does += abs(signed_of(if k is 0 then p.a else if k is 1 then p.b else if k is 2 then p.c else if k is 3 then p.d else if k is 4 then p.e else p.f, 0))
+    s = flesh_at(corner, item, corners, faces, items, pulls, moves, 0.022 * eased(0, 0.15, does))
+    seen = seen_through(s.place, air)
+    Surface{..s, at: seen, turned: Quat{x: does, y: 0, z: 0, w: 0}, deep: dot(sub(s.place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w)}
+
+define stand_muscle(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, ribs_now: list of Rib) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    it = items[item]
+    r = ribs_now[to_whole(it.size.x + 0.5) * 17 + to_whole(c.at.x + 0.5)]
+    out = norm(sub(r.out, scale(r.along, dot(r.out, r.along))))
+    side = cross(r.along, out)
+    way = round_at(c.on.y)
+    x = way.x * r.wide
+    # A sheet bends round what it lies on.
+    bends = if r.tight < 0 then x * x * 2 else 0
+    place = add(add(r.at, scale(side, x)), scale(out, way.y * r.thick - bends))
+    facing = norm(add(scale(side, way.x / r.wide), scale(out, way.y / r.thick)))
+    seen = seen_through(place, air)
+    Surface{at: seen, place: place, facing: facing, paint: vec3(r.wide, r.thick, if r.tight < 0 then -1 - r.tight else r.tight), on: c.on, own: vec3(it.size.x, c.on.x, c.on.y), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: Quat{x: r.along.x, y: r.along.y, z: r.along.z, w: 0}}
+
+# How far inside the window a place on the picture is: 0 at its edge, and how far out below 0.
+define inside_peep(s: Surface, p: Peep) -> f32:
+    x = (s.across.x / s.across.z - p.x) * p.wide_by_high
+    y = s.across.y / s.across.z - p.y
+    # Not quite round, as if cut by hand.
+    a = noise(vec3(x / p.size * 1.1 + 3, y / p.size * 1.1, 0))
+    p.size * (0.92 + 0.16 * a) - sqrt(x * x + y * y)
+
+define with_edge(c: Vec4, inside: f32, p: Peep) -> Vec4:
+    seam = eased(p.edge, p.edge * 0.5, inside)
+    m = mix(vec3(c.x, c.y, c.z), vec3(0.72, 0.55, 0.46), seam)
+    vec4(m.x, m.y, m.z, eased(0, p.edge * 0.4, inside) * p.much)
+
+define paint_core(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, peep: Peep) -> Vec4:
+    inside = inside_peep(s, peep)
+    if inside < 0: return vec4(0, 0, 0, 0)
+    cloudy = noise(scale(s.own, 40)) * 0.6 + noise(scale(s.own, 160)) * 0.4
+    # On the trunk ribs show, with muscle between them.
+    slant = (s.own.z + (s.own.y - 1.2) * 0.30 + (cloudy - 0.5) * 0.006) / 0.052
+    rib = eased(0.32, 0.10, abs(slant - floor(slant) - 0.5)) * eased(-0.30, -0.24, s.own.z) * eased(0.46, 0.40, s.own.z) * eased(0.93, 0.99, s.own.y) * eased(1.46, 1.38, s.own.y)
+    flesh_red = mix(vec3(0.16, 0.022, 0.018), vec3(0.34, 0.12, 0.085), cloudy)
+    k = Skin{colour: scale(mix(flesh_red, vec3(0.46, 0.33, 0.24), rib * 0.8), 0.5 + 0.5 * s.on.y), facing: norm(s.facing), rough: 0.4, metal: 0, glow: 0}
+    seen = with_edge(finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air), inside, peep)
+    vec4(seen.x, seen.y, seen.z, seen.w * eased(0.02, 0.12, s.turned.x))
+
+define paint_muscle(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, peep: Peep) -> Vec4:
+    inside = inside_peep(s, peep)
+    if inside < 0: return vec4(0, 0, 0, 0)
+    tight = s.paint.z
+    # Fibres lie along it, in bundles, and gather to white sinew at the ends.
+    round_by = s.own.z * 6.2832 * (s.paint.x + s.paint.y) * 0.5
+    along = s.own.y
+    wavy = noise(vec3(s.own.x * 7 + round_by * 14, along * 3.5, 1)) * 0.01
+    fine = noise(vec3((round_by + wavy) * 620, along * 7, s.own.x))
+    bundle = noise(vec3((round_by + wavy) * 190, along * 3, s.own.x + 9))
+    sinew = clamp(eased(0.17, 0.02, along + 0.10 * (fine - 0.5)) + eased(0.80, 0.97, along + 0.12 * (fine - 0.5)), 0, 1)
+    red = mix(vec3(0.21, 0.022, 0.020), vec3(0.46, 0.085, 0.062), 0.25 + 0.75 * (0.45 * fine + 0.55 * bundle))
+    # What works has more blood in it.
+    warm = mix(red, vec3(0.62, 0.075, 0.045), 0.45 * tight)
+    colour = mix(warm, scale(vec3(0.72, 0.64, 0.54), 0.75 + 0.35 * fine), sinew)
+    across = norm(cross(vec3(s.turned.x, s.turned.y, s.turned.z), norm(s.facing)))
+    facing = norm(add(norm(s.facing), scale(across, (fine - 0.5) * 0.45 + (bundle - 0.5) * 0.35)))
+    k = Skin{colour: colour, facing: facing, rough: 0.34 + 0.2 * sinew, metal: 0, glow: 0}
+    with_edge(finished(lit_skin(k, s, vec3(0.006, 0.002, 0.0015), air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air), inside, peep)
+
+# ----- Tests (`orbit test` runs these) -----
+
+# Two bones, an upper and a lower, and one muscle from the one to the other.
+define an_arm() -> Flesh:
+    on_bone = (b: number, y: f32, z: f32) -> FleshPlace: FleshPlace{bone: b, at: vec3(0, y, z), wide: 0.03, thick: 0.03, out: vec3(1, 0, 0)}
+    Flesh{bones: [FleshBone{name: "upper", up: -1, at: vec3(0, 1, 0)}, FleshBone{name: "lower", up: 0, at: vec3(0, 0.7, 0)}], muscles: [Muscle{name: "biceps", sheet: false, duty: always, places: [on_bone(0, 0.98, 0.03), on_bone(0, 0.85, 0.05), on_bone(1, 0.64, 0.03)], long: 0.13153 + 0.21095}], pelts: []}
+
+define test_bones_hang_together():
+    f = an_arm()
+    require bone_of(f, "lower") is 1 and muscle_of(f, "biceps") is 0
+    still = bones_held(f, [quat_none(), quat_none()], f.bones[0].at, quat_none())
+    require distance(still[1].at, at_rest_held(f)[1].at) < 0.0001
+    out = bones_held(f, [quat_about(vec3(1, 0, 0), -1.5707963), quat_none()], vec3(0, 1, 0), quat_none())
+    require distance(out[1].at, vec3(0, 1, 0.3)) < 0.0001
+
+define test_a_muscle_swells_and_swings():
+    f = an_arm()
+    edit t = new_tone(f)
+    bent = (angle: f32, y: f32) -> list of Held: bones_held(f, [quat_none(), quat_about(vec3(1, 0, 0), 0 - angle)], vec3(0, y, 0), quat_none())
+    flex(edit t, f, bent(0, 1), [0.0], 1 / 60)
+    require abs(t.short[0]) < 0.001
+    loop _i in 0 until 60: flex(edit t, f, bent(1.2, 1), [1.0], 1 / 60)
+    # Shorter when the arm is bent, and as tight as was asked.
+    require t.short[0] > 0.03 and t.tight[0] > 0.99
+    # It falls, stops at once, and the flesh goes on down, and comes to rest.
+    edit y: f32 = 1
+    loop _i in 0 until 30:
+        y -= 0.03
+        flex(edit t, f, bent(1.2, y), [0.0], 1 / 60)
+    flex(edit t, f, bent(1.2, y), [0.0], 1 / 60)
+    require t.off[0].y < -0.004
+    loop _i in 0 until 180: flex(edit t, f, bent(1.2, y), [0.0], 1 / 60)
+    require magnitude(t.off[0]) < 0.0005
+    strike(edit t, vec3(0, y - 0.3, 0), vec3(0, -1, 0), 1)
+    require t.speed[0].y < -0.3

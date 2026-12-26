@@ -17,6 +17,7 @@
 #include <android/looper.h>
 #include <android/native_activity.h>
 #include <android/native_window.h>
+#include <android/sensor.h>
 #include <android/window.h>
 #include <dlfcn.h>
 #include <jni.h>
@@ -38,6 +39,7 @@ static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
 #include "screen_events.h"
+#include "pads.h"
 
 /* ---- What the program asks ---- */
 const char *wnd_says(void) { return orion_text_from_c(says); }
@@ -48,6 +50,8 @@ double wnd_scale(void) { return scale; }
 i64 wnd_title(const char *title) { (void)title; return 0; }
 i64 wnd_copy(const char *text) { (void)text; return 0; }
 i64 wnd_keep_mouse(i64 on) { (void)on; return 0; }
+/* It always has the whole screen. */
+i64 wnd_fill(i64 on) { (void)on; return 0; }
 static void window_where(window_place *p) { (void)p; }
 static void window_appear(const window_place *p) { (void)p; }
 
@@ -95,23 +99,22 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
 
 /* ---- Fingers, keys and pads, on the system's thread ---- */
 
-/* What was done and `wnd_pump` has not taken: an event, what is down on a pad, or its sticks
- * in thousandths. A finger that moves on is one move. */
-typedef struct { enum { DONE_EVENT, DONE_PADS, DONE_STICKS } what; int a[4]; } deed;
+/* What was done and `wnd_pump` has not taken. A finger that moves on is one move. */
+typedef struct { int a[4]; } deed;
 static deed deeds[512];
 static int deed_count;
 
-static void done(int what, int a, int b, int c, int d) {
+static void done(int a, int b, int c, int d) {
     pthread_mutex_lock(&lock);
-    if (deed_count && what == DONE_EVENT && a == EV_FINGER_MOVE)
-        for (int i = deed_count - 1; i >= 0 && deeds[i].what == DONE_EVENT && deeds[i].a[0] == a; i--)
+    if (deed_count && a == EV_FINGER_MOVE)
+        for (int i = deed_count - 1; i >= 0 && deeds[i].a[0] == a; i--)
             if (deeds[i].a[1] == b) {
-                deeds[i] = (deed){what, {a, b, c, d}};
+                deeds[i] = (deed){{a, b, c, d}};
                 pthread_mutex_unlock(&lock);
                 return;
             }
     if (deed_count == 512) memmove(deeds, deeds + 1, sizeof deeds - sizeof *deeds), deed_count--;
-    deeds[deed_count++] = (deed){what, {a, b, c, d}};
+    deeds[deed_count++] = (deed){{a, b, c, d}};
     pthread_mutex_unlock(&lock);
 }
 
@@ -131,28 +134,187 @@ static int finger_number(int id, int down) {
 static void finger(int kind, int id, int x, int y) {
     int n = finger_number(id, kind == EV_FINGER_DOWN);
     if (!n) return;
-    done(DONE_EVENT, kind, n, x, y);
+    done(kind, n, x, y);
     if (kind == EV_FINGER_UP) finger_used[n - 1] = 0;
 }
 
-static unsigned pads_down;
+/* ---- Pads ----
+ * The system tells them, by a number for each device. What it can do is asked in Java the first
+ * time a picture sees it, on the program's thread. */
+static pthread_mutex_t pads_guard = PTHREAD_MUTEX_INITIALIZER;
+static struct { int id; unsigned keys; pad_now now; int known; jobject shaker; } pad_devices[PADS];
+static void pads_lock(void) { pthread_mutex_lock(&pads_guard); }
+static void pads_unlock(void) { pthread_mutex_unlock(&pads_guard); }
+static void pads_wake(void) {}
+static double pads_ms(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec * 1000 + (double)now.tv_nsec / 1e6;
+}
+
+/* Its place, held by the lock; a new one gets a free one. */
+static int pad_of(const AInputEvent *e) {
+    int id = AInputEvent_getDeviceId(e);
+    for (int i = 0; i < PADS; i++) if (pads[i].now.kind && pad_devices[i].id == id) return i;
+    int i = pad_free();
+    if (i < 0) return i;
+    memset(&pad_devices[i], 0, sizeof pad_devices[i]);
+    pad_devices[i].id = id;
+    pads[i].now = pad_devices[i].now = (pad_now){.kind = PAD_OTHER, .battery = -1};
+    return i;
+}
+
+static void pad_tells(int i) {
+    pad_now *p = &pad_devices[i].now;
+    p->kind = pads[i].now.kind;
+    p->can = pads[i].now.can;
+    p->down = pad_devices[i].keys;
+    sticks_down(p);
+    pad_said(i, p, 0);
+}
 
 /* A pad's sticks, triggers and cross are told as places and not as keys. */
 static void pad_moved(const AInputEvent *e) {
-    double at[4] = {AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_X, 0), -AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Y, 0),
-                    AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Z, 0), -AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RZ, 0)};
-    float x = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0), y = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
-    unsigned now = pads_down & ~(0xffu << 12);
-    if (y < -0.5f) now |= 1u << 12;
-    if (y > 0.5f) now |= 1u << 13;
-    if (x < -0.5f) now |= 1u << 14;
-    if (x > 0.5f) now |= 1u << 15;
-    if (at[1] > 0.5) now |= 1u << 16;
-    if (at[1] < -0.5) now |= 1u << 17;
-    if (at[0] < -0.5) now |= 1u << 18;
-    if (at[0] > 0.5) now |= 1u << 19;
-    done(DONE_PADS, (int)(pads_down = now), 0, 0, 0);
-    done(DONE_STICKS, (int)(at[0] * 1000), (int)(at[1] * 1000), (int)(at[2] * 1000), (int)(at[3] * 1000));
+#define AXIS(name) (double)AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_##name, 0)
+    pads_lock();
+    int i = pad_of(e);
+    if (i >= 0) {
+        pad_now *p = &pad_devices[i].now;
+        p->stick[0] = AXIS(X), p->stick[1] = -AXIS(Y), p->stick[2] = AXIS(Z), p->stick[3] = -AXIS(RZ);
+        p->pull[0] = AXIS(LTRIGGER) > AXIS(BRAKE) ? AXIS(LTRIGGER) : AXIS(BRAKE);
+        p->pull[1] = AXIS(RTRIGGER) > AXIS(GAS) ? AXIS(RTRIGGER) : AXIS(GAS);
+        double x = AXIS(HAT_X), y = AXIS(HAT_Y);
+        unsigned *keys = &pad_devices[i].keys;
+        *keys &= ~(0xFu << B_UP);
+        *keys |= (y < -0.5) << B_UP | (y > 0.5) << B_DOWN | (x < -0.5) << B_LEFT | (x > 0.5) << B_RIGHT;
+        if (p->pull[0] > 0) *keys = p->pull[0] > 0.3 ? *keys | 1u << B_L2 : *keys & ~(1u << B_L2);
+        if (p->pull[1] > 0) *keys = p->pull[1] > 0.3 ? *keys | 1u << B_R2 : *keys & ~(1u << B_R2);
+        pad_tells(i);
+    }
+    pads_unlock();
+#undef AXIS
+}
+
+#define J(name, ...) (*env)->name(env, __VA_ARGS__)
+static int java_failed(JNIEnv *env) {
+    if (!(*env)->ExceptionCheck(env)) return 0;
+    (*env)->ExceptionClear(env);
+    return 1;
+}
+/* Java as the program's own thread sees it. */
+static JNIEnv *java(void) {
+    static JNIEnv *env;
+    if (!env && (*app->vm)->AttachCurrentThread(app->vm, &env, NULL) != JNI_OK) env = NULL;
+    return env;
+}
+
+/* Shakes until it is told otherwise, for `ms` at most. A `strength` of nothing stops it. */
+static void shake_with(JNIEnv *env, jobject shaker, double strength, int ms) {
+    jclass kind = J(GetObjectClass, shaker), effects = J(FindClass, "android/os/VibrationEffect");
+    int force = (int)(strength * 255 + 0.5);
+    if (force < 1 || ms < 1) J(CallVoidMethod, shaker, J(GetMethodID, kind, "cancel", "()V"));
+    else {
+        jobject effect = J(CallStaticObjectMethod, effects, J(GetStaticMethodID, effects, "createOneShot", "(JI)Landroid/os/VibrationEffect;"), (jlong)ms, (jint)(force > 255 ? 255 : force));
+        if (!java_failed(env) && effect) J(CallVoidMethod, shaker, J(GetMethodID, kind, "vibrate", "(Landroid/os/VibrationEffect;)V"), effect);
+    }
+    java_failed(env);
+}
+
+static void phone_shakes(double strength, int ms) {
+    static jobject shaker;
+    static int asked;
+    JNIEnv *env = java();
+    if (!env || J(PushLocalFrame, 16)) return;
+    if (!asked) {
+        asked = 1;
+        jobject is = J(CallObjectMethod, app->clazz, J(GetMethodID, J(GetObjectClass, app->clazz), "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"), J(NewStringUTF, "vibrator"));
+        if (!java_failed(env) && is) shaker = J(NewGlobalRef, is);
+    }
+    if (shaker) shake_with(env, shaker, strength, ms);
+    (*env)->PopLocalFrame(env, NULL);
+}
+
+/* Who made it, and its shaker. The device may be gone again. */
+static void pad_asks(JNIEnv *env, int i, int id) {
+    int maker = 0, which = 0, shakes = 0;
+    jobject shaker = NULL;
+    jclass kind = J(FindClass, "android/view/InputDevice");
+    jobject is = J(CallStaticObjectMethod, kind, J(GetStaticMethodID, kind, "getDevice", "(I)Landroid/view/InputDevice;"), id);
+    if (!java_failed(env) && is) {
+        maker = J(CallIntMethod, is, J(GetMethodID, kind, "getVendorId", "()I"));
+        which = J(CallIntMethod, is, J(GetMethodID, kind, "getProductId", "()I"));
+        shaker = J(CallObjectMethod, is, J(GetMethodID, kind, "getVibrator", "()Landroid/os/Vibrator;"));
+        if (!java_failed(env) && shaker) shakes = J(CallBooleanMethod, shaker, J(GetMethodID, J(GetObjectClass, shaker), "hasVibrator", "()Z"));
+    }
+    java_failed(env);
+    pads_lock();
+    if (pads[i].now.kind && pad_devices[i].id == id) {
+        pads[i].now.kind = maker == 0x054C ? (which == 0x0CE6 || which == 0x0DF2 ? PAD_DUALSENSE : PAD_DUALSHOCK) : maker == 0x045E ? PAD_XBOX : maker == 0x057E ? PAD_SWITCH : PAD_OTHER;
+        pads[i].now.can = shakes ? CAN_SHAKE : 0;
+        if (shakes) pad_devices[i].shaker = J(NewGlobalRef, shaker);
+    }
+    pads_unlock();
+}
+
+/* Once for each picture, on the program's thread. */
+static void pads_turn(void) {
+    for (int i = 0; i < PADS; i++) {
+        pad_do what;
+        double until;
+        pads_lock();
+        int id = pad_devices[i].id, new = pads[i].now.kind && !pad_devices[i].known, news = pad_has_news(&pads[i], pads_ms(), &what, &until);
+        pad_devices[i].known |= new;
+        jobject shaker = pad_devices[i].shaker;
+        pads_unlock();
+        JNIEnv *env = new || (news && shaker) ? java() : NULL;
+        if (!env || J(PushLocalFrame, 16)) continue;
+        if (new) pad_asks(env, i, id);
+        /* One shaker for both motors here; the deep one is felt the most. */
+        double fine = what.fine * 0.6 / 255, deep = what.deep / 255.0;
+        if (news && shaker) shake_with(env, shaker, deep > fine ? deep : fine, 60000);
+        (*env)->PopLocalFrame(env, NULL);
+    }
+}
+
+/* How the telephone is turned, by its own sensor, as the one who looks at the screen sees it. */
+static void phone_turns(void) {
+    static ASensorEventQueue *queue;
+    static const ASensor *sensor;
+    static int asked, side, until_side;
+    static int64_t before;
+    if (pads_tell_turn && !asked) {
+        asked = 1;
+        ASensorManager *all = ASensorManager_getInstanceForPackage("orion");
+        sensor = all ? ASensorManager_getDefaultSensor(all, ASENSOR_TYPE_GYROSCOPE) : NULL;
+        if (sensor) queue = ASensorManager_createEventQueue(all, ALooper_prepare(ALOOPER_PREPARE_ALLOW_NON_CALLBACKS), 1, NULL, NULL);
+    }
+    if (!queue) return;
+    static int on;
+    if (on != (pads_tell_turn && in_front)) {
+        on = !on;
+        if (on) ASensorEventQueue_enableSensor(queue, sensor), ASensorEventQueue_setEventRate(queue, sensor, 5000);
+        else ASensorEventQueue_disableSensor(queue, sensor);
+    }
+    if (!on) return;
+    JNIEnv *env = until_side-- > 0 ? NULL : java();
+    if (env && !J(PushLocalFrame, 16)) {
+        until_side = 30;
+        jobject windows = J(CallObjectMethod, app->clazz, J(GetMethodID, J(GetObjectClass, app->clazz), "getWindowManager", "()Landroid/view/WindowManager;"));
+        jobject shown = J(CallObjectMethod, windows, J(GetMethodID, J(FindClass, "android/view/WindowManager"), "getDefaultDisplay", "()Landroid/view/Display;"));
+        side = J(CallIntMethod, shown, J(GetMethodID, J(FindClass, "android/view/Display"), "getRotation", "()I"));
+        java_failed(env);
+        (*env)->PopLocalFrame(env, NULL);
+    }
+    ASensorEvent e;
+    static const int sine[] = {0, 1, 0, -1}, cosine[] = {1, 0, -1, 0};
+    while (ASensorEventQueue_getEvents(queue, &e, 1) > 0) {
+        double s = (double)(e.timestamp - before) / 1e9, x = e.data[0], y = e.data[1], yaw = sine[side & 3] * x + cosine[side & 3] * y, pitch = cosine[side & 3] * x - sine[side & 3] * y;
+        before = e.timestamp;
+        if (s <= 0 || s > 0.1 || yaw * yaw + pitch * pitch < 0.0001) continue;
+        pads_lock();
+        turned_yaw += yaw * s, turned_pitch += pitch * s;
+        pads_unlock();
+    }
 }
 
 static void moved(const AInputEvent *e) {
@@ -167,9 +329,9 @@ static void moved(const AInputEvent *e) {
     else if (kind == AMOTION_EVENT_ACTION_UP || kind == AMOTION_EVENT_ACTION_POINTER_UP) finger(EV_FINGER_UP, AT(which));
     else if (kind == AMOTION_EVENT_ACTION_MOVE) for (size_t i = 0; i < n; i++) finger(EV_FINGER_MOVE, AT(i));
     else if (kind == AMOTION_EVENT_ACTION_CANCEL) for (size_t i = 0; i < n; i++) finger(EV_FINGER_UP, AT(i));
-    else if (kind == AMOTION_EVENT_ACTION_HOVER_MOVE) done(DONE_EVENT, EV_MOUSE_MOVE, 0, (int)AMotionEvent_getX(e, 0), (int)AMotionEvent_getY(e, 0));
+    else if (kind == AMOTION_EVENT_ACTION_HOVER_MOVE) done(EV_MOUSE_MOVE, 0, (int)AMotionEvent_getX(e, 0), (int)AMotionEvent_getY(e, 0));
     else if (kind == AMOTION_EVENT_ACTION_SCROLL)
-        done(DONE_EVENT, EV_WHEEL, 0, (int)(120 * AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HSCROLL, 0)), (int)(120 * AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_VSCROLL, 0)));
+        done(EV_WHEEL, 0, (int)(120 * AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HSCROLL, 0)), (int)(120 * AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_VSCROLL, 0)));
 #undef AT
 }
 
@@ -181,8 +343,14 @@ static int key_pressed(const AInputEvent *e) {
     int code = AKeyEvent_getKeyCode(e), down = AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN, key;
     for (int i = 0; i < 12; i++)
         if (code == pad[i]) {
-            pads_down = down ? pads_down | 1u << i : pads_down & ~(1u << i);
-            done(DONE_PADS, (int)pads_down, 0, 0, 0);
+            pads_lock();
+            int which = pad_of(e);
+            if (which >= 0) {
+                unsigned *keys = &pad_devices[which].keys;
+                *keys = down ? *keys | 1u << i : *keys & ~(1u << i);
+                pad_tells(which);
+            }
+            pads_unlock();
             return 1;
         }
     if (code == AKEYCODE_VOLUME_UP || code == AKEYCODE_VOLUME_DOWN || code == AKEYCODE_VOLUME_MUTE || code == AKEYCODE_POWER) return 0;
@@ -190,7 +358,7 @@ static int key_pressed(const AInputEvent *e) {
     if (code == AKEYCODE_BACK) key = KEY_ESCAPE;
     else key = key_of_evdev(AKeyEvent_getScanCode(e));
     if (!key) return 0;
-    done(DONE_EVENT, down ? EV_KEY_DOWN : EV_KEY_UP, key, 0, 0);
+    done(down ? EV_KEY_DOWN : EV_KEY_UP, key, 0, 0);
     return 1;
 }
 
@@ -219,10 +387,8 @@ i64 wnd_pump(void) {
     pthread_mutex_unlock(&lock);
     for (int i = 0; i < n; i++) {
         const int *a = now[i].a;
-        if (now[i].what == DONE_PADS) event_pads((unsigned)a[0]);
-        else if (now[i].what == DONE_STICKS) event_sticks((double[]){a[0] / 1000.0, a[1] / 1000.0, a[2] / 1000.0, a[3] / 1000.0});
-        else event_add(a[0], a[1], a[2], a[3]);
-        if (now[i].what != DONE_EVENT || a[0] < EV_FINGER_DOWN || a[0] > EV_FINGER_UP) continue;
+        event_add(a[0], a[1], a[2], a[3]);
+        if (a[0] < EV_FINGER_DOWN || a[0] > EV_FINGER_UP) continue;
         if (a[0] == EV_FINGER_DOWN && !down++) mouse = a[1];
         if (a[0] == EV_FINGER_UP) down--;
         if (a[1] != mouse) continue;
@@ -230,6 +396,9 @@ i64 wnd_pump(void) {
         if (a[0] != EV_FINGER_MOVE) event_add(a[0] == EV_FINGER_DOWN ? EV_MOUSE_DOWN : EV_MOUSE_UP, 1, a[2], a[3]);
         if (a[0] == EV_FINGER_UP) mouse = 0;
     }
+    phone_turns();
+    pads_tell(in_front);
+    pads_turn();
     return still_open;
 }
 
@@ -312,7 +481,6 @@ static int show_box(int from, int events, void *unused) {
     /* Java takes a UTF-8 of its own, so what is not plain is left out. */
     for (char *c = why; *c; c++) if ((unsigned char)*c > 126) *c = '?';
     JNIEnv *env = app->env;
-#define J(name, ...) (*env)->name(env, __VA_ARGS__)
     jclass kind = J(FindClass, "android/app/AlertDialog$Builder");
     jobject box = J(NewObject, kind, J(GetMethodID, kind, "<init>", "(Landroid/content/Context;)V"), app->clazz);
     J(CallObjectMethod, box, J(GetMethodID, kind, "setMessage", "(Ljava/lang/CharSequence;)Landroid/app/AlertDialog$Builder;"), J(NewStringUTF, why));

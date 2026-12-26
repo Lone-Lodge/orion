@@ -10,3 +10,6 @@ orbit run examples/first/lyktorna.or
 
 `lantern.glb` is made by `lantern.py` in Blender (`blender -b -P lantern.py`), and `chime.wav` by
 `chime.py`.
+
+Who is steered moves by recordings of real people: the data was obtained from mocap.cs.cmu.edu, and the
+database was created with funding from NSF EIA-0196217.

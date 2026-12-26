@@ -1,6 +1,9 @@
 /* window_mac.m - the window on a Mac. */
 #import <Cocoa/Cocoa.h>
+#import <CoreHaptics/CoreHaptics.h>
+#import <GameController/GameController.h>
 #import <QuartzCore/CAMetalLayer.h>
+#include <time.h>
 #include "screen.h"
 
 static NSWindow *window;
@@ -9,6 +12,7 @@ static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
 #include "screen_events.h"
+#include "pads.h"
 
 const char *wnd_says(void) { return orion_text_from_c(says); }
 void *wnd_handle(int which) { return which ? (__bridge void *)window : (__bridge void *)layer; }
@@ -112,6 +116,11 @@ i64 wnd_keep_mouse(i64 on) {
     return 0;
 }
 
+i64 wnd_fill(i64 on) {
+    if (window && ((window.styleMask & NSWindowStyleMaskFullScreen) != 0) != (on != 0)) [window toggleFullScreen:nil];
+    return 0;
+}
+
 static void window_where(window_place *p) {
     NSRect r = window.frame;
     p->x = (int)r.origin.x;
@@ -182,6 +191,144 @@ static void read_event(NSEvent *e) {
     }
 }
 
+/* ---- Pads ----
+ * macOS knows them all, what they can and their light and triggers too. All on one thread, once
+ * for each picture. */
+typedef struct {
+    GCController *is;
+    CHHapticEngine *engine[2];
+    id<CHHapticPatternPlayer> shakes[2];
+    unsigned char force[2];
+    double heard;
+} pad_device;
+static pad_device pad_devices[PADS];
+static void pads_lock(void) {}
+static void pads_unlock(void) {}
+static void pads_wake(void) {}
+static void phone_shakes(double strength, int ms) { (void)strength, (void)ms; }
+static double pads_ms(void) { return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
+
+static int kind_of_pad(GCController *c) {
+    if ([c.extendedGamepad isKindOfClass:GCDualShockGamepad.class]) return PAD_DUALSHOCK;
+    if ([c.extendedGamepad isKindOfClass:GCXboxGamepad.class]) return PAD_XBOX;
+    if (@available(macOS 11.3, *)) if ([c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class]) return PAD_DUALSENSE;
+    return PAD_OTHER;
+}
+
+static pad_now read_pad(GCController *c, int kind) {
+    GCExtendedGamepad *g = c.extendedGamepad;
+    pad_now is = {.kind = kind, .battery = -1};
+    is.stick[0] = g.leftThumbstick.xAxis.value, is.stick[1] = g.leftThumbstick.yAxis.value;
+    is.stick[2] = g.rightThumbstick.xAxis.value, is.stick[3] = g.rightThumbstick.yAxis.value;
+    is.pull[0] = g.leftTrigger.value, is.pull[1] = g.rightTrigger.value;
+    const int down[] = {g.buttonA.pressed, g.buttonB.pressed, g.buttonX.pressed, g.buttonY.pressed, g.leftShoulder.pressed, g.rightShoulder.pressed,
+                        g.leftTrigger.value > 0.3, g.rightTrigger.value > 0.3, g.buttonOptions.pressed, g.buttonMenu.pressed,
+                        g.leftThumbstickButton.pressed, g.rightThumbstickButton.pressed,
+                        g.dpad.up.pressed, g.dpad.down.pressed, g.dpad.left.pressed, g.dpad.right.pressed};
+    for (int i = 0; i < 16; i++) if (down[i]) is.down |= 1u << i;
+    if (c.haptics) is.can |= CAN_SHAKE;
+    if (c.light) is.can |= CAN_LIGHT;
+    GCControllerDirectionPad *finger[2] = {nil, nil};
+    if (kind == PAD_DUALSHOCK) {
+        GCDualShockGamepad *d = (GCDualShockGamepad *)g;
+        finger[0] = d.touchpadPrimary, finger[1] = d.touchpadSecondary;
+        if (d.touchpadButton.pressed) is.down |= 1u << B_TOUCH_PAD;
+    }
+    if (@available(macOS 11.3, *)) if (kind == PAD_DUALSENSE) {
+        GCDualSenseGamepad *d = (GCDualSenseGamepad *)g;
+        finger[0] = d.touchpadPrimary, finger[1] = d.touchpadSecondary;
+        if (d.touchpadButton.pressed) is.down |= 1u << B_TOUCH_PAD;
+        is.can |= CAN_PUSH;
+    }
+    /* It says no more of a finger than where it is, and the middle when there is none. */
+    for (int i = 0; i < 2; i++) if (finger[i]) {
+        double x = finger[i].xAxis.value, y = finger[i].yAxis.value;
+        is.can |= CAN_TOUCH;
+        is.finger[i] = x != 0 || y != 0;
+        is.at[i][0] = (x + 1) / 2, is.at[i][1] = (1 - y) / 2;
+    }
+    GCMotion *m = c.motion;
+    if (m) {
+        if (m.sensorsRequireManualActivation && !m.sensorsActive) m.sensorsActive = YES;
+        is.can |= CAN_TURN;
+        is.turn[0] = m.rotationRate.x, is.turn[1] = m.rotationRate.y, is.turn[2] = m.rotationRate.z;
+        is.rest[0] = -m.acceleration.x, is.rest[1] = -m.acceleration.y, is.rest[2] = -m.acceleration.z;
+    }
+    if (c.battery) is.battery = (int)(c.battery.batteryLevel * 100);
+    sticks_down(&is);
+    return is;
+}
+
+/* One motor, 0 the deep and 1 the fine, shakes with that force until it is told otherwise. */
+static void shake_motor(pad_device *d, int motor, unsigned char force) {
+    if (d->force[motor] == force) return;
+    d->force[motor] = force;
+    [d->shakes[motor] stopAtTime:0 error:nil];
+    d->shakes[motor] = nil;
+    if (!force || !d->is.haptics) return;
+    if (!d->engine[motor]) {
+        d->engine[motor] = [d->is.haptics createEngineWithLocality:motor ? GCHapticsLocalityRightHandle : GCHapticsLocalityLeftHandle];
+        if (![d->engine[motor] startAndReturnError:nil]) d->engine[motor] = nil;
+    }
+    NSArray *how = @[[[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:force / 255.0f],
+                     [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness value:motor ? 0.8f : 0.2f]];
+    CHHapticEvent *event = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:how relativeTime:0 duration:30];
+    CHHapticPattern *pattern = [[CHHapticPattern alloc] initWithEvents:@[event] parameters:@[] error:nil];
+    if (pattern && d->engine[motor]) d->shakes[motor] = [d->engine[motor] createPlayerWithPattern:pattern error:nil];
+    [d->shakes[motor] startAtTime:0 error:nil];
+}
+
+static void push_trigger(GCController *c, int side, const unsigned char push[11]) {
+    if (@available(macOS 11.3, *)) {
+        if (![c.extendedGamepad isKindOfClass:GCDualSenseGamepad.class]) return;
+        GCDualSenseGamepad *g = (GCDualSenseGamepad *)c.extendedGamepad;
+        GCDualSenseAdaptiveTrigger *t = side ? g.rightTrigger : g.leftTrigger;
+        int from = 0, to = 9, where = push[1] | push[2] << 8;
+        while (from < 9 && !(where >> from & 1)) from++;
+        while (to > from && !(where >> to & 1)) to--;
+        float strength = ((push[0] == 0x25 ? push[3] : push[3 + from * 3 / 8] >> from * 3 % 8 | push[4 + from * 3 / 8] << (8 - from * 3 % 8)) & 7) / 8.0f + 0.125f;
+        if (push[0] == 0x21) [t setModeFeedbackWithStartPosition:from / 9.0f resistiveStrength:strength];
+        else if (push[0] == 0x25) [t setModeWeaponWithStartPosition:from / 9.0f endPosition:to / 9.0f resistiveStrength:strength];
+        else if (push[0] == 0x26) [t setModeVibrationWithStartPosition:from / 9.0f amplitude:strength frequency:push[9] / 255.0f];
+        else [t setModeOff];
+    }
+}
+
+static void pads_send(void) {
+    for (int i = 0; i < PADS; i++) {
+        pad_device *d = &pad_devices[i];
+        pad_do what, before = pads[i].done;
+        double until;
+        if (!d->is || !pad_has_news(&pads[i], pads_ms(), &what, &until)) continue;
+        shake_motor(d, 0, what.deep);
+        shake_motor(d, 1, what.fine);
+        if (what.asked & ASKED_LIGHT && d->is.light) d->is.light.color = [[GCColor alloc] initWithRed:what.light[0] / 255.0f green:what.light[1] / 255.0f blue:what.light[2] / 255.0f];
+        if (what.asked & ASKED_PLAYER) d->is.playerIndex = what.player < 1 || what.player > 4 ? GCControllerPlayerIndexUnset : (GCControllerPlayerIndex)(what.player - 1);
+        for (int side = 0; side < 2; side++)
+            if (what.asked & (side ? ASKED_PUSH_RIGHT : ASKED_PUSH_LEFT) && memcmp(what.push[side], before.push[side], 11)) push_trigger(d->is, side, what.push[side]);
+    }
+}
+
+static void pads_read(void) {
+    NSArray<GCController *> *all = GCController.controllers;
+    for (int i = 0; i < PADS; i++)
+        if (pad_devices[i].is && ![all containsObject:pad_devices[i].is]) {
+            pad_devices[i] = (pad_device){0};
+            pad_gone(i);
+        }
+    for (GCController *c in all) {
+        int i = 0;
+        if (!c.extendedGamepad) continue;
+        while (i < PADS && pad_devices[i].is != c) i++;
+        if (i == PADS && (i = pad_free()) < 0) continue;
+        double now = pads_ms();
+        pad_devices[i].is = c;
+        pad_now is = read_pad(c, kind_of_pad(c));
+        pad_said(i, &is, now - pad_devices[i].heard);
+        pad_devices[i].heard = now;
+    }
+}
+
 i64 wnd_pump(void) {
     if (!window) return 0;
     @autoreleasepool {
@@ -194,11 +341,18 @@ i64 wnd_pump(void) {
             if ((e.type != NSEventTypeKeyDown && e.type != NSEventTypeKeyUp) || (e.modifierFlags & NSEventModifierFlagCommand)) [NSApp sendEvent:e];
         }
     }
+    @autoreleasepool {
+        pads_read();
+        pads_tell(window.isKeyWindow);
+        pads_send();
+    }
     return still_open;
 }
 
 i64 wnd_close(void) {
     still_open = 0;
+    pads_in_front = 0;
+    pads_send();
     [window orderOut:nil];
     window = nil;
     return 0;

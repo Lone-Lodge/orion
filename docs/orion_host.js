@@ -64,7 +64,7 @@ function deepest(stack, exports) {
 // where there are none, the clock takes the samples.
 function orionSpeakers() {
   const RATE = 48000, touches = ['pointerup', 'touchend', 'keydown'];
-  let audio = null, end = 0, lead = 0.05, last = performance.now(), begun = false;
+  let audio = null, also = null, end = 0, lead = 0.05, last = performance.now(), begun = false;
   const wake = () => {
     if (audio.state === 'running') touches.forEach((name) => removeEventListener(name, wake, true));
     else audio.resume().catch(() => {});
@@ -94,10 +94,13 @@ function orionSpeakers() {
       }
       source.buffer = piece;
       source.connect(audio.destination);
+      if (also) source.connect(also);
       end = Math.max(end, audio.currentTime + 0.005);
       source.start(end);
       end += frames / RATE;
     },
+    // What is heard, for a film of the page.
+    heard: () => { if (audio && !also) also = audio.createMediaStreamDestination(); return also ? also.stream.getAudioTracks() : []; },
     close: () => { if (audio) audio.close().catch(() => {}); audio = null; },
   };
 }
@@ -132,7 +135,8 @@ function orionSaves() {
     return out;
   };
   const large = 1 << 20, shelf = new Map();
-  let base = null;
+  let base = null, is_read = null;
+  const ready = new Promise((done) => { is_read = done; setTimeout(done, 1000); });
   const later = (what) => {
     if (!base) return;
     try {
@@ -147,16 +151,17 @@ function orionSaves() {
     asked.onsuccess = () => {
       base = asked.result;
       base.transaction('saves').objectStore('saves').openCursor().onsuccess = ({ target }) => {
-        if (!target.result) return;
+        if (!target.result) return is_read();
         if (!shelf.has(target.result.key)) shelf.set(target.result.key, target.result.value);
         target.result.continue();
       };
     };
-    asked.onerror = () => {};
-  } catch { /* A page without one keeps what there is room for. */ }
+    asked.onerror = is_read;
+  } catch { is_read(); /* A page without one keeps what there is room for. */ }
   const forget = (name) => { if (shelf.delete(name)) later((saves) => saves.delete(name)); };
   const guarded = (what, other) => (...given) => { try { return what(kept(), ...given); } catch { return other; } };
   return {
+    ready,
     put: guarded((store, name, bytes) => {
       if (base && bytes.length > large) {
         // Its own copy: these bytes are the program's memory, and it goes on using that.
@@ -177,9 +182,298 @@ function orionSaves() {
   };
 }
 
+// The lines of orbs/meet, straight from page to page, with nobody between them. The program
+// says at place -1 what is to be done and is told there what came of it: `invite 3 <finders>`
+// and `join 3 <finders> <their ways>` are answered with `ways 3 <ours>`, `take 3 <their ways>`
+// opens the line that was invited to, and then comes `open 3`. At its end comes `gone 3`.
+function orionMeeting() {
+  const came = [], peers = new Map(), told = (text) => came.push({ place: -1, letter: new TextEncoder().encode(text) });
+  // Of all that a browser says of itself only this is needed, and it can be sent by hand:
+  // a name, a password, the hash of its key, and where it may be reached.
+  const waysOf = (sdp) => {
+    const one = (name) => new RegExp(`^a=${name}:(.*)$`, 'm').exec(sdp)[1].trim();
+    const hash = one('fingerprint').split(' ')[1].split(':').map((hex) => String.fromCharCode(parseInt(hex, 16))).join('');
+    const at = [...sdp.matchAll(/^a=candidate:\S+ 1 udp \d+ (\S+) (\d+) typ (\w+)/gim)].map(([, ip, port, how]) => `${how},${ip},${port}`);
+    return [one('ice-ufrag'), one('ice-pwd'), btoa(hash), ...new Set(at)].slice(0, 12).join(' ');
+  };
+  const sdpOf = (ways, answers) => {
+    const [name, password, hash, ...at] = ways;
+    if (!/^[\w+/=-]{4,}$/.test(name) || !/^[\w+/=-]{22,}$/.test(password)) throw new Error('no way');
+    const lines = ['v=0', 'o=- 1 1 IN IP4 127.0.0.1', 's=-', 't=0 0', 'a=group:BUNDLE 0', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel', 'c=IN IP4 0.0.0.0',
+      `a=ice-ufrag:${name}`, `a=ice-pwd:${password}`, `a=fingerprint:sha-256 ${[...atob(hash)].map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join(':').toUpperCase()}`,
+      `a=setup:${answers ? 'active' : 'actpass'}`, 'a=mid:0', 'a=sctp-port:5000', 'a=max-message-size:262144'];
+    at.slice(0, 9).forEach((one, i) => {
+      const [, how, ip, port] = /^(host|srflx|prflx),([\w.:-]+),(\d+)$/.exec(one) || [];
+      if (how) lines.push(`a=candidate:${i + 1} 1 udp ${(how === 'host' ? 2113937151 : 1677729535) - i * 256} ${ip} ${port} typ ${how}${how === 'host' ? '' : ' raddr 0.0.0.0 rport 0'}`);
+    });
+    return { type: answers ? 'answer' : 'offer', sdp: lines.map((line) => `${line}\r\n`).join('') };
+  };
+  const drop = (id, tells) => {
+    const it = peers.get(id);
+    if (!it) return;
+    peers.delete(id);
+    it.pc.close();
+    if (tells) told(`gone ${id}`);
+  };
+  const begin = async (id, finders, ways) => {
+    drop(id);
+    const pc = new RTCPeerConnection({ iceServers: finders === '-' ? [] : finders.split(',').map((at) => ({ urls: `stun:${at}` })) });
+    // As over UDP: a letter that was lost is not sent again, and holds nobody up.
+    const line = pc.createDataChannel('orion', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 }), it = { pc, line };
+    peers.set(id, it);
+    const ends = () => { if (peers.get(id) === it) drop(id, true); };
+    line.binaryType = 'arraybuffer';
+    line.onopen = () => { if (peers.get(id) === it) told(`open ${id}`); };
+    line.onclose = ends;
+    line.onmessage = ({ data }) => { if (typeof data !== 'string' && came.length < 4096) came.push({ place: Number(id), letter: new Uint8Array(data) }); };
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') ends(); };
+    try {
+      if (ways) await pc.setRemoteDescription(sdpOf(ways, false));
+      await pc.setLocalDescription();
+      // A finder that does not answer is not waited for long.
+      if (pc.iceGatheringState !== 'complete') await new Promise((done) => { pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') done(); }); setTimeout(done, 2500); });
+      if (peers.get(id) === it) told(`ways ${id} ${waysOf(pc.localDescription.sdp)}`);
+    } catch { ends(); }
+  };
+  const asked = (text) => {
+    const [what, id, ...rest] = text.split(' ');
+    if (what === 'invite') begin(id, rest[0]);
+    if (what === 'join') begin(id, rest[0], rest.slice(1));
+    if (what === 'take') { try { peers.get(id)?.pc.setRemoteDescription(sdpOf(rest, true)).catch(() => drop(id, true)); } catch { drop(id, true); } }
+    if (what === 'drop') drop(id);
+    if (what === 'close') for (const one of [...peers.keys()]) drop(one);
+  };
+  return {
+    came, state: () => 1,
+    send: (place, letter) => {
+      if (place < 0) return asked(new TextDecoder().decode(letter));
+      const line = peers.get(String(place))?.line;
+      if (line?.readyState === 'open' && line.bufferedAmount < 65536) line.send(letter);
+    },
+  };
+}
+
+// What the reader of the page drops on it or chooses there, for `given_files` in orbs/assets.
+// `give` takes files and folders from a drop, or a list of files, and puts them in when all are read.
+function orionGiven() {
+  const came = [], large = 256 << 20;
+  const read = async (path, file) => {
+    if (file.size > large) return null;
+    const name = new TextEncoder().encode(`${path.replaceAll('\n', ' ')}\n`), out = new Uint8Array(name.length + file.size);
+    out.set(name);
+    out.set(new Uint8Array(await file.arrayBuffer()), name.length);
+    return out;
+  };
+  const inside = async (entry, at) => {
+    if (entry.isFile) return [await read(at + entry.name, await new Promise((done, no) => entry.file(done, no)))];
+    const reader = entry.createReader(), all = [];
+    for (;;) {
+      const some = await new Promise((done, no) => reader.readEntries(done, no));
+      if (!some.length) break;
+      for (const one of some) if (!one.name.startsWith('.')) all.push(...await inside(one, `${at}${entry.name}/`));
+      if (all.length > 4096) break;
+    }
+    return all;
+  };
+  return {
+    next: () => came.shift() || null,
+    give: async (dropped) => {
+      // The entries are only there until the first wait.
+      const entries = [...dropped.items || []].map((one) => one.webkitGetAsEntry && one.webkitGetAsEntry()).filter(Boolean);
+      const files = [...dropped.files || dropped];
+      const all = entries.length
+        ? await Promise.all(entries.map((entry) => inside(entry, '')))
+        : await Promise.all(files.map(async (file) => [await read(file.webkitRelativePath || file.name, file)]));
+      came.push(...all.flat().filter(Boolean));
+    },
+  };
+}
+
+// Work aside (orbs/aside): a worker runs the same program with a memory of its own, and what
+// it is asked and answers are letters (runtime/orion_aside.c). `host.module` is the program,
+// compiled; without it, or where there are no workers, the program does the work itself.
+function orionAside(host) {
+  const helpers = [];
+  let source = null, most = Math.min(Math.max((globalThis.navigator?.hardwareConcurrency || 2) - 1, 1), 3);
+  // The program does what a helper did not manage, and says what is wrong if it is the work.
+  const lose = (helper) => {
+    most = 0;
+    helper.worker.terminate();
+    for (const [at, turn] of helper.jobs.splice(0)) host.exports.aside_lost(at, turn);
+  };
+  const numbers = (at, n) => Array.from(new BigInt64Array(host.memory.buffer, at, n), Number);
+  // What a helper has been given before is not sent again, and what lies in a sheet goes first.
+  const give = (helper, all) => {
+    for (const number of all) {
+      if (helper.sheets.has(number)) continue;
+      helper.sheets.add(number);
+      const [length, shape, long, place, count, kids] = numbers(host.exports.aside_sheet(number), 6);
+      give(helper, numbers(kids, count));
+      const words = host.memory.buffer.slice(place, place + long * 8);
+      helper.worker.postMessage({ sheet: number, words, length, shape }, [words]);
+    }
+  };
+  const open = () => {
+    source ??= URL.createObjectURL(new Blob([
+      [OrionExit, realText, textReal, deepest, orionSpeakers, orionOutside, orionSaves, orionGiven, orionAside, orionHost, orionHelper].map(String).join('\n'), '\norionHelper();',
+    ], { type: 'text/javascript' }));
+    const helper = { worker: new Worker(source), jobs: [], sheets: new Set() };
+    helper.worker.onerror = (e) => { e.preventDefault(); lose(helper); };
+    helper.worker.onmessage = ({ data: { at, turn, words, said } }) => {
+      const mine = helper.jobs.findIndex((job) => job[0] === at && job[1] === turn);
+      if (mine < 0) return;
+      helper.jobs.splice(mine, 1);
+      if (!words) { host.exports.aside_lost(at, turn); return; }
+      for (const [text, isError] of said) host.write(text, isError);
+      const place = host.exports.aside_room(words.byteLength / 8);
+      new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
+      host.exports.aside_came(at, turn, place, words.byteLength / 8);
+    };
+    helper.worker.postMessage({ module: host.module });
+    helpers.push(helper);
+    return helper;
+  };
+  return {
+    begin: (at, turn, from, count, sheets, sheetCount) => {
+      if (!host.module || typeof Worker === 'undefined') return 0;
+      if (at < 0 || !most) return most;
+      try {
+        let helper = helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
+        if (!helper || (helper.jobs.length && helpers.length < most)) helper = open();
+        give(helper, numbers(sheets, sheetCount));
+        const words = host.memory.buffer.slice(from, from + count * 8);
+        helper.worker.postMessage({ at, turn, words }, [words]);
+        helper.jobs.push([at, turn]);
+        return 1;
+      } catch { most = 0; return 0; }
+    },
+    forget: (number) => {
+      for (const helper of helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
+    },
+    close: () => helpers.splice(0).forEach((helper) => helper.worker.terminate()),
+  };
+}
+
+// What such a worker runs.
+function orionHelper() {
+  let said = [], ready = null;
+  const host = orionHost((text, isError) => said.push([text, isError]));
+  const laid = (words) => {
+    const place = host.exports.aside_room(words.byteLength / 8);
+    new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
+    return place;
+  };
+  const work = async ({ at, turn, words, sheet, length, shape, forget }) => {
+    const exports = await ready;
+    if (forget) { exports.aside_forget(forget); return; }
+    if (sheet) { exports.aside_sheet_came(sheet, laid(words), length, shape); return; }
+    said = [];
+    try {
+      const place = laid(words);
+      const answer = exports.aside_work(place), count = Number(new BigInt64Array(host.memory.buffer, answer, 1)[0]);
+      const back = host.memory.buffer.slice(answer + 8, answer + 8 + count * 8);
+      exports.aside_free(answer);
+      postMessage({ at, turn, words: back, said }, [back]);
+    } catch {
+      postMessage({ at, turn });
+    }
+  };
+  onmessage = ({ data }) => {
+    if (!data.module) { work(data); return; }
+    // The work has no screen to draw on, and says so by stopping.
+    const imports = { env: host.env };
+    for (const { module, name } of WebAssembly.Module.imports(data.module)) {
+      imports[module] ??= {};
+      imports[module][name] ??= () => { throw new Error(`${name} aside`); };
+    }
+    ready = WebAssembly.instantiate(data.module, imports).then((instance) => host.start(instance));
+  };
+}
+
+// Lines and requests to other services, for orbs/outside. A line is a WebSocket, and what
+// comes on it is kept until the program asks.
+function orionOutside(speakers) {
+  const lines = [], jobs = [], most = 4096;
+  let film = null;
+  // What the phone or the browser has for sharing, and where there is none the file is saved.
+  // 1 is shared, 2 saved, 3 neither, and 0 not known yet.
+  const share = async (file, words) => {
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], text: words }); return 1; } catch (why) { if (why.name === 'AbortError') return 3; }
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(file);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    return 2;
+  };
+  const shares = [], shareLater = (file, words) => {
+    const id = shares.push(0) - 1;
+    Promise.resolve(file).then((it) => share(it, words)).catch(() => 3).then((how) => { shares[id] = how; });
+    return id;
+  };
+  const at = (all, it) => { const free = all.indexOf(null); if (free < 0) return all.push(it) - 1; all[free] = it; return free; };
+  return {
+    open: (address) => {
+      let socket;
+      try { socket = new WebSocket(address); } catch { return -1; }
+      const line = { socket, came: [] };
+      socket.binaryType = 'arraybuffer';
+      socket.onmessage = ({ data }) => { if (line.came.length < most) line.came.push(typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); };
+      return at(lines, line);
+    },
+    // What had come before it closed is heard first.
+    state: (i) => { const line = lines[i]; return !line ? 2 : line.came.length ? 1 : Math.min(line.socket.readyState, 2); },
+    size: (i) => (lines[i]?.came.length ? lines[i].came[0].length : -1),
+    take: (i) => lines[i].came.shift(),
+    say: (i, bytes) => { const socket = lines[i]?.socket; if (socket?.readyState === 1) socket.send(new TextDecoder().decode(bytes)); },
+    shut: (i) => { if (lines[i]) { lines[i].socket.onmessage = null; lines[i].socket.close(); lines[i] = null; } },
+    // `keepalive` lets a small one arrive although the page is closed.
+    post: (url, heads, body) => {
+      const job = { status: -1, answer: new Uint8Array(0) };
+      const headers = heads.split('\n').filter(Boolean).map((head) => [head.slice(0, head.indexOf(':')), head.slice(head.indexOf(':') + 1).trim()]);
+      const done = (status, answer) => { job.status = status; job.answer = answer; };
+      (async () => {
+        const answer = await fetch(url, body.length ? { method: 'POST', headers, body, keepalive: body.length < 60000 } : { headers });
+        done(answer.status, new Uint8Array(await answer.arrayBuffer()));
+      })().catch((why) => done(0, new TextEncoder().encode(String(why.message || why))));
+      return at(jobs, job);
+    },
+    share: (name, type, words, bytes) => shareLater(new File([bytes], name, { type }), words),
+    shared: (i) => shares[i] ?? 3,
+    clip: (seconds) => {
+      const canvas = document.querySelector('canvas');
+      if (film || !canvas?.captureStream || typeof MediaRecorder === 'undefined') return 0;
+      const type = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm'].find((it) => MediaRecorder.isTypeSupported(it));
+      const stream = canvas.captureStream(30), pieces = [];
+      speakers.heard().forEach((track) => stream.addTrack(track));
+      let recorder;
+      try { recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8e6 }); recorder.start(1000); } catch { return 0; }
+      recorder.ondataavailable = ({ data }) => pieces.push(data);
+      const done = new Promise((then) => { recorder.onstop = then; });
+      const stop = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+      film = { pieces, done, stop, type: type.split(';')[0], last: setTimeout(stop, seconds * 1000) };
+      return 1;
+    },
+    clipEnd: (name, words) => {
+      if (!film) return -1;
+      const { pieces, done, stop, type, last } = film;
+      film = null;
+      clearTimeout(last);
+      stop();
+      return shareLater(done.then(() => new File(pieces, `${name}.${type.slice(6)}`, { type })), words);
+    },
+    status: (i) => (jobs[i] ? jobs[i].status : 0),
+    answerSize: (i) => (jobs[i] ? jobs[i].answer.length : 0),
+    answer: (i) => { const { answer } = jobs[i]; jobs[i] = null; return answer; },
+  };
+}
+
 function orionHost(write, carrier, version = 0) {
-  const host = { memory: null, version }, speakers = orionSpeakers(), saves = orionSaves(), lines = [];
-  let fetched = null;
+  const host = { memory: null, module: null, version, write: (text, isError) => write(text, isError) };
+  const speakers = orionSpeakers(), outside = orionOutside(speakers), saves = orionSaves(), aside = orionAside(host), given = orionGiven(), lines = [];
+  let fetched = null, whyFault = '';
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
@@ -199,20 +493,23 @@ function orionHost(write, carrier, version = 0) {
       });
     },
     // Letters for orbs/wire: over a WebSocket, to where the page came from if there is no
-    // address, or by `carrier` if the address is `page:`.
+    // address, or by `carrier` if the address is `page:`. What goes to place -1 is said to the
+    // line itself. After a space comes the language it is to speak.
     host_wire_open: (at, n) => {
       const address = new TextDecoder().decode(bytes(at, n)), safe = globalThis.location?.protocol === 'https:';
-      let line = carrier && { came: carrier.came, state: () => 1, send: (place, letter) => carrier.send(place, letter) };
-      if (address !== 'page:') {
+      let line = carrier && { came: carrier.came, state: () => 1, send: (place, letter) => { if (place >= 0) carrier.send(place, letter); } };
+      if (address === 'meet:') line = globalThis.RTCPeerConnection && orionMeeting();
+      else if (address !== 'page:') {
         let socket;
         try {
-          socket = new WebSocket(address.includes('://') ? address : `${safe ? 'wss' : 'ws'}://${address || location.host}`);
+          const [to, speaks] = address.split(' ');
+          socket = new WebSocket(to.includes('://') ? to : `${safe ? 'wss' : 'ws'}://${to || location.host}`, speaks ? [speaks] : []);
         } catch { return -1; }
         const came = [];
         socket.binaryType = 'arraybuffer';
         socket.onmessage = (e) => { if (typeof e.data !== 'string' && came.length < 4096) came.push({ place: 0, letter: new Uint8Array(e.data) }); };
         // What would only wait behind the rest is dropped: a newer one is soon on its way.
-        line = { came, state: () => Math.min(socket.readyState, 2), send: (_, letter) => { if (socket.readyState === 1 && socket.bufferedAmount < 65536) socket.send(letter); } };
+        line = { came, state: () => Math.min(socket.readyState, 2), send: (place, letter) => { if (place < 0) socket.close(); else if (socket.readyState === 1 && socket.bufferedAmount < 65536) socket.send(letter); } };
       }
       return line ? lines.push(line) - 1 : -1;
     },
@@ -222,12 +519,32 @@ function orionHost(write, carrier, version = 0) {
     host_wire_from: (i) => lines[i].came[0]?.place || 0,
     host_wire_size: (i) => lines[i].came[0]?.letter.length || 0,
     host_wire_take: (i, at) => { const { letter } = lines[i].came.shift(); bytes(at, letter.length).set(letter); },
+    host_aside_begin: aside.begin,
+    host_aside_forget: aside.forget,
+    host_fault_why: (at, room) => { const why = new TextEncoder().encode(whyFault).subarray(0, room); bytes(at, why.length).set(why); return why.length; },
+    host_out_open: (at, n) => outside.open(word(at, n)),
+    host_out_state: outside.state,
+    host_out_size: outside.size,
+    host_out_take: (i, to) => { const came = outside.take(i); bytes(to, came.length).set(came); },
+    host_out_say: (i, at, n) => outside.say(i, bytes(at, n)),
+    host_out_shut: outside.shut,
+    host_out_post: (url, un, heads, hn, body, bn) => outside.post(word(url, un), word(heads, hn), bytes(body, bn).slice()),
+    host_out_share: (name, nn, kind, kn, words, wn, at, n) => outside.share(word(name, nn), word(kind, kn), word(words, wn), bytes(at, n).slice()),
+    host_out_shared: outside.shared,
+    host_out_clip: outside.clip,
+    host_out_clip_end: (name, nn, words, wn) => outside.clipEnd(word(name, nn), word(words, wn)),
+    host_out_status: outside.status,
+    host_out_answer_size: outside.answerSize,
+    host_out_answer: (i, to) => { const answer = outside.answer(i); if (answer) bytes(to, answer.length).set(answer); },
     host_entropy: (at, n) => { crypto.getRandomValues(bytes(at, n)); },
+    // What the reader has set the browser to, for orbs/language. Never more than fits.
+    host_language: (at, room) => new TextEncoder().encodeInto(globalThis.navigator?.language || '', bytes(at, room)).written,
     host_save_put: (at, n, from, size) => saves.put(word(at, n), bytes(from, size)),
     host_save_size: (at, n) => { fetched = saves.get(word(at, n)); return fetched ? fetched.length : -1; },
     host_save_names: (at, n) => { fetched = new TextEncoder().encode(saves.names(word(at, n)).join('\n')); return fetched.length; },
     host_save_get: (to) => { bytes(to, fetched.length).set(fetched); fetched = null; },
     host_save_drop: (at, n) => saves.drop(word(at, n)),
+    host_given_size: () => { fetched = given.next(); return fetched ? fetched.length : -1; },
     host_speakers_want: () => speakers.want(),
     host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
     host_real_text: (at, precision, v) => {
@@ -248,7 +565,11 @@ function orionHost(write, carrier, version = 0) {
     const here = write;
     write = (text, isError) => { here(text, isError); orionLive.said(text); };
   }
-  host.close = () => speakers.close();
+  host.close = () => { speakers.close(); aside.close(); };
+  host.give = given.give;
+  host.ready = saves.ready;
+  // For orbs/fault, when it is the browser or the graphics card that stops the program.
+  host.fault = (why) => { whyFault = why; try { host.exports?.flt_page_fault?.(); } catch { /* it is past telling */ } };
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.
   // Answers what to throw.
@@ -256,12 +577,18 @@ function orionHost(write, carrier, version = 0) {
     const place = exports.__stack_pointer || { value: 0 };
     const ranOut = e instanceof RangeError || e.name === 'InternalError' || (e instanceof WebAssembly.RuntimeError && place.value < 0);
     place.value = before;
-    if (!ranOut) return e;
-    write(`orion: too deep recursion${deepest(e.stack, exports)} - it never ends, or needs a loop instead\n`, false);
+    if (!ranOut) {
+      if (e instanceof WebAssembly.RuntimeError) host.fault(e.message);
+      return e;
+    }
+    const why = `orion: too deep recursion${deepest(e.stack, exports)} - it never ends, or needs a loop instead`;
+    write(`${why}\n`, false);
+    host.fault(why);
     return new OrionExit(70);
   };
   host.start = ({ exports }) => {
     host.memory = exports.memory;
+    host.exports = exports;
     host.functions = exports.__indirect_function_table;
     const place = exports.__stack_pointer || { value: 0 }, guarded = {};
     for (const [name, it] of Object.entries(exports)) {

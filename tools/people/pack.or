@@ -1,0 +1,277 @@
+# Makes `orbs/mimic/people.moves`: how real people stand, walk, run, start, stop and turn.
+# See README.md for where the recordings come from, and how it is run.
+
+use bvh
+use math
+use mimic
+use motion
+
+# From which second to which of a recording is taken.
+type Taken: name: text, from: f32, to: f32
+
+# One who was recorded. The hips and the knees lie where the markers were, in front of the joints,
+# so that somebody upright gets the feet a hand behind the hips: `behind` is how much further back
+# the hips are, in centimetres, and `straighter` how much less the knees bend, in degrees.
+type Somebody: who: text, behind: f32, straighter: f32, taken: list of Taken
+
+define all_of(names: list of text) -> list of Taken: loop n in names: collect Taken{name: n, from: 0, to: 9}
+
+people = [
+    # Stand and wait, with weight now on one leg and now on the other.
+    Somebody{who: "137", behind: 6, straighter: 2, taken: [Taken{name: "28", from: 5, to: 16.5}, Taken{name: "28", from: 21.5, to: 31}, Taken{name: "29", from: 0, to: 9}]},
+    Somebody{who: "82", behind: 8.5, straighter: 3, taken: [Taken{name: "08", from: 0.3, to: 7}, Taken{name: "08", from: 8, to: 14}, Taken{name: "09", from: 6, to: 10}]},
+    # Walks, bends, turns, starts and stops.
+    Somebody{who: "16", behind: 6, straighter: 9, taken: all_of(["11", "13", "15", "17", "19", "21", "22", "23", "25", "27", "28", "29", "30", "31", "32", "33", "34", "47", "58",
+        "35", "36", "37", "39", "41", "42", "43", "44", "45", "46", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57"])},
+    Somebody{who: "104", behind: 7, straighter: 0, taken: all_of(["06", "08", "09", "10", "28", "29", "53", "54", "56", "57"]) + [Taken{name: "05", from: 0.3, to: 9}, Taken{name: "19", from: 1, to: 8}, Taken{name: "20", from: 0.5, to: 6}, Taken{name: "22", from: 1.5, to: 9}, Taken{name: "30", from: 1.5, to: 12}, Taken{name: "32", from: 0.8, to: 13}]},
+    Somebody{who: "91", behind: 7, straighter: 0, taken: [Taken{name: "02", from: 1.5, to: 14.5}]},
+    Somebody{who: "08", behind: 5, straighter: 0, taken: all_of(["01", "02", "03"])},
+    Somebody{who: "07", behind: 5, straighter: 0, taken: all_of(["12"])},
+    Somebody{who: "35", behind: 7, straighter: 12, taken: all_of(["01", "17", "22"])},
+    Somebody{who: "143", behind: 6, straighter: 0, taken: all_of(["32"])},
+    # Runs: fast, round bends, to a stop and off again.
+    Somebody{who: "09", behind: 8, straighter: 5, taken: all_of(["01", "03", "08"])},
+    Somebody{who: "127", behind: 8, straighter: 12, taken: all_of(["03", "04", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18"])},
+    Somebody{who: "128", behind: 7, straighter: 12, taken: all_of(["02", "03", "04", "05", "06", "07", "08"])},
+    # Turns where it stands, and goes backwards and to the side.
+    Somebody{who: "69", behind: 4.5, straighter: 8, taken: [Taken{name: "16", from: 0, to: 9}, Taken{name: "18", from: 0, to: 9}, Taken{name: "06", from: 0, to: 11}, Taken{name: "13", from: 0, to: 11}, Taken{name: "34", from: 0, to: 12}, Taken{name: "42", from: 0, to: 12}]}]
+
+define opened(folder: text, name: text) -> Recording:
+    choose read_bvh(name, file_read("{folder}/{name}.bvh")):
+        ok(g) then first_of(recordings_in(g, person(1.75)), name)
+        error(why) then stop_with("{name}: {why}")
+
+define first_of(found: list of Recording, name: text) -> Recording:
+    if length(found) is 0: _ = stop_with("{name}: nothing in it")
+    found[0]
+
+ahead = vec3(0, 0, 1)
+down = vec3(0, -1, 0)
+
+define shortest(a: Vec3, b: Vec3) -> Quat:
+    around = cross(a, b)
+    quat_norm(Quat{x: around.x, y: around.y, z: around.z, w: 1 + dot(a, b)})
+
+# Hip and knee moved back, by so many metres, with the ankle where it is.
+define leg_mended(l: Limb, b: Build, front: Vec3, hip: f32, knee: f32) -> Limb:
+    upper = turn(l.upper, down)
+    lower = turn(l.lower, down)
+    knee_at = sub(scale(upper, b.thigh), scale(turn(l.upper, ahead), knee))
+    ankle_at = add(scale(upper, b.thigh), scale(lower, b.shin))
+    hip_at = scale(front, 0 - hip)
+    Limb{
+        upper: quat_times(shortest(upper, norm(sub(knee_at, hip_at))), l.upper),
+        lower: quat_times(shortest(lower, norm(sub(ankle_at, knee_at))), l.lower), tip: l.tip}
+
+define mended(p: Pose, s: Somebody) -> Pose:
+    b = person(1.75)
+    hip = s.behind * 0.01
+    knee = hip * 0.5 + s.straighter * 0.0175 * b.thigh * 0.5
+    front = turn(p.hips, ahead)
+    Pose{..p, at: sub(p.at, scale(front, hip)), leg_left: leg_mended(p.leg_left, b, front, hip, knee), leg_right: leg_mended(p.leg_right, b, front, hip, knee)}
+
+# --- What somebody does when told ---
+
+# From one second to another of a recording. Where somebody `stays` it is done again and again, until told to
+# go on to the next.
+type Bit: who: text, from: f32, to: f32, stays: truth
+
+# Bits after each other, as one. `arms` is for the arms alone, and `turned` has left and right changed.
+type Deed: name: text, bits: list of Bit, arms: truth, turned: truth
+
+define once(who: text, from: f32, to: f32) -> Bit: Bit{who: who, from: from, to: to, stays: false}
+define stays(who: text, from: f32, to: f32) -> Bit: Bit{who: who, from: from, to: to, stays: true}
+define deed(name: text, bits: list of Bit) -> Deed: Deed{name: name, bits: bits, arms: false, turned: false}
+
+deeds = [
+    # A hand held out to a fire, and up again.
+    deed("kneel", [once("23_03", 0.2, 2.5), stays("23_03", 2.5, 4.1), once("23_03", 4.1, 6.7)]),
+    Deed{name: "greet 1", bits: [once("113_27", 0.2, 2.8)], arms: true, turned: false},
+    Deed{name: "greet 2", bits: [once("143_25", 0.3, 2.6)], arms: true, turned: true},
+    # Waits for somebody: weight from leg to leg, a hand at the hip, a look down the road.
+    deed("wait 1", [stays("40_10", 3, 17)]),
+    deed("wait 2", [stays("40_10", 26, 42)]),
+    deed("wait 3", [stays("40_11", 6, 20)]),
+    deed("talk 1", [stays("19_08", 0.3, 8.3)]),
+    deed("talk 2", [stays("19_08", 10.2, 14.4)]),
+    deed("talk 3", [stays("18_08", 8.5, 17)]),
+    deed("listen 1", [stays("18_08", 0.2, 8)]),
+    deed("sell 1", [stays("14_24", 5.4, 10.6)]),
+    deed("sell 2", [stays("79_27", 1.2, 6.6)]),
+    deed("knead", [stays("80_17", 2, 11.5)]),
+    deed("pick up", [once("80_08", 1.4, 7.2)]),
+    deed("drink", [once("137_26", 5.5, 12.9)]),
+    deed("sit 1", [once("86_15", 10, 14), stays("86_15", 14, 33), once("86_15", 50, 56)]),
+    deed("sit 2", [once("113_15", 0.8, 3), stays("114_05", 0.4, 13), once("113_15", 4.7, 7)]),
+    deed("sit 3", [once("143_18", 0.2, 1.7), stays("14_30", 15.4, 20.8), once("143_18", 2.3, 3.3)]),
+    deed("carry", [stays("113_26", 2.2, 8.4)])]
+
+# How far one bit goes over into the next, in poses.
+over = 9
+
+# `next` as it would go on from `last`: at the same place, and looking the same way.
+define put_after(last: Pose, first: Pose, next: Pose) -> Pose:
+    angle = yaw_of(last) - yaw_of(first)
+    off = turn(quat_about(vec3(0, 1, 0), angle), vec3(next.at.x - first.at.x, 0, next.at.z - first.at.z))
+    Pose{..turned_by(next, angle), at: vec3(last.at.x + off.x, next.at.y, last.at.z + off.z)}
+
+# Who stays somewhere for long is not to wander off: what it moved and turned in all is taken out, a little
+# in every pose.
+define kept_there(poses: list of Pose) -> list of Pose:
+    a = poses[0]
+    b = poses[length(poses) - 1]
+    way = turn(quat_back(quat_about(vec3(0, 1, 0), yaw_of(a))), turn(b.hips, ahead))
+    turned = atan2(way.x, way.z)
+    loop i, p in poses:
+        done = i / (length(poses) - 1)
+        collect Pose{..turned_by(p, 0 - turned * done), at: sub(p.at, scale(vec3(b.at.x - a.at.x, 0, b.at.z - a.at.z), done))}
+
+define yaw_of(p: Pose) -> f32:
+    way = turn(p.hips, ahead)
+    atan2(way.x, way.z)
+
+define turned_by(p: Pose, angle: f32) -> Pose:
+    way = quat_about(vec3(0, 1, 0), angle)
+    t = (l: Limb) -> Limb: Limb{upper: quat_times(way, l.upper), lower: quat_times(way, l.lower), tip: quat_times(way, l.tip)}
+    Pose{..p, hips: quat_times(way, p.hips), chest: quat_times(way, p.chest), head: quat_times(way, p.head), arm_left: t(p.arm_left), arm_right: t(p.arm_right), leg_left: t(p.leg_left), leg_right: t(p.leg_right)}
+
+define done_as(folder: text, d: Deed) -> Recording:
+    edit out: list of Pose = []
+    edit from = 0
+    edit to = 0
+    loop b in d.bits:
+        who = part(b.who, 0, length(b.who) - 3)
+        r = opened(folder, b.who)
+        # As much before it as the one before goes over into it.
+        first = to_whole(b.from * 30)
+        taken = loop p in part(r.poses, first, min(to_whole(b.to * 30), length(r.poses))): collect mended(p, body_of(who))
+        # Who carries something walks on.
+        poses = if b.stays and d.name is not "carry" then kept_there(taken) else taken
+        if length(out) is 0: out = poses
+        else:
+            last = length(out) - 1
+            begins = poses[0]
+            ends = out[last]
+            loop i, p in poses:
+                q = put_after(ends, begins, p)
+                out = append(out, if i < over then mix_pose(Pose{..ends, at: ends.at}, q, (i + 1) / (over + 1)) else q)
+        if b.stays:
+            to = length(out) - 1
+            from = min(length(out) - length(poses) + over, to)
+            if length(d.bits) is 1: from = 0
+    if d.turned: out = loop p in out: collect pose_mirrored(p)
+    begins = vec3(out[0].at.x, 0, out[0].at.z)
+    Recording{name: d.name, poses: loop p in out: collect Pose{..p, at: sub(p.at, begins)}, from: from, to: to, arms: d.arms}
+
+# --- What a crowd does ---
+
+# For many who are drawn by the card, which knows nothing of `mimic`: each is done at one place, a walk too, and
+# ends as it begins.
+round_and_round = [
+    stays("19_08", 0.3, 8.3), stays("19_08", 10.2, 14.4), stays("18_08", 8.5, 16.5), stays("18_11", 1, 7),
+    stays("18_08", 0.2, 6), stays("18_08", 5, 8.5),
+    stays("40_10", 7, 16), stays("40_10", 28, 38), stays("40_11", 8, 17), stays("40_11", 29, 38),
+    stays("79_27", 1.2, 6.4), stays("14_24", 5.4, 10.6), stays("80_17", 2, 10), stays("80_08", 1.2, 5.2),
+    stays("86_15", 15, 24), stays("86_15", 24, 33), stays("114_05", 1, 11), stays("14_30", 15.4, 20.4), stays("22_21", 0, 2.6),
+    stays("07_04", 0.3, 3.1), stays("136_20", 3.2, 7.5), stays("35_28", 0.3, 2.9),
+    stays("113_26", 2.2, 4.8), stays("113_26", 6.4, 8.8)]
+called = [
+    "talk 1", "talk 2", "talk 3", "talk 4", "listen 1", "listen 2", "wait 1", "wait 2", "wait 3", "wait 4", "offer 1", "offer 2", "knead", "pick up",
+    "sit and talk 1", "sit and talk 2", "sit 1", "sit 2", "sit 3", "walk 1", "walk 2", "walk 3", "carry 1", "carry 2"]
+
+define unlike(a: Pose, b: Pose) -> f32:
+    build = person(1.75)
+    x = joints_of(build, Pose{..turned_by(a, 0 - yaw_of(a)), at: vec3(0, a.at.y, 0)})
+    y = joints_of(build, Pose{..turned_by(b, 0 - yaw_of(b)), at: vec3(0, b.at.y, 0)})
+    distance(x.ankle_left, y.ankle_left) + distance(x.ankle_right, y.ankle_right) + distance(x.wrist_left, y.wrist_left) + distance(x.wrist_right, y.wrist_right) + distance(x.head, y.head)
+
+# How many poses the end goes over into the beginning.
+closes = 10
+
+define closed(folder: text, name: text, b: Bit) -> Recording:
+    r = opened(folder, b.who)
+    all = loop p in r.poses: collect mended(p, body_of(part(b.who, 0, length(b.who) - 3)))
+    first = to_whole(b.from * 30)
+    last = min(to_whole(b.to * 30), length(all) - closes - 1)
+    # The end is where it is held most as at the beginning, and goes on likewise.
+    edit end = last
+    edit least: f32 = 1000
+    loop i in max(first + 25, last - 45) to last:
+        off = unlike(all[i], all[first]) + unlike(all[i + 5], all[first + 5])
+        if off < least:
+            least = off
+            end = i
+    # The hips go to and fro, but the way over the ground is taken out.
+    there = kept_there(part(all, first, end + closes + 1))
+    way = sub(all[end].at, all[first].at)
+    fast = sqrt(way.x * way.x + way.z * way.z) * 30 / (end - first)
+    long = end - first
+    poses = loop i in 0 until long:
+        p = there[i]
+        collect if i < closes then mix_pose(Pose{..there[long + i], at: vec3(p.at.x, there[long + i].at.y, p.at.z)}, p, i / closes) else p
+    level = turned_so(poses)
+    print_line("{name}: {long / 30} s, hips {level[0].at.y} m, {if part(name, 0, 4) is "walk" or part(name, 0, 5) is "carry" then "{fast} m/s, " else ""}the seam {least} m, from {b.who}")
+    Recording{name: name, poses: level, from: 0, to: 0, arms: false}
+
+# Looking along z, with the hips over 0.
+define turned_so(poses: list of Pose) -> list of Pose:
+    edit x: f32 = 0
+    edit z: f32 = 0
+    loop p in poses:
+        way = turn(p.hips, ahead)
+        x += way.x
+        z += way.z
+    angle = 0 - atan2(x, z)
+    begins = vec3(poses[0].at.x, 0, poses[0].at.z)
+    loop p in poses: collect Pose{..turned_by(p, angle), at: turn(quat_about(vec3(0, 1, 0), angle), sub(p.at, begins))}
+
+# --- In the air ---
+
+# From the pose where the feet leave the ground to the one where they meet it again, without the way it flew: `hero`
+# knows how high it is and how fast it goes.
+define flown(folder: text, name: text, who: text, first: number, last: number) -> Recording:
+    poses = loop p in part(opened(folder, who).poses, first, last + 1): collect mended(p, body_of(part(who, 0, length(who) - 3)))
+    level = turned_so(poses)
+    long = (last - first) / 30
+    Recording{
+        name: name, from: 0, to: 0, arms: false,
+        poses: loop i, p in level: collect Pose{..p, at: vec3(0, p.at.y - 9.81 * 0.5 * (i / 30) * (long - i / 30), 0)}}
+
+# Down from a height into the knees, and up again. The hips stay over the ground between the feet.
+define landed(folder: text) -> Recording:
+    r = done_as(folder, deed("land", [once("82_02", 10.44, 10.9), once("13_39", 2.0, 2.87)]))
+    b = person(1.75)
+    Recording{..r, poses: loop p in turned_so(r.poses): collect grounded(b, p)}
+
+define grounded(b: Build, p: Pose) -> Pose:
+    j = joints_of(b, p)
+    Pose{..p, at: vec3(p.at.x - (j.ankle_left.x + j.ankle_right.x) * 0.5, p.at.y, p.at.z - (j.ankle_left.z + j.ankle_right.z) * 0.5)}
+
+define body_of(who: text) -> Somebody:
+    loop s in people:
+        if s.who is who: return s
+    Somebody{who: who, behind: 6, straighter: 0, taken: []}
+
+define main() -> number:
+    folder = if length(arguments) > 1 then arguments[1] else "."
+    edit out: list of Recording = []
+    loop s in people:
+        loop t in s.taken:
+            r = opened(folder, "{s.who}_{t.name}")
+            poses = part(r.poses, to_whole(t.from * 30), min(to_whole(t.to * 30), length(r.poses)))
+            # They begin where the world does, so that 16 bits are enough.
+            begins = vec3(poses[0].at.x, 0, poses[0].at.z)
+            out = append(out, Recording{name: r.name, poses: loop p in poses: collect mended(Pose{..p, at: sub(p.at, begins)}, s), from: 0, to: 0, arms: false})
+    written("people.moves", out)
+    written("people.acts", loop d in deeds: collect done_as(folder, d))
+    written("crowd.acts", loop i, b in round_and_round: collect closed(folder, called[i], b))
+    # For tools/moves, which puts them among the moves of `motion`.
+    written("jumps.acts", [flown(folder, "jump", "13_39", 39, 57), flown(folder, "leap", "127_21", 17, 33), landed(folder)])
+    0
+
+define written(name: text, these: list of Recording):
+    s = packed(these)
+    if file_write(name, s) is 0: _ = stop_with("could not write {name}")
+    edit count = 0
+    loop r in these: count += length(r.poses)
+    print_line("{name}: {length(these)} recordings, {count // 30} seconds, {bytes_count(s)} bytes")

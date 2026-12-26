@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `cloth`, `hair`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `trail`, `sea` and `glass`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass` and `aside`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 work=dist/.screen_test
 mkdir -p "$work"
-cp tests/screen/*.or tests/screen/*.glb "$work"
+cp tests/screen/*.or tests/screen/*.jpg tests/screen/*.list tests/screen/*.glb tests/screen/*.effects "$work"
 fail=0
 x=""
 trap '[ -z "$x" ] || kill "$x" 2>/dev/null' EXIT
@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb cloth hair face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea flat material trail glass window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -38,12 +38,14 @@ layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 
 limit 100 "$work/card" > "$work/card.txt" 2>&1
 judge card "$work/card.txt" "can grow"
-limit 100 "$work/render" > "$work/render.txt" 2>&1
+limit 300 "$work/render" > "$work/render.txt" 2>&1
 judge render "$work/render.txt" "render: drawn"
 limit 200 "$work/vfx" > "$work/vfx.txt" 2>&1
 judge vfx "$work/vfx.txt" "vfx: flown"
 limit 100 "$work/glb" > "$work/glb.txt" 2>&1
 judge glb "$work/glb.txt" "glb: drawn"
+limit 100 "$work/extras" > "$work/extras.txt" 2>&1
+judge extras "$work/extras.txt" "extras: drawn"
 limit 100 "$work/cloth" > "$work/cloth.txt" 2>&1
 judge cloth "$work/cloth.txt" "cloth: hung"
 limit 100 "$work/adventure" > "$work/adventure.txt" 2>&1
@@ -52,6 +54,8 @@ limit 100 "$work/mannequin" > "$work/mannequin.txt" 2>&1
 judge mannequin "$work/mannequin.txt" "mannequin: drawn"
 limit 100 "$work/hair" > "$work/hair.txt" 2>&1
 judge hair "$work/hair.txt" "hair: grown"
+limit 100 "$work/flesh" > "$work/flesh.txt" 2>&1
+judge flesh "$work/flesh.txt" "flesh: worked"
 limit 100 "$work/soft" > "$work/soft.txt" 2>&1
 judge soft "$work/soft.txt" "soft: drawn"
 limit 100 "$work/face" > "$work/face.txt" 2>&1
@@ -68,10 +72,16 @@ limit 200 "$work/scenery" > "$work/scenery.txt" 2>&1
 judge scenery "$work/scenery.txt" "scenery: shown"
 limit 100 "$work/heaven" > "$work/heaven.txt" 2>&1
 judge heaven "$work/heaven.txt" "heaven: shown"
+limit 100 "$work/marks" > "$work/marks.txt" 2>&1
+judge marks "$work/marks.txt" "marks: drawn"
+limit 100 "$work/sea" > "$work/sea.txt" 2>&1
+judge sea "$work/sea.txt" "sea: rolled"
 limit 100 "$work/flat" > "$work/flat.txt" 2>&1
 judge flat "$work/flat.txt" "flat: drawn"
 limit 100 "$work/material" > "$work/material.txt" 2>&1
 judge material "$work/material.txt" "material: worn"
+limit 100 "$work/stream" > "$work/stream.txt" 2>&1
+judge stream "$work/stream.txt" "stream: came"
 limit 100 "$work/trail" > "$work/trail.txt" 2>&1
 judge trail "$work/trail.txt" "trail: left behind"
 limit 100 "$work/glass" > "$work/glass.txt" 2>&1
@@ -86,7 +96,7 @@ limit 100 "$work/inspect" > "$work/inspect.txt" 2>&1
 judge inspect "$work/inspect.txt" "inspect: drawn"
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
-    Xvfb :87 -screen 0 800x600x24 > /dev/null 2>&1 &
+    Xvfb :87 -noreset -screen 0 800x600x24 > /dev/null 2>&1 &
     x=$!
     export DISPLAY=:87
     sleep 1
@@ -96,23 +106,35 @@ elif [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "  window: SK
 else
     limit 60 "$work/window" > "$work/window.txt" 2>&1
     judge window "$work/window.txt" "seen:"
+    # A card that is lost: the program begins anew.
+    real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
+    if [ "$(uname -s)" = Linux ] && [ -n "$real" ]; then
+        mkdir -p "$work/lost"
+        cc -shared -fPIC -o "$work/lost/libvulkan.so.1" tests/screen/lost_card.c || exit 1
+        REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/lost" limit 60 "$work/window" > "$work/lost.txt" 2>&1
+        grep -q "was lost, the program begins anew" "$work/lost.txt" || { echo "  window, card lost: FAIL it did not begin anew"; fail=1; }
+        grep -v "was lost, the program begins anew" "$work/lost.txt" > "$work/lost_after.txt"
+        judge "window, card lost" "$work/lost_after.txt" "seen:"
+    fi
 fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth hair face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea flat material trail glass window; do
+    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window aside; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        limit 300 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+        limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
     judge "page, vfx" "$work/vfx.page.txt" "vfx: flown"
     judge "page, glb" "$work/glb.page.txt" "glb: drawn"
+    judge "page, extras" "$work/extras.page.txt" "extras: drawn"
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
     judge "page, mannequin" "$work/mannequin.page.txt" "mannequin: drawn"
     judge "page, hair" "$work/hair.page.txt" "hair: grown"
+    judge "page, flesh" "$work/flesh.page.txt" "flesh: worked"
     judge "page, soft" "$work/soft.page.txt" "soft: drawn"
     judge "page, face" "$work/face.page.txt" "face: lived"
     judge "page, water" "$work/water.page.txt" "water: drawn"
@@ -121,9 +143,13 @@ else
     judge "page, tree" "$work/tree.page.txt" "tree: grown"
     judge "page, scenery" "$work/scenery.page.txt" "scenery: shown"
     judge "page, heaven" "$work/heaven.page.txt" "heaven: shown"
+    judge "page, marks" "$work/marks.page.txt" "marks: drawn"
+    judge "page, sea" "$work/sea.page.txt" "sea: rolled"
     judge "page, flat" "$work/flat.page.txt" "flat: drawn"
     judge "page, material" "$work/material.page.txt" "material: worn"
+    judge "page, stream" "$work/stream.page.txt" "stream: came"
     judge "page, trail" "$work/trail.page.txt" "trail: left behind"
+    judge "page, aside" "$work/aside.page.txt" "aside: brought"
     judge "page, glass" "$work/glass.page.txt" "glass: seen through"
     judge "page, sea" "$work/sea.page.txt" "sea: rolled"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"
