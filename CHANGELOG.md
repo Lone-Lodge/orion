@@ -113,6 +113,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
   each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
   by itself. `play(..., settings: made)` opens the window it asks for.
+- **The picture in `settings`** - the file names a level, `simple`, `middle`, `full` or `by_device`, and turns single parts on or
+  off; `render_by` begins with it and `set_render` changes it while the game goes on. `examples/hall` has a menu for it.
 - **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
 - **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
