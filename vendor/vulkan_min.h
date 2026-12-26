@@ -344,6 +344,7 @@ typedef VkFlags VkImageAspectFlags;
 typedef VkFlags VkImageCreateFlags;
 typedef enum VkSampleCountFlagBits {
     VK_SAMPLE_COUNT_1_BIT = 0x00000001,
+    VK_SAMPLE_COUNT_4_BIT = 0x00000004,
     VK_SAMPLE_COUNT_FLAG_BITS_MAX_ENUM = 0x7FFFFFFF
 } VkSampleCountFlagBits;
 typedef VkFlags VkSampleCountFlags;
