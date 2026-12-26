@@ -3030,7 +3030,7 @@ type LitBy: whole: list of Lamp, marks: list of SurfaceMark, marks_placed: list 
 # A lamp with shadows: which it is, where it stood and how far it reached when they were drawn,
 # how `strong` they are, since they come and go softly, and which faces are `left` to draw, a bit for each.
 # `now` is where it stands, which its shadows may be a little behind.
-type Slot: lamp: number, now: Vec3, at: Vec3, reach: f32, strong: f32, left: number, drawn: truth, age: f32, old: f32, busy: number
+type Slot: lamp: number, now: Vec3, at: Vec3, reach: f32, strong: f32, left: number, drawn: truth, age: f32, old: f32, busy: number, due: number
 
 # How a list was the last time, and for how many pictures it has been the same.
 type KeptList: stamp: number, quiet: number
@@ -4495,7 +4495,7 @@ define choose_slots(edit r: Render, v: View, air: Air):
                     break
     r.lit_by = w
 
-define no_slot() -> Slot: Slot{lamp: -1, now: vec3(0, 0, 0), at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0, old: 0, busy: 0}
+define no_slot() -> Slot: Slot{lamp: -1, now: vec3(0, 0, 0), at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0, old: 0, busy: 0, due: 0}
 
 # The lamp that was number `n` and stood at `was` in the picture before, or -1.
 define lamp_close_to(all: list of Lamp, n: number, was: Vec3) -> number:
@@ -4565,26 +4565,42 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
     # What moves throws its shadow anew in each picture, or it would hop. Only the faces it is seen in are drawn, and
     # those it was seen in the last time; when there are too many lamps they take turns, by how much they
     # light and how long they have waited.
+    lists = max(length(keep(moving, (c: Copies) -> truth: c.items.count > 0)), 1)
+    sight = sight_of(air.seen, v.eye.from, 0, 0, 0, 0)
     edit worths: list of f32 = []
     edit busy: list of number = []
     loop k, s in r.lit_by.slots:
-        now = if s.lamp >= 0 and s.drawn and moves then faces_with(moving, s, v.eye.from) else 0
+        now = if s.lamp >= 0 and s.drawn and moves then faces_with(moving, s, v.eye.from, sight) else 0
         old = s.old + v.step
         r.lit_by.slots[k] = Slot{..s, old: old}
         busy = append(busy, now)
-        worths = append(worths, if (now | s.busy) is 0 or s.lamp < 0 or has(follow, k) then 0 else (0.001 + lamp_worth(r.lit_by.all[s.lamp], v.eye.from, air.ahead)) * old)
+        worths = append(worths, if (now | s.busy | s.due) is 0 or s.lamp < 0 or has(follow, k) then 0 else (0.001 + lamp_worth(r.lit_by.all[s.lamp], v.eye.from, air.ahead)) * old)
     loop k in most_worth(worths, if few then 1 else 4):
         s = r.lit_by.slots[k]
-        draw_faces(edit r, v, air, Facing{slot: k, faces: keep([0, 1, 2, 3, 4, 5], (f: number) -> truth: ((busy[k] | s.busy) >> f & 1) is 1)}, still, moving, moves)
-        r.lit_by.slots[k] = Slot{..r.lit_by.slots[k], old: 0, busy: busy[k]}
+        # Where much moves a telephone takes a few of them at a time.
+        due = if s.due is 0 then busy[k] | s.busy else s.due
+        faces = first_of(keep([0, 1, 2, 3, 4, 5], (f: number) -> truth: (due >> f & 1) is 1), if few then max(12 // lists, 2) else 6)
+        draw_faces(edit r, v, air, Facing{slot: k, faces: faces}, still, moving, moves)
+        edit left = due
+        loop f in faces: left -= 1 << f
+        r.lit_by.slots[k] = Slot{..r.lit_by.slots[k], old: if left is 0 then 0 as f32 else s.old, busy: if left is 0 then busy[k] else busy[k] | s.busy, due: left}
 
-# Which ways of a lamp something of `all` is seen, a bit for each. What does not say how far it reaches may be anywhere.
-define faces_with(all: list of Copies, s: Slot, eye: Vec3) -> number:
+# Which ways of a lamp something of `all` is seen, a bit for each, where `sight` sees what it lights. What does not say
+# how far it reaches may be anywhere.
+define faces_with(all: list of Copies, s: Slot, eye: Vec3, sight: Sight) -> number:
     edit out = 0
     loop f in 0 until 6:
         seen = sight_of(seen_by_lamp(s.at, s.reach, f), eye, 0, 0, 0, 0)
-        if any(in_sight(all, seen), (c: Copies) -> truth: c.items.count > 0): out += 1 << f
+        if lights_in(s, f, sight) and any(in_sight(all, seen), (c: Copies) -> truth: c.items.count > 0): out += 1 << f
     out
+
+# Whether what a lamp lights one way can be seen: not when all its corners are on the far side of one edge of the picture.
+define lights_in(s: Slot, f: number, sight: Sight) -> truth:
+    ahead = face_ahead(f)
+    side = if abs(ahead.y) > 0.5 then vec3(1, 0, 0) else vec3(0, 1, 0)
+    over = cross(ahead, side)
+    corners = [s.at] + (loop i in 0 until 4: collect add(s.at, scale(add(ahead, add(scale(side, i % 2 * 2 - 1), scale(over, i // 2 * 2 - 1))), s.reach)))
+    not any([sight.left, sight.right, sight.under, sight.over, sight.near], (p: Vec4) -> truth: not any(corners, (c: Vec3) -> truth: c.x * p.x + c.y * p.y + c.z * p.z + p.w > 0))
 
 define first_of(xs: list of number, n: number) -> list of number:
     loop i in 0 until min(n, length(xs)): collect xs[i]
