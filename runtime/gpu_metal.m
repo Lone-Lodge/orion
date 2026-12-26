@@ -19,9 +19,10 @@ enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK };
 @property int kind;
 @property NSUInteger bytes, from; /* from: of a part, where in the buffer of another it begins */
 @property(strong) id<MTLBuffer> buffer;
-@property(strong) id<MTLTexture> picture, depth;
+@property(strong) id<MTLTexture> picture, depth, many; /* `many`: every sample of a picture with smooth edges */
 /* A look, and the same on a picture of light, made out of `how_made` when it is needed. */
-@property(strong) id<MTLRenderPipelineState> look, bright_look;
+@property BOOL smooth;
+@property(strong) id<MTLRenderPipelineState> look, bright_look, smooth_look, smooth_bright_look;
 @property(strong) MTLRenderPipelineDescriptor *how_made;
 @property(strong) id<MTLDepthStencilState> order;
 @property(strong) id<MTLComputePipelineState> work;
@@ -235,13 +236,27 @@ static void pass_begin(void) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:DEPTH width:target.picture.width height:target.picture.height mipmapped:NO];
         d.usage = MTLTextureUsageRenderTarget;
         d.storageMode = MTLStorageModePrivate;
+        if (target.smooth) {
+            d.textureType = MTLTextureType2DMultisample;
+            d.sampleCount = 4;
+        }
         target.depth = [device newTextureWithDescriptor:d];
+        if (target.smooth) {
+            d.pixelFormat = target.picture.pixelFormat;
+            target.many = [device newTextureWithDescriptor:d];
+        }
     }
     MTLRenderPassDescriptor *how = [MTLRenderPassDescriptor renderPassDescriptor];
     how.colorAttachments[0].texture = target.picture;
     how.colorAttachments[0].loadAction = clear_wanted ? MTLLoadActionClear : MTLLoadActionLoad;
     how.colorAttachments[0].storeAction = MTLStoreActionStore;
-    how.colorAttachments[0].clearColor = clear_colour;
+    if (target.smooth) {
+        how.colorAttachments[0].texture = target.many;
+        how.colorAttachments[0].resolveTexture = target.picture;
+        how.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        if (first) how.colorAttachments[0].loadAction = MTLLoadActionClear;
+    }
+    how.colorAttachments[0].clearColor = clear_wanted ? clear_colour : MTLClearColorMake(0, 0, 0, 0);
     how.depthAttachment.texture = target.depth;
     how.depthAttachment.loadAction = clear_wanted || first ? MTLLoadActionClear : MTLLoadActionLoad;
     how.depthAttachment.storeAction = MTLStoreActionStore;
@@ -277,6 +292,10 @@ static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
 
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { return picture_new(w, h, pixels, COLOUR); }
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, NULL, LIGHT); }
+i64 gpu_smooth(i64 id) {
+    thing_at(id).smooth = YES;
+    return 0;
+}
 
 static const MTLPixelFormat layer_formats[PIXELS_COUNT] = {MTLPixelFormatRGBA8Unorm_sRGB, MTLPixelFormatRGBA8Unorm, MTLPixelFormatBC7_RGBAUnorm_sRGB,
                                                             MTLPixelFormatBC5_RGUnorm, MTLPixelFormatASTC_4x4_sRGB, MTLPixelFormatEAC_RG11Unorm,
@@ -475,16 +494,21 @@ static void draw_ready(i64 look) {
         uint32_t sizes[SLOTS];
         pass_begin();
         int bright = target.picture.pixelFormat == LIGHT;
-        if (bright && !t.bright_look) {
+        id<MTLRenderPipelineState> made = target.smooth ? (bright ? t.smooth_bright_look : t.smooth_look) : bright ? t.bright_look : t.look;
+        if (!made) {
             NSError *wrong = nil;
-            t.how_made.colorAttachments[0].pixelFormat = LIGHT;
-            t.bright_look = [device newRenderPipelineStateWithDescriptor:t.how_made error:&wrong];
-            if (!t.bright_look) {
+            t.how_made.colorAttachments[0].pixelFormat = bright ? LIGHT : COLOUR;
+            t.how_made.rasterSampleCount = target.smooth ? 4 : 1;
+            made = [device newRenderPipelineStateWithDescriptor:t.how_made error:&wrong];
+            if (!made) {
                 fprintf(stderr, "orion: the graphics card would not take a shader: %s\n", wrong.localizedDescription.UTF8String);
                 exit(1);
             }
+            if (target.smooth && bright) t.smooth_bright_look = made;
+            else if (target.smooth) t.smooth_look = made;
+            else t.bright_look = made;
         }
-        [pass setRenderPipelineState:bright ? t.bright_look : t.look];
+        [pass setRenderPipelineState:made];
         [pass setDepthStencilState:t.order];
         sizes_read(sizes);
         [pass setVertexBytes:sizes length:sizeof sizes atIndex:30];
