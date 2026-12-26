@@ -86,7 +86,7 @@ limit 100 "$work/inspect" > "$work/inspect.txt" 2>&1
 judge inspect "$work/inspect.txt" "inspect: drawn"
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
-    Xvfb :87 -screen 0 800x600x24 > /dev/null 2>&1 &
+    Xvfb :87 -noreset -screen 0 800x600x24 > /dev/null 2>&1 &
     x=$!
     export DISPLAY=:87
     sleep 1
@@ -96,6 +96,16 @@ elif [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "  window: SK
 else
     limit 60 "$work/window" > "$work/window.txt" 2>&1
     judge window "$work/window.txt" "seen:"
+    # A card that is lost: the program begins anew.
+    real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
+    if [ "$(uname -s)" = Linux ] && [ -n "$real" ]; then
+        mkdir -p "$work/lost"
+        cc -shared -fPIC -o "$work/lost/libvulkan.so.1" tests/screen/lost_card.c || exit 1
+        REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/lost" limit 60 "$work/window" > "$work/lost.txt" 2>&1
+        grep -q "was lost, the program begins anew" "$work/lost.txt" || { echo "  window, card lost: FAIL it did not begin anew"; fail=1; }
+        grep -v "was lost, the program begins anew" "$work/lost.txt" > "$work/lost_after.txt"
+        judge "window, card lost" "$work/lost_after.txt" "seen:"
+    fi
 fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
