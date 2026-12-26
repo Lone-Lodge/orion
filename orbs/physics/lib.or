@@ -2153,14 +2153,7 @@ define join_two(edit above: list of u32, a: number, b: number):
 # How a body moves in a step: speed and spin now, and how far it has come and turned.
 type Pace: v: Vec3, w: Vec3, moved: Vec3, swung: Vec3
 
-# A touch made ready: what stays the same through the step.
-type Hold: a: u32, b: u32, normal: Vec3, u: Vec3, t: Vec3, grip: f32, bounce: f32, stiff: f32, c0: Lever, c1: Lever, c2: Lever, c3: Lever, ra: Vec3, rb: Vec3, mu: f32, mt: f32, mw: f32, arm: f32
-
-# One place in it: from the middle of each, how far apart, how heavy it feels to push
-# there, and how fast they came.
-type Lever: ra: Vec3, rb: Vec3, gap: f32, mass: f32, came: f32
-
-# What a hold pushes with.
+# What a touch pushes with.
 type Pushes: n0: f32, n1: f32, n2: f32, n3: f32, su: f32, st: f32, twist: f32, total: f32
 
 type Flow: va: Vec3, wa: Vec3, vb: Vec3, wb: Vec3
@@ -2306,26 +2299,87 @@ define is_in_room(space: Space, at: Vec3, slot: number) -> truth:
     c = space.covers[first]
     at.x > c.low.x and at.y > c.low.y and at.z > c.low.z and at.x < c.high.x and at.y < c.high.y and at.z < c.high.z
 
+# The part of a job that is reckoned in one go: `who` are its bodies, by their number in the
+# job from 0, and `places` its touches likewise. After its bodies `paces` has what is fixed,
+# once for each touch with it, and last one without a mass.
+type Crew: who: list of u32, places: list of u32, ready: Ready, paces: list of Pace, eases: list of Ease, grips: list of Grips, pushes: list of Four
+
+no_ease = Ease{move: 0, turn: Spread{xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0}}
+no_pace = Pace{v: Vec3{x: 0, y: 0, z: 0}, w: Vec3{x: 0, y: 0, z: 0}, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}}
+
+define pace_of(b: Body) -> Pace: Pace{v: b.speed, w: b.spin, moved: zero, swung: zero}
+
+# `number_here` is the number each body of the job has in this crew, from 1.
+define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, number_here: list of u32, bodies: list of Body, touches: list of Touch) -> Crew:
+    first = all.slot_starts[j]
+    first_touch = all.touch_starts[j]
+    edit paces: list of Pace = []
+    edit eases: list of Ease = []
+    loop k in who:
+        slot = all.slots[first + k]
+        paces = append(paces, Pace{v: bodies[slot].speed, w: bodies[slot].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
+        # As `ease_of`, which is too long to be put here by itself.
+        eases = append(eases, eased(spread_turned(spread_back(bodies[slot].shape.spread), frame_of(bodies[slot].turned)), bodies[slot].mass, bodies[slot].shape.spread.zz, bodies[slot].turns, bodies[slot].shape.flat))
+    edit mine: list of u32 = []
+    edit na: list of u32 = []
+    edit nb: list of u32 = []
+    loop place in places:
+        i = all.touches[first_touch + place]
+        a = touches[i].a
+        b = touches[i].b
+        ka = all.number_of[a] + 0
+        kb = all.number_of[b] + 0
+        if ka is 0 or kb is 0:
+            other = if ka is 0 then a else b
+            paces = append(paces, Pace{v: bodies[other].speed, w: bodies[other].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
+            eases = append(eases, no_ease)
+        guest = length(paces) - 1
+        mine = append(mine, i)
+        na = append(na, if ka is 0 then guest else number_here[ka - 1] - 1)
+        nb = append(nb, if kb is 0 then guest else number_here[kb - 1] - 1)
+    paces = append(paces, no_pace)
+    eases = append(eases, no_ease)
+    ready = made_ready(touches, mine, bodies, eases, na, nb, length(who), length(paces) - 1)
+    Crew{who: who, places: places, ready: ready, paces: paces, eases: eases, grips: grips_before(ready, touches, mine), pushes: pushes_before(ready, touches, mine)}
+
+# What each touch of a crew pushed with, in its place in the job.
+define hand_in(edit out: list of Pushes, places: list of u32, ready: Ready, grips: list of Grips, pushes: list of Four):
+    loop f in 0 until length(ready.meets):
+        m = ready.meets[f]
+        g = grips[f]
+        loop lane in 0 until 4:
+            i = to_whole(ready.whose[f * 4 + lane]) - 1
+            if i >= 0:
+                n0 = lane_of(pushes[m.first], lane)
+                n1 = if m.count > 1 then lane_of(pushes[m.first + 1], lane) else 0.0
+                n2 = if m.count > 2 then lane_of(pushes[m.first + 2], lane) else 0.0
+                n3 = if m.count > 3 then lane_of(pushes[m.first + 3], lane) else 0.0
+                out[places[i]] = Pushes{n0: n0, n1: n1, n2: n2, n3: n3, su: lane_of(g.su, lane), st: lane_of(g.st, lane), twist: lane_of(g.twist, lane), total: lane_of(g.total, lane)}
+
+no_push = Pushes{n0: 0, n1: 0, n2: 0, n3: 0, su: 0, st: 0, twist: 0, total: 0}
+
+# With what falling and the air do to its speed in one part of a step.
+define fallen(p: Pace, b: Body, gravity: Vec3, h: f32) -> Pace:
+    slower = 1 / (1 + h * b.drag)
+    Pace{..p, v: scale(add(p.v, scale(gravity, h * b.pull)), slower), w: scale(p.w, slower)}
+
+define held_in(p: Pace, h: f32) -> Pace:
+    if dot(p.w, p.w) * h * h > most_turned * most_turned or dot(p.v, p.v) > most_speed * most_speed then held_back(p, h) else p
+
+define gone_on(p: Pace, h: f32) -> Pace: Pace{..p, moved: add(p.moved, scale(p.v, h)), swung: add(p.swung, scale(p.w, h))}
+
 # A job from the start of the step to its end. A step is taken in parts, with one look at
 # each touch in every part: better than many looks at the whole.
 define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch, ties: list of Tie, known: list of Known, gravity: Vec3, dt: f32) -> Done:
     first = all.slot_starts[j]
     n = all.slot_starts[j + 1] - first
-    edit paces: list of Pace = []
-    edit eases: list of Ease = []
-    loop k in 0 until n:
-        slot = all.slots[first + k]
-        paces = append(paces, Pace{v: bodies[slot].speed, w: bodies[slot].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
-        # As `ease_of`, which is too long to be put here by itself.
-        eases = append(eases, eased(spread_turned(spread_back(bodies[slot].shape.spread), frame_of(bodies[slot].turned)), bodies[slot].mass, bodies[slot].shape.spread.zz, bodies[slot].turns, bodies[slot].shape.flat))
-    # Those without a mass, or that rest by themselves, come last, once for each touch: many jobs stand on one floor.
-    loop place in all.touch_starts[j] until all.touch_starts[j + 1]:
-        i = all.touches[place]
-        a_fixed = all.number_of[touches[i].a] is 0
-        if a_fixed or all.number_of[touches[i].b] is 0:
-            other = if a_fixed then touches[i].a else touches[i].b
-            paces = append(paces, Pace{v: bodies[other].speed, w: bodies[other].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
-            eases = append(eases, Ease{move: 0, turn: Spread{xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0}})
+    many = all.touch_starts[j + 1] - all.touch_starts[j]
+    crew = crew_of(all, j, loop k in 0 until n: collect k as u32, loop i in 0 until many: collect i as u32, loop k in 0 until n: collect (k + 1) as u32, bodies, touches)
+    ready = crew.ready
+    edit paces = crew.paces
+    edit eases = crew.eases
+    edit grips = crew.grips
+    edit pushes = crew.pushes
     edit bonds: list of Bond = []
     edit pulls: list of Pull = []
     loop place in all.tie_starts[j] until all.tie_starts[j + 1]:
@@ -2334,51 +2388,32 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
         b_fixed = bodies[t.b].mass <= 0
         if a_fixed or b_fixed:
             other = if a_fixed then to_whole(t.a) else to_whole(t.b)
-            paces = append(paces, Pace{v: bodies[other].speed, w: bodies[other].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
-            eases = append(eases, Ease{move: 0, turn: Spread{xx: 0, yy: 0, zz: 0, xy: 0, xz: 0, yz: 0}})
+            paces = append(paces, pace_of(bodies[other]))
+            eases = append(eases, no_ease)
         bonds = append(bonds, Bond{a: if a_fixed then length(paces) - 1 else all.number_of[t.a] - 1, b: if b_fixed then length(paces) - 1 else all.number_of[t.b] - 1, off: sub(bodies[t.b].at, bodies[t.a].at), qa: bodies[t.a].turned, qb: bodies[t.b].turned, j: known[t.joint].joint})
         pulls = append(pulls, known[t.joint].pulled)
-    edit holds: list of Hold = []
-    edit pushes: list of Pushes = []
-    edit bounces = false
-    edit guest = n
-    loop place in all.touch_starts[j] until all.touch_starts[j + 1]:
-        i = all.touches[place]
-        a = touches[i].a
-        b = touches[i].b
-        a_fixed = all.number_of[a] is 0
-        b_fixed = all.number_of[b] is 0
-        na = if a_fixed then guest else all.number_of[a] - 1
-        nb = if b_fixed then guest else all.number_of[b] - 1
-        if a_fixed or b_fixed: guest += 1
-        made_ready(edit holds, touches, i, bodies, eases, na, nb)
-        made = holds[length(holds) - 1]
-        pushes = append(pushes, Pushes{n0: touches[i].p0.push, n1: touches[i].p1.push, n2: touches[i].p2.push, n3: touches[i].p3.push, su: dot(touches[i].side, made.u), st: dot(touches[i].side, made.t), twist: touches[i].twist, total: 0})
-        if made.bounce > 0: bounces = true
     h = dt / parts_of_step
     hard = least_of(30, 0.25 / h)
     loose_soft = soft_of(hard, h)
     stiff_soft = soft_of(2 * hard, h)
-    no_soft = Slack{rate: 0, mass: 1, had: 0}
     loop _part in 0 until parts_of_step:
-        loop k in 0 until n:
-            slot = all.slots[first + k]
-            slower = 1 / (1 + h * bodies[slot].drag)
-            paces[k] = Pace{..paces[k], v: scale(add(paces[k].v, scale(gravity, h * bodies[slot].pull)), slower), w: scale(paces[k].w, slower)}
+        loop k in 0 until n: paces[k] = fallen(paces[k], bodies[all.slots[first + k]], gravity, h)
         pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, true)
-        as_before(edit paces, pushes, holds, eases)
+        as_before(edit paces, ready, grips, pushes)
         pull_all(edit pulls, edit paces, bonds, eases, h, stiff_soft, false)
-        press(edit pushes, edit paces, holds, eases, 1 / h, loose_soft, stiff_soft)
-        loop k in 0 until length(paces):
-            if dot(paces[k].w, paces[k].w) * h * h > most_turned * most_turned or dot(paces[k].v, paces[k].v) > most_speed * most_speed: paces[k] = held_back(paces[k], h)
-            paces[k] = Pace{..paces[k], moved: add(paces[k].moved, scale(paces[k].v, h)), swung: add(paces[k].swung, scale(paces[k].w, h))}
+        press(edit paces, edit grips, edit pushes, ready, 1 / h, loose_soft, stiff_soft)
+        loop k in 0 until length(paces): paces[k] = gone_on(held_in(paces[k], h), h)
         # Once more, without the speed that only was there to open a gap.
         pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, false)
-        press(edit pushes, edit paces, holds, eases, 1 / h, no_soft, no_soft)
-    if bounces: throw_back(edit pushes, edit paces, holds, eases)
+        press(edit paces, edit grips, edit pushes, ready, 1 / h, no_soft, no_soft)
+    if ready.bounces: throw_back(edit paces, edit grips, ready)
     # The last look can give more than the most there is, and the next step begins with it.
     loop k in 0 until n: if dot(paces[k].v, paces[k].v) > most_speed * most_speed: paces[k] = held_back(paces[k], h)
-    Done{paces: paces, pushes: pushes, pulls: pulls}
+    edit out: list of Pushes = loop _i in 0 until many: collect no_push
+    hand_in(edit out, crew.places, ready, grips, pushes)
+    Done{paces: paces, pushes: out, pulls: pulls}
+
+no_soft = Slack{rate: 0, mass: 1, had: 0}
 
 # What a joint or a touch asks for is counted from how the two stand now. Who turns further
 # than this, in radians, in one part of a step is somewhere else by then: each push would
@@ -2394,140 +2429,405 @@ define held_back(p: Pace, h: f32) -> Pace:
     calmer = if fast > most_speed then most_speed / fast else 1.0
     Pace{..p, w: scale(p.w, slower), v: scale(p.v, calmer)}
 
-define lever_of(ra: Vec3, rb: Vec3, gap: f32, mass: f32, normal: Vec3, a: Body, b: Body) -> Lever:
-    Lever{ra: ra, rb: rb, gap: gap, mass: mass, came: dot(normal, sub(velocity(b.speed, b.spin, rb), velocity(a.speed, a.spin, ra)))}
-
 # A way across the normal, in the plane when that is where the normal is.
 define across(normal: Vec3) -> Vec3:
     flat = size_of(normal.z) < 0.7
     norm(vec3(if flat then normal.y else 0, if flat then 0 - normal.x else normal.z, if flat then 0 else 0 - normal.y))
 
-# A touch as a hold, last of them.
-define made_ready(edit holds: list of Hold, touches: list of Touch, i: number, bodies: list of Body, eases: list of Ease, na: number, nb: number):
+# --- Four touches at a time ---
+
+# A number, or a way, for each of four touches. What is reckoned with these the machine does
+# in one go, natively and in a page.
+type Four: a: f32, b: f32, c: f32, d: f32
+type Ways: x: Four, y: Four, z: Four
+
+define plus4(p: Four, q: Four) -> Four: Four{a: p.a + q.a, b: p.b + q.b, c: p.c + q.c, d: p.d + q.d}
+define minus4(p: Four, q: Four) -> Four: Four{a: p.a - q.a, b: p.b - q.b, c: p.c - q.c, d: p.d - q.d}
+define times4(p: Four, q: Four) -> Four: Four{a: p.a * q.a, b: p.b * q.b, c: p.c * q.c, d: p.d * q.d}
+define most4(p: Four, low: f32) -> Four: Four{a: most_of(p.a, low), b: most_of(p.b, low), c: most_of(p.c, low), d: most_of(p.d, low)}
+define least4(p: Four, high: f32) -> Four: Four{a: least_of(p.a, high), b: least_of(p.b, high), c: least_of(p.c, high), d: least_of(p.d, high)}
+define same4(x: f32) -> Four: Four{a: x, b: x, c: x, d: x}
+# `yes` where `p` is above `q`, else `no`.
+define above4(p: Four, q: Four, yes: Four, no: Four) -> Four:
+    Four{a: if p.a > q.a then yes.a else no.a, b: if p.b > q.b then yes.b else no.b, c: if p.c > q.c then yes.c else no.c, d: if p.d > q.d then yes.d else no.d}
+define sqrt4(p: Four) -> Four: Four{a: sqrt(p.a), b: sqrt(p.b), c: sqrt(p.c), d: sqrt(p.d)}
+define parted4(p: Four, q: Four) -> Four: Four{a: p.a / q.a, b: p.b / q.b, c: p.c / q.c, d: p.d / q.d}
+define dot4(p: Ways, q: Ways) -> Four: plus4(plus4(times4(p.x, q.x), times4(p.y, q.y)), times4(p.z, q.z))
+define apart4(p: Ways, q: Ways) -> Ways: Ways{x: minus4(p.x, q.x), y: minus4(p.y, q.y), z: minus4(p.z, q.z)}
+# `p` with so much more, or less, of `q`.
+define more4(p: Ways, q: Ways, by: Four) -> Ways: Ways{x: plus4(p.x, times4(q.x, by)), y: plus4(p.y, times4(q.y, by)), z: plus4(p.z, times4(q.z, by))}
+define less4(p: Ways, q: Ways, by: Four) -> Ways: Ways{x: minus4(p.x, times4(q.x, by)), y: minus4(p.y, times4(q.y, by)), z: minus4(p.z, times4(q.z, by))}
+define ways_of(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Ways:
+    Ways{x: Four{a: a.x, b: b.x, c: c.x, d: d.x}, y: Four{a: a.y, b: b.y, c: c.y, d: d.y}, z: Four{a: a.z, b: b.z, c: c.z, d: d.z}}
+
+# Four touches, no two of which move the same body: the places of their bodies, and which
+# levers they have, all four the same number.
+type Meets: a0: u32, a1: u32, a2: u32, a3: u32, b0: u32, b1: u32, b2: u32, b3: u32, first: u32, count: u32
+
+# What a touch is through the whole step. `turn_a` and `turn_b` is what a twist does to each.
+type Hold: normal: Vec3, grip: f32, bounce: f32, stiff: f32, move_a: f32, move_b: f32, arm: f32, mass: f32, turn_a: Vec3, turn_b: Vec3
+type Holds: normal: Ways, grip: Four, bounce: Four, stiff: Four, move_a: Four, move_b: Four, arm: Four, mass: Four, turn_a: Ways, turn_b: Ways
+
+# A push one way at one place: how that place goes that way when they turn, how a push turns
+# them, and how heavy it feels.
+type Lean: way: Vec3, at_a: Vec3, at_b: Vec3, turn_a: Vec3, turn_b: Vec3, mass: f32
+type Leans: way: Ways, at_a: Ways, at_b: Ways, turn_a: Ways, turn_b: Ways, mass: Four
+# The same along the normal, with how far apart they were there, and how fast they came.
+type Lever: lean: Lean, gap: f32, came: f32
+type Levers: at_a: Ways, at_b: Ways, turn_a: Ways, turn_b: Ways, mass: Four, gap: Four, came: Four
+
+# What the four push with, but for the normal's, which each lever has.
+type Grips: su: Four, st: Four, twist: Four, total: Four
+
+# All touches of a crew, made ready. `leans` are two for each four, `whose` the place of
+# each touch in its crew from 1, four by four, and 0 where there is none.
+type Ready: meets: list of Meets, holds: list of Holds, leans: list of Leans, levers: list of Levers, whose: list of u32, bounces: truth
+
+define lean_of(way: Vec3, ra: Vec3, rb: Vec3, ea: Ease, eb: Ease) -> Lean:
+    at_a = cross(ra, way)
+    at_b = cross(rb, way)
+    turn_a = spread_times(ea.turn, at_a)
+    turn_b = spread_times(eb.turn, at_b)
+    k = ea.move + eb.move + dot(at_a, turn_a) + dot(at_b, turn_b)
+    Lean{way: way, at_a: at_a, at_b: at_b, turn_a: turn_a, turn_b: turn_b, mass: if k > 0 then 1 / k else 0.0}
+
+define contact_at(t: Touch, k: number) -> Contact: if k is 0 then t.p0 else if k is 1 then t.p1 else if k is 2 then t.p2 else t.p3
+
+define lever_of(c: Contact, normal: Vec3, off: Vec3, a: Body, b: Body, ea: Ease, eb: Ease) -> Lever:
+    rb = sub(c.at, off)
+    Lever{lean: lean_of(normal, c.at, rb, ea, eb), gap: c.gap, came: dot(normal, sub(velocity(b.speed, b.spin, rb), velocity(a.speed, a.spin, c.at)))}
+
+# The middle of the places it touches in.
+define middle_of(t: Touch) -> Vec3:
+    # A place that is not there is all zeros.
+    scale(add(add(t.p0.at, t.p1.at), add(t.p2.at, t.p3.at)), 1.0 / t.count)
+
+define hold_of(t: Touch, a: Body, b: Body, ea: Ease, eb: Ease) -> Hold:
+    n = t.normal
+    middle = middle_of(t)
+    arm = distance(middle, t.p0.at) + (if t.count > 1 then distance(middle, t.p1.at) else 0) + (if t.count > 2 then distance(middle, t.p2.at) else 0) + (if t.count > 3 then distance(middle, t.p3.at) else 0)
+    turn_a = spread_times(ea.turn, n)
+    turn_b = spread_times(eb.turn, n)
+    twist = dot(n, turn_a) + dot(n, turn_b)
+    Hold{normal: n, grip: sqrt(a.grip * b.grip), bounce: most_of(a.bounce, b.bounce), stiff: if ea.move is 0 or eb.move is 0 then 1 else 0, move_a: ea.move, move_b: eb.move, arm: arm / t.count, mass: if twist > 0 then 1 / twist else 0, turn_a: turn_a, turn_b: turn_b}
+
+no_way = Vec3{x: 0, y: 0, z: 0}
+no_hold = Hold{normal: Vec3{x: 0, y: 0, z: 0}, grip: 0, bounce: 0, stiff: 0, move_a: 0, move_b: 0, arm: 0, mass: 0, turn_a: Vec3{x: 0, y: 0, z: 0}, turn_b: Vec3{x: 0, y: 0, z: 0}}
+no_lean = Lean{way: Vec3{x: 0, y: 0, z: 0}, at_a: Vec3{x: 0, y: 0, z: 0}, at_b: Vec3{x: 0, y: 0, z: 0}, turn_a: Vec3{x: 0, y: 0, z: 0}, turn_b: Vec3{x: 0, y: 0, z: 0}, mass: 0}
+
+define holds_of(p: Hold, q: Hold, r: Hold, s: Hold) -> Holds:
+    Holds{normal: ways_of(p.normal, q.normal, r.normal, s.normal), grip: Four{a: p.grip, b: q.grip, c: r.grip, d: s.grip}, bounce: Four{a: p.bounce, b: q.bounce, c: r.bounce, d: s.bounce}, stiff: Four{a: p.stiff, b: q.stiff, c: r.stiff, d: s.stiff}, move_a: Four{a: p.move_a, b: q.move_a, c: r.move_a, d: s.move_a}, move_b: Four{a: p.move_b, b: q.move_b, c: r.move_b, d: s.move_b}, arm: Four{a: p.arm, b: q.arm, c: r.arm, d: s.arm}, mass: Four{a: p.mass, b: q.mass, c: r.mass, d: s.mass}, turn_a: ways_of(p.turn_a, q.turn_a, r.turn_a, s.turn_a), turn_b: ways_of(p.turn_b, q.turn_b, r.turn_b, s.turn_b)}
+
+define leans_of(p: Lean, q: Lean, r: Lean, s: Lean) -> Leans:
+    Leans{way: ways_of(p.way, q.way, r.way, s.way), at_a: ways_of(p.at_a, q.at_a, r.at_a, s.at_a), at_b: ways_of(p.at_b, q.at_b, r.at_b, s.at_b), turn_a: ways_of(p.turn_a, q.turn_a, r.turn_a, s.turn_a), turn_b: ways_of(p.turn_b, q.turn_b, r.turn_b, s.turn_b), mass: Four{a: p.mass, b: q.mass, c: r.mass, d: s.mass}}
+
+define levers_of(p: Lever, q: Lever, r: Lever, s: Lever) -> Levers:
+    l = leans_of(p.lean, q.lean, r.lean, s.lean)
+    Levers{at_a: l.at_a, at_b: l.at_b, turn_a: l.turn_a, turn_b: l.turn_b, mass: l.mass, gap: Four{a: p.gap, b: q.gap, c: r.gap, d: s.gap}, came: Four{a: p.came, b: q.came, c: r.came, d: s.came}}
+no_lever = Lever{lean: Lean{way: Vec3{x: 0, y: 0, z: 0}, at_a: Vec3{x: 0, y: 0, z: 0}, at_b: Vec3{x: 0, y: 0, z: 0}, turn_a: Vec3{x: 0, y: 0, z: 0}, turn_b: Vec3{x: 0, y: 0, z: 0}, mass: 0}, gap: 0, came: 0}
+
+# The touches `whose`, by their place in the crew, as fours. A touch goes in the first round
+# where neither of its bodies is moved by another, and each four are of one round and have as
+# many levers. `na` and `nb` are where its bodies are among the paces, and `nobody` is a
+# place there that has no mass.
+define made_ready(touches: list of Touch, mine: list of u32, bodies: list of Body, eases: list of Ease, na: list of u32, nb: list of u32, own: number, nobody: number) -> Ready:
+    many = length(mine)
+    # A bit for each round a body is in. Who touches more than there are rounds has the last
+    # one for itself: there each touch is four of its own.
+    edit busy: list of number = loop _k in 0 until own: collect 0
+    edit kind: list of u32 = []
+    loop i in 0 until many:
+        a = to_whole(na[i])
+        b = to_whole(nb[i])
+        taken = (if a < own then busy[a] else 0) | (if b < own then busy[b] else 0)
+        edit turn = 0
+        loop:
+            if turn is rounds or (taken >> turn) & 1 is 0: break
+            turn += 1
+        if turn < rounds:
+            if a < own: busy[a] = busy[a] | (1 << turn)
+            if b < own: busy[b] = busy[b] | (1 << turn)
+        count = to_whole(touches[mine[i]].count)
+        kind = append(kind, (turn * 3 + (if count > 2 then 3 else count)) as u32)
+    starts = starts_of(kind, rounds * 3 + 3)
+    order = sorted_by_job(kind, starts)
+    edit whose: list of u32 = []
+    loop k in 0 until rounds * 3 + 3:
+        alone = k >= rounds * 3
+        edit i: number = starts[k] + 0
+        upto: number = starts[k + 1] + 0
+        loop:
+            if i >= upto: break
+            loop lane in 0 until 4: whose = append(whose, if i + lane < upto and (lane is 0 or not alone) then order[i + lane] + 1 else 0)
+            i += if alone then 1 else 4
+    edit meets: list of Meets = []
+    edit holds: list of Holds = []
+    edit leans: list of Leans = []
+    edit levers: list of Levers = []
+    edit bounces = false
+    # Each by itself first, and before them one that is none.
+    edit h: list of Hold = [no_hold]
+    edit l: list of Lean = [no_lean, no_lean]
+    edit v: list of Lever = [no_lever, no_lever, no_lever, no_lever]
+    loop i in 0 until many: prepared(edit h, edit l, edit v, touches, to_whole(mine[i]), bodies, eases, to_whole(na[i]), to_whole(nb[i]))
+    loop f in 0 until length(whose) // 4:
+        p = to_whole(whose[f * 4])
+        q = to_whole(whose[f * 4 + 1])
+        r = to_whole(whose[f * 4 + 2])
+        o = to_whole(whose[f * 4 + 3])
+        if h[p].bounce + h[q].bounce + h[r].bounce + h[o].bounce > 0: bounces = true
+        most_places = to_whole(touches[mine[p - 1]].count)
+        count = if most_places > 2 then 4 else most_places
+        meets = append(meets, Meets{a0: na[p - 1], a1: if q is 0 then nobody else na[q - 1], a2: if r is 0 then nobody else na[r - 1], a3: if o is 0 then nobody else na[o - 1], b0: nb[p - 1], b1: if q is 0 then nobody else nb[q - 1], b2: if r is 0 then nobody else nb[r - 1], b3: if o is 0 then nobody else nb[o - 1], first: length(levers), count: count})
+        holds = append(holds, holds_of(h[p], h[q], h[r], h[o]))
+        loop k in 0 until 2: leans = append(leans, leans_of(l[p * 2 + k], l[q * 2 + k], l[r * 2 + k], l[o * 2 + k]))
+        loop k in 0 until count: levers = append(levers, levers_of(v[p * 4 + k], v[q * 4 + k], v[r * 4 + k], v[o * 4 + k]))
+    Ready{meets: meets, holds: holds, leans: leans, levers: levers, whose: whose, bounces: bounces}
+
+# A touch made ready: its hold, two leans and four levers, last in each list.
+define prepared(edit holds: list of Hold, edit leans: list of Lean, edit levers: list of Lever, touches: list of Touch, i: number, bodies: list of Body, eases: list of Ease, na: number, nb: number):
     t = touches[i]
     a = bodies[t.a]
     b = bodies[t.b]
     ea = eases[na]
     eb = eases[nb]
+    holds = append(holds, hold_of(t, a, b, ea, eb))
+    u = across(t.normal)
+    middle = middle_of(t)
     off = sub(b.at, a.at)
-    n = t.normal
-    u = across(n)
-    v = cross(n, u)
-    # A place that is not there is all zeros.
-    middle = scale(add(add(t.p0.at, t.p1.at), add(t.p2.at, t.p3.at)), 1.0 / t.count)
     from_b = sub(middle, off)
-    arm = distance(middle, t.p0.at) + (if t.count > 1 then distance(middle, t.p1.at) else 0) + (if t.count > 2 then distance(middle, t.p2.at) else 0) + (if t.count > 3 then distance(middle, t.p3.at) else 0)
-    twist = dot(n, spread_times(ea.turn, n)) + dot(n, spread_times(eb.turn, n))
-    b0 = sub(t.p0.at, off)
-    b1 = sub(t.p1.at, off)
-    b2 = sub(t.p2.at, off)
-    b3 = sub(t.p3.at, off)
-    m1 = heavy(n, t.p1.at, b1, ea, eb)
-    m2 = heavy(n, t.p2.at, b2, ea, eb)
-    m3 = heavy(n, t.p3.at, b3, ea, eb)
-    holds = append(holds, Hold{
-        a: na, b: nb, normal: n, u: u, t: v,
-        grip: sqrt(a.grip * b.grip), bounce: most_of(a.bounce, b.bounce), stiff: if ea.move is 0 or eb.move is 0 then 1 else 0,
-        c0: lever_of(t.p0.at, b0, t.p0.gap, heavy(n, t.p0.at, b0, ea, eb), n, a, b), c1: lever_of(t.p1.at, b1, t.p1.gap, if t.count > 1 then m1 else 0, n, a, b),
-        c2: lever_of(t.p2.at, b2, t.p2.gap, if t.count > 2 then m2 else 0, n, a, b), c3: lever_of(t.p3.at, b3, t.p3.gap, if t.count > 3 then m3 else 0, n, a, b),
-        ra: middle, rb: from_b, mu: heavy(u, middle, from_b, ea, eb), mt: heavy(v, middle, from_b, ea, eb),
-        mw: if twist > 0 then 1 / twist else 0, arm: arm / t.count
-    })
+    leans = append(leans, lean_of(u, middle, from_b, ea, eb))
+    leans = append(leans, lean_of(cross(t.normal, u), middle, from_b, ea, eb))
+    levers = append(levers, lever_of(t.p0, t.normal, off, a, b, ea, eb))
+    levers = append(levers, if t.count > 1 then lever_of(t.p1, t.normal, off, a, b, ea, eb) else no_lever)
+    levers = append(levers, if t.count > 2 then lever_of(t.p2, t.normal, off, a, b, ea, eb) else no_lever)
+    levers = append(levers, if t.count > 3 then lever_of(t.p3, t.normal, off, a, b, ea, eb) else no_lever)
+
+rounds = 40
+no_four = Four{a: 0, b: 0, c: 0, d: 0}
+
+# What they pushed with the last time.
+define grips_before(ready: Ready, touches: list of Touch, mine: list of u32) -> list of Grips:
+    edit out: list of Grips = []
+    loop f in 0 until length(ready.meets):
+        edit su = no_four
+        edit st = no_four
+        edit twist = no_four
+        loop lane in 0 until 4:
+            i = to_whole(ready.whose[f * 4 + lane]) - 1
+            if i >= 0:
+                t = touches[mine[i]]
+                u = across(t.normal)
+                su = with_lane(su, lane, dot(t.side, u))
+                st = with_lane(st, lane, dot(t.side, cross(t.normal, u)))
+                twist = with_lane(twist, lane, t.twist)
+        out = append(out, Grips{su: su, st: st, twist: twist, total: no_four})
+    out
+
+define pushes_before(ready: Ready, touches: list of Touch, mine: list of u32) -> list of Four:
+    edit out: list of Four = []
+    loop f in 0 until length(ready.meets):
+        loop k in 0 until ready.meets[f].count:
+            edit had = no_four
+            loop lane in 0 until 4:
+                i = to_whole(ready.whose[f * 4 + lane]) - 1
+                if i >= 0: had = with_lane(had, lane, contact_at(touches[mine[i]], k).push)
+            out = append(out, had)
+    out
+
+define with_lane(p: Four, lane: number, x: f32) -> Four:
+    if lane is 0 then Four{..p, a: x} else if lane is 1 then Four{..p, b: x} else if lane is 2 then Four{..p, c: x} else Four{..p, d: x}
+define lane_of(p: Four, lane: number) -> f32: if lane is 0 then p.a else if lane is 1 then p.b else if lane is 2 then p.c else p.d
+
+define moved_by(p: Pace, v: Ways, w: Ways, lane: number) -> Pace:
+    Pace{..p, v: Vec3{x: lane_of(v.x, lane), y: lane_of(v.y, lane), z: lane_of(v.z, lane)}, w: Vec3{x: lane_of(w.x, lane), y: lane_of(w.y, lane), z: lane_of(w.z, lane)}}
 
 # Each starts with what it had to push with the last time.
-define as_before(edit paces: list of Pace, pushes: list of Pushes, holds: list of Hold, eases: list of Ease):
-    loop k in 0 until length(holds):
-        h = holds[k]
-        p = pushes[k]
-        ea = eases[h.a]
-        eb = eases[h.b]
-        f0 = Flow{va: paces[h.a].v, wa: paces[h.a].w, vb: paces[h.b].v, wb: paces[h.b].w}
-        f1 = flow_after(f0, scale(h.normal, p.n0), h.c0.ra, h.c0.rb, ea, eb)
-        f2 = flow_after(f1, scale(h.normal, p.n1), h.c1.ra, h.c1.rb, ea, eb)
-        f3 = flow_after(f2, scale(h.normal, p.n2), h.c2.ra, h.c2.rb, ea, eb)
-        f4 = flow_after(f3, scale(h.normal, p.n3), h.c3.ra, h.c3.rb, ea, eb)
-        f5 = flow_after(f4, add(scale(h.u, p.su), scale(h.t, p.st)), h.ra, h.rb, ea, eb)
-        turn_by = scale(h.normal, p.twist)
-        paces[h.a] = Pace{..paces[h.a], v: f5.va, w: sub(f5.wa, spread_times(ea.turn, turn_by))}
-        paces[h.b] = Pace{..paces[h.b], v: f5.vb, w: add(f5.wb, spread_times(eb.turn, turn_by))}
+define as_before(edit paces: list of Pace, ready: Ready, grips: list of Grips, pushes: list of Four):
+    meets = ready.meets
+    holds = ready.holds
+    leans = ready.leans
+    levers = ready.levers
+    loop f in 0 until length(meets):
+        m = meets[f]
+        a0 = paces[m.a0]
+        a1 = paces[m.a1]
+        a2 = paces[m.a2]
+        a3 = paces[m.a3]
+        b0 = paces[m.b0]
+        b1 = paces[m.b1]
+        b2 = paces[m.b2]
+        b3 = paces[m.b3]
+        h = holds[f]
+        g = grips[f]
+        u = leans[f * 2]
+        t = leans[f * 2 + 1]
+        edit va = less4(less4(ways_of(a0.v, a1.v, a2.v, a3.v), u.way, times4(h.move_a, g.su)), t.way, times4(h.move_a, g.st))
+        edit wa = less4(less4(less4(ways_of(a0.w, a1.w, a2.w, a3.w), u.turn_a, g.su), t.turn_a, g.st), h.turn_a, g.twist)
+        edit vb = more4(more4(ways_of(b0.v, b1.v, b2.v, b3.v), u.way, times4(h.move_b, g.su)), t.way, times4(h.move_b, g.st))
+        edit wb = more4(more4(more4(ways_of(b0.w, b1.w, b2.w, b3.w), u.turn_b, g.su), t.turn_b, g.st), h.turn_b, g.twist)
+        first = to_whole(m.first)
+        loop k in first until first + m.count:
+            l = levers[k]
+            had = pushes[k]
+            va = less4(va, h.normal, times4(h.move_a, had))
+            wa = less4(wa, l.turn_a, had)
+            vb = more4(vb, h.normal, times4(h.move_b, had))
+            wb = more4(wb, l.turn_b, had)
+        paces[m.a0] = moved_by(a0, va, wa, 0)
+        paces[m.a1] = moved_by(a1, va, wa, 1)
+        paces[m.a2] = moved_by(a2, va, wa, 2)
+        paces[m.a3] = moved_by(a3, va, wa, 3)
+        paces[m.b0] = moved_by(b0, vb, wb, 0)
+        paces[m.b1] = moved_by(b1, vb, wb, 1)
+        paces[m.b2] = moved_by(b2, vb, wb, 2)
+        paces[m.b3] = moved_by(b3, vb, wb, 3)
 
-# What a place is to be pushed with, given what it was: never less than nothing.
-define wanted(f: Flow, had: f32, c: Lever, normal: Vec3, pa: Pace, pb: Pace, often: f32, rate: f32, mass: f32, keep: f32) -> f32:
-    gap = c.gap + dot(normal, sub(add(pb.moved, cross(pb.swung, c.rb)), add(pa.moved, cross(pa.swung, c.ra))))
-    speed = dot(normal, sub(velocity(f.vb, f.wb, c.rb), velocity(f.va, f.wa, c.ra)))
-    apart = gap > 0
-    open = if apart then gap * often else most_of(rate * least_of(gap + slack, 0), 0 - 3.0)
-    by = if apart then 1.0 else mass
-    left = if apart then 0.0 else keep
-    most_of(had - c.mass * by * (speed + open) - left * had, 0)
+# How fast two places part along a lean.
+define parting(l: Leans, va: Ways, wa: Ways, vb: Ways, wb: Ways) -> Four:
+    minus4(plus4(dot4(l.way, apart4(vb, va)), dot4(l.at_b, wb)), dot4(l.at_a, wa))
 
-define press(edit pushes: list of Pushes, edit paces: list of Pace, holds: list of Hold, eases: list of Ease, often: f32, loose_soft: Slack, stiff_soft: Slack):
-    loop k in 0 until length(holds):
-        h = holds[k]
-        p = pushes[k]
-        pa = paces[h.a]
-        pb = paces[h.b]
-        ea = eases[h.a]
-        eb = eases[h.b]
-        stiff = h.stiff > 0
-        rate = if stiff then stiff_soft.rate else loose_soft.rate
-        mass = if stiff then stiff_soft.mass else loose_soft.mass
-        keep = if stiff then stiff_soft.had else loose_soft.had
-        f0 = Flow{va: pa.v, wa: pa.w, vb: pb.v, wb: pb.w}
+define press(edit paces: list of Pace, edit grips: list of Grips, edit pushes: list of Four, ready: Ready, often: f32, loose_soft: Slack, stiff_soft: Slack):
+    meets = ready.meets
+    holds = ready.holds
+    leans = ready.leans
+    levers = ready.levers
+    last = loose_soft.rate is 0
+    # From what is loose to what is stiff.
+    rates = same4(stiff_soft.rate - loose_soft.rate)
+    masses = same4(stiff_soft.mass - loose_soft.mass)
+    hads = same4(stiff_soft.had - loose_soft.had)
+    loose_rate = same4(loose_soft.rate)
+    loose_mass = same4(loose_soft.mass)
+    loose_had = same4(loose_soft.had)
+    each = same4(often)
+    in_far = same4(slack)
+    one_4 = same4(1)
+    loop f in 0 until length(meets):
+        m = meets[f]
+        a0 = paces[m.a0]
+        a1 = paces[m.a1]
+        a2 = paces[m.a2]
+        a3 = paces[m.a3]
+        b0 = paces[m.b0]
+        b1 = paces[m.b1]
+        b2 = paces[m.b2]
+        b3 = paces[m.b3]
+        h = holds[f]
+        g = grips[f]
+        rate = plus4(loose_rate, times4(rates, h.stiff))
+        mass = plus4(loose_mass, times4(masses, h.stiff))
+        keep = plus4(loose_had, times4(hads, h.stiff))
+        edit va = ways_of(a0.v, a1.v, a2.v, a3.v)
+        edit wa = ways_of(a0.w, a1.w, a2.w, a3.w)
+        edit vb = ways_of(b0.v, b1.v, b2.v, b3.v)
+        edit wb = ways_of(b0.w, b1.w, b2.w, b3.w)
+        first = to_whole(m.first)
+        upto = first + m.count
         # The grip first: that nobody goes into another matters most, and so comes last.
-        limit = h.grip * (p.n0 + p.n1 + p.n2 + p.n3)
-        slide = sub(velocity(f0.vb, f0.wb, h.rb), velocity(f0.va, f0.wa, h.ra))
-        su = p.su - h.mu * dot(slide, h.u)
-        st = p.st - h.mt * dot(slide, h.t)
-        size = sqrt(su * su + st * st)
-        cut = if size > limit then limit / size else 1.0
-        nu = su * cut
-        nt = st * cut
-        f1 = flow_after(f0, add(scale(h.u, nu - p.su), scale(h.t, nt - p.st)), h.ra, h.rb, ea, eb)
-        twist = kept_in(p.twist - h.mw * dot(h.normal, sub(f1.wb, f1.wa)), 0 - limit * h.arm, limit * h.arm)
-        turn_by = scale(h.normal, twist - p.twist)
-        f2 = Flow{va: f1.va, wa: sub(f1.wa, spread_times(ea.turn, turn_by)), vb: f1.vb, wb: add(f1.wb, spread_times(eb.turn, turn_by))}
-        n0 = wanted(f2, p.n0, h.c0, h.normal, pa, pb, often, rate, mass, keep)
-        f3 = flow_after(f2, scale(h.normal, n0 - p.n0), h.c0.ra, h.c0.rb, ea, eb)
-        n1 = wanted(f3, p.n1, h.c1, h.normal, pa, pb, often, rate, mass, keep)
-        f4 = flow_after(f3, scale(h.normal, n1 - p.n1), h.c1.ra, h.c1.rb, ea, eb)
-        n2 = wanted(f4, p.n2, h.c2, h.normal, pa, pb, often, rate, mass, keep)
-        f5 = flow_after(f4, scale(h.normal, n2 - p.n2), h.c2.ra, h.c2.rb, ea, eb)
-        n3 = wanted(f5, p.n3, h.c3, h.normal, pa, pb, often, rate, mass, keep)
-        f6 = flow_after(f5, scale(h.normal, n3 - p.n3), h.c3.ra, h.c3.rb, ea, eb)
+        edit pushed_by = pushes[first]
+        loop k in first + 1 until upto: pushed_by = plus4(pushed_by, pushes[k])
+        limit = times4(h.grip, pushed_by)
+        u = leans[f * 2]
+        t = leans[f * 2 + 1]
+        su = minus4(g.su, times4(u.mass, parting(u, va, wa, vb, wb)))
+        st = minus4(g.st, times4(t.mass, parting(t, va, wa, vb, wb)))
+        size = sqrt4(plus4(times4(su, su), times4(st, st)))
+        cut = above4(size, limit, parted4(limit, most4(size, 0.000000000001)), one_4)
+        nu = times4(su, cut)
+        nt = times4(st, cut)
+        du = minus4(nu, g.su)
+        dt = minus4(nt, g.st)
+        va = less4(less4(va, u.way, times4(h.move_a, du)), t.way, times4(h.move_a, dt))
+        wa = less4(less4(wa, u.turn_a, du), t.turn_a, dt)
+        vb = more4(more4(vb, u.way, times4(h.move_b, du)), t.way, times4(h.move_b, dt))
+        wb = more4(more4(wb, u.turn_b, du), t.turn_b, dt)
+        turns = times4(limit, h.arm)
+        turned_by = minus4(g.twist, times4(h.mass, dot4(h.normal, apart4(wb, wa))))
+        low = minus4(no_four, turns)
+        twist = above4(low, turned_by, low, above4(turned_by, turns, turns, turned_by))
+        d_twist = minus4(twist, g.twist)
+        wa = less4(wa, h.turn_a, d_twist)
+        wb = more4(wb, h.turn_b, d_twist)
+        # How far they have gone since the step began.
+        went = dot4(h.normal, apart4(ways_of(b0.moved, b1.moved, b2.moved, b3.moved), ways_of(a0.moved, a1.moved, a2.moved, a3.moved)))
+        sa = ways_of(a0.swung, a1.swung, a2.swung, a3.swung)
+        sb = ways_of(b0.swung, b1.swung, b2.swung, b3.swung)
+        edit total = g.total
+        loop k in first until upto:
+            l = levers[k]
+            had = pushes[k]
+            gap = plus4(plus4(l.gap, went), minus4(dot4(l.at_b, sb), dot4(l.at_a, sa)))
+            speed = minus4(plus4(dot4(h.normal, apart4(vb, va)), dot4(l.at_b, wb)), dot4(l.at_a, wa))
+            open = above4(gap, no_four, times4(gap, each), most4(times4(rate, least4(plus4(gap, in_far), 0)), 0 - 3.0))
+            by = above4(gap, no_four, one_4, mass)
+            left = above4(gap, no_four, no_four, keep)
+            # Never less than nothing.
+            now = most4(minus4(minus4(had, times4(times4(l.mass, by), plus4(speed, open))), times4(left, had)), 0)
+            more = minus4(now, had)
+            pushes[k] = now
+            total = plus4(total, now)
+            va = less4(va, h.normal, times4(h.move_a, more))
+            wa = less4(wa, l.turn_a, more)
+            vb = more4(vb, h.normal, times4(h.move_b, more))
+            wb = more4(wb, l.turn_b, more)
         # Only the last look at each part of the step has a rate of 0.
-        total = if rate > 0 then p.total else p.total + n0 + n1 + n2 + n3
-        pushes[k] = Pushes{n0: n0, n1: n1, n2: n2, n3: n3, su: nu, st: nt, twist: twist, total: total}
-        paces[h.a] = Pace{..paces[h.a], v: f6.va, w: f6.wa}
-        paces[h.b] = Pace{..paces[h.b], v: f6.vb, w: f6.wb}
+        grips[f] = Grips{su: nu, st: nt, twist: twist, total: if last then total else g.total}
+        paces[m.a0] = moved_by(a0, va, wa, 0)
+        paces[m.a1] = moved_by(a1, va, wa, 1)
+        paces[m.a2] = moved_by(a2, va, wa, 2)
+        paces[m.a3] = moved_by(a3, va, wa, 3)
+        paces[m.b0] = moved_by(b0, vb, wb, 0)
+        paces[m.b1] = moved_by(b1, vb, wb, 1)
+        paces[m.b2] = moved_by(b2, vb, wb, 2)
+        paces[m.b3] = moved_by(b3, vb, wb, 3)
 
 # Slower than this, nothing bounces: it would never come to rest.
 bounce_from = 1
 
-define back(f: Flow, had: f32, c: Lever, normal: Vec3, bounce: f32) -> f32:
-    speed = dot(normal, sub(velocity(f.vb, f.wb, c.rb), velocity(f.va, f.wa, c.ra)))
-    if had > 0 and c.came < 0 - bounce_from then most_of(had - c.mass * (speed + bounce * c.came), 0) else had
-
-define throw_back(edit pushes: list of Pushes, edit paces: list of Pace, holds: list of Hold, eases: list of Ease):
-    loop k in 0 until length(holds):
-        h = holds[k]
-        p = pushes[k]
-        ea = eases[h.a]
-        eb = eases[h.b]
-        f0 = Flow{va: paces[h.a].v, wa: paces[h.a].w, vb: paces[h.b].v, wb: paces[h.b].w}
+define throw_back(edit paces: list of Pace, edit grips: list of Grips, ready: Ready):
+    meets = ready.meets
+    holds = ready.holds
+    levers = ready.levers
+    slow = same4(0 - bounce_from)
+    loop f in 0 until length(meets):
+        m = meets[f]
+        a0 = paces[m.a0]
+        a1 = paces[m.a1]
+        a2 = paces[m.a2]
+        a3 = paces[m.a3]
+        b0 = paces[m.b0]
+        b1 = paces[m.b1]
+        b2 = paces[m.b2]
+        b3 = paces[m.b3]
+        h = holds[f]
+        edit va = ways_of(a0.v, a1.v, a2.v, a3.v)
+        edit wa = ways_of(a0.w, a1.w, a2.w, a3.w)
+        edit vb = ways_of(b0.v, b1.v, b2.v, b3.v)
+        edit wb = ways_of(b0.w, b1.w, b2.w, b3.w)
         # `total` tells whether they were pushed at all: they may already be on their way.
-        felt = if h.bounce > 0 then p.total else 0.0
-        n0 = back(f0, felt, h.c0, h.normal, h.bounce)
-        f1 = flow_after(f0, scale(h.normal, n0 - felt), h.c0.ra, h.c0.rb, ea, eb)
-        n1 = back(f1, felt, h.c1, h.normal, h.bounce)
-        f2 = flow_after(f1, scale(h.normal, n1 - felt), h.c1.ra, h.c1.rb, ea, eb)
-        n2 = back(f2, felt, h.c2, h.normal, h.bounce)
-        f3 = flow_after(f2, scale(h.normal, n2 - felt), h.c2.ra, h.c2.rb, ea, eb)
-        n3 = back(f3, felt, h.c3, h.normal, h.bounce)
-        f4 = flow_after(f3, scale(h.normal, n3 - felt), h.c3.ra, h.c3.rb, ea, eb)
-        pushes[k] = Pushes{..p, total: p.total + n0 + n1 + n2 + n3 - 4 * felt}
-        paces[h.a] = Pace{..paces[h.a], v: f4.va, w: f4.wa}
-        paces[h.b] = Pace{..paces[h.b], v: f4.vb, w: f4.wb}
+        felt = above4(h.bounce, no_four, grips[f].total, no_four)
+        edit total = grips[f].total
+        first = to_whole(m.first)
+        loop k in first until first + m.count:
+            l = levers[k]
+            speed = minus4(plus4(dot4(h.normal, apart4(vb, va)), dot4(l.at_b, wb)), dot4(l.at_a, wa))
+            back = most4(minus4(felt, times4(l.mass, plus4(speed, times4(h.bounce, l.came)))), 0)
+            more = above4(felt, no_four, above4(slow, l.came, minus4(back, felt), no_four), no_four)
+            total = plus4(total, more)
+            va = less4(va, h.normal, times4(h.move_a, more))
+            wa = less4(wa, l.turn_a, more)
+            vb = more4(vb, h.normal, times4(h.move_b, more))
+            wb = more4(wb, l.turn_b, more)
+        grips[f] = Grips{..grips[f], total: total}
+        paces[m.a0] = moved_by(a0, va, wa, 0)
+        paces[m.a1] = moved_by(a1, va, wa, 1)
+        paces[m.a2] = moved_by(a2, va, wa, 2)
+        paces[m.a3] = moved_by(a3, va, wa, 3)
+        paces[m.b0] = moved_by(b0, vb, wb, 0)
+        paces[m.b1] = moved_by(b1, vb, wb, 1)
+        paces[m.b2] = moved_by(b2, vb, wb, 2)
+        paces[m.b3] = moved_by(b3, vb, wb, 3)
 
 define keep_pushes(edit touches: list of Touch, all: Jobs, done: list of Done, awake: list of truth):
     loop n, i in all.felt_now:
