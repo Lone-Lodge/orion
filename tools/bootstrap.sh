@@ -4,6 +4,8 @@
 #
 #   seed/orion.exe -> dist/orion.exe -> self-compile (fixpoint) -> orbit -> test
 #
+#   bash tools/bootstrap.sh --no-tests    # when the gates run them next
+#
 # The seed may be a BINARY (tools/seed/orion.exe) or the committed seed IR
 # (tools/seed/orion.ll, linked here by clang). The .ll is what the repo actually
 # carries, so this used to stop on a fresh clone with "no seed" even though a
@@ -32,6 +34,8 @@ bash "$ROOT/tools/self_bootstrap.sh"
 
 echo "==> build orbit (project tool)"
 bash "$ROOT/tools/build_orbit.sh"
+
+[ "${1:-}" != --no-tests ] || { echo "==> bootstrap complete: orion.exe self-hosts, not tested"; exit 0; }
 
 echo "==> run tests"
 # The outcome is READ. It used to be discarded, and the line below then
