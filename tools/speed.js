@@ -27,6 +27,7 @@ const GAMES = {
   apples_full: [['set_effort', 2n]],
   tabletop: [],
   forest: [['set_fault', 2]],
+  oldwood: [['go_light']],
   market: [],
   dam: [['go_light']],
   island: [['go_light'], ['press', 540, 300]],
