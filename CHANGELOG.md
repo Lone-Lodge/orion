@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`examples/embers`** - the winter fire: a ride through a dense wood in the mist to a market town at dusk, where one gets off
+  and lights the fire. With it `kits/vale`, a valley with a path, and `kits/saddled`, a horse with saddle and bridle.
+- **`gathers` in `throng`** - something begins, as a dance: those near who can come to it.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **One hears who walks** - `footfalls` in `motion` says which feet were set down since the last picture, how hard and
@@ -19,13 +22,32 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`"island"`, a line of `terrain`** - a ring with open sea far out from it, and the land inside left as it was.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
   and the cave rings by its own size.
+- **`examples/embers`** - the winter fire: a ride through a dense wood in the mist to a market town at dusk, where one gets off
+  and lights the fire. With it `kits/vale`, a valley with a path, and `kits/saddled`, a horse with saddle and bridle.
+- **`gathers` in `throng`** - something begins, as a dance: those near who can come to it.
+- **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
+  way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
+- **`steam` orb** - the Steam on the player's computer: friends, rooms and invitations, play through Steam's own net without
+  a server or a port, achievements, counts, leaderboards and files in the cloud. Valve's library is the maker's own copy, found
+  through `ORION_STEAM` and laid beside the game by `orbit package`. Without Steam the game runs as usual.
+- **`lit_leaf` in `render`** - `lit` for leaves and straw that the sun shines through, with the shadows asked once for both.
+  `tree`, `turf`, `scenery` and `oldwood` draw with it.
+- **`in_bundles` and `bundles_of` in `detail`** - 32 pieces of a model told of as one.
+- **`orbit map`** - what a name is, what it uses and who uses it, in a few lines and read from the sources when it is
+  asked. An orb tells what it offers, and other words are looked for in names and comments.
 - **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
   the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
 - **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
   spruce of a quarter of a million triangles is five thousand from a hundred metres.
+- **`inventory`, `quest` and `dialogue` orbs** - what a game has, asks for and says stands in texts that are checked when they are
+  read. A bag stacks, weighs, wears, makes, trades and finds. A quest follows what happens by asking the game for numbers by
+  name. A talk picks the line that suits how it is now. None knows of the others, and a game takes the ones it wants.
+  `examples/errand` is a small evening on an island with all three.
+- **Keys of one's own** - `give_key`, `key_for` and `keys_chosen` in `steer`, and `a_key` in the settings menu of `widgets`. The
+  action that had the key gets the old one, so none is left without.
 - **`vfx` takes effects as text** - parts, blows and lamps in a few words each, changed with `learn` while they go on. A mote
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
-  lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
+  lie in one list that the card moves by itself, up to a million. `new_vfx(plain: true)` is the light form without air.
   `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
 - **`mods` orb** - a player puts a folder or a .zip beside the game, or drops it on the page, and it changes settings,
   words, looks, sounds, models and rules. In an order the player picks, each with a switch, and told in plain words when
@@ -558,11 +580,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
   anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
   a seventh smaller.
+- **A list of constants is made once** - `[1, 0, -1][i]`, and a list that a file names, lies in the program when it is only
+  read, instead of being made anew at each use. Two whole games run 3 to 5 % faster.
 - **Towns are kits** - `rules` builds what stands along a line, and knows nothing of walls and houses. Those are in the new
   kit `town` (`draw_town`, `town_rules`, `plain_rules`), and `plan`, `sketch` and `country` lie in `kits/` too: write
   `use town`, `use plan` and so on. `land_rules` in `terrain` takes the rules it is to build on, `land_rules(land, town_rules)`,
   in place of `plain_land_rules`. A `Line` that is `stiff` is straight between its corners, and `drawn` takes the
   size of any line.
+- **`Render.gathering`** set to false draws each picture by itself, without help from the pictures before.
+- **`next_step` in `physics` takes all the time that has gone by**, and not one tick or two: somebody who runs no longer
+  hops to and fro before an eye that follows when there are not just 60 pictures a second.
+- **`render` chooses what to draw in a forest with a quarter of the work**: the card asks about 32 pieces at a time, what was seen in the
+  picture before is remembered and not asked for again, and what is counted on the way is counted once for 32 words. A
+  small card draws no more than one ring of the sun's shadows anew in a picture for what moves.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
@@ -622,6 +652,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **A code from a friend, a broken picture over the net, or a number without an end** in an effect or a mind no longer stops a
   game (`meet`, `stream`, `vfx`, `mind`).
+- **`flex` in `flesh`** - a tight muscle no longer flings its flesh away when pictures are fewer than about forty a second.
 - **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
   when one of them lies in the other.
 - **A parameter that holds a function** is called by its name also when two types have a choice of that name.
@@ -631,6 +662,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   one that `use` names, and not of the other.
 - **`ability`** - rules that set each other off more and more no longer fill the memory, and no number in a book is too large to
   count with.
+- **Effects start on telephones** - the shader that moved every mote was more than a phone's driver takes; it is four short ones.
+- **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
+- **Logs and stones in `oldwood` lie still.** They read the wind from memory that was lent for one picture, so they swayed
+  with whatever lay there later, and a page could stop.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
