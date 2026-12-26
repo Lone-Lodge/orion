@@ -9,8 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`aside` orb** - work another core does while the program goes on: a thread natively, a worker in a web page, with the
   same code and the same answer. `make_aside` in `roam` makes a country that way and `vista` does it by itself: on a
   trip in a page a picture takes 3.2 ms of the program instead of 5.1, and 39 squares are missing instead of 224.
-  What is large is sent once, and after that only what has changed: gliding over the continent takes 13 ms a picture
-  instead of 19, and the worst of them 61 instead of 152.
+  What is large is sent once, and after that only what has changed: gliding over the continent takes 8 ms a picture
+  instead of 14, and the worst of them about 40 instead of 110.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
