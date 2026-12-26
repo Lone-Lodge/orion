@@ -202,9 +202,9 @@ also gets coarser pieces, shadows that last for some pictures and less light to 
 
 A look with corners of its own may move them farther out than the model reaches: say so in
 `Model.reach`, or put 0 there and all of them are always drawn. `own_form(corners, pixels)` is
-such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. When it
-moves, give `own_going(corners)` in `Copies.went` too: corners that answer `gone_from(now, before)`, with what `more`
-held as `bones` in the picture before as `bones_before`. Without it, hair and leaves that move flicker. The number of an item in
+such a look, and `own_depth(corners)` in `Copies.depth` lets it throw shadows as it is bent. Things of the
+usual form that move, by new items or new corners, `render` sees by itself. For corners of your own that move, give `own_going(corners)` in `Copies.went` too: corners that answer `gone_from(now, before)`, with what `more`
+held as `bones` in the picture before as `bones_before`, and the items as `items_before`. Without it they flicker. The number of an item in
 such a look is its number among those that are drawn.
 
 ## What it does not do

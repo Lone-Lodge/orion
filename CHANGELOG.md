@@ -7,7 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
-  before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur and people do it too.
+  before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur,
+  people, crowds and figures from Blender do it too, and what has the usual form needs to say nothing.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
