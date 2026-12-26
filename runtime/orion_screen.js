@@ -761,8 +761,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
       const it = thing(id), light = it.format === LIGHT, row = Math.ceil(it.width * (light ? 8 : 4) / 256) * 256;
-      target = passTarget;
-      if (clear && !id) passBegin();
+      if (clear && it === thing(target)) passBegin();
       passEnd();
       const picture = it.kind === 2, size = picture ? row * it.height : Math.min(bytes, it.bytes);
       const copy = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
