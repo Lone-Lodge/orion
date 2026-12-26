@@ -28,6 +28,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `examples/grip` is a pad to try it all on.
 - **`window`** reads pads on Linux and Mac too, and DualSense and DualShock as they are on Windows. Fingers on a Windows screen
   come one by one. `turn` tells how a pad or a telephone is turned, and `steer` aims with it.
+- **`brawn` kit** - a person of 46 muscles a side in any pose of `motion`, whose muscles work out from the pose and from what is lifted
+  what they have to do. `examples/brawn` lifts, squats and runs, and `tools/brawn` lays the muscles under the skin of any body.
 - **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
   way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
