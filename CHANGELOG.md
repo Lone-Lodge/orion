@@ -6,6 +6,24 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
+  a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
+  has no room or cannot be read, `clearer`, `calm` and `size` are the player's. `add_font` takes the place of `with_fonts`.
+- **`widgets` orb** - a bag, a talk, meters, tasks, a compass, notices and a settings menu, each made from the game's data.
+  `examples/looks` shows one game's menus as stone, neon, a storybook and candy.
+- **`language` orb** - what a game says stands in files, one for each language, and changes while it runs: plurals and
+  gender, numbers, dates and the clock for 47 languages by Unicode's CLDR, the next language where a line is missing,
+  recordings and subtitles that follow, and `line_faults`, which finds what is missing before the player does. The unused
+  orb `words` is gone. `examples/menu` speaks seven languages.
+- **Text from right to left** - `typeface` orders lines with both directions by Unicode's rules and joins Arabic letters, and
+  `ui.mirrored` turns whole menus around. `add_letters` gives menus fonts to look in when the first one lacks a letter,
+  and Chinese and Japanese are broken where they may be. `tools/font_for.py` makes a font with just the letters a game uses.
+- **A film in another language** - `with_lines` in `film` changes the words and their lengths in the middle of a line.
+- **`grip` orb** - what the hands feel: `shake`, `glow` and `push_back` for DualSense, DualShock, Xbox pads and telephones, each
+  doing what it can. Also the touch pad, how a pad is turned, its battery, and what its buttons are called.
+  `examples/grip` is a pad to try it all on.
+- **`window`** reads pads on Linux and Mac too, and DualSense and DualShock as they are on Windows. Fingers on a Windows screen
+  come one by one. `turn` tells how a pad or a telephone is turned, and `steer` aims with it.
 - **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
   way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
@@ -47,6 +65,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **Zones and groups in `sound`** - a zone in the world has its own background, room and mix, with soft borders
+  (`hear_zones`), and groups make way for each other, as music does for speech (`make_way`).
+  `play_over` is heard from all of a place.
+- **Steps, blows, scraping and rolling sound as what they are made of** - `material_of("gravel")` takes the name of a
+  surface, and `footstep`, `knocked`, `dragged` and `rolling` hear both what moves and what it moves on. The new orb
+  **`clatter`** does it by itself from what happens in `physics`. `examples/outing` is a path to walk through it all.
+- **`tune` and `sound`** - recordings, grains, events, chance, sounds that follow other sounds, moving echoes, and parts of
+  one's own in the text.
+- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
+  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
+  by itself. `play(..., settings: made)` opens the window it asks for.
+- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
+- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
@@ -103,11 +134,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
   lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
   `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
-- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
-  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
-  by itself. `play(..., settings: made)` opens the window it asks for.
-- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
-- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it

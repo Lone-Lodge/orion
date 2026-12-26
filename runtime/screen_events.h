@@ -62,7 +62,13 @@ static void follow_turn(void) {
 static screen_event event_ring[EVENT_ROOM], event_now;
 static unsigned event_first, event_last;
 
+/* What was used last, for what shakes: a pad, a finger or the keys. */
+enum { BY_PAD, BY_FINGER, BY_KEYS };
+static int used_by;
+
 static screen_event *event_add(int kind, int key, int x, int y) {
+    if (kind == EV_FINGER_DOWN) used_by = BY_FINGER;
+    if (kind == EV_KEY_DOWN) used_by = key < KEY_SOUTH ? BY_KEYS : BY_PAD;
     /* Many small moves are one move. */
     screen_event *last = event_last != event_first ? &event_ring[(event_last - 1) % EVENT_ROOM] : NULL;
     if (last && kind == EV_MOUSE_MOVE && last->kind == kind) {
@@ -70,7 +76,7 @@ static screen_event *event_add(int kind, int key, int x, int y) {
         last->y = y;
         return last;
     }
-    if (last && kind == EV_LOOK && last->kind == kind) {
+    if (last && (kind == EV_LOOK || kind == EV_TURN) && last->kind == kind) {
         last->x += x;
         last->y += y;
         return last;
@@ -118,18 +124,12 @@ static __attribute__((unused)) void event_pads(unsigned now) {
     before = now;
 }
 
-/* How far the two sticks are pushed, left and right, a thousand all the way and up is more.
- * In the middle they are never quite still, so the first part of the way is nothing. */
+/* How far the two sticks are pushed, left and right, a thousand all the way and up is more. */
 static __attribute__((unused)) void event_sticks(const double at[4]) {
     static int before[4];
     int now[4];
     for (int i = 0; i < 4; i += 2) {
-        double x = at[i], y = at[i + 1], pushed = x * x + y * y, by = 0;
-        if (pushed > 0.15 * 0.15) {
-            double guess = 1;
-            for (int k = 0; k < 20; k++) guess = (guess + pushed / guess) / 2;
-            by = (guess < 1 ? (guess - 0.15) / 0.85 : 1) / guess;
-        }
+        double x = at[i], y = at[i + 1], by = stick_by(x, y);
         now[i] = (int)(x * by * 1000);
         now[i + 1] = (int)(y * by * 1000);
         if (now[i] != before[i] || now[i + 1] != before[i + 1]) event_add(EV_STICK, 1 + i / 2, now[i], now[i + 1]);

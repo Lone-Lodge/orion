@@ -22,11 +22,13 @@ loop e in s.events:
 **Events**: `key_down` `key_up` `text` `mouse_down` `mouse_up` `mouse_move` `wheel`
 `resize` `focus` `blur` `close` `command` `paste`, and
 - `finger_down` `finger_move` `finger_up`, where `key` is which finger, for several at once.
-  The first one is the mouse too. In pages; elsewhere a finger is only the mouse.
+  The first one is the mouse too. In pages, on Android and on Windows; elsewhere a finger is only the mouse.
 - `stick`, where `key` is `left` or `right`, and x to the right and y up from -1 to 1: how far
   that stick of a pad is pushed. It comes when that changes.
 - `look`, how the mouse was moved since, after `window_keep_mouse(true)`: it hides the mouse and
   keeps it there, for games where it turns the view.
+- `turn`, how a pad or a telephone was turned in the hand since, in radians to the right and up, after
+  `window_tells_turning(true)`: for aiming. From a DualSense or DualShock, and a telephone's own sensor.
 
 **The clipboard**: `copy_text(says)` puts a text there. When the person asks for what is there,
 with ctrl and V (cmd on a Mac), it comes as the event `paste` with the text in `key`. Ctrl and
@@ -51,8 +53,8 @@ the same fingers everywhere. What a key writes comes as `text`.
 **A pad's buttons** are keys too, so `held(s, "south")` works as `held(s, "w")` does. They are
 named after where they sit, whatever is printed on them: `south` `east` `west` `north` `l1` `r1`
 `l2` `r2` `back` `start` `l3` `r3` `dpad_up` `dpad_down` `dpad_left` `dpad_right`, and the left
-stick as `stick_up` `stick_down` `stick_left` `stick_right`. In a page, and on Windows for
-those that speak XInput; not yet on Linux and Mac. On Android the system's own.
+stick as `stick_up` `stick_down` `stick_left` `stick_right`, and `touch_pad` pressed down. What they
+feel, their light and their triggers are in [`grip`](../grip), which also says what works where.
 
 `is_key("space")` says whether there is one of that name.
 
@@ -61,5 +63,5 @@ The mouse has `mouse_left` `mouse_right` `mouse_middle` `mouse_back` `mouse_forw
 Without `gpu`: `window_open`, `window_loop(turn)`, `screen_now`, `window_title` and
 `window_close`. The orb [`steer`](../steer/README.md) makes one thing of keys, mouse, pad and fingers.
 
-The C is `runtime/window_win.c`, `window_x11.c`, `window_mac.m`, and `orion_screen.js` for
+The C is `runtime/pads.h`, `window_win.c`, `window_x11.c`, `window_mac.m`, and `orion_screen.js` for
 pages. Proven by `tools/screen_test.sh`.

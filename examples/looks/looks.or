@@ -1,0 +1,594 @@
+# looks - one game's menus in four looks. Everything on the screen is the same program; what
+# differs is a file each: stone.theme, neon.theme, story.theme and candy.theme.
+#
+#   orbit run looks.or           in a window
+#   orbit run looks.or -- read   what every screen says, as an AI reads it
+#   orbit run looks.or -- check  what cannot be read or has no room, in every look and language
+#   orbit web looks.or           for the page
+
+use gpu
+use math
+use shader
+use typeface
+use ui
+use widgets
+use window
+
+type Place: playing, in_bag, talking, choosing, in_settings, selling
+
+# Everything one can wish for. `choose` in `heed` has to answer all of them.
+type Wish: wear(number), open(Place), close, take(number), put_in(number), use_chosen, sell, spell(number), answer(number), feel(number), setting(number), turn_page
+
+type Game: place: Place, ui: Ui, field: list of Look, look: number, words: number, bag: list of maybe Item, worn: Item, chosen: number, page: number, settings: list of Setting, health: f32, magic: f32, wolf: f32, wolf_back: f32, ready: list of f32, oil: number, wolves: number, coins: number, talked: number, news: list of Notice, turn: f32, bitten: f32, stone: f32
+
+define main():
+    if length(arguments) > 0 and has(arguments, "read"):
+        seen = Screen{width: 1280, height: 800, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}
+        loop p in [playing, in_bag, talking, choosing, in_settings, selling]:
+            print_line("--- {p}")
+            print_line(read_out(whole_view(Game{..new_game(), place: p}, seen)))
+        return
+    if length(arguments) > 0 and has(arguments, "check"):
+        loop n in 0 until 4:
+            loop fault in faults_of(n): print_line(fault)
+        return
+    show("Looks", 1280, 800, (_s: Screen) -> Game: new_game(), frame)
+
+# --- The looks ---
+
+define theme_of(look_number: number) -> Theme:
+    choose look_number:
+        0 then embed "stone.theme" as Theme
+        1 then embed "neon.theme" as Theme
+        2 then embed "story.theme" as Theme
+        _ then embed "candy.theme" as Theme
+
+define dressed_ui() -> Ui:
+    edit ui = new_ui(theme: theme_of(0))
+    add_font(edit ui, "cinzel", load_font_blob(embed "cinzel.ttf"))
+    add_font(edit ui, "spectral", load_font_blob(embed "spectral.ttf"))
+    add_font(edit ui, "chakra", load_font_blob(embed "chakra.ttf"))
+    add_font(edit ui, "chakra_bold", load_font_blob(embed "chakra_bold.ttf"))
+    add_font(edit ui, "patrick_hand", load_font_blob(embed "patrick_hand.ttf"))
+    add_font(edit ui, "caveat_brush", load_font_blob(embed "caveat_brush.ttf"))
+    add_font(edit ui, "nunito", load_font_blob(embed "nunito.ttf"))
+    add_font(edit ui, "fredoka", load_font_blob(embed "fredoka.ttf"))
+    add_icons(edit ui, embed "phosphor.icons" as Icons)
+    ui
+
+# --- What the game knows ---
+
+define say(g: Game, swedish: text, english: text, german: text) -> text:
+    choose g.words:
+        0 then swedish
+        1 then english
+        _ then german
+
+define thing(name: text, icon: text, rank: number, sort: text, says: text, price: number, stats: list of Stat, count = 1) -> maybe Item:
+    some(Item{name: name, icon: icon, count: count, rank: rank, sort: sort, says: says, price: "{price}", stats: stats})
+
+define more(name: text, value: number) -> Stat:
+    Stat{name: name, value: value, lower: false}
+
+define less(name: text, value: number) -> Stat:
+    Stat{name: name, value: value, lower: true}
+
+# The words of the things follow the language, so they are made anew when it changes.
+define things_of(g: Game) -> list of maybe Item:
+    weapon = say(g, "Vapen", "Weapon", "Nahkampfwaffe")
+    armour = say(g, "Rustning", "Armour", "Rüstungsteil")
+    food = say(g, "Mat", "Food", "Lebensmittel")
+    drink = say(g, "Dryck", "Drink", "Zaubertrank")
+    harm = say(g, "Skada", "Damage", "Schadenswirkung")
+    weight = say(g, "Vikt", "Weight", "Gewicht")
+    guard = say(g, "Skydd", "Protection", "Rüstungsschutz")
+    [
+        thing(say(g, "Vargbane", "Wolfsbane", "Wolfsschlächter"), "sword", 4, weapon, say(g, "Smidd av en sten som föll från himlen.", "Forged from a stone that fell from the sky.", "Aus einem Stein geschmiedet, der vom Himmel gefallen ist."), 420, [more(harm, 34), less(weight, 6), more(say(g, "Eld", "Fire", "Feuerschaden"), 8)]),
+        thing(say(g, "Huggare", "Cleaver", "Holzfälleraxt"), "axe", 2, weapon, say(g, "Tung men ärlig.", "Heavy but honest.", "Schwer, aber ehrlich."), 90, [more(harm, 27), less(weight, 11)]),
+        thing(say(g, "Sköldvaktens sköld", "Guard's shield", "Schildwachenschild"), "shield-chevron", 3, armour, say(g, "Har stått emot värre än du.", "Has withstood worse than you.", "Hat schon Schlimmeres überstanden."), 260, [more(guard, 22), less(weight, 9)]),
+        thing(say(g, "Läkedryck", "Healing potion", "Heiltrank"), "flask", 1, drink, say(g, "Smakar hallon och järn.", "Tastes of raspberries and iron.", "Schmeckt nach Himbeeren und Eisen."), 25, [more(say(g, "Läker", "Heals", "Heilwirkung"), 40)], count: 3),
+        none,
+        thing(say(g, "Morot", "Carrot", "Karotte"), "carrot", 0, food, say(g, "Hästen gillar den mer än du.", "The horse likes it more than you do.", "Das Pferd mag sie lieber als du."), 2, [more(say(g, "Läker", "Heals", "Heilwirkung"), 5)], count: 12),
+        thing(say(g, "Solstenen", "The sunstone", "Der Sonnenstein"), "diamond", 5, say(g, "Kvarleva", "Relic", "Überbleibsel"), say(g, "Visar var solen står när molnen ligger på.", "Shows where the sun is behind the clouds.", "Zeigt den Stand der Sonne hinter den Wolken."), 2000, [more(say(g, "Tur", "Luck", "Glück"), 15)]),
+        thing(say(g, "Rostig nyckel", "Rusty key", "Rostiger Schlüssel"), "key", 0, say(g, "Till något", "For something", "Unbekannter Zweck"), say(g, "Någon letar säkert efter den.", "Somebody is surely looking for it.", "Bestimmt sucht sie jemand."), 1, []),
+        thing(say(g, "Vandrarkängor", "Walking boots", "Wanderstiefel"), "boot", 2, armour, say(g, "Torra fötter är halva äventyret.", "Dry feet are half the adventure.", "Trockene Füße sind das halbe Abenteuer."), 75, [more(guard, 4), less(weight, 2)]),
+        none,
+        thing(say(g, "Karta över norr", "Map of the north", "Karte des Nordens"), "map-trifold", 1, say(g, "Papper", "Paper", "Schriftstück"), say(g, "Någon har ritat en drake i hörnet.", "Somebody has drawn a dragon in the corner.", "Jemand hat einen Drachen in die Ecke gezeichnet."), 30, []),
+        thing(say(g, "Abborre", "Perch", "Flussbarsch"), "fish-simple", 0, food, say(g, "Fångad i morse.", "Caught this morning.", "Heute Morgen gefangen."), 6, [more(say(g, "Läker", "Heals", "Heilwirkung"), 10)], count: 2),
+        none,
+        thing(say(g, "Jaktkniv", "Hunting knife", "Jagdmesser"), "knife", 1, weapon, say(g, "Lätt och snabb.", "Light and quick.", "Leicht und schnell."), 20, [more(harm, 12), less(weight, 1)]),
+        none, none, none, none
+    ]
+
+define settings_of(g: Game) -> list of Setting:
+    look_group = say(g, "Utseende", "Look", "Erscheinungsbild")
+    read_group = say(g, "Läsbarhet", "Reading", "Barrierefreiheit")
+    t = g.ui.theme
+    [
+        Setting{name: "corner", says: say(g, "Hörn", "Corners", "Eckenradius"), hint: "", group: look_group, held: a_level(t.corner, 0, 32, 1)},
+        Setting{name: "gap", says: say(g, "Luft", "Room", "Zwischenraum"), hint: "", group: look_group, held: a_level(t.gap, 2, 24, 1)},
+        Setting{name: "text", says: say(g, "Text", "Letters", "Schriftgröße"), hint: "", group: look_group, held: a_level(t.text_size, 12, 24, 1)},
+        Setting{name: "quick", says: say(g, "Fart", "Speed", "Geschwindigkeit"), hint: "", group: look_group, held: a_level(t.quick, 4, 30, 1)},
+        Setting{name: "bounce", says: say(g, "Studs", "Bounce", "Federung"), hint: "", group: look_group, held: a_level(t.bounce, 0, 1, 0)},
+        Setting{name: "words", says: say(g, "Språk", "Language", "Sprache"), hint: say(g, "Tyska ord är långa. Allt flyttar på sig.", "German words are long. Everything makes room.", "Deutsche Wörter sind lang. Alles macht Platz."), group: read_group, held: one_of(["Svenska", "English", "Deutsch"], g.words)},
+        Setting{name: "size", says: say(g, "Storlek på allt", "Size of everything", "Größe aller Elemente"), hint: "", group: read_group, held: a_level(size_held(g), 0.7, 1.5, 0.1)},
+        Setting{name: "clear", says: say(g, "Tydligare", "Clearer", "Hoher Kontrast"), hint: say(g, "Starkare färger och inga mönster.", "Stronger colours and no patterns.", "Stärkere Farben und keine Muster."), group: read_group, held: a_switch(held_on(g, "clear"))},
+        Setting{name: "calm", says: say(g, "Mindre rörelse", "Less movement", "Bewegungen reduzieren"), hint: "", group: read_group, held: a_switch(g.ui.calm)}
+    ]
+
+define held_on(g: Game, name: text) -> truth:
+    loop s in g.settings:
+        if s.name is name:
+            choose s.held:
+                a_switch(on) then return on
+                _ then return false
+    false
+
+define size_held(g: Game) -> f32:
+    loop s in g.settings:
+        if s.name is "size":
+            choose s.held:
+                a_level(value, _low, _high, _step) then return value
+                _ then return 1
+    1
+
+define new_game() -> Game:
+    first = Game{place: playing, ui: dressed_ui(), field: [], look: 0, words: 0, bag: [], worn: Item{name: "", icon: "", count: 0, rank: 0, sort: "", says: "", price: "", stats: []}, chosen: 0, page: 0, settings: [], health: 0.8, magic: 0.9, wolf: 1, wolf_back: 0, ready: [0, 0, 0, 0], oil: 2, wolves: 0, coins: 130, talked: 0, news: [], turn: 0.3, bitten: 9, stone: 0}
+    speaks(first, 0)
+
+# The same game in another language.
+define speaks(it: Game, words: number) -> Game:
+    edit g = it
+    g.words = words
+    fresh = things_of(g)
+    # What has been moved stays where it is, by its icon.
+    g.bag = if length(g.bag) is 0 then fresh else (loop held in g.bag: collect renamed(held, fresh))
+    choose fresh[1]:
+        some(axe) then:
+            g.worn = axe
+        none then:
+            g.worn = g.worn
+    g.settings = settings_of(g)
+    g
+
+define renamed(held: maybe Item, fresh: list of maybe Item) -> maybe Item:
+    choose held:
+        none then none
+        some(item) then:
+            loop f in fresh:
+                choose f:
+                    some(other) then:
+                        if other.icon is item.icon: return some(Item{..other, count: item.count})
+                    none then continue
+            held
+
+# --- What is on the screen ---
+
+define look_names(g: Game) -> list of text:
+    [say(g, "Sten", "Stone", "Runenstein"), say(g, "Neon", "Neon", "Neonlicht"), say(g, "Saga", "Tale", "Märchenbuch"), say(g, "Godis", "Candy", "Süßigkeiten")]
+
+define whole_view(g: Game, s: Screen) -> Part<Wish>:
+    wide = s.width / (s.scale * g.ui.size)
+    narrow = wide < 760
+    low = s.height / (s.scale * g.ui.size) < 560
+    edit inside = hud(g, s, wide, narrow, low)
+    choose g.place:
+        playing then:
+            inside = inside
+        in_bag then:
+            inside = append(inside, bag_menu(g, wide))
+        talking then:
+            inside = append(inside, pinned(bottom, talk_box(g, wide), 24))
+        choosing then:
+            inside = append(inside, feelings(g))
+        in_settings then:
+            inside = append(inside, settings_menu(g))
+        selling then:
+            inside = append(inside, bag_menu(g, wide))
+            inside = append(inside, sure(say(g, "Sälja {chosen_name(g)}?", "Sell {chosen_name(g)}?", "{chosen_name(g)} verkaufen?"), say(g, "Det går inte att ångra.", "It cannot be undone.", "Das kann nicht rückgängig gemacht werden."), say(g, "Håll för att sälja", "Hold to sell", "Zum Verkaufen gedrückt halten"), sell, say(g, "Behåll", "Keep it", "Behalten"), open(in_bag), seconds: 0.9))
+    if g.place is playing or g.place is talking: inside = append(inside, pinned(top, panel([looks(g)], wide: min(wide - 24, 420)), 12))
+    screen(inside, keys: true)
+
+# In front of the game, and in the menus that hide it.
+define looks(g: Game) -> Part<Wish>:
+    tabs(look_names(g), g.look, wear(0))
+
+define hud(g: Game, s: Screen, wide: f32, narrow: truth, low: truth) -> list of Part<Wish>:
+    me = panel([
+        meter("heart", g.health, bad_tint, "health", says: "{to_whole(round(g.health * 100))}", wide: if narrow then 120 else 190),
+        meter("lightning", g.magic, accent_tint, "magic", says: "{to_whole(round(g.magic * 100))}", wide: if narrow then 120 else 190)
+    ])
+    fast = [
+        ability(g, 0, say(g, "Hugg", "Strike", "Schwerthieb"), "sword", "1", "west"),
+        ability(g, 1, say(g, "Eldklot", "Fireball", "Feuerball"), "fire", "2", "l1"),
+        ability(g, 2, say(g, "Frost", "Frost", "Frosthauch"), "snowflake", "3", "r1"),
+        ability(g, 3, say(g, "Läkedryck", "Healing potion", "Heiltrank"), "flask", "4", "l2")
+    ]
+    doors = [
+        tip(keyed(card([icon("backpack", 28)], open(in_bag)), "i", "north"), say(g, "Ryggsäck", "Bag", "Rucksack")),
+        tip(keyed(card([icon("chat-circle-dots", 28)], open(choosing)), "q", "l3"), say(g, "Känslor", "Feelings", "Gefühlsausdrücke")),
+        tip(keyed(card([icon("gear", 28)], open(in_settings)), "o", "back"), say(g, "Inställningar", "Settings", "Einstellungen"))
+    ]
+    tasks = [
+        Task{says: say(g, "Hitta olja till fyren", "Find oil for the lighthouse", "Finde Lampenöl für den Leuchtturm"), count: g.oil, all: 5},
+        Task{says: say(g, "Jaga bort vargarna", "Chase away the wolves", "Vertreibe die umherstreifenden Wölfe"), count: g.wolves, all: 3},
+        Task{says: say(g, "Prata med Rut", "Talk to Rut", "Sprich mit Rut"), count: min(1, g.talked), all: 1}
+    ]
+    order = keep(tasks, (t: Task) -> truth: t.count < t.all) + keep(tasks, (t: Task) -> truth: t.count >= t.all)
+    rut = rut_at(s)
+    wolf = wolf_at(s)
+    edit out: list of Part<Wish> = []
+    if g.place is not talking and g.place is not in_bag: out = append(out, over(rut.x, rut.y, prompt(say(g, "Prata med Rut", "Talk to Rut", "Mit Rut sprechen"), open(talking), "e", "south")))
+    if g.wolf > 0: out = append(out, over(wolf.x, wolf.y, nameplate(say(g, "Gråben", "Greyleg", "Graubein"), g.wolf, bad_tint)))
+    out = append(out, pinned(top_left, column((if narrow or low then [gap(72)] else []) + [me, notices(g.news, s.time, wide: min(280, wide - 32))])))
+    if not narrow and not low:
+        out = append(out, pinned(top, column([gap(94), compass(g.turn, [Landmark{icon: "star", turn: 0.9, tint: accent_tint}, Landmark{icon: "skull", turn: 5.9, tint: bad_tint}], [say(g, "N", "N", "N"), say(g, "Ö", "E", "O"), "S", say(g, "V", "W", "W")])]), 0))
+    if not narrow: out = append(out, pinned(top_right, task_list(say(g, "Fyren på Stormön", "The lighthouse", "Der Leuchtturm auf der Sturminsel"), order)))
+    if g.place is not talking:
+        out = append(out, if narrow then pinned(bottom, panel([row(fast), row(doors)]), 10) else pinned(bottom, panel([row(fast)])))
+        if not narrow: out = append(out, pinned(bottom_right, panel([row(doors)])))
+    out
+
+define ability(g: Game, n: number, name: text, picture: text, key: text, pad: text) -> Part<Wish>:
+    left = g.ready[n]
+    ability_slot(picture, spell(n), key, pad, left: left / waits(n), says: "{to_whole(ceil(left))}", name: name)
+
+# How long each takes to get ready.
+define waits(n: number) -> f32:
+    [0.8, 5, 8, 12][n]
+
+define chosen_name(g: Game) -> text:
+    choose g.bag[g.chosen]:
+        some(item) then item.name
+        none then ""
+
+define bag_menu(g: Game, wide: f32) -> Part<Wish>:
+    sorts = [say(g, "Allt", "All", "Alles"), say(g, "Vapen", "Weapon", "Nahkampfwaffe"), say(g, "Mat", "Food", "Lebensmittel")]
+    # One tab is places to drag between, the others are lists.
+    grid_or_list: Part<Wish> = if g.page is 0 then bag(g.bag, g.chosen, (i: number) -> Wish: take(i), (i: number) -> Wish: put_in(i), size: 68) else column(rows_of_sort(g, sorts[g.page]))
+    beside_it: list of Part<Wish> = choose g.bag[g.chosen]:
+        some(item) then:
+            [broad(item_card(item, worn: if item.sort is g.worn.sort then some(g.worn) else none, below: [side_by_side(110, uses_of(g, item) + [button(say(g, "Sälj", "Sell", "Verkaufen"), open(selling))])], wide: 270), 270)]
+        none then []
+    menu([
+        looks(g),
+        row([grow(title(say(g, "Ryggsäck", "Bag", "Rucksack"))), toned(icon("coins", 22), accent_tint), words("{g.coins}"), small(button(say(g, "Stäng", "Close", "Schließen"), close))]),
+        tabs(sorts, g.page, turn_page),
+        row([grow(grid_or_list, least: 230)] + beside_it, gap: 16)
+    ], back: [close], wide: min(wide - 16, 800))
+
+define uses_of(g: Game, item: Item) -> list of Part<Wish>:
+    choose item.icon:
+        "flask" then [button(say(g, "Drick", "Drink", "Austrinken"), use_chosen, main: true)]
+        "carrot" then [button(say(g, "Ät", "Eat", "Aufessen"), use_chosen, main: true)]
+        "fish-simple" then [button(say(g, "Ät", "Eat", "Aufessen"), use_chosen, main: true)]
+        _ then []
+
+define rows_of_sort(g: Game, sort: text) -> list of Part<Wish>:
+    edit out: list of Part<Wish> = []
+    loop i, held in g.bag:
+        choose held:
+            some(item) then:
+                if item.sort is sort: out = append(out, arriving(item_row(item, take(i), on: i is g.chosen), "row {item.icon}", later: length(out) * 0.05))
+            none then continue
+    out
+
+define talk_box(g: Game, wide: f32) -> Part<Wish>:
+    said = [
+        say(g, "Fyren har varit släckt i tre nätter. Har du sett vad som simmar där ute när det är mörkt?", "The lighthouse has been dark for three nights. Have you seen what swims out there?", "Der Leuchtturm ist seit drei Nächten dunkel. Hast du gesehen, was dort draußen in der Finsternis herumschwimmt?"),
+        say(g, "Ögon. Fler än jag kan räkna. Ta oljan här, och skynda dig före kvällen.", "Eyes. More than I can count. Take this oil, and be quick before evening.", "Augen. Mehr, als ich zählen kann. Nimm dieses Öl und beeile dich, bevor es Abend wird."),
+        say(g, "Då ses vi vid fyren, om du inte tar vägen genom skogen.", "See you at the lighthouse, unless you go through the forest.", "Dann sehen wir uns am Leuchtturm, sofern du nicht den Weg durch den Wald nimmst.")
+    ]
+    n = min(2, g.talked)
+    answers = [
+        button(if n is 0 then say(g, "Vad är det som simmar?", "What is it that swims?", "Was schwimmt denn dort herum?") else say(g, "Tack. Jag går nu.", "Thank you. I am off.", "Vielen Dank. Ich mache mich auf den Weg."), answer(1), main: true),
+        button(say(g, "Inte mitt problem", "Not my problem", "Das ist nicht mein Problem"), answer(0))
+    ]
+    talk("Rut", said[n], [side_by_side(220, answers)], face: "leaf", wide: min(wide - 24, 680))
+
+define feelings(g: Game) -> Part<Wish>:
+    names = [say(g, "Heja!", "Cheer!", "Anfeuern!"), say(g, "Akta!", "Look out!", "Vorsicht!"), say(g, "Sov", "Sleep", "Schlafen"), say(g, "Hjärta", "Heart", "Herzchen"), say(g, "Titta", "Look", "Schau mal"), say(g, "Eld här", "Fire here", "Lagerfeuer hier")]
+    pictures = ["star", "warning", "moon", "heart", "eye", "campfire"]
+    round_menu(loop i, name in names: collect tip(card([icon(pictures[i], 38)], feel(i)), name), back: [close])
+
+define settings_menu(g: Game) -> Part<Wish>:
+    menu([
+        looks(g),
+        title(say(g, "Inställningar", "Settings", "Einstellungen")),
+        settings_form(g.settings, (i: number) -> Wish: setting(i)),
+        button(say(g, "Klar", "Done", "Fertigstellen"), close, main: true)
+    ], back: [close], wide: 460)
+
+# --- What happens ---
+
+define tell_of(edit g: Game, now: f32, picture: text, name: text, says: text, tint: Tint):
+    g.news = append(part(g.news, max(0, length(g.news) - 5), length(g.news)), Notice{icon: picture, title: name, says: says, tint: tint, at: now})
+
+define take_theme(edit g: Game):
+    base = theme_of(g.look)
+    g.ui.theme = if held_on(g, "clear") then clearer(base) else base
+
+define heed(edit g: Game, did: Did<Wish>, now: f32):
+    choose did.what:
+        wear(_n) then:
+            g.look = did.pick
+            take_theme(edit g)
+            g.settings = settings_of(g)
+        open(where) then:
+            g.place = where
+        close then:
+            g.place = playing
+        take(i) then:
+            g.chosen = i
+        put_in(to) then:
+            loop what in did.carried:
+                choose what:
+                    take(from) then:
+                        held = g.bag[from]
+                        g.bag[from] = g.bag[to]
+                        g.bag[to] = held
+                        g.chosen = to
+                    _ then continue
+        use_chosen then eat(edit g, now)
+        sell then:
+            choose g.bag[g.chosen]:
+                some(item) then:
+                    g.coins += item.price as number
+                    tell_of(edit g, now, "coins", say(g, "Sålt", "Sold", "Verkauft"), "{item.name}, {item.price}", accent_tint)
+                    g.bag[g.chosen] = none
+                none then:
+                    g.chosen = g.chosen
+            g.place = in_bag
+        spell(n) then cast(edit g, n, now)
+        answer(n) then:
+            if n is 1 and g.talked is 0:
+                g.oil += 1
+                tell_of(edit g, now, "drop", say(g, "Olja", "Oil", "Lampenöl"), say(g, "En kanna från Rut", "A jug from Rut", "Eine Kanne von Rut"), good_tint)
+            if n is 0 or g.talked > 0: g.place = playing
+            g.talked += 1
+        feel(n) then:
+            g.place = playing
+            tell_of(edit g, now, ["star", "warning", "moon", "heart", "eye", "campfire"][n], did.name, "", accent_tint)
+            g.news[length(g.news) - 1] = Notice{..g.news[length(g.news) - 1], title: say(g, "Du visar hur du känner", "You show how you feel", "Du zeigst deine Gefühle")}
+        setting(i) then:
+            g.settings[i] = setting_after(g.settings[i], did)
+            choose_setting(edit g, g.settings[i])
+        turn_page then:
+            g.page = did.pick
+
+define choose_setting(edit g: Game, s: Setting):
+    choose s.held:
+        a_level(value, _low, _high, _step) then:
+            choose s.name:
+                "corner" then:
+                    g.ui.theme.corner = value
+                    g.ui.theme.control_corner = value * 0.6
+                "gap" then:
+                    g.ui.theme.gap = value
+                    g.ui.theme.pad = value * 1.6
+                "text" then:
+                    g.ui.theme.text_size = value
+                "quick" then:
+                    g.ui.theme.quick = value
+                "bounce" then:
+                    g.ui.theme.bounce = value
+                _ then return
+        a_switch(on) then:
+            if s.name is "calm": g.ui.calm = on
+            else: take_theme(edit g)
+        one_of(_names, pick) then:
+            kept_clear = g.settings
+            g = speaks(g, pick)
+            # The words are new, and what was chosen is as it was.
+            loop i in 0 until length(g.settings): g.settings[i] = if kept_clear[i].name is "words" then g.settings[i] else Setting{..g.settings[i], held: kept_clear[i].held}
+        a_text_of(_written) then return
+
+define eat(edit g: Game, now: f32):
+    choose g.bag[g.chosen]:
+        some(item) then:
+            g.health = min(1, g.health + item.stats[0].value / 100)
+            tell_of(edit g, now, item.icon, item.name, "+{item.stats[0].value}", good_tint)
+            g.bag[g.chosen] = if item.count > 1 then some(Item{..item, count: item.count - 1}) else none
+        none then return
+
+define cast(edit g: Game, n: number, now: f32):
+    if g.ready[n] > 0: return
+    if n is 3:
+        g.health = min(1, g.health + 0.4)
+        g.ready[n] = waits(n)
+        return
+    cost: f32 = [0, 0.3, 0.2][n]
+    if g.magic < cost or g.wolf <= 0: return
+    g.ready[n] = waits(n)
+    g.magic -= cost
+    g.wolf = max(0, g.wolf - [0.22, 0.45, 0.3][n])
+    g.bitten = 0
+    if g.wolf > 0:
+        # It bites back.
+        g.health = max(0.06, g.health - 0.09)
+        return
+    g.wolves += 1
+    g.wolf_back = 2.5
+    tell_of(edit g, now, "skull", say(g, "Gråben flydde", "Greyleg fled", "Graubein ist geflohen"), say(g, "{g.wolves} av 3", "{g.wolves} of 3", "{g.wolves} von 3"), good_tint)
+    if g.wolves is 3: tell_of(edit g, now, "star", say(g, "Uppdrag klart", "Task done", "Aufgabe abgeschlossen"), say(g, "Skogen är tyst igen.", "The forest is quiet again.", "Der Wald ist wieder still."), accent_tint)
+
+define frame(it: Game, s: Screen) -> Game:
+    edit g = it
+    if length(g.field) is 0: g.field = [look(shader_of(whole), shader_of(paint_field))]
+    # On a small window everything gets a little smaller.
+    g.ui.size = size_held(g) * max(0.8, min(1, min(s.width / s.scale / 400, s.height / s.scale / 600)))
+    step = min(s.step, 0.1)
+    loop did in ask(edit g.ui, s, whole_view(g, s)): heed(edit g, did, s.time)
+    mine = rest_of(g.ui, s)
+    if held(mine, "left") or held(mine, "a"): g.turn -= step
+    if held(mine, "right") or held(mine, "d"): g.turn += step
+    loop i in 0 until 4: g.ready[i] = max(0, g.ready[i] - step)
+    g.magic = min(1, g.magic + step * 0.03)
+    g.bitten += step
+    if g.wolf <= 0:
+        g.wolf_back -= step
+        if g.wolf_back <= 0: g.wolf = 1
+    draw_field(g, s)
+    draw_ui(edit g.ui, s)
+    g
+
+# --- The place behind it ---
+
+# Colours of the sky, the hills and what glows, and how it is drawn: 0 soft, 1 as a net of
+# lines, 2 as cut paper, 3 as round toys.
+type Air: high: Vec4, low: Vec4, far: Vec4, near: Vec4, glow: Vec4, wide: f32, time: f32, turn: f32, how: f32, wolf: f32, bitten: f32, tall: f32
+
+type Spot: at: Vec4, uv: Vec2
+
+define air_of(look_number: number) -> Air:
+    empty = Air{high: vec4(0.05, 0.07, 0.11, 1), low: vec4(0.62, 0.42, 0.28, 1), far: vec4(0.25, 0.23, 0.26, 1), near: vec4(0.05, 0.055, 0.06, 1), glow: vec4(1, 0.72, 0.4, 1), wide: 1, time: 0, turn: 0, how: 0, wolf: 0, bitten: 0, tall: 1}
+    choose look_number:
+        0 then empty
+        1 then Air{..empty, high: vec4(0.01, 0.01, 0.05, 1), low: vec4(0.28, 0.05, 0.38, 1), far: vec4(0.05, 0.05, 0.18, 1), near: vec4(0.01, 0.02, 0.06, 1), glow: vec4(1, 0.25, 0.65, 1), how: 1}
+        2 then Air{..empty, high: vec4(0.5, 0.68, 0.68, 1), low: vec4(0.96, 0.86, 0.66, 1), far: vec4(0.55, 0.65, 0.52, 1), near: vec4(0.24, 0.35, 0.25, 1), glow: vec4(0.95, 0.5, 0.25, 1), how: 2}
+        _ then Air{..empty, high: vec4(0.45, 0.72, 1, 1), low: vec4(1, 0.82, 0.93, 1), far: vec4(0.62, 0.85, 0.78, 1), near: vec4(0.35, 0.72, 0.5, 1), glow: vec4(1, 0.95, 0.6, 1), how: 3}
+
+# Where they stand, in parts of half the height from the middle, as the shader has it.
+define rut_x(wide: f32) -> f32: 0 - min(0.62, wide * 0.42)
+
+define wolf_x(wide: f32) -> f32: min(0.6, wide * 0.45)
+
+feet = -0.42
+
+define rut_at(s: Screen) -> Vec2:
+    wide = s.width / max(1, s.height)
+    vec2((rut_x(wide) + wide) * s.height / 2, (1 - feet - 0.5) * s.height / 2)
+
+define wolf_at(s: Screen) -> Vec2:
+    wide = s.width / max(1, s.height)
+    vec2((wolf_x(wide) + wide) * s.height / 2, (1 - feet - 0.36) * s.height / 2)
+
+define draw_field(g: Game, s: Screen):
+    air = Air{..air_of(g.look), wide: s.width / max(1, s.height), time: if g.ui.calm then 3 else s.time, turn: g.turn, wolf: g.wolf, bitten: g.bitten, tall: s.height}
+    draw(g.field[0], 3, 1, [one(air)])
+
+define whole(corner: number, _item: number) -> Spot:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Spot{at: vec4(x, y, 0, 1), uv: vec2(x, y)}
+
+define chance(x: f32) -> f32:
+    a = sin(x * 127.1) * 437.58
+    a - floor(a)
+
+define hill(x: f32) -> f32:
+    k = floor(x)
+    f = x - k
+    u = f * f * (3 - 2 * f)
+    chance(k) * (1 - u) + chance(k + 1) * u
+
+define mixed_colour(a: Vec4, b: Vec4, k: f32) -> Vec4:
+    add4(scale4(a, 1 - k), scale4(b, k))
+
+define soft(from: f32, to: f32, x: f32) -> f32:
+    t = max(0, min(1, (x - from) / (to - from)))
+    t * t * (3 - 2 * t)
+
+# How far outside a line with round ends something is.
+define limb(p: Vec2, a: Vec2, b: Vec2, thick: f32) -> f32:
+    way = sub2(b, a)
+    from = sub2(p, a)
+    k = max(0, min(1, dot2(from, way) / dot2(way, way)))
+    distance2(from, scale2(way, k)) - thick
+
+define ridge_colour(c0: Vec4, p: Vec2, air: Air, n: f32) -> Vec4:
+    # Nearer ridges are lower, darker and move more when one turns.
+    speed = 0.25 + n * 0.45
+    x = p.x + air.turn * speed + n * 17
+    size = 2.2 - n * 0.2
+    rough = if air.how < 0.5 then hill(x * 9) * 0.05 + hill(x * 23) * 0.02 else if air.how > 2.5 then abs(sin(x * 4)) * 0.06 else 0
+    high = 0.22 - n * 0.2 + (hill(x * size) - 0.5) * (0.5 - n * 0.07) + rough
+    ink = mixed_colour(air.far, air.near, n / 3)
+    shade = if air.how > 1.5 then 0 else soft(0, 0.5, high - p.y) * 0.4
+    body = scale4(ink, 1 - shade)
+    edge = 1.5 / air.tall * 2
+    edit c = mixed_colour(c0, body, soft(edge, 0 - edge, p.y - high))
+    if air.how > 0.5 and air.how < 1.5: c = add4(c, scale4(air.glow, soft(0.012, 0, abs(p.y - high)) * (0.25 + n * 0.15)))
+    if air.how > 1.5 and air.how < 2.5: c = mixed_colour(c, vec4(0.2, 0.15, 0.1, 1), soft(0.007, 0.003, abs(p.y - high)) * 0.8)
+    if air.how < 0.5: c = mixed_colour(c, air.low, soft(0.35, 0, abs(p.y - high + 0.2)) * 0.28 * (1 - n / 3.2))
+    c
+
+define figure(c0: Vec4, far: f32, ink: Vec4, air: Air) -> Vec4:
+    edge = 2 / air.tall
+    edit c = mixed_colour(c0, ink, soft(edge, 0 - edge, far))
+    if air.how > 0.5 and air.how < 1.5: c = add4(c, scale4(vec4(0.2, 0.9, 1, 1), soft(0.01, 0, abs(far))))
+    if air.how > 1.5: c = mixed_colour(c, vec4(0.2, 0.13, 0.12, 1), soft(0.007, 0.003, abs(far)) * (if air.how > 2.5 then 0.35 else 0.9))
+    c
+
+define paint_field(s: Spot, air: Air) -> Vec4:
+    p = vec2(s.uv.x * air.wide, s.uv.y)
+    up = soft(-0.2, 1, p.y)
+    edit c = mixed_colour(air.low, air.high, up)
+    sun = vec2(0.25 - air.turn * 0.12, 0.34)
+    near_sun = distance2(p, sun)
+    size = if air.how > 0.5 then 0.24 else 0.1
+    # The neon sun is cut in stripes.
+    cut = if air.how > 0.5 and air.how < 1.5 and p.y < sun.y then soft(0.3, 0.36, (p.y * 22 + 90) - floor(p.y * 22 + 90)) else 1
+    c = mixed_colour(c, air.glow, soft(size, size - 4 / air.tall, near_sun) * cut)
+    c = add4(c, scale4(air.glow, exp(0 - near_sun * 3.2) * (if air.how > 1.5 then 0.1 else 0.35)))
+    if air.how > 1.5:
+        loop k in 0 until 4:
+            drift = (k * 1.3 + air.time * 0.02) / 2.6
+            x = (drift - floor(drift) - 0.5) * (air.wide * 2 + 1.4)
+            y = 0.52 + chance(k + 3) * 0.3
+            puff = min(min(distance2(p, vec2(x, y)) - 0.09, distance2(p, vec2(x + 0.1, y - 0.02)) - 0.07), distance2(p, vec2(x - 0.11, y - 0.025)) - 0.06)
+            c = mixed_colour(c, vec4(1, 1, 1, 1), soft(0.004, -0.004, puff) * 0.85)
+    loop n in 0 until 3: c = ridge_colour(c, p, air, n)
+    # The ground they stand on.
+    ground = feet + 0.03 * sin(p.x * 3 + 1)
+    c = mixed_colour(c, scale4(air.near, if air.how > 1.5 then 1.12 else 0.75), soft(0.003, -0.003, p.y - ground))
+    if air.how > 0.5 and air.how < 1.5 and p.y < ground:
+        deep = 0.35 / (ground - p.y + 0.04)
+        ax = p.x * deep * 3 + air.turn * 6
+        ay = deep * 5 + air.time * 0.4
+        line = max(soft(0.06, 0, abs(ax - floor(ax) - 0.5) - 0.0), soft(0.09, 0, abs(ay - floor(ay) - 0.5)))
+        c = add4(c, scale4(air.glow, line * 0.5 * soft(0, 0.3, ground - p.y)))
+    # Rut with her staff and lantern.
+    r = vec2(p.x - rut_x(air.wide), p.y - feet)
+    breath = sin(air.time * 1.6) * 0.004
+    cloak = max(abs(r.x) - 0.105 + r.y * 0.27, max(r.y - 0.27 - breath, 0 - r.y - 0.02))
+    body_ink = if air.how > 1.5 then vec4(0.7, 0.25, 0.2, 1) else vec4(0.03, 0.03, 0.04, 1)
+    skin = if air.how > 1.5 then vec4(0.97, 0.8, 0.66, 1) else vec4(0.05, 0.05, 0.06, 1)
+    c = figure(c, limb(r, vec2(0.13, -0.02), vec2(0.13, 0.38), 0.006), body_ink, air)
+    c = figure(c, distance2(r, vec2(0, 0.31 + breath)) - 0.055, skin, air)
+    c = figure(c, cloak, body_ink, air)
+    c = figure(c, limb(r, vec2(0.03, 0.2), vec2(0.13, 0.2), 0.014), body_ink, air)
+    lamp = distance2(r, vec2(0.13, 0.36))
+    c = mixed_colour(c, vec4(1, 0.9, 0.6, 1), soft(0.026, 0.02, lamp))
+    c = add4(c, scale4(vec4(1, 0.7, 0.3, 1), exp(0 - lamp * 9) * (0.4 + 0.04 * sin(air.time * 9))))
+    # The wolf, that jumps when it is hit and is gone when it has no more strength.
+    jump = exp(0 - air.bitten * 5) * 0.07
+    gone = if air.wolf > 0 then 0 else 1
+    w = vec2(p.x - wolf_x(air.wide) - jump - gone * 9, p.y - feet - jump * 0.6)
+    tail = sin(air.time * 3) * 0.015
+    legs = min(min(limb(w, vec2(-0.1, 0.1), vec2(-0.115, -0.01), 0.014), limb(w, vec2(-0.07, 0.1), vec2(-0.06, -0.01), 0.014)), min(limb(w, vec2(0.1, 0.1), vec2(0.12, -0.01), 0.015), limb(w, vec2(0.075, 0.1), vec2(0.07, -0.01), 0.014)))
+    trunk = min(limb(w, vec2(-0.09, 0.135), vec2(0.09, 0.12), 0.042), limb(w, vec2(0.12, 0.14), vec2(0.2, 0.09 + tail), 0.017))
+    head = min(limb(w, vec2(-0.12, 0.16), vec2(-0.165, 0.185), 0.036), limb(w, vec2(-0.17, 0.18), vec2(-0.215, 0.165), 0.017))
+    ears = min(limb(w, vec2(-0.15, 0.2), vec2(-0.147, 0.235), 0.01), limb(w, vec2(-0.17, 0.2), vec2(-0.175, 0.232), 0.01))
+    wolf_ink = if air.how > 1.5 then vec4(0.42, 0.42, 0.5, 1) else vec4(0.02, 0.02, 0.03, 1)
+    c = figure(c, min(min(legs, trunk), min(head, ears)), wolf_ink, air)
+    c = mixed_colour(c, if air.how > 1.5 then vec4(0.1, 0.05, 0.1, 1) else vec4(1, 0.75, 0.2, 1), soft(0.008, 0.005, distance2(w, vec2(-0.167, 0.192))))
+    # Darker at the edges, where the game is not.
+    dim = 1 - 0.2 * dot2(s.uv, s.uv) * (if air.how > 1.5 then 0.3 else 1)
+    vec4(c.x * dim, c.y * dim, c.z * dim, 1)
+
+# --- Is it good? ---
+
+# Every look can be read, and every screen has room for its words in every language, on a
+# telephone and on a wide window.
+define faults_of(look_number: number) -> list of text:
+    edit out = theme_faults(theme_of(look_number))
+    loop wide in [390, 1280, 2560]:
+        loop words in 0 until 3:
+            edit g = speaks(Game{..new_game(), look: look_number}, words)
+            take_theme(edit g)
+            loop p in [playing, in_bag, talking, choosing, in_settings, selling]:
+                s = Screen{width: wide, height: 800, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
+                _ = ask(edit g.ui, s, whole_view(Game{..g, place: p}, s))
+                loop t in cut_short(g.ui): out = append(out, "look {look_number}, {wide} wide, {p}: `{t}` is cut short")
+    out

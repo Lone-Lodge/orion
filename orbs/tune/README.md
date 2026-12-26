@@ -50,8 +50,11 @@ swap_sound(edit s, id, changed.music)    # another text, from the same beat and 
 | `tempo` `bar` | beats a minute (dials may be in it) and beats in a bar: 120 and 4 |
 | `scale` `chords` `step` `octave` `voices` | for all parts, and any part may say its own |
 | `dial speed = 10 in 0 to 40` | what `set_dial` turns; from 0 to 1 if nothing is said |
+| `event knock` | what the game says once, with `tell`: `told(knock, rise, fall)` swells when it does |
+| `take motor = "motor.ogg"` | a recording, by its name. The game hands it over |
 | `name = ...` | anything, to be used by its name |
 | `sound name:` | what the game plays with `sound_in`. One that says `pitch`, `pluck` or `hold` is an instrument for parts |
+| `sound zap(high, long):` | a part of your own, used as `zap(300, 0.2)` |
 | `part name:` | a voice with `notes` |
 | `mix:` | what is heard, when it is not simply all parts together |
 
@@ -84,16 +87,39 @@ is played.
 |---|---|
 | in a part | `pitch`, `pluck(rise, fall)` as a harp, `hold(rise, fall)` as an organ |
 | where it comes from | `tone(pitch)` `saw(pitch)` `square(pitch)` `noise(seed)` `drops(seed, times a second)` `drift(seed, times a second)` |
-| once, and again and again | `swell(rise, fall)` `beat(seconds, rise, fall)` |
+| once, and again and again | `swell(rise, fall)` `beat(seconds, rise, fall)` `told(event, rise, fall)` |
+| at chance, new each time it is played | `vary(low, high)` `one_of(sound, sound, ...)` |
+| recordings | `play(take, speed)` `loop(take, speed)` `grains(take, place, speed, seconds, spread)` |
 | let through | `low_pass(sound, pitch)` `high_pass(sound, pitch)` `band_pass(sound, pitch, narrow)` |
 | that ring | `string(sound, pitch, seconds, soft)` `ring(sound, pitch, seconds)` |
 | done to it | `echo(sound, seconds, keeps)` `later(sound, seconds)` `driven(sound, much)` |
-| steered | `fade(sound, from, upto)` is 0 to 1; `smooth(sound, seconds)`; `each_beats(sound, beats)` waits for the beat |
+| steered | `fade(sound, from, upto)` is 0 to 1; `smooth(sound, seconds)`; `strength(sound, rise, fall)` is how strong it is; `each_beats(sound, beats)` waits for the beat |
 | where | `aside(sound, where)` from -1 to 1, `sides(left, right)` |
-| things | `struck(wood, long, wide, thick, speed)` `rubble(stone, large, many, seconds)` of stone, wood, metal, glass or earth |
+| things | `struck(wood, long, wide, thick, speed)` `rubble(stone, large, many, seconds)` `footstep(gravel, hard)` of all that `material_of` in `sound` knows |
+
+The seconds of `echo` and `later` may move, up to a second.
 
 `fade(danger, 0.3, 0.6)` lets a drum in when the danger is there, and
 `each_beats(danger, 4)` first at the next bar.
+
+## Recordings and events
+
+```
+take motor = "motor.ogg"
+dial speed = 0
+event horn
+
+mix:
+    grains(motor, speed, 1 + speed * 0.2, 0.08, 0.01) + saw(vary(190, 200)) * told(horn, 0.05, 0.9)
+```
+
+```orion
+_ = takes_in(source)                                                    # the files it asks for
+read_tune(source, [Take{name: "motor.ogg", sound: recording_in(bytes)}])
+tell(edit s, id, "horn")
+```
+
+The text never opens a file: it names one, and the game chooses what to hand over.
 
 ## Changing a text
 
