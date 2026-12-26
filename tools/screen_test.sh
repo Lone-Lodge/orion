@@ -118,11 +118,15 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window aside; do
+    for name in card render vfx glb cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass window aside refused; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
+    # Both are named, and all else goes on.
+    [ "$(grep -c "driver refuses the shader \`never \(made\|seen\)\`" "$work/refused.page.txt")" -ge 2 ] || { echo "  page, refused: FAIL the shaders are not named"; fail=1; }
+    grep -v "driver refuses the shader" "$work/refused.page.txt" > "$work/refused_after.txt"
+    judge "page, refused" "$work/refused_after.txt" "refused: gone on"
     judge "page, card" "$work/card.page.txt" "can grow"
     judge "page, render" "$work/render.page.txt" "render: drawn"
     judge "page, vfx" "$work/vfx.page.txt" "vfx: flown"
