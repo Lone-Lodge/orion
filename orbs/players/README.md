@@ -18,6 +18,8 @@ define stepped(before: Game, moves: list of Move<Hand>) -> Game:
 edit t = host_game("harbour 1", new_game(), still)       # or join_game with the same
 edit w = open_wire(4200)                                 # or wire_to("192.168.1.20:4200")
 
+# or edit m = invite(4200), and a friend anywhere comes by its code: see orbs/meet
+
 # each turn of the program's loop
 carry(edit w, edit t)
 play_on(edit t, s.step, hand_now(s), stepped)
@@ -34,6 +36,8 @@ draw(t.now)
 - **Nobody waits for the slowest.** The host settles a step when all are heard, or after
   `patience` steps, 12, and then the guess stands. Who has a bad line loses some of their own
   presses, and nobody else notices.
+- **A stranger gets nothing sent.** Anybody can put another's address on a letter, so the host
+  sends no world to a place before somebody there has answered it.
 - **One can come and go at any time.** Who comes gets the world as it is. Who is not heard
   for five seconds is let go, and comes in again by itself when the line is mended.
 - **It is checked.** Every other second each makes a number of its whole world. One whose
@@ -63,6 +67,8 @@ a wire that takes few or small letters.
 - **A hand is something a stranger says.** It can be any number, also one that is none, so
   hold it within bounds before it is used. That is also all a cheat can do: nobody can say
   where they are or what they have hit.
+- **So is the world, for who joins**: it is what the host sent. A step that must not stop asks
+  whether a seat or an `Id` in it is there.
 - **A sound or a splash** that a step asks for may be asked for again, or turn out never to
   have been. Put it in the world, and play what has become older than `settled`.
 
