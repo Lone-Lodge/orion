@@ -39,6 +39,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `want` in `assets` or for `stream`, alike in a window and in a page.
 - **`texels` orb** - pictures packed on the card, BC7 and BC5 or ASTC and EAC. It was a part of `material`.
 - **`open_jpg` and `jpg_rows`** in `jpg` - a picture read a few rows at a time.
+- **`extras` orb** - crowds of people from Blender in clothes that can be mixed. The card works out their movements, in five
+  finenesses by distance: 7,500 people take 10 ms a picture in a page. `examples/bustle` is a market day.
+- **Something to do in `throng`** - `Spot`s say what can be done at a place, and people find a free one, go there and do it.
+- **`villagers` kit** - men and women of a medieval town, no two alike.
 - **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
   than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
   anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.
