@@ -132,7 +132,8 @@ function orionSaves() {
     return out;
   };
   const large = 1 << 20, shelf = new Map();
-  let base = null;
+  let base = null, is_read = null;
+  const ready = new Promise((done) => { is_read = done; setTimeout(done, 1000); });
   const later = (what) => {
     if (!base) return;
     try {
@@ -147,16 +148,17 @@ function orionSaves() {
     asked.onsuccess = () => {
       base = asked.result;
       base.transaction('saves').objectStore('saves').openCursor().onsuccess = ({ target }) => {
-        if (!target.result) return;
+        if (!target.result) return is_read();
         if (!shelf.has(target.result.key)) shelf.set(target.result.key, target.result.value);
         target.result.continue();
       };
     };
-    asked.onerror = () => {};
-  } catch { /* A page without one keeps what there is room for. */ }
+    asked.onerror = is_read;
+  } catch { is_read(); /* A page without one keeps what there is room for. */ }
   const forget = (name) => { if (shelf.delete(name)) later((saves) => saves.delete(name)); };
   const guarded = (what, other) => (...given) => { try { return what(kept(), ...given); } catch { return other; } };
   return {
+    ready,
     put: guarded((store, name, bytes) => {
       if (base && bytes.length > large) {
         // Its own copy: these bytes are the program's memory, and it goes on using that.
@@ -177,8 +179,44 @@ function orionSaves() {
   };
 }
 
+// What the reader of the page drops on it or chooses there, for `given_files` in orbs/assets.
+// `give` takes files and folders from a drop, or a list of files, and puts them in when all are read.
+function orionGiven() {
+  const came = [], large = 256 << 20;
+  const read = async (path, file) => {
+    if (file.size > large) return null;
+    const name = new TextEncoder().encode(`${path.replaceAll('\n', ' ')}\n`), out = new Uint8Array(name.length + file.size);
+    out.set(name);
+    out.set(new Uint8Array(await file.arrayBuffer()), name.length);
+    return out;
+  };
+  const inside = async (entry, at) => {
+    if (entry.isFile) return [await read(at + entry.name, await new Promise((done, no) => entry.file(done, no)))];
+    const reader = entry.createReader(), all = [];
+    for (;;) {
+      const some = await new Promise((done, no) => reader.readEntries(done, no));
+      if (!some.length) break;
+      for (const one of some) if (!one.name.startsWith('.')) all.push(...await inside(one, `${at}${entry.name}/`));
+      if (all.length > 4096) break;
+    }
+    return all;
+  };
+  return {
+    next: () => came.shift() || null,
+    give: async (dropped) => {
+      // The entries are only there until the first wait.
+      const entries = [...dropped.items || []].map((one) => one.webkitGetAsEntry && one.webkitGetAsEntry()).filter(Boolean);
+      const files = [...dropped.files || dropped];
+      const all = entries.length
+        ? await Promise.all(entries.map((entry) => inside(entry, '')))
+        : await Promise.all(files.map(async (file) => [await read(file.webkitRelativePath || file.name, file)]));
+      came.push(...all.flat().filter(Boolean));
+    },
+  };
+}
+
 function orionHost(write, carrier, version = 0) {
-  const host = { memory: null, version }, speakers = orionSpeakers(), saves = orionSaves(), lines = [];
+  const host = { memory: null, version }, speakers = orionSpeakers(), saves = orionSaves(), given = orionGiven(), lines = [];
   let fetched = null;
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
@@ -227,6 +265,7 @@ function orionHost(write, carrier, version = 0) {
     host_save_names: (at, n) => { fetched = new TextEncoder().encode(saves.names(word(at, n)).join('\n')); return fetched.length; },
     host_save_get: (to) => { bytes(to, fetched.length).set(fetched); fetched = null; },
     host_save_drop: (at, n) => saves.drop(word(at, n)),
+    host_given_size: () => { fetched = given.next(); return fetched ? fetched.length : -1; },
     host_speakers_want: () => speakers.want(),
     host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
     host_real_text: (at, precision, v) => {
@@ -248,6 +287,8 @@ function orionHost(write, carrier, version = 0) {
     write = (text, isError) => { here(text, isError); orionLive.said(text); };
   }
   host.close = () => speakers.close();
+  host.give = given.give;
+  host.ready = saves.ready;
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.
   // Answers what to throw.
