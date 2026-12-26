@@ -38,6 +38,15 @@ server.listen(0, '127.0.0.1', async () => {
       return beforehand.call(this, plan);
     };
   });
+  // A driver that takes no shader called `never ...`, as a telephone's may.
+  if (name === 'refused') await page.addInitScript(() => {
+    for (const how of ['createRenderPipelineAsync', 'createComputePipelineAsync']) {
+      const make = GPUDevice.prototype[how];
+      GPUDevice.prototype[how] = function (plan) {
+        return plan.label.startsWith('never') ? Promise.reject(new GPUPipelineError('VK_ERROR_UNKNOWN', { reason: 'internal' })) : make.call(this, plan);
+      };
+    }
+  });
   // Nor may the program stop half way through a picture once the page can call into it.
   await page.addInitScript(() => {
     Object.assign(globalThis, { inPicture: 0, halfWay: 0, answered: false });
@@ -120,7 +129,7 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|extras: drawn|cloth: hung|hair: grown|flesh: worked|face: lived|soft: drawn|water: drawn|patchwork: drawn|turf: grown|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|stream: came|trail: left behind|glass: seen through|sea: rolled|marks: drawn|aside: brought|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|extras: drawn|cloth: hung|hair: grown|flesh: worked|face: lived|soft: drawn|water: drawn|patchwork: drawn|turf: grown|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|stream: came|trail: left behind|glass: seen through|sea: rolled|marks: drawn|aside: brought|refused: gone on|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   const held = await page.evaluate(() => 'Suspending' in WebAssembly ? globalThis.madeAtOnce : 0);
   if (held) console.log(`FAIL ${held} shaders were made at once, and the browser stood still meanwhile`);
