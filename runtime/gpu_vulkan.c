@@ -45,7 +45,7 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
-    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
+    X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
     X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 #define VK_SWAP(X) \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR)
@@ -1036,6 +1036,18 @@ i64 gpu_target(i64 id) {
     if (clear_wanted) unnamed = pass_begin();
     target = id ? id : screen_picture;
     gpu_part(0, 0, 0, 0);
+    return 0;
+}
+
+/* A part of one picture goes on another, as it is. */
+i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) {
+    if (clear_wanted) unnamed = pass_begin();
+    pass_end();
+    in_order();
+    VkImageSubresourceLayers all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    VkImageCopy part = {all, {(int32_t)from_x, (int32_t)from_y, 0}, all, {(int32_t)x, (int32_t)y, 0}, {(uint32_t)w, (uint32_t)h, 1}};
+    pvkCmdCopyImage(commands(), thing_at(from)->image, VK_IMAGE_LAYOUT_GENERAL, thing_at(to)->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
+    written();
     return 0;
 }
 
