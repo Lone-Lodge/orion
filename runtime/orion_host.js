@@ -401,6 +401,8 @@ function orionHost(write, carrier, version = 0) {
     host_aside_begin: aside.begin,
     host_aside_forget: aside.forget,
     host_entropy: (at, n) => { crypto.getRandomValues(bytes(at, n)); },
+    // What the reader has set the browser to, for orbs/language. Never more than fits.
+    host_language: (at, room) => new TextEncoder().encodeInto(globalThis.navigator?.language || '', bytes(at, room)).written,
     host_save_put: (at, n, from, size) => saves.put(word(at, n), bytes(from, size)),
     host_save_size: (at, n) => { fetched = saves.get(word(at, n)); return fetched ? fetched.length : -1; },
     host_save_names: (at, n) => { fetched = new TextEncoder().encode(saves.names(word(at, n)).join('\n')); return fetched.length; },

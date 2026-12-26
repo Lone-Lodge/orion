@@ -10,6 +10,35 @@ versions follow [Semantic Versioning](https://semver.org/).
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
   lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
   `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
+- **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
+  a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
+  has no room or cannot be read, `clearer`, `calm` and `size` are the player's. `add_font` takes the place of `with_fonts`.
+- **`widgets` orb** - a bag, a talk, meters, tasks, a compass, notices and a settings menu, each made from the game's data.
+  `examples/looks` shows one game's menus as stone, neon, a storybook and candy.
+- **`language` orb** - what a game says stands in files, one for each language, and changes while it runs: plurals and
+  gender, numbers, dates and the clock for 47 languages by Unicode's CLDR, the next language where a line is missing,
+  recordings and subtitles that follow, and `line_faults`, which finds what is missing before the player does. The unused
+  orb `words` is gone. `examples/menu` speaks seven languages.
+- **Text from right to left** - `typeface` orders lines with both directions by Unicode's rules and joins Arabic letters, and
+  `ui.mirrored` turns whole menus around. `add_letters` gives menus fonts to look in when the first one lacks a letter,
+  and Chinese and Japanese are broken where they may be. `tools/font_for.py` makes a font with just the letters a game uses.
+- **A film in another language** - `with_lines` in `film` changes the words and their lengths in the middle of a line.
+- **`grip` orb** - what the hands feel: `shake`, `glow` and `push_back` for DualSense, DualShock, Xbox pads and telephones, each
+  doing what it can. Also the touch pad, how a pad is turned, its battery, and what its buttons are called.
+  `examples/grip` is a pad to try it all on.
+- **`window`** reads pads on Linux and Mac too, and DualSense and DualShock as they are on Windows. Fingers on a Windows screen
+  come one by one. `turn` tells how a pad or a telephone is turned, and `steer` aims with it.
+- **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
+  way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
+- **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
+  before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur,
+  people, crowds and figures from Blender do it too, and what has the usual form needs to say nothing.
+- **`stream` orb** - pictures and models that are small at first and get sharp when somebody comes near, within a set
+  amount of the card's memory. A page shows its first picture after a few megabytes, and nothing stops while the rest comes.
+- **`embed beside "bark.jpg"`** - a file that goes in a folder beside the program and not into it. The answer is the path to it, for
+  `want` in `assets` or for `stream`, alike in a window and in a page.
+- **`texels` orb** - pictures packed on the card, BC7 and BC5 or ASTC and EAC. It was a part of `material`.
+- **`open_jpg` and `jpg_rows`** in `jpg` - a picture read a few rows at a time.
 - **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
   than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
   anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.
@@ -21,7 +50,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   same code and the same answer. `make_aside` in `roam` makes a country that way and `vista` does it by itself: on a
   trip in a page a picture takes 3.2 ms of the program instead of 5.1, and 39 squares are missing instead of 224.
   What is large is sent once, and after that only what has changed: gliding over the continent takes 8 ms a picture
-  instead of 14, and the worst of them about 40 instead of 110.
+  instead of 14, and the worst of them about 40 instead of 110. Its towns, roads and goods are made that way too: on the
+  way to the next town a picture takes 5 ms instead of 12.
+  `path` makes its map and finds its ways on other cores, and gives the same answer every time.
 - **`dress` orb** - fills a street, a yard, a room or a glade with things that stand where somebody would have put them, from
   rules like `by wall: crate 3, barrel` and `on crate: jug`. **`playset`** has 37 goods for it and rules for markets, homes, farms
   and forests, and the towns and woods of `examples/continent` are dressed with them.
@@ -38,11 +69,27 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
   people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
   in `terrain` says how high one stands on a bridge.
+- **Zones and groups in `sound`** - a zone in the world has its own background, room and mix, with soft borders
+  (`hear_zones`), and groups make way for each other, as music does for speech (`make_way`).
+  `play_over` is heard from all of a place.
+- **Steps, blows, scraping and rolling sound as what they are made of** - `material_of("gravel")` takes the name of a
+  surface, and `footstep`, `knocked`, `dragged` and `rolling` hear both what moves and what it moves on. The new orb
+  **`clatter`** does it by itself from what happens in `physics`. `examples/outing` is a path to walk through it all.
+- **`tune` and `sound`** - recordings, grains, events, chance, sounds that follow other sounds, moving echoes, and parts of
+  one's own in the text.
+- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
+  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
+  by itself. `play(..., settings: made)` opens the window it asks for.
+- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
+- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
 - **`halved` in `detail`** - half as many triangles for a mesh that bends.
 - **Looks with holes** - `look(.., holes: true)` in `gpu`: pixels without colour throw no shadow and hide nothing.
+- **A small game pays for a small game** - `new_render(effort: simple())` leaves out the light that bounces, glow, beams and
+  more, and draws on 7.5 pictures where it was 26. `middle()`, `full()` (as before) and `by_device()` are the others, and each
+  switch can be set by itself. `examples/apples` is such a game, and the speed test holds it to what it asks for now.
 - **No stop when the eye is somewhere else at once, or sees farther** - the light round about is made there a few layers in each
   picture and changed when it is whole. A quick zoom over a continent drew 1,170 lists in one picture, and now 130.
 - **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
@@ -91,11 +138,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
   lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
   `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
-- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
-  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
-  by itself. `play(..., settings: made)` opens the window it asks for.
-- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
-- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
@@ -528,6 +570,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
+- **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
+- **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
+- **The first picture comes sooner** where light bounces: 11 s instead of 14 on a software card, as the rays are followed by simpler code.
+- **What moves leaves no trail**: with few pictures a second old copies of it hung in the air.
+- **Nothing of the old place is left when all is another**, as when a world has come in.
+- **Less for the program to do in each picture**: to keep where all was took a third of it in a forest, and now all but nothing.
+- **A picture asked for with a size with fractions** made every `count` and `width` in the program one with fractions.
+  `picture`, `light_picture` and `new_layers` keep whole sizes. The compiler's `--reals` says which function made which `number` one with fractions.
+- **A folder read as a file** is an empty text and no longer ends the program with "out of memory".
+- **What comes out of a slot is read as what it is used as** - `if slot_get("on")`, `slot_get("n") > 4`, and a slot as an
+  argument, a field or an answer: truths and numbers there did not compile, or stopped the program.
+- **`"{name is "x"}"` says `true`** and not 1, as a comparison of numbers does.
+- **`d.act(2)` fetches no orb** that happens to have a function `act`, when `act` is a field that holds a function.
+- **Whole numbers held as reals are written at once** and not by trying 17 lengths: about 40 microseconds each in a page.
 - **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them

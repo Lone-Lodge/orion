@@ -1,0 +1,307 @@
+# grip - a pad to press, and shakes, light and stiff triggers to feel: on a DualSense, an Xbox pad
+# or with fingers on a telephone. Every shake is drawn as rings too, so it is seen where it
+# cannot be felt.
+#
+#   orbit run grip.or           in a window
+#   orbit web grip.or           for the page
+#   orbit package grip.or       to hand over
+
+use gpu
+use grip
+use math
+use shader
+use ui
+use window
+
+type Wish: feel(number), stiffness, colour, allow
+
+# A shake that comes `at` a time.
+type Beat: at: f32, deep: f32, fine: f32, seconds: f32
+
+# A ring that spreads from where a finger or a shake was.
+type Ring: at: Vec2, since: f32, force: f32
+
+type Show: ui: Ui, look: list of Look, beats: list of Beat, rings: list of Ring, hue: f32, told_hue: f32, stiff: number, told_stiff: number, told_place: number, says: text, deep: f32, fine: f32, slid: f32, tilt: Vec2, last: Vec2
+
+define main():
+    show("Känn det", 1280, 800, begin, frame)
+
+define begin(_s: Screen) -> Show:
+    window_tells_turning(true)
+    Show{ui: new_ui(), look: [look(shader_of(whole), shader_of(paint))], beats: [], rings: [], hue: 0.56, told_hue: -1, stiff: 0, told_stiff: -1, told_place: 0, says: "", deep: 0, fine: 0, slid: 0, tilt: vec2(0, 0), last: vec2(0, 0)}
+
+# --- What can be felt ---
+
+define feelings() -> list of text: ["Skott", "Hjärtslag", "Regn", "Jordbävning", "Maskin"]
+
+define beats_of(i: number, now: f32) -> list of Beat:
+    beat = (after: f32, deep: f32, fine: f32, seconds: f32) -> Beat: Beat{at: now + after, deep: deep, fine: fine, seconds: seconds}
+    choose i:
+        0 then [beat(0, 1, 1, 0.07), beat(0.07, 0.4, 0, 0.12)]
+        1 then loop k in 0 until 8: collect beat(floor(k / 2) * 0.85 + k % 2 * 0.24, if k % 2 is 0 then 0.8 else 0.45, 0, 0.09)
+        2 then loop k in 0 until 45: collect beat(k * 0.07 + 0.05 * sin(k * 12.9), 0, 0.2 + 0.25 * abs(sin(k * 7.3)), 0.022)
+        3 then loop k in 0 until 40: collect beat(k * 0.08, sin(k / 40 * 3.14) * (0.65 + 0.35 * sin(k * 5.1)), 0.35 * sin(k / 40 * 3.14), 0.1)
+        _ then loop k in 0 until 30: collect beat(k * 0.1, 0.25, if k % 5 is 0 then 0.8 else 0.1, 0.05)
+
+define pushes() -> list of text: ["Lösa", "Pistol", "Pilbåge", "Motor"]
+
+define tell_triggers(pick: number):
+    how = choose pick:
+        1 then clicks(0.35, 0.65, 1)
+        2 then stiff(0.15, 0.8)
+        3 then shivers(0.1, 0.6, 28)
+        _ then loose
+    push_back("l2", how)
+    push_back("r2", how)
+
+define colour_of(hue: f32) -> Vec3:
+    part_of = (by: f32) -> f32: clamp(abs((hue + by) % 1 * 6 - 3) - 1, 0, 1)
+    vec3(part_of(0), part_of(2 / 3), part_of(1 / 3))
+
+# --- What is on the screen ---
+
+define sort_name(p: Pad) -> text:
+    choose p.sort:
+        "dualsense" then "DualSense"
+        "dualshock" then "DualShock 4"
+        "xbox" then "Xbox-kontroll"
+        "switch" then "Switch-kontroll"
+        _ then "Handkontroll"
+
+define what_is_held(it: Show, held_now: maybe Pad) -> Part<Wish>:
+    choose held_now:
+        none then column([sized(title("Känn det"), 30), words("Ta i skärmen, eller tryck på en knapp på en handkontroll.")], gap: 4)
+        some(p) then:
+            does = loop k, what in ["shake", "glow", "push_back", "touch", "turn"] where can(p, what): collect ["vibration", "ljus", "styva avtryckare", "pekplatta", "rörelse"][k]
+            edit lines = [sized(title(sort_name(p)), 30), words(if length(does) is 0 then "Bara knappar och spakar här." else "Klarar: {join(does, ", ")}")]
+            choose p.battery:
+                some(b) then:
+                    lines = append(lines, broad(bar(b, "Batteri"), 200))
+                none then:
+                    lines = lines
+            if not can(p, "glow") and (p.sort is "dualsense" or p.sort is "dualshock"):
+                lines = append(lines, if it.says is "" then button("Släpp fram ljus och avtryckare", allow) else words(it.says))
+            column(lines, gap: 6)
+
+define view_of(it: Show, held_now: maybe Pad, narrow: truth) -> Part<Wish>:
+    felt = loop i, name in feelings(): collect button(name, feel(i))
+    glows = choose held_now:
+        some(p) then can(p, "glow")
+        none then false
+    pushes_back = choose held_now:
+        some(p) then can(p, "push_back")
+        none then false
+    edit under = [grid(if narrow then 2 else 5, felt)]
+    if pushes_back: under = append(under, choice("Avtryckare", pushes(), it.stiff, stiffness))
+    if glows: under = append(under, slider("Ljus", it.hue, colour))
+    screen([pinned(top_left, what_is_held(it, held_now)), pinned(bottom, panel(under, wide: if narrow then 330 else 640))])
+
+# --- What happens ---
+
+define frame(before: Show, s: Screen) -> Show:
+    edit it = before
+    wide = s.width / max(1, s.height)
+    held_now = pad_held()
+    it.ui.size = max(0.75, min(1, s.height / s.scale / 640))
+    loop did in ask(edit it.ui, s, view_of(it, held_now, s.width / s.scale < 700)):
+        choose did.what:
+            feel(i) then:
+                it.beats = beats_of(i, s.time)
+            stiffness then:
+                it.stiff = did.pick
+            colour then:
+                it.hue = did.value
+            allow then:
+                it.says = if ask_for_pad() then "Välj kontrollen i rutan." else "Den här sidan får bara skaka kontrollen. Windows-programmet kan mer."
+    mine = rest_of(it.ui, s)
+
+    # The pad's own buttons.
+    loop i, key in ["south", "east", "west", "north", "r1"]:
+        if pressed(mine, key): it.beats = beats_of(i, s.time)
+    if pressed(mine, "l1"): it.hue = (it.hue + 0.13) % 1
+
+    # Fingers: a tap where they land, and small ones as they slide.
+    loop e in mine.events:
+        at = vec2((e.x / s.width * 2 - 1) * wide, 1 - e.y / s.height * 2)
+        if e.what is "finger_down" or e.what is "mouse_down":
+            shake(0.2, 0.6, 0.03)
+            it.rings = append(it.rings, Ring{at: at, since: s.time, force: 0.5})
+            it.last = at
+        if e.what is "finger_move":
+            it.slid = it.slid + distance2(at, it.last)
+            it.last = at
+            if it.slid > 0.12:
+                it.slid = 0
+                tick()
+                it.rings = append(it.rings, Ring{at: at, since: s.time, force: 0.2})
+        if e.what is "turn": it.tilt = add2(it.tilt, vec2(e.x, e.y))
+    it.tilt = scale2(it.tilt, max(0, 1 - s.step * 1.5))
+
+    # What is to be felt now.
+    now = s.time
+    loop b in it.beats:
+        if b.at <= now:
+            shake(b.deep, b.fine, b.seconds, right: if b.deep >= 1 then 1 else 0)
+            it.deep = max(it.deep, b.deep)
+            it.fine = max(it.fine, b.fine)
+            it.rings = append(it.rings, Ring{at: vec2(0, 0.1), since: now, force: max(b.deep, b.fine * 0.5)})
+    it.beats = keep(it.beats, (b: Beat) -> truth: b.at > now)
+    it.rings = last_of(keep(it.rings, (r: Ring) -> truth: now - r.since < 2.5), 24)
+
+    edit body = Hand{shape: vec4(wide, now, it.deep, it.fine), colour: vec4(0, 0, 0, 1), sticks: vec4(0, 0, 0, 0), pulls: vec4(0, 0, 0, 0), face: vec4(0, 0, 0, 0), ways: vec4(0, 0, 0, 0), more: vec4(0, 0, 0, 0), finger: vec4(0, 0, 0, 0), other: vec4(0, 0, 0, 0), tilt: vec4(it.tilt.x, it.tilt.y, length(it.rings), if s.width < s.height then 1 / wide * 0.75 else 1)}
+    choose held_now:
+        some(p) then:
+            # A finger on the touch pad draws the colour along.
+            if length(p.fingers) > 0 and can(p, "glow"): it.hue = p.fingers[0].x * 0.98
+            if p.place is not it.told_place:
+                it.told_place = p.place
+                it.told_hue = -1
+                it.told_stiff = -1
+                player_lamps(p.place)
+            if it.hue is not it.told_hue: glow(colour_of(it.hue))
+            if it.stiff is not it.told_stiff: tell_triggers(it.stiff)
+            it.told_hue = it.hue
+            it.told_stiff = it.stiff
+            on = (key: text) -> f32: if has(p.down, key) then 1 else 0
+            body.sticks = vec4(p.left.x, p.left.y, p.right.x, p.right.y)
+            body.pulls = vec4(p.l2, p.r2, on("l1"), on("r1"))
+            body.face = vec4(on("south"), on("east"), on("west"), on("north"))
+            body.ways = vec4(on("dpad_up"), on("dpad_down"), on("dpad_left"), on("dpad_right"))
+            body.more = vec4(on("back"), on("start"), on("l3"), on("r3"))
+            if length(p.fingers) > 0: body.finger = vec4(p.fingers[0].x, p.fingers[0].y, 1, 0)
+            if length(p.fingers) > 1: body.other = vec4(p.fingers[1].x, p.fingers[1].y, 1, 0)
+        none then:
+            it.told_place = 0
+    c = colour_of(it.hue)
+    body.colour = vec4(c.x, c.y, c.z, 1)
+    draw(it.look[0], 3, 1, [one(body), data(it.rings)])
+    draw_ui(edit it.ui, s)
+    it.deep = it.deep * max(0, 1 - s.step * 9)
+    it.fine = it.fine * max(0, 1 - s.step * 9)
+    it
+
+define last_of(rings: list of Ring, most: number) -> list of Ring:
+    loop i, r in rings where i >= length(rings) - most: collect r
+
+# --- On the card ---
+
+type Hand: shape: Vec4, colour: Vec4, sticks: Vec4, pulls: Vec4, face: Vec4, ways: Vec4, more: Vec4, finger: Vec4, other: Vec4, tilt: Vec4
+type Spot: at: Vec4, uv: Vec2
+
+define whole(corner: number, _item: number) -> Spot:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Spot{at: vec4(x, y, 0, 1), uv: vec2(x, y)}
+
+# How far it is to the edge of a box with round corners, less than 0 inside.
+define box(p: Vec2, half: Vec2, corner: f32) -> f32:
+    x = abs(p.x) - half.x + corner
+    y = abs(p.y) - half.y + corner
+    magnitude2(vec2(max(x, 0), max(y, 0))) + min(max(x, y), 0) - corner
+
+define rod(p: Vec2, a: Vec2, b: Vec2, wide: f32) -> f32:
+    along = sub2(b, a)
+    off = sub2(p, a)
+    distance2(off, scale2(along, clamp(dot2(off, along) / dot2(along, along), 0, 1))) - wide
+
+# The nearer of two, and where they meet they flow together.
+define melt(a: f32, b: f32, soft: f32) -> f32:
+    h = clamp(0.5 + 0.5 * (b - a) / soft, 0, 1)
+    b + (a - b) * h - soft * h * (1 - h)
+
+define pad_edge(p: Vec2) -> f32:
+    q = vec2(abs(p.x), p.y)
+    middle = box(sub2(q, vec2(0, 0.045)), vec2(0.52, 0.235), 0.15)
+    hand = rod(q, vec2(0.48, 0.02), vec2(0.585, -0.33), 0.15 - 0.09 * clamp(0.1 - p.y, 0, 1))
+    melt(middle, hand, 0.12)
+
+# How much of a pixel is inside, for an edge that far away.
+define inside(far_off: f32) -> f32: clamp(0.5 - far_off * 260, 0, 1)
+
+define over_it(under: Vec3, top: Vec3, part: f32) -> Vec3: mix(under, top, clamp(part, 0, 1))
+
+define key_on(base: Vec3, p: Vec2, at: Vec2, wide: f32, down: f32, light: Vec3) -> Vec3:
+    far_off = distance2(p, at) - wide
+    rim = over_it(base, vec3(0.03, 0.035, 0.045), inside(far_off - 0.006))
+    top = add(vec3(0.17, 0.18, 0.21), scale(light, down * 0.9))
+    lit = over_it(rim, scale(top, 1 + (p.y - at.y) / wide * 0.25 * (1 - down)), inside(far_off + down * 0.004))
+    add(lit, scale(light, down * 0.5 * exp(0 - max(far_off, 0) * 30)))
+
+define stick_on(base: Vec3, p: Vec2, at: Vec2, push: Vec2, down: f32, light: Vec3) -> Vec3:
+    well = over_it(base, vec3(0.02, 0.022, 0.03), inside(distance2(p, at) - 0.1))
+    top = add2(at, scale2(push, 0.034))
+    far_off = distance2(p, top)
+    shade = 0.12 + 0.07 * clamp((p.y - top.y) / 0.08, -1, 1) - 0.05 * inside(far_off - 0.048)
+    cap = over_it(well, vec3(shade, shade * 1.03, shade * 1.12), inside(far_off - 0.075))
+    add(cap, scale(light, (0.25 * min(magnitude2(push), 1) + down) * exp(0 - abs(far_off - 0.075) * 90)))
+
+define finger_on(base: Vec3, p: Vec2, f: Vec4, light: Vec3) -> Vec3:
+    at = vec2((f.x - 0.5) * 0.4, 0.155 + (0.5 - f.y) * 0.2)
+    add(base, scale(light, f.z * exp(0 - distance2(p, at) * 34) * 1.6))
+
+define paint(s: Spot, hand: Hand, rings: list of Ring) -> Vec4:
+    now = hand.shape.y
+    light = vec3(hand.colour.x, hand.colour.y, hand.colour.z)
+    screen_at = vec2(s.uv.x * hand.shape.x, s.uv.y)
+    edit bent = vec2(0, 0)
+    edit crest: f32 = 0
+    loop i in 0 until to_whole(hand.tilt.z):
+        r = rings[i]
+        age = now - r.since
+        off = sub2(screen_at, r.at)
+        far_off = magnitude2(off)
+        wave = exp(0 - pow((far_off - age * 1.3) * 16, 2)) * r.force * exp(0 - age * 1.7)
+        crest = crest + wave
+        bent = add2(bent, scale2(off, wave * 0.07 / max(far_off, 0.05)))
+    # The room: a floor of dots that the rings lift.
+    at = sub2(screen_at, bent)
+    grid_at = scale2(at, 17)
+    dot_at = vec2(grid_at.x - floor(grid_at.x) - 0.5, grid_at.y - floor(grid_at.y) - 0.5)
+    dots = clamp(1 - magnitude2(dot_at) / (0.07 + crest * 0.35), 0, 1)
+    halo = exp(0 - magnitude2(vec2(at.x * 0.8, at.y - 0.1)) * 1.5)
+    room = add(add(vec3(0.012, 0.014, 0.022), scale(light, halo * 0.13)), scale(add(light, vec3(0.25, 0.25, 0.3)), dots * (0.1 + crest * 1.4) + crest * 0.1))
+    # The pad shakes as the one in the hand does, and leans as it is turned.
+    jolt = vec2(sin(now * 190) * hand.shape.z * 0.012 + sin(now * 410) * hand.shape.w * 0.005, cos(now * 230) * hand.shape.z * 0.009)
+    lean = clamp(hand.tilt.x, -1, 1) * 0.35
+    p = rot2(scale2(sub2(at, add2(vec2(0, 0.1 + hand.tilt.y * 0.12), jolt)), hand.tilt.w * 1.05), lean)
+    edge = pad_edge(p)
+    # Triggers stand up behind it and sink as they are pressed.
+    q = vec2(abs(p.x), p.y)
+    left = clamp(0.5 - p.x * 1000, 0, 1)
+    pull = hand.pulls.x * left + hand.pulls.y * (1 - left)
+    bumper = hand.pulls.z * left + hand.pulls.w * (1 - left)
+    trigger = box(sub2(q, vec2(0.43, 0.325 - pull * 0.06)), vec2(0.095, 0.08), 0.04)
+    a = over_it(room, add(scale(vec3(0.1, 0.105, 0.12), 0.7 + (p.y - 0.2) * 2), scale(light, pull * 0.8)), inside(trigger))
+    b = over_it(a, add(vec3(0.16, 0.165, 0.185), scale(light, bumper * 0.8)), inside(box(sub2(q, vec2(0.42, 0.275)), vec2(0.115, 0.035), 0.03)))
+    glow_round = add(b, scale(light, exp(0 - max(edge, 0) * 14) * 0.16))
+    # The shell is round towards its edges.
+    e = 0.012
+    slope = vec2(pad_edge(add2(p, vec2(e, 0))) - edge, pad_edge(add2(p, vec2(0, e))) - edge)
+    bow = pow(clamp(1 + edge / 0.13, 0, 1), 2)
+    n = norm(vec3(slope.x / e * bow, slope.y / e * bow, 1.05 - bow * 0.8))
+    lamp = max(dot(n, norm(vec3(-0.35, 0.75, 0.6))), 0)
+    shine = pow(max(dot(n, norm(vec3(-0.2, 0.5, 0.85))), 0), 40)
+    white = add(scale(vec3(0.80, 0.82, 0.87), 0.2 + lamp * 0.72), vec3(shine * 0.22, shine * 0.22, shine * 0.24))
+    dark = scale(vec3(0.075, 0.08, 0.095), 0.6 + lamp * 0.8)
+    core = melt(box(sub2(q, vec2(0, -0.075)), vec2(0.335, 0.122), 0.1), box(sub2(q, vec2(0, 0.1)), vec2(0.215, 0.2), 0.04), 0.07)
+    shell = over_it(add(white, scale(light, pow(clamp(1 + edge / 0.05, 0, 1), 3) * 0.25)), dark, inside(core))
+    # The touch pad, with the light along its sides.
+    plate = box(sub2(p, vec2(0, 0.155)), vec2(0.2, 0.1), 0.03)
+    sides = clamp((abs(p.x) - 0.15) * 30, 0, 1)
+    lit = add(shell, scale(light, exp(0 - abs(plate - 0.006) * 170) * sides * 1.8 + exp(0 - max(plate, 0) * 26) * sides * 0.35))
+    c1 = over_it(lit, scale(vec3(0.62, 0.64, 0.69), 0.85 + (p.y - 0.155) * 0.8), inside(plate))
+    c2 = finger_on(finger_on(c1, p, hand.finger, light), p, hand.other, light)
+    d1 = key_on(c2, p, vec2(0.44, 0.02), 0.036, hand.face.x, light)
+    d2 = key_on(d1, p, vec2(0.52, 0.1), 0.036, hand.face.y, light)
+    d3 = key_on(d2, p, vec2(0.36, 0.1), 0.036, hand.face.z, light)
+    d4 = key_on(d3, p, vec2(0.44, 0.18), 0.036, hand.face.w, light)
+    w1 = key_on(d4, p, vec2(-0.44, 0.165), 0.034, hand.ways.x, light)
+    w2 = key_on(w1, p, vec2(-0.44, 0.035), 0.034, hand.ways.y, light)
+    w3 = key_on(w2, p, vec2(-0.505, 0.1), 0.034, hand.ways.z, light)
+    w4 = key_on(w3, p, vec2(-0.375, 0.1), 0.034, hand.ways.w, light)
+    m1 = key_on(w4, p, vec2(-0.26, 0.225), 0.014, hand.more.x, light)
+    m2 = key_on(m1, p, vec2(0.26, 0.225), 0.014, hand.more.y, light)
+    s1 = stick_on(m2, p, vec2(-0.215, -0.065), vec2(hand.sticks.x, hand.sticks.y), hand.more.z, light)
+    s2 = stick_on(s1, p, vec2(0.215, -0.065), vec2(hand.sticks.z, hand.sticks.w), hand.more.w, light)
+    out = over_it(glow_round, s2, inside(edge))
+    vec4(pow(max(out.x, 0), 0.4545), pow(max(out.y, 0), 0.4545), pow(max(out.z, 0), 0.4545), 1)

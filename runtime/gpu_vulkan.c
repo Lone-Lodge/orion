@@ -677,10 +677,11 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) {
 }
 
 static const VkFormat layer_formats[PIXELS_COUNT] = {VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_BC7_SRGB_BLOCK,
-                                                      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK};
+                                                      VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK, VK_FORMAT_EAC_R11G11_UNORM_BLOCK,
+                                                      VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_UNORM_BLOCK};
 
 i64 gpu_takes(i64 format) {
-    return format < PIXELS_BC7 || (format == PIXELS_ASTC ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
+    return format < PIXELS_BC7 || (format == PIXELS_ASTC || format == PIXELS_ASTC_PLAIN ? able.textureCompressionASTC_LDR : format == PIXELS_EAC ? able.textureCompressionETC2 : able.textureCompressionBC);
 }
 
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
@@ -697,14 +698,14 @@ i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) {
     return id;
 }
 
-/* One of the smaller versions of one layer, out of the kept list `from`. */
-i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row) {
+/* One of the smaller versions of one layer, or `high` rows of it from `top` on, out of the kept list `from`. */
+i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) {
     thing *t = thing_at(id);
     pass_end();
     in_order();
-    uint32_t w = t->width >> level, h = t->height >> level;
+    uint32_t w = t->width >> level;
     VkBufferImageCopy part = {(VkDeviceSize)at, (uint32_t)(row / pixels_bytes(format) * pixels_side(format)), 0, {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)layer, 1},
-                              {0, 0, 0}, {w ? w : 1, h ? h : 1, 1}};
+                              {0, (int32_t)top, 0}, {w ? w : 1, (uint32_t)high, 1}};
     pvkCmdCopyBufferToImage(commands(), thing_at(from)->buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
     in_order();
     return 0;
