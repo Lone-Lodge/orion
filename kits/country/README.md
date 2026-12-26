@@ -1,7 +1,7 @@
 # country
 
 A whole country to look at and walk in: the ground, rivers, towns, forests and caves of a
-[`plan`](../plan), made near the eye while one goes and drawn with [`render`](../render).
+[`plan`](../plan), made near the eye while one goes and drawn with [`render`](../../orbs/render).
 
 ```orion
 edit c = new_country(new_terrain(7, usual_nature(), plan_biomes()), 600)
