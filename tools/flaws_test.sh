@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# What flickers and trails at two stands of Orion Showcase, held against tools/flaws.txt: a change that makes the
+# picture clearly less steady is told here, and not by the one who plays. See orbs/flaws.
+#
+#   bash tools/flaws_test.sh            # both
+#   bash tools/flaws_test.sh --write    # the numbers are to be these from now on
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+work="$ROOT/dist/.flaws_test"
+rm -rf "$work"
+mkdir -p "$work"
+cp -R examples/showcase/. "$work"
+cd "$work"
+"$ROOT/dist/orbit.exe" build showcase.or > build.log 2>&1 || { cat build.log; exit 1; }
+# One where a material is changed and one where a lamp goes, each on the machine where it is hardest.
+./build/showcase_cli.exe flaws 1.4 computer measure > one.txt 2>&1 &
+./build/showcase_cli.exe flaws 2.3 telephone measure > two.txt 2>&1 &
+wait
+if grep -q SKIP one.txt two.txt; then echo "  SKIP no graphics card here"; exit 0; fi
+# place and move, then flicker, its mean, and trail or shimmer
+sed -nE 's/^([a-z]+) \| ([^|]+) \| ([a-z]+) \| flicker ([0-9.]+) at [^|]* mean ([0-9.]+) \| ([a-z]+) ([0-9.]+) .*/\1 \2 \3 flicker \4\n\1 \2 \3 mean \5\n\1 \2 \3 \6 \7/p' one.txt two.txt > now.txt
+[ "$(wc -l < now.txt)" = 24 ] || { echo "  FAIL it ended before all was seen"; cat one.txt two.txt; exit 1; }
+if [ "${1:-}" = --write ]; then
+    { echo "# How steady the picture is, written by \`bash tools/flaws_test.sh --write\`: machine, stand, what moves, what, how much of 255."; cat now.txt; } > "$ROOT/tools/flaws.txt"
+    echo "flaws: written"
+    exit 0
+fi
+# Another processor draws a little otherwise, so less than a quarter more, and less than what is seen, is nothing.
+awk '
+    /^#/ { next }
+    { key = $1 " " $2 " " $3 " " $4 }
+    NR == FNR { was[key] = $5; next }
+    {
+        least = $4 == "mean" ? 0.1 : $4 == "flicker" ? 0.5 : 3
+        if (!(key in was)) { print "  FAIL " key " is not in tools/flaws.txt"; bad = 1 }
+        else if ($5 > was[key] * 1.25 + least) { print "  FAIL " key ": " $5 ", was " was[key]; bad = 1 }
+    }
+    END { if (bad) print "  what it comes from: orbit run examples/showcase/showcase.or -- flaws <stand>"; exit bad }
+' "$ROOT/tools/flaws.txt" now.txt || exit 1
+echo "flaws: ok"
