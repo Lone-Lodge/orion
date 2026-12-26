@@ -1535,12 +1535,13 @@ const char *orion_dir_list(const char *dir) {
 /* Absolute path of the running executable - lets orbit find its own toolchain
  * (orion.exe + runtime beside it) so projects never hard-code the engine path.
  * Placed here, after windows.h, so GetModuleFileNameA/DWORD are in scope. */
+static int self_exe(char *path, size_t room) {
+    DWORD n = GetModuleFileNameA(NULL, path, (DWORD)room);
+    return n > 0 && n < room;
+}
 const char *host_self_exe(void) {
     char path[4096];
-    DWORD n = GetModuleFileNameA(NULL, path, (DWORD)sizeof path);
-    if (n == 0 || n >= sizeof path) return otx_empty.z;
-    path[n] = 0;
-    return orion_text_from_c(path);
+    return self_exe(path, sizeof path) ? orion_text_from_c(path) : otx_empty.z;
 }
 /* Subdirectories of `dir` (newline-separated, excludes . and ..). Lets orbit
  * scan a workspace for orbs regardless of folder layout. host_* so the
@@ -1675,18 +1676,20 @@ const char *orion_dir_list(const char *dir) {
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
+static int self_exe(char *path, size_t room) {
+#if defined(__APPLE__)
+    uint32_t cap = (uint32_t)room;
+    return _NSGetExecutablePath(path, &cap) == 0;
+#else
+    ssize_t n = readlink("/proc/self/exe", path, room - 1);
+    if (n <= 0) return 0;
+    path[n] = 0;
+    return 1;
+#endif
+}
 const char *host_self_exe(void) {
     char path[4096];
-#if defined(__APPLE__)
-    uint32_t cap = (uint32_t)sizeof path;
-    if (_NSGetExecutablePath(path, &cap) != 0) return otx_empty.z;
-    return orion_text_from_c(path);
-#else
-    ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
-    if (n <= 0) return otx_empty.z;
-    path[n] = 0;
-    return orion_text_from_c(path);
-#endif
+    return self_exe(path, sizeof path) ? orion_text_from_c(path) : otx_empty.z;
 }
 /* Subdirectories of `dir` (newline-separated, excludes . and ..). Lets orbit
  * scan a workspace for orbs regardless of folder layout. */
@@ -2011,6 +2014,18 @@ static long long load_slot(const char *path) {
 /* The bytes of a file in memory of C's own, or NULL when there is none. */
 static char *load_read(const char *path, long long *size) {
     FILE *file = fopen(path, "rb");
+#if !defined(__wasm__)
+    /* What `embed beside` names lies beside the program, wherever that was started. */
+    if (!file && !strncmp(path, "beside/", 7)) {
+        char at[4096 + 512];
+        if (self_exe(at, 4096)) {
+            size_t end = strlen(at);
+            while (end > 0 && at[end - 1] != '/' && at[end - 1] != '\\') end--;
+            snprintf(at + end, sizeof at - end, "%s", path);
+            file = fopen(at, "rb");
+        }
+    }
+#endif
     if (!file) return NULL;
     size_t used = 0, room = 0;
     char *bytes = NULL;

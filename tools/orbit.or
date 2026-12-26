@@ -464,7 +464,7 @@ define build_web(path: text, wasm: text) -> result truth:
     if file_exists(wasm):
         remove_file(wasm)
     ll = wasm + ".ll"
-    has_screen = try web_ir(path, ll)
+    has_screen = try web_ir(path, ll, path_parent(wasm))
     linked = web_link(ll, wasm, if list_contains(args_after(2), "--quick") then "-O0" else "-O2")
     _ = remove_file(ll)
     _ = try linked
@@ -476,14 +476,29 @@ define web_places() -> WebPlaces:
     lines = if file_exists("Orbit.toml") then nb_lines(read_file("Orbit.toml")) else []
     WebPlaces{compiler: nb_setting(lines, "compiler", default_compiler()), runtime: nb_setting(lines, "runtime", default_runtime()), dirs: if length(lines) > 0 then nb_orb_dirs(lines) else [default_orbs()]}
 
-# Compiles `path` for a page into the file `ll`. True when the program has a window.
-define web_ir(path: text, ll: text) -> result truth:
+# The files that a program wants beside it (`embed beside "bark.jpg"`), put in `folder` where it
+# asks for them. The compiler wrote which they are last in `ll`.
+define lay_beside(ll: text, folder: text):
+    told = split(read_file(ll), "\n; beside ")
+    loop i in 1 until length(told):
+        line = split(told[i], "\n")[0]
+        name = split(line, " ")[0]
+        to = "{folder}/{name}"
+        # Its name says what is in it.
+        if not file_exists(to):
+            mkdir_all(path_parent(to))
+            file_copy_or_die(text_of(bytes_part(bytes_of(line), bytes_count(name) + 1, bytes_count(line))), to)
+
+# Compiles `path` for a page into the file `ll`, and lays what it wants beside it in `folder`. True
+# when the program has a window.
+define web_ir(path: text, ll: text, folder: text) -> result truth:
     places = web_places()
     edit compile_args = [path, ll, "--web", "--quiet"]
     # A page has no environment to ask, so the asking is built in.
     if env("ORION_LEAKS") is not "":
         compile_args = append(compile_args, "--leaks")
     if run_command(places.compiler, compile_args + only_used() + places.dirs) is not 0: return error("orbit: `{path}` does not compile for a web page")
+    lay_beside(ll, folder)
     if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
     ok(has_web_screen(ll))
 
@@ -785,7 +800,7 @@ define cmd_beside_page():
     slot_set("orbit:live", 1)
     stem = first_param()
     path = arg(3)
-    _ = or_die(web_ir(path, "{stem}.ll"))
+    _ = or_die(web_ir(path, "{stem}.ll", path_parent(path)))
     write_or_stop("{stem}.made", sha256_hex(read_file("{stem}.ll")))
     loop kind in ["quick", "good"]:
         if file_exists("{stem}.stop"): break
@@ -1190,6 +1205,7 @@ define package_program(p: Package):
     beside = if system is 2 then contents + "/Resources" else folder
     mkdir_all(beside)
     loop a in p.assets: copy_asset(a, beside)
+    if is_dir(p.out + "/.work/beside"): copy_tree(p.out + "/.work/beside", beside + "/beside")
     if system is 2:
         write_or_stop(contents + "/Info.plist", mac_facts(p.name, p.title, p.version))
         write_or_stop(beside + "/icon.icns", mac_icon(p.png))
@@ -1224,6 +1240,7 @@ define package_app(p: Package):
         ShipFile{path: "lib/{if android_cpu() is "aarch64" then "arm64-v8a" else android_cpu()}/lib{p.name}.so", body: read_file(built), runs: false}]
     edit read: list of ShipFile = []
     loop a in p.assets: read = read + files_in(a, a, "")
+    if is_dir(p.out + "/.work/beside"): read = read + files_in(p.out + "/.work/beside", "beside", "")
     if length(read) > 0:
         edit told = ""
         edit sums = ""
@@ -1290,6 +1307,8 @@ define package_page(p: Package, asked: truth):
             folder = "{p.out}/{p.name}-web"
             _ = remove_tree(folder)
             mkdir_all(folder)
+            # What is to come later is not in the page, or it would have to come first.
+            if is_dir(p.out + "/.work/beside"): copy_tree(p.out + "/.work/beside", folder + "/beside")
             write_or_stop(folder + "/index.html", one_page(page, read_file(runtime + "/orion_kept.js"), scripts_of(page, beside, runtime), files, p.title))
             write_or_stop(folder + "/page.webmanifest", page_facts(p.title))
             write_or_stop(folder + "/keeper.js", "const NAME = {quoted("orion " + p.name)};\n{read_file(runtime + "/orion_keeper.js")}")
@@ -1985,6 +2004,7 @@ define cli_build(path: text) -> text:
         compile_args = append(compile_args, "--trace")
     if run_command(compiler, compile_args) is not 0:
         return ""
+    lay_beside(ll, path_parent(exe))
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
     # retarget the .ll before clang, else it won't link.
     if os_kind() is not 0 or for_android():
