@@ -28,7 +28,7 @@ meets() {
     "../$exe" come "$1:$ports" 6 > guest.txt 2>&1
     wait $host
     for k in $(grep -o '[0-9]*:[0-9]*' guest.txt); do grep -q "\b$k\b" host.txt && both=$((both + 1)); done
-    [ $both -ge 1 ] && [ $both = "$(grep -o '[0-9]*:[0-9]*' guest.txt | wc -l)" ] && grep -q "strayed 0, linked" guest.txt || { echo "  $1: $(cat guest.txt) / $(cat host.txt)"; return 1; }
+    [ $both -ge 1 ] && [ $both -eq "$(grep -o '[0-9]*:[0-9]*' guest.txt | wc -l)" ] && grep -q "strayed 0, linked" guest.txt || { echo "  $1: $(cat guest.txt) / $(cat host.txt)"; return 1; }
 }
 pids=""
 for help in none finder code; do meets $help & pids="$pids $!"; done
