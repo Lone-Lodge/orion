@@ -1,7 +1,8 @@
 # typeface - real font rendering from TrueType (.ttf) files.
 #
 # The parser covers the sfnt tables, cmap, glyf outlines and kerning. It answers with
-# outlines and measures; `ui` draws them on the card.
+# outlines and measures; `ui` draws them on the card. At the end is what writing asks for that is not
+# one sign after the other: right to left, letters that join, and marks on a letter.
 #
 # Fonts arrive as EMBEDDED blobs, so a game binary carries its letters the way
 # it carries its art. See README.md.
@@ -24,12 +25,9 @@ define tag_is(b: [number], off: number, c0: number, c1: number, c2: number, c3: 
 
 # A parsed font: the raw bytes plus resolved table offsets and header fields.
 # loc_fmt: 0 = short loca (u16 offsets, doubled), 1 = long loca (u32).
-# cache: a per-font (gid,size)->pixel-spans memo. Rasterizing a glyph from
-# its outline every frame churned ~800 KB/frame and burned CPU; the spans
-# for a given glyph+size never change, so glyph_spans_cached computes them
-# once and replays. The map is a mutable handle, so it is
-# shared across the by-value Font copies that flow through a renderer.
-public type Font: bytes: [number], upm: number, nglyphs: number, loc_fmt: number, off_head: number, off_maxp: number, off_cmap: number, off_loca: number, off_glyf: number, off_hhea: number, off_hmtx: number, off_gpos: number, ok: truth, cache: table
+# cache: which glyph a sign has, and the kerning of two glyphs, kept once looked up. A
+# mutable handle, shared by the copies of the Font that go round in a renderer.
+public type Font: bytes: [number], upm: number, nglyphs: number, loc_fmt: number, off_head: number, off_maxp: number, off_cmap: number, off_loca: number, off_glyf: number, off_hhea: number, off_hmtx: number, off_gpos: number, off_gsub: number, ok: truth, cache: table of number
 
 # Parse the sfnt table directory and the head/maxp headers from an
 # embedded blob. Returns a Font with ok=false when the blob isn't a
@@ -38,7 +36,7 @@ public define load_font_blob(blob: text) -> Font:
     b = bytes_of(blob)
     n = bytes_count(b)
     if n < 12:
-        return Font{bytes: b, upm: 0, nglyphs: 0, loc_fmt: 0, off_head: 0, off_maxp: 0, off_cmap: 0, off_loca: 0, off_glyf: 0, off_hhea: 0, off_hmtx: 0, off_gpos: 0, ok: false, cache: {}}
+        return Font{bytes: b, upm: 0, nglyphs: 0, loc_fmt: 0, off_head: 0, off_maxp: 0, off_cmap: 0, off_loca: 0, off_glyf: 0, off_hhea: 0, off_hmtx: 0, off_gpos: 0, off_gsub: 0, ok: false, cache: {}}
     ntables = be_u16(b, 4)
     edit head = 0
     edit maxp = 0
@@ -48,6 +46,7 @@ public define load_font_blob(blob: text) -> Font:
     edit hhea = 0
     edit hmtx = 0
     edit gpos = 0
+    edit gsub = 0
     loop i in 0 until ntables:
         rec = 12 + i * 16
         off = be_u32(b, rec + 8)
@@ -69,10 +68,13 @@ public define load_font_blob(blob: text) -> Font:
         # table at all, only this.
         if tag_is(b, rec, 71, 80, 79, 83):
             gpos = off
+        # GSUB: which glyph stands for another, as Arabic letters do beside each other.
+        if tag_is(b, rec, 71, 83, 85, 66):
+            gsub = off
     upm = if head > 0 then be_u16(b, head + 18) else 0
     loc_fmt = if head > 0 then be_i16(b, head + 50) else 0
     nglyphs = if maxp > 0 then be_u16(b, maxp + 4) else 0
-    Font{bytes: b, upm: upm, nglyphs: nglyphs, loc_fmt: loc_fmt, off_head: head, off_maxp: maxp, off_cmap: cmap, off_loca: loca, off_glyf: glyf, off_hhea: hhea, off_hmtx: hmtx, off_gpos: gpos, ok: head > 0 and maxp > 0 and glyf > 0 and loca > 0, cache: {}}
+    Font{bytes: b, upm: upm, nglyphs: nglyphs, loc_fmt: loc_fmt, off_head: head, off_maxp: maxp, off_cmap: cmap, off_loca: loca, off_glyf: glyf, off_hhea: hhea, off_hmtx: hmtx, off_gpos: gpos, off_gsub: gsub, ok: head > 0 and maxp > 0 and glyf > 0 and loca > 0, cache: {}}
 
 # ---- cmap: codepoint -> glyph id (format 4, Unicode BMP) ----
 
@@ -84,9 +86,9 @@ public define load_font_blob(blob: text) -> Font:
 define cmap_sub_cached(f: Font) -> number:
     key = 3298534883327
     if has(f.cache, key):
-        return get_list(f.cache, key)[0]
+        return f.cache[key]
     sub = cmap_format4_sub(f)
-    __set_inplace(f.cache, key, [sub])
+    __set_inplace(f.cache, key, sub)
     sub
 
 define cmap_format4_sub(f: Font) -> number:
@@ -136,21 +138,24 @@ public define cp_step(b: [number], i: number) -> number:
 public define cp_at(b: [number], i: number) -> number:
     example cp_at(bytes_of("a"), 0) is 97
     example cp_at(bytes_of("ä"), 0) is 228
+    example cp_at(bytes_of("😀"), 0) is 128512
     n = bytes_count(b)
     lead = byte_at(b, i)
     step = cp_step(b, i)
     b1 = if i + 1 < n then byte_at(b, i + 1) else 128
     b2 = if i + 2 < n then byte_at(b, i + 2) else 128
+    b3 = if i + 3 < n then byte_at(b, i + 3) else 128
     two = (lead - 192) * 64 + (b1 - 128)
     three = (lead - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
-    if step is 1 then lead else if step is 2 then two else three
+    four = (lead - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+    if step is 1 then lead else if step is 2 then two else if step is 3 then three else four
 
 public define glyph_id(f: Font, cp: number) -> number:
     key = 3298534883328 + cp
     if has(f.cache, key):
-        return get_list(f.cache, key)[0]
+        return f.cache[key]
     g = glyph_id_slow(f, cp)
-    __set_inplace(f.cache, key, [g])
+    __set_inplace(f.cache, key, g)
     g
 
 define glyph_id_slow(f: Font, cp: number) -> number:
@@ -636,7 +641,497 @@ public define kern_pair(f: Font, left: number, right: number) -> number:
 public define kern_cached(f: Font, left: number, right: number) -> number:
     key = 2199023255552 + left * 65536 + right
     if has(f.cache, key):
-        return get_list(f.cache, key)[0]
+        return f.cache[key]
     v = kern_pair(f, left, right)
-    __set_inplace(f.cache, key, [v])
+    __set_inplace(f.cache, key, v)
     v
+
+# ----- Right to left -----
+#
+# Unicode's rules for a text with both directions (UAX 9), for a text without the old signs that
+# embed and override. What is set apart with U+2066 to U+2069 is a piece of its own.
+
+type Turn: to_right, to_left, arabic, digit, own_digit, sign, unit_sign, parting, mark, gap, other, opens_right, opens_left, opens_own, closes
+
+define within(code: number, ranges: list of number) -> truth:
+    loop i in 0 until length(ranges) // 2:
+        if code >= ranges[i * 2] and code <= ranges[i * 2 + 1]: return true
+    false
+
+# Marks that stand on the letter before them.
+public define is_mark(code: number) -> truth:
+    example is_mark(1614) is true
+    example is_mark(97) is false
+    if code < 768: return false
+    within(code, [768, 879, 1155, 1161, 1425, 1469, 1471, 1471, 1473, 1474, 1476, 1477, 1479, 1479, 1552, 1562, 1611, 1631, 1648, 1648, 1750, 1756, 1759, 1764, 1767, 1768, 1770, 1773, 2259, 2303, 3633, 3633, 3636, 3642, 3655, 3662, 6832, 6911, 7616, 7679, 8400, 8447, 12441, 12442, 65024, 65039, 65056, 65071])
+
+define turn_of(code: number) -> Turn:
+    if code < 128:
+        if code >= 97 and code <= 122 or code >= 65 and code <= 90: return to_right
+        if code >= 48 and code <= 57: return digit
+        if code is 32 or code is 9 or code is 10: return gap
+        if code is 43 or code is 45: return sign
+        if code >= 35 and code <= 37: return unit_sign
+        if code is 44 or code is 46 or code is 47 or code is 58: return parting
+        return other
+    if code < 192:
+        if code is 160: return parting
+        if code >= 162 and code <= 165 or code is 176 or code is 177: return unit_sign
+        if code is 178 or code is 179 or code is 185: return digit
+        return if code is 170 or code is 181 or code is 186 then to_right else other
+    if code is 215 or code is 247: return other
+    if code < 768: return to_right
+    if is_mark(code): return mark
+    if code < 1424: return to_right
+    if code < 1536: return to_left
+    if code < 2304:
+        if code >= 1632 and code <= 1641 or code is 1643 or code is 1644 or code < 1542: return own_digit
+        if code >= 1776 and code <= 1785: return digit
+        if code is 1642: return unit_sign
+        if code is 1548: return parting
+        if code is 1542 or code is 1543 or code is 1550 or code is 1551 or code is 1758 or code is 1769: return other
+        return if code >= 1984 and code < 2144 then to_left else arabic
+    if code is 8206: return to_right
+    if code is 8207: return to_left
+    if code is 8294: return opens_right
+    if code is 8295: return opens_left
+    if code is 8296: return opens_own
+    if code is 8297: return closes
+    if code is 8239: return parting
+    if code >= 8240 and code <= 8244 or code >= 8352 and code <= 8399: return unit_sign
+    if code is 8722: return sign
+    if code >= 8192 and code <= 8203 or code is 12288: return gap
+    if code >= 8204 and code <= 8303 or code >= 8592 and code <= 11263 or code >= 11776 and code <= 12292 or code >= 12296 and code <= 12320: return other
+    if code >= 64285 and code <= 64335: return to_left
+    if code >= 64336 and code <= 65023 or code >= 65136 and code <= 65278: return arabic
+    if code >= 65281 and code <= 65312 or code >= 126976: return other
+    to_right
+
+# Does the text begin from the right? Its first letter says so, and a text of only numbers and signs goes as
+# `otherwise` says.
+public define begins_left(codes: list of number, otherwise: truth) -> truth:
+    example begins_left([1575, 97], false) is true
+    example begins_left([49], true) is true
+    first_way(codes, loop i in 0 until length(codes): collect i, otherwise)
+
+define first_way(codes: list of number, places: list of number, otherwise: truth) -> truth:
+    edit deep = 0
+    loop p in places:
+        choose turn_of(codes[p]):
+            opens_right then deep += 1
+            opens_left then deep += 1
+            opens_own then deep += 1
+            closes then deep = max(0, deep - 1)
+            to_right then if deep is 0: return false
+            to_left then if deep is 0: return true
+            arabic then if deep is 0: return true
+            _ then deep = deep
+    otherwise
+
+# How deep each sign lies: even goes to the right, odd to the left. An empty list when all of it
+# goes to the right, which most texts do.
+public define directions(codes: list of number, left: truth) -> list of number:
+    example directions([97, 98], false) is []
+    example directions([97, 32, 1488, 1489, 32, 49], false) is [0, 0, 1, 1, 1, 2]
+    edit plain = not left
+    loop c in codes:
+        # Nothing below Hebrew turns.
+        if c >= 1424 and has([to_left, arabic, own_digit, opens_left, opens_own, opens_right], turn_of(c)): plain = false
+    if plain: return []
+    base = if left then 1 else 0
+    edit levels = loop _c in codes: collect base
+    turn_piece(edit levels, codes, loop i in 0 until length(codes): collect i, base)
+    levels
+
+define turn_piece(edit levels: list of number, codes: list of number, places: list of number, level: number):
+    edit own: list of number = []
+    edit turns: list of Turn = []
+    edit i = 0
+    loop:
+        if i >= length(places): break
+        kind = turn_of(codes[places[i]])
+        own = append(own, places[i])
+        turns = append(turns, if has([opens_right, opens_left, opens_own, closes], kind) then other else kind)
+        i += 1
+        if has([opens_right, opens_left, opens_own], kind):
+            edit deep = 1
+            edit inner: list of number = []
+            loop:
+                if i >= length(places): break
+                next = turn_of(codes[places[i]])
+                if has([opens_right, opens_left, opens_own], next): deep += 1
+                if next is closes: deep -= 1
+                if deep is 0: break
+                inner = append(inner, places[i])
+                i += 1
+            goes = kind is opens_left or kind is opens_own and first_way(codes, inner, false)
+            turn_piece(edit levels, codes, inner, if goes then level + 1 + level % 2 else level + 2 - level % 2)
+    edge = if level % 2 is 1 then to_left else to_right
+    settle(edit turns, edge)
+    pairs(edit turns, loop p in own: collect codes[p], edge)
+    # What has no way of its own goes with those on both sides, or as the piece does.
+    edit at = 0
+    loop:
+        if at >= length(turns): break
+        if not is_loose(turns[at]):
+            at += 1
+            continue
+        edit to = at
+        loop:
+            if to >= length(turns) or not is_loose(turns[to]): break
+            to += 1
+        before = if at is 0 then edge else way(turns[at - 1])
+        after = if to >= length(turns) then edge else way(turns[to])
+        loop k in at until to: turns[k] = if before is after then before else edge
+        at = to
+    loop k, p in own:
+        numeral = turns[k] is digit or turns[k] is own_digit
+        levels[p] = if level % 2 is 0 then (if turns[k] is to_left then level + 1 else if numeral then level + 2 else level) else (if turns[k] is to_right or numeral then level + 1 else level)
+
+define is_loose(t: Turn) -> truth: t is other or t is gap
+
+define way(t: Turn) -> Turn: if t is to_right then to_right else to_left
+
+# What the weak ones are, from what stands beside them (W1 to W7).
+define settle(edit turns: list of Turn, edge: Turn):
+    n = length(turns)
+    loop i in 0 until n:
+        if turns[i] is mark: turns[i] = if i is 0 then other else turns[i - 1]
+    edit last = other
+    loop i in 0 until n:
+        t = turns[i]
+        if t is digit and last is arabic: turns[i] = own_digit
+        if t is to_right or t is to_left or t is arabic: last = t
+    loop i in 0 until n:
+        if turns[i] is arabic: turns[i] = to_left
+    loop i in 1 until n - 1:
+        t = turns[i]
+        if (t is sign or t is parting) and turns[i - 1] is digit and turns[i + 1] is digit: turns[i] = digit
+        if t is parting and turns[i - 1] is own_digit and turns[i + 1] is own_digit: turns[i] = own_digit
+    edit i = 0
+    loop:
+        if i >= n: break
+        if turns[i] is not unit_sign:
+            i += 1
+            continue
+        edit to = i
+        loop:
+            if to >= n or turns[to] is not unit_sign: break
+            to += 1
+        beside = i > 0 and turns[i - 1] is digit or to < n and turns[to] is digit
+        loop k in i until to: turns[k] = if beside then digit else other
+        i = to
+    last = edge
+    loop k in 0 until n:
+        t = turns[k]
+        if t is sign or t is parting: turns[k] = other
+        if t is to_right or t is to_left: last = t
+        if t is digit and last is to_right: turns[k] = to_right
+
+openings = [40, 91, 123, 171, 8249, 60]
+closings = [41, 93, 125, 187, 8250, 62]
+
+# The two brackets of a pair go the same way (N0).
+define pairs(edit turns: list of Turn, codes: list of number, edge: Turn):
+    edit open: list of number = []
+    edit found: list of number = []
+    loop i, c in codes:
+        if turns[i] is not other or not has([40, 91, 123, 41, 93, 125], c): continue
+        if has(openings, c): open = append(open, i)
+        else:
+            edit k = length(open) - 1
+            loop:
+                if k < 0 or codes[open[k]] is turned_sign(c): break
+                k -= 1
+            if k >= 0:
+                found = append(append(found, open[k]), i)
+                open = part(open, 0, k)
+    # In the order they open.
+    loop i in 0 until length(codes):
+        loop p in 0 until length(found) // 2:
+            if found[p * 2] is not i: continue
+            shut = found[p * 2 + 1]
+            edit with_it = false
+            edit against = false
+            loop k in i + 1 until shut:
+                if is_loose(turns[k]): continue
+                if way(turns[k]) is edge: with_it = true
+                else: against = true
+            if not with_it and not against: continue
+            edit goes = edge
+            if not with_it:
+                edit before = edge
+                loop k in 0 until i:
+                    if not is_loose(turns[k]): before = way(turns[k])
+                goes = before
+            turns[i] = goes
+            turns[shut] = goes
+
+# The sign to show where the text goes to the left: `(` for `)`.
+public define turned_sign(code: number) -> number:
+    example turned_sign(40) is 41
+    example turned_sign(97) is 97
+    loop i, c in openings:
+        if c is code: return closings[i]
+        if closings[i] is code: return c
+    code
+
+# The signs `from` until `to` of one line, from the left to the right as they are seen.
+public define seen_order(levels: list of number, codes: list of number, from: number, to: number, left: truth) -> list of number:
+    example seen_order([0, 0, 1, 1], [97, 32, 1488, 1489], 0, 4, false) is [0, 1, 3, 2]
+    example seen_order([], [97, 98, 99], 1, 3, false) is [1, 2]
+    edit out = loop i in from until to: collect i
+    if length(levels) is 0: return out
+    base = if left then 1 else 0
+    edit own = loop i in from until to: collect levels[i]
+    # Gaps at the end of a line stand at its end, whatever they were between.
+    edit k = length(own) - 1
+    loop:
+        if k < 0 or not has([gap, opens_right, opens_left, opens_own, closes], turn_of(codes[from + k])): break
+        own[k] = base
+        k -= 1
+    edit high = 0
+    loop l in own: high = max(high, l)
+    loop:
+        if high < 1: break
+        edit i = 0
+        loop:
+            if i >= length(own): break
+            if own[i] < high:
+                i += 1
+                continue
+            edit end = i
+            loop:
+                if end >= length(own) or own[end] < high: break
+                end += 1
+            loop j in 0 until (end - i) // 2:
+                a = out[i + j]
+                out[i + j] = out[end - 1 - j]
+                out[end - 1 - j] = a
+            i = end
+        # The deepest ones have been turned, and now lie in what is around them.
+        own = loop l in own: collect min(l, high - 1)
+        high -= 1
+    out
+
+# May a line be broken between these two signs, with no gap there? Chinese and Japanese are written without, but
+# do not begin a line with a full stop. U+200B says it for Thai.
+public define may_break(before: number, after: number) -> truth:
+    example may_break(28450, 23383) is true
+    example may_break(28450, 12290) is false
+    example may_break(97, 98) is false
+    if before is 8203: return true
+    if not (is_wide(before) or is_wide(after)): return false
+    if has([12289, 12290, 65292, 65294, 65281, 65311, 65306, 65307, 65289, 12301, 12303, 12305, 12299, 12297, 12540, 12293, 8230, 41, 44, 46, 33, 63, 58, 59, 37], after): return false
+    # The small ones belong to the one before them.
+    if within(after, [12353, 12353, 12355, 12355, 12357, 12357, 12359, 12359, 12361, 12361, 12387, 12387, 12419, 12419, 12421, 12421, 12423, 12423, 12449, 12449, 12451, 12451, 12453, 12453, 12455, 12455, 12457, 12457, 12483, 12483, 12515, 12515, 12517, 12517, 12519, 12519]): return false
+    not is_mark(after) and not has([12300, 12302, 12304, 12298, 12296, 65288, 40, 32], before)
+
+define is_wide(code: number) -> truth: code >= 11904 and code <= 40959 or code >= 63744 and code <= 64255 or code >= 65280 and code <= 65376 or code >= 131072
+
+# ----- Letters that join -----
+
+type Joins: alone, back_only, both_ways, always, through
+
+define joins_of(code: number) -> Joins:
+    if code is 1600 or code is 8205: return always
+    if is_mark(code): return through
+    if code < 1568 or code > 1919: return alone
+    if within(code, [1570, 1573, 1575, 1575, 1577, 1577, 1583, 1586, 1608, 1608, 1649, 1651, 1653, 1655, 1672, 1689, 1728, 1728, 1731, 1739, 1741, 1741, 1743, 1743, 1746, 1747, 1749, 1749, 1774, 1775, 1881, 1883, 1899, 1900, 1905, 1905, 1907, 1908, 1912, 1913]): return back_only
+    if within(code, [1568, 1610, 1646, 1647, 1656, 1747, 1786, 1788, 1791, 1791, 1872, 1919]) and code is not 1569: return both_ways
+    alone
+
+# Which lookups a feature of the font has for a script, `arab` when there are letters that join.
+define lookups_of(f: Font, table_at: number, script: text, feature: text) -> list of number:
+    b = f.bytes
+    scripts = table_at + be_u16(b, table_at + 4)
+    features = table_at + be_u16(b, table_at + 6)
+    lookups = table_at + be_u16(b, table_at + 8)
+    edit chosen = 0
+    loop i in 0 until be_u16(b, scripts):
+        rec = scripts + 2 + i * 6
+        if is_tag(b, rec, script): chosen = scripts + be_u16(b, rec + 4)
+        else if chosen is 0 and is_tag(b, rec, "DFLT"): chosen = scripts + be_u16(b, rec + 4)
+    if chosen is 0 or be_u16(b, chosen) is 0: return []
+    set_at = chosen + be_u16(b, chosen)
+    edit out: list of number = []
+    loop i in 0 until be_u16(b, set_at + 4):
+        rec = features + 2 + be_u16(b, set_at + 6 + i * 2) * 6
+        if is_tag(b, rec, feature):
+            at = features + be_u16(b, rec + 4)
+            loop k in 0 until be_u16(b, at + 2): out = append(out, lookups + be_u16(b, lookups + 2 + be_u16(b, at + 4 + k * 2) * 2))
+    out
+
+define is_tag(b: list of number, at: number, tag: text) -> truth:
+    t = bytes_of(tag)
+    b[at] is t[0] and b[at + 1] is t[1] and b[at + 2] is t[2] and b[at + 3] is t[3]
+
+# A lookup's parts, with the redirection some fonts put before them undone: what kind, whether it
+# passes over marks, and where the parts are.
+type Lookup: kind: number, over_marks: truth, parts: list of number
+
+define lookup_at(b: list of number, at: number, redirects: number) -> Lookup:
+    edit kind = be_u16(b, at)
+    edit parts = loop i in 0 until be_u16(b, at + 4): collect at + be_u16(b, at + 6 + i * 2)
+    if kind is redirects and length(parts) > 0:
+        kind = be_u16(b, parts[0] + 2)
+        parts = loop p in parts: collect p + be_u32(b, p + 4)
+    Lookup{kind: kind, over_marks: be_u16(b, at + 2) // 8 % 2 is 1, parts: parts}
+
+# One glyph for another, for the signs `on` says.
+define change_one(b: list of number, l: Lookup, edit glyphs: list of number, on: list of truth):
+    if l.kind is not 1: return
+    loop i in 0 until length(glyphs):
+        if not on[i] or glyphs[i] < 0: continue
+        loop p in l.parts:
+            at = coverage_index(b, p + be_u16(b, p + 2), glyphs[i])
+            if at < 0: continue
+            glyphs[i] = if be_u16(b, p) is 1 then md16(glyphs[i] + be_i16(b, p + 4)) else be_u16(b, p + 6 + at * 2)
+            break
+
+# Several glyphs become one, as lam and alef do. The first keeps it and the others are -1.
+define change_several(b: list of number, l: Lookup, edit glyphs: list of number, marks: list of truth):
+    if l.kind is not 4: return
+    loop i in 0 until length(glyphs):
+        if glyphs[i] < 0 or l.over_marks and marks[i]: continue
+        loop p in l.parts:
+            at = coverage_index(b, p + be_u16(b, p + 2), glyphs[i])
+            if at < 0: continue
+            set_at = p + be_u16(b, p + 6 + at * 2)
+            edit done = false
+            loop k in 0 until be_u16(b, set_at):
+                one = set_at + be_u16(b, set_at + 2 + k * 2)
+                count = be_u16(b, one + 2)
+                edit taken: list of number = []
+                edit j = i + 1
+                loop:
+                    if j >= length(glyphs) or length(taken) is count - 1: break
+                    if not (glyphs[j] < 0 or l.over_marks and marks[j]):
+                        if glyphs[j] is not be_u16(b, one + 4 + length(taken) * 2): break
+                        taken = append(taken, j)
+                    j += 1
+                if length(taken) is count - 1:
+                    glyphs[i] = be_u16(b, one)
+                    loop t in taken: glyphs[t] = -1
+                    done = true
+                    break
+            if done: break
+
+# The glyphs of a text, one for each sign, in the order it is read. Arabic letters take the
+# shape they have beside each other, and a sign that has become part of the one before it is -1.
+public define joined_glyphs(f: Font, codes: list of number) -> list of number:
+    example joined_glyphs(font_body(), [97]) is [glyph_id(font_body(), 97)]
+    edit glyphs = loop c in codes: collect glyph_id(f, c)
+    edit arabic_there = false
+    edit marked = false
+    loop c in codes:
+        if joins_of(c) is both_ways or joins_of(c) is back_only: arabic_there = true
+        if is_mark(c): marked = true
+    if f.off_gsub is 0 or not (arabic_there or marked): return glyphs
+    script = if arabic_there then "arab" else "latn"
+    marks = loop c in codes: collect is_mark(c)
+    b = f.bytes
+    loop at in lookups_of(f, f.off_gsub, script, "ccmp"): change_several(b, lookup_at(b, at, 7), edit glyphs, marks)
+    if not arabic_there: return glyphs
+    joins = loop c in codes: collect joins_of(c)
+    n = length(codes)
+    # Whether each letter is tied to the one before it, and to the one after.
+    edit back = loop _c in codes: collect false
+    edit on = loop _c in codes: collect false
+    edit last = -1
+    loop i in 0 until n:
+        if joins[i] is through: continue
+        if last >= 0 and (joins[last] is both_ways or joins[last] is always) and joins[i] is not alone:
+            on[last] = true
+            back[i] = true
+        last = i
+    loop feature in ["isol", "fina", "medi", "init"]:
+        wants_back = feature is "fina" or feature is "medi"
+        wants_on = feature is "init" or feature is "medi"
+        here = loop i in 0 until n: collect joins[i] is not through and joins[i] is not alone and back[i] is wants_back and on[i] is wants_on
+        loop at in lookups_of(f, f.off_gsub, script, feature): change_one(b, lookup_at(b, at, 7), edit glyphs, here)
+    loop feature in ["rlig", "liga"]:
+        loop at in lookups_of(f, f.off_gsub, script, feature): change_several(b, lookup_at(b, at, 7), edit glyphs, marks)
+    glyphs
+
+# Where a mark stands: this far from where the letter it is on begins, in font units.
+public type MarkSpot: x: number, y: number
+
+# `none` when the font does not say, and then it stands where the letter ends. `mark_glyph` can be on a letter
+# or on another mark.
+public define mark_spot(f: Font, letter: number, mark_glyph: number, on_mark: truth = false) -> maybe MarkSpot:
+    example mark_spot(font_body(), 1, 1) is none
+    if f.off_gpos is 0: return none
+    b = f.bytes
+    loop script in ["arab", "hebr", "latn", "thai", "DFLT"]:
+        loop at in lookups_of(f, f.off_gpos, script, if on_mark then "mkmk" else "mark"):
+            l = lookup_at(b, at, 9)
+            if l.kind < 4 or l.kind > 6: continue
+            loop p in l.parts:
+                m = coverage_index(b, p + be_u16(b, p + 2), mark_glyph)
+                k = coverage_index(b, p + be_u16(b, p + 4), letter)
+                if m < 0 or k < 0: continue
+                classes = be_u16(b, p + 6)
+                marks_at = p + be_u16(b, p + 8)
+                class = be_u16(b, marks_at + 2 + m * 4)
+                anchor = marks_at + be_u16(b, marks_at + 4 + m * 4)
+                letters_at = p + be_u16(b, p + 10)
+                edit row = letters_at + 2 + k * classes * 2
+                edit base = letters_at
+                if l.kind is 5:
+                    # Letters that have become one: the mark goes on the last of them.
+                    base = letters_at + be_u16(b, letters_at + 2 + k * 2)
+                    row = base + 2 + (be_u16(b, base) - 1) * classes * 2
+                spot = be_u16(b, row + class * 2)
+                if spot is 0: continue
+                return some(MarkSpot{x: be_i16(b, base + spot + 2) - be_i16(b, anchor + 2), y: be_i16(b, base + spot + 4) - be_i16(b, anchor + 4)})
+    none
+
+# The signs of `says` that the font has no letter for, each of them once.
+public define lacks(f: Font, says: text) -> text:
+    example lacks(font_body(), "Hej ж") is "ж"
+    edit out = ""
+    loop i in 0 until length(says):
+        sign = part(says, i, i + 1)
+        code = cp_at(bytes_of(sign), 0)
+        if code > 32 and not (code >= 8203 and code <= 8207 or code >= 8294 and code <= 8297) and glyph_id(f, code) is 0 and not contains(out, sign): out = "{out}{sign}"
+    out
+
+# ----- Tests -----
+
+define codes_of(says: text) -> list of number: loop i in 0 until length(says): collect cp_at(bytes_of(part(says, i, i + 1)), 0)
+
+# A text as it is seen, from the left.
+define seen_as(says: text, left: truth) -> text:
+    codes = codes_of(says)
+    edit out = ""
+    loop i in seen_order(directions(codes, left), codes, 0, length(codes), left): out = "{out}{part(says, i, i + 1)}"
+    out
+
+define test_both_directions_in_one_line():
+    require seen_as("abc אבג def", false) is "abc גבא def"
+    require seen_as("אבג 123, 4.5 דה", true) is "הד 4.5 ,123 גבא"
+    require seen_as("אב (abc) ג", true) is "ג )abc( בא"
+    require seen_as("abc -5% אב", false) is "abc -5% בא"
+    # A gap at the end stands at the end.
+    require seen_as("אב abc ", true) is " abc בא"
+
+define test_what_is_set_apart_turns_nothing():
+    # `Bo!` in a line that goes to the left: the sign after the name belongs to the line.
+    says = "אב {text_of([226, 129, 168])}Bo 2{text_of([226, 129, 169])}! 3"
+    seen = seen_as(says, true)
+    require contains(seen, "Bo 2") and starts_with(seen, "3 !")
+
+define test_arabic_letters_join():
+    f = load_font_blob(embed "assets/test_arabic.ttf")
+    salam = joined_glyphs(f, codes_of("سلام"))
+    # Lam and alef become one, and the first and the last letter are not as they are alone.
+    require salam[2] is -1 and salam[0] is not glyph_id(f, 1587) and salam[3] is glyph_id(f, 1605)
+    require joined_glyphs(f, codes_of("س"))[0] is glyph_id(f, 1587)
+    mim = joined_glyphs(f, codes_of("مُم"))
+    require mim[0] is not mim[2]
+    choose mark_spot(f, mim[0], mim[1]):
+        some(at) then
+            require at.x > 0
+        none then
+            require false
