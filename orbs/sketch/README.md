@@ -66,7 +66,8 @@ together with what somebody asked for. `examples/told` does so, in a page.
 - Ways are found on a net of two metres: a crack that is narrower is shut. Doors are not
   opened, and one does not walk in caves or on the walls.
 - Only forests and woods hide a view, not single trees.
-- It keeps to 320 metres from the middle.
+- It keeps to 320 metres from the middle. Whatever says that it is more than 1000 metres off,
+  or larger than that, is told in `faults` and drawn that far off.
 - Things that are not of these kinds: draw them with rules of your own, as in `rules`.
 
 A place of ten things takes about 80 ms to lay out and 50 ms to check on one core.
