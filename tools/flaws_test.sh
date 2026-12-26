@@ -37,5 +37,5 @@ awk '
         else if ($5 > was[key] * 1.25 + least) { print "  FAIL " key ": " $5 ", was " was[key]; bad = 1 }
     }
     END { if (bad) print "  what it comes from: orbit run examples/showcase/showcase.or -- flaws <stand>"; exit bad }
-' "$ROOT/tools/flaws.txt" now.txt || { cat one.txt two.txt; exit 1; }
+' "$ROOT/tools/flaws.txt" now.txt || { cat one.txt two.txt; for f in still pulls; do echo "PNG $f $(base64 -w0 build/flaws/computer_1.4_$f.png)"; done; exit 1; }
 echo "flaws: ok"
