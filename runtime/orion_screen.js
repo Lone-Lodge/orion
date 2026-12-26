@@ -377,7 +377,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
   const gifts = [];
   let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, fresh = false, once = false, passFlat = false, screen = null, part = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
-  let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0, waits = null;
+  let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0, waits = null, turning = false;
   // What `orionMeter` leaves out to see what it costs: a look by its name, or a function of the shaders.
   const left = { look: '', cut: '' };
   // Lists that were given back during this picture. What is made in many steps would otherwise take
@@ -678,6 +678,8 @@ function screenCard(device, adapter, canvas, canWait, write) {
     // waits until at most one is left, so that the time between them is what they take. It is begun
     // at once then: at the screen's next turn the card would have run out of things to do.
     late: () => behind > 1,
+    // The page shows one picture after the other from here on.
+    turns() { turning = true; },
     whenDone: (then) => { waits = then; },
     tally,
     clock,
@@ -796,7 +798,16 @@ function screenCard(device, adapter, canvas, canWait, write) {
       // One that went wrong is made once more when it is used, and then the page says why.
       it.deep = deep;
       it.pipeline = (format, flat) => (left.cut && it.made[`${format} ${flat} ${left.cut}`]) || (it.refused[`${format} ${flat}`] ? null : it.made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
-      it.smooth = (format) => it.made[`${format} smooth`] ||= device.createRenderPipeline(plan(format, false, module, true));
+      // Few looks are drawn with smooth edges, so those are made when they are asked for. While the page shows pictures
+      // it goes on without the look, and the next picture waits for it.
+      it.smooth = (format) => {
+        const kind = `${format} smooth`, how = plan(format, false, module, true);
+        if (it.made[kind] || it.refused[kind]) return it.made[kind];
+        if (!turning || !canWait) return it.made[kind] = device.createRenderPipeline(how);
+        if (!it.asked?.has(kind)) begin(it, kind, () => device.createRenderPipelineAsync(how));
+        (it.asked ||= new Set()).add(kind);
+        return null;
+      };
       it.pixels = pixels;
       it.left = 0;
       // The same look for the kinds it is drawn on, without what the function `name` does.
@@ -1433,7 +1444,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     window_width: () => canvas.width,
     window_height: () => canvas.height,
     window_scale: page.scale,
-    window_run: () => { soon(turn); },
+    window_run: () => { card?.turns(); soon(turn); },
     window_close: () => { open = false; left = true; page.close(); },
     event_next: () => page.next(),
     event_key: () => page.now.key,
