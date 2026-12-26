@@ -269,7 +269,7 @@ static void heard(int kind, uint8_t *p, int size) {
 
 typedef struct { int32_t user; int kind; uint8_t *bytes; int size; } Callback;
 
-static void listen(void) {
+static void hear_steam(void) {
     Callback it;
     A(ManualDispatch_RunFrame)(pipe_no);
     while (row_count < MOST_NEWS && A(ManualDispatch_GetNextCallback)(pipe_no, &it)) {
@@ -293,7 +293,7 @@ static void listen(void) {
 /* What kind the next news is, or 0 when there is no more this time. */
 i64 stm_next(void) {
     if (!library) return 0;
-    if (!row_count) listen();
+    if (!row_count) hear_steam();
     if (!row_count) return 0;
     now = row[row_at];
     row_at = (row_at + 1) % MOST_NEWS;
