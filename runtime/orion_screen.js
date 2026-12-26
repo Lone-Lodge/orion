@@ -914,7 +914,7 @@ function passClock(device) {
     },
     add(passes, times) {
       const now = new Map();
-      let sum = 0;
+      let sum = 0, mixed = 0;
       for (const it of passes) if (it.all.size > 1) for (const name of it.all) clock.shared.add(name);
       // A card may say that a pass has begun while it still waits for the one before. That time is
       // of the one before, and is not to be counted twice.
@@ -927,10 +927,11 @@ function passClock(device) {
         const all = [...it.all], name = (it.name || (all.length > 3 ? `${all.slice(0, 2).join(', ')} +${all.length - 2}` : all.join(', ')) || 'clear') + it.where;
         const took = to > since ? Number(to - since) / 1e6 : 0;
         sum += took;
+        if (it.all.size > 1) mixed += took;
         now.set(name, (now.get(name) || 0) + took);
         if (to > last) last = to;
       });
-      clock.told?.(sum);
+      clock.told?.(sum, mixed);
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       const part = clock.parts.size ? 0.2 : 1;
       for (const name of new Set([...clock.parts.keys(), ...now.keys()])) {
@@ -1057,17 +1058,18 @@ const orionMeter = {
     const tell = (text) => { trial.text = text; this.tell(); };
     const ordered = (all) => [...all].sort((a, b) => a - b), middle = (all) => ordered(all)[all.length >> 1];
     // The first ones after a change were sent before it.
-    const sample = (many) => new Promise((done) => {
+    const sample = (many, whole = false) => new Promise((done) => {
       const all = [], since = performance.now(), end = () => { clearInterval(watch); clock.told = null; done(all.slice(3)); };
       const watch = setInterval(() => { if (performance.now() - since > 6000) end(); }, 500);
-      clock.told = (took) => { if (all.push(took) === many + 3) end(); };
+      // Shadows are not drawn for every picture, so only the passes that have several looks are compared.
+      clock.told = (took, mixed) => { if (all.push(whole ? took : mixed) === many + 3) end(); };
     });
     const costs = [];
     clock.shared.clear();
     clock.every = 1;
     try {
-      const first = middle(await sample(24));
-      if (!first) return tell(sv ? 'Kortet säger inte hur länge det arbetar.' : 'The card does not say how long it works.');
+      const works = middle(await sample(24, true)), first = middle(await sample(16));
+      if (!works) return tell(sv ? 'Kortet säger inte hur länge det arbetar.' : 'The card does not say how long it works.');
       const waits = 1000 / this.pictures, size = card.drawn();
       // With and without in turns, for a card changes its speed and a game goes on. What counts is how
       // large a part is saved. Where the turns do not agree it says so.
@@ -1104,9 +1106,9 @@ const orionMeter = {
         await without('cut', cuts[i].replaceAll('_', ' '), '', cuts[i]);
       }
       const ms = (x) => `${x.toFixed(1)} ms`, lines = (kind) => costs.filter((it) => it.kind === kind && it.took >= 0.05).sort((a, b) => b.took - a.took).map((it) => `${it.name}  ${ms(it.took)}${it.off > 0.15 && it.off > it.took / 4 ? ` (± ${it.off.toFixed(1)})` : ''}`);
-      const idle = waits - Math.max(first, this.took);
+      const idle = waits - Math.max(works, this.took);
       tell([card.name(), `${size.width} × ${size.height}, ${Math.round(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`,
-        `${sv ? 'En bild tar' : 'A picture takes'} ${ms(waits)}: ${sv ? 'kortet' : 'card'} ${ms(first)}, ${sv ? 'programmet' : 'program'} ${ms(this.took)}, ${sv ? 'väntan' : 'waiting'} ${ms(Math.max(idle, 0))}`,
+        `${sv ? 'En bild tar' : 'A picture takes'} ${ms(waits)}: ${sv ? 'kortet' : 'card'} ${ms(works)}, ${sv ? 'programmet' : 'program'} ${ms(this.took)}, ${sv ? 'väntan' : 'waiting'} ${ms(Math.max(idle, 0))}`,
         '', sv ? 'Så mycket mindre utan:' : 'So much less without:', ...lines('look'),
         '', sv ? 'Av det, i allt som målas:' : 'Of that, in all that is painted:', ...lines('cut')].join('\n'));
     } catch (e) {
