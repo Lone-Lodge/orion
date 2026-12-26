@@ -713,7 +713,7 @@ function screenCard(device, adapter, canvas, canWait) {
         for (const kind of kinds) made[`${kind} ${name}`] ||= await device.createRenderPipelineAsync(plan(kind.split(' ')[0], kind.endsWith('true'), painted));
       };
       // What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there.
-      const sorts = deep ? [false] : how & 4 ? [true] : [false, true];
+      const sorts = deep ? [false] : how & 4 && how & 24 ? [true] : [false, true];
       for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : [FORMAT, LIGHT])
         for (const flat of sorts) begin(async () => { made[`${format} ${flat}`] = await device.createRenderPipelineAsync(plan(format, flat)); });
       return keep(it);
