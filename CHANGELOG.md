@@ -497,6 +497,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
 - **Nothing of the old place is left when all is another**, as when a world has come in.
+- **Less for the program to do in each picture**: to keep where all was took a third of it in a forest, and now all but nothing.
 - **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them

@@ -2454,7 +2454,8 @@ type Pictures: depths: Given, squares: list of Given, few_rough: Given, few_open
 # Room on the card for what is seen of one `Copies`, for up to `count` things. What comes `late`
 # has its own amount and list, since it is drawn too.
 # How a list says where it was in the picture before, if it does, and the `name` its things are kept under.
-type Mover: name: text, went: maybe Look
+# `asks` is what it wants to know as it was, as "items".
+type Mover: name: text, went: maybe Look, asks: list of text
 
 # Items as they were in the picture before, in the order of `shown` and `late_shown`.
 type WasShown: soon: Given, late: Given
@@ -3000,12 +3001,14 @@ define deep_there(r: Render, air: Air) -> table of Given:
 # With `goes` what moves by itself says where it was too.
 define going_look(r: Render, c: Copies, i: number, goes: truth) -> Look:
     choose if goes then r.movers[i].went else none:
-        some(own) then if has_been(c, own) and (goes_by_time(own) or not is_unchanged(r, c, i, own)) then own else deep_look(r, c)
+        some(own) then if has_been(r, c, i) and (goes_by_time(own) or not is_unchanged(r, c, i)) then own else deep_look(r, c)
         none then deep_look(r, c)
 
 # What says where each list was. What has the usual form does it as soon as it is seen to move.
 define movers_of(r: Render, all: list of Copies) -> list of Mover:
     edit times: table of number = {}
+    # Many lists have the same look, and to read what it asks for takes longer than all the rest.
+    edit asks: table of list of text = {}
     loop i, c in all:
         went: maybe Look = choose c.went:
             some(_own) then c.went
@@ -3013,11 +3016,13 @@ define movers_of(r: Render, all: list of Copies) -> list of Mover:
         collect choose went:
             some(l) then:
                 # `data` gives new corners for each picture.
-                own = "{l.id} {max(c.model.corners.id, 0)}"
+                looks = "{l.id}"
+                if not has(asks, looks): asks[looks] = asked_by(l)
+                own = "{looks} {max(c.model.corners.id, 0)}"
                 nth = if has(times, own) then times[own] else 0
                 times[own] = nth + 1
-                Mover{name: "{own} {nth} ", went: went}
-            none then Mover{name: "", went: none}
+                Mover{name: "{own} {nth} ", went: went, asks: only_there(c, asks[looks])}
+            none then Mover{name: "", went: none, asks: []}
 
 define cut_gone_of(r: Render) -> Look:
     choose r.cutting:
@@ -3041,9 +3046,7 @@ define now_of(c: Copies, what: text) -> Given:
     c.more[what]
 
 define what_was(r: Render, c: Copies, i: number, what: text) -> maybe Given:
-    choose r.movers[i].went:
-        some(l) then if not asks_before(l, what): return none
-        none then return none
+    if not any(r.movers[i].asks, (asked: text) -> truth: asked is what): return none
     now = now_of(c, what)
     key = r.movers[i].name + what
     # What nobody has written since then is what it was.
@@ -3056,9 +3059,9 @@ define written_stamp(g: Given) -> number: g.id * 1000003 + times_written(g)
 
 # With what it had in the picture before, for a look that asks for it.
 define with_before(r: Render, c: Copies, i: number, late: truth) -> Copies:
-    if r.movers[i].went is none: return c
+    if length(r.movers[i].asks) is 0: return c
     edit more = c.more
-    loop what in asked_of(c):
+    loop what in r.movers[i].asks:
         choose what_was(r, c, i, what):
             some(was) then:
                 sorted = what is "items" and is_sorted(c) and not is_cut(c)
@@ -3066,30 +3069,31 @@ define with_before(r: Render, c: Copies, i: number, late: truth) -> Copies:
             none then _ = 0
     Copies{..c, more: more}
 
-define asked_of(c: Copies) -> list of text:
-    edit out = ["items", "corners"]
-    loop what, _now in c.more: out = append(out, what)
-    out
+# What a look asks for as it was, by the names it has now.
+define asked_by(l: Look) -> list of text:
+    loop i in l.inputs:
+        if ends_with(i.name, "_before") and i.name is not "air_before": collect part(i.name, 0, length(i.name) - 7)
 
-# Whether all that `l` asks for of the picture before is there.
-define has_been(c: Copies, l: Look) -> truth:
-    loop what in asked_of(c):
-        if asks_before(l, what) and not has(c.more, "{what}_before"): return false
+define only_there(c: Copies, asks: list of text) -> list of text:
+    loop what in asks:
+        if what is "items" or what is "corners" or has(c.more, what): collect what
+
+# Whether all that it asks for of the picture before is there.
+define has_been(r: Render, c: Copies, i: number) -> truth:
+    loop what in r.movers[i].asks:
+        if not has(c.more, "{what}_before"): return false
     true
 
 # Whether nothing that it asks for is written since the picture before.
-define is_unchanged(r: Render, c: Copies, i: number, l: Look) -> truth:
-    loop what in asked_of(c):
-        if asks_before(l, what):
-            now = now_of(c, what)
-            key = r.movers[i].name + what
-            if now.id <= 0 or not has(r.stamps, key) or r.stamps[key] is not written_stamp(now): return false
+define is_unchanged(r: Render, c: Copies, i: number) -> truth:
+    loop what in r.movers[i].asks:
+        now = now_of(c, what)
+        key = r.movers[i].name + what
+        if now.id <= 0 or not has(r.stamps, key) or r.stamps[key] is not written_stamp(now): return false
     true
 
 # Pixels ask for `air_before` always, and as the last of all when the corners do not.
 define goes_by_time(l: Look) -> truth: l.inputs[length(l.inputs) - 1].name is not "air_before"
-
-define asks_before(l: Look, what: text) -> truth: any(l.inputs, (i: ShaderInput) -> truth: i.name is "{what}_before")
 
 define was_room(r: Render, i: number, late: truth) -> Given: if late then r.was_shown[i].late else r.was_shown[i].soon
 
@@ -3112,31 +3116,28 @@ define remember(edit r: Render, all: list of Copies):
     edit copied: table of Given = {}
     edit taken: table of truth = {}
     loop i, c in all:
-        choose r.movers[i].went:
-            some(l) then:
-                loop what in asked_of(c):
-                    now = now_of(c, what)
-                    if now.count is 0 or not asks_before(l, what): continue
-                    key = r.movers[i].name + what
-                    if now.id > 0:
-                        # Only what is written again and again is worth a copy.
-                        stamps[key] = written_stamp(now)
-                        if not has(r.stamps, key) or r.stamps[key] is stamps[key]: continue
-                    # The same thing can be asked for as so many.
-                    source = "{now.id} {now.count}"
-                    if has(copied, source):
-                        trail[key] = copied[source]
-                        continue
-                    old: Given = if has(r.trail, key) then r.trail[key] else nothing_given()
-                    to = if old.bytes is now.bytes and old.count is now.count and not has(taken, "{old.id}") then old else room_like(now)
-                    trail[key] = to
-                    copied[source] = to
-                    taken["{to.id}"] = true
-                    # As much at a time as it goes in.
-                    each = if now.bytes is 52 then 52 else if now.bytes % 16 is 0 then 16 else 4
-                    many = now.bytes * now.count // each
-                    compute(if each is 52 then r.copying_items else if each is 16 then r.copying_fours else r.copying, [Given{..to, bytes: each, count: many}, Given{..now, bytes: each, count: many}])
-            none then _ = 0
+        loop what in r.movers[i].asks:
+            now = now_of(c, what)
+            if now.count is 0: continue
+            key = r.movers[i].name + what
+            if now.id > 0:
+                # Only what is written again and again is worth a copy.
+                stamps[key] = written_stamp(now)
+                if not has(r.stamps, key) or r.stamps[key] is stamps[key]: continue
+            # The same thing can be asked for as so many. What may have a fraction takes long to write.
+            source = "{now.id} {to_whole(now.count)}"
+            if has(copied, source):
+                trail[key] = copied[source]
+                continue
+            old: Given = if has(r.trail, key) then r.trail[key] else nothing_given()
+            to = if old.bytes is now.bytes and old.count is now.count and not has(taken, "{old.id}") then old else room_like(now)
+            trail[key] = to
+            copied[source] = to
+            taken["{to.id}"] = true
+            # As much at a time as it goes in.
+            each = if now.bytes is 52 then 52 else if now.bytes % 16 is 0 then 16 else 4
+            many = now.bytes * now.count // each
+            compute(if each is 52 then r.copying_items else if each is 16 then r.copying_fours else r.copying, [Given{..to, bytes: each, count: many}, Given{..now, bytes: each, count: many}])
     loop _key, old in r.trail:
         if not has(taken, "{old.id}"):
             taken["{old.id}"] = true
