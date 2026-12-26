@@ -501,13 +501,14 @@ function screenCard(device, adapter, canvas, canWait, write) {
     const made = texture({ size: [width, height], format, usage: all });
     return { kind: 2, number: ++numbers, format, width, height, texture: made, view: made.createView() };
   };
-  const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
+  const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); if (it.many) done.push(it.many); };
   const partSet = () => {
     const it = thing(target), [x, y, w, h] = part || [0, 0, it.width, it.height];
     pass.setViewport(x, y, w, h, 0, 1);
     pass.setScissorRect(x, y, w, h);
   };
   const passBegin = (flat = false) => {
+    if (thing(target).smooth) flat = false;
     if (pass && passTarget === target && !clear && !fresh && (flat || !passFlat)) return;
     passEnd();
     const it = thing(target), first = !it.depth;
@@ -517,11 +518,16 @@ function screenCard(device, adapter, canvas, canWait, write) {
     if (flat) {
       if (clear) it.deepGone = 1;
     } else if (first) {
-      it.depth = texture({ size: [it.width, it.height], format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      const like = { size: [it.width, it.height], usage: GPUTextureUsage.RENDER_ATTACHMENT, sampleCount: it.smooth ? 4 : 1 };
+      it.depth = texture({ ...like, format: DEPTH });
+      if (it.smooth) {
+        it.many = texture({ ...like, format: it.format });
+        it.manyView = it.many.createView();
+      }
       it.depthView = it.depth.createView();
     }
     pass = commands().beginRenderPass({
-      colorAttachments: [{ view: it.view, loadOp: clear || fresh ? 'clear' : 'load', clearValue: clear || undefined, storeOp: 'store' }],
+      colorAttachments: [{ view: it.manyView || it.view, resolveTarget: it.manyView && it.view, loadOp: clear || fresh ? 'clear' : 'load', clearValue: clear || undefined, storeOp: it.smooth && clear && once ? 'discard' : 'store' }],
       depthStencilAttachment: flat ? undefined : { view: it.depthView, depthLoadOp: clear || first || it.deepGone ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: clear && once ? 'discard' : 'store' },
       timestampWrites: clock.pass(` ${it.width}×${it.height}`),
     });
@@ -729,6 +735,8 @@ function screenCard(device, adapter, canvas, canWait, write) {
       return bright ? PEAK : 1;
     },
     lightPicture(width, height) { return this.picture(width, height, null, LIGHT); },
+    // What is drawn on it from here on has several samples for each pixel, which each pass settles.
+    smooth(id) { things[id].smooth = true; },
     takes: (format) => (!LAYERS[format][1] || device.features.has(LAYERS[format][1]) ? 1 : 0),
     layers(format, width, height, layers, levels) {
       const { maxTextureDimension2D: most, maxTextureArrayLayers: deep } = device.limits;
@@ -776,22 +784,24 @@ function screenCard(device, adapter, canvas, canWait, write) {
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
       // A pipeline is for one kind of picture. Those it is said to be for are made beforehand, the other one when it is needed.
-      const plan = (format, flat, painted = module) => ({
+      const plan = (format, flat, painted = module, smooth = false) => ({
         label: it.name,
         layout: it.layout,
         vertex,
         fragment: { module: painted, targets: [{ format, blend }] },
         primitive: { topology: 'triangle-list' },
+        multisample: { count: smooth ? 4 : 1 },
         depthStencil: flat ? undefined : { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
       });
       // One that went wrong is made once more when it is used, and then the page says why.
       it.deep = deep;
       it.pipeline = (format, flat) => (left.cut && it.made[`${format} ${flat} ${left.cut}`]) || (it.refused[`${format} ${flat}`] ? null : it.made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
+      it.smooth = (format) => it.made[`${format} smooth`] ||= device.createRenderPipeline(plan(format, false, module, true));
       it.pixels = pixels;
       it.left = 0;
       // The same look for the kinds it is drawn on, without what the function `name` does.
       it.cut = async (name) => {
-        const less = shaderWithout(pixels, name), kinds = Object.keys(it.made).filter((kind) => kind.split(' ').length === 2);
+        const less = shaderWithout(pixels, name), kinds = Object.keys(it.made).filter((kind) => /^\S+ (true|false)$/.test(kind));
         if (!less) return;
         const painted = device.createShaderModule({ code: less });
         for (const kind of kinds) it.made[`${kind} ${name}`] ||= await device.createRenderPipelineAsync(plan(kind.split(' ')[0], kind.endsWith('true'), painted));
@@ -869,7 +879,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
     ready(look) {
       const it = things[look];
       passBegin(!it.deep);
-      const pipeline = it.pipeline(thing(target).format, passFlat);
+      const on = thing(target), pipeline = on.smooth ? it.smooth(on.format) : it.pipeline(on.format, passFlat);
       if (!pipeline) return false;
       clock.draws(it.name);
       pass.setPipeline(pipeline);
@@ -1477,6 +1487,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       says = id;
       return 0;
     },
+    card_smooth: (id) => card.smooth(id),
     card_takes: (format) => card.takes(format),
     card_peak: () => card.peak(),
     card_layers: (format, width, height, layers, levels) => {
