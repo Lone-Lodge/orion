@@ -1,6 +1,7 @@
 # encoding
 
-Hex and base64, both directions.
+Hex and base64, both directions, and SHA-256: `sha256` of a text, quick but not in a page, and
+`sha256_bytes` and `hmac_sha256` of short lists of bytes, everywhere.
 
 ```orion
 hex_encode([255, 16])     # "ff10"
