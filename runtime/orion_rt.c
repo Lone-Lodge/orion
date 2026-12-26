@@ -1961,12 +1961,18 @@ static long long nanoseconds(void) {
 #endif
 }
 
-/* The loop that runs now. `next` is touched without the lock, and `number`, `open` and
- * `busy` are read without it by whoever looks out for a change. */
+/* Each thread has a stretch of the loop of its own, the same one every time, and only when
+ * that is done does it help with those of the others. What a thread wrote in the loop before
+ * is then still close to it. `next` is touched without the lock. */
+typedef struct { long long next, end; char alone[48]; } par_stretch;
+static par_stretch par_stretches[PAR_HELPERS + 1];
+
+/* The loop that runs now. `number`, `open` and `busy` are read without the lock by whoever
+ * looks out for a change. */
 static struct {
     par_turn turn;
     void *what;
-    long long count, step, next, sum;
+    long long step, sum;
     long long number;  /* which loop this is */
     int open;          /* a helper may still join */
     int busy;          /* helpers that have */
@@ -1974,6 +1980,7 @@ static struct {
 static thread_lock par_lock = THREAD_LOCK_NEW;
 static thread_signal par_begun = THREAD_SIGNAL_NEW, par_ended = THREAD_SIGNAL_NEW;
 static int par_helpers = -1; /* -1 until the first loop */
+static int par_met = 0;      /* helpers that have come so far, each with its number */
 static int par_asleep = 0;   /* helpers waiting for a loop */
 static int par_called = 0;   /* one of them is on its way up */
 
@@ -1991,16 +1998,25 @@ static void helper_call(void) {
 }
 
 /* Take turns, a few at a time, until none is left. */
-static long long turns_take(void) {
+static long long turns_take(int me) {
     long long sum = 0;
-    for (;;) {
-        long long i = __atomic_fetch_add(&par_loop.next, par_loop.step, __ATOMIC_RELAXED);
-        if (i >= par_loop.count) break;
-        long long end = par_loop.count - i < par_loop.step ? par_loop.count : i + par_loop.step;
-        sum += par_loop.turn(par_loop.what, i, end);
+    for (int k = 0; k <= par_helpers; k++) {
+        par_stretch *s = &par_stretches[(me + k) % (par_helpers + 1)];
+        while (__atomic_load_n(&s->next, __ATOMIC_RELAXED) < s->end) {
+            long long i = __atomic_fetch_add(&s->next, par_loop.step, __ATOMIC_RELAXED);
+            if (i >= s->end) break;
+            sum += par_loop.turn(par_loop.what, i, s->end - i < par_loop.step ? s->end : i + par_loop.step);
+        }
     }
     heap_thread_done();
     return sum;
+}
+
+/* Is there a turn that nobody has taken? */
+static int turns_left(void) {
+    for (int k = 0; k <= par_helpers; k++)
+        if (__atomic_load_n(&par_stretches[k].next, __ATOMIC_RELAXED) < par_stretches[k].end) return 1;
+    return 0;
 }
 
 static void helper_main(void) {
@@ -2008,6 +2024,7 @@ static void helper_main(void) {
     orion_stack_guard();
     par_inside = 1;
     lock_take(&par_lock);
+    int me = ++par_met;
     for (;;) {
         while (!par_loop.open || par_loop.number == seen) {
             par_asleep++;
@@ -2016,11 +2033,11 @@ static void helper_main(void) {
             par_called = 0;
         }
         seen = par_loop.number;
-        if (__atomic_load_n(&par_loop.next, __ATOMIC_RELAXED) >= par_loop.count) continue;
+        if (!turns_left()) continue;
         helper_call();
         __atomic_store_n(&par_loop.busy, par_loop.busy + 1, __ATOMIC_RELAXED);
         lock_give(&par_lock);
-        long long sum = turns_take();
+        long long sum = turns_take(me);
         lock_take(&par_lock);
         par_loop.sum += sum;
         __atomic_store_n(&par_loop.busy, par_loop.busy - 1, __ATOMIC_RELAXED);
@@ -2044,15 +2061,16 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     lock_take(&par_lock);
     par_loop.turn = turn;
     par_loop.what = what;
-    par_loop.count = count;
     par_loop.step = step > 1 ? step : 1;
-    par_loop.next = par_loop.sum = 0;
+    par_loop.sum = 0;
+    for (long long k = 0; k <= par_helpers; k++)
+        par_stretches[k] = (par_stretch){ .next = count * k / (par_helpers + 1), .end = count * (k + 1) / (par_helpers + 1) };
     __atomic_store_n(&par_loop.number, par_loop.number + 1, __ATOMIC_RELAXED);
     __atomic_store_n(&par_loop.open, 1, __ATOMIC_RELAXED);
     orion_par_live = par_inside = 1;
     helper_call();
     lock_give(&par_lock);
-    long long sum = turns_take();
+    long long sum = turns_take(0);
     lock_take(&par_lock);
     __atomic_store_n(&par_loop.open, 0, __ATOMIC_RELAXED);
     if (par_loop.busy) {
