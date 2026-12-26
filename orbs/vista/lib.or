@@ -46,7 +46,7 @@ public type Stock: given: Given, free: list of number, room: number, top: number
 type Growth: close: Mixed, simple: Mixed, small: Mixed, near: Stock, far: Stock, herbs: Stock, tufts: Stock
 
 # Whole groves of trees as one thing each, for whoever looks at a forest from far above.
-type Groves: far: f32, squares: Roam<Wood>, begun: Begun<list of Plant>, kinds: Mixed, all: Stock
+type Groves: far: f32, squares: Roam<Wood>, begun: Begun<list of Plant>, sent: Sent<Wood>, kinds: Mixed, all: Stock
 
 # How a land is to look, when it is not as it is from the beginning: `ground`, `water` and `things` are `shader_of` what
 # paints them, and `leaves` paints all that grows but the grass. `trees` are the meshes for `kept_trees`, one high each,
@@ -55,7 +55,7 @@ public type Style: ground: text, water: text, leaves: text, trees: list of Mesh,
 
 type Looks: near: maybe Look, ground: Look, ground_depth: Look, water: Look, far: Look, far_depth: Look, tree: Look, tree_depth: Look, grove: Look, grove_depth: Look, shift: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, sea: Sea, turn: number, left: number
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, sea: Sea, turn: number, left: number
 
 # Far under any ground.
 no_water = -10000
@@ -98,8 +98,9 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
         home: Home{east: 0, south: 0}, eye: vec3(0, 0, 0), over: 0,
         ground: new_roam(finest, sizes, far, room, fine), woods: new_roam(wood_wide, 1, wood_far, 260), herbs: new_roam(herb_wide, 1, herb_far, 60),
         ground_begun: nothing_begun(), woods_begun: nothing_begun(), herbs_begun: nothing_begun(),
+        ground_sent: nothing_sent(), woods_sent: nothing_sent(), herbs_sent: nothing_sent(),
         spots: keep_room(spots, room * corner_count), net: net_model(), growth: growth,
-        groves: Groves{far: groves, squares: new_roam(grove_wide, 1, max(groves, 1), room_for(groves), 0.5), begun: nothing_begun(), kinds: mixed(own.groves, 72), all: new_stock(if groves > 0 then 1024 else 32)}, tufts: grass(growth.tufts.given),
+        groves: Groves{far: groves, squares: new_roam(grove_wide, 1, max(groves, 1), room_for(groves), 0.5), begun: nothing_begun(), sent: nothing_sent(), kinds: mixed(own.groves, 72), all: new_stock(if groves > 0 then 1024 else 32)}, tufts: grass(growth.tufts.given),
         looks: Looks{
             near: if style is none then none else some(own_form(shader_of(stand_far), own.leaves)),
             ground: own_form(shader_of(stand_ground), own.ground), ground_depth: own_depth(shader_of(stand_ground)),
@@ -274,12 +275,12 @@ define rows_of(t: Terrain, s: Square, n: number) -> Rows:
     if s.size < 3:
         plain = loop c in strip.paints: collect pack_paint(c)
         return Rows{strip: strip, paints: plain, wooded: plain}
-    # They are asked for in every other place, from the row above to the row below.
+    # They are asked for in every other place, from the row above to the row below. None stands where it is steep.
     from = first // 2
     step = 1 << s.size
     trees = loop m in 0 until 17 * ((first + strip_rows) // 2 - from + 1):
         collect trees_over(t, vec3((s.i * cells + m % 17 * 2) * step, 0, (s.k * cells + (from + m // 17) * 2) * step))
-    under = loop m, c in strip.paints: collect pack_paint(under_trees(c, trees, m % across, first + m // across - from * 2))
+    under = loop m, c in strip.paints: collect pack_paint(mix(c, under_trees(c, trees, m % across, first + m // across - from * 2), softly(0.78, 0.87, strip.facings[m].y)))
     Rows{strip: strip, paints: loop c in strip.paints: collect pack_paint(c), wooded: under}
 
 # The ground of a square as the card takes it. `last` is for the largest squares, which
@@ -399,27 +400,40 @@ public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, la
         v.left += waiting(g.squares)
         v.groves = g
     # The ground and what grows take turns to come first, so that none of them waits for long.
-    loop k in 0 until 4:
+    # What others make is taken in one square at a time, until nobody has any more.
+    # Who gives a picture this long wants all of it to be there, and waits for them.
+    patient = ms >= 200 and helpers() > 0
+    edit idle = 0
+    loop k in 0 until (if helpers() > 0 then 400 else 4):
         left = ms - (monotonic_ms() - began)
-        if left <= 0: break
+        if left <= 0 or idle is (if patient then 8 else 4): break
+        waits = idle >= 4
         turn = (k + v.turn) % 4
-        if turn is 3 and v.groves.far > 0: fill_groves(edit v, left, land)
-        if turn is 0: fill_ground(edit v, left, land)
-        if turn is 1 and sees_woods: fill_woods(edit v, left, land)
-        if turn is 2 and sees_herbs: fill_herbs(edit v, left, land)
+        came = (if turn is 0 then fill_ground(edit v, left, land, waits)
+            else if turn is 1 and sees_woods then fill_woods(edit v, left, land, waits)
+            else if turn is 2 and sees_herbs then fill_herbs(edit v, left, land, waits)
+            else if turn is 3 and v.groves.far > 0 then fill_groves(edit v, left, land, waits)
+            else 0)
+        idle = if came > 0 then 0 else idle + 1
     if sees_woods: change_woods(edit v, flat_eye)
 
-define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
+define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain, waits: truth) -> number:
     last = v.ground.sizes - 1
-    new = make_in_pieces(edit v.ground, edit v.ground_begun, ms, strips, (s: Square, n: number) -> Rows: rows_of(land(s), s, n), (s: Square, rows: list of Rows) -> Field: field_of(rows, s.size is last))
+    piece = (s: Square, n: number) -> Rows: rows_of(land(s), s, n)
+    whole = (s: Square, rows: list of Rows) -> Field: field_of(rows, s.size is last)
+    new = if helpers() > 0 then make_aside(edit v.ground, edit v.ground_sent, land, (s: Square, t: Terrain) -> Field: field_of(loop n in 0 until strips: collect rows_of(t, s, n), s.size is last), waits) else make_in_pieces(edit v.ground, edit v.ground_begun, ms, strips, piece, whole)
     loop slot in new:
         it = v.ground.things[slot]
         write_data(v.spots, slot * corner_count, it.spots)
         v.ground.things[slot] = Field{..it, spots: []}
+    length(new)
 
-define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
+define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain, waits: truth) -> number:
     # A square 128 metres wide is number 2 of those of the ground.
-    new = make_in_pieces(edit v.woods, edit v.woods_begun, ms, 16, (s: Square, n: number) -> list of Plant: plants_of(land(Square{..s, size: 2}), s, wood_wide, 4, n, false), (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces))
+    wide_land = (s: Square) -> Terrain: land(Square{..s, size: 2})
+    piece = (s: Square, n: number) -> list of Plant: plants_of(wide_land(s), s, wood_wide, 4, n, false)
+    whole = (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces)
+    new = if helpers() > 0 then make_aside(edit v.woods, edit v.woods_sent, wide_land, (s: Square, t: Terrain) -> Wood: wood_of(loop n in 0 until 16: collect plants_of(t, s, wood_wide, 4, n, false)), waits) else make_in_pieces(edit v.woods, edit v.woods_begun, ms, 16, piece, whole)
     loop w in v.woods.gone: clear_wood(edit v, w, false)
     loop slot in new:
         w = v.woods.things[slot]
@@ -428,11 +442,15 @@ define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
         far = put_things(edit g.far, copies_of(g.simple, kept_trees, w, low))
         v.growth = g
         v.woods.things[slot] = Wood{..w, far: far}
+    length(new)
 
-define fill_groves(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
+define fill_groves(edit v: Vista, ms: f32, land: function(Square) -> Terrain, waits: truth) -> number:
     edit g = v.groves
     # A square 512 metres wide is number 4 of those of the ground.
-    new = make_in_pieces(edit g.squares, edit g.begun, ms, 4, (s: Square, n: number) -> list of Plant: groves_of(land(Square{..s, size: 4}), s, n), (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces))
+    wide_land = (s: Square) -> Terrain: land(Square{..s, size: 4})
+    piece = (s: Square, n: number) -> list of Plant: groves_of(wide_land(s), s, n)
+    whole = (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces)
+    new = if helpers() > 0 then make_aside(edit g.squares, edit g.sent, wide_land, (s: Square, t: Terrain) -> Wood: wood_of(loop n in 0 until 4: collect groves_of(t, s, n)), waits) else make_in_pieces(edit g.squares, edit g.begun, ms, 4, piece, whole)
     loop w in g.squares.gone: take_things(edit g.all, w.far)
     loop slot in new:
         w = g.squares.things[slot]
@@ -441,6 +459,7 @@ define fill_groves(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
         loop p in w.plants: out = out + as_kind(g.kinds, if p.sprout is fir then 1 else 0, Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint})
         g.squares.things[slot] = Wood{..w, plants: [], far: put_things(edit g.all, out)}
     v.groves = g
+    length(new)
 
 # One row of places in four, in its own place in each cell, and where the forest is thin only some.
 define groves_of(whole: Terrain, s: Square, n: number) -> list of Plant:
@@ -471,8 +490,10 @@ define luck_of(n: number) -> f32:
     b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
     ((b ^ (b >> 13)) & 65535) / 65536
 
-define fill_herbs(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
-    new = make_in_pieces(edit v.herbs, edit v.herbs_begun, ms, 4, (s: Square, n: number) -> list of Plant: plants_of(land(s), s, herb_wide, 2, n, true), (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces))
+define fill_herbs(edit v: Vista, ms: f32, land: function(Square) -> Terrain, waits: truth) -> number:
+    piece = (s: Square, n: number) -> list of Plant: plants_of(land(s), s, herb_wide, 2, n, true)
+    whole = (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces)
+    new = if helpers() > 0 then make_aside(edit v.herbs, edit v.herbs_sent, land, (s: Square, t: Terrain) -> Wood: wood_of(loop n in 0 until 4: collect plants_of(t, s, herb_wide, 2, n, true)), waits) else make_in_pieces(edit v.herbs, edit v.herbs_begun, ms, 4, piece, whole)
     loop w in v.herbs.gone: clear_wood(edit v, w, true)
     loop slot in new:
         w = v.herbs.things[slot]
@@ -483,6 +504,7 @@ define fill_herbs(edit v: Vista, ms: f32, land: function(Square) -> Terrain):
         far = put_things(edit g.tufts, tufts)
         v.growth = g
         v.herbs.things[slot] = Wood{..w, near: near, far: far}
+    length(new)
 
 define clear_wood(edit v: Vista, w: Wood, herbs: truth):
     edit g = v.growth
@@ -531,10 +553,14 @@ public define changed_in(edit v: Vista, low: Vec3, top: Vec3):
         edit g = v.groves
         g.begun = nothing_begun()
         look_again(edit g.squares, v.home, low, top)
+        look_again_at_sent(edit g.sent, g.squares, v.home, low, top)
         v.groves = g
     look_again(edit v.ground, v.home, low, top)
+    look_again_at_sent(edit v.ground_sent, v.ground, v.home, low, top)
     look_again(edit v.woods, v.home, low, top)
+    look_again_at_sent(edit v.woods_sent, v.woods, v.home, low, top)
     look_again(edit v.herbs, v.home, low, top)
+    look_again_at_sent(edit v.herbs_sent, v.herbs, v.home, low, top)
 
 # --- To stand on ---
 
@@ -836,3 +862,17 @@ define test_what_is_farther_away_stays_behind():
         require now > last and now < 900
         last = now
     require bend(vec3(500, 0, 0), vec3(0, 0, 0)) is vec3(500, 0, 0)
+
+# What is painted as a wood from far away is only where trees stand from close by.
+define test_a_cliff_is_as_grey_from_far_away():
+    t = new_terrain(3, Nature{..usual_nature(), high: 420})
+    edit steep = 0
+    edit woods = 0
+    loop i in 0 until 6:
+        r = rows_of(t, Square{size: 4, i: i, k: 1}, 1)
+        loop m, up in r.strip.facings:
+            if up.y < 0.77:
+                steep += 1
+                require r.wooded[m] is r.paints[m]
+            else if r.wooded[m] is not r.paints[m]: woods += 1
+    require steep > 20 and woods > 20

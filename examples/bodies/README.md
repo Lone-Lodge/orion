@@ -1,7 +1,7 @@
 # Ask, Embla and Björn
 
 A yard to try the three bodies of [`mannequin`](../../orbs/mannequin) in. Choose one, its colours, and whether it is
-a person in [`clothes`](../../orbs/clothes) or a mannequin, and run, jump, climb the high wall, carry and throw the crates, fall and get up again. Others are
+a person in [`clothes`](../../kits/clothes) or a mannequin, and run, jump, climb the high wall, carry and throw the crates, fall and get up again. Others are
 out for a walk around it, and two stand and look on: their eyes follow you, and they are afraid for you when you fall.
 The faces are those of [`face`](../../orbs/face), put on by [`folk`](../../orbs/folk). On a phone those out for a walk are mannequins.
 

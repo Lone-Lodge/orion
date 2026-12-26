@@ -177,8 +177,110 @@ function orionSaves() {
   };
 }
 
+// Work aside (orbs/aside): a worker runs the same program with a memory of its own, and what
+// it is asked and answers are letters (runtime/orion_aside.c). `host.module` is the program,
+// compiled; without it, or where there are no workers, the program does the work itself.
+function orionAside(host) {
+  const helpers = [];
+  let source = null, most = Math.min(Math.max((globalThis.navigator?.hardwareConcurrency || 2) - 1, 1), 3);
+  // The program does what a helper did not manage, and says what is wrong if it is the work.
+  const lose = (helper) => {
+    most = 0;
+    helper.worker.terminate();
+    for (const [at, turn] of helper.jobs.splice(0)) host.exports.aside_lost(at, turn);
+  };
+  const numbers = (at, n) => Array.from(new BigInt64Array(host.memory.buffer, at, n), Number);
+  // What a helper has been given before is not sent again, and what lies in a sheet goes first.
+  const give = (helper, all) => {
+    for (const number of all) {
+      if (helper.sheets.has(number)) continue;
+      helper.sheets.add(number);
+      const [length, shape, long, place, count, kids] = numbers(host.exports.aside_sheet(number), 6);
+      give(helper, numbers(kids, count));
+      const words = host.memory.buffer.slice(place, place + long * 8);
+      helper.worker.postMessage({ sheet: number, words, length, shape }, [words]);
+    }
+  };
+  const open = () => {
+    source ??= URL.createObjectURL(new Blob([
+      [OrionExit, realText, textReal, deepest, orionSpeakers, orionSaves, orionAside, orionHost, orionHelper].map(String).join('\n'), '\norionHelper();',
+    ], { type: 'text/javascript' }));
+    const helper = { worker: new Worker(source), jobs: [], sheets: new Set() };
+    helper.worker.onerror = (e) => { e.preventDefault(); lose(helper); };
+    helper.worker.onmessage = ({ data: { at, turn, words, said } }) => {
+      const mine = helper.jobs.findIndex((job) => job[0] === at && job[1] === turn);
+      if (mine < 0) return;
+      helper.jobs.splice(mine, 1);
+      if (!words) { host.exports.aside_lost(at, turn); return; }
+      for (const [text, isError] of said) host.write(text, isError);
+      const place = host.exports.aside_room(words.byteLength / 8);
+      new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
+      host.exports.aside_came(at, turn, place, words.byteLength / 8);
+    };
+    helper.worker.postMessage({ module: host.module });
+    helpers.push(helper);
+    return helper;
+  };
+  return {
+    begin: (at, turn, from, count, sheets, sheetCount) => {
+      if (!host.module || typeof Worker === 'undefined') return 0;
+      if (at < 0 || !most) return most;
+      try {
+        let helper = helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
+        if (!helper || (helper.jobs.length && helpers.length < most)) helper = open();
+        give(helper, numbers(sheets, sheetCount));
+        const words = host.memory.buffer.slice(from, from + count * 8);
+        helper.worker.postMessage({ at, turn, words }, [words]);
+        helper.jobs.push([at, turn]);
+        return 1;
+      } catch { most = 0; return 0; }
+    },
+    forget: (number) => {
+      for (const helper of helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
+    },
+    close: () => helpers.splice(0).forEach((helper) => helper.worker.terminate()),
+  };
+}
+
+// What such a worker runs.
+function orionHelper() {
+  let said = [], ready = null;
+  const host = orionHost((text, isError) => said.push([text, isError]));
+  const laid = (words) => {
+    const place = host.exports.aside_room(words.byteLength / 8);
+    new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
+    return place;
+  };
+  const work = async ({ at, turn, words, sheet, length, shape, forget }) => {
+    const exports = await ready;
+    if (forget) { exports.aside_forget(forget); return; }
+    if (sheet) { exports.aside_sheet_came(sheet, laid(words), length, shape); return; }
+    said = [];
+    try {
+      const place = laid(words);
+      const answer = exports.aside_work(place), count = Number(new BigInt64Array(host.memory.buffer, answer, 1)[0]);
+      const back = host.memory.buffer.slice(answer + 8, answer + 8 + count * 8);
+      exports.aside_free(answer);
+      postMessage({ at, turn, words: back, said }, [back]);
+    } catch {
+      postMessage({ at, turn });
+    }
+  };
+  onmessage = ({ data }) => {
+    if (!data.module) { work(data); return; }
+    // The work has no screen to draw on, and says so by stopping.
+    const imports = { env: host.env };
+    for (const { module, name } of WebAssembly.Module.imports(data.module)) {
+      imports[module] ??= {};
+      imports[module][name] ??= () => { throw new Error(`${name} aside`); };
+    }
+    ready = WebAssembly.instantiate(data.module, imports).then((instance) => host.start(instance));
+  };
+}
+
 function orionHost(write, carrier, version = 0) {
-  const host = { memory: null, version }, speakers = orionSpeakers(), saves = orionSaves(), lines = [];
+  const host = { memory: null, module: null, version, write: (text, isError) => write(text, isError) };
+  const speakers = orionSpeakers(), saves = orionSaves(), aside = orionAside(host), lines = [];
   let fetched = null;
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder()];
@@ -222,6 +324,8 @@ function orionHost(write, carrier, version = 0) {
     host_wire_from: (i) => lines[i].came[0]?.place || 0,
     host_wire_size: (i) => lines[i].came[0]?.letter.length || 0,
     host_wire_take: (i, at) => { const { letter } = lines[i].came.shift(); bytes(at, letter.length).set(letter); },
+    host_aside_begin: aside.begin,
+    host_aside_forget: aside.forget,
     host_entropy: (at, n) => { crypto.getRandomValues(bytes(at, n)); },
     host_save_put: (at, n, from, size) => saves.put(word(at, n), bytes(from, size)),
     host_save_size: (at, n) => { fetched = saves.get(word(at, n)); return fetched ? fetched.length : -1; },
@@ -248,7 +352,7 @@ function orionHost(write, carrier, version = 0) {
     const here = write;
     write = (text, isError) => { here(text, isError); orionLive.said(text); };
   }
-  host.close = () => speakers.close();
+  host.close = () => { speakers.close(); aside.close(); };
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.
   // Answers what to throw.
@@ -262,6 +366,7 @@ function orionHost(write, carrier, version = 0) {
   };
   host.start = ({ exports }) => {
     host.memory = exports.memory;
+    host.exports = exports;
     host.functions = exports.__indirect_function_table;
     const place = exports.__stack_pointer || { value: 0 }, guarded = {};
     for (const [name, it] of Object.entries(exports)) {

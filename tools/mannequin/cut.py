@@ -77,8 +77,8 @@ def slope(V, T, s):
     return o / np.maximum(q, 1e-12)
 
 
-def dressed(sex, muscle, weight, jaw=1.0, hs=1.0, also=None):
-    v, t, L, j, raw, g = skin(sex, muscle, weight)
+def dressed(sex, muscle, weight, jaw=1.0, hs=1.0, also=None, ideal=1.0):
+    v, t, L, j, raw, g = skin(sex, muscle, weight, ideal=ideal)
     top = raw[np.unique(g["body"])][:, 1].max()
     o = np.array([0, top - 0.217 * hs, 0.052])
     for k in (16, 8):

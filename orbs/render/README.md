@@ -43,6 +43,12 @@ define main():
   What a lamp sees of things that stand still is kept, so give those with `keep_data`.
 - **`render.beams`** are lamps that do not shine all around: `spot(lamp, ahead, 0.8)` is a cone, and
   `shining_panel(lamp, ahead, 4, 2)` a surface that shines, as a window or a sign. They throw shadows too.
+- **`render.marks`** are what has been left on things, from the orb [`marks`](../marks): bullet holes, blood, mud, moss,
+  soot and cracks. They lie on whatever is there, and `leave(edit r.marks, bullet_hole(at, facing))` adds one. Looks that
+  use `lit` or `lit_with` get them by themselves; one that lights itself asks `with_marks` first and ends in `lit_worn`.
+- **Layers one sees through**, as lacquer over opal or water over mud: a look begins with `just(skin)`, puts each layer on with
+  `laid_on(worn, TopLayer{..}, back)`, and ends in `lit_worn`. Light fades on its way down and up, so what is deep is deeper
+  in colour, and it is worked out twice at most, however many layers there are.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
 - **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
@@ -170,8 +176,11 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
 
 ## How a picture is made
 
-1. What the sun sees, twice: sharp around what the eye looks at, coarser out to
-   `Daylight.reach` metres. That gives the shadows.
+1. What the sun sees, in up to four rings round what the eye looks at, each coarser than the one
+   within, out to `Daylight.reach` metres. That gives the shadows. What stands still is kept, and
+   drawn anew when a ring moves along, something in it changes, or after three seconds; what
+   moves is laid over it. So say what stands still with `keep_data`. An edge is wider the
+   farther the shadow falls, but not on a telephone.
 2. How far away everything is, and from that how much sky each place sees: corners and
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.

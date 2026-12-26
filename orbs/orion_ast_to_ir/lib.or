@@ -796,6 +796,9 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # `number` was settled by the pass, so the message says the word
                 # the person wrote. A generic's type variable promises nothing.
                 ann_ir = ast_type_to_ir_with_scope(dtchk, current_scope)
+                told = read_as_wanted(current_fn, er.id, ann_ir)
+                current_fn = told.function
+                er = ConvResult{function: current_fn, scope: current_scope, id: told.id}
                 if wants_reals(current_fn, er.id, ann_ir):
                     reals = list_as_real(current_fn, er.id, ann_ir, stmt)
                     current_fn = reals.function
@@ -1377,12 +1380,27 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # The `number` boundary, index side: a whole number where the runtime
 # wants an integer index or bound is demoted exactly (fptosi; whole
 # values below 2^53 are unchanged).
+# Nobody has said what `get_list(t, "k")[0]` is. Where a number is wanted it is one, read as
+# the whole word it is: taken for an address first, a page would keep half of it.
+define read_as_wanted(fn_value: IRFn, value_id: number, want: text) -> PushResult:
+    given = PushResult{function: fn_value, id: value_id}
+    if value_id < 0 or not is_number_ir(want) or is_block_terminated(fn_value) is 1: return given
+    was = fn_value.instructions[value_id]
+    if was.op is not "list_at" or was.type_text is not "dyn": return given
+    held = if is_real_ir(want) then "f64" else "i64"
+    place = ir_fn_push(fn_value, ir_declared_alloca("list:{held}"))
+    kept = ir_fn_push(place.function, ir_store(place.id, was.value))
+    xs = ir_fn_push(kept.function, ir_load(place.id, "list:{held}"))
+    ir_fn_push(xs.function, Inst{..was, type_text: held, value: xs.id})
+
 # Coerce a value to a list's element class: a whole one is promoted, a
 # fraction never cut. An unknown element class leaves the value alone.
 # What a function handed over without a type answers is only a word. Where a
 # generic function gives it as its own answer, that says what it is.
 # A list of whole numbers becomes one of what the answer is said to hold.
-define answer_as_declared(made: ConvResult, name: text, answer: text, node: table) -> ConvResult:
+define answer_as_declared(given: ConvResult, name: text, answer: text, node: table) -> ConvResult:
+    told = read_as_wanted(given.function, given.id, answer)
+    made = ConvResult{..given, function: told.function, id: told.id}
     if is_block_terminated(made.function) is 0 and wants_reals(made.function, made.id, answer):
         reals = list_as_real(made.function, made.id, answer, node)
         return ConvResult{function: reals.function, scope: made.scope, id: reals.id}
@@ -2887,7 +2905,8 @@ define apart_either(name: text, orb: text) -> text:
 
 # Does `name(..)` with that many values call a function here, though a type has a
 # choice of that name? The orb's own function does. So does a builtin, or a function
-# the orb sees, when no choice it sees takes that many.
+# the orb sees, when no choice it sees takes that many. `stone()` is the function: a choice
+# that holds nothing is written without `()`.
 define apart_calls_fn(name: text, count: number, orb: text) -> truth:
     kinds = apart_owners("choice", name)
     if length(kinds) is 0:
@@ -2899,7 +2918,7 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
         return false
     loop one in kinds:
         seen = one is orb or (slot_has(otir_k3("apartgives", "choice", name, one)) and otir_sees(orb, one))
-        if seen and slot_get_number(otir_k2("aparttakes", name, one)) is count:
+        if seen and count > 0 and slot_get_number(otir_k2("aparttakes", name, one)) is count:
             return false
     true
 
@@ -5601,11 +5620,14 @@ define argument_at(node: table, index: number) -> table:
 # map/fn/generic params stay wildcards; an arg whose static type is
 # unreliable (slot_get/map get, traced through phis) is skipped so the
 # dynamic-storage idiom never false-positives.
-define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: text, index: number, node: table) -> PushResult:
+define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text, index: number, node: table) -> PushResult:
     want_key = "otir:paramtype:" + callee_g + ":{index}"
     if not slot_has(want_key):
-        return PushResult{function: fn_value, id: value_id}
+        return PushResult{function: given, id: given_id}
     want = slot_get(want_key)
+    told = read_as_wanted(given, given_id, want)
+    fn_value = told.function
+    value_id = told.id
     got = get_value_type(fn_value, value_id)
     # Without a type a parameter is a number, and the address of anything else is one.
     given_kind = concrete_ptr_kind(got)
@@ -6402,8 +6424,11 @@ define tv_unify(src: text, actual: text, gens: [text], binds: [text]) -> [text]:
             out = tv_unify(inner_src, extract_list_elem(actual), gens, out)
         return out
     if starts_text(src, "fn="):
-        # What a function answers is known when it is something that is pointed at.
-        answer = fn_answer(actual)
+        # What a function answers is known when it is something that is pointed at, or a fraction.
+        sig = fn_registers(actual)
+        real = is_signed_fn(actual) and byte_at(sig, bytes_count(sig) - 1) is 114
+        said = fn_answer(actual)
+        answer = if said is "" and real then "f64" else said
         return if answer is "" then out else tv_unify(text_after(src, 3), answer, gens, out)
     args = generic_args(src)
     if length(args) > 0:
@@ -6510,7 +6535,7 @@ define fn_type_text(params: [text], ret: text) -> text:
         sig = sig + (if is_real_ir(p) then "r" else "w")
     sig = sig + (if is_real_ir(ret) then ".r" else ".w")
     if contains(sig, "r"):
-        return "fn:" + sig + (if storage_is_ptr(ret) or ret is "truth" then "=" + ret else "")
+        return "fn:" + sig + (if storage_is_ptr(ret) or ret is "truth" or ret is "f32" then "=" + ret else "")
     if storage_is_ptr(ret) or ret is "truth" then "fn=" + ret else "fn"
 
 define is_fn_type(t: text) -> truth:
@@ -11399,6 +11424,8 @@ define num_note_answer_tv(fn_decl: table):
             loop q in get_list(fn_decl, "params"):
                 if tv >= 0 and has(q, "type") and num_open_level(get_map(q, "type"), gens[tv]) >= 0:
                     num_tell(num_k_note("answertv", owner, get(p, "name")), gens[tv])
+            if tv >= 0 and has(fn_decl, "ret") and num_open_level(get_map(fn_decl, "ret"), gens[tv]) >= 0:
+                num_tell(num_k_note("answertv", owner, get(p, "name")), gens[tv])
 
 # `f(x)` on a function held here: remember what each position gets.
 define num_scan_handed_call(name: text, args: [table], fn_name: text):

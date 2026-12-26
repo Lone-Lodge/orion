@@ -1,6 +1,6 @@
-"""Makes orbs/mannequin/ask.manne, embla.manne and bjorn.manne again, or with `clothes` those of orbs/clothes.
+"""Makes orbs/mannequin/ask.manne, embla.manne and bjorn.manne again, or with `clothes`, or one of the tops, those of kits/clothes.
 
-python3 tools/mannequin/make.py <folder with MakeHuman's files> [ask|embla|bjorn] [clothes]
+python3 tools/mannequin/make.py <folder with MakeHuman's files> [ask|embla|bjorn] [clothes|sweater|shirt|jacket]
 
 See README.md here for which files, and what has to be installed."""
 
@@ -17,13 +17,29 @@ BODIES = {
 }
 
 
+# Who wears clothes is somebody one could meet, and not built as a hero.
+PEOPLE = {
+    "ask": ("male", 0.2, -0.15, dict(hs=0.97, ideal=0.3)),
+    "embla": ("female", 0.15, -0.25, dict(hs=0.97, ideal=0.3)),
+    "bjorn": ("male", 0.45, 0.35, dict(hs=1.0, ideal=0.3)),
+}
+
+TOPS = ["sweater", "shirt", "jacket"]
+
+
 def main():
     names = [a for a in sys.argv[2:] if a in BODIES]
-    worn = [a for a in sys.argv[2:] if a == "clothes"]
-    if len(names) != 1:
+    worn = [a for a in TOPS if a in sys.argv[2:] or "clothes" in sys.argv[2:]]
+    if len(names) != 1 or len(worn) > 1:
         # One process each: Blender keeps what it has made.
-        made = [subprocess.Popen([sys.executable, __file__, sys.argv[1], name, *worn]) for name in names or BODIES]
-        sys.exit(max(p.wait() for p in made))
+        for top in worn or [None]:
+            to_make = [
+                [sys.executable, __file__, sys.argv[1], name, *([top] if top else [])] for name in names or BODIES
+            ]
+            made = [subprocess.Popen(line) for line in to_make]
+            if any([p.wait() for p in made]):
+                sys.exit(1)
+        return
     import bpy
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -33,8 +49,8 @@ def main():
     if worn:
         import clothes
 
-        more = {k: v for k, v in more.items() if k != "legs"}
-        clothes.clothed(sex, muscle, weight, os.path.join(ORBS, "clothes", name), bare, **more)
+        sex, muscle, weight, more = PEOPLE[name]
+        clothes.clothed(sex, muscle, weight, os.path.join(HERE, "..", "..", "kits", "clothes", f"{name}_{worn[0]}"), worn[0], **more)
     else:
         import rig
 

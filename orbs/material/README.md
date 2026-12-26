@@ -48,12 +48,23 @@ rows where each other is moved.
 ## Layers
 
 `layered("mossy brick", "brick", "moss", cover)` lays one material on another while the picture is drawn, and
-a layered one may get one more: moss on rock, and snow on that. A **`Cover`** says where: how much
-(`amount`), only on what faces `up`, in stains (`patchy`), first where it is low (`hollow`), and
-how much is seen through it (`clear`, 1 is water). `recover` changes it at any time and costs nothing, so snow falls and
+a layered one may get one more, up to eight on each other: moss on rock, and snow on that. **`plain("water", colour, rough)`**
+is one that is the same everywhere and reads no pictures. A **`Cover`** says where a layer lies: how much (`amount`), only on
+what faces `up`, in stains (`patchy`), first where it is low (`hollow`), only `below` a height in the world, or only where
+its `own` sheet is high, as drops and splashes. `recover` changes it at any time and costs nothing, so snow falls and
 puddles dry. `remake` cooks one again after `write_data` has changed its lists: rust that spreads.
 
-A `coat` is clear lacquer over the bumps, `sheen` the light in the down of cloth and `glow` light of its own.
+**Light goes down through layers.** `through: vec3(0.12, 0.3, 0.25)` is how many metres red, green and blue go into a
+material before a third is left, and `thick` in the cover how many metres of it there is. What lies under is then coloured by the way down and up,
+moved aside as in water, darker because it is wet, and has a shine of the clear layer over its own. So a pool
+is brown where it is deep and clear at its edge, and lacquer, ice, milk and thin blood are the same thing with other numbers.
+
+**`play: 1`** gives a material the colours of opal and mother of pearl: rows of tiny balls that throw back one colour at a time,
+by how each piece leans, how one looks and where the sun is. How rough it says it is becomes how far apart the
+rows lie: 0 is blue, 1 red.
+
+However many layers there are, light is worked out for at most two: the topmost that nobody sees through, and what is clear above it.
+`sheen` is the light in the down of cloth and `glow` light of its own. `examples/opal` is a car with eight.
 
 ## On things
 
@@ -63,8 +74,9 @@ A `coat` is clear lacquer over the bumps, `sheen` the light in the down of cloth
   model has walls of brick and a roof of tiles, drawn at once. `paint` colours them.
 - **`still`** lets it lie still in the world, so that pieces of ground fit each other, and `varied` is how much it changes from metre to
   metre, so that nobody sees that it repeats.
-- **`own_wearing`** draws with a look of your own. `worn_by` answers the `Skin` of a place, to give to
-  `lit_with` in [`render`](../render/README.md), and `flat_at` reads one material at a place in metres.
+- **`own_wearing`** draws with a look of your own. `worn_by` answers what a place wears, `laid_on` lays one thing more
+  on that, such as a splash or water that runs, and `lit_worn` is the light that leaves it. `flat_at` reads one
+  material at a place in metres.
 
 ## What it takes
 

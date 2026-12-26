@@ -18,6 +18,8 @@ shape_mouth(edit face, mouth_at(s, seconds))      # `face`, or your own figure
   (l, n, th). Before and after it is `still_mouth`.
 - **`heard_mouth(recording)`** is the same for a sound file, such as an actor's lines from `read_wav`: it listens for how
   loud it is and where in the sound the strength lies. It does not know the words, so m and p show only where it is quiet.
+- **`read_along(words, recording, heard)`** is as exact as `spoken` for a recording when it is known where each word is in
+  it, as services that make voices tell, and as one can write down by ear.
 - **A `Talker`** is a voice: `pitch` in Hz, `throat` (0.85 is a shorter throat, as a woman's or a child's), `pace`, `lively` (how
   much the tone goes up and down), `breath`, `shake` and `loud`. `felt_voice` in [`face`](../face) bends one by what is felt.
 - **`sounds_in(words)`** shows how it reads, and **`number_words(21)`** a number in words.

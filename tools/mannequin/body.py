@@ -35,7 +35,7 @@ def target(name, n):
 
 
 def shape(sex, muscle, weight, ideal=1.0):
-    """muscle 0..1 from average to most, weight -1..1 from least to most"""
+    """muscle 0..1 from average to most, weight -1..1 from least to most, `ideal` 0..1 from anybody to a hero"""
     v, g = load()
     n = len(v)
     v = v + target(f"caucasian-{sex}-young.target", n)

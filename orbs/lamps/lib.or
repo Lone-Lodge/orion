@@ -1,7 +1,7 @@
 # lamps - hundreds of lamps on the graphics card, where each place asks only those that reach it.
 #
 #   Lamp  Beam  spot  shining_panel
-#   on the card: lay_lamps  lamp_records  shape_of_beam  same_squares
+#   on the card: lay_lamps  divided  lamp_records  shape_of_beam  same_squares
 #   for shaders: Near  lamps_at  lamp_number  near_lamp  aimed_at  closest_on
 #   for shadows: lamp_worth  most_worth  face_ahead  seen_by_lamp  on_a_face  OnFace
 #
@@ -49,18 +49,18 @@ public define lamp_records(count: number) -> number:
     example lamp_records(10) is 33
     squares + count * 3
 
-define cell_wide(square: number) -> f32:
-    cell_metres * pow(4, square)
+define cell_wide(square: number, cell: f32) -> f32:
+    cell * pow(4, square)
 
 # The corner of a square of cells. It moves four cells at a time, so that it stays for long.
-define corner_of(square: number, eye: Vec3) -> Vec2:
-    wide = cell_wide(square)
+define corner_of(square: number, eye: Vec3, cell: f32) -> Vec2:
+    wide = cell_wide(square, cell)
     vec2((floor(eye.x / wide / 4 + 0.5) * 4 - cells_across / 2) * wide, (floor(eye.z / wide / 4 + 0.5) * 4 - cells_across / 2) * wide)
 
 # Whether the cells have to be counted anew when the eye has gone from one place to another.
-public define same_squares(one_eye: Vec3, other: Vec3) -> truth:
+public define same_squares(one_eye: Vec3, other: Vec3, cell: f32 = cell_metres) -> truth:
     example same_squares(vec3(0, 0, 0), vec3(1, 50, 1)) is true
-    all(count(squares), (i: number) -> truth: corner_of(i, one_eye) is corner_of(i, other))
+    all(count(squares), (i: number) -> truth: corner_of(i, one_eye, cell) is corner_of(i, other, cell))
 
 define count(n: number) -> list of number: loop i in 0 until n: collect i
 
@@ -68,17 +68,30 @@ define count(n: number) -> list of number: loop i in 0 until n: collect i
 # another colour or shadow.
 public define lay_lamps(lamps: list of Lamp, eye: Vec3) -> list of Lamp:
     example length(lay_lamps([], vec3(0, 0, 0))) > 3 is true
-    base = lamp_records(length(lamps))
+    edit records: list of Lamp = []
+    loop l in lamps:
+        records = append(records, l)
+        records = append(records, no_shadow)
+        records = append(records, all_around)
+    divided(loop l in lamps: collect Lamp{..l, reach: l.reach + slack}, records, eye, cell_metres)
+
+# The same for anything that lies round about: how far each of `balls` reaches, and three
+# `records` for each with whatever a shader wants to know of it, seven numbers in each. The
+# smallest cells are `cell` metres wide.
+public define divided(balls: list of Lamp, records: list of Lamp, eye: Vec3, cell: f32) -> list of Lamp:
+    example length(divided([], [], vec3(0, 0, 0), 1)) > 3 is true
+    require length(records) is length(balls) * 3
+    base = lamp_records(length(balls))
     cells = cells_across * cells_across
     # Which lamp reaches which cell, in the order of the lamps.
     edit cell_of: list of number = []
     edit lamp_of: list of number = []
     edit many = loop _i in 0 until cells * squares: collect 0
     loop square in 0 until squares:
-        wide = cell_wide(square)
-        corner = corner_of(square, eye)
-        loop i, l in lamps:
-            r = l.reach + slack
+        wide = cell_wide(square, cell)
+        corner = corner_of(square, eye, cell)
+        loop i, l in balls:
+            r = l.reach
             x = l.at.x - corner.x
             z = l.at.z - corner.y
             loop row in max(to_whole(floor((z - r) / wide)), 0) until min(to_whole(floor((z + r) / wide)) + 1, cells_across):
@@ -87,10 +100,10 @@ public define lay_lamps(lamps: list of Lamp, eye: Vec3) -> list of Lamp:
                     dx = x - clamp(x, column * wide, (column + 1) * wide)
                     dz = z - clamp(z, row * wide, (row + 1) * wide)
                     if dx * dx + dz * dz < r * r:
-                        cell = (square * cells_across + row) * cells_across + column
-                        cell_of = append(cell_of, cell)
+                        where = (square * cells_across + row) * cells_across + column
+                        cell_of = append(cell_of, where)
                         lamp_of = append(lamp_of, i)
-                        many[cell] = many[cell] + 1
+                        many[where] = many[where] + 1
     edit values: list of f32 = []
     edit next: list of number = []
     edit from = cells * squares * 2
@@ -100,23 +113,18 @@ public define lay_lamps(lamps: list of Lamp, eye: Vec3) -> list of Lamp:
         next = append(next, from)
         from += n
     edit listed: list of f32 = loop _i in 0 until length(cell_of): collect 0 as f32
-    loop i, cell in cell_of:
-        listed[next[cell] - cells * squares * 2] = lamp_records(lamp_of[i]) as f32
-        next[cell] = next[cell] + 1
+    loop i, where in cell_of:
+        listed[next[where] - cells * squares * 2] = lamp_records(lamp_of[i]) as f32
+        next[where] = next[where] + 1
     values = values + listed
     loop _i in 0 until 6: values = append(values, 0 as f32)
     heads = loop square in 0 until squares:
-        corner = corner_of(square, eye)
-        collect Lamp{at: vec3(corner.x, corner.y, cell_wide(square)), reach: square * cells * 2, colour: vec3(base, 0, 0)}
-    edit both: list of Lamp = []
-    loop l in lamps:
-        both = append(both, l)
-        both = append(both, no_shadow)
-        both = append(both, all_around)
+        corner = corner_of(square, eye, cell)
+        collect Lamp{at: vec3(corner.x, corner.y, cell_wide(square, cell)), reach: square * cells * 2, colour: vec3(base, 0, 0)}
     packed = loop i in 0 until length(values) // 7:
         k = i * 7
         collect Lamp{at: vec3(values[k], values[k + 1], values[k + 2]), reach: values[k + 3], colour: vec3(values[k + 4], values[k + 5], values[k + 6])}
-    heads + both + packed
+    heads + records + packed
 
 # What lies after a lamp that has no shadow.
 public no_shadow = Lamp{at: Vec3{x: 0, y: 0, z: 0}, reach: -1, colour: Vec3{x: 0, y: 0, z: 0}}
@@ -137,15 +145,16 @@ public define shape_of_beam(b: Beam) -> Lamp:
 public type Near: count: number, from: number, base: number
 
 # Every lamp that reaches `place` is among them, and a few more.
-public define lamps_at(place: Vec3, lamps: list of Lamp) -> Near:
+# What else is divided in the same list begins at `first`, and all numbers count from there.
+public define lamps_at(place: Vec3, lamps: list of Lamp, first: number = 0) -> Near:
     example lamps_at(vec3(1, 0, 1), lay_lamps([Lamp{at: vec3(0, 2, 0), reach: 5, colour: vec3(1, 1, 1)}], vec3(0, 0, 0))).count is 1
     loop i in 0 until squares:
-        h = lamps[i]
+        h = lamps[first + i]
         if h.at.z <= 0: return Near{count: 0, from: 0, base: 0}
         x = floor((place.x - h.at.x) / h.at.z)
         z = floor((place.z - h.at.y) / h.at.z)
         if x >= 0 and z >= 0 and x < cells_across and z < cells_across:
-            base = to_whole(h.colour.x)
+            base = first + to_whole(h.colour.x)
             at = to_whole(h.reach + (z * cells_across + x) * 2)
             return Near{count: to_whole(value_at(lamps, base, at + 1)), from: to_whole(value_at(lamps, base, at)), base: base}
     Near{count: 0, from: 0, base: 0}
