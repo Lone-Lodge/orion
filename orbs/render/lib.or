@@ -364,13 +364,13 @@ define as_light(c: Vec3) -> Vec3:
 # How far away, 0 to 1, spread over the three colours of a pixel: 24 bits. A depth look with holes
 # of its own answers this where there is something, and 0 as the fourth number where not.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define write_deep(s: Surface, told: Told) -> Vec4:
+public define write_deep(s: Surface, told: Telling) -> Vec4:
     c = packed_deep(s.deep)
     vec4(c.x, c.y, c.z, told.kind)
 
 # What is known of how a list moves, in the fourth number of `write_deep`: 1 when it stands still, and 2 when it
 # is another than in the picture before and nobody says where it was. Of that nothing old is believed.
-public type Told: kind: f32
+public type Telling: kind: f32
 stands = 1
 nobody_says = 2
 
@@ -2348,10 +2348,6 @@ define from_hues(c: Vec3) -> Vec4:
 # there is one from before.
 type Holding: before: Mat4, shift: Vec2, shift_before: Vec2, holds: f32
 
-# Of what stood where something is now in the picture before: whether any of it is the same thing, and
-# whether all of it stood still.
-type Known: same: truth, still: truth
-
 # A picture for each pixel of the window, out of few pixels: each picture is moved a part of a pixel,
 # and what those before saw is held where it is surely the same thing. `went` says of each pixel that was drawn how it
 # moves and how far away it is, and `went_before` said so in the picture before. A place is sought where it was, and
@@ -2398,13 +2394,12 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture,
     place = add(air.eye, in_world(from_eye(f.on, way.w, air), air))
     at = mat_vec4(h.before, vec4(place.x, place.y, place.z, 1))
     if at.w < 0.05: return first
-    on = if moves then vec2(f.on.x + way.x + h.shift.x / drawn.width, f.on.y + way.y + h.shift.y / drawn.height) else vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
+    on = if moves then vec2(f.on.x + way.x, f.on.y + way.y) else vec2(at.x / at.w * 0.5 + 0.5, 0.5 - at.y / at.w * 0.5)
     if on.x <= 0 or on.y <= 0 or on.x >= 1 or on.y >= 1: return first
-    known = known_at(on, way, if moves then way.w else at.w, h, went_before)
     # An edge takes a little of what is beside it along, and that is left behind when it goes on. So what moved here
     # is told by what is held too.
     told = told_there(held, on)
-    if not known.same or not moves and told >= goes_by: return first
+    if moves is not (told >= goes_by) or was_hidden(on, if moves then way.w else at.w, h, went_before): return first
     kept = enlarged(held, on)
     was = in_hues(vec3(kept.x, kept.y, kept.z))
     # The nearer the middle of a pixel that was drawn now, the more that one knows.
@@ -2425,11 +2420,11 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture,
     how = if off < 0.02 then 0 else if was.x > fits.x then 1 else 2
     how_before = floor(said)
     # What is thinner than a pixel is seen in one picture and not in the next, and there what is held is right: it is
-    # brighter now and darker then. Only what stands still, seen by an eye that does, is believed so. Light that has
+    # brighter now and darker then. What goes fast lies between other pixels each time without being thin. Light that has
     # changed is off to the same side each time, and is soon let in.
     unsteady = clamp(said - how_before + (if how is not how_before then 0.2 else if how is 0 then -0.02 else -0.25), 0, 0.99)
-    steady = known.still and not moves and pace < 0.05 and said < begins and clear < 0.03
-    trusted = if steady then soft_step(0.3, 0.7, unsteady) else 0
+    steady = said < begins and clear < 0.03
+    trusted = if steady then soft_step(0.3, 0.7, unsteady) * (1 - soft_step(0.5, 2, pace)) else 0
     fresh = if said >= begins then 0.4 else 0
     new = max(max(part, fresh), max(max(0.2 * soft_step(0.5, 2, pace), min(clear * 2, 0.9)), soft_step(0.04, 0.16, off) * 0.6 * (1 - trusted)))
     told_with(from_hues(mix(mix(fits, was, trusted), now, new)), how + (if steady then unsteady else 0) + (if moves then goes_by else 0))
@@ -2450,18 +2445,15 @@ define told_there(held: Picture, on: Vec2) -> f32:
         if one_of >= goes_by: most = one_of
     if most >= goes_by and here < goes_by then here + goes_by else here
 
-define known_at(on: Vec2, way: Vec4, away: f32, h: Holding, went_before: Picture) -> Known:
+# Whether what was at `on` in the picture before all stood nearer than `away`, and so hid what is there now. What was
+# farther off hid nothing: that is only something thin that fell between the pixels.
+define was_hidden(on: Vec2, away: f32, h: Holding, went_before: Picture) -> truth:
     x = to_whole(floor(on.x * went_before.width + h.shift_before.x - 0.5))
     y = to_whole(floor(on.y * went_before.height + h.shift_before.y - 0.5))
-    edit same = false
-    edit still = true
+    edit farthest: f32 = 0
     loop n in 0 until 4:
-        g = pixel_at(went_before, min(max(x + n % 2, 0), to_whole(went_before.width) - 1), min(max(y + n // 2, 0), to_whole(went_before.height) - 1))
-        if g.z > 0.5: still = false
-        # What moves by itself may have stood still until now, and what stands still may have moved until now, but then
-        # it is where it was.
-        if g.z < 1.5 and abs(g.w - away) < 0.05 + away * 0.05 and (abs(g.z - way.z) < 0.5 or abs(g.x) * went_before.width + abs(g.y) * went_before.height < 0.5): same = true
-    Known{same: same, still: still}
+        farthest = max(farthest, pixel_at(went_before, min(max(x + n % 2, 0), to_whole(went_before.width) - 1), min(max(y + n // 2, 0), to_whole(went_before.height) - 1)).w)
+    farthest < away * 0.95 - 0.1
 
 # How far from the middle of some colours most of them are, out of the middle of their squares and their middle.
 define unlike(squares: f32, middle: f32) -> f32: sqrt(max(squares - middle * middle, 0)) * 0.8 + 0.004
@@ -2602,11 +2594,16 @@ define middle_of_4(f: Flat, deeper: Picture) -> Vec4:
     packed_deep(many / sum)
 
 # How each pixel that is drawn moves: how far it was from here in the picture before, 0 when it stands still, 1 when that
-# was said and 2 when nobody says, and last how many metres ahead of the eye it is.
-define going_of(f: Flat, air: Air, deeper: Picture) -> Vec4:
+# was said and 2 when nobody says, and last how many metres ahead of the eye it is. `shift` is how many pixels this
+# picture is moved, which is no movement.
+define going_of(f: Flat, air: Air, deeper: Picture, shift: Vec2) -> Vec4:
     c = pixel_at(deeper, to_whole(floor(f.at.x)), to_whole(floor(f.at.y)))
     way = read_going(c.w)
-    vec4(way.x, way.y, way.z, read_deep(c) * air.far)
+    away = read_deep(c) * air.far
+    if abs(way.z - 1) > 0.5: return vec4(0, 0, way.z, away)
+    x = way.x + shift.x / deeper.width
+    y = way.y + shift.y / deeper.height
+    vec4(x, y, 1, away)
 
 define farthest_of_4(f: Flat, deeper: Picture, size: Squares) -> Vec4:
     farthest_of(4, f, deeper, size)
@@ -2868,7 +2865,7 @@ public define new_render(fine: f32 = 0, effort: Effort = full()) -> Render:
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true, onto: Onto.bright), spread: look(shader_of(whole), shader_of(spread_glow), light: true, onto: Onto.bright),
         see_light: look(shader_of(whole), shader_of(see_light), plain: true, onto: Onto.bright), develop: look(shader_of(whole), shader_of(develop), plain: true, onto: Onto.usual),
         hold: look(shader_of(whole), shader_of(gather_over), plain: true, onto: Onto.bright), going: look(shader_of(whole), shader_of(going_of), plain: true, onto: Onto.bright), solid_gone: own_going(shader_of(solid_gone)), went: nothing_given(), went_before: nothing_given(), went_there: false, goes: false, movers: [], trail: {}, stamps: {}, was_shown: [], copying: work(shader_of(copy_words)), copying_items: work(shader_of(copy_items)), copying_fours: work(shader_of(copy_fours)), held: [], holds: false, much: 0, held_from: seen_nowhere, shifted: 0,
-        last: look(shader_of(whole), shader_of(put_together), onto: Onto.usual), white: white, still: keep_data([Told{kind: stands}]), unsaid: keep_data([Told{kind: nobody_says}]), solids: white, lay_whole: look(shader_of(whole), shader_of(as_it_is), plain: true, onto: Onto.bright), nothing: picture(1, 1, [0]),
+        last: look(shader_of(whole), shader_of(put_together), onto: Onto.usual), white: white, still: keep_data([Telling{kind: stands}]), unsaid: keep_data([Telling{kind: nobody_says}]), solids: white, lay_whole: look(shader_of(whole), shader_of(as_it_is), plain: true, onto: Onto.bright), nothing: picture(1, 1, [0]),
         near_shade: white, far_shade: white, still_shade: white, rough_shade: white, mixed_shade: white, lay_deep: look(shader_of(on_a_tile), shader_of(nearest_of), plain: true, onto: Onto.usual),
         made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_seen)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_amount)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather))},
         rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, shades: [], sun_age: 0, lit_by: no_lamps(keep_data([no_shadow]), white)}
@@ -3476,7 +3473,7 @@ define keep_going(edit r: Render, air: Given):
     if r.went.width is not r.width or r.went.height is not r.height:
         if r.went.width > 0: forget(r.went)
         r.went = light_picture(r.width, r.height)
-    draw_whole(r.going, r.went, [air, r.made[0].drawn])
+    draw_whole(r.going, r.went, [air, r.made[0].drawn, one(shift_of(r.shifted))])
 
 # On what is there already, what was not thought to be seen.
 define draw_late(r: Render, on: Given, air: Air, all: list of Copies):
@@ -4503,7 +4500,7 @@ define test_how_far_away_survives_the_colours_of_a_pixel():
     loop i in 0 until 100:
         deep: f32 = i * 0.00987
         s = Surface{at: vec4(0, 0, 0, 1), place: vec3(0, 0, 0), facing: vec3(0, 1, 0), paint: vec3(0, 0, 0), on: vec2(0, 0), own: vec3(0, 0, 0), deep: deep, across: vec3(0, 0, 1), turned: quat_none()}
-        c = write_deep(s, Told{kind: 1})
+        c = write_deep(s, Telling{kind: 1})
         # A picture keeps 256 steps of each colour.
         kept = vec4(round(c.x * 255) / 255, round(c.y * 255) / 255, round(c.z * 255) / 255, 1)
         require abs(read_deep(kept) - deep) < 0.000001
