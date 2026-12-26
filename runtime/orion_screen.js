@@ -253,9 +253,9 @@ function screenWindow(canvas) {
     fit();
     events.length = 0;
     for (const key of keys) add(EVENT.keyDown, key);
-    on(window, 'blur', rest);
-    on(window, 'pagehide', rest);
-    on(window, 'focus', () => { for (const raw of told.raw) if (raw.last) send(raw, raw.last); });
+    on(globalThis, 'blur', rest);
+    on(globalThis, 'pagehide', rest);
+    on(globalThis, 'focus', () => { for (const raw of told.raw) if (raw.last) send(raw, raw.last); });
     padsBefore = keys.reduce((all, key) => key >= PAD ? all | 1 << key - PAD : all, 0);
     paper?.remove();   // it listened for the one before
     paper = null;
