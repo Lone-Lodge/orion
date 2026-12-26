@@ -550,6 +550,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
+  the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
+- **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
+  `loop parallel` join and leave without a lock, each with a stretch of its own.
+- **`f(edit xs[i])`** changes an item of a list where it lies.
 - **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
   anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
   a seventh smaller.
@@ -615,6 +620,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A code from a friend, a broken picture over the net, or a number without an end** in an effect or a mind no longer stops a
+  game (`meet`, `stream`, `vfx`, `mind`).
 - **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
   when one of them lies in the other.
 - **A parameter that holds a function** is called by its name also when two types have a choice of that name.
