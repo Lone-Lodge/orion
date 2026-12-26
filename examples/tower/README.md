@@ -23,3 +23,6 @@ python3 -m http.server -d examples/tower 8099    # http://localhost:8099
 
 The sum is the same in the page: every bone and every crate is in the same place.
 `tools/wasm_conformance.sh` checks that.
+
+Who is steered moves by recordings of real people: the data was obtained from mocap.cs.cmu.edu, and the
+database was created with funding from NSF EIA-0196217.
