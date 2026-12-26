@@ -566,6 +566,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
+  when one of them lies in the other.
+- **A parameter that holds a function** is called by its name also when two types have a choice of that name.
 - **A function held in a name** is called with what it is given: it got the defaults of a declared function with the same
   name, and arguments given by name ended up in the wrong places. Names are refused there now.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
