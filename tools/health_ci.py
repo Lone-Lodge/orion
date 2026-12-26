@@ -52,11 +52,13 @@ def main():
     with open(path, "a", newline="", encoding="utf-8") as out:
         writer = csv.writer(out, quoting=csv.QUOTE_ALL, lineterminator="\n")
         for job in json.loads(api(f"{REPO}/runs/{run}/jobs?per_page=100"))["jobs"]:
-            if job["name"] not in SYSTEMS:
+            # Each system's gates are shared out: `linux / ubuntu-latest 2/4`.
+            system = next((name for name in SYSTEMS if re.search(rf"{name} \d+/\d+$", job["name"])), None)
+            if not system:
                 continue
             found = list(rows_of(api(f"{REPO}/jobs/{job['id']}/logs")))
             for row in found:
-                writer.writerow([job["started_at"], commit, SYSTEMS[job["name"]], *row])
+                writer.writerow([job["started_at"], commit, SYSTEMS[system], *row])
             print(f"{job['name']}: {len(found)} rows")
 
 
