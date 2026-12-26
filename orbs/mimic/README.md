@@ -34,6 +34,24 @@ to be named, so put this where your game thanks people:
 > The data used in this project was obtained from mocap.cs.cmu.edu. The database was created
 > with funding from NSF EIA-0196217.
 
+## What somebody does when told
+
+`people_who_act()` knows the same, and 19 things that are done only when `mime_take` asks for them by `take_called`:
+
+| | |
+|---|---|
+| `kneel` `pick up` `drink` | once, and `kneel` until told to rise |
+| `greet 1` `greet 2` | with the arms only, so it walks on meanwhile |
+| `wait 1` to `3`, `talk 1` to `3`, `listen 1`, `sell 1` `sell 2`, `knead` | standing, until told to stop |
+| `sit 1` to `3` | down on a seat, there, and up again: the hips come to 0.62, 0.60 and 0.47 m |
+| `carry` | walking with something in the arms |
+
+`mime_ends` lets it rise and go on. `begins_at` says where to stand first, so that the hips come down on the very
+seat. The easy way is `act` in [`adventure`](../adventure), which walks there by itself.
+
+A `Recording` of your own does so too when it has a name and is learnt by `learn_acts`: from pose `from` to `to` it goes
+round for as long as it stays, and `arms: true` is for the arms alone.
+
 ## Recordings of your own
 
 ```orion
