@@ -357,6 +357,11 @@ i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben s
 
 `orb` = modul. En ensam `.or` kör utan projektfil.
 
+**Flera filer i ett projekt.** Ligger det en `Orbit.toml` bredvid programmet eller en mapp upp
+så hämtar `use heroes` filen `heroes.or` bredvid programmet. Det andra filer får använda märks
+`public`. Det projektet kallar något går före det en orb kallar likadant, och en fil får inte
+heta som en orb.
+
 **`use` behövs sällan.** Ett namn som exakt en orb på sökvägen exporterar hämtas åt dig -
 kompilatorn visste redan vilket orb det var: felet sa *it is exported by `text`*.
 Två orbar som exporterar samma namn är fortfarande ett fel som namnger båda, och `use` är

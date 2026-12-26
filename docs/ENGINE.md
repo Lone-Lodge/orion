@@ -34,6 +34,26 @@ player changes and that are kept, sound, and the game itself kept when the playe
 They go in the order of the list, and nowhere else is it said what comes first. A plug is
 taken out by taking out its line.
 
+## The folder of a game
+
+As [`examples/arena`](../examples/arena) has it. Only the first file must be there.
+
+| | |
+|---|---|
+| `arena.or` | starts the game with `start_game` and names its plugs; called what the game is called |
+| `match.or` `heroes.or` ... | the rest of the code, a file for each subject |
+| `heroes.rules` | numbers and abilities as text, beside the code they belong to |
+| `scenes/` | places, as `.scene` |
+| `models/` `sounds/` | `.glb`, `.wav` and pictures, when the game has its own |
+| `game.config` | the window, the sound and other settings the game begins with |
+| `Orbit.toml` | the name and version, which orbs it needs, how a phone holds it |
+
+With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same folder:
+
+- What another file is to use is marked `public`. The rest is the file's own.
+- What the game calls something goes before what an orb calls the same.
+- A file may not be called what an orb is called. The compiler says so.
+
 ## What others do, and what we do
 
 | | how a game is joined | what we took | what we do another way |
