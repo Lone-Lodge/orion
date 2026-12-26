@@ -52,6 +52,7 @@ void PAGE(card_ready)(void);
 void PAGE(card_read)(int id, void *items, int bytes);
 int PAGE(card_picture)(int width, int height, const void *pixels);
 int PAGE(card_light_picture)(int width, int height);
+void PAGE(card_smooth)(int id);
 int PAGE(card_picture_size)(int id);
 int PAGE(card_takes)(int format);
 int PAGE(card_peak)(void);
@@ -200,6 +201,7 @@ i64 gpu_buffer_part(i64 id, i64 at, const void *list) { page_card_buffer_part((i
 i64 gpu_buffer_get(i64 id, void *list) { page_card_read((int)id, (void *)list_items(list), items_bytes(list)); return 0; }
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { return page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0); }
 i64 gpu_light_picture(i64 w, i64 h) { return page_card_light_picture((int)w, (int)h); }
+i64 gpu_smooth(i64 id) { page_card_smooth((int)id); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) { return page_card_layers((int)format, (int)w, (int)h, (int)layers, (int)levels); }
