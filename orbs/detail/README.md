@@ -15,7 +15,7 @@ choice on the processor.
 
 | | |
 |---|---|
-| cut | `in_pieces` `for_afar` |
+| cut | `in_pieces` `crown_in_pieces` `for_afar` |
 | choose | `pieces_for` `is_fine_for` |
 
 ## How it works
@@ -41,6 +41,10 @@ of the next step, so all choose alike, without asking each other.
 - **Leaves** hang together with nothing, so no surface can be made simpler. When that is all
   that is left, one is taken away of two that are close to each other, and the other grows as
   much. A crown stays as thick as it was from any distance, with fewer and larger leaves.
+
+- **A tree or a bush** goes through `crown_in_pieces`, which is faster and gets coarse much sooner: 256 000
+  triangles of a spruce are 5 000 from a hundred metres. From the first step on a leaf is two triangles,
+  as long and as large as it was. Stems of more than 500 triangles are still cut by `in_pieces`.
 
 ## What it does not do
 
