@@ -56,6 +56,8 @@ gives one with only a step.
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
   still meanwhile. It has how much detail, how large words are, how fast it goes, and
   the loudness of each group of sounds that the settings name.
+- **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../flaws/README.md). `find_flaws` does it
+  from places of your own. With the speed shown, a button beside it shows one part of the picture alone.
 - **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
 
 ## What stands in a scene
