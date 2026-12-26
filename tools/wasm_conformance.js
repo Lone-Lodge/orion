@@ -3,14 +3,17 @@
 // the same. A program that needs what a page does not have (sockets, tasks,
 // processes) must be refused, and only those named below may be.
 // Every one is built to end with 71 if a value is left behind.
-// Args: <root> [comma,separated,filter substrings]
+// After them come the pages, each in a process and a folder of its own.
+// Args: <root> [comma,separated,filter substrings of tests and pages] | <root> --page <name>
+// SLICE=2/3 takes the second third of it all.
 const fs = require('fs'), path = require('path');
 const { execFile } = require('child_process');
 const ROOT = path.resolve(process.argv[2] || '.');
 const TESTS = path.join(ROOT, 'tests/suite/tests');
 const ORBIT = path.join(ROOT, 'dist/orbit.exe');
 const RUNNER = path.join(__dirname, 'wasm_run.js');
-const TMP = path.join(ROOT, 'dist/.wasmconf');
+const PAGE = process.argv[3] === '--page' ? process.argv[4] : '';
+const TMP = path.join(ROOT, 'dist/.wasmconf', PAGE);
 const AT_ONCE = 4;
 fs.mkdirSync(TMP, { recursive: true });
 
@@ -43,16 +46,17 @@ const NATIVE_ONLY = [
   'test_70_too_deep_in_a_task.or',
 ];
 
-const filter = process.argv[3] ? process.argv[3].split(',') : null;
+const filter = process.argv[3] && !PAGE ? process.argv[3].split(',') : null;
 const files = fs.readdirSync(TESTS).filter((f) => /^test_\d+.*\.or$/.test(f)
   && (!filter || filter.some((s) => f.includes(s)))).sort();
 
 // What a test embeds lies beside it.
-for (const f of fs.readdirSync(TESTS)) if (!/\.or$/.test(f)) fs.copyFileSync(path.join(TESTS, f), path.join(TMP, f));
+if (!PAGE) for (const f of fs.readdirSync(TESTS)) if (!/\.or$/.test(f)) fs.copyFileSync(path.join(TESTS, f), path.join(TMP, f));
 
 const checked = { ...process.env, ORION_LEAKS: '1' };
+// In a folder of its own, for two `orbit run` in one would write over each other.
 const run = (exe, args, timeout, env = checked) => new Promise((done) => {
-  execFile(exe, args, { timeout, encoding: 'utf8', env }, (err, out, errText) => done({ err, out, log: out + errText }));
+  execFile(exe, args, { timeout, encoding: 'utf8', env, cwd: TMP }, (err, out, errText) => done({ err, out, log: out + errText }));
 });
 
 async function check(f) {
@@ -528,7 +532,45 @@ async function alone() {
   if (fs.existsSync(wasm) || !said.err || !said.log.includes('orbit web')) throw new Error('`orion prog.or prog.wasm` does not point to `orbit web`');
 }
 
+// What is asked of each page.
+const PAGES = {
+  'examples/island': island,
+  'examples/wasm_demo': demo,
+  'examples/swarm': swarm,
+  'files in a page': filesInPage,
+  'saved games in a page': savesInPage,
+  'the bridge in a page': bridgeInPage,
+  'examples/blaze': blaze,
+  'examples/realm': realm,
+  'examples/told': told,
+  'examples/dam': dam,
+  'examples/magic': magic,
+  'examples/neighbours': neighbours,
+  'examples/puppies': puppies,
+  'examples/town': town,
+  'examples/wilds': wilds,
+  'a page\'s answers': answers,
+  'too deep recursion': deep,
+  'export names': async () => { await clash(); await alone(); },
+};
+for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'mane', 'faces', 'tower', 'seekers', 'market', 'journey', 'dents', 'bodies', 'continent', 'keep']) PAGES[`examples/${name}`] = () => same_fall(name);
+
+async function pageAlone(name) {
+  const said = await run('node', [__filename, ROOT, '--page', name], 3600000, process.env);
+  return said.err ? { wrong: said.log.trim() || 'the page ended without a word' } : {};
+}
+
 (async () => {
+  if (PAGE) {
+    await PAGES[PAGE]().catch((e) => { console.log(e.message); process.exitCode = 1; });
+    return;
+  }
+  // The slowest are spread out, and come first.
+  const heavy = ['keep', 'bodies', 'island', 'tower', 'continent', 'magic', 'neighbours', 'seekers', 'dam', 'market'].map((name) => `examples/${name}`);
+  const [at, of] = (process.env.SLICE || '1/1').split('/').map(Number);
+  const mine = (_, i) => i % of === at - 1;
+  const pages = [...new Set([...heavy, ...Object.keys(PAGES)])].filter((name) => !filter || filter.some((s) => name.includes(s))).filter(mine);
+  const tests = files.filter(mine);
   const wrong = [], refused = [], right = [];
   const settle = async (f) => {
     const said = await check(f);
@@ -542,34 +584,15 @@ async function alone() {
     }
   };
   // The first alone: it builds the runtime object the others link.
-  await settle(files[0]);
-  let next = 1;
+  if (tests.length) await settle(tests[0]);
+  const left = [...pages.map((name) => async () => {
+    const said = await pageAlone(name);
+    if (said.wrong) wrong.push(`${name}  ${said.wrong}`);
+  }), ...tests.slice(1).map((f) => () => settle(f))];
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-    while (next < files.length) await settle(files[next++]);
+    while (left.length) await left.shift()();
   }));
-  if (!filter) {
-    await demo().catch((e) => wrong.push(`examples/wasm_demo  ${e.message}`));
-    await swarm().catch((e) => wrong.push(`examples/swarm  ${e.message}`));
-    for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'mane', 'faces', 'tower', 'seekers', 'market', 'journey', 'dents', 'bodies', 'continent', 'keep']) await same_fall(name).catch((e) => wrong.push(`examples/${name}  ${e.message}`));
-    await filesInPage().catch((e) => wrong.push(`files in a page  ${e.message}`));
-    await savesInPage().catch((e) => wrong.push(`saved games in a page  ${e.message}`));
-    await bridgeInPage().catch((e) => wrong.push(`the bridge in a page  ${e.message}`));
-    await blaze().catch((e) => wrong.push(`examples/blaze  ${e.message}`));
-    await realm().catch((e) => wrong.push(`examples/realm  ${e.message}`));
-    await told().catch((e) => wrong.push(`examples/told  ${e.message}`));
-    await dam().catch((e) => wrong.push(`examples/dam  ${e.message}`));
-    await island().catch((e) => wrong.push(`examples/island  ${e.message}`));
-    await magic().catch((e) => wrong.push(`examples/magic  ${e.message}`));
-    await neighbours().catch((e) => wrong.push(`examples/neighbours  ${e.message}`));
-    await puppies().catch((e) => wrong.push(`examples/puppies  ${e.message}`));
-    await town().catch((e) => wrong.push(`examples/town  ${e.message}`));
-    await wilds().catch((e) => wrong.push(`examples/wilds  ${e.message}`));
-    await answers().catch((e) => wrong.push(`a page's answers  ${e.message}`));
-    await deep().catch((e) => wrong.push(`too deep recursion  ${e.message}`));
-    await clash().catch((e) => wrong.push(`export names  ${e.message}`));
-    await alone().catch((e) => wrong.push(`orion alone  ${e.message}`));
-  }
-  console.log(`wasm conformance: ${files.length} test(s), ${right.length} right, ${refused.length} native only, ${wrong.length} wrong`);
+  console.log(`wasm conformance: ${tests.length} test(s) and ${pages.length} page(s), ${right.length} right, ${refused.length} native only, ${wrong.length} wrong`);
   wrong.sort().forEach((x) => console.log(`  ${x}`));
   if (filter) refused.sort().forEach((x) => console.log(`  native only: ${x}`));
   if (wrong.length) process.exit(1);
