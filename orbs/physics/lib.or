@@ -1078,31 +1078,36 @@ define pairs_from(tree: Tree, leaves: list of Leaf, bodies: list of Body, held: 
                 out = append(out, if mine.slot < other.slot then Pair{a: mine.slot, b: other.slot, part_a: mine.part, part_b: other.part, land: 0} else Pair{a: other.slot, b: mine.slot, part_a: other.part, part_b: mine.part, land: 0})
     out
 
-# The parts of the same two bodies after each other.
-define side_by_side(pairs: list of Pair, many_parts: truth) -> list of Pair:
-    if not many_parts: return pairs
-    edit room = 16
-    loop:
-        if room >= length(pairs): break
-        room *= 2
-    edit heads: list of u32 = []
-    loop _i in 0 until room: heads = append(heads, 0 as u32)
+# Of these touches the parts of the same two bodies after each other, if there are any with
+# `many_parts`.
+define by_two(touches: list of Touch, these: list of u32, many_parts: truth) -> list of u32:
+    if not many_parts: return these
+    room = room_for(length(these))
+    edit heads: list of u32 = loop _i in 0 until room: collect 0 as u32
     edit next: list of u32 = []
     # Which two it is, from 1 in the order they come.
     edit whose: list of u32 = []
     edit twos = 0
-    loop i, p in pairs:
-        key = key_of(p.a, p.b, 0, 0, room)
+    loop n, i in these:
+        key = key_of(touches[i].a, touches[i].b, 0, 0, room)
         edit at = to_whole(heads[key])
         loop:
             if at is 0: break
-            if pairs[at - 1].a is p.a and pairs[at - 1].b is p.b: break
+            if touches[these[at - 1]].a is touches[i].a and touches[these[at - 1]].b is touches[i].b: break
             at = next[at - 1]
         if at is 0: twos += 1
         whose = append(whose, if at is 0 then twos else whose[at - 1])
         next = append(next, if at is 0 then heads[key] else 0)
-        if at is 0: heads[key] = i + 1
-    loop i in sorted_by_job(whose, starts_of(whose, twos)): collect pairs[i]
+        if at is 0: heads[key] = n + 1
+    loop n in sorted_by_job(whose, starts_of(whose, twos)): collect these[n]
+
+# Enough places for so many, a power of two.
+define room_for(many: number) -> number:
+    edit room = 16
+    loop:
+        if room >= many: break
+        room *= 2
+    room
 
 # A part near ground is a pair with each three corners it is near.
 define with_land(pairs: list of Pair, bodies: list of Body, space: Space, firsts: list of u32) -> list of Pair:
@@ -1152,55 +1157,73 @@ no_mark = Mark{x: 0, y: 0, z: 0, gap: 0, there: 0, far: 0}
 define mark(at: Vec3, gap: f32) -> Mark: Mark{x: at.x, y: at.y, z: at.z, gap: gap, there: 1, far: 0}
 define place(m: Mark) -> Vec3: Vec3{x: m.x, y: m.y, z: m.z}
 
-# The pairs as touches, with what is known since before of those that were there. The
-# two that no longer are near each other wake up. `whence` is the place each had, from 1, and 0
-# for who is new.
-define carried(edit bodies: list of Body, turns: list of u32, old: list of Touch, pairs: list of Pair, edit whence: list of u32) -> list of Touch:
-    edit room = 16
-    loop:
-        if room >= length(old): break
-        room *= 2
-    edit first: list of u32 = []
-    loop _i in 0 until room: first = append(first, 0 as u32)
+# A place among the touches where there is none, until there is one again.
+nobody_here = 5
+no_touch = Touch{a: 0, b: 0, part_a: 0, part_b: 0, land: 5, turn_a: 0, turn_b: 0, state: 0, count: 0, normal: Vec3{x: 0, y: 0, z: 0}, p0: Contact{at: Vec3{x: 0, y: 0, z: 0}, gap: 0, push: 0}, p1: Contact{at: Vec3{x: 0, y: 0, z: 0}, gap: 0, push: 0}, p2: Contact{at: Vec3{x: 0, y: 0, z: 0}, gap: 0, push: 0}, p3: Contact{at: Vec3{x: 0, y: 0, z: 0}, gap: 0, push: 0}, side: Vec3{x: 0, y: 0, z: 0}, twist: 0, total: 0, felt: 0}
+
+# The touches after `pairs` were found near each other: all pairs but those between two that
+# are `held`. Whoever was there stays in its place with what is known about it, and who is
+# new gets the place of somebody who is gone. The two that no longer are near each other wake up.
+define renew(edit touches: list of Touch, edit fits: list of Fit, edit bodies: list of Body, turns: list of u32, held: list of truth, calm: list of truth, forms: Forms, pairs: list of Pair):
+    edit empty: list of u32 = []
+    # Those that are asked for anew.
+    edit asked: list of u32 = []
+    loop i in 0 until length(touches):
+        if touches[i].land is nobody_here: empty = append(empty, i as u32)
+        else if touches[i].a >= length(held) or touches[i].b >= length(held) or not held[touches[i].a] or not held[touches[i].b] or (touches[i].land is 3 and is_taken(forms, bodies, touches[i].a, touches[i].part_a)) or (touches[i].land is 4 and is_taken(forms, bodies, touches[i].b, touches[i].part_b)):
+            asked = append(asked, i as u32)
+        else if calm[touches[i].a] and calm[touches[i].b] and touches[i].count is 0 and touches[i].state is 0 and touches[i].felt is 0: empty = append(empty, i as u32)
+    room = room_for(length(asked))
+    edit first: list of u32 = loop _i in 0 until room: collect 0 as u32
     edit next: list of u32 = []
-    loop i in 0 until length(old):
-        key = key_of(old[i].a, old[i].b, old[i].part_a, old[i].part_b, room)
+    loop n, i in asked:
+        key = key_of(touches[i].a, touches[i].b, touches[i].part_a, touches[i].part_b, room)
         next = append(next, first[key])
-        first[key] = i + 1
-    edit taken: list of truth = []
-    loop _t in old: taken = append(taken, false)
-    edit all: list of Touch = []
+        first[key] = n + 1
     # Two that touched go on doing so, also with parts that are new to each other.
     edit felt_first: list of u32 = []
-    loop _i in 0 until room: felt_first = append(felt_first, 0 as u32)
     edit felt_next: list of u32 = []
-    loop i in 0 until length(old):
-        felt = old[i].part_a + old[i].part_b + old[i].land > 0 and old[i].felt > 0 and old[i].felt < 3
-        key = key_of(old[i].a, old[i].b, 0, 0, room)
-        felt_next = append(felt_next, if felt then felt_first[key] else 0)
-        if felt: felt_first[key] = i + 1
+    if length(forms.groups) > 0:
+        felt_first = loop _i in 0 until room: collect 0 as u32
+        loop n, i in asked:
+            felt = touches[i].part_a + touches[i].part_b + touches[i].land > 0 and touches[i].felt > 0 and touches[i].felt < 3
+            key = key_of(touches[i].a, touches[i].b, 0, 0, room)
+            felt_next = append(felt_next, if felt then felt_first[key] else 0)
+            if felt: felt_first[key] = n + 1
+    edit there: list of truth = loop _i in asked: collect false
+    edit news: list of Touch = []
     loop p in pairs:
-        edit i = to_whole(first[key_of(p.a, p.b, p.part_a, p.part_b, room)])
+        edit n = to_whole(first[key_of(p.a, p.b, p.part_a, p.part_b, room)])
         loop:
-            if i is 0: break
-            if old[i - 1].a is p.a and old[i - 1].b is p.b and old[i - 1].part_a is p.part_a and old[i - 1].part_b is p.part_b and old[i - 1].turn_a is turns[p.a] and old[i - 1].turn_b is turns[p.b]: break
-            i = next[i - 1]
-        whence = append(whence, i as u32)
-        if i is 0:
-            edit was = to_whole(felt_first[key_of(p.a, p.b, 0, 0, room)])
+            if n is 0: break
+            i = asked[n - 1]
+            if touches[i].a is p.a and touches[i].b is p.b and touches[i].part_a is p.part_a and touches[i].part_b is p.part_b and touches[i].turn_a is turns[p.a] and touches[i].turn_b is turns[p.b]: break
+            n = next[n - 1]
+        if n > 0: there[n - 1] = true
+        else:
+            edit was = if length(felt_first) is 0 then 0 else to_whole(felt_first[key_of(p.a, p.b, 0, 0, room)])
             loop:
                 if was is 0: break
-                if old[was - 1].a is p.a and old[was - 1].b is p.b: break
+                if touches[asked[was - 1]].a is p.a and touches[asked[was - 1]].b is p.b: break
                 was = felt_next[was - 1]
-            all = append(all, Touch{a: p.a, b: p.b, part_a: p.part_a, part_b: p.part_b, land: p.land, turn_a: turns[p.a], turn_b: turns[p.b], state: 0, count: 0, normal: zero, p0: no_spot, p1: no_spot, p2: no_spot, p3: no_spot, side: zero, twist: 0, total: 0, felt: if was is 0 then 0 else 3})
+            news = append(news, Touch{..no_touch, a: p.a, b: p.b, part_a: p.part_a, part_b: p.part_b, land: p.land, turn_a: turns[p.a], turn_b: turns[p.b], felt: if was is 0 then 0 else 3})
+    loop n, i in asked:
+        if not there[n]:
+            empty = append(empty, i)
+            if touches[i].count > 0:
+                wake(edit bodies, turns, touches[i].a, touches[i].turn_a)
+                wake(edit bodies, turns, touches[i].b, touches[i].turn_b)
+    loop n, t in news:
+        if n < length(empty): touches[empty[n]] = t
         else:
-            all = append(all, old[i - 1])
-            taken[i - 1] = true
-    loop i in 0 until length(old):
-        if not taken[i] and old[i].count > 0:
-            wake(edit bodies, turns, old[i].a, old[i].turn_a)
-            wake(edit bodies, turns, old[i].b, old[i].turn_b)
-    all
+            touches = append(touches, t)
+            fits = append(fits, no_fit)
+    loop n in length(news) until length(empty): touches[empty[n]] = no_touch
+    # With more empty places than others it is time to move together.
+    if length(empty) - length(news) > length(touches) // 2:
+        kept_ones: list of u32 = loop i, t in touches: if t.land is not nobody_here: collect i as u32
+        fits = loop i in kept_ones: collect fits[i]
+        touches = loop i in kept_ones: collect touches[i]
 
 define key_of(a: number, b: number, part_a: number, part_b: number, room: number) -> number:
     ((a * 73856093 + b * 19349663 + part_a * 83492791 + part_b * 50331653) >> 4) & (room - 1)
@@ -1957,25 +1980,8 @@ define gather(edit bodies: list of Body, edit space: Space, turns: list of u32, 
     space.leaves = leaves
     space.firsts = firsts
     space.covers = covers
-    edit same: list of Touch = []
-    edit same_fits: list of Fit = []
-    edit others: list of Touch = []
-    edit other_fits: list of Fit = []
-    loop i, t in space.touches:
-        if t.a < length(held) and t.b < length(held) and held[t.a] and held[t.b] and not (t.land is 3 and is_taken(space.forms, bodies, t.a, t.part_a)) and not (t.land is 4 and is_taken(space.forms, bodies, t.b, t.part_b)):
-            if not calm[t.a] or not calm[t.b] or t.count > 0 or t.state > 0 or t.felt > 0:
-                same = append(same, t)
-                same_fits = append(same_fits, space.fits[i])
-        else:
-            others = append(others, t)
-            other_fits = append(other_fits, space.fits[i])
-    pairs = side_by_side(not_tied(pairs_of(space.tree, space.leaves, bodies, held), space, length(bodies)), length(space.forms.groups) > 0)
-    edit whence: list of u32 = []
-    loop i, t in carried(edit bodies, turns, others, with_land(pairs, bodies, space, space.firsts), edit whence):
-        same = append(same, t)
-        same_fits = append(same_fits, if whence[i] is 0 then no_fit else other_fits[whence[i] - 1])
-    space.touches = same
-    space.fits = same_fits
+    pairs = with_land(not_tied(pairs_of(space.tree, space.leaves, bodies, held), space, length(bodies)), bodies, space, space.firsts)
+    renew(edit space.touches, edit space.fits, edit bodies, turns, held, calm, space.forms, pairs)
     # Where they stand is asked anew.
     space.solids = []
     space.quiet = calm
@@ -2027,7 +2033,7 @@ define meet_all(edit touches: list of Touch, edit fits: list of Fit, edit solids
         loop parallel i in 0 until length(touches):
             a = touches[i].a
             b = touches[i].b
-            if moves[a] or moves[b] or touches[i].state is 3:
+            if (moves[a] or moves[b] or touches[i].state is 3) and touches[i].land is not nobody_here:
                 as_was = if touches[i].count > 0 and not stirred[a] and not stirred[b] then still_fits(touches[i], fits[i], bodies[a], bodies[b]) else no_refit
                 if as_was.holds:
                     touches[i] = Touch{..touches[i], state: 2, total: 0, normal: as_was.normal, p0: as_was.p0, p1: as_was.p1, p2: as_was.p2, p3: as_was.p3}
@@ -2035,10 +2041,12 @@ define meet_all(edit touches: list of Touch, edit fits: list of Fit, edit solids
                 else if is_to_look_at(touches[i], moves, bodies, firsts, tight, forms):
                     touches[i] = with_found(touches[i], met(touches[i], bodies, firsts, solids, forms, dt))
                     if touches[i].count > 0: fits[i] = fit_of(touches[i], bodies[a], bodies[b])
-        # Two with many parts have not parted while any of these still meet.
-        if length(forms.groups) > 0: keep_together(edit touches, moves)
     loop i in 0 until length(touches):
         if touches[i].count > 0 or touches[i].state > 0 or touches[i].felt > 0: live = append(live, i as u32)
+    # Two with many parts have not parted while any of these still meet.
+    if any_moves and length(forms.groups) > 0:
+        live = by_two(touches, live, true)
+        keep_together(edit touches, live, moves)
     any_moves
 
 # Where all parts stand now, and the room they need until the step is over.
@@ -2061,17 +2069,17 @@ define is_to_look_at(t: Touch, moves: list of truth, bodies: list of Body, first
         return (moves[t.a] or moves[t.b]) and (land is 0 or t.count > 0 or t.state is 3 or over_three(t, bodies, firsts, tight, forms))
     t.state is 3
 
-define keep_together(edit touches: list of Touch, moves: list of truth):
-    edit i = 0
+define keep_together(edit touches: list of Touch, live: list of u32, moves: list of truth):
+    edit n = 0
     loop:
-        if i >= length(touches): break
-        to = same_until(touches, i)
-        if to > i + 1 and (moves[touches[i].a] or moves[touches[i].b]):
+        if n >= length(live): break
+        to = same_until(touches, live, n)
+        if to > n + 1 and (moves[touches[live[n]].a] or moves[touches[live[n]].b]):
             edit any = false
-            loop k in i until to: any = any or touches[k].count > 0
-            loop k in i until to:
-                if any and touches[k].state is 3: touches[k] = Touch{..touches[k], state: 0}
-        i = to
+            loop k in n until to: any = any or touches[live[k]].count > 0
+            loop k in n until to:
+                if any and touches[live[k]].state is 3: touches[live[k]] = Touch{..touches[live[k]], state: 0}
+        n = to
 
 # Two that have not moved further than this against each other, in metres and wherever on
 # them one looks, meet in the same places as they did.
@@ -2139,12 +2147,12 @@ define over_three(t: Touch, bodies: list of Body, firsts: list of u32, tight: li
     c = add(bodies[ground].at, out_of(f, forms.corners[three.c]))
     overlap(tight[other], Cover{low: least(a, least(b, c)), high: most(a, most(b, c))})
 
-# The first touch after `i` that is not between the same two.
-define same_until(touches: list of Touch, i: number) -> number:
-    edit to = i + 1
+# The place in `these` of the first touch after `n` that is not between the same two.
+define same_until(touches: list of Touch, these: list of u32, n: number) -> number:
+    edit to = n + 1
     loop:
-        if to >= length(touches): break
-        if touches[to].a is not touches[i].a or touches[to].b is not touches[i].b: break
+        if to >= length(these): break
+        if touches[these[to]].a is not touches[these[n]].a or touches[these[to]].b is not touches[these[n]].b: break
         to += 1
     to
 
@@ -2391,8 +2399,9 @@ define move_all(edit bodies: list of Body, edit space: Space, live: list of u32,
     if length(far) is 0: return
     edit beside_some: list of truth = loop _slot in 0 until length(bodies): collect false
     loop i in 0 until length(space.touches):
-        beside_some[space.touches[i].a] = true
-        beside_some[space.touches[i].b] = true
+        if space.touches[i].land is not nobody_here:
+            beside_some[space.touches[i].a] = true
+            beside_some[space.touches[i].b] = true
     loop slot in far:
         if beside_some[slot] or not is_in_room(space, bodies[slot].at, slot):
             moved = done[all.job_of[slot]].paces[all.number_of[slot] - 1].moved
@@ -2421,11 +2430,13 @@ define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, numb
     first_touch = all.touch_starts[j]
     edit paces: list of Pace = []
     edit eases: list of Ease = []
+    edit kins: list of Kin = []
     loop k in who:
         slot = all.slots[first + k]
         paces = append(paces, Pace{v: bodies[slot].speed, w: bodies[slot].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
         # As `ease_of`, which is too long to be put here by itself.
         eases = append(eases, eased(spread_turned(spread_back(bodies[slot].shape.spread), frame_of(bodies[slot].turned)), bodies[slot].mass, bodies[slot].shape.spread.zz, bodies[slot].turns, bodies[slot].shape.flat))
+        kins = append(kins, kin_of(bodies[slot]))
     edit mine: list of u32 = []
     edit na: list of u32 = []
     edit nb: list of u32 = []
@@ -2439,14 +2450,16 @@ define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, numb
             other = if ka is 0 then a else b
             paces = append(paces, Pace{v: bodies[other].speed, w: bodies[other].spin, moved: Vec3{x: 0, y: 0, z: 0}, swung: Vec3{x: 0, y: 0, z: 0}})
             eases = append(eases, no_ease)
+            kins = append(kins, kin_of(bodies[other]))
         guest = length(paces) - 1
         mine = append(mine, i)
         na = append(na, if ka is 0 then guest else number_here[ka - 1] - 1)
         nb = append(nb, if kb is 0 then guest else number_here[kb - 1] - 1)
     paces = append(paces, no_pace)
     eases = append(eases, no_ease)
-    ready = made_ready(touches, mine, bodies, eases, na, nb, length(who), length(paces) - 1)
-    Crew{who: who, places: places, ready: ready, paces: paces, eases: eases, grips: grips_before(ready, touches, mine), pushes: pushes_before(ready, touches, mine)}
+    kins = append(kins, no_kin)
+    made = made_ready(touches, mine, paces, eases, kins, na, nb, length(who), length(paces) - 1)
+    Crew{who: who, places: places, ready: made.ready, paces: paces, eases: eases, grips: made.grips, pushes: made.pushes}
 
 # What each touch of a crew pushed with, in its place in the job.
 define hand_in(edit out: list of Pushes, places: list of u32, ready: Ready, grips: list of Grips, pushes: list of Four):
@@ -2748,6 +2761,12 @@ define apart4(p: Ways, q: Ways) -> Ways: Ways{x: minus4(p.x, q.x), y: minus4(p.y
 define more4(p: Ways, q: Ways, by: Four) -> Ways: Ways{x: plus4(p.x, times4(q.x, by)), y: plus4(p.y, times4(q.y, by)), z: plus4(p.z, times4(q.z, by))}
 define less4(p: Ways, q: Ways, by: Four) -> Ways: Ways{x: minus4(p.x, times4(q.x, by)), y: minus4(p.y, times4(q.y, by)), z: minus4(p.z, times4(q.z, by))}
 
+define plus_ways(p: Ways, q: Ways) -> Ways: Ways{x: plus4(p.x, q.x), y: plus4(p.y, q.y), z: plus4(p.z, q.z)}
+define scaled4(p: Ways, by: Four) -> Ways: Ways{x: times4(p.x, by), y: times4(p.y, by), z: times4(p.z, by)}
+define cross4(p: Ways, q: Ways) -> Ways: Ways{x: minus4(times4(p.y, q.z), times4(p.z, q.y)), y: minus4(times4(p.z, q.x), times4(p.x, q.z)), z: minus4(times4(p.x, q.y), times4(p.y, q.x))}
+# One through each, or 0 where there is nothing.
+define back4(p: Four) -> Four: above4(p, no_four, parted4(same4(1), most4(p, 0.000000000001)), no_four)
+
 define ways_of(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Ways:
     Ways{x: Four{a: a.x, b: b.x, c: c.x, d: d.x}, y: Four{a: a.y, b: b.y, c: c.y, d: d.y}, z: Four{a: a.z, b: b.z, c: c.z, d: d.z}}
 
@@ -2756,15 +2775,12 @@ define ways_of(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Ways:
 type Meets: a0: u32, a1: u32, a2: u32, a3: u32, b0: u32, b1: u32, b2: u32, b3: u32, first: u32, count: u32
 
 # What a touch is through the whole step. `turn_a` and `turn_b` is what a twist does to each.
-type Hold: normal: Vec3, grip: f32, bounce: f32, stiff: f32, move_a: f32, move_b: f32, arm: f32, mass: f32, turn_a: Vec3, turn_b: Vec3
 type Holds: normal: Ways, grip: Four, bounce: Four, stiff: Four, move_a: Four, move_b: Four, arm: Four, mass: Four, turn_a: Ways, turn_b: Ways
 
 # A push one way at one place: how that place goes that way when they turn, how a push turns
 # them, and how heavy it feels.
-type Lean: way: Vec3, at_a: Vec3, at_b: Vec3, turn_a: Vec3, turn_b: Vec3, mass: f32
 type Leans: way: Ways, at_a: Ways, at_b: Ways, turn_a: Ways, turn_b: Ways, mass: Four
 # The same along the normal, with how far apart they were there, and how fast they came.
-type Lever: lean: Lean, gap: f32, came: f32
 type Levers: at_a: Ways, at_b: Ways, turn_a: Ways, turn_b: Ways, mass: Four, gap: Four, came: Four
 
 # What the four push with, but for the normal's, which each lever has.
@@ -2774,55 +2790,69 @@ type Grips: su: Four, st: Four, twist: Four, total: Four
 # each touch in its crew from 1, four by four, and 0 where there is none.
 type Ready: meets: list of Meets, holds: list of Holds, leans: list of Leans, levers: list of Levers, whose: list of u32, bounces: truth
 
-define lean_of(way: Vec3, ra: Vec3, rb: Vec3, ea: Ease, eb: Ease) -> Lean:
-    at_a = cross(ra, way)
-    at_b = cross(rb, way)
-    turn_a = spread_times(ea.turn, at_a)
-    turn_b = spread_times(eb.turn, at_b)
-    k = ea.move + eb.move + dot(at_a, turn_a) + dot(at_b, turn_b)
-    Lean{way: way, at_a: at_a, at_b: at_b, turn_a: turn_a, turn_b: turn_b, mass: if k > 0 then 1 / k else 0.0}
+# What of a body its touches ask for, but for how it goes and how easily it turns.
+type Kin: at: Vec3, grip: f32, bounce: f32
+no_kin = Kin{at: Vec3{x: 0, y: 0, z: 0}, grip: 0, bounce: 0}
 
-define contact_at(t: Touch, k: number) -> Contact: if k is 0 then t.p0 else if k is 1 then t.p1 else if k is 2 then t.p2 else t.p3
+define kin_of(b: Body) -> Kin: Kin{at: b.at, grip: b.grip, bounce: b.bounce}
 
-define lever_of(c: Contact, normal: Vec3, off: Vec3, a: Body, b: Body, ea: Ease, eb: Ease) -> Lever:
-    rb = sub(c.at, off)
-    Lever{lean: lean_of(normal, c.at, rb, ea, eb), gap: c.gap, came: dot(normal, sub(velocity(b.speed, b.spin, rb), velocity(a.speed, a.spin, c.at)))}
+# How easily each of four is moved and turned.
+type Eases: move: Four, xx: Four, yy: Four, zz: Four, xy: Four, xz: Four, yz: Four
 
-# The middle of the places it touches in.
-define middle_of(t: Touch) -> Vec3:
-    # A place that is not there is all zeros.
-    scale(add(add(t.p0.at, t.p1.at), add(t.p2.at, t.p3.at)), 1.0 / t.count)
+define eases_of(p: Ease, q: Ease, r: Ease, s: Ease) -> Eases:
+    Eases{
+        move: Four{a: p.move, b: q.move, c: r.move, d: s.move},
+        xx: Four{a: p.turn.xx, b: q.turn.xx, c: r.turn.xx, d: s.turn.xx}, yy: Four{a: p.turn.yy, b: q.turn.yy, c: r.turn.yy, d: s.turn.yy}, zz: Four{a: p.turn.zz, b: q.turn.zz, c: r.turn.zz, d: s.turn.zz},
+        xy: Four{a: p.turn.xy, b: q.turn.xy, c: r.turn.xy, d: s.turn.xy}, xz: Four{a: p.turn.xz, b: q.turn.xz, c: r.turn.xz, d: s.turn.xz}, yz: Four{a: p.turn.yz, b: q.turn.yz, c: r.turn.yz, d: s.turn.yz}
+    }
 
-define hold_of(t: Touch, a: Body, b: Body, ea: Ease, eb: Ease) -> Hold:
-    n = t.normal
-    middle = middle_of(t)
-    arm = distance(middle, t.p0.at) + (if t.count > 1 then distance(middle, t.p1.at) else 0) + (if t.count > 2 then distance(middle, t.p2.at) else 0) + (if t.count > 3 then distance(middle, t.p3.at) else 0)
-    turn_a = spread_times(ea.turn, n)
-    turn_b = spread_times(eb.turn, n)
-    twist = dot(n, turn_a) + dot(n, turn_b)
-    Hold{normal: n, grip: sqrt(a.grip * b.grip), bounce: most_of(a.bounce, b.bounce), stiff: if ea.move is 0 or eb.move is 0 then 1 else 0, move_a: ea.move, move_b: eb.move, arm: arm / t.count, mass: if twist > 0 then 1 / twist else 0, turn_a: turn_a, turn_b: turn_b}
+define turned4(e: Eases, v: Ways) -> Ways:
+    Ways{
+        x: plus4(plus4(times4(e.xx, v.x), times4(e.xy, v.y)), times4(e.xz, v.z)),
+        y: plus4(plus4(times4(e.xy, v.x), times4(e.yy, v.y)), times4(e.yz, v.z)),
+        z: plus4(plus4(times4(e.xz, v.x), times4(e.yz, v.y)), times4(e.zz, v.z))
+    }
 
-no_way = Vec3{x: 0, y: 0, z: 0}
-no_hold = Hold{normal: Vec3{x: 0, y: 0, z: 0}, grip: 0, bounce: 0, stiff: 0, move_a: 0, move_b: 0, arm: 0, mass: 0, turn_a: Vec3{x: 0, y: 0, z: 0}, turn_b: Vec3{x: 0, y: 0, z: 0}}
-no_lean = Lean{way: Vec3{x: 0, y: 0, z: 0}, at_a: Vec3{x: 0, y: 0, z: 0}, at_b: Vec3{x: 0, y: 0, z: 0}, turn_a: Vec3{x: 0, y: 0, z: 0}, turn_b: Vec3{x: 0, y: 0, z: 0}, mass: 0}
+define across4(n: Ways) -> Ways:
+    size = most4(times4(n.z, n.z), 0)
+    limit = same4(0.49)
+    x = above4(limit, size, n.y, no_four)
+    y = above4(limit, size, minus4(no_four, n.x), n.z)
+    z = above4(limit, size, no_four, minus4(no_four, n.y))
+    scaled4(Ways{x: x, y: y, z: z}, back4(sqrt4(plus4(plus4(times4(x, x), times4(y, y)), times4(z, z)))))
 
-define holds_of(p: Hold, q: Hold, r: Hold, s: Hold) -> Holds:
-    Holds{normal: ways_of(p.normal, q.normal, r.normal, s.normal), grip: Four{a: p.grip, b: q.grip, c: r.grip, d: s.grip}, bounce: Four{a: p.bounce, b: q.bounce, c: r.bounce, d: s.bounce}, stiff: Four{a: p.stiff, b: q.stiff, c: r.stiff, d: s.stiff}, move_a: Four{a: p.move_a, b: q.move_a, c: r.move_a, d: s.move_a}, move_b: Four{a: p.move_b, b: q.move_b, c: r.move_b, d: s.move_b}, arm: Four{a: p.arm, b: q.arm, c: r.arm, d: s.arm}, mass: Four{a: p.mass, b: q.mass, c: r.mass, d: s.mass}, turn_a: ways_of(p.turn_a, q.turn_a, r.turn_a, s.turn_a), turn_b: ways_of(p.turn_b, q.turn_b, r.turn_b, s.turn_b)}
+# A push along `way` at `ra` from the one body and `rb` from the other.
+define leans_of(way: Ways, ra: Ways, rb: Ways, ea: Eases, eb: Eases) -> Leans:
+    at_a = cross4(ra, way)
+    at_b = cross4(rb, way)
+    turn_a = turned4(ea, at_a)
+    turn_b = turned4(eb, at_b)
+    Leans{way: way, at_a: at_a, at_b: at_b, turn_a: turn_a, turn_b: turn_b, mass: back4(plus4(plus4(ea.move, eb.move), plus4(dot4(at_a, turn_a), dot4(at_b, turn_b))))}
 
-define leans_of(p: Lean, q: Lean, r: Lean, s: Lean) -> Leans:
-    Leans{way: ways_of(p.way, q.way, r.way, s.way), at_a: ways_of(p.at_a, q.at_a, r.at_a, s.at_a), at_b: ways_of(p.at_b, q.at_b, r.at_b, s.at_b), turn_a: ways_of(p.turn_a, q.turn_a, r.turn_a, s.turn_a), turn_b: ways_of(p.turn_b, q.turn_b, r.turn_b, s.turn_b), mass: Four{a: p.mass, b: q.mass, c: r.mass, d: s.mass}}
+# The same along the normal at one place of each of the four, where it is `there`.
+define levers_of(p: Contact, q: Contact, r: Contact, s: Contact, there: Four, normal: Ways, off: Ways, ea: Eases, eb: Eases, flow: Flows) -> Levers:
+    ra = ways_of(p.at, q.at, r.at, s.at)
+    rb = apart4(ra, off)
+    l = leans_of(normal, ra, rb, ea, eb)
+    came = plus4(dot4(normal, apart4(flow.vb, flow.va)), minus4(dot4(l.at_b, flow.wb), dot4(l.at_a, flow.wa)))
+    Levers{at_a: l.at_a, at_b: l.at_b, turn_a: l.turn_a, turn_b: l.turn_b, mass: times4(l.mass, there), gap: Four{a: p.gap, b: q.gap, c: r.gap, d: s.gap}, came: came}
 
-define levers_of(p: Lever, q: Lever, r: Lever, s: Lever) -> Levers:
-    l = leans_of(p.lean, q.lean, r.lean, s.lean)
-    Levers{at_a: l.at_a, at_b: l.at_b, turn_a: l.turn_a, turn_b: l.turn_b, mass: l.mass, gap: Four{a: p.gap, b: q.gap, c: r.gap, d: s.gap}, came: Four{a: p.came, b: q.came, c: r.came, d: s.came}}
+# Which of the four have more places than `k`.
+define more_than(p: Touch, q: Touch, r: Touch, s: Touch, k: number) -> Four: Four{a: if p.count > k then 1 else 0, b: if q.count > k then 1 else 0, c: if r.count > k then 1 else 0, d: if s.count > k then 1 else 0}
 
-no_lever = Lever{lean: Lean{way: Vec3{x: 0, y: 0, z: 0}, at_a: Vec3{x: 0, y: 0, z: 0}, at_b: Vec3{x: 0, y: 0, z: 0}, turn_a: Vec3{x: 0, y: 0, z: 0}, turn_b: Vec3{x: 0, y: 0, z: 0}, mass: 0}, gap: 0, came: 0}
+define far4(p: Contact, q: Contact, r: Contact, s: Contact, middle: Ways, there: Four) -> Four:
+    way = apart4(ways_of(p.at, q.at, r.at, s.at), middle)
+    times4(there, sqrt4(dot4(way, way)))
 
-# The touches `whose`, by their place in the crew, as fours. A touch goes in the first round
-# where neither of its bodies is moved by another, and each four are of one round and have as
-# many levers. `na` and `nb` are where its bodies are among the paces, and `nobody` is a
-# place there that has no mass.
-define made_ready(touches: list of Touch, mine: list of u32, bodies: list of Body, eases: list of Ease, na: list of u32, nb: list of u32, own: number, nobody: number) -> Ready:
+define pushes_of(p: Contact, q: Contact, r: Contact, s: Contact) -> Four: Four{a: p.push, b: q.push, c: r.push, d: s.push}
+
+# A crew's touches made ready, and what they pushed with the last time.
+type Set: ready: Ready, grips: list of Grips, pushes: list of Four
+
+# The touches `mine` as fours. A touch goes in the first round where neither of its bodies is
+# moved by another, and each four are of one round and have as many levers. `na` and `nb` are
+# where its bodies are among the paces, and `nobody` is a place there that has no mass.
+define made_ready(touches: list of Touch, mine: list of u32, paces: list of Pace, eases: list of Ease, kins: list of Kin, na: list of u32, nb: list of u32, own: number, nobody: number) -> Set:
     many = length(mine)
     # A bit for each round a body is in. Who touches more than there are rounds has the last
     # one for itself: there each touch is four of its own.
@@ -2856,89 +2886,72 @@ define made_ready(touches: list of Touch, mine: list of u32, bodies: list of Bod
     edit holds: list of Holds = []
     edit leans: list of Leans = []
     edit levers: list of Levers = []
+    edit grips: list of Grips = []
+    edit pushes: list of Four = []
     edit bounces = false
-    # The four of a round, each by itself first.
-    edit h: list of Hold = loop _lane in 0 until 4: collect no_hold
-    edit l: list of Lean = loop _lane in 0 until 8: collect no_lean
-    edit v: list of Lever = loop _lane in 0 until 16: collect no_lever
-    edit pa: list of u32 = [0, 0, 0, 0]
-    edit pb: list of u32 = [0, 0, 0, 0]
     loop f in 0 until length(whose) // 4:
-        edit count = 0
-        loop lane in 0 until 4:
-            i = to_whole(whose[f * 4 + lane]) - 1
-            if i < 0:
-                h[lane] = no_hold
-                loop k in 0 until 2: l[lane * 2 + k] = no_lean
-                loop k in 0 until 4: v[lane * 4 + k] = no_lever
-                pa[lane] = nobody
-                pb[lane] = nobody
-            else:
-                prepared(edit h, edit l, edit v, lane, touches, to_whole(mine[i]), bodies, eases, to_whole(na[i]), to_whole(nb[i]))
-                pa[lane] = na[i]
-                pb[lane] = nb[i]
-                if h[lane].bounce > 0: bounces = true
-                if lane is 0: count = to_whole(touches[mine[i]].count)
-        if count > 2: count = 4
-        meets = append(meets, Meets{a0: pa[0], a1: pa[1], a2: pa[2], a3: pa[3], b0: pb[0], b1: pb[1], b2: pb[2], b3: pb[3], first: length(levers), count: count})
-        holds = append(holds, holds_of(h[0], h[1], h[2], h[3]))
-        loop k in 0 until 2: leans = append(leans, leans_of(l[k], l[2 + k], l[4 + k], l[6 + k]))
-        loop k in 0 until count: levers = append(levers, levers_of(v[k], v[4 + k], v[8 + k], v[12 + k]))
-    Ready{meets: meets, holds: holds, leans: leans, levers: levers, whose: whose, bounces: bounces}
-
-# A touch made ready as the one in `lane` of four: its hold, two leans and four levers.
-define prepared(edit holds: list of Hold, edit leans: list of Lean, edit levers: list of Lever, lane: number, touches: list of Touch, i: number, bodies: list of Body, eases: list of Ease, na: number, nb: number):
-    t = touches[i]
-    a = bodies[t.a]
-    b = bodies[t.b]
-    ea = eases[na]
-    eb = eases[nb]
-    holds[lane] = hold_of(t, a, b, ea, eb)
-    u = across(t.normal)
-    middle = middle_of(t)
-    off = sub(b.at, a.at)
-    from_b = sub(middle, off)
-    leans[lane * 2] = lean_of(u, middle, from_b, ea, eb)
-    leans[lane * 2 + 1] = lean_of(cross(t.normal, u), middle, from_b, ea, eb)
-    levers[lane * 4] = lever_of(t.p0, t.normal, off, a, b, ea, eb)
-    levers[lane * 4 + 1] = if t.count > 1 then lever_of(t.p1, t.normal, off, a, b, ea, eb) else no_lever
-    levers[lane * 4 + 2] = if t.count > 2 then lever_of(t.p2, t.normal, off, a, b, ea, eb) else no_lever
-    levers[lane * 4 + 3] = if t.count > 3 then lever_of(t.p3, t.normal, off, a, b, ea, eb) else no_lever
+        w0 = whose[f * 4] - 1
+        w1 = to_whole(whose[f * 4 + 1]) - 1
+        w2 = to_whole(whose[f * 4 + 2]) - 1
+        w3 = to_whole(whose[f * 4 + 3]) - 1
+        # Where there is none stands the first once more, between two without a mass.
+        t0 = touches[mine[w0]]
+        t1 = touches[mine[if w1 < 0 then w0 else w1]]
+        t2 = touches[mine[if w2 < 0 then w0 else w2]]
+        t3 = touches[mine[if w3 < 0 then w0 else w3]]
+        a0 = to_whole(na[w0])
+        a1 = if w1 < 0 then nobody else to_whole(na[w1])
+        a2 = if w2 < 0 then nobody else to_whole(na[w2])
+        a3 = if w3 < 0 then nobody else to_whole(na[w3])
+        b0 = to_whole(nb[w0])
+        b1 = if w1 < 0 then nobody else to_whole(nb[w1])
+        b2 = if w2 < 0 then nobody else to_whole(nb[w2])
+        b3 = if w3 < 0 then nobody else to_whole(nb[w3])
+        there = Four{a: 1, b: if w1 < 0 then 0 else 1, c: if w2 < 0 then 0 else 1, d: if w3 < 0 then 0 else 1}
+        ea = eases_of(eases[a0], eases[a1], eases[a2], eases[a3])
+        eb = eases_of(eases[b0], eases[b1], eases[b2], eases[b3])
+        flow = Flows{va: ways_of(paces[a0].v, paces[a1].v, paces[a2].v, paces[a3].v), wa: ways_of(paces[a0].w, paces[a1].w, paces[a2].w, paces[a3].w), vb: ways_of(paces[b0].v, paces[b1].v, paces[b2].v, paces[b3].v), wb: ways_of(paces[b0].w, paces[b1].w, paces[b2].w, paces[b3].w)}
+        off = apart4(ways_of(kins[b0].at, kins[b1].at, kins[b2].at, kins[b3].at), ways_of(kins[a0].at, kins[a1].at, kins[a2].at, kins[a3].at))
+        normal = ways_of(t0.normal, t1.normal, t2.normal, t3.normal)
+        has1 = times4(there, more_than(t0, t1, t2, t3, 1))
+        has2 = times4(there, more_than(t0, t1, t2, t3, 2))
+        has3 = times4(there, more_than(t0, t1, t2, t3, 3))
+        each = parted4(same4(1), plus4(plus4(same4(1), more_than(t0, t1, t2, t3, 1)), plus4(more_than(t0, t1, t2, t3, 2), more_than(t0, t1, t2, t3, 3))))
+        # The middle of the places it touches in: one that is not there is all zeros.
+        middle = scaled4(plus_ways(plus_ways(ways_of(t0.p0.at, t1.p0.at, t2.p0.at, t3.p0.at), ways_of(t0.p1.at, t1.p1.at, t2.p1.at, t3.p1.at)), plus_ways(ways_of(t0.p2.at, t1.p2.at, t2.p2.at, t3.p2.at), ways_of(t0.p3.at, t1.p3.at, t2.p3.at, t3.p3.at))), each)
+        arm = plus4(plus4(far4(t0.p0, t1.p0, t2.p0, t3.p0, middle, there), far4(t0.p1, t1.p1, t2.p1, t3.p1, middle, has1)), plus4(far4(t0.p2, t1.p2, t2.p2, t3.p2, middle, has2), far4(t0.p3, t1.p3, t2.p3, t3.p3, middle, has3)))
+        turn_a = turned4(ea, normal)
+        turn_b = turned4(eb, normal)
+        bounce = Four{a: most_of(kins[a0].bounce, kins[b0].bounce), b: most_of(kins[a1].bounce, kins[b1].bounce), c: most_of(kins[a2].bounce, kins[b2].bounce), d: most_of(kins[a3].bounce, kins[b3].bounce)}
+        if most_of(most_of(bounce.a, bounce.b), most_of(bounce.c, bounce.d)) > 0: bounces = true
+        holds = append(holds, Holds{
+            normal: normal, bounce: bounce, move_a: ea.move, move_b: eb.move, turn_a: turn_a, turn_b: turn_b, arm: times4(arm, each),
+            grip: sqrt4(Four{a: kins[a0].grip * kins[b0].grip, b: kins[a1].grip * kins[b1].grip, c: kins[a2].grip * kins[b2].grip, d: kins[a3].grip * kins[b3].grip}),
+            stiff: above4(times4(ea.move, eb.move), no_four, no_four, same4(1)), mass: back4(plus4(dot4(normal, turn_a), dot4(normal, turn_b)))
+        })
+        u = across4(normal)
+        v = cross4(normal, u)
+        from_b = apart4(middle, off)
+        leans = append(leans, leans_of(u, middle, from_b, ea, eb))
+        leans = append(leans, leans_of(v, middle, from_b, ea, eb))
+        side = ways_of(t0.side, t1.side, t2.side, t3.side)
+        grips = append(grips, Grips{su: times4(there, dot4(side, u)), st: times4(there, dot4(side, v)), twist: times4(there, Four{a: t0.twist, b: t1.twist, c: t2.twist, d: t3.twist}), total: no_four})
+        first = length(levers)
+        levers = append(levers, levers_of(t0.p0, t1.p0, t2.p0, t3.p0, there, normal, off, ea, eb, flow))
+        pushes = append(pushes, times4(there, pushes_of(t0.p0, t1.p0, t2.p0, t3.p0)))
+        if t0.count > 1:
+            levers = append(levers, levers_of(t0.p1, t1.p1, t2.p1, t3.p1, has1, normal, off, ea, eb, flow))
+            pushes = append(pushes, times4(has1, pushes_of(t0.p1, t1.p1, t2.p1, t3.p1)))
+        if t0.count > 2:
+            levers = append(levers, levers_of(t0.p2, t1.p2, t2.p2, t3.p2, has2, normal, off, ea, eb, flow))
+            pushes = append(pushes, times4(has2, pushes_of(t0.p2, t1.p2, t2.p2, t3.p2)))
+            levers = append(levers, levers_of(t0.p3, t1.p3, t2.p3, t3.p3, has3, normal, off, ea, eb, flow))
+            pushes = append(pushes, times4(has3, pushes_of(t0.p3, t1.p3, t2.p3, t3.p3)))
+        meets = append(meets, Meets{a0: a0, a1: a1, a2: a2, a3: a3, b0: b0, b1: b1, b2: b2, b3: b3, first: first, count: length(levers) - first})
+    Set{ready: Ready{meets: meets, holds: holds, leans: leans, levers: levers, whose: whose, bounces: bounces}, grips: grips, pushes: pushes}
 
 rounds = 40
 no_four = Four{a: 0, b: 0, c: 0, d: 0}
-
-# What they pushed with the last time.
-define grips_before(ready: Ready, touches: list of Touch, mine: list of u32) -> list of Grips:
-    edit out: list of Grips = []
-    loop f in 0 until length(ready.meets):
-        edit su = no_four
-        edit st = no_four
-        edit twist = no_four
-        loop lane in 0 until 4:
-            i = to_whole(ready.whose[f * 4 + lane]) - 1
-            if i >= 0:
-                t = touches[mine[i]]
-                u = across(t.normal)
-                su = with_lane(su, lane, dot(t.side, u))
-                st = with_lane(st, lane, dot(t.side, cross(t.normal, u)))
-                twist = with_lane(twist, lane, t.twist)
-        out = append(out, Grips{su: su, st: st, twist: twist, total: no_four})
-    out
-
-define pushes_before(ready: Ready, touches: list of Touch, mine: list of u32) -> list of Four:
-    edit out: list of Four = []
-    loop f in 0 until length(ready.meets):
-        loop k in 0 until ready.meets[f].count:
-            edit had = no_four
-            loop lane in 0 until 4:
-                i = to_whole(ready.whose[f * 4 + lane]) - 1
-                if i >= 0: had = with_lane(had, lane, contact_at(touches[mine[i]], k).push)
-            out = append(out, had)
-    out
-
-define with_lane(p: Four, lane: number, x: f32) -> Four:
-    if lane is 0 then Four{..p, a: x} else if lane is 1 then Four{..p, b: x} else if lane is 2 then Four{..p, c: x} else Four{..p, d: x}
 
 define lane_of(p: Four, lane: number) -> f32: if lane is 0 then p.a else if lane is 1 then p.b else if lane is 2 then p.c else p.d
 
@@ -3496,15 +3509,19 @@ define is_there(forms: Forms, bodies: list of Body, slot: number, low: Vec3, hig
 # no example: needs a world - proven by test_a_ghost_notices_and_does_not_push
 public define meetings(space: Space) -> list of Meeting:
     edit out: list of Meeting = []
-    edit i = 0
+    edit felt_ones: list of u32 = []
+    loop i in 0 until length(space.touches): if space.touches[i].felt > 0: felt_ones = append(felt_ones, i as u32)
+    felt_ones = by_two(space.touches, felt_ones, length(space.forms.groups) > 0)
+    edit n = 0
     loop:
-        if i >= length(space.touches): break
-        to = same_until(space.touches, i)
+        if n >= length(felt_ones): break
+        to = same_until(space.touches, felt_ones, n)
         # Of many parts that meet, where they are pushed the most.
         edit push: f32 = 0
         edit most_pushed = 0 - 1
         edit before_now = false
-        loop k in i until to:
+        loop m in n until to:
+            k = to_whole(felt_ones[m])
             felt = space.touches[k].felt
             if felt > 1: before_now = true
             if felt is 1 or felt is 2:
@@ -3513,7 +3530,7 @@ public define meetings(space: Space) -> list of Meeting:
         if most_pushed >= 0:
             t = space.touches[most_pushed]
             out = append(out, Meeting{a: Id{slot: t.a, turn: t.turn_a}, b: Id{slot: t.b, turn: t.turn_b}, at: add(space.seen[t.a].at, t.p0.at), normal: t.normal, push: push, began: not before_now})
-        i = to
+        n = to
     out
 
 # --- Tests ---
