@@ -28,7 +28,7 @@ judge() {
 # There is something to look inside only while a program is worked on.
 live() { [ "$1" = inspect ] && echo --live; }
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass dazzle window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass dazzle window; do
     (cd "$work" && "$ROOT/dist/orbit.exe" build "$name.or" -o "$name" $(live "$name")) > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
 done
 
@@ -52,6 +52,8 @@ limit 100 "$work/adventure" > "$work/adventure.txt" 2>&1
 judge adventure "$work/adventure.txt" "adventure: drawn"
 limit 100 "$work/mannequin" > "$work/mannequin.txt" 2>&1
 judge mannequin "$work/mannequin.txt" "mannequin: drawn"
+limit 100 "$work/running" > "$work/running.txt" 2>&1
+judge running "$work/running.txt" "running: drawn"
 limit 100 "$work/hair" > "$work/hair.txt" 2>&1
 judge hair "$work/hair.txt" "hair: grown"
 limit 100 "$work/flesh" > "$work/flesh.txt" 2>&1
@@ -122,7 +124,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin inspect tree scenery heaven sea marks flat material stream trail glass dazzle window aside refused; do
+    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass dazzle window aside refused; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -139,6 +141,7 @@ else
     judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
     judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
     judge "page, mannequin" "$work/mannequin.page.txt" "mannequin: drawn"
+    judge "page, running" "$work/running.page.txt" "running: drawn"
     judge "page, hair" "$work/hair.page.txt" "hair: grown"
     judge "page, flesh" "$work/flesh.page.txt" "flesh: worked"
     judge "page, soft" "$work/soft.page.txt" "soft: drawn"
