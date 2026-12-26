@@ -153,6 +153,7 @@ code_of() { # orbs, program
 }
 mkdir -p "$WORK/tree/tools"
 cp -r "$ROOT/orbs" "$WORK/tree/orbs"
+cp -r "$ROOT/templates" "$WORK/tree/templates"   # orbit has them in it
 cp "$ROOT/tools/orbit.or" "$WORK/tree/tools/"
 cd "$WORK/tree"
 code_of orbs tools/orbit.or > "$WORK/before" || fail=$((fail + 1))
