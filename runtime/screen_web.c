@@ -43,6 +43,7 @@ void PAGE(card_show)(void);
 int PAGE(card_lend)(const void *items, int bytes);
 int PAGE(card_buffer)(const void *items, int bytes);
 int PAGE(card_room)(int bytes);
+int PAGE(card_share)(int whole, int from, int bytes);
 void PAGE(card_buffer_set)(int id, const void *items, int bytes);
 void PAGE(card_buffer_part)(int id, int at, const void *items, int bytes);
 void PAGE(card_ready)(void);
@@ -190,6 +191,7 @@ i64 gpu_show(void) { page_card_show(); return 0; }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }
 i64 gpu_buffer(const void *list) { return page_card_buffer(list_items(list), items_bytes(list)); }
 i64 gpu_room(i64 bytes) { return page_card_room((int)bytes); }
+i64 gpu_share(i64 whole, i64 from, i64 bytes) { return page_card_share((int)whole, (int)from, (int)bytes); }
 i64 gpu_buffer_set(i64 id, const void *list) { page_card_buffer_set((int)id, list_items(list), items_bytes(list)); return 0; }
 i64 gpu_buffer_part(i64 id, i64 at, const void *list) { page_card_buffer_part((int)id, (int)at, list_items(list), items_bytes(list)); return 0; }
 i64 gpu_buffer_get(i64 id, void *list) { page_card_read((int)id, (void *)list_items(list), items_bytes(list)); return 0; }
