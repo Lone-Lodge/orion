@@ -38,7 +38,6 @@ int PAGE(card_open)(int with_window, int width, int height);
 int PAGE(card_says)(char *out, int room);
 int PAGE(card_name)(char *out, int room);
 int PAGE(card_told)(char *out, int room);
-int PAGE(card_told)(char *out, int room);
 void PAGE(card_close)(void);
 void PAGE(card_begin)(int width, int height);
 void PAGE(card_show)(void);
