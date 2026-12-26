@@ -6,8 +6,7 @@ is most like how the figure is held now and that goes on to where it is going. I
 from there. This is called motion matching.
 
 ```orion
-edit habits = new_habits(person(1.75))
-why = learn(edit habits, recordings)      # a Glb with movements; "" when it went well
+habits = people_habits()                  # real people, or `learn` from recordings of your own
 edit mimes = new_mimes()
 
 # every step
@@ -22,7 +21,25 @@ mimed(edit all, mimes, crowd, who)        # then `bones`, or `puppet` for a mode
 There are no states to draw up and no transitions to set: with more recordings, it moves in
 more ways. Try it in [`examples/mimes`](../../examples/mimes).
 
-## Recordings
+## Real people, ready to use
+
+`people_habits()` is 101 recordings of real people, six minutes of them and twelve with the mirrored:
+standing, walking, running, starting, stopping, turning, backwards and sideways. They lie in the
+program as `people.moves`, one megabyte, and are learnt the first time somebody asks. Who is steered
+in [`adventure`](../adventure) moves by them already. [`tools/people`](../../tools/people) chooses, mends and packs them.
+
+They come from Carnegie Mellon University, free for all use, games that are sold too. It asks
+to be named, so put this where your game thanks people:
+
+> The data used in this project was obtained from mocap.cs.cmu.edu. The database was created
+> with funding from NSF EIA-0196217.
+
+## Recordings of your own
+
+```orion
+edit habits = new_habits(person(1.75))
+why = learn(edit habits, recordings)      # a Glb with movements; "" when it went well
+```
 
 A `.glb` with movements, or a `.bvh` read by [`bvh`](../bvh). Any size will do, and any names that
 `puppet` finds arms and legs by. Everything is learnt mirrored too. What helps:
@@ -34,6 +51,9 @@ A `.glb` with movements, or a `.bvh` read by [`bvh`](../bvh). Any size will do, 
 The floor is found by where the feet are. Recordings where nobody moves over the floor teach
 only how one stands there. `Habits.fastest` is how fast it can go. One `Habits` for each way to
 move: people, zombies, the old.
+
+To choose among them first, `recordings_in` gives them as lists of poses to cut and mend, `learn_all`
+learns those, and `packed` and `unpacked` keep them small in a file.
 
 `mime_take` does one recording from a moment to its end: a dance, a wave. `mime_shows` says which
 recording somebody is in, and where.
@@ -48,6 +68,8 @@ recording somebody is in, and where.
    half of it in a tenth of a second (`fades_in`).
 3. **Feet that stand.** A foot that stands in the recording stands still in the world, as high as
    the ground is there. The leg bends to reach it, and the hips come down when it cannot.
+4. **Weight.** What is heavy does not stop at once: the hips glide on over a jump between
+   recordings. Who stands goes through a whole recording and then another, and never freezes.
 
 It goes where the recording goes, drawn softly towards its `Figure`, and is never more than
 about a fifth of its height from it. Who has fallen is left to `motion` until it stands.

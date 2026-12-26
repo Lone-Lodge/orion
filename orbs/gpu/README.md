@@ -30,7 +30,8 @@ define main():
   first state, `frame` draws one picture and answers with the state for the next.
 - **`look(corners, pixels)`** is how something is drawn. `deep: true` lets what is near hide
   what is far, `light: true` adds its colours to what is behind, `plain: true` puts its four
-  numbers as they are. Make it once.
+  numbers as they are, `holes: true` leaves out what is empty in a `deep` look: it hides nothing
+  and throws no shadow. Make it once.
 - **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
   corners are a square, `square_corner` says where they are.
 - **`draw_counted(look, amount, given)`** draws as many as the card itself has counted: a
@@ -48,7 +49,7 @@ define main():
 | `one(x)` | one record for this picture only |
 | `keep_data(xs)` | a list that stays on the card; `replace_data` changes it, `write_data` a part of it |
 | `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |
-| `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back |
+| `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back, `copy_part(from, from_x, from_y, w, h, to, x, y)` moves a part of one to another |
 | `new_layers(format, w, h, n)` | `n` pictures of one size with their smaller versions, read as `Layers`; `fill_layer` puts something in each |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
 

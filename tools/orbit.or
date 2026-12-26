@@ -168,6 +168,50 @@ define nb_live_object(runtime: text) -> text:
     o = nb_object(runtime, "live.c")
     if o is "" then runtime + "/live.c" else o
 
+# `--times`: what each picture's time goes to, by function (runtime/times.c). A function that
+# is large enough is called by way of another, which tells when it begins and when it ends:
+#
+#     define i64 @market__step(i64 %p0) {    ->    define i64 @"market__step.timed"(i64 %p0) {
+#
+# The compiler knows nothing of it, and a program without `--times` has none of it.
+define is_timed() -> truth: slot_has("orbit:times")
+
+define times_if_said():
+    if list_contains(args_after(2), "--times"): slot_set("orbit:times", 1)
+
+# Shorter ones, in lines of what the compiler writes, are better off inside those that call them.
+timed_lines = 40
+
+define with_times(ll: text) -> text:
+    all = split(ll, "\n")
+    edit out: list of text = []
+    edit added: list of text = []
+    edit names: table of text = {}
+    loop i, line in all:
+        at = if starts_with(line, "define ") and not starts_with(line, "define internal ") then index_of(line, " @") else -1
+        name = if at < 0 then "" else part(line, at + 2, index_of(line, "("))
+        if name is "" or not contains(name, "__") or contains(name, "nlambda") or not (is_long(all, i) or name is "gpu__one_picture" or starts_with(name, "gpu__one_picture$")):
+            out = append(out, line)
+        else:
+            takes = part(line, index_of(line, "("), index_of(line, ")") + 1)
+            # A page calls the one that tells.
+            exported = part(line, index_of(line, ")") + 1, length(line) - 1)
+            gives = part(line, 7, at)
+            out = append(out, "define {gives} @\"{name}.timed\"{takes} \{")
+            said = split(name, "$")[0]
+            if not has(names, said): names[said] = "@.timed_{length(names)}"
+            hands = "@\"{name}.timed\"{takes}"
+            added = append(added, "define {gives} @{name}{takes}{exported}noinline \{\n  call void @orion_time_in(ptr {names[said]})")
+            added = append(added, if gives is "void" then "  call void {hands}\n  call void @orion_time_out()\n  ret void\n}" else "  %r = call {gives} {hands}\n  call void @orion_time_out()\n  ret {gives} %r\n}")
+    loop said, constant in names: added = append(added, "{constant} = private constant [{length(said) + 1} x i8] c\"{said}\\00\"")
+    added = append(added, "declare void @orion_time_in(ptr)\ndeclare void @orion_time_out()\n")
+    replace(join(out, "\n"), "@gpu_show(", "@orion_timed_show(") + "\n" + join(added, "\n")
+
+define is_long(all: list of text, from: number) -> truth:
+    loop i in from + 1 until min(from + timed_lines, length(all)):
+        if all[i] is "}": return false
+    true
+
 # What a window, the graphics card and the speakers need, when the program in `ll` uses them: one file
 # of C for each on this system, made once and kept as the rest of the runtime is.
 define nb_screen_objects(runtime: text, ll: text) -> [text]:
@@ -282,10 +326,11 @@ define usage():
     # not here at all -- it did not exist.
     eprint(c_bold("  getting started"))
     eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project; a game follows its code"))
+    eprint("  run --times [file.or]       " + c_dim("what each picture's time goes to, by function and on the card, in file.times.txt and at the end"))
     eprint("  run --page [file.or]        " + c_dim("the same in a web page: code, files and `orbit ask` work as for a window"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
-    eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower"))
+    eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
     eprint("  new <name>                  " + c_dim("scaffold a project"))
     eprint("  test                        " + c_dim("run the project's tests"))
@@ -370,11 +415,13 @@ define cmd_add():
 # ---------- build / run / test ----------
 
 define resolve_path() -> text:
-    path = if first_param() is "--live" then second_param() else first_param()
-    if path is "" then "src/main.or" else path
+    loop word in args_after(2):
+        if word is not "" and not starts_with(word, "--"): return word
+    "src/main.or"
 
 define cmd_build():
     live_if_said()
+    times_if_said()
     path = resolve_path()
     exe = cli_build(path)
     if exe is "":
@@ -389,6 +436,7 @@ define cmd_build():
 # needs from the page. The page can call `main` and the file's public functions.
 define cmd_web():
     live_if_said()
+    times_if_said()
     path = resolve_path()
     if not file_exists(path):
         die("orbit: no such file `" + path + "`")
@@ -436,6 +484,7 @@ define web_ir(path: text, ll: text) -> result truth:
     if env("ORION_LEAKS") is not "":
         compile_args = append(compile_args, "--leaks")
     if run_command(places.compiler, compile_args + only_used() + places.dirs) is not 0: return error("orbit: `{path}` does not compile for a web page")
+    if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
     ok(has_web_screen(ll))
 
 define or_die(it: result truth) -> truth:
@@ -447,14 +496,20 @@ define has_web_screen(ll: text) -> truth:
     said = read_file(ll)
     contains(said, "@wnd_") or contains(said, "@gpu_")
 
+# What the page calls when work is done aside, in runtime/orion_aside.c.
+define aside_exports(ll: text) -> list of text:
+    if not contains(read_file(ll), "aside_begin("): return []
+    loop name in ["room", "sheet", "sheet_came", "forget", "work", "free", "lost", "came"]: collect "-Wl,--export=aside_{name}"
+
 define web_link(ll: text, wasm: text, how_fast: text) -> result truth:
     runtime = web_places().runtime
     host = nb_rt_web(runtime)
     if host is "": return error("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
     screen_args = if has_web_screen(ll) then ["-Wl,--export=orion_screen_turn"] else []
-    edit link_args = ["--target=wasm32", how_fast, "-msimd128", "-nostdlib", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args
+    edit link_args = ["--target=wasm32", how_fast, "-msimd128", "-nostdlib", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args + aside_exports(ll)
     if is_live():
         link_args = append(link_args, runtime + "/live.c")
+    if is_timed(): link_args = link_args + [runtime + "/times.c", "-ffreestanding", "-Wl,--export=orion_times_text", "-Wl,--export=orion_times_strip"]
     said = capture_output_in(".", web_clang(), link_args)
     if not file_exists(wasm):
         edit missing = []
@@ -489,16 +544,20 @@ define cmd_run():
     slot_set("orbit:live", 1)
     second = first_param()
     if second is "--page": exit_with(run_page(if arg_count() > 3 then arg(3) else "src/main.or"))
-    has_path = ends_with(second, ".or")
-    path = if has_path then second else "src/main.or"
-    fname_index = if has_path then 3 else 2
+    # The program as it is, and at its end what each picture's time went to.
+    timed = second is "--times"
+    if timed: slot_set("orbit:times", 1)
+    file = if timed then second_param() else second
+    has_path = ends_with(file, ".or")
+    path = if has_path then file else "src/main.or"
+    fname_index = 2 + (if has_path then 1 else 0) + (if timed then 1 else 0)
     fname = if arg_count() <= fname_index then "main" else arg(fname_index)
     rest = args_after(fname_index + 1)
     # What is measured is started as fast as it can be, and that is told by its arguments.
-    if length(rest) is 0: slot_set("orbit:hurry", 1)
+    if length(rest) is 0 and not timed: slot_set("orbit:hurry", 1)
     # Before it is built, so that what is changed meanwhile is seen as changed.
     slot_set("orbit:stamps", code_stamps(path))
-    exit_with(__os_orbit_run(path, fname, rest, true))
+    exit_with(__os_orbit_run(path, fname, rest, not timed))
 
 # --- A game that follows its code ---
 # While a program with a bridge or a window runs, its code is watched. What is changed is
@@ -1944,6 +2003,7 @@ define cli_build(path: text) -> text:
         txt = replace(txt, "datalayout = \"e-m:w", "datalayout = \"e-m:" + mangle)
         txt = replace(txt, "triple = \"x86_64-pc-windows-msvc19.44.35209\"", "triple = \"" + triple + "\"")
         write_or_stop(ll, txt)
+    if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
     # /STACK is a Windows PE linker flag; POSIX raises the stack via ulimit
     # (Linux) or a link-time flag (macOS - main-thread stack is capped there).
     # -Wno-override-module silences the retargeted-triple note (no-op on Win).
@@ -1960,6 +2020,9 @@ define cli_build(path: text) -> text:
         link_args = append(link_args, rt_in)
     if is_live():
         link_args = append(link_args, nb_live_object(runtime))
+    if is_timed():
+        times = nb_object(runtime, "times.c")
+        link_args = append(link_args, if times is "" then runtime + "/times.c" else times)
     loop rt_flag in ["-O2", "-Wno-override-module", "-ffunction-sections", "-fdata-sections"]:
         link_args = append(link_args, rt_flag)
     # libm is a library of its own on Linux - pow, fmod, sin and cos are not
@@ -2057,6 +2120,10 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
     source = "\n" + read_file(path)
     if not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(")):
         die("orbit: `" + path + "` has no `main`, so there is nothing to run")
+    if is_timed():
+        kept = "{path_drop_or(path)}.times.txt"
+        _ = env_put("ORION_TIMES", kept)
+        eprint(c_dim("what each picture's time goes to is in {kept}, new every other second"))
     if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
 
 # `orbit test` discovers every `define test_*` in the entry file AND in

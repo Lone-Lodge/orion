@@ -109,6 +109,9 @@ long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; 
 /* 1 while the turns of a parallel loop run on several threads. Only changed
  * while there is one, so a program without them pays for one load. */
 int volatile orion_par_live = 0;
+/* This thread does work aside, and takes no part in the program's loops. In a page the
+ * whole worker does. */
+static ORION_TLS int aside_here = 0;
 #if defined(__wasm__)
 /* A web page has one thread. */
 #define THREADS_LIVE 0
@@ -117,7 +120,7 @@ typedef int thread_lock;
 static void lock_take(thread_lock *lock) { (void)lock; }
 static void lock_give(thread_lock *lock) { (void)lock; }
 #elif defined(_WIN32)
-#define THREADS_LIVE orion_par_live
+#define THREADS_LIVE (orion_par_live && !aside_here)
 struct _RTL_SRWLOCK; /* windows.h comes further down */
 __declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 __declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
@@ -126,7 +129,7 @@ typedef void *thread_lock;
 static void lock_take(thread_lock *lock) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
 static void lock_give(thread_lock *lock) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
 #else
-#define THREADS_LIVE orion_par_live
+#define THREADS_LIVE (orion_par_live && !aside_here)
 #include <pthread.h>
 typedef pthread_mutex_t thread_lock;
 #define THREAD_LOCK_NEW PTHREAD_MUTEX_INITIALIZER
@@ -289,8 +292,19 @@ long long table_noted(void *t, const char *key) {
  * slot is ever removed, so an entry's position is its identity. The emitter
  * passes the same numbers to orion_slot_put. */
 enum { SLOT_WHOLE, SLOT_REAL, SLOT_POINTER };
-static unsigned char *slot_kinds = NULL;
-static long long slot_kinds_cap = 0;
+typedef struct { void *table; unsigned char *kinds; long long cap; } slot_store;
+static unsigned char *program_kinds = NULL;
+static long long program_kinds_cap = 0;
+/* A helper that does work aside has slots of its own. */
+#if defined(__wasm__)
+#define slot_kinds program_kinds
+#define slot_kinds_cap program_kinds_cap
+#else
+static ORION_TLS slot_store slots_aside;
+#define orion_slots (*(aside_here ? &slots_aside.table : &orion_slots))
+#define slot_kinds (*(aside_here ? &slots_aside.kinds : &program_kinds))
+#define slot_kinds_cap (*(aside_here ? &slots_aside.cap : &program_kinds_cap))
+#endif
 
 static long long *slot_word(long long at) {
     return (long long *)(uintptr_t)*(long long *)orion_slots + at * 2 + 1;
@@ -316,6 +330,17 @@ static long long slot_write(const char *key, long long word, long long kind, int
     *slot_word(at) = word;
     slot_kinds[at] = (unsigned char)(kind | (held ? SLOT_HELD : 0));
     return was;
+}
+
+static void slots_let_go(void) {
+    if (!orion_slots) return;
+    for (long long i = 0; i < ((long long *)orion_slots)[2]; i++) {
+        if (slot_kinds[i] & SLOT_HELD) orion_drop(*slot_word(i));
+        *slot_word(i) = 0;
+    }
+    orion_hold((long long)(uintptr_t)orion_slots);
+    orion_drop((long long)(uintptr_t)orion_slots);
+    orion_slots = NULL;
 }
 
 /* What the emitter calls. */
@@ -513,6 +538,13 @@ __attribute__((weak)) long long orion_audio_debug_plays(void) {
     return audio_null_plays;
 }
 __attribute__((weak)) void orion_audio_shutdown(void) {}
+
+/* Without `--times` nobody asks what a picture's time goes to: see times.c. */
+__attribute__((weak)) long long orion_times_on(void) { return 0; }
+__attribute__((weak)) void orion_time_in(const char *name) { (void)name; }
+__attribute__((weak)) void orion_time_out(void) {}
+__attribute__((weak)) void orion_time_pass(const char *name, double ms) { (void)name; (void)ms; }
+__attribute__((weak)) void orion_time_card(double ms) { (void)ms; }
 
 /* Mic null backend: a device that is always there and always silent.
  * open() succeeds so the whole listen path RUNS on a build machine with
@@ -1841,8 +1873,8 @@ static void signal_wait(thread_signal *s, thread_lock *lock) { SleepConditionVar
 static void signal_send(thread_signal *s) { WakeConditionVariable(s); }
 static void helper_main(void);
 static DWORD WINAPI helper_entry(LPVOID none) { (void)none; helper_main(); return 0; }
-static int helper_start(void) {
-    HANDLE thread = CreateThread(NULL, PAR_STACK, helper_entry, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+static int thread_start(DWORD (WINAPI *entry)(LPVOID)) {
+    HANDLE thread = CreateThread(NULL, PAR_STACK, entry, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (thread) CloseHandle(thread);
     return thread != NULL;
 }
@@ -1870,13 +1902,13 @@ static void signal_wait(thread_signal *s, thread_lock *lock) { pthread_cond_wait
 static void signal_send(thread_signal *s) { pthread_cond_signal(s); }
 static void helper_main(void);
 static void *helper_entry(void *none) { helper_main(); return none; }
-static int helper_start(void) {
+static int thread_start(void *(*entry)(void *)) {
     pthread_t thread;
     pthread_attr_t how;
     if (NO_THREADS || pthread_attr_init(&how) != 0) return 0;
     pthread_attr_setstacksize(&how, PAR_STACK);
     pthread_attr_setdetachstate(&how, PTHREAD_CREATE_DETACHED);
-    int ok = pthread_create(&thread, &how, helper_entry, NULL) == 0;
+    int ok = pthread_create(&thread, &how, entry, NULL) == 0;
     pthread_attr_destroy(&how);
     return ok;
 }
@@ -1948,7 +1980,7 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     if (par_helpers < 0) {
         long long want = core_count() - 1;
         par_helpers = 0;
-        while (par_helpers < PAR_HELPERS && (par_helpers < 1 || par_helpers < want) && helper_start()) par_helpers++;
+        while (par_helpers < PAR_HELPERS && (par_helpers < 1 || par_helpers < want) && thread_start(helper_entry)) par_helpers++;
     }
     if (par_helpers == 0) return turns_in_place(turn, what, count);
     heap_loop_begins();
@@ -2197,6 +2229,8 @@ static long long orion_call_one(void *clos, long long arg) {
 }
 /* One turn of a window's loop: `turn` is a closure that the window has kept. */
 long long orion_call_turn(void *turn, long long arg) { return value_let_go(orion_call_one(turn, arg)); }
+#include "orion_aside.c"
+
 typedef struct { void *closures; long long arg; } run_work;
 static long long run_turn(void *what, long long i, long long end) {
     const run_work *work = (const run_work *)what;
@@ -4294,17 +4328,11 @@ int orion_end(long long answer) {
 #if !defined(__wasm__) /* a web page only calls this when built to look */
     if (!getenv("ORION_LEAKS")) return (int)answer;
     orion_tasks_let_go();
+    aside_end();
 #endif
+    sheets_tidy(sheets.turn + 1, 1);
     fflush(stdout);
     orion_drop(answer);
-    for (long long i = 0; orion_slots && i < ((long long *)orion_slots)[2]; i++) {
-        if (slot_kinds[i] & SLOT_HELD) orion_drop(*slot_word(i));
-        *slot_word(i) = 0;
-    }
-    if (orion_slots) {
-        orion_hold((long long)(uintptr_t)orion_slots);
-        orion_drop((long long)(uintptr_t)orion_slots);
-        orion_slots = NULL;
-    }
+    slots_let_go();
     return heap_left() ? 71 : (int)answer;
 }

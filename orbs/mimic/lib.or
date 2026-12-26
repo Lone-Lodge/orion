@@ -1,10 +1,11 @@
 # mimic - figures in `motion` that move as somebody did in a recording.
 #
+#   people_habits                                   # real people, ready to use
 #   Habits  new_habits  learn  habit_seconds
+#   Recording  recordings_in  learn_all  packed  unpacked
 #   Mimes   new_mimes  mime  mime_take  mimed  mime_shows
 #
-#   edit moves = new_habits(person(1.75))
-#   _ = learn(edit moves, recordings)               # a Glb, with all its movements
+#   moves = people_habits()                         # or new_habits, and learn from a Glb
 #   ...
 #   walk(edit crowd, who, ground, dt)               # or lead, simulate and catch_up
 #   mime(edit mimes, moves, crowd, who, ground, dt)
@@ -20,6 +21,7 @@ use glb
 use math
 use motion
 use puppet
+use text (join, split)
 use world
 
 # --- What is known ---
@@ -61,29 +63,121 @@ public define learn(edit m: Habits, g: Glb) -> text:
         error(why) then why
         ok(rig) then learnt(edit m, g, rig)
 
+# How real people stand, walk, run, start, stop and turn: six minutes from Carnegie Mellon
+# University, that `tools/people` chose and mended. They are read the first time somebody asks
+# and kept, so ask as often as you like.
+public define people_habits() -> Habits:
+    example habit_seconds(people_habits()) > 700 is true
+    if not slot_has("mimic:people"):
+        edit m = new_habits(person(1.75))
+        learn_all(edit m, unpacked(embed "people.moves"))
+        slot_set("mimic:people", m)
+    slot_get("mimic:people", new_habits(person(1.75)))
+
 define learnt(edit m: Habits, g: Glb, rig: Rig) -> text:
-    before = length(m.poses)
+    found = recordings_with(g, rig, m.build)
+    if length(found) is 0: return "there is no movement of half a second or more in this model"
+    learn_all(edit m, found)
+    ""
+
+# One movement of somebody, `rate` poses a second, where it went and with the floor at 0.
+public type Recording: name: text, poses: list of Pose
+
+# Every movement in a model as `learn` learns it: to cut, mend or `packed` before `learn_all`.
+# no example: wants a model with legs - proven by test_what_is_packed_comes_out_again
+public define recordings_in(g: Glb, b: Build) -> list of Recording:
+    choose rig_of(g):
+        error(_why) then []
+        ok(rig) then recordings_with(g, rig, b)
+
+define recordings_with(g: Glb, rig: Rig, b: Build) -> list of Recording:
+    edit out: list of Recording = []
     loop movement in g.movements:
         count = floor(movement.seconds * rate) + 1
         # Less than half a second says nothing about where it goes.
         if count >= rate // 2:
-            edit poses: list of Pose = []
-            edit swapped: list of Pose = []
-            loop i in 0 until to_whole(count):
-                # A little before the end, so that it does not begin anew.
-                p = pose_from(rig, stance(g, movement.name, i / rate, once: true), m.build)
-                poses = append(poses, p)
+            # A little before the end, so that it does not begin anew.
+            poses = loop i in 0 until to_whole(count): collect pose_from(rig, stance(g, movement.name, i / rate, once: true), b)
             # The floor of a recording is seldom at 0.
-            floor_there = floor_of(poses, m.build)
-            loop i, p in poses:
-                q = Pose{..p, at: Vec3{x: p.at.x, y: p.at.y - floor_there, z: p.at.z}}
-                poses[i] = q
-                swapped = append(swapped, mirrored_pose(q))
-            keep_take(edit m, movement.name, poses, false)
-            keep_take(edit m, movement.name, swapped, true)
-    if length(m.poses) is before: return "there is no movement of half a second or more in this model"
-    weigh(edit m)
-    ""
+            low = Vec3{x: 0, y: 0 - floor_of(poses, b), z: 0}
+            out = append(out, Recording{name: movement.name, poses: loop p in poses: collect Pose{..p, at: add(p.at, low)}})
+    out
+
+# Learns these, and each of them mirrored. All at once is quicker than one at a time.
+# no example: changes what is known - proven by test_what_is_packed_comes_out_again
+public define learn_all(edit m: Habits, these: list of Recording):
+    loop r in these:
+        require length(r.poses) >= rate // 2
+        keep_take(edit m, r.name, r.poses, false)
+        keep_take(edit m, r.name, loop p in r.poses: collect pose_mirrored(p), true)
+    if length(these) > 0: weigh(edit m)
+
+# --- Small enough to lie in a program ---
+
+# A second takes 2,880 bytes. The first line says what they are called and how long they are,
+# and then every pose is 48 whole numbers of 16 bits, the low byte first: where the hips are, in
+# thousands of a metre, and x, y and z of the 15 turns, 1 / 32767, with w above 0.
+pose_bytes = 96
+
+# Recordings as text, for a file that `embed` puts in the program.
+# no example: wants recordings - proven by test_what_is_packed_comes_out_again
+public define packed(these: list of Recording) -> text:
+    names = join(loop r in these: collect "{r.name}|{length(r.poses)}", ";")
+    edit out: list of u8 = []
+    loop i in 0 until bytes_count(names): out = append(out, byte_at(names, i) as u8)
+    out = append(out, 10 as u8)
+    loop r in these:
+        loop p in r.poses:
+            loop x in [p.at.x, p.at.y, p.at.z]: put_whole(edit out, x * 1000)
+            loop q in [p.hips, p.chest, p.head]: put_turn(edit out, q)
+            loop l in [p.arm_left, p.arm_right, p.leg_left, p.leg_right]:
+                loop q in [l.upper, l.lower, l.tip]: put_turn(edit out, q)
+    text_of(out)
+
+define put_whole(edit out: list of u8, x: f32):
+    n = to_whole(floor(clamp(x, -32767, 32767) + 0.5))
+    whole = if n < 0 then n + 65536 else n
+    out = append(out, (whole % 256) as u8)
+    out = append(out, (whole // 256) as u8)
+
+define put_turn(edit out: list of u8, q: Quat):
+    side = if q.w < 0 then -32767.0 else 32767.0
+    loop x in [q.x, q.y, q.z]: put_whole(edit out, x * side)
+
+# What `packed` made, as it was.
+# no example: wants recordings - proven by test_what_is_packed_comes_out_again
+public define unpacked(s: text) -> list of Recording:
+    edit first = 0
+    loop:
+        if first >= bytes_count(s) or byte_at(s, first) is 10: break
+        first += 1
+    edit at = first + 1
+    edit out: list of Recording = []
+    loop said in split(part(s, 0, first), ";"):
+        parts = split(said, "|")
+        if length(parts) is 2:
+            count = to_whole(parts[1] as f64)
+            from = at
+            out = append(out, Recording{name: parts[0], poses: loop i in 0 until count: collect pose_in(s, from + i * pose_bytes)})
+            at += count * pose_bytes
+    out
+
+define whole_in(s: text, at: number) -> f32:
+    x = byte_at(s, at) + byte_at(s, at + 1) * 256
+    if x > 32767 then x - 65536 else x
+
+define turn_in(s: text, at: number) -> Quat:
+    x = whole_in(s, at) / 32767
+    y = whole_in(s, at + 2) / 32767
+    z = whole_in(s, at + 4) / 32767
+    Quat{x: x, y: y, z: z, w: sqrt(max(1 - x * x - y * y - z * z, 0))}
+
+define limb_in(s: text, at: number) -> Limb: Limb{upper: turn_in(s, at), lower: turn_in(s, at + 6), tip: turn_in(s, at + 12)}
+
+define pose_in(s: text, at: number) -> Pose:
+    Pose{
+        at: Vec3{x: whole_in(s, at) / 1000, y: whole_in(s, at + 2) / 1000, z: whole_in(s, at + 4) / 1000}, hips: turn_in(s, at + 6), chest: turn_in(s, at + 12), head: turn_in(s, at + 18), wag: 0,
+        arm_left: limb_in(s, at + 24), arm_right: limb_in(s, at + 42), leg_left: limb_in(s, at + 60), leg_right: limb_in(s, at + 78)}
 
 # How high the floor lies: as low as the lower foot is for a tenth of the time. One moment that
 # is wrong does not count, and who jumps comes down again.
@@ -100,13 +194,6 @@ define floor_of(poses: list of Pose, b: Build) -> f32:
                 lows[k] = lows[i]
                 lows[i] = low
     lows[tenth]
-
-define mirrored_turn(q: Quat) -> Quat: Quat{x: q.x, y: 0 - q.y, z: 0 - q.z, w: q.w}
-define mirrored_limb(l: Limb) -> Limb: Limb{upper: mirrored_turn(l.upper), lower: mirrored_turn(l.lower), tip: mirrored_turn(l.tip)}
-define mirrored_pose(p: Pose) -> Pose:
-    Pose{
-        at: Vec3{x: 0 - p.at.x, y: p.at.y, z: p.at.z}, hips: mirrored_turn(p.hips), chest: mirrored_turn(p.chest), head: mirrored_turn(p.head), wag: 0 - p.wag,
-        arm_left: mirrored_limb(p.arm_right), arm_right: mirrored_limb(p.arm_left), leg_left: mirrored_limb(p.leg_right), leg_right: mirrored_limb(p.leg_left)}
 
 define flat(v: Vec3) -> Vec3: Vec3{x: v.x, y: 0, z: v.z}
 
@@ -159,12 +246,13 @@ define keep_take(edit m: Habits, name: text, poses: list of Pose, mirrored: trut
         balls_right = append(balls_right, ball_of(m.build, j.ankle_right, p.leg_right.tip))
     # Beyond the end it goes on as it did.
     speed_out = scale(sub(ways[count - 1], ways[max(count - 7, 0)]), 1 / min(count - 1, 6))
-    slow = m.build.high * 0.22
     loop i in 0 until count:
         back = quat_back(turn_to(aheads[i]))
         at = min(i, count - 2)
         along = scale(turn(back, sub(ways[at + 1], ways[at])), rate)
         turned = turn(quat_back(turn_to(aheads[at])), aheads[at + 1])
+        # The faster somebody goes, the more a foot that stands rolls.
+        slow = max(m.build.high * 0.22, magnitude(along) * 0.24)
         goings = append(goings, Going{
             along: along, turns: atan2(turned.x, turned.z) * rate, left: count - 1 - i,
             left_down: stands(balls_left, i, slow, m.build.high), right_down: stands(balls_right, i, slow, m.build.high)})
@@ -254,13 +342,14 @@ define weigh(edit m: Habits):
 # --- Who moves so ---
 
 # A foot that stands: `at` is where its ball stands, and `off` how far it is from where the
-# recording has it.
-type Hold: at: Vec3, off: Vec3, held: truth
+# recording has it. `spent` is a foot that was let go before the recording lifted it.
+type Hold: at: Vec3, off: Vec3, held: truth, spent: truth
 
 # One figure: where it is and looks, which moment it is in and how far on the way to the next,
-# and where it was before it jumped there, -1 when it did not just now. `wait` is how long it goes on before
+# and where it was before it jumped there, -1 when it did not just now. `glides` is the speed it still
+# has over the ground from there. `wait` is how long it goes on before
 # it looks for a better one.
-type Mime: at: Vec3, ahead: Vec3, frame: number, share: f32, was: number, was_share: f32, wait: f32, wish: Vec3, foot_left: Hold, foot_right: Hold, sinks: f32, bound: truth, asks: number, fresh: truth
+type Mime: at: Vec3, ahead: Vec3, frame: number, share: f32, was: number, was_share: f32, wait: f32, wish: Vec3, glides: Vec3, foot_left: Hold, foot_right: Hold, sinks: f32, bound: truth, asks: number, fresh: truth
 
 # What differs from the recording since the last jump, and how fast that changes.
 type Loose: off: Vec3, speed: Vec3
@@ -280,22 +369,23 @@ public define new_mimes() -> Mimes:
 define tight() -> Loose: Loose{off: origin, speed: origin}
 define tight3() -> Loose3: Loose3{upper: tight(), lower: tight(), tip: tight()}
 
-# A step of time for everybody in `crowd` on two legs, after the step of `motion`. Who has fallen
-# is left to `motion` until it stands again.
+# A step of time for everybody in `crowd` on two legs, after the step of `motion`, or for `only`
+# one of them. Who has fallen is left to `motion` until it stands again, and who is left out for a
+# while begins anew from how it is held then.
 # no example: needs recordings - proven by test_a_figure_goes_where_it_should
-public define mime(edit all: Mimes, m: Habits, crowd: Crowd, who: World, ground: function(Vec3) -> f32, dt: f32):
+public define mime(edit all: Mimes, m: Habits, crowd: Crowd, who: World, ground: function(Vec3) -> f32, dt: f32, only: maybe Id = none):
     if length(m.poses) is 0: return
     figures = crowd.figures.items
     loop:
         if length(all.mimes) >= length(figures): break
-        hold = Hold{at: origin, off: origin, held: false}
+        hold = Hold{at: origin, off: origin, held: false, spent: false}
         all.turns = append(all.turns, 0)
-        all.mimes = append(all.mimes, Mime{at: origin, ahead: ahead_z, frame: 0, share: 0, was: -1, was_share: 0, wait: 0, wish: origin, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true})
+        all.mimes = append(all.mimes, Mime{at: origin, ahead: ahead_z, frame: 0, share: 0, was: -1, was_share: 0, wait: 0, wish: origin, glides: origin, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true})
         all.highs = append(all.highs, none_high())
         all.lows = append(all.lows, none_low())
         all.poses = append(all.poses, rest_pose(origin))
     loop i in 0 until length(figures):
-        here = crowd.figures.turns[i] is who.turns[i] and figures[i].build.legs is 2 and figures[i].up >= 1
+        here = crowd.figures.turns[i] is who.turns[i] and figures[i].build.legs is 2 and figures[i].up >= 1 and (is_none(only) or only is some(Id{slot: i, turn: who.turns[i]}))
         if not here or all.turns[i] is not who.turns[i]:
             all.mimes[i] = Mime{..all.mimes[i], fresh: true}
         # Turn 0 is nobody's.
@@ -324,7 +414,8 @@ define asked_of(o: Mime, m: Habits, f: Figure) -> list of f32:
     share = share_of(f.build, m)
     fast = magnitude(flat(f.wish)) / share
     wish = scale(flat(f.wish), (if fast > m.fastest then m.fastest / fast else 1.0) / share)
-    behind = scale(flat(sub(f.at, o.at)), 1 / share)
+    # What it is behind it need not take back at once: nobody runs to catch up at a walk.
+    behind = scale(flat(sub(f.at, o.at)), 0.4 / share)
     loop k in 1 to 3:
         t: f32 = k * looks_ahead / rate
         ahead = add(scale(wish, t), scale(sub(scale(f.speed, 1 / share), wish), gone_after(t) / 4))
@@ -338,12 +429,14 @@ define asked_of(o: Mime, m: Habits, f: Figure) -> list of f32:
     out
 
 # The moment that is most like what is asked for, or `now` when none is more so than `cost_now`.
-# What ends at once is left out. `from` is the first trait that counts: 0, or 15 for who is not
-# held in any way yet.
-define nearest(m: Habits, asked: list of f32, from: number, now: number, cost_now: f32) -> number:
+# What ends before `stays` moments is left out. `from` is the first trait that counts: 0, or 15 for
+# who is not held in any way yet.
+define nearest(m: Habits, asked: list of f32, from: number, now: number, cost_now: f32, stays: number) -> number:
     edit best = now
     edit least = cost_now
     count = length(m.poses)
+    # Who has stood through a recording does not stand through it at once again.
+    apart = if stays > 6 then 2 * stays else 5
     loop box in 0 until (count + boxful - 1) // boxful:
         # None in the box can be nearer than its side.
         edit off: f32 = 0
@@ -357,7 +450,7 @@ define nearest(m: Habits, asked: list of f32, from: number, now: number, cost_no
             if off >= least: break
         if off < least:
             loop i in box * boxful until min((box + 1) * boxful, count):
-                if m.goings[i].left >= 6 and (i < now - 5 or i > now + 5):
+                if m.goings[i].left >= stays and (i < now - apart or i > now + apart):
                     cost = cost_of(m, asked, from, i, least)
                     if cost < least:
                         least = cost
@@ -400,35 +493,54 @@ define chosen(was: Mime, m: Habits, f: Figure, every: f32, dt: f32) -> Mime:
     o.frame += whole
     left = g.left - whole
     o.wait -= dt
+    o.glides = scale(o.glides, exp(-7 * dt))
     if o.asks >= 0:
         o = Mime{..o, was: o.frame, was_share: o.share, frame: o.asks, share: 0, bound: true, asks: -1}
         return o
     if o.bound and left > 1: return o
     o.bound = false
+    if left > 1 and rests(o, m, f): return o
     # Who asks for something else is not kept waiting.
     if o.wait > 0 and left > 1 and distance(o.wish, f.wish) < 0.7: return o
     o.wait = every
     o.wish = f.wish
     asked = asked_of(o, m, f)
     cost = if left > 1 then cost_of(m, asked, 0, o.frame, far_off) * better - 0.5 else far_off
-    found = nearest(m, asked, 0, o.frame, cost)
+    edit found = nearest(m, asked, 0, o.frame, cost, if still_now(f) then stands_long else 6)
+    # Not all recordings hold somebody who stands for so long.
+    if found is o.frame and left <= 1: found = nearest(m, asked, 0, o.frame, cost, 6)
     if found is not o.frame:
         o.was = o.frame
         o.was_share = o.share
         o.frame = found
         o.share = 0
+        # What is heavy does not stop at once.
+        o.glides = add(o.glides, scale(turn(turn_to(o.ahead), sub(scale(going.along, pace), m.goings[found].along)), share))
     o
 
+# Who has nothing to do and stands in the recording too goes on there to its end, shifts its weight and looks
+# about, and does not look for one that stands even more still.
+define rests(o: Mime, m: Habits, f: Figure) -> truth:
+    if not still_now(f) or distance(o.wish, f.wish) > 0.05 or dot(o.ahead, f.ahead) < 0.9: return false
+    soon = o.frame + min(looks_ahead, m.goings[o.frame].left)
+    magnitude(m.goings[o.frame].along) < 0.5 and magnitude(m.goings[soon].along) < 0.5
+
+# Has it nowhere to go, and come to rest?
+define still_now(f: Figure) -> truth: magnitude(flat(f.wish)) < 0.05 and magnitude(flat(f.speed)) < 0.1
+
+# Who comes to rest finds somebody who stands for so many moments: four seconds.
+stands_long = 120
+
 define begun(m: Habits, f: Figure, every: f32) -> Mime:
-    hold = Hold{at: origin, off: origin, held: false}
-    begins = Mime{at: f.at, ahead: f.ahead, frame: 0, share: 0, was: -1, was_share: 0, wait: every, wish: f.wish, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true}
-    Mime{..begins, frame: nearest(m, asked_of(begins, m, f), 15, -99, far_off)}
+    hold = Hold{at: origin, off: origin, held: false, spent: false}
+    begins = Mime{at: Vec3{x: f.at.x, y: f.rise, z: f.at.z}, ahead: f.ahead, frame: 0, share: 0, was: -1, was_share: 0, wait: every, wish: f.wish, glides: origin, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true}
+    Mime{..begins, frame: nearest(m, asked_of(begins, m, f), 15, -99, far_off, 6)}
 
 # Where the recording takes it, drawn softly towards where the figure is. The feet are held
 # still later, so this may not be much more than what the feet can hide.
 define moved_on(o: Mime, g: Going, f: Figure, pace: f32, dt: f32) -> Mime:
-    edit at = add(o.at, scale(turn(turn_to(o.ahead), g.along), pace * dt))
-    if o.bound: return Mime{..o, at: Vec3{x: at.x, y: f.at.y, z: at.z}, ahead: norm(flat(turn(turn_to(o.ahead), turn(quat_about(Vec3{x: 0, y: 1, z: 0}, g.turns * dt), ahead_z))))}
+    edit at = add(o.at, scale(add(scale(turn(turn_to(o.ahead), g.along), pace), o.glides), dt))
+    if o.bound: return Mime{..o, at: Vec3{x: at.x, y: f.rise, z: at.z}, ahead: norm(flat(turn(turn_to(o.ahead), turn(quat_about(Vec3{x: 0, y: 1, z: 0}, g.turns * dt), ahead_z))))}
     behind = flat(sub(f.at, at))
     far = magnitude(behind)
     most = max(0.5 * magnitude(g.along), 0.2) * dt
@@ -440,7 +552,7 @@ define moved_on(o: Mime, g: Going, f: Figure, pace: f32, dt: f32) -> Mime:
     off = turn(quat_back(turn_to(way)), flat(f.ahead))
     angle = atan2(off.x, off.z)
     turns = clamp(angle * (1 - exp(-4 * dt)), (0 - 1.5 - abs(g.turns) * 0.5) * dt, (1.5 + abs(g.turns) * 0.5) * dt)
-    Mime{..o, at: Vec3{x: at.x, y: f.at.y, z: at.z}, ahead: norm(flat(turn(quat_about(Vec3{x: 0, y: 1, z: 0}, turns), way)))}
+    Mime{..o, at: Vec3{x: at.x, y: f.rise, z: at.z}, ahead: norm(flat(turn(quat_about(Vec3{x: 0, y: 1, z: 0}, turns), way)))}
 
 # --- 2: without a jump to be seen ---
 
@@ -503,14 +615,22 @@ define faded_low(l: LooseLow, half: f32, dt: f32) -> LooseLow: LooseLow{leg_left
 
 define after(m: Habits, frame: number) -> number: if m.goings[frame].left > 0 then frame + 1 else frame
 
-define seam_of(o: Mime, m: Habits, f: Figure, feet: Feet) -> Seam:
+define seam_of(o: Mime, m: Habits, f: Figure, feet: Feet, was: maybe Pose) -> Seam:
     if o.fresh:
-        # It begins as the rules in `motion` hold it.
+        # It begins as it is held already, or as the rules in `motion` hold it.
         back = quat_back(turn_to(o.ahead))
-        held = pose_put(pose_of(f, feet), scale(turn(back, o.at), -1), back)
+        held = pose_put(first_held(was, f, feet), scale(turn(back, o.at), -1), back)
         rules = Pose{..held, at: scale(held.at, 1 / share_of(f.build, m))}
         return Seam{old_now: rules, old_next: rules, new_now: m.poses[o.frame], new_next: m.poses[after(m, o.frame)], share: 0}
     Seam{old_now: m.poses[o.was], old_next: m.poses[after(m, o.was)], new_now: m.poses[o.frame], new_next: m.poses[after(m, o.frame)], share: o.was_share}
+
+define first_held(was: maybe Pose, f: Figure, feet: Feet) -> Pose:
+    choose was:
+        some(p) then p
+        none then pose_of(f, feet)
+
+define held_already(crowd: Crowd, slot: number) -> maybe Pose:
+    if slot < length(crowd.held.items) and slot < length(crowd.held.turns) and crowd.held.turns[slot] > 0 and crowd.held.turns[slot] is crowd.figures.turns[slot] then some(crowd.held.items[slot]) else none
 
 define none_high() -> LooseHigh: LooseHigh{hips_at: tight(), hips: tight(), chest: tight(), head: tight(), arm_left: tight3(), arm_right: tight3()}
 define none_low() -> LooseLow: LooseLow{leg_left: tight3(), leg_right: tight3()}
@@ -521,14 +641,14 @@ define loosen_all(edit highs: list of LooseHigh, edit lows: list of LooseLow, tu
     loop parallel i in 0 until length(mimes):
         if turns[i] > 0:
             o = mimes[i]
-            if o.fresh: highs[i] = seam_high(none_high(), seam_of(o, m, figures[i], feet[i]))
-            else if o.was >= 0: highs[i] = seam_high(highs[i], seam_of(o, m, figures[i], feet[i]))
+            if o.fresh: highs[i] = seam_high(none_high(), seam_of(o, m, figures[i], feet[i], held_already(crowd, i)))
+            else if o.was >= 0: highs[i] = seam_high(highs[i], seam_of(o, m, figures[i], feet[i], held_already(crowd, i)))
             highs[i] = faded_high(highs[i], half, dt)
     loop parallel i in 0 until length(mimes):
         if turns[i] > 0:
             o = mimes[i]
-            if o.fresh: lows[i] = seam_low(none_low(), seam_of(o, m, figures[i], feet[i]))
-            else if o.was >= 0: lows[i] = seam_low(lows[i], seam_of(o, m, figures[i], feet[i]))
+            if o.fresh: lows[i] = seam_low(none_low(), seam_of(o, m, figures[i], feet[i], held_already(crowd, i)))
+            else if o.was >= 0: lows[i] = seam_low(lows[i], seam_of(o, m, figures[i], feet[i], held_already(crowd, i)))
             lows[i] = faded_low(lows[i], half, dt)
 
 define loose_limb(l: Loose3, q: Limb) -> Limb: Limb{upper: loosely(l.upper, q.upper), lower: loosely(l.lower, q.lower), tip: loosely(l.tip, q.tip)}
@@ -553,15 +673,18 @@ define hold_on(h: Hold, down: truth, ball: Vec3, o: Mime, b: Build, ground: func
     edit at = h.at
     edit held = h.held
     if held: off = Vec3{x: at.x - ball.x, y: off.y, z: at.z - ball.z}
-    if held and magnitude(flat(off)) > 0.13 * b.high: held = false
-    else if down and not held:
+    edit spent = h.spent and down
+    if held and magnitude(flat(off)) > 0.13 * b.high:
+        held = false
+        spent = down
+    else if down and not held and not spent:
         at = add(ball, off)
         held = true
     if not down: held = false
     if not held: off = Vec3{x: off.x * exp(-12 * dt), y: off.y, z: off.z * exp(-12 * dt)}
     # As high over the ground there as the recording has it over a floor.
     low = max(ball.y - o.at.y, 0) + ground(add(ball, off)) - ball.y
-    Hold{at: at, off: Vec3{x: off.x, y: off.y + (low - off.y) * (1 - exp(-20 * dt)), z: off.z}, held: held}
+    Hold{at: at, off: Vec3{x: off.x, y: off.y + (low - off.y) * (1 - exp(-20 * dt)), z: off.z}, held: held, spent: spent}
 
 define hold_all(edit mimes: list of Mime, turns: list of u32, m: Habits, poses: list of Pose, figures: list of Figure, ground: function(Vec3) -> f32, dt: f32):
     loop parallel i in 0 until length(mimes):
@@ -590,7 +713,7 @@ define leg_moved(l: Limb, joint: Vec3, knee: Vec3, ankle: Vec3, off: Vec3, b: Bu
     # The whole leg is turned first: beside a leg that has moved, the knee could be on the wrong side.
     swung = turn_between(norm(sub(ankle, joint)), along)
     front = turn(l.upper, ahead_z)
-    out = turn(swung, add(sub(knee, joint), scale(front, 0.05 * b.thigh)))
+    out = turn(swung, add(sub(knee, joint), scale(front, 0.3 * b.thigh)))
     side = norm(sub(out, scale(along, dot(out, along))))
     near = (b.thigh * b.thigh + long * long - b.shin * b.shin) / (2 * long)
     bends = add(scale(along, near), scale(side, sqrt(max(b.thigh * b.thigh - near * near, 0))))
@@ -687,7 +810,7 @@ define a_recording(lifted: f32) -> Glb:
         add_bone(edit nodes, "{name}UpLeg", 0, vec3(side * 0.1, 0, 0))
         add_bone(edit nodes, "{name}Leg", under + 3, vec3(0, 0 - b.thigh, 0))
         add_bone(edit nodes, "{name}Foot", under + 4, vec3(0, 0 - b.shin, 0))
-    edit g = Glb{parts: [], nodes: nodes, grips: [], movements: [], images: []}
+    edit g = Glb{parts: [], nodes: nodes, grips: [], shapes: [], movements: [], images: []}
     edit stances: list of Stance = []
     choose rig_of(g):
         error(why) then:
@@ -745,7 +868,7 @@ define test_a_figure_goes_where_it_should():
 
 define test_what_cannot_be_learnt_is_told():
     edit h = new_habits(person(1.8))
-    empty = Glb{parts: [], nodes: [], grips: [], movements: [], images: []}
+    empty = Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}
     require learn(edit h, empty) is "no left leg was found in this model"
     require learn(edit h, Glb{..a_recording(0), movements: []}) is "there is no movement of half a second or more in this model"
     require habit_seconds(h) is 0
@@ -781,6 +904,45 @@ define test_a_jump_is_not_seen():
     # 0.2 m in a sixtieth is 12 m/s: a hand of who runs, and no more.
     require most < 0.2
 
+# Two moments that are alike may go at very different speeds, and what is heavy does not.
+define test_who_runs_does_not_stop_at_once():
+    edit t = a_trial(0)
+    edit was = vec3(0, 0, 0)
+    edit fast = vec3(0, 0, 0)
+    edit most: f32 = 0
+    loop i in 0 until 360:
+        goes_on(edit t, vec3(0, 0, if i // 90 % 2 is 0 then 3 else -3))
+        now = flat(t.mimes.poses[0].at)
+        if i > 1: most = max(most, distance(scale(sub(now, was), 1 / test_step), fast))
+        if i > 0: fast = scale(sub(now, was), 1 / test_step)
+        was = now
+    require most < 1.6
+
+define test_one_only_is_moved():
+    edit t = a_trial(0)
+    other = create(edit t.who)
+    put(edit t.crowd.figures, t.who, other, figure(person(1.7), vec3(4, 0, 0), vec3(0, 0, 1)))
+    walk(edit t.crowd, t.who, flat_floor, test_step)
+    mime(edit t.mimes, t.habits, t.crowd, t.who, flat_floor, test_step, some(other))
+    require mime_shows(t.mimes, t.habits, t.id).take is -1 and mime_shows(t.mimes, t.habits, other).take >= 0
+
+define test_who_stands_goes_on_living():
+    edit t = a_trial(0)
+    loop _i in 0 until 60: goes_on(edit t, vec3(0, 0, 0))
+    h = people_habits()
+    edit most: f32 = 0
+    edit jumps = 0
+    edit was = 0
+    loop i in 0 until 900:
+        walk(edit t.crowd, t.who, flat_floor, test_step)
+        mime(edit t.mimes, h, t.crowd, t.who, flat_floor, test_step)
+        s = mime_shows(t.mimes, h, t.id)
+        if i > 60 and s.take is not was: jumps += 1
+        was = s.take
+        if i > 60: most = max(most, magnitude(s.speed))
+    # It stays in a recording for seconds, and goes on to another one.
+    require jumps >= 1 and jumps <= 5 and most < 0.6
+
 define test_the_floor_of_a_recording_is_found():
     edit t = a_trial(1)
     loop _i in 0 until 60: goes_on(edit t, vec3(0, 0, 0))
@@ -802,6 +964,19 @@ define test_one_recording_is_done_to_its_end():
     require mime_shows(t.mimes, t.habits, t.id).bound
     mime_take(edit t.mimes, t.habits, t.id, -1, 0)
     require not mime_shows(t.mimes, t.habits, t.id).bound
+
+define test_what_is_packed_comes_out_again():
+    b = person(1.8)
+    these = recordings_in(a_recording(0), b)
+    require length(these) is 1 and length(these[0].poses) > 300
+    again = unpacked(packed(these + [Recording{..these[0], name: "once more"}]))
+    require length(again) is 2 and again[1].name is "once more" and length(again[1].poses) is length(these[0].poses)
+    loop i, p in these[0].poses:
+        q = again[1].poses[i]
+        require distance(p.at, q.at) < 0.002 and distance(joints_of(b, p).ankle_left, joints_of(b, q).ankle_left) < 0.003 and distance(joints_of(b, p).wrist_right, joints_of(b, q).wrist_right) < 0.003
+    edit known = new_habits(b)
+    learn_all(edit known, again)
+    require length(known.takes) is 4 and abs(habit_seconds(known) - 48) < 0.2
 
 define test_who_has_fallen_is_left_alone():
     edit t = a_trial(0)

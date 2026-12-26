@@ -52,7 +52,7 @@ if wanted test "$@"; then run_gate test || fail=1; fi
 case "$picked" in *lsp_test*) bash tools/build_lsp.sh > "$LOGS/build_lsp.log" 2>&1 || { echo "  FAIL  build_lsp, see $LOGS/build_lsp.log"; fail=1; } ;; esac
 
 # Several gates are parallel inside; a few at a time is what keeps timings honest.
-JOBS="${JOBS:-$(( $(getconf _NPROCESSORS_ONLN) / 8 ))}"
+JOBS="${JOBS:-$(( $(getconf _NPROCESSORS_ONLN) / 2 ))}"
 [ "$JOBS" -gt 5 ] && JOBS=5; [ "$JOBS" -lt 1 ] && JOBS=1
 [ -z "$picked" ] || printf '%s\n' $picked | xargs -P "$JOBS" -I{} bash -c 'run_gate {}' || fail=1
 

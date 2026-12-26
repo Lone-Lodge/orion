@@ -43,6 +43,12 @@ define main():
   What a lamp sees of things that stand still is kept, so give those with `keep_data`.
 - **`render.beams`** are lamps that do not shine all around: `spot(lamp, ahead, 0.8)` is a cone, and
   `shining_panel(lamp, ahead, 4, 2)` a surface that shines, as a window or a sign. They throw shadows too.
+- **`render.marks`** are what has been left on things, from the orb [`marks`](../marks): bullet holes, blood, mud, moss,
+  soot and cracks. They lie on whatever is there, and `leave(edit r.marks, bullet_hole(at, facing))` adds one. Looks that
+  use `lit` or `lit_with` get them by themselves; one that lights itself asks `with_marks` first and ends in `lit_worn`.
+- **Layers one sees through**, as lacquer over opal or water over mud: a look begins with `just(skin)`, puts each layer on with
+  `laid_on(worn, TopLayer{..}, back)`, and ends in `lit_worn`. Light fades on its way down and up, so what is deep is deeper
+  in colour, and it is worked out twice at most, however many layers there are.
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
 - **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
@@ -63,6 +69,9 @@ define main():
   larger mesh becomes several items, a smaller one is filled up.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
+- **`near_and_far(near, far, 80)`** is the same for two lists with their own items, as when a
+  simpler `mixed` house is other pieces. The light between things and the shadows take the form
+  that is as fine as they are, also with `coarser`. `in_steps` is it for more lists than two.
 - **`fine_model(in_pieces(mesh))`** is a model with any number of triangles. `in_pieces` in
   the orb [`detail`](../detail/README.md) cuts it in pieces that get coarser step by step, and
   of each copy the card draws the pieces that are fine enough where it stands: a hundred
@@ -116,7 +125,7 @@ grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(pai
 ```
 
 It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `lamps`,
-`near_shade`, `far_shade`, `lamp_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
+`near_shade`, `far_shade`, `lamp_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `through`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
 `examples/town` has land and water made like this.
 
 A look that adds the light of lamps in its own way goes through `lamps_at(place, lamps)`, as in
@@ -135,6 +144,9 @@ the picture is made into the colours of a screen when all is drawn. For water an
   along a way: the things in the picture, the blocks, or the sky. Hand it to `lit_with` as what is `seen`.
 - `behind_at(place, air, depths, behind)` is what is solid behind a place, and how far
   behind. Move the place a little and it is bent, as through waves.
+- `seen_through(place, way, rough, splits, air, depths, through, blocks)` is what is seen through glass, clear or
+  frosted, from where the light leaves it. `through` is what is drawn before that look in the list, in six
+  sizes, and is only made when a look asks for it. The orb [`glass`](../glass/README.md) is made with it.
 - `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
   Do it last. What throws shadows gets its mist by itself. What is added as light, as sparks,
   is multiplied by `through_mist(place, air, mist_picture)` instead.
@@ -144,12 +156,12 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
+| for a program | `new_render` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `lit` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
@@ -164,8 +176,11 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
 
 ## How a picture is made
 
-1. What the sun sees, twice: sharp around what the eye looks at, coarser out to
-   `Daylight.reach` metres. That gives the shadows.
+1. What the sun sees, in up to four rings round what the eye looks at, each coarser than the one
+   within, out to `Daylight.reach` metres. That gives the shadows. What stands still is kept, and
+   drawn anew when a ring moves along, something in it changes, or after three seconds; what
+   moves is laid over it. So say what stands still with `keep_data`. An edge is wider the
+   farther the shadow falls, but not on a telephone.
 2. How far away everything is, and from that how much sky each place sees: corners and
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.
