@@ -341,7 +341,7 @@ define usage():
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
     eprint("  map <name>                  " + c_dim("what a name is, who uses it and what it uses; an orb: what it offers; other words: a search"))
-    eprint("  new <name>                  " + c_dim("scaffold a project"))
+    eprint("  new <name> [3d | 2d]        " + c_dim("begin a game: an empty one, or one with ground and somebody to steer"))
     eprint("  test                        " + c_dim("run the project's tests"))
     eprint("  add <orb>                   " + c_dim("add a library to Orbit.toml"))
     eprint("  get                         " + c_dim("fetch [deps] git packages into orbs_pkg/, pinned by Orbit.lock"))
@@ -372,22 +372,38 @@ define list_contains(haystack: [text], needle: text) -> truth:
 
 # ---------- new ----------
 
+# What a new game begins from. The files are those in templates/, taken in when orbit is built.
+type Template: name: text, program: text, scene: text, config: text, project: text
+
+define templates() -> list of Template:
+    [
+        Template{name: "empty", program: embed "../templates/empty/start.or", scene: embed "../templates/empty/scenes/start.scene", config: embed "../templates/empty/game.config", project: embed "../templates/empty/Orbit.toml"},
+        Template{name: "3d", program: embed "../templates/3d/start.or", scene: embed "../templates/3d/scenes/start.scene", config: embed "../templates/3d/game.config", project: embed "../templates/3d/Orbit.toml"},
+        Template{name: "2d", program: embed "../templates/2d/start.or", scene: embed "../templates/2d/scenes/start.scene", config: embed "../templates/2d/game.config", project: embed "../templates/2d/Orbit.toml"}]
+
 define cmd_new():
-    name = first_param()
-    if name is "":
-        die("usage: orbit new <name>")
-    if is_dir(name) or is_file(name):
-        die("orbit: `" + name + "` already exists")
-    mkdir_all(name + "/src")
-    toml_body = "[package]\nname = \"" + name + "\"\nversion = \"0.0.1\"\n\n[orbs]\n"
-    write_or_stop(name + "/Orbit.toml", toml_body)
-    main_body = "define add(left: number, right: number) -> number = left + right\n\n# `orbit test` runs every function named test_*.\ndefine test_add():\n    require add(2, 3) is 5\n"
-    write_or_stop(name + "/src/main.or", main_body)
-    print_line("created `" + name + "`")
-    print_line("  " + name + "/Orbit.toml")
-    print_line("  " + name + "/src/main.or")
+    folder = first_param()
+    asked = if second_param() is "" then "empty" else lower(second_param())
+    if folder is "": die("usage: orbit new <name> [3d | 2d]")
+    chosen = keep(templates(), (t: Template): t.name is asked)
+    if length(chosen) is 0: die("orbit: there is no `{asked}` to begin from: say 3d, 2d, or nothing for an empty game")
+    if is_dir(folder) or is_file(folder): die("orbit: `{folder}` already exists")
+    name = last_part(folder)
+    loop sign in ["\"", "\{", "}", "\\", " "]:
+        if contains(name, sign): die("orbit: a name cannot have `{sign}` in it")
+    from = chosen[0]
+    mkdir_all(folder + "/scenes")
+    write_or_stop("{folder}/Orbit.toml", replace(replace(from.project, "\"start\"", "\"{name}\""), "My game", name))
+    write_or_stop("{folder}/{name}.or", replace(from.program, "My game", name))
+    write_or_stop("{folder}/scenes/start.scene", from.scene)
+    write_or_stop("{folder}/game.config", from.config)
+    print_line("created `{folder}`")
+    print_line("  {name}.or             the game")
+    print_line("  scenes/start.scene   what there is in it")
+    print_line("  game.config          the window and other settings")
+    print_line("  Orbit.toml           its name and version")
     print_line("")
-    print_line("next:  cd " + name + " && orbit test")
+    print_line("next:  cd {folder} && orbit run")
 
 # ---------- add ----------
 
@@ -426,7 +442,13 @@ define cmd_add():
 define resolve_path() -> text:
     loop word in args_after(2):
         if word is not "" and not starts_with(word, "--"): return word
-    "src/main.or"
+    main_file()
+
+# The program of the project one stands in: src/main.or, or the file called what the project is.
+define main_file() -> text:
+    if file_exists("src/main.or") or not file_exists("Orbit.toml"): return "src/main.or"
+    own = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "") + ".or"
+    if file_exists(own) then own else "src/main.or"
 
 define cmd_build():
     live_if_said()
@@ -588,13 +610,13 @@ define cmd_run():
             kill_running(proj + "_cli")
     slot_set("orbit:live", 1)
     second = first_param()
-    if second is "--page": exit_with(run_page(if arg_count() > 3 then arg(3) else "src/main.or"))
+    if second is "--page": exit_with(run_page(if arg_count() > 3 then arg(3) else main_file()))
     # The program as it is, and at its end what each picture's time went to.
     timed = second is "--times"
     if timed: slot_set("orbit:times", 1)
     file = if timed then second_param() else second
     has_path = ends_with(file, ".or")
-    path = if has_path then file else "src/main.or"
+    path = if has_path then file else main_file()
     fname_index = 2 + (if has_path then 1 else 0) + (if timed then 1 else 0)
     fname = if arg_count() <= fname_index then "main" else arg(fname_index)
     rest = args_after(fname_index + 1)
@@ -1208,7 +1230,7 @@ define cmd_package():
     systems = loop a in said where not ends_with(a, ".or"): a
     loop a in systems:
         if not has(["windows", "linux", "mac", "web", "android"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web] [android]")
-    path = if length(paths) > 0 then paths[0] else "src/main.or"
+    path = if length(paths) > 0 then paths[0] else main_file()
     if not file_exists(path): die("orbit: no such file `{path}`")
     p = package_of(path)
     mkdir_all(p.out + "/.work")
