@@ -116,6 +116,11 @@ elif [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "  window: SK
 else
     limit 60 "$work/window" > "$work/window.txt" 2>&1
     judge window "$work/window.txt" "seen:"
+    # What `one` lent for one picture is kept for the next: the program stops, and says so.
+    build kept || exit 1
+    limit 60 "$work/kept" > "$work/kept.txt" 2>&1
+    if grep -q "drawn 1" "$work/kept.txt" && grep -q "lent for an earlier picture" "$work/kept.txt" && ! grep -q "drawn 2" "$work/kept.txt"; then echo "  window, kept: ok   what is lent for one picture is not read in the next"
+    else sed 's/^/  window, kept: FAIL /' "$work/kept.txt"; fail=1; fi
     # A card that is lost: the program begins anew.
     real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
     if [ "$(uname -s)" = Linux ] && [ -n "$real" ]; then
