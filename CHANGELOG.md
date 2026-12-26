@@ -22,7 +22,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   same code and the same answer. `make_aside` in `roam` makes a country that way and `vista` does it by itself: on a
   trip in a page a picture takes 3.2 ms of the program instead of 5.1, and 39 squares are missing instead of 224.
   What is large is sent once, and after that only what has changed: gliding over the continent takes 8 ms a picture
-  instead of 14, and the worst of them about 40 instead of 110.
+  instead of 14, and the worst of them about 40 instead of 110. Its towns, roads and goods are made that way too: on the
+  way to the next town a picture takes 5 ms instead of 12.
+  `path` makes its map and finds its ways on other cores, and gives the same answer every time.
 - **`dress` orb** - fills a street, a yard, a room or a glade with things that stand where somebody would have put them, from
   rules like `by wall: crate 3, barrel` and `on crate: jug`. **`playset`** has 37 goods for it and rules for markets, homes, farms
   and forests, and the towns and woods of `examples/continent` are dressed with them.
@@ -539,6 +541,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What moves leaves no trail**: with few pictures a second old copies of it hung in the air.
 - **Nothing of the old place is left when all is another**, as when a world has come in.
 - **Less for the program to do in each picture**: to keep where all was took a third of it in a forest, and now all but nothing.
+- **A picture asked for with a size with fractions** made every `count` and `width` in the program one with fractions.
+  `picture`, `light_picture` and `new_layers` keep whole sizes. The compiler's `--reals` says which function made which `number` one with fractions.
+- **A folder read as a file** is an empty text and no longer ends the program with "out of memory".
+- **What comes out of a slot is read as what it is used as** - `if slot_get("on")`, `slot_get("n") > 4`, and a slot as an
+  argument, a field or an answer: truths and numbers there did not compile, or stopped the program.
+- **`"{name is "x"}"` says `true`** and not 1, as a comparison of numbers does.
+- **`d.act(2)` fetches no orb** that happens to have a function `act`, when `act` is a field that holds a function.
+- **Whole numbers held as reals are written at once** and not by trying 17 lengths: about 40 microseconds each in a page.
 - **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them

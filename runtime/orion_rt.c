@@ -211,6 +211,15 @@ long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
  * STRING wins; for ten that is `10`, for 1e20 it is `1e+20`. */
 static void shortest_text(char *out, double v, int most, int narrow) {
     char buf[40];
+    /* Most are whole. Their digits are the answer, as long as they are kept exactly and do
+     * not end in so many zeros that an exponent is shorter. */
+    if (v > -1e15 && v < 1e15 && v == (double)(long long)v && (!narrow || (v > -16777216 && v < 16777216))) {
+        long long whole = (long long)v;
+        if (whole % 10000 != 0 || (whole == 0 && 1 / v > 0)) {
+            snprintf(out, 40, "%lld", whole);
+            return;
+        }
+    }
     out[0] = 0;
     for (int prec = 1; prec <= most; prec++) {
         snprintf(buf, sizeof buf, "%.*g", prec, v);
@@ -1016,6 +1025,9 @@ long long orion_ensure_at(long long c, const char *where) {
 static const char *orion_file_read_live(const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return orion_text_empty();
+    /* A folder opens on Linux and says it is as long as a number can be. */
+    char first;
+    if (fread(&first, 1, 1, fp) == 0) { fclose(fp); return orion_text_empty(); }
     fseek(fp, 0, SEEK_END);
     long long size = ftell(fp);
     fseek(fp, 0, SEEK_SET);

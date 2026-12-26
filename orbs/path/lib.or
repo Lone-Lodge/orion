@@ -15,6 +15,7 @@
 # The map is made of what stands in `physics`, whatever it is, and only where something has
 # changed is it made again. The same steps give the same ways. See README.md.
 
+use aside
 use math
 use physics
 use world
@@ -50,7 +51,15 @@ public type Stood: turn: u32, at: Vec3, turned: Quat, size: Vec3, round: f32, hu
 #   pace      steps from one time that it is made again to the next, so that rubble can settle
 #   plans     walkers that at most are given a new way in one `guide`, and a sixth of it to
 #             those who have one already that may be better now
-public type Paths: low: Vec3, across: number, deep: number, cell: f32, wide: f32, high: f32, climb: f32, steep: f32, lowest: f32, minds: u32, tiles: number, pace: number, plans: number, since: number, grid: list of Tile, waits: list of truth, rooms: Rooms, stood: list of Stood, taken: list of u32, made: truth, walkers: Column<Walker>, ways: Column<Way>
+public type Paths: low: Vec3, across: number, deep: number, cell: f32, wide: f32, high: f32, climb: f32, steep: f32, lowest: f32, minds: u32, tiles: number, pace: number, plans: number, since: number, grid: list of Tile, waits: list of truth, rooms: Rooms, stood: list of Stood, taken: list of u32, made: truth, walkers: Column<Walker>, ways: Column<Way>, coming: list of Coming, sought: list of Sought, mark: number
+
+# Squares that are being made again on another core, `left` surveys before they are on the map,
+# and what they are made of.
+public type Coming: left: number, key: number, tiles: list of u32, stood: list of Stood, forms: Forms
+
+# Ways that are being looked for on another core, `left` steps before they are taken, and the map
+# they are looked for on.
+public type Sought: left: number, key: number, mark: number, slots: list of u32, turns: list of u32, at: list of Vec3, goals: list of Vec3, grid: list of Tile, rooms: Rooms
 
 # Somebody on the way to `goal`, at most `fast` metres a second. Tell `at` and `speed` before each
 # `guide`, and it answers in the others:
@@ -84,7 +93,7 @@ public define new_paths(low: Vec3, high: Vec3, wide: f32 = 0.3, tall: f32 = 1.8,
     loop _i in 0 until across * deep:
         grid = append(grid, bare)
         waits = append(waits, true)
-    Paths{low: low, across: across, deep: deep, cell: cell, wide: wide, high: tall, climb: 0.35, steep: 0.6, lowest: nowhere_at_all, minds: 4294967295, tiles: 24, pace: 8, plans: 6, since: 0, grid: grid, waits: waits, rooms: Rooms{starts: [], firsts: [], doors: [], lands: []}, stood: [], taken: [], made: false, walkers: new_column(), ways: new_column()}
+    Paths{low: low, across: across, deep: deep, cell: cell, wide: wide, high: tall, climb: 0.35, steep: 0.6, lowest: nowhere_at_all, minds: 4294967295, tiles: 24, pace: 8, plans: 6, since: 0, grid: grid, waits: waits, rooms: Rooms{starts: [], firsts: [], doors: [], lands: []}, stood: [], taken: [], made: false, walkers: new_column(), ways: new_column(), coming: [], sought: [], mark: 0}
 
 # Something solid on its way into the map. `kind` is 0 for a box, 1 for what is round, 2 for a hull
 # and 3 for three corners of ground, which then are `at`, `size` and `third`.
@@ -92,6 +101,11 @@ type Lump: kind: u8, hull: u32, round: f32, low: Vec3, high: Vec3, at: Vec3, tur
 
 # How high above the cell something goes, from `low` to `high`, and whether one can stand on it.
 type Span: cell: u32, low: f32, high: f32, flat: truth
+
+# So many steps before it is wanted a square of the map, or a way, is begun on another core. It is
+# always this many, whoever is done sooner: so the answer is the same every time.
+tiles_ahead = 4
+ways_ahead = 3
 
 nobody_stood = Stood{turn: 0, at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0, y: 0, z: 0}, round: 0, hull: 0, parts: 0, low: Vec3{x: 0, y: 0, z: 0}, high: Vec3{x: 0, y: 0, z: 0}}
 
@@ -102,15 +116,39 @@ nobody_stood = Stood{turn: 0, at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 
 public define survey(edit paths: Paths, bodies: Column<Body>, space: Space, world: World):
     look_for_news(edit paths, bodies, space, world)
     paths.since += 1
-    if paths.made and paths.since < paths.pace: return
+    loop i, c in paths.coming: paths.coming[i] = Coming{..c, left: c.left - 1}
+    if length(paths.coming) > 0:
+        c = paths.coming[0]
+        if c.left > 0: return
+        paths.coming = []
+        paths.since = 0
+        made = choose held_job(tile_jobs(), c.key):
+            some(job) then
+                slot_set("path:tiles", without_job(tile_jobs(), c.key))
+                wait_for(job)
+            none then tiles_of(with_nobody(paths, c.stood), c.tiles, c.forms)
+        put_on_map(edit paths, world, c.tiles, made)
+        paths.mark = c.key
+        return
+    if paths.made and paths.since < paths.pace - tiles_ahead: return
     edit todo: list of u32 = []
     most_now = if paths.made then paths.tiles else length(paths.grid)
     loop t, waits_now in paths.waits:
         if waits_now and length(todo) < most_now: todo = append(todo, t as u32)
     if length(todo) is 0: return
-    paths.since = 0
     loop t in todo: paths.waits[t] = false
-    made = tiles_of(paths, todo, lumps_in(paths, todo, space.forms), space.forms)
+    if not paths.made:
+        paths.since = 0
+        put_on_map(edit paths, world, todo, tiles_of(paths, todo, space.forms))
+        return
+    key = key_of_tiles(paths, todo, space.forms)
+    paths.coming = [Coming{left: tiles_ahead, key: key, tiles: todo, stood: paths.stood, forms: space.forms}]
+    if helpers() > 0:
+        bare = with_nobody(paths, paths.stood)
+        forms = space.forms
+        slot_set("path:tiles", with_job(tile_jobs(), key, aside((tiles: list of u32) -> list of Tile: tiles_of(bare, tiles, forms), todo)))
+
+define put_on_map(edit paths: Paths, world: World, todo: list of u32, made: list of Tile):
     edit news: list of u32 = []
     loop i, t in todo:
         if not (paths.grid[t].floors is made[i].floors and paths.grid[t].firsts is made[i].firsts):
@@ -121,6 +159,52 @@ public define survey(edit paths: Paths, bodies: Column<Body>, space: Space, worl
     paths.rooms = rooms_of(paths.grid)
     paths.made = true
     tell_walkers(edit paths, world, news)
+
+# --- On other cores ---
+
+# Jobs lie beside the map and not in it, for a map is a value: one that was kept and goes on again
+# finds the job of its `key` if it is there, and otherwise does the work itself.
+type Held<T>: key: number, job: Job<T>
+
+most_held = 12
+# What `asks` is while a way is looked for.
+is_sought = 3
+
+define tile_jobs() -> list of Held<list of Tile>: slot_get("path:tiles", [])
+
+define way_jobs() -> list of Held<list of Way>: slot_get("path:ways", [])
+
+define with_job<T>(held: list of Held<T>, key: number, job: Job<T>) -> list of Held<T>:
+    # What nobody came for, as when a game went back in time, is done long ago and let go of.
+    old = max(0, length(held) - most_held + 1)
+    loop h in part(held, 0, old): _ = wait_for(h.job)
+    append(part(held, old, length(held)), Held{key: key, job: job})
+
+define without_job<T>(held: list of Held<T>, key: number) -> list of Held<T>: loop h in held where h.key is not key: collect h
+
+define held_job<T>(held: list of Held<T>, key: number) -> maybe Job<T>:
+    loop h in held: if h.key is key: return some(h.job)
+    none
+
+# The map without all that a square does not ask for.
+define with_nobody(paths: Paths, stood: list of Stood) -> Paths:
+    Paths{..paths, grid: [], waits: [], rooms: no_rooms(), stood: stood, taken: [], walkers: new_column(), ways: new_column(), coming: [], sought: []}
+
+define no_rooms() -> Rooms: Rooms{starts: [], firsts: [], doors: [], lands: []}
+
+define mixed_in(key: number, n: number) -> number: wrapped((key ^ n) * 1099511628211 + (key >> 29))
+
+define place_in(key: number, p: Vec3) -> number:
+    mixed_in(mixed_in(mixed_in(key, to_whole(p.x * 1048576)), to_whole(p.y * 1048576)), to_whole(p.z * 1048576))
+
+# All that decides what the squares become, as one number.
+define key_of_tiles(paths: Paths, todo: list of u32, forms: Forms) -> number:
+    edit key = mixed_in(place_in(paths.mark, paths.low), paths.across)
+    loop t in todo: key = mixed_in(key, t)
+    loop b in paths.stood where b.turn is not 0:
+        key = place_in(place_in(mixed_in(mixed_in(key, b.turn), b.parts), b.at), vec3(b.turned.x, b.turned.y, b.turned.z))
+    loop n in forms.taken: key = mixed_in(key, n)
+    key
 
 # Is it something that stands there, as far as one can see now? What has only just come
 # loose and hardly moves is in the way like before.
@@ -264,11 +348,12 @@ define wide_of(s: Stood, forms: Forms) -> Vec3:
 # --- One tile ---
 
 # The tiles in `todo` made again, without their doors.
-define tiles_of(paths: Paths, todo: list of u32, lumps: list of Lump, forms: Forms) -> list of Tile:
+define tiles_of(paths: Paths, todo: list of u32, forms: Forms) -> list of Tile:
+    lumps = lumps_in(paths, todo, forms)
     # Which lumps each tile has, one tile after the other.
     n = length(todo)
     edit place: list of number = []
-    loop _t in paths.grid: place = append(place, -1)
+    loop _t in 0 until paths.across * paths.deep: place = append(place, -1)
     loop i, t in todo: place[t] = i
     edit starts: list of number = []
     loop _i in 0 to n + 1: starts = append(starts, 0)
@@ -278,7 +363,7 @@ define tiles_of(paths: Paths, todo: list of u32, lumps: list of Lump, forms: For
     loop _i in 0 until starts[n + 1]: whose = append(whose, 0 as u32)
     deal_out(edit starts, edit whose, paths, place, lumps)
     edit out: list of Tile = []
-    loop t in todo: out = append(out, paths.grid[t])
+    loop _t in todo: out = append(out, Tile{firsts: [], floors: [], rooms: 0, doors: []})
     loop parallel i in 0 until length(out): out[i] = tile_of(paths, forms, to_whole(todo[i]), lumps, whose, starts[i], starts[i + 1])
     out
 
@@ -1096,6 +1181,7 @@ public define guide(edit paths: Paths, world: World):
     loop _gap in length(paths.ways.items) until n:
         paths.ways.turns = append(paths.ways.turns, 0 as u32)
         paths.ways.items = append(paths.ways.items, Way{points: [], reaches: false})
+    take_ways(edit paths)
     edit asks: list of u32 = []
     # How many of them have nowhere to go until they get a way.
     edit new = 0
@@ -1111,20 +1197,55 @@ public define guide(edit paths: Paths, world: World):
         # Who has a way can go on along it for a while: a town that falls to pieces changes
         # the map for everybody all the time.
         chosen = longest_waiting(paths.walkers.items, asks, min(paths.plans, max(new, (paths.plans + 5) // 6)))
-        edit plans: list of Way = []
-        loop _c in chosen: plans = append(plans, Way{points: [], reaches: false})
-        walkers_now = paths.walkers.items
-        map_now = paths
-        loop parallel i in 0 until length(plans): plans[i] = way(map_now, walkers_now[chosen[i]].at, walkers_now[chosen[i]].goal)
         loop slot in asks:
             w = paths.walkers.items[slot]
             paths.walkers.items[slot] = Walker{..w, waited: w.waited + 1}
-        loop i, slot in chosen:
-            w = paths.walkers.items[slot]
-            paths.ways.items[slot] = plans[i]
-            paths.ways.turns[slot] = world.turns[slot]
-            paths.walkers.items[slot] = Walker{..w, asks: 0, next: 0, planned: w.goal, waited: 0, there: false, reaches: plans[i].reaches}
+        send_for_ways(edit paths, world, chosen)
     steer(edit paths, world)
+
+# Those who are `chosen` get a way in some steps. Until then they go on along the one they have.
+define send_for_ways(edit paths: Paths, world: World, chosen: list of u32):
+    edit key = paths.mark
+    loop slot in chosen:
+        w = paths.walkers.items[slot]
+        # A new one, or the way of somebody who had this place before.
+        if w.asks is 2 or paths.ways.turns[slot] is not world.turns[slot]: paths.ways.items[slot] = Way{points: [], reaches: false}
+        paths.ways.turns[slot] = world.turns[slot]
+        paths.walkers.items[slot] = Walker{..w, asks: is_sought, planned: w.goal, waited: 0}
+        key = place_in(place_in(mixed_in(key, slot), w.at), w.goal)
+    at = loop slot in chosen: collect paths.walkers.items[slot].at
+    goals = loop slot in chosen: collect paths.walkers.items[slot].goal
+    turns = loop slot in chosen: collect world.turns[slot]
+    paths.sought = append(paths.sought, Sought{left: ways_ahead, key: key, mark: paths.mark, slots: chosen, turns: turns, at: at, goals: goals, grid: paths.grid, rooms: paths.rooms})
+    if helpers() > 0:
+        map_now = on_the_map(paths, paths.grid, paths.rooms)
+        slot_set("path:ways", with_job(way_jobs(), key, aside((from: list of Vec3) -> list of Way: ways_between(map_now, from, goals), at)))
+
+define on_the_map(paths: Paths, grid: list of Tile, rooms: Rooms) -> Paths: Paths{..with_nobody(paths, []), grid: grid, rooms: rooms}
+
+define ways_between(map_now: Paths, at: list of Vec3, goals: list of Vec3) -> list of Way:
+    edit out: list of Way = loop _p in at: collect Way{points: [], reaches: false}
+    loop parallel i in 0 until length(out): out[i] = way(map_now, at[i], goals[i])
+    out
+
+define take_ways(edit paths: Paths):
+    loop i, s in paths.sought: paths.sought[i] = Sought{..s, left: s.left - 1}
+    if length(paths.sought) is 0: return
+    s = paths.sought[0]
+    if s.left > 0: return
+    paths.sought = part(paths.sought, 1, length(paths.sought))
+    plans = choose held_job(way_jobs(), s.key):
+        some(job) then
+            slot_set("path:ways", without_job(way_jobs(), s.key))
+            wait_for(job)
+        none then ways_between(on_the_map(paths, s.grid, s.rooms), s.at, s.goals)
+    loop i, slot in s.slots:
+        w = paths.walkers.items[slot]
+        # Somebody else has the place now, or wants to go elsewhere since.
+        if paths.walkers.turns[slot] is not s.turns[i] or w.asks is not is_sought or w.planned is not s.goals[i]: continue
+        paths.ways.items[slot] = plans[i]
+        # The map may have become another meanwhile.
+        paths.walkers.items[slot] = Walker{..w, asks: if s.mark is paths.mark then 0 else 1, next: 0, waited: 0, there: false, reaches: plans[i].reaches}
 
 define longest_waiting(walkers: list of Walker, asks: list of u32, most: number) -> list of u32:
     if length(asks) <= most: return asks
@@ -1465,6 +1586,28 @@ define test_a_crowd_gets_there_without_walking_into_each_other():
     # Room for all of them around one place.
     places = spots(y.paths, vec3(0, 0, 0), 24, 0.9)
     require length(places) is 24 and distance(places[23], vec3(0, 0, 0)) < 5
+
+# What is made on another core comes when it always does, also when a moment that was kept goes on again.
+define test_a_kept_moment_goes_on_the_same_way():
+    edit y = path_yard()
+    look_again(edit y)
+    loop i in 0 until 8:
+        id = create(edit y.who)
+        put(edit y.paths.walkers, y.who, id, walker(vec3(-6, 0, i - 4), vec3(6, 0, 4 - i)))
+    edit kept = y
+    loop turn_now in 0 until 120:
+        if turn_now is 20: _ = stand_there(edit y, fixed(box(vec3(0.5, 3, 12)), vec3(0, 1.5, 0)))
+        if turn_now is 22: kept = y
+        walk_on(edit y)
+    edit again = kept
+    loop _n in 22 until 120: walk_on(edit again)
+    require again.paths.walkers.items is y.paths.walkers.items and again.paths.grid is y.paths.grid
+    require length(kept.paths.coming) > 0
+
+define walk_on(edit y: PathTestYard):
+    survey(edit y.paths, y.bodies, y.space, y.who)
+    guide(edit y.paths, y.who)
+    update(edit y.paths.walkers, y.who, (w: Walker) -> Walker: Walker{..w, at: add(w.at, scale(w.wish, 0.05)), speed: w.wish})
 
 define nearest_two(all: Column<Walker>, who: World) -> f32:
     edit out: f32 = 9
