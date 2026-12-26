@@ -20,8 +20,13 @@ cd "$work"
 wait
 if grep -q SKIP one.txt two.txt; then echo "  SKIP no graphics card here"; exit 0; fi
 # place and move, then flicker, its mean, and trail or shimmer
-sed -nE 's/^([a-z]+) \| ([^|]+) \| ([a-z]+) \| flicker ([0-9.]+) at [^|]* mean ([0-9.]+) \| ([a-z]+) ([0-9.]+) .*/\1 \2 \3 flicker \4\n\1 \2 \3 mean \5\n\1 \2 \3 \6 \7/p' one.txt two.txt > now.txt
-[ "$(wc -l < now.txt)" = 24 ] || { echo "  FAIL it ended before all was seen"; cat one.txt two.txt; exit 1; }
+awk -F ' [|] ' '/ flicker / && / mean / {
+    split($4, flicker, " "); split($5, last, " ")
+    mean = $4; sub(/.* mean /, "", mean)
+    at = $1 " " $2 " " $3 " "
+    print at "flicker " flicker[2]; print at "mean " mean; print at last[1] " " last[2]
+}' one.txt two.txt > now.txt
+[ "$(wc -l < now.txt)" -eq 24 ] || { echo "  FAIL it ended before all was seen"; cat one.txt two.txt; exit 1; }
 if [ "${1:-}" = --write ]; then
     { echo "# How steady the picture is, written by \`bash tools/flaws_test.sh --write\`: machine, stand, what moves, what, how much of 255."; cat now.txt; } > "$ROOT/tools/flaws.txt"
     echo "flaws: written"
