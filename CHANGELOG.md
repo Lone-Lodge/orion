@@ -513,6 +513,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
+  anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
+  a seventh smaller.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
@@ -570,6 +573,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
+  when one of them lies in the other.
+- **A parameter that holds a function** is called by its name also when two types have a choice of that name.
+- **A function held in a name** is called with what it is given: it got the defaults of a declared function with the same
+  name, and arguments given by name ended up in the wrong places. Names are refused there now.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.

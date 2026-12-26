@@ -3458,12 +3458,15 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # Where the CALL is written - what `caller()` in a default answers with.
     na_line = if has(node, "line") then get_int(node, "line") else 0
     na_col = if has(node, "col") then get_int(node, "col") else 0
+    # A function held here takes what it is given: names and defaults are those of a declared one.
+    na_held = scope_lookup(scope, callee) >= 0
     edit na_has = 0
     loop na_i in 0 until length(args):
         if get(args[na_i], "kind") is "NamedArg":
             na_has = 1
-    na_want = if slot_has("otir:arity:" + callee_g) then slot_get_number("otir:arity:" + callee_g) else length(args)
-    if na_has is 1 or (na_want > length(args) and slot_has(otir_k2("pdefault", callee_g, "{length(args)}"))):
+            if na_held: compile_error("orion: ERROR at {otir_where(na_line, na_col)} - `{callee}` is a function held in a name here, and is given its arguments in order, without `{get(args[na_i], "name")}:`")
+    na_want = if not na_held and slot_has("otir:arity:" + callee_g) then slot_get_number("otir:arity:" + callee_g) else length(args)
+    if na_has is 1 or (not na_held and na_want > length(args) and slot_has(otir_k2("pdefault", callee_g, "{length(args)}"))):
         na_total = if na_want > length(args) then na_want else length(args)
         na_seed = []
         edit na_pos = na_seed
@@ -3519,13 +3522,14 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # a variant name shadows nothing else by construction.
     vc_core = spoken_core_enum(scope, callee)
     vc_name = if vc_core is not "" then spoken_declared(callee) else callee
-    vc_found = if vc_core is not "" then vc_core else find_variant_enum(scope, callee)
+    vc_held = is_callable_here(fn_value, scope, callee)
+    vc_found = if vc_core is not "" then vc_core else if vc_held then "" else find_variant_enum(scope, callee)
     # A core variant loses to a function of yours, the same way the spoken
     # words do. `orbs/core` is in every program, so `Ok` and `Err` are names
     # nobody asked for; a file that declares its own `define Ok(v)` must keep
     # calling it, and did not - it built a core variant instead and answered
     # a wrong number with no error at all.
-    vc_enum = if has(node, "calls_fn") then "" else if vc_found is not "" and is_callable_here(fn_value, scope, callee) then "" else if otir_core_enum(vc_found) and scope_lookup_fn_ret(scope, otir_resolve(callee)) is not "" then "" else vc_found
+    vc_enum = if has(node, "calls_fn") then "" else if vc_held then "" else if otir_core_enum(vc_found) and scope_lookup_fn_ret(scope, otir_resolve(callee)) is not "" then "" else vc_found
     if vc_enum is not "":
         # Arity is checked here, not trusted: the native compiler used
         # to accept a 3-arg construction of a 4-payload variant and
@@ -5192,7 +5196,15 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     edit binds = part([""], 0, 0)
     loop g in gens:
         binds = append(binds, "")
+    # `p.x = v` writes in `p` itself when nobody else has it, and else in a copy. A record of
+    # numbers alone needs neither: it lies in registers.
+    edit in_place = has(node, "over") and length(gens) is 0 and is_from_variable(current_fn, scope_lookup(current_scope, get(source, "name")))
+    if in_place:
+        edit holds_values = false
+        loop di in 0 until n_fields_decl: holds_values = holds_values or storage_is_ptr(field_type_at(parts, di))
+        in_place = holds_values
     loop di in 0 until n_fields_decl:
+        if in_place and di is not find_field_index(parts, given[0]): continue
         edit src = member_source(struct_name, di)
         decl_part = parts[di]
         # The field's IR type (the spec stores ast_type_to_ir output, so this is
@@ -5280,6 +5292,11 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
             if elems_clash(so_far, true, told, true):
                 compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{struct_name}` holds a `{friendly_beside(so_far, told)}` in one place and a `{friendly_beside(told, so_far)}` in another, and both are its `{src}`")
 
+    if in_place:
+        owner = ast_value_to_ir(current_fn, current_scope, get_map(node, "spread"))
+        at = find_field_index(parts, given[0])
+        back = ir_fn_push(owner.function, ir_field_back(owner.id, at, value_ids[0], n_fields_decl, get_value_type(owner.function, owner.id)))
+        return ConvResult{function: back.function, scope: current_scope, id: back.id}
     cons = ir_struct_cons(struct_name, n_fields_decl, value_ids)
     pr = ir_fn_push(current_fn, Inst{op: cons.op, type_text: made_of(struct_name, binds), value: cons.value, lhs: cons.lhs, rhs: cons.rhs, name: cons.name, args: cons.args})
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
@@ -8156,6 +8173,34 @@ define edits_kept(args: [table]) -> [table]:
         out = set(out, i, if get(args[i], "kind") is "NamedArg" then set(args[i], "value", read) else read)
     out
 
+# `f(edit k.home.bag, edit k.home.chest)`: the first took `k.home` out of `k`, so the second is
+# taken out of that, and is put back there before the first is. `inside` says how many names
+# of its path a part has left to the one before it.
+define edits_beside(value: table, targets: [table]) -> table:
+    path = split(edits_path(value), ".")
+    edit most = 0
+    edit first: table = {}
+    loop other in targets:
+        along = split(edits_path(get_map(other, "whole")), ".")
+        edit same = 0
+        loop i in 0 until min(length(path), length(along)):
+            if path[i] is not along[i]: break
+            same += 1
+        if same - 1 > most:
+            most = same - 1
+            first = other
+    whole = set(value, "whole", value)
+    if most is 0: return whole
+    held = {"kind": "Ident", "name": "{get(get_map(first, "taken"), "name")}_{most - 1 - get_or(first, "inside", 0)}", "line": dfv_line(value), "col": dfv_col(value)}
+    edit back = get_map(value, "back")
+    loop _i in 0 until most: back = get_map(get_list(back, "fields")[0], "value")
+    part = edits_taken_from(get_map(value, "part"), length(path) - 1 - most, held)
+    set(set(set(whole, "part", part), "back", set(back, "spread", held)), "inside", most)
+
+# The path `node` with what lies `steps` fields in from its end in `held` instead.
+define edits_taken_from(node: table, steps: number, held: table) -> table:
+    if steps is 0 then held else set(node, "object", edits_taken_from(get_map(node, "object"), steps - 1, held))
+
 # `f(edit a, b)`: call, put the new value back, and answer.
 define edits_call(node: table, orb: text) -> table:
     name = get(node, "callee")
@@ -8173,23 +8218,23 @@ define edits_call(node: table, orb: text) -> table:
             before = append(before, arg)
     loop i, arg in edits_kept(get_list(node, "args")):
         named = get(arg, "kind") is "NamedArg"
-        value = if named then get_map(arg, "value") else arg
+        edit value = if named then get_map(arg, "value") else arg
         if get(value, "kind") is not "Edit":
             args = append(args, arg)
         else:
             slot_set("edits:calls", slot_get_number("edits:calls") + 1)
             loop other in targets:
-                if get(other, "name") is get(value, "name") and get_or(other, "field", "") is get_or(value, "field", ""):
-                    compile_error("orion: ERROR at {where} - `{get(value, "name")}` is edited twice in one call")
-                else if get(other, "name") is get(value, "name") and not (has(other, "field") and has(value, "field")):
+                # Two parts that lie side by side are two values; one inside the other is not.
+                if edits_meet(edits_path(get_map(other, "whole")), edits_path(value)):
                     compile_error("orion: ERROR at {where} - `{get(value, "name")}` is edited twice in one call")
             given = append(given, if named then get(arg, "name") else if i < length(params) then get(params[i], "name") else "")
+            value = edits_beside(value, targets)
             targets = append(targets, value)
             edit read = {"kind": "Ident", "name": get(value, "name"), "lend": 1, "line": dfv_line(value), "col": dfv_col(value)}
             if has(value, "part"):
                 read = set(get_map(value, "taken"), "lend", 1)
                 before = append(before, {"kind": "MutLet", "name": get(read, "name"), "value": get_map(value, "part"), "moved": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)})
-                after = append(after, {"kind": "LetOrAssign", "name": get(value, "name"), "value": get_map(value, "back"), "back": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)})
+                after = defer_concat([{"kind": "LetOrAssign", "name": get(get_map(get_map(value, "back"), "spread"), "name"), "value": get_map(value, "back"), "back": 1, "part": get(read, "name"), "line": dfv_line(value), "col": dfv_col(value)}], after)
             args = append(args, if named then set(arg, "value", read) else read)
     if length(targets) is 0:
         return node
