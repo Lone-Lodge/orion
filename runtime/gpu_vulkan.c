@@ -70,6 +70,7 @@ typedef struct {
     making *pipelines[2]; /* on colours, and the same look on light */
     VkShaderModule vertex, pixel;
     int how, bright;            /* LOOK_..., and whether a picture holds light */
+    uint32_t drawn_in, drawn_times; /* the picture it was last drawn on in, and how often */
     VkPipelineLayout layout;
     VkDescriptorSetLayout set;
     int slots;
@@ -229,7 +230,7 @@ static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown;
 static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
 static int second_turns, draws, runs, told_draws, told_runs;
-static uint32_t drawn_width, drawn_height, told_width, told_height;
+static uint32_t drawn_width, drawn_height, told_width, told_height, drawn_most, pictures_drawn;
 /* Of the program's time: writing down what the card is to do, and handing it over. */
 static double orders, handing, second_orders, second_handing, told_orders, told_handing;
 
@@ -320,7 +321,8 @@ static void turn_done(void) {
     turn_at = now;
     waited = orders = handing = 0;
     draws = runs = 0;
-    drawn_width = drawn_height = 0;
+    drawn_width = drawn_height = drawn_most = 0;
+    pictures_drawn++;
 }
 
 /* How the last second went, a line for each: pictures, program, worst, draws, runs, wide, high,
@@ -1053,10 +1055,6 @@ static int pass_begin(void) {
     thing *t = thing_at(target);
     picture_as_target(t);
     in_order();
-    /* The largest one with light in it and the shape of the screen: a card that is late gets a smaller one. */
-    const thing *full = thing_at(screen_picture);
-    if (t->bright && t->width > drawn_width && llabs((i64)t->width * full->height - (i64)t->height * full->width) < 2 * (i64)(full->width > full->height ? full->width : full->height))
-        drawn_width = t->width, drawn_height = t->height;
     clock_begin("clear");
     clock_named = 0;
     VkClearValue clears[2];
@@ -1106,12 +1104,23 @@ i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64
     return 0;
 }
 
+/* The picture things are drawn in, which is smaller for a card that is late: of those with light in them and shaped as
+   the screen, the one that is drawn on the most. What is gathered over many pictures is as large as the screen, and
+   drawn on once in each. */
+static void drawn_on(thing *t) {
+    const thing *full = thing_at(screen_picture);
+    if (!t->bright || llabs((i64)t->width * full->height - (i64)t->height * full->width) >= 2 * (i64)(full->width > full->height ? full->width : full->height)) return;
+    if (t->drawn_in != pictures_drawn) t->drawn_in = pictures_drawn, t->drawn_times = 0;
+    if (++t->drawn_times > drawn_most) drawn_most = t->drawn_times, drawn_width = t->width, drawn_height = t->height;
+}
+
 static void draw_ready(i64 look) {
     thing *t = thing_at(look);
     /* A pass is called what is first drawn in it. */
     if (pass_begin() || unnamed) stamp(t->name, thing_at(target));
     unnamed = 0;
     draws++;
+    drawn_on(thing_at(target));
     if (clock_open && !clock_named) {
         moment *m = &moments[moment_now];
         char name[64];
