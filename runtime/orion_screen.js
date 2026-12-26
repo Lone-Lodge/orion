@@ -855,6 +855,7 @@ async function orionScreen(canvas, wasm, write, carrier, first) {
 async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const live = typeof orionLive === 'undefined' ? null : orionLive, soon = live ? live.soon : requestAnimationFrame.bind(globalThis);
   const module = await WebAssembly.compile(wasm), host = orionHost(write, carrier, version), page = screenWindow(canvas);
+  host.module = module;
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
   // A page may not stand still, so what waits for the card stops the program and goes on
   // with it later. Not every browser can yet.
