@@ -30,11 +30,12 @@ server.listen(0, '127.0.0.1', async () => {
       GPUDevice.prototype[how] = function (plan) { globalThis.madeAtOnce++; return make.call(this, plan); };
     }
     // One made for both sorts of pictures costs twice, and is seldom used on both.
-    const beforehand = GPUDevice.prototype.createRenderPipelineAsync, once = new Set();
+    const beforehand = GPUDevice.prototype.createRenderPipelineAsync, once = new Map();
     Object.assign(globalThis, { madeTwice: 0, looks: once });
     GPUDevice.prototype.createRenderPipelineAsync = function (plan) {
-      if (once.has(plan.fragment.module)) globalThis.madeTwice++;
-      once.add(plan.fragment.module);
+      const { module, targets: [{ format }] } = plan.fragment;
+      if (once.has(module) && once.get(module) !== format) globalThis.madeTwice++;
+      once.set(module, format);
       return beforehand.call(this, plan);
     };
   });
