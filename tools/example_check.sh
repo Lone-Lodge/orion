@@ -2,9 +2,10 @@
 # example_check.sh - docs that cannot lie, all the way down.
 #
 # Every `example EXPR` line in an orb is a CLAIM (`example double(21) is 42`).
-# This extracts each one, wraps it in a probe program (`use <orb>` + main
-# returning 0 when the claim holds), compiles it with the real compiler and
-# RUNS it. A false example fails the gate exactly like a failing test.
+# This extracts them, wraps those of an orb in one probe program (`use <orb>` + a
+# function for each claim), compiles it with the real compiler and RUNS it. When
+# anything is wrong with that, each claim gets a program of its own, which says
+# which it is. A false example fails the gate exactly like a failing test.
 # It also reports how many public defines still lack an example - the
 # mandatory-coverage ratchet tightens as the stdlib gets documented.
 #
@@ -53,7 +54,41 @@ run_probe() {
     fi
     echo x >> "$WORK/count"
 }
-export -f run_probe
+
+# probe orb number claim...: the program for these claims. It answers 0 when it came to
+# the end and all of them hold.
+probe() {
+    local orb="$1" n="$2" i; shift 2
+    echo "use $orb"
+    for i in "$@"; do
+        printf 'define claim_%s_holds() -> truth:\n    if %s:\n        true\n    else:\n        false\n' "$n" "$i"
+        n=$((n + 1))
+    done
+    echo "define main() -> number:"
+    n=$((n - $#))
+    for i in "$@"; do echo "    if not claim_${n}_holds(): return 1"; n=$((n + 1)); done
+    echo '    print_line("all claims asked")'
+    echo "    0"
+}
+
+# All claims of an orb at once, and one by one if that does not go well.
+run_orb() {
+    local orb="$1" all="$WORK/$1_all" claims=() line n=0
+    while IFS= read -r line; do claims+=("$line"); done < "$WORK/$orb.claims"
+    probe "$orb" 1 "${claims[@]}" > "$all.or"
+    if "$ORION" "$all.or" "$all.ll" "$ROOT/orbs" > "$all.log" 2>&1 \
+        && "$CLANG" "$all.ll" "$WORK/cli.o" "$WORK/rt.o" $LIBM -o "$all.exe" > /dev/null 2>&1 \
+        && "$all.exe" > "$all.out" 2>&1 && grep -q "all claims asked" "$all.out"; then
+        for line in "${claims[@]}"; do echo x; done >> "$WORK/count"
+        return 0
+    fi
+    for line in "${claims[@]}"; do
+        n=$((n + 1))
+        printf 'use %s\ndefine main() -> number:\n    if %s:\n        0\n    else:\n        1\n' "$orb" "$line" > "$WORK/${orb}_$n.or"
+        run_probe "${orb}_$n"
+    done
+}
+export -f run_probe probe run_orb
 export ROOT ORION CLANG WORK LIBM
 
 "$CLANG" -c "$ROOT/runtime/orion_cli.c" -o "$WORK/cli.o" 2>/dev/null \
@@ -99,25 +134,15 @@ EOF
         nodoc=$((nodoc + missing))
         excused=$((excused + c_no))
     ;; esac
-    n=0
-    grep '^[[:space:]]*example ' "$lib" | sed 's/^[[:space:]]*example //' | while IFS= read -r expr; do
-        n=$((n + 1))
-        probe="$WORK/${orb}_$n.or"
-        {
-            echo "use $orb"
-            echo "define main() -> number:"
-            echo "    if $expr:"
-            echo "        0"
-            echo "    else:"
-            echo "        1"
-        } > "$probe"
-        echo "${orb}_$n" >> "$WORK/probes"
-    done
+    sed -n 's/^[[:space:]]*example //p' "$lib" > "$WORK/$orb.claims"
+    [ ! -s "$WORK/$orb.claims" ] || echo "$orb" >> "$WORK/asked"
 done
-JOBS=$(( $(getconf _NPROCESSORS_ONLN) / 2 )); [ "$JOBS" -gt 16 ] && JOBS=16; [ "$JOBS" -lt 1 ] && JOBS=1
-xargs -P "$JOBS" -I{} bash -c 'run_probe {}' < "$WORK/probes" \
+JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
+xargs -P "$JOBS" -I{} bash -c 'run_orb {}' < "$WORK/asked" \
     || { echo "  a worker died before it could answer"; exit 1; }
 count=$( [ -f "$WORK/count" ] && wc -l < "$WORK/count" || echo 0 )
 fail=$( [ -f "$WORK/fails" ] && wc -l < "$WORK/fails" || echo 0 )
 echo "  examples: $count ran, $fail false/broken; $nodoc stdlib define(s) uncovered, $excused excused (proven by tests)"
+claims=$(cat "$WORK"/*.claims | wc -l)
+[ "$fail" != 0 ] || [ "$count" -eq "$claims" ] || { echo "  only $count of $claims were asked"; exit 1; }
 [ "$fail" = "0" ]
