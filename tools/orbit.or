@@ -4,7 +4,9 @@
 # build / run / test compile with orion.exe + clang and run the native exe.
 use file (size_of)
 use ship
-use net (accept_within, close, connect_within, listen, readable_within, recv, send_raw, set_timeout)
+use net (accept_within, close, connect_within, listen, readable_within, recv, send_raw, set_timeout, timed_out)
+use qr
+use tls
 
 external define orion_console_color() -> int
 external define host_self_exe() -> text
@@ -336,6 +338,8 @@ define usage():
     eprint("  run [file.or] [args...]     " + c_dim("compile and run. `orbit run hello.or` needs no project; a game follows its code"))
     eprint("  run --times [file.or]       " + c_dim("what each picture's time goes to, by function and on the card, in file.times.txt and at the end"))
     eprint("  run --page [file.or]        " + c_dim("the same in a web page: code, files and `orbit ask` work as for a window"))
+    eprint("  phone [file.or]             " + c_dim("on a phone on the same wifi: scan the code it shows. The page follows the code; --app hands over the Android app"))
+    eprint("  launch [folder...]          " + c_dim("the launcher: your projects as cards, to start here or on the phone"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
@@ -842,14 +846,15 @@ type PageFile: name: text, stamp: text
 # the news, from the page that was opened last.
 type PageDesk: at: text, folder: text, stem: text, runtime: text, news: list of PageNews, files: list of PageFile, own: text, version: number, wasm: text, door: number, page: text, calls: list of number, waits: number, seen: number, heard_ms: number
 
-# `orbit __beside_page <stem> file.or`: what builds a version of the page's program.
-define cmd_beside_page():
-    slot_set("orbit:live", 1)
+# `orbit __beside_page <stem> file.or`, and `__beside_phone`: what builds a version of the page's program.
+define cmd_beside_page(for_phone: truth):
+    if not for_phone: slot_set("orbit:live", 1)
     stem = first_param()
     path = arg(3)
     _ = or_die(web_ir(path, "{stem}.ll", path_parent(path)))
     write_or_stop("{stem}.made", sha256_hex(read_file("{stem}.ll")))
-    loop kind in ["quick", "good"]:
+    # What a phone shows is to run as fast as it can, so it waits for that.
+    loop kind in (if for_phone then ["good"] else ["quick", "good"]):
         if file_exists("{stem}.stop"): break
         wasm = "{stem}_{kind}.wasm"
         _ = or_die(web_link("{stem}.ll", wasm, if kind is "quick" then "-O0" else "-O2"))
@@ -1106,6 +1111,196 @@ define with_live(source: text, seen: number) -> text:
     cut = index_of(source, "<script")
     if cut < 0 then source + scripts else part(source, 0, cut) + scripts + part(source, cut, length(source))
 
+# --- On a phone ---
+# `orbit phone file.or`: a page's server for the wifi, and a code to scan. A browser lets only a
+# secure page use the graphics card, so it speaks through the orb `tls` with a certificate of its
+# own making, and the phone asks once whether that is all right.
+# Nobody gets anything without the word in the address, and nothing is ever written.
+
+external define wire_door(port: int) -> int
+external define wire_home() -> int
+external define entropy_bytes(n: int) -> [int]
+
+type PhoneCall: call: number, line: Tls, came: text
+type PhoneDesk: folder: text, stem: text, word: text, wasm: text, version: number, app: text
+
+define phone_folder() -> text: "{if env("HOME") is "" then env("USERPROFILE") else env("HOME")}/.orion/phone"
+
+# openssl, which Git for Windows brings with it.
+define openssl_here() -> text:
+    if os_kind() is not 0: return "openssl"
+    loop place in ["{env("ProgramFiles")}/Git/usr/bin", "{env("LOCALAPPDATA")}/Programs/Git/usr/bin", "{env("ProgramFiles")}/Git/mingw64/bin"]:
+        if is_file(place + "/openssl.exe"): return place + "/openssl.exe"
+    "openssl"
+
+# The word and the certificate stay the same from day to day, so the phone asks once.
+define phone_word() -> text:
+    at = phone_folder() + "/word"
+    if not is_file(at):
+        mkdir_all(phone_folder())
+        write_or_stop(at, join(loop b in entropy_bytes(8): collect part("abcdefghjkmnpqrstuvwxyz23456789", b % 31, b % 31 + 1), ""))
+    read_file(at)
+
+define phone_certificate(openssl: text) -> text:
+    folder = phone_folder()
+    der = folder + "/certificate.der"
+    # A browser takes none that lasts longer than 398 days.
+    if not is_file(der) or run_command_quiet(openssl, ["x509", "-inform", "DER", "-in", der, "-noout", "-checkend", "86400"]) is not 0:
+        settings = folder + "/settings"
+        write_or_stop(settings, "[req]\ndistinguished_name = who\nx509_extensions = more\nprompt = no\n[who]\nCN = Orion on this computer\n[more]\nsubjectAltName = DNS:orion.local\nextendedKeyUsage = serverAuth\n")
+        _ = run_command_quiet(openssl, ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-sha256", "-nodes", "-days", "390", "-config", settings, "-keyout", folder + "/key.pem", "-outform", "DER", "-out", der])
+        if not is_file(der): die("orbit: a secure page takes openssl, which comes with Git for Windows")
+        if os_kind() is not 0: _ = run_command_quiet("chmod", ["600", folder + "/key.pem"])
+    read_file(der)
+
+define cmd_phone():
+    path = resolve_path()
+    if not file_exists(path): die("orbit: no such file `{path}`")
+    home = wire_home()
+    if home < 0 or home >> 24 is 127: die("orbit: this computer is on no network, so no phone can reach it")
+    is_app = has(args_after(2), "--app")
+    edit port = 4430
+    edit door = -1
+    loop:
+        door = phone_door(port)
+        if door >= 0 or port >= 4450: break
+        port += 1
+    if door < 0: die("orbit: ports 4430 to 4450 are taken")
+    edit desk = PhoneDesk{folder: path_parent(path), stem: follow_name(path), word: phone_word(), wasm: "", version: 0, app: ""}
+    if is_app:
+        if android_clang() is "": die("orbit: an app for Android takes Android's own tools, the NDK, with ANDROID_NDK_HOME set to where they are: https://developer.android.com/ndk/downloads")
+        p = package_of(path)
+        mkdir_all(p.out + "/.work")
+        slot_set("orbit:for", 3)
+        package_app(p)
+        slot_set("orbit:for", os_kind())
+        _ = remove_tree(p.out + "/.work")
+        desk.app = "{p.out}/{p.name}-{p.version}.apk"
+    openssl = openssl_here()
+    certificate = if is_app then "" else phone_certificate(openssl)
+    by = "{home >> 24}.{home >> 16 & 255}.{home >> 8 & 255}.{home & 255}:{port}"
+    address = if is_app then "http://{by}/{desk.word}/{last_part(desk.app)}" else "https://{by}/{desk.word}/"
+    print_line(qr_lines(qr_of(address)))
+    print_line(address)
+    print_line(c_dim(if is_app then "Scan it with a phone on the same wifi, and open the file to install the app. Ctrl+C ends it." else "Scan it with a phone on the same wifi. The first time it warns of a certificate it does not know: choose Advanced, and go on. Ctrl+C ends it."))
+    folder = "build/live/{follow_name(path)}_phone"
+    _ = remove_tree(folder)
+    mkdir_all(folder)
+    edit code = beside(path, folder, "__beside_phone", "")
+    if not is_app: code.builds = 1
+    edit calls: list of PhoneCall = []
+    edit own = phone_sources(desk)
+    edit looked_ms = 0.0
+    # The launcher writes this file now and then, for as long as somebody wants the page.
+    beat = join(loop a in args_after(2) where starts_with(a, "--while="): collect part(a, 8, length(a)), "")
+    edit beaten = ""
+    edit beat_ms = monotonic_ms()
+    loop:
+        if beat is not "":
+            if not is_file(beat): return
+            now_beat = read_file(beat)
+            if now_beat is not beaten:
+                beaten = now_beat
+                beat_ms = monotonic_ms()
+            if monotonic_ms() - beat_ms > 15000: return
+        if not is_app and monotonic_ms() - looked_ms > 200:
+            looked_ms = monotonic_ms()
+            look_at_code(edit code)
+            now_own = phone_sources(desk)
+            if length(code.ready) > 0 or now_own is not own:
+                loop wasm in code.ready: desk.wasm = wasm
+                code.ready = []
+                own = now_own
+                if desk.wasm is not "":
+                    desk.version += 1
+                    print_line("ready {desk.version}")
+        call = accept_within(door, 10)
+        if call >= 0:
+            _ = set_timeout(call, 20000)
+            calls = append(calls, PhoneCall{call: call, line: new_tls(certificate, phone_folder() + "/key.pem", openssl), came: ""})
+        edit left: list of PhoneCall = []
+        loop c in calls:
+            edit it = c
+            if not readable_within(it.call, 0) or phone_heard(desk, edit it, is_app): left = append(left, it)
+            else: _ = close(it.call)
+        calls = left
+
+# Windows lets two programs listen at the same port, so it is asked for first.
+define phone_door(port: number) -> number:
+    other = if os_kind() is 0 then connect_within("127.0.0.1", port, 50) else -1
+    if other >= 0:
+        _ = close(other)
+        return -1
+    wire_door(port)
+
+# Everything beside the program but its code: when it is written the page begins again.
+define phone_sources(desk: PhoneDesk) -> text:
+    join(loop name in list_dir(desk.folder) where name is not "" and may_be_seen(name) and not ends_with(name, ".wasm"): collect "{name} {stamp_of("{desk.folder}/{name}")}", "\n")
+
+define may_be_seen(name: text) -> truth:
+    is_under(name) and not contains("/{name}", "/.") and not ends_with(name, ".or") and not ends_with(name, ".toml") and not ends_with(name, ".pem")
+
+# False when the line is to be closed.
+define phone_heard(desk: PhoneDesk, edit it: PhoneCall, is_plain: truth) -> truth:
+    came = recv(it.call, 65536)
+    if came is "" or timed_out(came): return false
+    if is_plain: it.came = it.came + came
+    else:
+        heard = tls_take(edit it.line, came)
+        if heard.reply is not "": _ = send_raw(it.call, heard.reply)
+        it.came = it.came + heard.said
+        if tls_is_shut(it.line): return false
+    if bytes_count(it.came) > 65536: return false
+    loop:
+        end = head_end(it.came)
+        if end < 0: return true
+        head = split(text_of(bytes_part(it.came, 0, end)), "\r\n")
+        size_said = header_of(head, "content-length")
+        size = if is_number(size_said) then to_whole(size_said as number) else 0
+        if size > 4096: return false
+        if bytes_count(it.came) < end + size: return true
+        body = text_of(bytes_part(it.came, end, end + size))
+        it.came = text_of(bytes_part(it.came, end + size, bytes_count(it.came)))
+        answer = phone_answer(desk, split("{head[0]}  ", " "), body)
+        _ = send_raw(it.call, if is_plain then answer else tls_say(edit it.line, answer))
+    true
+
+define phone_reply(status: text, mime: text, body: text) -> text:
+    "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {bytes_count(body)}\r\nCache-Control: no-store\r\n\r\n" + body
+
+define phone_answer(desk: PhoneDesk, asks: list of text, body: text) -> text:
+    nothing = phone_reply("404 Not Found", "text/plain", "")
+    path = percent_decode(split(asks[1], "?")[0])
+    room = "/{desk.word}/"
+    if not starts_with(path, room): return nothing
+    name = part(path, length(room), length(path))
+    if asks[0] is "POST" and name is "orion-said":
+        # Written by whoever has the word, so no signs that a terminal would act on.
+        print_line("phone: " + text_of(loop b in bytes_of(body) where b >= 32: collect b))
+        return phone_reply("200 OK", "text/plain", "")
+    if asks[0] is not "GET": return nothing
+    if desk.app is not "": return if name is last_part(desk.app) then phone_reply("200 OK", "application/vnd.android.package-archive", read_file(desk.app)) else nothing
+    if name is "orion-now": return phone_reply("200 OK", "text/plain", "{desk.version}")
+    if name is "" or name is "index.html":
+        if desk.wasm is "": return phone_reply("200 OK", "text/html; charset=utf-8", with_phone(phone_waits(desk.stem), desk.version))
+        own = "{desk.folder}/index.html"
+        page = if is_file(own) then read_file(own) else plain_page(default_runtime(), desk.stem)
+        return phone_reply("200 OK", "text/html; charset=utf-8", with_phone(page, desk.version))
+    if name is "{desk.stem}.wasm": return if desk.wasm is "" then nothing else phone_reply("200 OK", "application/wasm", read_file(desk.wasm))
+    beside_it = "{desk.folder}/{name}"
+    from = if name is "orion_host.js" or name is "orion_screen.js" then "{default_runtime()}/{name}" else if is_file(beside_it) then beside_it else name
+    if may_be_seen(name) and is_file(from) then phone_reply("200 OK", mime_of(from), read_file(from)) else nothing
+
+# The page as it stands, with what makes it begin again when there is something new, and what tells
+# the computer of its mistakes.
+define with_phone(page: text, version: number) -> text:
+    script = "<script>\{const say = (t) => fetch('orion-said', \{method: 'POST', body: String(t).slice(0, 1000)}).catch(() => 0);\naddEventListener('error', (e) => say(e.message)); addEventListener('unhandledrejection', (e) => say(e.reason));\nconst was = console.error; console.error = (...a) => \{ say(a.join(' ')); was(...a); };\nif (!navigator.gpu) say('this browser has no WebGPU');\nsetInterval(() => document.hidden || fetch('orion-now').then((r) => r.text()).then((n) => n !== '{version}' && location.reload()).catch(() => 0), 1000);}</script>"
+    cut = index_of(page, "<script")
+    if cut < 0 then page + script else part(page, 0, cut) + script + part(page, cut, length(page))
+
+define phone_waits(name: text) -> text:
+    "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>{name}</title><style>body\{margin:0;height:100vh;display:grid;place-content:center;text-align:center;background:#0b0c10;color:#eef;font:18px system-ui}i\{display:block;width:44px;height:44px;margin:0 auto 22px;border-radius:50%;border:3px solid #ffffff1c;border-top-color:#7fb4ff;animation:t 1s linear infinite}@keyframes t\{to\{transform:rotate(1turn)}}p\{margin:.3em;color:#99a}</style><div><i></i>{name}<p>is being built</p></div>"
+
 # `orbit debug [file.or] [fn] [args...]` - exactly `orbit run`, but the build
 # carries the call trail: every define's entry is recorded (last 64 kept), and
 # a crash, a require/index trap, or a breakpoint() in the source prints them
@@ -1114,6 +1309,28 @@ define with_live(source: text, seen: number) -> text:
 define cmd_debug():
     slot_set("orbit:trace", 1)
     cmd_run()
+
+# `orbit launch [folder...]`: tools/launcher, which starts the same commands as one writes. It is
+# built when something it is made of is new, and can also be opened by itself, by a double click.
+define cmd_launch():
+    root = path_parent(default_runtime())
+    path = "{root}/tools/launcher/launcher.or"
+    if not is_file(path): die("orbit: the launcher is not here: `{path}`")
+    exe = "{root}/dist/launcher/launcher.exe"
+    edit stamps = ""
+    loop dir in [root + "/orbs", root + "/runtime", root + "/tools/launcher"]:
+        loop file in scan_tree(dir): stamps = "{stamps}{modified_at(file)} {file}\n"
+    loop file in list_dir("{root}/tools/launcher"): stamps = stamps + stamp_of("{root}/tools/launcher/{file}")
+    noted = "{root}/dist/launcher/made_from"
+    made_from = sha256_hex(stamps)
+    if not is_file(exe) or not is_file(noted) or read_file(noted) is not made_from:
+        mkdir_all(path_parent(exe))
+        follow_say("the launcher is built, once")
+        slot_set("orbit:launcher", 1)
+        slot_set("orbit:package", exe)
+        if cli_build(path) is "": exit_with(1)
+        write_or_stop(noted, made_from)
+    exit_with(run_command(exe, loop f in args_after(2): collect f))
 
 # ---------- package ----------
 # `orbit package` - what you hand to someone else, for every system that can be made here:
@@ -1320,10 +1537,10 @@ define signed_app(p: Package, apk: text) -> text:
     said = env("ORION_ANDROID_KEY")
     folder = if said is not "" then said else "{if env("HOME") is "" then env("USERPROFILE") else env("HOME")}/.orion/android"
     key = folder + "/key.pem"
-    if run_command_quiet("openssl", ["version"]) is not 0: die("orbit: signing an app takes openssl")
+    if run_command_quiet(openssl_here(), ["version"]) is not 0: die("orbit: signing an app takes openssl")
     if not is_file(key):
         mkdir_all(folder)
-        _ = run_command_quiet("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "20000", "-subj", "/CN=Orion", "-keyout", key, "-out", folder + "/certificate.pem"])
+        _ = run_command_quiet(openssl_here(), ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "20000", "-subj", "/CN=Orion", "-keyout", key, "-out", folder + "/certificate.pem"])
         if os_kind() is not 0: _ = run_command_quiet("chmod", ["600", key])
         print_line(c_dim("(a new key to sign apps with: {key}. Keep it: a phone takes a new version only from the same one)"))
     work = p.out + "/.work"
@@ -1335,7 +1552,7 @@ define signed_app(p: Package, apk: text) -> text:
     apk_signed(apk, signed, read_file(work + "/signature"), read_file(work + "/public"))
 
 define openssl(args: list of text):
-    if run_command_quiet("openssl", args) is not 0 and run_command("openssl", args) is not 0: die("orbit: the app could not be signed")
+    if run_command_quiet(openssl_here(), args) is not 0 and run_command(openssl_here(), args) is not 0: die("orbit: the app could not be signed")
 
 define copy_asset(path: text, folder: text):
     to = path_join(folder, path)
@@ -2002,7 +2219,8 @@ define cli_build(path: text) -> text:
     #
     # Artifacts land beside the source (hello.or -> hello.exe), not in a build/
     # directory conjured in someone's working directory.
-    standalone = not file_exists("Orbit.toml")
+    # The launcher has nothing to do with the project that happens to be here.
+    standalone = not file_exists("Orbit.toml") or slot_has("orbit:launcher")
     edit name = "prog"
     edit compiler = default_compiler()
     edit runtime = default_runtime()
@@ -2200,6 +2418,7 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
         kept = "{path_drop_or(path)}.times.txt"
         _ = env_put("ORION_TIMES", kept)
         eprint(c_dim("what each picture's time goes to is in {kept}, new every other second"))
+    if env("ORION_LAUNCHER") is not "": eprint("orbit: it runs")
     if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
 
 # `orbit test` discovers every `define test_*` in the entry file AND in
@@ -2442,7 +2661,13 @@ public define main():
         else if command is "__finish":
             cmd_finish()
         else if command is "__beside_page":
-            cmd_beside_page()
+            cmd_beside_page(false)
+        else if command is "__beside_phone":
+            cmd_beside_page(true)
+        else if command is "phone":
+            cmd_phone()
+        else if command is "launch":
+            cmd_launch()
         else if command is "ask":
             cmd_ask()
         else if command is "map":
