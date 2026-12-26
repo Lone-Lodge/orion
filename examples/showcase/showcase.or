@@ -12,6 +12,7 @@
 # Each room is a file in `scenes`, made of the stand in `scenes/stand.scene`. What the things there look like is in the
 # scene, what a slider does in stands.or, and what materials are made of in recipes.or.
 
+use burning
 use engine
 use gpu
 use material (Materials, remake)
@@ -26,6 +27,7 @@ use sound (new_speakers)
 use stands
 use steer
 use ui
+use vfx (stir, lights)
 use world
 
 # `at`, `turned` and `tilt` are where one stands and how one looks. `goal` is the stand one is led to, by its number, and
@@ -35,7 +37,7 @@ type Visit: room: Things<Mine>, at: Vec3, turned: f32, tilt: f32, near: number, 
 # What moves on stand number `stand`.
 type Moves: stand: number, yard: Yard
 
-type Art: shown: Shown, metal: Given, cloth: Given, slid: table of f32, waits: list of text, trial: Trial, moving: MovingArt
+type Art: shown: Shown, metal: Given, cloth: Given, slid: table of f32, waits: list of text, trial: Trial, moving: MovingArt, burning: BurningArt
 
 # What a stand costs is the card's time with it less the time without it. `turns` counts pictures.
 type Trial: stand: number, turns: number, with_it: number, without: number
@@ -46,6 +48,7 @@ stand_text = embed "scenes/stand.scene"
 materials_text = embed "scenes/materials.scene"
 light_text = embed "scenes/light.scene"
 physics_text = embed "scenes/physics.scene"
+effects_text = embed "scenes/effects.scene"
 
 tick = 1 / 60
 
@@ -72,7 +75,7 @@ define plugs() -> list of Plug<Visit, Art, Wish>:
     [Plug{..plug("choosing", choosing), over: words_over}, plug("pulling", pulling), Plug{..plug("walking", walking), draw: draw_room}, plug("moving", moving_on)]
 
 define new_visit() -> Visit:
-    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}", "\n"), fault: "", yards: []}
+    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}\n{effects_text}", "\n"), fault: "", yards: []}
 
 define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
     edit v = before
@@ -85,7 +88,7 @@ define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
 define with_rooms(first: Scene<Has<Mine> >) -> Scene<Has<Mine> >:
     if any(first.things, (it: Thing<Has<Mine> >) -> truth: it.path is "light"): return first
     edit all = first
-    loop more in [embed "scenes/light.scene" as Scene<Has<Mine> >, embed "scenes/physics.scene" as Scene<Has<Mine> >]:
+    loop more in [embed "scenes/light.scene" as Scene<Has<Mine> >, embed "scenes/physics.scene" as Scene<Has<Mine> >, embed "scenes/effects.scene" as Scene<Has<Mine> >]:
         n = length(all.things)
         all = Scene{things: all.things + (loop it in more.things: collect Thing{..it, under: if it.under < 0 then -1 else it.under + n})}
     all
@@ -200,8 +203,11 @@ define walking(before: Visit, t: Turn<Wish>) -> Visit:
             v.near = i
     v
 
-# The day is weaker in under the roof of the second room, and goes over from one to the other on the way through the doors.
-define day_there(z: f32) -> f32: 1 - 0.7 * clamp((-13.5 - z) / 5.5, 0, 1) * clamp((z + 49) / 5.5, 0, 1)
+# The day is weaker in under the roofs, of the second room and the fourth, and goes over from one to the other on the way through the doors.
+define day_there(z: f32) -> f32: 1 - 0.7 * within(z, -19, -43.5) - 0.7 * within(z, -76, -300)
+
+# 1 between two places on the way in through the rooms, and going down to 0 in the 5.5 metres outside of them.
+define within(z: f32, from: f32, to: f32) -> f32: clamp((from + 5.5 - z) / 5.5, 0, 1) * clamp((z - to + 5.5) / 5.5, 0, 1)
 
 # What moves by itself goes on where one is near enough to see it, and is as the scene says it.
 define moving_on(before: Visit, _t: Turn<Wish>) -> Visit:
@@ -265,7 +271,7 @@ define prepare(s: Screen) -> Art:
     cloth = keep_data([Wear{age: 0.4}])
     never = keep_data([Wear{age: 0.4}])
     side = if min(s.width, s.height) / s.scale < 600 then 512 else 1024
-    Art{shown: new_shown(materials: all_materials(metal, cloth, never), side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}, moving: new_moving_art()}
+    Art{shown: new_shown(materials: all_materials(metal, cloth, never), side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}, moving: new_moving_art(), burning: new_burning_art(tables())}
 
 define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
     edit art = stage.art
@@ -284,8 +290,34 @@ define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
         art.trial = Trial{stand: v.near, turns: 0, with_it: 0, without: 0}
     if art.trial.stand >= 0 and art.trial.stand < length(all): measure_on(edit art, edit room, all[art.trial.stand])
     seen = between(see.was, v, see.part)
-    show_things(edit art.shown, room, see.screen, eye_now(seen, see.screen), also: what_moves(see, art, room), bright: day_there(seen.at.z))
+    eye = eye_now(seen, see.screen)
+    bright = day_there(seen.at.z)
+    edit lit: list of Lamp = []
+    edit flies: list of Copies = []
+    # The air and all that flies in it is only worked out in the room where something burns.
+    all_that_burn = burns_in(v.room, room_at(seen.at.z))
+    if length(all_that_burn) > 0:
+        burn(edit art.burning, all_that_burn, see.screen.step)
+        lit = lights(art.burning.fx, 12)
+        sky = sky_of(v.room)
+        flies = stir(edit art.burning.fx, view(see.screen, eye, Daylight{..sky, bright: sky.bright * bright}, art.shown.lamps + lit))
+    show_things(edit art.shown, room, see.screen, eye, also: what_moves(see, art, room) + flies, bright: bright, lit: lit)
     Stage{..stage, art: art}
+
+# The floor and the tables that sparks bounce on and smoke goes round, as the scene has them.
+define tables() -> list of Copy:
+    edit t: Things<Mine> = new_things()
+    stand_things(edit t, embed "scenes/effects.scene" as Scene<Has<Mine> >)
+    loop id in things_where(t, (it: Has<Mine>) -> truth: it.form is not none):
+        choose has_now(t, id).form:
+            some(f) then:
+                spot = place_in(t, id)
+                size = choose f:
+                    box(b) then b
+                    block(b) then b
+                    _ then vec3(0, 0, 0)
+                if size.x > 0.3: collect Copy{at: spot.at, turned: spot.turned, size: size, paint: vec3(1, 1, 1)}
+            none then _ = 0
 
 define what_moves(see: Sight<Visit>, art: Art, room: Things<Mine>) -> list of Copies:
     all = stands_of(room)
@@ -349,7 +381,7 @@ define still():
     loop one_stand in split(arguments[4], ","):
         edit v = stand_room(new_visit(), embed "scenes/materials.scene" as Scene<Has<Mine> >)
         v.goal = (one_stand as number) - 1
-        loop _i in 0 until 900 + (if length(arguments) > 8 then arguments[8] as number else 0): v = run_plugs(plugs(), v, turn)
+        loop _i in 0 until 1500 + (if length(arguments) > 8 then arguments[8] as number else 0): v = run_plugs(plugs(), v, turn)
         see_anew(edit stage.art.shown.render)
         loop i in 0 until (if length(arguments) > 7 then arguments[7] as number else 24): stage = draw_room(Sight{was: v, now: v, part: 1, screen: Screen{..s, time: i * tick}}, stage)
         require file_write("{arguments[5]}{one_stand}.png", png_of(wide, high, screen_pixels())) is 1
