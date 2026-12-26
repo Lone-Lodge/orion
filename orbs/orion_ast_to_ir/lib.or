@@ -796,6 +796,9 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # `number` was settled by the pass, so the message says the word
                 # the person wrote. A generic's type variable promises nothing.
                 ann_ir = ast_type_to_ir_with_scope(dtchk, current_scope)
+                told = read_as_wanted(current_fn, er.id, ann_ir)
+                current_fn = told.function
+                er = ConvResult{function: current_fn, scope: current_scope, id: told.id}
                 if wants_reals(current_fn, er.id, ann_ir):
                     reals = list_as_real(current_fn, er.id, ann_ir, stmt)
                     current_fn = reals.function
@@ -1377,12 +1380,27 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # The `number` boundary, index side: a whole number where the runtime
 # wants an integer index or bound is demoted exactly (fptosi; whole
 # values below 2^53 are unchanged).
+# Nobody has said what `get_list(t, "k")[0]` is. Where a number is wanted it is one, read as
+# the whole word it is: taken for an address first, a page would keep half of it.
+define read_as_wanted(fn_value: IRFn, value_id: number, want: text) -> PushResult:
+    given = PushResult{function: fn_value, id: value_id}
+    if value_id < 0 or not is_number_ir(want) or is_block_terminated(fn_value) is 1: return given
+    was = fn_value.instructions[value_id]
+    if was.op is not "list_at" or was.type_text is not "dyn": return given
+    held = if is_real_ir(want) then "f64" else "i64"
+    place = ir_fn_push(fn_value, ir_declared_alloca("list:{held}"))
+    kept = ir_fn_push(place.function, ir_store(place.id, was.value))
+    xs = ir_fn_push(kept.function, ir_load(place.id, "list:{held}"))
+    ir_fn_push(xs.function, Inst{..was, type_text: held, value: xs.id})
+
 # Coerce a value to a list's element class: a whole one is promoted, a
 # fraction never cut. An unknown element class leaves the value alone.
 # What a function handed over without a type answers is only a word. Where a
 # generic function gives it as its own answer, that says what it is.
 # A list of whole numbers becomes one of what the answer is said to hold.
-define answer_as_declared(made: ConvResult, name: text, answer: text, node: table) -> ConvResult:
+define answer_as_declared(given: ConvResult, name: text, answer: text, node: table) -> ConvResult:
+    told = read_as_wanted(given.function, given.id, answer)
+    made = ConvResult{..given, function: told.function, id: told.id}
     if is_block_terminated(made.function) is 0 and wants_reals(made.function, made.id, answer):
         reals = list_as_real(made.function, made.id, answer, node)
         return ConvResult{function: reals.function, scope: made.scope, id: reals.id}
@@ -5602,11 +5620,14 @@ define argument_at(node: table, index: number) -> table:
 # map/fn/generic params stay wildcards; an arg whose static type is
 # unreliable (slot_get/map get, traced through phis) is skipped so the
 # dynamic-storage idiom never false-positives.
-define fit_argument(fn_value: IRFn, value_id: number, callee_g: text, spoken: text, index: number, node: table) -> PushResult:
+define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text, index: number, node: table) -> PushResult:
     want_key = "otir:paramtype:" + callee_g + ":{index}"
     if not slot_has(want_key):
-        return PushResult{function: fn_value, id: value_id}
+        return PushResult{function: given, id: given_id}
     want = slot_get(want_key)
+    told = read_as_wanted(given, given_id, want)
+    fn_value = told.function
+    value_id = told.id
     got = get_value_type(fn_value, value_id)
     # Without a type a parameter is a number, and the address of anything else is one.
     given_kind = concrete_ptr_kind(got)
