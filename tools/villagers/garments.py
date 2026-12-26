@@ -36,6 +36,25 @@ def outside(V, T, things, gap=0.006, times=5, most=0.03):
     return V
 
 
+def over_heads(V, T, heads, gap=0.006):
+    """moved out from the middle of the head until it lies over all of them, since one size has to do"""
+    all_ = np.concatenate(heads)
+    mid = (all_.min(0) + all_.max(0)) / 2
+    way, far = nrm(all_ - mid), np.linalg.norm(all_ - mid, axis=1)
+    r = np.linalg.norm(V - mid, axis=1)
+    d, k = cKDTree(way).query((V - mid) / r[:, None], k=24)
+    # What hangs below the head is let be.
+    need = np.where(d[:, 0] < 0.12, np.maximum(far[k].max(1) + gap - r, 0), 0)
+    L = lap(len(V), T)
+    more = np.maximum(need, smooth(need, L, 12))
+    return V + (V - mid) / r[:, None] * smooth(more, L, 2)[:, None]
+
+
+def only_those(V, T):
+    used, ix = np.unique(T, return_inverse=True)
+    return V[used], ix.reshape(T.shape), used
+
+
 class Dresser:
     def __init__(self, sex):
         self.b = b = Body(sex)
@@ -123,7 +142,7 @@ class Dresser:
         end = self.waist - low
         trunk = arm < 0.5
         arm_soft = smooth(arm, L, 8)
-        field = np.where(trunk, y - end, reach - s) if sleeve > 0 else np.minimum(y - end, (0.5 - arm_soft) * 0.1)
+        field = np.where(trunk, y - end, reach - s) if sleeve > 0 else np.minimum(y - end, (0.3 - arm_soft) * 0.1)
         field = np.minimum(np.where(arm > 0.02, np.where(s < 0.08, 1, field), field) if sleeve > 0 else field, self.neckline(v, *neck))
         out = np.where(trunk, ease * ss(self.b.at["uarm_l"][1] + 0.01, self.b.at["uarm_l"][1] - 0.16, y) + 0.008, 0.012 + wide * ss(0.02, 0.18, s))
         out = smooth(out, L, 12)
@@ -318,18 +337,28 @@ class Dresser:
         V = np.stack([p[:, 0], p[:, 1] * np.cos(t) - p[:, 2] * np.sin(t), p[:, 1] * np.sin(t) + p[:, 2] * np.cos(t)], 1) + [0, low, mid[1]]
         return V, T, V
 
-    def coif(self, out=0.009):
-        """a cap of linen, close round the head, tied under the chin"""
-        v, t = finer(self.b.v, GROUP["body"], 1)
+    def coif(self, heads, out=0.007):
+        """a cap of linen, close round every one of `heads`"""
         h = self.b.at["head"]
-        L = lap(len(v), t)
-        y, z = v[:, 1] - h[1], v[:, 2] - h[2]
+        all_ = np.concatenate(heads)
+        mid = np.array([0, h[1] + 0.09, h[2] + 0.02])
+        way, far = nrm(all_ - mid), np.linalg.norm(all_ - mid, axis=1)
+        many, down = 96, 60
+        a, f = np.meshgrid(np.arange(many) / many * 2 * np.pi, np.linspace(0, 0.80 * np.pi, down + 1)[1:])
+        to = np.stack([np.sin(f) * np.sin(a), np.cos(f), np.sin(f) * np.cos(a)], 2).reshape(-1, 3)
+        to = np.concatenate([[[0, 1.0, 0]], to])
+        i = np.arange(many)
+        j = (i + 1) % many
+        q = np.concatenate([np.stack([1 + i + k * many, 1 + i + (k + 1) * many, 1 + j + (k + 1) * many, 1 + j + k * many], 1) for k in range(down - 1)])
+        T = np.concatenate([np.stack([np.zeros(many, int), 1 + i, 1 + j], 1), triangles(q)])
+        r = far[cKDTree(way).query(to, k=24)[1]].max(1)
+        L = lap(len(to), T)
+        r = np.maximum(smooth(r, L, 30), smooth(r, L, 4)) + out
+        P = mid + to * r[:, None]
+        y, z = P[:, 1] - h[1], P[:, 2] - h[2]
         # Behind a line from over the brow, down before the ears.
         line = np.minimum(0.108 - z - 0.12 * np.maximum(y - 0.10, 0) - 0.80 * np.maximum(0.10 - y, 0), y + 0.035)
-        P = smooth(v, L, 60) + 0
-        # The crown sinks when it is made smooth, and some heads are higher than this one.
-        P = P + normals(P, t) * (out + 0.006 + 0.020 * ss(0.10, 0.17, y)[:, None] + 0.010 * ss(-0.02, -0.1, z)[:, None] * 1)
-        V, T = cut(P, t, line)
+        V, T = cut(P, T, line)
         return V, T, V
 
 

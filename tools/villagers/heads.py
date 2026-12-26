@@ -66,12 +66,20 @@ def triangles_pair(q, qt):
     return a[ok], b[ok]
 
 
+def with_head(b, s):
+    """the body with one of the heads"""
+    h = head_of(b.sex, s)
+    h = h - joints(h)["head"] + b.at["head"]
+    # The neck goes over into the body's own.
+    f = ss(b.at["neck"][1] - 0.02, b.at["neck"][1] + 0.05, b.v[:, 1])[:, None]
+    return b.v * (1 - f) + h * f
+
+
 def main():
     out = sys.argv[1]
     F, FT = GROUP["body"], GROUPT["body"]
     cuv = VT[FT].mean(1)
     inside = lambda box: ((cuv > box[:2]) & (cuv < box[2:])).all(1)
-    is_face = inside((0.63, 0.15, 1.0, 0.83))
     is_hand = inside(HANDS)
     big = person("male", old=0.3, muscle=0.3, weight=0.9) - person("male", old=0.3, muscle=0.3, weight=0.05)
     tones = {}
@@ -80,6 +88,9 @@ def main():
         much = person(sex, (1, 0, 0), 0.3, 0.3, 0.9) - person(sex, (1, 0, 0), 0.3, 0.3, 0.05)
         much = np.einsum("vb,bij,vj->vi", WEIGHTS, b.M[:, :3, :3], much)
         head = b.at["head"]
+        held = WEIGHTS[:, [I[x + s] for x in ("uarm", "elbow", "farm", "twist", "hand", "grip", "curl") for s in ("_l", "_r")]].sum(1)
+        # Beside the face in the picture lie a part of an arm and of a foot.
+        is_face = inside((0.63, 0.15, 1.0, 0.83)) & (held[F].mean(1) < 0.05) & (b.v[F].mean(1)[:, 1] > b.at["neck"][1] - 0.05)
         skin = picture(PACK + SKINS + PEOPLE[sex][1]["skin"])
         whole, _ = evened(skin, (slice(400, 700), slice(700, 1300)))
         # Hands, forearms, and the chest that a wide neck shows: one skin for each sex.
@@ -89,22 +100,17 @@ def main():
         save(out, f"{sex}_hands", cv, t, cw, cm, uv, crop(whole, HANDS, 0.75), n, np.zeros(len(t), int))
         rest = (~is_face & ~is_hand) & inside(CHEST)
         c = b.v[F].mean(1)
-        near = np.hypot(c[:, 0], (c[:, 2] - head[2] + 0.05)) < 0.175
-        chest = rest & (farm[F].mean(1) < 0.2) & (c[:, 1] > b.at["neck"][1] - 0.20) & near & (WEIGHTS[F][:, :, [I["uarm_l"], I["uarm_r"]]].sum((1, 2)) < 0.8)
+        near = np.hypot(c[:, 0], (c[:, 2] - head[2] + 0.05)) < 0.21
+        chest = rest & (farm[F].mean(1) < 0.2) & (c[:, 1] > b.at["neck"][1] - 0.20) & near & (WEIGHTS[F][:, :, [I["uarm_l"], I["uarm_r"]]].sum((1, 2)) < 2.0)
         fore = rest & (farm[F].mean(1) > 0.05)
         tile = crop(whole, CHEST, 0.28)
-        cv, t, cw, cm, uv, n = skin_part(b, b.v, F[chest], FT[chest], CHEST, 420, more=much)
+        cv, t, cw, cm, uv, n = skin_part(b, b.v, F[chest], FT[chest], CHEST, 500, more=much)
         save(out, f"{sex}_chest", cv, t, cw, cm, uv, tile, n, np.zeros(len(t), int))
         cv, t, cw, cm, uv, n = skin_part(b, b.v, F[fore], FT[fore], CHEST, 320, more=much)
         save(out, f"{sex}_forearms", cv, t, cw, cm, uv, tile, n, np.zeros(len(t), int))
         # --- Heads ---
         for i, s in enumerate(PEOPLE[sex]):
-            h = head_of(sex, s)
-            jh = joints(h)
-            h = h - jh["head"] + head
-            # The neck goes over into the body's own.
-            f = ss(b.at["neck"][1] - 0.02, b.at["neck"][1] + 0.05, b.v[:, 1])[:, None]
-            v = b.v * (1 - f) + h * f
+            v = with_head(b, s)
             pic = picture(PACK + SKINS + s["skin"])
             y, x = slice(int((1 - 0.60) * 2048), int((1 - 0.36) * 2048)), slice(int(0.86 * 2048), int(0.95 * 2048))
             even, tone = evened(pic, (y, x))

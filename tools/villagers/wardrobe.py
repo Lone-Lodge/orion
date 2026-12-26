@@ -2,6 +2,8 @@
 
 import sys, time
 from garments import *
+from heads import with_head
+from people import PEOPLE
 
 UNDER = {
     # name: how it is made, and what it lies on
@@ -19,7 +21,7 @@ UNDER = {
         "belt": (lambda d, on: d.belt(on), ("shirt", "kilt")),
         "straw": (lambda d, on: d.hat(), ()),
         "felt": (lambda d, on: d.hat(0.045, 0.125, 0.0, -0.045, 0.9, 0.003, -0.10), ()),
-        "coif": (lambda d, on: d.coif(), ()),
+        "coif": (lambda d, on: d.coif(heads(d)), ()),
         "apron": (lambda d, on: d.apron(0.42, on=on), ("kilt",)),
     },
     "female": {
@@ -28,7 +30,7 @@ UNDER = {
         "belt": (lambda d, on: d.belt(on, 0.022), ("bodice", "skirt")),
         "straw": (lambda d, on: d.hat(), ()),
         "felt": (lambda d, on: d.hat(0.045, 0.125, 0.0, -0.045, 0.9, 0.003, -0.10), ()),
-        "coif": (lambda d, on: d.coif(), ()),
+        "coif": (lambda d, on: d.coif(heads(d)), ()),
         "bodice": (lambda d, on: d.top(wide=0.008, neck=(0.10, 0.10, 0.02), fitted=True), ()),
         "shift": (lambda d, on: d.top(sleeve=0.55, neck=(0.11, 0.09, 0.02), ease=0.02), ()),
         "corset": (lambda d, on: d.top(sleeve=0.0, wide=0.0, neck=(0.105, 0.17, 0.05), fitted=True, low=0.09, over=0.008, frames=4), ("shift",)),
@@ -41,6 +43,16 @@ UNDER = {
 }
 
 
+def heads(d):
+    """all that are to go under one cap: without what sticks out of their ears, but with the whole crown"""
+    L = lap(len(d.b.v), d.body[1])
+    on_top = np.unique(d.body[1])
+    on_top = on_top[d.b.v[on_top, 1] > d.b.at["head"][1] - 0.02]
+    f = ss(0.09, 0.13, d.b.v[:, 1] - d.b.at["head"][1])[:, None]
+    all_ = [with_head(d.b, s) for s in PEOPLE[d.b.sex]]
+    return [(h * f + smooth(h, L, 25) * (1 - f))[on_top] for h in all_]
+
+
 def made(sex, name, folder, d=None):
     at = f"{folder}/{sex}_{name}.npz"
     if not os.path.exists(at):
@@ -49,7 +61,14 @@ def made(sex, name, folder, d=None):
         worn = [made(sex, k, folder, d)[:2] for k in on]
         t0 = time.time()
         v, t, r = make(d, under(worn))
-        v = outside(v, t, worn)
+        v, t, used = only_those(v, t)
+        r = r[used]
+        if name == "veil":
+            v = over_heads(v, t, heads(d))
+        elif name == "corset":
+            v = outside(v, t, [*worn, made(sex, "skirt", folder, d)[:2]])
+        else:
+            v = outside(v, t, worn)
         np.savez(at, v=v, t=t, r=r)
         print(sex, name, len(v), len(t), round(time.time() - t0), "s", flush=True)
     k = np.load(at)
