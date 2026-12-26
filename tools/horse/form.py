@@ -161,6 +161,13 @@ class Horse:
         self.sheet = np.array([p[2] == "sheet" for p in self.parts])
         self.muscles = [i for i, p in enumerate(self.parts) if p[2] in ("muscle", "sheet")]
 
+    def places_of(self, m):
+        """Each place of a muscle: its bone, where it is, how wide and thick, and which way is out."""
+        return [(self.index[bone], x, y, z, wide, thick, *self.out[self.first[m] + j * FINE]) for j, (bone, z, y, x, wide, thick) in enumerate(self.parts[m][3])]
+
+    def duty_of(self, m):
+        return next((i + 1 for i, k in enumerate(("down", "swing", "back")) if self.parts[m][0][:-2] in anatomy.DUTY[k]), 0)
+
     def layout(self, line=None, wt=None):
         line = self.line if line is None else line
         wt = self.wt if wt is None else wt

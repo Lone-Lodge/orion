@@ -4,6 +4,7 @@
 #   move_steeds, before `lead` in `motion`
 #   mount  get_off  throw_off  Rider  rider_on  is_riding
 #   steed_bones  SteedBone, for a model with bones
+#   Saddle  saddle_on  beside_horse  gets_on  rides_on  carry_rider  gets_off  is_down  set_down, for a horse of another kind
 #
 #   put(edit g.crowd.figures, g.who, id, figure(horse(1.6), vec3(0, 0, 0), vec3(0, 0, 1)))
 #   put(edit g.steeds, g.who, id, new_steed())
@@ -58,7 +59,7 @@ braking = 15.0
 # How far somebody leans before it is off, against how high it sits.
 too_far = 1.0
 # Seconds to get up in the saddle, and out of it.
-climbing = 1.3
+climbing = 2.6
 
 public define no_reins() -> Reins:
     example no_reins().fast is 0
@@ -103,8 +104,9 @@ public define get_off(edit riders: Column<Rider>, edit steeds: Column<Steed>, cr
     if r.doing is not sits or not has_part(steeds, world, r.on): return false
     s = steeds.items[r.on.slot]
     steeds.items[r.on.slot] = Steed{..s, reins: no_reins()}
-    if s.doing is not on_hooves or magnitude(crowd.figures.items[r.on.slot].speed) > 0.4: return false
-    riders.items[who.slot] = Rider{..r, doing: gets_down, since: 0}
+    h = crowd.figures.items[r.on.slot]
+    if s.doing is not on_hooves or magnitude(h.speed) > 0.4 or not has_part(crowd.held, world, r.on): return false
+    riders.items[who.slot] = gets_off(r, crowd.figures.items[who.slot].build, saddle_of(h, crowd.held.items[r.on.slot]))
     true
 
 # --- Small sums ---
@@ -402,20 +404,28 @@ public define steed_bones(b: Build, p: Pose, s: Steed) -> list of SteedBone:
 
 # --- Who sits on it ---
 
-# The back of a horse, and places on it: `at` is where one sits.
-type Saddle: at: Vec3, turned: Quat, high: f32, ahead: Vec3, speed: Vec3, beat: f32, pace: f32
+# The back of a horse, and places on it: `at` is where one sits, and `ground` how high the ground is under
+# it. `high` is the horse at its withers, `beat` counts its strides and `pace` is how fast it goes for its legs:
+# a walk below 0.6, a canter from 1.6.
+public type Saddle: at: Vec3, turned: Quat, high: f32, ahead: Vec3, speed: Vec3, beat: f32, pace: f32, ground: f32
+
+# The back of any horse, for one that is moved by something else than `move_steeds`.
+public define saddle_on(at: Vec3, turned: Quat, speed: Vec3, beat: f32, ground: f32, high: f32 = 1.6) -> Saddle:
+    example saddle_on(vec3(0, 1.5, 0), quat_none(), vec3(0, 0, 6), 0, 0).pace > 1.6 is true
+    Saddle{at: at, turned: turned, high: high, ahead: norm(flat(turn(turned, Vec3{x: 0, y: 0, z: 1}))), speed: speed, beat: beat, pace: magnitude(speed) / sqrt(9.81 * 0.58 * high), ground: ground}
 
 define saddle_of(f: Figure, p: Pose) -> Saddle:
     b = f.build
     waist = add(p.at, turn(p.hips, b.waist))
     turned = p.chest
-    Saddle{at: add(waist, turn(turned, Vec3{x: 0, y: 0.01 * b.high, z: 0.05 * b.high})), turned: turned, high: b.high, ahead: f.ahead, speed: f.speed, beat: f.beat, pace: magnitude(f.speed) / sqrt(9.81 * leg_length(b))}
+    Saddle{at: add(waist, turn(turned, Vec3{x: 0, y: 0.01 * b.high, z: 0.05 * b.high})), turned: turned, high: b.high, ahead: f.ahead, speed: f.speed, beat: f.beat, pace: magnitude(f.speed) / sqrt(9.81 * leg_length(b)), ground: f.at.y}
 
 # A place from where one sits, in heights of the horse.
 define at_saddle(s: Saddle, x: f32, y: f32, z: f32) -> Vec3: add(s.at, turn(s.turned, Vec3{x: x * s.high, y: y * s.high, z: z * s.high}))
 
-# How somebody is held whose hips, ankles and wrists are where they are said to be.
-type Held: hips: Vec3, up: Vec3, ahead: Vec3, ankle_left: Vec3, ankle_right: Vec3, wrist_left: Vec3, wrist_right: Vec3, toes: f32
+# How somebody is held whose hips, ankles and wrists are where they are said to be. `elbows` is 0 when they
+# hang and 1 when they are lifted, over something high.
+type Held: hips: Vec3, up: Vec3, ahead: Vec3, ankle_left: Vec3, ankle_right: Vec3, wrist_left: Vec3, wrist_right: Vec3, toes: f32, elbows: f32
 
 define pose_so(b: Build, w: Held) -> Pose:
     hips = faces(w.ahead, norm(add(w.up, upwards)))
@@ -428,7 +438,7 @@ define pose_so(b: Build, w: Held) -> Pose:
     knee_left = add(w.ahead, scale(left, out))
     knee_right = sub(w.ahead, scale(left, out))
     # Elbows are down and behind.
-    elbow = sub(scale(w.ahead, -0.7), upwards)
+    elbow = sub(scale(w.ahead, -0.7), scale(upwards, 1 - 1.9 * w.elbows))
     flip = Vec3{x: 0 - b.hip.x, y: b.hip.y, z: b.hip.z}
     far = Vec3{x: 0 - b.shoulder.x, y: b.shoulder.y, z: b.shoulder.z}
     arm_left = limb_to(add(top, turn(chest, b.shoulder)), w.wrist_left, add(elbow, scale(left, 0.5)), b.arm, b.forearm, chest, knee: false)
@@ -439,53 +449,148 @@ define pose_so(b: Build, w: Held) -> Pose:
         leg_left: limb_to(add(w.hips, turn(hips, b.hip)), w.ankle_left, knee_left, b.thigh, b.shin, tip), leg_right: limb_to(add(w.hips, turn(hips, flip)), w.ankle_right, knee_right, b.thigh, b.shin, tip)
     }
 
-# In the saddle: up and down with every other step in a trot, and up in the stirrups with the
-# back low in a gallop.
+# In the saddle: with the back in a walk, up and down with every other step in a trot, rocking deep
+# in a canter, and up in the stirrups with the back low in a gallop.
 define seated(b: Build, r: Rider, s: Saddle) -> Held:
+    gallops = gently((s.pace - 2.3) / 0.8)
     trots = gently((s.pace - 0.6) / 0.25) * (1 - gently((s.pace - 1.4) / 0.3))
-    gallops = gently((s.pace - 1.5) / 0.8)
+    canters = gently((s.pace - 1.4) / 0.3) * (1 - gallops)
+    walks = gently(s.pace / 0.2) * (1 - gently((s.pace - 0.6) / 0.25))
     h = b.high
-    rises = h * (0.055 + 0.045 * trots * (1 - wave(s.beat + 0.1)) * 0.5 + 0.06 * gallops + 0.015 * gallops * wave(s.beat + 0.3))
+    rises = h * (0.055 + 0.045 * trots * (1 - wave(s.beat + 0.1)) * 0.5 + 0.06 * gallops + 0.012 * gallops * wave(s.beat + 0.3) + 0.006 * canters * wave(s.beat + 0.3))
     # A long lean takes the hips along a little.
     off = scale(r.lean, 0.12 * h)
-    hips = add(add(at_saddle(s, 0, 0, 0 - 0.015 - 0.03 * gallops), scale(turn(s.turned, upwards), rises)), off)
-    bends = add(scale(s.ahead, 0.04 + 0.62 * gallops + 0.12 * trots), add(r.lean, scale(r.pulls, 0.06)))
+    # The seat goes with the back, forwards with every stride and from side to side in a walk.
+    rocks = 0.018 * canters * wave(s.beat + 0.2) + 0.007 * walks * wave(s.beat * 2) - 0.012 * trots * wave(s.beat + 0.1)
+    hips = add(add(at_saddle(s, 0.008 * walks * wave(s.beat), 0, 0 - 0.015 - 0.03 * gallops + rocks), scale(turn(s.turned, upwards), rises)), off)
+    breathes = 0.008 * wave(r.since * 0.27)
+    bends = add(scale(s.ahead, 0.03 + breathes + 0.5 * gallops + 0.14 * trots + canters * (0.07 - 0.05 * wave(s.beat + 0.2))), add(r.lean, scale(r.pulls, 0.06)))
     # The hands follow the horse's mouth, and hold on when it goes wrong.
     grips = gently(magnitude(r.lean) * 1.6 - 0.4)
-    ahead_by = 0.24 + 0.1 * gallops + 0.08 * grips
-    up_by = 0.17 - 0.03 * gallops - 0.06 * grips
+    ahead_by = 0.225 + 0.1 * gallops + 0.08 * grips + 0.012 * canters * wave(s.beat + 0.45) + 0.008 * walks * wave(s.beat * 2 + 0.3)
+    up_by = 0.145 - 0.01 * gallops - 0.04 * grips
     Held{
         hips: hips, up: norm(add(upwards, bends)), ahead: s.ahead,
-        ankle_left: at_saddle(s, 0.215, -0.4, 0.04 - 0.05 * gallops), ankle_right: at_saddle(s, -0.215, -0.4, 0.04 - 0.05 * gallops),
-        wrist_left: at_saddle(s, 0.055, up_by, ahead_by), wrist_right: at_saddle(s, -0.055, up_by, ahead_by), toes: -0.22
+        ankle_left: at_saddle(s, 0.2, -0.385, 0.03 - 0.05 * gallops), ankle_right: at_saddle(s, -0.2, -0.385, 0.03 - 0.05 * gallops),
+        wrist_left: at_saddle(s, 0.05, up_by, ahead_by), wrist_right: at_saddle(s, -0.05, up_by, ahead_by), toes: -0.2, elbows: 0
     }
 
-# On the way up, `t` from 0 on the ground to 1 in the saddle: the left foot in the stirrup, up
-# beside the horse, and the right leg over behind the saddle.
+# Where something is at a time, for a way through many places.
+type Key: t: f32, at: Vec3
+define key(t: f32, at: Vec3) -> Key: Key{t: t, at: at}
+
+# Softly through all of them. Where it is to rest, the same place is there twice.
+define on_way(keys: list of Key, t: f32) -> Vec3:
+    last = length(keys) - 1
+    if t <= keys[0].t: return keys[0].at
+    if t >= keys[last].t: return keys[last].at
+    edit i = 0
+    loop:
+        if t < keys[i + 1].t: break
+        i += 1
+    a = keys[i]
+    b = keys[i + 1]
+    long = b.t - a.t
+    u = (t - a.t) / long
+    out = scale(pace_through(keys, i), long)
+    comes = scale(pace_through(keys, i + 1), long)
+    u2 = u * u
+    u3 = u2 * u
+    add(add(scale(a.at, 2 * u3 - 3 * u2 + 1), scale(out, u3 - 2 * u2 + u)), add(scale(b.at, 3 * u2 - 2 * u3), scale(comes, u3 - u2)))
+
+define pace_through(keys: list of Key, i: number) -> Vec3:
+    if i is 0 or i is length(keys) - 1: return zero
+    if distance(keys[i].at, keys[i - 1].at) < 0.001 or distance(keys[i].at, keys[i + 1].at) < 0.001: return zero
+    scale(sub(keys[i + 1].at, keys[i - 1].at), 1 / (keys[i + 1].t - keys[i - 1].t))
+
+# On the way up, `t` from 0 on the ground to 1 in the saddle: a hand in the mane and one behind the saddle, the
+# left foot in the stirrup, down a little and up beside the horse until that leg is straight, the right leg
+# back and over, and softly down. Off again is the same way back.
 define climbing_up(b: Build, r: Rider, s: Saddle, t: f32) -> Pose:
     sat = seated(b, r, s)
     stood = r.begins
     from = joints_of(b, stood)
-    steps = gently(t / 0.28)
-    lifts = gently((t - 0.22) / 0.4)
-    swings = clamp((t - 0.45) / 0.45, 0, 1)
-    side = add(at_saddle(s, 0.27, 0.0, -0.02), Vec3{x: 0, y: 0.1 * b.high, z: 0})
-    hips = mix(mix(stood.at, side, lifts), sat.hips, gently((t - 0.55) / 0.4))
-    over = at_saddle(s, 0.03, 0.2, -0.36)
-    begins = mix(from.ankle_right, at_saddle(s, 0.26, -0.33, -0.16), lifts)
-    # From the ground, over the back and down to the other stirrup.
-    x = gently(swings)
-    right = add(add(scale(begins, (1 - x) * (1 - x)), scale(over, 2 * x * (1 - x))), scale(sat.ankle_right, x * x))
-    cleared = raised(right, 0.12 * b.high * wave(x + 0.5) * (if x > 0 and x < 1 then 1 else 0) * 0.5 + 0.06 * b.high * x * (1 - x) * 4)
-    grips = gently(t / 0.2)
-    leaves = gently((t - 0.8) / 0.2)
-    lean = scale(s.ahead, 0.35 * wave(t + 0.5) * 0.5 + 0.17)
-    w = Held{
-        hips: hips, up: norm(mix(add(upwards, lean), sat.up, leaves)), ahead: norm(mix(flat(turn(stood.hips, Vec3{x: 0, y: 0, z: 1})), s.ahead, gently(t / 0.5))),
-        ankle_left: mix(from.ankle_left, sat.ankle_left, steps), ankle_right: if swings > 0 then cleared else begins,
-        wrist_left: mix(from.wrist_left, mix(at_saddle(s, 0.04, 0.05, 0.3), sat.wrist_left, leaves), grips), wrist_right: mix(from.wrist_right, mix(at_saddle(s, 0.02, 0.05, 0.06), sat.wrist_right, leaves), grips), toes: -0.1
-    }
-    mix_pose(stood, pose_so(b, w), gently(t / 0.18))
+    # In metres, on a horse of 1.6.
+    on = (x: f32, y: f32, z: f32) -> Vec3: at_saddle(s, x / 1.6, y / 1.6, z / 1.6)
+    # Beside it, and so much lower than one stands.
+    beside = (x: f32, low: f32, z: f32) -> Vec3: Vec3{..on(x, 0, z), y: stood.at.y - low}
+    straight = 0.975 * (b.thigh + b.shin) - 0.62
+    hips = on_way([key(0, stood.at), key(0.13, beside(0.47, 0.02, 0.0)), key(0.25, beside(0.43, 0.09, 0.03)), key(0.36, on(0.41, -0.33, 0.04)), key(0.5, on(0.35, straight - 0.05, 0.03)), key(0.62, on(0.25, straight, 0.03)), key(0.78, on(0.05, straight - 0.02, 0.03)), key(1, sat.hips)], t)
+    right = on_way([key(0, from.ankle_right), key(0.3, from.ankle_right), key(0.42, on(0.5, -0.95, -0.12)), key(0.54, on(0.4, -0.5, -0.45)), key(0.64, on(0.2, 0.1, -0.62)), key(0.71, on(0.0, 0.24, -0.6)), key(0.79, on(-0.26, 0.08, -0.42)), key(0.9, on(-0.38, -0.42, -0.08)), key(1, sat.ankle_right)], t)
+    left = on_way([key(0, from.ankle_left), key(0.03, from.ankle_left), key(0.14, mix(raised(from.ankle_left, 0.5), sat.ankle_left, 0.45)), key(0.24, sat.ankle_left), key(1, sat.ankle_left)], t)
+    mane = on(0.0, 0.12, 0.33)
+    back = on(0.0, 0.06, -0.19)
+    front = on(-0.07, 0.14, 0.24)
+    wrist_left = on_way([key(0, from.wrist_left), key(0.1, on(0.2, -0.4, 0.36)), key(0.21, mane), key(0.84, mane), key(1, sat.wrist_left)], t)
+    wrist_right = on_way([key(0, from.wrist_right), key(0.05, from.wrist_right), key(0.14, on(0.32, -0.38, -0.2)), key(0.23, back), key(0.56, back), key(0.68, front), key(0.84, front), key(1, sat.wrist_right)], t)
+    left_of = left_side(s.ahead)
+    way = (x: f32, z: f32) -> Vec3: norm(add(scale(left_of, x), scale(s.ahead, z)))
+    looks = on_way([key(0, norm(flat(turn(stood.hips, Vec3{x: 0, y: 0, z: 1})))), key(0.15, way(-1, 0.5)), key(0.45, way(-0.75, 0.8)), key(0.74, s.ahead), key(1, s.ahead)], t)
+    leans = (x: f32, z: f32) -> Vec3: add(upwards, add(scale(left_of, x), scale(s.ahead, z)))
+    up = on_way([key(0, turn(stood.chest, upwards)), key(0.24, leans(-0.2, 0.12)), key(0.45, leans(-0.48, 0.32)), key(0.66, leans(-0.16, 0.6)), key(0.84, leans(0, 0.24)), key(1, sat.up)], t)
+    w = Held{hips: hips, up: norm(up), ahead: norm(looks), ankle_left: left, ankle_right: right, wrist_left: wrist_left, wrist_right: wrist_right, toes: -0.2 * gently(t * 4), elbows: gently(t / 0.16) * (1 - gently((t - 0.4) / 0.16))}
+    mix_pose(stood, pose_so(b, w), gently(t / 0.14))
+
+# Somebody on its feet who begins to get up on a horse, from its left side. `begins` is how it stands.
+public define gets_on(begins: Pose) -> Rider:
+    example gets_on(rest_pose(vec3(0, 1, 0))).doing is gets_up
+    Rider{on: no_one, doing: gets_up, since: 0, lean: zero, sways: zero, goes: zero, pulls: zero, begins: begins}
+
+# Where one stands to get up on a horse, and which way one looks there.
+public define beside_horse(s: Saddle) -> Vec3:
+    example beside_horse(saddle_on(vec3(0, 1.5, 0), quat_none(), vec3(0, 0, 0), 0, 0)).x > 0.5 is true
+    Vec3{..add(s.at, scale(left_side(s.ahead), 0.36 * s.high)), y: s.ground}
+
+# Begins to get down again.
+public define gets_off(r: Rider, b: Build, s: Saddle) -> Rider:
+    example gets_off(gets_on(rest_pose(vec3(0, 1, 0))), person(1.75), saddle_on(vec3(0, 1.5, 0), quat_none(), vec3(0, 0, 0), 0, 0)).doing is gets_down
+    f = figure(b, beside_horse(s), norm(sub(scale(s.ahead, 0.5), left_side(s.ahead))))
+    Rider{..r, doing: gets_down, since: 0, begins: pose_of(f, feet_of(f))}
+
+# Is it down on its feet again?
+public define is_down(r: Rider) -> truth:
+    example is_down(gets_on(rest_pose(vec3(0, 1, 0)))) is false
+    r.doing is gets_down and r.since >= climbing
+
+# Who rides is where its horse takes it, held in a pose out of `rides_on`: a figure of the crowd that walks no more.
+# For a `hero`, see to it that its `rides` is true meanwhile.
+# no example: changes what it is given - proven by test_a_rider_on_any_horse
+public define carry_rider(edit crowd: Crowd, edit bodies: Column<Body>, world: World, id: Id, p: Pose, s: Saddle):
+    if not has_part(crowd.figures, world, id): return
+    slot = to_whole(id.slot)
+    f = crowd.figures.items[slot]
+    b = f.build
+    # Where it is on the ground, for all others: under its hips.
+    at = raised(p.at, 0 - leg_length(b))
+    g = Figure{..f, at: at, rise: at.y, ahead: s.ahead, look: s.ahead, speed: s.speed, wish: zero, goes: false, age: if f.age > 960 then 0.02 else f.age + 0.02, lean: zero, swings: zero, slope: 0}
+    crowd.figures.items[slot] = g
+    put(edit crowd.feet, world, id, feet_of(g))
+    put(edit crowd.held, world, id, p)
+    # It has a body still, but one that nothing meets: the horse is what others run into.
+    place = Vec3{x: at.x, y: at.y + b.high * 0.6, z: at.z}
+    if has_part(bodies, world, id) and bodies.items[slot].ghost: bodies.items[slot] = Body{..bodies.items[slot], at: place}
+    else: put(edit bodies, world, id, Body{..body(ball(0.05), place), mass: b.mass, turns: false, pull: 0, ghost: true, group: 0, meets: 0})
+
+# It is down, and walks by itself again.
+# no example: changes what it is given - proven by test_a_rider_on_any_horse
+public define set_down(edit crowd: Crowd, edit bodies: Column<Body>, world: World, id: Id):
+    if not has_part(crowd.figures, world, id): return
+    f = crowd.figures.items[id.slot]
+    if f.up < 0: return
+    take_out(edit crowd.held, id)
+    # `motion` gives it a real body again, and finds the ground under it.
+    if has_part(bodies, world, id) and bodies.items[id.slot].ghost: take_out(edit bodies, id)
+    crowd.figures.items[id.slot] = Figure{..f, age: 0, speed: zero}
+
+# A step of time for who gets up on a horse, sits there or gets down, and how it is held then. For a horse that
+# something else moves; with `move_steeds` it is done already. Put the pose in `held` of the crowd.
+# no example: changes what it is given - proven by test_a_rider_on_any_horse
+public define rides_on(edit r: Rider, b: Build, s: Saddle, dt: f32) -> Pose:
+    r.since += dt
+    if r.doing is sits: r = swayed(r, s.speed, dt)
+    t = r.since / climbing
+    if r.doing is gets_up and t >= 1: r = Rider{..r, doing: sits, since: 0, lean: zero, sways: zero, goes: s.speed, pulls: zero}
+    if r.doing is sits then pose_so(b, seated(b, r, s)) else climbing_up(b, r, s, if r.doing is gets_up then t else max(1 - t, 0))
 
 define rider_moves(was: Rider, id: Id, edit riders: Column<Rider>, edit steeds: Column<Steed>, edit crowd: Crowd, edit bodies: Column<Body>, edit space: Space, edit world: World, ground: function(Vec3) -> f32, dt: f32):
     slot = to_whole(id.slot)
@@ -527,24 +632,12 @@ define rider_moves(was: Rider, id: Id, edit riders: Column<Rider>, edit steeds: 
         return
 
     b = f.build
-    if r.doing is sits: r = swayed(r, h, dt)
-    t = r.since / climbing
-    if r.doing is gets_down and t >= 1:
+    if is_down(r):
         let_go(edit riders, edit steeds, edit crowd, edit bodies, world, id)
         return
-    if r.doing is gets_up and t >= 1:
-        r = Rider{..r, doing: sits, since: 0, lean: zero, sways: zero, goes: h.speed, pulls: zero}
-    p = if r.doing is sits then pose_so(b, seated(b, r, s)) else climbing_up(b, r, s, if r.doing is gets_up then t else 1 - t)
-    # Where it is on the ground, for all others: under its hips.
-    at = raised(p.at, 0 - leg_length(b))
-    g = Figure{..f, at: at, rise: at.y, ahead: h.ahead, look: h.ahead, speed: h.speed, wish: zero, goes: false, age: if f.age > 960 then dt else f.age + dt, lean: zero, swings: zero, slope: 0}
-    crowd.figures.items[slot] = g
-    put(edit crowd.feet, world, id, feet_of(g))
-    put(edit crowd.held, world, id, p)
-    # It has a body still, but one that nothing meets: the horse is what others run into.
-    place = Vec3{x: at.x, y: at.y + b.high * 0.6, z: at.z}
-    if has_part(bodies, world, id) and bodies.items[slot].ghost: bodies.items[slot] = Body{..bodies.items[slot], at: place}
-    else: put(edit bodies, world, id, Body{..body(ball(0.05), place), mass: b.mass, turns: false, pull: 0, ghost: true, group: 0, meets: 0})
+    r.since = was.since
+    p = rides_on(edit r, b, s, dt)
+    carry_rider(edit crowd, edit bodies, world, id, p, s)
     riders.items[slot] = r
     # It hung on for as long as it could.
     if r.doing is sits and magnitude(r.lean) > too_far: throw_off(edit riders, edit steeds, edit crowd, edit bodies, edit space, edit world, id)
@@ -553,24 +646,19 @@ define flat_under(p: Vec3, y: f32) -> Vec3: Vec3{x: p.x, y: y, z: p.z}
 
 # What the horse does goes through the seat as on a spring. What goes on for a while, as a bend,
 # one gets used to and leans into; what comes all at once is what throws.
-define swayed(r: Rider, h: Figure, dt: f32) -> Rider:
-    change = scale(flat(sub(h.speed, r.goes)), 1 / dt)
+define swayed(r: Rider, speed: Vec3, dt: f32) -> Rider:
+    change = scale(flat(sub(speed, r.goes)), 1 / dt)
     pulls = mix(r.pulls, change, min(1, 2.5 * dt))
     felt = sub(change, pulls)
     sways = add(r.sways, scale(sub(scale(felt, -3.6), add(scale(r.lean, 24), scale(r.sways, 4.5))), dt))
-    Rider{..r, goes: flat(h.speed), pulls: pulls, sways: sways, lean: add(r.lean, scale(sways, dt))}
+    Rider{..r, goes: flat(speed), pulls: pulls, sways: sways, lean: add(r.lean, scale(sways, dt))}
 
 # Off at once, on its feet or not: it is on its own from here.
 define let_go(edit riders: Column<Rider>, edit steeds: Column<Steed>, edit crowd: Crowd, edit bodies: Column<Body>, world: World, id: Id):
     on = riders.items[id.slot].on
     if has_part(steeds, world, on): steeds.items[on.slot] = Steed{..steeds.items[on.slot], rider: no_one}
     take_out(edit riders, id)
-    f = crowd.figures.items[id.slot]
-    if f.up < 0: return
-    take_out(edit crowd.held, id)
-    # `motion` gives it a real body again, and finds the ground under it.
-    if has_part(bodies, world, id) and bodies.items[id.slot].ghost: take_out(edit bodies, id)
-    crowd.figures.items[id.slot] = Figure{..f, age: 0, speed: zero}
+    set_down(edit crowd, edit bodies, world, id)
 
 # Somebody is thrown off and falls, with the speed it had and a little more.
 # no example: changes what it is given - proven by test_who_sits_is_thrown_when_it_stops_short
@@ -642,9 +730,42 @@ define test_somebody_gets_on_and_off():
     require not get_off(edit y.riders, edit y.steeds, y.crowd, y.who, y.man)
     goes_on(edit y, 150, no_reins())
     require get_off(edit y.riders, edit y.steeds, y.crowd, y.who, y.man)
-    goes_on(edit y, 150, no_reins())
+    goes_on(edit y, 170, no_reins())
     require not is_riding(y.riders, y.who, y.man) and man_in(y).up is 1 and abs(man_in(y).at.y) < 0.01
     require is_none(rider_on(y.steeds.items[y.id.slot]))
+
+define test_a_rider_on_any_horse():
+    b = person(1.75)
+    stands = saddle_on(vec3(3, 1.5, 0), quat_none(), vec3(0, 0, 0), 0, 0)
+    at = beside_horse(stands)
+    f = figure(b, at, vec3(0, 0, 1))
+    begins = pose_of(f, feet_of(f))
+    edit r = gets_on(begins)
+    edit was = begins
+    edit most: f32 = 0
+    loop _i in 0 until 170:
+        p = rides_on(edit r, b, stands, 1 / 60)
+        j = joints_of(b, p)
+        o = joints_of(b, was)
+        most = max(most, max(distance(p.at, was.at), max(distance(j.ankle_right, o.ankle_right), distance(j.wrist_left, o.wrist_left))))
+        # The leg that goes over goes over, and not through.
+        if abs(j.ankle_right.x - 3) < 0.15: require j.ankle_right.y > 1.55
+        was = p
+    # Nothing jumps, and it sits astride.
+    require r.doing is sits and most < 0.1
+    j = joints_of(b, was)
+    require j.ankle_left.x > 3.25 and j.ankle_right.x < 2.75 and was.at.y > 1.5
+    # The horse has gone elsewhere when one gets off.
+    there = saddle_on(vec3(10, 1.5, 5), quat_none(), vec3(0, 0, 0), 0, 0)
+    _ = rides_on(edit r, b, there, 1 / 60)
+    r = gets_off(r, b, there)
+    loop _i in 0 until 170: was = rides_on(edit r, b, there, 1 / 60)
+    edit y = a_yard(0)
+    carry_rider(edit y.crowd, edit y.bodies, y.who, y.man, was, there)
+    require distance(man_in(y).at, vec3(10.576, 0, 5)) < 0.15 and y.bodies.items[y.man.slot].ghost
+    set_down(edit y.crowd, edit y.bodies, y.who, y.man)
+    require not has_part(y.crowd.held, y.who, y.man)
+    require is_down(r) and distance(flat(was.at), flat(beside_horse(there))) < 0.1 and was.at.y < 1.0
 
 define test_it_jumps_what_it_dares():
     edit y = a_yard(0.9)

@@ -21,3 +21,6 @@ python3 -m http.server -d examples/saddle 8099     # http://localhost:8099
 | get off, or call the horse and get on | E | west | Off, On |
 
 `horse.py` makes `horse.glb`, with its skeleton and its painting, from nothing but numbers.
+
+Who is steered moves by recordings of real people: the data was obtained from mocap.cs.cmu.edu, and the
+database was created with funding from NSF EIA-0196217.

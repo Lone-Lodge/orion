@@ -1,0 +1,51 @@
+# extras
+
+Crowds of people from Blender, in clothes that can be mixed, no two alike. On top of [`glb`](../glb) and
+[`render`](../render). [`kits/villagers`](../../kits/villagers) is a ready set of people for it.
+
+```orion
+men = folk_of(model_in(embed "male.glb"),
+    [Outfit{wears: [Garment{part: "shirt", dye: 2, over: 1}, Garment{part: "trousers", dye: 4, over: 0}]}],
+    [Garment{part: "head0", dye: 0, over: 0}, Garment{part: "straw", dye: 5, over: 2}])
+
+edit one = Extra{..extra(vec3(0, 0, 0), move_of(men, "walk")), also_a: 0, dye_2: dye_of(vec3(0.8, 0.7, 0.5))}
+one = moved_on(one, dt)                           # each step
+one = now_does(one, move_of(men, "sit"))          # softly over to something else
+
+draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
+```
+
+- **The card works out the movements.** All of them are laid there once, fifteen pictures a second. A person is then
+  a place, a moment and eight colours, and costs the processor the same whatever it does.
+- **Five finenesses**, made when the program starts: as made, a quarter and a sixteenth of the triangles, and from
+  32 metres the whole outfit as one thing. `crowd(.., fine: 0.6)` goes over nearer by, for a telephone.
+- **Held by somebody else**: `held_one(f, one, bones, eye)` draws one person whose bones you place yourself, one `Mat4` for each bone.
+- **Eight colours each.** `dye` says which of them a garment has: 0 is skin and 1 is hair, the rest are for you.
+- **`over` is how far out a garment is worn.** The outer is seen, also where cloth moves so that the inner is
+  a few millimetres farther out.
+- **`also`** is what each can have besides its outfit, four at a time: a head, hair, a hat, what it holds.
+- **`stout`** from -1 to 1 is the model's shape key.
+
+| | |
+|---|---|
+| made once | `folk_of` `move_of` `move_seconds` |
+| one of them | `extra` `dye_of` `now_does` `moved_on` |
+| to draw | `crowd` `held_one` |
+
+## How the model is to be made
+
+- Each thing to wear is a part with a material of its own, and the name of the material is what `Garment` asks for.
+- Two pictures for the whole model: how light it is, 0.62 (of 1, as light) where it is to have just the colour it is
+  dyed in, and which way it faces **in the directions of the model**, not of the surface.
+- Where a corner lies to the right on them says how it is dyed: 0 to 1 in the garment's colour, 1 to 2 in that of the hair,
+  where blue says how much is there, and 2 to 3 not at all: eyes.
+- `tools/villagers` makes such a model from the beginning.
+
+## How long it takes
+
+In a page, on one core in the cloud: 2,000 people take 1.3 ms a picture here and 10,000 take 4.8, with 1.3 and 3.1 million bytes
+sent to the card.
+
+## What it does not do
+
+- Feet that stay in place on uneven ground, and eyes or faces that move: take `glb` or `mannequin` for those who matter.

@@ -1,0 +1,263 @@
+# brawn - a person with 46 muscles a side under the skin, that swell and tremble in any pose of `motion`.
+#
+#   Brawn  brawn_body  brawn_build
+#   Athlete  new_athlete  move_athlete  Lifts  hands_of
+#   Brawns  brawns_on_card  living_athlete  drawn_athletes
+#
+#   body = brawn_body()                                              # once
+#   it = brawns_on_card(body)
+#   edit a = new_athlete(body, build, pose)
+#   move_athlete(edit a, body, build, pose, no_lift, dt)             # a step
+#   draw_scene(edit r, v, scene + drawn_athletes(it, [living_athlete(a)]))
+#
+# The body is made by tools/brawn, out of the CC0 base mesh of MakeHuman. See README.md.
+
+use flesh
+use gpu
+use mannequin
+use math
+use motion
+use render
+
+# --- What a person is ---
+
+# `works` is what makes each muscle tight, in the order of the muscles.
+public type Brawn: flesh: Flesh, frame: Manne, works: list of Work
+
+type Deed: bends_elbow, straightens_elbow, lifts_ahead, lifts_aside, lifts_back, pushes_ahead, pulls_down, shrugs, bends_trunk, straightens_trunk, grips, straightens_knee, bends_knee, straightens_hip, holds_hip, lifts_heel, lifts_toes, turns_neck
+type Work: deed: Deed, right: truth, much: f32
+
+# no example: a whole body - proven by test_a_person_is_whole
+public define brawn_body() -> Brawn:
+    f = read_flesh(embed "ask.flesh")
+    Brawn{flesh: f, frame: read_manne(embed "ask.manne"), works: loop m in f.muscles: collect work_of(m.name)}
+
+# The build it was made with, `high` metres tall: for `figure`.
+# no example: a whole body - proven by test_a_person_is_whole
+public define brawn_build(b: Brawn, high: f32) -> Build: manne_build(b.frame, high)
+
+define work_of(name: text) -> Work:
+    n = part(name, 0, length(name) - 2)
+    w = (d: Deed, much: f32) -> Work: Work{deed: d, right: part(name, length(name) - 1, length(name)) is "r", much: much}
+    if n is "biceps" or n is "brachialis": return w(bends_elbow, 1)
+    if n is "brachioradialis": return w(bends_elbow, 0.7)
+    if n is "triceps_side" or n is "triceps_long": return w(straightens_elbow, 1)
+    if n is "deltoid_front" or n is "pectoralis_top": return w(lifts_ahead, if n is "deltoid_front" then 1 else 0.6)
+    if n is "deltoid_side": return w(lifts_aside, 1)
+    if n is "deltoid_back" or n is "infraspinatus" or n is "teres" or n is "trapezius_mid": return w(lifts_back, 0.9)
+    if n is "pectoralis_mid" or n is "pectoralis_low": return w(pushes_ahead, 1)
+    if n is "latissimus" or n is "trapezius_low" or n is "serratus_1" or n is "serratus_2" or n is "serratus_3": return w(pulls_down, 0.8)
+    if n is "trapezius_top": return w(shrugs, 1)
+    if n is "rectus_1" or n is "rectus_2" or n is "rectus_3" or n is "rectus_4" or n is "oblique": return w(bends_trunk, 1)
+    if n is "erector": return w(straightens_trunk, 1)
+    if n is "extensor" or n is "extensor_ulnaris" or n is "flexor" or n is "flexor_ulnaris": return w(grips, 1)
+    if n is "rectus_thigh" or n is "vastus_side" or n is "vastus_inside": return w(straightens_knee, 1)
+    if n is "biceps_thigh" or n is "semitendinosus": return w(bends_knee, 1)
+    if n is "gluteus": return w(straightens_hip, 1)
+    if n is "gluteus_mid" or n is "tensor" or n is "adductor" or n is "sartorius": return w(holds_hip, 0.8)
+    if n is "gastrocnemius_side" or n is "gastrocnemius_inside" or n is "soleus" or n is "peroneus": return w(lifts_heel, 1)
+    if n is "tibialis": return w(lifts_toes, 1)
+    w(turns_neck, 1)
+
+# --- Somebody ---
+
+# What it holds: how heavy in each hand and on its shoulders, where 1 is as much as it can. `tense` makes
+# all of it work, and `grip` is how closed the hands are, both from 0 to 1.
+public type Lifts: hand_left: f32, hand_right: f32, back: f32, tense: f32, grip: f32
+public no_lift = Lifts{hand_left: 0, hand_right: 0, back: 0, tense: 0, grip: 0.35}
+
+public type Athlete: held: list of Held, tone: Tone, wants: list of f32, seen: Joints, feet: list of Vec3
+
+# no example: a whole body - proven by test_what_lifts_gets_tight
+public define new_athlete(b: Brawn, build: Build, pose: Pose) -> Athlete:
+    j = joints_of(build, pose)
+    edit a = Athlete{held: [], tone: new_tone(b.flesh), wants: [], seen: j, feet: [vec3(0, 0, 0), vec3(0, 0, 0)]}
+    move_athlete(edit a, b, build, pose, no_lift, 0)
+    a
+
+# Where the bones are in a pose.
+define held_in(b: Brawn, build: Build, pose: Pose, grip: f32) -> list of Held:
+    pulls = manne_bones(b.frame, Stand{..manne_stand(build, pose), grip: grip})
+    edit out = loop i, p in pulls: collect Held{at: add(p.at, turn(p.turned, scale(b.flesh.bones[i].at, p.wide))), turned: p.turned}
+    loop k in [shoulder_left, shoulder_right]:
+        # An arm that turns about itself does not take the shoulder with it: only half of where it points.
+        along = norm(sub(b.flesh.bones[k + 2].at, b.flesh.bones[k + 1].at))
+        chest = out[chest_bone].turned
+        q = quat_times(quat_back(chest), out[k + 1].turned)
+        by = q.x * along.x + q.y * along.y + q.z * along.z
+        long = max(sqrt(by * by + q.w * q.w), 0.0001)
+        plain = quat_times(out[k + 1].turned, Quat{x: 0 - along.x * by / long, y: 0 - along.y * by / long, z: 0 - along.z * by / long, w: q.w / long})
+        near = if chest.x * plain.x + chest.y * plain.y + chest.z * plain.z + chest.w * plain.w < 0 then -1 else 1
+        out[k] = Held{..out[k], turned: quat_norm(Quat{x: chest.x + plain.x * near, y: chest.y + plain.y * near, z: chest.z + plain.z * near, w: chest.w + plain.w * near})}
+    out
+
+# Goes on to `pose` in `dt` seconds. What each muscle has to do is worked out from how the limbs are
+# held against what pulls them down, and from `lifts`.
+# no example: changes what it is given - proven by test_what_lifts_gets_tight
+public define move_athlete(edit a: Athlete, b: Brawn, build: Build, pose: Pose, lifts: Lifts, dt: f32):
+    a.held = held_in(b, build, pose, lifts.grip)
+    j = joints_of(build, pose)
+    left = side_works(pose, pose.arm_left, pose.leg_left, lifts, lifts.hand_left, 1)
+    right = side_works(pose, pose.arm_right, pose.leg_right, lifts, lifts.hand_right, -1)
+    # Who stands on one leg has all its weight on that one.
+    low = min(j.ankle_left.y, j.ankle_right.y)
+    on_left = clamp(1 - (j.ankle_left.y - low) / 0.10, 0, 1)
+    on_right = clamp(1 - (j.ankle_right.y - low) / 0.10, 0, 1)
+    fast_left = swing_of(a.seen.ankle_left, j.ankle_left, a.seen.leg_left, j.leg_left, dt)
+    fast_right = swing_of(a.seen.ankle_right, j.ankle_right, a.seen.leg_right, j.leg_right, dt)
+    a.wants = loop w in b.works:
+        s = if w.right then right else left
+        weight = (if w.right then on_right else on_left) * (if on_left > 0.5 and on_right > 0.5 then 0.6 else 1)
+        swings = if w.right then fast_right else fast_left
+        collect clamp(work_done(w.deed, s, weight, swings) * w.much + lifts.tense, 0, 1)
+    flex(edit a.tone, b.flesh, a.held, a.wants, dt)
+    if dt > 0:
+        # A foot that comes down sends a blow up the leg.
+        loop i, at in [j.ankle_left, j.ankle_right]:
+            was = if i is 0 then a.seen.ankle_left else a.seen.ankle_right
+            falls = (was.y - at.y) / dt
+            if a.feet[i].y > 0.5 and falls < 0.15: strike(edit a.tone, at, vec3(0, min(a.feet[i].y, 2.5) * 0.35, 0), 0.7)
+            a.feet[i] = vec3(0, falls, 0)
+    a.seen = j
+
+# How fast a foot goes against its hip, up to 1 for a runner's.
+define swing_of(was: Vec3, now: Vec3, hip_was: Vec3, hip: Vec3, dt: f32) -> f32:
+    if dt <= 0: return 0
+    clamp(magnitude(sub(sub(now, was), sub(hip, hip_was))) / dt / 5, 0, 1)
+
+# What the limbs of one side have to do, 0 to 1 and more.
+type Side: elbow: f32, ahead: f32, aside: f32, behind: f32, down: f32, grip: f32, knee: f32, hip: f32, heel: f32, leans: f32, bends: f32, load: f32, head: f32
+
+define side_works(p: Pose, arm: Limb, leg: Limb, lifts: Lifts, load: f32, side: f32) -> Side:
+    fore = turn(arm.lower, vec3(0, -1, 0))
+    upper = turn(arm.upper, vec3(0, -1, 0))
+    # Bending the elbow brings the hand this way.
+    front = turn(arm.lower, vec3(0, 0, 1))
+    hand = add(scale(upper, 0.55), scale(fore, 0.45))
+    own = quat_back(p.chest)
+    out = turn(own, vec3(hand.x, 0, hand.z))
+    weighs = 0.22 + load
+    shin = turn(leg.lower, vec3(0, -1, 0))
+    thigh = turn(leg.upper, vec3(0, -1, 0))
+    trunk = turn(p.chest, vec3(0, 1, 0))
+    fold = 1 - clamp(dot(shin, thigh), 0, 1)
+    sole = turn(leg.tip, vec3(0, 0, 1))
+    Side{
+        elbow: front.y * weighs * 1.25, ahead: max(out.z, 0) * weighs * 1.4, aside: max(out.x * side - 0.15, 0) * weighs * 1.6, behind: max(0 - out.z, 0) * weighs * 1.6 + 0.2 * load,
+        down: load * 0.3, grip: 0.08 + load * 0.9, knee: 0.12 + fold * 1.7, hip: 0.10 + (1 - clamp(0 - thigh.y, 0, 1)) * 1.3 + (1 - trunk.y) * 0.8, heel: clamp(0 - sole.y, 0, 1) * 2.2 + 0.12,
+        leans: magnitude(vec3(trunk.x, 0, trunk.z)), bends: 1 - clamp(dot(trunk, turn(p.hips, vec3(0, 1, 0))), 0, 1), load: load + lifts.back, head: 1 - clamp(dot(turn(p.head, vec3(0, 0, 1)), turn(p.chest, vec3(0, 0, 1))), 0, 1)}
+
+define work_done(d: Deed, s: Side, weight: f32, swings: f32) -> f32:
+    heavy = weight * (0.55 + s.load)
+    if d is bends_elbow then max(s.elbow, 0) + 0.12 * swings
+    else if d is straightens_elbow then max(0 - s.elbow, 0) + s.down * 0.5
+    else if d is lifts_ahead then s.ahead + 0.2 * swings
+    else if d is lifts_aside then s.aside + s.ahead * 0.3
+    else if d is lifts_back then s.behind + s.aside * 0.4 + 0.15 * swings
+    else if d is pushes_ahead then s.ahead * 0.5 + s.down
+    else if d is pulls_down then s.down + s.behind * 0.6
+    else if d is shrugs then s.load * 0.6 + s.aside * 0.5
+    else if d is bends_trunk then 0.10 + 0.4 * s.load + s.bends * 3 + 0.25 * swings
+    else if d is straightens_trunk then 0.12 + s.leans * 1.1 + 0.4 * s.load
+    else if d is grips then s.grip
+    else if d is straightens_knee then s.knee * heavy + 0.2 * swings
+    else if d is bends_knee then s.hip * heavy * 0.5 + 0.7 * swings * (1 - weight)
+    else if d is straightens_hip then s.hip * heavy + 0.2 * swings * weight
+    else if d is holds_hip then 0.25 * heavy + 0.5 * swings * (1 - weight)
+    else if d is lifts_heel then s.heel * heavy
+    else if d is lifts_toes then 0.15 + 0.6 * swings * (1 - weight)
+    else 0.1 + s.head * 2
+
+# Where each hand holds what it holds, and how it is turned: the left and then the right.
+# no example: a whole body - proven by test_what_lifts_gets_tight
+public define hands_of(a: Athlete) -> list of Held:
+    loop k in [grip_left, grip_right]:
+        h = a.held[k]
+        collect Held{at: h.at, turned: h.turned}
+
+# The numbers of the bones, as in `mannequin`.
+chest_bone = 2
+shoulder_left = 5
+shoulder_right = 19
+grip_left = 11
+grip_right = 25
+
+# --- To look at ---
+
+public type Brawns: fleshes: Fleshes
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define brawns_on_card(b: Brawn) -> Brawns: Brawns{fleshes: flesh_with(b.flesh, own_form(shader_of(stand_flesh), shader_of(paint_person)))}
+
+# `warm` is how flushed and shiny it is, 0 to 1.
+# no example: a whole body - proven by test_what_lifts_gets_tight
+public define living_athlete(a: Athlete, paint: Vec3 = vec3(0.80, 0.60, 0.49), warm: f32 = 0.3, swells: f32 = 1) -> Living:
+    Living{..living(a.held, a.tone, paint, swells), extra: Quat{x: warm, y: 0, z: 0, w: 0}}
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_athletes(it: Brawns, all: list of Living, first: number = 0) -> list of Copies: drawn_flesh(it.fleshes, all, first)
+
+define rise(a: f32, b: f32, x: f32) -> f32:
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Skin with pores and blood in it, shorts, short hair and eyes, all by where the corner is at rest.
+define paint_person(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    p = s.own
+    x = abs(p.x)
+    warm = s.turned.x
+    near = rise(5, 1, distance(s.place, air.eye) * air.lens.y * 2)
+    pores = noise_slope(scale(p, 900))
+    flecks = noise(scale(p, 34)) - 0.5
+    broad = noise(scale(p, 9)) - 0.5
+    fine = noise(scale(p, 420)) - 0.5
+    # Shorts, with an edge at the waist and the legs.
+    leg = 0.665 + 0.02 * rise(0.05, 0.2, x)
+    in_shorts = rise(leg - 0.002, leg + 0.002, p.y) * rise(1.004, 1.000, p.y) * rise(0.30, 0.28, x)
+    band = in_shorts * rise(0.966, 0.970, p.y)
+    hem = in_shorts * rise(leg + 0.016, leg + 0.013, p.y)
+    # Hair cut short.
+    over = p.y - 1.655 - 0.028 * rise(0.05, 0.12, p.z) - 0.016 * rise(0.045, 0.06, x) * rise(0.03, 0.07, p.z)
+    scalp = rise(-0.012, 0.012, over + flecks * 0.008) * rise(1.4, 1.5, p.y)
+    behind = rise(0.02, -0.01, p.z) * rise(1.56, 1.60, p.y)
+    hair = clamp(max(scalp, behind), 0, 1) * (1 - in_shorts)
+    veins = pow(clamp(1 - abs(noise(add(scale(p, 26), vec3(3, 7, 1))) - 0.5) * 14, 0, 1), 2) * warm * clamp(s.on.x * 0.8, 0, 1)
+    red = clamp(0.35 * warm + broad * 0.35, 0, 1)
+    edit colour = times(s.paint, vec3(1 + flecks * 0.10, 1 - red * 0.20 - flecks * 0.12, 1 - red * 0.24 - flecks * 0.14))
+    colour = mix(colour, times(colour, vec3(0.80, 0.88, 0.95)), veins * 0.5)
+    colour = mix(colour, scale(vec3(0.045, 0.032, 0.025), 1 + fine), hair * 0.86)
+    cloth = mix(vec3(0.050, 0.062, 0.085), vec3(0.30, 0.31, 0.33), band)
+    colour = mix(colour, scale(cloth, 0.85 + 0.3 * noise(scale(p, 1300)) - hem * 0.25), in_shorts)
+    bump = turn(quat_none(), vec3(pores.x, pores.y, pores.z))
+    facing = uneven(norm(s.facing), bump, near * (0.20 + 0.4 * hair) * (1 - in_shorts * 0.5))
+    shine = 0.60 - 0.14 * warm + (pores.w - 0.5) * 0.12
+    k = Skin{colour: scale(colour, 0.16 + 0.84 * s.on.y * s.on.y), facing: facing, rough: clamp(mix(vec3(shine, 0, 0), vec3(0.85, 0, 0), max(in_shorts, hair * 0.6)).x, 0.1, 1), metal: 0, glow: 0}
+    lets = scale(vec3(0.0060, 0.0022, 0.0013), 1 - 0.95 * in_shorts)
+    finished(lit_skin(k, s, lets, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_a_person_is_whole():
+    b = brawn_body()
+    require length(b.flesh.bones) is manne_bone_count
+    require length(b.flesh.muscles) is 92 and length(b.works) is 92
+    build = brawn_build(b, 1.8)
+    held = held_in(b, build, rest_pose(vec3(0, leg_length(build), 0)), 0)
+    # The head is over the feet, and the hands hang at the sides.
+    require held[4].at.y > 1.5 and held[4].at.y < 1.8
+    require held[10].at.x > 0.12 and held[10].at.x < 0.35 and held[10].at.y < 1.0
+
+define test_what_lifts_gets_tight():
+    b = brawn_body()
+    build = brawn_build(b, 1.8)
+    still = rest_pose(vec3(0, leg_length(build), 0))
+    bent = quat_about(vec3(1, 0, 0), -1.5)
+    curl = Pose{..still, arm_left: Limb{upper: quat_none(), lower: bent, tip: bent}}
+    biceps = muscle_of(b.flesh, "biceps_l")
+    other = muscle_of(b.flesh, "biceps_r")
+    edit a = new_athlete(b, build, still)
+    loop _i in 0 until 60: move_athlete(edit a, b, build, curl, Lifts{..no_lift, hand_left: 0.8}, 1 / 60)
+    require a.tone.tight[biceps] > 0.8 and a.tone.tight[other] < 0.3
+    require a.tone.short[biceps] > a.tone.short[other] + 0.05
+    require hands_of(a)[0].at.z > 0.2
+    require living_athlete(a).swells is 1

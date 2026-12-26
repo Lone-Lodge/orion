@@ -25,3 +25,6 @@ the same way after it has been saved and opened. A touch screen gets fewer peopl
 ruins and simpler light (`go_light`).
 
 It takes about a minute and a half to build.
+
+Who is steered moves by recordings of real people: the data was obtained from mocap.cs.cmu.edu, and the
+database was created with funding from NSF EIA-0196217.

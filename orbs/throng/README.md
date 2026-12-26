@@ -36,8 +36,31 @@ stroll(edit t, 1 / 60)
 | where | `floor_of` `floor_again` `place` `add_place` `change_place` `way_at` |
 | who | `person_kinds` `new_throng` `enter` `keep_first` `send` `scare` |
 | a step of time | `stroll` |
+| something to do | `works_of` `more_spots` `comes_to_work` `at_work` `busy_with` `keep_working` `nearest_one` |
+| where one can walk | `floor_among` |
 | out and back | `as_figure` `take_back` |
 | to draw | `new_wardrobe` `new_close` `come_close` `dressed_up` `dressed_figures` |
+
+## Something to do
+
+```orion
+edit t = new_throng(floor_among(houses, vec3(-26, 0, -30), vec3(26, 0, 26), 0.4))
+edit w = works_of(edit t, [Spot{at: vec3(3, 0, 2), ahead: vec3(0, 0, 1), does: "sit", high: 0.47, stay: 50}, ..])
+who = comes_to_work(edit t, edit w, ["sit", "buy", "watch"])
+
+stroll(edit t, dt)
+at_work(edit t, edit w, dt)
+busy_with(w, who)                  # "sit", or "" on the way
+```
+
+- **The place says what can be done there.** Each looks for a `Spot` that is free and that it can use, goes there round
+  what is in the way, turns the right way, stays a while and finds another. Nobody shares one.
+- **Who has come costs next to nothing**: the others see it, but it only looks up now and then. So there can be thousands.
+- **Outside the floor** they go straight between spots that are near each other, for fields without walls.
+- **`w.guests`** is who the game moves itself. Those near look at it, and step out of its way and back.
+- **`floor_among`** finds where one can walk in any mesh: where nothing is between knee and head.
+
+[`kits/villagers`](../../kits/villagers) shows them, with a movement for each thing to do.
 
 ## To draw them
 
@@ -74,4 +97,4 @@ crowded it takes longer: everybody has more people to mind.
 
 - More than one floor over each other: there is one height for each square. `path` has that.
 - Animals, and other clothes than those in the wardrobe.
-- Hold hands, stand in line, or sit down.
+- Hold hands or stand in line.

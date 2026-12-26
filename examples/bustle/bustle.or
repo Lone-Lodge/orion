@@ -1,0 +1,215 @@
+# A market day: hundreds of people on a square, no two alike, who buy, sell, sit, play, watch and carry, and
+# thousands more on the eight squares round it.
+#
+#   orbit run bustle.or    in a window: drag to look round, W A S D or the wheel to go, press the ground to go
+#                          there and somebody to have them answer
+#   orbit web bustle.or    for the page, index.html
+
+use fair
+use gpu
+use material
+use math
+use render
+use throng (Guest, Spot, Throng, Works, at_work, more_spots, nearest_one, new_throng, scare, stroll, works_of)
+use tree (Grove, Wind, grove, grow, plant, spruce, standing)
+use ui (Edge, Part, Did, Ui, ask, button, draw_ui, new_ui, panel, pinned, rest_of, row, screen, slider, title, words)
+use villagers
+use window
+
+type Wish: count, near, above, crack, change
+
+# Where the eye is, and where it is on the way to.
+type Seat: at: Vec3, turned: f32, tilt: f32
+
+type Day: render: Render, square: Fair, woods: Grove, all: Materials, people: Villagers, throng: Throng, works: Works, wanted: number, ui: Ui, seat: Seat, goal: Seat, goes: truth, touched: truth, mouse: Vec2, pressed_at: Vec2, fingers: table of Vec2, light: truth, open: maybe truth, time: f32, owed: f32
+
+on_the_square = 300
+most_people = 7500
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+# Spruces behind the fields.
+define woods() -> list of Copy:
+    loop i in 0 until 900:
+        a = chance(i, 1) * 6.2831853
+        r = 112 + 120 * sqrt(chance(i, 2))
+        s = 0.8 + 0.6 * chance(i, 3)
+        collect Copy{at: vec3(cos(a) * r, 0, sin(a) * r), turned: quat_about(vec3(0, 1, 0), chance(i, 4) * 6), size: vec3(s, s, s), paint: vec3(0.7, 0.8, 0.8)}
+
+near_seat = Seat{at: Vec3{x: 6.5, y: 1.72, z: 9.5}, turned: 0.52, tilt: 0.02}
+high_seat = Seat{at: Vec3{x: 5, y: 19, z: 36}, turned: 0.12, tilt: -0.46}
+
+define begin(_s: Screen) -> Day:
+    light = slot_get("light", 0) is 1 or has(arguments, "light")
+    edit m = new_materials(if light then 512 else 1024, fair_materials())
+    load_materials(edit m)
+    square = fair(m, 7)
+    town = town_of_squares()
+    edit v = villagers(coarse: light)
+    edit t = new_throng(square.floor)
+    edit w = works_of(edit t, square.spots)
+    move_in(edit v, edit t, edit w, on_the_square)
+    more_spots(edit w, edit t, spots_round_about(square, most_people))
+    # They have been at it for a while already.
+    loop _i in 0 until 90: a_step(edit v, edit t, edit w, 1 / 15, near_seat.at)
+    Day{
+        render: Render{..new_render(), bounce: 1}, square: Fair{..square, copies: loop c in square.copies: collect Copies{..c, items: keep_data(town)}}, woods: grove(plant(grow(spruce(), 5)), woods()), all: m, people: v, throng: t, works: w, wanted: if light then 600 else 2000, ui: new_ui(), seat: near_seat, goal: near_seat,
+        goes: false, touched: false, mouse: vec2(0, 0), pressed_at: vec2(-1, -1), fingers: {}, light: light, open: none, time: 0, owed: 0}
+
+define a_step(edit v: Villagers, edit t: Throng, edit w: Works, dt: f32, eye: Vec3):
+    stroll(edit t, dt)
+    at_work(edit t, edit w, dt)
+    go_about(edit v, t, w, dt, eye)
+
+# --- Hands on it ---
+
+define ahead_of(b: Seat) -> Vec3: vec3(0 - sin(b.turned) * cos(b.tilt), sin(b.tilt), 0 - cos(b.turned) * cos(b.tilt))
+
+define eye_of(d: Day) -> Eye: eye_at(d.seat.at, add(d.seat.at, ahead_of(d.seat)), if d.light then 1.1 else 0.95)
+
+define turn_by(edit d: Day, x: f32, y: f32):
+    d.touched = true
+    d.goes = false
+    d.seat = Seat{..d.seat, turned: d.seat.turned + x * 0.004, tilt: clamp(d.seat.tilt + y * 0.004, -1.2, 0.9)}
+
+define go(edit d: Day, ahead: f32, aside: f32):
+    if ahead is 0 and aside is 0: return
+    d.touched = true
+    d.goes = false
+    b = d.seat
+    way = if b.at.y > 3 then ahead_of(b) else vec3(0 - sin(b.turned), 0, 0 - cos(b.turned))
+    to = add(b.at, add(scale(way, ahead), scale(vec3(cos(b.turned), 0, 0 - sin(b.turned)), aside)))
+    d.seat = Seat{..b, at: vec3(clamp(to.x, -110, 110), clamp(to.y, 1.72, 60), clamp(to.z, -110, 110))}
+
+define use_hands(edit d: Day, s: Screen):
+    before = d.fingers
+    loop e in s.events:
+        if e.what is "wheel": go(edit d, clamp(e.y, -3, 3) * 1.2, 0)
+        if e.what is "finger_down" or e.what is "finger_move": d.fingers[e.key] = vec2(e.x, e.y)
+        if e.what is "finger_up": d.fingers = without(d.fingers, e.key)
+    now = values_of(d.fingers)
+    was = values_of(before)
+    if length(now) > 1:
+        d.pressed_at = vec2(-1, -1)
+        if length(was) is length(now): go(edit d, (apart(now[0], now[1]) - apart(was[0], was[1])) / s.scale * 0.04, 0)
+    pace = s.step * (if held(s, "shift") then 9 else 3) * (if d.seat.at.y > 6 then 3 else 1)
+    go(edit d, (if held(s, "w") or held(s, "up") then pace else 0) - (if held(s, "s") or held(s, "down") then pace else 0), (if held(s, "d") or held(s, "right") then pace else 0) - (if held(s, "a") or held(s, "left") then pace else 0))
+    here = vec2(s.mouse_x, s.mouse_y)
+    if pressed(s, "mouse_left"): d.pressed_at = here
+    else if length(now) < 2 and length(was) < 2 and held(s, "mouse_left"):
+        if apart(here, d.mouse) > 0: turn_by(edit d, (here.x - d.mouse.x) / s.scale, (here.y - d.mouse.y) / s.scale)
+    if any(s.events, (e: Event) -> truth: e.what is "mouse_up") and d.pressed_at.x >= 0:
+        if apart(here, d.pressed_at) < 9 * s.scale: press_at(edit d, s, here)
+        d.pressed_at = vec2(-1, -1)
+    d.mouse = here
+
+define without(fingers: table of Vec2, name: text) -> table of Vec2:
+    edit left: table of Vec2 = {}
+    loop k, at in fingers where k is not name: left[k] = at
+    left
+
+define values_of(fingers: table of Vec2) -> list of Vec2: loop _k, at in fingers: collect at
+
+define apart(a: Vec2, b: Vec2) -> f32: sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+
+# Somebody who is pressed answers, and else one goes to where one pressed on the ground.
+define press_at(edit d: Day, s: Screen, at: Vec2):
+    eye = eye_of(d)
+    way = way_to(view(s, eye, day(12)), to_whole(at.x), to_whole(at.y))
+    d.touched = true
+    edit found = -1
+    edit least: f32 = 40
+    loop i, o in d.throng.all:
+        to = sub(vec3(o.at.x, o.at.y + 0.95, o.at.z), eye.from)
+        along = dot(to, way)
+        off = sub(to, scale(way, along))
+        if along > 0.3 and along < least and off.x * off.x + off.z * off.z + off.y * off.y * 0.12 < 0.09:
+            found = i
+            least = along
+    if found >= 0: told_to(edit d.people, found, ["call", "nod", "point", "cheer"][to_whole(d.time * 7) % 4], 3.5)
+    else if way.y < -0.02:
+        far = min((eye.from.y - 0) / (0 - way.y), 70)
+        to = add(eye.from, scale(way, far))
+        d.goal = Seat{at: vec3(clamp(to.x, -100, 100), 1.72, clamp(to.z, -100, 100)), turned: d.seat.turned, tilt: 0}
+        d.goes = true
+
+# --- What it says ---
+
+define spaced(n: number) -> text:
+    if n < 1000: return "{n}"
+    rest = "{n % 1000 + 1000}"
+    "{spaced(n // 1000)} {part(rest, 1, 4)}"
+
+define words_on(d: Day, s: Screen) -> Part<Wish>:
+    open = is_open(d, s)
+    head = [title("{spaced(length(d.people.all))} personer")]
+    pulls = [slider("Folk", d.wanted, Wish.count, low: 100, high: if d.light then 4000 else most_people, step: 100)]
+    buttons = [row([button("Bland folket", Wish.near, main: true), button("Från ovan", Wish.above)]), row([button("Smäll!", Wish.crack), button(if open then "Dölj" else "Ändra", Wish.change)])]
+    screen([pinned(Edge.bottom_left, panel(head + (if open then pulls else []) + buttons, wide: 270))])
+
+define is_open(d: Day, s: Screen) -> truth:
+    choose d.open:
+        some(yes) then yes
+        none then s.width / s.scale > 760
+
+define heed(edit d: Day, s: Screen, did: Did<Wish>):
+    choose did.what:
+        count then:
+            d.wanted = clamp(to_whole(did.value), 50, most_people)
+        near then:
+            d.goal = near_seat
+            d.goes = true
+            d.touched = false
+        above then:
+            d.goal = high_seat
+            d.goes = true
+            d.touched = true
+        crack then:
+            b = d.seat
+            way = ahead_of(b)
+            scare(edit d.throng, vec3(b.at.x + way.x * 7, 0, b.at.z + way.z * 7), 9)
+        change then:
+            d.open = some(not is_open(d, s))
+
+# --- A picture ---
+
+define frame(before: Day, s: Screen) -> Day:
+    edit d = before
+    step = min(s.step, 0.1)
+    d.time += step
+    # They come and go a few at a time, so that nothing stops for it.
+    held_at = slot_get("hold", 0)
+    if held_at > 0: d.wanted = held_at
+    there = length(d.people.all)
+    if there < d.wanted: move_in(edit d.people, edit d.throng, edit d.works, min(d.wanted - there, 60))
+    else if there > d.wanted: move_out(edit d.people, edit d.throng, edit d.works, d.wanted)
+    use_hands(edit d, rest_of(d.ui, s))
+    if d.goes:
+        share = 1 - exp(0 - step * 2.4)
+        g = d.goal
+        off = g.turned - d.seat.turned
+        d.seat = Seat{at: mix(d.seat.at, g.at, share), turned: d.seat.turned + (off - floor(off / 6.2831853 + 0.5) * 6.2831853) * share, tilt: d.seat.tilt + (g.tilt - d.seat.tilt) * share}
+        if distance(d.seat.at, g.at) < 0.05: d.goes = false
+    else if not d.touched: d.seat = Seat{..d.seat, turned: d.seat.turned + step * 0.03 * cos(d.time * 0.12)}
+    eye = eye_of(d)
+    # Those before the eye look up and step aside.
+    way = ahead_of(d.seat)
+    d.works.guests = if d.seat.at.y < 3 then [Guest{at: vec3(d.seat.at.x, 0, d.seat.at.z), ahead: norm(vec3(way.x, 0, way.z)), wide: 0.45}] else []
+    a_step(edit d.people, edit d.throng, edit d.works, step, eye.from)
+    scene = d.square.copies + standing(edit d.woods, eye.from, Wind{way: vec3(0.6, 0, 0.3), time: d.time}) + all_dressed(d.people, eye.from)
+    draw_scene(edit d.render, view(s, eye, Daylight{..day(9.5), haze: 0.0022, clouds: 0.3}, []), scene)
+    loop did in ask(edit d.ui, s, words_on(d, s)): heed(edit d, s, did)
+    draw_ui(edit d.ui, s)
+    d
+
+# A telephone gets fewer of them, and smaller pictures.
+public define go_light(): slot_set("light", 1)
+
+# So many people, for one who measures.
+public define hold(count: number): slot_set("hold", count)
+
+define main():
+    show("Market day", 1280, 800, begin, frame)
