@@ -25,6 +25,7 @@ const GAMES = {
   apples: [],
   apples_middle: [['set_effort', 1n]],
   apples_full: [['set_effort', 2n]],
+  arena: [],
   tabletop: [],
   forest: [['set_fault', 2]],
   market: [],
