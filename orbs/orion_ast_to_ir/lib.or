@@ -1601,8 +1601,34 @@ define is_real_ir(t: text) -> truth:
 define is_number_ir(t: text) -> truth:
     is_real_ir(t) or is_whole_ir(t)
 
-# The number `id` as `want`, a `number` or an `f32`.
+# The number `id` as `want`, a `number` or an `f32`. A whole number that is known here and
+# that an `f32` would change is refused; `as f32` says that near is enough.
 define as_real(fn_in: IRFn, id: number, want: text) -> PushResult:
+    if want is "f32": refuse_lost(fn_in, id)
+    as_near(fn_in, id, want)
+
+define refuse_lost(fn_value: IRFn, id: number):
+    if id < 0 or is_block_terminated(fn_value) is 1: return
+    known = fn_value.instructions[id]
+    if known.op is "list_lit":
+        loop item in known.args: refuse_lost(fn_value, item)
+        return
+    if not is_whole_ir(get_value_type(fn_value, id)): return
+    below = known.op is "isub" and fn_value.instructions[known.lhs].op is "iconst" and fn_value.instructions[known.lhs].value is 0
+    size = if below then fn_value.instructions[known.rhs] else known
+    if size.op is "iconst" and not fits_f32(size.value):
+        said = "{if below then "-" else ""}{size.value}"
+        compile_error("orion: ERROR at {otir_here()} - an `f32` cannot hold {said} exactly; make it a `number`, or write `{said} as f32` when near is enough")
+
+# 24 bits, and any number of zeros after them.
+define fits_f32(v: number) -> truth:
+    edit left = v
+    loop:
+        if left % 2 is not 0 or left is 0: break
+        left = left // 2
+    left > -16777217 and left < 16777217
+
+define as_near(fn_in: IRFn, id: number, want: text) -> PushResult:
     got = get_value_type(fn_in, id)
     if got is want or not is_number_ir(got):
         return PushResult{function: fn_in, id: id}
@@ -1803,6 +1829,7 @@ define real_change(got: text, want: text, sure: truth) -> number:
 # The same with its numbers made into what `want` holds.
 define list_as_real(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
     got = shape_of_reals(fn_value, id, want)
+    if contains(want, "f32"): refuse_lost(fn_value, id)
     head = "define reals(a) -> table:\n"
     source = if is_maybe_type(want) then "{head}    choose a:\n        some(v) then some(__real(\"{held_types(want)[0]}\", v))\n        none then none\n" else if is_list_type(want) then "{head}    edit out = __none(\"{want}\")\n    loop one in a:\n        out = __push_inplace(out, __real(\"{extract_list_elem(want)}\", one))\n    out\n" else "{head}    edit out = __none(\"{want}\")\n    loop k in map_keys(a):\n        out = set(out, k, __real(\"{extract_map_val(want)}\", a[k]))\n    out\n"
     name = made_fn("reals", [got, want], source, node)
@@ -5847,7 +5874,7 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if to_float:
             read = if src is "text" then ir_fn_push(inner.function, ir_call("orion_text_to_f64", [inner.id], "f64")) else PushResult{function: inner.function, id: inner.id}
             # A word that only the reader knows as a number is one here.
-            made = if is_number_ir(get_value_type(read.function, read.id)) then as_real(read.function, read.id, if tname is "f32" then "f32" else "f64") else ir_fn_push(read.function, ir_sitofp(read.id))
+            made = if is_number_ir(get_value_type(read.function, read.id)) then as_near(read.function, read.id, if tname is "f32" then "f32" else "f64") else ir_fn_push(read.function, ir_sitofp(read.id))
             ConvResult{function: made.function, scope: inner.scope, id: made.id}
         else:
             # First get an i64 value (fptosi if the source is a float).
