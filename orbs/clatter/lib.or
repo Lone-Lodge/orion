@@ -1,0 +1,170 @@
+# clatter - what happens in `physics` is heard by itself: what falls knocks, what slides scrapes and what
+# is round rolls, each as what it is made of.
+#
+#   Stuff  Clatter  new_clatter  notice  hear_clatter
+#
+#   before = bodies.items
+#   simulate(edit bodies, edit space, who, tick)
+#   notice(edit c, before, bodies, space, stuff_of)     # after each step
+#   hear_clatter(edit c, edit ears)                     # once a turn, before `speak`
+#
+# See README.md.
+
+use math
+use physics
+use shape
+use sound
+use world
+
+# What a body is to the ear.
+public type Stuff: what: Material, size: Vec3
+
+type Blow: slot: number, by: number, stuff: Stuff, on: Material, both: truth, at: Vec3, speed: f32
+type Quiet: slot: number, left: number
+
+# `blows` and `rubs` are what has happened since it was heard last, and `quiet` those that
+# knocked a moment ago.
+public type Clatter: blows: list of Blow, rubs: list of Rub, quiet: list of Quiet
+
+public define new_clatter() -> Clatter:
+    example length(new_clatter().blows) is 0
+    Clatter{blows: [], rubs: [], quiet: []}
+
+# Slower than this nothing is heard to land, in metres a second.
+least_blow = 0.25
+# At once, the hardest first. More is only a noise.
+most_blows = 5
+# So many turns before the same thing knocks again.
+rests = 4
+
+define speed_at(b: Body, at: Vec3) -> Vec3: add(b.speed, cross(b.spin, sub(at, b.at)))
+
+# Takes down who knocked and who slides after a step of `physics`. `before` is `bodies.items` as it was
+# before that step: afterwards a blow is over. `stuff_of` says what a body is, and `none` for one that is
+# not to be heard.
+# no example: needs a world - proven by test_a_box_lands_and_slides
+public define notice(edit c: Clatter, before: list of Body, bodies: Column<Body>, space: Space, stuff_of: function(Id) -> maybe Stuff):
+    loop m in meetings(space):
+        a = bodies.items[m.a.slot]
+        b = bodies.items[m.b.slot]
+        # The lighter one is what is heard, and the other what it is heard on. What stands fast weighs 0.
+        a_is_it = b.mass <= 0 or (a.mass > 0 and a.mass <= b.mass)
+        it = if a_is_it then m.a else m.b
+        other = if a_is_it then m.b else m.a
+        moves = bodies.items[it.slot]
+        if not a.ghost and not b.ghost and moves.mass > 0:
+            choose stuff_of(it):
+                none then 0
+                some(stuff) then:
+                    choose stuff_of(other):
+                        none then 0
+                        some(on) then note(edit c, before, bodies, m, it, other, stuff, on)
+
+define note(edit c: Clatter, before: list of Body, bodies: Column<Body>, m: Meeting, it: Id, other: Id, stuff: Stuff, on: Stuff):
+    if m.began and it.slot < length(before) and other.slot < length(before):
+        meets = sub(speed_at(before[it.slot], m.at), speed_at(before[other.slot], m.at))
+        hard = abs(dot(meets, m.normal))
+        if hard > least_blow: c.blows = append(c.blows, Blow{slot: it.slot, by: other.slot, stuff: stuff, on: on.what, both: bodies.items[other.slot].mass > 0, at: m.at, speed: hard})
+    else:
+        moves = bodies.items[it.slot]
+        rests_on = bodies.items[other.slot]
+        slip = along(sub(speed_at(moves, m.at), speed_at(rests_on, m.at)), m.normal)
+        goes = along(sub(moves.speed, speed_at(rests_on, m.at)), m.normal)
+        rolls = max(goes - slip, 0)
+        if slip > 0.05 or rolls > 0.05:
+            # One sound for each thing, from where it goes fastest.
+            edit found = -1
+            loop i, r in c.rubs:
+                if r.key is it.slot: found = i
+            rub = Rub{key: it.slot, what: stuff.what, size: stuff.size, on: on.what, at: m.at, slides: if slip > 0.05 then slip else 0, rolls: if rolls > 0.3 * goes then rolls else 0, press: clamp(sqrt(moves.mass) * 0.25, 0.3, 2)}
+            if found < 0: c.rubs = append(c.rubs, rub)
+            else if rub.slides + rub.rolls > c.rubs[found].slides + c.rubs[found].rolls: c.rubs[found] = rub
+
+# How fast it goes beside `normal`.
+define along(v: Vec3, normal: Vec3) -> f32:
+    aside = sub(v, scale(normal, dot(v, normal)))
+    sqrt(dot(aside, aside))
+
+# Lets it all be heard, and begins anew.
+# no example: changes the speakers - proven by test_a_box_lands_and_slides
+public define hear_clatter(edit c: Clatter, edit s: Speakers, group: text = ""):
+    edit quiet: list of Quiet = []
+    loop q in c.quiet:
+        if q.left > 1: quiet = append(quiet, Quiet{..q, left: q.left - 1})
+    edit left = most_blows
+    edit blows = c.blows
+    loop:
+        if left is 0 or length(blows) is 0: break
+        edit hardest = 0
+        loop i, b in blows:
+            if b.speed > blows[hardest].speed: hardest = i
+        blow = blows[hardest]
+        blows = part(blows, 0, hardest) + part(blows, hardest + 1, length(blows))
+        edit is_quiet = false
+        loop q in quiet:
+            if q.slot is blow.slot: is_quiet = true
+        if not is_quiet:
+            _ = play_at(edit s, knocked(blow.stuff.what, blow.stuff.size, blow.on, min(blow.speed, 12)), blow.at, 1, group)
+            quiet = append(quiet, Quiet{slot: blow.slot, left: rests})
+            left -= 1
+    c.quiet = quiet
+    hear_rubs(edit s, c.rubs, group)
+    c.blows = []
+    c.rubs = []
+
+# ----- Tests (`orbit test` runs these) -----
+
+type Yard: bodies: Column<Body>, who: World, space: Space, floor: Id
+
+define test_yard() -> Yard:
+    edit y = Yard{bodies: new_column(), who: new_world(), space: new_space(vec3(0, -9.81, 0)), floor: Id{slot: 0, turn: 0}}
+    y.floor = test_put(edit y, fixed(box(vec3(50, 1, 50)), vec3(0, -1, 0)))
+    y
+
+define test_put(edit y: Yard, b: Body) -> Id:
+    id = create(edit y.who)
+    put(edit y.bodies, y.who, id, b)
+    id
+
+# Runs it, and tells how many blows and how much sliding and rolling there was.
+type Told: blows: number, slid: number, rolled: number, voices: number
+
+define test_run(edit y: Yard, steps: number, stuff_of: function(Id) -> maybe Stuff) -> Told:
+    edit c = new_clatter()
+    edit s = new_speakers()
+    edit t = Told{blows: 0, slid: 0, rolled: 0, voices: 0}
+    loop _i in 0 until steps:
+        before = y.bodies.items
+        simulate(edit y.bodies, edit y.space, y.who, 1 / 60)
+        notice(edit c, before, y.bodies, y.space, stuff_of)
+        t.blows += length(c.blows)
+        loop r in c.rubs:
+            if r.slides > 0: t.slid += 1
+            if r.rolls > 0: t.rolled += 1
+        hear_clatter(edit c, edit s)
+        _ = heard(edit s, 800)
+        t.voices = max(t.voices, length(s.voices))
+    t
+
+define test_wood(_id: Id) -> maybe Stuff: some(Stuff{what: wood(), size: vec3(1, 1, 1)})
+
+define test_a_box_lands_and_slides():
+    edit y = test_yard()
+    _ = test_put(edit y, Body{..body(box(vec3(0.5, 0.5, 0.5)), vec3(0, 1.5, 0)), speed: vec3(4, 0, 0), bounce: 0})
+    t = test_run(edit y, 60, test_wood)
+    require t.blows >= 1 and t.blows < 12 and t.slid > 5 and t.voices >= 2
+    # When it lies still nothing is heard.
+    still = test_run(edit y, 120, test_wood)
+    require still.blows is 0 and still.slid < 40
+
+define test_a_ball_rolls():
+    edit y = test_yard()
+    _ = test_put(edit y, Body{..body(ball(0.5), vec3(0, 0.5, 0)), speed: vec3(3, 0, 0), spin: vec3(0, 0, -6), bounce: 0})
+    t = test_run(edit y, 60, test_wood)
+    require t.rolled > 40 and t.slid < 10
+
+define test_who_is_nobody_is_not_heard():
+    edit y = test_yard()
+    _ = test_put(edit y, body(box(vec3(0.5, 0.5, 0.5)), vec3(0, 2, 0)))
+    t = test_run(edit y, 60, (_id: Id) -> maybe Stuff: none)
+    require t.blows is 0 and t.voices is 0
