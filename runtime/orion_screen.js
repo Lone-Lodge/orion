@@ -391,10 +391,16 @@ function screenCard(device, adapter, canvas, canWait) {
   let making = [];
   const begin = (made) => { if (canWait) making.push(made().catch(() => {})); };
 
-  // A telephone's driver gives up on orders that take more than about two seconds, and the card is
-  // lost. So what is heavy is sent a part at a time, also in the middle of a picture.
-  const HEAVY = 4 << 20;
-  let heavy = 0, unrested = 0;
+  // A telephone's driver gives up on orders that take long, and the card is lost. So heavy work is
+  // cut in slices, and sent a part at a time, also in the middle of a picture. `heavy` is how many
+  // turns are written down, and `limit` how many may be: about what the card does in 50 ms, which is
+  // learnt during a start, when each part is waited for.
+  const SLICE = 1 << 18, SLICES = 2048;
+  let heavy = 0, limit = SLICE, cutting = null, slowest = 0;
+  const firsts = device.createBuffer({ size: SLICES * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(firsts, 0, Uint32Array.from({ length: SLICES * 64 }, (_, i) => (i % 64 ? 0 : i / 64 * SLICE)));
+  const firstLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true } }] });
+  const firstSet = device.createBindGroup({ layout: firstLayout, entries: [{ binding: 0, resource: { buffer: firsts, size: 16 } }] });
   // What was sent last and how much memory is taken, to tell when the card is lost.
   const began = performance.now(), weights = new WeakMap();
   let holds = 0, most = 0, last = [], order = { turns: 0, draws: 0, by: '', of: 0 };
@@ -532,6 +538,28 @@ function screenCard(device, adapter, canvas, canWait) {
     return group.made;
   };
 
+  // One after the other, each sees what those before it wrote, so they can share a pass.
+  const countWith = (it, given, first) => {
+    if (!counting || clock.splits(it.name)) {
+      passEnd();
+      counting = commands().beginComputePass({ timestampWrites: clock.pass('') });
+      clock.splits(it.name);
+    }
+    counting.setPipeline(it.pipeline());
+    counting.setBindGroup(0, given);
+    counting.setBindGroup(1, firstSet, [first]);
+  };
+  // The next slice of the work that is being cut.
+  const slice = () => {
+    const { it, given, groups } = cutting, some = Math.min(groups - cutting.from, SLICE / 64);
+    countWith(it, given, cutting.from / (SLICE / 64) * 256);
+    counting.dispatchWorkgroups(some);
+    ordered(it.name, some * 64);
+    heavy += some * 64;
+    cutting.from += some;
+    if (cutting.from >= groups) cutting = null;
+    if (heavy >= limit) send();
+  };
   const ordered = (name, turns) => {
     order.turns += turns;
     if (turns > order.of) Object.assign(order, { by: name, of: turns });
@@ -575,7 +603,6 @@ function screenCard(device, adapter, canvas, canWait) {
       done.push(...outgrown, ...rested.map((it) => it.buffer));
       outgrown = [];
       rested = [];
-      unrested = 0;
       send();
       told();
       lent = [];
@@ -695,7 +722,9 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     work(turns) {
       const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([[turns, GPUShaderStage.COMPUTE]]) };
-      const plan = { layout: it.layout, compute: { module: device.createShaderModule({ code: turns }) } };
+      // `i` is counted from the first turn of the slice.
+      const code = `${turns.replace(/let i = i32\(([^;]*)\);/, 'let i = i32($1 + first_turn);')}\n@group(1) @binding(0) var<uniform> first_turn: u32;\n`;
+      const plan = { layout: device.createPipelineLayout({ bindGroupLayouts: [it.group, firstLayout] }), compute: { module: device.createShaderModule({ code }) } };
       let made = null;
       it.pipeline = () => (made ||= device.createComputePipeline(plan));
       begin(async () => { made = await device.createComputePipelineAsync(plan); });
@@ -706,19 +735,25 @@ function screenCard(device, adapter, canvas, canWait) {
       making = [];
       await Promise.all(all);
     },
-    // Lets the card do what it has been sent, so that not all of a heavy start lies in wait at once.
+    // Does what `run` left, and waits for each part of it.
     async rest() {
-      if (unrested < HEAVY * 4) return;
-      unrested = 0;
-      send();
-      await device.queue.onSubmittedWorkDone();
+      while (cutting) {
+        const from = sends;
+        while (cutting && sends === from) slice();
+        if (sends === from) return;
+        const since = performance.now();
+        await device.queue.onSubmittedWorkDone();
+        const took = performance.now() - since;
+        slowest = Math.max(slowest, took);
+        limit = Math.round(Math.min(Math.max(limit * Math.min(Math.max(50 / took, 0.25), 2), SLICE), SLICE * 16));
+      }
     },
     memory: () => ({ holds, most }),
     // Where it was, for whoever sees the card go.
     story() {
       const million = (n) => `${(n / 1e6).toFixed(1)} million`, mb = (n) => `${Math.round(n / 1e6)} MB`;
       const sent = last.map((it) => `picture ${it.picture + 1}: ${million(it.turns)} turns${it.by ? ` (${it.by})` : ''}, ${it.draws} draws`);
-      return `picture ${shown + 1}, ${((performance.now() - began) / 1000).toFixed(1)} s from the start, ${mb(holds)} on the card, at most ${mb(most)}. Sent last: ${sent.join('; ') || 'nothing'}`;
+      return `picture ${shown + 1}, ${((performance.now() - began) / 1000).toFixed(1)} s from the start, ${mb(holds)} on the card, at most ${mb(most)}, the slowest part ${Math.round(slowest)} ms. Sent last: ${sent.join('; ') || 'nothing'}`;
     },
     give(slot, id, bytes) {
       const it = id < 0 ? lent[-id - 1] : things[id];
@@ -762,30 +797,19 @@ function screenCard(device, adapter, canvas, canWait) {
       things[counted].given = sends;
       pass.drawIndirect(things[counted].buffer, 0);
     },
-    // One after the other, each sees what those before it wrote, so they can share a pass.
-    counts(work, turns = 0) {
-      tally.run(things[work].name, turns);
-      const it = things[work], given = giftsSet(it);
-      if (!counting || clock.splits(it.name)) {
-        passEnd();
-        counting = commands().beginComputePass({ timestampWrites: clock.pass('') });
-        clock.splits(it.name);
-      }
-      counting.setPipeline(it.pipeline());
-      counting.setBindGroup(0, given);
-    },
-    run(work, turns) {
-      const groups = Math.ceil(turns / 64);
-      this.counts(work, turns);
-      counting.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535), 1);
-      ordered(things[work].name, turns);
-      heavy += turns;
-      unrested += turns;
-      if (heavy >= HEAVY) send();
-      return unrested >= HEAVY * 4 ? 1 : 0;
+    // A start may wait for the card: then what is heavy is left to `rest`, and the answer is 1.
+    run(work, turns, mayWait) {
+      const it = things[work];
+      tally.run(it.name, turns);
+      cutting = { it, given: giftsSet(it), groups: Math.ceil(turns / 64), from: 0 };
+      if (mayWait && turns > SLICE) return 1;
+      while (cutting) slice();
+      return 0;
     },
     runCounted(work, counted) {
-      this.counts(work);
+      const it = things[work], given = giftsSet(it);
+      tally.run(it.name, 0);
+      countWith(it, given, 0);
       things[counted].given = sends;
       counting.dispatchWorkgroupsIndirect(things[counted].buffer, 0);
     },
@@ -1209,7 +1233,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_part: (x, y, width, height) => card.part(x, y, width, height),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),
-    card_run: (work, turns) => card.run(work, turns),
+    card_run: (work, turns) => card.run(work, turns, canWait && !hasPicture),
     card_run_counted: (work, counted) => card.runCounted(work, counted),
     card_forget: (id) => card.forget(id),
     card_there: (id) => card.there(id),

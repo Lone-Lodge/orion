@@ -62,7 +62,7 @@ void PAGE(card_target)(int id);
 void PAGE(card_part)(int x, int y, int width, int height);
 void PAGE(card_draw)(int look, int corners, int items);
 void PAGE(card_draw_counted)(int look, int counted);
-/* 1 when the card has so much to do that a start is to wait for it. */
+/* 1 when the page has left it, for `card_ready` to do and wait for. */
 int PAGE(card_run)(int work, int turns);
 void PAGE(card_run_counted)(int work, int counted);
 void PAGE(card_forget)(int id);
