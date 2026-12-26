@@ -435,7 +435,12 @@ static void gifts_done(void) {
     for (int i = 0; i < SLOTS; i++) gifts[i] = nil;
 }
 
-i64 gpu_clear(double r, double g, double b, double a) {
+/* A Mac is not told yet that a picture is drawn on only once, or drawn over. */
+i64 gpu_fresh(void) { return 0; }
+i64 gpu_made(i64 id) { (void)id; return 1; }
+
+i64 gpu_clear(double r, double g, double b, double a, i64 once) {
+    (void)once;
     @autoreleasepool {
         clear_colour = MTLClearColorMake(r, g, b, a);
         clear_wanted = 1;
