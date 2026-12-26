@@ -15,6 +15,6 @@ cd tools/horse && /tmp/v/bin/python bake.py <horse_head.gltf> ../../kits/stallio
 3. `skin.py` lays a skin over it: drawn tight over narrow hollows, with fat under it, the head and the hooves put on.
 4. `rig.py` binds the skin to the bones. Then it holds the body in 130 ways by chance, puts it together anew in each, and
    learns what every muscle does to every corner.
-5. `bake.py` makes it coarser twice and writes the file, which `read_flesh` in `orbs/flesh` reads.
+5. `bake.py` and `bake_flesh.py` make it coarser twice and write the file, which `read_flesh` in `orbs/flesh` reads.
 
 `bake.py <head> <out> .008 60` is a draft in 40 seconds.

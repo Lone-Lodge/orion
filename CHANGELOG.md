@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`brawn` kit** - a person of 46 muscles a side in any pose of `motion`, whose muscles work out from the pose and from what is lifted
+  what they have to do. `examples/brawn` lifts, squats and runs, and `tools/brawn` lays the muscles under the skin of any body.
 - **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
   than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
   anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.

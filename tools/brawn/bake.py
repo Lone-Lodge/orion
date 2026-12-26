@@ -122,7 +122,6 @@ def main(folder, out, many=130):
     v = v + n * (np.clip(lift * 1.5, -.007, .006) * soft)[:, None]
     n = nrm(igl.per_vertex_normals(v, t))
     print("skin", len(v), len(t), round(time.time() - t0))
-    np.savez("/tmp/h/man_skin.npz", v=v, t=t, share=share)
     levels = []
     for size in SIZES:
         a, b = bake_flesh.fewer(v, t, size)
