@@ -1,0 +1,69 @@
+# engine
+
+The common start of a game made with Orion Engine. The game says what it is made of, and
+gets steering, a menu, settings, sound, saving and smooth pictures.
+
+```orion
+use engine
+use play
+use widgets
+
+type Game: x: f32
+type Wish: again
+
+define walk(g: Game, t: Turn<Wish>) -> Game: Game{x: g.x + t.hands.go.x * 4 * t.step}
+
+define main():
+    start_game(Engine{
+        title: "Walk",
+        settings: embed "walk.config" as Settings,
+        scene: embed "walk.scene" as Scene<Parts>,
+        file: "walk.scene",
+        actions: [action("jump", ["space", "south"], "Jump")],
+        keeps: "",
+        theme: night(),
+        says: english(),
+        fresh: () -> Game: Game{x: 0},
+        stand: stand,
+        prepare: prepare,
+        plugs: [Plug{..plug("walk", walk), draw: picture_of}]})
+```
+
+| | |
+|---|---|
+| `title` `settings` `scene` `file` `fresh` `stand` `prepare` | as in [`play`](../play/README.md) |
+| `actions` | what one can do, for keys, pad and fingers, from [`steer`](../steer/README.md) |
+| `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew |
+| `theme` | how menus look, from [`widgets`](../widgets/README.md) |
+| `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
+| `plugs` | what the game does, in order |
+
+A `Plug` has a `step`, and may have words `over` the picture and something to `draw`. `plug(name, step)`
+gives one with only a step.
+
+| `Turn`, for a step | |
+|---|---|
+| `hands` | what somebody wants as long as they want it: `hands.go`, `wants(t.hands, "jump")` |
+| `began` | the actions begun since the step before: `began(t, "jump")` |
+| `did` | what was chosen in the buttons of `over` |
+| `step`, `screen` | how long the step is, in seconds, and the window |
+
+| for `draw` | |
+|---|---|
+| `Sight` | the game as it `was` and is `now`, and which `part` of the way between them to show |
+| `Stage` | what is on the card (`art`), the `speakers`, and the `detail` the player chose, for `effort_named` in [`render`](../render/README.md) |
+
+- **The menu** opens with escape, start, Android's back or its button, and the game stands
+  still meanwhile. It has how much detail, how large words are, how fast it goes, and
+  the loudness of each group of sounds that the settings name.
+- **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
+
+## Watch out for
+
+- **A name at the top of a file is worked out each time it is read.** What is made of a file, as
+  `read_book(embed "x.rules")`, belongs in the game, put there by `stand`.
+- **A step gets the game and gives it back**, so begin it with `edit m = before`.
+- A button of `over` that is pressed while no step is taken comes to the next one, and only once.
+
+[`examples/arena`](../../examples/arena) is a whole game on it, and [`docs/ENGINE.md`](../../docs/ENGINE.md) how
+all the parts belong together.

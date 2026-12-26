@@ -10,6 +10,9 @@ screen:
     width = 1100
     height = 700
     fills = false                  # true takes the whole screen
+    detail = "middle"              # or "simple", "full"; left out, the engine sees to it
+    size = 1.2                     # how large words and buttons are
+    meter = true                   # shows how fast it goes
 sound:
     loud = 0.8                     # everything
     groups = {"music": 0.5, "steps": 0.9}
