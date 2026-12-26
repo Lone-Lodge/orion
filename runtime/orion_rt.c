@@ -1026,7 +1026,8 @@ static const char *orion_file_read_live(const char *path) {
     FILE *fp = fopen(path, "rb");
     if (!fp) return orion_text_empty();
     /* A folder opens on Linux and says it is as long as a number can be. */
-    if (fgetc(fp) == EOF) { fclose(fp); return orion_text_empty(); }
+    char first;
+    if (fread(&first, 1, 1, fp) == 0) { fclose(fp); return orion_text_empty(); }
     fseek(fp, 0, SEEK_END);
     long long size = ftell(fp);
     fseek(fp, 0, SEEK_SET);
