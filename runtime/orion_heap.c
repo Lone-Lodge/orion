@@ -154,8 +154,12 @@ static void note_settle(int at) {
     heap_leave();
 }
 
+static int note_place(const heap_head *cell) {
+    return (int)(((uintptr_t)cell >> 4) * 2654435769u >> 16) & (OWN_NOTES - 1);
+}
+
 static void note_change(heap_head *cell, int change) {
-    int at = (int)(((uintptr_t)cell >> 4) * 2654435769u >> 16) & (OWN_NOTES - 1);
+    int at = note_place(cell);
     if (own_notes[at].cell != cell) {
         note_settle(at);
         own_notes[at].cell = cell;
@@ -1447,6 +1451,34 @@ long long orion_own_held(long long word) {
     return copy;
 }
 
+/* The turn of a parallel loop that alone can reach `cell`, held once and from before the loop,
+ * may write in it as in one that it made. */
+static void take_over(heap_head *cell) {
+    if (!cell || !from_before(cell) || __atomic_load_n(&cell->count, __ATOMIC_ACQUIRE) != 1) return;
+    int at = note_place(cell);
+    if (own_notes[at].cell == cell) {
+        if (own_notes[at].change) return;
+        own_notes[at].cell = NULL;
+    }
+    __atomic_store_n(&cell->far, heap_loop, __ATOMIC_RELAXED);
+}
+
+/* Item `at` of a list, to be changed and put back. It leaves the list if only that has it, and
+ * nobody holds it until who asks does. `alone`: no other can reach the item, as in a turn of a
+ * parallel loop that writes in its own place. */
+long long orion_item_take(void *at_list, long long at, long long alone) {
+    long long *list = (long long *)at_list;
+    if (list[0] < 0) return list_item(list, at);
+    long long word = list_item(list, at);
+    heap_head *head = head_of(list), *cell = value_at(word);
+    if (!cell || head->holds != HOLDS_ALL || !(alone || has_holders(head, 1))) return word;
+    if (alone) take_over(cell);
+    if (!has_holders(cell, 1)) return word;
+    list_write(list, at, 0);
+    count_down(cell);
+    return word;
+}
+
 /* The same where the asker keeps `word` as well. */
 long long orion_own_other(long long word) {
     long long copy = value_copy(word);
@@ -1461,6 +1493,7 @@ long long orion_field_move(long long record, long long at) {
     if (has_holders(value_at(record), 1)) {
         fields[at] = 0;
         field_mark(fields, at, 0);
+        take_over(value_at(word));
     } else orion_hold(word);
     return word;
 }
