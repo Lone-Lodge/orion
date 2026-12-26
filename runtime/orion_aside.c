@@ -621,10 +621,10 @@ long long aside_take(long long at) {
 #if defined(__wasm__)
 /* What the page calls: room for the words of a letter, a job done in a worker, which
  * answers with where its letter lies (its length comes first), and an answer that came. */
-__attribute__((export_name("aside_room"))) long long *aside_room(int count) { return (long long *)malloc((size_t)count * 8); }
+long long *aside_room(int count) { return (long long *)malloc((size_t)count * 8); }
 /* A sheet for a worker that has not got it: length and shape, or -1 if it comes as a letter,
  * how many words and where, and how many sheets there are in it and where their numbers are. */
-__attribute__((export_name("aside_sheet"))) const long long *aside_sheet(int number) {
+const long long *aside_sheet(int number) {
     static long long told[6];
     for (long long i = sheets.count - 1; i >= 0; i--) {
         const sheet *one = &sheets.all[i];
@@ -641,7 +641,7 @@ __attribute__((export_name("aside_sheet"))) const long long *aside_sheet(int num
     return NULL;
 }
 /* In a worker: a sheet comes, before the letter that has it, and goes when it is not used. */
-__attribute__((export_name("aside_sheet_came"))) void aside_sheet_came(int number, long long *words, int length, int shape) {
+void aside_sheet_came(int number, long long *words, int length, int shape) {
     long long value;
     aside_here = 1;
     if (length < 0) value = letter_read(words, NULL);
@@ -652,13 +652,13 @@ __attribute__((export_name("aside_sheet_came"))) void aside_sheet_came(int numbe
     free(words);
     sheet_put(number, number, value);
 }
-__attribute__((export_name("aside_forget"))) void aside_forget(int number) {
+void aside_forget(int number) {
     long long at = map_get(&sheets.by, number);
     if (at < 0) return;
     for (long long i = 0; i < sheets.count; i++) sheets.all[i].used = i != at;
     sheets_tidy(1, 0);
 }
-__attribute__((export_name("aside_work"))) long long *aside_work(long long *asked) {
+long long *aside_work(long long *asked) {
     aside_here = 1;
     letter answer = job_do(asked);
     free(asked);
@@ -667,12 +667,12 @@ __attribute__((export_name("aside_work"))) long long *aside_work(long long *aske
     answer.words[0] = answer.count;
     return answer.words;
 }
-__attribute__((export_name("aside_free"))) void aside_free(void *words) { free(words); }
+void aside_free(void *words) { free(words); }
 /* The worker did not manage it: it is done here, when somebody asks. */
-__attribute__((export_name("aside_lost"))) void aside_lost(int at, int turn) {
+void aside_lost(int at, int turn) {
     if (at < jobs_room && jobs[at].state == JOB_BEGUN && jobs[at].turn == turn) jobs[at].state = JOB_ASKED;
 }
-__attribute__((export_name("aside_came"))) void aside_came(int at, int turn, long long *words, int count) {
+void aside_came(int at, int turn, long long *words, int count) {
     /* It may have been done here meanwhile. */
     if (at >= jobs_room || jobs[at].state != JOB_BEGUN || jobs[at].turn != turn) {
         free(words);
