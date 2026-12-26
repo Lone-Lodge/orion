@@ -988,8 +988,9 @@ long long orion_ensure_at(long long c, const char *where) {
 /* file_read/file_write bodde som handskriven IR i emittern - flyttade
  * hit for att kunna spelas in/av (och for att C ar lattare att aga).
  * Beteendeidentiska: "rb"/"wb", "" vid oppningsfel, 1/0 fran write. */
+static FILE *file_to_read(const char *path);
 static const char *orion_file_read_live(const char *path) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = file_to_read(path);
     if (!fp) return orion_text_empty();
     fseek(fp, 0, SEEK_END);
     long long size = ftell(fp);
@@ -2011,8 +2012,7 @@ static long long load_slot(const char *path) {
     return at;
 }
 
-/* The bytes of a file in memory of C's own, or NULL when there is none. */
-static char *load_read(const char *path, long long *size) {
+static FILE *file_to_read(const char *path) {
     FILE *file = fopen(path, "rb");
 #if !defined(__wasm__)
     /* What `embed beside` names lies beside the program, wherever that was started. */
@@ -2026,6 +2026,12 @@ static char *load_read(const char *path, long long *size) {
         }
     }
 #endif
+    return file;
+}
+
+/* The bytes of a file in memory of C's own, or NULL when there is none. */
+static char *load_read(const char *path, long long *size) {
+    FILE *file = file_to_read(path);
     if (!file) return NULL;
     size_t used = 0, room = 0;
     char *bytes = NULL;
@@ -4109,7 +4115,7 @@ static FILE *orion_files[ORION_MAX_FILES];
 long long file_open(const char *path, long long mode) {
     if (!path) return -1;
     const char *m = (mode == 1) ? "wb" : (mode == 2) ? "ab" : "rb";
-    FILE *f = fopen(path, m);
+    FILE *f = mode == 1 || mode == 2 ? fopen(path, m) : file_to_read(path);
     if (!f) return -1;
     int at = 0;
     lock_take(&handle_lock);
@@ -4164,7 +4170,7 @@ long long file_close(long long h) {
 /* Bytes in a file without reading it - sizing a buffer, or just reporting. */
 long long file_bytes(const char *path) {
     if (!path) return -1;
-    FILE *f = fopen(path, "rb");
+    FILE *f = file_to_read(path);
     if (!f) return -1;
     fseek(f, 0, SEEK_END);
     long long n = (long long)ftell(f);
