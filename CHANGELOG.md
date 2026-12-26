@@ -660,6 +660,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
 - **Logs and stones in `oldwood` lie still.** They read the wind from memory that was lent for one picture, so they swayed
   with whatever lay there later, and a page could stop.
+- **Crowds in `throng` stand and walk calmly.** Who steps aside for a guest stays there instead of going to and fro, the last
+  bit to a spot goes round others and never through a wall, who does not get through waits, and nobody goes from the floor
+  to a spot outside it, straight through the houses.
+- **`now_does` in `extras`** goes over softly also when one changes one's mind half way.
+- **The people of `crowd` tell where they were** in the picture before, so they are not smeared when they walk.
+  `own_going` takes what has holes too, with `write_going`, and a pixel with holes is gone only where its fourth number is 0.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
