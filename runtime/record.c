@@ -281,6 +281,34 @@ static void pile_number(pile *p, double v, int decimals, int wide) {
 /* The oldest that is still in a ring, and was not written over while it was read. */
 static unsigned long long ring_begin(const ring *r) { return r->count > RING - 1024 ? r->count - (RING - 1024) : 0; }
 
+/* A line for each layer that has said something or been told how much to say: name, tab, level. */
+static char *text_answer(const char *text);
+const char *rec_layers(void) {
+    static pile p;
+    char names[96][32];
+    int count = 0;
+    p.count = 0;
+    pile_say(&p, "");
+    lock_take(&record_lock);
+    layers_begin();
+    for (long long i = -layer_count; i < (said_count < LINES ? said_count : LINES) && count < 96; i++) {
+        char *name = names[count];
+        int at = 0, most;
+        if (i < 0) snprintf(name, sizeof names[0], "%s", layers[i + layer_count].name);
+        else layer_of(said_lines[i].place, name, sizeof names[0]);
+        while (strcmp(names[at], name)) at++;
+        if (at < count) continue;
+        most = most_of(name);
+        count++;
+        pile_say(&p, name);
+        pile_say(&p, "\t");
+        pile_say(&p, most < 0 ? "off" : level_words[most]);
+        pile_say(&p, "\n");
+    }
+    lock_give(&record_lock);
+    return text_answer(p.all);
+}
+
 /* ---- As text: what costs the most first ---- */
 typedef struct { int name, parent, first, next; double all, longest; long long calls; } span;
 typedef struct { span *all; int count, room; } spans;

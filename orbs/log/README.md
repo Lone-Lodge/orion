@@ -16,8 +16,8 @@ measure "find paths":
 | says | `log_error` `log_warn` `log_info` `log_debug`, and `log_answer` for what a tool was asked for |
 | counts | `log_number` |
 | measures | `measure "name":`, a word of the language |
-| how much is shown | `log_level` |
-| the recording | `log_record` `log_is_recording` `log_recorded` `log_save` `log_turn` |
+| how much is shown | `log_level` `log_layers` |
+| the recording | `log_record` `log_is_recording` `log_recorded` `log_measured` `log_save` `log_turn` |
 
 ## Two kinds of layers
 
