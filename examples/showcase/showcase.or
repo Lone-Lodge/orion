@@ -1,8 +1,8 @@
 # Orion Showcase - what the engine can do, a room for each part of it. One walks from stand to stand, pulls a slider,
 # reads what a stand costs on this machine, and opens the text behind it and changes it.
 #
-#   orbit run showcase.or                 in a window: W A S D go, drag to look, 1 to 6 to a stand
-#   orbit run showcase.or -- still 1280 720 0,3 out    pictures out0.png and out3.png: 1 to 6 is a stand, 0 the room
+#   orbit run showcase.or                 in a window: W A S D go, drag to look, 1 to 9 to a stand
+#   orbit run showcase.or -- still 1280 720 0,3 out    pictures out0.png and out3.png: 1 to 10 is a stand, 0 the first room
 #   orbit run showcase.or -- check        pulls every slider and changes a line, without a window
 #   orbit web showcase.or                 for a page
 #   orbit package showcase.or android     for a phone
@@ -11,7 +11,6 @@
 # scene, what a slider does in stands.or, and what materials are made of in recipes.or.
 
 use engine
-use forms
 use gpu
 use material (Materials, remake)
 use math
@@ -38,7 +37,8 @@ type Trial: stand: number, turns: number, with_it: number, without: number
 type Wish: to_stand(number), read, shut, measure, line(number)
 
 stand_text = embed "scenes/stand.scene"
-room_text = embed "scenes/materials.scene"
+materials_text = embed "scenes/materials.scene"
+light_text = embed "scenes/light.scene"
 
 tick = 1 / 60
 
@@ -51,7 +51,7 @@ define main():
             settings: embed "game.config" as Settings,
             scene: embed "scenes/materials.scene" as Scene<Has<Mine> >,
             file: "scenes/materials.scene",
-            actions: loop i in 0 until 6: collect action("stand {i}", ["{i + 1}"], ""),
+            actions: loop i in 0 until 9: collect action("stand {i}", ["{i + 1}"], ""),
             keeps: "",
             theme: night(),
             says: swedish(),
@@ -64,13 +64,21 @@ define plugs() -> list of Plug<Visit, Art, Wish>:
     [Plug{..plug("choosing", choosing), over: words_over}, plug("pulling", pulling), Plug{..plug("walking", walking), draw: draw_room}]
 
 define new_visit() -> Visit:
-    Visit{room: new_things(), at: vec3(0, 1.65, 12), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, measures: 0, lines: split(room_text, "\n"), fault: ""}
+    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, measures: 0, lines: split("{materials_text}\n{light_text}", "\n"), fault: ""}
 
 define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
     edit v = before
-    stand_things(edit v.room, scene)
+    stand_things(edit v.room, with_light(scene))
     loop id in stands_of(v.room): slide_to(edit v.room, id, slid(v.room, id))
     v
+
+# The rooms are one world, so that one sees from one into the next, and a file each. `start_game` reads the first
+# from its file while one plays, and the other is put to it here.
+define with_light(scene: Scene<Has<Mine> >) -> Scene<Has<Mine> >:
+    if any(scene.things, (it: Thing<Has<Mine> >) -> truth: it.path is "light"): return scene
+    more = embed "scenes/light.scene" as Scene<Has<Mine> >
+    n = length(scene.things)
+    Scene{things: scene.things + (loop it in more.things: collect Thing{..it, under: if it.under < 0 then -1 else it.under + n})}
 
 # --- What one does ---
 
@@ -132,7 +140,7 @@ define pulling(before: Visit, t: Turn<Wish>) -> Visit:
     if pressed(s, "mouse_left"):
         loop i, id in all:
             if distance(place_in(v.room, id).at, v.at) < 11:
-                choose along_slider(v.room, id, eye.from, ahead, 0.22):
+                choose along_slider(v.room, id, eye.from, ahead, 0.16):
                     some(_x) then:
                         v.pulls = i
                     none then _ = 0
@@ -156,16 +164,21 @@ define walking(before: Visit, t: Turn<Wish>) -> Visit:
         if magnitude2(go) > 0.05:
             v.goal = -1
             speed = (if t.hands.fast then 5.5 else 3) * t.step
-            v.at = add(v.at, vec3((go.x * cos(v.turned) + go.y * sin(v.turned)) * speed, 0, (go.x * sin(v.turned) - go.y * cos(v.turned)) * speed))
+            v.at = walked(v.room, v.at, add(v.at, vec3((go.x * cos(v.turned) + go.y * sin(v.turned)) * speed, 0, (go.x * sin(v.turned) - go.y * cos(v.turned)) * speed)))
         else if magnitude2(t.hands.look) > 0.002: v.goal = -1
     if v.goal >= 0 and v.goal < length(all):
-        to = before_stand(v.room, all[v.goal], t.screen.width / max(t.screen.height, 1))
-        look = sub(add(place_in(v.room, all[v.goal]).at, vec3(0, 1.12, 0)), to)
-        part = 1 - pow(0.03, t.step)
-        v.at = mix(v.at, to, part)
-        v.turned += nearest_turn(atan2(look.x, 0 - look.z) - v.turned) * part
-        v.tilt += (atan2(look.y, sqrt(look.x * look.x + look.z * look.z)) - v.tilt) * part
-    v.at = vec3(clamp(v.at.x, -7.9, 7.9), 1.65, clamp(v.at.z, -12.6, 12.8))
+        there = before_stand(v.room, all[v.goal], t.screen.width / max(t.screen.height, 1))
+        to = next_on_way(v.at, there)
+        left = distance(to, v.at)
+        # Slower only where one stays.
+        v.at = mix(v.at, to, min(1, (if to is there then min(left * 3, 7) else 7) * t.step / max(left, 0.001)))
+        look = sub(if to is there then add(place_in(v.room, all[v.goal]).at, vec3(0, 1.12, 0)) else vec3(to.x, eye_high, to.z), v.at)
+        if left > 0.05:
+            part = 1 - pow(0.03, t.step)
+            v.turned += nearest_turn(atan2(look.x, 0 - look.z) - v.turned) * part
+            v.tilt += (atan2(look.y, sqrt(look.x * look.x + look.z * look.z)) - v.tilt) * part
+    v.at = vec3(v.at.x, eye_high, v.at.z)
+    v = lit_for(v)
     v.near = -1
     edit best: f32 = 7.5
     loop i, id in all:
@@ -176,6 +189,20 @@ define walking(before: Visit, t: Turn<Wish>) -> Visit:
         if far < best:
             best = far
             v.near = i
+    v
+
+# The day is as strong as the room one is in says, and goes over from one to the other on the way through the dark.
+define lit_for(before: Visit) -> Visit:
+    edit v = before
+    part = round(clamp((-13.5 - v.at.z) / 5.5, 0, 1) * 16) / 16
+    choose thing_named(v.room, "materials.air"):
+        some(id) then:
+            it = has_now(v.room, id)
+            choose it.sky:
+                some(sky) then:
+                    change_thing(edit v.room, id, Has{..it, sky: some(Sky{..sky, bright: some(1 - 0.7 * part)})})
+                none then _ = 0
+        none then _ = 0
     v
 
 define nearest_turn(x: f32) -> f32: x - floor(x / 6.2831853 + 0.5) * 6.2831853
@@ -203,14 +230,15 @@ define hundredths(x: number) -> text:
 
 # The lines of the stand in the scene, each to be written in.
 define lines_shown(v: Visit, stand: Id) -> list of Part<Wish>:
-    name = "stand {path_of(v.room.placed, stand)}:"
-    edit out: list of Part<Wish> = [small(words("Så här ser montern ut i scenes/materials.scene. Ändra en rad, så ändras rummet."))]
+    path = split(path_of(v.room.placed, stand), ".")
+    name = "    stand {path[length(path) - 1]}:"
+    edit out: list of Part<Wish> = [small(words("Så här ser montern ut i sin .scene. Ändra en rad, så ändras rummet."))]
     if v.fault is not "": out = append(out, toned(words(v.fault), bad_tint))
     edit inside = false
     loop i, l in v.lines:
         if l is name: inside = true
-        else if inside and l is not "" and not starts_with(l, " "): inside = false
-        if inside and trim(l) is not "": out = append(out, row([gap(length(indent_of(l)) * 4 + 1), grow(field("", trim(l), line(i), most: 160))], gap: 0))
+        else if inside and l is not "" and length(indent_of(l)) <= 4: inside = false
+        if inside and trim(l) is not "": out = append(out, row([gap((length(indent_of(l)) - 4) * 4 + 1), grow(field("", trim(l), line(i), most: 160))], gap: 0))
     out
 
 # --- What one sees ---
@@ -220,7 +248,7 @@ define prepare(s: Screen) -> Art:
     cloth = keep_data([Wear{age: 0.4}])
     never = keep_data([Wear{age: 0.4}])
     side = if min(s.width, s.height) / s.scale < 600 then 512 else 1024
-    Art{shown: new_shown(materials: all_materials(metal, cloth, never), models: {"backdrop": backdrop(), "frame": frame()}, side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}}
+    Art{shown: new_shown(materials: all_materials(metal, cloth, never), side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}}
 
 define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
     edit art = stage.art
@@ -290,7 +318,7 @@ define still():
     loop one_stand in split(arguments[4], ","):
         edit v = stand_room(new_visit(), embed "scenes/materials.scene" as Scene<Has<Mine> >)
         v.goal = (one_stand as number) - 1
-        loop _i in 0 until 400: v = run_plugs(plugs(), v, turn)
+        loop _i in 0 until 900: v = run_plugs(plugs(), v, turn)
         see_anew(edit stage.art.shown.render)
         loop i in 0 until (if length(arguments) > 7 then arguments[7] as number else 24): stage = draw_room(Sight{was: v, now: v, part: 1, screen: Screen{..s, time: i * tick}}, stage)
         require file_write("{arguments[5]}{one_stand}.png", png_of(wide, high, screen_pixels())) is 1
@@ -301,12 +329,12 @@ define check():
     idle = Turn{hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], step: tick, screen: blank(1280, 720)}
     loop i, id in stands_of(v.room):
         v = run_plugs(plugs(), v, Turn{..idle, began: ["stand {i}"]})
-        loop _k in 0 until 300: v = run_plugs(plugs(), v, idle)
+        loop _k in 0 until 700: v = run_plugs(plugs(), v, idle)
         require v.near is i
         spot = place_in(v.room, slider_of(v.room, id))
         on = (x: f32) -> Screen: at_mouse(eye_now(v, idle.screen), idle.screen, add(spot.at, turn(spot.turned, vec3(x, 0, 0))))
-        first = on((slid(v.room, id) - 0.5) * 3.1)
-        last = on(0.4 * 3.1)
+        first = on((slid(v.room, id) - 0.5) * 1.9)
+        last = on(0.4 * 1.9)
         v = run_plugs(plugs(), v, Turn{..idle, screen: Screen{..first, down: ["mouse_left"], events: [Event{what: "mouse_down", key: "mouse_left", x: first.mouse_x, y: first.mouse_y}]}})
         require v.pulls is i
         v = run_plugs(plugs(), v, Turn{..idle, screen: Screen{..last, down: ["mouse_left"]}})
@@ -314,9 +342,20 @@ define check():
         v = run_plugs(plugs(), v, Turn{..idle, screen: last})
         require v.pulls is -1
         print_line("{stand_named(v.room, id).number}: the slider is at {hundredths(slid(v.room, id))}")
+    # Walls hold: straight ahead from the door one comes to the wall with the stars, and beside it into the next room.
+    edit w = run_plugs(plugs(), stand_room(new_visit(), embed "scenes/materials.scene" as Scene<Has<Mine> >), idle)
+    ahead = Turn{..idle, hands: Steer{..idle.hands, go: vec2(0, 1)}}
+    loop _k in 0 until 900: w = run_plugs(plugs(), w, ahead)
+    require w.at.z > -13.3 and w.at.z < -13
+    loop _k in 0 until 200: w = run_plugs(plugs(), w, Turn{..idle, hands: Steer{..idle.hands, go: vec2(1, 0)}})
+    loop _k in 0 until 200: w = run_plugs(plugs(), w, ahead)
+    loop _k in 0 until 148: w = run_plugs(plugs(), w, Turn{..idle, hands: Steer{..idle.hands, go: vec2(-1, 0)}})
+    loop _k in 0 until 200: w = run_plugs(plugs(), w, ahead)
+    print_line("walked to {hundredths(0 - w.at.z)} m from the middle of the first room")
+    require w.at.z < -20
     # A line that is wrong says so and changes nothing, and one that is right changes the room.
     many = length(v.lines)
-    n = position_of(v.lines, "        coat = (rough: 0.04, metal: 0)")
+    n = position_of(v.lines, "            coat = (rough: 0.04, metal: 0)")
     wrong = run_plugs(plugs(), v, Turn{..idle, did: [Did{what: line(n), name: "", value: 0, on: false, pick: 0, written: "coat = (rouh: 1)", carried: [], place: vec2(0, 0)}]})
     require wrong.fault is not "" and wrong.room.changed is v.room.changed
     print_line(wrong.fault)
