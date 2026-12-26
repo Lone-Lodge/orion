@@ -10,7 +10,7 @@ cd "$work" || exit 1
 fail=0
 wrong() { echo "  FAIL  $1"; fail=1; }
 
-"$ORBIT" build "$ROOT/tools/launcher/launcher.or" -o "$work/launcher.exe" > launcher.txt 2>&1 & launcher=$!
+"$ORBIT" build "$ROOT/tools/launcher/launcher.or" > launcher.txt 2>&1 & launcher=$!
 
 cat > boat.or <<'END'
 use play
@@ -84,5 +84,6 @@ for _i in $(seq 50); do kill -0 "$orbit" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$orbit" 2>/dev/null && wrong "it goes on when nobody wants the page"
 
 wait "$launcher" || { cat launcher.txt; wrong "the launcher does not build"; }
+rm -f "$ROOT/tools/launcher/launcher" "$ROOT/tools/launcher/launcher.exe"
 [ "$fail" = 0 ] && echo "  phone: the page is served, kept to who has its address, follows the code and ends"
 exit "$fail"
