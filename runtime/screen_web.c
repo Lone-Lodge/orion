@@ -23,6 +23,17 @@ int PAGE(event_text_bytes)(void);
 void PAGE(window_copy)(const char *text, int n);
 void PAGE(window_field)(int x, int y, int width, int height);
 void PAGE(window_writes)(int yes);
+int PAGE(pads_fresh)(void);
+int PAGE(pads_read)(double *numbers);
+int PAGE(pads_by)(void);
+int PAGE(pads_ask)(void);
+double PAGE(pads_ms)(void);
+void PAGE(pads_turns)(int on);
+int PAGE(pad_far)(int index);
+int PAGE(pad_report)(int index, unsigned char *out, int room);
+void PAGE(pad_write)(int index, const unsigned char *report, const unsigned char *loose, int n);
+void PAGE(pad_shake)(int index, double deep, double fine, double left, double right);
+void PAGE(phone_shake)(double strength, int ms);
 int PAGE(card_open)(int with_window, int width, int height);
 int PAGE(card_says)(char *out, int room);
 int PAGE(card_name)(char *out, int room);
@@ -99,7 +110,69 @@ i64 wnd_run(void *turn) {
     page_window_run();
     return 0;
 }
-void orion_screen_turn(void) { orion_call_turn(turn_kept, 0); }
+/* What the pads are to do next, set when a program has told one to do something. */
+static void (*pads_turn)(void);
+void orion_screen_turn(void) {
+    if (pads_turn) pads_turn();
+    orion_call_turn(turn_kept, 0);
+}
+
+/* ---- The pads: the page tells how they are, and carries out what pads.h makes of it ---- */
+enum { BY_PAD, BY_FINGER, BY_KEYS };
+static int used_by;
+#include "pads.h"
+
+static void pads_lock(void) {
+    double numbers[PADS * 10];
+    unsigned char said[80];
+    used_by = page_pads_by();
+    if (!page_pads_fresh()) return;
+    int n = page_pads_read(numbers), there[PADS] = {0};
+    for (int k = 0; k < n; k++) {
+        const double *p = numbers + k * 10;
+        int i = (int)p[0], kind = (int)p[1], bytes = page_pad_report(i, said, sizeof said);
+        pad_now is = {.kind = kind, .can = (int)p[2], .battery = -1, .down = (unsigned)p[3], .stick = {p[4], p[5], p[6], p[7]}, .pull = {p[8], p[9]}};
+        sticks_down(&is);
+        there[i] = 1;
+        if (bytes) {
+            pads[i].wireless = page_pad_far(i);
+            pad_reads(&is, kind, pads[i].wireless, said, bytes);
+        }
+        pad_said(i, &is, 0);
+    }
+    for (int i = 0; i < PADS; i++) if (!there[i] && pads[i].now.kind) pad_gone(i);
+    used_by = page_pads_by();
+}
+static void pads_unlock(void) {}
+static double pads_ms(void) { return page_pads_ms(); }
+static void phone_shakes(double strength, int ms) { page_phone_shake(strength, ms); }
+
+static void pads_send(void) {
+    static double sent[PADS];
+    pads_lock();
+    for (int i = 0; i < PADS; i++) {
+        pad_do what;
+        double until, now = pads_ms();
+        int raw = pads[i].now.can & CAN_LIGHT, news = pad_has_news(&pads[i], now, &what, &until);
+        /* A browser lets it shake for five seconds at most. */
+        if (!news && !(until && !raw && now - sent[i] > 4500)) continue;
+        sent[i] = now;
+        if (raw) {
+            unsigned char out[78], loose[78];
+            int n = pad_writes(&what, pads[i].now.kind, pads[i].wireless, pads[i].turn_no, out);
+            what.deep = what.fine = 0;
+            for (int side = 0; side < 2; side++) push_bytes(what.push[side], PUSH_LOOSE, 0, 0, 0, 0);
+            pad_writes(&what, pads[i].now.kind, pads[i].wireless, 0, loose);
+            page_pad_write(i, out, loose, n);
+        } else page_pad_shake(i, what.deep / 255.0, what.fine / 255.0, what.left / 255.0, what.right / 255.0);
+    }
+}
+static void pads_wake(void) {
+    pads_turn = pads_send;
+    pads_send();
+}
+i64 wnd_tell_turning(i64 on) { page_pads_turns(on != 0); return 0; }
+i64 wnd_pads_ask(void) { return page_pads_ask(); }
 
 /* ---- The card ---- */
 i64 gpu_open(i64 with_window, i64 w, i64 h) { return page_card_open((int)with_window, (int)w, (int)h); }

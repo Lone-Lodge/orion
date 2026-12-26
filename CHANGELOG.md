@@ -14,6 +14,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `ui.mirrored` turns whole menus around. `add_letters` gives menus fonts to look in when the first one lacks a letter,
   and Chinese and Japanese are broken where they may be. `tools/font_for.py` makes a font with just the letters a game uses.
 - **A film in another language** - `with_lines` in `film` changes the words and their lengths in the middle of a line.
+- **`grip` orb** - what the hands feel: `shake`, `glow` and `push_back` for DualSense, DualShock, Xbox pads and telephones, each
+  doing what it can. Also the touch pad, how a pad is turned, its battery, and what its buttons are called.
+  `examples/grip` is a pad to try it all on.
+- **`window`** reads pads on Linux and Mac too, and DualSense and DualShock as they are on Windows. Fingers on a Windows screen
+  come one by one. `turn` tells how a pad or a telephone is turned, and `steer` aims with it.
 - **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
   than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
   anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.
