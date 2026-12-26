@@ -1340,10 +1340,13 @@ const orionMeter = {
 //   numbers/<visit>   the machine, and a row for each ten seconds; `now` has each pass of the card
 //   asks/now          { seq, list: [{ what }, ...] }, written by who wants to know more, `seq` a new one each time
 //   answers/<seq>-<visit>   what came of it, one for each in the list
-//   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`
+//   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`, and the
+//                           table of each comparison made in the program, as `compared <dial>`
 // `what` is `record` (what the program measures, counts and says for `seconds`), `watch` (a row for each second, `seconds` long), `measure` (the short round of
 // "Measure all"), `whole` (the long one), `picture` (what the canvas shows, `wide` pixels),
-// `text` (all as text, by function with --times), or `call` (one of the page's own functions,
+// `text` (all as text, by function with --times), `dials` (what can be turned in the program), `dial`
+// (`layer`, `name`, `to`: turns one), `compare` (`layer`, `name`: measures each value of it in turns,
+// where the program has the orb `palette`), or `call` (one of the page's own functions,
 // `name` with `given`, so that two ways of drawing can be compared).
 const orionSends = {
   db: null, visit: '', first: null, rows: [], exports: null, looks: null,
@@ -1361,6 +1364,7 @@ const orionSends = {
       for (;;) {
         while (this.busy) await this.wait(500);
         await this.row(meter);
+        await this.compared();
         await this.db.doc(`numbers/${this.visit}`).set({ ...this.first, at: Date.now(), rows: this.rows, now: { passes: meter.card.clock.spread(), text: meter.words.textContent } });
         await this.wait(8000);
       }
@@ -1426,8 +1430,41 @@ const orionSends = {
     }
     if (one.what === 'picture') return { picture: await new Promise((done, fail) => { this.looks = { wide: one.wide || 960, done, fail }; }) };
     if (one.what === 'text') return { text: meter.text() };
+    if (one.what === 'dials') return { dials: this.dials() };
+    if (one.what === 'dial') {
+      this.named(one);
+      return { turned: this.exports.orion_page_turn(one.to) === 1, dials: this.dials() };
+    }
+    if (one.what === 'compare') {
+      const before = this.said('orion_page_compared');
+      this.named(one);
+      if (!this.exports.orion_page_compare()) return { fault: `there is no dial ${one.name}` };
+      for (let i = 0; i < 600; i++) {
+        await this.wait(500);
+        const text = this.said('orion_page_compared');
+        if (text !== before) return { text };
+      }
+      return { fault: 'nothing in the program compares: it needs the orb `palette`' };
+    }
     if (one.what === 'call') return { gave: String(await this.exports[one.name](...(one.given || []))) };
     return { fault: `nobody knows what ${one.what} is` };
+  },
+  dials() {
+    return this.said('orion_page_dials').split('\n').filter(Boolean).map((line) => {
+      const [kind, now, first, least, most, layer, name, choices] = line.split('\t');
+      return { kind: ['number', 'switch', 'choice', 'press'][kind], layer, name, now: Number(now), first: Number(first), least: Number(least), most: Number(most), ...(choices ? { choices: choices.split('|') } : {}) };
+    });
+  },
+  // Which dial is meant, for the call after it.
+  named({ layer = '', name }) {
+    const text = new TextEncoder().encode(`${layer}\t${name}`).slice(0, 255), at = this.exports.orion_page_dial();
+    new Uint8Array(this.exports.memory.buffer).set([...text, 0], at);
+  },
+  // Somebody has compared something in the program itself.
+  async compared() {
+    const text = this.said('orion_page_compared');
+    if (text && text !== this.table) await this.tell(`compared ${text.split(',')[0].replace(/[^\w -]/g, '')}`, text);
+    this.table = text;
   },
   // A text that the program's own C gives.
   said(name) {
