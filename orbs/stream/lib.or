@@ -45,7 +45,8 @@ type StreamMaking: id: number, step: number, reading: JpgReading, rows: list of 
 # A list on its way to the card: its bytes, and how many words of them are there.
 type StreamLaying: id: number, step: number, bytes: text, words: Given, laid: number
 
-public type Stream: room: number, things: list of StreamThing, files: Assets, making: maybe StreamMaking, laying: maybe StreamLaying, presses: table of PixelPress, halve: Work, way: text, last_ms: f64
+# `broken` tells of files that came and could not be read.
+public type Stream: room: number, things: list of StreamThing, files: Assets, making: maybe StreamMaking, laying: maybe StreamLaying, presses: table of PixelPress, halve: Work, way: text, last_ms: f64, broken: list of text
 
 # How many files it asks for at a time.
 at_once = 6
@@ -60,7 +61,7 @@ public define new_stream(megabytes: number, way: text = "") -> Stream:
 # no example: changes what it is given - proven by `test_what_is_near_comes_first`
 public define hold_at_most(edit s: Stream, megabytes: f32): s.room = to_whole(megabytes * 1048576)
 
-define empty_stream(room: number, halve: Work) -> Stream: Stream{room: room, things: [], files: new_assets(), making: none, laying: none, presses: {}, halve: halve, way: "", last_ms: 0}
+define empty_stream(room: number, halve: Work) -> Stream: Stream{room: room, things: [], files: new_assets(), making: none, laying: none, presses: {}, halve: halve, way: "", last_ms: 0, broken: []}
 
 # A picture that is here at once as `first`, the bytes of a small .jpg from `embed`, and sharper when it is
 # seen from near. Each one of `later` is a .jpg two, four, eight or more times as wide and as high as the one before,
@@ -261,6 +262,12 @@ define go_back(edit s: Stream, id: number, edit out: list of StreamCame):
 
 define is_bytes(t: StreamThing) -> truth: t.what is "" or t.what is "list"
 
+# A file that came broken over the net does not end a game: the thing stays as it is, and is not asked to be finer again.
+define give_up(edit s: Stream, id: number, why: text):
+    s.broken = append(s.broken, why)
+    t = s.things[id]
+    s.things[id] = StreamThing{..t, steps: part(t.steps, 0, t.coming), coming: -1}
+
 # --- Lists ---
 
 # How many words are laid on the card at a time.
@@ -290,7 +297,9 @@ define lay_on(edit s: Stream, edit out: list of StreamCame) -> truth:
             if not is_waiting(s.files, path):
                 bytes = take_asset(edit s.files, path)
                 many = bytes_count(bytes)
-                if many is 0 or many % 4 is not 0: _ = stop_with("`{path}` is {many} bytes: a list is some whole words of four")
+                if many is 0 or many % 4 is not 0:
+                    give_up(edit s, i, "`{path}` is {many} bytes: a list is some whole words of four")
+                    return true
                 s.laying = some(StreamLaying{id: i, step: t.coming, bytes: bytes, words: keep_room([0 as u32], many // 4), laid: 0})
                 return true
     false
@@ -317,7 +326,7 @@ define make_on(edit s: Stream) -> truth:
                 return true
             if not is_waiting(s.files, path):
                 choose open_jpg(take_asset(edit s.files, path)):
-                    error(why) then _ = stop_with("`{path}` cannot be read: {why}")
+                    error(why) then give_up(edit s, i, "`{path}` cannot be read: {why}")
                     ok(r) then:
                         times = r.width // t.wide
                         if r.width is not times * t.wide or r.height is not times * t.high or not has([2, 4, 8, 16, 32], times):
@@ -474,6 +483,12 @@ define test_what_is_near_comes_first():
     hold_at_most(edit s, 0.00001)
     _ = wait_for(edit s, [0, 50])
     require stream_bytes(s) is 10
+
+define test_a_file_that_came_broken_is_left_alone():
+    edit s = empty_stream(100, no_work())
+    _ = add_list(edit s, [finer("", 10, 5), test_step("abcde", 60)])
+    require length(wait_for(edit s, [50])) is 0 and stream_left(s) is 0 and stream_bytes(s) is 5
+    require length(s.broken) is 1 and contains(s.broken[0], "is 5 bytes")
 
 define test_a_file_that_is_not_there_is_left_alone():
     edit s = empty_stream(100, no_work())
