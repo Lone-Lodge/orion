@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **`vfx` takes effects as text** - parts, blows and lamps in a few words each, changed with `learn` while they go on. A mote
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
-  lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
+  lie in one list that the card moves by itself, up to a million. `new_vfx(plain: true)` is the light form without air.
   `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
 - **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
   a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
@@ -570,6 +570,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Effects start on telephones** - the shader that moved every mote was more than a phone's driver takes; it is four short ones.
+- **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
