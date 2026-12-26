@@ -11,6 +11,7 @@
 # guess, that everybody goes on as they did; where the guess was wrong the world is
 # turned back to there and the steps are taken again. See README.md.
 
+use encoding (hmac_sha256)
 use wire (Wire, Letter, wire_take, wire_send)
 
 # What one player does in a step. `was` is what the hand did in the step before, so what
@@ -32,18 +33,20 @@ type PlayersMark: marked_step: number, mark: number
 # before each step from `kept_from` up to `turn`. Of row number i, for the step
 # `row_from` + i, `here` says who is in the game, `heard` whose hand is known, and `hands`
 # holds a hand for each of the `most` seats, a guessed one where it is not known.
-public type Together given game, hand: now: game, turn: number, seat: number, is_in: truth, is_over: truth, why: text, round_ms: number, rewound: number, strayed: number, delay: number, patience: number, most_ahead: number, mail_every: number, part_bytes: number, parts_a_mail: number, is_host: truth, plays: truth, most: number, title: number, idle: hand, settled: number, kept_from: number, kept: list of game, row_from: number, here: list of u32, heard: list of u32, hands: list of hand, wrong_from: number, owed: number, said_to: number, speaks: truth, host_turn: number, way: number, shake: number, clock_ms: number, silent: number, turns: number, asked_ms: number, secret: number, host_seen: number, last_stamp: number, stamp_age: number, world_step: number, parts: list of text, got: number, peers: list of PlayersPeer, marks: list of PlayersMark, out: list of Letter
+public type Together given game, hand: now: game, turn: number, seat: number, is_in: truth, is_over: truth, why: text, round_ms: number, rewound: number, strayed: number, delay: number, patience: number, most_ahead: number, mail_every: number, part_bytes: number, parts_a_mail: number, is_host: truth, plays: truth, most: number, title: number, idle: hand, settled: number, kept_from: number, kept: list of game, row_from: number, here: list of u32, heard: list of u32, hands: list of hand, wrong_from: number, owed: number, said_to: number, speaks: truth, host_turn: number, way: number, shake: number, clock_ms: number, silent: number, turns: number, asked_ms: number, secret: number, proof: number, host_seen: number, last_stamp: number, stamp_age: number, world_step: number, parts: list of text, got: number, peers: list of PlayersPeer, marks: list of PlayersMark, out: list of Letter
 
 # All that is ever sent. `stamp` is the sender's clock and `echo` the other's, as it
 # would be now, which gives the time there and back. A hand that is as in the row before
-# is not in `hands`: `fresh` says which are.
-type PlayersMail given hand: what: u8, title: u32, secret: number, seat: i32, turn: u32, stamp: u32, echo: u32, seen_to: u32, settled: u32, first_row: u32, here: list of u32, heard: list of u32, fresh: list of u32, hands: list of hand, marked_step: u32, mark: number, world_step: u32, part_at: u32, part_count: u32, bytes: text
+# is not in `hands`: `fresh` says which are. `proof` is what the host has told only whoever
+# is at the place a letter comes from.
+type PlayersMail given hand: what: u8, title: u32, secret: number, proof: number, seat: i32, turn: u32, stamp: u32, echo: u32, seen_to: u32, settled: u32, first_row: u32, here: list of u32, heard: list of u32, fresh: list of u32, hands: list of hand, marked_step: u32, mark: number, world_step: u32, part_at: u32, part_count: u32, bytes: text
 
 mail_ask = 1
 mail_world = 2
 mail_rows = 3
 mail_bye = 4
 mail_no = 5
+mail_prove = 6
 
 steps_a_second = 60
 mark_every = 120
@@ -51,6 +54,7 @@ rows_kept = 600
 rows_a_mail = 48
 silent_too_long = 5
 nowhere_wrong = 1000000000000
+most_parts = 65536
 all_seats = 4294967295
 
 # --- To begin and to end ---
@@ -58,7 +62,7 @@ all_seats = 4294967295
 # A game that others can join. `title` names the game and its version: who has another
 # is told so. `idle` is a hand that does nothing. With `plays: false` it only hosts.
 # no example: says its types where it is made - proven by test_everybody_has_the_same_world
-public define host_game given game, hand (title: text, world: game, idle: hand, most = 8, plays = true) -> Together<game, hand>:
+public define host_game given game, hand (title: text, world: game, idle: hand, most = 8, plays = true) -> Together<game, hand> uses random:
     require most > 0 and most <= 32
     edit t = new_together(title, world, idle, most)
     t.is_host = true
@@ -66,20 +70,27 @@ public define host_game given game, hand (title: text, world: game, idle: hand, 
     t.speaks = true
     t.plays = plays
     t.seat = if plays then 0 else -1
+    t.secret = fresh_secret()
     t
 
 # A game somebody else hosts. `world` is what is seen until theirs has come.
 # no example: says its types where it is made - proven by test_everybody_has_the_same_world
 public define join_game given game, hand (title: text, world: game, idle: hand) -> Together<game, hand> uses random:
-    edit secret = 0
-    loop b in secure_bytes(7): secret = secret * 256 + b
     edit t = new_together(title, world, idle, 1)
-    t.secret = secret + 1
+    t.secret = fresh_secret()
     t
+
+# Seven bytes, and never 0.
+define fresh_secret() -> number uses random: number_of_bytes(secure_bytes(7)) + 1
+
+define number_of_bytes(bytes: list of number) -> number:
+    edit n = 0
+    loop b in bytes: n = n * 256 + b
+    n
 
 # The step before the first one is a row where nobody is, so there is always one before.
 define new_together given game, hand (title: text, world: game, idle: hand, most: number) -> Together<game, hand>:
-    Together{now: world, turn: 1, seat: -1, is_in: false, is_over: false, why: "", round_ms: 0, rewound: 0, strayed: 0, delay: 2, patience: 12, most_ahead: 32, mail_every: 1, part_bytes: 1000, parts_a_mail: 8, is_host: false, plays: true, most: most, title: number_of(title), idle: idle, settled: 1, kept_from: 1, kept: [], row_from: 0, here: [0], heard: [all_seats], hands: loop _i in 0 until most: collect idle, wrong_from: nowhere_wrong, owed: 0, said_to: 1, speaks: false, host_turn: 0, way: 0, shake: 0, clock_ms: 1, silent: 0, turns: 0, asked_ms: -1000, secret: 0, host_seen: 0, last_stamp: 0, stamp_age: 0, world_step: 0, parts: [], got: 0, peers: [], marks: [], out: []}
+    Together{now: world, turn: 1, seat: -1, is_in: false, is_over: false, why: "", round_ms: 0, rewound: 0, strayed: 0, delay: 2, patience: 12, most_ahead: 32, mail_every: 1, part_bytes: 1000, parts_a_mail: 8, is_host: false, plays: true, most: most, title: number_of(title), idle: idle, settled: 1, kept_from: 1, kept: [], row_from: 0, here: [0], heard: [all_seats], hands: loop _i in 0 until most: collect idle, wrong_from: nowhere_wrong, owed: 0, said_to: 1, speaks: false, host_turn: 0, way: 0, shake: 0, clock_ms: 1, silent: 0, turns: 0, asked_ms: -1000, secret: 0, proof: 0, host_seen: 0, last_stamp: 0, stamp_age: 0, world_step: 0, parts: [], got: 0, peers: [], marks: [], out: []}
 
 define number_of(t: text) -> number:
     edit h = 5381
@@ -137,7 +148,7 @@ public define play_on given game, hand (edit t: Together<game, hand>, seconds: n
             post(edit t, 0, blank_mail(t, mail_ask))
         return
     target = t.turn + steps_now(edit t, seconds)
-    if t.speaks and t.plays: say(edit t, target + t.delay, mine)
+    if t.speaks and t.plays and t.seat >= 0: say(edit t, target + t.delay, mine)
     if t.is_host: settle(edit t, target)
     run_to(edit t, target, step)
     mark_world(edit t)
@@ -297,7 +308,7 @@ define mark_of(packed: text) -> number:
 
 define blank_mail given game, hand (t: Together<game, hand>, what: number) -> PlayersMail<hand>:
     last = if length(t.marks) is 0 then PlayersMark{marked_step: 0, mark: 0} else t.marks[length(t.marks) - 1]
-    PlayersMail{what: what, title: t.title, secret: t.secret, seat: t.seat, turn: t.turn, stamp: to_whole(t.clock_ms), echo: echo_now(t.last_stamp, t.clock_ms - t.stamp_age), seen_to: t.settled, settled: t.settled, first_row: 0, here: [], heard: [], fresh: [], hands: [], marked_step: last.marked_step, mark: last.mark, world_step: t.world_step, part_at: t.got, part_count: 0, bytes: ""}
+    PlayersMail{what: what, title: t.title, secret: if t.is_host then 0 else t.secret, proof: t.proof, seat: t.seat, turn: t.turn, stamp: to_whole(t.clock_ms), echo: echo_now(t.last_stamp, t.clock_ms - t.stamp_age), seen_to: t.settled, settled: t.settled, first_row: 0, here: [], heard: [], fresh: [], hands: [], marked_step: last.marked_step, mark: last.mark, world_step: t.world_step, part_at: t.got, part_count: 0, bytes: ""}
 
 # The other's clock as it is now, by when it was last heard; 0 if it never was.
 define echo_now(last_stamp: number, age: number) -> number:
@@ -332,7 +343,7 @@ define post_all given game, hand (edit t: Together<game, hand>):
 define post_rows given game, hand (edit t: Together<game, hand>, who: number):
     edit m = blank_mail(t, mail_rows)
     edit first = max(t.host_seen, t.settled)
-    edit end = if t.speaks then t.said_to else first
+    edit end = if t.speaks and t.seat >= 0 then t.said_to else first
     edit mine = if t.seat < 0 then 0 else 1 << t.seat
     edit place = 0
     if t.is_host:
@@ -413,18 +424,32 @@ define peer_with given game, hand (t: Together<game, hand>, secret: number) -> n
         if p.secret is secret: return i
     -1
 
+# Anybody can write another's address on a letter. So a place is sent no more than it sent
+# itself, until somebody there has said what only that place was told. Nothing of those who
+# only ask is kept.
+define proof_of given game, hand (t: Together<game, hand>, place: number) -> number:
+    number_of_bytes(part(hmac_sha256(bytes_of("{t.secret}"), bytes_of("{place}")), 0, 7)) + 1
+
+define is_proven given game, hand (edit t: Together<game, hand>, place: number, m: PlayersMail<hand>) -> truth:
+    proof = proof_of(t, place)
+    if m.proof is proof: return true
+    post(edit t, place, PlayersMail{..blank_mail(t, mail_prove), secret: m.secret, proof: proof})
+    false
+
 define host_reads given game, hand (edit t: Together<game, hand>, place: number, m: PlayersMail<hand>):
     edit who = peer_with(t, m.secret)
     if who < 0:
-        if m.what is not mail_ask: return
+        if m.what is not mail_ask or not is_proven(edit t, place, m): return
         who = let_in(edit t, place, m)
         if who < 0: return
     edit p = t.peers[who]
     is_new = m.stamp > p.last_stamp
+    # The secret is the player: an address may change on the way.
+    if place is not p.place and is_new:
+        if not is_proven(edit t, place, m): return
+        p.place = place
     p.silent = 0
     if is_new:
-        # The secret is the player: an address may change on the way.
-        p.place = place
         p.last_stamp = m.stamp
         p.stamp_age = t.clock_ms
     t.peers[who] = p
@@ -502,6 +527,10 @@ define guest_reads given game, hand (edit t: Together<game, hand>, m: PlayersMai
         t.is_over = true
         t.why = m.bytes
         return
+    if m.what is mail_prove:
+        t.proof = m.proof
+        t.asked_ms = -1000
+        return
     t.silent = 0
     if m.stamp > t.last_stamp:
         t.last_stamp = m.stamp
@@ -524,6 +553,8 @@ define learn_time given game, hand (edit t: Together<game, hand>, m: PlayersMail
 
 define take_part given game, hand (edit t: Together<game, hand>, m: PlayersMail<hand>):
     if m.world_step < t.world_step or m.part_count is 0 or m.part_at >= m.part_count or m.bytes is "": return
+    # A host is a stranger too. -1 is the seat of one who looks on.
+    if m.part_count > most_parts or m.seen_to < 1 or m.seen_to > 32 or m.seat < -1 or m.seat >= m.seen_to: return
     if m.world_step > t.world_step:
         if t.is_in: t.strayed += 1
         t.world_step = m.world_step
@@ -532,7 +563,7 @@ define take_part given game, hand (edit t: Together<game, hand>, m: PlayersMail<
         t.is_in = false
         t.speaks = false
         t.seat = m.seat
-        t.most = clamp(m.seen_to, 1, 32)
+        t.most = m.seen_to
     if m.part_at >= length(t.parts) or t.got is length(t.parts): return
     t.parts[m.part_at] = m.bytes
     loop:
@@ -697,7 +728,7 @@ define test_who_plays_can_be_asked_at_any_time():
     edit all = little_together(1)
     edit n = little_net(6, 0, 0)
     edit waited = 0
-    loop _i in 0 until 100:
+    loop _i in 0 until 130:
         little_turn(edit n, edit all, false)
         if all[1].world_step > 0 and not all[1].is_in and who_plays(all[1]) is []: waited += 1
     require waited > 0 and who_plays(all[1]) is [0, 1]
@@ -820,3 +851,49 @@ define test_rubbish_does_nothing():
         letter_in(edit guest, 1, "key = {i}")
     play_on(edit host, 1 / 60, still_hand, little_step)
     require host.turn > 150
+
+# What a step does with a seat its world has no room for is the game's own.
+define little_count(before: PlayersTestWorld, moves: list of Move<PlayersTestHand>) -> PlayersTestWorld:
+    PlayersTestWorld{..before, came: before.came + length(moves)}
+
+# What a host might say of the seat, of how many there are and of how large its world is.
+define test_a_host_cannot_stop_a_guest():
+    loop seat in [-5, -1, 0, 3, 4, 31, 40, 2147483647]:
+        loop most in [0, 1, 4, 32, 33, 4294967295]:
+            loop count in [0, 1, 65537, 4294967295]:
+                edit guest = join_game("test 1", little_world(), still_hand)
+                m = PlayersMail{..blank_mail(guest, mail_world), seat: seat, seen_to: most, world_step: 5, part_count: count, bytes: pack(little_world())}
+                letter_in(edit guest, 0, pack(m))
+                rows: list of u32 = [4294967295, 4294967295]
+                letter_in(edit guest, 0, pack(PlayersMail{..blank_mail(guest, mail_rows), first_row: 4, settled: 5, world_step: 5, here: rows, heard: rows, fresh: [0, 0]}))
+                loop _i in 0 until 30: play_on(edit guest, 1 / 60, still_hand, little_count)
+                require length(guest.parts) <= 1
+
+# Letters that say they are from somebody who never wrote.
+define test_a_stranger_is_not_sent_more_than_in_their_name():
+    edit host = host_game("test 1", little_world(), still_hand, most: 4)
+    edit guest = join_game("test 1", little_world(), still_hand)
+    edit written = 0
+    edit sent = 0
+    loop turn in 0 until 120:
+        play_on(edit guest, 1 / 60, still_hand, little_step)
+        loop l in letters_out(edit guest):
+            written += bytes_count(l.bytes)
+            letter_in(edit host, 666, l.bytes)
+        play_on(edit host, 1 / 60, still_hand, little_step)
+        loop l in letters_out(edit host): sent += bytes_count(l.bytes)
+    require written > 0 and sent <= written and length(host.peers) is 0
+
+# Who has come in with one address does not turn the world towards another with it.
+define test_a_new_address_has_to_answer():
+    edit all = little_together(1)
+    edit n = little_net(1, 0, 0)
+    loop _i in 0 until 200: little_turn(edit n, edit all, false)
+    edit host = all[0]
+    edit guest = all[1]
+    letter_in(edit host, 666, pack(PlayersMail{..blank_mail(guest, mail_rows), stamp: guest.clock_ms + 50}))
+    require host.peers[0].place is 1
+    # But who does answer there has moved.
+    loop l in letters_out(edit host) where l.place is 666: letter_in(edit guest, 0, l.bytes)
+    letter_in(edit host, 666, pack(PlayersMail{..blank_mail(guest, mail_rows), stamp: guest.clock_ms + 60}))
+    require host.peers[0].place is 666
