@@ -30,6 +30,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`steam` orb** - the Steam on the player's computer: friends, rooms and invitations, play through Steam's own net without
   a server or a port, achievements, counts, leaderboards and files in the cloud. Valve's library is the maker's own copy, found
   through `ORION_STEAM` and laid beside the game by `orbit package`. Without Steam the game runs as usual.
+- **`lit_leaf` in `render`** - `lit` for leaves and straw that the sun shines through, with the shadows asked once for both.
+  `tree`, `turf`, `scenery` and `oldwood` draw with it.
+- **`in_bundles` and `bundles_of` in `detail`** - 32 pieces of a model told of as one.
 - **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
   the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
 - **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
@@ -580,6 +583,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`Render.gathering`** set to false draws each picture by itself, without help from the pictures before.
 - **`next_step` in `physics` takes all the time that has gone by**, and not one tick or two: somebody who runs no longer
   hops to and fro before an eye that follows when there are not just 60 pictures a second.
+- **`render` chooses what to draw in a forest with a quarter of the work**: the card asks about 32 pieces at a time, what was seen in the
+  picture before is remembered and not asked for again, and what is counted on the way is counted once for 32 words. A
+  small card draws no more than one ring of the sun's shadows anew in a picture for what moves.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
@@ -649,6 +655,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   count with.
 - **Effects start on telephones** - the shader that moved every mote was more than a phone's driver takes; it is four short ones.
 - **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
+- **Logs and stones in `oldwood` lie still.** They read the wind from memory that was lent for one picture, so they swayed
+  with whatever lay there later, and a page could stop.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
