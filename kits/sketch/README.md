@@ -1,7 +1,7 @@
 # sketch
 
 A place as a short text that anybody can read, change and check: a person, an AI, or both
-by turns. On top of [`plan`](../plan), [`terrain`](../terrain) and [`rules`](../rules).
+by turns. On top of [`plan`](../plan), [`terrain`](../../orbs/terrain) and [`rules`](../../orbs/rules).
 
 ```
 seed = 3

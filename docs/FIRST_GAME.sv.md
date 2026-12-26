@@ -48,7 +48,8 @@ Den andra filen är spelet, `lyktorna.or`:
 use option (unwrap_or)
 use play
 use render
-use rules (Form, Line, build, drawn, form_mesh, pieces, town_rules)
+use rules (Form, Line, build, form_mesh, pieces)
+use town
 
 # Vad en sak i island.scene kan ha.
 type Parts: hour: maybe f32, kind: maybe text, points: maybe list of Vec3
@@ -68,7 +69,7 @@ define stand(before: Game, scene: Scene<Parts>) -> Game:
     loop i, thing in scene.things:
         has = thing.has
         if has.hour is not none: g.hour = unwrap_or(has.hour, 12)
-        if has.kind is not none: lines = append(lines, drawn(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
+        if has.kind is not none: lines = append(lines, draw_town(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
     g.town = build(lines, ground, town_rules)
     g
 
@@ -175,7 +176,7 @@ define stand(before: Game, scene: Scene<Parts>) -> Game:
     loop i, thing in scene.things:
         has = thing.has
         if has.hour is not none: g.hour = unwrap_or(has.hour, 12)
-        if has.kind is not none: lines = append(lines, drawn(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
+        if has.kind is not none: lines = append(lines, draw_town(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
     g.town = build(lines, ground, town_rules)
     g.walk = new_walk(g.town, place(before.walk))
     g
@@ -241,7 +242,7 @@ define stand(before: Game, scene: Scene<Parts>) -> Game:
     loop i, thing in scene.things:
         has = thing.has
         if has.hour is not none: g.hour = unwrap_or(has.hour, 12)
-        if has.kind is not none: lines = append(lines, drawn(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
+        if has.kind is not none: lines = append(lines, draw_town(i, unwrap_or(has.kind, ""), unwrap_or(has.points, [])))
         if has.light is not none: g.lanterns = append(g.lanterns, Lantern{path: thing.path, at: unwrap_or(has.at, start), light: unwrap_or(has.light, 8)})
     g.town = build(lines, ground, town_rules)
     g.walk = new_walk(g.town, place(before.walk))
@@ -353,6 +354,7 @@ Lägg en bild som heter `icon.png`, 256 gånger 256 punkter, bredvid spelet, så
 |---|---|
 | att trycka på en sak i spelet, flytta den och få det sparat | [`inspect`](../orbs/inspect/README.md) |
 | menyer, knappar och inställningar | [`ui`](../orbs/ui/README.md) |
+| fler hus, murar, vägar och torg | [`town`](../kits/town/README.md) |
 | egna regler: ett staket, ett annat tak | [`rules`](../orbs/rules/README.md) |
 | kullar, stränder och skogar | [`terrain`](../orbs/terrain/README.md) |
 | murar som går sönder | [`fracture`](../orbs/fracture/README.md) |
