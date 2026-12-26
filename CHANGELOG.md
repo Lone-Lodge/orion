@@ -8,6 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **A bomb on the island leaves its marks** - soot on the ground, soot and cracks on the walls near it, until rain has
+  taken them.
 - **Who lives on the island moves as real people did** - `examples/island` holds everybody by the recordings of `mimic`,
   and who walks into somebody no longer stops in a cloud of dust.
 - **The island lies in a sea that rolls** - `examples/island` has the sea of `sea` all round it: it follows the
