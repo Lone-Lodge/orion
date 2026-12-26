@@ -459,74 +459,67 @@ public define sun_at(place: Vec3, facing: Vec3, air: Air, near_shade: Picture, f
     through = through_clouds(place, air, far_shade)
     p = along_the_sun(place, air)
     f = along_the_sun(facing, air)
-    # What the first ring that holds the place says, and at its edge also the next, so that no line shows.
+    level = as_soft_as(p, f, air, near_shade, finest_ring(p, f, air))
+    # The two rings it lies between, so that no line shows. What no ring sees is lit.
     edit sum: f32 = 0
     edit left: f32 = 1
     edit wide = air.near_wide
     loop i in 0 until rings:
+        part = max(1 - abs(i - level), 0)
         mark = ring_mark(air, i)
-        if mark < 0: break
-        texel = wide / air.shade_size
-        on = in_ring(add(p, scale(f, texel * 1.6)), mark, wide)
-        out = max(abs(on.x), abs(on.y))
-        if out < 0.98:
-            part = left * (1 - soft_step(0.86, 0.98, out))
-            deep = (air.sun_from - p.z - f.z * texel * 1.6 - 0.02 - texel * 2) / sun_deep
-            if deep > 0 and deep < 1:
-                sum += part * softer(p, f, air, near_shade, i, shade_in(near_shade, ring_pixel(on, i, air), deep))
+        if mark < 0 or i > level + 1: break
+        if part > 0.01:
+            at = in_shade(p, f, mark, wide, air)
+            if max(abs(at.x), abs(at.y)) < 0.98 and at.z > 0 and at.z < 1:
+                sum += part * shade_in(near_shade, ring_pixel(vec2(at.x, at.y), i, air), at.z)
                 left -= part
-            if left < 0.01: break
         wide = wide * air.ring_grows
-    through * (sum + left)
+    through * (sum + max(left, 0))
+
+# Where in a ring a place is, and how far from the sun. It is lifted a little off its surface, or that
+# would shade itself.
+define in_shade(p: Vec3, f: Vec3, mark: f32, wide: f32, air: Air) -> Vec3:
+    texel = wide / air.shade_size
+    on = in_ring(add(p, scale(f, texel * 1.6)), mark, wide)
+    vec3(on.x, on.y, (air.sun_from - p.z - f.z * texel * 1.6 - 0.02 - texel * 2) / sun_deep)
+
+# The first ring that holds a place, 0 to 3, and towards its edge on to the next.
+define finest_ring(p: Vec3, f: Vec3, air: Air) -> f32:
+    edit wide = air.near_wide
+    loop i in 0 until rings:
+        mark = ring_mark(air, i)
+        if mark < 0: return i
+        at = in_shade(p, f, mark, wide, air)
+        out = max(abs(at.x), abs(at.y))
+        if out < 0.98: return i + soft_step(0.86, 0.98, out)
+        wide = wide * air.ring_grows
+    rings
 
 # The sun is no point: the farther a shadow falls, the wider its edge. How far off that which shades is
-# is asked in a ring two larger, and the edge comes from the rings whose pixels are as wide as it is. So it is
-# even, and no dots have to be smoothed. `sharp` is what ring `i` says. A telephone is content with that.
-define softer(p: Vec3, f: Vec3, air: Air, near_shade: Picture, i: number, sharp: f32) -> f32:
-    if air.shade_size < 1200 or i > 1 or ring_mark(air, i + 2) < 0: return sharp
-    fine = air.near_wide * (if i is 0 then 1 else air.ring_grows)
-    wide = fine * air.ring_grows * air.ring_grows
-    texel = wide / air.shade_size
-    on = in_ring(add(p, scale(f, texel * 1.6)), ring_mark(air, i + 2), wide)
-    if max(abs(on.x), abs(on.y)) > 0.97: return sharp
-    at = ring_pixel(on, i + 2, air)
-    deep = (air.sun_from - p.z - f.z * texel * 1.6 - 0.02 - texel * 2) / sun_deep
+# is asked in a ring two larger than `level`, and the answer is the ring whose pixels are as wide as the edge. So it is
+# even, and no dots have to be smoothed. A telephone is content with the sharpest.
+define as_soft_as(p: Vec3, f: Vec3, air: Air, near_shade: Picture, level: f32) -> f32:
+    if air.shade_size < 1200 or level >= 2: return level
+    first = to_whole(floor(level))
+    last = if ring_mark(air, 3) >= 0 then 3 else if ring_mark(air, 2) >= 0 then 2 else 1
     edit found: f32 = 0
     edit above: f32 = 0
-    loop n in 0 until 5:
-        x = to_whole(floor(at.x + (if n is 4 then 0 else (n % 2) * 2.4 - 1.2)))
-        y = to_whole(floor(at.y + (if n is 4 then 0 else (n // 2) * 2.4 - 1.2)))
-        there = read_deep(pixel_at(near_shade, x, y))
-        if there < deep:
+    loop n in 0 until 9:
+        # When it saw nothing the finest is asked: a thin thing, or the outermost corner of one.
+        if n is 5 and found > 0: break
+        i = if n < 5 then min(first + 2, last) else first
+        at = in_shade(p, f, ring_mark(air, i), air.near_wide * pow(air.ring_grows, i), air)
+        on = ring_pixel(vec2(clamp(at.x, -0.97, 0.97), clamp(at.y, -0.97, 0.97)), i, air)
+        far = if n is 4 then 0 else 1.2
+        there = read_deep(pixel_at(near_shade, to_whole(floor(on.x + (n % 2 * 2 - 1) * far)), to_whole(floor(on.y + (n // 2 % 2 * 2 - 1) * far))))
+        if there < at.z:
             found += 1
-            above += deep - there
-    if found < 0.5:
-        if sharp > 0.99: return sharp
-        # Only the finer ring saw it: a thin thing, or its outermost corner.
-        close = in_ring(add(p, scale(f, fine / air.shade_size * 1.6)), ring_mark(air, i), fine)
-        near_by = ring_pixel(close, i, air)
-        for_it = (air.sun_from - p.z - f.z * fine / air.shade_size * 1.6 - 0.02 - fine / air.shade_size * 2) / sun_deep
-        loop n in 0 until 4:
-            there = read_deep(pixel_at(near_shade, to_whole(floor(near_by.x - 1 + (n % 2) * 2)), to_whole(floor(near_by.y - 1 + (n // 2) * 2))))
-            if there < for_it:
-                found += 1
-                above += for_it - there
-        if found < 0.5: return sharp
+            above += at.z - there
+    if found < 0.5: return level
     # Three pixels are as wide as the edge of a shadow is in a ring.
-    edge = above / found * sun_deep * sun_wide / (fine / air.shade_size * 3)
-    if edge <= 1: return sharp
-    level = min(ln(edge) / ln(air.ring_grows), 1.99)
-    edit out: f32 = 0
-    loop n in 0 until 2:
-        k = to_whole(floor(level)) + n
-        part = if n is 0 then 1 - (level - floor(level)) else level - floor(level)
-        if k is 0: out += sharp * part
-        if k > 0:
-            across = fine * (if k is 1 then air.ring_grows else air.ring_grows * air.ring_grows)
-            pixel = across / air.shade_size
-            there = in_ring(add(p, scale(f, pixel * 1.6)), ring_mark(air, i + k), across)
-            out += part * shade_in(near_shade, ring_pixel(there, i + k, air), (air.sun_from - p.z - f.z * pixel * 1.6 - 0.02 - pixel * 2) / sun_deep)
-    out
+    edge = above / found * sun_deep * sun_wide / (air.near_wide / air.shade_size * 3)
+    if edge <= 1: return level
+    max(level, min(ln(edge) / ln(air.ring_grows), last))
 
 # How wide the sun is, in metres for each metre away. The real one is 0.0093.
 sun_wide = 0.014
@@ -2569,7 +2562,7 @@ public type Render: fine: f32, fault: f32, hides: truth, settles: truth, farthes
 # `shade`, four `slots` in a row and six faces in each; `still` is the same of what stands still only,
 # and `rough` room to draw one lamp's faces in. `kept` is what is known of each list of things
 # from picture to picture, and `standing` which of them stood still when `still` was drawn.
-type LitBy: whole: list of Lamp, marks: list of SurfaceMark, marks_placed: list of SurfaceMark, laid: list of Lamp, marks_eye: Vec3, all: list of Lamp, given: Given, sent: list of Lamp, placed: list of Lamp, eye: Vec3, shade: Given, still: Given, rough: Given, lay: maybe Look, slots: list of Slot, kept: list of KeptList, standing: number, turn: number
+type LitBy: whole: list of Lamp, marks: list of SurfaceMark, marks_placed: list of SurfaceMark, laid: list of Lamp, marks_eye: Vec3, all: list of Lamp, given: Given, sent: list of Lamp, placed: list of Lamp, eye: Vec3, shade: Given, still: Given, rough: Given, slots: list of Slot, kept: list of KeptList, standing: number, turn: number
 
 # A lamp with shadows: which it is, where it stood and how far it reached when they were drawn,
 # how `strong` they are, since they come and go softly, and which faces are `left` to draw, a bit for each.
@@ -3263,7 +3256,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
             draw_ring(edit r, air, v, now, moves)
             if any_of(still):
                 draw_on(r.mixed_shade)
-                draw(r.lay_deep, 6, 1, [one(Tile{x: 0, y: 0, size: size, wide: size, high: size, from_x: 0, from_y: 0, alone: 0, over_x: i % 2 * size, over_y: i // 2 * size}), r.rough_shade, r.still_shade])
+                draw(r.lay_deep, 6, 1, [one(Tile{x: 0, y: 0, size: size, wide: size, high: size, from_x: 0, from_y: 0, over_x: i % 2 * size, over_y: i // 2 * size}), r.rough_shade, r.still_shade])
             put_ring(i, if any_of(still) then r.mixed_shade else r.rough_shade, r.near_shade)
             now = Shade{..now, age: 0, moved: true}
         else if anew or was.moved and not any_moves:
@@ -3319,7 +3312,7 @@ define put_ring(i: number, ring: Given, on: Given):
 
 # A cell of no size says that there are none, and a face of no size that there are no shadows.
 define no_lamps(given: Given, white: Given) -> LitBy:
-    LitBy{whole: [], marks: [], marks_placed: [], laid: [], marks_eye: vec3(0, 0, 0), all: [], given: given, sent: [], placed: [], eye: vec3(0, 0, 0), shade: white, still: white, rough: white, lay: none, slots: [], kept: [], standing: 0, turn: 0}
+    LitBy{whole: [], marks: [], marks_placed: [], laid: [], marks_eye: vec3(0, 0, 0), all: [], given: given, sent: [], placed: [], eye: vec3(0, 0, 0), shade: white, still: white, rough: white, slots: [], kept: [], standing: 0, turn: 0}
 
 # Whether a list is as it was: the same things, the same model, and nothing written in what it
 # reads. What a program hands over with `data` is new for each picture, and moves. A look
@@ -3382,7 +3375,6 @@ define choose_slots(edit r: Render, v: View, air: Air):
         w.shade = picture(size * 12, size * 2 * (many // 4), [])
         w.still = picture(size * 12, size * 2 * (many // 4), [])
         w.rough = picture(size * 3, size * 2, [])
-        w.lay = some(look(shader_of(on_a_tile), shader_of(nearest_of), plain: true))
     # A program may hand over its lamps in another order each time, so they are known by where they are.
     loop k, s in w.slots:
         if s.lamp >= 0: w.slots[k] = Slot{..s, lamp: lamp_close_to(all, s)}
@@ -3473,22 +3465,20 @@ define most_lit(r: Render, v: View, air: Air, there: list of number) -> number:
             best = k
     best
 
-# A square of one picture that is laid on another, in their pixels. `alone` is 1 when only the
-# first picture is read.
-type Tile: x: f32, y: f32, size: f32, wide: f32, high: f32, from_x: f32, from_y: f32, alone: f32, over_x: f32, over_y: f32
+# A square of one picture that is laid on another, in their pixels.
+type Tile: x: f32, y: f32, size: f32, wide: f32, high: f32, from_x: f32, from_y: f32, over_x: f32, over_y: f32
 
-type OnTile: at: Vec4, on: Vec2, alone: f32, over: Vec2
+type OnTile: at: Vec4, on: Vec2, over: Vec2
 
 define on_a_tile(corner: number, item: number, tiles: list of Tile) -> OnTile:
     t = tiles[item]
     c = square_corner(corner)
     on = vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5)
-    OnTile{at: vec4((t.x + on.x * t.size) / t.wide * 2 - 1, 1 - (t.y + on.y * t.size) / t.high * 2, 0, 1), on: vec2(t.from_x + on.x * t.size, t.from_y + on.y * t.size), alone: t.alone, over: vec2(t.over_x + on.x * t.size, t.over_y + on.y * t.size)}
+    OnTile{at: vec4((t.x + on.x * t.size) / t.wide * 2 - 1, 1 - (t.y + on.y * t.size) / t.high * 2, 0, 1), on: vec2(t.from_x + on.x * t.size, t.from_y + on.y * t.size), over: vec2(t.over_x + on.x * t.size, t.over_y + on.y * t.size)}
 
 # What is nearest in either: `first` where the square comes from, `second` where it goes.
 define nearest_of(s: OnTile, first: Picture, second: Picture) -> Vec4:
     a = pixel_at(first, to_whole(floor(s.on.x)), to_whole(floor(s.on.y)))
-    if s.alone > 0.5: return a
     b = pixel_at(second, to_whole(floor(s.over.x)), to_whole(floor(s.over.y)))
     if read_deep(a) < read_deep(b) then a else b
 
@@ -3499,26 +3489,31 @@ define draw_faces(edit r: Render, v: View, air: Air, which: Facing, still: list 
     anew = keep(which.faces, (f: number) -> truth: (s.left >> f & 1) is 1)
     if length(anew) > 0:
         draw_rough(edit r, v, air, s, anew, still)
-        lay_faces(r, which.slot, anew, r.lit_by.still, r.lit_by.rough, r.white, true)
+        size = r.lit_by.rough.width // 3
+        loop f in anew: copy_part(r.lit_by.rough, f % 3 * size, f // 3 * size, size, size, r.lit_by.still, (which.slot % 4 * 3 + f % 3) * size, (which.slot // 4 * 2 + f // 3) * size)
     if moves:
         draw_rough(edit r, v, air, s, which.faces, moving)
-        lay_faces(r, which.slot, which.faces, r.lit_by.shade, r.lit_by.rough, r.lit_by.still, false)
-    else: lay_faces(r, which.slot, which.faces, r.lit_by.shade, r.lit_by.rough, r.white, true)
+        mix_faces(r, which.slot, which.faces)
+    else:
+        size = r.lit_by.rough.width // 3
+        loop f in which.faces:
+            x = (which.slot % 4 * 3 + f % 3) * size
+            y = (which.slot // 4 * 2 + f // 3) * size
+            copy_part(r.lit_by.still, x, y, size, size, r.lit_by.shade, x, y)
     edit left = s.left
     loop f in anew: left -= 1 << f
     r.lit_by.slots[which.slot] = Slot{..s, left: left, drawn: s.drawn or left is 0, strong: if v.step is 0 and left is 0 then 1 else s.strong}
 
-define lay_faces(r: Render, slot: number, faces: list of number, on: Given, from: Given, over: Given, alone: truth):
-    size = from.width // 3
+# Faces that moved things are drawn on are laid over what stands still.
+define mix_faces(r: Render, slot: number, faces: list of number):
+    on = r.lit_by.shade
+    size = r.lit_by.rough.width // 3
     tiles = loop f in faces:
         x = (slot % 4 * 3 + f % 3) * size
         y = (slot // 4 * 2 + f // 3) * size
-        collect Tile{x: x, y: y, size: size, wide: on.width, high: on.height, from_x: f % 3 * size, from_y: f // 3 * size, alone: if alone then 1 else 0, over_x: x, over_y: y}
-    choose r.lit_by.lay:
-        some(l) then:
-            draw_on(on)
-            draw(l, 6, length(tiles), [data(tiles), from, over])
-        none then return
+        collect Tile{x: x, y: y, size: size, wide: on.width, high: on.height, from_x: f % 3 * size, from_y: f // 3 * size, over_x: x, over_y: y}
+    draw_on(on)
+    draw(r.lay_deep, 6, length(tiles), [data(tiles), r.lit_by.rough, r.lit_by.still])
 
 define draw_rough(edit r: Render, v: View, air: Air, s: Slot, faces: list of number, all: list of Copies):
     size = r.lit_by.rough.width // 3

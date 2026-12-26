@@ -19,6 +19,27 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`marks` orb and `Render.marks`** - what is left on surfaces: bullet holes, blood, paint, mud, moss, soot and cracks,
   on whatever is there and with no change to it. They have height, shine and drops of their own, moss grows with
   `much`, and each place asks only the marks that reach it. `examples/marks` is a yard to shoot, splash and overgrow.
+- **`aside` orb** - work another core does while the program goes on: a thread natively, a worker in a web page, with the
+  same code and the same answer. `make_aside` in `roam` makes a country that way and `vista` does it by itself: on a
+  trip in a page a picture takes 3.2 ms of the program instead of 5.1, and 39 squares are missing instead of 224.
+  What is large is sent once, and after that only what has changed: gliding over the continent takes 8 ms a picture
+  instead of 14, and the worst of them about 40 instead of 110.
+- **`dress` orb** - fills a street, a yard, a room or a glade with things that stand where somebody would have put them, from
+  rules like `by wall: crate 3, barrel` and `on crate: jug`. **`playset`** has 37 goods for it and rules for markets, homes, farms
+  and forests, and the towns and woods of `examples/continent` are dressed with them.
+- **`playset` kit** (`kits/playset`, needs `use playset`) - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
+  near by and one for far away. `examples/playset` is a land with towns and castles of them.
+- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
+  painted ones, with strokes that hold from the street and from far above.
+- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
+  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
+  `examples/continent` is one to draw, and to go down into.
+- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
+  of one's own for what is far away. Shallow water is green a longer way out.
+- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
+- **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
+  people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
+  in `terrain` says how high one stands on a bridge.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
@@ -93,17 +114,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`continent`** has buttons of its own in a window and as an app.
 - **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
   near by and one for far away. `examples/playset` is a land with towns and castles of them.
-- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
-  painted ones, with strokes that hold from the street and from far above.
-- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
-  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
-  `examples/continent` is one to draw, and to go down into.
-- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
-  of one's own for what is far away. Shallow water is green a longer way out.
-- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
-- **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
-  people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
-  in `terrain` says how high one stands on a bridge.
 - **`render` lights a place with hundreds of lamps**, and the sixteen that matter most throw soft shadows,
   eight on a telephone. Each place asks only the lamps that reach it. `Render.beams` has spotlights (`spot`) and
   surfaces that shine (`shining_panel`), `shaded_lamps` says how many may throw shadows, and the new orb `lamps`
@@ -560,6 +570,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
   It may read the parameters before it: `seed: number = length(t.all)` found `t` only where the
   caller had a `t` of its own.
+- **A fraction out of a function that is handed over**, `apply(half, 5)` with `T` told by nothing else, was read as a
+  whole number: 2 instead of 2.5.
+- **`stone()` is the function `stone`** of an orb also where a type of the program has a choice `stone` that holds
+  nothing. It was taken for the choice, and the message told of a field that is not there.
+- **A number out of a list in a bare table**, `get_list(t, "k")[0]`, is a whole number where one is wanted. In a page a
+  number below 0 came back as four billion, and `x: number = ..` was refused.
 - **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
 - **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
 - **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read
