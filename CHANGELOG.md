@@ -631,6 +631,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`flex` in `flesh`** - a tight muscle no longer flings its flesh away when pictures are fewer than about forty a second.
 - **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
   when one of them lies in the other.
 - **A parameter that holds a function** is called by its name also when two types have a choice of that name.
