@@ -1078,7 +1078,10 @@ type Named: name: text, entry: Entry, path: text
 # What a mote's number of places comes to when nobody says: those that live at the same time
 # where four such effects go on at once.
 define places_for(at_once: f32, a_second: f32, life: f32) -> number:
-    clamp(to_whole(ceil((at_once * 2 + a_second * life * 1.4) * 2)), 4, 65536)
+    clamp(count_of(ceil((at_once * 2 + a_second * life * 1.4) * 2)), 4, 65536)
+
+# So many as a whole number, and never more than there is room for.
+define count_of(x: f32) -> number: if x < most_places then to_whole(x) else most_places
 
 define name_of_form(w: Where) -> text:
     choose w:
@@ -1147,6 +1150,8 @@ define read_recipe(edit m: Reading, scene: Scene<Entry>, i: number) -> Recipe:
     here = scene.things[i]
     edit r = Recipe{name: here.path, parts: [], blows: [], shines: []}
     edit named: list of Named = []
+    # How many of each part come of one that the program sets off.
+    edit pers: list of number = []
     loop t in scene.things:
         if t.under is i:
             e = t.has
@@ -1154,6 +1159,8 @@ define read_recipe(edit m: Reading, scene: Scene<Entry>, i: number) -> Recipe:
                 n = Named{name: part(t.path, length(here.path) + 1, length(t.path)), entry: e, path: t.path}
                 edit p = read_part(edit m, n, named)
                 p.root = if p.mother < 0 then length(named) else r.parts[p.mother].root
+                pers = append(pers, if p.mother < 0 then 1 else min(pers[p.mother] * p.each, 1000000))
+                if pers[length(pers) - 1] > 65536: wrong(edit m, t.path, "one alone would let more than 65536 be born: write a smaller `each`")
                 named = append(named, n)
                 r.parts = append(r.parts, p)
             if e.sort is Sort.a_blow:
@@ -1410,6 +1417,7 @@ public define add_model(edit fx: Vfx, name: text, m: Model, material: Material):
 # An effect once, at `at`: it goes on by itself until it is over. `way` is for the parts that go
 # `along` it, in metres a second, `wide` how large the whole of it is, 1 as it is written, and
 # `paint` a colour that all of it is tinted with. `much` is how many are born of what it asks for.
+# Nothing comes of one that is not above 0 wide, or that is nowhere.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define set_off(edit fx: Vfx, name: text, at: Vec3, wide: f32 = 1, way: Vec3 = vec3(0, 0, 0), paint: Vec3 = vec3(1, 1, 1), much: f32 = 1):
     begin_effect(edit fx, name, at, wide, way, paint, much, false)
@@ -1421,9 +1429,10 @@ public define keep_up(edit fx: Vfx, name: text, at: Vec3, wide: f32 = 1, way: Ve
     begin_effect(edit fx, name, at, wide, way, paint, much, true)
 
 define begin_effect(edit fx: Vfx, name: text, at: Vec3, wide: f32, way: Vec3, paint: Vec3, much: f32, held: truth):
-    require wide > 0
     which = recipe_number(fx, name)
     if which < 0: _ = stop_with("there is no effect `{name}` (there is `{join(effect_names(fx), "`, `")}`)")
+    # What is reckoned out by a game may come to nothing, or to no number at all.
+    if not (wide > 0 and much > 0) or not is_somewhere(vec3(wide, much, 0)) or not is_somewhere(at) or not is_somewhere(way) or not is_somewhere(paint): return
     fx.going = append(fx.going, Going{recipe: which, at: at, way: way, wide: wide, paint: paint, much: much, clock: 0, held: held})
 
 # An effect whose motion is code of your own. The answer is its number, for `emit`.
@@ -1481,7 +1490,6 @@ public define dust(edit fx: Vfx, at: Vec3, wide: f32, paint: Vec3 = vec3(0.52, 0
 # Glowing grains that go `way`, once: iron against stone, or a fire that somebody kicks.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define sparks(edit fx: Vfx, at: Vec3, way: Vec3, count: number):
-    require count > 0
     set_off(edit fx, "sparks", at, 1, way, much: count / 20)
 
 # A jet of water for this picture, that goes `way` in metres a second. It makes the air it
@@ -1509,7 +1517,7 @@ public define burst(edit fx: Vfx, at: Vec3, wide: f32):
 # Air that is pushed `way` within `wide` metres, for this picture: a fan, or a hand that waves.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define gust(edit fx: Vfx, at: Vec3, way: Vec3, wide: f32):
-    require wide > 0
+    if not (wide > 0) or not is_somewhere(at) or not is_somewhere(way): return
     blow_on(edit fx, Push{..no_push, at: at, wide: max(wide, fx.room.cell * 1.3), go: scale(way, min(6 * fx.room.step, 1))})
 
 # The light of what goes on, as lamps that flicker, for `view`, `most` of them at the most: those
@@ -1625,13 +1633,15 @@ define least_common(a: number, b: number) -> number:
         y = rest
     a // x * b
 
-# The lot where it is put, and the list of all motes long enough for it.
+# The lot where it is put, and the list of all motes long enough for it. -1: there is no room.
 define settle_lot(edit fx: Vfx, l: Lot) -> number:
     # Those of a band know their place by the number of it, so the lot begins at a whole number.
     edit whole = 1
     loop m in l.members:
         if fx.rows[m.row].kind.cause is 3: whole = least_common(whole, m.each)
+        if whole > most_places: return -1
     from = (gap_for(fx.lots, l.until + whole) + whole - 1) // whole * whole
+    if from + l.until > most_places: return -1
     edit mine = Lot{..l, first: from, until: from + l.until}
     loop i, m in l.members: mine.members[i] = Member{..m, first: m.first + from}
     edit places = fx.motes[0].count
@@ -1669,11 +1679,18 @@ define bear(edit fx: Vfx, p: Part, g: Going, asked: number):
                 at = -1
             else: fx.crowded = true
     else: size = max(size, asked)
-    if at < 0: at = settle_lot(edit fx, new_lot(fx, p.row, size))
+    if at < 0:
+        # No effect takes more than half of all places, whatever is asked of it.
+        size = min(size, max(most_places // 2 // new_lot(fx, p.row, 1).until, 1))
+        at = settle_lot(edit fx, new_lot(fx, p.row, size))
+        if at < 0:
+            fx.crowded = true
+            return
     edit l = fx.lots[at]
     edit born_now = 0
     loop f in l.fresh: born_now += f.count
     count = min(asked, size - born_now)
+    if count < asked: fx.crowded = true
     if count < 1: return
     fx.seed = fx.seed % 1000 + 7.31
     l.fresh = append(l.fresh, Asked{at: g.at, wide: g.wide, way: g.way, paint: g.paint, seed: fx.seed, from: l.head, count: count})
@@ -1714,7 +1731,7 @@ define let_go_of_old(edit fx: Vfx):
 # So many a second, as a whole number for this picture that is right in the long run.
 define for_now(edit fx: Vfx, count: f32) -> number:
     fx.seed = fx.seed % 1000 + 3.17
-    to_whole(floor(count + chance(fx.seed, 5)))
+    count_of(floor(count + chance(fx.seed, 5)))
 
 # How much of an effect is worth its price from where the eye is.
 define worth(fx: Vfx, at: Vec3, wide: f32) -> f32:
@@ -1737,7 +1754,7 @@ define go_on(edit fx: Vfx, step: f32):
                     if g.clock <= p.after and p.after < g.clock + step:
                         # What is few is not made fewer.
                         count = p.at_once * g.wide * g.much
-                        bear(edit fx, p, g, max(to_whole(round(if count <= 4 then count else count * many_now)), 1))
+                        bear(edit fx, p, g, max(count_of(round(if count <= 4 then count else count * many_now)), 1))
                     more = more or p.after >= g.clock + step
                 if p.a_second > 0:
                     if g.clock + step > after and g.clock < after + lasts:
@@ -2148,6 +2165,9 @@ define test_what_is_wrong_in_a_text_is_told():
     require contains(wrong_with("{head}at_once = 3\n        sizes = [1, 2, 3, 4, 5]\n"), "one to four")
     require contains(wrong_with("{head}at_ones = 3\n"), "at_ones")
     require wrong_with("{head}at_once = 3\n") is ""
+    require wrong_with("{head}at_once = 1000000000000000000000000000000\n") is ""
+    many_of = "        when = dies\n        each = 4000\n"
+    require contains(wrong_with("{head}at_once = 1\n    part c:\n        from = \"b\"\n{many_of}    part d:\n        from = \"c\"\n{many_of}"), "one alone would let more than 65536 be born")
 
 define test_a_curve_goes_through_what_is_said():
     p = recipe_in("effect a:\n    part b:\n        at_once = 1\n        sizes = [0, 3]\n        fades = [1, 0, 1]\n").parts[0]
