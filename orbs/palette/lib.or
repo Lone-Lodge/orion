@@ -1,0 +1,367 @@
+# palette - one key finds what can be turned, measured and heard in a running program.
+#
+#   palette
+#
+#   palette("Island")      # in what a program does once its window is open
+#
+# F2, or the small button. See README.md.
+
+use dial
+use gpu
+use iter
+use log
+use math
+use save
+use ui (Edge, Part, Did, Ui, ask, button, choice, column, draw_ui, field, gap, new_ui, pane, pinned, place_of, read_out, rest_of, row, slider, small, toggle, toned, words)
+use window
+
+# --- What it knows ---
+
+# What is done in it. The numbers are places in `dials()`, and `text` the key of an entry.
+type Tool: open_it, close_it, search, turned(number), compared(number), as_written(number), pin(text), hears(text), records, close_table, stop_comparing
+
+type Entry: key: text, group: text, says: text, kind: EntryKind
+type EntryKind: a_dial(number), a_layer(text), a_measure(Measured), the_recording
+
+# What is remembered from one run to the next.
+type TurnedDial: layer: text, name: text, to: number
+type Kept: pinned: list of text, turned: list of TurnedDial
+
+type Palette: title: text, ui: Ui, is_open: truth, search: text, kept: Kept, unsaved: f32, measured: list of Measured, since: f32, trial: maybe Trial, table: text, by_finger: truth
+
+levels = ["off", "error", "warn", "info", "debug"]
+
+# --- To the program ---
+
+# Lays the palette over the program, and turns the dials to what they were when it ran last.
+# `title` is what that is remembered by.
+# no example: needs a window - proven by tools/sends_test.sh
+public define palette(title: text) uses files, console:
+    edit kept = Kept{pinned: [], turned: []}
+    choose load_game("tools/{title}", kept, []):
+        ok(k) then:
+            kept = k
+        error(_) then:
+            kept = Kept{pinned: [], turned: []}
+    loop t in kept.turned: _ = turn_dial(t.layer, t.name, t.to)
+    slot_set("palette:it", new_palette(title, kept))
+    over_pictures((s: Screen) -> Screen: before_program(s), (s: Screen) -> truth: after_program(s))
+
+define new_palette(title: text, kept: Kept) -> Palette:
+    Palette{title: title, ui: new_ui(size: 0.8), is_open: false, search: "", kept: kept, unsaved: -1, measured: [], since: 9, trial: none, table: "", by_finger: false}
+
+define before_program(s: Screen) -> Screen uses files, console:
+    edit p: Palette = slot_get("palette:it")
+    slot_set("palette:it", 0)
+    if p.unsaved > 1:
+        p.unsaved = -1
+        _ = save_game("tools/{p.title}", p.kept)
+    left = palette_turn(edit p, s)
+    slot_set("palette:it", p)
+    left
+
+define after_program(s: Screen) -> truth:
+    edit p: Palette = slot_get("palette:it")
+    slot_set("palette:it", 0)
+    draw_ui(edit p.ui, s)
+    slot_set("palette:it", p)
+    true
+
+# --- One picture ---
+
+define palette_turn(edit p: Palette, s: Screen) -> Screen:
+    all = dials()
+    asked = dial_to_compare()
+    if asked >= 0 and asked < length(all): p.trial = some(begun_trial(all[asked]))
+    compare_on(edit p, s)
+    if p.unsaved >= 0: p.unsaved += s.step
+    p.since += s.step
+    # Reading the recording takes a while, and nobody reads faster than this.
+    if p.since > 0.5:
+        p.since = 0
+        p.measured = if log_is_recording() and (p.is_open or any(p.kept.pinned, (k: text) -> truth: starts_with(k, "time\t"))) then log_measured() else []
+    if any(s.events, (e: Event) -> truth: e.what is "finger_down"): p.by_finger = true
+    if pressed(s, "f2"): open_or_close(edit p, not p.is_open)
+    else if p.is_open and pressed(s, "escape"): open_or_close(edit p, false)
+    loop did in ask(edit p.ui, s, palette_view(p, all, s)): do_it(edit p, all, did)
+    left = rest_of(p.ui, s)
+    Screen{..left, events: keep(left.events, (e: Event) -> truth: e.key is not "f2" and not (p.is_open and e.key is "escape"))}
+
+define open_or_close(edit p: Palette, is_open: truth):
+    p.is_open = is_open
+    p.search = ""
+    p.since = 9
+    # One can write at once, but on a telephone the keyboard would cover what is found.
+    p.ui.focus = if is_open and not p.by_finger then "search" else ""
+    p.ui.caret = 0
+    p.ui.mark = 0
+
+define do_it(edit p: Palette, all: list of Dial, did: Did<Tool>):
+    choose did.what:
+        open_it then: open_or_close(edit p, true)
+        close_it then: open_or_close(edit p, false)
+        search then:
+            p.search = did.written
+        turned(i) then:
+            d = all[i]
+            to = choose d.kind:
+                a_number then did.value
+                a_switch_dial then if did.on then 1 else 0
+                a_choice then did.pick
+                a_press then 1
+            turn_and_keep(edit p, d, to)
+        as_written(i) then: turn_and_keep(edit p, all[i], all[i].first)
+        compared(i) then:
+            p.trial = some(begun_trial(all[i]))
+        pin(key) then:
+            p.kept.pinned = if has(p.kept.pinned, key) then keep(p.kept.pinned, (k: text) -> truth: k is not key) else append(p.kept.pinned, key)
+            p.unsaved = 0
+        hears(layer) then: _ = log_level(layer, levels[did.pick])
+        records then: log_record(did.on)
+        close_table then:
+            p.table = ""
+        stop_comparing then:
+            choose p.trial:
+                some(t) then: _ = turn_dial(t.of.layer, t.of.name, t.of.now)
+                none then: return
+            p.trial = none
+
+define turn_and_keep(edit p: Palette, d: Dial, to: number):
+    _ = turn_dial(d.layer, d.name, to)
+    if d.kind is a_press: return
+    edit turned = keep(p.kept.turned, (t: TurnedDial) -> truth: t.layer is not d.layer or t.name is not d.name)
+    if to is not d.first: turned = append(turned, TurnedDial{layer: d.layer, name: d.name, to: to})
+    p.kept.turned = turned
+    p.unsaved = 0
+
+# --- What there is to find ---
+
+define entries(p: Palette, all: list of Dial) -> list of Entry:
+    edit out: list of Entry = []
+    loop i, d in all: out = append(out, Entry{key: "dial\t{d.layer}\t{d.name}", group: d.layer, says: d.name, kind: a_dial(i)})
+    out = sorted(out, order_of{less: (a: Entry, b: Entry) -> truth: a.group < b.group})
+    out = append(out, Entry{key: "record", group: "what takes time", says: "record what takes time", kind: the_recording})
+    loop m in p.measured:
+        key = "time\t{m.name}"
+        if not any(out, (e: Entry) -> truth: e.key is key): out = append(out, Entry{key: key, group: "what takes time", says: m.name, kind: a_measure(m)})
+    loop l in log_layers(): out = append(out, Entry{key: "log\t{l.name}", group: "log", says: if l.name is "*" then "log all others" else "log {l.name}", kind: a_layer(l.most)})
+    out
+
+# Every word that is searched for stands somewhere in it, in any order.
+define is_found(e: Entry, search: text) -> truth:
+    all_of = lower("{e.group} {e.says}")
+    not any(split(lower(search), " "), (w: text) -> truth: w is not "" and not contains(all_of, w))
+
+# --- How it looks ---
+
+define short(v: number) -> text:
+    example short(2.50004) is "2.5" and short(1234.5) is "1234.5"
+    "{round(v * 1000) / 1000}"
+
+define palette_view(p: Palette, all: list of Dial, s: Screen) -> Part<Tool>:
+    room = s.height / max(0.25, s.scale) / 0.8
+    found = entries(p, all)
+    pins = keep(found, (e: Entry) -> truth: has(p.kept.pinned, e.key))
+    edit inside: list of Part<Tool> = []
+    if p.is_open:
+        inside = append(inside, field("Search", p.search, search, most: 40))
+        rows = keep(found, (e: Entry) -> truth: is_found(e, p.search))
+        # What is pinned stands first as long as nothing is searched for.
+        others = if p.search is "" then keep(rows, (e: Entry) -> truth: not has(p.kept.pinned, e.key)) else rows
+        if p.search is "": loop e in pins: inside = append(inside, entry_row(p, all, e))
+        edit group = ""
+        loop e in others:
+            if e.group is not group: inside = append(inside, small(toned(words(e.group), quiet_tint)))
+            group = e.group
+            inside = append(inside, entry_row(p, all, e))
+        if length(others) is 0: inside = append(inside, words("Nothing is called that."))
+    else:
+        loop e in pins: inside = append(inside, entry_row(p, all, e))
+    choose p.trial:
+        some(t) then:
+            inside = [words("Compares {t.of.name}: {round(100 * t.turn / (length(t.values) * rounds))} %"), button("Stop", stop_comparing)] + inside
+        none then:
+            if p.table is not "": inside = [words(p.table), button("Close the table", close_table)] + inside
+    count = length(p.kept.turned)
+    opens = small(button(if count is 0 then "Tools" else "Tools, {count} turned", open_it))
+    if length(inside) is 0: return pinned(top, opens, 6)
+    if not p.is_open: inside = append(inside, opens)
+    pane("Tools", inside, back: if p.is_open then [close_it] else [], wide: 380, tall: max(160, room * (if p.by_finger then 0.45 else 0.8)), edge: if p.by_finger then bottom else right)
+
+define entry_row(p: Palette, all: list of Dial, e: Entry) -> Part<Tool>:
+    pins = small(button(if has(p.kept.pinned, e.key) then "Unpin" else "Pin", pin(e.key)))
+    edit beside: list of Part<Tool> = [pins]
+    control: Part<Tool> = choose e.kind:
+        a_dial(i) then dial_part(all[i], i)
+        a_layer(most) then choice(e.says, levels, place_in(levels, most), hears(part(e.key, 4, length(e.key))))
+        a_measure(m) then words("{m.name}  {short(m.each)} ms, at most {short(m.longest)}")
+        the_recording then toggle("Record what takes time", log_is_recording(), records)
+    choose e.kind:
+        a_dial(i) then:
+            if all[i].kind is not a_press: beside = append(beside, small(button("Compare", compared(i))))
+            if all[i].now is not all[i].first and all[i].kind is not a_press: beside = append(beside, small(button("As written", as_written(i))))
+        _ then:
+            beside = [pins]
+    # The panel of what is pinned is for turning, and the rest is done where one searches.
+    if p.is_open then column([control, row(beside), gap(4)], gap: 4) else control
+
+define place_in(all: list of text, one: text) -> number:
+    example place_in(["a", "b"], "b") is 1 and place_in(["a"], "z") is 0
+    loop i, it in all:
+        if it is one: return i
+    0
+
+define dial_part(d: Dial, i: number) -> Part<Tool>:
+    choose d.kind:
+        a_number then if d.most > d.least then slider("{d.name}  {short(d.now)}", d.now, turned(i), low: d.least, high: d.most) else words("{d.name}  {short(d.now)}")
+        a_switch_dial then toggle(d.name, d.now >= 0.5, turned(i))
+        a_choice then choice(d.name, d.choices, to_whole(d.now), turned(i))
+        a_press then button(d.name, turned(i))
+
+# --- Comparing ---
+# Each value has a turn, and then all of them again from the other end, so that a card that grows
+# warm or another program that wakes is not laid on one of them.
+
+rounds = 4
+# The card tells of its last second, so a value has to stand for longer than that.
+settles = 0.7
+one_turn = 1.8
+
+type Took: picture: number, program: number, card: number
+type Trial: of: Dial, values: list of number, says: list of text, turn: number, since: f32, pictures: number, lasted: f32, took: list of list of Took
+
+define begun_trial(d: Dial) -> Trial:
+    values = choose d.kind:
+        a_choice then loop i in 0 until length(d.choices): collect i
+        a_number then if d.now > d.least and d.now < d.most then [d.least, d.now, d.most] else [d.least, d.most]
+        _ then [0, 1]
+    says = choose d.kind:
+        a_choice then d.choices
+        a_number then loop v in values: collect short(v)
+        _ then ["off", "on"]
+    Trial{of: d, values: values, says: says, turn: -1, since: 0, pictures: 0, lasted: 0, took: loop _v in values: collect []}
+
+define whose_turn(turn: number, count: number) -> number:
+    example (loop t in 0 until 6: collect whose_turn(t, 3)) is [0, 1, 2, 2, 1, 0]
+    if turn // count % 2 is 0 then turn % count else count - 1 - turn % count
+
+define compare_on(edit p: Palette, s: Screen):
+    choose p.trial:
+        none then: return
+        some(before) then:
+            edit t = before
+            count = length(t.values)
+            t.since += s.step
+            if t.turn >= 0 and t.since > settles:
+                t.pictures += 1
+                t.lasted += s.step
+            told = speed(true)
+            if t.turn < 0 or t.since >= one_turn:
+                if t.turn >= 0:
+                    who = whose_turn(t.turn, count)
+                    t.took[who] = append(t.took[who], Took{picture: t.lasted * 1000 / max(1, t.pictures), program: told.program, card: told.card})
+                t.turn += 1
+                t.since = 0
+                t.pictures = 0
+                t.lasted = 0
+                if t.turn is count * rounds:
+                    _ = turn_dial(t.of.layer, t.of.name, t.of.now)
+                    p.table = table_of(t)
+                    log_answer(p.table)
+                    dial_compared(p.table)
+                    p.trial = none
+                    return
+                _ = turn_dial(t.of.layer, t.of.name, t.values[whose_turn(t.turn, count)])
+            p.trial = some(t)
+
+define middle_one(all: list of number) -> number:
+    example middle_one([3, 1, 2]) is 2 and middle_one([4, 1, 2, 3]) is 2.5
+    edit s: list of number = []
+    loop v in all:
+        edit at = length(s)
+        s = append(s, v)
+        loop:
+            if at is 0 or s[at - 1] <= v: break
+            s[at] = s[at - 1]
+            at -= 1
+        s[at] = v
+    n = length(s)
+    if n % 2 is 1 then s[n // 2] else (s[n // 2 - 1] + s[n // 2]) / 2
+
+# The middle of the turns, and between which they lay.
+define spread_of(all: list of number) -> text:
+    example spread_of([3, 1, 2]) is "2 (1 to 3)"
+    edit least = all[0]
+    edit most = all[0]
+    loop v in all:
+        least = min(least, v)
+        most = max(most, v)
+    "{tenths(middle_one(all))} ({tenths(least)} to {tenths(most)})"
+
+define tenths(v: number) -> text: "{round(v * 10) / 10}"
+
+define table_of(t: Trial) -> text:
+    edit lines = ["{t.of.name}, ms for each picture, {rounds} turns each"]
+    loop i, says in t.says:
+        took = t.took[i]
+        edit parts = ["{says}: picture {spread_of(loop k in took: collect k.picture)}"]
+        if any(took, (k: Took) -> truth: k.card > 0): parts = append(parts, "card {spread_of(loop k in took: collect k.card)}")
+        if any(took, (k: Took) -> truth: k.program > 0): parts = append(parts, "program {spread_of(loop k in took: collect k.program)}")
+        lines = append(lines, join(parts, ", "))
+    join(lines, "\n")
+
+# --- Tests ---
+
+define palette_test_screen(events: list of Event, step = 0.1) -> Screen:
+    Screen{width: 1200, height: 900, scale: 1, time: 0, step: step, events: events, down: [], mouse_x: 0, mouse_y: 0}
+
+define palette_test_key(key: text) -> Screen: palette_test_screen([Event{what: "key_down", key: key, x: 0, y: 0}])
+
+define palette_test_press(p: Palette, says: text) -> Screen:
+    choose place_of(p.ui, says):
+        some(at) then palette_test_screen(loop what in ["mouse_move", "mouse_down", "mouse_up"]: collect Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: at.x, y: at.y})
+        none then palette_test_screen([])
+
+define palette_test_begun() -> Palette:
+    _ = dial("palette wind", 3, 0, 10, "orbs/palette_test/lib.or:1:1")
+    _ = dial_switch("palette rain", false, "orbs/palette_test/lib.or:2:1")
+    new_palette("test", Kept{pinned: [], turned: []})
+
+define palette_test_dial(name: text) -> Dial:
+    (loop d in dials() where d.name is name: collect d)[0]
+
+define test_a_word_finds_what_it_is_in():
+    p = palette_test_begun()
+    found = loop e in entries(p, dials()) where is_found(e, "wIn palette_t"): collect e.says
+    require found is ["palette wind"]
+    require length(loop e in entries(p, dials()) where is_found(e, "zebra"): collect e) is 0
+
+define test_a_key_opens_it_and_a_switch_is_turned():
+    edit p = palette_test_begun()
+    require palette_turn(edit p, palette_test_screen([])).events is []
+    require length(palette_turn(edit p, palette_test_key("f2")).events) is 0 and p.is_open
+    # What is written goes to the search and not to the game.
+    left = palette_turn(edit p, palette_test_screen([Event{what: "text", key: "rain", x: 0, y: 0}]))
+    require p.search is "rain" and length(left.events) is 0
+    _ = palette_turn(edit p, palette_test_screen([]))
+    _ = palette_turn(edit p, palette_test_press(p, "palette rain"))
+    require palette_test_dial("palette rain").now is 1 and length(p.kept.turned) is 1
+    _ = palette_turn(edit p, palette_test_screen([]))
+    _ = palette_turn(edit p, palette_test_press(p, "Pin"))
+    require length(p.kept.pinned) is 1
+    _ = palette_turn(edit p, palette_test_press(p, "As written"))
+    require palette_test_dial("palette rain").now is 0 and length(p.kept.turned) is 0
+    # What is pinned stands there when it is closed.
+    _ = palette_turn(edit p, palette_test_key("escape"))
+    require not p.is_open and contains(read_out(palette_view(p, dials(), palette_test_screen([]))), "palette rain")
+
+define test_a_comparison_gives_a_table_and_puts_the_value_back():
+    edit p = palette_test_begun()
+    require compare_dial("palette_test", "palette wind")
+    edit seen: list of number = []
+    loop _i in 0 until 400:
+        _ = palette_turn(edit p, palette_test_screen([]))
+        now = palette_test_dial("palette wind").now
+        if not has(seen, now): seen = append(seen, now)
+    require seen is [0, 3, 10] and p.trial is none and palette_test_dial("palette wind").now is 3
+    require contains(p.table, "palette wind") and contains(p.table, "\n10: picture 100 (100 to 100)")
