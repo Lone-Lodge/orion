@@ -9,7 +9,7 @@
 #   st = go_on(edit a, s)
 #   draw_scene(edit r, view(s, a.eye, day(9)), scene + figure_copies(a, models))
 #
-# It is `hero`, `steer`, `mannequin`, `camera`, `motion` and `physics` put together as most games would,
+# It is `hero`, `mimic`, `steer`, `mannequin`, `camera`, `motion` and `physics` put together as most games would,
 # and all of them lie open in it for a game that wants more. See README.md.
 
 use camera
@@ -17,6 +17,7 @@ use gpu
 use hero
 use mannequin (Manne, Mannes, ask_body, dressed_crowd, mannes_on_card)
 use math
+use mimic
 use motion
 use physics
 use render
@@ -29,11 +30,13 @@ use world
 #   inside   one looks through its eyes instead
 #   begins   where it is put when it has fallen `deepest` metres below that: 40, or down to a sea
 #   looks    which way it looks when it begins
+#   recorded  it walks, runs, stops and turns as real people do, out of `people_habits()` in `mimic`;
+#            without, by the rules in `motion` alone
 #   told     what it does instead of what the player says, who then steers something else: a boat
 # `eye` is the camera now, and `id` the one who is steered, in `crowd.figures` and `heroes`.
 # It is only data, so it can be saved, sent, and kept for going back in time.
 # `late` is time that no step has been taken for yet, and `asked` what was pressed in it.
-public type Adventure: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>, id: Id, steering: Steering, camera: Camera, eye: Eye, how: Behind, inside: truth, begins: Vec3, looks: Vec3, deepest: f32, told: maybe Hands, late: f32, asked: list of text
+public type Adventure: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>, id: Id, steering: Steering, camera: Camera, eye: Eye, how: Behind, inside: truth, begins: Vec3, looks: Vec3, deepest: f32, recorded: truth, mimes: Mimes, told: maybe Hands, late: f32, asked: list of text
 
 # A step is a sixtieth of a second whatever the screen does.
 tick = 0.016666667
@@ -54,6 +57,8 @@ public define figure_actions(jump: text = "Jump", take: text = "Take", throw_it:
 public define new_adventure(things: list of Body, at: Vec3, actions: list of Action = figure_actions(), looks: Vec3 = vec3(0, 0, 1)) -> Adventure:
     example is_some(who_goes(new_adventure([], vec3(0, 0, 0))))
     ahead = norm(vec3(looks.x, 0, looks.z))
+    # Read now, and not in the middle of the first step.
+    _ = people_habits()
     edit who = new_world()
     edit bodies: Column<Body> = new_column()
     loop b in things:
@@ -67,7 +72,7 @@ public define new_adventure(things: list of Body, at: Vec3, actions: list of Act
     # Behind it, and a little from above.
     camera = Camera{..new_camera(), turned: turned_to(ahead), tilt: 0.26}
     eye = eye_at(add(at, add(scale(ahead, -4.4), vec3(0, 2.8, 0))), add(at, vec3(0, 1.6, 0)))
-    Adventure{who: who, bodies: bodies, space: new_space(vec3(0, -9.81, 0)), crowd: crowd, heroes: heroes, id: id, steering: new_steering(actions), camera: camera, eye: eye, how: on_foot(), inside: false, begins: at, looks: ahead, deepest: 40, told: none, late: 0, asked: []}
+    Adventure{who: who, bodies: bodies, space: new_space(vec3(0, -9.81, 0)), crowd: crowd, heroes: heroes, id: id, steering: new_steering(actions), camera: camera, eye: eye, how: on_foot(), inside: false, begins: at, looks: ahead, deepest: 40, recorded: true, mimes: new_mimes(), told: none, late: 0, asked: []}
 
 # How the camera is turned to look that way.
 define turned_to(ahead: Vec3) -> f32: atan2(0 - ahead.x, 0 - ahead.z)
@@ -142,10 +147,25 @@ define step_on(edit a: Adventure, st: Steer, ground: function(Vec3) -> f32):
     lead(edit a.crowd, edit a.bodies, a.who, ground, tick)
     simulate(edit a.bodies, edit a.space, a.who, tick)
     catch_up(edit a.crowd, edit a.bodies, edit a.space, edit a.who, tick)
+    if a.recorded: as_recorded(edit a)
     choose who_goes(a):
         some(f) then:
             if f.at.y < a.begins.y - a.deepest: begin_again(edit a, a.begins, a.looks)
         none then return
+
+# What `hero` does with its body itself it still does: a jump, a wall, something to carry.
+define as_recorded(edit a: Adventure):
+    slot = a.id.slot
+    f = a.crowd.figures.items[slot]
+    walks = has_part(a.crowd.figures, a.who, a.id) and only_walks(a.heroes.items[slot], f)
+    bodies = a.bodies
+    space = a.space
+    world = a.who
+    mime(edit a.mimes, people_habits(), a.crowd, a.who, (p: Vec3) -> f32: ground_for(f, bodies, space, world, p), tick, some(if walks then a.id else no_one))
+    if walks and f.build.legs is 2:
+        p = a.mimes.poses[slot]
+        put(edit a.crowd.held, a.who, a.id, p)
+        a.heroes.items[slot] = held_as(a.heroes.items[slot], p)
 
 define look_on(edit a: Adventure, st: Steer, dt: f32):
     choose who_goes(a):
@@ -206,6 +226,20 @@ define test_it_goes_where_the_keys_say():
     held_for(edit b, ["d"], 60)
     # It looks along z, and x is to the left then.
     require place_of(b).x < -0.8
+
+# As in a recording while it walks, by `hero` in the air, and as in a recording again.
+define test_it_walks_as_real_people_do():
+    edit a = on_floor([])
+    held_for(edit a, ["w"], 60)
+    slot = a.id.slot
+    require a.mimes.turns[slot] > 0 and distance(a.crowd.held.items[slot].at, a.mimes.poses[slot].at) < 0.001
+    held_for(edit a, ["w", "space"], 12)
+    require place_of(a).y > 0.1 and a.mimes.turns[slot] is 0
+    held_for(edit a, ["w"], 120)
+    require a.mimes.turns[slot] > 0 and distance(a.crowd.held.items[slot].at, place_of(a)) < 1.3
+    a.recorded = false
+    held_for(edit a, ["w"], 2)
+    require distance(a.crowd.held.items[slot].at, a.mimes.poses[slot].at) > 0.01
 
 define test_it_swims_with_the_keys():
     edit a = on_floor([])
