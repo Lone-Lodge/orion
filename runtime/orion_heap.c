@@ -1401,6 +1401,13 @@ long long orion_field_move(long long record, long long at) {
     return word;
 }
 
+/* Is a record held by one name alone, and the list in field `at` by that record alone?
+ * Then the list may be written in where it lies (orbs/orion_lanes). */
+long long orion_lanes_own(void *record, long long at) {
+    long long *fields = (long long *)record;
+    return has_holders(value_at((long long)(uintptr_t)record), 1) && field_holds(fields, at) && has_holders(value_at(fields[at]), 1);
+}
+
 /* The record of `count` fields with `word` in field `at`: itself, if only the name
  * that is given the answer has it. */
 long long orion_field_back(long long record, long long at, long long word, long long count) {

@@ -1,0 +1,188 @@
+# A meadow of a square kilometre with more than sixty million blades of grass, each of them there
+# to go up to. `turf` has no list of them: the graphics card makes the blades that are seen.
+#
+#   orbit run meadow.or    in a window: drag to look around, the wheel or W and S go where
+#                          one looks, the arrows left and right turn the hour, up and down the wind
+#   orbit web meadow.or    for the page, where index.html has the sliders
+
+use gpu
+use patchwork (cut_model)
+use render
+use shape
+use tree
+use turf
+use window
+
+# Where one is, which way one looks, as angles, and what has been pulled at. `goes` is the
+# way that is left to go, so that it is soft. `much` is how much grass is drawn.
+type Seat: at: Vec3, turned: f32, tilt: f32, goes: f32, hour: f32, wind: f32, much: f32, time: f32
+
+type Meadow: render: Render, turf: Turf, ground: Copies, trees: list of Grove
+
+half_wide = 512
+spots = 257
+
+# --- The ground ---
+
+define high_at(x: f32, z: f32) -> f32:
+    (noise(vec3(x * 0.006, 3, z * 0.006)) - 0.5) * 46 + (noise(vec3(x * 0.021, 9, z * 0.021)) - 0.5) * 7 - 1.2 * soft(5, 0, off_path(x, z))
+
+define off_path(x: f32, z: f32) -> f32:
+    abs(x - sin(z * 0.031) * 14 - sin(z * 0.011 + 1) * 24 + 10)
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# The colour of the grass: fresh in the hollows, dry and golden where it is high, and here and
+# there a drift of heather.
+define hue_at(x: f32, z: f32) -> Vec3:
+    dry = soft(0.35, 0.7, noise(vec3(x * 0.013, 40, z * 0.013)) * 0.7 + noise(vec3(x * 0.06, 50, z * 0.06)) * 0.3)
+    red = soft(0.66, 0.78, noise(vec3(x * 0.027, 70, z * 0.027)))
+    mix(mix(vec3(0.3, 0.47, 0.13), vec3(0.68, 0.6, 0.28), dry), vec3(0.56, 0.36, 0.42), red)
+
+define grass_at(x: f32, z: f32) -> f32:
+    (0.28 + 0.5 * noise(vec3(x * 0.03, 60, z * 0.03))) * soft(1.6, 4, off_path(x, z))
+
+define sods() -> list of Sod:
+    step = half_wide * 2 / (spots - 1)
+    loop n in 0 until spots * spots:
+        x = (n % spots) * step - half_wide
+        z = (n // spots) * step - half_wide
+        collect Sod{ground: high_at(x, z), high: grass_at(x, z), paint: hue_at(x, z)}
+
+# The same spots as the grass has, so that it stands on it.
+define ground_mesh() -> Mesh:
+    n = spots - 1
+    step = half_wide * 2 / n
+    corners = loop i in 0 until spots * spots:
+        x = (i % spots) * step - half_wide
+        z = (i // spots) * step - half_wide
+        facing = norm(vec3(high_at(x - 0.5, z) - high_at(x + 0.5, z), 1, high_at(x, z - 0.5) - high_at(x, z + 0.5)))
+        collect Corner{at: vec3(x, high_at(x, z), z), facing: facing, on: vec2(0, 0)}
+    edit faces: list of Face = []
+    loop z in 0 until n:
+        loop x in 0 until n:
+            a = z * (n + 1) + x
+            b = a + n + 1
+            faces = append(faces, Face{a: a as u32, b: b as u32, c: (a + 1) as u32})
+            faces = append(faces, Face{a: (a + 1) as u32, b: b as u32, c: (b + 1) as u32})
+    Mesh{corners: corners, faces: faces}
+
+# Between the blades it is as they are lower down, and on the path it is earth.
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    p = s.place
+    small = noise(scale(p, 2.9)) * 0.5 + noise(scale(p, 9.1)) * 0.3 + noise(scale(p, 27)) * 0.2
+    hue = hue_at(p.x, p.z)
+    # Far away one sees more of their ends.
+    ends = 0.42 + 0.3 * soft(20, 250, distance(p, air.eye))
+    grass = scale(vec3(pow(hue.x, 2.2), pow(hue.y, 2.2), pow(hue.z, 2.2)), ends * (0.7 + 0.6 * small))
+    earth = scale(vec3(0.17, 0.125, 0.08), 0.6 + 0.8 * small)
+    k = Skin{colour: mix(earth, grass, soft(1.5, 3.4, off_path(p.x, p.z) + (small - 0.5) * 2)), facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
+    in_mist(finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air), p, air, mist_picture)
+
+# --- The trees ---
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+# They stand in groves, and a few by themselves.
+define places(kind: number) -> list of Copy:
+    n = 60
+    step = half_wide * 2 / n
+    edit out: list of Copy = []
+    loop i in 0 until n * n:
+        x = (i % n + chance(i, 1)) * step - half_wide
+        z = (i // n + chance(i, 2)) * step - half_wide
+        grove = noise(vec3(x * 0.012, 90, z * 0.012))
+        if off_path(x, z) < 9 or chance(i, 3) > soft(0.62, 0.74, grove) * 0.8 + 0.012 or (if chance(i, 4) < 0.5 then 0 else 1) is not kind: continue
+        s = 0.8 + 0.5 * chance(i, 5)
+        out = append(out, Copy{at: vec3(x, high_at(x, z) - 0.1, z), turned: quat_about(vec3(0, 1, 0), chance(i, 6) * 6.28), size: vec3(s, s, s), paint: vec3(1, 1, 1)})
+    out
+
+# --- All of it ---
+
+define begin(_s: Screen) -> Meadow:
+    x = -8
+    z = 40
+    slot_set("seat", Seat{at: vec3(x, high_at(x, z) + 1.7, z), turned: 0.3, tilt: -0.08, goes: 0, hour: 8, wind: 1, much: slot_get("much", 1.0), time: 0})
+    here = keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
+    ground = Copies{..copies(cut_model(ground_mesh()), here, matte), look: some(own_look(shader_of(paint_ground), cut: true))}
+    trees = loop i, kind in [oak(), birch()]: collect grove(plant(grow(kind, 3 + i)), places(i))
+    grass = turf(sods(), spots, half_wide * 2 / (spots - 1), vec2(-half_wide, -half_wide))
+    slot_set("blades", blades_in(grass))
+    Meadow{render: Render{..new_render(), bounce: 1}, turf: grass, ground: ground, trees: trees}
+
+define ahead_of(it: Seat) -> Vec3:
+    vec3(0 - sin(it.turned) * cos(it.tilt), sin(it.tilt), 0 - cos(it.turned) * cos(it.tilt))
+
+define frame(before: Meadow, s: Screen) -> Meadow:
+    edit m = before
+    use_hands(s)
+    walk(s)
+    it = seat()
+    wide = clamp(0.9 * s.height / max(s.width, 1), 0.8, 1.25)
+    eye = eye_at(it.at, add(it.at, ahead_of(it)), wide)
+    edit all: list of Copies = [m.ground]
+    loop k in 0 until length(m.trees):
+        edit g = m.trees[k]
+        all = all + standing(edit g, it.at, Wind{way: scale(vec3(0.9, 0, 0.45), it.wind * 0.7), time: it.time})
+        m.trees[k] = g
+    all = all + growing(edit m.turf, it.at, much: it.much, wind: it.wind)
+    over = it.at.y - high_at(it.at.x, it.at.z)
+    light = Daylight{..day(it.hour), fog: 1500, haze: 0.004, reach: clamp(38 + over * 2.2, 38, 190), clouds: 0.35}
+    draw_scene(edit m.render, view(s, eye, light), all)
+    m
+
+# --- What the page and the window do with it ---
+
+define seat() -> Seat:
+    slot_get("seat")
+
+public define set_hour(hour: f32):
+    slot_set("seat", Seat{..seat(), hour: hour})
+
+public define set_wind(wind: f32):
+    slot_set("seat", Seat{..seat(), wind: wind})
+
+public define set_much(much: f32):
+    slot_set("seat", Seat{..seat(), much: much})
+
+public define blades() -> number: slot_get_number("blades")
+
+# To the path where one begins, down among the blades, or up over it all.
+public define go_to(place: number):
+    x = -8
+    z = 40
+    low = high_at(x, z)
+    slot_set("seat", Seat{..seat(), at: vec3(x, low + (if place is 0 then 1.7 else if place is 1 then 0.4 else 38), z), turned: 0.3, tilt: if place is 0 then -0.08 else if place is 1 then 0.05 else -0.3, goes: 0})
+
+# In pixels of the designer's. `ahead` is how many metres to go.
+public define look_around(x: f32, y: f32, ahead: f32):
+    it = seat()
+    slot_set("seat", Seat{..it, turned: it.turned + x * 0.0038, tilt: clamp(it.tilt + y * 0.0034, -1.4, 1.4), goes: clamp(it.goes + ahead, -90, 90)})
+
+# Goes a part of the way that is left, and never into the ground.
+define walk(s: Screen):
+    it = seat()
+    step = it.goes * min(s.step * 4, 1)
+    to = add(it.at, scale(ahead_of(it), step))
+    x = clamp(to.x, 40 - half_wide, half_wide - 40)
+    z = clamp(to.z, 40 - half_wide, half_wide - 40)
+    slot_set("seat", Seat{..it, at: vec3(x, clamp(to.y, high_at(x, z) + 0.35, 130), z), goes: it.goes - step, time: it.time + min(s.step, 0.1)})
+
+define use_hands(s: Screen):
+    it = seat()
+    if held(s, "left") or held(s, "right"): set_hour(clamp(it.hour + (if held(s, "right") then 1 else -1) * s.step * 2, 0, 24))
+    if held(s, "up") or held(s, "down"): set_wind(clamp(it.wind + (if held(s, "up") then 1 else -1) * s.step * 1.5, 0, 4))
+    if held(s, "w") or held(s, "s"): look_around(0, 0, (if held(s, "w") then 1 else -1) * s.step * 14)
+    last: Vec2 = slot_get("mouse", vec2(s.mouse_x, s.mouse_y))
+    slot_set("mouse", vec2(s.mouse_x, s.mouse_y))
+    if held(s, "mouse_left") and not pressed(s, "mouse_left"): look_around((s.mouse_x - last.x) / s.scale, (s.mouse_y - last.y) / s.scale, 0)
+    loop e in s.events:
+        if e.what is "wheel": look_around(0, 0, clamp(e.y, -3, 3) * 2.2)
+
+define main():
+    show("A meadow with sixty million blades of grass", 1280, 800, begin, frame)

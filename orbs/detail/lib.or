@@ -2,6 +2,7 @@
 # seen.
 #
 #   Piece  Detail  in_pieces  for_afar  is_fine_for  pieces_for
+#   Bend  Halved  halved
 #
 # A piece holds at most 128 triangles. Four pieces that lie together are made into two that
 # are twice as coarse, those again with others, and so on up to a single one. Each piece
@@ -169,7 +170,8 @@ type Move: cost: f32, from: i32, onto: i32
 
 # The same surface with about half as many triangles. Places are only ever put on other
 # places, so there are no new corners. What `shared` says is left alone: others need it.
-define make_coarser(faces: list of Face, corners: list of Corner, place: list of i32, shared: list of u8) -> Coarse:
+# With `bends` there is one for each corner, and loose bits are kept as they are.
+define make_coarser(faces: list of Face, corners: list of Corner, place: list of i32, shared: list of u8, bends: list of Bend) -> Coarse:
     # Its own short numbers, for the corners and for the places they are in.
     edit size = 64
     loop:
@@ -184,6 +186,7 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
     edit sites: list of i32 = []
     site: list of i32 = loop id in ids: collect short_of(edit slots, edit sites, place[id] as number) as i32
     n = length(sites)
+    bent_too: list of Bend = if length(bends) is 0 then [] else loop s in sites: collect bends[s]
     middle = corners[sites[0]].at
     at: list of Vec3 = loop s in sites: collect sub(corners[s].at, middle)
     fixed: list of truth = loop s in sites: collect shared[s] is 1
@@ -255,7 +258,7 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
                     if o is s or o is best.onto: continue
                     if rim[s] and count_with(tris, site, around, first, s, o) is not 1: continue
                     # Something for how long it is, so that flat ground is taken evenly.
-                    cost = off_from(both(planes[s], planes[o]), at[o]) + off_by_turn(at, facing, s, o) + distance(at[s], at[o]) * distance(at[s], at[o]) * 0.00001
+                    cost = off_from(both(planes[s], planes[o]), at[o]) + off_by_turn(at, facing, s, o) + off_by_bend(bent_too, at, s, o) + distance(at[s], at[o]) * distance(at[s], at[o]) * 0.00001
                     if cost < best.cost: best = Move{cost: cost, from: s as i32, onto: o as i32}
             if best.onto >= 0: moves = append(moves, best)
         if length(moves) is 0: break
@@ -303,7 +306,7 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
                     if site[tris[t * 3 + e]] is s: tris[t * 3 + e] = onto[tris[t * 3 + e]]
             if loose: has[bit] = (has[bit] - goes) as i32
             planes[o] = both(planes[s], planes[o])
-            off = max(max(off, bent), sqrt(off_from(planes[o], at[o]) + off_by_turn(at, facing, s, o)))
+            off = max(max(off, bent), sqrt(off_from(planes[o], at[o]) + off_by_turn(at, facing, s, o) + off_by_bend(bent_too, at, s, o)))
             done += 1
         if done is 0:
             if seams_too: break
@@ -321,7 +324,7 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
         tris = kept
         left = length(tris) // 3
     made: list of Face = loop t in 0 until length(tris) // 3: collect Face{a: ids[tris[t * 3]] as u32, b: ids[tris[t * 3 + 1]] as u32, c: ids[tris[t * 3 + 2]] as u32}
-    if bits.loose > 0: return thinned(made, tris, site, bits, corners, off, goal)
+    if bits.loose > 0 and length(bends) is 0: return thinned(made, tris, site, bits, corners, off, goal)
     Coarse{faces: made, off: off, corners: [], place: []}
 
 # --- Leaves ---
@@ -445,6 +448,15 @@ define root_of(edit root: list of i32, s: number) -> number:
 define off_by_turn(at: list of Vec3, facing: list of Vec3, s: number, o: number) -> f32:
     x = distance(at[s], at[o]) * distance(facing[s], facing[o]) * 0.3
     x * x
+
+# The square of how far off it is when what bends has a place moved as another one.
+define off_by_bend(bends: list of Bend, at: list of Vec3, s: number, o: number) -> f32:
+    if length(bends) is 0: return 0
+    a = bends[s]
+    b = bends[o]
+    x = distance(at[s], at[o]) * distance(a.held, b.held) * 0.3
+    y = distance(a.moved, b.moved) * 0.5
+    x * x + y * y
 
 define short_of(edit slots: list of i32, edit ids: list of i32, id: number) -> number:
     edit k = spread(to_whole(id), 0, 0) % length(slots)
@@ -722,7 +734,7 @@ public define in_pieces(m: Mesh) -> Detail:
                     else if owner[s] is not g: shared[s] = 1
             work = append(work, faces)
         edit made: list of Coarse = loop _g in 0 until groups: collect Coarse{faces: [], off: 0, corners: [], place: []}
-        loop parallel g in 0 until groups: made[g] = make_coarser(work[g], d.corners, place, shared)
+        loop parallel g in 0 until groups: made[g] = make_coarser(work[g], d.corners, place, shared, [])
         edit after: list of i32 = []
         edit better = false
         had = length(d.corners)
@@ -758,6 +770,27 @@ public define in_pieces(m: Mesh) -> Detail:
             shared = loop _c in place: collect 0 as u8
         if not better and level > 4: break
     d
+
+# --- What bends ---
+
+# How a corner is moved when its mesh bends. Two that are held by the same bones, as much by
+# each, have the same `held`, and two held by different ones are about 1 from each other.
+# `moved` is how far shapes of a face or a body move it.
+public type Bend: held: Vec3, moved: Vec3
+
+# Fewer triangles between the same corners, and how far they are from what it was.
+public type Halved: faces: list of Face, off: f32
+
+# About half as many triangles, for a mesh that bends: it cannot be cut in pieces, for they
+# lie somewhere else as soon as it moves. There is one of `bends` for each corner. No corner is
+# new, so what is known about them still holds. Do it again with the answer for fewer still.
+public define halved(m: Mesh, bends: list of Bend) -> Halved:
+    example length(halved(box_mesh(vec3(1, 1, 1)), loop _i in 0 until 24: collect Bend{held: vec3(0, 0, 0), moved: vec3(0, 0, 0)}).faces) is 12
+    require length(bends) is length(m.corners)
+    if length(m.faces) is 0: return Halved{faces: [], off: 0}
+    alone: list of u8 = loop _c in m.corners: collect 0 as u8
+    made = make_coarser(m.faces, m.corners, places_of(m.corners), alone, bends)
+    Halved{faces: made.faces, off: made.off}
 
 # --- Tests ---
 
@@ -877,3 +910,29 @@ define area_of(d: Detail, chosen: list of number) -> f32:
             a = d.corners[d.faces[f].a].at
             area += magnitude(cross(sub(d.corners[d.faces[f].b].at, a), sub(d.corners[d.faces[f].c].at, a))) / 2
     area
+
+# A straight pipe is made coarser along itself, but not across the place where it bends.
+define test_a_knee_keeps_its_corners():
+    edit m = new_mesh()
+    edit bends: list of Bend = []
+    loop y in 0 to 64:
+        loop x in 0 until 16:
+            way = round_at(x / 16)
+            m.corners = append(m.corners, Corner{at: vec3(way.x * 0.1, y / 64, way.y * 0.1), facing: vec3(way.x, 0, way.y), on: vec2(0, 0)})
+            bends = append(bends, Bend{held: vec3(clamp((y - 28) / 8, 0, 1), 0, 0), moved: vec3(0, 0, 0)})
+    loop y in 0 until 64:
+        loop x in 0 until 16:
+            a = y * 16 + x
+            b = y * 16 + (x + 1) % 16
+            m.faces = m.faces + [Face{a: a as u32, b: (a + 16) as u32, c: b as u32}, Face{a: b as u32, b: (a + 16) as u32, c: (b + 16) as u32}]
+    edit now = m.faces
+    loop _i in 0 until 2: now = halved(Mesh{..m, faces: now}, bends).faces
+    require length(now) <= length(m.faces) // 3
+    edit knee = 0
+    edit shin = 0
+    loop f in now:
+        y = m.corners[f.a].at.y
+        if y > 0.42 and y < 0.58: knee += 1
+        else if y < 0.4: shin += 1
+    # The knee is a sixth of the pipe, and has more left than the shin, which is longer.
+    require knee > shin

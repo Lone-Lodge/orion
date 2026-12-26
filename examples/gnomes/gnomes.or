@@ -1,0 +1,412 @@
+# Hundreds of gnomes dance round a tree, and no two are alike. All of them are one model that
+# Blender made, gnome.glb. Its shape keys make each one somebody, the card bends them while it
+# draws, and `glb` has made coarser ones itself for those that are far away.
+#
+#   orbit run gnomes.or    in a window: drag to look around, the wheel goes closer, and press a
+#                          gnome to have it wave
+#   orbit web gnomes.or    for the page, index.html
+
+use glb
+use gpu
+use heaven
+use math
+use render
+use shape
+use tree (grow, grove, plant, spruce, standing)
+use ui (Edge, Part, Did, Ui, ask, button, draw_ui, new_ui, panel, pinned, rest_of, row, screen, slider, title, words)
+use window
+
+# What makes it somebody: how much it has of each shape, 0 to 1, or for the belly -1 to 1.
+type Gnome: ring: number, seat: f32, size: f32, paint: Vec3, belly: f32, hat: f32, nose: f32, beard: f32, late: f32
+
+# One that has been pressed, and since when.
+type Greeting: who: number, since: f32
+
+type Seat: turned: f32, tilt: f32, far: f32
+
+type Wish: count, bellies, hats, noses, beards, cheer, change
+
+# `left` is the seat before a gnome was pressed, and `by` the one that is looked at, or -1.
+type Yard: render: Render, sky: Heaven, gnome: GlbModel, tree: Grove, wood: Grove, still: list of Copies, flake: Model, ui: Ui, seat: Seat, aim: Vec3, by: number, left: Seat, touched: truth, mouse: Vec2, pressed_at: Vec2, fingers: table of Vec2, light: truth, open: maybe truth, count: number, belly: f32, hat: f32, nose: f32, beard: f32, all: list of Gnome, greetings: list of Greeting, cheered: f32, time: f32
+
+most_gnomes = 1000
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+# --- Who they are ---
+
+define radius_of(ring: number) -> f32: 2.7 + ring * 1.25
+
+# Ring by ring, hand in hand, until there are enough.
+define gnomes() -> list of Gnome:
+    edit out: list of Gnome = []
+    loop ring in 0 until 40:
+        room = to_whole(floor(radius_of(ring) * 6.2831853 / 0.83))
+        loop i in 0 until room:
+            n = length(out)
+            if n >= most_gnomes: return out
+            # Most are in the middle and a few are a lot of something.
+            wide = chance(n, 1) * 2 - 1
+            tone = 0.86 + 0.14 * chance(n, 7)
+            out = append(out, Gnome{
+                ring: ring, seat: i / room * 6.2831853, size: 0.86 + 0.24 * chance(n, 2), paint: vec3(tone, tone * (0.92 + 0.08 * chance(n, 8)), tone * (0.9 + 0.1 * chance(n, 9))),
+                belly: wide * abs(wide) * 0.4 + wide * 0.6, hat: chance(n, 3) * chance(n, 3), nose: chance(n, 4) * chance(n, 4), beard: chance(n, 5), late: chance(n, 6)})
+    out
+
+# Every other ring goes the other way, and looks out.
+define goes(ring: number) -> f32: if ring % 2 is 0 then 1 else -1
+
+define turned_in(g: Gnome, time: f32) -> f32:
+    g.seat + goes(g.ring) * time * 0.42 / radius_of(g.ring)
+
+define place_of(g: Gnome, time: f32) -> Vec3:
+    a = turned_in(g, time)
+    vec3(sin(a) * radius_of(g.ring), 0, cos(a) * radius_of(g.ring))
+
+# How much of its own a greeting or a cheer has taken over, softly in and out.
+define taken(since: f32, long: f32) -> f32:
+    soft(0, 0.35, since) * soft(long, long - 0.45, since)
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+wave_long = 4.2
+cheer_long = 5
+
+define dancer(it: Yard, i: number, dances: list of Stance, eye: Vec3) -> Actor:
+    g = it.all[i]
+    model = it.gnome.glb
+    at = place_of(g, it.time)
+    a = turned_in(g, it.time)
+    edit way = if g.ring % 2 is 0 then a + 3.14159265 else a
+    # All in a ring step together.
+    edit s = dances[g.ring]
+    edit smiles: f32 = 0
+    edit wonders: f32 = 0
+    # A cheer goes out from the tree as a ring on water.
+    cheers = it.time - it.cheered - g.ring * 0.16 - g.late * 0.2
+    joy = taken(cheers, cheer_long)
+    if joy > 0: s = mix_stance(s, stance(model, "Cheer", cheers + g.late), joy)
+    loop hi in it.greetings:
+        if hi.who is i:
+            much = taken(it.time - hi.since, wave_long)
+            s = mix_stance(s, stance(model, "Wave", it.time - hi.since), much)
+            smiles = much
+            wonders = soft(0, 0.2, it.time - hi.since) * soft(0.9, 0.4, it.time - hi.since)
+            to = atan2(eye.x - at.x, eye.z - at.z)
+            off = to - way
+            way += (off - floor(off / 6.2831853 + 0.5) * 6.2831853) * much
+    s = with_shape(model, s, "Stout", max(g.belly * it.belly * 1.6, 0))
+    s = with_shape(model, s, "Slim", max(0 - g.belly * it.belly * 1.6, 0))
+    s = with_shape(model, s, "TallHat", g.hat * it.hat * 1.8)
+    s = with_shape(model, s, "BigNose", g.nose * it.nose * 1.8)
+    s = with_shape(model, s, "LongBeard", (g.beard * 1.5 - 0.35) * it.beard * 1.3)
+    # Everybody blinks, each in its own time.
+    blink = part_of(it.time * (0.21 + 0.1 * g.late) + g.late * 7)
+    s = with_shape(model, s, "Blink", soft(0, 0.012, blink) * soft(0.04, 0.025, blink))
+    if smiles > 0: s = with_shape(model, s, "Smile", max(smiles, joy))
+    if wonders > 0: s = with_shape(model, s, "Surprise", wonders)
+    actor(at, s, turned: quat_about(vec3(0, 1, 0), way), size: g.size, paint: g.paint)
+
+define part_of(x: f32) -> f32: x - floor(x)
+
+# --- The yard ---
+
+define ground_mesh() -> Mesh:
+    n = 96
+    edit m = new_mesh()
+    loop j in 0 to n:
+        loop i in 0 to n:
+            x = side_at(i / n * 2 - 1)
+            z = side_at(j / n * 2 - 1)
+            m.corners = append(m.corners, Corner{at: vec3(x, high_at(x, z), z), facing: norm(vec3(high_at(x - 0.3, z) - high_at(x + 0.3, z), 0.6, high_at(x, z - 0.3) - high_at(x, z + 0.3))), on: vec2(0, 0)})
+    loop j in 0 until n:
+        loop i in 0 until n:
+            a = j * (n + 1) + i
+            b = a + n + 1
+            m.faces = m.faces + [Face{a: a, b: b, c: a + 1}, Face{a: a + 1, b: b, c: b + 1}]
+    m
+
+define side_at(u: f32) -> f32: u * 40 + u * u * u * 150
+
+# Flat where they dance, and drifts around it.
+define high_at(x: f32, z: f32) -> f32:
+    far = sqrt(x * x + z * z)
+    out = soft(17, 60, far)
+    out * (noise(vec3(x * 0.045, 2, z * 0.045)) * 5 + far * 0.05) - 0.02
+
+# Snow, trodden where the rings go, that glitters a little.
+define paint_snow(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    far = sqrt(p.x * p.x + p.z * p.z)
+    ring = (far - 2.7) / 1.25
+    uneven_there = noise(scale(p, 1.7))
+    track = soft(0.42, 0.2, abs(ring - floor(ring + 0.5)) + (uneven_there - 0.5) * 0.3) * soft(-0.6, -0.2, ring) * soft(15, 10, ring)
+    fresh = vec3(0.84, 0.88, 0.95)
+    trodden = vec3(0.6, 0.66, 0.78)
+    slope = noise_slope(scale(p, 3.1))
+    facing = uneven(norm(s.facing), vec3(slope.x, slope.y, slope.z), 0.05 + 0.3 * track)
+    k = Skin{colour: scale(mix(fresh, trodden, track), 0.88 + 0.16 * uneven_there), facing: facing, rough: 0.82, metal: 0, glow: 0}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air)
+
+tree_high = 7.5
+
+# Along a line that goes round the tree from its foot to its top, as far from one to the next.
+define light_at(i: number, count: number) -> Vec3:
+    t = 1 - sqrt(1 - (i + 0.5) / count)
+    up = 0.14 + 0.8 * t
+    out = (1 - up) * tree_high * 0.27 + 0.1
+    a = t * 58
+    vec3(sin(a) * out, up * tree_high, cos(a) * out)
+
+define star_mesh() -> Mesh:
+    edit m = new_mesh()
+    loop side in [1, -1]:
+        loop i in 0 until 10:
+            a = round_at(i / 10 + 0.25)
+            b = round_at((i + 1) / 10 + 0.25)
+            ra = if i % 2 is 0 then 0.34 else 0.14
+            rb = if i % 2 is 0 then 0.14 else 0.34
+            p = vec3(a.x * ra, a.y * ra, 0)
+            q = vec3(b.x * rb, b.y * rb, 0)
+            tip = vec3(0, 0, side * 0.1)
+            facing = scale(norm(cross(sub(q, p), sub(tip, p))), side)
+            first = length(m.corners)
+            loop c in [p, q, tip]: m.corners = append(m.corners, Corner{at: c, facing: facing, on: vec2(0, 0)})
+            m.faces = append(m.faces, if side > 0 then Face{a: first, b: first + 1, c: first + 2} else Face{a: first + 1, b: first, c: first + 2})
+    m
+
+define ball_mesh(n: number) -> Mesh:
+    lathe(loop i in 0 to n: collect vec2(sin(i / n * 3.14159265), 0 - cos(i / n * 3.14159265)), n * 2)
+
+define begin(_s: Screen) -> Yard:
+    count = 190
+    lights = loop i in 0 until count: collect Copy{at: light_at(i, count), turned: quat_none(), size: vec3(0.045, 0.052, 0.045), paint: [vec3(1, 0.72, 0.32), vec3(1, 0.6, 0.25), vec3(1, 0.8, 0.5)][i % 3]}
+    balls = loop i in 0 until 60:
+        t = (i + 0.5) / 60
+        up = 0.16 + 0.74 * t
+        out = (1 - up) * tree_high * 0.25 + 0.06
+        collect Copy{at: vec3(sin(i * 2.39996) * out, up * tree_high, cos(i * 2.39996) * out), turned: quat_none(), size: vec3(0.095, 0.095, 0.095), paint: [vec3(0.85, 0.1, 0.08), vec3(0.95, 0.72, 0.25), vec3(0.8, 0.84, 0.9)][i % 3]}
+    ground = Copies{..copies(model(ground_mesh()), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), matte), look: some(own_look(shader_of(paint_snow)))}
+    shine = Material{rough: 0.5, metal: 0, glow: 9, grain: 0, fine: 1}
+    glass = Material{rough: 0.16, metal: 0.7, glow: 0, grain: 0, fine: 1}
+    still = [ground, copies(model(ball_mesh(5)), keep_data(lights), shine), copies(model(ball_mesh(10)), keep_data(balls), glass),
+        copies(model(star_mesh()), keep_data([copy(vec3(0, tree_high + 0.22, 0), vec3(1, 1, 1), vec3(1, 0.8, 0.4))]), Material{..shine, glow: 6})]
+    kind = plant(grow(TreeKind{..spruce(), bare: 0.05, wide: 0.27, leaves: 32, leaf: vec2(0.27, 0.036)}, 4))
+    size = tree_high / spruce().high
+    edit wood: list of Copy = []
+    loop i in 0 until 120:
+        a = i * 2.39996
+        far = 24 + 9.5 * sqrt(i) * (0.8 + 0.4 * chance(i, 21))
+        x = sin(a) * far
+        z = cos(a) * far
+        grown = 0.45 + 0.5 * chance(i, 22)
+        wood = append(wood, Copy{at: vec3(x, high_at(x, z) - 0.1, z), turned: quat_about(vec3(0, 1, 0), i), size: vec3(grown, grown, grown), paint: vec3(1.5, 1.6, 1.9)})
+    gnome = on_card(model_in(embed "gnome.glb"))
+    Yard{
+        render: Render{..new_render(), bounce: 1}, sky: new_heaven(), gnome: gnome, tree: grove(kind, [copy(vec3(0, 0, 0), vec3(size, size, size), vec3(2.2, 2.6, 2.2))]), wood: grove(kind, wood), still: still, flake: model(ball_mesh(3)),
+        ui: new_ui(), seat: first_seat, aim: middle, by: -1, left: first_seat, touched: false, mouse: vec2(0, 0), pressed_at: vec2(-1, -1), fingers: {}, light: false, open: none, count: 396, belly: 0.7, hat: 0.6, nose: 0.5, beard: 0.6, all: gnomes(),
+        greetings: [], cheered: -100, time: 0}
+
+first_seat = Seat{turned: 0.5, tilt: 0.27, far: 17}
+middle = Vec3{x: 0, y: 2.1, z: 0}
+
+# --- Hands on it ---
+
+define eye_of(it: Yard) -> Eye:
+    a = it.seat
+    eye_at(add(it.aim, vec3(sin(a.turned) * cos(a.tilt) * a.far, sin(a.tilt) * a.far, cos(a.turned) * cos(a.tilt) * a.far)), it.aim, 0.75)
+
+define turn_by(edit it: Yard, x: f32, y: f32):
+    it.touched = true
+    it.seat = Seat{..it.seat, turned: it.seat.turned - x * 0.006, tilt: clamp(it.seat.tilt + y * 0.005, 0.04, 1.3)}
+
+define go_nearer(edit it: Yard, times: f32):
+    it.touched = true
+    it.seat = Seat{..it.seat, far: clamp(it.seat.far * times, 1.7, 42)}
+
+define use_hands(edit it: Yard, s: Screen):
+    before = it.fingers
+    loop e in s.events:
+        if e.what is "wheel": go_nearer(edit it, exp(0 - clamp(e.y, -3, 3) * 0.12))
+        if e.what is "finger_down" or e.what is "finger_move": it.fingers[e.key] = vec2(e.x, e.y)
+        if e.what is "finger_up": it.fingers = without(it.fingers, e.key)
+    now = values_of(it.fingers)
+    was = values_of(before)
+    if length(now) > 1:
+        it.pressed_at = vec2(-1, -1)
+        if length(was) is length(now):
+            go_nearer(edit it, apart(was) / max(apart(now), 1))
+            turn_by(edit it, (now[0].x + now[1].x - was[0].x - was[1].x) / 2 / s.scale, (now[0].y + now[1].y - was[0].y - was[1].y) / 2 / s.scale)
+    here = vec2(s.mouse_x, s.mouse_y)
+    if pressed(s, "mouse_left"): it.pressed_at = here
+    else if length(now) < 2 and length(was) < 2 and held(s, "mouse_left"):
+        turn_by(edit it, (here.x - it.mouse.x) / s.scale, (here.y - it.mouse.y) / s.scale)
+    if any(s.events, (e: Event) -> truth: e.what is "mouse_up") and it.pressed_at.x >= 0:
+        if magnitude2(here, it.pressed_at) < 9 * s.scale: press_at(edit it, s, here)
+        it.pressed_at = vec2(-1, -1)
+    it.mouse = here
+
+define without(fingers: table of Vec2, name: text) -> table of Vec2:
+    edit left: table of Vec2 = {}
+    loop k, at in fingers where k is not name: left[k] = at
+    left
+
+define values_of(fingers: table of Vec2) -> list of Vec2: loop _k, at in fingers: collect at
+
+define apart(at: list of Vec2) -> f32: magnitude2(at[0], at[1])
+
+define magnitude2(a: Vec2, b: Vec2) -> f32: sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
+
+# The nearest gnome along the way out through the pixel is greeted, and seen from close by.
+define press_at(edit it: Yard, s: Screen, at: Vec2):
+    eye = eye_of(it)
+    way = way_to(view(s, eye, day(12)), to_whole(at.x), to_whole(at.y))
+    edit found = -1
+    edit least: f32 = 1000
+    loop i in 0 until shown(it):
+        g = it.all[i]
+        to = sub(add(place_of(g, it.time), vec3(0, 0.55 * g.size, 0)), eye.from)
+        along = dot(to, way)
+        off = sub(to, scale(way, along))
+        # Taller than wide.
+        if along > 0 and along < least and off.x * off.x + off.z * off.z + off.y * off.y * 0.35 < 0.13:
+            found = i
+            least = along
+    if found < 0:
+        if it.by >= 0: it.seat = Seat{..it.left, turned: it.seat.turned}
+        it.by = -1
+        return
+    if it.by < 0: it.left = it.seat
+    it.by = found
+    it.touched = true
+    it.seat = Seat{turned: it.seat.turned, tilt: 0.42, far: 2.9}
+    greet(edit it, found)
+
+define greet(edit it: Yard, who: number):
+    old = loop g in it.greetings where g.who is not who and it.time - g.since < wave_long: collect g
+    it.greetings = append(old, Greeting{who: who, since: it.time})
+
+define most(it: Yard) -> number: if it.light then 400 else most_gnomes
+
+define shown(it: Yard) -> number: min(it.count, most(it))
+
+# --- What it says ---
+
+define spaced(n: number) -> text:
+    if n < 1000: return "{n}"
+    rest = "{n % 1000 + 1000}"
+    "{spaced(n // 1000)} {part(rest, 1, 4)}"
+
+define words_on(it: Yard, s: Screen, drawn: number) -> Part<Wish>:
+    open = is_open(it, s)
+    all = shown(it) * finest(it.gnome)
+    counted = words("{spaced(drawn)} trianglar av {spaced(all)}")
+    head = if open then [title("{shown(it)} tomtar"), counted] else [counted]
+    pulls = [
+        slider("Antal", shown(it), Wish.count, low: 1, high: most(it), step: 1),
+        slider("Magar", it.belly, Wish.bellies), slider("Mössor", it.hat, Wish.hats), slider("Näsor", it.nose, Wish.noses), slider("Skägg", it.beard, Wish.beards)]
+    buttons = [row([button("Hurra!", Wish.cheer, main: true), button(if open then "Dölj" else "Ändra", Wish.change)])]
+    screen([pinned(Edge.bottom_left, panel(head + (if open then pulls else []) + buttons, wide: 290))])
+
+define is_open(it: Yard, s: Screen) -> truth:
+    choose it.open:
+        some(yes) then yes
+        none then s.width / s.scale > 760
+
+define heed(edit it: Yard, s: Screen, did: Did<Wish>):
+    choose did.what:
+        count then:
+            it.count = to_whole(did.value)
+        bellies then:
+            it.belly = did.value
+        hats then:
+            it.hat = did.value
+        noses then:
+            it.nose = did.value
+        beards then:
+            it.beard = did.value
+        cheer then:
+            it.cheered = it.time
+        change then:
+            it.open = some(not is_open(it, s))
+
+# Those of one gnome as Blender made it.
+define finest(m: GlbModel) -> number: sum(loop p in m.glb.parts: collect length(p.mesh.faces))
+
+# How many triangles there are to draw: each level has those that are so far away, and those that
+# cannot be in the picture are left out by the card.
+define drawn_of(crowd: list of Actor, levels: list of Copies, eye: Eye, wide: f32) -> number:
+    ahead = norm(sub(eye.at, eye.from))
+    high = sin(eye.fov / 2) / cos(eye.fov / 2)
+    corner = sqrt(high * high * (1 + wide * wide))
+    edit n = 0
+    loop a in crowd:
+        to = sub(a.at, eye.from)
+        along = dot(to, ahead)
+        if magnitude(sub(to, scale(ahead, along))) > max(along, 0) * corner + 1.2: continue
+        far = magnitude(to)
+        loop c in levels where far >= c.from and far < c.until: n += c.model.count // 3
+    n
+
+# --- A picture ---
+
+# Blue dusk, a while after the sun has set.
+define dusk() -> Overhead: Overhead{..overhead(18.35, 0.3), veil: 0.6}
+
+define frame(before: Yard, s: Screen) -> Yard:
+    edit it = before
+    step = min(s.step, 0.1)
+    it.time += step
+    if slot_get("light", 0) is 1 and not it.light:
+        it.light = true
+        it.count = 230
+    use_hands(edit it, rest_of(it.ui, s))
+    if not it.touched: it.seat = Seat{..it.seat, turned: it.seat.turned + step * 0.05}
+    if it.by >= shown(it): it.by = -1
+    goal = if it.by < 0 then middle else add(place_of(it.all[it.by], it.time), vec3(0, 0.62, 0))
+    it.aim = mix(it.aim, goal, 1 - exp(0 - step * 5))
+    eye = eye_of(it)
+    dances = loop ring in 0 to it.all[shown(it) - 1].ring: collect stance(it.gnome.glb, "Dance", it.time + ring * 0.37)
+    # Nobody stands in the way of the one that is looked at.
+    crowd = loop i in 0 until shown(it) where i is it.by or it.by < 0 or distance(place_of(it.all[i], it.time), vec3(eye.from.x, 0, eye.from.z)) > 1.7: collect dancer(it, i, dances, eye.from)
+    dancing = actors_of(it.gnome, crowd)
+    o = dusk()
+    plain = heaven_light(o)
+    # Those farthest from the tree are to be seen too.
+    light = Daylight{..plain, reach: 34, bright: plain.bright * 1.3}
+    lamps = [Lamp{at: vec3(0, 1.4, 0), reach: 15, colour: vec3(4.5, 2.5, 1)}] + (loop k in 0 until 4: collect Lamp{at: vec3(sin(k * 1.5708) * 2.1, 1.7, cos(k * 1.5708) * 2.1), reach: 11, colour: vec3(3.6, 1.9, 0.75)})
+    v = view(s, eye, light, lamps)
+    sky = show_heaven(edit it.sky, edit it.render, v, o)
+    calm = Wind{way: vec3(0.25, 0, 0.1), time: it.time}
+    trees = standing(edit it.tree, eye.from, calm) + standing(edit it.wood, eye.from, calm, near: 60)
+    snow = Copies{..copies(it.flake, data(flakes(it.time, eye.from)), Material{rough: 1, metal: 0, glow: 0.35, grain: 0, fine: 1}), shade: false}
+    draw_scene(edit it.render, v, it.still + trees + dancing + [snow, sky])
+    loop did in ask(edit it.ui, s, words_on(it, s, drawn_of(crowd, dancing, eye, s.width / max(s.height, 1)))): heed(edit it, s, did)
+    draw_ui(edit it.ui, s)
+    it
+
+# They fall in a box that goes round where the eye is, so there is always snow there.
+define flakes(time: f32, eye: Vec3) -> list of Copy:
+    loop i in 0 until 700:
+        x = chance(i, 31) * 24 + sin(time * 0.6 + i) * 0.25
+        y = chance(i, 32) * 12 - time * (0.55 + 0.35 * chance(i, 33))
+        z = chance(i, 34) * 24 + cos(time * 0.5 + i * 1.7) * 0.25
+        at = vec3(around(x, eye.x, 24), max(around(y, eye.y, 12), -1), around(z, eye.z, 24))
+        # None right before the eye.
+        size = (0.008 + 0.012 * chance(i, 35)) * soft(1.2, 3.5, distance(at, eye))
+        collect copy(at, vec3(size, size, size), vec3(0.9, 0.94, 1))
+
+define around(x: f32, middle: f32, wide: f32) -> f32:
+    off = (x - middle) / wide
+    middle + (off - floor(off + 0.5)) * wide
+
+# A telephone gets fewer of them.
+public define go_light(): slot_set("light", 1)
+
+define main():
+    show("Gnomes that dance", 1280, 800, begin, frame)

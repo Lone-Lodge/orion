@@ -17,6 +17,7 @@ choice on the processor.
 |---|---|
 | cut | `in_pieces` `for_afar` |
 | choose | `pieces_for` `is_fine_for` |
+| what bends | `halved` |
 
 ## How it works
 
@@ -44,4 +45,6 @@ of the next step, so all choose alike, without asking each other.
 
 ## What it does not do
 
-- Models that bend: the balls are counted once.
+- Pieces of models that bend: the balls are counted once. `halved(mesh, bends)` makes such a mesh
+  coarser as a whole, half as many triangles at a time, and lets corners go that move with
+  their neighbours before those in a knee or the corner of a mouth. [`glb`](../glb) does it.

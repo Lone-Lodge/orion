@@ -65,6 +65,7 @@ The ones worth knowing by name:
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
 | `tools/count_test.sh` | every value is given back, and none while it is still used |
 | `tools/speed_test.sh` | a picture of the example games gives a telephone no more to do than before |
+| `tools/times_test.sh` | `--times` names the function that takes the time |
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/health.or` | gates, speed, memory, leaks and open faults as CSV |
 | `tools/health_ci.py` | the same from a CI run, for Windows and macOS |
@@ -77,6 +78,17 @@ ever ran it found eleven real faults: unguarded Windows APIs in the runtime,
 MSVC linker flags handed to the macOS linker, a stale seed, and five gates that
 had been teaching words the language retired. Nine of the eleven failed on the
 author's machine too. That is what a gate nobody runs is worth.
+
+## Where the time goes
+
+```sh
+dist/orbit.exe run --times game.or                              # and game.times.txt, new every other second
+dist/orbit.exe web --times game.or                              # in the page's meter, `<canvas data-meter>`
+node tools/speed.js game.wasm                                   # the same page without a browser, as on a telephone
+```
+
+Each picture's time by orb and by function, on average and for the longest picture, and by shader on
+the card (not on a Mac). A program built without `--times` has nothing of it.
 
 ## WebAssembly
 

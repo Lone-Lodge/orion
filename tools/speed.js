@@ -3,10 +3,12 @@
 // tools/speed_test.sh builds the games and runs it.
 //
 // node speed.js game.wasm [--pictures 60] [--hz 60] [press 540,300] [set_fault 1]: the same for
-// any page, with the shaders that ask for the most. What stands last is done before counting.
+// any page, with the shaders that ask for the most. What stands last is done before counting, and a
+// whole number for the program is written `64n`.
 //
 // The page's own code runs here (runtime/orion_screen.js), on a card that does nothing. So the
 // counts are the same on every computer, and they are what decides. Time is not, and only warns.
+// A page built with `orbit web --times` also tells what the program's time went to.
 // What the card counts itself, as how much of a list is seen, is not known here.
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
@@ -25,6 +27,15 @@ const GAMES = {
   market: [],
   dam: [['go_light']],
   island: [['go_light'], ['press', 540, 300]],
+  // One thing at a time, as many as a good telephone should manage: number of the thing, how many.
+  stress_stones: [['hold', 1n, 16000n]],
+  stress_blocks: [['hold', 2n, 4000n]],
+  stress_grass: [['hold', 3n, 40000n]],
+  stress_trees: [['hold', 4n, 1000n]],
+  stress_people: [['hold', 5n, 1000n]],
+  stress_falling: [['hold', 6n, 400n]],
+  stress_water: [['hold', 7n, 16384n]],
+  stress_lamps: [['hold', 8n, 64n]],
 };
 
 const COUNTS = {
@@ -75,7 +86,11 @@ async function openPage(file, first) {
   vm.createContext(inside);
   // The browser can wait for the card in the middle of a turn, and there is nothing to wait for here.
   const code = ['orion_host.js', 'orion_screen.js'].map((name) => fs.readFileSync(path.join(ROOT, 'runtime', name), 'utf8')).join('\n');
-  vm.runInContext(`${code}\nglobalThis.orionScreen = orionScreen; globalThis.orionMeter = orionMeter;`, inside, { filename: 'orion_screen.js' });
+  inside.exact = () => performance.now();
+  vm.runInContext(`${code}
+    const hostOf = orionHost;
+    orionHost = (...given) => { const host = hostOf(...given); host.env.host_exact_ms = exact; return host; };
+    globalThis.orionScreen = orionScreen; globalThis.orionMeter = orionMeter;`, inside, { filename: 'orion_screen.js' });
   const wrong = [];
   const opened = inside.orionScreen(canvas, fs.readFileSync(file), (text, isError) => { page.said += text; if (isError) wrong.push(text); }, undefined, first);
   // What the page waits for is there at once, so a few rounds are enough for it to ask for the next.
@@ -97,7 +112,13 @@ async function openPage(file, first) {
   };
   while (!next.length) await Promise.race([opened.then(() => { if (!next.length) throw new Error(`it opened no window: ${wrong.join('') || page.said}`); }), new Promise(setImmediate)]);
   await page.turn(1000 / 60);
-  await opened;
+  const { exports } = await opened;
+  // A text that the program answers with, or nothing from one that has no such function.
+  page.text = (name) => {
+    if (!exports[name]) return '';
+    const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
+    return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
+  };
   page.tally = () => inside.orionMeter.card?.tally;
   return page;
 }
@@ -137,6 +158,7 @@ async function measure(file, does, hz, pictures = PICTURES) {
   const tally = page.tally();
   if (!tally) throw new Error('the program draws nothing');
   tally.whole = true;
+  page.text('orion_times_text');   // what came before is not to be in it
   const sums = {}, took = [];
   for (let i = 0; i < pictures; i++) {
     took.push(await page.turn(1000 / hz));
@@ -145,7 +167,7 @@ async function measure(file, does, hz, pictures = PICTURES) {
   const each = (it) => Object.fromEntries(Object.entries(it).map(([key, sum]) => [key, sum / pictures]));
   const rows = (map) => [...map].map(([name, it]) => [name, each(it)]);
   took.sort((a, b) => a - b);
-  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), ms: took[took.length >> 2], worst: took.at(-1) };
+  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), ms: took[took.length >> 2], worst: took.at(-1), times: page.text('orion_times_text') };
 }
 
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} million` : n >= 1e4 ? `${Math.round(n / 1e3)} thousand` : String(Math.round(n * 10) / 10));
@@ -196,11 +218,13 @@ async function games(folder, names, writes) {
   provenSelf();
   const saved = readSaved(), stick = yardstick();
   let wrong = 0, better = 0;
-  for (const name of names) {
-    for (const hz of RATES) {
-      const found = await measure(path.join(folder, name, `${name}.wasm`), GAMES[name], hz);
+  for (const name of names.flatMap((game) => Object.keys(GAMES).filter((key) => key.split('_')[0] === game))) {
+    const [game, scene] = name.split('_');
+    // A scene is drawn as fine however late the card is.
+    for (const hz of scene ? [60] : RATES) {
+      const found = await measure(path.join(folder, game, `${game}.wasm`), GAMES[name], hz);
       const { counts } = found;
-      console.log(`  ${name.padEnd(9)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  program ${found.ms.toFixed(1)} ms`);
+      console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  program ${found.ms.toFixed(1)} ms`);
       if (writes) {
         const now = saved[`${name} ${hz}`] = {};
         for (const key in COUNTS) now[key] = Math.round(counts[key] * 10) / 10;
@@ -228,7 +252,7 @@ async function games(folder, names, writes) {
 async function one(file, given) {
   const option = (name, other) => { const at = given.indexOf(name); return at < 0 ? other : Number(given.splice(at, 2)[1]); };
   const pictures = option('--pictures', PICTURES), hz = option('--hz', 60), does = [];
-  for (let i = 0; i < given.length; i++) does.push(/^-?[\d.]/.test(given[i + 1] || '') ? [given[i], ...given[++i].split(',').map(Number)] : [given[i]]);
+  for (let i = 0; i < given.length; i++) does.push(/^-?[\d.]/.test(given[i + 1] || '') ? [given[i], ...given[++i].split(',').map((n) => (n.endsWith('n') ? BigInt(n.slice(0, -1)) : Number(n)))] : [given[i]]);
   const found = await measure(file, does, hz, pictures);
   console.log(`a picture on a telephone, ${hz} a second`);
   for (const key in COUNTS) console.log(`${short(found.counts[key]).padStart(14)}  ${COUNTS[key]}`);
@@ -240,6 +264,7 @@ async function one(file, given) {
   };
   table('by shader', found.parts, ['draws', 'triangles', 'runs', 'turns']);
   table('by the size of what is drawn on', found.sizes, ['draws', 'triangles']);
+  if (found.times) console.log(`\n${found.times}`);
 }
 
 const [, , at, ...rest] = process.argv;
@@ -249,5 +274,5 @@ const ends = (why) => { console.log(`  FAIL ${why.message}`); process.exit(1); }
 if (at.endsWith('.wasm')) one(at, rest).then(() => process.exit(0), ends);
 else {
   const picked = rest.filter((word) => word !== '--write');
-  games(at, picked.length ? picked : Object.keys(GAMES), rest.includes('--write')).then(() => process.exit(), ends);
+  games(at, picked.length ? picked : [...new Set(Object.keys(GAMES).map((key) => key.split('_')[0]))], rest.includes('--write')).then(() => process.exit(), ends);
 }

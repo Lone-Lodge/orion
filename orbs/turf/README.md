@@ -1,0 +1,38 @@
+# turf
+
+Grass by the million blades. What lies in memory is only the ground: how high it is in each
+spot, how high the grass is there and which colour it has. The graphics card makes the blades
+themselves, where it draws them, and moves them in the wind.
+
+```orion
+sods = loop n in 0 until 257 * 257: collect Sod{ground: .., high: 0.4, paint: vec3(0.3, 0.5, 0.15)}
+edit field = turf(sods, 257, 4, vec2(-512, -512))          # 257 in a row, 4 metres apart, from this corner
+draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
+```
+
+| | |
+|---|---|
+| make | `Sod` `turf` `forget_turf` `blades_in` |
+| draw | `growing` |
+| a look of your own | `growing_as` `stand_blade` `paint_blade` |
+
+`examples/meadow` is a square kilometre with 67 million blades.
+
+## How it works
+
+- There is an item for each patch of 4 by 4 metres where something grows. `growing` finds those
+  near the eye, anew when it has gone 4 metres, and the card leaves out what is not seen. A patch has 1,024 blades, 64 on a square metre.
+- Six metres off the card begins to leave blades out, one at a time: twice as far away there
+  are less than half as many, and each is twice as wide. So the ground is as covered as
+  before, and nobody sees a blade go. A patch has four lists, with a fourth of the blades in
+  each after the first, and goes over to the next when no more than that are left.
+- Where a blade stands comes from its number, so that the first 16 of a patch lie as evenly
+  on it as all 1,024 do.
+
+## Good to know
+
+- `growing(edit field, eye, much: 0.6)` is fewer and wider blades, for a phone. `wind: 0` is still.
+- The last of the grass is gone at `far` metres, 300 to begin with: give the ground the
+  colour of the grass.
+- The ground should have its corners where the sods are, or blades stand over it or in it.
+- It throws no shadow, and the light that goes from thing to thing does not see it.

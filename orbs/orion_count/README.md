@@ -12,12 +12,16 @@ orion_ast_to_ir -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
   function returns.
 - A **value** made or read in a block is given back after its last use there. One
   that is used in another block is given back when the function returns, or when
-  the instruction that made it runs again.
+  the instruction that made it runs again. A list, table or record that was read out of
+  something goes earlier, at the first label after its last use and the loops around
+  that (`gone_at`): what a loop has gone over may be changed in place after it.
 - An **argument** is held by the caller, a **result** is handed over to it.
 - What goes with `edit` is let go of by the variable it lies in (`var_lend`), and
   taken over by the function's own. So its count says whether anyone else has it,
   and it is copied only then (`own_given`). A field that is written in leaves its
   record for as long as that takes (`field_move`, `field_back`).
+- `edit row = rows[i]` copies the row, but where `rows[i] = ...` comes before `row` is
+  used, the count is asked for after that write, and nothing is copied (`taken_out`).
 - A value read from a variable, list, table or record needs no count of its own
   while nothing between the read and its last use can give anything back. For a variable
   that goes for every way between the two, through loops and past an `if`.
