@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
+  way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
   before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur,
   people, crowds and figures from Blender do it too, and what has the usual form needs to say nothing.
@@ -491,6 +493,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
+- **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
+- **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
 - **Dividing a `u32` in a shader** was refused by strict Vulkan drivers: the shader was not quite SPIR-V.
 - **`render` on a slow card** - the blocks of light and the shadows last for a time, not for a number
   of pictures, so a card that is late no longer gets more to do for each. A telephone saves on them

@@ -186,7 +186,8 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.
    With `bounce` it comes from blocks instead: the world round the eye as 64 by 32 by 64 of
-   them, each with the light that leaves it, a few layers drawn anew for every picture. Rays
+   them, each with the light that leaves it, a few layers drawn anew for every picture. Round
+   those lie as many again, four times as large each way and drawn anew a fourth as often. Rays
    go out from each place until they hit a block or the sky, few in one picture, and what
    they saw is kept and added to in the next.
 3. Where the haze misses the sun, a quarter as large: the rest are beams.
@@ -213,9 +214,9 @@ such a look is its number among those that are drawn.
 - Soft shadows that follow how large a panel is: it throws them from its middle.
 - Shadows from lamps that follow leaves in the wind, when nothing else in their list moves.
 - Mirrors of what is outside of the blocks and not in the picture: there the sky takes over.
-- Light from thing to thing outside of the blocks, 32 metres across when one looks at something
+- Light from thing to thing outside of the blocks, 128 metres across when one looks at something
   close and more when it is far away: there it goes five metres, and only in the picture.
-- See walls thinner than a block as thin, half a metre close by: light may leak past them.
+- See walls thinner than a block as thin, half a metre close by and two metres farther off: light may leak past them.
 - Leave out what is hidden in a list of fewer than 64 items that is not cut in pieces.
 - Mist that shades itself or the ground, and mist farther away than `mist.reach`: there it is
   as `haze` says.
