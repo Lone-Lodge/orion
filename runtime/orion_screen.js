@@ -833,12 +833,12 @@ const shaderWithout = (text, name) => {
   }
   return them.length ? text : '';
 };
-// Those that do the most in a shader, counted in lines with all they call in turn. The last is all of it.
+// Those that answer something and do the most in a shader, counted in lines with all they call in turn. The first is all of it.
 const shaderHeavy = (text, many) => {
   const parts = shaderParts(text), sums = {}, by = {};
   for (const it of parts) {
     sums[it.own] = it.body.split('\n').length + [...it.body.matchAll(/\b(o\d+)\(/g)].reduce((sum, m) => sum + (sums[m[1]] || 0), 0);
-    by[it.name] = Math.max(by[it.name] || 0, sums[it.own]);
+    if (it.answer) by[it.name] = Math.max(by[it.name] || 0, sums[it.own]);
   }
   return Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, many).map(([name]) => name);
 };
@@ -974,6 +974,8 @@ const orionMeter = {
     this.box.id = 'orion_meter';
     this.box.style.cssText = 'position:fixed;right:10px;z-index:9;min-height:44px;min-width:64px;width:auto;margin:0;padding:6px 12px;border:0;border-radius:12px;background:#000a;color:#fff;font:14px/1.45 system-ui,sans-serif;text-align:right;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation';
     this.box.style.top = `${top}px`;
+    this.box.style.maxHeight = `calc(100dvh - ${top + 10}px)`;
+    this.box.style.overflowY = 'auto';
     this.words = document.createElement('span');
     this.words.textContent = '–';
     this.strip = document.createElement('canvas');
@@ -995,7 +997,10 @@ const orionMeter = {
       if (!this.trial) this.measure();
       else if (this.trial.done) navigator.clipboard?.writeText(this.trial.text).then(() => { this.all.textContent = '✓'; }, () => {});
     });
-    this.box.append(this.strip, this.words, this.all);
+    this.more = document.createElement('span');
+    this.more.style.cssText = `${this.all.style.cssText};background:#fff3;color:#fff`;
+    this.more.addEventListener('click', (e) => { e.stopPropagation(); this.measure(true); });
+    this.box.append(this.strip, this.words, this.all, this.more);
     this.box.addEventListener('click', () => {
       if (this.trial && !this.trial.done) return;
       this.trial = null;
@@ -1058,23 +1063,29 @@ const orionMeter = {
   },
   // Leaves out one part of the picture at a time, looks and what their shaders do, and says how much
   // less the card worked. Before and after each it measures all of it, for a game goes on meanwhile.
-  async measure() {
+  // The short round takes the dearest only, in about ten seconds; the `whole` one takes a minute.
+  async measure(whole = false) {
     const { card } = this, { clock } = card, sv = this.swedish(), trial = { done: false, text: '' };
     this.trial = trial;
     const tell = (text) => { trial.text = text; this.tell(); };
     const ordered = (all) => [...all].sort((a, b) => a - b), middle = (all) => ordered(all)[all.length >> 1];
     // The first ones after a change were sent before it.
-    const sample = (many, whole = false) => new Promise((done) => {
-      const all = [], since = performance.now(), end = () => { clearInterval(watch); clock.told = null; done(all.slice(3)); };
-      const watch = setInterval(() => { if (performance.now() - since > 6000) end(); }, 500);
+    const sample = (many, total = false) => new Promise((done) => {
+      let since = performance.now();
+      const all = [], end = () => { clearInterval(watch); clock.told = null; done(all.slice(2)); };
+      const watch = setInterval(() => {
+        // A page that is not seen draws nothing, and goes on when it is.
+        if (document.hidden) since = performance.now();
+        else if (performance.now() - since > 6000) end();
+      }, 500);
       // Shadows are not drawn for every picture, so only the passes that have several looks are compared.
-      clock.told = (took, mixed) => { if (all.push(whole ? took : mixed) === many + 3) end(); };
+      clock.told = (took, mixed) => { if (!document.hidden && all.push(total ? took : mixed) === many + 2) end(); };
     });
     const costs = [];
     clock.shared.clear();
     clock.every = 1;
     try {
-      const works = middle(await sample(24, true)), first = middle(await sample(16));
+      const works = middle(await sample(whole ? 24 : 12, true)), first = middle(await sample(whole ? 16 : 8));
       if (!works) return tell(sv ? 'Kortet säger inte hur länge det arbetar.' : 'The card does not say how long it works.');
       const waits = 1000 / this.pictures, size = card.drawn();
       // With and without in turns, for a card changes its speed and a game goes on. What counts is how
@@ -1085,30 +1096,38 @@ const orionMeter = {
           // The first pictures with a new shader wait for the card's own compiler.
           await card.prepareCut(cut);
           card.leave(look, cut);
-          await sample(3);
+          await sample(2);
         }
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < (whole ? 4 : 2); i++) {
           card.leave('', '');
           const all = middle(await sample(5));
           card.leave(look, cut);
           parts.push(1 - middle(await sample(5)) / all);
         }
         card.leave('', '');
-        const [low, , , high] = ordered(parts), part = (parts.reduce((a, b) => a + b, 0) - low - high) / 2;
+        // The two in the middle, or both there are.
+        const all = ordered(parts), low = all[0], high = all.at(-1), few = all.slice(whole ? 1 : 0, whole ? 3 : 2), part = (few[0] + few[1]) / 2;
         costs.push({ kind, name, took: part * first, off: (high - low) / 2 * first });
       };
       // What has a pass of its own has its time already.
-      const looks = card.drawnLooks(), turns = [...clock.shared].map((name) => ['look', name, name, '']);
+      const begun = performance.now(), many = whole ? 20 : 8;
+      const says = (n, all, name) => {
+        const left = n ? Math.ceil((performance.now() - begun) / n * (all - n) / 1000) : 0;
+        tell(`${sv ? 'Mäter' : 'Measures'} ${n + 1}/${all}: ${name}${left ? `\n${sv ? `${left} s kvar` : `${left} s left`}` : ''}`);
+      };
+      const looks = card.drawnLooks(), long = (name) => looks.find((it) => it.name === name)?.pixels.length || 0;
+      // The longest shaders first: the short round has no time for the small ones.
+      const turns = [...clock.shared].sort((a, b) => long(b) - long(a)).slice(0, whole ? 99 : 5).map((name) => ['look', name, name, '']);
       for (let i = 0; i < turns.length; i++) {
-        tell(`${sv ? 'Mäter' : 'Measures'} ${i + 1}/${turns.length + 20}: ${turns[i][1]}`);
+        says(i, turns.length + many, turns[i][1]);
         await without(...turns[i]);
       }
       // What the dearest of them spends it on, in all that does the same.
       const dearest = [...costs].sort((a, b) => b.took - a.took)[0]?.name || looks.find((it) => clock.top(1).most[0]?.[0].startsWith(it.name))?.name;
       const inside = looks.find((it) => it.name === dearest);
-      const cuts = inside ? shaderHeavy(inside.pixels, 21).slice(1) : [];
+      const cuts = inside ? shaderHeavy(inside.pixels, many + 1).slice(1) : [];
       for (let i = 0; i < cuts.length; i++) {
-        tell(`${sv ? 'Mäter' : 'Measures'} ${turns.length + i + 1}/${turns.length + cuts.length}: ${cuts[i].replaceAll('_', ' ')}`);
+        says(turns.length + i, turns.length + cuts.length, cuts[i].replaceAll('_', ' '));
         await without('cut', cuts[i].replaceAll('_', ' '), '', cuts[i]);
       }
       const ms = (x) => `${x.toFixed(1)} ms`, lines = (kind) => costs.filter((it) => it.kind === kind && it.took >= 0.05).sort((a, b) => b.took - a.took).map((it) => `${it.name}  ${ms(it.took)}${it.off > 0.15 && it.off > it.took / 4 ? ` (± ${it.off.toFixed(1)})` : ''}`);
@@ -1139,6 +1158,8 @@ const orionMeter = {
     const sv = this.swedish(), n = (x) => Math.round(x);
     const rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`;
     this.all.style.display = this.open && this.card && (!this.trial || this.trial.done) ? 'block' : 'none';
+    this.more.style.display = this.open && this.card && this.trial?.done ? 'block' : 'none';
+    this.more.textContent = sv ? 'Mät noggrant, en minut' : 'Measure with care, a minute';
     this.all.textContent = this.trial ? (sv ? 'Kopiera' : 'Copy') : sv ? 'Mät allt' : 'Measure all';
     if (!this.open || !this.card) { this.words.textContent = rate; return; }
     if (this.trial) {

@@ -92,6 +92,7 @@ the card (not on a Mac). A program built without `--times` has nothing of it.
 
 The page's meter also has "Measure all": it leaves out one part of the picture at a time, first what is
 drawn and then each function inside the shader that costs the most, and lists what the card saved by it.
+That takes about ten seconds and only the dearest parts; afterwards it offers all of them, in about a minute.
 
 ## WebAssembly
 
