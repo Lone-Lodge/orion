@@ -18,6 +18,7 @@ use gpu
 use material (Materials, remake)
 use math
 use moving
+use people
 use png
 use recipes
 use render
@@ -31,18 +32,21 @@ use vfx (stir, lights)
 use world
 
 # `at`, `turned` and `tilt` are where one stands and how one looks. `goal` is the stand one is led to, by its number, and
-# -1 is none. `pulls` is the one whose slider is held. `lines` is the text of the room, `fault` what is wrong with it.
-type Visit: room: Things<Mine>, at: Vec3, turned: f32, tilt: f32, near: number, goal: number, pulls: number, reads: truth, measures: number, lines: list of text, fault: text, yards: list of Moves
+# -1 is none. `pulls` is the one whose slider is held. `chooses` is while the list of rooms is open. `lines` is the text of the room, `fault` what is wrong with it.
+type Visit: room: Things<Mine>, at: Vec3, turned: f32, tilt: f32, near: number, goal: number, pulls: number, reads: truth, chooses: truth, measures: number, lines: list of text, fault: text, yards: list of Moves, folks: list of Lodgers
 
 # What moves on stand number `stand`.
 type Moves: stand: number, yard: Yard
 
-type Art: shown: Shown, metal: Given, cloth: Given, slid: table of f32, waits: list of text, trial: Trial, moving: MovingArt, burning: BurningArt
+# Who lives on stand number `stand`.
+type Lodgers: stand: number, folk: Folk
+
+type Art: shown: Shown, metal: Given, cloth: Given, slid: table of f32, waits: list of text, trial: Trial, moving: MovingArt, burning: BurningArt, living: LivingArt
 
 # What a stand costs is the card's time with it less the time without it. `turns` counts pictures.
 type Trial: stand: number, turns: number, with_it: number, without: number
 
-type Wish: to_stand(number), read, shut, measure, line(number)
+type Wish: to_stand(number), to_room(number), rooms, read, shut, measure, line(number)
 
 stand_text = embed "scenes/stand.scene"
 materials_text = embed "scenes/materials.scene"
@@ -50,6 +54,7 @@ light_text = embed "scenes/light.scene"
 physics_text = embed "scenes/physics.scene"
 effects_text = embed "scenes/effects.scene"
 water_text = embed "scenes/water.scene"
+figures_text = embed "scenes/figures.scene"
 
 tick = 1 / 60
 
@@ -76,7 +81,7 @@ define plugs() -> list of Plug<Visit, Art, Wish>:
     [Plug{..plug("choosing", choosing), over: words_over}, plug("pulling", pulling), Plug{..plug("walking", walking), draw: draw_room}, plug("moving", moving_on)]
 
 define new_visit() -> Visit:
-    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}\n{effects_text}\n{water_text}", "\n"), fault: "", yards: []}
+    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, chooses: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}\n{effects_text}\n{water_text}\n{figures_text}", "\n"), fault: "", yards: [], folks: []}
 
 define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
     edit v = before
@@ -89,7 +94,7 @@ define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
 define with_rooms(first: Scene<Has<Mine> >) -> Scene<Has<Mine> >:
     if any(first.things, (it: Thing<Has<Mine> >) -> truth: it.path is "light"): return first
     edit all = first
-    loop more in [embed "scenes/light.scene" as Scene<Has<Mine> >, embed "scenes/physics.scene" as Scene<Has<Mine> >, embed "scenes/effects.scene" as Scene<Has<Mine> >, embed "scenes/water.scene" as Scene<Has<Mine> >]:
+    loop more in [embed "scenes/light.scene" as Scene<Has<Mine> >, embed "scenes/physics.scene" as Scene<Has<Mine> >, embed "scenes/effects.scene" as Scene<Has<Mine> >, embed "scenes/water.scene" as Scene<Has<Mine> >, embed "scenes/figures.scene" as Scene<Has<Mine> >]:
         n = length(all.things)
         all = Scene{things: all.things + (loop it in more.things: collect Thing{..it, under: if it.under < 0 then -1 else it.under + n})}
     all
@@ -105,6 +110,16 @@ define choosing(before: Visit, t: Turn<Wish>) -> Visit:
         choose did.what:
             to_stand(n) then:
                 v.goal = (n + count) % count
+                v.reads = false
+            to_room(n) then:
+                v.at = inside(n)
+                v.turned = 0
+                v.tilt = -0.02
+                v.goal = -1
+                v.reads = false
+                v.chooses = false
+            rooms then:
+                v.chooses = not v.chooses
                 v.reads = false
             read then:
                 v.reads = true
@@ -227,7 +242,22 @@ define moving_on(before: Visit, _t: Turn<Wish>) -> Visit:
                 out = append(out, Moves{stand: i, yard: if distance(spot.at, v.at) < 11 then go_on(now, value) else now})
             none then _ = 0
     v.yards = out
+    v.folks = lived_on(v)
     v
+
+define lived_on(v: Visit) -> list of Lodgers:
+    edit out: list of Lodgers = []
+    loop i, id in stands_of(v.room):
+        choose lives_on(v.room, id):
+            some(lives) then:
+                place = place_in(v.room, id)
+                home = Home{at: add(place.at, vec3(0, table_high, 0)), turned: place.turned}
+                if room_at(home.at.z) is not room_at(v.at.z) and distance(home.at, v.at) > 14: continue
+                known = keep(v.folks, (m: Lodgers) -> truth: m.stand is i and m.folk.lives is lives)
+                now = if length(known) > 0 then known[0].folk else new_folk(lives, home)
+                out = append(out, Lodgers{stand: i, folk: if distance(home.at, v.at) < 11 then live_on(now, slid(v.room, id), v.at) else now})
+            none then _ = 0
+    out
 
 define nearest_turn(x: f32) -> f32: x - floor(x / 6.2831853 + 0.5) * 6.2831853
 
@@ -236,8 +266,12 @@ define nearest_turn(x: f32) -> f32: x - floor(x / 6.2831853 + 0.5) * 6.2831853
 define words_over(v: Visit, s: Screen, _t: Steering) -> list of Part<Wish>:
     all = stands_of(v.room)
     if length(all) is 0: return []
+    if v.chooses:
+        here = room_at(v.at.z)
+        listed = loop i, name in rooms_of(v.room): collect button("{i + 1}  {name}", to_room(i), main: i is here)
+        return [pane("Rum", listed, back: [rooms], wide: 280, tall: min(s.height / s.scale * 0.8, 90 + length(listed) * 52), edge: if is_narrow(s) then bottom else left)]
     if v.near < 0:
-        return [pinned(bottom, panel([row([words("Gå fram till en monter, eller börja här."), button("Första montern", to_stand(0), main: true)])]))]
+        return [pinned(bottom, panel([row([words("Gå fram till en monter, eller börja här."), button("Första montern", to_stand(0), main: true), button("Rum", rooms)])]))]
     at = stand_named(v.room, all[v.near])
     narrow = is_narrow(s)
     cost: number = slot_get("cost {v.near}", 0 - 1)
@@ -245,7 +279,7 @@ define words_over(v: Visit, s: Screen, _t: Steering) -> list of Part<Wish>:
     says = if busy then "Mäter ..." else if cost is -1 then "Mät kostnad" else if cost < 0 then "Kortet säger inte sin tid" else "{hundredths(cost)} ms på ditt kort"
     if v.reads: return [pane("{at.number}  {at.name}", lines_shown(v, all[v.near]), back: [shut], wide: if narrow then s.width / s.scale - 24 else 520, tall: s.height / s.scale * (if narrow then 0.45 else 0.7), edge: if narrow then bottom else right)]
     steps = [button("<", to_stand(v.near - 1)), words("{at.number}  {at.name}"), button(">", to_stand(v.near + 1))]
-    more = [small(button("Visa texten", read)), small(button(says, measure))]
+    more = [small(button("Rum", rooms)), small(button("Visa texten", read)), small(button(says, measure))]
     [pinned(bottom, panel(if narrow then [row(steps), row(more)] else [row(steps + more)]), 8)]
 
 define hundredths(x: number) -> text:
@@ -272,7 +306,7 @@ define prepare(s: Screen) -> Art:
     cloth = keep_data([Wear{age: 0.4}])
     never = keep_data([Wear{age: 0.4}])
     side = if min(s.width, s.height) / s.scale < 600 then 512 else 1024
-    Art{shown: new_shown(materials: all_materials(metal, cloth, never), side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}, moving: new_moving_art(), burning: new_burning_art(tables())}
+    Art{shown: new_shown(materials: all_materials(metal, cloth, never), side: side), metal: metal, cloth: cloth, slid: {}, waits: [], trial: Trial{stand: -1, turns: 0, with_it: 0, without: 0}, moving: new_moving_art(), burning: new_burning_art(tables()), living: new_living_art()}
 
 define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
     edit art = stage.art
@@ -302,7 +336,7 @@ define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
         lit = lights(art.burning.fx, 12)
         sky = sky_of(v.room)
         flies = stir(edit art.burning.fx, view(see.screen, eye, Daylight{..sky, bright: sky.bright * bright}, art.shown.lamps + lit))
-    moves = what_moves(see, edit art, room)
+    moves = what_moves(see, edit art, room, view(see.screen, eye, day(12)))
     show_things(edit art.shown, room, see.screen, eye, also: moves + flies, bright: bright, lit: lit)
     Stage{..stage, art: art}
 
@@ -325,13 +359,17 @@ define boxes_of(scene: Scene<Has<Mine> >) -> list of Copy:
                 if size.x > 0.3 and has_now(t, id).glass is none: collect Copy{at: spot.at, turned: spot.turned, size: size, paint: vec3(1, 1, 1)}
             none then _ = 0
 
-define what_moves(see: Sight<Visit>, edit art: Art, room: Things<Mine>) -> list of Copies:
+define what_moves(see: Sight<Visit>, edit art: Art, room: Things<Mine>, eye: View) -> list of Copies:
     all = stands_of(room)
     edit out: list of Copies = []
     loop m in see.now.yards:
         if m.stand >= length(all) or has_now(room, all[m.stand]).hidden is some(true): continue
         known = keep(see.was.yards, (o: Moves) -> truth: o.stand is m.stand)
         out = out + drawn_yard(edit art.moving, "{m.stand}", if length(known) > 0 then known[0].yard else m.yard, m.yard, see.part)
+    loop m in see.now.folks:
+        if m.stand >= length(all) or has_now(room, all[m.stand]).hidden is some(true): continue
+        known = keep(see.was.folks, (o: Lodgers) -> truth: o.stand is m.stand)
+        out = out + drawn_folk(edit art.living, "{m.stand}", if length(known) > 0 then known[0].folk else m.folk, m.folk, see.part, slid(room, all[m.stand]), eye)
     out
 
 # Where one is and looks a part of the way from one step to the next, so that it goes evenly on a screen that shows more
