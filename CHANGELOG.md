@@ -535,6 +535,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
+- **The first picture comes sooner** where light bounces: 11 s instead of 14 on a software card, as the rays are followed by simpler code.
 - **What moves leaves no trail**: with few pictures a second old copies of it hung in the air.
 - **Nothing of the old place is left when all is another**, as when a world has come in.
 - **Less for the program to do in each picture**: to keep where all was took a third of it in a forest, and now all but nothing.
