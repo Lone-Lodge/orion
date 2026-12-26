@@ -99,6 +99,10 @@ typedef struct {
     VkQueryPool stamp_clock; /* with `--times`: when each pass began, and the last ended */
     int passes_now;
     char (*passes)[48];
+    /* What is heavy is sent a part at a time, each with commands of its own. `commands` is the
+     * one that is written down now, number `part` of these. */
+    VkCommandBuffer *parts;
+    int part_count, part;
 } moment;
 
 /* What a slot of the next draw gets: a stretch of a buffer, or a picture. */
@@ -431,6 +435,20 @@ static void thing_later(thing *t) {
     memset(t, 0, sizeof *t);
 }
 
+/* The next list of commands of this moment, to write in. */
+static void part_begin(moment *m) {
+    if (m->part == m->part_count) {
+        m->parts = realloc(m->parts, (size_t)(m->part_count + 1) * sizeof *m->parts);
+        if (!m->parts) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+        VkCommandBufferAllocateInfo one = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, m->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+        must(pvkAllocateCommandBuffers(device, &one, &m->parts[m->part_count++]), "take commands");
+    }
+    m->commands = m->parts[m->part];
+    VkCommandBufferBeginInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
+}
+
 /* Clears away after the picture that these commands were for before. */
 static void commands_begin(moment *m) {
     if (m->waiting) {
@@ -447,9 +465,8 @@ static void commands_begin(moment *m) {
     lent_now = 0;
     for (int i = 0; i < m->set_count; i++) pvkResetDescriptorPool(device, m->sets[i], 0);
     m->set_now = 0;
-    VkCommandBufferBeginInfo info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    must(pvkBeginCommandBuffer(m->commands, &info), "take commands");
+    m->part = 0;
+    part_begin(m);
     recording = 1;
     unordered = 1;
     if (m->stamps) clock_read(m);
@@ -499,6 +516,21 @@ static void pass_end(void) {
     written();
 }
 
+/* A driver gives up on commands that take more than about two seconds, and the card is lost. So
+ * what is heavy goes a part at a time. All that was lent is there until the last is done, and the
+ * fence of the last is for all of them. */
+#define HEAVY (4 << 20)
+static i64 heavy;
+static void send_part(void) {
+    moment *m = &moments[moment_now];
+    must(pvkEndCommandBuffer(m->commands), "take commands");
+    VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &m->commands, 0, NULL};
+    must(pvkQueueSubmit(queue, 1, &info, VK_NULL_HANDLE), "do its work");
+    heavy = 0;
+    m->part++;
+    part_begin(m);
+}
+
 /* Sends what is written down; `wait` until the card has done it. */
 static void send(VkSemaphore first, VkSemaphore then, int wait) {
     pass_end();
@@ -510,6 +542,7 @@ static void send(VkSemaphore first, VkSemaphore then, int wait) {
     must(pvkQueueSubmit(queue, 1, &info, m->fence), "do its work");
     m->waiting = 1;
     recording = 0;
+    heavy = 0;
     if (wait) must(WAIT(pvkWaitForFences(device, 1, &m->fence, VK_TRUE, UINT64_MAX)), "finish");
     moment_now = (moment_now + 1) % MOMENTS;
 }
@@ -591,10 +624,27 @@ i64 gpu_buffer(const void *list) {
     return id;
 }
 
+/* What is made in many steps gives back a room for each, and none is free until the card is done.
+ * One as large that these commands are done with is taken again instead of a new one. */
+static int room_again(thing *t) {
+    commands();
+    moment *m = &moments[moment_now];
+    for (int i = 0; i < m->dead_count; i++) {
+        thing *old = &m->dead[i];
+        if (old->kind != THING_BUFFER || old->room != t->room) continue;
+        t->buffer = old->buffer;
+        t->memory = old->memory;
+        *old = m->dead[--m->dead_count];
+        return 1;
+    }
+    return 0;
+}
+
 i64 gpu_room(i64 bytes) {
     i64 id = thing_new(THING_BUFFER);
     thing *t = thing_at(id);
     t->room = t->bytes = (VkDeviceSize)(bytes < 256 ? 256 : bytes);
+    if (room_again(t)) return id;
     buffer_make(&t->buffer, &t->memory, t->room, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     return id;
 }
@@ -1152,6 +1202,8 @@ static void run_done(void) {
 i64 gpu_run(i64 work, i64 turns) {
     i64 groups = (turns + 63) / 64;
     TIMED(orders, run_ready(work); pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1); run_done());
+    heavy += turns;
+    if (heavy >= HEAVY) TIMED(handing, send_part());
     return 0;
 }
 
@@ -1440,8 +1492,6 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     for (int i = 0; i < MOMENTS; i++) {
         VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, family};
         must(pvkCreateCommandPool(device, &pool, NULL, &moments[i].pool), "start");
-        VkCommandBufferAllocateInfo one = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, moments[i].pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
-        must(pvkAllocateCommandBuffers(device, &one, &moments[i].commands), "start");
         VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, 0};
         must(pvkCreateFence(device, &fence, NULL, &moments[i].fence), "start");
         VkSemaphoreCreateInfo sign = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
@@ -1486,6 +1536,7 @@ i64 gpu_close(void) {
         pvkDestroyCommandPool(device, m->pool, NULL);
         if (m->stamp_clock) pvkDestroyQueryPool(device, m->stamp_clock, NULL);
         free(m->passes);
+        free(m->parts);
         free(m->dead);
         free(m->rings);
         free(m->sets);

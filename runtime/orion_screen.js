@@ -377,6 +377,9 @@ function screenCard(device, adapter, canvas, canWait) {
   let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, screen = null, part = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
   let lent = [], ring = null, shadow = null, used = 0, sent = 0, outgrown = [], done = [], behind = 0;
+  // Lists that were given back during this picture. What is made in many steps would otherwise take
+  // the room of all of them at once, for none is free until the card is done.
+  let rested = [];
   // Every buffer and picture has a number of its own, for the groups that are kept.
   let numbers = 0, sends = 0, shown = 0;
   const groups = new Map();
@@ -387,6 +390,29 @@ function screenCard(device, adapter, canvas, canWait) {
   // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits.
   let making = [];
   const begin = (made) => { if (canWait) making.push(made().catch(() => {})); };
+
+  // A telephone's driver gives up on orders that take more than about two seconds, and the card is
+  // lost. So what is heavy is sent a part at a time, also in the middle of a picture.
+  const HEAVY = 4 << 20;
+  let heavy = 0, unrested = 0;
+  // What was sent last and how much memory is taken, to tell when the card is lost.
+  const began = performance.now(), weights = new WeakMap();
+  let holds = 0, most = 0, last = [], order = { turns: 0, draws: 0, by: '', of: 0 };
+  const weighed = (it, bytes) => {
+    weights.set(it, bytes);
+    holds += bytes;
+    most = Math.max(most, holds);
+    return it;
+  };
+  const gone = (it) => {
+    holds -= weights.get(it) || 0;
+    weights.delete(it);
+    it.destroy();
+  };
+  const texture = (plan) => {
+    const [width, height, layers = 1] = plan.size, each = { rgba16float: 8, rgba8unorm: 4, 'rgba8unorm-srgb': 4, depth32float: 4 }[plan.format] || 1;
+    return weighed(device.createTexture(plan), width * height * layers * each * (plan.mipLevelCount > 1 ? 4 / 3 : 1));
+  };
 
   const thing = (id) => (id ? things[id] : screen);
   const keep = (it) => { things.push(it); return things.length - 1; };
@@ -408,9 +434,14 @@ function screenCard(device, adapter, canvas, canWait) {
     passEnd();
     lentSend();
     sends++;
-    if (encoder) device.queue.submit([encoder.finish()]);
+    if (encoder) {
+      device.queue.submit([encoder.finish()]);
+      last = [...last.slice(-2), { ...order, picture: shown }];
+    }
     encoder = null;
-    for (const it of done) it.destroy();
+    heavy = 0;
+    order = { turns: 0, draws: 0, by: '', of: 0 };
+    for (const it of done) gone(it);
     done = [];
   };
 
@@ -420,7 +451,7 @@ function screenCard(device, adapter, canvas, canWait) {
     device.queue.writeBuffer(buffer, from, items);
     tally.now.bytes += items.length;
   };
-  const bufferOf = (bytes) => device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+  const bufferOf = (bytes) => weighed(device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), bytes || 256);
   const lend = (items) => {
     const bytes = items.length || 256, room = Math.ceil(bytes / 256) * 256;
     // A buffer for all that is lent for one picture; the next picture writes it anew.
@@ -431,7 +462,7 @@ function screenCard(device, adapter, canvas, canWait) {
         lentSend();
         outgrown.push(ring.buffer);
       }
-      ring = { number: ++numbers, buffer: device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }) };
+      ring = { number: ++numbers, buffer: weighed(device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }), size) };
       shadow = new Uint8Array(size);
       used = sent = 0;
     }
@@ -443,8 +474,8 @@ function screenCard(device, adapter, canvas, canWait) {
   };
 
   const pictureOf = (width, height, format = FORMAT) => {
-    const texture = device.createTexture({ size: [width, height], format, usage: all });
-    return { kind: 2, number: ++numbers, format, width, height, texture, view: texture.createView() };
+    const made = texture({ size: [width, height], format, usage: all });
+    return { kind: 2, number: ++numbers, format, width, height, texture: made, view: made.createView() };
   };
   const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); };
   const partSet = () => {
@@ -457,7 +488,7 @@ function screenCard(device, adapter, canvas, canWait) {
     passEnd();
     const it = thing(target), first = !it.depth;
     if (first) {
-      it.depth = device.createTexture({ size: [it.width, it.height], format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+      it.depth = texture({ size: [it.width, it.height], format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT });
       it.depthView = it.depth.createView();
     }
     pass = commands().beginRenderPass({
@@ -501,6 +532,11 @@ function screenCard(device, adapter, canvas, canWait) {
     return group.made;
   };
 
+  const ordered = (name, turns) => {
+    order.turns += turns;
+    if (turns > order.of) Object.assign(order, { by: name, of: turns });
+  };
+
   const shows = () => context.configure({ device, format: FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST, alphaMode: 'opaque' });
 
   screen = pictureOf(1, 1);
@@ -536,8 +572,10 @@ function screenCard(device, adapter, canvas, canWait) {
         const size = [Math.min(to.width, screen.width), Math.min(to.height, screen.height)];
         commands().copyTextureToTexture({ texture: screen.texture }, { texture: to }, size);
       }
-      done.push(...outgrown);
+      done.push(...outgrown, ...rested.map((it) => it.buffer));
       outgrown = [];
+      rested = [];
+      unrested = 0;
       send();
       told();
       lent = [];
@@ -571,14 +609,14 @@ function screenCard(device, adapter, canvas, canWait) {
       return keep(it);
     },
     room(size) {
-      const most = Math.max(size, 256);
-      return keep({ kind: 1, number: ++numbers, buffer: bufferOf(most), bytes: most });
+      const bytes = Math.max(size, 256), at = rested.findIndex((it) => it.buffer.size === bytes);
+      return keep(at < 0 ? { kind: 1, number: ++numbers, buffer: bufferOf(bytes), bytes } : { ...rested.splice(at, 1)[0], bytes });
     },
     bufferSet(id, items) {
       const it = things[id], bytes = items.length || 256;
       if (it.given === sends) send();   // what is written down already reads the old ones
       if (bytes > it.buffer.size) {
-        it.buffer.destroy();
+        gone(it.buffer);
         it.number = ++numbers;
         it.buffer = bufferOf(Math.ceil(bytes * 1.5 / 4) * 4);
       }
@@ -602,8 +640,8 @@ function screenCard(device, adapter, canvas, canWait) {
       const { maxTextureDimension2D: most, maxTextureArrayLayers: deep } = device.limits;
       if (width > most || height > most || layers > deep) return `this card takes up to ${deep} layers of pictures, up to ${most} pixels wide and high`;
       const [name] = LAYERS[format];
-      const texture = device.createTexture({ size: [width, height, layers], mipLevelCount: levels, format: name, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
-      return keep({ kind: 2, number: ++numbers, format: name, side: format < 2 ? 1 : 4, width, height, texture, view: texture.createView({ dimension: '2d-array' }) });
+      const made = texture({ size: [width, height, layers], mipLevelCount: levels, format: name, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
+      return keep({ kind: 2, number: ++numbers, format: name, side: format < 2 ? 1 : 4, width, height, texture: made, view: made.createView({ dimension: '2d-array' }) });
     },
     layersFill(id, layer, mipLevel, from, offset, bytesPerRow, top, high) {
       const it = things[id], whole = (side) => Math.ceil(side / it.side) * it.side;
@@ -668,6 +706,20 @@ function screenCard(device, adapter, canvas, canWait) {
       making = [];
       await Promise.all(all);
     },
+    // Lets the card do what it has been sent, so that not all of a heavy start lies in wait at once.
+    async rest() {
+      if (unrested < HEAVY * 4) return;
+      unrested = 0;
+      send();
+      await device.queue.onSubmittedWorkDone();
+    },
+    memory: () => ({ holds, most }),
+    // Where it was, for whoever sees the card go.
+    story() {
+      const million = (n) => `${(n / 1e6).toFixed(1)} million`, mb = (n) => `${Math.round(n / 1e6)} MB`;
+      const sent = last.map((it) => `picture ${it.picture + 1}: ${million(it.turns)} turns${it.by ? ` (${it.by})` : ''}, ${it.draws} draws`);
+      return `picture ${shown + 1}, ${((performance.now() - began) / 1000).toFixed(1)} s from the start, ${mb(holds)} on the card, at most ${mb(most)}. Sent last: ${sent.join('; ') || 'nothing'}`;
+    },
     give(slot, id, bytes) {
       const it = id < 0 ? lent[-id - 1] : things[id];
       it.given = sends;
@@ -699,11 +751,13 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     draw(look, corners, items) {
       this.ready(look);
+      order.draws++;
       tally.drawn(things[look].name, thing(target), corners / 3 * items);
       pass.draw(corners, items);
     },
     drawCounted(look, counted) {
       this.ready(look);
+      order.draws++;
       tally.drawn(things[look].name, thing(target), 0);
       things[counted].given = sends;
       pass.drawIndirect(things[counted].buffer, 0);
@@ -724,6 +778,11 @@ function screenCard(device, adapter, canvas, canWait) {
       const groups = Math.ceil(turns / 64);
       this.counts(work, turns);
       counting.dispatchWorkgroups(Math.min(groups, 65535), Math.ceil(groups / 65535), 1);
+      ordered(things[work].name, turns);
+      heavy += turns;
+      unrested += turns;
+      if (heavy >= HEAVY) send();
+      return unrested >= HEAVY * 4 ? 1 : 0;
     },
     runCounted(work, counted) {
       this.counts(work);
@@ -734,7 +793,7 @@ function screenCard(device, adapter, canvas, canWait) {
       const it = things[id];
       if (!it) return;
       if (passTarget === id) passEnd();
-      if (it.kind === 1) done.push(it.buffer);
+      if (it.kind === 1) rested.push(it);
       if (it.kind === 2) pictureEnd(it);
       things[id] = null;
     },
@@ -859,7 +918,8 @@ function passClock(device) {
 // `orionMeter.text()` is all of it as text, also by function.
 // The number in `data-meter` is how far down it is, below what the page itself has at the top.
 const orionMeter = {
-  card: null, box: null, open: false, since: 0, turns: 0, own: 0, worst: 0,
+  // `lost` is where it was when the card was lost, if it was.
+  card: null, box: null, open: false, lost: '', since: 0, turns: 0, own: 0, worst: 0,
   // The last pictures: how long since the one before, and what the program worked, in ms.
   past: [], ended: 0, ask: null, held: null, picked: -1,
   // `ask` answers with a text of runtime/times.c, or nothing where that is not built in.
@@ -966,6 +1026,8 @@ const orionMeter = {
       `${sv ? 'Skärm' : 'Screen'} ${canvas.width} × ${canvas.height}, ${sv ? 'ritar' : 'draws'} ${size.width} × ${size.height}`,
       `${tally.last.draws} ${sv ? 'ritningar' : 'draws'}, ${tally.last.runs} ${sv ? 'beräkningar' : 'runs'}`,
       `${n(tally.last.triangles / 1000)} ${sv ? 'tusen trianglar utan gallring' : 'thousand triangles not culled'}, ${n(tally.last.bytes / 1000)} kB`,
+      `${sv ? 'Minne på kortet' : 'Memory on the card'} ${n(this.card.memory().holds / 1e6)} MB (${sv ? 'som mest' : 'at most'} ${n(this.card.memory().most / 1e6)})`,
+      ...(this.lost ? [this.lost] : []),
       /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
       ...parts];
     const orbs = seen.orbs[0]?.[0] ? seen.orbs.map(([name, each], i) => {
@@ -1041,8 +1103,13 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       };
       device.lost.then(({ reason, message }) => {
         if (reason === 'destroyed') return;
-        if (program.lost && !left) return program.lost();
-        write(`orion: the graphics card was lost: ${message}\n`, true);
+        const where = `orion: the graphics card was lost: ${message}\norion: it was at ${card.story()}\n`;
+        if (program.lost && !left) {
+          console.warn(where);
+          orionMeter.lost = where;
+          return program.lost();
+        }
+        write(where, true);
         failed = new OrionExit(1);
       });
     }
@@ -1132,7 +1199,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_picture_part: (to, x, y, from, fromX, fromY, width, height) => card.picturePart(to, x, y, from, fromX, fromY, width, height),
     // Only the first picture waits half way. After it the page may call into the program, and what
     // is new is waited for between two pictures. No promise, and the program is not stopped.
-    card_ready: canWait ? new WebAssembly.Suspending(() => (hasPicture ? undefined : card.shadersReady())) : () => {},
+    card_ready: canWait ? new WebAssembly.Suspending(() => (hasPicture ? undefined : card.shadersReady().then(card.rest))) : () => {},
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
     card_work: (a, n) => card.work(text(a, n)),
