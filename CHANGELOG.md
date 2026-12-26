@@ -550,6 +550,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`Render.gathering`** set to false draws each picture by itself, without help from the pictures before.
 - **`next_step` in `physics` takes all the time that has gone by**, and not one tick or two: somebody who runs no longer
   hops to and fro before an eye that follows when there are not just 60 pictures a second.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
