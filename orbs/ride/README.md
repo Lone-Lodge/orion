@@ -29,11 +29,30 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   starts, stops, turns and leaps push at. Beyond what one can hold it is a falling figure in
   `physics` with the speed it had, that gets up again and can `mount` once more.
 - **`mount`** answers whether it began: the horse has to be close and stand still. The rider walks up
-  to its left side and swings up. **`get_off`** asks the horse to stop first, so call it until
+  to its left side, takes hold of the mane, steps up and swings the right leg over. **`get_off`** asks the horse to stop first, so call it until
   it answers true.
 - **A `hero` rides** when its `rides` is `is_riding(..)`; `ride` knows nothing of `hero`.
 - **Draw it** from `steed_bones`: 19 places with their turns, for a model of one's own.
   `examples/saddle/horse.py` makes one, and says where each bone is at rest.
+
+## On a horse of another kind
+
+`rides_on` holds a rider on any back, and knows nothing of what moves it:
+
+```orion
+r = gets_on(crowd.held.items[me.slot])                           # who stands at `beside_horse(s)`
+
+# every step, when the horse has taken its own
+s = saddle_on(back.at, back.turned, speed, strides, ground)      # where its back is now
+p = rides_on(edit r, build, s, dt)                               # up, and then in the saddle
+carry_rider(edit crowd, edit bodies, who, me, p, s)
+
+r = gets_off(r, build, s)                                        # when it stands still
+if is_down(r): set_down(edit crowd, edit bodies, who, me)
+```
+
+The rider sits deep in a walk, rises in a trot, rocks in a canter and stands in the stirrups in a gallop, by the
+strides and the speed that `saddle_on` is told. Up takes 2.6 seconds, and down as long.
 
 | | |
 |---|---|
@@ -41,6 +60,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | what it is asked for | `no_reins` `reins_to` |
 | a step of time, before `lead` | `move_steeds` |
 | on and off | `mount` `get_off` `throw_off` |
+| on another horse | `saddle_on` `beside_horse` `gets_on` `rides_on` `carry_rider` `gets_off` `is_down` `set_down` |
 | how it is | `is_riding` `rider_on` `steed_bones` |
 
 `examples/saddle` is a yard in the snow to try it in.
