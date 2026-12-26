@@ -15,6 +15,8 @@ draw_scene(edit r, v, square.copies)
   they face, and `sit`, `buy`, `sell`, `watch`, `play`, `talk` or `carry`. There are a little over 200.
 - **`floor` is where one can walk**, as `throng` wants it.
 - **The ground is flat at height 0.** Houses stand `free_within` metres from the stage and farther.
+- **A whole town of them**: `town_of_squares()` is nine copies to draw it with, and `spots_round_about(square, count)`
+  what there is to do on the eight round the one in the middle, for thousands of people.
 - **The same `seed` gives the same square**, with other goods and planks for another.
 
 `examples/fair` shows it, with a wood round it.
