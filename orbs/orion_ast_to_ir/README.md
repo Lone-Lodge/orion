@@ -18,3 +18,7 @@ the whole program. A function is compiled once, so one call with a real makes
 its parameter real and every whole list handed to it is built as reals. The scan
 and the rewrite must therefore reach the same places: one that only the scan
 reaches is read as reals and never built so.
+
+`dist/orion.exe file.or out.ll orbs --reals` says which function made what real, first cause first:
+`1 gathered makes num:1:v:light_picture:width real` is the parameter `width` of `light_picture`
+(`v` a name, `f` a field, `r` an answer, `e` the items of a list).

@@ -257,7 +257,8 @@ function screenWindow(canvas) {
 
 // The pixels of `layers` by the numbers of PIXELS_... in runtime/screen.h, and what a card has to have for them.
 const LAYERS = [['rgba8unorm-srgb'], ['rgba8unorm'], ['bc7-rgba-unorm-srgb', 'texture-compression-bc'], ['bc5-rg-unorm', 'texture-compression-bc'],
-  ['astc-4x4-unorm-srgb', 'texture-compression-astc'], ['eac-rg11unorm', 'texture-compression-etc2']];
+  ['astc-4x4-unorm-srgb', 'texture-compression-astc'], ['eac-rg11unorm', 'texture-compression-etc2'],
+  ['bc7-rgba-unorm', 'texture-compression-bc'], ['astc-4x4-unorm', 'texture-compression-astc']];
 
 // The card. Everything is written down in the order it is asked for, and sent when the
 // picture is shown or something has to be there at once.
@@ -499,11 +500,11 @@ function screenCard(device, adapter, canvas, canWait) {
       const texture = device.createTexture({ size: [width, height, layers], mipLevelCount: levels, format: name, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
       return keep({ kind: 2, number: ++numbers, format: name, side: format < 2 ? 1 : 4, width, height, texture, view: texture.createView({ dimension: '2d-array' }) });
     },
-    layersFill(id, layer, mipLevel, from, offset, bytesPerRow) {
-      const it = things[id], part = (whole) => Math.ceil(Math.max(whole >> mipLevel, 1) / it.side) * it.side;
+    layersFill(id, layer, mipLevel, from, offset, bytesPerRow, top, high) {
+      const it = things[id], whole = (side) => Math.ceil(side / it.side) * it.side;
       passEnd();
       things[from].given = sends;
-      commands().copyBufferToTexture({ buffer: things[from].buffer, offset, bytesPerRow }, { texture: it.texture, mipLevel, origin: [0, 0, layer] }, [part(it.width), part(it.height)]);
+      commands().copyBufferToTexture({ buffer: things[from].buffer, offset, bytesPerRow }, { texture: it.texture, mipLevel, origin: [0, top, layer] }, [whole(Math.max(it.width >> mipLevel, 1)), whole(high)]);
     },
     picturePart(to, x, y, from, fromX, fromY, width, height) {
       if (clear) passBegin();
@@ -980,7 +981,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       says = id;
       return 0;
     },
-    card_layers_fill: (id, layer, level, from, at, row) => card.layersFill(id, layer, level, from, at, row),
+    card_layers_fill: (...what) => card.layersFill(...what),
     card_picture_part: (to, x, y, from, fromX, fromY, width, height) => card.picturePart(to, x, y, from, fromX, fromY, width, height),
     // Only the first picture waits half way. After it the page may call into the program, and what
     // is new is waited for between two pictures. No promise, and the program is not stopped.

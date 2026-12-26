@@ -1,0 +1,163 @@
+# A picture that is small at first and gets sharper when somebody comes near, as all its versions should be.
+# tools/screen_test.sh runs it natively and in a page.
+
+use gpu
+use jpg
+use math
+use png (Image)
+use shader
+use stream
+use window
+
+small = embed "hills_32.jpg"
+large = embed "hills_256.jpg"
+
+type Spot: at: Vec4, on: Vec2
+type Seen: side: f32, is_light: i32
+
+define place(corner: number) -> Spot:
+    c = square_corner(corner)
+    Spot{at: vec4(c.x, c.y, 0, 1), on: vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5)}
+
+# As on a screen, so that the eight bits it is read back with are enough.
+define show_level(s: Spot, sheets: Layers, seen: Seen) -> Vec4:
+    c = spread_at(sheets, 0, s.on, vec2(1 / seen.side, 0), vec2(0, 1 / seen.side))
+    if seen.is_light is 0 then vec4(c.x, c.y, c.z, 1) else vec4(on_a_screen(c.x), on_a_screen(c.y), on_a_screen(c.z), 1)
+
+define on_a_screen(x: f32) -> f32:
+    if x < 0.0031308 then x * 12.92 else 1.055 * pow(x, 0.41667) - 0.055
+
+define opened(file: text) -> Image:
+    choose read_jpg(file):
+        ok(it) then it
+        error(_) then Image{width: 0, height: 0, pixels: []}
+
+# How far the version that is `side` pixels wide is from `it` made that small, 0 to 255.
+define off_by(shown: Look, sheets: Given, it: Image, side: number, is_light: truth) -> f32:
+    canvas = picture(side, side, [])
+    draw_on(canvas)
+    background(vec4(0, 0, 0, 0))
+    draw(shown, 6, 1, [sheets, one(Seen{side: side, is_light: if is_light then 1 else 0})])
+    draw_on_screen()
+    found = read_pixels(canvas)
+    forget(canvas)
+    many = it.width // side
+    edit sum: f32 = 0
+    loop i, c in found:
+        loop k in 0 until 3:
+            edit mean: f32 = 0
+            loop n in 0 until many * many:
+                p = it.pixels[(i // side * many + n // many) * it.width + i % side * many + n % many]
+                mean += (p >> (k * 8)) & 255
+            here: number = (c >> (k * 8)) & 255
+            off = here - mean / (many * many)
+            sum += off * off
+    sqrt(sum / (side * side * 3))
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+type Seat: s: Stream, picture: number, way: text, what: text, frames: number, wrong: number, begun: f32, shown: Look
+
+ways = ["whole", "desk", "phone"]
+
+define begin(way: text, what: text) -> Seat:
+    edit s = new_stream(16, way)
+    n = add_picture(edit s, what, finer(small, 100), [finer(embed beside "hills_256.jpg", 800)])
+    shown = look(shader_of(place), shader_of(show_level), plain: true)
+    Seat{s: s, picture: n, way: way, what: what, frames: 0, wrong: 0, begun: off_by(shown, picture_now(s, n), opened(small), 32, what is "colour"), shown: shown}
+
+# A picture of the game. True when the sharp one is here.
+define go_on(edit it: Seat) -> truth:
+    seen_at(edit it.s, it.picture, 700)
+    _ = stream(edit it.s)
+    it.frames += 1
+    stream_left(it.s) is 0
+
+define judge(edit it: Seat):
+    sheets = picture_now(it.s, it.picture)
+    whole = opened(large)
+    offs = loop side in (if it.way is "whole" then [256, 128, 32, 8] else [256, 128, 32]): collect off_by(it.shown, sheets, whole, side, it.what is "colour")
+    edit worst: f32 = 0
+    loop x in offs: worst = max(worst, x)
+    it.wrong += tell("a `{it.what}` picture gets sharper, as `{packing_for(it.what, it.way)}`", sheets.width is 256 and it.begun < 6 and worst < 7 and stream_bytes(it.s) < 400000, "{sheets.width} wide, {it.begun} off at first, then {offs}, {stream_bytes(it.s)} bytes")
+
+# A list that the card unpacks: numbers of 16 bits, two and two.
+define sums(i: number, edit out: list of f32, words: list of u32): out[i] = short_of(words, i * 2) + short_of(words, i * 2 + 1) * 2
+
+type Listed: s: Stream, id: number, adds: Work, found: list of f32
+
+define begin_list() -> Listed:
+    edit s = new_stream(1)
+    id = add_list(edit s, [finer("", 10, 0), finer(embed beside "thousand.list", 100, 8000)])
+    Listed{s: s, id: id, adds: work(shader_of(sums)), found: []}
+
+define list_on(edit it: Listed) -> truth:
+    seen_at(edit it.s, it.id, 50)
+    loop came in stream(edit it.s):
+        room = keep_room([0 as f32], came.words.count)
+        compute(it.adds, [room, came.words])
+        like: list of f32 = loop _i in 0 until came.words.count: collect 0
+        it.found = read_data(room, like)
+        forget(room)
+        forget(came.words)
+    length(it.found) > 0
+
+define judge_list(it: Listed) -> number:
+    edit right = length(it.found) is 1000
+    loop i, x in it.found:
+        if x is not 0 - 500 - i: right = false
+    tell("a list comes to the card and is unpacked there", right, "{length(it.found)} numbers")
+
+type Round: seats: list of Seat, listed: Listed, done: truth
+
+define cases() -> list of Seat:
+    edit out: list of Seat = []
+    loop way in ways:
+        if way is "desk" and not takes_pixels("bc7"): continue
+        if way is "phone" and not (takes_pixels("astc") and takes_pixels("eac")): continue
+        loop what in ["colour", "plain"]: out = append(out, begin(way, what))
+    out
+
+define turn(edit all: Round):
+    edit left = 0
+    loop i in 0 until length(all.seats):
+        edit it = all.seats[i]
+        if not go_on(edit it): left += 1
+        all.seats[i] = it
+    if length(all.listed.found) is 0 and not list_on(edit all.listed): left += 1
+    if left > 0: return
+    all.done = true
+    edit wrong = judge_list(all.listed)
+    loop it in all.seats:
+        edit one_of = it
+        judge(edit one_of)
+        wrong += one_of.wrong
+    print_line(if wrong is 0 then "stream: came" else "stream: came, {wrong} wrong")
+
+define begin_round(_s: Screen) -> Round: Round{seats: cases(), listed: begin_list(), done: false}
+
+define frame(all: Round, _s: Screen) -> Round:
+    edit out = all
+    background(vec4(0, 0, 0, 1))
+    if not out.done: turn(edit out)
+    out
+
+define main() -> number:
+    # A page fetches while others of its pictures are drawn, and a program needs no window to wait.
+    if in_page():
+        show("stream", 64, 64, begin_round, frame)
+        return 0
+    choose card_start(64, 64):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    edit all = Round{seats: cases(), listed: begin_list(), done: false}
+    until_ms = monotonic_ms() + 20000
+    loop:
+        turn(edit all)
+        if all.done or monotonic_ms() > until_ms: break
+    card_stop()
+    if all.done then 0 else tell("the sharp ones come", false, "some are still on their way")

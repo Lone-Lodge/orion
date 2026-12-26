@@ -1,8 +1,10 @@
 # actor - a person made by hand, for film: skin, wet eyes and every hair of a beard.
 #
-#   a = einar()                       once, after the card has started
+#   edit s = new_stream(256)
+#   edit a = einar(edit s)            once, after the card has started: small and coarse
 #   look = actor_look()
-#   draw_scene(edit r, v, drawn_actor(a, here, v, look))
+#   loop came in stream(edit s): grow_actor(edit a, came)
+#   draw_scene(edit r, v, drawn_actor(edit s, a, here, v, look))
 #
 # Einar is by Blender Studio (CC-BY): say so where he is seen, "Einar (CC-BY) Blender Foundation | studio.blender.org".
 # How he was brought here is in make/, and what he may be used for in LICENSE-einar.
@@ -10,100 +12,181 @@
 use gpu
 use lamps
 use math
-use png
 use render
+use shader (Layers, change_across, change_down, spread_at)
+use shape (Corner, Face, Mesh)
+use stream
 
 # --- What there is in his files ---
 
-head_file = embed "einar.head"
-face_file = embed "einar.face"
-seen_file = embed "einar.seen"
-hair_file = embed "einar.hair"
-folds_1_file = embed "folds_1.png"
-folds_2_file = embed "folds_2.png"
-folds_3_file = embed "folds_3.png"
-head_colour_file = embed "head_colour.jpg"
-head_shape_file = embed "head_shape.jpg"
-head_shine_file = embed "head_shine.jpg"
-head_shelter_file = embed "head_shelter.png"
-eyes_file = embed "eyes.jpg"
-hat_colour_file = embed "hat_colour.jpg"
-hat_shape_file = embed "hat_shape.jpg"
-sweater_colour_file = embed "sweater_colour.jpg"
-sweater_shape_file = embed "sweater_shape.jpg"
-collar1_colour_file = embed "collar1_colour.jpg"
-collar1_shape_file = embed "collar1_shape.jpg"
-collar2_colour_file = embed "collar2_colour.jpg"
-collar2_shape_file = embed "collar2_shape.jpg"
+# His head from afar, which is in the program. What comes when somebody is nearer is laid out alike. make/steps.py makes them:
+# what there is of everything, eight numbers of 16 bits for each corner of his skin, 26 more, the faces, 40 for each hair,
+# and then the eyes and the clothes with twelve for each corner. The bends of the muscles stand last.
+coarse_file = embed "steps/head_1.him"
 
 define u32_at(t: text, i: number) -> number: byte_at(t, i) + byte_at(t, i + 1) * 256 + byte_at(t, i + 2) * 65536 + byte_at(t, i + 3) * 16777216
-
-define i16_at(t: text, first: number, i: number) -> f32:
-    n = byte_at(t, first + i * 2) + byte_at(t, first + i * 2 + 1) * 256
+define u16_at(t: text, i: number) -> number: byte_at(t, i) + byte_at(t, i + 1) * 256
+define i8_at(t: text, i: number) -> f32:
+    n = byte_at(t, i)
+    (if n > 127 then n - 256 else n) as f32
+define i16_at(t: text, i: number) -> f32:
+    n = u16_at(t, i)
     (if n > 32767 then n - 65536 else n) as f32
-
-define way_at(t: text, first: number, i: number) -> Vec3:
-    vec3(i16_at(t, first, i * 3) / 32000, i16_at(t, first, i * 3 + 1) / 32000, i16_at(t, first, i * 3 + 2) / 32000)
 
 # The middle of what is in the files, and how many of their steps there are to a metre.
 middle = Vec3{x: 0, y: 1.6, z: 0.04}
 steps = 100000
 
-define place_at(t: text, first: number, i: number) -> Vec3:
-    vec3(i16_at(t, first, i * 3) / steps + middle.x, i16_at(t, first, i * 3 + 1) / steps + middle.y, i16_at(t, first, i * 3 + 2) / steps + middle.z)
+# Where things begin in a file, in words of 32 bits. `parts` are the eyes, the hat, the sweater and two collars.
+type HeadPart: at: number, corners: number, faces: number
+type HeadPlan: corners: number, faces: number, muscles: number, hairs: number, always: number, all_hairs: number, all_always: number, names: number, lays: number, first_face: number, first_hair: number, parts: list of HeadPart, from: number, bends: number, said: number
+
+head_words = 22
+
+define even(shorts: number) -> number: (shorts + 1) // 2
+
+define plan_of(t: text) -> HeadPlan:
+    n = (k: number) -> number: u32_at(t, k * 4)
+    lays = head_words + n(0) * 4
+    first_face = lays + n(0) * 13
+    first_hair = first_face + even(n(1) * 3)
+    edit at = first_hair + n(4) * 20
+    edit parts: list of HeadPart = []
+    loop k in 0 until n(9):
+        corners = n(10 + k * 2)
+        faces = n(11 + k * 2)
+        parts = append(parts, HeadPart{at: at, corners: corners, faces: faces})
+        at += corners * 6 + even(faces * 3)
+    bends = at + n(2) + 1
+    HeadPlan{corners: n(0), faces: n(1), muscles: n(2), hairs: n(4), always: n(5), all_hairs: n(6), all_always: n(7), names: n(8), lays: lays, first_face: first_face, first_hair: first_hair, parts: parts, from: at, bends: bends, said: bends + (n(3) * 18 + 3) // 4}
+
+# --- Unpacked by the card, and the coarse ones by the program ---
+
+# Where what is unpacked begins in the file, and how far apart they lie, in numbers of 16 bits.
+type HeadPlace: first: i32, apart: i32
+
+define way_in(words: list of u32, at: number) -> Vec3: vec3(short_of(words, at) / 32000, short_of(words, at + 1) / 32000, short_of(words, at + 2) / 32000)
+
+define place_in(words: list of u32, at: number) -> Vec3:
+    vec3(short_of(words, at) / 100000, short_of(words, at + 1) / 100000 + 1.6, short_of(words, at + 2) / 100000 + 0.04)
+
+define head_corner(i: number, edit corners: list of Corner, words: list of u32, where: HeadPlace):
+    at = where.first + i * where.apart
+    corners[i] = Corner{at: place_in(words, at), facing: way_in(words, at + 3), on: vec2(short_of(words, at + 6) / 32000, short_of(words, at + 7) / 32000)}
+
+define head_face(i: number, edit faces: list of Face, words: list of u32, where: HeadPlace):
+    at = where.first + i * 3
+    faces[i] = Face{a: half_word(words, at) as i32, b: half_word(words, at + 1) as i32, c: half_word(words, at + 2) as i32}
 
 # How much light finds its way to a place from all around, in `w`, and the way most of it comes.
-type Part: mesh: Mesh, model: Model, open: Given
+define head_open(i: number, edit opens: list of Vec4, words: list of u32, where: HeadPlace):
+    at = where.first + i * where.apart + 8
+    w = way_in(words, at)
+    opens[i] = vec4(w.x, w.y, w.z, short_of(words, at + 3) / 32000)
 
-define parts_of(t: text) -> list of Part:
-    edit out: list of Part = []
-    edit at = 4
-    loop _p in 0 until u32_at(t, 0):
-        many = u32_at(t, at)
-        faces = u32_at(t, at + 4)
-        places = at + 8
-        facings = places + many * 6
-        ons = facings + many * 6
-        opens = ons + many * 4
-        ids = opens + many * 8
-        corners = loop i in 0 until many: collect Corner{at: place_at(t, places, i), facing: way_at(t, facings, i), on: vec2(i16_at(t, ons, i * 2) / 32000, i16_at(t, ons, i * 2 + 1) / 32000)}
-        open = loop i in 0 until many: collect vec4(i16_at(t, opens, i * 4) / 32000, i16_at(t, opens, i * 4 + 1) / 32000, i16_at(t, opens, i * 4 + 2) / 32000, i16_at(t, opens, i * 4 + 3) / 32000)
-        three = loop i in 0 until faces: collect Face{a: u32_at(t, ids + i * 12), b: u32_at(t, ids + i * 12 + 4), c: u32_at(t, ids + i * 12 + 8)}
-        mesh = Mesh{corners: corners, faces: three}
-        out = append(out, Part{mesh: mesh, model: Model{..model(mesh), reach: 0}, open: keep_data(open)})
-        at = ids + faces * 12
-    out
+define head_lay(i: number, edit lays: list of Lay, words: list of u32, where: HeadPlace):
+    at = where.first + i * 26
+    far = half_word(words, at + 25) / 100000
+    lays[i] = Lay{
+        across: scale(way_in(words, at), 200), mouth: half_word(words, at + 24), down: scale(way_in(words, at + 3), 200), far: far, facing: way_in(words, 44 + i * 8 + 3),
+        ways: scale(way_in(words, at + 6), 1.6), ways_2: scale(way_in(words, at + 9), 1.6), ways_3: scale(way_in(words, at + 12), 1.6),
+        then: scale(way_in(words, at + 15), 1.6), then_2: scale(way_in(words, at + 18), 1.6), then_3: scale(way_in(words, at + 21), 1.6)}
 
-define picture_of(file: text) -> Given:
-    choose (if byte_at(file, 0) is 255 then read_jpg(file) else read_png(file)):
-        ok(i) then return picture(i.width, i.height, i.pixels)
-        error(e) then _ = stop_with(e)
-    picture(1, 1, [0 as u32])
+define head_point(i: number, edit points: list of Vec4, words: list of u32, where: HeadPlace):
+    p = place_in(words, where.first + i // 10 * 40 + i % 10 * 3)
+    points[i] = vec4(p.x, p.y, p.z, 0)
+
+define a_byte(words: list of u32, at: number) -> f32: to_whole((words[at // 4] >> ((at % 4) * 8)) & 255) / 255
+
+define four_ways(words: list of u32, at: number) -> Vec4: vec4(a_byte(words, at) * 2 - 1, a_byte(words, at + 1) * 2 - 1, a_byte(words, at + 2) * 2 - 1, a_byte(words, at + 3))
+
+define head_strand(i: number, edit strands: list of Strand, words: list of u32, where: HeadPlace):
+    at = where.first + i * 40
+    marks = at * 2 + 60
+    u = a_byte(words, marks + 18)
+    w = a_byte(words, marks + 19)
+    strands[i] = Strand{
+        fair: a_byte(words, marks), dirt: a_byte(words, marks + 1), kind: a_byte(words, marks + 2) * 3, chance: (i * 618 % 1000) / 1000, low: four_ways(words, marks + 4), high: four_ways(words, marks + 8),
+        on: vec3(half_word(words, at + 36), half_word(words, at + 37), half_word(words, at + 38)), part: vec3(1 - u - w, u, w)}
+
+no_four = Vec4{x: 0, y: 0, z: 0, w: 0}
+no_corner = Corner{at: Vec3{x: 0, y: 0, z: 0}, facing: Vec3{x: 0, y: 0, z: 0}, on: Vec2{x: 0, y: 0}}
+no_face = Face{a: 0, b: 0, c: 0}
+no_lay = Lay{across: Vec3{x: 0, y: 0, z: 0}, mouth: 0, down: Vec3{x: 0, y: 0, z: 0}, far: 0, facing: Vec3{x: 0, y: 0, z: 0}, ways: Vec3{x: 0, y: 0, z: 0}, ways_2: Vec3{x: 0, y: 0, z: 0}, ways_3: Vec3{x: 0, y: 0, z: 0}, then: Vec3{x: 0, y: 0, z: 0}, then_2: Vec3{x: 0, y: 0, z: 0}, then_3: Vec3{x: 0, y: 0, z: 0}}
+no_strand = Strand{fair: 0, dirt: 0, kind: 0, chance: 0, low: Vec4{x: 0, y: 0, z: 0, w: 0}, high: Vec4{x: 0, y: 0, z: 0, w: 0}, on: Vec3{x: 0, y: 0, z: 0}, part: Vec3{x: 0, y: 0, z: 0}}
+
+type HeadWorks: corners: Work, faces: Work, opens: Work, lays: Work, points: Work, strands: Work
+
+# Lists of a head, made by the card out of `words` if it has them, or else here.
+type HeadSource: works: HeadWorks, words: Given, here: list of u32, by_card: truth
+
+define corners_in(s: HeadSource, many: number, first: number, apart: number) -> Given:
+    where = HeadPlace{first: first as i32, apart: apart as i32}
+    if s.by_card: return unpacked(s, s.works.corners, keep_room([no_corner], many), where)
+    edit out = loop _i in 0 until many: collect no_corner
+    loop i in 0 until many: head_corner(i, edit out, s.here, where)
+    keep_data(out)
+
+define faces_in(s: HeadSource, many: number, first: number) -> Given:
+    where = HeadPlace{first: first as i32, apart: 3}
+    if s.by_card: return unpacked(s, s.works.faces, keep_room([no_face], many), where)
+    edit out = loop _i in 0 until many: collect no_face
+    loop i in 0 until many: head_face(i, edit out, s.here, where)
+    keep_data(out)
+
+define opens_in(s: HeadSource, many: number, first: number) -> Given:
+    where = HeadPlace{first: first as i32, apart: 12}
+    if s.by_card: return unpacked(s, s.works.opens, keep_room([no_four], many), where)
+    edit out = loop _i in 0 until many: collect no_four
+    loop i in 0 until many: head_open(i, edit out, s.here, where)
+    keep_data(out)
+
+define lays_in(s: HeadSource, many: number, first: number) -> Given:
+    where = HeadPlace{first: first as i32, apart: 26}
+    if s.by_card: return unpacked(s, s.works.lays, keep_room([no_lay], many), where)
+    edit out = loop _i in 0 until many: collect no_lay
+    loop i in 0 until many: head_lay(i, edit out, s.here, where)
+    keep_data(out)
+
+define points_in(s: HeadSource, many: number, first: number) -> Given:
+    where = HeadPlace{first: first as i32, apart: 40}
+    if s.by_card: return unpacked(s, s.works.points, keep_room([no_four], many), where)
+    edit out = loop _i in 0 until many: collect no_four
+    loop i in 0 until many: head_point(i, edit out, s.here, where)
+    keep_data(out)
+
+define strands_in(s: HeadSource, many: number, first: number) -> Given:
+    where = HeadPlace{first: first as i32, apart: 40}
+    if s.by_card: return unpacked(s, s.works.strands, keep_room([no_strand], many), where)
+    edit out = loop _i in 0 until many: collect no_strand
+    loop i in 0 until many: head_strand(i, edit out, s.here, where)
+    keep_data(out)
+
+define unpacked(s: HeadSource, w: Work, room: Given, where: HeadPlace) -> Given:
+    compute(w, [room, s.words, one(where)])
+    room
+
+type Part: model: Model, open: Given
+
+define model_of(corners: Given, faces: Given) -> Model: Model{corners: corners, faces: faces, count: faces.count * 3, reach: 0, cut: none}
+
+define part_in(s: HeadSource, p: HeadPart) -> Part:
+    Part{model: model_of(corners_in(s, p.corners, p.at * 2, 12), faces_in(s, p.faces, (p.at + p.corners * 6) * 2)), open: opens_in(s, p.corners, p.at * 2)}
 
 # One hair: how fair it is, how dirty its end, and what it is: 0 hair, 1 a lash, 2 a brow, 3 beard.
 # `low` and `high` say how much light gets to its root and its end, and from where.
 # It stands on the skin between the corners `on`, as much on each as `part` says.
 type Strand: fair: f32, dirt: f32, kind: f32, chance: f32, low: Vec4, high: Vec4, on: Vec3, part: Vec3
 
-type Beard: points: Given, strands: Given, middles: list of Vec3, many: number, always: number
+# `all` is how many hairs he has when he is whole, and `all_always` how many of those are lashes and brows.
+type Beard: points: Given, strands: Given, middles: list of Vec3, many: number, always: number, all: number, all_always: number
 
-define strands_of(t: text, roots: number) -> Beard:
-    many = u32_at(t, 0)
-    each = u32_at(t, 4)
-    marks = 12 + many * each * 6
-    opens = marks + many * 3
-    b = (i: number) -> f32: byte_at(t, i) / 255
-    o = (i: number) -> Vec4: vec4(b(i) * 2 - 1, b(i + 1) * 2 - 1, b(i + 2) * 2 - 1, b(i + 3))
-    points = loop i in 0 until many * each:
-        p = place_at(t, 12, i)
-        collect vec4(p.x, p.y, p.z, 0)
-    strands = loop i in 0 until many:
-        root = roots + i * 8
-        u = byte_at(face_file, root + 6) / 255
-        w = byte_at(face_file, root + 7) / 255
-        collect Strand{fair: b(marks + i * 3), dirt: b(marks + i * 3 + 1), kind: b(marks + i * 3 + 2) * 3, chance: (i * 618 % 1000) / 1000, low: o(opens + i * 8), high: o(opens + i * 8 + 4), on: vec3(u16_at(face_file, root), u16_at(face_file, root + 2), u16_at(face_file, root + 4)), part: vec3(1 - u - w, u, w)}
-    middles = loop i in 0 until many: collect place_at(t, 12, i * each + each // 2)
-    Beard{points: keep_data(points), strands: keep_data(strands), middles: middles, many: many, always: u32_at(t, 8)}
+define beard_in(s: HeadSource, t: text, plan: HeadPlan) -> Beard:
+    first = plan.first_hair * 4
+    middles = loop i in 0 until plan.hairs:
+        at = first + i * 80 + 30
+        collect vec3(i16_at(t, at) / steps + middle.x, i16_at(t, at + 2) / steps + middle.y, i16_at(t, at + 4) / steps + middle.z)
+    Beard{points: points_in(s, plan.hairs * points_of_one, plan.first_hair * 2), strands: strands_in(s, plan.hairs, plan.first_hair * 2), middles: middles, many: plan.hairs, always: plan.always, all: plan.all_hairs, all_always: plan.all_always}
 
 # --- His face ---
 
@@ -127,41 +210,20 @@ type Bend: corner: number, does: Moved
 # mouth open, when the corner has gone `far`.
 type Lay: across: Vec3, mouth: f32, down: Vec3, far: f32, facing: Vec3, ways: Vec3, ways_2: Vec3, ways_3: Vec3, then: Vec3, then_2: Vec3, then_3: Vec3
 
-# `from` says where the bends of each muscle begin.
-type Skinned: model: Model, lays: Given, many: number, names: list of text, from: list of number, bends: list of Bend, still: Given, roots: number
-
-define u16_at(t: text, i: number) -> number: byte_at(t, i) + byte_at(t, i + 1) * 256
-define i8_at(t: text, i: number) -> f32:
-    n = byte_at(t, i)
-    (if n > 127 then n - 256 else n) as f32
+# `bends` is where the bends of the muscles begin in `file`, and `from` how many come before those of each muscle.
+type Skinned: model: Model, lays: Given, many: number, from: list of number, file: text, bends: number, still: Given
 
 still_moved = Moved{by: vec3(0, 0, 0), lean: vec3(0, 0, 0), folds: vec3(0, 0, 0), more: vec3(0, 0, 0)}
 
-define skinned_of(t: text) -> Skinned:
-    many = u32_at(t, 0)
-    faces = u32_at(t, 4)
-    muscles = u32_at(t, 8)
-    bends = u32_at(t, 12)
-    facings = 24 + many * 6
-    ons = facings + many * 6
-    across = ons + many * 4
-    down = across + many * 6
-    mouths = down + many * 6
-    ids = mouths + many * 2
-    begins = ids + faces * 6
-    does = begins + (muscles + 1) * 4
-    roots = does + bends * 18
-    corners = loop i in 0 until many: collect Corner{at: place_at(t, 24, i), facing: way_at(t, facings, i), on: vec2(i16_at(t, ons, i * 2) / 32000, i16_at(t, ons, i * 2 + 1) / 32000)}
-    lays = loop i in 0 until many: collect Lay{across: scale(way_at(t, across, i), 200), mouth: u16_at(t, mouths + i * 2), down: scale(way_at(t, down, i), 200), far: u16_at(seen_file, many * 36 + i * 2) / steps, facing: way_at(t, facings, i), ways: scale(way_at(seen_file, 0, i * 6 + 0), 1.6), ways_2: scale(way_at(seen_file, 0, i * 6 + 1), 1.6), ways_3: scale(way_at(seen_file, 0, i * 6 + 2), 1.6), then: scale(way_at(seen_file, 0, i * 6 + 3), 1.6), then_2: scale(way_at(seen_file, 0, i * 6 + 4), 1.6), then_3: scale(way_at(seen_file, 0, i * 6 + 5), 1.6)}
-    three = loop i in 0 until faces: collect Face{a: u16_at(t, ids + i * 6), b: u16_at(t, ids + i * 6 + 2), c: u16_at(t, ids + i * 6 + 4)}
-    bend = loop i in 0 until bends: collect bend_at(t, does + i * 18)
-    from = loop k in 0 until muscles + 1: collect u32_at(t, begins + k * 4)
-    still = loop _i in 0 until many: collect still_moved
-    Skinned{model: Model{..model(Mesh{corners: corners, faces: three}), reach: 0}, lays: keep_data(lays), many: many, names: muscles_of_him, from: from, bends: bend, still: keep_data(still), roots: roots}
+define skin_in(s: HeadSource, t: text, plan: HeadPlan) -> Skinned:
+    # Its bends are read as they are wanted: most of them never are.
+    Skinned{
+        model: model_of(corners_in(s, plan.corners, head_words * 2, 8), faces_in(s, plan.faces, plan.first_face * 2)), lays: lays_in(s, plan.corners, plan.lays * 2), many: plan.corners,
+        from: loop k in 0 until plan.muscles + 1: collect u32_at(t, (plan.from + k) * 4), file: t, bends: plan.bends * 4, still: keep_data(loop _i in 0 until plan.corners: collect still_moved)}
 
 define bend_at(t: text, i: number) -> Bend:
     w = (k: number) -> f32: byte_at(t, i + 11 + k) / 125
-    by = vec3(i16_at(t, i + 2, 0) / steps, i16_at(t, i + 2, 1) / steps, i16_at(t, i + 2, 2) / steps)
+    by = vec3(i16_at(t, i + 2) / steps, i16_at(t, i + 4) / steps, i16_at(t, i + 6) / steps)
     Bend{corner: u16_at(t, i), does: Moved{by: by, lean: vec3(i8_at(t, i + 8) / 63, i8_at(t, i + 9) / 63, i8_at(t, i + 10) / 63), folds: vec3(w(0), w(1), w(2)), more: vec3(w(3), w(4), w(5))}}
 
 # What his face does: how much each muscle is pulled, by its name, and where the eyes look: to his left and up, in radians.
@@ -232,12 +294,12 @@ define pull_of(f: ActorFace, name: text) -> f32:
 
 define moved_by(s: Skinned, f: ActorFace) -> list of Moved:
     edit out = loop _i in 0 until s.many: collect still_moved
-    loop k, name in s.names:
+    loop k, name in muscles_of_him:
         whole = pull_of(f, replace(name, "_half", ""))
         much = if ends_with(name, "_half") then max(4 * whole * (1 - whole), 0) else whole
         if abs(much) < 0.002: continue
         loop j in s.from[k] until s.from[k + 1]:
-            b = s.bends[j]
+            b = bend_at(s.file, s.bends + j * 18)
             m = out[b.corner]
             out[b.corner] = Moved{by: add(m.by, scale(b.does.by, much)), lean: add(m.lean, scale(b.does.lean, much)), folds: add(m.folds, scale(b.does.folds, much)), more: add(m.more, scale(b.does.more, much))}
     out
@@ -265,20 +327,68 @@ define far_to_near(middles: list of Vec3, many: number, eye: Vec3) -> list of f3
 
 # --- Him ---
 
-type Cloth: part: Part, colour: Given, shape: Given, rough: f32
+# All of him that has corners, in one fineness.
+type HeadMade: skin: Skinned, parts: list of Part, beard: Beard, wool: Wool
 
-public type Actor: skin: Skinned, folds: list of Given, eyes: list of Part, colour: Given, shape: Given, shine: Given, shelter: Given, iris: Given, clothes: list of Cloth, beard: Beard, ribbon: Model, wool: Wool
+# `small` was here from the beginning, and `now` is the finest that has come. The numbers are what `stream` calls his things:
+# `shape` all that has corners, `pictures` those of his skin and `clothes` two for the hat, the sweater and each collar.
+public type Actor: small: HeadMade, now: HeadMade, step: number, works: HeadWorks, ribbon: Model, shape: number, pictures: table of number, iris: number, clothes: list of Cloth, clad: truth
+
+type Cloth: colour: number, shape: number, rough: f32
 
 # Einar, as he stands in the film: a hat, a beard, and eyes that have seen something. Without `clad` he has nothing on but
-# the hat: his collar and sweater come with a body.
+# the hat: his collar and sweater come with a body. He is small and coarse at first, and gets finer where somebody comes near:
+# give what `s` brings to `grow_actor`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define einar(clad: truth = true) -> Actor:
-    p = parts_of(head_file)
-    skin = skinned_of(face_file)
-    c = (i: number, colour: text, shape: text) -> Cloth: Cloth{part: p[i], colour: picture_of(colour), shape: picture_of(shape), rough: 0.95}
-    all: list of Cloth = [c(2, hat_colour_file, hat_shape_file), c(3, sweater_colour_file, sweater_shape_file), Cloth{..c(4, collar1_colour_file, collar1_shape_file), rough: 0.7}, Cloth{..c(5, collar2_colour_file, collar2_shape_file), rough: 0.7}]
+public define einar(edit s: Stream, clad: truth = true) -> Actor:
+    works = HeadWorks{corners: work(shader_of(head_corner)), faces: work(shader_of(head_face)), opens: work(shader_of(head_open)), lays: work(shader_of(head_lay)), points: work(shader_of(head_point)), strands: work(shader_of(head_strand))}
+    here = words_of(coarse_file)
+    small = head_in(HeadSource{works: works, words: no_words, here: here, by_card: false}, coarse_file)
+    # So many pixels to a metre is each of them good for.
+    shape = add_list(edit s, [finer("", 260, 2000000), finer(embed beside "steps/head_2.him", 900, 9000000), finer(embed beside "steps/head_3.him", 1000000, 27000000)])
+    # On his skin a picture is laid 1.75 times to a metre.
+    edit pictures: table of number = {}
+    pictures["colours"] = add_picture(edit s, "colour", finer(embed "steps/skin_colour_1.jpg", 220), [finer(embed beside "steps/skin_colour_2.jpg", 900), finer(embed beside "steps/skin_colour_3.jpg", 3600)])
+    pictures["shapes"] = add_picture(edit s, "plain", finer(embed "steps/skin_shape_1.jpg", 220), [finer(embed beside "steps/skin_shape_2.jpg", 900), finer(embed beside "steps/skin_shape_3.jpg", 3600)])
+    pictures["shines"] = add_picture(edit s, "plain", finer(embed "steps/skin_shine_1.jpg", 220), [finer(embed beside "steps/skin_shine_2.jpg", 900), finer(embed beside "steps/skin_shine_3.jpg", 1800)])
+    pictures["shelter"] = add_picture(edit s, "plain", finer(embed "steps/shelter_1.jpg", 220), [finer(embed beside "steps/shelter_2.jpg", 1800)])
+    # Nobody sees his wrinkles from afar.
+    pictures["folds_1"] = add_picture(edit s, "plain", finer(embed "steps/folds1_1.jpg", 400), [finer(embed beside "steps/folds1_2.jpg", 1800)])
+    pictures["folds_2"] = add_picture(edit s, "plain", finer(embed "steps/folds2_1.jpg", 400), [finer(embed beside "steps/folds2_2.jpg", 1800)])
+    pictures["folds_3"] = add_picture(edit s, "plain", finer(embed "steps/folds3_1.jpg", 400), [finer(embed beside "steps/folds3_2.jpg", 1800)])
+    pictures["folds_4"] = add_picture(edit s, "plain", finer(embed "steps/folds4_1.jpg", 400), [finer(embed beside "steps/folds4_2.jpg", 1800)])
+    iris = add_picture(edit s, "colour", finer(embed "steps/iris_1.jpg", 300), [finer(embed beside "steps/iris_2.jpg", 2400)])
+    edit clothes = [Cloth{colour: add_picture(edit s, "colour", finer(embed "steps/hat_colour_1.jpg", 200), [finer(embed beside "steps/hat_colour_2.jpg", 1600)]), shape: add_picture(edit s, "plain", finer(embed "steps/hat_shape_1.jpg", 200), [finer(embed beside "steps/hat_shape_2.jpg", 1600)]), rough: 0.95}]
+    if clad:
+        clothes = append(clothes, Cloth{colour: add_picture(edit s, "colour", finer(embed "steps/sweater_colour_1.jpg", 230), [finer(embed beside "steps/sweater_colour_2.jpg", 920)]), shape: add_picture(edit s, "plain", finer(embed "steps/sweater_shape_1.jpg", 230), [finer(embed beside "steps/sweater_shape_2.jpg", 920)]), rough: 0.95})
+        clothes = append(clothes, Cloth{colour: add_picture(edit s, "colour", finer(embed "steps/collar1_colour_1.jpg", 400), [finer(embed beside "steps/collar1_colour_2.jpg", 1600)]), shape: add_picture(edit s, "plain", finer(embed "steps/collar1_shape_1.jpg", 400), [finer(embed beside "steps/collar1_shape_2.jpg", 1600)]), rough: 0.7})
+        clothes = append(clothes, Cloth{colour: add_picture(edit s, "colour", finer(embed "steps/collar2_colour_1.jpg", 340), [finer(embed beside "steps/collar2_colour_2.jpg", 1350)]), shape: add_picture(edit s, "plain", finer(embed "steps/collar2_shape_1.jpg", 340), [finer(embed beside "steps/collar2_shape_2.jpg", 1350)]), rough: 0.7})
     ribbon = Mesh{corners: [Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}], faces: ribbon_faces(points_of_one)}
-    Actor{skin: skin, folds: [picture_of(folds_1_file), picture_of(folds_2_file), picture_of(folds_3_file)], eyes: [p[0], p[1]], colour: picture_of(head_colour_file), shape: picture_of(head_shape_file), shine: picture_of(head_shine_file), shelter: picture_of(head_shelter_file), iris: picture_of(eyes_file), clothes: if clad then all else [all[0]], beard: strands_of(hair_file, skin.roots), ribbon: Model{..model(ribbon), reach: 0}, wool: wool_of(p[2].mesh)}
+    Actor{small: small, now: small, step: 0, works: works, ribbon: Model{..model(ribbon), reach: 0}, shape: shape, pictures: pictures, iris: iris, clothes: clothes, clad: clad}
+
+no_words = Given{id: 0, shape: "list", bytes: 4, count: 0, width: 0, height: 0}
+
+define head_in(s: HeadSource, t: text) -> HeadMade:
+    plan = plan_of(t)
+    parts = loop p in plan.parts: collect part_in(s, p)
+    HeadMade{skin: skin_in(s, t, plan), parts: parts, beard: beard_in(s, t, plan), wool: wool_of(t, plan.parts[2])}
+
+# Takes what has come, if it is his.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define grow_actor(edit a: Actor, came: StreamCame):
+    if came.id is not a.shape: return
+    if a.step > 0:
+        old = a.now
+        edit gone = [old.skin.model.corners, old.skin.model.faces, old.skin.lays, old.skin.still, old.beard.points, old.beard.strands, old.wool.fibres]
+        loop p in old.parts: gone = gone + [p.model.corners, p.model.faces, p.open]
+        loop g in gone: forget(g)
+    a.step = came.step
+    if came.step is 0:
+        a.now = a.small
+        return
+    nothing_here: list of u32 = []
+    a.now = head_in(HeadSource{works: a.works, words: came.words, here: nothing_here, by_card: true}, came.bytes)
+    forget(came.words)
 
 points_of_one = 10
 
@@ -287,10 +397,12 @@ type Wool: fibres: Given, many: number
 
 fibres_of_wool = 60000
 
-define wool_of(m: Mesh) -> Wool:
-    sizes = loop f in m.faces:
-        a = m.corners[f.a].at
-        collect magnitude(cross(sub(m.corners[f.b].at, a), sub(m.corners[f.c].at, a)))
+define wool_of(t: text, hat: HeadPart) -> Wool:
+    place = (i: number) -> Vec3: vec3(i16_at(t, hat.at * 4 + i * 24), i16_at(t, hat.at * 4 + i * 24 + 2), i16_at(t, hat.at * 4 + i * 24 + 4))
+    first = (hat.at + hat.corners * 6) * 4
+    sizes = loop i in 0 until hat.faces:
+        a = place(u16_at(t, first + i * 6))
+        collect magnitude(cross(sub(place(u16_at(t, first + i * 6 + 2)), a), sub(place(u16_at(t, first + i * 6 + 4)), a)))
     edit whole: f32 = 0
     loop x in sizes: whole += x
     each = whole / fibres_of_wool
@@ -329,42 +441,62 @@ public define actor_look() -> ActorLook:
 type Stands: at: Vec3, big: f32, turned: Quat, eye: Vec3, least: f32, wide: f32, looks: Quat, foot: Vec3, foot_turned: Quat
 
 # Him, standing with his feet at `at.at` and his face as in `f`, for `draw_scene`. `share` below 1 draws fewer hairs, each as much wider.
-# `tall` is how many pixels high the picture is drawn when that is not as high as the view: `r.height` of the `Render`.
+# `tall` is how many pixels high the picture is drawn when that is not as high as the view: `r.height` of the `Render`. `s` is told how
+# near he is.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define drawn_actor(a: Actor, at: Copy, v: View, look: ActorLook, share: f32 = 1, f: maybe ActorFace = none, tall: number = 0) -> list of Copies:
+public define drawn_actor(edit s: Stream, a: Actor, at: Copy, v: View, look: ActorLook, share: f32 = 1, f: maybe ActorFace = none, tall: number = 0) -> list of Copies:
     here = data([at])
+    its = a.now
     does = choose f:
         some(x) then x
         none then still_face()
     moved = choose f:
-        some(x) then data(moved_by(a.skin, x))
-        none then a.skin.still
+        some(x) then data(moved_by(its.skin, x))
+        none then its.skin.still
     least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(if tall > 0 then tall else v.height, 1)
-    away = distance(add(at.at, middle), v.eye.from)
+    away = distance(add(at.at, scale(middle, at.size.x)), v.eye.from)
+    pixels = pixels_a_metre(v, max(away - 0.1, 0.15), if tall > 0 then tall else v.height) * at.size.x
+    seen_at(edit s, a.shape, pixels)
+    loop _name, id in a.pictures: seen_at(edit s, id, pixels)
+    seen_at(edit s, a.iris, pixels)
+    loop c in a.clothes:
+        seen_at(edit s, c.colour, pixels)
+        seen_at(edit s, c.shape, pixels)
+    sheet = (id: number) -> Given: picture_now(s, id)
     # Hairs thinner than a pixel are drawn as wide as one, and then fewer cover as much.
     thin = hair_wide / max(least * away, 0.000001)
     some_of = clamp(share * clamp(thin * 4, 0.12, 1), 0.02, 1)
-    shown = (part: f32) -> number: a.beard.always + to_whole((a.beard.many - a.beard.always) * part)
+    # When not all of his hairs have come, those that have are wider: not as much as they are fewer, or a beard is straw.
+    b = its.beard
+    asked = b.all_always + (b.all - b.all_always) * some_of
+    fuller: f32 = pow(max(asked / b.many, 1), 0.75)
+    shown = (part: f32) -> number: min(b.always + to_whole((b.all - b.all_always) * part), b.many)
     turned = quat_times(at.turned, does.head)
     round = add(at.at, scale(sub(turn(at.turned, neck), turn(turned, neck)), at.size.x))
     body = Stands{at: at.at, big: at.size.x, turned: at.turned, foot: at.at, foot_turned: at.turned, eye: v.eye.from, least: least, wide: hair_wide * min(1 / some_of, 1.8 / clamp(thin * 4, 0.12, 1)), looks: quat_times(quat_about(vec3(0, 1, 0), does.left), quat_about(vec3(1, 0, 0), 0 - does.up))}
     stands = one(Stands{..body, at: round, turned: turned})
     clad = one(body)
+    haired = one(Stands{..body, at: round, turned: turned, wide: body.wide * fuller})
     skin = Material{rough: 0.4, metal: 0, glow: 0, grain: 0, fine: 1}
     drawn = (p: Part, l: Look, m: Material, more: table of Given) -> Copies: Copies{..copies(p.model, here, m), look: some(l), depth: some(look.whole), more: more}
-    edit out = [Copies{..copies(a.skin.model, here, skin), look: some(look.skin), depth: some(look.skin_deep), more: {"stands": stands, "moved": moved, "lays": a.skin.lays, "colours": a.colour, "shapes": a.shape, "shines": a.shine, "shelter": a.shelter, "folds_1": a.folds[0], "folds_2": a.folds[1], "folds_3": a.folds[2]}}]
-    loop i, e in a.eyes: out = append(out, Copies{..drawn(e, look.eye, Material{..skin, grain: i as f32}, {"opens": e.open, "stands": stands, "iris": a.iris}), shade: false})
-    loop i, c in a.clothes: out = append(out, drawn(c.part, look.cloth, Material{..skin, rough: c.rough}, {"opens": c.part.open, "stands": if i is 0 then stands else clad, "colours": c.colour, "shapes": c.shape}))
-    out = append(out, Copies{..copies(a.ribbon, Given{..a.wool.fibres, count: to_whole(a.wool.many * some_of)}, skin), look: some(look.fluff), depth: some(look.fluff_deep), more: {"hat": a.clothes[0].part.model.corners, "hat_faces": a.clothes[0].part.model.faces, "opens": a.clothes[0].part.open, "stands": stands, "colours": a.clothes[0].colour}, shade: false})
+    edit more: table of Given = {"stands": stands, "moved": moved, "lays": its.skin.lays}
+    loop name, id in a.pictures: more[name] = sheet(id)
+    edit out = [Copies{..copies(its.skin.model, here, skin), look: some(look.skin), depth: some(look.skin_deep), more: more}]
+    loop i in 0 until 2: out = append(out, Copies{..drawn(its.parts[i], look.eye, Material{..skin, grain: i as f32}, {"opens": its.parts[i].open, "stands": stands, "iris": sheet(a.iris)}), shade: false})
+    loop i, c in a.clothes:
+        p = its.parts[i + 2]
+        out = append(out, drawn(p, look.cloth, Material{..skin, rough: c.rough}, {"opens": p.open, "stands": if i is 0 then stands else clad, "colours": sheet(c.colour), "shapes": sheet(c.shape)}))
+    hat = its.parts[2]
+    out = append(out, Copies{..copies(a.ribbon, Given{..its.wool.fibres, count: to_whole(its.wool.many * some_of)}, skin), look: some(look.fluff), depth: some(look.fluff_deep), more: {"hat": hat.model.corners, "hat_faces": hat.model.faces, "opens": hat.open, "stands": stands, "colours": sheet(a.clothes[0].colour)}, shade: false})
     # All the hairs are seen through, the nearest laid on last. Some of them are drawn once more, only to throw the shadows.
     many = shown(some_of)
     # The order is only made anew when he is seen from another side, or neighbours would change places all the time.
     eye = in_steps(scale(turn(quat_back(turned), sub(v.eye.from, round)), 1 / at.size.x))
-    lists = {"points": a.beard.points, "stands": stands, "moved": moved, "lays": a.skin.lays}
-    out = append(out, Copies{..copies(a.ribbon, Given{..a.beard.strands, count: shown(some_of * 0.3)}, skin), look: some(look.strand), depth: some(look.strand_deep), more: lists})
-    edit more = lists
-    more["strands"] = a.beard.strands
-    append(out, Copies{..copies(a.ribbon, data(far_to_near(a.beard.middles, many, eye)), skin), look: some(look.thin), depth: some(look.strand_deep), more: more, shade: false})
+    lists: table of Given = {"points": b.points, "stands": haired, "moved": moved, "lays": its.skin.lays}
+    out = append(out, Copies{..copies(a.ribbon, Given{..b.strands, count: shown(some_of * 0.3)}, skin), look: some(look.strand), depth: some(look.strand_deep), more: lists})
+    edit with_strands = lists
+    with_strands["strands"] = b.strands
+    append(out, Copies{..copies(a.ribbon, data(far_to_near(b.middles, many, eye)), skin), look: some(look.thin), depth: some(look.strand_deep), more: with_strands, shade: false})
 
 define in_steps(eye: Vec3) -> Vec3:
     step = max(magnitude(eye) * 0.07, 0.0001)
@@ -446,7 +578,7 @@ define eased(a: f32, b: f32, x: f32) -> f32:
     t = clamp((x - a) / (b - a), 0, 1)
     t * t * (3 - 2 * t)
 
-define as_light(c: Vec4) -> Vec3: vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2))
+define three_of(c: Vec4) -> Vec3: vec3(c.x, c.y, c.z)
 
 # How much of a light from `way` gets to a place that is open towards `most`, `free` of all there is around it.
 define let_by(way: Vec3, most: Vec3, free: f32) -> f32:
@@ -483,14 +615,19 @@ define in_skin(colour: Vec3, soft: Vec3, fine: Vec3, way: Vec3) -> Vec3:
     blue = round_edge(dot(norm(mix(fine, soft, 0.2)), way), 0.06)
     vec3(colour.x * red, colour.y * green, colour.z * blue)
 
-define paint_actor(s: Spot, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, colours: Picture, shapes: Picture, shines: Picture, shelter: Picture, folds_1: Picture, folds_2: Picture, folds_3: Picture) -> Vec4:
-    tint = colour_at(colours, s.on.x, s.on.y)
-    shape = colour_at(shapes, s.on.x, s.on.y)
+define paint_actor(s: Spot, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, colours: Layers, shapes: Layers, shines: Layers, shelter: Layers, folds_1: Layers, folds_2: Layers, folds_3: Layers, folds_4: Layers) -> Vec4:
+    across = vec2(change_across(s.on.x), change_across(s.on.y))
+    along = vec2(change_down(s.on.x), change_down(s.on.y))
+    tint = spread_at(colours, 0, s.on, across, along)
+    shape = spread_at(shapes, 0, s.on, across, along)
     # How rough it is, and how much it shines.
-    shine = colour_at(shines, s.on.x, s.on.y)
-    open = colour_at(shelter, s.on.x, s.on.y)
+    shine = spread_at(shines, 0, s.on, across, along)
+    # The way most light comes, as long as there is much of it.
+    from_all = spread_at(shelter, 0, s.on, across, along)
+    opens_to = vec3(from_all.x * 2 - 1, from_all.y * 2 - 1, from_all.z * 2 - 1)
+    open = min(magnitude(opens_to), 1)
     # Light that has gone round in the skin comes out paler than the picture of it.
-    raw = as_light(tint)
+    raw = three_of(tint)
     even = raw.x * 0.3 + raw.y * 0.6 + raw.z * 0.1
     paler = mix(raw, vec3(even * 1.22, even * 1.1, even), 0.42)
     # Flesh that lies bare is wet and dark: it is smoother than skin, and redder than lips.
@@ -499,21 +636,22 @@ define paint_actor(s: Spot, air: Air, lamps: list of Lamp, near_shade: Picture, 
     was = norm(s.was)
     now = norm(s.now)
     # The wrinkles that what he does now draws.
-    f1 = colour_at(folds_1, s.on.x, s.on.y)
-    f2 = colour_at(folds_2, s.on.x, s.on.y)
-    f3 = colour_at(folds_3, s.on.x, s.on.y)
+    f1 = spread_at(folds_1, 0, s.on, across, along)
+    f2 = spread_at(folds_2, 0, s.on, across, along)
+    f3 = spread_at(folds_3, 0, s.on, across, along)
+    f4 = spread_at(folds_4, 0, s.on, across, along)
     a = vec3(clamp(s.folds.x, 0, 1.3), clamp(s.folds.y, 0, 1.3), clamp(s.folds.z, 0, 1.3))
     b = vec3(clamp(s.more.x, 0, 1.3), clamp(s.more.y, 0, 1.3), clamp(s.more.z, 0, 1.3))
-    over = steep(f1.x) * a.x + steep(f1.z) * a.y + steep(f2.x) * a.z + steep(f2.z) * b.x + steep(f3.x) * b.y + steep(f3.z) * b.z
-    down = steep(f1.y) * a.x + steep(f1.w) * a.y + steep(f2.y) * a.z + steep(f2.w) * b.x + steep(f3.y) * b.y + steep(f3.w) * b.z
+    over = steep(f1.x) * a.x + steep(f1.z) * a.y + steep(f2.y) * a.z + steep(f3.x) * b.x + steep(f3.z) * b.y + steep(f4.y) * b.z
+    down = steep(f1.y) * a.x + steep(f2.x) * a.y + steep(f2.z) * a.z + steep(f3.y) * b.x + steep(f4.x) * b.y + steep(f4.z) * b.z
     lean = add(scale(s.over, over), scale(s.down, down))
     pores = add(scale(s.over, steep(shape.x) * 3), scale(s.down, steep(shape.y) * 3))
     fine = norm(mix(turn(stands.turned, carried(norm(sub(was, add(pores, lean))), was, now)), soft, 0.25))
     # Skin that was hidden in a fold is open when the fold is drawn out, and a mouth is open to the front.
-    out = eased(0.0007, 0.004, s.gone) * eased(0.6, 0.2, open.w)
-    toward = norm(mix(norm(vec3(open.x * 2 - 1, open.y * 2 - 1, open.z * 2 - 1)), was, out))
+    out = eased(0.0007, 0.004, s.gone) * eased(0.6, 0.2, open)
+    toward = norm(mix(scale(opens_to, 1 / max(open, 0.01)), was, out))
     most = if s.mouth > 0.5 then turn(stands.turned, norm(vec3(0, 0.1, 1))) else turn(stands.turned, carried(toward, was, now))
-    free = if s.mouth > 0.5 then 0.3 else open.w + (0.5 - open.w) * out
+    free = if s.mouth > 0.5 then 0.3 else open + (0.5 - open) * out
     colour = mix(paler, vec3(even * 0.52, even * 0.15, even * 0.11), bare)
     back = norm(sub(air.eye, s.place))
     rough = clamp(shine.x * (1 - 0.45 * bare), 0.12, 1)
@@ -546,9 +684,11 @@ define paint_actor(s: Spot, air: Air, lamps: list of Lamp, near_shade: Picture, 
 define two_shines(facing: Vec3, way: Vec3, back: Vec3, rough: f32, much: f32) -> f32:
     shine_of(facing, way, back, min(rough * 1.25, 1), much) * 0.7 + shine_of(facing, way, back, max(rough * 0.7, 0.22), much) * 0.3
 
-define paint_cloth(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, colours: Picture, shapes: Picture) -> Vec4:
-    colour = as_light(colour_at(colours, s.on.x, s.on.y))
-    shape = colour_at(shapes, s.on.x, s.on.y)
+define paint_cloth(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, colours: Layers, shapes: Layers) -> Vec4:
+    sideways = vec2(change_across(s.on.x), change_across(s.on.y))
+    downwards = vec2(change_down(s.on.x), change_down(s.on.y))
+    colour = three_of(spread_at(colours, 0, s.on, sideways, downwards))
+    shape = spread_at(shapes, 0, s.on, sideways, downwards)
     # Threads smaller than a pixel would only flicker.
     near = eased(0.0011, 0.0003, distance(s.place, air.eye) * stands.least)
     fine = norm(mix(norm(s.facing), norm(turn(stands.turned, vec3(shape.x * 2 - 1, shape.y * 2 - 1, shape.z * 2 - 1))), (0.2 + 0.25 * near) * (if material.rough > 0.9 then 0.55 else 1.0)))
@@ -586,7 +726,7 @@ define eye_aside(side: f32) -> f32: if side < 0.5 then 0.0838 else 0 - 0.02356
 define gathers(beside: Vec3, way: Vec3) -> f32: 1 + clamp(0 - dot(beside, way), 0 - 0.4, 1.4)
 
 # What is seen is the clear skin before the eye. Light is bent in it, and meets the iris some way behind.
-define paint_wet(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, iris: Picture) -> Vec4:
+define paint_wet(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, stands: Stands, iris: Layers) -> Vec4:
     side = material.grain
     gaze = quat_times(stands.turned, stands.looks)
     aside = eye_aside(side)
@@ -609,9 +749,10 @@ define paint_wet(s: Surface, air: Air, material: Material, lamps: list of Lamp, 
     x = dot(hit, across)
     y = hit.y
     u = clamp(x / 0.026 + 0.5, 0.01, 0.99)
-    inner = colour_at(iris, (u + side) * 0.5, clamp(0.5 - y / 0.026, 0.01, 0.99))
+    on_iris = vec2((u + side) * 0.5, clamp(0.5 - y / 0.026, 0.01, 0.99))
+    inner = spread_at(iris, 0, on_iris, vec2(change_across(on_iris.x), change_across(on_iris.y)), vec2(change_down(on_iris.x), change_down(on_iris.y)))
     in_iris = eased(0.0048, 0.0036, sqrt(x * x + y * y))
-    colour = scale(as_light(inner), 1.35 + 0.6 * in_iris)
+    colour = scale(three_of(inner), 1.35 + 0.6 * in_iris)
     most = norm(turn(stands.turned, s.own))
     free = clamp(s.paint.x, 0, 1)
     under = 0.25 + 0.75 * pow(free, 0.55)
@@ -680,8 +821,8 @@ define stand_fluff(corner: number, item: number, items: list of Vec4, air: Air, 
     seen = mat_vec4(air.seen, vec4(at.x, at.y, at.z, 1))
     Fluff{at: if air.mist < 0 or air.far < 500 then vec4(0, 0, -1, 1) else seen, place: at, facing: turn(stands.turned, facing), own: way, on: vec2(a.on.x * (1 - u - w) + b.on.x * u + c.on.x * w, a.on.y * (1 - u - w) + b.on.y * u + c.on.y * w), most: turn(stands.turned, vec3(o.x, o.y, o.z)), deep: dot(sub(at, air.eye), air.ahead) / air.far, side: side, covers: 1 - t * t, free: o.w, pixels: is_wide / max(pixel, 0.0000001)}
 
-define paint_fluff(s: Fluff, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, colours: Picture) -> Vec4:
-    colour = add(scale(as_light(colour_at(colours, s.on.x, s.on.y)), 1.25), vec3(0.012, 0.011, 0.009))
+define paint_fluff(s: Fluff, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, colours: Layers) -> Vec4:
+    colour = add(scale(three_of(spread_at(colours, 0, s.on, vec2(change_across(s.on.x), change_across(s.on.y)), vec2(change_down(s.on.x), change_down(s.on.y)))), 1.25), vec3(0.012, 0.011, 0.009))
     along = norm(s.own)
     back = norm(sub(air.eye, s.place))
     most = norm(s.most)
@@ -883,8 +1024,8 @@ define paint_thin(s: Fibre, air: Air, lamps: list of Lamp, near_shade: Picture, 
 
 define test_his_muscles_are_named_as_in_his_file():
     names = join(muscles_of_him, ",")
-    all = bytes_count(face_file)
-    require text_of(bytes_part(face_file, all - bytes_count(names), all)) is names
+    plan = plan_of(coarse_file)
+    require text_of(bytes_part(coarse_file, plan.said * 4, plan.said * 4 + plan.names)) is names
     loop name in muscle_names: require has(muscles_of_him, name)
 
 define test_a_whole_face_takes_the_place_of_its_muscles():

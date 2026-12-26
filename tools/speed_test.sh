@@ -15,7 +15,7 @@ command -v wasm-ld > /dev/null || { echo "  SKIP no wasm-ld here"; exit 0; }
 writes=""
 names=""
 for word in "$@"; do if [ "$word" = --write ]; then writes=--write; else names="$names $word"; fi; done
-names="${names:-tabletop forest market dam island stress}"
+names="${names:-apples tabletop forest market dam island stress}"
 
 export ROOT work
 # Quick builds: what is counted is the same, and clang takes most of the time otherwise.

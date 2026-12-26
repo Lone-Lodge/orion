@@ -36,8 +36,8 @@ external define gpu_picture(width: int, height: int, pixels: list of u32) -> int
 external define gpu_light_picture(width: int, height: int) -> int
 external define gpu_takes(format: int) -> int
 external define gpu_layers(format: int, width: int, height: int, count: int, levels: int) -> int
+external define gpu_layers_fill(id: int, format: int, layer: int, level: int, from: int, at: int, row: int, top: int, high: int)
 external define gpu_picture_part(to: int, x: int, y: int, from: int, from_x: int, from_y: int, width: int, height: int)
-external define gpu_layers_fill(id: int, format: int, layer: int, level: int, from: int, at: int, row: int)
 external define gpu_pixels(id: int) -> list of u32
 external define gpu_look(corners: text, pixels: text, corner_words: list of u32, pixel_words: list of u32, shapes: text, how: int) -> int
 external define gpu_work(turns: text, words: list of u32, shapes: text) -> int
@@ -276,7 +276,7 @@ public define picture(width: number, height: number, pixels: list of u32) -> Giv
     require length(pixels) is 0 or length(pixels) is width * height
     id = gpu_picture(width, height, if list_item_bytes(pixels) is 4 then pixels else in_32_bits(pixels))
     if id is 0: _ = stop_with(gpu_says())
-    Given{id: id, shape: "picture", bytes: 4, count: width * height, width: width, height: height}
+    Given{id: id, shape: "picture", bytes: 4, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height)}
 
 # An empty picture that holds light and not colours of a screen: each of its four numbers
 # may be far above 1, or below 0, and has 16 bits. It is drawn on and read by shaders, and
@@ -286,13 +286,14 @@ public define light_picture(width: number, height: number) -> Given:
     require width > 0 and height > 0
     id = gpu_light_picture(width, height)
     if id is 0: _ = stop_with(gpu_says())
-    Given{id: id, shape: "picture", bytes: 8, count: width * height, width: width, height: height}
+    # A size with fractions, as of a window, does not make every `count` in the program one.
+    Given{id: id, shape: "picture", bytes: 8, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height)}
 
 # How the pixels of `new_layers` may lie. The first two are whole pixels, 0xAABBGGRR, which every
 # card takes; the rest are squares of four by four packed in 16 bytes, a quarter as much, and a
 # card takes those of its own kind. In `colour`, `bc7` and `astc` the first three numbers are
 # colours of a screen, and a shader gets them as light.
-format_names = ["colour", "plain", "bc7", "bc5", "astc", "eac"]
+format_names = ["colour", "plain", "bc7", "bc5", "astc", "eac", "bc7 plain", "astc plain"]
 
 define format_number(format: text) -> number:
     edit found = 0 - 1
@@ -338,21 +339,25 @@ public define new_layers(format: text, width: number, height: number, count: num
     if n > 1 and (width % 4 > 0 or height % 4 > 0): _ = stop_with("`{format}` packs squares of four by four pixels, and {width} by {height} is not made of those")
     id = gpu_layers(n, width, height, count, level_count(width, height))
     if id is 0: _ = stop_with(gpu_says())
-    Given{id: id, shape: "layers", bytes: n, count: count, width: width, height: height}
+    Given{id: id, shape: "layers", bytes: n, count: count, width: to_whole(width), height: to_whole(height)}
 
 # Version `level` of picture `layer`, 0 the largest, from the kept list `from`, which the card
-# may have counted out itself. It begins with item `at` there, and its rows lie `row_bytes` apart.
+# may have counted out itself. It begins with item `at` there, and its rows lie `row_bytes` apart. With
+# `rows` it is only so many rows of pixels, from row `top` on: a large picture that comes a little at a time.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define fill_layer(g: Given, layer: number, level: number, from: Given, at: number = 0):
+public define fill_layer(g: Given, layer: number, level: number, from: Given, at: number = 0, top: number = 0, rows: number = 0):
     refuse_gone(g, "layers")
     refuse_gone(from, "list")
     require layer >= 0 and layer < g.count and level >= 0 and level < level_count(g.width, g.height) and at >= 0
     format = format_names[g.bytes]
-    high = max(floor_half(g.height, level), 1)
+    whole = max(floor_half(g.height, level), 1)
+    high = if rows > 0 then rows else whole
+    if top < 0 or top + high > whole or (g.bytes > 1 and (top % 4 > 0 or (high % 4 > 0 and top + high < whole))):
+        _ = stop_with("version {level} of the picture is {whole} rows high, and it got {high} from row {top}{if g.bytes > 1 then "; packed rows come four at a time" else ""}")
     needs = row_bytes(format, max(floor_half(g.width, level), 1)) * (if g.bytes > 1 then (high + 3) // 4 else high)
     if at * from.bytes + needs > from.count * from.bytes:
         _ = stop_with("version {level} of a picture with {g.width} by {g.height} pixels as `{format}` takes {needs} bytes, and the list has {from.count * from.bytes - at * from.bytes} left")
-    gpu_layers_fill(g.id, g.bytes, layer, level, from.id, at * from.bytes, row_bytes(format, max(floor_half(g.width, level), 1)))
+    gpu_layers_fill(g.id, g.bytes, layer, level, from.id, at * from.bytes, row_bytes(format, max(floor_half(g.width, level), 1)), top, high)
 
 define floor_half(n: number, times: number) -> number:
     edit left = n

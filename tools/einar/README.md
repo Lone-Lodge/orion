@@ -8,8 +8,7 @@ file (580 MB, from https://studio.blender.org/characters/einar/) and Python with
 python bake.py einar_release_v1.blend work 4096 | tee work.log   # 15 minutes on four cores
 grep "^thing" work.log > work/things.txt
 python body.py work out                                          # half a minute
-cp out/einar.body ../../kits/einar/
-for n in colour facing made; do cp out/${n}2048.jpg ../../kits/einar/$n.jpg; done
+python steps.py out ../../kits/einar/steps                       # in versions, small ones first
 ```
 
 - `bake.py` puts his arms down with his own rig, makes all 191 things one, lays them on one sheet and has Blender

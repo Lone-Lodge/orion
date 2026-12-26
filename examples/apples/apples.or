@@ -1,0 +1,114 @@
+# Apples fall from a tree and a basket catches them: a small and plain game, that says so in one line,
+# `new_render(effort: simple())`, and then asks a card for a fraction of what a large one does.
+#
+#   orbit run apples.or    in a window: the mouse moves the basket, 1 to 4 choose the effort
+#   orbit web apples.or    for the page, where index.html has the buttons
+
+use gpu
+use math
+use rand
+use render
+use shape
+use window
+
+type Apple: at: Vec3, speed: f32
+type Game: apples: list of Apple, basket: f32, caught: number, missed: number, next: f32
+type Orchard: render: Render, still: list of Copies, round_thing: Model, box: Model, game: Game
+
+pi = 3.14159265
+wide = 4.2
+high = 5.2
+red = vec3(0.86, 0.1, 0.07)
+straw = vec3(0.78, 0.55, 0.25)
+glazed = Material{rough: 0.35, metal: 0, glow: 0, grain: 0.05, fine: 8}
+
+efforts = 4
+
+define effort_number(which: number) -> Effort:
+    example effort_number(0).glow is false
+    if which is 0 then simple() else if which is 1 then middle() else if which is 2 then full() else by_device()
+
+new_game = Game{apples: [], basket: 0, caught: 0, missed: 0, next: 0.5}
+
+define ball() -> Mesh:
+    m = lathe(loop i in 0 to 14: collect vec2(sin(i * pi / 14), 0 - cos(i * pi / 14)), 24)
+    Mesh{..m, corners: loop c in m.corners: collect Corner{..c, facing: norm(c.at)}}
+
+define begin(_s: Screen) -> Orchard uses random:
+    srand(3)
+    round_thing = model(ball())
+    box = model(box_mesh(vec3(1, 1, 1)))
+    crown = loop i in 0 until 26:
+        a = i * 2.39996
+        out = sqrt(i / 26) * 4.6
+        s = 1.25 + 0.5 * rand_float()
+        collect copy(vec3(cos(a) * out, 7 + rand_float() * 1.6 - out * 0.12, -2.4 + sin(a) * out * 0.42), vec3(s, s * 0.85, s), vec3(0.16 + 0.1 * rand_float(), 0.42 + 0.12 * rand_float(), 0.1))
+    trunk = [copy(vec3(0, 3, -2.6), vec3(1, 6.4, 0.9), vec3(0.36, 0.24, 0.15))]
+    ground = [copy(vec3(0, -0.5, 0), vec3(120, 1, 120), vec3(0.3, 0.47, 0.18))]
+    still = [copies(box, keep_data(ground), matte), copies(box, keep_data(trunk), matte), copies(round_thing, keep_data(crown), matte)]
+    Orchard{render: new_render(effort: effort_number(slot_get_number("effort"))), still: still, round_thing: round_thing, box: box, game: new_game}
+
+# One step of the game, without any drawing.
+define moved(before: Game, step: f32, to: f32) -> Game uses random:
+    edit g = before
+    g.basket += clamp(to - g.basket, -14 * step, 14 * step)
+    g.next -= step
+    edit apples = g.apples
+    if g.next <= 0:
+        apples = append(apples, Apple{at: vec3((rand_float() * 2 - 1) * wide, high + 1, 0), speed: 0})
+        g.next = max(1.1 - g.caught * 0.02, 0.35)
+    edit left: list of Apple = []
+    loop a in apples:
+        speed = a.speed + 5 * step
+        at = vec3(a.at.x, a.at.y - speed * step, a.at.z)
+        if a.at.y > 0.7 and at.y <= 0.7 and abs(at.x - g.basket) < 0.85: g.caught += 1
+        else if at.y < 0.2: g.missed += 1
+        else: left = append(left, Apple{at: at, speed: speed})
+    g.apples = left
+    g
+
+# Somebody who always stands under the lowest apple.
+define played(seconds: number) -> Game uses random:
+    example played(30).caught > 20
+    example played(30).missed < 5
+    srand(1)
+    edit g = new_game
+    loop _i in 0 until seconds * 60: g = moved(g, 1 / 60, if length(g.apples) > 0 then g.apples[0].at.x else 0)
+    g
+
+define basket_at(x: f32) -> list of Copy:
+    side = (at: Vec3, size: Vec3) -> Copy: copy(vec3(x + at.x, at.y, at.z), size, straw)
+    [side(vec3(0, 0.1, 0), vec3(1.6, 0.12, 1.1)), side(vec3(-0.8, 0.4, 0), vec3(0.12, 0.7, 1.2)), side(vec3(0.8, 0.4, 0), vec3(0.12, 0.7, 1.2)),
+        side(vec3(0, 0.4, -0.55), vec3(1.6, 0.7, 0.12)), side(vec3(0, 0.34, 0.55), vec3(1.6, 0.58, 0.12))]
+
+define frame(before: Orchard, s: Screen) -> Orchard uses random:
+    # The eye goes back until all of the tree fits.
+    far = 13 * max(1, 0.95 * s.height / max(s.width, 1))
+    to = if s.mouse_x is 0 then 0 else (s.mouse_x / max(s.width, 1) * 2 - 1) * (wide + 0.4)
+    edit o = Orchard{..before, game: moved(before.game, min(s.step, 0.05), to)}
+    loop i in 0 until efforts:
+        if pressed(s, "{i + 1}"): slot_set("effort", i)
+    chosen = slot_get_number("effort")
+    if slot_get_number("effort_now") is not chosen:
+        slot_set("effort_now", chosen)
+        edit r = o.render
+        use_effort(edit r, effort_number(chosen))
+        o.render = r
+    slot_set("caught", o.game.caught)
+    slot_set("missed", o.game.missed)
+    fruit: list of Copy = loop a in o.game.apples: collect copy(a.at, vec3(0.24, 0.23, 0.24), red)
+    all = o.still + [copies(o.box, data(basket_at(o.game.basket)), matte), copies(o.round_thing, data(fruit), glazed)]
+    v = view(s, eye_at(vec3(0, 3.6, far), vec3(0, 3.9, 0), 0.9), day(10.5))
+    draw_scene(edit o.render, v, all)
+    o
+
+# --- For the page ---
+
+public define set_effort(which: number):
+    slot_set("effort", clamp(which, 0, efforts - 1))
+
+public define caught() -> number: slot_get_number("caught")
+public define missed() -> number: slot_get_number("missed")
+
+define main() uses clock, random:
+    show("Apples", 1280, 800, begin, frame)
