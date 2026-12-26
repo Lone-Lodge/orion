@@ -45,7 +45,7 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
-    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
+    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
     X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
     X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 #define VK_SWAP(X) \
@@ -516,9 +516,11 @@ static void pass_end(void) {
     written();
 }
 
-/* A driver gives up on commands that take more than about two seconds, and the card is lost. So
- * what is heavy goes a part at a time. All that was lent is there until the last is done, and the
+/* An Adreno 7xx stands still in some work of four million turns, and after two seconds the card is
+ * lost. A sixteenth of it takes 7 ms. So work goes in slices of `SLICE` groups of 64 turns, and
+ * small work together until it is `HEAVY` turns. All that was lent is there until the last is done, and the
  * fence of the last is for all of them. */
+#define SLICE 4096
 #define HEAVY (4 << 20)
 static i64 heavy;
 static void send_part(void) {
@@ -879,7 +881,7 @@ static VkResult look_made(const thing *t, int bright, VkPipeline *made) {
 }
 
 static VkResult work_made(const thing *t, VkPipeline *made) {
-    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0,
+    VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
     return pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
 }
@@ -1201,9 +1203,14 @@ static void run_done(void) {
 
 i64 gpu_run(i64 work, i64 turns) {
     i64 groups = (turns + 63) / 64;
-    TIMED(orders, run_ready(work); pvkCmdDispatch(commands(), (uint32_t)(groups < 65535 ? groups : 65535), (uint32_t)((groups + 65534) / 65535), 1); run_done());
-    heavy += turns;
-    if (heavy >= HEAVY) TIMED(handing, send_part());
+    /* A card takes no more than 65,535 groups beside each other, and there a new row begins. */
+    for (i64 from = 0, some; from < groups; from += some) {
+        some = groups - from < SLICE ? groups - from : SLICE;
+        if (from % 65535 + some > 65535) some = 65535 - from % 65535;
+        TIMED(orders, run_ready(work); pvkCmdDispatchBase(commands(), (uint32_t)(from % 65535), (uint32_t)(from / 65535), 0, (uint32_t)some, 1, 1); run_done());
+        heavy += some * 64;
+        if (groups > SLICE || heavy >= HEAVY) TIMED(handing, send_part());
+    }
     return 0;
 }
 
