@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
+  phone, and new projects from the templates. A button gives the same command as one writes in a terminal.
+- **`orbit phone`** - the game on a phone on the same wifi: scan the code it shows. The page follows the code, a fault
+  on the phone is said in the terminal, and `--app` hands over the Android app instead.
+- **`tls` and `qr` orbs** - what a server says for a browser to call its page secure (TLS 1.3, for the own network), and
+  an address as a square that a camera reads.
 - **`examples/embers`** - the winter fire: a ride through a dense wood in the mist to a market town at dusk, where one gets off
   and lights the fire. With it `kits/vale`, a valley with a path, and `kits/saddled`, a horse with saddle and bridle.
 - **`gathers` in `throng`** - something begins, as a dance: those near who can come to it.

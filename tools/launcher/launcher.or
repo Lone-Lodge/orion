@@ -1,0 +1,505 @@
+# launcher - what `orbit launch` opens: your projects as large cards, to start on this computer
+# or on a phone. Each button gives `orbit` the same command as one writes in a terminal.
+#
+#   orbit launch                 your folders, and the examples that come with Orion
+#   orbit launch ~/games         that folder too, from now on
+#
+# A project is a folder with Orbit.toml and src/main.or, or with a program of the same name in it:
+# boat/boat.or. A picture called card.jpg beside it, 800 x 450, is what the card shows, and the
+# first sentence of the program's first remark is what it says.
+
+use gpu
+use math
+use os
+use shader
+use typeface
+use ui
+use window
+
+external define env_put(name: text, value: text) -> int
+external define shell_open(path: text) -> int
+
+type Wish: start(number), to_phone(number), open_folder(number), add_folder, end_phone, hide_fault, begin(number), name_it, make(number), leave_it
+
+type State: idle, building, running
+
+type Shelf: own, template, example_one
+
+# `folder` is where its commands are given, and `path` its program from there.
+type Project: name: text, says: text, folder: text, path: text, on: Shelf, sheet: list of Given, state: State, job: number, since: f32
+
+# What a phone is shown: the code to scan once there is an address, and what has been said.
+type Phone: who: number, job: number, address: text, code: list of Given, news: text, is_ready: truth
+
+type Launcher: ui: Ui, sky: list of Look, orbit: text, root: text, projects: list of Project, drawn: number, open_since: f32, phone: maybe Phone, naming: text, making: number, fault: text, beat: f32, looked: f32
+
+define main():
+    loop folder in part(arguments, 1, length(arguments)): remember(folder)
+    show("Orion", 1360, 860, (_s: Screen) -> Launcher: opened(), frame)
+
+define opened() -> Launcher:
+    edit ui = new_ui(theme: embed "launcher.theme" as Theme)
+    add_font(edit ui, "nunito", load_font_blob(embed "../../examples/looks/nunito.ttf"))
+    add_icons(edit ui, embed "launcher.icons" as Icons)
+    # It lies in dist/launcher, beside the `orbit` it gives its commands to.
+    root = path_parent(path_parent(path_parent(replace(program_path(), "\\", "/"))))
+    mkdir_all(home())
+    _ = env_put("ORION_LAUNCHER", "1")
+    Launcher{ui: ui, sky: [], orbit: root + "/dist/orbit.exe", root: root, projects: all_projects(root), drawn: 0, open_since: -1, phone: none, naming: "", making: -1, fault: "", beat: -100, looked: 0}
+
+# --- What there is ---
+
+define home() -> text: "{if env("HOME") is "" then env("USERPROFILE") else env("HOME")}/.orion/launcher"
+
+define own_folders() -> list of text:
+    if not is_file(home() + "/folders"): return []
+    loop line in split(read_file(home() + "/folders"), "\n") where trim(line) is not "": collect trim(line)
+
+define remember(folder: text):
+    whole = if folder is "." then cwd() else if starts_with(folder, "/") or contains(folder, ":") then folder else "{cwd()}/{folder}"
+    clean = replace(whole, "\\", "/")
+    if not is_dir(clean) or has(own_folders(), clean): return
+    mkdir_all(home())
+    _ = write_file(home() + "/folders", join(append(own_folders(), clean), "\n"))
+
+define all_projects(root: text) -> list of Project:
+    edit out: list of Project = []
+    loop folder in own_folders():
+        choose project_in(folder, own):
+            some(p) then out = append(out, p)
+            none then:
+                loop d in list_dirs(folder) where d is not "":
+                    choose project_in("{folder}/{d}", own):
+                        some(p) then out = append(out, p)
+                        none then continue
+    edit examples: list of Project = []
+    # Of the examples those that have a picture.
+    loop d in list_dirs(root + "/examples") where d is not "" and is_file("{root}/examples/{d}/card.jpg"):
+        choose project_in("{root}/examples/{d}", example_one):
+            some(p) then examples = append(examples, p)
+            none then continue
+    by_name = (p: Project, q: Project) -> truth: comes_before(p.name, q.name)
+    # What shows all of the engine stands first.
+    first = loop p in examples where ends_with(p.folder, "/showcase"): collect p
+    rest = loop p in examples where not ends_with(p.folder, "/showcase"): collect p
+    sorted(out, order: order_of{less: by_name}) + templates_in(root) + first + sorted(rest, order: order_of{less: by_name})
+
+# What `orbit new` can begin from. `path` is the word it is given.
+define templates_in(root: text) -> list of Project:
+    loop t in [["empty", "Empty", "Nothing in the way"], ["3d", "3D", "A first world to walk about in"], ["2d", "2D", "A first game in the plane"]]:
+        folder = "{root}/templates/{t[0]}"
+        if is_dir(folder): collect Project{name: t[1], says: t[2], folder: folder, path: t[0], on: template, sheet: [], state: idle, job: -1, since: 0}
+
+define comes_before(a: text, b: text) -> truth:
+    example comes_before("Boat", "Bus")
+    example not comes_before("Boat", "Boat")
+    loop i in 0 until min(bytes_count(a), bytes_count(b)):
+        if byte_at(a, i) is not byte_at(b, i): return byte_at(a, i) < byte_at(b, i)
+    bytes_count(a) < bytes_count(b)
+
+define project_in(folder: text, on: Shelf) -> maybe Project:
+    parts = split(folder, "/")
+    name = parts[length(parts) - 1]
+    path = if is_file(folder + "/Orbit.toml") and is_file(folder + "/src/main.or") then "src/main.or" else "{name}.or"
+    if not is_file("{folder}/{path}"): return none
+    some(Project{name: title_of(folder, name), says: first_words(read_file("{folder}/{path}")), folder: folder, path: path, on: on, sheet: [], state: idle, job: -1, since: 0})
+
+define title_of(folder: text, name: text) -> text:
+    toml = if is_file(folder + "/Orbit.toml") then read_file(folder + "/Orbit.toml") else ""
+    loop line in split(toml, "\n"):
+        said = split(line, "=")
+        if length(said) is 2 and trim(said[0]) is "title": return replace(trim(said[1]), "\"", "")
+    plain_name = replace(name, "_", " ")
+    "{upper(part(plain_name, 0, 1))}{part(plain_name, 1, length(plain_name))}"
+
+# The first sentence of what stands first in a program, without the name it may begin with.
+define first_words(source: text) -> text:
+    example first_words("# boat - a boat at sea. It sails.\n\nuse gpu") is "A boat at sea"
+    example first_words("# Two\n# lines. More.") is "Two lines"
+    example first_words("use gpu\n# late") is ""
+    edit rows: list of text = []
+    loop line in split(source, "\n"):
+        if not starts_with(line, "#"): break
+        rows = append(rows, trim(part(line, 1, length(line))))
+    whole = join(rows, " ")
+    begun = split(whole, " - ")
+    said = if length(begun) > 1 and not contains(begun[0], " ") then part(whole, length(begun[0]) + 3, length(whole)) else whole
+    first = split(said, ". ")[0]
+    edit words = if ends_with(first, ".") then part(first, 0, length(first) - 1) else first
+    if words is "": return ""
+    "{upper(part(words, 0, 1))}{part(words, 1, length(words))}"
+
+# --- Pictures ---
+
+card_wide = 800
+card_tall = 450
+
+# Its corners above are taken off here, so that the picture fills the card to its edge.
+define picture_for(p: Project) -> Given:
+    beside_it = path_parent("{p.folder}/{p.path}") + "/card.jpg"
+    at = if is_file(beside_it) then beside_it else p.folder + "/card.jpg"
+    if is_file(at):
+        choose read_jpg(read_file(at)):
+            ok(read) then return picture(read.width, read.height, cut_corners(read.pixels, read.width, read.height))
+            error(_) then return drawn_for(p.name)
+    drawn_for(p.name)
+
+# A sky of its own for each name that has no picture: two colours, and some stars.
+define drawn_for(name: text) -> Given:
+    wide = card_wide // 2
+    tall = card_tall // 2
+    edit seed = 7
+    loop b in bytes_of(name): seed = (seed * 31 + b) % 1000003
+    hue = 1.1 + seed % 160 / 100
+    edit pixels: list of u32 = []
+    loop y in 0 until tall:
+        loop x in 0 until wide:
+            far = magnitude2(vec2((x - wide * 0.72) / wide, (y - tall * 0.2) / tall))
+            glow = exp(0 - far * far * 5)
+            shade = (n: number) -> number: 0.07 + glow * (0.26 + 0.2 * cos(hue + n * 2.1))
+            pixels = append(pixels, packed(shade(0), shade(1), shade(2)))
+    edit star = seed
+    loop _i in 0 until 46:
+        star = (star * 7919 + 104729) % 1000003
+        light = 0.35 + star % 60 / 100
+        pixels[star % (wide * tall)] = packed(light, light, light)
+    picture(wide, tall, cut_corners(pixels, wide, tall))
+
+define packed(r: number, g: number, b: number) -> u32:
+    one_of_four = (v: number) -> number: to_whole(clamp(v, 0, 1) * 255)
+    (one_of_four(r) | one_of_four(g) << 8 | one_of_four(b) << 16 | 255 << 24) as u32
+
+define cut_corners(given: list of u32, wide: number, tall: number) -> list of u32:
+    edit pixels = given
+    round_it = min(wide * 18 / 400, tall)
+    loop y in 0 until to_whole(ceil(round_it)):
+        loop x in 0 until to_whole(ceil(round_it)):
+            far = sqrt((round_it - x - 0.5) * (round_it - x - 0.5) + (round_it - y - 0.5) * (round_it - y - 0.5))
+            much = to_whole(clamp(round_it - far + 0.5, 0, 1) * 255)
+            loop at in [y * wide + x, y * wide + wide - 1 - x]:
+                whole_one = to_whole(pixels[at] as number)
+                pixels[at] = (whole_one & 16777215 | much << 24) as u32
+    pixels
+
+define code_picture(address: text) -> Given:
+    code = qr_of(address)
+    across = (qr_across + 6) * 8
+    edit pixels: list of u32 = []
+    loop y in 0 until across:
+        loop x in 0 until across:
+            cx = x // 8 - 3
+            cy = y // 8 - 3
+            is_dark = cx >= 0 and cy >= 0 and cx < qr_across and cy < qr_across and code[max(0, min(length(code) - 1, cy * qr_across + cx))]
+            pixels = append(pixels, if is_dark then packed(0.04, 0.045, 0.06) else packed(1, 1, 1))
+    picture(across, across, pixels)
+
+# --- What is done ---
+
+define said_file(i: number) -> text: "{home()}/{i}.said"
+define beat_file() -> text: home() + "/beat"
+
+define heed(edit g: Launcher, did: Did<Wish>, now: f32):
+    choose did.what:
+        start(i) then:
+            edit p = g.projects[i]
+            if p.state is not idle: return
+            p.job = start_command_to_file_in(p.folder, g.orbit, ["run", p.path], said_file(i))
+            p.state = if p.job < 0 then idle else building
+            p.since = now
+            g.projects[i] = p
+        to_phone(i) then:
+            end_the_phone(edit g)
+            p = g.projects[i]
+            _ = write_file(beat_file(), "{now}")
+            g.beat = now
+            job = start_command_to_file_in(p.folder, g.orbit, ["phone", p.path, "--while={beat_file()}"], home() + "/phone.said")
+            if job >= 0: g.phone = some(Phone{who: i, job: job, address: "", code: [], news: "", is_ready: false})
+        end_phone then end_the_phone(edit g)
+        open_folder(i) then:
+            _ = shell_open(g.projects[i].folder)
+        add_folder then:
+            folder = choose_folder("A folder with your projects")
+            if folder is not "":
+                remember(folder)
+                g.projects = with_what_was(all_projects(g.root), g.projects)
+                g.drawn = 0
+        hide_fault then:
+            g.fault = ""
+        begin(i) then:
+            g.making = i
+            g.naming = ""
+        name_it then:
+            g.naming = did.written
+        leave_it then:
+            g.making = -1
+        make(i) then make_new(edit g, g.projects[i].path)
+
+# The first of the folders that hold projects, or one of its own.
+define folder_for_new() -> text:
+    loop folder in own_folders():
+        if is_dir(folder) and is_none(project_in(folder, own)): return folder
+    "{path_parent(path_parent(home()))}/Orion"
+
+define make_new(edit g: Launcher, kind: text):
+    name = trim(g.naming)
+    if not is_a_name(name): return
+    into = folder_for_new()
+    mkdir_all(into)
+    remember(into)
+    _ = finished_within(start_command_to_file_in(into, g.orbit, ["new", name] + (if kind is "empty" then [] else [kind]), home() + "/new.said"), 10000)
+    if not is_dir("{into}/{name}"): g.fault = fault_in(read_file(home() + "/new.said"))
+    g.making = -1
+    g.projects = with_what_was(all_projects(g.root), g.projects)
+    g.drawn = 0
+
+# A name that is a folder on every system, and nothing a terminal would act on.
+define is_a_name(name: text) -> truth:
+    example is_a_name("my-boat_2")
+    example not is_a_name("a b")
+    example not is_a_name("")
+    loop b in bytes_of(name):
+        if not (b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b is 45 or b is 95): return false
+    name is not "" and not starts_with(name, "-")
+
+define end_the_phone(edit g: Launcher):
+    choose g.phone:
+        some(ph) then:
+            _ = remove_file(beat_file())
+            _ = finished_within(ph.job, 1500)
+        none then:
+            return
+    g.phone = none
+
+# Those that were there keep their pictures and what they are doing.
+define with_what_was(fresh: list of Project, before: list of Project) -> list of Project:
+    loop p in fresh:
+        edit it = p
+        loop b in before where b.folder is p.folder: it = b
+        collect it
+
+define look_after(edit g: Launcher, now: f32):
+    if now - g.looked < 0.2: return
+    g.looked = now
+    loop i in 0 until length(g.projects):
+        edit p = g.projects[i]
+        if p.state is idle: continue
+        said = if is_file(said_file(i)) then read_file(said_file(i)) else ""
+        if contains(said, "orbit: it runs"): p.state = running
+        if finished_within(p.job, 0):
+            code = command_result(p.job)
+            if code is not 0: g.fault = fault_in(said)
+            p.state = idle
+            p.job = -1
+        g.projects[i] = p
+    choose g.phone:
+        none then:
+            return
+        some(ph) then:
+            edit it = ph
+            if now - g.beat > 1:
+                g.beat = now
+                _ = write_file(beat_file(), "{now}")
+            said = read_file(home() + "/phone.said")
+            loop line in split(replace(said, "\r", ""), "\n"):
+                if it.address is "" and starts_with(line, "https://"):
+                    it.address = line
+                    it.code = [code_picture(line)]
+                if starts_with(line, "ready "): it.is_ready = true
+                if starts_with(line, "phone: "): it.news = part(line, 7, length(line))
+            g.phone = some(it)
+            if finished_within(it.job, 0):
+                _ = command_result(it.job)
+                g.phone = none
+                g.fault = fault_in(said)
+
+# What went wrong, without the colours of a terminal and what else was said.
+define fault_in(said: text) -> text:
+    example fault_in("  orbs 3\norion: ERROR at a.or:1:2 - no") is "orion: ERROR at a.or:1:2 - no"
+    plain_text = text_of(loop b in bytes_of(said) where b >= 32 or b is 10: collect b)
+    lines = loop line in split(plain_text, "\n") where trim(line) is not "" and not contains(line, "orbit: it runs"): collect trim(line)
+    if length(lines) is 0: return "It ended without saying why."
+    faults = loop line in lines where contains(line, "orion:") or contains(line, "orbit:") or contains(line, "error"): collect line
+    shown = if length(faults) > 0 then part(faults, 0, min(4, length(faults))) else part(lines, max(0, length(lines) - 4), length(lines))
+    join(shown, "\n")
+
+# --- What is seen ---
+
+margin = 40
+bar_tall = 76
+below = 84
+between_cards = 22
+
+define put(x: f32, y: f32, wide: f32, tall: f32, p: Part<Wish>) -> Part<Wish>: stands(x + wide / 2, y + tall / 2, p)
+
+define seen(g: Launcher, s: Screen) -> Part<Wish>:
+    wide = s.width / s.scale / g.ui.size
+    tall = s.height / s.scale / g.ui.size
+    room = wide - margin * 2
+    across = max(1, floor((room + between_cards) / (330 + between_cards)))
+    each = (room - between_cards * (across - 1)) / across
+    edit rows: list of Part<Wish> = []
+    rows = rows + shelf(g, "Your projects", own, across, each, s.time) + shelf(g, "New project", template, across, each, s.time) + shelf(g, "Examples", example_one, across, each, s.time)
+    list = row([gap(margin), column(rows, wide: room + 14, tall: tall - bar_tall, gap: 0)], gap: 0)
+    edit all = [pinned(top_left, column([gap(bar_tall), list], wide: wide, gap: 0), margin: 0),
+        pinned(top_left, layers(200, bar_tall, [put(76, 20, 110, 36, broad(title_words("Orion"), 110))]), margin: 0),
+        pinned(top_right, layers(wide, bar_tall, [put(wide - margin - 134, 17, 134, 42, broad(card([row([icon("folder", 20), words("Add folder")], gap: 8)], add_folder), 134))]), margin: 0)]
+    choose g.phone:
+        some(ph) then all = append(all, phone_view(g, ph))
+        none then:
+            if g.fault is not "": all = append(all, menu([title("It stopped"), words(g.fault), gap(6), button("All right", hide_fault, main: true)], back: [hide_fault], wide: 560, dim: 0.6))
+    if g.making >= 0:
+        is_bad = not is_a_name(trim(g.naming))
+        all = append(all, menu([title("New {g.projects[g.making].name} project"), field("Name", g.naming, name_it), small(toned(words("Letters, digits, - and _. It is put in {folder_for_new()}"), quiet_tint)), gap(4), off(button("Create", make(g.making), main: true), when: is_bad)], back: [leave_it], wide: 440, dim: 0.7))
+    screen(all)
+
+define title_words(says: text) -> Part<Wish>: Part{..words(says), strong: true, size: 24}
+
+define shelf(g: Launcher, name: text, on: Shelf, across: number, each: f32, now: f32) -> list of Part<Wish>:
+    which = loop i in 0 until length(g.projects) where g.projects[i].on is on: collect i
+    if length(which) is 0: return []
+    edit out: list of Part<Wish> = [gap(14), Part{..words(name), strong: true, size: 17}, gap(14)]
+    loop from in 0 until (length(which) + across - 1) // across:
+        cards = loop n in from * across until min(length(which), (from + 1) * across): collect arriving(project_card(g, which[n], each, now), "card {which[n]}", here: true, later: 0.05 * min(n, 12))
+        out = append(append(out, row(cards, gap: between_cards)), gap(between_cards))
+    out
+
+define project_card(g: Launcher, i: number, wide: f32, now: f32) -> Part<Wish>:
+    p = g.projects[i]
+    high = floor(wide * card_tall / card_wide)
+    tall = high + below + 58
+    edit on_it = [put(0, 0, wide, tall, tinted(patch(wide, tall, corner: 18), g.ui.theme.panel))]
+    if length(p.sheet) > 0: on_it = append(on_it, put(0, 0, wide, high, pointed(image(p.sheet[0], wide, high), if p.on is template then begin(i) else start(i))))
+    on_it = on_it + [
+        put(18, high + 12, wide - 36, 26, broad(Part{..words(p.name), strong: true, size: 19}, wide - 36)),
+        put(18, high + 38, wide - 36, if length(p.says) * 7.2 > wide - 36 then 40 else 21, broad(toned(sized(words(cut_after(p.says, floor((wide - 36) / 7.4) * 2 - 8)), 14), quiet_tint), wide - 36)),
+        put(18, high + below + 2, 128, 40, start_button(p, i))]
+    if p.on is not template: on_it = on_it + [
+        put(156, high + below + 2, 104, 40, broad(card([row([icon("phone", 19), words("Phone")], gap: 7)], to_phone(i)), 104)),
+        put(wide - 58, high + below + 2, 40, 40, tip(card([icon("folder", 20)], open_folder(i)), "Open the folder"))]
+    if p.state is building: on_it = append(on_it, put(0, high - 3, wide, 5, bar(1 - exp(0 - (now - p.since) / 9), wide: wide, name: "building {i}")))
+    layers(wide, tall, on_it)
+
+# Whole words, as many as there is room for.
+define cut_after(says: text, most: number) -> text:
+    example cut_after("a boat at sea", 9) is "a boat …"
+    example cut_after("a boat", 9) is "a boat"
+    if length(says) <= most: return says
+    edit out = ""
+    loop word in split(says, " "):
+        if length(out) + length(word) + 2 > most: break
+        out = "{out}{word} "
+    out + "…"
+
+define start_button(p: Project, i: number) -> Part<Wish>:
+    dark = vec4(0.04, 0.045, 0.06, 1)
+    if p.on is template: return broad(Part{..card([row([tinted(icon("plus", 18), dark), tinted(words("Create"), dark)], gap: 7)], begin(i)), strong: true}, 128)
+    says = choose p.state:
+        idle then "Start"
+        building then "Building"
+        running then "Running"
+    if p.state is not idle: return broad(off(card([row([words(says)])], start(i))), 128)
+    broad(Part{..card([row([tinted(icon("play", 18), dark), tinted(words(says), dark)], gap: 7)], start(i)), strong: true}, 128)
+
+define phone_view(g: Launcher, ph: Phone) -> Part<Wish>:
+    name = g.projects[ph.who].name
+    edit inside = [title(name)]
+    if length(ph.code) is 0: inside = append(inside, centred(words("One moment")))
+    else:
+        inside = inside + [
+            centred(words("Scan with a phone on the same wifi")),
+            row([space(), image(ph.code[0], 260, 260), space()]),
+            centred(toned(small(words(ph.address)), quiet_tint)),
+            centred(if ph.news is not "" then toned(small(words("From the phone: {ph.news}")), bad_tint) else if ph.is_ready then toned(small(words("Ready. The page follows your code.")), good_tint) else small(words("Is being built, and opens by itself."))),
+            centred(toned(small(words("The first time the browser warns: choose Advanced, and go on.")), quiet_tint))]
+    menu(append(inside, button("Done", end_phone, main: true)), back: [end_phone], wide: 400, dim: 0.7)
+
+define frame(it: Launcher, s: Screen) -> Launcher:
+    edit g = it
+    if length(g.sky) is 0: g.sky = [look(shader_of(whole), shader_of(paint_sky))]
+    # One picture is read for each that is drawn, so that the stars move meanwhile.
+    if g.drawn < length(g.projects) and s.time > 0.15:
+        edit p = g.projects[g.drawn]
+        if length(p.sheet) is 0: p.sheet = [picture_for(p)]
+        g.projects[g.drawn] = p
+        g.drawn += 1
+    if g.open_since < 0 and g.drawn >= length(g.projects) and s.time > stars_lit: g.open_since = s.time
+    draw_sky(g, s)
+    if g.open_since < 0 or s.time - g.open_since < 0.45: return g
+    loop did in ask(edit g.ui, s, seen(g, s)): heed(edit g, did, s.time)
+    look_after(edit g, s.time)
+    draw_ui(edit g.ui, s)
+    g
+
+# --- The sky ---
+# While all is read Orion is drawn star by star. Then it flies up into the corner, and stays there
+# as the mark.
+
+stars_lit = 1.7
+
+type Star: x: f32, y: f32, big: f32, warm: f32
+type Reach: ax: f32, ay: f32, bx: f32, by: f32
+
+orion_stars = [Star{x: -0.42, y: 0.55, big: 1.5, warm: 1}, Star{x: 0.3, y: 0.47, big: 1, warm: 0}, Star{x: 0.15, y: 0.06, big: 0.9, warm: 0}, Star{x: 0.01, y: 0, big: 1, warm: 0}, Star{x: -0.13, y: -0.07, big: 0.95, warm: 0}, Star{x: -0.27, y: -0.62, big: 0.9, warm: 0}, Star{x: 0.41, y: -0.55, big: 1.5, warm: 0}]
+orion_reaches = [Reach{ax: -0.42, ay: 0.55, bx: 0.3, by: 0.47}, Reach{ax: 0.3, ay: 0.47, bx: 0.15, by: 0.06}, Reach{ax: 0.15, ay: 0.06, bx: 0.01, by: 0}, Reach{ax: 0.01, ay: 0, bx: -0.13, by: -0.07}, Reach{ax: -0.13, ay: -0.07, bx: -0.42, by: 0.55}, Reach{ax: -0.13, ay: -0.07, bx: -0.27, by: -0.62}, Reach{ax: -0.27, ay: -0.62, bx: 0.41, by: -0.55}, Reach{ax: 0.41, ay: -0.55, bx: 0.15, by: 0.06}]
+
+# `x` and `y` are its middle in points from the upper left, `big` how large, `gone` how far it has flown.
+type Sky: wide: f32, tall: f32, x: f32, y: f32, big: f32, gone: f32, time: f32, dot: f32
+
+type Spot: at: Vec4, uv: Vec2
+
+define draw_sky(g: Launcher, s: Screen):
+    wide = s.width / s.scale
+    tall = s.height / s.scale
+    far = if g.open_since < 0 then 0 else min(1, (s.time - g.open_since) / 0.8)
+    gone = far * far * (3 - 2 * far)
+    sky = Sky{wide: wide, tall: tall, x: wide / 2 + (46 - wide / 2) * gone, y: tall / 2 + (38 - tall / 2) * gone, big: min(wide, tall) * 0.24 * (1 - gone) + 21 * gone, gone: gone, time: s.time, dot: 1 / s.scale}
+    draw(g.sky[0], 3, 1, [one(sky), data(orion_stars), data(orion_reaches)])
+
+define whole(corner: number, _item: number) -> Spot:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    Spot{at: vec4(x, y, 0, 1), uv: vec2(x, y)}
+
+define fraction(x: f32) -> f32: x - floor(x)
+
+define chance(n: f32, more: f32) -> f32: fraction(sin(n * 12.9898 + more * 78.233) * 43758.5453)
+
+define paint_sky(spot: Spot, sky: Sky, stars: list of Star, reaches: list of Reach) -> Vec4:
+    p = vec2((spot.uv.x + 1) / 2 * sky.wide, (1 - spot.uv.y) / 2 * sky.tall)
+    q = vec2((p.x - sky.x) / sky.big, (sky.y - p.y) / sky.big)
+    # A little light behind it, that stays in the corner afterwards.
+    near = exp(0 - dot2(q, q) * 0.55) * (1 - sky.gone)
+    edit c = add(vec3(0.034, 0.037, 0.05), scale(vec3(0.03, 0.05, 0.11), near))
+    c = add(c, scale(vec3(0.012, 0.016, 0.03), max(0, 1 - p.y / sky.tall)))
+    # Far stars, which go as it opens.
+    cell = vec2(floor(p.x / 46), floor(p.y / 46))
+    lucky = chance(cell.x, cell.y)
+    if lucky > 0.55:
+        here = vec2((cell.x + 0.15 + 0.7 * chance(cell.y, cell.x + 3)) * 46, (cell.y + 0.15 + 0.7 * chance(cell.x, cell.y + 9)) * 46)
+        glint = 0.6 + 0.4 * sin(sky.time * (0.6 + lucky) + lucky * 60)
+        c = add(c, scale(vec3(0.7, 0.8, 1), soft_step(1.1, 0.2, distance2(p, here)) * (lucky - 0.5) * glint * 0.7 * min(1, sky.time * 2) * (1 - sky.gone)))
+    # From star to star, one after the other.
+    dot = sky.dot / sky.big
+    edit line: f32 = 0
+    loop i in 0 until 8:
+        r = reaches[i]
+        grown = clamp(sky.time * 6 - 1 - i, 0, 1)
+        a = vec2(r.ax, r.ay)
+        way = vec2(r.bx - r.ax, r.by - r.ay)
+        along = clamp(dot2(sub2(q, a), way) / dot2(way, way), 0, grown)
+        off_it = distance2(q, vec2(a.x + way.x * along, a.y + way.y * along))
+        # In the corner it is small, and its lines as thick as before.
+        half = 0.0025 + 0.02 * sky.gone
+        if grown > 0: line = max(line, soft_step(half + dot, half, off_it))
+    c = add(c, scale(vec3(0.5, 0.62, 0.9), line * (0.32 + 0.35 * sky.gone)))
+    loop i in 0 until 7:
+        star = stars[i]
+        lit = clamp(sky.time * 6 - i, 0, 1)
+        far = distance2(q, vec2(star.x, star.y))
+        size = star.big * (0.014 + 0.055 * sky.gone) * (1 + (1 - lit) * 2)
+        tint = mix(vec3(0.82, 0.9, 1), vec3(1, 0.72, 0.42), star.warm)
+        halo = exp(0 - far * 26 / star.big) * 0.5 * (1 - sky.gone) * (0.85 + 0.15 * sin(sky.time * 2 + i * 1.7))
+        c = add(c, scale(tint, lit * (soft_step(size + dot, size, far) + halo)))
+    # Noise too small to see, so that the dark has no steps in it.
+    grain = (chance(p.x * 0.37, p.y * 0.73) - 0.5) / 255
+    vec4(c.x + grain, c.y + grain, c.z + grain, 1)
