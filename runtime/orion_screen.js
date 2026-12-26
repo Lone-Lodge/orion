@@ -815,7 +815,7 @@ function screenCard(device, adapter, canvas, canWait) {
 
 // The function that a shader was made of is told in its first line.
 // The functions of a shader: name, answer, and where the body is. orbs/shader writes the name after each.
-const shaderParts = (text) => [...text.matchAll(/^fn (o\d+)\([^\n]*?(?: -> (\w+))? \{\n([^]*?)^\} \/\/ (\w+)$/gm)].map((m) => ({ own: m[1], answer: m[2], body: m[3], name: m[4], at: m.index, end: m.index + m[0].length }));
+const shaderParts = (text) => [...text.matchAll(/^fn (o\d+)\([^\n]*?(?: -> (\w+))? \{\n([^]*?)^\} \/\/ (\S+)$/gm)].map((m) => ({ own: m[1], answer: m[2], body: m[3], name: m[4], at: m.index, end: m.index + m[0].length }));
 // With one function that answers nothing at once, or '' where there is none by that name.
 const shaderWithout = (text, name) => {
   const them = shaderParts(text).filter((it) => it.name === name && it.answer);
