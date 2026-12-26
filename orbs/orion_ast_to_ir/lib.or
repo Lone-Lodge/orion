@@ -3003,7 +3003,7 @@ define apart_type(name: text, orb: text, at: table) -> text:
         return name
     from = apart_from("type", name, orb)
     if length(from) > 1:
-        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - `{name}` is a type in both `{from[0]}` and `{from[1]}`; say which: `use {from[0]} ({name})`")
+        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - `{name}` is a type in both `{from[0]}` and `{from[1]}`; say which: `{from[0]}.{name}`, or `use {from[0]} ({name})` for the whole file")
     if length(from) is 0 then name else apart_name(name, from[0])
 
 # A function of C is called what C calls it.
@@ -3070,6 +3070,33 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
 define apart_is_ours(name: text) -> truth:
     is_builtin_name(name) or math_libm_name(name) is not ""
 
+# `scene.Thing`, `scene.load(..)`: the orb is said where the name stands, so that a file can
+# use two orbs that call something the same. A value called `scene` goes before the orb.
+define apart_says_orb(node: table, hidden: [text]) -> truth:
+    if get(node, "kind") is not "Ident": return false
+    from = get(node, "name")
+    slot_has(otir_k1("orbhere", from)) and otir_sees(slot_get("apart:orb"), from) and not apart_is_bound(from, hidden) and length(apart_owners("const", from)) + length(apart_owners("choice", from)) + length(apart_owners("type", from)) is 0
+
+# What the orb `from` calls `name`, as it is called from here on, or "" when others may not use it.
+define apart_given(kind: text, name: text, from: text) -> text:
+    owners = apart_owners(kind, name)
+    gives = if kind is "fn" then slot_has(otir_k2("pub", from, name)) else slot_has(otir_k3("apartgives", kind, name, from))
+    if not has(owners, from) or not gives: return ""
+    if kind is "fn":
+        if length(owners) > 1: return apart_fn_name(name, from)
+        # Also when the list of a `use` leaves it out.
+        slot_set(otir_k3("only", slot_get("apart:orb"), from, name), 1)
+    if length(owners) > 1 then apart_name(name, from) else name
+
+define apart_given_type(name: text, from: text, at: table) -> text:
+    where = otir_where(dfv_line(at), dfv_col(at))
+    if not slot_has(otir_k1("orbhere", from)) or not otir_sees(slot_get("apart:orb"), from):
+        compile_error("orion: ERROR at {where} - `{from}` is no orb that this file uses; write `use {from}` first")
+        return name
+    given = apart_given("type", name, from)
+    if given is "": compile_error("orion: ERROR at {where} - `{from}` has no type `{name}` for others to use")
+    if given is "" then name else given
+
 define apart_types(nodes: [table], hidden: [text]) -> [table]:
     edit out = part(nodes, 0, 0)
     loop one in nodes:
@@ -3081,7 +3108,7 @@ define apart_in_type(node: table, hidden: [text]) -> table:
     edit out = node
     if kind is "Named":
         if not has(hidden, get(node, "name")):
-            out = set(out, "name", apart_type(get(node, "name"), slot_get("apart:orb"), node))
+            out = set(out, "name", if has(node, "from") then apart_given_type(get(node, "name"), get(node, "from"), node) else apart_type(get(node, "name"), slot_get("apart:orb"), node))
         if has(node, "args"):
             out = set(out, "args", apart_types(get_list(node, "args"), hidden))
     if kind is "List":
@@ -3177,16 +3204,27 @@ define apart_in(node: table, hidden: [text]) -> table:
         return set(out, "callee", apart_fn(name, orb))
     if kind is "MethodCall":
         from = get_map(node, "receiver")
-        of_type = get(from, "kind") is "Ident" and not apart_is_bound(get(from, "name"), hidden) and length(apart_owners("type", get(from, "name"))) > 0
+        if apart_says_orb(from, hidden):
+            called = apart_given("fn", get(node, "method"), get(from, "name"))
+            if called is not "":
+                return {"kind": "Call", "callee": called, "args": apart_list(get_list(node, "args"), hidden), "calls_fn": 1, "line": dfv_line(from), "col": dfv_col(from)}
+            return {"kind": "Error", "why": "`{get(from, "name")}` has no function `{get(node, "method")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
+        of_type = get(from, "kind") is "Field" and apart_says_orb(get_map(from, "object"), hidden) or get(from, "kind") is "Ident" and not apart_is_bound(get(from, "name"), hidden) and length(apart_owners("type", get(from, "name"))) > 0
         # `d.roll(9)` may be a function that `d` holds.
         if not of_type and not slot_has(otir_k2("apart", "field", get(node, "method"))):
             out = set(out, "method", apart_fn(get(node, "method"), orb))
+    if kind is "Field" and apart_says_orb(get_map(node, "object"), hidden):
+        from = get(get_map(node, "object"), "name")
+        named = apart_given("type", get(node, "field"), from)
+        called = if named is "" then apart_given("fn", get(node, "field"), from) else named
+        if called is not "": return {"kind": "Ident", "name": called, "line": dfv_line(node), "col": dfv_col(node)}
+        return {"kind": "Error", "why": "`{from}` has no type or function `{get(node, "field")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
     if kind is "Lambda":
         out = set(out, "param_types", apart_types(get_list(node, "param_types"), []))
         if has(node, "ret"): out = set(out, "ret", apart_in_type(get_map(node, "ret"), []))
         return set(out, "body", apart_in(get_map(node, "body"), defer_concat(hidden, get_text_list(node, "params"))))
     if kind is "StructCons" and get(node, "name") is not "":
-        out = set(out, "name", apart_type(get(node, "name"), orb, node))
+        out = set(out, "name", if has(node, "from") then apart_given_type(get(node, "name"), get(node, "from"), node) else apart_type(get(node, "name"), orb, node))
     if kind is "Cast":
         out = set(out, "type", apart_in_type(get_map(node, "type"), slot_get("apart:tyvars")))
     if has(node, "decl_type"):
@@ -3276,7 +3314,7 @@ define apart_pass(program: table) -> table:
                     if get_int(d, "pub") is 1: slot_set(otir_k3("apartgives", "choice", choice, orb), 1)
                     if apart_is_ours(choice): slot_set(otir_k1("apartany", ""), 1)
         if (kind is "Fn" or kind is "Const") and length(apart_owners("choice", name)) > 0: slot_set(otir_k1("apartany", ""), 1)
-    if not slot_has(otir_k1("apartany", "")):
+    if not slot_has(otir_k1("apartany", "")) and not slot_has("psr:says_orb"):
         return program
     orb = ""
     edit out = part(decls, 0, 0)

@@ -92,6 +92,16 @@ cat > "$TMP/folder/user.or" <<'ORION'
 define main() -> number:
     area(3, by: 2) + area(of_box: 1)
 ORION
+# Two orbs with a type of the same name, and a file that uses both.
+mkdir -p "$TMP/folder/orbs/nets" "$TMP/folder/orbs/sails"
+printf 'public type sheet: knots: number\n' > "$TMP/folder/orbs/nets/lib.or"
+printf 'public type sheet: seams: number\n' > "$TMP/folder/orbs/sails/lib.or"
+cat > "$TMP/folder/both.or" <<'ORION'
+use nets
+use sails
+define of_both(a: nets.sheet, _b: list of sails.sheet) -> number: a.knots
+define made() -> nets.sheet: nets.sheet{knots: 2}
+ORION
 # What a build left behind is not the program.
 cp "$TMP/folder/user.or" "$TMP/folder/dist/old.or"
 folder_uri() { case "$1" in /*) echo "file://$1" ;; ?:/*) echo "file:///$(printf '%s' "$1" | sed 's|^\(.\):|\1%3A|')" ;; esac; }
@@ -138,6 +148,8 @@ REQ_FILE="$TMP/requests"
     at 24 rename 11 9 ',"newName":"left"'       # a name inside a text, after an emoji
     at 25 rename 6 14 ',"newName":"loop"'
     at 26 rename 11 9 ',"newName":"shown"'
+    use_doc "$TMP/folder/orbs/nets/lib.or" "$FOLDER_URI/orbs/nets/lib.or"
+    msg "{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"textDocument/rename\",\"params\":{\"textDocument\":{\"uri\":\"$FOLDER_URI/orbs/nets/lib.or\"},\"position\":{\"line\":0,\"character\":14},\"newName\":\"web\"}}"
     at 27 prepareRename 14 6                    # print_line
     at 28 prepareRename 11 9
     msg "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\",\"params\":{}}"
@@ -196,6 +208,7 @@ same "uses in both files"         "$(places 20)" "lib 6:14 lib 10:8 lib 11:22 us
 same "uses without the declaration" "$(places 21)" "lib 10:8 lib 11:22 user 1:4 user 1:21"
 same "rename a parameter"         "$(places 22)" "lib 6:19 7:4 11:27 user 1:26"
 same "rename a field of one type" "$(places 23)" "lib 0:10 10:15 11:15 14:27 17:17"
+same "rename one of two orbs' type" "$(places 29)" "lib 0:12 both 2:23 3:22 3:34"
 same "rename inside a text"       "$(places 24)" "lib 10:4 11:9 11:35"
 check "a new name is one the language lacks" '"id":25,"error":{"code":-32803,"message":"`loop` is a word of the language"}'
 check "or that means something already" '`shown` already stands for something at shapes/lib.or:10'

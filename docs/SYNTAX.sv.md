@@ -386,7 +386,9 @@ de nära hämtas åt dig.
 
 **Namnen är orbens egna.** Två orbar får ha var sin funktion, typ, variant eller konstant med
 samma namn, och en orb ser aldrig programmets. Menar du en av två utifrån säger du vilken:
-`use scene (Scene)`.
+`use scene (Scene)`, eller, när samma fil behöver båda, `scene.Scene` och `stage.Scene` där
+typen står: `a: scene.Scene`, `stage.Scene{...}`, `scene.load(...)`. Det kräver `use` av
+orben. Ett värde som heter som orben går före.
 
 Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.
 folio från 6 till 2, orions egna orbar och verktyg
