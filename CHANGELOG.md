@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **The island lies in a sea that rolls** - `examples/island` has the sea of `sea` all round it: it follows the
+  weather, one swims and dives in it, and what is thrown out there floats.
+- **`"island"`, a line of `terrain`** - a ring with open sea far out from it, and the land inside left as it was.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
   and the cave rings by its own size.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
