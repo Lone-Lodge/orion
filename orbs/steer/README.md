@@ -38,7 +38,7 @@ The mouse turns the view while a button of it is down. For a game that keeps the
 |---|---|
 | what one can do | `action` `new_steering` |
 | for each picture | `steered` `wants` |
-| for fingers | `thumb_parts` |
+| for fingers | `thumb_parts` `thumb_spot` |
 
 ## What it does not do
 
