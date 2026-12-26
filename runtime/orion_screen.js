@@ -983,11 +983,12 @@ const orionMeter = {
 
 async function orionScreen(canvas, wasm, write, carrier, first) {
   const code = await WebAssembly.compile(wasm), begun = [];
-  let now = null, last = null;
+  let now = null, last = null, give = null;
   const begin = async () => {
     const program = await screenProgram(canvas, code, write, carrier);
     const said = await program.start(first);
     now = last = said.exports;
+    give = said.give;
     program.lost = () => again(program);
     return said;
   };
@@ -1009,7 +1010,7 @@ async function orionScreen(canvas, wasm, write, carrier, first) {
     const call = (...given) => (now ? now[name](...given) : 0);
     Object.defineProperty(exports, name, { enumerable: true, get: typeof what === 'function' ? () => call : () => last[name] });
   }
-  return { ...said, exports };
+  return { ...said, exports, give: (dropped) => give(dropped) };
 }
 
 // A program that is ready to start in the canvas. While a page is worked on, orion_live.js
@@ -1195,12 +1196,15 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     if (open) soon(turn);
   };
 
+  // Ends what the page hears of files, or one that began anew would get none.
+  const hears = new AbortController();
   const program = {
     canvas,
     held: [],   // the keys that are down already
     lost: null, // what to do when the card is taken away, once the program goes on
     drop: () => {
       open = false;
+      hears.abort();
       page.close();
       host.close();
       if (card) card.close();
@@ -1215,12 +1219,12 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       // A page that never asks for files is let be.
       if (wants('host_given_size')) {
         const root = canvas.ownerDocument.defaultView;
-        root.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+        root.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); }, { signal: hears.signal });
         root.addEventListener('drop', (e) => {
           if (e.defaultPrevented || !e.dataTransfer.files.length) return;
           e.preventDefault();
           host.give(e.dataTransfer).catch((why) => write(`orion: what was dropped cannot be read: ${why}\n`, false));
-        });
+        }, { signal: hears.signal });
       }
       if (live) live.begun(program);
       if (canvas.dataset.meter !== undefined) {
