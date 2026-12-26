@@ -27,6 +27,7 @@ draw_scene(edit r, v, scene + drawn_flesh(it, [living(held, tone, paint)]))
 - **`flex`** finds how long each muscle is from the bones, so nobody has to say how it swells. Say only how hard
   it works: a leg that carries is tight, and one that swings is not. Each belly also hangs on a spring.
 - **`strike(edit tone, at, push, reach)`** sends a blow through the flesh: a hoof that lands, or a hand that pats.
+- **It does not flicker as it moves**: `render` is told where each corner was in the picture before.
 - **`flesh_with(body, look)`** gives it a coat of your own. The comment over it says what the look is told.
 - **`drawn_muscles(it, one, peep)`** shows what is under the skin, in a round window. Put it last in the scene.
 - **`swells` in a `Living`** is how much of it shows. 0 is a body with bones only, to compare with.
