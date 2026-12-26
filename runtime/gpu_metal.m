@@ -310,6 +310,20 @@ i64 gpu_layers_fill(i64 which, i64 format, i64 layer, i64 level, i64 from, i64 a
     }
 }
 
+/* A part of one picture goes on another, as it is. */
+i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) {
+    @autoreleasepool {
+        if (clear_wanted) pass_begin();
+        pass_end();
+        id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
+        [copy copyFromTexture:thing_at(from).picture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake((NSUInteger)from_x, (NSUInteger)from_y, 0)
+                   sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                    toTexture:thing_at(to).picture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake((NSUInteger)x, (NSUInteger)y, 0)];
+        [copy endEncoding];
+        return 0;
+    }
+}
+
 /* The pixels of a picture, or of the screen for 0, as `list of u32`. */
 void *gpu_pixels(i64 which) {
     @autoreleasepool {
