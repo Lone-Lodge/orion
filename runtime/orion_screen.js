@@ -634,14 +634,14 @@ function screenCard(device, adapter, canvas, canWait) {
       copy.destroy();
       return out;
     },
-    // `how` is LOOK_DEEP, LOOK_LIGHT and LOOK_PLAIN of runtime/screen.h.
+    // `how` is LOOK_DEEP and the others of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
       const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]) };
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
-      // A pipeline is for one kind of picture; that for light is made when it is needed.
+      // A pipeline is for one kind of picture. Those it is said to be for are made beforehand, the other one when it is needed.
       const made = {};
       const plan = (format) => ({
         layout: it.layout,
@@ -652,7 +652,7 @@ function screenCard(device, adapter, canvas, canWait) {
       });
       // One that went wrong is made once more when it is used, and then the page says why.
       it.pipeline = (format) => (made[format] ||= device.createRenderPipeline(plan(format)));
-      for (const format of [FORMAT, LIGHT]) begin(async () => { made[format] = await device.createRenderPipelineAsync(plan(format)); });
+      for (const format of how & 8 ? [LIGHT] : how & 16 ? [FORMAT] : [FORMAT, LIGHT]) begin(async () => { made[format] = await device.createRenderPipelineAsync(plan(format)); });
       return keep(it);
     },
     work(turns) {
