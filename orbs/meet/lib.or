@@ -11,7 +11,7 @@
 # Programs come to programs and pages to pages. Nobody outside is asked for anything
 # unless the game says so with a `Help`. See README.md.
 
-use encoding (base64_encode, base64_decode)
+use encoding (base64_encode, base64_decode, hex_encode, hmac_sha256, sha256_bytes)
 use rand (secure_bytes)
 use wire (Wire, Letter, open_wire, no_wire, close_wire, wire_take, wire_send)
 
@@ -267,7 +267,7 @@ define note_of(t: text) -> MeetNote:
 # A long code ends with some of its own hash, so that half of one is known for what it is.
 define long_code(n: MeetNote) -> text:
     said = text_of_note(n)
-    text_of(base64_encode_bytes(bytes_of(said) + part(hash(bytes_of(said)), 0, 3)))
+    text_of(base64_encode_bytes(bytes_of(said) + part(sha256_bytes(bytes_of(said)), 0, 3)))
 
 define base64_encode_bytes(bytes: list of number) -> list of number: bytes_of(replace(base64_encode(bytes), "=", ""))
 
@@ -276,7 +276,7 @@ define note_in(code: text) -> MeetNote:
     n = length(all) - 3
     if n < 1 or n > 4096: return note_of("")
     said = part(all, 0, n)
-    if part(hash(said), 0, 3) is not part(all, n, n + 3): return note_of("")
+    if part(sha256_bytes(said), 0, 3) is not part(all, n, n + 3): return note_of("")
     note_of(text_of(said))
 
 # The long code of a program, when its addresses are known, and the friend's reply.
@@ -617,23 +617,20 @@ define note_on(body: text) -> text:
 # written there is locked with another: HMAC-SHA256 gives both the stream that hides the
 # words and the seal that shows they are whole.
 
-define key_of(secret: text, use_as: text) -> list of number: hash(bytes_of("orion meet {use_as} {secret}"))
+define key_of(secret: text, use_as: text) -> list of number: sha256_bytes(bytes_of("orion meet {use_as} {secret}"))
 
-define topic_of(secret: text) -> text: "orion/{hex(part(key_of(secret, "topic"), 0, 16))}"
-
-define hex(bytes: list of number) -> text:
-    text_of(loop i in 0 until length(bytes) * 2: byte_at("0123456789abcdef", if i % 2 is 0 then bytes[i // 2] // 16 else bytes[i // 2] % 16))
+define topic_of(secret: text) -> text: "orion/{hex_encode(part(key_of(secret, "topic"), 0, 16))}"
 
 define hidden(secret: text, once: list of number, bytes: list of number) -> list of number:
     key = key_of(secret, "hide")
     edit stream: list of number = []
-    loop i in 0 until (length(bytes) + 31) // 32: stream = stream + hmac(key, once + [i // 256, i % 256])
+    loop i in 0 until (length(bytes) + 31) // 32: stream = stream + hmac_sha256(key, once + [i // 256, i % 256])
     loop i, b in bytes: collect b ^ stream[i]
 
 define sealed_by(secret: text, said: text) -> text uses random:
     once = secure_bytes(16)
     body = once + hidden(secret, once, bytes_of(said))
-    text_of(body + part(hmac(key_of(secret, "seal"), body), 0, 16))
+    text_of(body + part(hmac_sha256(key_of(secret, "seal"), body), 0, 16))
 
 # Empty if it is not from somebody who knows the secret.
 define unsealed(secret: text, sealed: text) -> text:
@@ -641,66 +638,10 @@ define unsealed(secret: text, sealed: text) -> text:
     if n < 33 or n > 8192: return ""
     body = part(bytes_of(sealed), 0, n - 16)
     seal = part(bytes_of(sealed), n - 16, n)
-    if part(hmac(key_of(secret, "seal"), body), 0, 16) is not seal: return ""
+    if part(hmac_sha256(key_of(secret, "seal"), body), 0, 16) is not seal: return ""
     text_of(hidden(secret, part(body, 0, 16), part(body, 16, n - 16)))
 
-# The key is always a hash, so shorter than a block.
-define hmac(key: list of number, bytes: list of number) -> list of number:
-    inner = loop i in 0 until 64: collect (if i < length(key) then key[i] else 0) ^ 54
-    outer = loop i in 0 until 64: collect (if i < length(key) then key[i] else 0) ^ 92
-    hash(outer + hash(inner + bytes))
-
-define turned_right(x: u32, by: number) -> u32: x >> by | x << 32 - by
-
-hash_steps = [
-    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
-    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
-    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
-    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
-    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
-    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
-    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
-    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
-
-# SHA-256. `encoding` has one too, but not in a page.
-define hash(given: list of number) -> list of number:
-    edit bytes = append(given, 128)
-    loop:
-        if length(bytes) % 64 is 56: break
-        bytes = append(bytes, 0)
-    loop i in 0 until 8: bytes = append(bytes, length(given) * 8 >> 56 - i * 8 & 255)
-    edit h: list of u32 = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-    loop block in 0 until length(bytes) // 64:
-        edit w: list of u32 = []
-        loop i in 0 until 64:
-            if i < 16:
-                at = block * 64 + i * 4
-                w = append(w, (bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3]) as u32)
-            else:
-                a: u32 = turned_right(w[i - 15], 7) ^ turned_right(w[i - 15], 18) ^ w[i - 15] >> 3
-                b: u32 = turned_right(w[i - 2], 17) ^ turned_right(w[i - 2], 19) ^ w[i - 2] >> 10
-                w = append(w, w[i - 16] + a + w[i - 7] + b)
-        edit s = h
-        loop i in 0 until 64:
-            e = s[4]
-            a = s[0]
-            one: u32 = s[7] + (turned_right(e, 6) ^ turned_right(e, 11) ^ turned_right(e, 25)) + (e & s[5] ^ (e ^ 4294967295) & s[6]) + (hash_steps[i] as u32) + w[i]
-            two: u32 = (turned_right(a, 2) ^ turned_right(a, 13) ^ turned_right(a, 22)) + (a & s[1] ^ a & s[2] ^ s[1] & s[2])
-            s = [one + two, a, s[1], s[2], s[3] + one, e, s[5], s[6]]
-        h = loop i in 0 until 8: collect h[i] + s[i]
-    edit out: list of number = []
-    loop word in h:
-        wide = to_whole(word as number)
-        loop i in 0 until 4: out = append(out, wide >> 24 - i * 8 & 255)
-    out
-
 # --- Tests ---
-
-define test_the_hash_is_the_known_one():
-    require hex(hash([])) is "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    require hex(hash(bytes_of("abc"))) is "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    # RFC 4231, the second of its keys.
-    require hex(hmac(bytes_of("Jefe"), bytes_of("what do ya want for nothing?"))) is "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
 
 define test_a_note_is_for_those_who_have_the_code():
     said = "come program 23456789ABCD 1.2.3.4:5"
