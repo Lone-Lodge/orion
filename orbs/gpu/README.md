@@ -32,6 +32,8 @@ define main():
   what is far, `light: true` adds its colours to what is behind, `plain: true` puts its four
   numbers as they are, `holes: true` leaves out what is empty in a `deep` look: it hides nothing
   and throws no shadow. Make it once.
+  `onto: Onto.usual` says that it is only drawn on a `picture` or the screen, `onto: Onto.bright`
+  only on a `light_picture`: a page then makes it once instead of twice, and starts sooner.
 - **`draw(look, corners, items, given)`**: so many corners for each of so many things. Six
   corners are a square, `square_corner` says where they are.
 - **`draw_counted(look, amount, given)`** draws as many as the card itself has counted: a
@@ -52,6 +54,7 @@ define main():
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back, `copy_part(from, from_x, from_y, w, h, to, x, y)` moves a part of one to another |
 | `new_layers(format, w, h, n)` | `n` pictures of one size with their smaller versions, read as `Layers`; `fill_layer` puts something in each |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
+| `screen_peak()` | how many times stronger than white the screen shows light: 1 on most, 3 in a page on an HDR screen from the picture after one asks |
 
 `times_written(g)` is another number when what is kept has been written since, by the program or by
 the card, so what follows from it need not be made anew as long as it is the same.
