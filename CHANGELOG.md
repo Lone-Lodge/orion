@@ -22,9 +22,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`"island"`, a line of `terrain`** - a ring with open sea far out from it, and the land inside left as it was.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
   and the cave rings by its own size.
-- **`examples/embers`** - the winter fire: a ride through a dense wood in the mist to a market town at dusk, where one gets off
-  and lights the fire. With it `kits/vale`, a valley with a path, and `kits/saddled`, a horse with saddle and bridle.
-- **`gathers` in `throng`** - something begins, as a dance: those near who can come to it.
 - **Light bounces from farther off** - round the blocks that light bounces between lies a second set, four times as large each
   way. A red wall far down a street reddens the ground before it, for some two more drawings in a picture.
 - **`steam` orb** - the Steam on the player's computer: friends, rooms and invitations, play through Steam's own net without
@@ -645,6 +642,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`list of Part<Around<g>>`** - types inside types may end together, as in `>>`.
+- **`contains` reads past a zero byte** - it stopped there, and `index_of` did not.
+- **A name at the top of a file is worked out once** - `book = read_book(embed "x.rules")` was read anew each time the name
+  was used. What a function with a loop in it answers is now kept from the first time.
 - **`flex` in `flesh`** - a tight muscle no longer flings its flesh away when pictures are fewer than about forty a second.
 - **`f(edit k.home.bag, edit k.home.chest)`** changes two parts of one value, however deep they lie. It is refused only
   when one of them lies in the other.
@@ -659,6 +660,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **One shader that a driver refuses no longer stops a page** - it is named, and the rest goes on.
 - **Logs and stones in `oldwood` lie still.** They read the wind from memory that was lent for one picture, so they swayed
   with whatever lay there later, and a page could stop.
+- **Crowds in `throng` stand and walk calmly.** Who steps aside for a guest stays there instead of going to and fro, the last
+  bit to a spot goes round others and never through a wall, who does not get through waits, and nobody goes from the floor
+  to a spot outside it, straight through the houses.
+- **`now_does` in `extras`** goes over softly also when one changes one's mind half way.
+- **The people of `crowd` tell where they were** in the picture before, so they are not smeared when they walk.
+  `own_going` takes what has holes too, with `write_going`, and a pixel with holes is gone only where its fourth number is 0.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.
