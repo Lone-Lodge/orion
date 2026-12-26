@@ -1,0 +1,526 @@
+# dress - fills a street, a yard, a room or a glade with things that stand where somebody would have put them.
+#
+#   things    Prop  PropTop  prop
+#   a place   Setting  Facade  Kept  Lane  new_setting  street_setting  room_setting  facade  kept
+#   rules     PropRule  PropSpot  PropPick  prop_rules
+#   dressed   Placed  dressed  Dressing  new_dressing  dress_more
+#
+#   rules = prop_rules("by wall: crate 3, barrel 2, bench, nothing 2\nbeside crate: sack 2, basket\non crate: jug, basket")
+#   all = dressed(street_setting([vec3(0, 0, 0), vec3(40, 0, 0)], 7), props, rules, 0.8, 1)
+#
+# What a thing is and how it looks is up to the game: here it has a name, a size and tops that others may stand on.
+# The same place with the same seed is always dressed the same. See README.md.
+
+use math
+
+# A place on a thing where smaller things may stand: `at` is its middle, counted from the foot of the thing.
+public type PropTop: at: Vec3, wide: f32, deep: f32
+
+# A thing that a place is dressed with. It stands on y 0 with its front towards z, and `room` is how wide, high and deep it is.
+public type Prop: name: text, room: Vec3, tops: list of PropTop
+
+# A wall from `a` to `b` that is seen from the side `out`.
+public type Facade: a: Vec3, b: Vec3, out: Vec3, high: f32
+
+# Where nothing may stand, as a house or what is in front of a door: `half` is how far it goes along `ahead` and across.
+public type Kept: at: Vec3, ahead: Vec3, half: Vec2
+
+# Where one walks: nothing stands closer to it than half of `wide`.
+public type Lane: points: list of Vec3, wide: f32
+
+# A place to dress. `open` is a ring round where things may stand out in the open, or nothing. What is `given` stands there
+# already: it gets things on its tops and beside it.
+public type Setting: walls: list of Facade, kept: list of Kept, lanes: list of Lane, open: list of Vec3, given: list of Placed
+
+# By a wall, on it, beside or on top of `of`, out in the open, strung from wall to wall, and strewn on the ground where one
+# may tread on it.
+public type PropSpot: by_wall, on_wall, beside, on_top, in_open, across, strewn
+
+public type PropPick: name: text, share: f32
+public type PropRule: spot: PropSpot, of: text, picks: list of PropPick
+
+# One thing in its place. `stands` is how many things are under it, 0 on the ground, and `foot` is where the lowest of
+# them stands: where the ground is not even, that is where to ask how high it is.
+public type Placed: name: text, at: Vec3, turned: Quat, size: f32, seed: number, stands: number, foot: Vec3
+
+# A place that is dressed little by little: `next` is what comes now.
+public type Dressing: setting: Setting, props: list of Prop, rules: list of PropRule, full: f32, seed: number, next: number, out: list of Placed, taken: list of Kept
+
+# --- Things and places ---
+
+# `top` is whether others may stand on all of it.
+public define prop(name: text, room: Vec3, top: truth = false) -> Prop:
+    example length(prop("crate", vec3(1, 1, 1), true).tops) is 1
+    example length(prop("jug", vec3(0.3, 0.4, 0.3)).tops) is 0
+    Prop{name: name, room: room, tops: if top then [PropTop{at: vec3(0, room.y, 0), wide: room.x, deep: room.z}] else []}
+
+public define new_setting() -> Setting:
+    example length(new_setting().walls) is 0
+    Setting{walls: [], kept: [], lanes: [], open: [], given: []}
+
+# A wall that is seen from where `seen_from` is.
+public define facade(a: Vec3, b: Vec3, seen_from: Vec3, high: f32 = 3) -> Facade:
+    example facade(vec3(0, 0, 0), vec3(4, 0, 0), vec3(0, 0, 5)).out.z is 1
+    way = norm(vec3(b.x - a.x, 0, b.z - a.z))
+    out = vec3(0 - way.z, 0, way.x)
+    Facade{a: a, b: b, out: if dot(out, sub(seen_from, a)) < 0 then scale(out, -1) else out, high: high}
+
+public define kept(at: Vec3, ahead: Vec3, half: Vec2) -> Kept:
+    example kept(vec3(1, 0, 0), vec3(0, 0, 1), vec2(1, 2)).half.y is 2
+    Kept{at: at, ahead: ahead, half: half}
+
+# A street along `points` with walls on both sides, `wide` metres from one to the other, and room to walk in the middle.
+public define street_setting(points: list of Vec3, wide: f32) -> Setting:
+    example length(street_setting([vec3(0, 0, 0), vec3(9, 0, 0)], 6).walls) is 2
+    require wide > 2
+    edit walls: list of Facade = []
+    loop i in 1 until length(points):
+        a = points[i - 1]
+        b = points[i]
+        way = norm(vec3(b.x - a.x, 0, b.z - a.z))
+        aside = vec3(0 - way.z, 0, way.x)
+        loop side in [-1, 1]:
+            off = scale(aside, side * wide / 2)
+            walls = append(walls, Facade{a: add(a, off), b: add(b, off), out: scale(aside, 0 - side), high: 3})
+    Setting{walls: walls, kept: [], lanes: [Lane{points: points, wide: wide * 0.4}], open: [], given: []}
+
+# A room or a yard inside a ring of corners, with what is free in front of each door.
+public define room_setting(ring: list of Vec3, doors: list of Vec3 = []) -> Setting:
+    example length(room_setting([vec3(0, 0, 0), vec3(9, 0, 0), vec3(9, 0, 9), vec3(0, 0, 9)]).walls) is 4
+    require length(ring) > 2
+    edit middle = vec3(0, 0, 0)
+    loop p in ring: middle = add(middle, scale(p, 1 / length(ring)))
+    walls = loop i, p in ring: collect facade(p, ring[(i + 1) % length(ring)], middle)
+    Setting{walls: walls, kept: loop d in doors: collect Kept{at: d, ahead: vec3(0, 0, 1), half: vec2(1.1, 1.1)}, lanes: [], open: ring, given: []}
+
+# --- Rules as text ---
+
+# One rule on each line: where, a colon, and what stands there. A number after a name is how often it is chosen, and
+# `nothing` leaves a place empty. Rules for the same place are laid together.
+#
+#   by wall: crate 3, barrel, nothing 2       beside crate: sack        on crate: jug, basket 2
+#   on wall: sign   in the open: cart   across: flags   on the ground: straw 4
+public define prop_rules(source: text) -> result list of PropRule:
+    example prop_rules("under crate: jug") is error("'under crate' is no place: by wall, on wall, beside .., on .., in the open, across, on the ground")
+    edit out: list of PropRule = []
+    loop line in split(source, "\n"):
+        l = trim(line)
+        if l is "" or starts_with(l, "#"): continue
+        halves = split(l, ":")
+        if length(halves) is not 2: return error("'{l}' has no place before a colon")
+        where_to = trim(halves[0])
+        edit rule = PropRule{spot: PropSpot.by_wall, of: "", picks: []}
+        if where_to is "by wall": rule.spot = PropSpot.by_wall
+        else if where_to is "on wall": rule.spot = PropSpot.on_wall
+        else if where_to is "in the open": rule.spot = PropSpot.in_open
+        else if where_to is "across": rule.spot = PropSpot.across
+        else if where_to is "on the ground": rule.spot = PropSpot.strewn
+        else if starts_with(where_to, "beside "):
+            rule.spot = PropSpot.beside
+            rule.of = trim(part(where_to, 7, length(where_to)))
+        else if starts_with(where_to, "on "):
+            rule.spot = PropSpot.on_top
+            rule.of = trim(part(where_to, 3, length(where_to)))
+        else: return error("'{where_to}' is no place: by wall, on wall, beside .., on .., in the open, across, on the ground")
+        loop w in split(halves[1], ","):
+            words = loop x in split(trim(w), " ") where x is not "": collect x
+            if length(words) is 0: continue
+            if length(words) > 2: return error("'{trim(w)}' should be a name and how often")
+            edit share: f32 = 1
+            if length(words) is 2:
+                if not is_number(words[1]): return error("'{words[1]}' after '{words[0]}' is no number")
+                share = words[1] as number
+            rule.picks = append(rule.picks, PropPick{name: words[0], share: share})
+        out = with_rule(out, rule)
+    ok(out)
+
+define with_rule(rules: list of PropRule, r: PropRule) -> list of PropRule:
+    loop i, o in rules:
+        if o.spot is r.spot and o.of is r.of:
+            edit both = rules
+            both[i] = PropRule{..o, picks: o.picks + r.picks}
+            return both
+    append(rules, r)
+
+# --- To dress ---
+
+# All that stands in a place. `full` is 0 for an empty one and 1 for as much as there is room for.
+public define dressed(s: Setting, props: list of Prop, rules: list of PropRule, full: f32, seed: number) -> list of Placed:
+    example length(dressed(new_setting(), [], [], 1, 1)) is 0
+    edit d = new_dressing(s, props, rules, full, seed)
+    loop:
+        if not dress_more(edit d): break
+    d.out
+
+# The same, one wall or one given thing at a time with `dress_more`.
+public define new_dressing(s: Setting, props: list of Prop, rules: list of PropRule, full: f32, seed: number) -> Dressing:
+    example new_dressing(new_setting(), [], [], 1, 1).next is 0
+    require full >= 0 and full <= 1
+    Dressing{setting: s, props: props, rules: rules, full: full, seed: seed, next: 0, out: [], taken: []}
+
+# Answers whether there is more to do.
+# no example: changes what it is given - proven by test_little_by_little_is_the_same
+public define dress_more(edit d: Dressing) -> truth:
+    given = length(d.setting.given)
+    walls = length(d.setting.walls)
+    strips = strips_in(d.setting.open)
+    # What is given before anything else, or something would stand in its place.
+    if d.next is 0:
+        loop g in d.setting.given:
+            choose prop_named(d.props, g.name):
+                some(p) then:
+                    d.taken = append(d.taken, Kept{at: g.at, ahead: turn(g.turned, vec3(0, 0, 1)), half: vec2(p.room.z * g.size / 2, p.room.x * g.size / 2)})
+                none then: return false
+    if d.next < given: dress_given(edit d, d.setting.given[d.next])
+    else if d.next < given + walls: dress_wall(edit d, d.setting.walls[d.next - given], d.seed * 7919 + (d.next - given) * 1009)
+    else if d.next < given + walls + strips: dress_open(edit d, d.next - given - walls)
+    d.next += 1
+    d.next < given + walls + strips
+
+define dress_given(edit d: Dressing, g: Placed):
+    choose prop_named(d.props, g.name):
+        none then return
+        some(whole) then:
+            by = g.size
+            p = Prop{name: whole.name, room: scale(whole.room, by), tops: loop o in whole.tops: collect PropTop{at: scale(o.at, by), wide: o.wide * by, deep: o.deep * by}}
+            front = turn(g.turned, vec3(0, 0, 1))
+            edit there = round_there(d, g.at, 5)
+            on_tops(edit d, p, g.at, front, g.seed, 0, g.foot)
+            company(edit d, edit there, p, g.at, front, g.seed, 0)
+
+# What can be in the way of what stands within `far` of a place.
+type Round: at: Vec3, kept: list of Kept, lanes: list of Lane
+
+define round_there(d: Dressing, at: Vec3, far: f32) -> Round:
+    near = loop k in d.setting.kept + d.taken where flat_off(k.at, at) < far + k.half.x + k.half.y: collect k
+    lanes = loop l in d.setting.lanes where off_lane(l, at) < far: collect l
+    Round{at: at, kept: near, lanes: lanes}
+
+define dress_wall(edit d: Dressing, w: Facade, seed: number):
+    long = flat_off(w.a, w.b)
+    if long < 0.5: return
+    along = scale(vec3(w.b.x - w.a.x, 0, w.b.z - w.a.z), 1 / long)
+    edit there = round_there(d, mix(w.a, w.b, 0.5), long / 2 + 4)
+    picks = picks_for(d.rules, PropSpot.by_wall, "")
+    edit x = 0.15 + dress_luck(seed) * 0.8
+    edit n = seed
+    loop:
+        n += 13
+        if x > long or length(picks) is 0: break
+        name = picked(picks, dress_luck(n))
+        found = prop_named(d.props, name)
+        gap = 0.08 + (1 - d.full) * 3 * dress_luck(n + 1)
+        choose found:
+            none then x += 0.8 + dress_luck(n + 2) * 1.4
+            some(p) then:
+                if x + p.room.x > long:
+                    x += 0.5
+                    continue
+                at = add(on_line(w, along, x + p.room.x / 2), scale(w.out, p.room.z / 2 + 0.04 + dress_luck(n + 3) * 0.06))
+                if stand(edit d, edit there, p, at, w.out, (dress_luck(n + 4) - 0.5) * 0.03, n, 0):
+                    company(edit d, edit there, p, at, w.out, n, 0)
+                    x += p.room.x + gap
+                else: x += 0.45
+    strewn(edit d, w, along, long, seed)
+    hung(edit d, w, along, long, seed)
+    strung(edit d, w, along, long, seed)
+
+# Puts `p` there if there is room. `slant` is how far round it is turned from `front`.
+define stand(edit d: Dressing, edit there: Round, p: Prop, at: Vec3, front: Vec3, slant: f32, seed: number, stands: number) -> truth:
+    ahead = turned_way(front, slant)
+    mine = Kept{at: at, ahead: ahead, half: vec2(p.room.z / 2, p.room.x / 2)}
+    if not is_free(there, mine): return false
+    there.kept = append(there.kept, mine)
+    d.taken = append(d.taken, mine)
+    d.out = append(d.out, Placed{name: p.name, at: at, turned: facing_way(ahead), size: 0.92 + dress_luck(seed + 5) * 0.16, seed: seed, stands: stands, foot: at})
+    on_tops(edit d, p, at, ahead, seed, stands, at)
+    true
+
+# What belongs beside a thing: next to it on both sides, and in front of it.
+define company(edit d: Dressing, edit there: Round, p: Prop, at: Vec3, front: Vec3, seed: number, deep: number):
+    picks = picks_for(d.rules, PropSpot.beside, p.name)
+    if length(picks) is 0 or deep > 1: return
+    aside = vec3(front.z, 0, 0 - front.x)
+    loop k, way in [aside, scale(aside, -1), front]:
+        n = seed * 5 + k * 101 + 3
+        if dress_luck(n) > d.full * (if k is 2 then 0.55 else 0.85): continue
+        choose prop_named(d.props, picked(picks, dress_luck(n + 1))):
+            none then continue
+            some(q) then:
+                slant = (dress_luck(n + 2) - 0.5) * 0.12
+                # Its back lies in line with that of its neighbour.
+                off = if k is 2 then (p.room.z + q.room.z) / 2 + 0.12 else (p.room.x + q.room.x) / 2 + 0.1 + abs(slant) * 2
+                back = if k is 2 then scale(aside, (dress_luck(n + 3) - 0.5) * p.room.x) else scale(front, (q.room.z - p.room.z) / 2 + dress_luck(n + 3) * 0.15)
+                spot = add(add(at, scale(way, off)), back)
+                if stand(edit d, edit there, q, spot, front, slant, n, 0): company(edit d, edit there, q, spot, front, n, deep + 1)
+
+# Smaller things in a row on each top, a little out of line.
+define on_tops(edit d: Dressing, p: Prop, at: Vec3, ahead: Vec3, seed: number, stands: number, foot: Vec3):
+    if stands > 2: return
+    picks = picks_for(d.rules, PropSpot.on_top, p.name)
+    if length(picks) is 0: return
+    aside = vec3(ahead.z, 0, 0 - ahead.x)
+    loop t, top in p.tops:
+        edit x: f32 = 0
+        edit n = seed * 3 + t * 211 + 7
+        loop:
+            n += 17
+            if x > top.wide: break
+            choose prop_named(d.props, picked(picks, dress_luck(n))):
+                none then x += 0.2 + dress_luck(n + 1) * 0.4
+                some(q) then:
+                    if q.room.z > top.deep + 0.05: x += 0.3
+                    else if x + q.room.x > top.wide + 0.04: x += 0.15
+                    else:
+                        slack = top.deep - q.room.z
+                        # Where there is room for two they stand one behind the other, as many of a kind do.
+                        two = slack > q.room.z + 0.04 and dress_luck(n + 6) < d.full
+                        loop row in 0 until (if two then 2 else 1):
+                            free = if two then (slack - q.room.z) / 2 else slack
+                            z = top.at.z + (if two then (row - 0.5) * (top.deep / 2) else 0) + (dress_luck(n + 2 + row * 7) - 0.5) * free * 0.8
+                            spot = add(add(at, vec3(0, top.at.y, 0)), add(scale(aside, top.at.x - top.wide / 2 + x + q.room.x / 2), scale(ahead, z)))
+                            way = turned_way(ahead, (dress_luck(n + 3 + row) - 0.5) * 0.1)
+                            d.out = append(d.out, Placed{name: q.name, at: spot, turned: facing_way(way), size: 0.94 + dress_luck(n + 4 + row) * 0.12, seed: n + row, stands: stands + 1, foot: foot})
+                            on_tops(edit d, q, spot, way, n + row, stands + 1, foot)
+                        x += q.room.x + 0.03 + (1 - d.full) * dress_luck(n + 5)
+
+# What lies on the ground along a wall and in front of it, and is trodden on.
+define strewn(edit d: Dressing, w: Facade, along: Vec3, long: f32, seed: number):
+    picks = picks_for(d.rules, PropSpot.strewn, "")
+    if length(picks) is 0: return
+    loop k in 0 until to_whole(long * d.full * 1.1):
+        n = seed + 5003 + k * 19
+        choose prop_named(d.props, picked(picks, dress_luck(n))):
+            none then continue
+            some(q) then:
+                # More of it close to the wall, where nobody sweeps.
+                off = dress_luck(n + 1)
+                at = add(on_line(w, along, dress_luck(n + 2) * long), scale(w.out, 0.2 + off * off * 3))
+                if any(d.setting.kept, (b: Kept) -> truth: is_in(b, at)): continue
+                d.out = append(d.out, Placed{name: q.name, at: at, turned: facing_way(turned_way(w.out, dress_luck(n + 3))), size: 0.7 + dress_luck(n + 4) * 0.6, seed: n, stands: 0, foot: at})
+
+# What hangs on a wall, with its back against it, `high` up.
+define hung(edit d: Dressing, w: Facade, along: Vec3, long: f32, seed: number):
+    picks = picks_for(d.rules, PropSpot.on_wall, "")
+    if length(picks) is 0: return
+    loop k in 0 until to_whole(long / 2.6):
+        n = seed + 9001 + k * 23
+        if dress_luck(n + 1) > d.full: continue
+        choose prop_named(d.props, picked(picks, dress_luck(n))):
+            none then continue
+            some(q) then:
+                at = on_line(w, along, (k + 0.5 + (dress_luck(n + 2) - 0.5) * 0.3) * 2.6)
+                if any(d.setting.kept, (b: Kept) -> truth: is_in(b, add(at, scale(w.out, 0.5)))): continue
+                d.out = append(d.out, Placed{name: q.name, at: add(add(at, scale(w.out, q.room.z / 2)), vec3(0, w.high * 0.96 - q.room.y, 0)), turned: facing_way(w.out), size: 1, seed: n, stands: 1, foot: at})
+
+# From this wall to one that looks at it, in pieces that hang down in the middle.
+define strung(edit d: Dressing, w: Facade, along: Vec3, long: f32, seed: number):
+    picks = picks_for(d.rules, PropSpot.across, "")
+    if length(picks) is 0 or long < 3 or dress_luck(seed + 77) > d.full * 0.6: return
+    choose prop_named(d.props, picked(picks, dress_luck(seed + 78))):
+        none then return
+        some(q) then:
+            from = add(on_line(w, along, long * (0.3 + dress_luck(seed + 79) * 0.4)), vec3(0, w.high * 0.95, 0))
+            edit best: f32 = 15
+            edit far_end = from
+            loop o in d.setting.walls:
+                if dot(o.out, w.out) > -0.75: continue
+                to_there = add(mix(o.a, o.b, 0.5), vec3(0, o.high * 0.95, 0))
+                off = flat_off(from, to_there)
+                if off > 3.5 and off < best and dot(sub(to_there, from), w.out) > off * 0.7:
+                    best = off
+                    far_end = to_there
+            if best >= 15: return
+            # Nothing hangs from a line that goes through a house.
+            loop k in 1 until 8:
+                p = mix(from, far_end, k / 8)
+                if any(d.setting.kept, (b: Kept) -> truth: b.half.x > 1.6 and is_in(b, p)): return
+            many = max(2, to_whole(best / q.room.x + 0.5))
+            sag = (t: f32) -> Vec3: add(mix(from, far_end, t), vec3(0, best * -0.22 * t * (1 - t) * 1.6, 0))
+            loop k in 0 until many:
+                a = sag(k / many)
+                b = sag((k + 1) / many)
+                way = sub(b, a)
+                flat = norm(vec3(way.x, 0, way.z))
+                tilt = quat_about(vec3(0, 0, 1), atan2(way.y, flat_off(a, b)))
+                d.out = append(d.out, Placed{name: q.name, at: mix(a, b, 0.5), turned: quat_times(facing_way(vec3(0 - flat.z, 0, flat.x)), tilt), size: magnitude(way) / q.room.x, seed: seed + k, stands: 1, foot: from})
+
+# Out in the open, in strips of so many metres.
+strip_wide = 4
+
+define strips_in(ring: list of Vec3) -> number:
+    if length(ring) < 3: return 0
+    edit low: f32 = ring[0].x
+    edit high: f32 = ring[0].x
+    loop p in ring:
+        low = min(low, p.x)
+        high = max(high, p.x)
+    to_whole(ceil((high - low) / strip_wide))
+
+# Here one and there one, with what belongs beside it.
+define dress_open(edit d: Dressing, strip: number):
+    ring = d.setting.open
+    edit low = ring[0]
+    edit high = ring[0]
+    loop p in ring:
+        low = vec3(min(low.x, p.x), low.y, min(low.z, p.z))
+        high = vec3(max(high.x, p.x), low.y, max(high.z, p.z))
+    left = low.x + strip * strip_wide
+    wide = min(strip_wide, high.x - left)
+    deep = high.z - low.z
+    middle = vec3(left + wide / 2, low.y, low.z + deep / 2)
+    edit there = round_there(d, middle, (wide + deep) / 2 + 4)
+    picks = picks_for(d.rules, PropSpot.in_open, "")
+    loose = picks_for(d.rules, PropSpot.strewn, "")
+    loop k in 0 until to_whole(wide * deep * d.full / 6 + 0.5):
+        n = d.seed * 6007 + strip * 5021 + k * 29
+        at = vec3(left + dress_luck(n) * wide, low.y, low.z + dress_luck(n + 1) * deep)
+        if not is_inside(ring, at): continue
+        way = turned_way(vec3(0, 0, 1), dress_luck(n + 2))
+        # Every third is something that stands, and the others lie on the ground.
+        if k % 3 is 0 and length(picks) > 0:
+            choose prop_named(d.props, picked(picks, dress_luck(n + 3))):
+                none then continue
+                some(p) then:
+                    if stand(edit d, edit there, p, at, way, 0, n, 0): company(edit d, edit there, p, at, way, n, 0)
+        else if length(loose) > 0 and not any(there.kept, (b: Kept) -> truth: is_in(b, at)):
+            choose prop_named(d.props, picked(loose, dress_luck(n + 3))):
+                none then continue
+                some(q) then:
+                    d.out = append(d.out, Placed{name: q.name, at: at, turned: facing_way(way), size: 0.7 + dress_luck(n + 4) * 0.6, seed: n, stands: 0, foot: at})
+
+# --- Small things ---
+
+define dress_luck(n: number) -> f32:
+    x = sin((n % 100003) * 12.9898 + 78.233) * 43758.547
+    x - floor(x)
+
+define picks_for(rules: list of PropRule, spot: PropSpot, of: text) -> list of PropPick:
+    loop r in rules:
+        if r.spot is spot and r.of is of: return r.picks
+    []
+
+define picked(picks: list of PropPick, chance: f32) -> text:
+    edit all: f32 = 0
+    loop p in picks: all += p.share
+    edit left = chance * all
+    loop p in picks:
+        left -= p.share
+        if left <= 0: return p.name
+    picks[length(picks) - 1].name
+
+define prop_named(props: list of Prop, name: text) -> maybe Prop:
+    loop p in props:
+        if p.name is name: return some(p)
+    none
+
+define flat_off(a: Vec3, b: Vec3) -> f32: sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z))
+
+define on_line(w: Facade, along: Vec3, x: f32) -> Vec3: add(w.a, scale(along, x))
+
+define turned_way(way: Vec3, round: f32) -> Vec3:
+    a: f32 = round * 6.2831853
+    vec3(way.x * cos(a) + way.z * sin(a), 0, way.z * cos(a) - way.x * sin(a))
+
+define facing_way(way: Vec3) -> Quat: quat_about(vec3(0, 1, 0), atan2(way.x, way.z))
+
+define off_lane(l: Lane, p: Vec3) -> f32:
+    edit least: f32 = 1000000
+    loop i in 1 until length(l.points):
+        a = l.points[i - 1]
+        way = vec3(l.points[i].x - a.x, 0, l.points[i].z - a.z)
+        t = clamp(((p.x - a.x) * way.x + (p.z - a.z) * way.z) / max(dot(way, way), 0.0001), 0, 1)
+        least = min(least, flat_off(add(a, scale(way, t)), p))
+    max(least - l.wide / 2, 0)
+
+define is_in(k: Kept, p: Vec3) -> truth:
+    x = p.x - k.at.x
+    z = p.z - k.at.z
+    abs(x * k.ahead.x + z * k.ahead.z) < k.half.x and abs(x * k.ahead.z - z * k.ahead.x) < k.half.y
+
+define is_free(there: Round, k: Kept) -> truth:
+    loop l in there.lanes:
+        if off_lane(l, k.at) < min(k.half.x, k.half.y): return false
+    loop o in there.kept:
+        if flat_off(o.at, k.at) < magnitude(vec3(o.half.x, 0, o.half.y)) + magnitude(vec3(k.half.x, 0, k.half.y)) and do_meet(k, o): return false
+    true
+
+# Two boxes lie apart when there is a side of one of them that the other is beyond.
+define do_meet(a: Kept, b: Kept) -> truth: not is_beyond(a, b) and not is_beyond(b, a)
+
+define is_beyond(a: Kept, b: Kept) -> truth:
+    x = b.at.x - a.at.x
+    z = b.at.z - a.at.z
+    same = abs(a.ahead.x * b.ahead.x + a.ahead.z * b.ahead.z)
+    other = abs(a.ahead.x * b.ahead.z - a.ahead.z * b.ahead.x)
+    if abs(x * a.ahead.x + z * a.ahead.z) > a.half.x + b.half.x * same + b.half.y * other: return true
+    abs(x * a.ahead.z - z * a.ahead.x) > a.half.y + b.half.x * other + b.half.y * same
+
+define is_inside(ring: list of Vec3, p: Vec3) -> truth:
+    edit inside = false
+    loop i, a in ring:
+        b = ring[(i + 1) % length(ring)]
+        if (a.z > p.z) is not (b.z > p.z) and p.x < a.x + (b.x - a.x) * (p.z - a.z) / (b.z - a.z): inside = not inside
+    inside
+
+# ----- Tests (`orbit test` runs these) -----
+
+define some_props() -> list of Prop:
+    [prop("crate", vec3(0.8, 0.8, 0.8), true), prop("sack", vec3(0.6, 0.7, 0.6)), prop("jug", vec3(0.25, 0.4, 0.25)), prop("straw", vec3(1, 0.05, 1)), prop("flags", vec3(1, 0.5, 0.1)), prop("sign", vec3(0.8, 0.6, 0.1))]
+
+define some_rules() -> list of PropRule:
+    choose prop_rules("by wall: crate 3, nothing\nbeside crate: sack\non crate: jug, nothing 0.5\non the ground: straw\nacross: flags\non wall: sign\nin the open: crate"):
+        ok(rules) then rules
+        error(_why) then []
+
+define test_nothing_stands_in_anything_else():
+    s = street_setting([vec3(0, 0, 0), vec3(30, 0, 0), vec3(45, 0, 14)], 7)
+    all = dressed(s, some_props(), some_rules(), 1, 4)
+    edit boxes: list of Kept = []
+    loop p in all where p.stands is 0 and p.name is not "straw":
+        half: f32 = if p.name is "crate" then 0.36 else 0.27
+        mine = Kept{at: p.at, ahead: turn(p.turned, vec3(0, 0, 1)), half: vec2(half, half)}
+        loop b in boxes: require not do_meet(mine, b)
+        loop l in s.lanes: require off_lane(l, p.at) > 0
+        boxes = append(boxes, mine)
+    require length(boxes) > 40
+
+define test_what_is_on_a_thing_stands_on_its_top():
+    all = dressed(street_setting([vec3(0, 0, 0), vec3(30, 0, 0)], 7), some_props(), some_rules(), 1, 4)
+    jugs = loop p in all where p.name is "jug": collect p
+    require length(jugs) > 10
+    loop j in jugs:
+        require abs(j.at.y - 0.8) < 0.001 and any(all, (c: Placed) -> truth: c.name is "crate" and flat_off(c.at, j.at) < 0.5)
+
+define test_flags_go_from_wall_to_wall():
+    all = dressed(street_setting([vec3(0, 0, 0), vec3(30, 0, 0)], 7), some_props(), some_rules(), 1, 4)
+    flags = loop p in all where p.name is "flags": collect p
+    require length(flags) >= 7
+    edit least: f32 = 0
+    edit most: f32 = 0
+    loop f in flags:
+        least = min(least, f.at.z)
+        most = max(most, f.at.z)
+    require least < -2.5 and most > 2.5
+
+define test_little_by_little_is_the_same():
+    s = room_setting([vec3(0, 0, 0), vec3(12, 0, 0), vec3(12, 0, 9), vec3(0, 0, 9)], [vec3(6, 0, 0.5)])
+    edit d = new_dressing(s, some_props(), some_rules(), 0.7, 9)
+    edit steps = 0
+    loop:
+        steps += 1
+        if not dress_more(edit d): break
+    require steps is 7
+    require d.out is dressed(s, some_props(), some_rules(), 0.7, 9)
+    # Nothing stands where one comes in.
+    loop p in d.out where p.stands is 0 and p.name is not "straw": require flat_off(p.at, vec3(6, 0, 0.5)) > 1
+
+define test_what_is_given_is_dressed():
+    given = loop k in 0 until 4: collect Placed{name: "crate", at: vec3(k * 5, 0, 5), turned: quat_none(), size: 1, seed: k, stands: 0, foot: vec3(k * 5, 0, 5)}
+    all = dressed(Setting{..new_setting(), given: given}, some_props(), some_rules(), 1, 1)
+    require any(all, (p: Placed) -> truth: p.name is "jug" and p.at.y > 0.7) and any(all, (p: Placed) -> truth: p.name is "sack")
+    loop g in given: require not any(all, (p: Placed) -> truth: p.stands is 0 and flat_off(p.at, g.at) < 0.6)
+
+define test_more_is_more():
+    s = street_setting([vec3(0, 0, 0), vec3(60, 0, 0)], 8)
+    require length(dressed(s, some_props(), some_rules(), 0.3, 2)) * 1.5 < length(dressed(s, some_props(), some_rules(), 1, 2))

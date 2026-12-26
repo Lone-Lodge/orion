@@ -10,6 +10,34 @@ versions follow [Semantic Versioning](https://semver.org/).
   finenesses by distance: 7,500 people take 10 ms a picture in a page. `examples/bustle` is a market day.
 - **Something to do in `throng`** - `Spot`s say what can be done at a place, and people find a free one, go there and do it.
 - **`villagers` kit** - men and women of a medieval town, no two alike.
+- **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
+  than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
+  anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.
+- **`copy_part` in `gpu`** - moves a part of one picture to another without drawing.
+- **`marks` orb and `Render.marks`** - what is left on surfaces: bullet holes, blood, paint, mud, moss, soot and cracks,
+  on whatever is there and with no change to it. They have height, shine and drops of their own, moss grows with
+  `much`, and each place asks only the marks that reach it. `examples/marks` is a yard to shoot, splash and overgrow.
+- **`aside` orb** - work another core does while the program goes on: a thread natively, a worker in a web page, with the
+  same code and the same answer. `make_aside` in `roam` makes a country that way and `vista` does it by itself: on a
+  trip in a page a picture takes 3.2 ms of the program instead of 5.1, and 39 squares are missing instead of 224.
+  What is large is sent once, and after that only what has changed: gliding over the continent takes 8 ms a picture
+  instead of 14, and the worst of them about 40 instead of 110.
+- **`dress` orb** - fills a street, a yard, a room or a glade with things that stand where somebody would have put them, from
+  rules like `by wall: crate 3, barrel` and `on crate: jug`. **`playset`** has 37 goods for it and rules for markets, homes, farms
+  and forests, and the towns and woods of `examples/continent` are dressed with them.
+- **`playset` kit** (`kits/playset`, needs `use playset`) - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
+  near by and one for far away. `examples/playset` is a land with towns and castles of them.
+- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
+  painted ones, with strokes that hold from the street and from far above.
+- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
+  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
+  `examples/continent` is one to draw, and to go down into.
+- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
+  of one's own for what is far away. Shallow water is green a longer way out.
+- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
+- **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
+  people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
+  in `terrain` says how high one stands on a bridge.
 - **All of a figure from Blender in `glb`** - shape keys by name (`with_shape`), also in movements, pictures of bumps,
   colours painted on corners, and a colour of its own for each `actor`. Coarser versions for afar are made when the
   program starts, so hundreds can be on screen. `examples/gnomes` is a dance of gnomes, no two alike.
@@ -60,6 +88,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   time is turned up, stones, blocks, grass, trees, people, falling bodies, water and lamps, until
   pictures come late, and the page tells how many it was and whether the program or the card
   held it back. `tools/speed_test.sh` counts a small scene of each.
+- **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
+  lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
+  `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
+- **`settings` orb** - what a game chooses of the engine, in one text file that the build checks: its window, how loud
+  each group of sounds is, which keys do what, and language. What the one who plays has changed lies on top and is kept
+  by itself. `play(..., settings: made)` opens the window it asks for.
+- **`set_loud` in `sound`** - music, steps and voices are turned up and down on their own. What is at 0 is not made.
+- **`window_fills_screen` in `window`** - all of the screen, natively and in a page.
+- **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
+  times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
+  and the cave rings by its own size.
 - **`sea` orb** - a sea that rolls: swell, waves by the wind, surf that comes in to the shore, foam and the look under
   water. The picture and the physics count the same waves, so boats and boxes rock in what one sees. It looks real or painted
   (`painted_water`), and `vista` and `mini` have it. `examples/billows` is an island to swim, dive and sail round.
@@ -72,17 +112,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`continent`** has buttons of its own in a window and as an app.
 - **`playset` orb** - houses, town walls, castles, mills, trees, wagons and folk that look like painted toys, each in one form for
   near by and one for far away. `examples/playset` is a land with towns and castles of them.
-- **`vista`** - `Style` gives a country a look of its own: pixels for the ground, the water and the leaves, and other trees. **`mini`** has
-  painted ones, with strokes that hold from the street and from far above.
-- **`relief` orb** - a land shaped by hand from above: coasts, mountains, volcanoes, forests, deserts and snow, dragged
-  out on an empty sea, or a whole continent made by itself with `dreamt`. `with_relief` in `terrain` fills it in.
-  `examples/continent` is one to draw, and to go down into.
-- **`vista`** - `groves` gives a forest height from far above, `fine` how detailed the ground is, and `far_look` a look
-  of one's own for what is far away. Shallow water is green a longer way out.
-- **`seen_bent` in `render`** - what is seen from kilometres off is left out where it is not in sight, as all else is.
-- **`ways` orb** - roads that find their own way between places, round hills and over rivers, and meet as roads do, and
-  people who are out on them by the clock alone. `field_lines` in `plan` ploughs fields round a town, and `footing_at`
-  in `terrain` says how high one stands on a bridge.
 - **`render` lights a place with hundreds of lamps**, and the sixteen that matter most throw soft shadows,
   eight on a telephone. Each place asks only the lamps that reach it. `Render.beams` has spotlights (`spot`) and
   surfaces that shine (`shining_panel`), `shaded_lamps` says how many may throw shadows, and the new orb `lamps`
@@ -90,22 +119,32 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Air.lamp_count` is gone. `examples/lanterns` is a town with over four hundred lamps.
 - **`Copies.within`** - a list of things may say where all of it is, and is left out of each picture where nobody
   sees it. The ground of `country` does: a town on a telephone went from 450 drawings a picture to 160.
-- **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
-  times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
+  and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
+- **`actor` in `kits/`** - a man made by hand for film: Einar, by Blender Studio (CC-BY). Skin with pores and wrinkles that
+  come with each muscle, wet eyes, 48,000 hairs that glide between the pixels, a hat of wool, and whole faces for what he
+  feels. `examples/einar` stands him in the light of a night film.
+- **`einar` in `kits/`** - the rest of him, on the bones of `mannequin`: a worn jacket, a sweater, trousers, boots, a bag and
+  an arm of iron. In `examples/man` one turns him, comes close and steers him.
+- **`read_along` in `voice`** - the mouth for a recording when it is known where its words are.
+- **People in `face` are pleasant to look at** - open eyes, brows and lashes that are seen from afar, milder faces, short
+  hair that lies close, and beards that thin out towards the cheeks.
 - **`face` moves as a real person did** - recordings of somebody who spoke glad, sad, angry and amazed give life to the
   brows, eyes and cheeks, and `act_out` plays them on the whole face.
 - **`render` has an eye that gets used to the light**, slowly in the dark and fast in the light,
   and **each place its own colours** that mix as one goes between them. Both can be seen in the
   cave of `examples/island`.
-- **`cut_model` in `patchwork`** - one large mesh, as the ground of a game, of which the card draws only the pieces that
-  are seen by the eye and by the sun. It costs nothing at the start.
-- **`render` gathers a finer picture out of few pixels.** Where fewer are drawn than the window has,
-  each picture is moved a part of a pixel, and what those before saw is held where it still fits.
 - **`clothes` orb** - people in a sweatshirt, jeans and trainers, on the bones of `mannequin`. The cloth was sewn wide and
   fell into folds, its threads go with the garment, and the hands have nails. `wearing` gives it any colours, and a head
   of `folk` made with `open: true` goes down in the collar. `examples/bodies` has people or mannequins.
+- **People stand upright in `motion`** - with straight knees, the head over the shoulders and arms that hang, where they
+  stood ready for a fight. Who runs leans less.
+- **`clothes` in `kits/`** - people in jeans and trainers with a sweatshirt, a T-shirt or a jacket, on the bones of `mannequin`.
+  They are built as people and not as heroes. The cloth was sewn wide and fell into folds, its threads go with the garment,
+  and the hands have nails. `dressed_in` gives it any colours, and a head of `folk` made with `open: true` goes down in the
+  collar. `examples/bodies` has people or mannequins.
 - **Hairlines in `face` are arches** - and whole locks of hair are lighter or darker, not one strand beside another.
 - **Faces in `face` move more like people** - a feeling comes to the brows before the mouth and to one half of the
   face before the other, a blink takes the cheek along, and a face does small things by itself.
@@ -529,6 +568,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   to call `new_ui()`, whose default calls `night`, and a default could not call what is private.
   It may read the parameters before it: `seed: number = length(t.all)` found `t` only where the
   caller had a `t` of its own.
+- **A fraction out of a function that is handed over**, `apply(half, 5)` with `T` told by nothing else, was read as a
+  whole number: 2 instead of 2.5.
+- **`stone()` is the function `stone`** of an orb also where a type of the program has a choice `stone` that holds
+  nothing. It was taken for the choice, and the message told of a field that is not there.
+- **A number out of a list in a bare table**, `get_list(t, "k")[0]`, is a whole number where one is wanted. In a page a
+  number below 0 came back as four billion, and `x: number = ..` was refused.
 - **`define f(n: number = limit)`** finds `limit`, a value of the file. It was unknown there.
 - **`x: number = slot_get(k)`** reads a number, and `x: f32` one of those.
 - **Walking or printing a table with whole numbers for keys** stopped the program. Its keys read

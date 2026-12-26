@@ -2,7 +2,7 @@
 # little for each picture, and what they leave gives its place to what comes.
 #
 #   squares  Square  Home  square_at  low_of  width_of  name_of  far_off
-#   the world  Roam  new_roam  roam_to  make_more  make_in_pieces  nothing_begun  waiting  made_at  look_again
+#   the world  Roam  new_roam  roam_to  make_more  make_in_pieces  nothing_begun  make_aside  nothing_sent  waiting  made_at  look_again  look_again_at_sent
 #   far from the middle  home_near  moved
 #
 #   edit trees: Roam<Wood> = new_roam(128, 1, 900, 300)
@@ -187,8 +187,18 @@ public define roam_to given thing (edit r: Roam<thing>, home: Home, eye: Vec3, g
     r.shown = shown
     # So much less than there is room for that it does not go back and forth.
     if length(asked) is 0 and r.fits < r.fine and seen < r.room * 0.7: r.fits = min(r.fine, r.fits * 1.05)
-    if length(asked) > 1: asked = sorted(asked, order_of{less: (a: Asked, b: Asked): a.haste < b.haste})
+    # The first of them in order. No more are made before it is asked again.
+    loop k in 0 until min(in_order, length(asked) - 1):
+        edit least = k
+        loop m in k + 1 until length(asked):
+            if asked[m].haste < asked[least].haste: least = m
+        first = asked[least]
+        asked[least] = asked[k]
+        asked[k] = first
     r.missing = loop a in asked: collect a.square
+
+# How many of what is missing lie in order, the most wanted first.
+in_order = 24
 
 define quarter(s: Square, q: number) -> Square: Square{size: s.size - 1, i: s.i * 2 + q % 2, k: s.k * 2 + q // 2}
 
@@ -280,6 +290,58 @@ public define make_in_pieces given thing, bit (edit r: Roam<thing>, edit begun: 
     r.grown = done > 0
     new
 
+# Squares that are being made on other cores. `old` are those that something has changed in
+# since they were sent.
+public type Sent given thing: squares: list of Square, jobs: list of Job<thing>, old: list of truth
+
+# no example: says its type where it is made - proven by test_what_is_made_aside_is_the_same
+public define nothing_sent given thing () -> Sent<thing>: Sent{squares: [], jobs: [], old: []}
+
+# As `make_more`, but on other cores while the game goes on (orbs/aside): the most urgent are
+# sent away, and one that is done is taken in, if there is any. Call it again while there is
+# time and something came: what one does with a new thing takes its time too. `need` is asked
+# here for what a square takes to be made, which is copied to where `make` is given it: the
+# less the better. When what it looks at has changed, say so with `look_again_at_sent`. Only
+# where `helpers() > 0`.
+# no example: changes what it is given - proven by test_what_is_made_aside_is_the_same
+public define make_aside given thing, needed (edit r: Roam<thing>, edit sent: Sent<thing>, need: function(Square) -> needed, make: function(Square, needed) -> thing) -> list of number:
+    r.gone = []
+    edit new: list of number = []
+    edit left: Sent<thing> = nothing_sent()
+    edit came = false
+    loop i, s in sent.squares:
+        edit back: maybe thing = none
+        if not came: back = brought(sent.jobs[i])
+        choose back:
+            some(it) then
+                # Nobody asks any longer for what they went away from.
+                if has(r.missing, s):
+                    came = true
+                    slot = keep_it(edit r, s, it)
+                    if slot >= 0:
+                        new = append(new, slot)
+                        r.late[slot] = sent.old[i]
+                    else: r.fits = max(r.fits * 0.9, 0.1)
+                    r.missing = loop m in r.missing where m is not s: collect m
+            none then
+                left.squares = append(left.squares, s)
+                left.jobs = append(left.jobs, sent.jobs[i])
+                left.old = append(left.old, sent.old[i])
+    # Enough for the helpers to have something to do until the next picture.
+    most = helpers() * 3
+    loop s in r.missing:
+        if length(left.squares) >= most: break
+        if has(left.squares, s): continue
+        left.squares = append(left.squares, s)
+        left.jobs = append(left.jobs, sent_off(make, s, need(s)))
+        left.old = append(left.old, false)
+    sent = left
+    if came: r.grown = true
+    new
+
+define sent_off given thing, needed (make: function(Square, needed) -> thing, s: Square, its: needed) -> Job<thing>:
+    aside((sq: Square) -> thing: make(sq, its), s)
+
 # Its place: that of the old one, a new one, or that of whom nobody has asked for the longest.
 # -1 when all there is room for is seen.
 define keep_it given thing (edit r: Roam<thing>, s: Square, it: thing) -> number:
@@ -318,10 +380,19 @@ public define waiting given thing (r: Roam<thing>) -> number: if r.grown then ma
 # no example: changes what it is given - proven by test_what_is_changed_is_made_again
 public define look_again given thing (edit r: Roam<thing>, home: Home, low: Vec3, top: Vec3):
     loop slot in 0 until length(r.squares):
-        s = r.squares[slot]
-        at = low_of(r, home, s)
-        wide: f32 = r.least << s.size
-        if at.x <= top.x and at.z <= top.z and at.x + wide >= low.x and at.z + wide >= low.z: r.late[slot] = true
+        if lies_in(r, home, r.squares[slot], low, top): r.late[slot] = true
+
+# The same for what is being made on other cores. It is shown when it comes, so that one sees
+# something of a change that goes on for long, and made again after that.
+# no example: changes what it is given - proven by test_what_changes_on_the_way_is_made_again
+public define look_again_at_sent given thing (edit sent: Sent<thing>, r: Roam<thing>, home: Home, low: Vec3, top: Vec3):
+    loop i, s in sent.squares:
+        if lies_in(r, home, s, low, top): sent.old[i] = true
+
+define lies_in given thing (r: Roam<thing>, home: Home, s: Square, low: Vec3, top: Vec3) -> truth:
+    at = low_of(r, home, s)
+    wide: f32 = r.least << s.size
+    at.x <= top.x and at.z <= top.z and at.x + wide >= low.x and at.z + wide >= low.z
 
 # ----- Tests (`orbit test` runs these) -----
 
@@ -434,3 +505,40 @@ define test_what_is_changed_is_made_again():
     roam_to(edit r, start, vec3(50, 0, 50))
     require waiting(r) is 0
     require r.things[made_at(r, Square{size: 0, i: 0, k: 0})] is 2 and r.things[made_at(r, Square{size: 0, i: 1, k: 0})] is 1
+
+define test_what_is_made_aside_is_the_same():
+    edit r: Roam<list of number> = new_roam(32, 4, 500, 400)
+    edit sent: Sent<list of number> = nothing_sent()
+    make = (s: Square, long: number) -> list of number: loop n in 0 until long: collect s.i * 100 + s.k * 10 + n
+    edit turns = 0
+    loop:
+        turns += 1
+        eye = vec3(min(turns, 200) * 5, 2, 0)
+        roam_to(edit r, start, eye, vec3(20, 0, 0))
+        _ = make_aside(edit r, edit sent, (s: Square) -> number: 20 + s.i % 9, make)
+        if turns > 200 and waiting(r) is 0: break
+        require turns < 200000
+        sleep_task(1)
+    loop i, s in r.squares: require r.things[i] is make(s, 20 + s.i % 9)
+
+define test_what_changes_on_the_way_is_made_again():
+    edit r: Roam<number> = new_roam(32, 1, 100, 100)
+    edit sent: Sent<number> = nothing_sent()
+    edit shown_meanwhile = 0
+    edit turns = 0
+    loop:
+        turns += 1
+        # It is another at every turn, as when somebody draws.
+        stage = min(turns, 100)
+        if turns <= 100:
+            look_again(edit r, start, vec3(-9, 0, -9), vec3(9, 0, 9))
+            look_again_at_sent(edit sent, r, start, vec3(-9, 0, -9), vec3(9, 0, 9))
+        roam_to(edit r, start, vec3(0, 0, 0))
+        _ = make_aside(edit r, edit sent, (_s: Square) -> number: stage, (_s: Square, its: number) -> number: its)
+        at = made_at(r, Square{size: 0, i: 0, k: 0})
+        if turns is 100 and at >= 0: shown_meanwhile = r.things[at]
+        if turns > 100 and waiting(r) is 0 and length(sent.jobs) is 0: break
+        require turns < 100000
+        sleep_task(1)
+    require shown_meanwhile > 1
+    require r.things[made_at(r, Square{size: 0, i: 0, k: 0})] is 100
