@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
+  maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
 - **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
   phone, and new projects from the templates. A button gives the same command as one writes in a terminal.
 - **`orbit phone`** - the game on a phone on the same wifi: scan the code it shows. The page follows the code, a fault
