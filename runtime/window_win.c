@@ -12,6 +12,7 @@ static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
 #include "screen_events.h"
+#include "pads.h"
 
 const char *wnd_says(void) { return orion_text_from_c(says); }
 void *wnd_handle(int which) { return which ? (void *)window : (void *)GetModuleHandleW(NULL); }
@@ -43,6 +44,7 @@ static int key_of(LPARAM l) {
 }
 
 static int kept_now;
+static void pads_begin(void);
 
 /* A game may load for seconds before its first picture. Until then its name stands in the
  * window, so that nobody takes it for one that never began. */
@@ -102,6 +104,32 @@ i64 wnd_copy(const char *text) {
     return done;
 }
 
+/* Every finger has a number from 1 while it is down, and the first one is the mouse too. Windows
+ * would make a mouse of it as well, but only when it is let go. 1 when it was a finger. */
+static int finger(UINT message, UINT32 id, int x, int y) {
+    static UINT32 fingers[10], mouse;
+    int i = 0, down = message == WM_POINTERDOWN;
+    POINTER_INPUT_TYPE kind;
+    if (!GetPointerType(id, &kind) || kind != PT_TOUCH) return 0;
+    while (i < 10 && fingers[i] != id) i++;
+    if (i == 10 && down) for (i = 0; i < 10 && fingers[i]; i++) {}
+    if (i == 10) return 1;
+    POINT at = {x, y};
+    ScreenToClient(window, &at);
+    int moves = message == WM_POINTERUPDATE;
+    if (down) fingers[i] = id;
+    if (down && !mouse) mouse = id;
+    event_add(down ? EV_FINGER_DOWN : moves ? EV_FINGER_MOVE : EV_FINGER_UP, i + 1, at.x, at.y);
+    if (mouse == id) {
+        event_add(EV_MOUSE_MOVE, 0, at.x, at.y);
+        if (!moves) event_add(down ? EV_MOUSE_DOWN : EV_MOUSE_UP, 1, at.x, at.y);
+    }
+    if (down || moves) return 1;
+    fingers[i] = 0;
+    if (mouse == id) mouse = 0;
+    return 1;
+}
+
 static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
     static int buttons;
@@ -141,6 +169,9 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         else event_command((unsigned)wp);
         return 0;
     case WM_MOUSEMOVE: if (!kept_now) event_add(EV_MOUSE_MOVE, 0, x, y); return 0;
+    case WM_POINTERDOWN: case WM_POINTERUPDATE: case WM_POINTERUP: case WM_POINTERCAPTURECHANGED:
+        if (finger(message, GET_POINTERID_WPARAM(wp), x, y)) return 0;
+        break;
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
         if (!buttons++) SetCapture(w);
         event_add(EV_MOUSE_DOWN, message == WM_LBUTTONDOWN ? 1 : message == WM_RBUTTONDOWN ? 2 : 3, x, y);
@@ -221,6 +252,7 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     width = inside.right;
     height = inside.bottom;
     still_open = 1;
+    pads_begin();
     show_name();
     return 1;
 }
@@ -244,42 +276,255 @@ static void window_appear(const window_place *p) {
     if (p->typed_in) SetForegroundWindow(window);
 }
 
-/* Pads that Windows knows as XInput, those of an Xbox and most others. `xinput` is loaded
- * by name, so a machine without it still starts. A place without a pad is slow to ask, so
- * it is asked again about once a second. */
-static unsigned pads_down(double sticks[4]) {
-    typedef struct { DWORD packet; WORD buttons; BYTE left, right; SHORT lx, ly, rx, ry; } pad_state;
-    static DWORD (WINAPI *ask)(DWORD, pad_state *);
-    static int looked, again[4];
+/* ---- Pads ----
+ * Those of an Xbox and most others are known as XInput and read once for each picture. Those from
+ * Sony are read as they are, on a thread of its own, which also looks for new ones and sends
+ * what pads are to do: that can take some milliseconds, and no picture waits for it. */
+static CRITICAL_SECTION pads_guard;
+static HANDLE pads_news, pads_worker;
+static volatile LONG pads_over;
+static void pads_lock(void) { if (pads_news) EnterCriticalSection(&pads_guard); }
+static void pads_unlock(void) { if (pads_news) LeaveCriticalSection(&pads_guard); }
+static void pads_wake(void) { if (pads_news) SetEvent(pads_news); }
+static void phone_shakes(double strength, int ms) { (void)strength, (void)ms; }
+static double pads_ms(void) {
+    LARGE_INTEGER now, each;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&each);
+    return (double)now.QuadPart * 1000 / (double)each.QuadPart;
+}
+
+typedef struct {
+    int xinput;               /* its place there from 1, or 0 */
+    HANDLE file;
+    OVERLAPPED in, out;
+    char path[260];
+    unsigned char said[1024];
+    DWORD in_bytes, out_bytes;
+    int kind;
+    double heard;
+} pad_device;
+static pad_device pad_devices[PADS];
+
+typedef struct { DWORD packet; WORD buttons; BYTE left, right; SHORT lx, ly, rx, ry; } xinput_says;
+typedef struct { WORD deep, fine; } xinput_does;
+static DWORD (WINAPI *xinput_ask)(DWORD, xinput_says *);
+static DWORD (WINAPI *xinput_tell)(DWORD, xinput_does *);
+
+/* A place without a pad is slow to ask, so it is asked again about once a second. */
+static void pads_of_xinput(void) {
+    static int again[4], place[4];
     /* In the order of `key_names`: south to r3 and the four ways, by XInput's bits. */
     static const WORD bits[] = {0x1000, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200, 0, 0, 0x0020, 0x0010, 0x0040, 0x0080, 0x0001, 0x0002, 0x0004, 0x0008};
-    if (!looked) {
-        HMODULE from = LoadLibraryW(L"xinput1_4.dll");
-        if (!from) from = LoadLibraryW(L"xinput9_1_0.dll");
-        if (from) ask = (DWORD (WINAPI *)(DWORD, pad_state *))(void *)GetProcAddress(from, "XInputGetState");
-        looked = 1;
-    }
-    unsigned down = 0;
-    for (DWORD i = 0; ask && i < 4; i++) {
-        pad_state p;
+    for (DWORD i = 0; xinput_ask && i < 4; i++) {
+        xinput_says p;
         if (again[i] > 0 && again[i]--) continue;
-        if (ask(i, &p)) {
-            again[i] = 60 + (int)i * 7;
-            continue;
+        int there = xinput_ask(i, &p) == 0;
+        if (!there) again[i] = 60 + (int)i * 7;
+        pads_lock();
+        if (!there && place[i]) pad_gone(place[i] - 1), place[i] = 0;
+        if (there && !place[i] && (place[i] = pad_free() + 1)) pad_devices[place[i] - 1] = (pad_device){.xinput = (int)i + 1};
+        if (place[i]) {
+            pad_now is = {.kind = PAD_XBOX, .can = CAN_SHAKE, .battery = -1, .pull = {p.left / 255.0, p.right / 255.0},
+                          .stick = {p.lx / 32767.0, p.ly / 32767.0, p.rx / 32767.0, p.ry / 32767.0}};
+            for (int b = 0; b < 16; b++) if (p.buttons & bits[b]) is.down |= 1u << b;
+            if (p.left > 60) is.down |= 1u << B_L2;
+            if (p.right > 60) is.down |= 1u << B_R2;
+            sticks_down(&is);
+            pad_said(place[i] - 1, &is, 0);
         }
-        for (int b = 0; b < 16; b++) if (p.buttons & bits[b]) down |= 1u << b;
-        if (p.left > 60) down |= 1u << 6;
-        if (p.right > 60) down |= 1u << 7;
-        if (p.ly > 16000) down |= 1u << 16;
-        if (p.ly < -16000) down |= 1u << 17;
-        if (p.lx < -16000) down |= 1u << 18;
-        if (p.lx > 16000) down |= 1u << 19;
-        const double at[] = {p.lx / 32767.0, p.ly / 32767.0, p.rx / 32767.0, p.ry / 32767.0};
-        /* Of several pads, the one that is pushed the most. */
-        for (int s = 0; s < 4; s += 2)
-            if (at[s] * at[s] + at[s + 1] * at[s + 1] > sticks[s] * sticks[s] + sticks[s + 1] * sticks[s + 1]) sticks[s] = at[s], sticks[s + 1] = at[s + 1];
+        pads_unlock();
     }
-    return down;
+}
+
+static void pad_listens(pad_device *d) {
+    ResetEvent(d->in.hEvent);
+    if (!ReadFile(d->file, d->said, d->in_bytes, NULL, &d->in) && GetLastError() != ERROR_IO_PENDING) d->in_bytes = 0;
+}
+
+static void pad_opens(const char *path, int kind) {
+    BOOLEAN (WINAPI *parsed)(HANDLE, void **), (WINAPI *forget)(void *);
+    LONG (WINAPI *caps_of)(void *, USHORT *);
+    HMODULE hid = GetModuleHandleW(L"hid.dll");
+    parsed = (BOOLEAN (WINAPI *)(HANDLE, void **))(void *)GetProcAddress(hid, "HidD_GetPreparsedData");
+    forget = (BOOLEAN (WINAPI *)(void *))(void *)GetProcAddress(hid, "HidD_FreePreparsedData");
+    caps_of = (LONG (WINAPI *)(void *, USHORT *))(void *)GetProcAddress(hid, "HidP_GetCaps");
+    HANDLE file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    /* Two of its numbers: how long a report is in and out, by which one with a cable is known. */
+    USHORT caps[64] = {0};
+    void *how = NULL;
+    if (parsed && caps_of && parsed(file, &how)) {
+        caps_of(how, caps);
+        if (forget) forget(how);
+    }
+    pads_lock();
+    int i = pad_free();
+    if (i < 0 || caps[2] < 10 || caps[2] > sizeof pad_devices[0].said || caps[3] > sizeof pad_devices[0].said) {
+        pads_unlock();
+        CloseHandle(file);
+        return;
+    }
+    pad_device *d = &pad_devices[i];
+    *d = (pad_device){.file = file, .kind = kind, .in_bytes = caps[2], .out_bytes = caps[3], .heard = pads_ms()};
+    strcpy(d->path, path);
+    d->in.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    d->out.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    pads[i] = (pad_slot){.now = {.kind = kind, .can = CAN_SHAKE | CAN_LIGHT, .battery = -1}, .wireless = caps[2] != 64};
+    pads_unlock();
+    pad_listens(d);
+}
+
+static void pad_closes(int i) {
+    pad_device *d = &pad_devices[i];
+    CancelIo(d->file);
+    DWORD n;
+    if (d->in_bytes) GetOverlappedResult(d->file, &d->in, &n, TRUE);
+    CloseHandle(d->file);
+    CloseHandle(d->in.hEvent);
+    CloseHandle(d->out.hEvent);
+    pads_lock();
+    *d = (pad_device){0};
+    pad_gone(i);
+    pads_unlock();
+}
+
+/* The maker stands in the device's name, as vid_054c with a cable and vid&0002054c without. */
+static int kind_of_path(const char *path) {
+    const char *maker = strstr(path, "vid_054c"), *which = strstr(path, "pid");
+    if (!maker) maker = strstr(path, "vid&0002054c");
+    if (!maker || !which) return PAD_NONE;
+    long number = strtol(which + 4, NULL, 16);
+    if (number == 0x0CE6 || number == 0x0DF2) return PAD_DUALSENSE;
+    return number == 0x05C4 || number == 0x09CC || number == 0x0BA0 ? PAD_DUALSHOCK : PAD_NONE;
+}
+
+static void pads_from_sony(void) {
+    typedef struct { DWORD size; GUID kind; DWORD flags; ULONG_PTR kept; } place;
+    static void (WINAPI *kind_of)(GUID *);
+    static HANDLE (WINAPI *all_of)(const GUID *, const char *, HWND, DWORD);
+    static BOOL (WINAPI *next_of)(HANDLE, void *, const GUID *, DWORD, place *);
+    static BOOL (WINAPI *name_of)(HANDLE, place *, void *, DWORD, DWORD *, void *);
+    static BOOL (WINAPI *forget)(HANDLE);
+    if (!forget) {
+        HMODULE hid = LoadLibraryW(L"hid.dll"), setup = LoadLibraryW(L"setupapi.dll");
+        if (!hid || !setup) return;
+        kind_of = (void (WINAPI *)(GUID *))(void *)GetProcAddress(hid, "HidD_GetHidGuid");
+        all_of = (HANDLE (WINAPI *)(const GUID *, const char *, HWND, DWORD))(void *)GetProcAddress(setup, "SetupDiGetClassDevsA");
+        next_of = (BOOL (WINAPI *)(HANDLE, void *, const GUID *, DWORD, place *))(void *)GetProcAddress(setup, "SetupDiEnumDeviceInterfaces");
+        name_of = (BOOL (WINAPI *)(HANDLE, place *, void *, DWORD, DWORD *, void *))(void *)GetProcAddress(setup, "SetupDiGetDeviceInterfaceDetailA");
+        if (!kind_of || !all_of || !next_of || !name_of) return;
+        forget = (BOOL (WINAPI *)(HANDLE))(void *)GetProcAddress(setup, "SetupDiDestroyDeviceInfoList");
+        if (!forget) return;
+    }
+    GUID hid;
+    kind_of(&hid);
+    HANDLE all = all_of(&hid, NULL, NULL, 0x12 /* those that are there, by what they can */);
+    if (all == INVALID_HANDLE_VALUE) return;
+    place at = {.size = sizeof at};
+    for (DWORD i = 0; next_of(all, NULL, &hid, i, &at); i++) {
+        struct { DWORD size; char path[260]; } named = {.size = sizeof(void *) == 8 ? 8 : 5};
+        if (!name_of(all, &at, &named, sizeof named, NULL, NULL)) continue;
+        CharLowerA(named.path);
+        int kind = kind_of_path(named.path), have = 0;
+        for (int k = 0; k < PADS; k++) have |= pad_devices[k].file && !strcmp(pad_devices[k].path, named.path);
+        if (kind && !have) pad_opens(named.path, kind);
+    }
+    forget(all);
+}
+
+static void pad_sends(int i, const pad_do *what) {
+    pad_device *d = &pad_devices[i];
+    if (d->xinput) {
+        xinput_does does = {(WORD)(what->deep * 257), (WORD)(what->fine * 257)};
+        if (xinput_tell) xinput_tell((DWORD)d->xinput - 1, &does);
+        return;
+    }
+    /* Windows wants as many bytes as the longest report has. */
+    unsigned char out[1024] = {0};
+    int n = pad_writes(what, d->kind, pads[i].wireless, pads[i].turn_no, out);
+    DWORD all = d->out_bytes > (DWORD)n ? d->out_bytes : (DWORD)n;
+    ResetEvent(d->out.hEvent);
+    if (!WriteFile(d->file, out, all, NULL, &d->out) && GetLastError() == ERROR_IO_PENDING) {
+        if (WaitForSingleObject(d->out.hEvent, 200) != WAIT_OBJECT_0) CancelIoEx(d->file, &d->out);
+        GetOverlappedResult(d->file, &d->out, &all, TRUE);
+    }
+}
+
+/* Sends what is news, and answers when it changes again by itself. */
+static double pads_send(void) {
+    double soonest = 0;
+    for (int i = 0; i < PADS; i++) {
+        pad_do what;
+        double until;
+        pads_lock();
+        int news = pad_has_news(&pads[i], pads_ms(), &what, &until);
+        pads_unlock();
+        if (news) pad_sends(i, &what);
+        if (until && (!soonest || until < soonest)) soonest = until;
+    }
+    return soonest;
+}
+
+static DWORD WINAPI pads_work(void *unused) {
+    (void)unused;
+    double look_at = 0;
+    while (!pads_over) {
+        double now = pads_ms();
+        if (now >= look_at) pads_from_sony(), look_at = pads_ms() + 2000;
+        double until = pads_send(), wait = (until && until < look_at ? until : look_at) - pads_ms();
+        HANDLE on[PADS + 1] = {pads_news};
+        DWORD n = 1;
+        for (int i = 0; i < PADS; i++) if (pad_devices[i].file) on[n++] = pad_devices[i].in.hEvent;
+        WaitForMultipleObjects(n, on, FALSE, wait < 1 ? 1 : (DWORD)wait);
+        for (int i = 0; i < PADS; i++) {
+            pad_device *d = &pad_devices[i];
+            DWORD got = 0;
+            if (!d->file) continue;
+            int told = d->in_bytes && GetOverlappedResult(d->file, &d->in, &got, FALSE);
+            if (!told && (!d->in_bytes || GetLastError() != ERROR_IO_INCOMPLETE)) {
+                pad_closes(i);
+                continue;
+            }
+            if (!told) continue;
+            pad_now is;
+            now = pads_ms();
+            pads_lock();
+            if (pad_reads(&is, d->kind, pads[i].wireless, d->said, (int)got)) pad_said(i, &is, now - d->heard);
+            pads_unlock();
+            d->heard = now;
+            pad_listens(d);
+        }
+    }
+    /* Nothing shakes or pushes back when the program is gone. */
+    pads_lock();
+    pads_in_front = 0;
+    pads_unlock();
+    pads_send();
+    return 0;
+}
+
+static void pads_end(void) {
+    if (!pads_worker) return;
+    pads_over = 1;
+    pads_wake();
+    WaitForSingleObject(pads_worker, 1000);
+    pads_worker = NULL;
+}
+
+static void pads_begin(void) {
+    if (pads_news) return;
+    InitializeCriticalSection(&pads_guard);
+    pads_news = CreateEventW(NULL, FALSE, FALSE, NULL);
+    /* Loaded by name, so a machine without it still starts. */
+    HMODULE from = LoadLibraryW(L"xinput1_4.dll");
+    if (!from) from = LoadLibraryW(L"xinput9_1_0.dll");
+    if (from) {
+        xinput_ask = (DWORD (WINAPI *)(DWORD, xinput_says *))(void *)GetProcAddress(from, "XInputGetState");
+        xinput_tell = (DWORD (WINAPI *)(DWORD, xinput_does *))(void *)GetProcAddress(from, "XInputSetState");
+    }
+    pads_worker = CreateThread(NULL, 0, pads_work, NULL, 0, NULL);
+    atexit(pads_end);
 }
 
 /* A mouse that is kept is hidden and put back in the middle, and says only how it was moved. */
@@ -311,15 +556,15 @@ i64 wnd_pump(void) {
     }
     /* Nothing is held on a pad while another window is in front. */
     int front = GetForegroundWindow() == window;
-    double sticks[4] = {0};
-    event_pads(front ? pads_down(sticks) : 0);
-    event_sticks(sticks);
+    pads_of_xinput();
+    pads_tell(front);
     look_with_mouse(front);
     return still_open;
 }
 
 i64 wnd_close(void) {
     still_open = 0;
+    pads_end();
     if (window) DestroyWindow(window);
     window = NULL;
     return 0;
