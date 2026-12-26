@@ -1066,7 +1066,7 @@ function passClock(device) {
 // The number in `data-meter` is how far down it is, below what the page itself has at the top.
 const orionMeter = {
   // `lost` is where it was when the card was lost, if it was.
-  card: null, box: null, open: false, lost: '', since: 0, turns: 0, own: 0, worst: 0,
+  card: null, box: null, open: false, start: null, lost: '', since: 0, turns: 0, own: 0, worst: 0,
   // The last pictures: how long since the one before, and what the program worked, in ms.
   past: [], ended: 0, ask: null, held: null, picked: -1, trial: null,
   // `ask` answers with a text of runtime/times.c, or nothing where that is not built in.
@@ -1259,7 +1259,7 @@ const orionMeter = {
   tell() {
     if (this.pictures === undefined) return;
     this.strip.style.display = this.open ? 'block' : 'none';
-    const sv = this.swedish(), n = (x) => Math.round(x);
+    const sv = this.swedish(), n = (x) => Math.round(x), tenths = (x) => x.toFixed(1);
     // Which build it is, for who sees only a picture of the page: `data-built` on the canvas.
     const built = this.card?.canvas.dataset.built, rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}${built ? ` · ${built}` : ''}`;
     this.all.style.display = this.open && this.card && (!this.trial || this.trial.done) ? 'block' : 'none';
@@ -1285,6 +1285,7 @@ const orionMeter = {
       `${n(tally.last.triangles / 1000)} ${sv ? 'tusen trianglar utan gallring' : 'thousand triangles not culled'}, ${n(tally.last.bytes / 1000)} kB`,
       `${sv ? 'Minne på kortet' : 'Memory on the card'} ${n(this.card.memory().holds / 1e6)} MB (${sv ? 'som mest' : 'at most'} ${n(this.card.memory().most / 1e6)})`,
       ...(this.lost ? [this.lost] : []),
+      ...(this.start ? [`Start ${tenths(this.start[0] + this.start[1] + this.start[2])} s: ${sv ? 'hämtning' : 'fetching'} ${tenths(this.start[0])}, ${sv ? 'programmet' : 'program'} ${tenths(this.start[1])}, ${sv ? 'kortet' : 'card'} ${tenths(this.start[2])}`] : []),
       /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
       ...parts];
     const orbs = seen.orbs[0]?.[0] ? seen.orbs.map(([name, each], i) => {
@@ -1301,6 +1302,7 @@ const orionMeter = {
 };
 
 async function orionScreen(canvas, wasm, write, carrier, first) {
+  const fetched = performance.now();
   const code = await WebAssembly.compile(wasm), begun = [];
   let now = null, last = null, give = null;
   const begin = async () => {
@@ -1324,6 +1326,8 @@ async function orionScreen(canvas, wasm, write, carrier, first) {
     }
   };
   const said = await begin(), exports = {};
+  // Seconds: until the page had the program, the program's own work, and what it waited for the card.
+  orionMeter.start = [fetched, performance.now() - fetched - said.waited, said.waited].map((ms) => ms / 1000);
   // Nobody may call into one that has not made its first picture.
   for (const [name, what] of Object.entries(said.exports)) {
     const call = (...given) => (now ? now[name](...given) : 0);
@@ -1342,7 +1346,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   // A page may not stand still, so what waits for the card stops the program and goes on
   // with it later. Not every browser can yet.
   const waits = asked.has('card_read') || asked.has('card_ready'), canWait = 'Suspending' in WebAssembly;
-  let hasPicture = false, pictured = null, says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, left = false, failed = null;
+  let hasPicture = false, waited = 0, pictured = null, says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, left = false, failed = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -1388,6 +1392,26 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     const items = await card.read(id, n);
     bytes(at, items.length).set(items);
   };
+
+  // The browser reads a picture for the program, which stands still meanwhile. 0 where it cannot.
+  const readJpg = async (at, n, to, width, height) => {
+    const decoder = new ImageDecoder({ data: bytes(at, n).slice(), type: 'image/jpeg', colorSpaceConversion: 'none' });
+    let image = null;
+    try {
+      ({ image } = await decoder.decode());
+      if (image.visibleRect.width !== width || image.visibleRect.height !== height) return 0;
+      const pixels = new Uint8Array(width * height * 4);
+      await image.copyTo(pixels, { format: 'RGBA', layout: [{ offset: 0, stride: width * 4 }] });
+      bytes(to, pixels.length).set(pixels);
+      return 1;
+    } catch {
+      return 0;
+    } finally {
+      if (image) image.close();
+      decoder.close();
+    }
+  };
+  if (waits && canWait && typeof ImageDecoder !== 'undefined') host.env.host_jpg = new WebAssembly.Suspending((...given) => (hasPicture ? 0 : readJpg(...given)));
 
   const screen = {
     window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
@@ -1462,7 +1486,11 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_picture_part: (to, x, y, from, fromX, fromY, width, height) => card.picturePart(to, x, y, from, fromX, fromY, width, height),
     // Only the first picture waits half way. After it the page may call into the program, and what
     // is new is waited for between two pictures. No promise, and the program is not stopped.
-    card_ready: canWait ? new WebAssembly.Suspending(() => (hasPicture ? undefined : card.shadersReady().then(card.rest))) : () => {},
+    card_ready: canWait ? new WebAssembly.Suspending(() => {
+      if (hasPicture) return undefined;
+      const since = performance.now();
+      return card.shadersReady().then(card.rest).then(() => { waited += performance.now() - since; });
+    }) : () => {},
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),
     card_work: (a, n) => card.work(text(a, n)),
@@ -1570,7 +1598,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const code = await call('main');
       if (open && first) first(guarded, host.give);
       if (open) await firstPicture;
-      return { exports: guarded, code, give: host.give };
+      return { exports: guarded, code, give: host.give, waited };
     },
   };
   if (live) {
