@@ -106,6 +106,15 @@ long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; 
  * 5381, mod 1e9+7 - no overflow in plain i64, no XOR needed. */
 #define OTX_MOD 1000000007LL
 
+/* A breath for the core while a thread looks out for another. */
+static inline void look_away(void) {
+#if defined(__wasm__)
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ volatile("yield");
+#endif
+}
 /* 1 while the turns of a parallel loop run on several threads. Only changed
  * while there is one, so a program without them pays for one load. */
 int volatile orion_par_live = 0;
@@ -130,7 +139,14 @@ static void lock_give(thread_lock *lock) { ReleaseSRWLockExclusive((struct _RTL_
 #include <pthread.h>
 typedef pthread_mutex_t thread_lock;
 #define THREAD_LOCK_NEW PTHREAD_MUTEX_INITIALIZER
-static void lock_take(thread_lock *lock) { pthread_mutex_lock(lock); }
+/* What is kept behind a lock takes less time than to fall asleep and be woken. */
+static void lock_take(thread_lock *lock) {
+    for (int turn = 0; turn < 200; turn++) {
+        if (pthread_mutex_trylock(lock) == 0) return;
+        look_away();
+    }
+    pthread_mutex_lock(lock);
+}
 static void lock_give(thread_lock *lock) { pthread_mutex_unlock(lock); }
 #endif
 /* For whoever takes a free place among the open files or child processes. */
@@ -1890,7 +1906,22 @@ static int helper_start(void) {
 static long long core_count(void) { return (long long)sysconf(_SC_NPROCESSORS_ONLN); }
 #endif
 
-/* The loop that runs now. Only `next` is touched without the lock. */
+static long long nanoseconds(void) {
+#if defined(_WIN32)
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER c;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&c);
+    return (long long)((double)c.QuadPart * 1e9 / (double)freq.QuadPart);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+/* The loop that runs now. `next` is touched without the lock, and `number`, `open` and
+ * `busy` are read without it by whoever looks out for a change. */
 static struct {
     par_turn turn;
     void *what;
@@ -1904,6 +1935,11 @@ static thread_signal par_begun = THREAD_SIGNAL_NEW, par_ended = THREAD_SIGNAL_NE
 static int par_helpers = -1; /* -1 until the first loop */
 static int par_asleep = 0;   /* helpers waiting for a loop */
 static int par_called = 0;   /* one of them is on its way up */
+
+/* Loops often come close upon each other, and to fall asleep and be woken takes longer than
+ * many of them do. So who waits looks out for a while before it sleeps. */
+#define PAR_LOOKS 1000 /* some 40 microseconds */
+static int loop_begun(long long seen) { return __atomic_load_n(&par_loop.open, __ATOMIC_RELAXED) && __atomic_load_n(&par_loop.number, __ATOMIC_RELAXED) != seen; }
 
 /* Wake one helper, who wakes the next if there are turns left when it gets
  * here. Waking costs more than a short loop does. */
@@ -1941,12 +1977,16 @@ static void helper_main(void) {
         seen = par_loop.number;
         if (__atomic_load_n(&par_loop.next, __ATOMIC_RELAXED) >= par_loop.count) continue;
         helper_call();
-        par_loop.busy++;
+        __atomic_store_n(&par_loop.busy, par_loop.busy + 1, __ATOMIC_RELAXED);
         lock_give(&par_lock);
         long long sum = turns_take();
         lock_take(&par_lock);
         par_loop.sum += sum;
-        if (--par_loop.busy == 0) signal_send(&par_ended);
+        __atomic_store_n(&par_loop.busy, par_loop.busy - 1, __ATOMIC_RELAXED);
+        if (par_loop.busy == 0) signal_send(&par_ended);
+        lock_give(&par_lock);
+        for (int look = 0; look < PAR_LOOKS && !loop_begun(seen); look++) look_away();
+        lock_take(&par_lock);
     }
 }
 
@@ -1966,14 +2006,19 @@ static long long par_turns(par_turn turn, void *what, long long count) {
     par_loop.count = count;
     par_loop.step = step > 1 ? step : 1;
     par_loop.next = par_loop.sum = 0;
-    par_loop.number++;
-    par_loop.open = 1;
+    __atomic_store_n(&par_loop.number, par_loop.number + 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&par_loop.open, 1, __ATOMIC_RELAXED);
     orion_par_live = par_inside = 1;
     helper_call();
     lock_give(&par_lock);
     long long sum = turns_take();
     lock_take(&par_lock);
-    par_loop.open = 0;
+    __atomic_store_n(&par_loop.open, 0, __ATOMIC_RELAXED);
+    if (par_loop.busy) {
+        lock_give(&par_lock);
+        for (int look = 0; look < PAR_LOOKS && __atomic_load_n(&par_loop.busy, __ATOMIC_RELAXED); look++) look_away();
+        lock_take(&par_lock);
+    }
     while (par_loop.busy) signal_wait(&par_ended, &par_lock);
     sum += par_loop.sum;
     orion_par_live = par_inside = 0;
@@ -2234,38 +2279,37 @@ long long orion_par_range(void *closure, long long low, long long high) {
 long long orion_par_short(void *closure, long long low, long long high) { return orion_par_range(closure, low, high); }
 #else
 #define PAR_LITTLE 100000.0 /* nanoseconds */
-static long long nanoseconds(void) {
-#if defined(_WIN32)
-    static LARGE_INTEGER freq;
-    LARGE_INTEGER c;
-    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&c);
-    return (long long)((double)c.QuadPart * 1e9 / (double)freq.QuadPart);
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000000000 + ts.tv_nsec;
-#endif
-}
 long long orion_par_short(void *closure, long long low, long long high) {
     /* By the code of the turn: how long one of them took. */
     static struct { long long code; double turn; } known[256];
     long long count = high > low ? high - low : 0;
     if (par_inside || count < 2 || orion_trail_seq) return orion_par_range(closure, low, high);
     long long code = orion_rt_slot(closure, 0);
-    unsigned int at = (unsigned int)((unsigned long long)code * 0x9E3779B97F4A7C15ULL >> 56);
-    int here = known[at].code == code && known[at].turn * (double)count < PAR_LITTLE;
+    unsigned int at_code = (unsigned int)((unsigned long long)code * 0x9E3779B97F4A7C15ULL >> 56);
+    int here = known[at_code].code == code && known[at_code].turn * (double)count < PAR_LITTLE;
     long long begun = nanoseconds(), sum;
     if (here) {
+        /* It may have more to do this time: then the others take what is left. */
         range_work work = {closure, low};
-        sum = turns_in_place(range_turn, &work, count);
+        long long at = 0, step = count / 8 > 1 ? count / 8 : 1;
+        sum = 0;
+        while (at < count && (at == 0 || nanoseconds() - begun < PAR_LITTLE)) {
+            work.low = low + at;
+            long long some = count - at < step ? count - at : step;
+            sum += turns_in_place(range_turn, &work, some);
+            at += some;
+        }
+        if (at < count) {
+            known[at_code].turn = (double)(nanoseconds() - begun) / (double)at;
+            return sum + orion_par_range(closure, low + at, high);
+        }
     } else sum = orion_par_range(closure, low, high);
     double took = (double)(nanoseconds() - begun);
-    if (here || known[at].code != code) known[at].turn = took / (double)count;
+    if (here || known[at_code].code != code) known[at_code].turn = took / (double)count;
     /* What several threads took does not say how much there was to do. If it went fast,
      * one is tried now and then: it cannot take long. */
-    if (!here && took < PAR_LITTLE * 2) known[at].turn = known[at].code == code ? known[at].turn * 0.8 : 0;
-    known[at].code = code;
+    if (!here && took < PAR_LITTLE * 2) known[at_code].turn = known[at_code].code == code ? known[at_code].turn * 0.8 : 0;
+    known[at_code].code = code;
     return sum;
 }
 #endif
