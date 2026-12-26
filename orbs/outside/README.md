@@ -1,0 +1,44 @@
+# outside
+
+How a game talks with other programs and services while it goes on: a line that stays open, and
+requests over HTTPS. [`viewers`](../viewers), [`discord`](../discord), [`share`](../share),
+[`tally`](../tally) and [`fault`](../fault) stand on it. A program that uses none of them has nothing
+of it inside.
+
+```orion
+edit line = line_to("tcp://irc.chat.twitch.tv:6667")
+
+# in every picture
+loop it in news_from(edit line):
+    choose it:
+        opened then _ = tell_line(edit line, "NICK somebody\r\n")
+        told(words) then hear(words)
+        lost(why) then show_words(why)
+```
+
+- **Nothing waits**, whoever is slow or not there. Ask again in the next picture.
+- **A line that is lost is opened again**, after one second and then after longer and longer. `opened`
+  comes each time, so say there who you are.
+- **`ws://`** gives whole messages, **`tcp://`** and **`pipe:`** the bytes that have come so far.
+  `pipe:` is another program on the same computer.
+- **`wss://` works in a page only.** A program has no TLS of its own.
+- **Requests** in a program are made by `curl`, which Windows, Mac and most Linux have. Without it the
+  answer has status 0 and says why. What is sent is never seen in the list of what runs.
+
+| | |
+|---|---|
+| a line | `line_to` `no_line` `news_from` `tell_line` `hang_up` |
+| a request | `send_out` `ask_out` `answer_from` `went_well` `finish_sending` |
+| where am I | `in_page` |
+
+## Watch out for
+
+- **What is in a game can be read by all who have it**, a page still easier. A secret key does not
+  belong there. Let the player write their own, or have a server of yours in between.
+- **Whoever a game calls sees the player's address on the net**, so ask before calling somebody the
+  player has not chosen.
+- A page may only read an answer when the server allows it with CORS. A POST of `text/plain` arrives
+  all the same.
+- Android has no `curl`: lines work there, requests get status 0.
+
+`tools/outside_test.sh` tries it all against a stand-in, as a program and in a page.
