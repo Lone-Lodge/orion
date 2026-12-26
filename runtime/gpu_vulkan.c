@@ -62,6 +62,8 @@ typedef struct {
     VkDeviceMemory memory;
     VkBuffer buffer;
     VkDeviceSize bytes, room;
+    VkDeviceSize from;          /* of a part: where in the buffer of another it begins */
+    int borrowed;
     VkImage image, depth;
     VkImageView view, depth_view;
     VkDeviceMemory depth_memory;
@@ -420,6 +422,7 @@ static void stamps_read(moment *m) {
 /* ---- The list of commands ---- */
 static void pipeline_end(making *it);
 static void thing_end(thing *t) {
+    if (t->borrowed) return;
     if (t->frame) pvkDestroyFramebuffer(device, t->frame, NULL);
     if (t->flat) pvkDestroyFramebuffer(device, t->flat, NULL);
     if (t->view) pvkDestroyImageView(device, t->view, NULL);
@@ -662,6 +665,17 @@ i64 gpu_room(i64 bytes) {
     return id;
 }
 
+/* A list that lies in a part of another, for the card to write and read. It is given back by itself, and before the other. */
+i64 gpu_share(i64 whole, i64 from, i64 bytes) {
+    i64 id = thing_new(THING_BUFFER);
+    thing *t = thing_at(id);
+    t->buffer = thing_at(whole)->buffer;
+    t->from = (VkDeviceSize)from;
+    t->bytes = (VkDeviceSize)bytes;
+    t->borrowed = 1;
+    return id;
+}
+
 i64 gpu_buffer_set(i64 id, const void *list) {
     thing *t = thing_at(id);
     VkDeviceSize bytes = list_bytes(list);
@@ -684,7 +698,7 @@ i64 gpu_buffer_part(i64 id, i64 at, const void *list) {
     list_copy_to(lend(bytes, &g), list, bytes);
     pass_end();
     in_order();
-    VkBufferCopy part = {g.from, (VkDeviceSize)at, bytes};
+    VkBufferCopy part = {g.from, thing_at(id)->from + (VkDeviceSize)at, bytes};
     pvkCmdCopyBuffer(commands(), g.buffer, thing_at(id)->buffer, 1, &part);
     written();
     return 0;
@@ -701,7 +715,7 @@ i64 gpu_buffer_get(i64 id, void *list) {
     unsigned char *at = lend(bytes, &g);
     pass_end();
     in_order();
-    VkBufferCopy part = {0, g.from, bytes};
+    VkBufferCopy part = {t->from, g.from, bytes};
     pvkCmdCopyBuffer(commands(), t->buffer, g.buffer, 1, &part);
     written();
     send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
@@ -1071,7 +1085,7 @@ i64 gpu_work(const char *text, const void *words, const char *shapes) {
 /* ---- Drawing ---- */
 i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) {
     if (id < 0) gifts[slot] = lent[-id - 1];
-    else gifts[slot] = (gift){thing_at(id)->buffer, 0, 0, thing_at(id)->view};
+    else gifts[slot] = (gift){thing_at(id)->buffer, thing_at(id)->from, 0, thing_at(id)->view};
     gifts[slot].bytes = (VkDeviceSize)(count * bytes);
     return 0;
 }
@@ -1236,7 +1250,7 @@ i64 gpu_draw(i64 look, i64 corners, i64 items) {
 }
 
 i64 gpu_draw_counted(i64 look, i64 counted) {
-    TIMED(orders, draw_ready(look); pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, 0, 1, 16));
+    TIMED(orders, draw_ready(look); pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, thing_at(counted)->from, 1, 16));
     return 0;
 }
 
@@ -1271,13 +1285,17 @@ i64 gpu_run(i64 work, i64 turns) {
 }
 
 i64 gpu_run_counted(i64 work, i64 counted) {
-    TIMED(orders, run_ready(work); pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, 0); run_done());
+    TIMED(orders, run_ready(work); pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, thing_at(counted)->from); run_done());
     return 0;
 }
 
 i64 gpu_forget(i64 id) {
     thing *t = thing_at(id);
     if (t->kind == THING_NONE) return 0;
+    if (t->borrowed) {
+        memset(t, 0, sizeof *t);
+        return 0;
+    }
     if (passing && pass_target == id) pass_end();
     commands();
     thing_later(t);
