@@ -53,6 +53,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   and are unpacked as they are heard.
 - **Who is steered moves as real people do** - `mimic` brings six minutes of recordings (`people_habits`, Carnegie Mellon University),
   and `adventure` uses them for standing, walking, running, starts, stops and turns, with weight and feet that stand.
+- **They kneel, sit, talk, greet, drink and sell when told** - `act` in `adventure`, 19 recordings in `mimic`. `act_at`
+  sits down on the very seat one points at.
+- **Jumps and landings are recordings** - two feet up from standing, a long step out of a run, and down into the knees.
+- **`ride` puts a rider on any horse** - up by the mane and the stirrup, and a seat for walk, trot, canter and gallop:
+  `gets_on`, `rides_on`, `gets_off`.
 - **A speed test in the gates** - `tools/speed_test.sh` plays some example games as on a telephone and counts what each
   picture asks of the graphics card. Clearly more than before is red. `node tools/speed.js game.wasm` tells it of any page.
 - **`actor` in `kits/`** - a man made by hand for film: Einar, by Blender Studio (CC-BY). Skin with pores and wrinkles that
