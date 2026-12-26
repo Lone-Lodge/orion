@@ -152,7 +152,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
   frosted, from where the light leaves it. `through` is what is drawn before that look in the list, in six
   sizes, and is only made when a look asks for it. The orb [`glass`](../glass/README.md) is made with it.
 - `in_mist(colour, place, air, mist_picture)` puts the mist before what has `shade: false`.
-  Do it last. What throws shadows gets its mist by itself. What is added as light, as sparks,
+  Do it last. What throws shadows gets its mist by itself, and there it does nothing. What is added as light, as sparks,
   is multiplied by `through_mist(place, air, mist_picture)` instead.
 - `whole_sky(way, air, blocks)` is the sky with its clouds when there are any, and `sky(way, air)` else.
 - `uneven(facing, slope, much)` with the slope of `noise_slope` makes a surface rough to the
