@@ -74,8 +74,8 @@ def remesh(v, f, size):
     return nv[keep], ix[t[keep[t[:, 0]]]]
 
 
-def skin(sex, muscle, weight, size=0.0036, headscale=1.0):
-    v, g, j = shape(sex, muscle, weight)
+def skin(sex, muscle, weight, size=0.0036, headscale=1.0, ideal=1.0):
+    v, g, j = shape(sex, muscle, weight, ideal)
     f = (
         [list(q) for q in g["body"]]
         + [list(q) for q in g["helper-tights"]]

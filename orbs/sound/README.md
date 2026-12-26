@@ -32,10 +32,14 @@ speak(edit s)                       # once a turn of the game
 | notes and beats | `counted` `pitch_in` `plucked` `held_notes` `each_beats` |
 | put together | `blend` `shaped` `louder` `within` `moved` `fade` `smooth` `driven` `ring` `string_by` `echo` `later` `sides` |
 | what things sound like | `struck` `rubble` `dragged` of `stone` `wood` `metal` `glass` `earth` |
-| the speakers | `new_speakers` `speak` `play` `play_at` `is_playing` `hush` |
+| the speakers | `new_speakers` `speak` `play` `play_at` `is_playing` `hush` `set_loud` `loud_of` |
 | while it is heard | `set_dial` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `how_loud` |
 | walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
 | without speakers | `heard` `samples_of` `write_sound` `lasts` `steps_in` |
+
+**Groups** are what the one who plays turns up and down: `play(edit s, song, 0.6, "music")`,
+then `set_loud(edit s, 0.5, "music")`, and `set_loud(edit s, 0.8)` for everything. What is at 0
+is not made at all, so it takes no time.
 
 **What moves it can be a sound too.** `tone_by`, `saw_by`, `square_by`, `low_pass_by`,
 `high_pass_by` and `band_pass_by` take their pitch from another sound, and `within` makes

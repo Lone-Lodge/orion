@@ -1,0 +1,698 @@
+/* orion_aside.c - work done aside, on another core, while the program goes on
+ * (orbs/aside). Included by orion_rt.c.
+ *
+ * Counts are plain numbers, so no two threads may hold the same value. What a job
+ * needs is therefore copied into a letter, and so is what comes of it. The helper has
+ * a part of the heap and slots of its own, and cannot touch the program's. That makes
+ * it the same thing in a web page, where a helper is a worker with a memory of its
+ * own, and a letter is what can be sent there.
+ *
+ * A letter is a row of words: the number of values, the root, and then each value as
+ *
+ *     kind, words, what is needed to make one, its words as they lie, links, [word, value] ...
+ *
+ * A link says which of its words is another value in the letter, counted from 1. A
+ * constant is no value: it lies at the same address for whoever reads the letter, since
+ * that is the same program.
+ *
+ * A large list or table is written like that only the first time. When it is seen again it
+ * becomes a sheet: the program holds it, so that nothing in it can change any more, it gets
+ * a number, and each helper keeps it by that number. One that holds other values has a
+ * letter of its own, where what is large is a sheet again. A land with a million places
+ * drawn on goes with every job, and one stroke of a brush sends a few sheets of it anew. */
+
+#if defined(__wasm__)
+#define IN_PAGE 1
+__attribute__((import_module("env"), import_name("host_aside_begin"))) int host_aside_begin(int at, int turn, const long long *words, int count, const long long *sheets, int sheet_count);
+__attribute__((import_module("env"), import_name("host_aside_forget"))) void host_aside_forget(int number);
+#else
+#define IN_PAGE 0
+#endif
+
+typedef struct { long long *words; long long count, room; } letter;
+
+static void letter_room(letter *l, long long more) {
+    if (l->count + more <= l->room) return;
+    while (l->room < l->count + more) l->room = l->room ? l->room * 2 : 256;
+    l->words = (long long *)realloc(l->words, (size_t)l->room * 8);
+    if (!l->words) heap_out_of_memory();
+}
+static void letter_add(letter *l, long long word) {
+    letter_room(l, 1);
+    l->words[l->count++] = word;
+}
+/* `bytes` of `from`, in whole words. */
+static void letter_copy(letter *l, const void *from, long long bytes) {
+    long long n = (bytes + 7) / 8;
+    letter_room(l, n);
+    if (n) l->words[l->count + n - 1] = 0;
+    memcpy(l->words + l->count, from, (size_t)bytes);
+    l->count += n;
+}
+
+/* Numbers by number: what has been looked up is found again at once. */
+typedef struct { long long *cells; long long count, mask; } number_map;
+
+static long long *map_place(const number_map *map, long long key) {
+    long long at = (long long)((unsigned long long)key * 0x9E3779B97F4A7C15ULL >> 20) & map->mask;
+    while (map->cells[at * 2] && map->cells[at * 2] != key) at = (at + 1) & map->mask;
+    return map->cells + at * 2;
+}
+/* What `key` has, or -1. */
+static long long map_get(const number_map *map, long long key) {
+    const long long *place = map->mask ? map_place(map, key) : NULL;
+    return place && place[0] ? place[1] : -1;
+}
+static void map_set(number_map *map, long long key, long long value) {
+    if (map->count * 2 >= map->mask) {
+        number_map old = *map;
+        map->mask = old.mask ? old.mask * 2 + 1 : 63;
+        map->cells = (long long *)malloc((size_t)(map->mask + 1) * 16);
+        if (!map->cells) heap_out_of_memory();
+        memset(map->cells, 0, (size_t)(map->mask + 1) * 16);
+        for (long long i = 0; old.mask && i <= old.mask; i++)
+            if (old.cells[i * 2]) memcpy(map_place(map, old.cells[i * 2]), old.cells + i * 2, 16);
+        free(old.cells);
+    }
+    long long *place = map_place(map, key);
+    if (!place[0]) map->count++;
+    place[0] = key;
+    place[1] = value;
+}
+static void map_empty(number_map *map) {
+    free(map->cells);
+    *map = (number_map){NULL, 0, 0};
+}
+
+/* The sheets: those the program has numbered, and in a helper those it has been given.
+ * `used` is the turn of the last job that had it. One that holds other values has a letter
+ * on the program's side, and `kids` are the numbers of the sheets in it. */
+#define SHEET_LEAST 1024
+#define TREE_LEAST 256
+#define SHEET_REST 64
+#define KIND_SHEET -1
+#define KIND_TREE -2
+typedef struct { long long number, value, used; letter *asked, kids; } sheet;
+typedef struct { sheet *all; long long count, room, turn; number_map by; } sheet_box;
+static ORION_TLS sheet_box sheets;
+static long long sheet_numbers = 0;
+
+static long long sheet_put(long long key, long long number, long long value) {
+    if (sheets.count == sheets.room) {
+        sheets.room = sheets.room ? sheets.room * 2 : 64;
+        sheets.all = (sheet *)realloc(sheets.all, (size_t)sheets.room * sizeof *sheets.all);
+        if (!sheets.all) heap_out_of_memory();
+    }
+    orion_hold(value);
+    map_set(&sheets.by, key, sheets.count);
+    sheets.all[sheets.count] = (sheet){number, value, sheets.turn, NULL, {NULL, 0, 0}};
+    return sheets.count++;
+}
+
+/* Lets go of those that no job has had for a while. The program finds them by where they lie,
+ * and a helper by their numbers. */
+static void sheets_tidy(long long before, int by_value) {
+    long long kept = 0;
+    number_map by_number = {NULL, 0, 0};
+    for (long long i = 0; i < sheets.count; i++) map_set(&by_number, sheets.all[i].number, i);
+    /* What lies in one that is kept is kept with it. */
+    for (int more = 1; more;) {
+        more = 0;
+        for (long long i = 0; i < sheets.count; i++)
+            for (long long k = 0; k < sheets.all[i].kids.count; k++) {
+                long long at = map_get(&by_number, sheets.all[i].kids.words[k]);
+                if (at >= 0 && sheets.all[at].used < sheets.all[i].used) sheets.all[at].used = sheets.all[i].used, more = 1;
+            }
+    }
+    map_empty(&by_number);
+    for (long long i = 0; i < sheets.count; i++) {
+        sheet one = sheets.all[i];
+        if (one.used >= before) {
+            sheets.all[kept++] = one;
+            continue;
+        }
+#if defined(__wasm__)
+        if (by_value) host_aside_forget((int)one.number);
+#endif
+        if (one.asked) free(one.asked->words);
+        free(one.asked);
+        free(one.kids.words);
+        orion_drop(one.value);
+    }
+    if (kept == sheets.count) return;
+    sheets.count = kept;
+    map_empty(&sheets.by);
+    for (long long i = 0; i < kept; i++) map_set(&sheets.by, by_value ? sheets.all[i].value : sheets.all[i].number, i);
+    if (!kept) {
+        free(sheets.all);
+        sheets = (sheet_box){NULL, 0, 0, sheets.turn, {NULL, 0, 0}};
+    }
+}
+
+static letter letter_write(long long word, int is_value, letter *sheets_in);
+
+/* Where among the sheets this value is, or -1. The first time it is only remembered that it
+ * was seen: most of what is large is made for one job. */
+static long long sheet_of(heap_head *cell) {
+    static long long seen[4096];
+    const long long *value = (const long long *)(cell + 1);
+    long long word = (long long)(uintptr_t)value, at, *before;
+    if (cell->kind == KIND_LIST) {
+        if (value[1] * shape_bytes(list_shape(value)) < (cell->holds == HOLDS_NONE ? SHEET_LEAST : TREE_LEAST)) return -1;
+    } else if (cell->kind != KIND_TABLE || value[2] * 16 < TREE_LEAST) return -1;
+    at = map_get(&sheets.by, word);
+    if (at < 0) {
+        before = &seen[(unsigned long long)word * 0x9E3779B97F4A7C15ULL >> 52];
+        if (*before != word) {
+            *before = word;
+            return -1;
+        }
+        *before = 0;
+        at = sheet_put(word, ++sheet_numbers, word);
+        if (cell->kind == KIND_TABLE || cell->holds != HOLDS_NONE) {
+            letter kids = {NULL, 0, 0}, *asked = (letter *)malloc(sizeof *asked);
+            if (!asked) heap_out_of_memory();
+            *asked = letter_write(word, 1, &kids);
+            sheets.all[at].asked = asked;
+            sheets.all[at].kids = kids;
+        }
+    }
+    sheets.all[at].used = sheets.turn;
+    return at;
+}
+
+/* The values that are in the letter so far, and by address which number each has. */
+typedef struct { heap_head **cells; long long count, room; long long *index; long long mask; letter *sheets_in; } letter_values;
+
+static long long values_place(const letter_values *all, const heap_head *cell) {
+    long long at = (long long)((unsigned long long)(uintptr_t)cell * 0x9E3779B97F4A7C15ULL >> 20) & all->mask;
+    while (all->index[at] && all->cells[all->index[at] - 1] != cell) at = (at + 1) & all->mask;
+    return at;
+}
+static long long value_number(letter_values *all, heap_head *cell) {
+    if (all->count * 2 >= all->mask) {
+        long long size = all->mask ? (all->mask + 1) * 2 : 64;
+        free(all->index);
+        all->index = (long long *)malloc((size_t)size * 8);
+        if (!all->index) heap_out_of_memory();
+        memset(all->index, 0, (size_t)size * 8);
+        all->mask = size - 1;
+        for (long long i = 0; i < all->count; i++) all->index[values_place(all, all->cells[i])] = i + 1;
+    }
+    long long at = values_place(all, cell);
+    if (all->index[at]) return all->index[at];
+    if (all->count == all->room) {
+        all->room = all->room ? all->room * 2 : 64;
+        all->cells = (heap_head **)realloc(all->cells, (size_t)all->room * sizeof *all->cells);
+        if (!all->cells) heap_out_of_memory();
+    }
+    all->cells[all->count++] = cell;
+    return all->index[at] = all->count;
+}
+
+static void link_add(letter *l, letter_values *all, long long at, long long word) {
+    heap_head *cell = value_at(word);
+    if (!cell) return;
+    letter_add(l, at);
+    letter_add(l, value_number(all, cell));
+}
+
+static void letter_value(letter *l, letter_values *all, heap_head *cell) {
+    const long long *at = (const long long *)(cell + 1);
+    /* The root of a letter is what it is about, and no sheet in it. */
+    long long links, bits, mine = all->sheets_in && cell != all->cells[0] ? sheet_of(cell) : -1;
+    if (mine >= 0) {
+        const letter *asked = sheets.all[mine].asked;
+        letter_add(all->sheets_in, sheets.all[mine].number);
+        letter_add(l, asked ? KIND_TREE : KIND_SHEET);
+        letter_add(l, sheets.all[mine].number);
+        letter_add(l, (long long)(uintptr_t)at);
+        letter_add(l, (long long)(uintptr_t)asked);
+        letter_add(l, 0);
+        return;
+    }
+    letter_add(l, cell->kind);
+    if (cell->kind == KIND_TEXT) {
+        letter_add(l, at[1]);
+        letter_copy(l, at, at[1] + 16);
+        letter_add(l, 0);
+        return;
+    }
+    if (cell->kind == KIND_LIST) {
+        long long shape = list_shape(at), n = at[1];
+        letter_add(l, n);
+        letter_add(l, shape);
+        letter_add(l, cell->holds);
+        letter_copy(l, at + 2, n * shape_bytes(shape));
+        letter_add(l, 0);
+        links = l->count;
+        if (cell->holds == HOLDS_ALL)
+            for (long long i = 0; i < n; i++) link_add(l, all, i, at[i + 2]);
+        if (cell->holds == HOLDS_APART) {
+            const long long *held = (const long long *)(uintptr_t)*list_apart(at);
+            for (long long i = 0; i < n; i++) if (held[i]) link_add(l, all, i, held[i]);
+        }
+    } else if (cell->kind == KIND_TABLE) {
+        letter_add(l, at[2]);
+        letter_add(l, at[7]);
+        letter_add(l, at[3] != 0);
+        letter_copy(l, table_entries(at), at[2] * 16);
+        letter_add(l, 0);
+        links = l->count;
+        for (long long i = 0; i < at[2] * 2; i++) if (table_holds(at, i)) link_add(l, all, i, table_entries(at)[i]);
+        if (at[5]) link_add(l, all, at[2] * 2, at[5]);
+    } else {
+        /* A record, or a function with what it took along. */
+        long long n = (long long)(cell_size(cell) - sizeof *cell) / 8;
+        bits = 1;
+        if (cell->kind == KIND_WIDE) wide_bits(cell, &bits), n -= bits;
+        if (cell->kind == KIND_FIELDS && n > 8) n = 8;
+        letter_add(l, n);
+        letter_copy(l, at, n * 8);
+        letter_add(l, 0);
+        links = l->count;
+        for (long long i = 0; i < n; i++)
+            if (cell->kind == KIND_RECORD || ((cell->kind == KIND_WIDE || i < 8) && field_holds(at, i))) link_add(l, all, i, at[i]);
+    }
+    l->words[links - 1] = (l->count - links) / 2;
+}
+
+/* `word`, which is a value if `is_value`, and all that it holds. The numbers of its sheets
+ * come in `sheets_in`, and without that it has none. */
+static letter letter_write(long long word, int is_value, letter *sheets_in) {
+    letter l = {NULL, 0, 0};
+    letter_values all = {NULL, 0, 0, NULL, 0, sheets_in};
+    heap_head *cell = is_value ? value_at(word) : NULL;
+    letter_add(&l, 0);
+    letter_add(&l, cell ? value_number(&all, cell) : word);
+    letter_add(&l, cell != NULL);
+    for (long long i = 0; i < all.count; i++) letter_value(&l, &all, all.cells[i]);
+    l.words[0] = all.count;
+    free(all.cells);
+    free(all.index);
+    return l;
+}
+
+static long long letter_read(const long long *from, letter *kids);
+
+/* A sheet as the reader has it. Natively a helper makes it from what the program holds, and in
+ * a page it has been given it before the letter. */
+static long long sheet_value(long long number, const long long *there, const letter *asked) {
+    if (!aside_here) return (long long)(uintptr_t)there;
+    long long at = map_get(&sheets.by, number);
+    if (at < 0) {
+        letter kids = {NULL, 0, 0};
+        long long value;
+        if (asked) value = letter_read(asked->words, &kids);
+        else {
+            value = (long long)(uintptr_t)orion_list_make_shaped(there[1], list_shape(there));
+            memcpy((long long *)(uintptr_t)value + 2, there + 2, (size_t)(there[1] * shape_bytes(list_shape(there))));
+        }
+        at = sheet_put(number, number, value);
+        sheets.all[at].kids = kids;
+    }
+    sheets.all[at].used = sheets.turn;
+    return sheets.all[at].value;
+}
+
+/* What the letter is about: a value nobody holds yet, or a plain word. The numbers of the
+ * sheets in it come in `kids`, if somebody asks. */
+static long long letter_read(const long long *from, letter *kids) {
+    long long count = from[0], root = from[1], is_value = from[2], *made = NULL;
+    if (!is_value) return root;
+    made = (long long *)malloc((size_t)count * 8);
+    if (!made) heap_out_of_memory();
+    /* First all of them, and then who holds whom. */
+    for (int links = 0; links < 2; links++) {
+        const long long *at = from + 3;
+        for (long long i = 0; i < count; i++) {
+            long long kind = *at++, n = *at++, shape = 0, holds = 0, words, *value = links ? (long long *)(uintptr_t)made[i] : NULL;
+            if (kind == KIND_SHEET || kind == KIND_TREE) {
+                if (!links) made[i] = sheet_value(n, (const long long *)(uintptr_t)at[0], (const letter *)(uintptr_t)at[1]);
+                if (!links && kids) letter_add(kids, n);
+                at += 3;
+                continue;
+            }
+            if (kind == KIND_LIST || kind == KIND_TABLE) shape = *at++, holds = *at++;
+            if (kind == KIND_TEXT) words = (n + 16 + 7) / 8;
+            else if (kind == KIND_LIST) words = (n * shape_bytes(shape) + 7) / 8;
+            else words = kind == KIND_TABLE ? n * 2 : n;
+            if (!links) {
+                if (kind == KIND_TEXT) {
+                    value = (long long *)orion_text_alloc(n);
+                    memcpy((char *)value - 16, at, (size_t)n + 16);
+                } else if (kind == KIND_LIST) {
+                    value = (long long *)orion_list_make_shaped(n, shape);
+                    memcpy(value + 2, at, (size_t)(n * shape_bytes(shape)));
+                    if (holds == HOLDS_ALL) head_of(value)->holds = HOLDS_ALL;
+                } else if (kind == KIND_TABLE) {
+                    value = (long long *)orion_table_new(n);
+                    memcpy(table_entries(value), at, (size_t)n * 16);
+                    value[2] = n;
+                    value[7] = shape;
+                } else {
+                    value = (long long *)orion_new(n * 8, kind == KIND_WIDE ? KIND_FIELDS : kind);
+                    memcpy(value, at, (size_t)n * 8);
+                }
+                made[i] = (long long)(uintptr_t)value;
+                at += words;
+                at += 1 + *at * 2;
+                continue;
+            }
+            at += words;
+            for (long long k = *at++; k > 0; k--, at += 2) {
+                long long place = at[0], word = made[at[1] - 1];
+                if (kind == KIND_LIST) value[place + 2] = word;
+                else if (kind == KIND_TABLE && place < n * 2) table_entries(value)[place] = word;
+                else if (kind == KIND_TABLE) value[5] = word;
+                else value[place] = word;
+                if (kind == KIND_LIST && holds == HOLDS_ALL) orion_hold(word);
+                else if (kind == KIND_LIST) orion_keep_word_at(value, place, word);
+                else if (kind == KIND_TABLE && place < n * 2) table_keep(value, place, word, 1);
+                else if (kind == KIND_TABLE || kind == KIND_RECORD) orion_hold(word);
+                else orion_keep_field(value, place, word);
+            }
+        }
+    }
+    /* A table finds its keys by what they say, so they have to be there. */
+    const long long *at = from + 3;
+    for (long long i = 0; i < count; i++) {
+        long long kind = *at++, n = *at++, words = n;
+        if (kind == KIND_TEXT) words = (n + 16 + 7) / 8;
+        else if (kind == KIND_SHEET || kind == KIND_TREE) words = 2;
+        else if (kind == KIND_LIST) words = (n * shape_bytes(at[0]) + 7) / 8, at += 2;
+        else if (kind == KIND_TABLE) {
+            if (at[1]) table_index((long long *)(uintptr_t)made[i]);
+            words = n * 2, at += 2;
+        }
+        at += words;
+        at += 1 + *at * 2;
+    }
+    root = made[root - 1];
+    free(made);
+    return root;
+}
+
+/* ---- Jobs ----
+ * A job is a function that puts its answer in the slot ASIDE_ANSWER. */
+static struct { long long hash, size; char bytes[16]; } aside_key = {0, 12, "aside:answer"};
+#define ASIDE_ANSWER (aside_key.bytes)
+
+/* Does the job in the letter, and answers with a letter: what lay in the slot, and
+ * after it of which kind it was. */
+static letter job_do(const long long *asked) {
+    if (aside_here) {
+        sheets.turn++;
+        if (!IN_PAGE && sheets.turn % SHEET_REST == 0) sheets_tidy(sheets.turn - SHEET_REST, 0);
+    }
+    long long work = letter_read(asked, NULL);
+    orion_hold(work);
+    orion_call_turn((void *)(uintptr_t)work, 0);
+    orion_drop(work);
+    slot_seen seen = slot_find(ASIDE_ANSWER);
+    letter answer = letter_write(seen.word, seen.at >= 0 && slot_kinds[seen.at] & SLOT_HELD, NULL);
+    letter_add(&answer, seen.kind);
+    orion_slot_store(ASIDE_ANSWER, 0, SLOT_WHOLE);
+    return answer;
+}
+
+/* The answer goes in the program's own slot. */
+static void job_take(const letter *answer) {
+    orion_slot_store(ASIDE_ANSWER, letter_read(answer->words, NULL), answer->words[answer->count - 1]);
+}
+
+enum { JOB_NONE, JOB_ASKED, JOB_BEGUN, JOB_DONE };
+typedef struct { letter asked, answer; int state; long long turn; } job;
+static job *jobs = NULL;
+static long long jobs_room = 0, jobs_turn = 0;
+
+static long long job_slot(void) {
+    long long at = 0;
+    while (at < jobs_room && jobs[at].state != JOB_NONE) at++;
+    if (at == jobs_room) {
+        jobs_room = jobs_room ? jobs_room * 2 : 16;
+        jobs = (job *)realloc(jobs, (size_t)jobs_room * sizeof *jobs);
+        if (!jobs) heap_out_of_memory();
+        memset(jobs + at, 0, (size_t)(jobs_room - at) * sizeof *jobs);
+    }
+    jobs[at].state = JOB_ASKED;
+    jobs[at].turn = jobs_turn++;
+    return at;
+}
+
+/* The one that has waited longest, or -1. */
+static long long job_next(void) {
+    long long found = -1;
+    for (long long i = 0; i < jobs_room; i++)
+        if (jobs[i].state == JOB_ASKED && (found < 0 || jobs[i].turn < jobs[found].turn)) found = i;
+    return found;
+}
+
+#if defined(__wasm__)
+/* In a page a worker does it, with the same program and a memory of its own. */
+#define aside_threads() 0
+#else
+#define ASIDE_MOST 4
+static thread_lock aside_lock = THREAD_LOCK_NEW;
+static thread_signal aside_asked = THREAD_SIGNAL_NEW, aside_done = THREAD_SIGNAL_NEW;
+static int aside_helpers = -1, aside_closing = 0;
+
+static void aside_main(void) {
+    static heap_part parts[ASIDE_MOST];
+    static int taken = 0;
+    orion_stack_guard();
+    aside_here = par_inside = 1;
+    lock_take(&aside_lock);
+    heap_part *mine = &parts[taken++];
+    for (int c = 0; c < HEAP_CLASSES; c++) mine->open[c] = &heap_shut;
+    heap_own = mine;
+    for (;;) {
+        long long at = job_next();
+        if (at < 0) {
+            if (aside_closing) break;
+            signal_wait(&aside_asked, &aside_lock);
+            continue;
+        }
+        jobs[at].state = JOB_BEGUN;
+        letter asked = jobs[at].asked;
+        lock_give(&aside_lock);
+        letter answer = job_do(asked.words);
+        free(asked.words);
+        lock_take(&aside_lock);
+        jobs[at].answer = answer;
+        jobs[at].state = JOB_DONE;
+        signal_send(&aside_done);
+    }
+    sheets.turn++;
+    sheets_tidy(sheets.turn, 0);
+    slots_let_go();
+    heap_tidy(&heap_waiting, 0x7fffffffffffffffLL);
+    aside_helpers--;
+    signal_send(&aside_done);
+    lock_give(&aside_lock);
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI aside_entry(LPVOID none) { (void)none; aside_main(); return 0; }
+#else
+static void *aside_entry(void *none) { aside_main(); return none; }
+#endif
+
+/* How many helpers there are, after the first job. One core is left to the program. */
+static int aside_threads(void) {
+    if (aside_helpers < 0) {
+        long long want = core_count() - 1;
+        aside_helpers = 0;
+        if (want < 1) want = 1;
+        if (want > ASIDE_MOST) want = ASIDE_MOST;
+        heap_parts = 1;
+        while (!orion_trail_seq && aside_helpers < want && thread_start(aside_entry)) aside_helpers++;
+    }
+    return aside_helpers;
+}
+#endif
+
+/* How many jobs can be done at the same time while the program goes on. 0 where it has to do
+ * them itself. */
+long long aside_most(void) {
+#if defined(__wasm__)
+    return host_aside_begin(-1, 0, NULL, 0, NULL, 0);
+#else
+    return aside_here ? 0 : aside_threads();
+#endif
+}
+
+/* The turn of the oldest job that somebody may still read the letter of. */
+static long long jobs_oldest(void) {
+    long long oldest = jobs_turn;
+    for (long long i = 0; i < jobs_room; i++)
+        if ((jobs[i].state == JOB_ASKED || jobs[i].state == JOB_BEGUN) && jobs[i].turn < oldest) oldest = jobs[i].turn;
+    return oldest;
+}
+
+/* The letter of a job, on the program's side, and the numbers of the sheets in it. */
+static letter job_letter(void *work, letter *sheets_in) {
+    sheets.turn = jobs_turn;
+    if (jobs_turn % SHEET_REST == 0 && sheets.count) {
+#if !defined(__wasm__)
+        lock_take(&aside_lock);
+#endif
+        long long before = jobs_oldest();
+#if !defined(__wasm__)
+        lock_give(&aside_lock);
+#endif
+        sheets_tidy(before < jobs_turn - SHEET_REST ? before : jobs_turn - SHEET_REST, 1);
+    }
+    return letter_write((long long)(uintptr_t)work, 1, sheets_in);
+}
+
+/* Begins the job `work`, and answers with its number. */
+long long aside_begin(void *work) {
+#if defined(__wasm__)
+    letter had = {NULL, 0, 0}, asked = job_letter(work, &had);
+    long long at = job_slot();
+    jobs[at].asked = asked;
+    if (host_aside_begin((int)at, (int)jobs[at].turn, asked.words, (int)asked.count, had.words, (int)had.count)) jobs[at].state = JOB_BEGUN;
+    free(had.words);
+#else
+    if (aside_here) return -1;
+    int helpers = aside_threads();
+    letter had = {NULL, 0, 0}, asked = job_letter(work, &had);
+    free(had.words);
+    lock_take(&aside_lock);
+    long long at = job_slot();
+    jobs[at].asked = asked;
+    if (helpers) signal_send(&aside_asked);
+    lock_give(&aside_lock);
+#endif
+    return at;
+}
+
+static void job_do_here(long long at) {
+    jobs[at].answer = job_do(jobs[at].asked.words);
+    free(jobs[at].asked.words);
+    jobs[at].asked.words = NULL;
+    jobs[at].state = JOB_DONE;
+}
+
+/* Is the job done? Without helpers it is done here, when somebody asks. */
+long long aside_is_done(long long at) {
+#if !defined(__wasm__)
+    if (aside_threads()) {
+        lock_take(&aside_lock);
+        int state = jobs[at].state;
+        lock_give(&aside_lock);
+        return state == JOB_DONE;
+    }
+#endif
+    if (jobs[at].state == JOB_ASKED) job_do_here(at);
+    return jobs[at].state == JOB_DONE;
+}
+
+/* After this the job is done. Answers with a number, as all that Orion calls does. */
+long long aside_finish(long long at) {
+#if !defined(__wasm__)
+    if (aside_threads()) {
+        lock_take(&aside_lock);
+        while (jobs[at].state != JOB_DONE) signal_wait(&aside_done, &aside_lock);
+        lock_give(&aside_lock);
+        return at;
+    }
+#endif
+    if (jobs[at].state != JOB_DONE) job_do_here(at);
+    return at;
+}
+
+/* Puts the answer of a job that is done in the slot. */
+long long aside_take(long long at) {
+#if !defined(__wasm__)
+    lock_take(&aside_lock);
+#endif
+    letter answer = jobs[at].answer;
+    memset(&jobs[at], 0, sizeof jobs[at]);
+#if !defined(__wasm__)
+    lock_give(&aside_lock);
+#endif
+    job_take(&answer);
+    free(answer.words);
+    return at;
+}
+
+#if defined(__wasm__)
+/* What the page calls: room for the words of a letter, a job done in a worker, which
+ * answers with where its letter lies (its length comes first), and an answer that came. */
+long long *aside_room(int count) { return (long long *)malloc((size_t)count * 8); }
+/* A sheet for a worker that has not got it: length and shape, or -1 if it comes as a letter,
+ * how many words and where, and how many sheets there are in it and where their numbers are. */
+const long long *aside_sheet(int number) {
+    static long long told[6];
+    for (long long i = sheets.count - 1; i >= 0; i--) {
+        const sheet *one = &sheets.all[i];
+        const long long *list = (const long long *)(uintptr_t)one->value;
+        if (one->number != number) continue;
+        told[0] = one->asked ? -1 : list[1];
+        told[1] = one->asked ? 0 : list_shape(list);
+        told[2] = one->asked ? one->asked->count : (list[1] * shape_bytes(told[1]) + 7) / 8;
+        told[3] = (long long)(uintptr_t)(one->asked ? one->asked->words : list + 2);
+        told[4] = one->kids.count;
+        told[5] = (long long)(uintptr_t)one->kids.words;
+        return told;
+    }
+    return NULL;
+}
+/* In a worker: a sheet comes, before the letter that has it, and goes when it is not used. */
+void aside_sheet_came(int number, long long *words, int length, int shape) {
+    long long value;
+    aside_here = 1;
+    if (length < 0) value = letter_read(words, NULL);
+    else {
+        value = (long long)(uintptr_t)orion_list_make_shaped(length, shape);
+        memcpy((long long *)(uintptr_t)value + 2, words, (size_t)(length * shape_bytes(shape)));
+    }
+    free(words);
+    sheet_put(number, number, value);
+}
+void aside_forget(int number) {
+    long long at = map_get(&sheets.by, number);
+    if (at < 0) return;
+    for (long long i = 0; i < sheets.count; i++) sheets.all[i].used = i != at;
+    sheets_tidy(1, 0);
+}
+long long *aside_work(long long *asked) {
+    aside_here = 1;
+    letter answer = job_do(asked);
+    free(asked);
+    letter_room(&answer, 1);
+    for (long long i = answer.count; i > 0; i--) answer.words[i] = answer.words[i - 1];
+    answer.words[0] = answer.count;
+    return answer.words;
+}
+void aside_free(void *words) { free(words); }
+/* The worker did not manage it: it is done here, when somebody asks. */
+void aside_lost(int at, int turn) {
+    if (at < jobs_room && jobs[at].state == JOB_BEGUN && jobs[at].turn == turn) jobs[at].state = JOB_ASKED;
+}
+void aside_came(int at, int turn, long long *words, int count) {
+    /* It may have been done here meanwhile. */
+    if (at >= jobs_room || jobs[at].state != JOB_BEGUN || jobs[at].turn != turn) {
+        free(words);
+        return;
+    }
+    free(jobs[at].asked.words);
+    jobs[at].answer = (letter){words, count, count};
+    jobs[at].state = JOB_DONE;
+}
+#else
+/* The program is over: what the helpers hold is let go of, and jobs nobody asked about too. */
+static void aside_end(void) {
+    if (aside_helpers > 0) {
+        lock_take(&aside_lock);
+        aside_closing = 1;
+        while (aside_helpers) {
+            signal_send(&aside_asked);
+            signal_wait(&aside_done, &aside_lock);
+        }
+        lock_give(&aside_lock);
+    }
+}
+#endif
