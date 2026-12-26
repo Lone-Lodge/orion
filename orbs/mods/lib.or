@@ -1,0 +1,494 @@
+# mods - what somebody else adds to a game: a folder or a .zip beside it.
+#
+#   mods_of  take_given  bring_mod                find them, and take what is dropped on a page
+#   mod_text  mod_file  mod_files                 the game's own files with the mods on them
+#   mod_order  switch_mod  move_mod  remove_mod   what the player decides
+#   mod_title  mod_about                          what a mod says of itself
+#   mod_notes  spoken_note                        what is broken, and what does not agree
+#
+#   edit mods = mods_of("Magic")
+#   rules = mod_text(edit mods, "magic.rules", embed "magic.rules", (t: text) -> text: err_msg(read_book(t)))
+#
+# A mod holds files and nothing that runs. A game asks for a file by its name in the mod, and
+# that name is looked up in a list, never on the disk. See README.md.
+
+use ship (ShipFile, zip_of, read_zip, leads_out)
+use option (unwrap_or)
+
+# What `mod.config` says. All of it can be left out. `titles` and `abouts` are for other
+# languages, by their tag: "sv".
+public type ModFacts: name: maybe text, title: maybe text, about: maybe text, by: maybe text, version: maybe text, after: maybe list of text, needs: maybe list of text, titles: maybe table of text, abouts: maybe table of text
+
+# `why` says what is wrong with one that cannot be used. `folder` is "" for one that was given,
+# and then `files` has the bytes. For a folder it has the path as it is written there.
+public type Mod: name: text, facts: ModFacts, on: truth, why: text, folder: text, files: table of text
+
+# `clash`: two mods say the same thing differently, and `mod` is the one that holds.
+public type ModFault: broken, clash, missing, unkept
+public type ModNote: fault: ModFault, mod: text, other: text, file: text, where: text, why: text
+
+public type Mods: game: text, all: list of Mod, order: list of number, about_order: list of ModNote, about_files: list of ModNote
+
+type ModChoices: order: list of text, off: list of text
+
+largest_mod = 256000000
+largest_text = 4000000
+
+no_facts = ModFacts{name: none, title: none, about: none, by: none, version: none, after: none, needs: none, titles: none, abouts: none}
+
+# --- To find them ---
+
+# Every folder and .zip in the folder `mods` beside the program, and what was given to the
+# game before, in the order and with the switches the player left them.
+# no example: looks on the disk - proven by test_a_folder_beside_the_game
+public define mods_of(game: text) -> Mods uses files:
+    edit out = Mods{game: game, all: [], order: [], about_order: [], about_files: []}
+    folder = folder_beside("mods")
+    if folder is not "":
+        edit inside: table of table of text = {}
+        loop path in files_in(folder):
+            cut = split(path, "/")
+            if length(cut) is 1:
+                if ends_with(lower(path), ".zip"): put_mod(edit out, mod_from_zip(path, if file_bytes(place_of(folder, path)) > largest_mod then "" else file_read(place_of(folder, path))))
+            else:
+                edit files = get_or(inside, cut[0], {})
+                name = join(part(cut, 1, length(cut)), "/")
+                files = set(files, lower(name), name)
+                inside = set(inside, cut[0], files)
+        loop name in inside: put_mod(edit out, mod_from(name, place_of(folder, name), inside[name]))
+    no_files: table of text = {}
+    loop kept in saved_games(given_place(game)):
+        choose load_game(kept, no_files, []):
+            ok(files) then put_mod(edit out, mod_from(split(kept, "/")[1], "", files))
+            error(why) then put_mod(edit out, Mod{name: split(kept, "/")[1], facts: no_facts, on: true, why: why, folder: "", files: {}})
+    choose load_game(choices_place(game), ModChoices{order: [], off: []}, []):
+        ok(chosen) then put_choices(edit out, chosen)
+        error(_why) then settle(edit out)
+    out
+
+define place_of(folder: text, path: text) -> text: "{folder}/{path}"
+define given_place(game: text) -> text: "{game} mods"
+define choices_place(game: text) -> text: "{game} mod choices/now"
+
+define put_choices(edit mods: Mods, chosen: ModChoices):
+    edit first: list of Mod = []
+    loop name in chosen.order:
+        i = place_named(mods, name)
+        if i >= 0: first = append(first, mods.all[i])
+    loop m in mods.all:
+        if not has(chosen.order, m.name): first = append(first, m)
+    mods.all = loop m in first: collect Mod{..m, on: not has(chosen.off, m.name)}
+    settle(edit mods)
+
+# --- One mod ---
+
+# From the files in it, by their paths in small letters.
+define mod_from(called: text, folder: text, files: table of text) -> Mod:
+    edit out = Mod{name: lower(called), facts: no_facts, on: true, why: "", folder: folder, files: files}
+    if not has(files, "mod.config"):
+        out.why = "there is no mod.config in it"
+        return out
+    choose laid_over("", "mod.config", bytes_in(out, "mod.config")) as result ModFacts:
+        error(why) then
+            out.why = why
+        ok(facts) then
+            out.facts = facts
+            out.name = lower(unwrap_or(facts.name, called))
+    out
+
+define mod_from_zip(path: text, bytes: text) -> Mod:
+    name = part(path, 0, length(path) - 4)
+    choose read_zip(bytes, largest_mod):
+        ok(files) then mod_from(name, "", out_of_its_folder(files))
+        error(why) then Mod{name: lower(name), facts: no_facts, on: true, why: why, folder: "", files: {}}
+
+# Paths in small letters, and without the folder that all of it was packed in.
+define out_of_its_folder(files: table of text) -> table of text:
+    edit front = ""
+    if not has(files, "mod.config"):
+        loop path in files:
+            cut = split(path, "/")
+            if length(cut) is 2 and lower(cut[1]) is "mod.config": front = "{cut[0]}/"
+    edit out: table of text = {}
+    loop path in files:
+        if starts_with(path, front): out = set(out, lower(part(path, length(front), length(path))), files[path])
+    out
+
+define put_mod(edit mods: Mods, m: Mod):
+    edit fresh = m
+    if place_named(mods, m.name) >= 0:
+        edit n = 2
+        loop:
+            if place_named(mods, "{m.name} {n}") < 0: break
+            n += 1
+        fresh.name = "{m.name} {n}"
+        if fresh.why is "": fresh.why = "there is another mod called `{m.name}`"
+    mods.all = append(mods.all, fresh)
+
+define place_named(mods: Mods, name: text) -> number:
+    loop i, m in mods.all:
+        if m.name is name: return i
+    -1
+
+# A file in it by its path in small letters, or "".
+define bytes_in(m: Mod, path: text) -> text uses files:
+    if not has(m.files, path): return ""
+    if m.folder is "": return m.files[path]
+    place = place_of(m.folder, m.files[path])
+    if file_bytes(place) > largest_mod then "" else file_read(place)
+
+# --- What is given while the game goes on ---
+
+# Takes the files that were dropped on the page, a .zip or a folder. True when there is
+# something new, and the game should read its files again.
+# no example: a window gets none - proven by tests/screen/window.or
+public define take_given(edit mods: Mods) -> truth uses files:
+    given = given_files()
+    if length(given) is 0: return false
+    edit loose: table of table of text = {}
+    loop f in given:
+        cut = split(f.path, "/")
+        name = cut[length(cut) - 1]
+        if ends_with(lower(f.path), ".zip"):
+            bring(edit mods, mod_from_zip(name, f.bytes))
+        else:
+            # Files without a folder are one mod together.
+            front = if length(cut) > 1 then cut[0] else "own"
+            edit files = get_or(loose, front, {})
+            files = set(files, if length(cut) > 1 then f.path else "own/{f.path}", f.bytes)
+            loose = set(loose, front, files)
+    loop front in loose: bring_mod(edit mods, front, loose[front])
+    true
+
+# Puts in a mod from its files, by their paths. One that was given before with the same name is
+# replaced. It is kept for the next time the game is started.
+# no example: changes what it is given - proven by test_what_the_player_decides_is_kept
+public define bring_mod(edit mods: Mods, name: text, files: table of text) uses files:
+    loop path in files:
+        if leads_out(path):
+            bring(edit mods, Mod{name: lower(name), facts: no_facts, on: true, why: "`{path}` leads out of the folder", folder: "", files: {}})
+            return
+    bring(edit mods, mod_from(name, "", out_of_its_folder(files)))
+
+define bring(edit mods: Mods, m: Mod):
+    at = place_named(mods, m.name)
+    if at >= 0 and mods.all[at].folder is "":
+        mods.all[at] = m
+    else:
+        put_mod(edit mods, m)
+    settle(edit mods)
+    name = if at >= 0 then m.name else mods.all[length(mods.all) - 1].name
+    choose save_game("{given_place(mods.game)}/{name}", m.files):
+        ok(_done) then keep_choices(edit mods)
+        error(why) then
+            mods.about_order = append(mods.about_order, note(ModFault.unkept, name, "", "", "", why))
+
+# --- What the player decides ---
+
+# The names of the mods that are in use, the first first. What comes last holds.
+public define mod_order(mods: Mods) -> list of text:
+    example mod_order(mods_of("Orion example")) is []
+    loop i in mods.order: collect mods.all[i].name
+
+# no example: changes what it is given - proven by test_what_the_player_decides_is_kept
+public define switch_mod(edit mods: Mods, name: text, on: truth) uses files:
+    i = place_named(mods, name)
+    if i < 0: return
+    edit m = mods.all[i]
+    m.on = on
+    mods.all[i] = m
+    settle(edit mods)
+    keep_choices(edit mods)
+
+# Moves it `steps` places down, or up if they are below 0.
+# no example: changes what it is given - proven by test_what_the_player_decides_is_kept
+public define move_mod(edit mods: Mods, name: text, steps: number) uses files:
+    i = place_named(mods, name)
+    if i < 0: return
+    to = max(0, min(length(mods.all) - 1, i + steps))
+    m = mods.all[i]
+    rest = part(mods.all, 0, i) + part(mods.all, i + 1, length(mods.all))
+    mods.all = append(part(rest, 0, to), m) + part(rest, to, length(rest))
+    settle(edit mods)
+    keep_choices(edit mods)
+
+# Takes away one that was given to the game. A folder beside it is the player's to remove.
+# no example: changes what it is given - proven by test_what_the_player_decides_is_kept
+public define remove_mod(edit mods: Mods, name: text) uses files:
+    i = place_named(mods, name)
+    if i < 0: return
+    if mods.all[i].folder is not "": return
+    mods.all = part(mods.all, 0, i) + part(mods.all, i + 1, length(mods.all))
+    remove_saved_game("{given_place(mods.game)}/{name}")
+    settle(edit mods)
+    keep_choices(edit mods)
+
+define keep_choices(edit mods: Mods):
+    off = loop m in mods.all where not m.on: collect m.name
+    choose save_game(choices_place(mods.game), ModChoices{order: (loop m in mods.all: collect m.name), off: off}):
+        ok(_done) then return
+        error(why) then
+            mods.about_order = append(mods.about_order, note(ModFault.unkept, "", "", "", "", why))
+
+# What it is called, in the language with that tag if it has it, and in one line what it does.
+public define mod_title(m: Mod, language: text = "") -> text:
+    example mod_title(Mod{name: "snow", facts: ModFacts{name: none, title: some("Snow"), about: none, by: none, version: none, after: none, needs: none, titles: some({"sv": "Snö"}), abouts: none}, on: true, why: "", folder: "", files: {}}, "sv") is "Snö"
+    in_language(m.facts.titles, language, unwrap_or(m.facts.title, m.name))
+
+public define mod_about(m: Mod, language: text = "") -> text:
+    example mod_about(Mod{name: "snow", facts: ModFacts{name: none, title: none, about: none, by: none, version: none, after: none, needs: none, titles: none, abouts: none}, on: true, why: "", folder: "", files: {}}) is ""
+    in_language(m.facts.abouts, language, unwrap_or(m.facts.about, ""))
+
+define in_language(said: maybe table of text, language: text, usual: text) -> text:
+    choose said:
+        some(all) then get_or(all, language, usual)
+        none then usual
+
+# --- The order ---
+
+define names_in(said: maybe list of text) -> list of text:
+    choose said:
+        some(names) then loop name in names: collect lower(name)
+        none then []
+
+# Who is in use and in which order: as the player has them, but each one after those it asks for.
+define settle(edit mods: Mods):
+    mods.about_order = []
+    edit used = loop m in mods.all: collect m.on and m.why is ""
+    loop m in mods.all where m.why is not "": mods.about_order = append(mods.about_order, note(ModFault.broken, m.name, "", "", "", m.why))
+    loop:
+        edit is_calm = true
+        loop i, m in mods.all where used[i]:
+            loop name in names_in(m.facts.needs):
+                at = place_named(mods, name)
+                if at >= 0:
+                    if used[at]: continue
+                if used[i]: mods.about_order = append(mods.about_order, note(ModFault.missing, m.name, name, "", "", if at < 0 then "it is not here" else if mods.all[at].why is "" then "it is not in use" else "it is broken"))
+                used[i] = false
+                is_calm = false
+        if is_calm: break
+    mods.order = []
+    loop:
+        edit next = -1
+        edit stuck = -1
+        loop i, m in mods.all where used[i] and not has(mods.order, i):
+            if stuck < 0: stuck = i
+            edit waits = false
+            loop name in names_in(m.facts.after) + names_in(m.facts.needs):
+                at = place_named(mods, name)
+                if at >= 0:
+                    if used[at] and not has(mods.order, at): waits = true
+            if next < 0 and not waits: next = i
+        if stuck < 0: break
+        if next < 0:
+            next = stuck
+            mods.about_order = append(mods.about_order, note(ModFault.clash, mods.all[next].name, "", "", "", "it wants to come after a mod that wants to come after it"))
+        mods.order = append(mods.order, next)
+
+# --- The game's files with the mods on them ---
+
+# A text of the game's own, read by `config`, with what each mod says in a file of the same
+# name. `faults` tells what is wrong with a text, or "": what a mod says that the game cannot use is
+# left out, and told in `mod_notes`.
+# no example: needs a mod - proven by test_the_last_one_holds
+public define mod_text(edit mods: Mods, path: text, own: text, faults: function(text) -> text) -> text uses files:
+    begin_file(edit mods, path)
+    edit out = own
+    # Who said each thing last, and all that is said inside of what is said.
+    edit who: table of number = {}
+    edit value: table of text = {}
+    edit around: table of number = {}
+    loop i in mods.order where has(mods.all[i].files, lower(path)):
+        m = mods.all[i]
+        top = bytes_in(m, lower(path))
+        lines = config_lines(top)
+        choose lines:
+            error(why) then put_note(edit mods, note(ModFault.broken, m.name, "", path, "", why))
+            ok(all) then
+                laid = laid_over(out, "{m.name}/{path}", top)
+                why = if bytes_count(top) > largest_text then "it is larger than {largest_text // 1000000} MB" else faults(laid)
+                if why is not "":
+                    put_note(edit mods, note(ModFault.broken, m.name, "", path, "", why))
+                    continue
+                out = laid
+                loop line in all:
+                    edit other = -1
+                    if has(who, line.where):
+                        if value[line.where] is not line.value: other = who[line.where]
+                    else if has(around, line.where): other = around[line.where]
+                    loop over in parts_above(line.where):
+                        if has(who, over): other = who[over]
+                    if other >= 0 and other is not i: put_clash(edit mods, i, other, path, line.where)
+                loop line in all:
+                    who = set(who, line.where, i)
+                    value = set(value, line.where, line.value)
+                    loop over in parts_above(line.where): around = set(around, over, i)
+    out
+
+# A whole file, such as a picture, a sound or a model: the one from the last mod that has it and
+# that the game can read, or the game's own.
+# no example: needs a mod - proven by test_the_last_one_holds
+public define mod_file(edit mods: Mods, path: text, own: text, faults: function(text) -> text) -> text uses files:
+    begin_file(edit mods, path)
+    edit out = own
+    edit holds = -1
+    loop back in 0 until length(mods.order):
+        i = mods.order[length(mods.order) - 1 - back]
+        m = mods.all[i]
+        if not has(m.files, lower(path)): continue
+        if holds >= 0:
+            put_clash(edit mods, holds, i, path, "")
+            continue
+        bytes = bytes_in(m, lower(path))
+        why = faults(bytes)
+        if why is not "":
+            put_note(edit mods, note(ModFault.broken, m.name, "", path, "", why))
+            continue
+        out = bytes
+        holds = i
+    out
+
+public type ModFile: mod: text, path: text, bytes: text
+
+# Everything the mods have in a folder, "levels/": what there is more of, such as levels, songs
+# and languages. In the order of the mods. The game sees to it that each can be read.
+# no example: needs a mod - proven by test_the_last_one_holds
+public define mod_files(mods: Mods, folder: text) -> list of ModFile uses files:
+    edit out: list of ModFile = []
+    loop i in mods.order:
+        m = mods.all[i]
+        loop path in sorted(map_keys(m.files), order_of{less: (a: text, b: text) -> truth: a < b}):
+            if starts_with(path, lower(folder)): out = append(out, ModFile{mod: m.name, path: path, bytes: bytes_in(m, path)})
+    out
+
+define parts_above(where: text) -> list of text:
+    edit out: list of text = []
+    loop i in 0 until bytes_count(where):
+        if byte_at(where, i) is 46: out = append(out, text_of(bytes_part(where, 0, i)))
+    out
+
+# --- What is told ---
+
+define note(fault: ModFault, mod: text, other: text, file: text, where: text, why: text) -> ModNote:
+    ModNote{fault: fault, mod: mod, other: other, file: file, where: where, why: why}
+
+define begin_file(edit mods: Mods, path: text):
+    mods.about_files = loop n in mods.about_files where n.file is not path: collect n
+
+define put_note(edit mods: Mods, n: ModNote): mods.about_files = append(mods.about_files, n)
+
+# One that asked to come after another knows of it, so then it is no clash.
+define put_clash(edit mods: Mods, holds: number, other: number, path: text, where: text):
+    m = mods.all[holds]
+    if has(names_in(m.facts.after) + names_in(m.facts.needs), mods.all[other].name): return
+    put_note(edit mods, note(ModFault.clash, m.name, mods.all[other].name, path, where, ""))
+
+# All that is wrong, about the mods first and then about the files the game has asked for.
+public define mod_notes(mods: Mods) -> list of ModNote:
+    example mod_notes(mods_of("Orion example")) is []
+    mods.about_order + mods.about_files
+
+# A note as one line. A game that speaks another language makes its own from the parts.
+public define spoken_note(n: ModNote) -> text:
+    example spoken_note(ModNote{fault: ModFault.missing, mod: "snow", other: "winter", file: "", where: "", why: "it is not here"}) is "snow is not used: it needs `winter`, and it is not here"
+    if n.fault is ModFault.broken: return if n.file is "" then "{n.mod} is not used: {n.why}" else "{n.file} from {n.mod} is left out: {n.why}"
+    if n.fault is ModFault.missing: return "{n.mod} is not used: it needs `{n.other}`, and {n.why}"
+    if n.fault is ModFault.unkept: return "{if n.mod is "" then "the choice of mods" else n.mod} is gone the next time: {n.why}"
+    if n.other is "": return "{n.mod}: {n.why}"
+    "{n.mod} and {n.other} both have {if n.where is "" then n.file else "`{n.where}` in {n.file}"}; {n.mod} comes last and holds"
+
+# --- Tests ---
+
+type ModShow: title: maybe text, speed: maybe f32, light: maybe ModLight, words: maybe table of text
+type ModLight: reach: f32, warm: f32
+
+define show_faults(source: text) -> text: err_msg(source as result ModShow)
+
+define show_of(source: text) -> ModShow:
+    choose source as result ModShow:
+        ok(show) then show
+        error(why) then
+            require why is ""
+            ModShow{title: none, speed: none, light: none, words: none}
+
+own_show = "title = \"Glade\"\nspeed = 1\nlight:\n    reach = 5\n    warm = 1\nwords = \{\"play\": \"Play\", \"quit\": \"Quit\"\}\n"
+
+define no_mods(game: text) -> Mods:
+    loop kept in saved_games(given_place(game)): remove_saved_game(kept)
+    remove_saved_game(choices_place(game))
+    mods_of(game)
+
+define spoken_notes(mods: Mods) -> list of text: loop n in mod_notes(mods): collect spoken_note(n)
+
+define test_the_last_one_holds():
+    edit mods = no_mods("Orion mods test 1")
+    bring_mod(edit mods, "Snow", {"mod.config": "", "show.config": "speed = 2\nlight.reach = 9\nwords = \{\"play\": \"Ski\"\}", "Sounds/Step.wav": "crunch", "levels/a": "1"})
+    bring_mod(edit mods, "calm", {"mod.config": "title = \"Calm\"", "show.config": "speed = 0.5\nlight:\n    warm = 0\nwords = \{\"quit\": \"Rest\"\}", "sounds/step.wav": "hush", "levels/b": "2"})
+    show = show_of(mod_text(edit mods, "show.config", own_show, show_faults))
+    require show is ModShow{title: some("Glade"), speed: some(0.5), light: some(ModLight{reach: 9, warm: 0}), words: some({"play": "Ski", "quit": "Rest"})}
+    require mod_file(edit mods, "sounds/step.wav", "tap", (_b: text) -> text: "") is "hush"
+    require spoken_notes(mods) is ["calm and snow both have `speed` in show.config; calm comes last and holds", "calm and snow both have sounds/step.wav; calm comes last and holds"]
+    require (loop f in mod_files(mods, "levels/"): collect "{f.mod} {f.path} {f.bytes}") is ["snow levels/a 1", "calm levels/b 2"]
+    move_mod(edit mods, "calm", -1)
+    require show_of(mod_text(edit mods, "show.config", own_show, show_faults)).speed is some(2)
+    # One that asks to come after another knows what it does.
+    bring_mod(edit mods, "calm", {"mod.config": "after = [\"Snow\"]", "show.config": "speed = 0.5"})
+    require mod_order(mods) is ["snow", "calm"]
+    require show_of(mod_text(edit mods, "show.config", own_show, show_faults)).speed is some(0.5)
+    require mod_file(edit mods, "sounds/step.wav", "tap", (_b: text) -> text: "") is "crunch" and spoken_notes(mods) is []
+
+define test_a_broken_one_is_left_out_and_told():
+    edit mods = no_mods("Orion mods test 2")
+    bring_mod(edit mods, "a", {"mod.config": "", "show.config": "speed = 2"})
+    bring_mod(edit mods, "b", {"mod.config": "", "show.config": "title = \"B\"\nspede = 3", "step.wav": "bad"})
+    bring_mod(edit mods, "c", {"mod.config": "titel = \"C\""})
+    bring_mod(edit mods, "d", {"show.config": "speed = 9"})
+    bring_mod(edit mods, "e", {"mod.config": "", "../e": "speed = 9"})
+    bring_mod(edit mods, "f", {"mod.config": "needs = [\"c\"]", "show.config": "speed = 9"})
+    bring_mod(edit mods, "g", {"mod.config": "needs = [\"f\"]"})
+    require mod_order(mods) is ["a", "b"]
+    show = show_of(mod_text(edit mods, "show.config", own_show, show_faults))
+    require show.speed is some(2) and show.title is some("Glade")
+    require mod_file(edit mods, "step.wav", "tap", (b: text) -> text: if b is "bad" then "no sound" else "") is "tap"
+    told = spoken_notes(mods)
+    require length(told) is 7
+    require starts_with(told[0], "c is not used: mod.config:1:8 - a `ModFacts` has no `titel`")
+    require told[1] is "d is not used: there is no mod.config in it" and told[2] is "e is not used: `../e` leads out of the folder"
+    require told[3] is "f is not used: it needs `c`, and it is broken" and told[4] is "g is not used: it needs `f`, and it is not in use"
+    require starts_with(told[5], "show.config from b is left out: b/show.config:2:8 - ") and told[6] is "step.wav from b is left out: no sound"
+
+define test_what_the_player_decides_is_kept():
+    edit mods = no_mods("Orion mods test 3")
+    loop name in ["a", "b", "c"]: bring_mod(edit mods, name, {"in/mod.config": "", "in/x": name})
+    switch_mod(edit mods, "b", false)
+    move_mod(edit mods, "c", -5)
+    edit later = mods_of("Orion mods test 3")
+    require mod_order(later) is ["c", "a"] and length(later.all) is 3
+    require mod_file(edit later, "x", "", (_b: text) -> text: "") is "a"
+    remove_mod(edit later, "a")
+    switch_mod(edit later, "b", true)
+    require mod_order(mods_of("Orion mods test 3")) is ["c", "b"]
+    _ = no_mods("Orion mods test 3")
+
+external define mkdir_all(path: text) -> int
+
+define test_a_folder_beside_the_game():
+    _ = no_mods("Orion mods test 4")
+    mkdir_all("mods/Snow/Sounds")
+    require write_file("mods/Snow/Mod.config", "title = \"Snow\"") is 1 and write_file("mods/Snow/Sounds/Step.wav", "crunch") is 1
+    require write_file("mods/calm.zip", zip_of([ShipFile{path: "calm-main/mod.config", body: "", runs: false}, ShipFile{path: "calm-main/x", body: "x", runs: false}])) is 1
+    require write_file("mods/bad.zip", "PK") is 1 and write_file("mods/readme.txt", "") is 1
+    edit mods = mods_of("Orion mods test 4")
+    require mod_order(mods) is ["calm", "snow"]
+    require mod_file(edit mods, "sounds/step.wav", "", (_b: text) -> text: "") is "crunch" and mod_file(edit mods, "x", "", (_b: text) -> text: "") is "x"
+    require spoken_notes(mods) is ["bad is not used: this is no .zip, or the end of it is missing"]
+    # Only what lies in the mod can be asked for.
+    require mod_file(edit mods, "../calm.zip", "own", (_b: text) -> text: "") is "own"
+    require remove_tree("mods") is 0
+
+define test_two_that_wait_for_each_other():
+    edit mods = no_mods("Orion mods test 5")
+    bring_mod(edit mods, "a", {"mod.config": "after = [\"b\"]"})
+    bring_mod(edit mods, "b", {"mod.config": "after = [\"a\"]"})
+    require mod_order(mods) is ["a", "b"] and length(mod_notes(mods)) is 1
+    _ = no_mods("Orion mods test 5")

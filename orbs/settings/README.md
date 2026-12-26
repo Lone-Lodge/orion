@@ -10,9 +10,11 @@ screen:
     width = 1100
     height = 700
     fills = false                  # true takes the whole screen
-    detail = "middle"              # or "simple", "full"; left out, the engine sees to it
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
+picture:
+    level = "middle"               # simple, middle, full or by_device
+    glow = false                   # one thing otherwise than the level has it
 sound:
     loud = 0.8                     # everything
     groups = {"music": 0.5, "steps": 0.9}
@@ -27,6 +29,7 @@ language = "sv"
 made = embed "game.config" as Settings
 
 play(title: "The bay", ..., settings: made)          # or `show_by(made, start, frame)`
+render = render_by(made)                             # in place of `new_render`
 set_speakers(edit g.speakers, made)
 set_steering(edit g.steering, actions, made)
 ```
@@ -37,7 +40,8 @@ set_steering(edit g.steering, actions, made)
   `OnScreen` has no `widht` (there is `width`, `height`, `fills`)``. An action or a key
   that does not exist is told when the game starts, and `wrong_in(made, actions) is []` is a
   good line in a test.
-- **What is off costs nothing.** A group of sounds at 0 is not made at all. An orb that the
+- **What is off costs nothing.** What `picture` switches off, the switches of `Effort` in
+  [`render`](../render/README.md), is neither drawn nor given room on the card. A group of sounds at 0 is not made at all. An orb that the
   game never calls is not in the program to begin with, so there is no switch for it.
 - **While you work on it**, `orbit run` puts a changed file in the running game.
 
@@ -56,16 +60,18 @@ now = settings_over(mine, made)
 ```
 
 When something is changed in a menu: change `mine`, `save_game("Bay/settings", mine)`, and call
-`set_screen`, `set_speakers` and `set_steering` again with the two together. They may be called as
+`set_screen`, `set_render`, `set_speakers` and `set_steering` again with the two together. They may be called as
 often as one likes: each begins from what the engine has.
 
 | | |
 |---|---|
-| types | `Settings` `OnScreen` `Heard` `Steered` |
+| types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` |
 | put together | `no_settings` `settings_over` |
-| read | `screen_of` `sound_of` `steering_of` |
-| put to use | `show_by` `set_screen` `set_speakers` `set_steering` |
+| read | `screen_of` `picture_said` `effort_of` `sound_of` `steering_of` |
+| put to use | `show_by` `set_screen` `render_by` `set_render` `set_speakers` `set_steering` |
 | is it right | `wrong_in` |
+
+`examples/hall` has a menu for all of it, and shows what it writes.
 
 ## Good to know
 

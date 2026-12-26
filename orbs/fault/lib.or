@@ -1,0 +1,165 @@
+# fault - when a game stops by a mistake where somebody plays it, whoever makes it gets to
+# know why, and the last seconds to play again until it stops in the same place.
+#
+#   watch_faults  remember_step  remember
+#   fault_left  read_fault  forget_fault  fault_words  send_fault  Fault
+#   play_fault  play_asked_fault
+#
+#   watch_faults("Island", "1.2")          when the game starts
+#   remember_step(game, s)                 first in the step
+#   choose fault_left("Island"): ...       when it is started again
+#
+# See README.md.
+
+use log (always, info)
+use outside
+use save (saved_bytes, from_saved)
+use window
+
+external define flt_watch(file: text, about: text) -> int
+external define flt_on() -> int
+external define flt_due() -> int
+external define flt_keep(bytes: text) -> int
+external define flt_step(bytes: text) -> int
+external define flt_note(words: text) -> int
+external define flt_system() -> text
+external define flt_asked() -> text
+external define save_get(name: text) -> text
+external define save_has(name: text) -> int
+external define save_drop(name: text) -> int
+
+fault_out = always("fault")
+
+# `at` is when, in seconds as `now_unix` has them, and `why` the words the program stopped
+# with, and where. `steps` is how many there are to play again. `bytes` is all of it, to be
+# sent or put in a file.
+public type Fault: game: text, version: text, system: text, at: number, why: text, notes: list of text, steps: number, bytes: text
+
+# From here on the last ten to twenty seconds are kept in memory. They are written on the
+# disk, or kept by the browser, only if the program stops by a mistake.
+# no example: stays on - proven by tools/fault_test.sh
+public define watch_faults(game: text, version: text) uses files, clock:
+    _ = flt_watch(fault_file(game), "game: {one_row(game)}\nversion: {one_row(version)}\nsystem: {flt_system()}\n")
+
+# The game as it is before the step, and what the step is given. What somebody writes with
+# the keys is not kept, only how much.
+# no example: remembers - proven by tools/fault_test.sh
+public define remember_step given game (g: game, s: Screen):
+    if flt_on() is 0: return
+    if flt_due() is 1: _ = flt_keep(saved_bytes(g))
+    _ = flt_step(pack(unread(s)))
+
+# What has happened, in a few words: "opened the cellar". The last forty go along.
+# no example: remembers - proven by tools/fault_test.sh
+public define remember(words: text): _ = flt_note(words)
+
+define unread(s: Screen) -> Screen:
+    edit writes = false
+    loop e in s.events: writes = writes or e.what is "text" or e.what is "paste"
+    if not writes: return s
+    Screen{..s, events: loop e in s.events: collect (if e.what is "text" or e.what is "paste" then Event{..e, key: replace_all_by_x(e.key)} else e)}
+
+define replace_all_by_x(words: text) -> text: text_of(loop _i in 0 until length(words): collect 120)
+
+define one_row(words: text) -> text: replace(replace(words, "\n", " "), "\r", " ")
+
+define fault_file(game: text) -> text:
+    "{text_of(loop b in bytes_of(game): collect (if b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 then b else 95))}-faults/last"
+
+# --- The next time ---
+
+# What stopped the game the last time it was played, until `forget_fault`.
+# no example: reads a file - proven by tools/fault_test.sh
+public define fault_left(game: text) -> maybe Fault uses files:
+    if save_has(fault_file(game)) is 0: return none
+    choose read_fault(save_get(fault_file(game))):
+        ok(it) then some(it)
+        error(_why) then none
+
+# no example: removes a file - proven by tools/fault_test.sh
+public define forget_fault(game: text) uses files: _ = save_drop(fault_file(game))
+
+public define read_fault(bytes: text) -> result Fault:
+    example err_msg(read_fault("hello")) is "that is no fault that a game has written down"
+    if not starts_with(bytes, "orion fault 1\n"): return error("that is no fault that a game has written down")
+    edit it = Fault{game: "", version: "", system: "", at: 0, why: "", notes: [], steps: 0, bytes: bytes}
+    loop row in split(fault_head(bytes), "\n"):
+        cut = index_of(row, ": ")
+        if cut < 0: continue
+        words = part(row, cut + 2, length(row))
+        key = part(row, 0, cut)
+        if key is "game": it.game = words
+        else if key is "version": it.version = words
+        else if key is "system": it.system = words
+        else if key is "why": it.why = words
+        else if key is "note": it.notes = append(it.notes, words)
+        else if key is "when" and is_number(words): it.at = to_whole(words as number)
+        else if key is "steps" and is_number(words): it.steps = to_whole(words as number)
+    ok(it)
+
+# Where the words end and the game begins.
+define head_size(bytes: text) -> number:
+    loop i in 0 until bytes_count(bytes) - 1:
+        if byte_at(bytes, i) is 10 and byte_at(bytes, i + 1) is 10: return i
+    bytes_count(bytes)
+
+define fault_head(bytes: text) -> text: text_of(bytes_part(bytes, 0, head_size(bytes)))
+
+# The fault in a few rows, for a letter or for the one who is asked to send it.
+public define fault_words(it: Fault) -> text:
+    example fault_words(Fault{game: "Isle", version: "1", system: "Linux", at: 0, why: "it broke", notes: ["dug"], steps: 9, bytes: ""}) is "Isle 1 on Linux\nit broke\ndug"
+    join(["{it.game} {it.version} on {it.system}", it.why] + it.notes, "\n")
+
+# Sends all of it to an address of the one who makes the game, who can be anybody that takes
+# a POST. Ask the one who plays first: the game goes along as it was, with the names in it.
+# no example: reaches out - proven by tools/fault_test.sh
+public define send_fault(it: Fault, to: text) -> Sending uses net, files: send_out(to, it.bytes, "text/plain")
+
+# --- To play it again ---
+
+# Plays the last seconds again: the program stops in the same place. If it does not, the
+# answer is the game after them, and the mistake is mended, or was not in the steps.
+public define play_fault given game (bytes: text, fresh: game, step: function(game, Screen) -> game) -> result game uses files:
+    example err_msg(play_fault("", 1, (g: number, _s: Screen) -> number: g)) is "that is no fault that a game has written down"
+    it = try read_fault(bytes)
+    sizes_from = head_size(bytes) + 2
+    edit at = sizes_from
+    loop:
+        if at >= bytes_count(bytes): return error("the end of the file is missing")
+        if byte_at(bytes, at) is 10: break
+        at += 1
+    sizes = split(text_of(bytes_part(bytes, sizes_from, at)), " ")
+    if length(sizes) is not 2 or not is_number(sizes[0]) or not is_number(sizes[1]): return error("the end of the file is missing")
+    state = to_whole(sizes[0] as number)
+    steps = to_whole(sizes[1] as number)
+    if state < 1 or steps < 0 or at + 1 + state + steps is not bytes_count(bytes): return error("there are no steps in it")
+    edit g = try from_saved(text_of(bytes_part(bytes, at + 1, at + 1 + state)), fresh, [])
+    at += 1 + state
+    loop _i in 0 until it.steps:
+        if at + 4 > bytes_count(bytes): return error("the end of the file is missing")
+        size = byte_at(bytes, at) + byte_at(bytes, at + 1) * 256 + byte_at(bytes, at + 2) * 65536 + byte_at(bytes, at + 3) * 16777216
+        if at + 4 + size > bytes_count(bytes): return error("the end of the file is missing")
+        s: Screen = try (text_of(bytes_part(bytes, at + 4, at + 4 + size)) as result Screen)
+        g = step(g, s)
+        at += 4 + size
+    ok(g)
+
+# The same for the file that ORION_FAULT names, first in `main`: `ORION_FAULT=last.save orbit
+# run game.or`. False when nobody asks for it, as in a page.
+# no example: asks the surroundings - proven by tools/fault_test.sh
+public define play_asked_fault given game (fresh: game, step: function(game, Screen) -> game) -> truth uses files, console:
+    path = flt_asked()
+    if path is "": return false
+    bytes = file_read(path)
+    choose read_fault(bytes):
+        ok(it) then
+            info(fault_out, "{fault_words(it)}\n\nPlaying its last {it.steps} steps again.")
+        error(why) then
+            info(fault_out, "{path}: {why}")
+            return true
+    choose play_fault(bytes, fresh, step):
+        ok(_g) then
+            info(fault_out, "It did not stop this time.")
+        error(why) then
+            info(fault_out, "It cannot be played again: {why}")
+    true

@@ -1,6 +1,6 @@
 # ship - the files a finished program is handed over in.
 #
-#   zip_of                      a .zip
+#   zip_of  read_zip            a .zip
 #   windows_resource            the icon and the manifest of a Windows program
 #   mac_icon  mac_facts         the icon and the Info.plist of a Mac app
 #   android_facts  android_icons  apk_of  apk_to_sign  apk_signed   an app for Android
@@ -10,7 +10,7 @@
 #
 # `orbit package` puts them together. Nothing here touches a disk. See README.md.
 
-use png (png_of, zlib_of, crc_of)
+use png (png_of, zlib_of, crc_of, undeflated)
 use encoding (base64_encode, sha256_hex)
 
 # --- Zip ---
@@ -38,6 +38,51 @@ public define zip_of(files: list of ShipFile) -> text:
     list_of_all = join(listed, "")
     count = length(files)
     "{join(parts, "")}{list_of_all}PK{low(1541, 2)}{low(0, 4)}{low(count, 2)}{low(count, 2)}{low(bytes_count(list_of_all), 4)}{low(at, 4)}{low(0, 2)}"
+
+# The files in a .zip, by their paths. One that would be larger than `most` bytes when it is
+# opened, that is cut or changed, or with a path that leads out of the folder it is opened
+# in, is refused whole.
+public define read_zip(bytes: text, most: number) -> result table of text:
+    example read_zip(zip_of([ShipFile{path: "a/b.txt", body: "hello", runs: false}]), 100) is ok({"a/b.txt": "hello"})
+    example is_err(read_zip("no zip", 100))
+    # The list of all files stands last, and where it begins stands after that.
+    edit end = bytes_count(bytes) - 22
+    loop:
+        if end < 0 or bytes_count(bytes) - end > 65557: return error("this is no .zip, or the end of it is missing")
+        if low_number(bytes, end, 4) is 101010256: break
+        end -= 1
+    edit out: table of text = {}
+    edit left = most
+    edit at = low_number(bytes, end + 16, 4)
+    loop _i in 0 until low_number(bytes, end + 10, 2):
+        if at + 46 > end or low_number(bytes, at, 4) is not 33639248: return error("the list of files in it is broken")
+        size = low_number(bytes, at + 20, 4)
+        whole = low_number(bytes, at + 24, 4)
+        long = low_number(bytes, at + 28, 2)
+        path = replace(cut(bytes, at + 46, at + 46 + long), "\\", "/")
+        kind = low_number(bytes, at + 10, 2)
+        from = low_number(bytes, at + 42, 4)
+        if leads_out(path): return error("`{path}` leads out of the folder")
+        if low_number(bytes, at + 8, 2) & 1 is 1: return error("`{path}` is locked with a password")
+        left -= whole
+        if left < 0: return error("there is more than {most // 1000000} MB in it")
+        if from + 30 > end: return error("`{path}` is broken")
+        begins = from + 30 + low_number(bytes, from + 26, 2) + low_number(bytes, from + 28, 2)
+        if begins + size > end or (kind is not 0 and kind is not 8): return error("`{path}` is broken, or packed in a way that is not known")
+        if not ends_with(path, "/"):
+            body = if kind is 0 then cut(bytes, begins, begins + size) else text_of(undeflated(ship_bytes(cut(bytes, begins, begins + size)), 0, whole))
+            if bytes_count(body) is not whole or crc_of(body) is not low_number(bytes, at + 16, 4): return error("`{path}` is broken")
+            out = set(out, path, body)
+        at += 46 + long + low_number(bytes, at + 30, 2) + low_number(bytes, at + 32, 2)
+    ok(out)
+
+# Would a file with this path lie somewhere else than in the folder it is meant for?
+public define leads_out(path: text) -> truth:
+    example leads_out("../a") and leads_out("/a") and leads_out("C:/a") and leads_out("a\\..\\..\\b")
+    example not leads_out("sounds/a..b.wav")
+    if path is "" or contains(path, ":"): return true
+    parts = split(replace(path, "\\", "/"), "/")
+    parts[0] is "" or has(parts, "..")
 
 # A number as `count` bytes, the lowest first.
 define low(n: number, count: number) -> text:
@@ -389,6 +434,18 @@ public define page_facts(title: text, held = "") -> text:
     "\{\"name\": {quoted(title)}, \"orientation\": \"{turned}\", \"short_name\": {quoted(title)}, \"start_url\": \"./\", \"display\": \"fullscreen\", \"background_color\": \"#0b0d12\", \"theme_color\": \"#0b0d12\", \"icons\": [\{\"src\": \"icon.png\", \"sizes\": \"256x256\", \"type\": \"image/png\"\}]\}\n"
 
 # --- Tests ---
+
+define test_a_broken_zip_is_refused():
+    good = zip_of([ShipFile{path: "a.txt", body: "one one one one one one", runs: false}, ShipFile{path: "in/b.txt", body: "", runs: false}])
+    require read_zip(good, 23) is ok({"a.txt": "one one one one one one", "in/b.txt": ""}) and is_err(read_zip(good, 22))
+    require is_err(read_zip(zip_of([ShipFile{path: "../a", body: "", runs: false}]), 9))
+    # Whatever byte is wrong, what comes out is what was put in, or nothing.
+    loop i in 0 until bytes_count(good):
+        choose read_zip("{cut(good, 0, i)}{text_of([byte_at(good, i) ^ 85])}{cut(good, i + 1, bytes_count(good))}", 1000):
+            ok(files) then
+                loop path in files: require files[path] is "" or files[path] is "one one one one one one"
+            error(_why) then _ = i
+        require is_err(read_zip(cut(good, 0, i), 1000))
 
 define test_an_icon_file_is_taken_apart():
     # A .ico with two pictures, of three and five bytes.

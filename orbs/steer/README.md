@@ -34,10 +34,16 @@ The mouse turns the view while a button of it is down. For a game that keeps the
 `up_is_down` are for the settings, and `ways` for the keys that go: "ahead", "back", "left",
 "right" and "fast". [`settings`](../settings) sets them all from a file.
 
+The player picks a key in a settings menu: wait for `key_just_used(s)` of [`grip`](../grip), give
+the menu a screen with no `events` meanwhile, and call `give_key(edit g.steering, "jump", key)`. An
+action that loses its only key gets the old one of the other, so none is without. `key_for` is what
+to show, and `keys_chosen` what to keep, for `steering.keys` in `settings`.
+
 | | |
 |---|---|
 | what one can do | `action` `new_steering` |
 | for each picture | `steered` `wants` |
+| keys of one's own | `key_for` `give_key` `keys_chosen` |
 | for fingers | `thumb_parts` `thumb_spot` |
 
 ## What it does not do

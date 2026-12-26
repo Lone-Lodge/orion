@@ -168,6 +168,10 @@ define nb_live_object(runtime: text) -> text:
     o = nb_object(runtime, "live.c")
     if o is "" then runtime + "/live.c" else o
 
+# The C of `outside` and of `fault`, for a program and for a page.
+define reaching_out(source: text) -> [text]:
+    (if contains(source, "@outw_") then ["outside.c"] else []) + (if contains(source, "@flt_") then ["fault.c"] else [])
+
 # `--times`: what each picture's time goes to, by function (runtime/times.c). A function that
 # is large enough is called by way of another, which tells when it begins and when it ends:
 #
@@ -212,7 +216,9 @@ define is_long(all: list of text, from: number) -> truth:
         if all[i] is "}": return false
     true
 
-# What a window, the graphics card and the speakers need, when the program in `ll` uses them: one file
+define has_steam(source: text) -> truth: contains(source, "@stm_")
+
+# What a window, the graphics card, the speakers and lines to other services need, when the program in `ll` uses them: one file
 # of C for each on this system, made once and kept as the rest of the runtime is.
 define nb_screen_objects(runtime: text, ll: text) -> [text]:
     source = read_file(ll)
@@ -222,6 +228,8 @@ define nb_screen_objects(runtime: text, ll: text) -> [text]:
     if contains(source, "@gpu_"): names = append(names, ["gpu_vulkan.c", "gpu_vulkan.c", "gpu_metal.m", "gpu_vulkan.c"][target_os()])
     has_sound = contains(source, "@spk_")
     if has_sound: names = append(names, "speakers.c")
+    names = names + reaching_out(source)
+    if has_steam(source): names = append(names, "steam.c")
     # What a game that is started by itself needs.
     if has_screen and packaged_to() is not "" and not for_android(): names = append(names, "shipped.c")
     edit outs = []
@@ -332,6 +340,7 @@ define usage():
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
+    eprint("  map <name>                  " + c_dim("what a name is, who uses it and what it uses; an orb: what it offers; other words: a search"))
     eprint("  new <name>                  " + c_dim("scaffold a project"))
     eprint("  test                        " + c_dim("run the project's tests"))
     eprint("  add <orb>                   " + c_dim("add a library to Orbit.toml"))
@@ -521,9 +530,11 @@ define web_link(ll: text, wasm: text, how_fast: text) -> result truth:
     host = nb_rt_web(runtime)
     if host is "": return error("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
     screen_args = if has_web_screen(ll) then ["-Wl,--export=orion_screen_turn"] else []
-    edit link_args = ["--target=wasm32", how_fast, "-msimd128", "-nostdlib", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args + aside_exports(ll)
+    edit link_args = ["--target=wasm32", how_fast, "-msimd128", "-nostdlib", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--export-if-defined=flt_page_fault", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args + aside_exports(ll)
     if is_live():
         link_args = append(link_args, runtime + "/live.c")
+    loop n in reaching_out(read_file(ll)): link_args = append(link_args, "{runtime}/{n}")
+    if has_steam(read_file(ll)): link_args = append(link_args, runtime + "/steam.c")
     if is_timed(): link_args = link_args + [runtime + "/times.c", "-ffreestanding", "-Wl,--export=orion_times_text", "-Wl,--export=orion_times_strip"]
     said = capture_output_in(".", web_clang(), link_args)
     if not file_exists(wasm):
@@ -545,6 +556,24 @@ define cmd_ask():
     choose ask_bridge(port, if words is "" then "help" else words):
         ok(said) then print_line(said)
         error(why) then die(why)
+
+# `orbit map <name | orb | words>`: the project's own sources and the orbs it uses.
+define cmd_map():
+    if first_param() is "": die("orbit map: a name, an orb, or words to look for")
+    dirs = if file_exists("Orbit.toml") then nb_orb_dirs(nb_lines(read_file("Orbit.toml"))) else [default_orbs()]
+    edit seen: table of truth = {}
+    edit files: list of map_file = []
+    here = replace(cwd(), "\\", "/") + "/"
+    # In a copy of Orion itself the orbs are the ones here, not those beside this orbit.
+    roots = if is_dir("orbs/core") then ["."] else append(with_kits(dirs), ".")
+    loop dir in roots:
+        loop file in scan_tree(dir) where ends_with(file, ".or"):
+            whole = replace(file, "\\", "/")
+            path = if starts_with(whole, "./") then part(whole, 2, length(whole)) else if starts_with(whole, here) then part(whole, length(here), length(whole)) else whole
+            if not has(seen, path):
+                seen[path] = true
+                files = append(files, map_file{path: path, source: read_file(file)})
+    print_line(map_answer(files, args_after(2)))
 
 define cmd_run():
     # `orbit run [file.or] [fn] [args...]` - file defaults to src/main.or,
@@ -1211,6 +1240,8 @@ define package_program(p: Package):
     mkdir_all(path_parent(shipped))
     file_copy_or_die(built, shipped)
     if system is not 0: _ = run_command_quiet("chmod", ["+x", shipped])
+    # `contains` stops at a zero byte.
+    if index_of(read_file(shipped), "SteamAPI_InitFlat") >= 0: lay_steam(system, p, path_parent(shipped))
     beside = if system is 2 then contents + "/Resources" else folder
     mkdir_all(beside)
     loop a in p.assets: copy_asset(a, beside)
@@ -1236,6 +1267,17 @@ define package_program(p: Package):
         mkdir_all("build")
         setup = build_setup(p.name, p.version, p.publisher, slot_get("orbit:res"), zipped, "", "")
         print_line(if setup is "" then c_dim("(no setup exe - the zip is still complete)") else c_bold(setup) + " " + c_green("ok"))
+
+# Valve's own library goes beside a game that uses Steam: from the SDK that ORION_STEAM names, or
+# from beside the program. The game runs without it too, but then without Steam.
+define lay_steam(system: number, p: Package, folder: text):
+    file = ["steam_api64.dll", "libsteam_api.so", "libsteam_api.dylib"][system]
+    sdk = env("ORION_STEAM")
+    loop from in [sdk, "{sdk}/{file}", "{sdk}/redistributable_bin/{["win64", "linux64", "osx"][system]}/{file}", "{path_parent(p.path)}/{file}"]:
+        if last_part(from) is file and is_file(from):
+            file_copy_or_die(from, "{folder}/{file}")
+            return
+    print_line(c_red("without Steam: ") + "`{file}` was not found. Set ORION_STEAM to the folder of the Steamworks SDK")
 
 # An app for Android, in one .apk that a phone installs when it is opened there.
 define package_app(p: Package):
@@ -2395,6 +2437,8 @@ public define main():
             cmd_beside_page()
         else if command is "ask":
             cmd_ask()
+        else if command is "map":
+            cmd_map()
         else:
             if command is "check": slot_set("orbit:whole", 1)
             if command is "build" or command is "check":
