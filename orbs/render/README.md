@@ -222,6 +222,9 @@ changes and found no room is drawn right, but only with what one picture has: co
 `own_going(corners, moves, holes)`, where `holes` answers `write_going`. The number of an item in
 such a look is its number among those that are drawn.
 
+How a list moved is known by which model it is of and its order among the lists of that model. When lists of one
+model come and go, give each thing a name that it keeps: `named("wolf 7", lists)`.
+
 ## What it does not do
 
 - Shadows from more than sixteen lamps at once: the rest shine through what stands in the way.
