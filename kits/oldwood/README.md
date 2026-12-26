@@ -1,0 +1,50 @@
+# oldwood
+
+An old spruce forest, as dense as a real one. Every tree, plant, log and stone was measured from a
+real one, and each leaf and needle is a shape of its own. Say how high the ground is and how open the
+forest is at a place, and it answers what stands around the eye. It has no end.
+
+```orion
+edit w = oldwood()
+loop:
+    if not load_more(edit w): break
+ground = wood_floor(w, copies(cut_model(mesh), items, matte))
+draw_scene(edit r, v, [ground] + wood_round(edit w, v.eye.from, v.time, high_at, open_at))
+```
+
+| | |
+|---|---|
+| bring in | `oldwood` `load_more` |
+| draw | `wood_round` `wood_floor` `grow_anew` |
+| by hand | `stand` `Lying` `lying` `on_slope` |
+| light | `wood_light` `wood_fog` |
+| a look of your own | `stand_tree` `stand_plant` `Blown` |
+
+`examples/oldwood` is a small place with a mound of bushes, a log and red flowers.
+
+## How it works
+
+- `open_at(x, z)` is 0 where it is dense. From 0.5 there are no trees, from 0.6 the plants get low and
+  few, and from 1 nothing grows. A path is 1 in its middle and goes down to 0 some metres off.
+- What grows on a square of the ground is worked out once, from the numbers of the square. Only new
+  squares cost anything when the eye goes on.
+- Trees stand 115 metres round the eye and plants 46. The pieces come from `crown_in_pieces` of
+  [`detail`](../../orbs/detail/README.md): a leaf becomes two triangles some metres off, and then
+  fewer and larger leaves. A picture has about 18 million triangles at `fault: 1.8`, counted without
+  what stands behind something else.
+- `load_more` brings in a part at a time, 42 in all, so that a page can tell that it goes on.
+
+## Good to know
+
+- `Render.fault` is what decides how much the card gets to do: 1.2 is as fine as can be seen, 1.8 a
+  good middle, 3 for a phone, with `oldwood(256)` for smaller pictures.
+- `wood.bin` and `sheets.bin` are 18 MB, and are in every game that uses the kit.
+
+## Where it comes from
+
+All of it is CC0: free for anything, and no one has to be named. We thank them anyway.
+
+- [Poly Haven](https://polyhaven.com): fir_tree_01, pine_tree_01, fir_sapling, fir_sapling_medium, shrub_02, shrub_04,
+  celandine_01, grass_medium_02, fern_02, periwinkle_plant, moss_01, dead_tree_trunk, dead_tree_trunk_02, tree_stump_01,
+  tree_stump_02, pine_roots, rock_moss_set_01, rock_moss_set_02, dry_branches_medium_01, bark_debris_01 and forest_leaves_04.
+- [ambientCG](https://ambientcg.com): Moss001.

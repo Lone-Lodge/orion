@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
+  the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
+- **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
+  spruce of a quarter of a million triangles is five thousand from a hundred metres.
 - **`render` draws everything twice in each picture and not three times**: how far away it all is comes from the picture
   itself, unless something bends in another way in its shadow than where it is seen.
 - **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
