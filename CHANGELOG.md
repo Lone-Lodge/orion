@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`vfx` takes effects as text** - parts, blows and lamps in a few words each, changed with `learn` while they go on. A mote
+  lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
+  lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
+  `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
 - **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
   a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
   has no room or cannot be read, `clearer`, `calm` and `size` are the player's. `add_font` takes the place of `with_fonts`.

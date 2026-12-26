@@ -399,6 +399,10 @@ long long wire_post(long long sock, const char *host, long long port, const char
 const char *wire_next(long long sock, long long most) { (void)sock; (void)most; return orion_text_empty(); }
 const char *wire_sender(void) { return orion_text_empty(); }
 long long wire_port(long long sock) { (void)sock; return -1; }
+long long wire_call(const char *host, long long port) { (void)host; (void)port; return 0; }
+long long wire_called(long long call) { (void)call; return -2; }
+void wire_give_up(long long call) { (void)call; }
+long long wire_home(void) { return -1; }
 
 /* ---- speakers, for orbs/sound ---- */
 int IMPORT(host_speakers_want)(void);

@@ -56,6 +56,10 @@ define main():
 `times_written(g)` is another number when what is kept has been written since, by the program or by
 the card, so what follows from it need not be made anew as long as it is the same.
 
+**When the card is lost**, because the driver was updated or stopped answering, the program begins
+anew: `begin` is called again, and only what was saved is still there. So it is in a page, on Windows
+and on Linux, at most three times a minute.
+
 What is kept is given back with `forget`. `read_data`, `read_pixels` and `screen_pixels`
 fetch from the card and wait for it, so they are for tests and tools.
 

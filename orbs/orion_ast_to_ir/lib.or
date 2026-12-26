@@ -11118,11 +11118,13 @@ define num_k_note(what: text, owner: text, name: text) -> text:
     "{slot_get(\"num:run\")}{what}:{owner}:{name}"
 
 # `x.f(a)` and `perform E.op(a)` are calls spelled differently, so they reach
-# the same sites as `f(x, a)`.
-define num_as_call(node: table) -> table:
+# the same sites as `f(x, a)`. Where `x` is a type whose field `f` holds a function it is
+# that one's call, whatever functions there are.
+define num_as_call(node: table, fn_name: text = "") -> table:
     if get(node, "kind") is "Perform":
         return {"kind": "Call", "callee": "__handler_{get(node, \"effect\")}_{get(node, \"op\")}", "args": get_list(node, "args")}
     if get(node, "kind") is "MethodCall" and (not slot_has(num_k_note("nofn", "", get(node, "method"))) or slot_has(num_k_note("arity", get(node, "method"), "{length(get_list(node, \"args\")) + 1}"))):
+        if slot_has(num_k_note("ffargs", "", get(node, "method"))) and slot_has(num_k_note("ffof", num_type_of(get_map(node, "receiver"), fn_name), get(node, "method"))): return node
         edit args: [table] = []
         args = append(args, get_map(node, "receiver"))
         return {"kind": "Call", "callee": get(node, "method"), "args": defer_concat(args, get_list(node, "args"))}
@@ -11602,7 +11604,7 @@ define num_tuple_place(node: table, fn_name: text) -> text:
     num_k_tvar(fn_name, get_or(held, "name", ""), parse_int(part(field, 1, length(field))))
 
 define num_elem_site(given: table, fn_name: text) -> text:
-    node = num_as_call(given)
+    node = num_as_call(given, fn_name)
     kind = get(node, "kind")
     if kind is "Ident":
         return num_k_elem(fn_name, get(node, "name"))
@@ -11802,8 +11804,9 @@ define num_is_math(callee: text) -> truth:
 
 # The type a value is declared to have, or "" when the source does not say.
 define num_type_of(given: table, fn_name: text) -> text:
-    node = num_as_call(given)
+    node = num_as_call(given, fn_name)
     kind = get(node, "kind")
+    if kind is "StructCons": return get_or(node, "name", "")
     if kind is "Ident":
         return num_told(num_k_note("typed", fn_name, get(node, "name")))
     if kind is "Field":
@@ -11988,7 +11991,7 @@ define num_arg_value(arg: table) -> table:
 # Walk into an expression looking for calls. An argument that is real makes
 # the parameter it lands on real, everywhere in the program.
 define num_scan_expr(given: table, fn_name: text):
-    node = num_as_call(given)
+    node = num_as_call(given, fn_name)
     kind = get(node, "kind")
     if kind is "Call":
         callee = num_callee(fn_name, get(node, "callee"))
@@ -12253,6 +12256,7 @@ define num_register(decls: [table]):
                         slot_set(num_k_ffret(get(fd, "name")), 1)
                     ffps = get_list(ffty, "params")
                     slot_set(num_k_note("ffargs", "", get(fd, "name")), length(ffps))
+                    slot_set(num_k_note("ffof", get_or(d, "name", ""), get(fd, "name")), 1)
                     loop ffj in 0 until length(ffps):
                         if num_is_declared_real(get_or(ffps[ffj], "name", "")):
                             slot_set(num_k_ffpar(get(fd, "name"), ffj), 1)
@@ -12653,7 +12657,7 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         out = set(out, "fields", fs2)
         if has(node, "spread"):
             out = num_rewrite_held(out, fn_name, ["spread"])
-    call = num_as_call(node)
+    call = num_as_call(node, fn_name)
     if kind is not "Call" and get(call, "kind") is "Call":
         done = num_rewrite_call(call, fn_name)
         args = get_list(done, "args")
@@ -14136,7 +14140,10 @@ public define ast_program_to_ir(program: table) -> IRModule:
             all_consts = append(all_consts, {"name": get(cnd, "name"), "value": get_map(cnd, "value"), "orb": cn_orb})
             cn_key = otir_k1("constin", get(cnd, "name"))
             edit owners: [text] = if slot_has(cn_key) then slot_get(cn_key) else []
-            if not has(owners, cn_orb):
+            # The last one would be what all of the orb reads, also above it.
+            if has(owners, cn_orb):
+                compile_error("orion: ERROR at {otir_where(get_or(cnd, "line", 0), get_or(cnd, "col", 0))} - `{get(cnd, "name")}` is defined more than once in the same orb (two different orbs may each have one)")
+            else:
                 owners = append(owners, cn_orb)
                 slot_set(cn_key, owners)
     edit program_const = apart

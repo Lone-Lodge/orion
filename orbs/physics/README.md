@@ -32,6 +32,8 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
   give each `wakes_at: 0.5` and they rest one by one, and only wake for what comes at them
   faster than that, in metres a second. `fracture` does so with rubble.
 - **What is fast does not go through walls**: a bullet stops at the first one.
+- **A body without numbers harms nobody.** One whose place, speed or mass is no number or has
+  no end stands where it is and meets nobody until it is put right. `can_be(b)` tells.
 - **A ghost is met but not felt**: a door that opens, a coin to pick up. Bits in `group`
   and `meets` say who can meet whom at all.
 
@@ -42,7 +44,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | one shape of several | `piece` `made_of` |
 | one that stands and loses pieces | `standing` `pull_out` `is_out` `beside` `beside_some` |
 | ground | `land` `hills` |
-| bodies | `body` `fixed` `place_of` `pushed` `is_resting` |
+| bodies | `body` `fixed` `place_of` `pushed` `is_resting` `can_be` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
 | a step of time | `new_space` `simulate` `next_step` |
 | what is where | `meetings` `ray` `near_by` |
@@ -108,8 +110,9 @@ put(edit g.space.joints, g.who, door, Joint{..hinge(g.bodies, frame, panel, vec3
 ## What it does not do
 
 - Ground in the plane. What breaks is in [`fracture`](../fracture).
-- One pile where everything touches is worked out on one core. Many piles share all of
-  them, and so do many chains.
+- One pile where everything touches is cut up and shared by all cores from 600 touches, but
+  not when something in it is joined: that one is worked out on one core. Many piles share
+  all of them, and so do many chains.
 
 `examples/castle` is a castle of loose bricks to throw balls at, and `examples/drive` a car
 with a trailer on hills, over a hanging bridge and past a mill.
