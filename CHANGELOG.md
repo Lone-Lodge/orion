@@ -33,6 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`lit_leaf` in `render`** - `lit` for leaves and straw that the sun shines through, with the shadows asked once for both.
   `tree`, `turf`, `scenery` and `oldwood` draw with it.
 - **`in_bundles` and `bundles_of` in `detail`** - 32 pieces of a model told of as one.
+- **`orbit map`** - what a name is, what it uses and who uses it, in a few lines and read from the sources when it is
+  asked. An orb tells what it offers, and other words are looked for in names and comments.
 - **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
   the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
 - **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
