@@ -30,25 +30,18 @@ work="build/__orbtest"
 rm -rf "$work"
 mkdir -p "$work"
 
-fail=0
-total=0
-tested=0
-revived=""
-
-for lib in orbs/*/lib.or kits/*/lib.or; do
-    [ -f "$lib" ] || continue
+# One orb, in a folder of its own. What is said of it goes in a file, and the word there
+# is of it: red, or the names of known red tests that pass now.
+one() {
+    local lib="$1" orb n proj rc=0 out broke known
     orb=$(basename "$(dirname "$lib")")
-    grep -q "^define test_\|^public define test_" "$lib" || continue
     n=$(grep -c "^define test_\|^public define test_" "$lib")
-    total=$((total + n))
-    tested=$((tested + 1))
-
     proj="$work/$orb"
     mkdir -p "$proj/src"
     printf '[package]\nname = "orbtest_%s"\nversion = "0.0.1"\n\n[orbs]\n%s = "path:../../../%s"\n' "$orb" "$orb" "$(dirname "$lib")" > "$proj/Orbit.toml"
     printf 'use %s\n\ndefine main() -> number:\n    0\n' "$orb" > "$proj/src/main.or"
 
-    rc=0; out=$( (cd "$proj" && "$ORBIT" test) 2>&1 ) || rc=$?
+    out=$( (cd "$proj" && "$ORBIT" test) 2>&1 ) || rc=$?
 
     # Which test was running when it stopped. `orbit test` prints the name, the
     # failure on the same line, and then stops - so there is at most one.
@@ -56,32 +49,43 @@ for lib in orbs/*/lib.or kits/*/lib.or; do
 
     if [ -n "$broke" ]; then
         if printf '%s\n' "$KNOWN_RED" | grep -qx "$orb/$broke"; then
-            echo "  $orb: $broke red as expected"
             # The run stops there, so the tests after it never ran. Say that
             # rather than counting tests that were skipped.
-            echo "        the rest of $orb was not reached"
+            printf '  %s: %s red as expected\n        the rest of %s was not reached\n' "$orb" "$broke" "$orb"
         else
-            echo "  $orb: FAIL"
-            printf '%s\n' "$out" | grep -E '\.\.\. ' | sed 's/^/    /'
-            fail=1
+            printf '  %s: FAIL\n%s\n' "$orb" "$(printf '%s\n' "$out" | grep -E '\.\.\. ' | sed 's/^/    /')"
+            touch "$proj.red"
         fi
     elif [ "$rc" != 0 ]; then
-        echo "  $orb: FAIL, orbit test exited $rc"
-        printf '%s\n' "$out" | tail -8 | sed 's/^/    /'
-        fail=1
+        printf '  %s: FAIL, orbit test exited %s\n%s\n' "$orb" "$rc" "$(printf '%s\n' "$out" | tail -8 | sed 's/^/    /')"
+        touch "$proj.red"
     else
         echo "  $orb: $n ok"
         for known in $KNOWN_RED; do
-            case "$known" in "$orb"/*) revived="$revived $known" ;; esac
+            case "$known" in "$orb"/*) echo "$known" >> "$proj.revived" ;; esac
         done
     fi
-done
+    echo "$n" > "$proj.done"
+}
+export -f one
+export ORBIT KNOWN_RED work
+
+libs=$(grep -l "^define test_\|^public define test_" orbs/*/lib.or kits/*/lib.or)
+JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
+fail=0
+printf '%s\n' $libs | xargs -P "$JOBS" -I{} bash -c 'one {}' || fail=1
+
+tested=$(printf '%s\n' $libs | wc -l | tr -d ' ')
+total=$(cat "$work"/*.done | awk '{ n += $1 } END { print n + 0 }')
+revived=$(cat "$work"/*.revived 2>/dev/null | tr '\n' ' ') || true
+[ "$(ls "$work"/*.done | wc -l)" -eq "$tested" ] || { echo "  some orbs were never tested"; fail=1; }
+if ls "$work"/*.red > /dev/null 2>&1; then fail=1; fi
 
 rm -rf "$work"
 echo
 
 if [ -n "$revived" ]; then
-    echo "orb tests: RED -$revived passes now."
+    echo "orb tests: RED - $revived passes now."
     echo "  Good news. Take it out of KNOWN_RED in this file so it stays fixed."
     exit 1
 fi

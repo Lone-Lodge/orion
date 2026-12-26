@@ -23,7 +23,7 @@ CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
 [ -x "$CLANG" ] || CLANG="$(command -v clang || echo clang)"
 [ -x "$ROOT/dist/orion.exe" ] || { echo "no dist/orion.exe - bash tools/bootstrap.sh"; exit 1; }
 WORK="$ROOT/dist/.counttest"
-rm -rf "$ROOT/dist/.counttest"; mkdir -p "$WORK"
+rm -rf "$ROOT/dist/.counttest"; mkdir -p "$WORK" "$ROOT/tests/suite/dist"   # some tests write there
 for part in orion_rt orion_cli net_min; do
     "$CLANG" -c -O1 -DORION_HEAP_CHECK "$ROOT/runtime/$part.c" -o "$WORK/$part.o" 2> "$WORK/$part.log" \
         || { cat "$WORK/$part.log"; exit 1; }

@@ -1,0 +1,92 @@
+# Every gate on one system, shared out over a few machines (PART in tools/gates.sh).
+
+name: system
+
+on:
+  workflow_call:
+    inputs:
+      os: { type: string, required: true }
+      shares: { type: string, required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: ${{ inputs.os }} ${{ matrix.share }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false   # one red share must not hide another's result
+      matrix:
+        share: ${{ fromJSON(inputs.shares) }}
+
+    defaults:
+      run:
+        shell: bash   # Windows runners have Git Bash; every tool here is a bash script
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # clang on a Windows runner drives the MSVC linker, which shells out to
+      # mt.exe for the manifest. The Windows SDK is installed but its bin dir
+      # is not on PATH, and the link dies with LNK1158 - nothing to do with
+      # the code. Put the newest SDK bin on PATH before anything builds.
+      - name: windows sdk on PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = 'C:\Program Files (x86)\Windows Kits\10\bin'
+          $dir = Get-ChildItem $root -Directory |
+                 Where-Object { Test-Path (Join-Path $_.FullName "x64\mt.exe") } |
+                 Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $dir) { throw "no Windows SDK with mt.exe under $root" }
+          $bin = Join-Path $dir.FullName "x64"
+          Write-Host "adding $bin"
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+
+      # A graphics card made of software and a screen to draw on, for screen_test, and what
+      # makes Windows programs here, for ship_test.
+      # `orbit web` needs wasm-ld, and a clang that knows wasm32: Apple's does not.
+      - name: wasm-ld
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            major=$(clang -dumpversion | cut -d. -f1)
+            sudo apt-get update && sudo apt-get install -y "lld-$major" mesa-vulkan-drivers vulkan-validationlayers xvfb gcc-mingw-w64-x86-64
+            echo "/usr/lib/llvm-$major/bin" >> "$GITHUB_PATH"
+          else
+            brew install llvm lld
+            echo "ORION_WEB_CLANG=$(brew --prefix llvm)/bin/clang" >> "$GITHUB_ENV"
+            echo "$(brew --prefix lld)/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: toolchain
+        run: clang --version && uname -s
+
+      # Each machine builds its own: handing it over takes as long as it saves.
+      # From a bare checkout with no binary: exactly someone else's first clone.
+      - name: bootstrap from the seed
+        run: bash tools/bootstrap.sh --no-tests
+
+      # Whisper and the mic's device phase skip themselves on a runner without
+      # a model or a microphone.
+      - name: gates
+        env: { PART: '${{ matrix.share }}' }
+        run: bash tools/gates.sh
+
+      - name: full logs of a red run
+        if: failure()
+        run: tail -n 200 dist/.gates/*.log
+
+      # Reported, not gated: a runner is a different, slower machine, and a gate
+      # that cries wolf gets ignored. The benches gate where the baseline was set.
+      - name: compiler speed (reported)
+        if: startsWith(matrix.share, '1/')
+        env: { GATE: '0' }
+        run: bash tools/compile_bench.sh
+
+      - name: generated-code speed (reported)
+        if: startsWith(matrix.share, '1/')
+        env: { GATE: '0' }
+        run: bash tools/runtime_bench.sh
