@@ -186,7 +186,7 @@ check_one() {
 export -f build expected_of inject_defer tally check_one
 export ROOT ORION CLANG WORK MANGLE TRIPLE STACK
 
-JOBS=$(( $(getconf _NPROCESSORS_ONLN) / 2 )); [ "$JOBS" -gt 16 ] && JOBS=16; [ "$JOBS" -lt 1 ] && JOBS=1
+JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
 : > "$WORK/tally"
 printf '%s\n' "$TESTS"/*"$FILTER"*.or | xargs -P "$JOBS" -I{} bash -c 'check_one "{}"' \
     || { echo "  a worker died before it could answer"; exit 1; }

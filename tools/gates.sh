@@ -51,8 +51,10 @@ wanted() {
 # named here weighs 15. A wrong weight makes a share slow, and nothing is ever left out.
 weight() {
     case "$1" in
-        wasm_conformance:*) echo 270 ;; orb_test) echo 240 ;; screen_test) echo 240 ;; value_check) echo 150 ;;
-        count_test) echo 130 ;; example_check) echo 120 ;; speed_test) echo 100 ;; test) echo 90 ;;
+        wasm_conformance:*) echo 250 ;; orb_test) echo 300 ;; value_check) echo 180 ;; count_test) echo 150 ;;
+        example_check) echo 200 ;; speed_test) echo 120 ;; test) echo 100 ;;
+        # Linux on GitHub draws all of it, with a graphics card made of software.
+        screen_test) [ "$(uname -s)" = Linux ] && echo 450 || echo 120 ;;
         bridge_test) echo 45 ;; first_game_test|orb_shapes|negative_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac
@@ -95,11 +97,19 @@ END
 for how in build web; do (cd "$warm" && "$ROOT/dist/orbit.exe" "$how" warm.or > "$LOGS/warm_$how.log" 2>&1); done
 
 fail=0
-# The smoke suite takes every core, so it goes first and alone.
-if [ -n "$first" ] && wanted test "$@"; then run_gate test || fail=1; fi
+# These take every core, so they go first and alone: what is timed would fail beside them.
+[ -n "$first" ] && wanted test "$@" && picked="test $picked"
+rest=""
+for gate in $picked; do
+    case "$gate" in
+        test|wasm_conformance*|orb_test|screen_test|value_check|count_test|example_check|speed_test) run_gate "$gate" || fail=1 ;;
+        *) rest="$rest $gate" ;;
+    esac
+done
+picked="$rest"
 case "$picked" in *lsp_test*) bash tools/build_lsp.sh > "$LOGS/build_lsp.log" 2>&1 || { echo "  FAIL  build_lsp, see $LOGS/build_lsp.log"; fail=1; } ;; esac
 
-# Several gates are parallel inside; a few at a time is what keeps timings honest.
+# Some of these are parallel inside; a few at a time is what keeps timings honest.
 JOBS="${JOBS:-$(( $(getconf _NPROCESSORS_ONLN) / 2 ))}"
 [ "$JOBS" -gt 5 ] && JOBS=5; [ "$JOBS" -lt 1 ] && JOBS=1
 [ -z "$picked" ] || printf '%s\n' $picked | xargs -P "$JOBS" -I{} bash -c 'run_gate {}' || fail=1
