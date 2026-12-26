@@ -132,7 +132,7 @@ server.listen(0, '127.0.0.1', async () => {
   // The meter leaves out one function of a shader at a time, and what is left is to be a whole shader.
   if (name === 'render') {
     const broken = await page.evaluate(() => {
-      const all = globalThis.shaders.filter((text) => /^fn o\d/m.test(text)), calls = (text) => [...text.matchAll(/\b(o\d+)\(/g)].map((m) => m[1]);
+      const all = [...new Set(globalThis.shaders)].filter((text) => /^fn o\d/m.test(text)), calls = (text) => [...text.matchAll(/\b(o\d+)\(/g)].map((m) => m[1]);
       if (!all.length) return ['no shader'];
       return all.flatMap((text) => shaderHeavy(text, 99).filter((cut) => {
         const less = shaderWithout(text, cut);
