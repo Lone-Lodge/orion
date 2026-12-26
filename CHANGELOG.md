@@ -508,6 +508,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A picture asked for with a size with fractions** made every `count` and `width` in the program one with fractions.
+  `picture`, `light_picture` and `new_layers` keep whole sizes. The compiler's `--reals` says which function made which `number` one with fractions.
+- **A folder read as a file** is an empty text and no longer ends the program with "out of memory".
 - **What comes out of a slot is read as what it is used as** - `if slot_get("on")`, `slot_get("n") > 4`, and a slot as an
   argument, a field or an answer: truths and numbers there did not compile, or stopped the program.
 - **`"{name is "x"}"` says `true`** and not 1, as a comparison of numbers does.
