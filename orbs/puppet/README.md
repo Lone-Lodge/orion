@@ -9,7 +9,7 @@ choose rig_of(soldier):
         # The soldier's run, on a figure with legs of another length.
         pose = pose_put(pose_from(rig, stance(soldier, "Run", s.time), person(1.8)), at, turned)
         # And the soldier walking by the rules, with feet that do not slide.
-        actors_of(edit soldiers, [puppet(rig, f.build, pose_of(f, feet))])
+        actors_of(soldiers, [puppet(rig, f.build, pose_of(f, feet))])
     error(why) then print_line(why)
 ```
 

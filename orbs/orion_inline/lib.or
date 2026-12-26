@@ -36,7 +36,8 @@ public define inline_records(functions: list of IRFn) -> list of IRFn:
     out
 
 # `state`: 0 not looked at, 1 being looked at, 2 done and stays where it is, 3 done
-# and goes where it is called. The functions it calls are done before it is.
+# and goes where it is called, 4 the same but only in small loops: a small one over numbers.
+# The functions it calls are done before it is.
 define inline_into(edit functions: list of IRFn, edit state: list of number, at: number, places: table of number, ops: table of truth, reads: table of number):
     if state[at] is not 0:
         return
@@ -44,12 +45,40 @@ define inline_into(edit functions: list of IRFn, edit state: list of number, at:
     f = functions[at]
     edit found = false
     loop inst in f.instructions:
-        if inst.op is "call" and has(places, inst.name) and takes_or_gives(functions[places[inst.name]]):
+        if inst.op is "call" and has(places, inst.name) and (takes_or_gives(functions[places[inst.name]]) or is_little(functions[places[inst.name]])):
             inline_into(edit functions, edit state, places[inst.name], places, ops, reads)
-            found = found or state[places[inst.name]] is 3
+            found = found or state[places[inst.name]] >= 3
     if found:
         functions[at] = with_calls(f, functions, state, places, reads)
-    state[at] = if takes_or_gives(f) and can_move(functions[at], ops) then 3 else 2
+    state[at] = if not can_move(functions[at], ops) then 2 else if takes_or_gives(f) then 3 else if is_little(functions[at]) then 4 else 2
+
+# `abs`, `min`, `clamp`: a few steps over numbers alone. LLVM puts it in place too, but
+# only after orion_lanes has looked for loops that call nobody.
+define most_little() -> number: 40
+
+define is_little(f: IRFn) -> truth:
+    if length(f.instructions) is 0 or length(f.instructions) > most_little() or register_of(f.return_type) is "place": return false
+    loop param in f.params:
+        if register_of(param.type_text) is "place": return false
+    true
+
+# More instructions than this in a loop, and running several items at a time is not what
+# it needs: small functions stay where LLVM wants them.
+define most_in_loop() -> number: 200
+
+# Which instructions stand in a small loop with no loop in it?
+define in_loops(insts: list of Inst) -> list of truth:
+    edit inside: list of truth = loop _inst in insts: collect false
+    edit labels: table of number = {}
+    edit seen = 0 - 1
+    loop i, inst in insts:
+        if inst.op is "label": labels[inst.name] = i
+        if inst.op is "br" and has(labels, inst.name):
+            from = labels[inst.name]
+            if from > seen and i - from <= most_in_loop():
+                loop at in from until i: inside[at] = true
+            seen = i
+    inside
 
 # Is there a record of numbers in what the function is given or answers, and nothing
 # but such, numbers and functions in what it is given? A list or a text that the
@@ -102,9 +131,10 @@ define with_calls(f: IRFn, functions: list of IRFn, state: list of number, place
     edit block = "entry"
     edit ends: table of text = {}
     edit count = 0
+    inside = in_loops(insts)
     loop at, inst in insts:
         its = if inst.op is "call" and has(places, inst.name) then places[inst.name] else 0 - 1
-        if its >= 0 and state[its] is 3 and length(out) < most_in_all() and fits(functions[its], inst, insts):
+        if its >= 0 and (state[its] is 3 or (state[its] is 4 and inside[at])) and length(out) < most_in_all() and fits(functions[its], inst, insts):
             count += 1
             body = functions[its].instructions
             edit mine: list of number = loop i in 0 until length(body): collect i

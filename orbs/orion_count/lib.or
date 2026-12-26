@@ -15,7 +15,8 @@
 #   moved:  this `store`, `return` or `own_held` takes over the hold its value has
 #   taken:  the instruction that puts the value in a list or a record, and takes
 #           over its hold, or -1
-#   first, next: the values given back after instruction i, as a chain of ids
+#   first, next: the values given back after instruction i, as a chain of ids. One that is
+#           made 2 may be there too, at a label where it is over
 public type CountPlan: made: list of number, given: list of truth, plain: list of truth, fresh: list of number, moved: list of truth, taken: list of number, first: list of number, next: list of number
 
 # What the whole program says: `answers` and `params` are plain or not, by the
@@ -28,7 +29,7 @@ public type CountFacts: places: table of number, bodies: list of truth, answers:
 # Answers that are never a counted value.
 define count_plain_ops() -> table of number:
     edit plain: table of number = {}
-    loop op in ["iconst", "fconst", "const_str", "print_str", "fn_ref", "label", "br", "br_if", "return", "store", "argc", "monotonic_ms", "time_now_ms", "iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "inot", "truth_text", "bits_of_real", "real_of_bits", "sitofp", "fptosi", "list_len", "map_len", "text_len", "text_chars", "text_hash", "slot_get_real", "slot_get_int", "slot_has", "slot_set", "print_int", "print_float", "print_text", "print_raw", "fmath1", "fmath2", "sleep_ms", "map_has", "text_byte_at", "text_cpoff", "text_contains", "file_write", "vec_dot", "byte_text", "item_at", "item_load", "lanes_ok", "list_put", "item_put"]:
+    loop op in ["iconst", "fconst", "const_str", "print_str", "fn_ref", "label", "br", "br_if", "return", "store", "argc", "monotonic_ms", "time_now_ms", "iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "inot", "truth_text", "bits_of_real", "real_of_bits", "sitofp", "fptosi", "list_len", "map_len", "text_len", "text_chars", "text_hash", "slot_get_real", "slot_get_int", "slot_has", "slot_set", "print_int", "print_float", "print_text", "print_raw", "fmath1", "fmath2", "sleep_ms", "map_has", "text_byte_at", "text_cpoff", "text_contains", "file_write", "vec_dot", "byte_text", "item_at", "item_load", "lanes_ok", "lanes_own", "list_put", "item_put"]:
         plain[op] = 1
     plain
 
@@ -56,6 +57,85 @@ define count_ops() -> CountOps:
 define is_plain_type(type_text: text) -> truth:
     type_text is "f64" or type_text is "f32" or type_text is "truth" or type_text is "void" or type_text is "u8" or type_text is "i32" or type_text is "u32" or type_text is "u16" or type_text is "i16" or type_text is "i8"
 
+# --- A list that is taken out of another ---
+
+# `edit row = rows[i]` begins with a copy, since `rows` has the list as well. Where
+# `rows[i] = []` comes right after, nobody has it but `row`: so the copy is asked for
+# after that write, and `own_held` makes none when there is no need.
+public define taken_out(functions: list of IRFn) -> list of IRFn:
+    reads = ir_reads()
+    edit out: list of IRFn = []
+    loop f in functions: out = append(out, taken_out_in(f, reads))
+    out
+
+define taken_out_in(f: IRFn, reads: table of number) -> IRFn:
+    edit insts = f.instructions
+    loop i in 0 until length(insts) - 3:
+        from = copied_whole(insts, i)
+        if from >= 0:
+            to = written_after(insts, i, reads)
+            if to > 0: insts = asked_later(insts, i, from, to, reads)
+    IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: insts}
+
+# The list or table that instruction `i` copies the whole of into a variable, when it
+# lies in something else. -1 if it does not.
+define copied_whole(insts: list of Inst, i: number) -> number:
+    inst = insts[i]
+    edit from = 0 - 1
+    if inst.op is "list_slice":
+        low = insts[inst.lhs]
+        high = insts[inst.rhs]
+        if low.op is "iconst" and low.value is 0 and high.op is "list_len" and high.value is inst.value: from = inst.value
+    else if inst.op is "call" and inst.name is "orion_map_copy": from = inst.args[0]
+    if from < 0: return from
+    kept = insts[stored_at(insts, i)]
+    if kept.op is "store" and kept.lhs is i and is_read_from(insts[from].op) then from else 0 - 1
+
+# Where the copy made at `i` is stored: at once, or after the variable is made.
+define stored_at(insts: list of Inst, i: number) -> number:
+    if insts[i + 1].op is "alloca" then i + 2 else i + 1
+
+# The last write in a list, table or record before the block ends or the variable is used.
+define written_after(insts: list of Inst, i: number, reads: table of number) -> number:
+    edit to = 0
+    variable = insts[stored_at(insts, i)].value
+    edit k = stored_at(insts, i) + 1
+    loop:
+        if k >= length(insts): break
+        inst = insts[k]
+        if inst.op is "label" or inst.op is "br" or inst.op is "br_if" or inst.op is "return": break
+        used = ids_read(inst, reads)
+        if has(used, i) or has(used, variable): break
+        if inst.op is "store" and is_write(insts[inst.lhs].op): to = k
+        k += 1
+    to
+
+define is_write(op: text) -> truth:
+    op is "item_set" or op is "list_set_val" or op is "map_set_val" or op is "field_back"
+
+# The copy at `i` and its store moved to `to`, asking who has the list there.
+define asked_later(insts: list of Inst, i: number, from: number, to: number, reads: table of number) -> list of Inst:
+    stored = stored_at(insts, i)
+    edit ids: list of number = []
+    edit at = 0
+    loop k in 0 until length(insts):
+        if k is to + 1: at += 2
+        ids = append(ids, if k is i then to - 1 else if k is stored then to else at)
+        if k is not i and k is not stored: at += 1
+    edit out = insts
+    loop k, inst in insts: out[ids[k]] = moved_inst(inst, ids, reads)
+    out[to - 1] = ir_own("own_held", from, insts[i].type_text)
+    out
+
+# The values an instruction reads.
+define ids_read(inst: Inst, reads: table of number) -> list of number:
+    kinds = get_or(reads, inst.op, 15)
+    edit read: list of number = if kinds >= 8 then inst.args else []
+    if kinds % 2 is 1: read = append(read, inst.value)
+    if kinds // 2 % 2 is 1: read = append(read, inst.lhs)
+    if kinds // 4 % 2 is 1: read = append(read, inst.rhs)
+    read
+
 # --- Numbers in texts ---
 
 # "item {i}" is a number made a text and then joined to another. Where only the
@@ -80,15 +160,7 @@ define join_numbers_in(f: IRFn, reads: table of number) -> IRFn:
     loop inst in insts:
         uses = append(uses, 0)
     loop inst in insts:
-        kinds = get_or(reads, inst.op, 15)
-        edit read: list of number = if kinds >= 8 then inst.args else []
-        if kinds % 2 is 1:
-            read = append(read, inst.value)
-        if kinds // 2 % 2 is 1:
-            read = append(read, inst.lhs)
-        if kinds // 4 % 2 is 1:
-            read = append(read, inst.rhs)
-        loop id in read:
+        loop id in ids_read(inst, reads):
             if id >= 0 and id < n:
                 uses[id] = uses[id] + 1
     loop i in 0 until n:
@@ -227,7 +299,8 @@ define is_steady(functions: list of IRFn) -> truth:
         loop inst in f.instructions:
             if inst.op is "list_set_val" or inst.op is "item_set" or inst.op is "map_set_val" or inst.op is "map_remove":
                 into = f.instructions[inst.value]
-                if into.op is "param" or into.op is "int_to_ptr" or is_read_from(into.op):
+                # A list that is written where it lies before a loop (orion_lanes) is its owner's alone.
+                if into.op is "param" or into.op is "int_to_ptr" or (is_read_from(into.op) and into.name is not sure_mark()):
                     return false
     true
 
@@ -273,6 +346,26 @@ define jumps_back(insts: list of Inst) -> list of number:
             loop name in split_bytes(inst.name, 124):
                 if has(labels, name): back[labels[name]] = i
     back
+
+# Is something changed here that must have no other holder, or is copied?
+define is_taker(insts: list of Inst) -> truth:
+    loop inst in insts:
+        if inst.op is "own_held" or inst.op is "own_item" or inst.op is "field_move" or inst.op is "var_lend": return true
+    false
+
+define holds_others(type_text: text) -> truth: starts_with(type_text, "list") or starts_with(type_text, "map") or starts_with(type_text, "struct")
+
+# The first label where value `i`, used last at `last`, is over whichever way led there:
+# after every loop that began after it and uses it. -1 if there is none.
+define gone_at(insts: list of Inst, back: list of number, i: number, last: number) -> number:
+    edit end = last
+    edit k = i + 1
+    loop:
+        if k >= length(insts): return 0 - 1
+        if back[k] > end and k <= end: end = back[k]
+        if k > end and insts[k].op is "label" and (k + 1 >= length(insts) or insts[k + 1].op is not "phi"): return k
+        k += 1
+    0 - 1
 
 # No further than this is looked for what is written in a variable.
 define far_enough() -> number: 400
@@ -372,6 +465,7 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
     # From the end, so that a value read out of another is settled before the
     # one it lies in, which must last as long.
     back_to = jumps_back(insts)
+    takes_out = is_taker(insts)
     edit effect = never
     edit below = 0 - 1
     loop back in 0 until n:
@@ -389,6 +483,12 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
                 free = spread[holder] or (not spread[i] and block[holder] is block[i])
                 if free and last[holder] < last[i]:
                     last[holder] = last[i]
+            # Read before a loop that changes nothing it lies in: there as long as that is.
+            if not free and op is "field_load" and inst.name is sure_mark():
+                holder = root[inst.value]
+                free = true
+                if last[holder] < last[i]: last[holder] = last[i]
+                if spread[i] or block[holder] is not block[i]: spread[holder] = true
             if not free and op is "load" and spread[i] and not joined[i]:
                 free = stays_in(insts, back_to, i, last[i])
             # A write that nobody reads the answer of: whoever holds the list holds it.
@@ -408,6 +508,11 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
                 given[i] = arrives_held(inst, facts)
                 if spread[i]:
                     made[i] = 2
+                    if takes_out and not joined[i] and is_read_from(op) and holds_others(inst.type_text):
+                        gone = gone_at(insts, back_to, i, last[i])
+                        if gone >= 0:
+                            next[i] = first[gone]
+                            first[gone] = i
                 else:
                     made[i] = 1
                     end = last[i]
