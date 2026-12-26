@@ -304,7 +304,10 @@ define way_of(t: text) -> number:
     edit way = 0
     loop i, p in parts:
         most = if i is 4 then 65535 else 255
-        if bytes_count(p) is 0 or bytes_count(p) > 5 or not is_number(p) or contains(p, "-"): return -1
+        # Only digits: 1e999 is a number too, and has no end.
+        if bytes_count(p) is 0 or bytes_count(p) > 5: return -1
+        loop b in bytes_of(p):
+            if b < 48 or b > 57: return -1
         n = to_whole(p as number)
         if n > most: return -1
         way = way * (most + 1) + n
@@ -483,13 +486,16 @@ define at_boards(edit m: Meeting, now: number) uses net, clock, random:
             hear_board(m, edit b)
             edit out: list of text = []
             m.boards[i] = b
+            edit from = 0
             loop:
-                p = packet_at(b.came)
+                p = packet_at(b.came, from)
                 if p.kind is -2: leave_board(m, edit b)
                 if p.kind < 0: break
-                b.came = text_of(bytes_part(b.came, p.next, bytes_count(b.came)))
+                from = p.next
                 if p.kind is 144: b.ready = true
                 if p.kind // 16 is 3 and length(out) < 64: out = append(out, note_on(p.body))
+            # Cut once and not for each packet: many small ones would take seconds.
+            if from > 0 and b.line >= 0: b.came = text_of(bytes_part(b.came, from, bytes_count(b.came)))
             if b.line >= 0 and now - b.said_ms > 25000:
                 b.said_ms = now
                 say_board(m, edit b, packet(192, []))
@@ -587,24 +593,24 @@ define packet(kind: number, body: list of number) -> text:
     n = length(body)
     text_of([kind] + (if n < 128 then [n] else [n % 128 + 128, n // 128]) + body)
 
-# The first packet in what has come. Kind -1 is that not all of it is here, and -2 that
-# nobody of ours would send it.
+# The packet at `from` in what has come, and where the one after it begins. Kind -1 is that not
+# all of it is here, and -2 that nobody of ours would send it.
 type MeetPacket: kind: number, body: text, next: number
 
-define packet_at(came: text) -> MeetPacket:
+define packet_at(came: text, from: number) -> MeetPacket:
     n = bytes_count(came)
     edit size = 0
-    edit at = 1
+    edit at = from + 1
     loop:
         if at >= n: return MeetPacket{kind: -1, body: "", next: 0}
         b = byte_at(came, at)
-        size += (b % 128) << (at - 1) * 7
+        size += (b % 128) << (at - from - 1) * 7
         at += 1
         if b < 128: break
-        if at > 3: return MeetPacket{kind: -2, body: "", next: 0}
+        if at > from + 3: return MeetPacket{kind: -2, body: "", next: 0}
     if size > 65536: return MeetPacket{kind: -2, body: "", next: 0}
     if n < at + size: return MeetPacket{kind: -1, body: "", next: 0}
-    MeetPacket{kind: byte_at(came, 0), body: text_of(bytes_part(came, at, at + size)), next: at + size}
+    MeetPacket{kind: byte_at(came, from), body: text_of(bytes_part(came, at, at + size)), next: at + size}
 
 define note_on(body: text) -> text:
     n = bytes_count(body)
@@ -666,7 +672,7 @@ define test_a_code_is_read_as_people_write_it():
     require note_in(part(code, 0, length(code) - 4)).what is ""
     require note_in("hello").what is ""
     require ways_in(note.ways) is [3232235796 * 65536 + 4200, 16909060 * 65536 + 5]
-    require ways_in("1.2.3.4:0,1.2.3:4,a.b.c.d:5,1.2.3.256:5,-1.2.3.4:5,") is []
+    require ways_in("1.2.3.4:0,1.2.3:4,a.b.c.d:5,1.2.3.256:5,-1.2.3.4:5,1.2.3.4:1e999,1e1.2.3.4:5,") is []
 
 define test_a_finders_answer_is_read():
     # RFC 5769, 2.2: 192.0.2.1 at port 32853.
@@ -678,10 +684,13 @@ define test_a_finders_answer_is_read():
 
 define test_a_packet_is_read_whole_or_not_at_all():
     long = packet(48, mqtt_text("orion/x") + (loop i in 0 until 300: collect i % 256))
-    p = packet_at("{long}{packet(208, [])}")
+    two = "{long}{packet(208, [])}"
+    p = packet_at(two, 0)
     require p.kind is 48 and p.next is bytes_count(long) and bytes_count(note_on(p.body)) is 300
-    loop cut in 0 until 20: require packet_at(text_of(bytes_part(long, 0, cut * 15))).kind is -1
-    require packet_at(text_of([48, 255, 255, 255, 255, 1])).kind is -2
+    require packet_at(two, p.next).kind is 208 and packet_at(two, p.next).next is bytes_count(two)
+    require packet_at(two, bytes_count(two)).kind is -1
+    loop cut in 0 until 20: require packet_at(text_of(bytes_part(long, 0, cut * 15)), 0).kind is -1
+    require packet_at(text_of([48, 255, 255, 255, 255, 1]), 0).kind is -2
     require note_on(text_of([9, 9, 1])) is ""
 
 # The host and the friend on this computer, with nobody's help.

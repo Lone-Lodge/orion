@@ -872,7 +872,15 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
             w.busy[i] = Busy{..b, spot: -1 as i32, step: 3 as u8, until: w.time + 6 + 10 * dice(i)}
         else if step is 2:
             if w.time > w.busy[i].until: look_for_work(edit t, edit w, i)
-            else if length(w.guests) > 0 or t.all[i].speed.x * t.all[i].speed.x + t.all[i].speed.y * t.all[i].speed.y > 0: make_way(edit t, w, i, dt)
+            else if t.all[i].speed.x is not 0 or t.all[i].speed.y is not 0: make_way(edit t, w, i, dt)
+            else:
+                # Hardly anybody is near a guest, and to ask that costs less than the rest.
+                loop g in 0 until length(w.guests):
+                    x = t.all[i].at.x - w.guests[g].at.x
+                    z = t.all[i].at.z - w.guests[g].at.z
+                    if x * x + z * z < 16:
+                        make_way(edit t, w, i, dt)
+                        break
         else if step is 0:
             b = w.busy[i]
             o = t.all[i]
@@ -889,6 +897,26 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
                     t.all[i] = One{..o, state: 3 as u8}
         else if step is 1: last_bit(edit t, edit w, i, dt)
         else if w.time > w.busy[i].until and t.all[i].fear <= 0.1: look_for_work(edit t, edit w, i)
+    loop g in w.guests: keep_clear(edit t, w, g, dt)
+
+# Nobody stands or walks into a guest, however fast that comes: who is too near is moved out of it, where there is floor.
+define keep_clear(edit t: Throng, w: Works, g: Guest, dt: f32):
+    room = g.wide * 0.5 + 0.3
+    loop i in 0 until length(t.all):
+        o = t.all[i]
+        x = o.at.x - g.at.x
+        z = o.at.z - g.at.z
+        far2 = x * x + z * z
+        if far2 >= room * room or abs(o.at.y - g.at.y) > 1 or o.state is 2: continue
+        if i < length(w.busy) and w.busy[i].step is 2 and w.spots[w.busy[i].spot].does is "sit": continue
+        far = sqrt(far2)
+        # Straight before it is to the one side.
+        ahead_of = x * g.ahead.x + z * g.ahead.z
+        side = x * g.ahead.z - z * g.ahead.x
+        out = if ahead_of > 0 and abs(side) < far * 0.5 or far < 0.01 then vec3(if side < 0 then 0 - g.ahead.z else g.ahead.z, 0, if side < 0 then g.ahead.x else 0 - g.ahead.x) else vec3(x / far, 0, z / far)
+        much = small_of(room - far + 0.02, 5 * dt)
+        to = vec3(o.at.x + out.x * much, o.at.y, o.at.z + out.z * much)
+        if abs(floor_at(t.floor, to.x, to.z) - o.at.y) <= t.floor.climb: t.all[i] = One{..o, at: to}
 
 # Something begins, as a dance: to each free spot where one does `does`, the nearest who can comes, from no farther away
 # than `reach`, whatever they were up to. Who stays for ever where they are is left alone.
@@ -1343,7 +1371,7 @@ public define dressed_figures(w: Wardrobe, t: Throng, crowd: Crowd, bodies: Colu
     if length(items) is 0: return []
     loop k in 0 until held_bones:
         loop i, b in bones(crowd, world, sk, k): frames[i * held_bones + k] = seen_from(b, items[i])
-    [Copies{..copies(w.near, data(items), matte), look: some(w.look), depth: some(w.depth), more: {"frames": data(frames), "sizes": w.sizes}}]
+    [Copies{..copies(w.near, data(items), matte), look: some(w.look), more: {"frames": data(frames), "sizes": w.sizes}}]
 
 # Bone `k` of somebody as it was recorded: what the card works out for all the others.
 define recorded(t: Throng, m: Moves, o: One, k: number) -> Held:
@@ -1445,10 +1473,6 @@ define pow_of(x: f32, sharp: f32) -> f32:
     if sharp > 0.85 then x else if sharp > 0.3 then root else fine
 
 # --- On the card ---
-
-# The same, and where it was in the picture before.
-define person_gone(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, frames: list of Held, sizes: list of Vec3, air: Air, items_before: list of Copy, frames_before: list of Held) -> Surface:
-    gone_from(stand_person(corner, item, corners, faces, items, frames, sizes, air), stand_person(corner, item, corners, faces, items_before, frames_before, sizes, air))
 
 # Bone after bone: see `told` for what `paint` is.
 define stand_person(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, frames: list of Held, sizes: list of Vec3, air: Air) -> Surface:
@@ -1576,14 +1600,14 @@ define paint_person(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pictu
 
 # What a throng is drawn with. Make it once, with the builds of the throng. `whole_until` and
 # `plain_from` are how many metres away one with fewer corners is drawn, and one with fewest.
-public type Wardrobe: moves: Moves, frames: Given, sizes: Given, near: Model, middle: Model, far: Model, look: Look, depth: Look, went: Look, whole_until: f32, plain_from: f32
+public type Wardrobe: moves: Moves, frames: Given, sizes: Given, near: Model, middle: Model, far: Model, look: Look, whole_until: f32, plain_from: f32
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_wardrobe(builds: list of Build = person_kinds()) -> Wardrobe:
     m = moves_of(builds)
     Wardrobe{
         moves: m, frames: keep_data(m.frames), sizes: keep_data(m.sizes), near: form(person_mesh(10, 6, true)), middle: form(person_mesh(5, 3, true)), far: form(person_mesh(4, 2, false)),
-        look: own_form(shader_of(stand_person), shader_of(paint_person)), depth: own_depth(shader_of(stand_person)), went: own_going(shader_of(person_gone)), whole_until: 12, plain_from: 34
+        look: own_form(shader_of(stand_person), shader_of(paint_person), moves: ["items", "frames"]), whole_until: 12, plain_from: 34
     }
 
 # As far as an arm goes, up in the air, from between the feet.
@@ -1598,7 +1622,7 @@ public define dressed_up(w: Wardrobe, t: Throng, close: Close, eye: Vec3) -> lis
     loop who in whole.whose: is_whole[who] = true
     near = whole.items
     items = the_rest(t, is_whole)
-    here = Copies{..copies(w.near, data(near), matte), look: some(w.look), depth: some(w.depth), went: some(w.went), more: {"frames": data(whole.frames), "sizes": w.sizes}}
+    here = Copies{..copies(w.near, data(near), matte), look: some(w.look), more: {"frames": data(whole.frames), "sizes": w.sizes}}
     edit out: list of Copies = []
     if length(near) > 0: out = append(out, here)
     if length(items) is 0: return out
@@ -1758,6 +1782,22 @@ define test_everybody_finds_something_to_do():
     scare(edit t, vec3(-8, 0, 0), 30)
     at_work(edit t, edit w, 1 / 60)
     require busy_with(w, seller) is ""
+
+define test_nobody_stands_in_a_guest():
+    edit t = yard(flat)
+    edit w = works_of(edit t, [Spot{at: vec3(0, 0, 0), ahead: vec3(1, 0, 0), does: "dance", high: 0, stay: 60}])
+    who = comes_to_work(edit t, edit w, ["dance"])
+    loop _i in 0 until 60 * 15:
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+    require distance(t.all[who].at, vec3(0, 0, 0)) < 0.3
+    # A horse trots right over the place.
+    loop i in 0 until 120:
+        z = i * 4 / 60 - 4
+        w.guests = [Guest{at: vec3(0.05, 0, z), ahead: vec3(0, 0, 1), wide: 0.8}]
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+        require distance(t.all[who].at, vec3(0.05, 0, z)) > 0.45
 
 define test_a_dance_gathers_those_near():
     edit t = yard(flat)
