@@ -123,5 +123,6 @@ On one core of a cloud machine, where one in five has a state that lasts: 0.1 ms
 ## What it does not do
 
 - Know of walls. A shot goes through them until the game says `land_shot`, and `near` does too.
-- Go on without end: rules that set each other off more than 24 times over in one moment are
-  stopped, and the news says `cut_off`.
+- Go on without end: rules that set each other off more than 24 times over in one moment, or more than
+  4,096 of them, are stopped, and the news says `cut_off`. At most 2,048 shots fly at once. So rules from
+  a player's mod can make a mess of the game, but not stop it.

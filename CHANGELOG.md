@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
+  times of day in the menu. The lanterns of the village and the town are lit from dusk on.
+- **One hears who walks** - `footfalls` in `motion` says which feet were set down since the last picture, how hard and
+  where. On the island grass, stone, wood, sand, mud and water sound each in their own way.
+- **A bomb on the island leaves its marks** - soot on the ground, soot and cracks on the walls near it, until rain has
+  taken them.
+- **Who lives on the island moves as real people did** - `examples/island` holds everybody by the recordings of `mimic`,
+  and who walks into somebody no longer stops in a cloud of dust.
+- **The island lies in a sea that rolls** - `examples/island` has the sea of `sea` all round it: it follows the
+  weather, one swims and dives in it, and what is thrown out there floats.
+- **`"island"`, a line of `terrain`** - a ring with open sea far out from it, and the land inside left as it was.
+- **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
+  and the cave rings by its own size.
 - **`oldwood` kit** - a dense old spruce forest without end, measured from real trees, plants, logs and stones: say how high
   the ground is and how open it is there, and it answers what stands around the eye. `examples/oldwood` is a place in it.
 - **`crown_in_pieces` in `detail`** - `in_pieces` for trees and bushes: a leaf becomes two triangles some way off, and a
@@ -14,6 +27,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   lets others be born where it flies, lands or dies, and there are bands of light, models and forms to gather in. All motes
   lie in one list that one computation moves, up to a million. `new_vfx(plain: true)` is the light form without air.
   `sorted` in `own_effect`, `cloud_corner` and `cloud_paint` are gone. `examples/effects` is a page to try it on.
+- **`mods` orb** - a player puts a folder or a .zip beside the game, or drops it on the page, and it changes settings,
+  words, looks, sounds, models and rules. In an order the player picks, each with a switch, and told in plain words when
+  two do not agree or one is broken. A mod is only read: it reaches no file, no net and nothing of the machine.
+  `examples/magic` has four.
+- **`laid_over` in `config`** - one text over another that says only what differs. Faults are told with the name of the file
+  they stand in.
+- **`files_in`, `folder_beside`, `given_files` in `assets`**, and **`read_zip` in `ship`**.
 - **A design system in `ui`** - one `Theme` decides colours, corners, frame, surface, room, letters and movement, and can lie in
   a file that the compiler checks. Everything makes its own room from what is in it. `cut_short` and `theme_faults` say what
   has no room or cannot be read, `clearer`, `calm` and `size` are the player's. `add_font` takes the place of `with_fonts`.
@@ -148,6 +168,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`flesh` orb and `stallion` kit** - muscles under the skin, that swell and slide as the body moves and tremble when a hoof
   lands, for a few hundred numbers a step. `stallion` is a horse of 41 muscles a side that walks, trots, canters and gallops, and
   `examples/sinews` has a window to move over it. `tools/horse` makes it from its bones and muscles.
+- **The picture in `settings`** - the file names a level, `simple`, `middle`, `full` or `by_device`, and turns single parts on or
+  off; `render_by` begins with it and `set_render` changes it while the game goes on. `examples/hall` has a menu for it.
 - **Clouds, dusk and night on the island** - `examples/island` has the sky of `heaven`, made by its weather, and three
   times of day in the menu. The lanterns of the village and the town are lit from dusk on.
 - **The island's houses, walls and cave are heard** - `hear_walls` asks its bodies, so a house dulls what is behind it
@@ -531,6 +553,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`p.x = v` writes in `p` itself** when nobody else has it. A record with a text, a list or another record in it was made
   anew for each field that got a value. Sound in a page takes a fifth less time, and the page of `examples/continent` is
   a seventh smaller.
+- **Towns are kits** - `rules` builds what stands along a line, and knows nothing of walls and houses. Those are in the new
+  kit `town` (`draw_town`, `town_rules`, `plain_rules`), and `plan`, `sketch` and `country` lie in `kits/` too: write
+  `use town`, `use plan` and so on. `land_rules` in `terrain` takes the rules it is to build on, `land_rules(land, town_rules)`,
+  in place of `plain_land_rules`. A `Line` that is `stiff` is straight between its corners, and `drawn` takes the
+  size of any line.
 - **Two copies of whole lists are gone.** `edit row = rows[i]` followed by `rows[i] = []` takes the row out without
   copying it, and `loop v in s.voices` lets go of the list when the loop ends, so a write after it is made in place.
 - **More loops over numbers run several items at a time**, natively and in a page: over a part of a
@@ -593,6 +620,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A parameter that holds a function** is called by its name also when two types have a choice of that name.
 - **A function held in a name** is called with what it is given: it got the defaults of a declared function with the same
   name, and arguments given by name ended up in the wrong places. Names are refused there now.
+- **A line that calls a function two orbs give out** - whether it leaves an answer that nobody looks at is asked of the
+  one that `use` names, and not of the other.
+- **`ability`** - rules that set each other off more and more no longer fill the memory, and no number in a book is too large to
+  count with.
 - **Light bounces under real clouds** - with the clouds of `heaven` the blocks of light lay in the wrong rows, and none came.
 - **Leaves throw their shadows with an eighth as fine pieces**: a forest had 36 million triangles for the sun in each picture, and has 2.
 - **Mist lies once on what is solid**, also when its look calls `in_mist`: trees went white.

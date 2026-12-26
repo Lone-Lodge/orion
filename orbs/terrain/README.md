@@ -36,6 +36,7 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 | `"ridge"` | a mountain range; out at sea, an island |
 | `"lake"` | water inside the line, held in where the ground falls away |
 | `"shore"` | land on the left of the one who draws, sea on the right; a ring is an island |
+| `"island"` | a ring with open sea `wide` metres out from it, and the land inside left as it was |
 | `"sea"` | all inside the line is sea, so go along the coast and round out of sight |
 | a biome's name | that is what grows inside the line |
 | `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water |
@@ -52,7 +53,7 @@ had of its own, and fills in all that is too small to draw. Rivers find their wa
 ## Walls, houses and bridges
 
 ```orion
-town = build(lines_to_build(land), ground_of(land), land_rules(land))
+town = build(lines_to_build(land), ground_of(land), land_rules(land, town_rules))
 ```
 
 `rebuild` with the same three follows a change, also when it was the ground that changed.
@@ -94,7 +95,7 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 | lines | `draw_land` `spring_line` |
 | biomes | `usual_biomes` `biome_at` |
 | near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` |
-| building | `lines_to_build` `land_rules` `plain_land_rules` |
+| building | `lines_to_build` `land_rules` |
 
 ## What it does not do
 

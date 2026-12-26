@@ -1,0 +1,284 @@
+# outside - how a game talks with other programs and services while it goes on: a line that
+# stays open, and requests over HTTPS. Nothing here waits, and a line that is lost is opened
+# again.
+#
+#   line_to  no_line  news_from  tell_line  hang_up  OpenLine  LineNews
+#   send_out  ask_out  answer_from  finish_sending  Sending  SentAnswer  went_well  in_page
+#
+#   edit line = line_to("tcp://irc.chat.twitch.tv:6667")
+#   loop it in news_from(edit line):
+#       choose it:
+#           opened then tell_line(edit line, "hello\n")
+#           told(words) then ...
+#           lost(why) then ...
+#
+# See README.md.
+
+use json
+use rand
+
+external define outw_in_page() -> int
+external define outw_open(address: text, port: int) -> int
+external define outw_state(line: int) -> int
+external define outw_hear(line: int) -> text
+external define outw_waiting(line: int) -> int
+external define outw_say(line: int, bytes: text) -> int
+external define outw_shut(line: int) -> int
+external define outw_post(url: text, heads: text, body: text) -> int
+external define outw_status(job: int) -> int
+external define outw_answer(job: int) -> text
+external define outw_finish(ms: int) -> int
+
+# --- Lines ---
+
+type OutsideKind: nowhere, stream, letters, page_letters
+
+# `opened` comes first, also when the line has been away: say again then who you are. What is
+# told is a whole message on `ws://`, and otherwise the bytes that have come so far.
+public type LineNews: opened, told(text), lost(text)
+
+# `handle` is -1 when there is none. `tries` counts since it last was open.
+public type OpenLine: address: text, kind: OutsideKind, host: text, port: number, path: text, handle: number, is_open: truth, came: text, began: text, tries: number, again_ms: number, why: text
+
+# A line to nowhere, for what may have one later.
+public define no_line(why: text = "there is no line") -> OpenLine:
+    example no_line("not yet").why is "not yet"
+    OpenLine{address: "", kind: nowhere, host: "", port: 0, path: "/", handle: -1, is_open: false, came: "", began: "", tries: 0, again_ms: 0, why: why}
+
+most_came = 1048576
+longest_pause = 60000
+
+# A line to `tcp://host:port`, to `ws://host:port/path`, to `wss://..` in a page, or to
+# `pipe:name`, which is where another program on this computer listens. `why` is not empty
+# when the address can never be reached from here.
+# no example: reaches out - proven by tools/outside_test.sh
+public define line_to(address: text) -> OpenLine uses net, clock:
+    edit line = parted(address, outw_in_page() is 1)
+    if line.why is "": dial(edit line, to_whole(monotonic_ms()))
+    line
+
+define parted(address: text, is_page: truth) -> OpenLine:
+    blank = OpenLine{..no_line(""), address: address}
+    if is_page:
+        if starts_with(address, "ws://") or starts_with(address, "wss://"): return OpenLine{..blank, kind: page_letters, host: address}
+        return OpenLine{..blank, why: "a web page only has lines to ws:// and wss://, not to `{address}`"}
+    if starts_with(address, "pipe:"): return OpenLine{..blank, kind: stream, host: address}
+    if starts_with(address, "wss://"): return OpenLine{..blank, why: "only a web page has lines to wss://; a program has tcp:// and ws://"}
+    scheme = if starts_with(address, "tcp://") then "tcp://" else if starts_with(address, "ws://") then "ws://" else ""
+    if scheme is "": return OpenLine{..blank, why: "`{address}` is no address: it begins with tcp://, ws://, wss:// or pipe:"}
+    rest = part(address, length(scheme), length(address))
+    slash = index_of(rest, "/")
+    place = if slash < 0 then rest else part(rest, 0, slash)
+    halves = split(place, ":")
+    port = if length(halves) is 2 and is_number(halves[1]) then to_whole(halves[1] as number) else if scheme is "ws://" and length(halves) is 1 then 80 else 0
+    if halves[0] is "" or port < 1 or port > 65535: return OpenLine{..blank, why: "`{address}` has no host and port"}
+    OpenLine{..blank, kind: if scheme is "ws://" then letters else stream, host: halves[0], port: port, path: if slash < 0 then "/" else part(rest, slash, length(rest))}
+
+define dial(edit line: OpenLine, now_ms: number):
+    line.handle = outw_open(line.host, line.port)
+    line.is_open = false
+    line.came = ""
+    line.began = ""
+    line.tries += 1
+    line.again_ms = now_ms + pause_after(line.tries)
+
+# So that a service that is down is not knocked at by every game at once.
+define pause_after(tries: number) -> number: min(longest_pause, 1000 * (1 << min(tries, 10) - 1))
+
+# What has happened on the line since the last time. Ask once a picture.
+# no example: reaches out - proven by tools/outside_test.sh
+public define news_from(edit line: OpenLine) -> list of LineNews uses net, clock, random:
+    edit news: list of LineNews = []
+    if line.why is not "": return news
+    now_ms = to_whole(monotonic_ms())
+    if line.handle < 0:
+        if now_ms >= line.again_ms: dial(edit line, now_ms)
+        return news
+    state = outw_state(line.handle)
+    if state is 0: return news
+    if state is 1 and not line.is_open and line.began is "":
+        if line.kind is letters:
+            line.began = "asked"
+            _ = outw_say(line.handle, "GET {line.path} HTTP/1.1\r\nHost: {line.host}:{line.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {base64_encode(secure_bytes(16))}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        else:
+            now_open(edit line, edit news)
+    if line.kind is page_letters: loop _i in 0 until 4096:
+        if outw_waiting(line.handle) is not 1: break
+        news = append(news, told(outw_hear(line.handle)))
+    else:
+        loop _i in 0 until 16:
+            more = outw_hear(line.handle)
+            if more is "": break
+            if line.kind is stream: news = append(news, told(more))
+            else: line.came = line.came + more
+        if line.kind is letters and line.came is not "": read_letters(edit line, edit news)
+    if line.handle >= 0 and outw_state(line.handle) is 2: lose(edit line, edit news, "the other end hung up")
+    # Not when it opens: one that opens and closes at once is not to be knocked at faster for it.
+    loop it in news: if it is not opened and line.is_open: line.tries = 0
+    news
+
+define now_open(edit line: OpenLine, edit news: list of LineNews):
+    line.is_open = true
+    line.began = "open"
+    news = append(news, opened)
+
+define lose(edit line: OpenLine, edit news: list of LineNews, why: text):
+    if line.is_open: news = append(news, lost(why))
+    else if line.tries is 1: news = append(news, lost("nobody answers at {line.address}"))
+    _ = outw_shut(line.handle)
+    line.handle = -1
+    line.is_open = false
+    line.again_ms = to_whole(monotonic_ms()) + pause_after(max(1, line.tries))
+
+# Whether it could be said: a line that is not open yet says nothing.
+# no example: reaches out - proven by tools/outside_test.sh
+public define tell_line(edit line: OpenLine, words: text) -> truth uses net, random:
+    if not line.is_open: return false
+    outw_say(line.handle, if line.kind is letters then masked_frame(1, words, secure_bytes(4)) else words) is 1
+
+# For good: it is not opened again.
+# no example: reaches out - proven by tools/outside_test.sh
+public define hang_up(edit line: OpenLine) uses net:
+    if line.handle >= 0: _ = outw_shut(line.handle)
+    line.handle = -1
+    line.is_open = false
+    if line.why is "": line.why = "hung up"
+
+# --- Letters, as RFC 6455 has them ---
+
+define masked_frame(kind: number, words: text, mask: list of number) -> text:
+    n = bytes_count(words)
+    head = if n < 126 then [128 + kind, 128 + n] else if n < 65536 then [128 + kind, 254, n // 256, n % 256] else [128 + kind, 255, 0, 0, 0, 0, n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255]
+    body = loop i in 0 until n: collect (byte_at(words, i) ^ mask[i % 4])
+    "{text_of(head)}{text_of(mask)}{text_of(body)}"
+
+# `kind` -1 is that not all of it is here, and -2 that it is not to be read.
+type OutsideFrame: kind: number, is_last: truth, words: text, next: number
+
+define outside_frame(came: text, from: number) -> OutsideFrame:
+    nothing = OutsideFrame{kind: -1, is_last: true, words: "", next: from}
+    left = bytes_count(came) - from
+    if left < 2: return nothing
+    first = byte_at(came, from)
+    small = byte_at(came, from + 1)
+    # A service does not mask what it says.
+    if small > 127: return OutsideFrame{..nothing, kind: -2}
+    head = if small is 127 then 10 else if small is 126 then 4 else 2
+    if left < head: return nothing
+    edit size = if head is 2 then small else 0
+    if head > 2: loop i in 2 until head: size = min(size, most_came) * 256 + byte_at(came, from + i)
+    if size > most_came: return OutsideFrame{..nothing, kind: -2}
+    if left < head + size: return nothing
+    OutsideFrame{kind: first % 16, is_last: first > 127, words: text_of(bytes_part(came, from + head, from + head + size)), next: from + head + size}
+
+define read_letters(edit line: OpenLine, edit news: list of LineNews):
+    if not line.is_open:
+        end = index_of(line.came, "\r\n\r\n")
+        if end < 0 and bytes_count(line.came) < 16384: return
+        if end < 0 or not contains(split(line.came, "\r\n")[0], " 101"):
+            lose(edit line, edit news, "it does not speak WebSocket")
+            return
+        line.came = text_of(bytes_part(line.came, bytes_count(part(line.came, 0, end)) + 4, bytes_count(line.came)))
+        now_open(edit line, edit news)
+    came = line.came
+    edit from = 0
+    loop:
+        f = outside_frame(came, from)
+        if f.kind is -1: break
+        if f.kind is -2 or f.kind is 8 or bytes_count(line.began) > most_came:
+            lose(edit line, edit news, "the other end hung up")
+            return
+        from = f.next
+        if f.kind is 9: _ = outw_say(line.handle, masked_frame(10, f.words, secure_bytes(4)))
+        if f.kind > 2: continue
+        # A long message comes in pieces, and `began` holds those before.
+        whole = (if f.kind is 0 then line.began else "") + f.words
+        line.began = if f.is_last then "open" else whole
+        if f.is_last: news = append(news, told(whole))
+    if from > 0: line.came = text_of(bytes_part(came, from, bytes_count(came)))
+    if bytes_count(line.came) > most_came + 16: lose(edit line, edit news, "the other end says too much")
+
+# --- Requests ---
+
+# `job` is -1 when it could not even begin.
+public type Sending: job: number, is_done: truth
+
+# `status` is the service's number, 200 to 299 when it went well, and 0 when nobody answered:
+# then `words` say why.
+public type SentAnswer: status: number, words: text
+
+# Sends `body` with a POST. `kind` is its Content-Type, and `heads` more lines like it, as
+# "Authorization: Bearer ..".
+# no example: reaches out - proven by tools/outside_test.sh
+public define send_out(url: text, body: text, kind: text = "application/json", heads: list of text = []) -> Sending uses net, files:
+    Sending{job: outw_post(url, join(["Content-Type: {kind}"] + heads, "\n"), body), is_done: false}
+
+# Fetches with a GET.
+# no example: reaches out - proven by tools/outside_test.sh
+public define ask_out(url: text, heads: list of text = []) -> Sending uses net, files:
+    Sending{job: outw_post(url, join(heads, "\n"), ""), is_done: false}
+
+# The answer, once, when it has come. Ask until it does, once a picture.
+# no example: reaches out - proven by tools/outside_test.sh
+public define answer_from(edit sending: Sending) -> maybe SentAnswer uses net:
+    if sending.is_done: return none
+    if sending.job < 0:
+        sending.is_done = true
+        return some(SentAnswer{status: 0, words: "too much is on its way already, or there is no room on the disk"})
+    status = outw_status(sending.job)
+    if status < 0: return none
+    sending.is_done = true
+    some(SentAnswer{status: status, words: outw_answer(sending.job)})
+
+public define went_well(answer: SentAnswer) -> truth:
+    example went_well(SentAnswer{status: 204, words: ""})
+    example not went_well(SentAnswer{status: 0, words: "no net"})
+    answer.status >= 200 and answer.status < 300
+
+# For a program that ends: waits for what is on its way, at most so long. True when all is
+# sent. A page never waits: the browser sees to it.
+# no example: waits - proven by tools/outside_test.sh
+public define finish_sending(most_ms: number) -> truth uses net, clock: outw_finish(most_ms) is 1
+
+# no example: another where it runs - proven by tools/outside_test.sh
+public define in_page() -> truth: outw_in_page() is 1
+
+# --- Tests ---
+
+define test_an_address_is_read_right():
+    a = parted("tcp://irc.chat.twitch.tv:6667", false)
+    require a.why is "" and a.host is "irc.chat.twitch.tv" and a.port is 6667
+    b = parted("ws://localhost:21213/live?x=1", false)
+    require b.why is "" and b.port is 21213 and b.path is "/live?x=1"
+    require parted("ws://localhost", false).port is 80
+    require parted("wss://a.b", false).why is not ""
+    require parted("wss://a.b", true).why is ""
+    require parted("tcp://a.b:1", true).why is not ""
+    loop bad in ["", "http://a", "tcp://a", "tcp://:1", "tcp://a:70000", "tcp://a:b"]: require parted(bad, false).why is not ""
+
+define test_it_knocks_more_and_more_seldom():
+    require pause_after(1) is 1000 and pause_after(3) is 4000 and pause_after(500) is 60000
+
+# What a service would send: a frame that is not masked.
+define served(first: number, words: text) -> text:
+    n = bytes_count(words)
+    "{text_of(if n < 126 then [first, n] else [first, 126, n // 256, n % 256])}{words}"
+
+define test_letters_are_read_whole():
+    long = text_of(loop i in 0 until 3000: collect 97 + i % 20)
+    edit line = OpenLine{..parted("ws://a:1", false), came: "HTTP/1.1 101 Switching\r\nA: b\r\n\r\n{served(129, "hello")}{served(1, "in ")}{served(128, "two")}"}
+    edit news: list of LineNews = []
+    read_letters(edit line, edit news)
+    require news is [opened, told("hello"), told("in two")]
+    news = []
+    whole = served(129, long)
+    line.came = part(whole, 0, 100)
+    read_letters(edit line, edit news)
+    require length(news) is 0
+    line.came = whole
+    read_letters(edit line, edit news)
+    require news is [told(long)] and line.came is ""
+
+define test_what_is_not_to_be_read_is_refused():
+    require outside_frame(text_of([129, 133, 1, 2, 3, 4, 5]), 0).kind is -2
+    require outside_frame(text_of([129, 127, 255, 255, 255, 255, 255, 255, 255, 255]), 0).kind is -2
