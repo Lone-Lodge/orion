@@ -29,6 +29,23 @@ server.listen(0, '127.0.0.1', async () => {
       const make = GPUDevice.prototype[how];
       GPUDevice.prototype[how] = function (plan) { globalThis.madeAtOnce++; return make.call(this, plan); };
     }
+    // One made for both sorts of pictures costs twice, and is seldom used on both.
+    const beforehand = GPUDevice.prototype.createRenderPipelineAsync, once = new Set();
+    Object.assign(globalThis, { madeTwice: 0, looks: once });
+    GPUDevice.prototype.createRenderPipelineAsync = function (plan) {
+      if (once.has(plan.fragment.module)) globalThis.madeTwice++;
+      once.add(plan.fragment.module);
+      return beforehand.call(this, plan);
+    };
+  });
+  // A driver that takes no shader called `never ...`, as a telephone's may.
+  if (name === 'refused') await page.addInitScript(() => {
+    for (const how of ['createRenderPipelineAsync', 'createComputePipelineAsync']) {
+      const make = GPUDevice.prototype[how];
+      GPUDevice.prototype[how] = function (plan) {
+        return plan.label.startsWith('never') ? Promise.reject(new GPUPipelineError('VK_ERROR_UNKNOWN', { reason: 'internal' })) : make.call(this, plan);
+      };
+    }
   });
   // Nor may the program stop half way through a picture once the page can call into it.
   await page.addInitScript(() => {
@@ -69,6 +86,15 @@ server.listen(0, '127.0.0.1', async () => {
     await (await browser.newBrowserCDPSession()).send('Browser.crashGpuProcess');
     while (Date.now() < until && (await said()).split('has a size').length < 3 && !/seen:/.test(await said())) await page.waitForTimeout(20);
     if ((await said()).split('has a size').length !== 3) console.log('FAIL the program did not begin anew when the card was lost');
+    // A folder that is dropped comes with all it holds.
+    const dropped = fs.mkdtempSync(path.join(require('os').tmpdir(), 'orion-')), hand = await context.newCDPSession(page);
+    fs.mkdirSync(path.join(dropped, 'snow/in'), { recursive: true });
+    fs.writeFileSync(path.join(dropped, 'snow/mod.config'), '');
+    fs.writeFileSync(path.join(dropped, 'snow/in/a.txt'), 'a\nö');
+    for (const type of ['dragEnter', 'dragOver', 'drop']) await hand.send('Input.dispatchDragEvent', { type, x: 100, y: 50, data: { items: [], files: [path.join(dropped, 'snow')], dragOperationsMask: 1 } });
+    await page.waitForTimeout(600);
+    if (!(await said()).includes('given: snow/in/a.txt 4, snow/mod.config 0')) console.log('FAIL a folder that is dropped does not come whole');
+    fs.rmSync(dropped, { recursive: true });
     // Two fingers at once, of which the first is the mouse too, and a stick that is half pushed.
     await page.evaluate(() => {
       const canvas = document.querySelector('canvas');
@@ -103,10 +129,12 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|extras: drawn|cloth: hung|hair: grown|flesh: worked|face: lived|soft: drawn|water: drawn|patchwork: drawn|turf: grown|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|stream: came|trail: left behind|glass: seen through|sea: rolled|marks: drawn|aside: brought|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|extras: drawn|cloth: hung|hair: grown|flesh: worked|face: lived|soft: drawn|water: drawn|patchwork: drawn|turf: grown|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|inspect: drawn|tree: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|stream: came|trail: left behind|glass: seen through|sea: rolled|marks: drawn|aside: brought|refused: gone on|SKIP/.test(await said())) await page.waitForTimeout(50);
   console.log(await said());
   const held = await page.evaluate(() => 'Suspending' in WebAssembly ? globalThis.madeAtOnce : 0);
   if (held) console.log(`FAIL ${held} shaders were made at once, and the browser stood still meanwhile`);
+  const [twice, looks] = await page.evaluate(() => [globalThis.madeTwice, globalThis.looks.size]);
+  if (name === 'render' && twice * 5 > looks) console.log(`FAIL ${twice} of ${looks} looks were made for both sorts of pictures: say \`onto\` where they are made`);
   if (await page.evaluate(() => globalThis.halfWay)) console.log('FAIL the page may call into the program while it stands half way through a picture');
   await browser.close();
   server.close();

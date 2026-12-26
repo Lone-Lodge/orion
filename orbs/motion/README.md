@@ -44,6 +44,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 | a step of time | `lead` `catch_up`, or `walk` without physics |
 | throw somebody | `fall` |
 | to draw | `skeletons` `bones` `bone_count` |
+| to hear | `new_treads` `footfalls` |
 | one skeleton | `pose_of` `rest_pose` `mix_pose` `joints_of` `bone_at` |
 | ready moves | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_leap` `move_fall` `move_land` `move_over` `move_swim` `move_float` |
 | moved by somebody else | `held` in `Crowd`, `walk_alone` `limb_to` |
