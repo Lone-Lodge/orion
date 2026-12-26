@@ -597,8 +597,8 @@ function screenCard(device, adapter, canvas, canWait) {
     canvas,
     // The looks that were drawn lately, and a picture without one of them or without a function.
     drawnLooks: () => things.filter((it) => it?.kind === 3 && it.used > shown - 60),
-    async leave(look, cut) {
-      if (cut) for (const it of this.drawnLooks()) await it.cut(cut);
+    prepareCut: async (cut) => { for (const it of things) if (it?.kind === 3 && it.used > shown - 60) await it.cut(cut); },
+    leave(look, cut) {
       left.look = look;
       left.cut = cut;
     },
@@ -740,7 +740,7 @@ function screenCard(device, adapter, canvas, canWait) {
     clear(r, g, b, a, all) {
       clear = [r, g, b, a];
       once = all !== 0;
-      passBegin();
+      passEnd();   // the first that is drawn says whether it takes a depth
     },
     target(id) {
       if (clear) passBegin();   // the background that was asked for is for the one before
@@ -779,6 +779,7 @@ function screenCard(device, adapter, canvas, canWait) {
     },
     // One after the other, each sees what those before it wrote, so they can share a pass.
     counts(work, turns = 0) {
+      if (clear) passBegin();
       tally.run(things[work].name, turns);
       const it = things[work], given = giftsSet(it);
       if (!counting || clock.splits(it.name)) {
@@ -815,13 +816,14 @@ function screenCard(device, adapter, canvas, canWait) {
 
 // The function that a shader was made of is told in its first line.
 // The functions of a shader: name, answer, and where the body is. orbs/shader writes the name after each.
-const shaderParts = (text) => [...text.matchAll(/^fn (o\d+)\([^\n]*?(?: -> (\w+))? \{\n([^]*?)^\} \/\/ (\S+)$/gm)].map((m) => ({ own: m[1], answer: m[2], body: m[3], name: m[4], at: m.index, end: m.index + m[0].length }));
-// With one function that answers nothing at once, or '' where there is none by that name.
+const shaderParts = (text) => [...text.matchAll(/^fn (o\d+)\([^\n]*?(?: -> (\w+))? \{\n([^]*?)^\} \/\/ (\S+)$/gm)].map((m) => ({ own: m[1], answer: m[2], same: m[0].startsWith(`fn ${m[1]}(g0: ${m[2]}`) && /^T/.test(m[2]), body: m[3], name: m[4], at: m.index, end: m.index + m[0].length }));
+// With one function that answers at once, with what it was given first where that is of the same kind and with
+// nothing where not. '' where there is none by that name.
 const shaderWithout = (text, name) => {
   const them = shaderParts(text).filter((it) => it.name === name && it.answer);
   for (const it of them.reverse()) {
     const head = text.slice(it.at, text.indexOf('{\n', it.at) + 2);
-    text = `${text.slice(0, it.at)}${head}return ${it.answer}();\n}${text.slice(it.end)}`;
+    text = `${text.slice(0, it.at)}${head}return ${it.same ? 'g0' : `${it.answer}()`};\n}${text.slice(it.end)}`;
   }
   return them.length ? text : '';
 };
@@ -1053,48 +1055,60 @@ const orionMeter = {
     const { card } = this, { clock } = card, sv = this.swedish(), trial = { done: false, text: '' };
     this.trial = trial;
     const tell = (text) => { trial.text = text; this.tell(); };
-    const middle = (all) => { const few = [...all].sort((a, b) => a - b).slice(all.length >> 2, all.length - (all.length >> 2)); return few.reduce((a, b) => a + b, 0) / few.length; };
+    const ordered = (all) => [...all].sort((a, b) => a - b), middle = (all) => ordered(all)[all.length >> 1];
     // The first ones after a change were sent before it.
     const sample = (many) => new Promise((done) => {
-      const all = [], since = performance.now(), end = () => { clearInterval(watch); clock.told = null; done(all.length > 3 ? middle(all.slice(2)) : NaN); };
+      const all = [], since = performance.now(), end = () => { clearInterval(watch); clock.told = null; done(all.slice(3)); };
       const watch = setInterval(() => { if (performance.now() - since > 6000) end(); }, 500);
-      clock.told = (took) => { if (all.push(took) === many + 2) end(); };
+      clock.told = (took) => { if (all.push(took) === many + 3) end(); };
     });
     const costs = [];
     clock.shared.clear();
     clock.every = 1;
     try {
-      let all = await sample(16);
-      if (Number.isNaN(all)) return tell(sv ? 'Kortet säger inte hur länge det arbetar.' : 'The card does not say how long it works.');
-      const first = all, waits = 1000 / this.pictures, size = card.drawn();
+      const first = middle(await sample(24));
+      if (!first) return tell(sv ? 'Kortet säger inte hur länge det arbetar.' : 'The card does not say how long it works.');
+      const waits = 1000 / this.pictures, size = card.drawn();
+      // With and without in turns, for a card changes its speed and a game goes on. What counts is how
+      // large a part is saved. Where the turns do not agree it says so.
       const without = async (kind, name, look, cut) => {
-        await card.leave(look, cut);
-        const less = await sample(12);
-        await card.leave('', '');
-        const after = await sample(8);
-        costs.push({ kind, name, took: (all + after) / 2 - less });
-        all = after;
+        const parts = [];
+        if (cut) {
+          // The first pictures with a new shader wait for the card's own compiler.
+          await card.prepareCut(cut);
+          card.leave(look, cut);
+          await sample(3);
+        }
+        for (let i = 0; i < 4; i++) {
+          card.leave('', '');
+          const all = middle(await sample(5));
+          card.leave(look, cut);
+          parts.push(1 - middle(await sample(5)) / all);
+        }
+        card.leave('', '');
+        const [low, , , high] = ordered(parts), part = (parts.reduce((a, b) => a + b, 0) - low - high) / 2;
+        costs.push({ kind, name, took: part * first, off: (high - low) / 2 * first });
       };
       // What has a pass of its own has its time already.
       const looks = card.drawnLooks(), turns = [...clock.shared].map((name) => ['look', name, name, '']);
       for (let i = 0; i < turns.length; i++) {
-        tell(`${sv ? 'Mäter' : 'Measures'} ${i + 1}/${turns.length + 24}: ${turns[i][1]}`);
+        tell(`${sv ? 'Mäter' : 'Measures'} ${i + 1}/${turns.length + 20}: ${turns[i][1]}`);
         await without(...turns[i]);
       }
-      // What the dearest of them spends it on.
+      // What the dearest of them spends it on, in all that does the same.
       const dearest = [...costs].sort((a, b) => b.took - a.took)[0]?.name || looks.find((it) => clock.top(1).most[0]?.[0].startsWith(it.name))?.name;
       const inside = looks.find((it) => it.name === dearest);
-      const cuts = inside ? shaderHeavy(inside.pixels, 24) : [];
+      const cuts = inside ? shaderHeavy(inside.pixels, 21).slice(1) : [];
       for (let i = 0; i < cuts.length; i++) {
         tell(`${sv ? 'Mäter' : 'Measures'} ${turns.length + i + 1}/${turns.length + cuts.length}: ${cuts[i].replaceAll('_', ' ')}`);
         await without('cut', cuts[i].replaceAll('_', ' '), '', cuts[i]);
       }
-      const ms = (x) => `${x.toFixed(1)} ms`, lines = (kind) => costs.filter((it) => it.kind === kind && it.took >= 0.05).sort((a, b) => b.took - a.took).map((it) => `${it.name}  ${ms(it.took)}`);
+      const ms = (x) => `${x.toFixed(1)} ms`, lines = (kind) => costs.filter((it) => it.kind === kind && it.took >= 0.05).sort((a, b) => b.took - a.took).map((it) => `${it.name}  ${ms(it.took)}${it.off > 0.15 && it.off > it.took / 4 ? ` (± ${it.off.toFixed(1)})` : ''}`);
       const idle = waits - Math.max(first, this.took);
       tell([card.name(), `${size.width} × ${size.height}, ${Math.round(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}`,
         `${sv ? 'En bild tar' : 'A picture takes'} ${ms(waits)}: ${sv ? 'kortet' : 'card'} ${ms(first)}, ${sv ? 'programmet' : 'program'} ${ms(this.took)}, ${sv ? 'väntan' : 'waiting'} ${ms(Math.max(idle, 0))}`,
         '', sv ? 'Så mycket mindre utan:' : 'So much less without:', ...lines('look'),
-        '', `${sv ? 'Inne i' : 'Inside'} ${dearest}:`, ...lines('cut')].join('\n'));
+        '', sv ? 'Av det, i allt som målas:' : 'Of that, in all that is painted:', ...lines('cut')].join('\n'));
     } catch (e) {
       tell(String(e?.message || e));
     } finally {
