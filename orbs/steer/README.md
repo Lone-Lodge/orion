@@ -44,7 +44,7 @@ to show, and `keys_chosen` what to keep, for `steering.keys` in `settings`.
 | what one can do | `action` `new_steering` |
 | for each picture | `steered` `wants` |
 | keys of one's own | `key_for` `give_key` `keys_chosen` |
-| for fingers | `thumb_parts` |
+| for fingers | `thumb_parts` `thumb_spot` |
 
 ## What it does not do
 

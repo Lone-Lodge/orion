@@ -30,13 +30,19 @@ server.listen(0, '127.0.0.1', async () => {
       GPUDevice.prototype[how] = function (plan) { globalThis.madeAtOnce++; return make.call(this, plan); };
     }
     // One made for both sorts of pictures costs twice, and is seldom used on both.
-    const beforehand = GPUDevice.prototype.createRenderPipelineAsync, once = new Set();
+    const beforehand = GPUDevice.prototype.createRenderPipelineAsync, once = new Map();
     Object.assign(globalThis, { madeTwice: 0, looks: once });
     GPUDevice.prototype.createRenderPipelineAsync = function (plan) {
-      if (once.has(plan.fragment.module)) globalThis.madeTwice++;
-      once.add(plan.fragment.module);
+      const { module, targets: [{ format }] } = plan.fragment;
+      if (once.has(module) && once.get(module) !== format) globalThis.madeTwice++;
+      once.set(module, format);
       return beforehand.call(this, plan);
     };
+  });
+  await page.addInitScript(() => {
+    globalThis.shaders = [];
+    const make = GPUDevice.prototype.createShaderModule;
+    GPUDevice.prototype.createShaderModule = function (plan) { globalThis.shaders.push(plan.code); return make.call(this, plan); };
   });
   // A driver that takes no shader called `never ...`, as a telephone's may.
   if (name === 'refused') await page.addInitScript(() => {
@@ -141,6 +147,18 @@ server.listen(0, '127.0.0.1', async () => {
   const [twice, looks] = await page.evaluate(() => [globalThis.madeTwice, globalThis.looks.size]);
   if (name === 'render' && twice * 5 > looks) console.log(`FAIL ${twice} of ${looks} looks were made for both sorts of pictures: say \`onto\` where they are made`);
   if (await page.evaluate(() => globalThis.halfWay)) console.log('FAIL the page may call into the program while it stands half way through a picture');
+  // The meter leaves out one function of a shader at a time, and what is left is to be a whole shader.
+  if (name === 'render') {
+    const broken = await page.evaluate(() => {
+      const all = [...new Set(globalThis.shaders)].filter((text) => /^fn o\d/m.test(text)), calls = (text) => [...text.matchAll(/\b(o\d+)\(/g)].map((m) => m[1]);
+      if (!all.length) return ['no shader'];
+      return all.flatMap((text) => shaderHeavy(text, 99).filter((cut) => {
+        const less = shaderWithout(text, cut);
+        return !less || calls(less).some((own) => !less.includes(`fn ${own}(`));
+      }).map((cut) => `${shaderName(text)} without ${cut}`));
+    });
+    if (broken.length) console.log(`FAIL ${broken.length} shaders break when a part is left out: ${broken.slice(0, 3).join(', ')}`);
+  }
   await browser.close();
   server.close();
 });

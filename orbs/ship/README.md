@@ -17,13 +17,15 @@ orbit package boat.or windows web  # only these
 | Mac | `dist/boat/Boat.app` | a Mac |
 | Linux | `dist/boat-1.0-linux.tar.gz` | Linux |
 
-What it is called and what it looks like stands in `Orbit.toml`, and none of it has to:
+What it is called and what it looks like stands in the `Orbit.toml` of the project, or beside a
+game of one file, and none of it has to:
 
 ```toml
 title   = "The boat"
 version = "1.0"
 icon    = "icon.png"        # 256 x 256; an icon.png beside the program is found by itself
 assets  = "levels music"    # files and folders that the game reads
+held    = "wide"            # or "tall", for a game that a phone does not turn
 ```
 
 - **Files are found by the same paths as before.** A packaged game goes to its own folder
