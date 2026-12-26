@@ -1,0 +1,519 @@
+# stallion - a horse of bone and muscle that stands, walks, trots, canters and gallops.
+#
+#   horse_flesh  Stallion  new_stallion  Asked  move_stallion
+#   saddle_of  Stallions  stallions_on_card  drawn_stallion  living_stallion  bay  black_coat  chestnut  grey
+#
+#   body = horse_flesh()                                             # once
+#   edit s = new_stallion(body, vec3(0, 0, 0), vec3(0, 0, 1))
+#   move_stallion(edit s, body, Asked{way: vec3(0, 0, 1), fast: 6}, ground, 1 / 60)
+#   draw_scene(edit r, v, scene + drawn_stallion(it, [s]))
+#
+# A hoof stands where it came down until it is lifted. From there and from where the body is, the
+# legs are bent as those of a horse can be: the knee is locked while the leg carries, and
+# stifle and hock bend together. `flesh` does the muscles. See README.md.
+
+use flesh
+use gpu
+use math
+use render
+use shape (Corner, Face, Mesh)
+
+# The horse, 1.6 metres at the withers.
+# no example: a whole body - proven by test_a_horse_is_whole
+public define horse_flesh() -> Flesh: read_flesh(embed "horse.flesh")
+
+# --- What it is ---
+
+# What is asked of it: a direction in the world, and how fast, in metres a second. 1.6 is a walk,
+# 3.8 a trot, 6 a canter and 12 a gallop.
+public type Asked: way: Vec3, fast: f32
+
+# A leg: where the hoof is on the ground or on its way, where it was lifted and will come down,
+# and how far it is through its step, 0 to 1. `carries` is how much weight is on it, 0 to 1, and `bends` how
+# far it is folded.
+public type HorseLeg: hoof: Vec3, from: Vec3, to: Vec3, part: f32, down: truth, carries: f32, bends: f32
+
+# `at` is the place on the ground under the middle of it, `ahead` which way it looks and `speed` metres a
+# second. `beat` counts strides, `gait` goes from 0 for a walk over 1 for a trot and 2 for a canter to 3 for a
+# gallop. The legs are left hind, right hind, left fore and right fore. `held` is how the bones are, and `tone`
+# the muscles. Yours to change: `tense`, more than its work asks for, 0 to 1.
+public type Stallion: at: Vec3, ahead: Vec3, speed: f32, turns: f32, beat: f32, gait: f32, legs: list of HorseLeg, held: list of Held, tone: Tone, tense: f32, wants: list of f32, neck: f32, age: f32, landed: number
+
+# How a gait goes: seconds to a stride, how much of it a hoof is down, when the hooves come down,
+# how high they are lifted, how far the knee folds, how the body goes up and down, and how much it rocks and bends.
+type Gait: duty: f32, right_hind: f32, left_fore: f32, right_fore: f32, lift: f32, folds: f32, sinks: f32, bobs: f32, bob_twice: f32, bob_at: f32, rocks: f32, arches: f32, neck: f32, nods: f32
+
+walking = Gait{duty: 0.62, right_hind: 0.5, left_fore: 0.25, right_fore: 0.75, lift: 0.075, folds: 0.95, sinks: 0.012, bobs: 0.010, bob_twice: 1, bob_at: 0.33, rocks: 0.008, arches: 0, neck: 0.10, nods: 0.045}
+trotting = Gait{duty: 0.44, right_hind: 0.5, left_fore: 0.5, right_fore: 1, lift: 0.15, folds: 1.25, sinks: 0.02, bobs: 0.032, bob_twice: 1, bob_at: 0.47, rocks: 0, arches: 0, neck: 0.02, nods: 0.012}
+cantering = Gait{duty: 0.38, right_hind: 0.3, left_fore: 0.32, right_fore: 0.56, lift: 0.17, folds: 1.45, sinks: 0.05, bobs: 0.05, bob_twice: 0, bob_at: 0.97, rocks: 0.055, arches: 0.06, neck: 0.10, nods: 0.07}
+galloping = Gait{duty: 0.24, right_hind: 0.13, left_fore: 0.37, right_fore: 0.50, lift: 0.24, folds: 1.75, sinks: 0.085, bobs: 0.040, bob_twice: 0, bob_at: 0.87, rocks: 0.04, arches: 0.10, neck: 0.34, nods: 0.09}
+
+define gait_at(x: f32) -> Gait:
+    a = if x < 1 then walking else if x < 2 then trotting else cantering
+    b = if x < 1 then trotting else if x < 2 then cantering else galloping
+    u = clamp(x - (if x < 1 then 0 else if x < 2 then 1 else 2), 0, 1)
+    t = u * u * (3 - 2 * u)
+    m = (p: f32, q: f32) -> f32: p + (q - p) * t
+    Gait{duty: m(a.duty, b.duty), right_hind: m(a.right_hind, b.right_hind), left_fore: m(a.left_fore, b.left_fore), right_fore: m(a.right_fore, b.right_fore), lift: m(a.lift, b.lift), folds: m(a.folds, b.folds), sinks: m(a.sinks, b.sinks), bobs: m(a.bobs, b.bobs), bob_twice: m(a.bob_twice, b.bob_twice), bob_at: m(a.bob_at, b.bob_at), rocks: m(a.rocks, b.rocks), arches: m(a.arches, b.arches), neck: m(a.neck, b.neck), nods: m(a.nods, b.nods)}
+
+speeds = [0.4, 1.0, 1.7, 3.8, 6.0, 12.0, 17.0]
+strides = [1.9, 1.35, 1.1, 0.74, 0.60, 0.46, 0.42]
+
+# How long a stride takes at a speed.
+define stride_at(v: f32) -> f32:
+    loop i in 1 until length(speeds):
+        if v < speeds[i]:
+            u = clamp((v - speeds[i - 1]) / (speeds[i] - speeds[i - 1]), 0, 1)
+            return strides[i - 1] + (strides[i] - strides[i - 1]) * u
+    strides[length(strides) - 1]
+
+full_turn = 6.2831853
+
+define soft(x: f32) -> f32:
+    t = clamp(x, 0, 1)
+    t * t * (3 - 2 * t)
+
+define bump(x: f32) -> f32: if x <= 0 or x >= 1 then 0 else sin(x * full_turn / 2)
+define part_of(x: f32) -> f32: x - floor(x)
+define eased_to(a: f32, b: f32, rate: f32, dt: f32) -> f32: a + (b - a) * min(1, rate * dt)
+
+# About x: positive takes what hangs down back.
+define back_by(a: f32) -> Quat: Quat{x: sin(a / 2), y: 0, z: 0, w: cos(a / 2)}
+define about_up(a: f32) -> Quat: Quat{x: 0, y: sin(a / 2), z: 0, w: cos(a / 2)}
+define about_ahead(a: f32) -> Quat: Quat{x: 0, y: 0, z: sin(a / 2), w: cos(a / 2)}
+
+# A leg lies in a plane: `x` is up in it, and `y` ahead.
+define in_plane(v: Vec3) -> Vec2: vec2(v.y, v.z)
+define spun(v: Vec2, a: f32) -> Vec2: vec2(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a))
+define way_of(v: Vec2) -> f32: atan2(v.y, v.x)
+
+define even_angle(a: f32) -> f32:
+    if a > full_turn / 2 then a - full_turn else if a < 0 - full_turn / 2 then a + full_turn else a
+
+# The numbers of the bones, as they lie in the file.
+hips = 0
+loin = 1
+chest = 2
+neck_low = 3
+neck_high = 4
+head = 5
+tail_first = 6
+
+public define new_stallion(f: Flesh, at: Vec3, ahead: Vec3) -> Stallion:
+    example length(new_stallion(horse_flesh(), vec3(0, 0, 0), vec3(0, 0, 1)).legs) is 4
+    turned = about_up(atan2(ahead.x, ahead.z))
+    legs = loop i in 0 until 4:
+        there = add(at, turn(turned, home_of(f, i)))
+        collect HorseLeg{hoof: there, from: there, to: there, part: 0, down: true, carries: 0.25, bends: 0}
+    edit s = Stallion{at: at, ahead: ahead, speed: 0, turns: 0, beat: 0, gait: 0, legs: legs, held: at_rest_held(f), tone: new_tone(f), tense: 0, wants: [], neck: 0, age: 0, landed: 0}
+    hold(edit s, f, 0)
+    s
+
+leg_names = ["thigh_l", "thigh_r", "blade_l", "blade_r"]
+hoof_names = ["hhoof_l", "hhoof_r", "hoof_l", "hoof_r"]
+
+# Where a hoof stands, from the middle of the horse.
+define home_of(f: Flesh, leg: number) -> Vec3:
+    p = f.bones[bone_of(f, hoof_names[leg])].at
+    vec3(p.x, 0, p.z)
+
+# --- A step ---
+
+# Goes on by `dt` seconds. `ground` answers how high the ground is at a place.
+# no example: changes what it is given - proven by test_it_goes_as_fast_as_it_is_asked
+public define move_stallion(edit s: Stallion, f: Flesh, asked: Asked, ground: function(Vec3) -> f32, dt: f32):
+    s.age += dt
+    way = vec3(asked.way.x, 0, asked.way.z)
+    wants = if magnitude(way) > 0.01 then max(asked.fast, 0) else 0
+    s.speed = s.speed + clamp(wants - s.speed, -5.5 * dt, 3.2 * dt)
+    # It turns round no quicker than its speed lets it.
+    if wants > 0:
+        side = even_angle(atan2(way.x, way.z) - atan2(s.ahead.x, s.ahead.z))
+        most = 9.0 / max(s.speed, 3)
+        s.turns = eased_to(s.turns, clamp(side * 2.5, 0 - most, most), 5, dt)
+    else: s.turns = eased_to(s.turns, 0, 5, dt)
+    heading = atan2(s.ahead.x, s.ahead.z) + s.turns * dt
+    s.ahead = vec3(sin(heading), 0, cos(heading))
+    s.at = add(s.at, scale(s.ahead, s.speed * dt))
+    s.at = vec3(s.at.x, ground(s.at), s.at.z)
+    # One gait goes over into the next in less than a second, and not back at once.
+    v = s.speed
+    now = floor(s.gait + 0.5)
+    goal = if v < (if now > 0 then 2.1 else 2.5) then 0 else if v < (if now > 1 then 4.4 else 4.9) then 1 else if v < (if now > 2 then 7.8 else 8.4) then 2 else 3
+    s.gait = s.gait + clamp(goal - s.gait, -1.8 * dt, 1.8 * dt)
+    g = gait_at(s.gait)
+    stride = stride_at(v)
+    begun = s.beat
+    steps = loop l in s.legs: collect not l.down
+    stands = v < 0.08 and wants < 0.1
+    if not stands or any_true(steps) or far_from_home(s, f): s.beat += dt / stride
+    velocity = scale(s.ahead, v)
+    turned = about_up(heading)
+    starts = [0.0, g.right_hind, g.left_fore, g.right_fore]
+    loop i in 0 until 4:
+        edit l = s.legs[i]
+        home = home_of(f, i)
+        # The faster, the farther under it the hind legs come.
+        reaches = if i < 2 then 0.05 * min(s.gait, 2) else 0.02 * s.gait
+        p = part_of(s.beat - starts[i] + 1)
+        rests = add(s.at, turn(turned, vec3(home.x * (1 - 0.14 * min(s.gait, 2)), 0, home.z + reaches)))
+        if l.down:
+            off = distance(vec3(l.hoof.x, 0, l.hoof.z), vec3(rests.x, 0, rests.z))
+            if p >= g.duty and s.beat is not begun and (v > 0.12 or off > 0.05):
+                l.down = false
+                l.from = l.hoof
+        if not l.down:
+            u = (p - g.duty) / (1 - g.duty)
+            if p < g.duty:
+                l.down = true
+                l.part = 0
+                l.hoof = vec3(l.to.x, ground(l.to), l.to.z)
+                s.landed += 1
+                # The blow goes up the leg.
+                strike(edit s.tone, l.hoof, vec3(0, 0 - 0.10 - 0.035 * v, 0), 1.35)
+            else:
+                goes_on = (1 - p) * stride + g.duty * stride * 0.5
+                there = add(rests, scale(velocity, goes_on))
+                l.to = vec3(there.x, ground(there), there.z)
+                # It leaves the ground and comes to it with the speed of the ground, which is none.
+                l.hoof = add(mix(l.from, l.to, soft(u)), vec3(0, g.lift * min(1, 0.4 + v * 0.5) * (if i < 2 then 0.8 else 1) * soft(u / 0.35) * soft((1 - u) / 0.5), 0))
+                l.part = u
+        else: l.part = p / g.duty
+        # Weight comes on quickly, and is most in the middle.
+        l.carries = eased_to(l.carries, if not l.down then 0 else if stands then 0.25 else 0.25 + 0.75 * bump(0.08 + 0.88 * l.part), 40, dt)
+        s.legs[i] = l
+    hold(edit s, f, dt)
+    s.wants = wants_of(s, f)
+    flex(edit s.tone, f, s.held, s.wants, dt)
+
+define any_true(xs: list of truth) -> truth:
+    loop x in xs: if x: return true
+    false
+
+define far_from_home(s: Stallion, f: Flesh) -> truth:
+    turned = about_up(atan2(s.ahead.x, s.ahead.z))
+    loop i, l in s.legs:
+        there = add(s.at, turn(turned, home_of(f, i)))
+        if distance(vec3(there.x, 0, there.z), vec3(l.hoof.x, 0, l.hoof.z)) > 0.08: return true
+    false
+
+# How far a bone is nodded, against the level.
+define nod_of(q: Quat) -> f32:
+    z = turn(q, vec3(0, 0, 1))
+    0 - atan2(z.y, sqrt(z.x * z.x + z.z * z.z))
+
+# All bones, from the body and the hooves.
+define hold(edit s: Stallion, f: Flesh, dt: f32):
+    g = gait_at(s.gait)
+    goes = soft(s.speed / 1.2)
+    heading = atan2(s.ahead.x, s.ahead.z)
+    b = s.beat
+    turning = full_turn * (b - g.bob_at)
+    bob = goes * g.bobs * (g.bob_twice * cos(2 * turning) + (1 - g.bob_twice) * cos(turning))
+    rock = goes * g.rocks * cos(full_turn * (b - 0.2))
+    arch = goes * g.arches * cos(full_turn * (b - 0.93))
+    # A little of everything while it stands: it breathes and shifts its weight.
+    breath = sin(s.age * 1.7) * (1 - goes)
+    lean = clamp(s.turns * s.speed / 9.81, -0.45, 0.45) * 0.75
+    edit turns: list of Quat = loop _b in f.bones: collect quat_none()
+    whole = quat_times(about_up(heading), quat_times(about_ahead(0 - lean), back_by(0 - rock - arch * 0.5)))
+    # It rocks about its middle, and not about its hips.
+    middle = vec3(0, 1.15, 0.05)
+    slope = 0
+    at = add(add(s.at, vec3(0, middle.y + bob - g.sinks * goes + slope, 0)), add(turn(about_up(heading), vec3(0, 0, middle.z)), turn(whole, sub(f.bones[hips].at, middle))))
+    bend = s.turns * 0.10
+    turns[loin] = quat_times(about_up(bend), back_by(arch * 0.7))
+    turns[chest] = quat_times(about_up(bend), back_by(arch * 0.3 + 0.004 * breath))
+    s.neck = eased_to(s.neck, g.neck * goes, 3, dt)
+    # Twice in a stride at a walk, once in a gallop, a little after the front hooves come down.
+    nod = goes * g.nods * (if s.gait < 1.5 then cos(2 * full_turn * (b - 0.32)) else cos(full_turn * (b - 0.62)))
+    looks = 0.10 * sin(s.age * 0.43) * (1 - goes) + s.turns * 0.22
+    turns[neck_low] = quat_times(about_up(looks), back_by(s.neck + nod + 0.012 * breath))
+    turns[neck_high] = quat_times(about_up(looks), back_by(s.neck * 0.25 + nod * 0.5))
+    turns[head] = quat_times(about_up(looks * 0.6), back_by(0 - s.neck * 1.05 - nod * 0.9 + 0.06))
+    lifted = soft(s.speed / 9)
+    turns[tail_first] = quat_times(about_up(0.07 * sin(full_turn * b) * goes + 0.12 * sin(s.age * 0.9) * (1 - goes)), back_by(0.45 * lifted + 0.10 * nod))
+    turns[tail_first + 1] = back_by(0.25 * lifted)
+    # The bones of the trunk first: the legs hang on them.
+    edit held = bones_held(f, turns, at, whole)
+    loop i in 0 until 4:
+        first = bone_of(f, leg_names[i])
+        on = held[f.bones[first].up]
+        bends = if i < 2 then hind_leg(s.legs[i], f, first, on, f.bones[f.bones[first].up].at, g, s.speed, heading) else fore_leg(s.legs[i], f, first, on, f.bones[chest].at, g, s.speed, heading)
+        loop k, q in bends.turns: turns[first + k] = q
+        s.legs[i] = HorseLeg{..s.legs[i], bends: bends.folded}
+    s.held = bones_held(f, turns, at, whole)
+
+type LegTurns: turns: list of Quat, folded: f32
+
+# Where the hoof hangs from, just under the hair, when it is at `hoof` and has risen on its toe by `pitch`.
+define over_hoof(hoof: Vec3, heading: f32, pitch: f32) -> Vec3:
+    toe = vec3(0, 0, 0.085)
+    add(hoof, turn(about_up(heading), add(toe, turn(back_by(pitch), vec3(0, 0.105, -0.085)))))
+
+# How far the hoof has risen on its toe or swings with the sole back.
+define hoof_pitch(l: HorseLeg, speed: f32, folds: f32) -> f32:
+    much = 0.45 + 0.55 * soft(speed / 6)
+    if l.down: 0.62 * much * soft((l.part - 0.70) / 0.30) * soft(speed)
+    else: much * (0.62 * (1 - soft(l.part / 0.35)) + folds * soft(l.part / 0.40) * soft((0.95 - l.part) / 0.55))
+
+# How the pastern stands: it gives under weight, and folds in the air.
+define pastern_pitch(l: HorseLeg, pitch: f32, speed: f32) -> f32:
+    0.92 * pitch - l.carries * (0.10 + 0.40 * soft(speed / 9))
+
+# A leg that is nearly straight snaps when it is bent at once. So the last of it is never quite
+# reached: `far` as it is up to near `most`, and then less and less of the rest.
+define within_reach(far: f32, most: f32) -> f32:
+    gives = most * 0.05
+    near = most - gives
+    if far < near then far else near + gives * (1 - exp((near - far) / gives))
+
+define fore_leg(l: HorseLeg, f: Flesh, first: number, on: Held, on_rest: Vec3, g: Gait, speed: f32, heading: f32) -> LegTurns:
+    rest = (k: number) -> Vec3: f.bones[first + k].at
+    pitch = hoof_pitch(l, speed, 1.35)
+    own = nod_of(on.turned)
+    # From here in the space of the chest, as when it stands.
+    goal = add(turn(quat_back(on.turned), sub(over_hoof(l.hoof, heading, pitch), on.at)), on_rest)
+    top = rest(0)
+    roll = even_angle(atan2(goal.x - top.x, top.y - goal.y) - atan2(rest(5).x - top.x, top.y - rest(5).y))
+    flat = add(top, turn(about_ahead(0 - roll), sub(goal, top)))
+    # The blade swings under the skin with the leg.
+    ahead = -0.36 * (flat.z - rest(5).z)
+    blade = 0.26 * ahead / sqrt(0.26 * 0.26 + ahead * ahead) - 0.05 * l.bends
+    sits = add2(in_plane(top), spun(in_plane(sub(rest(1), top)), blade))
+    pastern = pastern_pitch(l, pitch, speed) - own
+    ankle = add2(in_plane(flat), spun(in_plane(sub(rest(4), rest(5))), pastern))
+    knee = if l.down then 0 else g.folds * (0.5 + 0.5 * soft(speed / 1.5)) * soft(l.part / 0.45) * soft((1 - l.part) / 0.52)
+    arm = in_plane(sub(rest(2), rest(1)))
+    lower = add2(in_plane(sub(rest(3), rest(2))), spun(in_plane(sub(rest(4), rest(3))), knee))
+    t = sub2(ankle, sits)
+    a = magnitude2(arm)
+    w = magnitude2(lower)
+    d = max(within_reach(magnitude2(t), a + w), abs(a - w) + 0.01)
+    c = clamp((a * a + d * d - w * w) / (2 * a * d), -1, 1)
+    arm_by = even_angle(way_of(t) + atan2(sqrt(1 - c * c), c) - way_of(arm))
+    elbow = add2(sits, spun(arm, arm_by))
+    fore_by = even_angle(way_of(sub2(add2(sits, scale2(t, d / max(magnitude2(t), 0.001))), elbow)) - way_of(lower))
+    LegTurns{turns: [quat_times(about_ahead(roll), back_by(blade)), back_by(arm_by - blade), back_by(fore_by - arm_by), back_by(knee), back_by(even_angle(pastern - fore_by - knee)), back_by(pitch - own - pastern)], folded: knee}
+
+define hind_leg(l: HorseLeg, f: Flesh, first: number, on: Held, on_rest: Vec3, _g: Gait, speed: f32, heading: f32) -> LegTurns:
+    rest = (k: number) -> Vec3: f.bones[first + k].at
+    pitch = hoof_pitch(l, speed, 1.1)
+    own = nod_of(on.turned)
+    goal = add(turn(quat_back(on.turned), sub(over_hoof(l.hoof, heading, pitch), on.at)), on_rest)
+    top = rest(0)
+    roll = even_angle(atan2(goal.x - top.x, top.y - goal.y) - atan2(rest(4).x - top.x, top.y - rest(4).y))
+    flat = add(top, turn(about_ahead(0 - roll), sub(goal, top)))
+    pastern = pastern_pitch(l, pitch, speed) - own
+    ankle = add2(in_plane(flat), spun(in_plane(sub(rest(3), rest(4))), pastern))
+    t = sub2(ankle, in_plane(top))
+    thigh = in_plane(sub(rest(1), top))
+    shin = in_plane(sub(rest(2), rest(1)))
+    cannon = in_plane(sub(rest(3), rest(2)))
+    # Stifle and hock are bound together and bend alike: how much is found by halving.
+    reach = (x: f32) -> Vec2: add2(thigh, spun(add2(shin, spun(cannon, 0 - x * 0.98)), x))
+    far = within_reach(magnitude2(t), magnitude2(reach(-0.30)))
+    edit low: f32 = -0.30
+    edit high: f32 = 1.6
+    loop _i in 0 until 14:
+        x = (low + high) / 2
+        if magnitude2(reach(x)) > far: low = x
+        else: high = x
+    x = (low + high) / 2
+    thigh_by = even_angle(way_of(t) - way_of(reach(x)))
+    LegTurns{turns: [quat_times(about_ahead(roll), back_by(thigh_by)), back_by(x), back_by(0 - x * 0.98), back_by(even_angle(pastern - thigh_by - x * 0.02)), back_by(pitch - own - pastern)], folded: x}
+
+# Which leg a muscle belongs to, -1 for none.
+define leg_of(f: Flesh, m: Muscle) -> number:
+    loop p in m.places:
+        name = f.bones[p.bone].name
+        right = part(name, length(name) - 2, length(name)) is "_r"
+        kind = part(name, 0, 3)
+        if kind is "thi" or kind is "gas" or kind is "hoc": return if right then 1 else 0
+        if kind is "bla" or kind is "arm" or kind is "for" or kind is "sha": return if right then 3 else 2
+    -1
+
+# How tight each muscle should be, from what its leg does.
+define wants_of(s: Stallion, f: Flesh) -> list of f32:
+    effort = clamp(0.30 + s.speed / 13, 0, 1) * soft(s.speed / 0.8)
+    b = s.beat
+    loop m in f.muscles:
+        k = leg_of(f, m)
+        works: f32 = if m.duty is backs or k < 0 then 0.30 + 0.25 * cos(full_turn * (b * (if s.gait < 1.5 then 2 else 1) - 0.1))
+            else if m.duty is carries then (if s.legs[k].down then s.legs[k].carries else 0.55 * soft((s.legs[k].part - 0.75) / 0.25))
+            else if m.duty is swings then (if s.legs[k].down then 0.6 * soft((s.legs[k].part - 0.8) / 0.2) else bump(0.25 + s.legs[k].part * 0.75))
+            else 0.2
+        collect clamp(works * effort + s.tense, 0, 1)
+
+# --- To look at ---
+
+public type Stallions: fleshes: Fleshes
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define stallions_on_card(f: Flesh) -> Stallions: Stallions{fleshes: flesh_with(f, own_form(shader_of(stand_flesh), shader_of(paint_coat)))}
+
+# A coat: the colour of the body and `points`, how dark the legs, the nose and the ears are, 0 to 1.
+public type HorseCoat: body: Vec3, points: f32, shine: f32, dapples: f32
+
+public bay = HorseCoat{body: Vec3{x: 0.37, y: 0.235, z: 0.165}, points: 1, shine: 0.8, dapples: 0.25}
+public black_coat = HorseCoat{body: Vec3{x: 0.155, y: 0.135, z: 0.13}, points: 0.6, shine: 0.9, dapples: 0.1}
+public chestnut = HorseCoat{body: Vec3{x: 0.52, y: 0.31, z: 0.20}, points: 0, shine: 0.9, dapples: 0.15}
+public grey = HorseCoat{body: Vec3{x: 0.74, y: 0.73, z: 0.72}, points: 0.75, shine: 0.6, dapples: 0.9}
+
+public define living_stallion(s: Stallion, c: HorseCoat, swells: f32 = 1) -> Living:
+    example living_stallion(new_stallion(horse_flesh(), vec3(0, 0, 0), vec3(0, 0, 1)), bay).swells is 1
+    Living{..living(s.held, s.tone, c.body, swells), extra: Quat{x: c.points, y: c.shine, z: c.dapples, w: clamp(s.speed / 14, 0, 1)}}
+
+# Where one sits: the middle of the saddle's place on the back, and how the back is turned there.
+# no example: needs a horse - proven by test_the_saddle_is_on_the_back
+public define saddle_of(s: Stallion, f: Flesh) -> Held:
+    on = s.held[chest]
+    Held{at: add(on.at, turn(on.turned, sub(vec3(0, 1.50, 0.06), f.bones[chest].at))), turned: on.turned}
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define drawn_stallion(it: Stallions, all: list of Living, first: number = 0) -> list of Copies: drawn_flesh(it.fleshes, all, first)
+
+define rise(a: f32, b: f32, x: f32) -> f32:
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Short hair that lies back and down, over skin that shows its veins when it works.
+define paint_coat(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    p = s.own
+    side = abs(p.x)
+    away = distance(s.place, air.eye)
+    near = rise(6, 1.5, away * air.lens.y * 2)
+    back = norm(sub(air.eye, s.place))
+    # Where the skin folds, what is learnt of how it leans can point away from who looks.
+    leans = norm(s.facing)
+    over = max(0 - dot(leans, back), 0)
+    n = norm(add(leans, scale(back, over * 2 + 0.02)))
+    # The hair is a streak of noise: long the way it lies, and thin across.
+    lies = if p.y < 0.85 then vec3(p.x * 420, p.y * 40, p.z * 420) else vec3(p.x * 330, p.y * 190 + p.z * 130, p.z * 60 - p.y * 50)
+    hair = noise(lies) * 0.6 + noise(scale(lies, 2.3)) * 0.4 - 0.5
+    broad = noise(scale(p, 5.5)) - 0.5
+    # Dark points: legs, nose, and the rims of the ears.
+    leg = rise(0.78, 0.50, p.y + broad * 0.12)
+    nose = rise(1.36, 1.47, p.z - (p.y - 1.62) * 0.35)
+    ear = rise(1.985, 2.03, p.y)
+    dark = s.turned.x * max(leg, max(nose * 0.85, ear * 0.7))
+    # Dapples are rings of lighter hair over the ribs and the croup.
+    ring = noise(scale(p, 21))
+    dapple = 1 + s.turned.z * 0.45 * (rise(0.45, 0.75, ring) - 0.4) * rise(0.8, 1.05, p.y) * rise(1.0, 0.5, p.z)
+    # Lighter under the belly and in the flanks.
+    soft_part = rise(1.12, 0.92, p.y) * rise(0.75, 0.86, p.y) * 0.35 * s.turned.x
+    edit colour = scale(s.paint, dapple * (1 + 0.16 * broad) * (1 + near * 0.45 * hair))
+    colour = mix(colour, scale(vec3(1.25, 1.15, 0.95), max(max(colour.x, colour.y), colour.z)), soft_part)
+    colour = mix(colour, scale(vec3(0.012, 0.010, 0.0095), 1 + near * 0.6 * hair), dark)
+    edit rough: f32 = 0.62 - 0.14 * s.turned.y
+    edit facing = norm(add(n, scale(vec3(noise(add(lies, vec3(11, 0, 0))) - 0.5, hair * 0.4, noise(add(lies, vec3(0, 7, 5))) - 0.5), near * 0.15)))
+    # Veins stand out on what works, most on the shoulder, the belly and inside the legs.
+    warp = vec3(noise(scale(p, 6)) - 0.5, noise(add(scale(p, 6), vec3(5, 1, 2))) - 0.5, noise(add(scale(p, 6), vec3(1, 8, 4))) - 0.5)
+    q = add(scale(p, 7.5), scale(warp, 2.2))
+    vein = 1 - abs(noise(q) - 0.5) * 2
+    v = rise(0.955, 0.995, vein) * s.turned.w * rise(0.55, 0.75, p.y) * rise(1.35, 1.1, p.y)
+    grows = noise_slope(q)
+    facing = norm(add(facing, scale(vec3(grows.x, grows.y, grows.z), (if noise(q) > 0.5 then -0.16 else 0.16) * v)))
+    # Hooves: horn with rings, dull where they meet the ground.
+    hoof = rise(0.104, 0.096, p.y + 0.02 * broad - 0.0)
+    horn = scale(vec3(0.055, 0.045, 0.038), 0.7 + 0.5 * noise(vec3(p.x * 60, p.y * 260, p.z * 60)))
+    colour = mix(colour, horn, hoof)
+    rough = rough + (0.42 - rough) * hoof
+    # The eye, dark and wet.
+    ex = p.z - eye_there.z
+    ey = p.y - eye_there.y + ex * 0.35
+    lid = sqrt(ex * ex / 0.00046 + ey * ey / 0.00021) * (if side > 0.05 then 1 else 9)
+    eye = rise(1.08, 0.94, lid)
+    colour = mix(scale(colour, 1 - 0.55 * rise(1.7, 1.05, lid)), vec3(0.006, 0.004, 0.003), eye)
+    rough = rough + (0.06 - rough) * eye
+    # A little brown low in it, and the light of the sky high in it.
+    colour = add(colour, scale(vec3(0.05, 0.022, 0.008), eye * rise(0.004, -0.008, ey) * rise(1.0, 0.5, lid)))
+    glint = eye * rise(0.0052, 0.0022, sqrt((ex - 0.006) * (ex - 0.006) + (ey - 0.0055) * (ey - 0.0055) * 2.5))
+    # Bare skin in the nostrils and round the mouth.
+    bare = nose * rise(1.42, 1.50, p.z)
+    colour = mix(colour, vec3(0.045, 0.034, 0.032), bare * 0.7)
+    free = (0.25 + 0.75 * s.on.y) * (1 - min(over * 5, 0.75))
+    # What little light gets to throws no highlight.
+    rough = min(rough + (1 - free) * 0.6, 1)
+    k = Skin{colour: scale(colour, free), facing: norm(mix(facing, n, max(hoof, eye))), rough: rough, metal: 0, glow: 0}
+    light = lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    # Hair that is seen along its side catches the light of the sky.
+    rim = pow(1 - min(abs(dot(n, back)), 1), 3) * (1 - hoof) * (1 - eye) * free
+    sheen = scale(mix(air.horizon, air.above, clamp(n.y * 0.5 + 0.5, 0, 1)), rim * 0.06 * (0.4 + s.turned.y))
+    finished(add(add(light, scale(air.above, glint * 1.2)), vec3(sheen.x * (0.35 + colour.x), sheen.y * (0.35 + colour.y), sheen.z * (0.35 + colour.z))), s.place, air)
+
+# Where the left eye is, in the head at rest.
+eye_there = Vec3{x: 0.13, y: 1.78, z: 1.26}
+
+# ----- Tests (`orbit test` runs these) -----
+
+define level(_p: Vec3) -> f32: 0
+
+define test_a_horse_is_whole():
+    f = horse_flesh()
+    require length(f.bones) is 31 and length(f.pelts) is 3
+    require bone_of(f, "head") is head and bone_of(f, "chest") is chest and bone_of(f, "tail_0") is tail_first
+    require f.muscles[muscle_of(f, "triceps_long_l")].duty is carries
+    loop p in f.pelts:
+        require length(p.pulls) is length(p.mesh.corners)
+        loop q in p.mesh.faces: require q.a < length(p.pulls) and q.b < length(p.pulls) and q.c < length(p.pulls)
+        loop w in p.pulls: require (w.much & 255) + (w.much >> 8 & 255) + (w.much >> 16 & 255) + (w.much >> 24) is 255
+
+define test_it_goes_as_fast_as_it_is_asked():
+    f = horse_flesh()
+    loop fast in [1.6, 3.8, 6, 12]:
+        edit s = new_stallion(f, vec3(0, 0, 0), vec3(0, 0, 1))
+        loop _i in 0 until 420: move_stallion(edit s, f, Asked{way: vec3(0, 0, 1), fast: fast}, level, 1 / 60)
+        require abs(s.speed - fast) < 0.01 and abs(s.at.x) < 0.01
+        # What is down stays where it is, and the bones reach it. In the air a leg may trail a little.
+        edit worst: f32 = 0
+        edit flies: f32 = 0
+        loop _i in 0 until 60:
+            before = s.legs
+            move_stallion(edit s, f, Asked{way: vec3(0, 0, 1), fast: fast}, level, 1 / 60)
+            loop i, l in s.legs:
+                if l.down and before[i].down: require distance(l.hoof, before[i].hoof) < 0.0001
+                there = over_hoof(l.hoof, 0, hoof_pitch(l, s.speed, if i < 2 then 1.1 else 1.35))
+                off = distance(s.held[bone_of(f, hoof_names[i])].at, there)
+                if l.down: worst = max(worst, off)
+                else: flies = max(flies, off)
+        require worst < 0.12 and flies < 0.25
+        loop h in s.held: require h.at.y > 0.05 and h.at.y < 2.6
+        loop o in s.tone.off: require magnitude(o) < 0.045
+
+# A bone that is somewhere else at once is what makes a horse shake. Pictures come unevenly, as on a telephone.
+define test_no_bone_jumps():
+    f = horse_flesh()
+    loop fast in [1.6, 3.8, 6, 12]:
+        edit s = new_stallion(f, vec3(0, 0, 0), vec3(0, 0, 1))
+        loop _i in 0 until 420: move_stallion(edit s, f, Asked{way: vec3(0, 0, 1), fast: fast}, level, 1 / 60)
+        edit went: list of Vec3 = []
+        edit worst: f32 = 0
+        loop i in 0 until 240:
+            dt = (if i % 7 is 3 then 1.4 else if i % 7 is 4 then 0.6 else 1) / 120
+            before = s.held
+            move_stallion(edit s, f, Asked{way: vec3(0, 0, 1), fast: fast}, level, dt)
+            goes = loop k, h in s.held: collect scale(sub(h.at, before[k].at), 1 / dt)
+            if i > 0: loop k, v in goes: worst = max(worst, distance(v, went[k]))
+            went = goes
+        # In metres a second, from one picture to the next.
+        require worst < 0.6 + fast * 0.5
+
+define test_the_saddle_is_on_the_back():
+    f = horse_flesh()
+    edit s = new_stallion(f, vec3(3, 0, 4), vec3(1, 0, 0))
+    loop _i in 0 until 60: move_stallion(edit s, f, Asked{way: vec3(1, 0, 0), fast: 3.8}, level, 1 / 60)
+    seat = saddle_of(s, f)
+    require abs(seat.at.x - s.at.x) < 0.2 and abs(seat.at.z - 4) < 0.1 and abs(seat.at.y - 1.5) < 0.1
+    require turn(seat.turned, vec3(0, 0, 1)).x > 0.97
+
+define test_it_stops_and_stands():
+    f = horse_flesh()
+    edit s = new_stallion(f, vec3(0, 0, 0), vec3(0, 0, 1))
+    loop _i in 0 until 300: move_stallion(edit s, f, Asked{way: vec3(1, 0, 0), fast: 6}, level, 1 / 60)
+    require s.ahead.x > 0.99
+    loop _i in 0 until 400: move_stallion(edit s, f, Asked{way: vec3(0, 0, 0), fast: 0}, level, 1 / 60)
+    beat = s.beat
+    move_stallion(edit s, f, Asked{way: vec3(0, 0, 0), fast: 0}, level, 1 / 60)
+    require s.speed is 0 and s.beat is beat
+    loop l in s.legs: require l.down

@@ -232,6 +232,17 @@ i64 wnd_keep_mouse(i64 on) {
     return 0;
 }
 
+/* The desktop does it when it is asked. */
+i64 wnd_fill(i64 on) {
+    if (!display) return 0;
+    XEvent ask = {0};
+    ask.client = (XClientEvent){.any = {.type = ClientMessage, .display = display, .window = window}, .type = named("_NET_WM_STATE"), .format = 32,
+                                .data = {on != 0, (long)named("_NET_WM_STATE_FULLSCREEN"), 0, 1}};
+    pXSendEvent(display, pXDefaultRootWindow(display), 0, (1 << 19) | (1 << 20), &ask);
+    pXFlush(display);
+    return 0;
+}
+
 static void look_with_mouse(void) {
     int keep = keeps && in_front;
     if (keep != kept_now) {

@@ -50,6 +50,8 @@ double wnd_scale(void) { return scale; }
 i64 wnd_title(const char *title) { (void)title; return 0; }
 i64 wnd_copy(const char *text) { (void)text; return 0; }
 i64 wnd_keep_mouse(i64 on) { (void)on; return 0; }
+/* It always has the whole screen. */
+i64 wnd_fill(i64 on) { (void)on; return 0; }
 static void window_where(window_place *p) { (void)p; }
 static void window_appear(const window_place *p) { (void)p; }
 

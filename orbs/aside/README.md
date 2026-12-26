@@ -1,0 +1,49 @@
+# aside
+
+Work that another core does while the program goes on. The same code natively, where a
+thread does it, and in a web page, where a worker does, with the same answer.
+
+```orion
+job = aside((s: Square): ground_of(land, s), square)      # begins at once
+
+# On a later turn, and it never waits:
+choose brought(job):
+    some(ground) then put_out(ground)
+    none then log("not yet")
+```
+
+| | |
+|---|---|
+| `aside(work, given)` | begins `work(given)` and answers with a `Job` |
+| `brought(job)` | what came of it, once; `none` as long as it is not done |
+| `is_done(job)` | is it? |
+| `wait_for(job)` | the answer, for who cannot go on without it |
+| `helpers()` | how many jobs there are hands for, 0 where there are none |
+
+`loop parallel` is for what has to be done before the next line. This is for what may come a
+few pictures later: `make_aside` in `roam` makes a country that way.
+
+## Watch out for
+
+- **All of it is copied**, what the work holds and what it answers. Give it the part it
+  needs and not the whole game. Nothing it does is seen by anybody but through its answer:
+  a slot it writes is its own, and it cannot draw.
+- **An answer is taken once.** `brought` gives it away, and the job is over.
+- **With no helpers a job is done when somebody asks**, by `brought`, `is_done` or `wait_for`,
+  and that takes its time. Large work is then better done here a piece at a time: ask
+  `helpers()`.
+- **In a page `wait_for` does the work itself** if it is not back, since a page cannot wait.
+- A page makes its workers out of its own text (a `blob:`). Where that is not allowed there
+  are no helpers, and the answers are the same.
+
+## How it is made
+
+Counts in Orion are plain numbers, so two threads may not hold the same value. A job goes
+as a letter, a row of words with everything in it, and so does the answer; the helper has a
+part of the heap of its own (`runtime/orion_aside.c`). Natively there are up to four helpers
+and one core is left to the program; in a page at most three.
+
+What is large is sent once. A list or a table that goes with a second job is held by the
+program and gets a number, and each helper keeps it by that number; one that is changed gets a
+new number, and only that part is sent. So a painted land can go with every job: 10 kB a
+job on the trip over `examples/continent`, and not 700.

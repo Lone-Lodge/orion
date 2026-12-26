@@ -31,7 +31,8 @@ buttons. They are only there when somebody uses their fingers. Hand `steered` th
 
 The mouse turns the view while a button of it is down. For a game that keeps the mouse, call
 `window_keep_mouse(true)` and set `needs_press` to false. `mouse_turns`, `stick_turns` and
-`up_is_down` are for the settings.
+`up_is_down` are for the settings, and `ways` for the keys that go: "ahead", "back", "left",
+"right" and "fast". [`settings`](../settings) sets them all from a file.
 
 | | |
 |---|---|

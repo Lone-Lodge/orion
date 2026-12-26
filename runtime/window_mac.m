@@ -116,6 +116,11 @@ i64 wnd_keep_mouse(i64 on) {
     return 0;
 }
 
+i64 wnd_fill(i64 on) {
+    if (window && ((window.styleMask & NSWindowStyleMaskFullScreen) != 0) != (on != 0)) [window toggleFullScreen:nil];
+    return 0;
+}
+
 static void window_where(window_place *p) {
     NSRect r = window.frame;
     p->x = (int)r.origin.x;
