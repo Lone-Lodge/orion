@@ -105,6 +105,16 @@ sed -i.old 's/is 2/is 1/' "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
 rm -rf "$work"
 
+# What `embed beside` left beside a program is found wherever that is started from.
+work=$(mktemp -d)
+mkdir "$work/my notes"
+printf 'a note' > "$work/my notes/one.txt"
+printf 'define main() -> number:\n    print_line(file_read(embed beside "my notes/one.txt"))\n    0\n' > "$work/reads.or"
+( cd "$work" && "$ORBIT" build reads.or > /dev/null 2>&1 ) || true
+exe="$work/reads"; [ -f "$exe" ] || exe="$work/reads.exe"
+[ "$( cd / && "$exe" | tr -d '\r' )" = "a note" ] || { echo "  FAIL  a program does not find what lies beside it"; fail=$((fail + 1)); }
+rm -rf "$work"
+
 echo
 if [ "$fail" -gt 0 ]; then
     echo "  $fail project gate(s) FAILED"

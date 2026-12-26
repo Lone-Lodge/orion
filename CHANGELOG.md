@@ -11,6 +11,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What moves is as steady as what stands still** - `Copies.went` (`own_going`) lets a list say where it was in the picture
   before, and `render` keeps what that takes. Hair that sways flickers a fifth as much; trees, fur,
   people, crowds and figures from Blender do it too, and what has the usual form needs to say nothing.
+- **`stream` orb** - pictures and models that are small at first and get sharp when somebody comes near, within a set
+  amount of the card's memory. A page shows its first picture after a few megabytes, and nothing stops while the rest comes.
+- **`embed beside "bark.jpg"`** - a file that goes in a folder beside the program and not into it. The answer is the path to it, for
+  `want` in `assets` or for `stream`, alike in a window and in a page.
+- **`texels` orb** - pictures packed on the card, BC7 and BC5 or ASTC and EAC. It was a part of `material`.
+- **`open_jpg` and `jpg_rows`** in `jpg` - a picture read a few rows at a time.
 - **The sun's shadows in `render` are sharp both near and far** - four rings round what the eye looks at, each coarser
   than the one within, and an edge that is wider the farther the shadow falls. What stands still is kept and drawn
   anew only when a ring moves along. `far_shade` holds the shadows of clouds, and `near_shade` all the rest.
