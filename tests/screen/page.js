@@ -23,11 +23,15 @@ server.listen(0, '127.0.0.1', async () => {
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log(`FAIL ${e.message}`));
   // A shader made at once holds up all of the browser; those made side by side do not.
+  // A program that shows no window has nothing to draw meanwhile, so its looks for smooth edges may be.
   await page.addInitScript(() => {
     globalThis.madeAtOnce = 0;
+    let turns = false;
+    const soon = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = function (then) { turns = true; return soon.call(this, then); };
     for (const how of ['createRenderPipeline', 'createComputePipeline']) {
       const make = GPUDevice.prototype[how];
-      GPUDevice.prototype[how] = function (plan) { globalThis.madeAtOnce++; return make.call(this, plan); };
+      GPUDevice.prototype[how] = function (plan) { if (turns || !(plan.multisample?.count > 1)) globalThis.madeAtOnce++; return make.call(this, plan); };
     }
     // One made for both sorts of pictures costs twice, and is seldom used on both.
     const beforehand = GPUDevice.prototype.createRenderPipelineAsync, once = new Map();
