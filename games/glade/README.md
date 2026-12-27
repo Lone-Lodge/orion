@@ -45,8 +45,13 @@ Release commits one move. Escape cancels a drag. Each key press is a separate ed
 
 Load reads earlier Academy saves. Missing dimensions use the original stroke defaults.
 Save writes the new dimensions in the same slot. Undo history lasts until Load or exit.
-Matching collinear halls share a roof and facade. Overlapping buildings suppress covered decoration. Intersecting roof surfaces still
-overlap and the wall and path tools still use erase and redraw.
+Matching collinear halls share a roof and facade. For a cross roof, clear the plot
+and draw two long halls through each other's middles with Hall (5). Leave the
+defaults on both. Each hall remains separately editable. Moving either away
+restores the full roof. A valley needs equal width, eaves, rise and base elevation,
+an angle of at least 30 degrees and room for the full crossing before both gables.
+Short overlaps, T joins, stacked halls and mismatched roofs keep their previous
+overlapping surfaces. This is exterior detail, with no walkable interior.
 View restores the wide headland camera.
 
 ### The headland

@@ -1,7 +1,8 @@
 # Building checklist
 
 - [x] Edit buildings by picking and dragging, rotate, resize walls and roofs, undo and reload.
-- [ ] Extend hall and tower joins to cut roof valleys and remove hidden wall faces.
+- [x] Clip slate rows and add valleys at full crossings of matching halls.
+- [ ] Extend valleys to T joins, unmatched roofs and towers. Remove internal solids.
 - [ ] Adapt doors, windows, arches, supports and decorations to all neighbours.
 - [ ] Fences, stairs, rails, chimneys and balconies.
 - [ ] Material and style choices.
