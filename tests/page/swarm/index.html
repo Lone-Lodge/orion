@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orion: 100,000 objects</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b0d12; color: #d9dee8; font: 15px/1.4 system-ui, sans-serif; }
+  canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; }
+  p { position: fixed; left: 16px; top: 12px; margin: 0; font-variant-numeric: tabular-nums; }
+  small { display: block; color: #8b93a5; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<p><span id="count">Loading…</span><small id="pace"></small></p>
+<script src="orion_host.js"></script>
+<script>
+const say = (id, text) => { document.getElementById(id).textContent = text; };
+const canvas = document.getElementById('view'), pen = canvas.getContext('2d', { alpha: false });
+const COUNT = 100000, STEP_MS = 1000 / 60;
+let picture, pixels, turn = 0.6;
+
+function fit() {
+  const sharp = Math.min(devicePixelRatio, 2);
+  canvas.width = innerWidth * sharp;
+  canvas.height = innerHeight * sharp;
+  picture = pen.createImageData(canvas.width, canvas.height);
+  pixels = new Uint32Array(picture.data.buffer);
+}
+addEventListener('resize', fit);
+canvas.addEventListener('pointermove', (e) => { if (e.buttons) turn += e.movementX * 0.008; });
+fit();
+
+// `places` is Orion's own list: two words, then x, y and z of everybody.
+function draw(memory, places) {
+  const at = new Float32Array(memory.buffer, places + 16, COUNT * 3);
+  const { width, height } = canvas, size = Math.min(width / 18, height / 11);
+  const cos = Math.cos(turn), sin = Math.sin(turn), middle = width / 2, floor = height * 0.86;
+  pixels.fill(0xff120d0b);
+  for (let i = 0; i < at.length; i += 3) {
+    const x = at[i] * cos - at[i + 2] * sin, near = 14 / (14 + at[i] * sin + at[i + 2] * cos);
+    const px = middle + x * size * near | 0, py = floor - (at[i + 1] - 1.2 + 1.2 * near) * size * near | 0;
+    if (px < 0 || px >= width || py < 0 || py >= height) continue;
+    const high = Math.max(0, Math.min(1, at[i + 1] / 7));
+    pixels[py * width + px] = 0xff000000 | (90 + 160 * high) << 16 | (120 + 90 * high) << 8 | 255 - 150 * high;
+  }
+  pen.putImageData(picture, 0, 0);
+}
+
+async function run() {
+  const host = orionHost((text) => console.log(text));
+  const file = await (await fetch('swarm.wasm')).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(file, { env: host.env });
+  const swarm = host.start(instance);
+  swarm.start(BigInt(COUNT));
+  say('count', '100,000 objects');
+  let owed = 0, before = performance.now(), spent = 0, steps = 0;
+  (function frame(now) {
+    // The same steps however fast the screen is; a page that was away does not catch up.
+    owed = Math.min(owed + now - before, 3 * STEP_MS);
+    before = now;
+    const t = performance.now();
+    for (; owed >= STEP_MS; owed -= STEP_MS, steps++) swarm.step();
+    spent += performance.now() - t;
+    if (steps >= 60) {
+      say('pace', `${(spent / steps).toFixed(1)} ms a step, on one core`);
+      spent = steps = 0;
+    }
+    draw(host.memory, Number(swarm.places()));
+    requestAnimationFrame(frame);
+  })(before);
+}
+run().catch((e) => say('count', `It did not start: ${e.message}`));
+</script>
+</body>
+</html>
