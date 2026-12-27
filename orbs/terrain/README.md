@@ -34,6 +34,8 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 |---|---|
 | `"river"` | runs from its higher end to its lower, never uphill, and ends in the water it meets |
 | `"ridge"` | a mountain range; out at sea, an island |
+| `"lift"` | a stroke of a hand: the ground comes up `high` metres, or goes down when that is less than 0 |
+| `"even"` | a stroke that levels the ground to what it was where the stroke began |
 | `"lake"` | water inside the line, held in where the ground falls away |
 | `"shore"` | land on the left of the one who draws, sea on the right; a ring is an island |
 | `"island"` | a ring with open sea `wide` metres out from it, and the land inside left as it was |

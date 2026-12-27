@@ -1,0 +1,28 @@
+# garden
+
+Plants as things in a scene, beside boxes, lamps and effects:
+
+```
+thing old_oak:
+    at = (4, 0, -6)
+    turned = 0.2
+    size = (1.2, 1.2, 1.2)
+    plant = (kind: "oak", style: "glade", seed: 3)
+```
+
+`kind` is one of `plant_names` in [`flora`](../flora/README.md), a file `<kind>.plant` beside the game, or one the
+game gave `new_garden`. `style` is one of `style_names`, or a `<style>.style` in the same way. `seed` says which plant of its kind it is, and `age` is 1 when it is full grown.
+
+```orion
+garden = new_garden({"my_oak": embed "my_oak.plant"})   # with the rest of what is on the card
+show_things(edit shown, things, screen, eye, also: growing(edit garden, things, eye.from, wind))
+```
+
+A meadow is one thing: `plant = (kind: "daisy", many: 200, within: 8)` spreads so many over so many metres, and without
+`within` they get the room they need.
+
+- **They grow on another core**, one kind at a time, and stand there when they are done. No picture waits for them.
+- **All that are alike share one plant on the card.** A wood is a few seeds of a few kinds, turned and of different size.
+- **It is ordinary drawing**: what `growing` gives back are `Copies`, so sun, lamps, shadows, mist and motion are the engine's.
+- The tool "Plants" of [`nursery`](../nursery/README.md) puts them into a scene from the editor, and shapes them there: what is
+  written in a `.plant` or a `.style` is seen in the running game at once.

@@ -44,6 +44,11 @@ near one has to be is counted on the screen, so it feels the same from near and 
 caught by how high the places are, wherever they stand. A line that is drawn back to where it began is caught there, and
 `t.caught` is `by_point`.
 
+## Several at once
+
+`chosen(list, mark, more)` is the list of what is chosen after a press: that one alone, or with `more` one more, or one less
+if it was there. `in_frame(looker, a, b, knobs)` gives the marks of all knobs in a frame drawn over the screen.
+
 ## A stroke over a surface
 
 `dabs(path, 0.3)` lays a stroke out in touches that are as far from each other however fast the hand went. A `Dab` is a
@@ -56,6 +61,7 @@ ground. Where the hand passed an edge to something far behind, the stroke is bro
 | what is pulled | `knob` `Knob` `Slide` `Tug` |
 | snapping | `no_snap` `snapped` `Snap` `Caught` |
 | strokes | `Dab` `dabs` |
+| several | `chosen` `in_frame` |
 | from the screen to the world | `looker` `way_through` `place_seen` `knob_wide` `met_level` `met_axis` `turned_about` |
 
 ## Watch out for

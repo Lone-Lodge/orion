@@ -27,15 +27,21 @@ draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses), swayi
 - **Burning grass** gets its flames here. What else burns gets them with `fire` from `vfx`.
 - **Clouds with volume** come from [`heaven`](../heaven/README.md): `over = sky_over(hour, sky, seen)`
   is what `show_heaven` asks for, and `light_over(over, sky, seen)` takes the place of `sky_light`.
+- **The time of the year** comes from [`seasons`](../seasons/README.md): `follow_year(edit seen, year)` before `show_weather`.
+  Grass fades in autumn, leaves lie under the trees (`let_fall` brings them down) and a lake freezes.
+- **A lake** is `fill_lake` in `weather`, and `lake_copies(seen, copies(model(lake_mesh(land, level)), one_item, matte))` here: it
+  waves, and gets ice from the shore and out, with cracks in it and snow on top.
+- **A lawn** of [`turf`](../turf/README.md) follows the ground: `lawn(seen, growing(edit field, eye.from))` is yellow, burnt or white where that is.
+- **A sandstorm** colours the light, the mist and what faces up. `splash` is what a foot throws up out of a puddle.
 - `seen.drops` and `seen.flakes` are how many are born a second when it falls as hardest.
   Take fewer for a slow card.
 
 | | |
 |---|---|
-| for a program | `new_scenery` `show_weather` |
+| for a program | `new_scenery` `show_weather` `follow_year` `let_fall` `splash` |
 | the light | `sky_light` `sky_fog` `flash_lamps` |
 | with real clouds | `sky_over` `light_over` |
-| what is drawn | `ground_mesh` `ground_copies` `outside` `swaying` `meadow` |
+| what is drawn | `ground_mesh` `ground_copies` `outside` `swaying` `meadow` `lawn` `lake_mesh` `lake_copies` |
 | in a look of your own | `Now` `ground_there` `gust_there` `weathered` |
 
 A look of your own asks for `patches: list of Patch` and `now: Now` in `more`, as the ones

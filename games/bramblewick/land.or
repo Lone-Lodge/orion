@@ -1,0 +1,188 @@
+# The land round the castle: a crag in a lake, shores with woods, and mountains far away. All of it is one height for each
+# place, so what stands, grows and floats asks the same function.
+
+use math
+use render (noise)
+use shape
+
+# How high the yard of the castle lies.
+public define yard_high() -> f32: 15
+
+public define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define blend(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+
+define hum(x: f32, y: f32, z: f32) -> f32: noise(vec3(x, y, z)) * 2 - 1
+
+# The way from the gate down to the water.
+public define path_places() -> list of Vec3:
+    [vec3(1, 0, 17), vec3(1.5, 0, 24), vec3(-3, 0, 31), vec3(-7, 0, 37), vec3(-3, 0, 43), vec3(4, 0, 47), vec3(7, 0, 53), vec3(8, 0, 60)]
+
+# How far a place is from the way, in metres.
+public define off_path(path: list of Vec3, x: f32, z: f32) -> f32:
+    edit best: f32 = 1000
+    loop i in 0 until length(path) - 1:
+        a = path[i]
+        b = path[i + 1]
+        dx = b.x - a.x
+        dz = b.z - a.z
+        t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz), 0, 1)
+        ex = x - a.x - dx * t
+        ez = z - a.z - dz * t
+        best = min(best, ex * ex + ez * ez)
+    sqrt(best)
+
+# The crag: flat on top, steep but in front, where one walks down.
+define crag(x: f32, z: f32) -> f32:
+    a = atan2(x, z)
+    ahead = soft(1.0, 0.25, abs(a - 0.02))
+    rough = hum(x * 0.045, 1.5, z * 0.045) * 4.5 + hum(x * 0.13, 4.5, z * 0.13) * 1.8
+    out = sqrt(x * x + z * z)
+    edge = blend(31 + 3 * sin(a * 2 + 0.6) + 2 * sin(a * 5), 61, ahead) + rough
+    inside = edge - out
+    if inside < 0: return blend(inside * 0.95, inside * 0.5, ahead) - 0.4
+    steep = blend(9 + 3 * sin(a * 3 + 2), 36, ahead)
+    t = clamp(inside / steep, 0, 1)
+    # Ledges where it is steep.
+    n = t * 3.2 + 0.35 * hum(x * 0.09, 8, z * 0.09)
+    stepped = clamp((floor(n) + soft(0.3, 0.72, n - floor(n))) / 3.2, 0, 1)
+    up = blend(blend(t, stepped, 0.62), soft(0, 1, t) * 0.55 + t * 0.45, ahead)
+    top = yard_high() + 2.6 * soft(4, -16, z) * soft(26, 12, abs(x + 2))
+    top * up + hum(x * 0.21, 2, z * 0.21) * 0.55 * (1 - soft(0.8, 1, t)) * soft(0, 0.15, t)
+
+# Shores and mountains, far off to the sides and behind, with the lake open to one side.
+define shores(x: f32, z: f32) -> f32:
+    out = sqrt(x * x + z * z)
+    a = atan2(x, 0 - z)
+    # Close on the left, where the viaduct comes to land, and far away to the right and in front.
+    near = 84 + 95 * soft(-0.75, 0.7, a) + 120 * soft(1.2, 2.4, abs(a)) + 26 * hum(sin(a) * 2.3 + 5, 3, cos(a) * 2.3)
+    inland = out - near + 11 * hum(x * 0.021, 7, z * 0.021) + 4 * hum(x * 0.07, 9, z * 0.07)
+    if inland < 0: return max(inland * 0.3, -20)
+    hills = 9 * soft(0, 30, inland) + 17 * soft(30, 190, inland) * (0.75 + 0.5 * hum(x * 0.011, 2, z * 0.011))
+    # Ridges: the noise folded, so that it comes to an edge on top.
+    r1 = 1 - abs(hum(x * 0.0032 + 3, 11, z * 0.0032))
+    r2 = 1 - abs(hum(x * 0.0085 + 9, 13, z * 0.0085))
+    r3 = 1 - abs(hum(x * 0.024, 17, z * 0.024))
+    r4 = 1 - abs(hum(x * 0.066, 19, z * 0.066))
+    peaks = r1 * r1 * 150 + r2 * r2 * 62 * r1 + r3 * r3 * 20 * r2 + r4 * r4 * 6 * r3
+    hills + peaks * soft(90, 520, inland) * 0.62 + 1.6 * hum(x * 0.05, 5, z * 0.05) * soft(4, 30, inland)
+
+public define high_at(x: f32, z: f32) -> f32:
+    a = if abs(x) < 85 and abs(z) < 85 then crag(x, z) else -21.0
+    b = shores(x, z)
+    h = max(max(a, b), -20) + 1.2 * hum(x * 0.05, 21, z * 0.05) * soft(-6, -16, max(a, b))
+    h
+
+public define ground(p: Vec3) -> f32: high_at(p.x, p.z)
+
+# How steep it is: the way the ground faces.
+public define facing_at(x: f32, z: f32, e: f32) -> Vec3:
+    norm(vec3(high_at(x - e, z) - high_at(x + e, z), 2 * e, high_at(x, z - e) - high_at(x, z + e)))
+
+# --- The mesh ---
+
+near_cells = 100
+far_cells = 64
+cell = 0.62
+
+# Small squares round the crag, and larger the farther out they are.
+define line_places() -> list of f32:
+    loop i in 0 to 2 * (near_cells + far_cells):
+        n = i - near_cells - far_cells
+        over = max(abs(n) - near_cells, 0)
+        far = min(abs(n), near_cells) * cell + over * 1.6 + over * over * 0.19
+        collect if n < 0 then 0 - far else far
+
+# `on.x` is how much of the way there is, `on.y` how much is worn or built on.
+public define land_mesh() -> Mesh:
+    places = line_places()
+    wide = length(places)
+    path = path_places()
+    rows = loop k in 0 until wide: collect k
+    edit highs: list of f32 = loop _i in 0 until wide * wide: collect 0
+    loop parallel i in 0 until wide * wide: highs[i] = high_at(places[i % wide], places[i // wide])
+    edit m = new_mesh()
+    loop k in rows:
+        loop i in 0 until wide:
+            left = max(i - 1, 0)
+            right = min(i + 1, wide - 1)
+            up = max(k - 1, 0)
+            down = min(k + 1, wide - 1)
+            slope_x = (highs[k * wide + right] - highs[k * wide + left]) / (places[right] - places[left])
+            slope_z = (highs[down * wide + i] - highs[up * wide + i]) / (places[down] - places[up])
+            x = places[i]
+            z = places[k]
+            way = if abs(x) < 70 and abs(z) < 70 then off_path(path, x, z) else 100.0
+            m.corners = append(m.corners, Corner{at: vec3(x, highs[k * wide + i], z), facing: norm(vec3(0 - slope_x, 1, 0 - slope_z)), on: vec2(min(way, 9), 0)})
+    loop k in 0 until wide - 1:
+        loop i in 0 until wide - 1:
+            a = k * wide + i
+            m.faces = append(m.faces, Face{a: a, b: a + wide, c: a + 1})
+            m.faces = append(m.faces, Face{a: a + 1, b: a + wide, c: a + wide + 1})
+    m
+
+# --- Rocks ---
+
+define roll_of(n: number, k: number) -> f32:
+    h = wrapped((n * 7919 + k * 104729 + 13) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+public define chance(n: number, k: number) -> f32: roll_of(n, k)
+
+# A rock as if hewn: a ball cut by planes, with edges that are a little worn. About one metre to each side.
+public define rock_mesh(seed: number) -> Mesh:
+    cuts = 15
+    ways = loop k in 0 until cuts:
+        # Mostly upright faces and flat ones, as in rock that lies in layers.
+        up = if k % 5 is 0 then 1.0 else if k % 5 is 1 then -1.0 else (roll_of(seed, k) - 0.5) * 0.7
+        turned = roll_of(seed, k + 40) * 6.2831853
+        side = if abs(up) > 0.9 then 0.28 * roll_of(seed, k + 80) else 1.0
+        collect norm(vec3(cos(turned) * side, up, sin(turned) * side))
+    fars = loop k in 0 until cuts: collect 0.62 + 0.36 * roll_of(seed, k + 120)
+    n = 9
+    edit m = new_mesh()
+    out_at = (d: Vec3) -> Vec3: hewn(d, ways, fars)
+    loop side in 0 until 6:
+        first = length(m.corners)
+        loop j in 0 to n:
+            loop i in 0 to n:
+                u = tan((i / n * 2 - 1) * 0.7853982)
+                v = tan((j / n * 2 - 1) * 0.7853982)
+                d = norm(way_on(side, u, v))
+                a = norm(cross(d, if abs(d.y) < 0.9 then vec3(0, 1, 0) else vec3(1, 0, 0)))
+                b = cross(d, a)
+                e: f32 = 0.05
+                p = out_at(d)
+                pa = sub(out_at(norm(add(d, scale(a, e)))), out_at(norm(sub(d, scale(a, e)))))
+                pb = sub(out_at(norm(add(d, scale(b, e)))), out_at(norm(sub(d, scale(b, e)))))
+                f = norm(cross(pa, pb))
+                m.corners = append(m.corners, Corner{at: p, facing: if dot(f, d) < 0 then scale(f, -1) else f, on: vec2(9, 0)})
+        loop j in 0 until n:
+            loop i in 0 until n:
+                q = first + j * (n + 1) + i
+                m.faces = append(m.faces, Face{a: q, b: q + 1, c: q + n + 1})
+                m.faces = append(m.faces, Face{a: q + 1, b: q + n + 2, c: q + n + 1})
+    # Counter-clockwise for the one outside.
+    loop i, f in m.faces:
+        a = m.corners[f.a].at
+        if dot(cross(sub(m.corners[f.b].at, a), sub(m.corners[f.c].at, a)), a) < 0: m.faces[i] = Face{a: f.a, b: f.c, c: f.b}
+    m
+
+# How far out it reaches along `d`: to the nearest plane, softly, so that an edge is worn.
+define hewn(d: Vec3, ways: list of Vec3, fars: list of f32) -> Vec3:
+    edit sum: f32 = 0
+    loop k in 0 until length(ways):
+        c = dot(d, ways[k])
+        if c > 0.02: sum += pow(c / fars[k], 22)
+    scale(d, pow(sum, -1 / 22))
+
+define way_on(side: number, u: f32, v: f32) -> Vec3:
+    if side is 0: return vec3(1, v, u)
+    if side is 1: return vec3(-1, v, u)
+    if side is 2: return vec3(u, 1, v)
+    if side is 3: return vec3(u, -1, v)
+    if side is 4: return vec3(u, v, 1)
+    vec3(u, v, -1)

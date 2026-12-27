@@ -12,7 +12,7 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 
 | | |
 |---|---|
-| make | `Sod` `turf` `forget_turf` `blades_in` |
+| make | `Sod` `turf` `regrown` `forget_turf` `blades_in` |
 | draw | `growing` |
 | a look of your own | `growing_as` `stand_blade` `paint_blade` |
 
@@ -26,6 +26,16 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
   each after the first, and goes over to the next when no more than that are left.
 - Where a blade stands comes from its number, so that the first 16 of a patch lie as evenly
   on it as all 1,024 do.
+
+## When something changes
+
+`regrown` mends the grass between two places and leaves all the rest as it is, so it can follow a hand that draws a road,
+puts up a house or lifts the ground:
+
+```orion
+grass = (at: Vec3) -> Sod: Sod{ground: high_at(land, at), high: if ground_at(land, at).bare > 0.5 then 0 else 0.3, paint: green}
+regrown(edit field, vec3(-10, 0, 4), vec3(12, 0, 20), grass)
+```
 
 ## Good to know
 

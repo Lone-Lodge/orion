@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The year goes by** - the orb `seasons` lets a year pass over the weather of `weather`: leaves come, turn and fall, flowers
+  rise, cherries bloom, grass yellows and lakes freeze until they bear. `scenery` draws it, with sandstorms and lakes, and
+  `thunder` lets rain sound of what it falls on.
 - **What is on the graphics card is given back by itself** - a list or a picture nobody has any longer is let go of before
   the next picture, as every other value is. A level begun anew left 84 MB behind each time. `forget` is only for giving
   back at once. `kept_now()` counts what the card keeps, and `tools/memory_test.sh` is red when a game goes on taking memory.

@@ -1,7 +1,7 @@
 # config - data as Orion text, checked against a type of the program's own.
 #
 #   config_from  write_config  write_value  pack
-#   change_config  add_to_config  remove_from_config
+#   change_config  add_to_config  remove_from_config  piece_of_config
 #   laid_over  config_lines
 #
 #   level = embed "island.scene" as Level                        # read and checked by the build
@@ -181,6 +181,15 @@ define take_number(edit r: ConfigReader) -> text:
         loop:
             if not is_digit(look(r)): break
             r.at += 1
+    # `1e-17`, as `write_value` says what is next to nothing.
+    if (look(r) is 101 or look(r) is 69) and r.at + 1 < r.size:
+        signed = byte_at(r.source, r.at + 1) is 45 or byte_at(r.source, r.at + 1) is 43
+        first = r.at + (if signed then 2 else 1)
+        if first < r.size and is_digit(byte_at(r.source, first)):
+            r.at = first
+            loop:
+                if not is_digit(look(r)): break
+                r.at += 1
     if is_letter(look(r)) or look(r) is 46: fault(edit r, "a number ends in {found_here(r)}")
     config_piece(r.source, from, r.at)
 
@@ -889,7 +898,7 @@ define spoken(s: ConfigSaid) -> text:
 define put_whole(s: ConfigSaid, t: text, what: text) -> text:
     edit digits = 0
     loop i in 0 until bytes_count(s.word):
-        if byte_at(s.word, i) is 46: return told(s, "`{what}` is {spoken_type(t)}, and this is {s.word}")
+        if has([46, 69, 101], byte_at(s.word, i)): return told(s, "`{what}` is {spoken_type(t)}, and this is {s.word}")
         if is_digit(byte_at(s.word, i)): digits += 1
     if digits > 18: return told(s, "`{what}` is {s.word}, and a whole number has at most 18 digits here")
     edit value = 0
@@ -1138,9 +1147,38 @@ public define change_config(source: text, thing: text, field: text, value: text)
             at = [at[0].items[slot]]
         if length(at) > 0:
             old = at[0]
-            if old.kind is said_block: return error(told(old, "`{field}` has parts; change one of them"))
+            if old.kind is said_block and contains(field, "."): return error(told(old, "`{field}` has parts; change one of them"))
+            if old.kind is said_block: return still_reads(without_parts(source, old, "{field} = {value}"))
             return still_reads(config_piece(source, 0, old.from) + value + config_piece(source, old.upto, bytes_count(source)))
     put_lines(source, place, "{field} = {value}\n", false)
+
+# `line` where the parts of a value begin, and none of the lines that say them.
+define without_parts(source: text, old: ConfigSaid, line: text) -> text:
+    gone = lines_of_parts(source, old)
+    first = line_start(source, old.from)
+    edit inset = 0
+    loop:
+        if byte_at(source, first + inset) is not 32: break
+        inset += 1
+    edit out = ""
+    edit from = 0
+    loop:
+        if from >= bytes_count(source): break
+        end = line_end(source, from)
+        if from is first: out = "{out}{config_piece(source, first, first + inset)}{line}\n"
+        else if not has(gone, from): out = out + config_piece(source, from, end)
+        from = end
+    out
+
+# Where each of them begins.
+define lines_of_parts(source: text, s: ConfigSaid) -> list of number:
+    edit out = [line_start(source, s.from)]
+    if s.kind is said_block:
+        loop one in s.items: out = out + lines_of_parts(source, one)
+        return out
+    loop at in s.from until s.upto:
+        if byte_at(source, at) is 10: out = append(out, at + 1)
+    out
 
 # Puts a thing last in another: `add_to_config(source, "hall", "wall north:\n    height = 3")`.
 public define add_to_config(source: text, thing: text, lines: text) -> result text:
@@ -1148,6 +1186,19 @@ public define add_to_config(source: text, thing: text, lines: text) -> result te
     whole = try read_to_change(source)
     place = try place_in(whole, thing)
     put_lines(source, place, if ends_line(lines) then lines else lines + "\n", true)
+
+# A thing as it is written, and all in it, moved out to the edge: what `add_to_config` takes.
+public define piece_of_config(source: text, thing: text) -> result text:
+    example piece_of_config("thing hall:\n    wall north:\n        high = 3\n", "hall.north") is ok("wall north:\n    high = 3\n")
+    whole = try read_to_change(source)
+    place = try place_in(whole, thing)
+    if place.is_file or length(place.missing) > 0 or place.held.like is "change": return error("`{thing}` comes from a template and is not written by itself")
+    from = line_start(source, place.held.from)
+    inset = place.held.from - from
+    edit out = ""
+    loop line in split(config_piece(source, from, line_end(source, last_of(place.held))), "\n"):
+        if line is not "": out = "{out}{config_piece(line, min(inset, bytes_count(line)), bytes_count(line))}\n"
+    ok(out)
 
 # Takes away a thing and all in it.
 public define remove_from_config(source: text, thing: text) -> result text:
@@ -1316,3 +1367,24 @@ define test_a_float_outside_its_width_is_refused():
             require false
         error(why) then
             require contains(why, "too large")
+
+type ConfigNearNothing: x: f64, y: f64, many: number
+
+define test_what_is_next_to_nothing_is_read_back():
+    choose "x = {write_value(0.00000025)}\ny = 1e3\nmany = 2\n" as result ConfigNearNothing:
+        ok(v) then
+            require abs(v.x * 4000000 - 1) < 0.000001 and v.y is 1000 and v.many is 2
+        error(why) then
+            require why is ""
+    loop wrong in ["x = 1e\ny = 1\nmany = 2\n", "x = 1\ny = 1\nmany = 2e3\n"]:
+        choose wrong as result ConfigNearNothing:
+            ok(_v) then
+                require false
+            error(why) then
+                require contains(why, "ends in") or contains(why, "2e3")
+
+define test_a_value_with_parts_is_said_whole():
+    dotted_out = "thing a:\n    coat.rough = 0.3\n    # mine\n    paint = 1\n    coat.glow = 2\nthing b\n"
+    require change_config(dotted_out, "a", "coat", "none") is ok("thing a:\n    coat = none\n    # mine\n    paint = 1\nthing b\n")
+    under = "thing a:\n    coat:\n        rough = 0.3\n        inner:\n            deep = 1\n    paint = 1\n"
+    require change_config(under, "a", "coat", "(rough: 1)") is ok("thing a:\n    coat = (rough: 1)\n    paint = 1\n")

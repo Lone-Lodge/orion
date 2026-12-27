@@ -2,6 +2,7 @@
 # spot of the ground: the card makes the blades themselves where it draws them.
 #
 #   Sod  Turf  turf  blades_in          what a game does
+#   regrown                             when the ground or the grass is another in some place
 #   growing                             draws it
 #   stand_blade  paint_blade            for a look of your own
 #
@@ -21,9 +22,9 @@ use shader
 public type Sod: ground: f32, high: f32, paint: Vec3
 
 # `patches` is where grass grows, and `which` for each square of the ground which of them it has, or
-# -1. `sods` is what each blade asks when it is made. `lists` are those of the patches that are near
+# -1. `free` are the places in `patches` that nobody has now. `sods` is what each blade asks when it is made. `lists` are those of the patches that are near
 # enough for each level, sorted out anew when `eye` has moved some way.
-public type Turf: sods: Given, patches: list of Copy, which: list of i32, wide: number, lists: list of Given, eye: Vec3, full: f32, until: f32, model: Model, look: Look, bed: Bed
+public type Turf: sods: Given, patches: list of Copy, which: list of i32, free: list of number, wide: number, lists: list of Given, eye: Vec3, full: f32, until: f32, model: Model, look: Look, bed: Bed
 
 # What the card has to know of all of it. `blades` is how many each patch has in this list,
 # `full` how far away they all stand `far` where the last are gone, and
@@ -36,7 +37,7 @@ most_blades = 1024
 levels = 4
 
 # `sods` lie row by row, `across` of them in each, `step` metres apart, the first at `low` (x and z).
-# It is made once: a new one when the ground is another, and `forget_turf` for the old.
+# When the ground is another in some place, `regrown` mends it there.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define turf(sods: list of Sod, across: number, step: f32, low: Vec2) -> Turf:
     require across > 1 and length(sods) % across is 0 and length(sods) > across and step > 0
@@ -48,7 +49,7 @@ public define turf(sods: list of Sod, across: number, step: f32, low: Vec2) -> T
     nothing = keep_data([Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}])
     bed = Bed{low: low, step: step, across: across, down: down, blades: most_blades, full: 6, far: 300, wind: 1}
     # The card asks for nothing of the model but how many corners it has.
-    Turf{sods: keep_data(sods), patches: patches, which: which, wide: wide, lists: [], eye: vec3(0, 0, 0), full: 0, until: 0,
+    Turf{sods: keep_data(sods), patches: patches, which: which, free: [], wide: wide, lists: [], eye: vec3(0, 0, 0), full: 0, until: 0,
         model: Model{corners: nothing, faces: keep_data([Face{a: 0, b: 0, c: 0}]), count: 3, reach: 1, cut: none}, look: own_form(shader_of(stand_blade), shader_of(paint_blade), clear: true), bed: bed}
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -59,37 +60,98 @@ public define forget_turf(edit t: Turf):
 
 # How many blades there are in all of it.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define blades_in(t: Turf) -> number: length(t.patches) * most_blades
+public define blades_in(t: Turf) -> number: (length(t.patches) - length(t.free)) * most_blades
+
+# The ground or the grass is another between two places: a road was drawn, a house stands there, a hand has
+# lifted the ground or painted flowers. `grows` says for a place what is there now, and is asked about no more than
+# that and what is within `patch` of it. Only that is sent to the card.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define regrown(edit t: Turf, low: Vec3, top: Vec3, grows: function(Vec3) -> Sod):
+    bed = t.bed
+    across = to_whole(bed.across)
+    down = to_whole(bed.down)
+    # Every blade between two sods leans on both, so one more on each side is another.
+    a = max(square_at(low.x - bed.low.x - bed.step), 0)
+    b = min(square_at(top.x - bed.low.x + bed.step), t.wide - 1)
+    c = max(square_at(low.z - bed.low.y - bed.step), 0)
+    d = min(square_at(top.z - bed.low.y + bed.step), length(t.which) // t.wide - 1)
+    if a > b or c > d: return
+    first = first_sod(a, bed.step)
+    begins = first_sod(c, bed.step)
+    more = last_sod(b, bed.step, across) - first + 1
+    edit sods: list of Sod = []
+    loop j in begins to last_sod(d, bed.step, down):
+        row = loop i in first until first + more: collect grows(vec3(bed.low.x + i * bed.step, 0, bed.low.y + j * bed.step))
+        write_data(t.sods, j * across + first, row)
+        sods = sods + row
+    edit is_other = false
+    loop k in c to d:
+        loop i in a to b:
+            n: number = t.which[k * t.wide + i]
+            choose patch_of(sods, more, first, begins, i, k, across, down, bed.step, bed.low):
+                some(p) then:
+                    if n < 0:
+                        t.which[k * t.wide + i] = new_place(edit t, p) as i32
+                        is_other = true
+                    else if t.patches[n] is not p:
+                        t.patches[n] = p
+                        is_other = true
+                none then:
+                    if n >= 0:
+                        t.which[k * t.wide + i] = -1 as i32
+                        t.free = append(t.free, n)
+                        is_other = true
+    # The next picture sorts them out anew.
+    if is_other: t.full = 0
+
+define new_place(edit t: Turf, p: Copy) -> number:
+    count = length(t.free)
+    if count is 0:
+        t.patches = append(t.patches, p)
+        return length(t.patches) - 1
+    n = t.free[count - 1]
+    t.free = part(t.free, 0, count - 1)
+    t.patches[n] = p
+    n
 
 # How many patches there are along a row of so many sods.
 define squares_in(many: number, step: f32) -> number: to_whole(ceil((many - 1) * step / patch))
 
 define square_at(x: f32) -> number: to_whole(floor(x / patch))
 
-# An item for each patch where some grass grows: its middle, and in its size how far it reaches.
+# The sods that square number `n` of a row reaches from and to.
+define first_sod(n: number, step: f32) -> number: to_whole(floor(n * patch / step))
+
+define last_sod(n: number, step: f32, many: number) -> number: min(to_whole(ceil((n + 1) * patch / step)), many - 1)
+
 define patches_of(sods: list of Sod, across: number, step: f32, low: Vec2) -> list of Copy:
     down = length(sods) // across
-    wide = squares_in(across, step)
-    long = squares_in(down, step)
     edit out: list of Copy = []
-    loop n in 0 until wide * long:
-        x = (n % wide) * patch
-        z = (n // wide) * patch
-        edit under: f32 = 1000000
-        edit over: f32 = -1000000
-        edit high: f32 = 0
-        loop j in to_whole(floor(z / step)) to min(to_whole(ceil((z + patch) / step)), down - 1):
-            loop i in to_whole(floor(x / step)) to min(to_whole(ceil((x + patch) / step)), across - 1):
-                s = sods[j * across + i]
-                under = min(under, s.ground)
-                over = max(over, s.ground)
-                high = max(high, s.high)
-        if high <= 0: continue
-        half = patch / 2
-        up = (over + high - under) / 2
-        reach = sqrt(half * half * 2 + up * up) + high
-        out = append(out, Copy{at: vec3(low.x + x + half, under + up, low.y + z + half), turned: quat_none(), size: vec3(reach, reach, reach), paint: vec3(1, 1, 1)})
+    loop k in 0 until squares_in(down, step):
+        loop i in 0 until squares_in(across, step):
+            choose patch_of(sods, across, 0, 0, i, k, across, down, step, low):
+                some(p) then:
+                    out = append(out, p)
+                none then _ = 0
     out
+
+# An item for a patch where some grass grows: its middle, and in its size how far it reaches. `sods` are those from
+# number `first` in a row and row `begins`, `more` in each.
+define patch_of(sods: list of Sod, more: number, first: number, begins: number, i: number, k: number, across: number, down: number, step: f32, low: Vec2) -> maybe Copy:
+    edit under: f32 = 1000000
+    edit over: f32 = -1000000
+    edit high: f32 = 0
+    loop z in first_sod(k, step) to last_sod(k, step, down):
+        loop x in first_sod(i, step) to last_sod(i, step, across):
+            s = sods[(z - begins) * more + x - first]
+            under = min(under, s.ground)
+            over = max(over, s.ground)
+            high = max(high, s.high)
+    if high <= 0: return none
+    half = patch / 2
+    up = (over + high - under) / 2
+    reach = sqrt(half * half * 2 + up * up) + high
+    some(Copy{at: vec3(low.x + i * patch + half, under + up, low.y + k * patch + half), turned: quat_none(), size: vec3(reach, reach, reach), paint: vec3(1, 1, 1)})
 
 # How many of a patch's blades one sees `away` metres off, where `full` is how far they are all there.
 define blades_at(away: f32, full: f32) -> f32:

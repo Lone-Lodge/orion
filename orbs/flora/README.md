@@ -8,15 +8,16 @@ t = planted(grown(oak(), 3))
 edit g = grove(t, [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
 
 # For each picture:
-draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}, season: Season{turned: 0.6, bare: 0}))
+draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}, season: Season{..summer(), turned: 0.6}))
 ```
 
 | | |
 |---|---|
-| kinds | `oak` `birch` `spruce` `willow` `maple` `cherry` `palm` `bush` `fern` `bamboo` `sunflower` `poppy` `cactus` |
+| kinds | `plant_names` `plant_text` `plant_named`, and each by its own name: `oak` `apple` `hydrangea` `grass` ... |
+| styles | `style_names` `style_text` `style_named` `Style`: `real` `painted` `glade` `toy` `wild` `dream` |
 | a recipe | `Plant` `Shoot` `Sits` `Outline` `buds_of` `Bud` |
 | grow | `grown` `Grown` `GrownPart` `Limb` `Tinted` `put_together` `flecks_of` |
-| draw | `planted` `Planted` `grove` `Grove` `standing` `Wind` `Season` `forget_grove` `forget_planted` |
+| draw | `planted` `Planted` `grove` `Grove` `standing` `Wind` `Season` `summer` `forget_grove` `forget_planted` `repainted` `same_form` |
 | on another core | `made_ready` `Prepared` `planted_from` |
 
 ## A plant of your own
@@ -43,7 +44,7 @@ thing stem:
 ```
 
 `embed "poppy.plant" as Plant` makes it part of the program, and `config_from(path) as result Plant` reads it while the
-program runs. What each word means stands at `Shoot` in `lib.or`, and `plants/` has the thirteen to begin from.
+program runs. What each word means stands at `Shoot` in `lib.or`, and `plants/` has thirty-four to begin from.
 The orb [`nursery`](../nursery/README.md) shapes one with sliders.
 
 ## Good to know
@@ -56,6 +57,13 @@ The orb [`nursery`](../nursery/README.md) shapes one with sliders.
   [`detail`](../detail/README.md) cuts each shape in pieces, and the card picks: every leaf near the eye, fewer and larger
   farther away.
 - **Far away it is a cloud of flecks**, as large as the leaves in it. `standing(.., near: 80)` says where they begin.
+- **How it is drawn is a style**, a text of its own for any plant: `grown(oak(), 3, style: glade())`. One line each for how much
+  the leaves lie on round crowns, their size, the colours of light and shade, how soft the light is and more; see `Style`.
+  Only its colours and light changed? `repainted` does that at once, without growing anew.
+- **As things in a scene**, with all of this done for you: the orb [`garden`](../garden/README.md).
+- **The wind takes each branch by itself**: a twig goes with its bough, that with its limb and that with the stem, each in
+  a time of its own, long and thick ones slowly. Gusts travel over the land. From 60 metres off only the stem bends.
 - **`Season`**: `turned` goes from summer to autumn, `bare` to a tree without leaves. Leaves turn and fall one at a time, and
-  those that `stays` do not fall.
+  those that `stays` do not fall. `fresh` is the light green of spring, `snow` lies on what faces up, and `up` lets flowers come up out of
+  the ground. `bloom` is how much of a tree's flowers are left, and `later` in the plant's text what they become. The orb [`seasons`](../seasons/README.md) counts out all of them.
 - Forget the grove before the plant when it is no longer wanted.
