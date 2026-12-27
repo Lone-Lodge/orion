@@ -16,3 +16,5 @@ The castle itself is the kit [`castle`](../../kits/castle).
 
 Pictures without a window, one for each six words after the size (hour, turned, tilt, far, place, detail):
 `bramblewick still 1280 720 view 16.3 0.55 0.13 108 0 full` writes `view.png`.
+
+With `full`, take one picture each run: a software card runs out of room for more.
