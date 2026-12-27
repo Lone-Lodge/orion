@@ -2327,6 +2327,18 @@ define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Pi
 # light has come, 0 to 1: it comes up softly once it is known.
 type Rays: middle: Slab, wider: Slab, come: f32, across: f32, down: f32
 
+# `see_open` for few pixels. The fourth number is how open the place is, 0 to 1.
+define see_few(f: Flat, air: Air, depths: Picture, before: Picture, before_air: Air, rays: Rays) -> Vec4:
+    x = to_whole(floor(f.on.x * rays.across))
+    y = to_whole(floor(f.on.y * rays.down))
+    on = where_asked(x, y, rays, depths)
+    near = open_from(on, x % 4, y % 4, air, depths, before, before_air, 0.9)
+    away = away_at(depths, on, air)
+    if away > air.far * 0.9: return vec4(0, 0, 0, 1)
+    facing = in_world(facing_there(on, from_eye(on, away, air), air, depths), air)
+    c = add(vec3(near.x, near.y, near.z), scale(around_it(facing, air), near.w))
+    vec4(c.x, c.y, c.z, told_lying(near.w, facing))
+
 # `see_open`, but with light from the points. The fourth number is how open the place is, 0 to 1.
 define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air: Air, rays: Rays, points: Picture, spreads: list of Spread) -> Vec4:
     x = to_whole(floor(f.on.x * rays.across))
@@ -2407,12 +2419,11 @@ define even_few(f: Flat, air: Air, rough_picture: Picture, depths: Picture, rays
     c = mix(vec3(even.x, even.y, even.z), scale(vec3(own.x, own.y, own.z), abs(even.w) / max(abs(own.w), 0.01)), lit_by_points(add(air.eye, in_world(here, air)), rays))
     vec4(c.x, c.y, c.z, even.w)
 
-# What the four of the few round about say on every pixel of the half picture, those most that lie on the same surface.
-define spread_few(f: Flat, air: Air, few: Picture, depths: Picture, rays: Rays) -> Vec4:
-    here = from_eye(f.on, away_at(depths, f.on, air), air)
-    if here.z > air.far * 0.9: return vec4(0, 0, 0, here.z)
-    facing = facing_there(f.on, here, air, depths)
-    faces = in_world(facing, air)
+# What some of the few say together, each as much as it belongs to the surface, and how much they belong to it in all.
+type Told: sum: Vec4, weight: f32
+
+# The four of the few round about a pixel of the half picture.
+define four_beside(f: Flat, here: Vec3, facing: Vec3, faces: Vec3, air: Air, few: Picture, depths: Picture, rays: Rays) -> Told:
     first = where_asked(0, 0, rays, depths)
     x = (f.on.x - first.x) * depths.width * 0.5
     y = (f.on.y - first.y) * depths.height * 0.5
@@ -2426,8 +2437,31 @@ define spread_few(f: Flat, air: Air, few: Picture, depths: Picture, rays: Rays) 
         w = max(1.05 - abs(x - a), 0.05) * max(1.05 - abs(y - b), 0.05) * (line * line + 0.00001)
         sum = add4(sum, scale4(c, w))
         weight += w
-    # None of the four lies on this surface, as under the edge of a roof: then those farther off are asked too.
+    Told{sum: sum, weight: weight}
+
+# What the few say on every pixel of the half picture, those most that lie on the same surface. For a telephone, where a way
+# that few pixels take costs all of them.
+define spread_four(f: Flat, air: Air, few: Picture, depths: Picture, rays: Rays) -> Vec4:
+    here = from_eye(f.on, away_at(depths, f.on, air), air)
+    if here.z > air.far * 0.9: return vec4(0, 0, 0, here.z)
+    facing = facing_there(f.on, here, air, depths)
+    faces = in_world(facing, air)
+    told = four_beside(f, here, facing, faces, air, few, depths, rays)
+    vec4(told.sum.x / told.weight, told.sum.y / told.weight, told.sum.z / told.weight, told_lying(here.z, faces))
+
+# The same, and when none of the four lies on this surface, as under the edge of a roof, those farther off are asked too.
+define spread_few(f: Flat, air: Air, few: Picture, depths: Picture, rays: Rays) -> Vec4:
+    here = from_eye(f.on, away_at(depths, f.on, air), air)
+    if here.z > air.far * 0.9: return vec4(0, 0, 0, here.z)
+    facing = facing_there(f.on, here, air, depths)
+    faces = in_world(facing, air)
+    told = four_beside(f, here, facing, faces, air, few, depths, rays)
+    edit sum = told.sum
+    edit weight = told.weight
     if weight < 0.05:
+        first = where_asked(0, 0, rays, depths)
+        x = (f.on.x - first.x) * depths.width * 0.5
+        y = (f.on.y - first.y) * depths.height * 0.5
         loop i in 0 until 36:
             a = min(max(to_whole(floor(x)) + i % 6 - 2, 0), to_whole(few.width) - 1)
             b = min(max(to_whole(floor(y)) + i // 6 - 2, 0), to_whole(few.height) - 1)
@@ -3493,7 +3527,7 @@ type Through: first: Look, half: Look, lay: Look, sizes: Given
 # from the others, up to `soon`. `points` is what is known of the light between the blocks, and `point_turns` the same for each
 # of the `turns`: `was_spread` says where each layer lay in each of them, `turn` which layer is next, `done` how many
 # there have been, and `come` how much of that light is shown, 0 to 1.
-type Round: open: Look, even_few: Look, spread_few: Look, facing: Look, leafy: Look, bounce: Look, move: Look, say_where: Look, black: Given, layer_facing: list of Given, layer_open: Given, layer_light: Given, blocks: Given, slabs: list of Slab, middle: Slab, next: number, coming: Coming, wide: Wide, carry: Look, bounced: number, points: Given, point_turns: Given, shown: Given, shown_next: Given, shown_spreads: list of Spread, ease_points: Look, sent: Given, six: Given, six_all: Given, six_noted: Given, spreads: list of Spread, was_spread: list of Spread, turn: number, done: number, owed: f32, come: f32, lit_then: list of Lamp, sun_then: Vec3, looked: f32, hurry: f32, halves: number, count: number, wanted: Given, find_wanted: Look, send_rays: Look, sum_rays: Look, join_turns: Look, note_turn: Look, ahead: Vec3, ahead_far: Vec3
+type Round: open: Look, facing: Look, leafy: Look, bounce: Look, move: Look, say_where: Look, black: Given, layer_facing: list of Given, layer_open: Given, layer_light: Given, blocks: Given, slabs: list of Slab, middle: Slab, next: number, coming: Coming, wide: Wide, carry: Look, bounced: number, points: Given, point_turns: Given, shown: Given, shown_next: Given, shown_spreads: list of Spread, ease_points: Look, sent: Given, six: Given, six_all: Given, six_noted: Given, spreads: list of Spread, was_spread: list of Spread, turn: number, done: number, owed: f32, come: f32, lit_then: list of Lamp, sun_then: Vec3, looked: f32, hurry: f32, halves: number, count: number, wanted: Given, find_wanted: Look, send_rays: Look, sum_rays: Look, join_turns: Look, note_turn: Look, ahead: Vec3, ahead_far: Vec3
 
 # The set of large blocks round the first ones. `made` is how many layers there are in all since it was `begun`,
 # and `middle` is where it lies once it is whole.
@@ -3557,7 +3591,7 @@ public define effort_named(name: text) -> Effort:
 # itself, softer and with edges that crawl. A telephone never gathers: its card smooths the edges, where that is not too slow.
 # `settles` finds what is nearest in each pixel before anything is lit: then nothing is lit
 # in vain, but all that is seen is drawn twice.
-public type Render: edges: Edges, effort: Effort, peak: number, eased: maybe Effort, wished: Effort, raised: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, bounce: number, turned: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, even: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, about: Look, round_about: Given, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, numbers: table of list of number, ordering: Work, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, smooth: truth, much: number, held_from: Mat4, shifted: number, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, rough_shade: Given, mixed_shade: Given, lay_deep: Look, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, sun_age: f32, lit_by: LitBy, grains: maybe Given, goal: number
+public type Render: edges: Edges, effort: Effort, peak: number, eased: maybe Effort, wished: Effort, raised: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, bounce: number, turned: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, open_few: Look, even: Look, even_few: Look, spread_few: Look, spread_four: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, about: Look, round_about: Given, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, numbers: table of list of number, ordering: Work, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, smooth: truth, much: number, held_from: Mat4, shifted: number, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, rough_shade: Given, mixed_shade: Given, lay_deep: Look, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, turns: number, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, sun_age: f32, lit_by: LitBy, grains: maybe Given, goal: number
 
 # `all` lamps of this picture, how they lie on the card, `sent`, and the eye they were laid round. What their shadows are is in
 # `shade`, four `slots` in a row and six faces in each; `still` is the same of what stands still only,
@@ -3607,8 +3641,9 @@ public define new_render(fine: f32 = 0, effort: Effort = by_device()) -> Render:
     white = picture(1, 1, [4294967295])
     Render{
         edges: new_edges, effort: effort, peak: 1, eased: none, wished: effort, raised: none, made_for: effort, unshaded: picture(1, 1, [4278190080]), develop_plain: look(shader_of(whole), shader_of(develop_plain), plain: true, onto: Onto.usual), fine: fine, fault: 0.6, hides: true, settles: true, farthest: look(shader_of(whole), shader_of(farthest_of_8), plain: true, onto: Onto.usual), farther: look(shader_of(whole), shader_of(farthest_of_4), plain: true, onto: Onto.usual), halve: look(shader_of(whole), shader_of(middle_of_4), plain: true, onto: Onto.usual), farthest_of_all: look(shader_of(whole), shader_of(farthest_of_16), plain: true, onto: Onto.usual), cutting: none, bounce: effort.bounce, turned: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: own_look(shader_of(paint_solid)), depth: deep_whole(false), blank: look(shader_of(whole), shader_of(paint_black), onto: Onto.bright),
-        sky: look(shader_of(whole), shader_of(paint_sky), deep: true, onto: Onto.bright), lay: look(shader_of(in_corner), shader_of(as_it_is), plain: true), open: look(shader_of(whole), shader_of(see_open), plain: true, onto: Onto.bright),
-        even: look(shader_of(whole), shader_of(even_out), plain: true, onto: Onto.bright), see_missing: look(shader_of(whole), shader_of(see_missing), plain: true, onto: Onto.bright), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true, onto: Onto.bright),
+        sky: look(shader_of(whole), shader_of(paint_sky), deep: true, onto: Onto.bright), lay: look(shader_of(in_corner), shader_of(as_it_is), plain: true), open: look(shader_of(whole), shader_of(see_open), plain: true, onto: Onto.bright), open_few: look(shader_of(whole), shader_of(see_few), plain: true, onto: Onto.bright),
+        even: look(shader_of(whole), shader_of(even_out), plain: true, onto: Onto.bright), even_few: look(shader_of(whole), shader_of(even_few), plain: true, onto: Onto.bright), spread_few: look(shader_of(whole), shader_of(spread_few), plain: true, onto: Onto.bright), spread_four: look(shader_of(whole), shader_of(spread_four), plain: true, onto: Onto.bright),
+        see_missing: look(shader_of(whole), shader_of(see_missing), plain: true, onto: Onto.bright), see_soft: look(shader_of(whole), shader_of(see_soft), plain: true, onto: Onto.bright),
         smaller: look(shader_of(whole), shader_of(make_smaller), plain: true, onto: Onto.bright), spread: look(shader_of(whole), shader_of(spread_glow), light: true, onto: Onto.bright),
         see_light: look(shader_of(whole), shader_of(see_light), plain: true, onto: Onto.bright), develop: look(shader_of(whole), shader_of(develop), plain: true, onto: Onto.usual),
         hold: look(shader_of(whole), shader_of(gather_over), plain: true, onto: Onto.bright), about: look(shader_of(whole), shader_of(look_about), plain: true, onto: Onto.usual), round_about: white, going: look(shader_of(whole), shader_of(going_of), plain: true, onto: Onto.bright), solid_gone: own_going(shader_of(stand_whole), ["corners", "items"]), went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: work(shader_of(put_in_order)), was_shown: [], copying: work(shader_of(copy_words)), copying_items: work(shader_of(copy_items)), copying_fours: work(shader_of(copy_fours)), held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0,
@@ -3840,7 +3875,7 @@ define fit(edit r: Render, v: View):
     few = (used: truth) -> Given: if used then light_picture((width // 2 + 1) // 2, (height // 2 + 1) // 2) else light_picture(1, 1)
     r.made = [Pictures{squares: squares,
         depths: picture(width // 2, height // 2, []), rough_open: room(corners, 2), open: room(corners, 2),
-        few_rough: few(bounces), few_open: few(bounces),
+        few_rough: few(corners), few_open: few(corners),
         rough_missing: room(beams, 4), missing: room(beams, 4),
         drawn: if r.smooth then smooth_edges(light_picture(width, height)) else light_picture(width, height), behind: light_picture(width // 2, height // 2), glow: glow, colours: if e.dazzles then light_picture(width, height) else picture(width, height, [])}]
 
@@ -5649,17 +5684,20 @@ define layers_to_make(r: Render) -> number: if level_of(r) < 2 then grid_layers 
 
 # How much sky each place sees, and what light it gets from the things around it.
 define see_all_round(r: Render, near: list of Given):
-    out = r.made[0].rough_open
-    w = choose r.round:
-        some(there) then there
-        none then:
-            draw_whole(r.open, out, near)
-            return
-    if r.bounce < 1: draw_whole(r.open, out, near)
-    else: draw_whole(w.open, if asks_few(r) then r.made[0].few_rough else out, near + [one(rays_now(r, w)), w.shown, data(w.spreads)])
+    out = if asks_few(r) then r.made[0].few_rough else r.made[0].rough_open
+    rays = rays_now(r)
+    if r.bounce > 0:
+        choose r.round:
+            some(w) then:
+                draw_whole(w.open, out, near + [one(rays), w.shown, data(w.spreads)])
+                return
+            none then _ = 0
+    if asks_few(r): draw_whole(r.open_few, out, near + [one(rays)])
+    else: draw_whole(r.open, out, near)
 
-# When `fine` is chosen by hand nothing is left out, and every pixel asks in every picture.
-define asks_few(r: Render) -> truth: r.fine is 0 and r.bounce > 0
+# Where light bounces, and on a telephone, one pixel of four asks. When `fine` is chosen by hand nothing is left out, and every
+# pixel asks in every picture.
+define asks_few(r: Render) -> truth: r.fine is 0 and (r.bounce > 0 or r.dense)
 
 # The blocks lie a few at a time farther on when the eye goes, but where they are asked for goes evenly with it. Else
 # all that lies where the small ones and the large ones meet would change its light in one leap.
@@ -5672,21 +5710,19 @@ define round_eye(there: Slab, ahead: Vec3) -> Slab:
     z = clamp(ahead.z - half, there.low.z - most, there.low.z + most)
     Slab{..there, low: vec3(x, y, z)}
 
-define rays_now(r: Render, w: Round) -> Rays:
+define rays_now(r: Render) -> Rays:
     on = if asks_few(r) then r.made[0].few_rough else r.made[0].rough_open
-    Rays{middle: round_eye(w.middle, w.ahead), wider: round_eye(w.wide.middle, w.ahead_far), come: w.come, across: on.width, down: on.height}
+    choose r.round:
+        some(w) then Rays{middle: round_eye(w.middle, w.ahead), wider: round_eye(w.wide.middle, w.ahead_far), come: if r.bounce > 0 then w.come else 0, across: on.width, down: on.height}
+        none then Rays{middle: no_slab, wider: no_slab, come: 0, across: on.width, down: on.height}
 
 define even_light(r: Render, air: Given):
     here = r.made[0]
-    choose r.round:
-        some(w) then:
-            if asks_few(r):
-                rays = one(rays_now(r, w))
-                draw_whole(w.even_few, here.few_open, [air, here.few_rough, here.depths, rays])
-                draw_whole(w.spread_few, here.open, [air, here.few_open, here.depths, rays])
-                return
-        none then _ = 0
-    draw_whole(r.even, here.open, [here.rough_open, here.depths])
+    if asks_few(r):
+        rays = one(rays_now(r))
+        draw_whole(r.even_few, here.few_open, [air, here.few_rough, here.depths, rays])
+        draw_whole(if r.dense then r.spread_four else r.spread_few, here.open, [air, here.few_open, here.depths, rays])
+    else: draw_whole(r.even, here.open, [here.rough_open, here.depths])
 
 # Draws the next `count` layers of blocks: which way they face, the light that comes to them
 # from other blocks, and from that the light that leaves them, by the looks they have.
@@ -5760,7 +5796,7 @@ define new_round(clouds: truth) -> Round:
         collect none_known
     Round{
         open: look(shader_of(whole), shader_of(see_round), plain: true, onto: Onto.bright), facing: own_look(shader_of(write_facing), onto: Onto.usual), leafy: own_look(shader_of(write_leafy), onto: Onto.usual),
-        even_few: look(shader_of(whole), shader_of(even_few), plain: true, onto: Onto.bright), bounce: look(shader_of(whole), shader_of(see_blocks), plain: true, onto: Onto.bright), spread_few: look(shader_of(whole), shader_of(spread_few), plain: true, onto: Onto.bright), move: look(shader_of(on_tile), shader_of(copy_layer), plain: true, onto: Onto.bright), say_where: look(shader_of(under_tiles), shader_of(write_places), plain: true, onto: Onto.bright), black: black,
+        bounce: look(shader_of(whole), shader_of(see_blocks), plain: true, onto: Onto.bright), move: look(shader_of(on_tile), shader_of(copy_layer), plain: true, onto: Onto.bright), say_where: look(shader_of(under_tiles), shader_of(write_places), plain: true, onto: Onto.bright), black: black,
         layer_facing: [picture(grid_across, grid_across, []), picture(grid_across, grid_across, [])], layer_open: light_picture(grid_across, grid_across), layer_light: light_picture(grid_across, grid_across),
         blocks: sets[0], slabs: none_there, middle: no_slab, next: 0, coming: Coming{blocks: sets[1], slabs: none_there, low: vec3(0, 0, 0), cell: 0, done: -1},
         wide: Wide{slabs: none_there, middle: no_slab, begun: no_slab, next: 0, made: 0, owed: 0}, carry: look(shader_of(on_wide), shader_of(carry_over), plain: true, onto: Onto.bright), bounced: 0,
@@ -6229,7 +6265,7 @@ define no_look() -> Look: Look{id: 0, name: "", inputs: [], beside: [], asks: []
 define a_render() -> Render:
     nothing = no_look()
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{edges: new_edges, effort: full(), peak: 1, eased: none, wished: full(), raised: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, bounce: 0, turned: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, even: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, about: nothing, round_about: nothing_given(), going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: none_yet, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), rough_shade: nothing_given(), mixed_shade: nothing_given(), lay_deep: nothing, sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, goal: 60, grains: none, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
+    Render{edges: new_edges, effort: full(), peak: 1, eased: none, wished: full(), raised: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, bounce: 0, turned: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, open_few: nothing, even: nothing, even_few: nothing, spread_few: nothing, spread_four: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, about: nothing, round_about: nothing_given(), going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: none_yet, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), rough_shade: nothing_given(), mixed_shade: nothing_given(), lay_deep: nothing, sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, turns: 0, dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, goal: 60, grains: none, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
 
 define test_lists_are_known_when_one_comes_before_them():
     edit r = a_render()
