@@ -13,9 +13,8 @@ mkdir -p "$work"
 cp -R examples/showcase/. "$work"
 cd "$work"
 "$ROOT/dist/orbit.exe" build showcase.or > build.log 2>&1 || { cat build.log; exit 1; }
-# One where shadows go and one where the light between the walls does. Not 1.4: the software card of LLVM 22 draws
-# black squares in moss and snow there. That a changed material leaves the rest alone is tests/screen/flaws.or.
-./build/showcase_cli.exe flaws 2.1 computer measure > one.txt 2>&1 &
+# One where a material is changed and one where a lamp goes, each on the machine where it is hardest.
+./build/showcase_cli.exe flaws 1.4 computer measure > one.txt 2>&1 &
 ./build/showcase_cli.exe flaws 2.3 telephone measure > two.txt 2>&1 &
 wait
 if grep -q SKIP one.txt two.txt; then echo "  SKIP no graphics card here"; exit 0; fi
