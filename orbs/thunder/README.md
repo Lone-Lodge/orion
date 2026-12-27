@@ -14,4 +14,14 @@ speak(edit ears)
 ```
 
 `thunder(seed)` is one clap of its own, another for each number, to be played where you like.
-Falling snow makes the wind quieter.
+Falling snow makes the wind quieter, and a sandstorm hisses.
+
+**Rain sounds of what it falls on.** `hear_rain_on(edit voices, edit ears, sky, roofs)` in every picture lets the nearest
+of the `Roof`s be heard from where they are: metal rings, planks knock, cloth thuds, leaves rustle and water plops.
+
+```orion
+hear_rain_on(edit voices, edit ears, sky, [Roof{what: "metal", at: vec3(5, 3, 0), size: vec3(4, 0.1, 3)}])
+```
+
+`patter(material, seed)` is that sound alone. **Steps too:** `footstep(underfoot(patch_at(land, foot), sky, "grass"))` splashes
+in a puddle, creaks in snow and rustles in dry leaves.
