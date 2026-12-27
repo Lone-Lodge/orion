@@ -577,6 +577,7 @@ i64 gpu_run_counted(i64 work, i64 counted) { run(work, -1, counted); return 0; }
 /* The commands hold on to what they use, so it can be let go at once. */
 i64 gpu_forget(i64 id) {
     @autoreleasepool {
+        id = aside_gone(id);
         if (!gpu_there(id)) return 0;
         if (pass_target == thing_at(id)) pass_end();
         things[(NSUInteger)ROW(id)] = [OrionThing new];
@@ -584,6 +585,8 @@ i64 gpu_forget(i64 id) {
         return 0;
     }
 }
+/* `number` is from here on another number for what the card calls `id`. */
+i64 gpu_same_as(i64 number, i64 id) { aside_is(number, row_real(id)); return 0; }
 /* A value that gives `id` back when nobody holds it. `on` is that of what it is a part of, or 0. */
 void *gpu_stand_for(i64 id, const void *on) { return orion_stand_for(id, (i64)(uintptr_t)on); }
 i64 gpu_there(i64 id) { return (NSUInteger)ROW(id) < things.count && row_is(id) ? thing_at(id).kind : 0; }

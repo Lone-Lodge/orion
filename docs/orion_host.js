@@ -300,6 +300,7 @@ function orionAside(host) {
   // The program does what a helper did not manage, and says what is wrong if it is the work.
   const lose = (helper) => {
     most = 0;
+    clearTimeout(helper.rests);
     helper.worker.terminate();
     for (const [at, turn] of helper.jobs.splice(0)) host.exports.aside_lost(at, turn);
   };
@@ -330,6 +331,13 @@ function orionAside(host) {
       const place = host.exports.aside_room(words.byteLength / 8);
       new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
       host.exports.aside_came(at, turn, place, words.byteLength / 8);
+      // Its memory never becomes smaller, so one that has had nothing to do for a while makes room for another.
+      clearTimeout(helper.rests);
+      helper.rests = setTimeout(() => {
+        if (helper.jobs.length) return;
+        helpers.splice(helpers.indexOf(helper), 1);
+        helper.worker.terminate();
+      }, 20000);
     };
     helper.worker.postMessage({ module: host.module, home: host.beside.home });
     helpers.push(helper);
@@ -352,7 +360,7 @@ function orionAside(host) {
     forget: (number) => {
       for (const helper of helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
     },
-    close: () => helpers.splice(0).forEach((helper) => helper.worker.terminate()),
+    close: () => helpers.splice(0).forEach((helper) => { clearTimeout(helper.rests); helper.worker.terminate(); }),
   };
 }
 

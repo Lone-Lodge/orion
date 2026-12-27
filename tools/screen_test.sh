@@ -1,9 +1,62 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws`, `aside` and `soon`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
+#
+#   bash tools/screen_test.sh                  # all of them
+#   SCREENS="flat ui" bash tools/screen_test.sh    # these (and `card`, which tells whether there is one)
+#   SLICE=2/3 bash tools/screen_test.sh        # the second third of them
+#   bash tools/screen_test.sh --about flat tests/screen/ui.or    # which of them these orbs and files have
 set -u
 cd "$(dirname "$0")/.."
+
+# Each program, the seconds it may take, and what it says last.
+DRAWN="card 100 can grow
+render 400 render: drawn
+vfx 200 vfx: flown
+glb 100 glb: drawn
+extras 100 extras: drawn
+cloth 100 cloth: hung
+adventure 100 adventure: drawn
+mannequin 100 mannequin: drawn
+running 100 running: drawn
+ghost 300 ghost: looked for
+flaws 100 flaws: found
+hair 100 hair: grown
+flesh 100 flesh: worked
+soft 100 soft: drawn
+face 100 face: lived
+water 100 water: drawn
+patchwork 100 patchwork: drawn
+turf 100 turf: grown
+flora 100 flora: grown
+scenery 200 scenery: shown
+heaven 100 heaven: shown
+marks 100 marks: drawn
+sea 100 sea: rolled
+flat 100 flat: drawn
+material 100 material: worn
+stream 100 stream: came
+trail 100 trail: left behind
+dazzle 100 dazzle: shown
+glass 100 glass: seen through
+ui 100 ui: drawn
+vista 200 vista: seen
+mini 100 mini: painted
+inspect 100 inspect: drawn
+editor 100 editor: drawn"
+ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window aside soon refused"
+if [ "${1:-}" = --about ]; then
+    shift
+    for word in "$@"; do
+        case "$word" in gpu|shader) echo card ;; tests/screen/*.or) word="${word##*/}"; word="${word%.or}" ;; esac
+        for name in $ALL; do [ "$name" != "$word" ] || echo "$name"; done
+    done | sort -u
+    exit 0
+fi
+[ -z "${SLICE:-}" ] || SCREENS="card $(printf '%s\n' ${SCREENS:-$ALL} | awk -v at="${SLICE%/*}" -v of="${SLICE#*/}" 'NR % of == at % of' | tr '\n' ' ')"
+SCREENS="${SCREENS:+card $SCREENS}"
+asked() { case " ${SCREENS:-$1} " in *" $1 "*) return 0 ;; esac; return 1; }
 ROOT="$PWD"
 work=dist/.screen_test
 mkdir -p "$work"
@@ -32,84 +85,19 @@ build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1
 export -f live build
 export ROOT work
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor tree scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window; do
-    echo "$name"
+for name in $ALL; do
+    case "$name" in aside|refused) ;; *) ! asked "$name" || echo "$name" ;; esac
 done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
 # Vulkan checks every call when its layer is there.
 layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 [ -n "$layers" ] && export ORION_GPU_CHECK=1
 
-limit 100 "$work/card" > "$work/card.txt" 2>&1
-judge card "$work/card.txt" "can grow"
-limit 400 "$work/render" > "$work/render.txt" 2>&1
-judge render "$work/render.txt" "render: drawn"
-limit 200 "$work/vfx" > "$work/vfx.txt" 2>&1
-judge vfx "$work/vfx.txt" "vfx: flown"
-limit 100 "$work/glb" > "$work/glb.txt" 2>&1
-judge glb "$work/glb.txt" "glb: drawn"
-limit 100 "$work/extras" > "$work/extras.txt" 2>&1
-judge extras "$work/extras.txt" "extras: drawn"
-limit 100 "$work/cloth" > "$work/cloth.txt" 2>&1
-judge cloth "$work/cloth.txt" "cloth: hung"
-limit 100 "$work/adventure" > "$work/adventure.txt" 2>&1
-judge adventure "$work/adventure.txt" "adventure: drawn"
-limit 100 "$work/mannequin" > "$work/mannequin.txt" 2>&1
-judge mannequin "$work/mannequin.txt" "mannequin: drawn"
-limit 100 "$work/running" > "$work/running.txt" 2>&1
-judge running "$work/running.txt" "running: drawn"
-limit 300 "$work/ghost" > "$work/ghost.txt" 2>&1
-judge ghost "$work/ghost.txt" "ghost: looked for"
-limit 100 "$work/flaws" > "$work/flaws.txt" 2>&1
-judge flaws "$work/flaws.txt" "flaws: found"
-limit 100 "$work/hair" > "$work/hair.txt" 2>&1
-judge hair "$work/hair.txt" "hair: grown"
-limit 100 "$work/flesh" > "$work/flesh.txt" 2>&1
-judge flesh "$work/flesh.txt" "flesh: worked"
-limit 100 "$work/soft" > "$work/soft.txt" 2>&1
-judge soft "$work/soft.txt" "soft: drawn"
-limit 100 "$work/face" > "$work/face.txt" 2>&1
-judge face "$work/face.txt" "face: lived"
-limit 100 "$work/water" > "$work/water.txt" 2>&1
-judge water "$work/water.txt" "water: drawn"
-limit 100 "$work/patchwork" > "$work/patchwork.txt" 2>&1
-judge patchwork "$work/patchwork.txt" "patchwork: drawn"
-limit 100 "$work/turf" > "$work/turf.txt" 2>&1
-judge turf "$work/turf.txt" "turf: grown"
-limit 100 "$work/tree" > "$work/tree.txt" 2>&1
-judge tree "$work/tree.txt" "tree: grown"
-limit 200 "$work/scenery" > "$work/scenery.txt" 2>&1
-judge scenery "$work/scenery.txt" "scenery: shown"
-limit 100 "$work/heaven" > "$work/heaven.txt" 2>&1
-judge heaven "$work/heaven.txt" "heaven: shown"
-limit 100 "$work/marks" > "$work/marks.txt" 2>&1
-judge marks "$work/marks.txt" "marks: drawn"
-limit 100 "$work/sea" > "$work/sea.txt" 2>&1
-judge sea "$work/sea.txt" "sea: rolled"
-limit 100 "$work/flat" > "$work/flat.txt" 2>&1
-judge flat "$work/flat.txt" "flat: drawn"
-limit 100 "$work/material" > "$work/material.txt" 2>&1
-judge material "$work/material.txt" "material: worn"
-limit 100 "$work/stream" > "$work/stream.txt" 2>&1
-judge stream "$work/stream.txt" "stream: came"
-limit 100 "$work/trail" > "$work/trail.txt" 2>&1
-judge trail "$work/trail.txt" "trail: left behind"
-limit 100 "$work/dazzle" > "$work/dazzle.txt" 2>&1
-judge dazzle "$work/dazzle.txt" "dazzle: shown"
-limit 100 "$work/glass" > "$work/glass.txt" 2>&1
-judge glass "$work/glass.txt" "glass: seen through"
-limit 100 "$work/sea" > "$work/sea.txt" 2>&1
-judge sea "$work/sea.txt" "sea: rolled"
-limit 100 "$work/ui" > "$work/ui.txt" 2>&1
-judge ui "$work/ui.txt" "ui: drawn"
-limit 200 "$work/vista" > "$work/vista.txt" 2>&1
-judge vista "$work/vista.txt" "vista: seen"
-limit 100 "$work/mini" > "$work/mini.txt" 2>&1
-judge mini "$work/mini.txt" "mini: painted"
-limit 100 "$work/inspect" > "$work/inspect.txt" 2>&1
-judge inspect "$work/inspect.txt" "inspect: drawn"
-limit 100 "$work/editor" > "$work/editor.txt" 2>&1
-judge editor "$work/editor.txt" "editor: drawn"
+while read -r name most last; do
+    asked "$name" || continue
+    limit "$most" "$work/$name" > "$work/$name.txt" 2>&1 < /dev/null
+    judge "$name" "$work/$name.txt" "$last"
+done <<< "$DRAWN"
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
     Xvfb :87 -noreset -screen 0 800x600x24 > /dev/null 2>&1 &
@@ -118,6 +106,7 @@ if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/
     sleep 1
 fi
 if grep -q SKIP "$work/card.txt"; then echo "  window: SKIP no graphics card here"
+elif ! asked window; then :
 elif [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "  window: SKIP no screen here"
 else
     limit 60 "$work/window" > "$work/window.txt" 2>&1
@@ -139,55 +128,38 @@ else
     fi
 fi
 
+if ! asked soon || grep -q SKIP "$work/card.txt" || { [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; }; then :
+else
+    limit 60 "$work/soon" > "$work/soon.txt" 2>&1
+    judge soon "$work/soon.txt" "soon: came"
+fi
+
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor tree scenery heaven sea marks flat material stream trail glass mini dazzle window aside refused; do
+    for name in $ALL; do
+        case "$name" in ghost|flaws) continue ;; esac
+        asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
     done
-    # Both are named, and all else goes on.
-    [ "$(grep -c "driver refuses the shader \`never \(made\|seen\)\`" "$work/refused.page.txt")" -ge 2 ] || { echo "  page, refused: FAIL the shaders are not named"; fail=1; }
-    grep -v "driver refuses the shader" "$work/refused.page.txt" > "$work/refused_after.txt"
-    judge "page, refused" "$work/refused_after.txt" "refused: gone on"
-    judge "page, card" "$work/card.page.txt" "can grow"
-    judge "page, render" "$work/render.page.txt" "render: drawn"
-    judge "page, vfx" "$work/vfx.page.txt" "vfx: flown"
-    judge "page, glb" "$work/glb.page.txt" "glb: drawn"
-    judge "page, extras" "$work/extras.page.txt" "extras: drawn"
-    judge "page, cloth" "$work/cloth.page.txt" "cloth: hung"
-    judge "page, adventure" "$work/adventure.page.txt" "adventure: drawn"
-    judge "page, mannequin" "$work/mannequin.page.txt" "mannequin: drawn"
-    judge "page, running" "$work/running.page.txt" "running: drawn"
-    judge "page, hair" "$work/hair.page.txt" "hair: grown"
-    judge "page, flesh" "$work/flesh.page.txt" "flesh: worked"
-    judge "page, soft" "$work/soft.page.txt" "soft: drawn"
-    judge "page, face" "$work/face.page.txt" "face: lived"
-    judge "page, water" "$work/water.page.txt" "water: drawn"
-    judge "page, patchwork" "$work/patchwork.page.txt" "patchwork: drawn"
-    judge "page, turf" "$work/turf.page.txt" "turf: grown"
-    judge "page, tree" "$work/tree.page.txt" "tree: grown"
-    judge "page, scenery" "$work/scenery.page.txt" "scenery: shown"
-    judge "page, heaven" "$work/heaven.page.txt" "heaven: shown"
-    judge "page, marks" "$work/marks.page.txt" "marks: drawn"
-    judge "page, sea" "$work/sea.page.txt" "sea: rolled"
-    judge "page, flat" "$work/flat.page.txt" "flat: drawn"
-    judge "page, material" "$work/material.page.txt" "material: worn"
-    judge "page, stream" "$work/stream.page.txt" "stream: came"
-    judge "page, trail" "$work/trail.page.txt" "trail: left behind"
-    judge "page, dazzle" "$work/dazzle.page.txt" "dazzle: shown"
-    judge "page, aside" "$work/aside.page.txt" "aside: brought"
-    judge "page, glass" "$work/glass.page.txt" "glass: seen through"
-    judge "page, sea" "$work/sea.page.txt" "sea: rolled"
-    judge "page, ui" "$work/ui.page.txt" "ui: drawn"
-    judge "page, vista" "$work/vista.page.txt" "vista: seen"
-    judge "page, mini" "$work/mini.page.txt" "mini: painted"
-    judge "page, inspect" "$work/inspect.page.txt" "inspect: drawn"
-    judge "page, editor" "$work/editor.page.txt" "editor: drawn"
-    judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
-    fingers="finger_down 1, mouse_down mouse_left, finger_down 2, finger_move 2, finger_up 1, mouse_up mouse_left, finger_up 2"
-    sticks="stick left 0.5 0, stick right 0 1, key_down stick_right, stick left 0 0, stick right 0 0, key_up stick_right"
-    grep -qE "SKIP|seen: $fingers, $sticks, " "$work/window.page.txt" || { echo "  page, window: FAIL two fingers and the sticks are not told as they should"; fail=1; }
+    if asked refused; then
+        # Both are named, and all else goes on.
+        [ "$(grep -c "driver refuses the shader \`never \(made\|seen\)\`" "$work/refused.page.txt")" -ge 2 ] || { echo "  page, refused: FAIL the shaders are not named"; fail=1; }
+        grep -v "driver refuses the shader" "$work/refused.page.txt" > "$work/refused_after.txt"
+        judge "page, refused" "$work/refused_after.txt" "refused: gone on"
+    fi
+    while read -r name _ last; do
+        ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || judge "page, $name" "$work/$name.page.txt" "$last"
+    done <<< "$DRAWN"
+    ! asked aside || judge "page, aside" "$work/aside.page.txt" "aside: brought"
+    ! asked soon || judge "page, soon" "$work/soon.page.txt" "soon: came"
+    if asked window; then
+        judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
+        fingers="finger_down 1, mouse_down mouse_left, finger_down 2, finger_move 2, finger_up 1, mouse_up mouse_left, finger_up 2"
+        sticks="stick left 0.5 0, stick right 0 1, key_down stick_right, stick left 0 0, stick right 0 0, key_up stick_right"
+        grep -qE "SKIP|seen: $fingers, $sticks, " "$work/window.page.txt" || { echo "  page, window: FAIL two fingers and the sticks are not told as they should"; fail=1; }
+    fi
 fi
 [ "$fail" = 0 ] && echo "screen: ok"
 exit $fail
