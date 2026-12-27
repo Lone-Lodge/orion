@@ -19,6 +19,7 @@
 
 #define _CRT_SECURE_NO_WARNINGS 1
 #define _CRT_RAND_S 1   /* rand_s (OS entropy) needs this before stdlib.h */
+#include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -243,6 +244,9 @@ const char *capture_all(const char *cmd) { return capture_with(cmd, " 2>&1"); }
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <sys/file.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
 #ifdef __APPLE__
@@ -478,6 +482,31 @@ const char *time_format(long long unix_s, const char *fmt, long long local) {
  * mean replace. */
 long long fs_rename(const char *from, const char *to) {
     return rename(from, to) == 0 ? 0 : -1;
+}
+
+/* Wait until no other program holds the turn at `path`, and hold it. The system gives it
+ * back when this program ends, however it ends. -1 where there is no file to hold. */
+long long file_turn(const char *path) {
+#ifdef _WIN32
+    HANDLE f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
+    OVERLAPPED at = {0};
+    if (f == INVALID_HANDLE_VALUE) return -1;
+    LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &at);
+    return (long long)(intptr_t)f;
+#else
+    int f = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (f >= 0) while (flock(f, LOCK_EX) != 0 && errno == EINTR) {}
+    return f;
+#endif
+}
+long long file_turn_over(long long turn) {
+    if (turn < 0) return 0;
+#ifdef _WIN32
+    CloseHandle((HANDLE)(intptr_t)turn);
+#else
+    close((int)turn);
+#endif
+    return 0;
 }
 
 /* Byte-for-byte file copy (binary-safe). 0 on success. */

@@ -58,6 +58,22 @@ sed -i.old 's/one/two/' "$work/same.or"
 [ "$(again)" = "two" ] || { echo "  FAIL  a changed program was not built again"; fail=$((fail + 1)); }
 rm -rf "$work"
 
+# Runs of one program at once wait for each other's building, and a file of a project that is
+# not its main one leaves the main one alone.
+work=$(mktemp -d)
+printf 'define main() -> number:\n    print_line("both")\n    0\n' > "$work/twice.or"
+for i in 1 2 3 4; do ( cd "$work" && "$ORBIT" run twice.or > "$work/said.$i" 2>&1 || true ) & done
+wait
+for i in 1 2 3 4; do [ "$(tr -d '\r' < "$work/said.$i")" = "both" ] || { echo "  FAIL  runs of one program at once"; cat "$work/said.$i"; fail=$((fail + 1)); }; done
+mkdir "$work/src"
+printf 'name = "pair"\n' > "$work/Orbit.toml"
+printf 'define main() -> number:\n    print_line("main")\n    0\n' > "$work/src/main.or"
+( cd "$work" && "$ORBIT" run > said.a 2>&1 || true ) &
+( cd "$work" && "$ORBIT" run twice.or > said.b 2>&1 || true ) &
+wait
+[ "$(tail -1 "$work/said.a" | tr -d '\r')$(tail -1 "$work/said.b" | tr -d '\r')" = "mainboth" ] || { echo "  FAIL  two files of a project at once"; cat "$work/said.a" "$work/said.b"; fail=$((fail + 1)); }
+rm -rf "$work"
+
 # With `--lib` only what is used of the toolchain's orbs is compiled, whichever way it is
 # named, and all of an orb that is not the toolchain's.
 work=$(mktemp -d)
