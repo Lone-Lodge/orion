@@ -385,8 +385,8 @@ heta som en orb.
 **`use` behövs sällan.** När ett funktionsanrop eller ett typnamn saknar en lokal träff
 hämtas det automatiskt om exakt en orb som går att hitta exporterar namnet. Till exempel
 kan `vec3(1, 2, 3)` hitta `vec3` utan `use math`. Ett funktionsnamn som skickas som ett
-värde, till exempel `button{press: jump}`, är inte i anropsposition och behöver importeras
-om det inte redan finns lokalt.
+värde, till exempel `button{press: jump}`, hämtar ingen orb: skriv `use` för den, om filen
+inte redan använder den.
 
 Om två orbar exporterar samma namn gissar Orion inte. Säg vilken med `use scene (Scene)`.
 

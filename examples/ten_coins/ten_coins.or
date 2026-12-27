@@ -1,92 +1,107 @@
+# Tio mynt: gå, ta dem alla och hinn före klockan. Ett helt litet spel att läsa och bygga vidare på.
+use option (unwrap_or)
 use play
 use render
-use adventure (Adventure, new_adventure, go_on, figure_copies, figure_models)
+use adventure
 use physics (box, fixed)
+use rules (Form, form_mesh)
 use shape (box_mesh)
-use mannequin (Mannes)
-use ui (Ui, Part, Edge, new_ui, ask, draw_ui, screen, pinned, panel, words)
+use ui
 
-type Parts: at: maybe Vec3
-type Wish: nothing
+# Vad en sak i ten_coins.scene kan ha.
+type Parts: points: maybe list of Vec3
 
-type Game: walk: Adventure, coins: list of Vec3, ticks_left: number, won: truth, lost: truth
-type Art: render: Render, block: Model, figure: Mannes, floor: Copies, ui: Ui
+# Allt som ändras medan man spelar. `spots` är där mynten låg från början, `left` de som är kvar.
+type Game: walk: Adventure, spots: list of Vec3, left: list of Vec3, ticks: number, state: State
+type State: playing, won, lost
 
-start = vec3(0, 0, 22)
-coin_spots = [
-    vec3(0, 0, 18), vec3(0, 0, 16), vec3(0, 0, 14), vec3(0, 0, 12), vec3(0, 0, 10),
-    vec3(0, 0, 8), vec3(0, 0, 6), vec3(0, 0, 4), vec3(0, 0, 2), vec3(0, 0, 0)
-]
-gold = vec3(1, 0.63, 0.12)
+seconds = 30
+steps_a_second = 60
 
-define fresh() -> Game:
-    Game{walk: new_walk(start), coins: coin_spots, ticks_left: 30 * 60, won: false, lost: false}
+define new_round(spots: list of Vec3) -> Game:
+    Game{walk: new_walk(), spots: spots, left: spots, ticks: seconds * steps_a_second, state: State.playing}
 
-define new_walk(at: Vec3) -> Adventure:
-    floor = fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))
-    edit walk = new_adventure([floor], at)
-    walk.deepest = 3
-    walk
+define new_game() -> Game: new_round([])
 
-define stand(before: Game, _scene: Scene<Parts>) -> Game: before
+define new_walk() -> Adventure:
+    grass = fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))
+    new_adventure([grass], vec3(0, 0, 22), figure_actions(jump: "Hoppa"), vec3(0, 0, -1))
 
-define place(walk: Adventure) -> Vec3:
-    walk.crowd.figures.items[walk.id.slot].at
+# Mynten ligger där filen säger. Sparas den börjar omgången om.
+define stand(_before: Game, scene: Scene<Parts>) -> Game:
+    edit spots: list of Vec3 = []
+    loop thing in scene.things: spots = spots + unwrap_or(thing.has.points, [])
+    new_round(spots)
 
+# Var figuren står.
+define place(walk: Adventure) -> Vec3: walk.crowd.figures.items[walk.id.slot].at
+
+# En sextiondels sekund. Sista myntet på sista steget är en vinst.
 define step(before: Game, s: Screen) -> Game:
-    if pressed(s, "r"): return fresh()
+    if pressed(s, "r"): return new_round(before.spots)
     edit g = before
-    if not g.won and not g.lost:
-        _ = go_on(edit g.walk, s)
-        g.coins = loop coin in g.coins where distance(place(g.walk), coin) > 1.4: collect coin
-        g.won = length(g.coins) is 0
-        g.ticks_left = max(g.ticks_left - 1, 0)
-        g.lost = g.ticks_left is 0 and not g.won
+    if g.state is not playing: return g
+    _ = go_on(edit g.walk, s)
+    here = place(g.walk)
+    g.left = loop coin in g.left where distance(here, coin) > 1.2: collect coin
+    g.ticks -= 1
+    g.state = if length(g.left) is 0 then State.won else if g.ticks is 0 then State.lost else State.playing
     g
 
+# Det som ligger på grafikkortet.
+type Art: render: Render, ground: Copies, coin: Model, figure: Mannes, ui: Ui
+
 define prepare(_s: Screen) -> Art:
-    block = model(box_mesh(vec3(1, 1, 1)))
-    floor_item = copy(vec3(0, -1, 0), vec3(60, 2, 60), vec3(0.16, 0.24, 0.12))
-    Art{render: new_render(), block: block, figure: figure_models(), floor: copies(block, keep_data([floor_item]), matte), ui: new_ui()}
+    grass = copy(vec3(0, -1, 0), vec3(60, 2, 60), vec3(0.15, 0.24, 0.05))
+    Art{render: new_render(), ground: copies(model(box_mesh(vec3(1, 1, 1))), keep_data([grass]), matte), coin: model(form_mesh(Form.pillar)), figure: figure_models(), ui: new_ui()}
 
-define words_on(g: Game) -> Part<Wish>:
-    found = 10 - length(g.coins)
-    status = if g.won then "Vinst! Du hittade alla tio." else if g.lost then "Tiden är slut. Tryck R för att försöka igen." else "Samla tio mynt innan tiden tar slut."
-    screen([pinned(Edge.top_left, panel([
-        words("Mynt: {found} / 10"),
-        words("Tid: {g.ticks_left // 60}"),
-        words(status)
-    ]))])
-
+# En bild.
 define draw_game(g: Game, before: Art, s: Screen) -> Art:
     edit art = before
-    coins = loop at in g.coins: collect copy(at, vec3(0.55, 0.55, 0.55), gold)
-    v = view(s, g.walk.eye, day(12))
-    draw_scene(edit art.render, v, [art.floor, copies(art.block, data(coins), matte)] + figure_copies(g.walk, art.figure))
+    draw_scene(edit art.render, view(s, g.walk.eye, day(16)), [art.ground, coins_in(g, art, s.time)] + figure_copies(g.walk, art.figure))
     _ = ask(edit art.ui, s, words_on(g))
     draw_ui(edit art.ui, s)
     art
 
-define test_step_outcomes():
-    screen = Screen{width: 1280, height: 800, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 640, mouse_y: 400}
+# Mynten är låga pelare som står på kant, svävar och snurrar.
+define coins_in(g: Game, art: Art, time: f32) -> Copies:
+    gold = vec3(1, 0.6, 0.1)
+    turned = quat_times(quat_about(vec3(0, 1, 0), time * 2), quat_about(vec3(1, 0, 0), 1.57))
+    coins = loop at in g.left: collect Copy{..copy(add(at, vec3(0, 0.8, 0)), vec3(0.7, 0.1, 0.7), gold), turned: turned}
+    copies(art.coin, data(coins), matte)
 
-    win = step(Game{..fresh(), coins: [start]}, screen)
-    require win.won and not win.lost
+type Wish: nothing
 
-    loss = step(Game{..fresh(), coins: [vec3(0, 0, 0)], ticks_left: 1}, screen)
-    require loss.lost and not loss.won
-    print_line("ten_coins step: win and loss passed")
+define words_on(g: Game) -> Part<Wish>:
+    many = length(g.spots)
+    says = choose g.state:
+        playing then "Ta alla mynten innan tiden är slut."
+        won then "Du hann! Tryck R för att spela igen."
+        lost then "Tiden är slut. Tryck R för att försöka igen."
+    # Uppåt, så att det står 1 ända tills tiden är slut.
+    time = (g.ticks + steps_a_second - 1) // steps_a_second
+    screen([pinned(Edge.top_left, panel([words("Mynt: {many - length(g.left)} av {many}"), words("Tid: {time}"), words(says)]))])
+
+# `orbit run ten_coins.or -- test`: en vinst och en förlust, utan fönster.
+define test_rounds():
+    s = Screen{width: 1280, height: 800, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    near = Game{..new_round([vec3(0, 0, 22)]), ticks: 1}
+    far = Game{..new_round([vec3(0, 0, 0)]), ticks: 1}
+    require step(near, s).state is won
+    require step(far, s).state is lost
+    require length(step(Game{..far, ticks: 2}, s).left) is 1
+    print_line("ten coins: won and lost")
 
 define main():
-    if has(arguments, "test-step"):
-        test_step_outcomes()
-    else:
-        play(
-            title: "Ten Coins",
-            scene: embed "ten_coins.scene" as Scene<Parts>,
-            file: "ten_coins.scene",
-            fresh: fresh,
-            stand: stand,
-            step: step,
-            prepare: prepare,
-            draw: draw_game)
+    if has(arguments, "test"):
+        test_rounds()
+        return
+    play(
+        title: "Tio mynt",
+        scene: embed "ten_coins.scene" as Scene<Parts>,
+        file: "ten_coins.scene",
+        fresh: new_game,
+        stand: stand,
+        step: step,
+        prepare: prepare,
+        draw: draw_game)
