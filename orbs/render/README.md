@@ -201,10 +201,12 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.
    With `bounce` it comes from blocks instead: the world round the eye as 64 by 32 by 64 of
-   them, each with the light that leaves it, a few layers drawn anew for every picture. Round
-   those lie as many again, four times as large each way and drawn anew a fourth as often. Rays
-   go out from each place until they hit a block or the sky, few in one picture, and what
-   they saw is kept and added to in the next.
+   them, each with the light that leaves it on both its sides, a few layers drawn anew for every picture.
+   Round those lie as many again, four times as large each way and drawn anew a fourth as often. Between
+   the blocks lie points, one for two blocks each way, that send rays until they hit a block or the sky.
+   They always send the same rays, so the light stands still where nothing changes, and
+   what one sees reads the points round about. A lamp that is lit or put out, or a sun that moves,
+   makes blocks and points hurry for a moment.
 3. Where the haze misses the sun, a quarter as large: the rest are beams.
 4. The picture, as light: sun, sky, lamps, mirrors, haze.
 5. The mist, when there is any: the air out to `mist.reach` metres in 32 layers of 96 by 54,
