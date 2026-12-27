@@ -44,6 +44,7 @@ on_linux=no; [ "$(uname -s)" = Linux ] && on_linux=yes
 if [ $on_linux = yes ]; then "$orbit" package ferry.or linux web; else "$orbit" package ferry.or web; fi
 mkdir ../away
 cd ../away
+# Git Bash on Windows has no unzip.
 python -m zipfile -e "$(ls ../ferry/dist/*web.zip)" page
 grep -q '<title>Harbour Lights</title>' page/ferry/index.html
 grep -q 'Harbour Lights' page/ferry/page.webmanifest
@@ -51,7 +52,7 @@ if grep -aFq NOT_FOR_DISTRIBUTION page/ferry/index.html; then exit 1; fi
 if [ $on_linux = no ]; then echo 'project identity passed, without its window'; exit 0; fi
 tar xzf ../ferry/dist/*linux.tar.gz
 if grep -aFq NOT_FOR_DISTRIBUTION ferry/ferry; then exit 1; fi
-if ! command -v xwininfo > /dev/null || [ -z "${DISPLAY:-}" ] && ! command -v Xvfb > /dev/null; then
+if ! command -v xwininfo > /dev/null || { [ -z "${DISPLAY:-}" ] && ! command -v Xvfb > /dev/null; }; then
     echo 'project identity passed; window: SKIP no screen or no xwininfo here (apt install xvfb x11-utils)'
     exit 0
 fi

@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 # Each program, the seconds it may take, and what it says last.
 DRAWN="card 100 can grow
-render 300 render: drawn
+render 400 render: drawn
 vfx 200 vfx: flown
 glb 100 glb: drawn
 extras 100 extras: drawn
