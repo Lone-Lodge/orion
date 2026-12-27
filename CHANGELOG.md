@@ -12,6 +12,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   cannot be written to say more plainly what to do.
 - **`scene.Thing`, `scene.load(..)`** - the orb is said where the name stands, so one file can use two orbs that call a
   type or a function the same. `use scene (Thing)` still says it for the whole file.
+- **A game that says nothing gets what suits the device** - `new_render()` draws less light where the card is late, and tries
+  more of it again when it keeps up. `Render.goal` is how many pictures a second it holds, 60 unless a game says another, and
+  `drawn_as` says how it is drawn now.
+- **`noise_in`** - noise for a look that is looked up in a picture and not worked out for each pixel. All that `mini` paints
+  uses it.
 - **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.
 - **`engine` draws what stands in a scene** - forms, materials, glass, skin, words and light are written in the `.scene`, and
   the game needs no drawing of its own.
