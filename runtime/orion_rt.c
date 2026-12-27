@@ -262,7 +262,7 @@ static void shortest_text(char *out, double v, int most, int narrow) {
     }
     if (out[0] == 0) snprintf(out, 40, "%.*g", most, v);
     /* A large `f32` too, by the digits that are its own. */
-    if (narrow && v > -1e15 && v < 1e15 && (v <= -1e5 || v >= 1e5) && strchr(out, 'e')) snprintf(out, 40, "%.0f", strtod(out, NULL));
+    if (narrow && v > -1e15 && v < 1e15 && (v <= -1e5 || v >= 1e5) && strchr(out, 'e')) snprintf(out, 40, "%lld", (long long)strtod(out, NULL));
 }
 void orion_f64_text_into(char *out, double v) { shortest_text(out, v, 17, 0); }
 
