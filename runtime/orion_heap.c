@@ -1752,6 +1752,22 @@ void orion_table_put_number(void *map, long long key, long long word, long long 
 void orion_table_set_number(void *map, long long key, long long word) { orion_table_put_number(map, key, word, 3); }
 
 /* The last entry takes the place of the one removed. */
+/* What entry `at` holds, to be changed and put back: orion_item_take for a table. */
+static long long table_take(long long *table, long long at) {
+    long long word = table_entries(table)[at * 2 + 1];
+    heap_head *cell = value_at(word);
+    if (!cell || !table_holds(table, at * 2 + 1)) return word;
+    if (!has_holders(value_at((long long)(uintptr_t)table), 1) || !has_holders(cell, 1)) return word;
+    table_entries(table)[at * 2 + 1] = 0;
+    table_mark(table, at * 2 + 1, 0);
+    count_down(cell);
+    return word;
+}
+
+/* The key is there: the table has been read with it just before. */
+long long orion_table_take(void *map, const char *key) { return table_take((long long *)map, orion_table_find(map, key)); }
+long long orion_table_take_number(void *map, long long key) { return table_take((long long *)map, orion_table_find_number(map, key)); }
+
 static void table_remove_at(long long *table, long long at) {
     if (at < 0) return;
     long long *entries = table_entries(table), last = table[2] - 1;

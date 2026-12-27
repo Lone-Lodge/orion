@@ -905,7 +905,8 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     # ("bound once, and the compiler holds you to it") - and the
                     # single most common beginner trap. Teach the fix, don't
                     # cite a rule.
-                    if nm_hit is not 0 and not has(stmt, "ia") and not slot_has(par_note(stmt)):
+                    writes_item = has(stmt, "wrote") and not contains(current_fn.name, "__lambda")
+                    if nm_hit is not 0 and (writes_item or not has(stmt, "ia")) and not slot_has(par_note(stmt)):
                         rbl = if has(stmt, "line") then get_int(stmt, "line") else 0
                         rbc = if has(stmt, "col") then get_int(stmt, "col") else 0
                         compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{subst_spoken_name(name)}` cannot change (bound stable); `edit {subst_spoken_name(name)} = ...` where it is born, or a new name here")
@@ -4094,7 +4095,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         sc_given = if sc_named then psr_grown_by(args[2], args[0], args[1]) else {}
         if has(sc_given, "kind"):
             return grown_item_to_ir(ast_value_to_ir(sc_key.function, sc_key.scope, sc_given), sc_key.id, args, node)
-        sc_last = ast_value_to_ir(sc_key.function, sc_key.scope, args[2])
+        sc_read = ast_value_to_ir(sc_key.function, sc_key.scope, args[2])
+        # A part that was taken out goes back whole: its name keeps no hold of it.
+        sc_lent = if has(args[2], "lend") then lend_to_ir(sc_read.function, sc_read.id) else PushResult{function: sc_read.function, id: sc_read.id}
+        sc_last = ConvResult{function: sc_lent.function, scope: sc_read.scope, id: sc_lent.id}
         sc_tgt = if sc_named then ast_expr_to_ir(sc_last.function, sc_last.scope, args[0]) else sc_first
         sc_val = if sc_named then ConvResult{function: sc_tgt.function, scope: sc_tgt.scope, id: sc_last.id} else sc_last
         sc_tgt_type = get_value_type(sc_val.function, sc_tgt.id)
@@ -5530,6 +5534,8 @@ define is_answer(fn_value: IRFn, id: number) -> truth:
     if inst.op is "int_to_ptr" then is_answer(fn_value, inst.value) else inst.op is "call" or inst.op is "closure_call" or inst.op is "field_move"
 
 # Is this value just read from a variable, and one that is counted?
+        # It is told of above.
+        if at < 0: return ConvResult{function: owner.function, scope: current_scope, id: owner.id}
 define is_from_variable(fn_value: IRFn, id: number) -> truth:
     inst = fn_value.instructions[id]
     inst.op is "load" and is_ptr_ir_type(inst.type_text) and fn_value.instructions[inst.value].op is "alloca"
@@ -6303,6 +6309,12 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     is_str = kind is "Str"
     is_binary = kind is "Binary"
     is_ident = kind is "Ident"
+            key_type = get_value_type(pr.function, key_r.id)
+            # What is to be changed leaves the table meanwhile, as an item leaves a list below.
+            if has(node, "taken") and (key_type is "text" or key_type is "i64") and (is_list_type(get_type) or is_map_type(get_type) or type_kind(get_type) is "struct"):
+                word = ir_fn_push(pr.function, ir_call(if key_type is "text" then "orion_table_take" else "orion_table_take_number", [obj_r.id, key_r.id], "i64"))
+                held = ir_fn_push(word.function, ir_int_to_ptr(word.id, get_type))
+                return ConvResult{function: held.function, scope: key_r.scope, id: held.id}
     is_call = kind is "Call"
     is_if = kind is "If"
     is_unary = kind is "Unary"
@@ -8241,6 +8253,14 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
     if kind is "ListLit":
         out = set(out, "items", subst_list(get_list(node, "items"), names, exprs))
     if kind is "Tuple":
+    if kind is "Edit" and has(node, "way"):
+        edit way = get_map(node, "way")
+        loop part in ["early", "before", "after"]:
+            edit steps: [table] = []
+            loop step in get_list(way, part):
+                steps = append(steps, subst_stmt(step, names, exprs))
+            way = set(way, part, steps)
+        out = set(out, "way", way)
         out = set(out, "items", subst_list(get_list(node, "items"), names, exprs))
     if kind is "NamedArg":
         out = set(out, "value", subst_expr(get(node, "value"), names, exprs))
@@ -8413,7 +8433,7 @@ define edits_apart(args: [table]) -> [table]:
     edit taken = ""
     loop arg in args:
         value = if get(arg, "kind") is "NamedArg" then get_map(arg, "value") else arg
-        if get(value, "kind") is "Edit" and (has(value, "part") or has(value, "item")):
+        if get(value, "kind") is "Edit" and has(value, "taken"):
             roots = append(roots, get(value, "name"))
             taken = get(get_map(value, "taken"), "name")
     edit out: [table] = []
@@ -8506,7 +8526,7 @@ define edits_call(node: table, orb: text) -> table:
                     at = {"kind": "Ident", "name": place, "line": line, "col": col}
                 holder = {"kind": "Ident", "name": get(value, "name"), "line": line, "col": col}
                 before = append(before, {"kind": "MutLet", "name": get(read, "name"), "value": {"kind": "Index", "object": holder, "index": at, "taken": 1, "line": line, "col": col}, "line": line, "col": col})
-                put = {"kind": "Call", "callee": "set", "args": [holder, at, get_map(value, "taken")], "line": line, "col": col}
+                put = {"kind": "Call", "callee": "set", "args": [holder, at, read], "line": line, "col": col}
                 after = defer_concat([{"kind": "LetOrAssign", "name": get(value, "name"), "value": put, "ia": 1, "line": line, "col": col}], after)
             args = append(args, if named then set(arg, "value", read) else read)
     if length(targets) is 0:
@@ -8547,6 +8567,11 @@ define edits_path(node: table) -> text:
     kind = get(node, "kind")
     if kind is "Ident":
         return get(node, "name")
+            if has(value, "way"):
+                way = get_map(value, "way")
+                read = set(get_map(value, "taken"), "lend", 1)
+                before = defer_concat(before, defer_concat(get_list(way, "early"), get_list(way, "before")))
+                after = defer_concat(get_list(way, "after"), after)
     if kind is "NamedArg":
         return edits_path(get_map(node, "value"))
     if kind is "Edit":
@@ -10957,6 +10982,9 @@ define loose_walk(node: table, own: text):
 
 # A body that ends in `x = 5` answers with it.
 define loose_answered(node: table, own: text):
+        if has(node, "way"):
+            loop step in get_list(get_map(node, "way"), "early"): loose_walk(get_map(step, "value"), own)
+            loop step in get_list(get_map(node, "way"), "before"): loose_walk(get_map(step, "value"), own)
     kind = get(node, "kind")
     if kind is "MutLet" or kind is "LetOrAssign":
         slot_set(own + get(node, "name"), 1)
