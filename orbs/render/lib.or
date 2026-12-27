@@ -3564,7 +3564,8 @@ type Edges: on: truth, were: truth, tried: truth, wait: number, waits: number
 new_edges = Edges{on: true, were: true, tried: false, wait: 0, waits: 100}
 
 # How a list was the last time, and for how many pictures it has been the same.
-type KeptList: stamp: number, quiet: number
+# `rooted` is the stamp without what is one for the whole list, as the wind, and `calm` how long that has been the same.
+type KeptList: stamp: number, quiet: number, rooted: number, calm: number
 
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
@@ -4858,13 +4859,15 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     # The first ring follows how close the eye is, but not for every little step.
     if r.shades[0].wide > 0 and abs(r.shades[0].wide - g.near) < g.near * 0.2 and v.step > 0: air.near_wide = r.shades[0].wide
     kept = Rings{..g, near: air.near_wide}
-    # What sways in the wind stands still, but its shadow close by does not.
+    # What sways in the wind stands still, but its shadow close by does not. Farther off a pixel of the shadow is wider
+    # than it sways, and a wood drawn anew for every gust costs more than the rest of the picture.
     still_near = loop i, c in all: collect if c.shade and stands_still(r, i) and not sways(c) then c else nothing_of(c)
-    still_far = loop i, c in all: collect if c.shade and stands_still(r, i) then c else nothing_of(c)
+    still_far = loop i, c in all: collect if c.shade and is_rooted(r, i) then c else nothing_of(c)
     moves_near = loop i, c in all: collect if c.shade and (sways(c) or not stands_still(r, i)) then c else nothing_of(c)
-    moves_far = loop i, c in all: collect if c.shade and not stands_still(r, i) then c else nothing_of(c)
+    moves_far = loop i, c in all: collect if c.shade and not is_rooted(r, i) then c else nothing_of(c)
     up = cross(air.sun, air.sun_right)
     edit moved_along = 0
+    edit drawn_far = false
     turn = latest_ring(loop i, s in r.shades: collect if i is 0 then 0 else s.age / ring_lasts(level, i, g.count))
     loop i in 0 until g.count:
         wide = wide_of(kept, i)
@@ -4878,7 +4881,9 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
         lost = v.step is 0 or was.wide is not wide or now_other(was.sun, air.sun) or was.from is not air.sun_from
         # One ring at a time, unless it is late.
         along = off > 3 or off > 1 and moved_along is 0
-        anew = lost or along or standing is not was.standing or was.still_age + v.step > 3 + i * 0.4
+        # What is far off comes in one ring at a time when something is new in it.
+        anew = lost or along or (i < 2 or not drawn_far) and (standing is not was.standing or was.still_age + v.step > 3 + i * 0.4)
+        if anew and i > 1: drawn_far = true
         edit now = Shade{..was, age: was.age + v.step, still_age: was.still_age + v.step}
         if lost or along: now = Shade{..now, x: x, y: y, wide: wide, sun: air.sun, from: air.sun_from}
         if along: moved_along += 1
@@ -4936,7 +4941,7 @@ define sways(c: Copies) -> truth:
 define stamp_of_all(r: Render, all: list of Copies) -> number:
     edit sum = 0
     loop i, c in all:
-        if c.items.count > 0: sum = wrapped(sum * 31 + r.lit_by.kept[i].stamp) % 1000000007
+        if c.items.count > 0: sum = wrapped(sum * 31 + r.lit_by.kept[i].rooted) % 1000000007
     sum
 
 # One ring by itself, with the depth that belongs to it.
@@ -5003,13 +5008,18 @@ define no_lamps(given: Given, white: Given) -> LitBy:
 public define stands_still(r: Render, i: number) -> truth:
     i < length(r.lit_by.kept) and r.lit_by.kept[i].quiet > 30
 
+# Whether all of it stands where it did, though the wind may have it: what is told to it anew is one for the whole
+# list. What each thing is told by itself, as the bones of people, moves it.
+define is_rooted(r: Render, i: number) -> truth:
+    i < length(r.lit_by.kept) and r.lit_by.kept[i].calm > 30
+
 # A number that is another when anything about the list is, or -1 when it is lent for one picture.
-define stamp_of(c: Copies) -> number:
+define stamp_of(c: Copies, all_of_it: truth = true) -> number:
     edit sum = c.items.count + to_whole(c.within.x * 8) * 31 + to_whole(c.within.y * 8) * 961 + to_whole(c.within.z * 8) * 29791
     loop g in [c.items, c.model.corners, c.model.faces]:
         if g.id < 0: return -1
         sum = wrapped(sum * 1000003 + g.id * 8191 + times_written(g))
-    loop _name, g in c.more:
+    loop _name, g in c.more where all_of_it or g.count is not 1 or c.items.count is 1:
         if g.id < 0: return -1
         sum = wrapped(sum * 1000003 + g.id * 8191 + times_written(g))
     abs(sum % 1000000007)
@@ -5033,7 +5043,11 @@ define watch_lists(edit r: Render, all: list of Copies):
             if has(found, "{stamp}"): quiet = found["{stamp}"] + 1
         # What has come or gone is drawn into what is kept, and the rest of the list does not begin to move for that.
         if c.stays and stamp >= 0: quiet = max(quiet, 31)
-        kept = append(kept, KeptList{stamp: stamp, quiet: quiet})
+        rooted = stamp_of(c, false)
+        edit calm = if rooted < 0 then 0 else if length(was) is 0 or c.stays then 1000 else 0
+        if rooted >= 0 and i < length(was) and was[i].rooted is rooted: calm = max(calm, was[i].calm + 1)
+        else if rooted >= 0: loop k in was where k.rooted is rooted: calm = max(calm, k.calm + 1)
+        kept = append(kept, KeptList{stamp: stamp, quiet: quiet, rooted: rooted, calm: calm})
     r.lit_by.kept = kept
 
 # How many lamps have shadows, how many pixels a face is wide, and how many faces are drawn in a picture. A
@@ -6175,6 +6189,22 @@ define test_a_list_that_stays_is_still_when_something_comes():
     require r.lit_by.kept[0].stamp is not before and stands_still(r, 0)
     watch_lists(edit r, [Copies{..things, stays: false}])
     require not stands_still(r, 0)
+
+# The wind is one for all trees and new for each picture, and bones are one for each.
+define test_a_wood_in_the_wind_is_rooted_and_people_are_not():
+    edit r = a_render()
+    loop n in 1 until 40: watch_lists(edit r, [told_anew(n, 9, 1), told_anew(n, 9, 9)])
+    require not stands_still(r, 0) and is_rooted(r, 0)
+    require not is_rooted(r, 1)
+    # A tree more, and the shadows are drawn anew.
+    before = r.lit_by.kept[0].rooted
+    watch_lists(edit r, [told_anew(1, 10, 1)])
+    require r.lit_by.kept[0].rooted is not before
+
+# So many things, that `many` records are told to.
+define told_anew(n: number, things: number, many: number) -> Copies:
+    nothing = Model{corners: nothing_given(), faces: nothing_given(), count: 3, reach: 1, cut: none}
+    Copies{..copies(nothing, Given{..nothing_given(), count: things}, matte), more: {"told": Given{..nothing_given(), id: n, count: many}}}
 
 define test_leaves_throw_their_shadows_with_fewer_triangles():
     sight = Sight{..no_sight(), off_flat: 0.01, leaves: 8}
