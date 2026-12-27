@@ -23,6 +23,7 @@ allowed() {
         log)        echo "it is the logger; something has to write the line" ;;
         app)        echo "the application shell - a program's own scaffolding" ;;
         assert)     echo "a failed assertion IS the test's answer" ;;
+        engine)     echo "what -- flaws found, asked for on the command line instead of the game" ;;
         orion_*)    echo "the compiler is a program, not a library" ;;
         *)          echo "" ;;
     esac
