@@ -73,7 +73,9 @@ names the shader and the program goes on without what it does. Keep a `work` sho
 anew: `begin` is called again, and only what was saved is still there. So it is in a page, on Windows
 and on Linux, at most three times a minute.
 
-What is kept is given back with `forget`. `read_data`, `read_pixels` and `screen_pixels`
+What is kept is given back by itself when the program has it no longer, as any other value, so a level that is begun
+anew leaves nothing behind. `forget` does it at once, for what is large and made many times in one picture, and
+`kept_now` counts what there is. `read_data`, `read_pixels` and `screen_pixels`
 fetch from the card and wait for it, so they are for tests and tools.
 
 **Packed pixels** take a quarter of the memory, on the card and on the way to every pixel that
