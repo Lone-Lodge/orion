@@ -8,7 +8,7 @@ t = planted(grown(oak(), 3))
 edit g = grove(t, [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
 
 # For each picture:
-draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}, season: Season{turned: 0.6, bare: 0}))
+draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}, season: Season{..summer(), turned: 0.6}))
 ```
 
 | | |
@@ -17,7 +17,7 @@ draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time
 | styles | `style_names` `style_text` `style_named` `Style`: `real` `painted` `glade` `toy` `wild` `dream` |
 | a recipe | `Plant` `Shoot` `Sits` `Outline` `buds_of` `Bud` |
 | grow | `grown` `Grown` `GrownPart` `Limb` `Tinted` `put_together` `flecks_of` |
-| draw | `planted` `Planted` `grove` `Grove` `standing` `Wind` `Season` `forget_grove` `forget_planted` `repainted` `same_form` |
+| draw | `planted` `Planted` `grove` `Grove` `standing` `Wind` `Season` `summer` `forget_grove` `forget_planted` `repainted` `same_form` |
 | on another core | `made_ready` `Prepared` `planted_from` |
 
 ## A plant of your own
@@ -64,5 +64,6 @@ The orb [`nursery`](../nursery/README.md) shapes one with sliders.
 - **The wind takes each branch by itself**: a twig goes with its bough, that with its limb and that with the stem, each in
   a time of its own, long and thick ones slowly. Gusts travel over the land. From 60 metres off only the stem bends.
 - **`Season`**: `turned` goes from summer to autumn, `bare` to a tree without leaves. Leaves turn and fall one at a time, and
-  those that `stays` do not fall.
+  those that `stays` do not fall. `fresh` is the light green of spring, `snow` lies on what faces up, and `up` lets flowers come up out of
+  the ground. `bloom` is how much of a tree's flowers are left, and `later` in the plant's text what they become. The orb [`seasons`](../seasons/README.md) counts out all of them.
 - Forget the grove before the plant when it is no longer wanted.
