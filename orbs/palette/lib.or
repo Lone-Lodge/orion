@@ -28,7 +28,7 @@ type EntryKind: a_dial(number), a_layer(text), a_measure(Measured), the_recordin
 type TurnedDial: layer: text, name: text, to: number
 type Kept: pinned: list of text, turned: list of TurnedDial
 
-type Palette: title: text, ui: Ui, is_open: truth, search: text, kept: Kept, unsaved: f32, measured: list of Measured, since: f32, trial: maybe Trial, table: text, by_finger: truth, to_pin: list of text
+type Palette: title: text, ui: Ui, is_open: truth, search: text, kept: Kept, unsaved: f32, measured: list of Measured, since: f32, trial: maybe Trial, table: text, by_finger: truth, to_pin: list of text, numbers: Numbers
 
 levels = ["off", "error", "warn", "info", "debug"]
 
@@ -46,11 +46,16 @@ public define palette(title: text, pins: list of text = []) uses files, console:
         error(_) then:
             to_pin = pins
     loop t in kept.turned: _ = turn_dial(t.layer, t.name, t.to)
-    slot_set("palette:it", new_palette(title, kept, to_pin))
+    edit p = new_palette(title, kept, to_pin)
+    # A page has no folders, and sends its numbers itself.
+    if saves_folder() is not "" and is_ok(save_game("tools/{title}", kept)):
+        p.numbers.path = numbers_path(title)
+        p.numbers.before = runs_before(if file_exists(p.numbers.path) then read_file(p.numbers.path) else "")
+    slot_set("palette:it", p)
     over_pictures((s: Screen) -> Screen: before_program(s), (s: Screen) -> truth: after_program(s))
 
 define new_palette(title: text, kept: Kept, to_pin: list of text) -> Palette:
-    Palette{title: title, ui: new_ui(size: 0.8), is_open: false, search: "", kept: kept, unsaved: -1, measured: [], since: 9, trial: none, table: "", by_finger: false, to_pin: to_pin}
+    Palette{title: title, ui: new_ui(size: 0.8), is_open: false, search: "", kept: kept, unsaved: -1, measured: [], since: 9, trial: none, table: "", by_finger: false, to_pin: to_pin, numbers: Numbers{path: "", before: "", rows: [], tables: [], ran: 0, since: 0}}
 
 define before_program(s: Screen) -> Screen uses files, console:
     edit p: Palette = slot_get("palette:it")
@@ -80,6 +85,7 @@ define palette_turn(edit p: Palette, s: Screen) -> Screen:
     asked = dial_to_compare()
     if asked >= 0 and asked < length(all): p.trial = some(begun_trial(all[asked]))
     compare_on(edit p, s)
+    numbers_on(edit p, all, s)
     if p.unsaved >= 0: p.unsaved += s.step
     p.since += s.step
     # Reading the recording takes a while, and nobody reads faster than this.
@@ -277,6 +283,7 @@ define compare_on(edit p: Palette, s: Screen):
                 if t.turn is count * rounds:
                     _ = turn_dial(t.of.layer, t.of.name, t.of.now)
                     p.table = table_of(t)
+                    p.numbers.tables = append(p.numbers.tables, p.table)
                     log_answer(p.table)
                     dial_compared(p.table)
                     p.trial = none
@@ -317,6 +324,53 @@ define table_of(t: Trial) -> text:
         if any(took, (k: Took) -> truth: k.program > 0): parts = append(parts, "program {spread_of(loop k in took: collect k.program)}")
         lines = append(lines, join(parts, ", "))
     join(lines, "\n")
+
+# --- The numbers kept in a file ---
+
+# What a program that is worked on measures is written beside its saved games, so that it can be
+# read afterwards, by one who was not there. `before` is what the runs before this one wrote.
+type Numbers: path: text, before: text, rows: list of text, tables: list of text, ran: f32, since: f32
+
+numbers_each = 10
+rows_kept = 60
+runs_kept = 5
+run_mark = "== "
+
+define numbers_path(title: text) -> text:
+    edit name = title
+    loop sign in ["/", "\\", ":", "\"", "?", "*", "<", ">", "|"]: name = replace(name, sign, "-")
+    saves_folder() + "/tools/" + name + ".numbers.txt"
+
+define runs_before(said: text) -> text:
+    runs = split("\n{said}", "\n{run_mark}")
+    first = max(1, length(runs) - runs_kept + 1)
+    join(loop i in first until length(runs): collect run_mark + trim(runs[i]) + "\n\n", "")
+
+define numbers_on(edit p: Palette, all: list of Dial, s: Screen):
+    if p.numbers.path is "": return
+    # The window was covered, or the computer slept: what is known is of before.
+    if s.step > 1:
+        p.numbers.since = 0
+        return
+    p.numbers.ran += s.step
+    p.numbers.since += s.step
+    if p.numbers.since < numbers_each: return
+    p.numbers.since = 0
+    told = speed(false)
+    # A program in the plane has no picture but the window's.
+    wide = if told.width > 0 then told.width else s.width
+    high = if told.width > 0 then told.height else s.height
+    row = "{round(p.numbers.ran)} s: {round(told.rate)} pictures a second, program {tenths(told.program)} ms, worst {tenths(told.worst)}, card {tenths(told.card)}, {told.draws} drawn, {told.runs} counted, {wide} x {high}"
+    p.numbers.rows = last_of(append(p.numbers.rows, row), rows_kept)
+    turned = loop d in all where d.now is not d.first: collect "{d.layer} {d.name}: {short(d.now)}"
+    edit parts = ["{run_mark}{p.title}, {card_name()}", join(p.numbers.rows, "\n")]
+    if length(turned) > 0: parts = append(parts, "turned from what the code says:\n" + join(turned, "\n"))
+    parts = parts + p.numbers.tables
+    if log_is_recording(): parts = append(parts, trim(log_recorded()))
+    # A disk that is full must not stop the program that is measured.
+    _ = write_file(p.numbers.path, p.numbers.before + join(parts, "\n") + "\n")
+
+define last_of(all: list of text, count: number) -> list of text: part(all, max(0, length(all) - count), length(all))
 
 # --- Tests ---
 
@@ -387,3 +441,12 @@ define test_a_comparison_gives_a_table_and_puts_the_value_back():
         if not has(seen, now): seen = append(seen, now)
     require seen is [0, 3, 10] and p.trial is none and palette_test_dial("palette wind").now is 3
     require contains(p.table, "palette wind") and contains(p.table, "\n10: picture 100 (100 to 100)")
+
+define test_the_last_runs_are_kept():
+    edit said = ""
+    loop i in 1 to 7: said = runs_before(said) + "== Island {i}, a card\n10 s: 60 pictures a second\n"
+    require length(split(said, "== ")) is runs_kept + 1
+    require contains(said, "Island 3") and contains(said, "Island 7") and not contains(said, "Island 2,")
+    require runs_before("") is ""
+    require last_of(["a", "b", "c"], 2) is ["b", "c"]
+    require ends_with(numbers_path("One: two/three"), "/tools/One- two-three.numbers.txt")

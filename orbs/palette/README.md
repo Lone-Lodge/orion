@@ -36,6 +36,13 @@ evening: picture 8 (7.8 to 8.1), card 5.1 (5 to 5.3)
 The middle of the turns, and in brackets the least and the most of them. When the brackets reach into each other there is no
 difference to speak of. The table is said in the terminal, and a page with a database sends it by itself.
 
+## What it leaves behind
+
+A program in a window writes what it measures every ten seconds, so that it can be read afterwards by one who was not there:
+pictures a second, the program's and the card's time, what is turned, the tables of comparisons, and what was recorded.
+`orbit measured island` shows it, for the last five runs. It lies in `tools` in the folder of the saved games. A
+page has no folders: one with a database [sends](../meter/README.md) its numbers instead.
+
 ## Watch out for
 
 - A finished game has it if the line is there, and never by itself. Leave the line out, or put it behind something only you know.
