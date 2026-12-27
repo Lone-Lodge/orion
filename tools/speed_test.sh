@@ -18,6 +18,9 @@ for word in "$@"; do if [ "$word" = --write ]; then writes=--write; else names="
 names="${names:-apples stress showcase}"
 
 export ROOT work
+for name in $names; do
+    [ -d "tests/speed/$name" ] || [ -d "examples/$name" ] || { echo "  FAIL no example is called $name"; exit 1; }
+done
 # Quick builds: what is counted is the same, and clang takes most of the time otherwise.
 build() {
     rm -rf "${work:?}/$1"
