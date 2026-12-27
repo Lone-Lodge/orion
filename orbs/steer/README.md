@@ -78,8 +78,8 @@ to show, and `keys_chosen` what to keep, for `steering.keys` in `settings`.
 ## Windowless example
 
 `give_key` returns the action that lost the key, or an empty string. An unknown
-action leaves the bindings unchanged. Rebinding across devices can swap the
-other action's key to the previous device.
+action leaves the bindings unchanged. A swap uses a key of the same kind. If the other action would lose its only key and
+there is no key of that kind to trade, the bindings stay unchanged.
 
 <!-- game-parts-example -->
 
