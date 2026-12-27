@@ -1,0 +1,777 @@
+# castle - rules for castles: round towers with pointed roofs, halls with tall windows, buttresses and
+# gables, walls with teeth, a gatehouse, and a viaduct on arches. All of it stone by stone.
+#
+#   draw_castle   a line of a castle, as high and wide as its kind usually is
+#   castle_kit    what they become, for `build` and `rebuild` in `rules`
+#   castle_met    what a look meets, for ivy that climbs it
+#   tips_of       where the roofs of towers end, for flags
+#   is_slate      which finished parts lie on a roof, and `is_pane` which are windows
+#
+# `use castle` brings it in: a kit never comes by itself. See README.md.
+
+use math
+use rules
+use shape
+
+honey = vec3(0.80, 0.71, 0.57)
+ashen = vec3(0.70, 0.67, 0.62)
+rosy = vec3(0.80, 0.63, 0.52)
+cream = vec3(0.90, 0.84, 0.72)
+slate = vec3(0.27, 0.33, 0.38)
+dark = vec3(0.30, 0.26, 0.23)
+timber = vec3(0.36, 0.24, 0.15)
+gold = vec3(0.95, 0.70, 0.25)
+
+# How high a course of stones is, and about how long a stone.
+course = 0.46
+stone_long = 0.92
+# How far in from its face a wall has its windows.
+window_deep = 0.30
+
+# A line of a castle. "spire" is a round tower in one place, `wide` across and `high` to its eaves; with "drum" it has teeth
+# instead of a roof. "hall" goes from gable to gable, "rampart" is a wall, "gatehouse" stands across the way in and
+# "viaduct" is level from its first place to its last, and stands on the ground.
+public define draw_castle(id: number, kind: text, points: list of Vec3, high: f32 = 0, wide: f32 = 0) -> Line:
+    example draw_castle(1, "spire", [vec3(0, 0, 0)]).high is 16
+    example draw_castle(1, "hall", [vec3(0, 0, 0), vec3(9, 0, 0)], 7).high is 7
+    usual_high: f32 = if kind is "hall" then 9 else if kind is "rampart" then 4.5 else if kind is "gatehouse" then 8 else if kind is "viaduct" then 12 else 16
+    usual_wide: f32 = if kind is "hall" then 8 else if kind is "rampart" then 1.3 else if kind is "gatehouse" then 6 else if kind is "viaduct" then 3.4 else 5.5
+    drawn(id, kind, points, if high > 0 then high else usual_high, if wide > 0 then wide else usual_wide, true)
+
+# The rules for every kind of line of a castle.
+# no example: needs a site - proven by test_a_castle_stands
+public define castle_kit(site: Site) -> list of Rule:
+    [
+        Rule{kind: "spire", makes: (p: Part) -> list of Part: spire(site, p, true)},
+        Rule{kind: "drum", makes: (p: Part) -> list of Part: spire(site, p, false)},
+        Rule{kind: "hall", makes: (p: Part) -> list of Part: hall(site, p)},
+        Rule{kind: "rampart", makes: (p: Part) -> list of Part: rampart(site, p)},
+        Rule{kind: "gatehouse", makes: (p: Part) -> list of Part: gatehouse(site, p)},
+        Rule{kind: "viaduct", makes: (p: Part) -> list of Part: viaduct(site, p)}
+    ]
+
+public define is_pane(p: Shown) -> truth:
+    example is_pane(Shown{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 0.7, 0.3)})
+    p.paint.x > 0.995
+
+public define is_slate(p: Shown) -> truth:
+    example not is_slate(Shown{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: vec3(1, 0.7, 0.3)})
+    p.paint.z > p.paint.x * 1.12
+
+pane = vec3(1, 0.72, 0.34)
+
+# --- Places of one's own ---
+
+# Where a part of a castle stands: x along it, y up and z out.
+type Frame: at: Vec3, turned: Quat, seed: Part
+
+define in_frame(f: Frame, at: Vec3) -> Vec3: add(f.at, turn(f.turned, at))
+define moved_frame(f: Frame, at: Vec3, about: f32 = 0) -> Frame: Frame{..f, at: in_frame(f, at), turned: quat_times(f.turned, quat_about(vec3(0, 1, 0), about))}
+
+define laid(f: Frame, n: number, at: Vec3, size: Vec3, form: Form, paint: Vec3, turned: Quat = quat_none()) -> Part:
+    Part{..numbered(f.seed, n), kind: "laid", at: in_frame(f, at), turned: quat_times(f.turned, turned), size: size, form: form, paint: paint, bent: false}
+
+define luck(f: Frame, n: number, which: number) -> f32: dice(numbered(f.seed, n), which)
+
+# Stone is never one colour: mostly honey, some grey, some rosy and a few pale.
+define stone_paint(f: Frame, n: number) -> Vec3:
+    a = luck(f, n, 41)
+    b = luck(f, n, 42)
+    base = if a < 0.52 then honey else if a < 0.76 then ashen else if a < 0.9 then rosy else cream
+    scale(mix(honey, base, 0.2 + 0.5 * b), 0.9 + 0.15 * luck(f, n, 43))
+
+define slate_paint(f: Frame, n: number) -> Vec3:
+    a = luck(f, n, 41)
+    other = if a < 0.4 then vec3(0.23, 0.30, 0.37) else if a < 0.75 then vec3(0.33, 0.39, 0.42) else vec3(0.30, 0.33, 0.41)
+    scale(mix(slate, other, 0.8), 0.8 + 0.42 * luck(f, n, 43))
+
+define trim_paint(f: Frame, n: number) -> Vec3: scale(mix(cream, honey, 0.5 * luck(f, n, 41)), 0.9 + 0.14 * luck(f, n, 43))
+
+# --- Walls and what opens in them ---
+
+# An opening: how far along, the height of its sill, half its width, how far up the arch begins, and whether that is
+# `pointed` or round.
+type Hole: far: f32, sill: f32, half: f32, spring: f32, pointed: truth
+
+define arch_high(h: Hole) -> f32: if h.pointed then h.half * 1.732 else h.half
+define top_of(h: Hole) -> f32: h.sill + h.spring + arch_high(h)
+
+# Half its width at a height.
+define half_at(h: Hole, y: f32) -> f32:
+    up = y - h.sill
+    if up < 0: return 0
+    if up <= h.spring: return h.half
+    over = up - h.spring
+    if over >= arch_high(h): return 0
+    if h.pointed then sqrt(4 * h.half * h.half - over * over) - h.half else sqrt(h.half * h.half - over * over)
+
+# What is left of the stretch from `a` to `b` in a course at height `y` when the holes are taken out.
+define left_of(holes: list of Hole, a: f32, b: f32, y: f32) -> list of Vec2:
+    edit out: list of Vec2 = [vec2(a, b)]
+    loop h in holes:
+        half = half_at(h, y)
+        if half > 0.02:
+            edit now: list of Vec2 = []
+            loop s in out:
+                if h.far - half >= s.y or h.far + half <= s.x: now = append(now, s)
+                else:
+                    if h.far - half - s.x > 0.1: now = append(now, vec2(s.x, h.far - half))
+                    if s.y - h.far - half > 0.1: now = append(now, vec2(h.far + half, s.y))
+            out = now
+    out
+
+# A flat wall of stones, `long` along x from the frame's place and `high` up, with its face at z 0. In a gable that is `peak`
+# high it goes on above that, narrower and narrower.
+define wall_face(f: Frame, long: f32, high: f32, peak: f32, holes: list of Hole) -> list of Part:
+    edit out: list of Part = []
+    rows = fitted(high + peak, course)
+    row_high = (high + peak) / rows
+    loop row in 0 until rows:
+        y = (row + 0.5) * row_high
+        inset = if y > high and peak > 0 then (y - high) / peak * long / 2 else 0.0
+        begins = inset
+        ends = long - inset
+        edit x: f32 = begins - (if row % 2 is 0 then 0 else stone_long * 0.45)
+        edit n = row * 211
+        loop:
+            if x >= ends - 0.05: break
+            wide = stone_long * (0.62 + 0.76 * luck(f, n, 1))
+            a = max(x, begins)
+            b = if ends - (x + wide) < 0.25 then ends else x + wide
+            if b - a > 0.08:
+                loop s in left_of(holes, a, b, y):
+                    out = append(out, stone_in(f, n, vec3((s.x + s.y) / 2, y, 0), s.y - s.x, row_high))
+                    n += 1
+            x = b
+            n += 1
+    out
+
+define stone_in(f: Frame, n: number, at: Vec3, wide: f32, high: f32) -> Part:
+    out_by = 0.07 * luck(f, n, 2) * luck(f, n, 3)
+    laid(f, n, vec3(at.x, at.y, at.z - 0.2 + out_by), vec3(wide - 0.025, high - 0.025, 0.4), Form.stone, stone_paint(f, n))
+
+# The dressed stones round a hole, its sill, its bars and the pane, for a wall whose face is at z 0 of the frame.
+define window_in(f: Frame, h: Hole, thick: f32 = 0.24, glass: truth = true) -> list of Part:
+    w = moved_frame(f, vec3(h.far, h.sill, 0))
+    base = to_whole(h.far * 97) + to_whole(h.sill * 13) + 50000
+    edit out: list of Part = []
+    # Along the sides, long and short by turns.
+    jambs = fitted(h.spring, 0.5)
+    each = h.spring / jambs
+    loop side in [-1, 1]:
+        loop k in 0 until jambs:
+            wide = if k % 2 is 0 then thick * 1.5 else thick
+            out = append(out, laid(w, base + k + (side + 1) * 50, vec3(side * (h.half + wide / 2 - 0.02), (k + 0.5) * each, -0.1), vec3(wide, each - 0.02, 0.46), Form.stone, trim_paint(f, base + k + side * 7)))
+    out = out + arch_stones(w, h, thick, base + 200, -0.1, 0.5)
+    if not glass: return out
+    out = append(out, laid(w, base + 300, vec3(0, -0.13, 0.02), vec3(h.half * 2 + thick * 2.6, 0.26, 0.62), Form.stone, trim_paint(f, base + 300)))
+    full = h.spring + arch_high(h)
+    out = append(out, laid(w, base + 301, vec3(0, full / 2, 0 - window_deep - 0.06), vec3(h.half * 2.1, full, 0.08), Form.block, pane))
+    # A bar up the middle, that parts in two under the point, and an eye above.
+    if h.half > 0.42:
+        bars = if h.half > 1 then [-0.36, 0.36] else [0.0]
+        loop i, b in bars: out = append(out, laid(w, base + 310 + i, vec3(b * h.half, (h.spring + 0.1) / 2, -0.2), vec3(0.12, h.spring + 0.1, 0.16), Form.stone, trim_paint(f, base + 310 + i)))
+        lights = length(bars) + 1
+        half = h.half / lights
+        loop i in 0 until lights:
+            small = Hole{far: 0, sill: 0, half: half * 0.94, spring: 0, pointed: true}
+            out = out + arch_stones(moved_frame(w, vec3((i * 2 + 1) * half - h.half, h.spring - 0.12, 0)), small, 0.1, base + 320 + i * 12, -0.2, 0.15)
+        eye_at = h.spring + arch_high(h) * 0.56
+        out = out + ring_of(moved_frame(w, vec3(0, eye_at, -0.2)), h.half * 0.34, 0.1, 0.15, base + 400, 10)
+    out
+
+# The stones of an arch, that all point to the middle it was drawn round. `deep` is their size along z.
+define arch_stones(w: Frame, h: Hole, thick: f32, base: number, z: f32, deep: f32) -> list of Part:
+    edit out: list of Part = []
+    r: f32 = if h.pointed then h.half * 2 else h.half
+    turns: f32 = if h.pointed then 1.0471976 else 1.5707963
+    count = max(fitted(r * turns, max(thick * 1.7, 0.2)), 3)
+    loop side in [-1, 1]:
+        loop k in 0 until count:
+            a = (k + 0.5) / count * turns
+            middle = side * (h.half - r)
+            mid = r + thick / 2 - 0.01
+            at = vec3(middle + side * cos(a) * mid, h.spring + sin(a) * mid, z)
+            out = append(out, laid(w, base + k + (side + 1) * 30, at, vec3(thick, mid * turns / count * 1.03, deep), Form.stone, trim_paint(w, base + k + (side + 1) * 30), quat_about(vec3(0, 0, 1), side * a)))
+    if h.pointed and thick > 0.15: out = append(out, laid(w, base + 90, vec3(0, h.spring + arch_high(h) + thick * 0.75, z + 0.03), vec3(thick * 1.1, thick * 1.9, deep + 0.06), Form.stone, trim_paint(w, base + 90)))
+    out
+
+# A ring of stones that stands up, with its middle in the frame.
+define ring_of(w: Frame, r: f32, thick: f32, deep: f32, base: number, count: number) -> list of Part:
+    loop k in 0 until count:
+        a = (k + 0.5) / count * 6.2831853
+        collect laid(w, base + k, vec3(cos(a) * r, sin(a) * r, 0), vec3(thick, 6.2831853 * (r + thick / 2) / count, deep), Form.stone, trim_paint(w, base + k), quat_about(vec3(0, 0, 1), a))
+
+# --- Round towers ---
+
+# Courses of stones in a ring round the frame, from `low` to `high`, with holes where `far` is along the ring from the front.
+define ring_wall(f: Frame, r: f32, low: f32, high: f32, holes: list of Hole, base: number) -> list of Part:
+    edit out: list of Part = []
+    rows = fitted(high - low, course)
+    row_high = (high - low) / rows
+    round = 6.2831853 * r
+    count = max(fitted(round, stone_long * (if r < 1.6 then 0.72 else 0.95)), 7)
+    each = round / count
+    loop row in 0 until rows:
+        y = low + (row + 0.5) * row_high
+        loop k in 0 until count:
+            n = base + row * 97 + k * 3
+            from = (k + (if row % 2 is 0 then 0.0 else 0.5) + 0.2 * (luck(f, n, 5) - 0.5)) * each - round / 2
+            to = (k + 1 + (if row % 2 is 0 then 0.0 else 0.5) + 0.2 * (luck(f, if k + 1 is count then base + row * 97 else n + 3, 5) - 0.5)) * each - round / 2
+            loop i, s in left_of(holes, from, to, y):
+                out = append(out, on_ring(f, n + i, r, (s.x + s.y) / 2 / r, y, 0, vec3(s.y - s.x - 0.02, row_high - 0.025, 0.42), stone_paint(f, n + i)))
+    out
+
+# A stone with its outside `out` metres outside of the ring, at an angle from the front.
+define on_ring(f: Frame, n: number, r: f32, a: f32, y: f32, out: f32, size: Vec3, paint: Vec3, form: Form = Form.stone) -> Part:
+    by = r + out + 0.05 * luck(f, n, 2) * luck(f, n, 3) - size.z / 2
+    laid(f, n, vec3(sin(a) * by, y, cos(a) * by), size, form, paint, quat_about(vec3(0, 1, 0), a))
+
+define band(f: Frame, r: f32, y: f32, out: f32, high: f32, base: number) -> list of Part:
+    count = max(fitted(6.2831853 * r, 0.8), 8)
+    loop k in 0 until count:
+        a = (k + 0.5) / count * 6.2831853
+        collect on_ring(f, base + k, r, a, y, out, vec3(6.2831853 * (r + out) / count * 1.01, high, 0.5), trim_paint(f, base + k))
+
+define spire(site: Site, p: Part, has_roof: truth) -> list of Part:
+    at = site.line.points[0]
+    ground = site.ground(at)
+    r = site.line.wide / 2
+    # Which way its windows look, as somebody drew it, or by chance.
+    faces: f32 = if length(site.line.points) > 1 then atan2(site.line.points[1].x - at.x, site.line.points[1].z - at.z) else dice(p, 3) * 6.2831853
+    foot: f32 = lowest_round(site, at, r) - 0.6
+    f = Frame{at: vec3(at.x, foot, at.z), turned: quat_about(vec3(0, 1, 0), faces), seed: p}
+    high = ground + site.line.high - foot
+    tower(f, r, high, has_roof, ground - foot)
+
+define lowest_round(site: Site, at: Vec3, r: f32) -> f32:
+    edit low = site.ground(at)
+    loop k in 0 until 8:
+        on = round_at(k / 8)
+        low = min(low, site.ground(vec3(at.x + on.x * r, at.y, at.z + on.y * r)))
+    low
+
+# `high` is up to the eaves, and `door` how high the ground is over its foot.
+define tower(f: Frame, r: f32, high: f32, has_roof: truth, door: f32) -> list of Part:
+    head_out: f32 = if r > 1.5 then 0.42 + r * 0.05 else 0.2
+    head_high: f32 = if r > 1.5 then min(3.4 + r * 0.25, high * 0.35) else min(2.2, high * 0.35)
+    shaft = high - head_high
+    round = 6.2831853 * r
+    edit holes: list of Hole = []
+    # Slits that climb round it, as the stair inside does.
+    storey: f32 = 4.2
+    edit k = 0
+    loop:
+        y = door + 3 + k * storey
+        if y + 2.6 > shaft - 0.8: break
+        a: f32 = (if r > 1.5 then 0.75 else 0.5) * k
+        loop turn_by in (if r > 2.2 then [0.0, 2.1, 4.2] else [0.0, 3.1]):
+            far = a + turn_by
+            around = far - 6.2831853 * floor(far / 6.2831853 + 0.5)
+            holes = append(holes, Hole{far: around * r, sill: y, half: if r > 2.2 then 0.34 else 0.22, spring: if r > 2.2 then 1.5 else 1.0, pointed: true})
+        k += 1
+    edit out = ring_wall(f, r, 0, shaft, holes, 0)
+    out = append(out, laid(f, 1, vec3(0, (high - 0.2) / 2, 0), vec3((r - 0.4) * 2, high - 0.2, (r - 0.4) * 2), Form.pillar, dark))
+    loop h in holes: out = out + window_on(f, r, h)
+    # It stands wider at its foot.
+    loop i in 0 until 3: out = out + band(f, r, door - 0.35 + i * 0.4, 0.42 - i * 0.14, 0.42, 7000 + i * 100)
+    out = out + band(f, r, max(shaft * 0.52, door + 2.2), 0.12, 0.24, 7400)
+    # Brackets, that carry a wider head.
+    count = max(fitted(round, 0.95), 7)
+    loop j in 0 until count:
+        a = j / count * 6.2831853
+        out = append(out, on_ring(f, 7600 + j, r, a, shaft - 0.55, head_out * 0.45, vec3(0.34, 0.42, 0.5), trim_paint(f, 7600 + j)))
+        out = append(out, on_ring(f, 7700 + j, r, a, shaft - 0.17, head_out * 0.95, vec3(0.36, 0.4, 0.62), trim_paint(f, 7700 + j)))
+    big = r + head_out
+    out = out + band(f, r, shaft + 0.14, head_out + 0.12, 0.28, 7800)
+    if not has_roof: return out + teeth_round(f, big, shaft + 0.28)
+    lights = max(fitted(6.2831853 * big, if r > 1.5 then 2.3 else 1.7), 4)
+    row: list of Hole = loop j in 0 until lights:
+        collect Hole{far: ((j + 0.5) / lights - 0.5) * 6.2831853 * big, sill: shaft + 0.28 + head_high * 0.22, half: if r > 1.5 then 0.33 else 0.2, spring: head_high * 0.34, pointed: true}
+    out = out + ring_wall(f, big, shaft + 0.28, high, row, 9000)
+    out = append(out, laid(f, 2, vec3(0, shaft + head_high / 2, 0), vec3((big - 0.4) * 2, head_high - 0.3, (big - 0.4) * 2), Form.pillar, dark))
+    loop h in row: out = out + window_on(f, big, h)
+    out = out + band(f, big, high - 0.05, 0.16, 0.26, 7900)
+    # Slender ones have the steepest hats.
+    out + hat(moved_frame(f, vec3(0, high, 0)), big + 0.5, hat_high(r), r > 3.2)
+
+define hat_high(r: f32) -> f32: r * 2.1 + 3.4
+
+# The tip of the roof of each tower, for a flag.
+public define tips_of(lines: list of Line, ground: function(Vec3) -> f32) -> list of Vec3:
+    example length(tips_of([draw_castle(1, "spire", [vec3(0, 0, 0)])], (_p: Vec3) -> f32: 0)) is 1
+    loop l in lines where l.kind is "spire":
+        r = l.wide / 2
+        size = 0.5 + (r + (if r > 1.5 then 0.92 + r * 0.05 else 0.7)) * 0.12
+        collect add(l.points[0], vec3(0, ground(l.points[0]) + l.high + hat_high(r) - 0.35 + size * 1.6 - l.points[0].y, 0))
+
+# A window in a ring: as in a flat wall that touches it there.
+define window_on(f: Frame, r: f32, h: Hole) -> list of Part:
+    a = h.far / r
+    # The wall bends away from it to the sides.
+    window_in(moved_frame(f, vec3(sin(a) * r, 0, cos(a) * r), a), Hole{..h, far: 0}, thick: 0.17)
+
+define teeth_round(f: Frame, r: f32, y: f32) -> list of Part:
+    edit out = ring_wall(f, r, y, y + 0.9, [], 9000)
+    count = max(fitted(6.2831853 * r, 1.7), 5)
+    loop k in 0 until count:
+        a = k / count * 6.2831853
+        out = append(out, on_ring(f, 9900 + k, r, a, y + 1.35, 0.02, vec3(0.95, 0.9, 0.46), stone_paint(f, 9900 + k)))
+        out = append(out, on_ring(f, 9950 + k, r, a, y + 1.86, 0.08, vec3(1.08, 0.14, 0.58), trim_paint(f, 9950 + k)))
+    append(out, laid(f, 3, vec3(0, y + 0.1, 0), vec3(r * 1.9, 0.2, r * 1.9), Form.pillar, ashen))
+
+# --- Roofs ---
+
+# How wide a pointed roof is, `t` of the way up: it swings out at the eaves.
+define hat_wide(r: f32, t: f32) -> f32: r * ((1 - t) * 0.8 + 0.2 * pow(1 - t, 7))
+
+# A pointed roof of slates round the frame, `r` wide at the eaves, with a gilded point.
+define hat(f: Frame, r: f32, high: f32, dormers: truth) -> list of Part:
+    edit out: list of Part = [laid(f, 1, vec3(0, high * 0.49, 0), vec3(r * 1.52, high * 0.98, r * 1.52), Form.cone, scale(slate, 0.55)), laid(f, 2, vec3(0, 0.0, 0), vec3(r * 1.9, 0.12, r * 1.9), Form.pillar, timber)]
+    rows = fitted(high, 0.44)
+    loop row in 0 until rows:
+        t = row / rows
+        next = (row + 1) / rows
+        low = hat_wide(r, t)
+        top = hat_wide(r, next)
+        up = high / rows
+        lean = atan2(low - top, up)
+        long = sqrt(up * up + (low - top) * (low - top))
+        count = max(fitted(6.2831853 * low, 0.56), 6)
+        loop k in 0 until count:
+            n = 100 + row * 71 + k
+            a = (k + (if row % 2 is 0 then 0.0 else 0.5) + 0.14 * (luck(f, n, 5) - 0.5)) / count * 6.2831853
+            mid = (low + top) / 2 + 0.05
+            size = vec3(6.2831853 * low / count * (1.0 + 0.06 * luck(f, n, 6)), long * (1.32 + 0.12 * luck(f, n, 7)), 0.09)
+            out = append(out, laid(f, n, vec3(sin(a) * mid, t * high + up * 0.42, cos(a) * mid), size, Form.stone, slate_paint(f, n), quat_times(quat_about(vec3(0, 1, 0), a), quat_about(vec3(1, 0, 0), 0.09 - lean))))
+    if dormers:
+        loop k in 0 until 4:
+            a = (k + 0.5) / 4 * 6.2831853
+            y = high * 0.2
+            out = out + dormer(moved_frame(f, vec3(sin(a) * hat_wide(r, 0.2), y, cos(a) * hat_wide(r, 0.2)), a), 0.62)
+    out + point_of(moved_frame(f, vec3(0, high - 0.35, 0)), 0.5 + r * 0.12)
+
+define point_of(f: Frame, size: f32) -> list of Part:
+    [
+        laid(f, 1, vec3(0, 0.1, 0), vec3(0.44, 0.5, 0.44), Form.cone, gold),
+        laid(f, 2, vec3(0, size * 0.75, 0), vec3(0.1, size * 1.7, 0.1), Form.pillar, gold),
+        laid(f, 3, vec3(0, size * 0.72, 0), vec3(0.32, 0.12, 0.32), Form.pillar, gold),
+        laid(f, 4, vec3(0, size * 1.9, 0), vec3(0.16, size * 0.9, 0.16), Form.cone, gold)
+    ]
+
+# A small gable with a window that stands out of a roof, `half` wide to each side, with its foot in the frame.
+define dormer(f: Frame, half: f32) -> list of Part:
+    h = Hole{far: 0, sill: 0.2, half: half * 0.52, spring: half * 1.1, pointed: true}
+    wide = half * 2
+    high = half * 2.0
+    front = moved_frame(f, vec3(0 - half, 0, 0.35))
+    edit out = wall_face(front, wide, high, half * 1.25, [Hole{..h, far: half}])
+    out = out + window_in(front, Hole{..h, far: half}, thick: 0.13)
+    out = append(out, laid(f, 11, vec3(0, high / 2, -0.95), vec3(wide * 0.94, high, 2.2), Form.block, honey))
+    long: f32 = 2.7
+    slant = sqrt(half * half + half * half * 1.5625) + 0.28
+    lean = atan2(half, half * 1.25)
+    loop side in [-1, 1]:
+        loop row in 0 until 3:
+            loop k in 0 until 5:
+                n = 500 + row * 20 + k + (side + 1) * 100
+                off = (row + 0.5) / 3 * slant
+                x = side * (off * sin(lean) + 0.03)
+                y = high + half * 1.25 - off * cos(lean) + 0.1 + (2 - row) * 0.02
+                out = append(out, laid(f, n, vec3(x, y, 0.6 - (k + 0.5) / 5 * long), vec3(slant / 3 * 1.25, 0.08, long / 5), Form.stone, slate_paint(f, n), quat_about(vec3(0, 0, 1), side * (lean - 1.5707963))))
+    append(out, laid(f, 12, vec3(0, high + half * 1.25 + 0.14, -0.72), vec3(0.18, 0.16, long + 0.1), Form.stone, scale(slate, 1.2)))
+
+# Slates on a slope: the frame has x along the eaves, and the slope goes up and inwards from z 0, `rise` up and `run` in.
+define slope_of(f: Frame, long: f32, rise: f32, run: f32) -> list of Part:
+    edit out: list of Part = []
+    slant = sqrt(rise * rise + run * run)
+    lean = atan2(run, rise)
+    rows = fitted(slant, 0.44)
+    each = slant / rows
+    loop row in 0 until rows:
+        # The lowest few swing out a little.
+        off = (row + 0.45) * each
+        t = off / slant
+        swing = 0.35 * pow(1 - t, 6)
+        edit x: f32 = if row % 2 is 0 then 0 else -0.28
+        edit k = 0
+        loop:
+            if x > long - 0.08: break
+            n = 1000 + row * 131 + k
+            wide = 0.46 + 0.22 * luck(f, n, 4)
+            a = max(x, 0)
+            b = if long - x - wide < 0.2 then long else x + wide
+            if b - a > 0.05: out = append(out, laid(f, n, vec3((a + b) / 2, t * rise - swing * 0.4, swing + 0.06 - t * run), vec3((b - a) * 1.0, each * (1.34 + 0.12 * luck(f, n, 7)), 0.09), Form.stone, slate_paint(f, n), quat_about(vec3(1, 0, 0), 0.09 - lean - 0.5 * swing)))
+            x = b
+            k += 1
+    out
+
+# --- Halls ---
+
+define hall(site: Site, p: Part) -> list of Part:
+    a = site.line.points[0]
+    b = site.line.points[length(site.line.points) - 1]
+    way = sub(vec3(b.x, 0, b.z), vec3(a.x, 0, a.z))
+    long = magnitude(way)
+    ahead = scale(way, 1 / max(long, 0.01))
+    wide = site.line.wide
+    aside = vec3(0 - ahead.z, 0, ahead.x)
+    edit low = site.ground(a)
+    edit level = low
+    loop k in 0 to 4:
+        loop side in [-1, 0, 1]:
+            y = site.ground(add(mix(a, b, k / 4), scale(aside, side * wide / 2)))
+            low = min(low, y)
+            level = max(level, y)
+    foot = low - 0.6
+    high = level + site.line.high - foot
+    door = level - foot
+    rise = wide * 0.92
+    # x along it, z out through the side that is on the right.
+    f = Frame{at: vec3(a.x, foot, a.z), turned: facing(ahead), seed: p}
+    edit out: list of Part = []
+    bay_count = fitted(long - 1.2, 3.5)
+    bay = (long - 1.2) / bay_count
+    tall = site.line.high
+    sill = door + tall * 0.24
+    window_half = min(bay * 0.2, 0.75)
+    window_up = max(tall * 0.6 - window_half * 1.732, 1)
+    loop side in [0, 1]:
+        s = if side is 0 then moved_frame(f, vec3(0, 0, wide / 2)) else moved_frame(f, vec3(long, 0, 0 - wide / 2), 3.14159265)
+        own = Frame{..s, seed: numbered(p, 10 + side)}
+        holes = loop k in 0 until bay_count: collect Hole{far: 0.6 + (k + 0.5) * bay, sill: sill, half: window_half, spring: window_up, pointed: true}
+        out = out + wall_face(own, long, high, 0, holes)
+        loop h in holes: out = out + window_in(own, h)
+        loop k in 0 to bay_count: out = out + buttress(moved_frame(own, vec3(0.6 + k * bay, 0, 0)), high * 0.93, 600000 + k * 100)
+        out = out + ledge(own, long, high - 0.12, 300000) + ledge(own, long, sill - 0.55, 301000)
+        # Little arches under the eaves.
+        loop k in 0 until fitted(long, 0.9):
+            n = 302000 + k
+            out = append(out, laid(own, n, vec3((k + 0.5) * long / fitted(long, 0.9), high - 0.45, 0.1), vec3(0.3, 0.4, 0.34), Form.stone, trim_paint(own, n)))
+        eaves = Frame{..moved_frame(own, vec3(-0.35, high + 0.02, 0.4)), seed: numbered(p, 20 + side)}
+        out = out + slope_of(eaves, long + 0.7, rise + 0.38, wide / 2 + 0.4)
+        loop k in 0 until bay_count - 1:
+            t: f32 = 0.2
+            out = out + dormer(Frame{..moved_frame(own, vec3(0.6 + (k + 1) * bay, high + t * rise, 0.1 - t * wide / 2)), seed: numbered(p, 60 + k + side * 20)}, 0.55)
+    loop end in [0, 1]:
+        g = if end is 0 then moved_frame(f, vec3(0, 0, 0 - wide / 2), -1.5707963) else moved_frame(f, vec3(long, 0, wide / 2), 1.5707963)
+        out = out + gable(Frame{..g, seed: numbered(p, 30 + end)}, wide, high, rise, door, tall)
+    # What is inside, so that nobody sees through.
+    out = append(out, laid(f, 1, vec3(long / 2, high / 2, 0), vec3(long - 0.8, high, wide - 0.8), Form.block, dark))
+    out = append(out, laid(f, 2, vec3(long / 2, high + rise * 0.47, 0), vec3(long - 0.5, rise * 0.94, wide * 0.95), Form.wedge, scale(slate, 0.5)))
+    # The ridge, with a crest.
+    loop k in 0 until fitted(long, 0.7):
+        each = long / fitted(long, 0.7)
+        out = append(out, laid(f, 700000 + k, vec3((k + 0.5) * each, high + rise + 0.24, 0), vec3(each * 0.97, 0.26, 0.3), Form.stone, scale(slate_paint(f, 700000 + k), 1.15)))
+        if k % 2 is 0: out = append(out, laid(f, 710000 + k, vec3((k + 0.5) * each, high + rise + 0.5, 0), vec3(0.14, 0.4, 0.1), Form.cone, gold))
+    out
+
+define ledge(f: Frame, long: f32, y: f32, base: number) -> list of Part:
+    count = fitted(long, 1.1)
+    loop k in 0 until count: collect laid(f, base + k, vec3((k + 0.5) * long / count, y, 0.02), vec3(long / count * 1.0, 0.24, 0.5), Form.stone, trim_paint(f, base + k))
+
+# A pier against a wall, that gets thinner in two steps and ends in a small spire.
+define buttress(f: Frame, high: f32, base: number) -> list of Part:
+    edit out: list of Part = []
+    rows = fitted(high, 0.56)
+    each = high / rows
+    loop row in 0 until rows:
+        t = (row + 0.5) / rows
+        deep = if t < 0.42 then 1.25 else if t < 0.8 then 0.9 else 0.55
+        wide = if t < 0.42 then 0.85 else 0.72
+        n = base + row
+        out = append(out, laid(f, n, vec3(0, (row + 0.5) * each, deep / 2 - 0.1), vec3(wide * (0.97 + 0.05 * luck(f, n, 1)), each - 0.02, deep), Form.stone, stone_paint(f, n)))
+    loop i, step in [vec2(0.42, 1.25), vec2(0.8, 0.9)]:
+        out = append(out, laid(f, base + 60 + i, vec3(0, step.x * high + 0.12, step.y * 0.5 + 0.02), vec3(0.95, 0.16, step.y * 0.95), Form.stone, trim_paint(f, base + 60 + i), quat_about(vec3(1, 0, 0), 0.5)))
+    out = append(out, laid(f, base + 70, vec3(0, high + 0.35, 0.22), vec3(0.5, 0.8, 0.5), Form.stone, trim_paint(f, base + 70)))
+    out = append(out, laid(f, base + 71, vec3(0, high + 1.35, 0.22), vec3(0.62, 1.3, 0.62), Form.cone, scale(slate, 1.1)))
+    append(out, laid(f, base + 72, vec3(0, high + 2.05, 0.22), vec3(0.14, 0.4, 0.14), Form.cone, gold))
+
+define gable(f: Frame, wide: f32, high: f32, rise: f32, door: f32, tall: f32) -> list of Part:
+    half = min(wide * 0.17, 1.5)
+    sill = door + tall * 0.3
+    great = Hole{far: wide / 2, sill: sill, half: half, spring: max(tall * 0.72 - half * 1.732, 1.2), pointed: true}
+    rose_at = high + rise * 0.36
+    rose = min(wide * 0.11, 1.0)
+    sides = if wide > 6.5 then [Hole{far: wide * 0.17, sill: sill + 0.4, half: 0.36, spring: tall * 0.36, pointed: true}, Hole{far: wide * 0.83, sill: sill + 0.4, half: 0.36, spring: tall * 0.36, pointed: true}] else []
+    # A round window is a round arch over an arch turned round, near enough: its ring hides the rest.
+    eye = Hole{far: wide / 2, sill: rose_at - rose * 0.8, half: rose * 0.92, spring: rose * 0.8, pointed: false}
+    edit out = wall_face(f, wide, high, rise + 0.3, [great, eye] + sides)
+    out = out + window_in(f, great)
+    loop h in sides: out = out + window_in(f, h)
+    r = moved_frame(f, vec3(wide / 2, rose_at, -0.05))
+    out = out + ring_of(r, rose + 0.1, 0.26, 0.5, 400000, 14)
+    out = append(out, laid(r, 400050, vec3(0, 0, -0.3), vec3(rose * 2.1, rose * 2.1, 0.08), Form.block, pane))
+    loop k in 0 until 4: out = append(out, laid(r, 400060 + k, vec3(0, 0, -0.16), vec3(rose * 2, 0.1, 0.14), Form.stone, trim_paint(f, 400060 + k), quat_about(vec3(0, 0, 1), k * 0.7853982)))
+    out = out + ring_of(moved_frame(r, vec3(0, 0, -0.12)), rose * 0.36, 0.1, 0.16, 400070, 8)
+    # Stones that lie along the slopes, and a point on top.
+    slant = sqrt(rise * rise + wide * wide / 4) + 0.5
+    lean = atan2(wide / 2, rise)
+    count = fitted(slant, 0.72)
+    loop side in [-1, 1]:
+        loop k in 0 until count:
+            off = (k + 0.5) / count * slant
+            n = 401000 + k + (side + 1) * 100
+            out = append(out, laid(f, n, vec3(wide / 2 + side * off * sin(lean), high + rise + 0.48 - off * cos(lean), -0.05), vec3(slant / count * 0.98, 0.3, 0.72), Form.stone, trim_paint(f, n), quat_about(vec3(0, 0, 1), side * (lean - 1.5707963))))
+            if k % 3 is 1: out = append(out, laid(f, n + 50, vec3(wide / 2 + side * (off * sin(lean) + 0.16), high + rise + 0.78 - off * cos(lean), -0.05), vec3(0.24, 0.34, 0.24), Form.cone, trim_paint(f, n)))
+        out = out + buttress(moved_frame(f, vec3(wide / 2 + side * (wide / 2 - 0.35), 0, 0)), high * 1.02, 402000 + (side + 1) * 100)
+    out = out + ledge(f, wide, high - 0.1, 403000)
+    out + point_of(moved_frame(f, vec3(wide / 2, high + rise + 0.5, -0.05)), 0.62)
+
+# --- Walls, gates and the way over ---
+
+define rampart(site: Site, p: Part) -> list of Part:
+    edit out: list of Part = []
+    loop i in 0 until length(site.corners) - 1:
+        a = site.corners[i]
+        b = site.corners[i + 1]
+        long = distance(vec3(a.x, 0, a.z), vec3(b.x, 0, b.z))
+        if long < 0.5: continue
+        ahead = scale(sub(vec3(b.x, 0, b.z), vec3(a.x, 0, a.z)), 1 / long)
+        # Each stretch goes down as deep as its lowest ground.
+        edit low = min(site.ground(a), site.ground(b))
+        edit top = max(site.ground(a), site.ground(b))
+        loop k in 1 until 6:
+            y = site.ground(mix(a, b, k / 6))
+            low = min(low, y)
+            top = max(top, y)
+        foot = low - 0.8
+        high = (low + top) / 2 + site.line.high - foot
+        half = site.line.wide / 2
+        f = Frame{at: vec3(a.x, foot, a.z), turned: facing(ahead), seed: numbered(p, 100 + i)}
+        out = append(out, laid(f, 1, vec3(long / 2, high / 2 - 0.1, 0), vec3(long, high - 0.2, half * 2 - 0.7), Form.block, dark))
+        loop side in [0, 1]:
+            s = if side is 0 then moved_frame(f, vec3(0, 0, half)) else moved_frame(f, vec3(long, 0, 0 - half), 3.14159265)
+            own = Frame{..s, seed: numbered(p, 200 + i * 2 + side)}
+            slits = loop k in 0 until fitted(long, 5): collect Hole{far: (k + 0.5) * long / fitted(long, 5), sill: high - 3, half: 0.14, spring: 1, pointed: true}
+            out = out + wall_face(own, long, high, 0, slits)
+            loop h in slits: out = out + window_in(own, h, thick: 0.15, glass: false)
+            out = out + ledge(own, long, high + 0.05, 300000)
+        count = fitted(long, 1.55)
+        loop k in 0 until count:
+            x = (k + 0.5) * long / count
+            n = 500 + k
+            out = append(out, laid(f, n, vec3(x, high + 0.6, half - 0.22), vec3(0.95, 0.9, 0.42), Form.stone, stone_paint(f, n)))
+            out = append(out, laid(f, n + 200, vec3(x, high + 1.1, half - 0.22), vec3(1.08, 0.14, 0.56), Form.stone, trim_paint(f, n)))
+        # Where it turns there is a pier, that hides how the two meet.
+        if i > 0:
+            before = site.corners[i - 1]
+            last = norm(vec3(a.x - before.x, 0, a.z - before.z))
+            middle = norm(add(last, ahead))
+            c = Frame{at: vec3(a.x, foot, a.z), turned: facing(middle), seed: numbered(p, 300 + i)}
+            rows = fitted(high + 1.7, 0.52)
+            loop row in 0 until rows: out = append(out, laid(c, row, vec3(0, (row + 0.5) * (high + 1.7) / rows, 0), vec3(1.5 + 0.12 * (row % 2), (high + 1.7) / rows - 0.025, half * 2 + 0.55 - 0.12 * (row % 2)), Form.stone, stone_paint(c, row)))
+            out = append(out, laid(c, 90, vec3(0, high + 1.8, 0), vec3(1.9, 0.2, half * 2 + 0.9), Form.stone, trim_paint(c, 90)))
+            out = append(out, laid(c, 91, vec3(0, high + 2.45, 0), vec3(1.5, 1.1, 1.5), Form.cone, trim_paint(c, 91)))
+        walk = fitted(long, 0.8)
+        loop k in 0 until walk: out = append(out, laid(f, 900 + k, vec3((k + 0.5) * long / walk, high + 0.02, -0.1), vec3(long / walk * 0.98, 0.16, half * 2 - 0.3), Form.stone, scale(stone_paint(f, 900 + k), 0.92)))
+    out
+
+# It stands across the line, whose first place is the outside: two slender towers, and an arch between them.
+define gatehouse(site: Site, p: Part) -> list of Part:
+    at = site.line.points[0]
+    to = site.line.points[length(site.line.points) - 1]
+    out_way = norm(vec3(at.x - to.x, 0, at.z - to.z))
+    ground = site.ground(at)
+    wide = site.line.wide
+    f = Frame{at: vec3(at.x, ground - 0.8, at.z), turned: quat_about(vec3(0, 1, 0), atan2(out_way.x, out_way.z)), seed: p}
+    high = site.line.high + 0.8
+    way_in = Hole{far: wide / 2, sill: -0.2, half: 1.45, spring: 3.0, pointed: true}
+    small = loop x in [0.3, 0.5, 0.7]: collect Hole{far: wide * x, sill: high - 2.1, half: 0.24, spring: 0.7, pointed: true}
+    edit out: list of Part = []
+    loop side in [0, 1]:
+        s = if side is 0 then moved_frame(f, vec3(0 - wide / 2, 0, 1.4)) else moved_frame(f, vec3(wide / 2, 0, -1.4), 3.14159265)
+        own = Frame{..s, seed: numbered(p, 40 + side)}
+        out = out + wall_face(own, wide, high, 0, append(small, way_in))
+        out = out + window_in(own, way_in, thick: 0.42, glass: false)
+        loop h in small: out = out + window_in(own, h, thick: 0.14)
+        out = out + ledge(own, wide, high, 300000) + ledge(own, wide, high - 2.6, 301000)
+        loop k in 0 until fitted(wide, 1.5): out = append(out, laid(own, 500 + k, vec3((k + 0.5) * wide / fitted(wide, 1.5), high + 0.55, -0.2), vec3(0.9, 0.9, 0.42), Form.stone, stone_paint(own, 500 + k)))
+    # What is over the arch, and to the sides of it.
+    over = top_of(way_in) + 0.15
+    out = append(out, laid(f, 1, vec3(0, (over + high) / 2, 0), vec3(wide - 0.2, high - over, 2), Form.block, dark))
+    loop side in [-1, 1]:
+        out = append(out, laid(f, 3 + side, vec3(side * (wide / 4 + 0.75), high / 2, 0), vec3(wide / 2 - 1.55, high, 2.1), Form.block, dark))
+        out = out + tower(Frame{..moved_frame(f, vec3(side * wide / 2, 0, 0.5)), seed: numbered(p, 50 + side)}, 1.35, high + 2.2, true, 0.8)
+    # The iron that is let down, drawn half up.
+    loop k in 0 until 6: out = append(out, laid(f, 20 + k, vec3((k - 2.5) * 0.46, over - 1.5, 0.3), vec3(0.09, 2.6, 0.09), Form.block, vec3(0.2, 0.17, 0.15)))
+    loop k in 0 until 4: out = append(out, laid(f, 30 + k, vec3(0, over - 2.4 + k * 0.6, 0.3), vec3(2.8, 0.08, 0.07), Form.block, vec3(0.2, 0.17, 0.15)))
+    out
+
+# Level, `high` over the sea level its first place has as y: arches on piers that go down to the ground.
+define viaduct(site: Site, p: Part) -> list of Part:
+    a = site.line.points[0]
+    b = site.line.points[length(site.line.points) - 1]
+    flat = sub(vec3(b.x, 0, b.z), vec3(a.x, 0, a.z))
+    long = magnitude(flat)
+    ahead = scale(flat, 1 / max(long, 0.01))
+    count = fitted(long, 8.4)
+    span = long / count
+    pier: f32 = 1.9
+    wide = site.line.wide
+    deck = a.y
+    edit out: list of Part = []
+    r = (span - pier) / 2
+    f = Frame{at: vec3(a.x, 0, a.z), turned: facing(ahead), seed: p}
+    spring = deck - 1.15 - r
+    loop k in 0 until count:
+        own = Frame{..moved_frame(f, vec3(k * span, 0, 0)), seed: numbered(p, 80 + k)}
+        # The arch, as deep as the way is wide.
+        out = out + arch_stones(moved_frame(own, vec3(span / 2, spring, 0)), Hole{far: 0, sill: 0, half: r, spring: 0, pointed: false}, 0.5, 100, 0, wide + 0.14)
+        loop side in [0, 1]:
+            s = if side is 0 then moved_frame(own, vec3(0, spring, wide / 2)) else moved_frame(own, vec3(span, spring, 0 - wide / 2), 3.14159265)
+            out = out + wall_face(Frame{..s, seed: numbered(p, 200 + k * 2 + side)}, span, deck - spring, 0, [Hole{far: span / 2, sill: 0, half: r + 0.2, spring: 0, pointed: false}])
+            out = out + ledge(Frame{..s, seed: numbered(p, 300 + k * 2 + side)}, span, deck - spring + 0.05, 3000)
+            # What keeps one from falling.
+            loop j in 0 until fitted(span, 0.95): out = append(out, laid(s, 3100 + j, vec3((j + 0.5) * span / fitted(span, 0.95), deck - spring + 0.5, -0.14), vec3(span / fitted(span, 0.95) - 0.02, 0.7, 0.34), Form.stone, stone_paint(own, 3100 + j + side * 40)))
+            loop j in 0 until fitted(span, 1.2): out = append(out, laid(s, 3200 + j, vec3((j + 0.5) * span / fitted(span, 1.2), deck - spring + 0.92, -0.14), vec3(span / fitted(span, 1.2) - 0.01, 0.16, 0.48), Form.stone, trim_paint(own, 3200 + j + side * 40)))
+        out = append(out, laid(own, 5, vec3(span / 2, deck - 0.35, 0), vec3(span, 0.5, wide - 0.5), Form.block, ashen))
+    loop k in 0 to count:
+        middle = in_frame(f, vec3(k * span, 0, 0))
+        low = site.ground(middle) - 1.5
+        if low < spring - 0.5:
+            high = spring - low
+            own = Frame{at: vec3(middle.x, low, middle.z), turned: f.turned, seed: numbered(p, 400 + k)}
+            half = pier / 2
+            out = append(out, laid(own, 1, vec3(0, (high + deck - spring) / 2, 0), vec3(pier - 0.6, high + deck - spring - 0.6, wide - 0.6), Form.block, dark))
+            loop q in 0 until 4:
+                away = if q % 2 is 0 then wide / 2 else half
+                across = if q % 2 is 0 then pier else wide
+                turned_by = q * 1.5707963
+                corner = turn(quat_about(vec3(0, 1, 0), turned_by), vec3(0 - across / 2, 0, away))
+                out = out + wall_face(Frame{..moved_frame(own, corner, turned_by), seed: numbered(p, 500 + k * 4 + q)}, across, high, 0, [])
+            # What parts the water, up along the pier to a small cap.
+            loop side in [-1, 1]:
+                rows = fitted(high * 0.72, 0.6)
+                loop row in 0 until rows: out = append(out, laid(own, 600 + row + (side + 1) * 90, vec3(0, (row + 0.5) * high * 0.72 / rows, side * (wide / 2 + 0.05)), vec3(1.0, high * 0.72 / rows - 0.02, 1.0), Form.stone, stone_paint(own, 600 + row + side * 9), quat_about(vec3(0, 1, 0), 0.7853982)))
+                out = append(out, laid(own, 900 + side, vec3(0, high * 0.72 + 0.4, side * (wide / 2 + 0.05)), vec3(1.5, 0.9, 1.5), Form.cone, trim_paint(own, 900 + side)))
+    out
+
+# --- What a look meets ---
+
+# Where a look from `from` along `way` meets a castle, no farther than `far` metres: its walls and roofs as plain as they
+# can be told, a drum for each tower and a box with a roof for each hall. It takes no body for each stone, so an ivy can
+# ask it some thousand times. `path` is "wall", "roof" or "glass".
+public define castle_met(lines: list of Line, ground: function(Vec3) -> f32, from: Vec3, way: Vec3, far: f32) -> maybe SurfaceHit:
+    example castle_met([draw_castle(1, "spire", [vec3(0, 0, 0)], 9, 4)], (_p: Vec3) -> f32: 0, vec3(5, 2, 0), vec3(-1, 0, 0), 9) is not none
+    example castle_met([], (_p: Vec3) -> f32: 0, vec3(5, 2, 0), vec3(-1, 0, 0), 9) is none
+    edit best: maybe SurfaceHit = none
+    edit least = far
+    loop l in lines:
+        found = if l.kind is "spire" or l.kind is "drum" then met_tower(l, ground, from, way, least) else if l.kind is "hall" then met_hall(l, ground, from, way, least) else if l.kind is "rampart" then met_walls(l, ground, from, way, least) else none
+        choose found:
+            some(hit) then:
+                least = hit.far
+                best = some(hit)
+            none then _ = 0
+    best
+
+define met_tower(l: Line, ground: function(Vec3) -> f32, from: Vec3, way: Vec3, far: f32) -> maybe SurfaceHit:
+    c = l.points[0]
+    r = l.wide / 2
+    dx = from.x - c.x
+    dz = from.z - c.z
+    a = way.x * way.x + way.z * way.z
+    if a < 0.000001: return none
+    b = dx * way.x + dz * way.z
+    under = b * b - a * (dx * dx + dz * dz - r * r)
+    if under < 0: return none
+    t = (0 - b - sqrt(under)) / a
+    if t < 0 or t > far: return none
+    at = add(from, scale(way, t))
+    low = ground(c)
+    if at.y > low + l.high or at.y < low - 6: return none
+    some(SurfaceHit{at: at, facing: vec3((at.x - c.x) / r, 0, (at.z - c.z) / r), far: t, path: "wall"})
+
+# A box from `a` to `b`, `half` to each side, up to `top`.
+define met_box(a: Vec3, b: Vec3, half: f32, top: f32, from: Vec3, way: Vec3, far: f32) -> maybe SurfaceHit:
+    long = distance(vec3(a.x, 0, a.z), vec3(b.x, 0, b.z))
+    ahead = scale(vec3(b.x - a.x, 0, b.z - a.z), 1 / max(long, 0.01))
+    aside = vec3(0 - ahead.z, 0, ahead.x)
+    d = vec3(from.x - a.x, 0, from.z - a.z)
+    p = vec3(dot(d, ahead), from.y, dot(d, aside))
+    w = vec3(dot(way, ahead), way.y, dot(way, aside))
+    edit best: maybe SurfaceHit = none
+    edit least = far
+    faces: list of Vec4 = [vec4(0, 0, 1, half), vec4(0, 0, -1, half), vec4(1, 0, 0, long), vec4(-1, 0, 0, 0), vec4(0, 1, 0, top)]
+    loop f in faces:
+        out = vec3(f.x, f.y, f.z)
+        against = dot(w, out)
+        if against < -0.0001:
+            t = (f.w - dot(p, out)) / against
+            q = add(p, scale(w, t))
+            inside = q.x > -0.01 and q.x < long + 0.01 and abs(q.z) < half + 0.01 and q.y < top + 0.01
+            if t > -0.0001 and t < least and inside:
+                least = t
+                best = some(SurfaceHit{at: add(from, scale(way, t)), facing: add(add(scale(ahead, f.x), scale(aside, f.z)), vec3(0, f.y, 0)), far: max(t, 0), path: "wall"})
+    best
+
+define met_walls(l: Line, ground: function(Vec3) -> f32, from: Vec3, way: Vec3, far: f32) -> maybe SurfaceHit:
+    edit best: maybe SurfaceHit = none
+    edit least = far
+    loop i in 0 until length(l.points) - 1:
+        a = l.points[i]
+        b = l.points[i + 1]
+        choose met_box(a, b, l.wide / 2, (ground(a) + ground(b)) / 2 + l.high, from, way, least):
+            some(hit) then:
+                least = hit.far
+                best = some(hit)
+            none then _ = 0
+    best
+
+define met_hall(l: Line, ground: function(Vec3) -> f32, from: Vec3, way: Vec3, far: f32) -> maybe SurfaceHit:
+    a = l.points[0]
+    b = l.points[length(l.points) - 1]
+    top = max(ground(a), ground(b)) + l.high
+    rise = l.wide * 0.92
+    long = distance(vec3(a.x, 0, a.z), vec3(b.x, 0, b.z))
+    ahead = scale(vec3(b.x - a.x, 0, b.z - a.z), 1 / max(long, 0.01))
+    edit best = met_box(a, b, l.wide / 2, top, from, way, far)
+    choose best:
+        some(hit) then:
+            # Tall windows between the piers, about as `hall` lays them.
+            if hit.facing.y < 0.5 and abs(dot(hit.facing, ahead)) < 0.5:
+                count = fitted(long - 1.2, 3.5)
+                along_it = dot(sub(hit.at, a), ahead) - 0.6
+                bay = (long - 1.2) / count
+                off = abs(along_it - (floor(along_it / bay) + 0.5) * bay)
+                up = hit.at.y - top + l.high
+                if off < 1.0 and up > l.high * 0.2: best = some(SurfaceHit{..hit, path: "glass"})
+            if hit.facing.y > 0.5: best = none
+        none then _ = 0
+    loop side in [-1, 1]:
+        aside = scale(vec3(0 - ahead.z, 0, ahead.x), side)
+        out = norm(add(scale(aside, rise), vec3(0, l.wide / 2, 0)))
+        against = dot(way, out)
+        if against < -0.0001 and best is none:
+            t = dot(sub(vec3(a.x, top + rise, a.z), from), out) / against
+            q = add(from, scale(way, t))
+            x = dot(sub(q, a), ahead)
+            if t > 0 and t < far and x > 0 and x < long and q.y > top and q.y < top + rise: best = some(SurfaceHit{at: q, facing: out, far: t, path: "roof"})
+    best
+
+# --- Tests ---
+
+define flat_ground(_p: Vec3) -> f32: 2
+
+define test_a_castle_stands():
+    lines = [draw_castle(1, "spire", [vec3(0, 0, 0)]), draw_castle(2, "hall", [vec3(10, 0, 0), vec3(24, 0, 0)]), draw_castle(3, "drum", [vec3(0, 0, 20)]),
+        draw_castle(4, "rampart", [vec3(0, 0, 20), vec3(20, 0, 20)]), draw_castle(5, "gatehouse", [vec3(0, 0, 40), vec3(0, 0, 30)]), draw_castle(6, "viaduct", [vec3(40, 14, 0), vec3(80, 14, 0)])]
+    all = build(lines, flat_ground, castle_kit)
+    require length(all) is 6
+    loop b in all:
+        some_of = pieces([b], Form.stone)
+        require length(some_of) > 100
+        # Nothing stands far under the ground, and nothing is without size.
+        loop s in some_of: require s.at.y > -0.5 and s.size.x > 0 and s.size.y > 0 and s.size.z > 0
+    require any_of(pieces([all[1]], Form.block), is_pane) and any_of(pieces([all[0]], Form.stone), is_slate)
+
+define any_of(all: list of Shown, test: function(Shown) -> truth) -> truth:
+    loop s in all:
+        if test(s): return true
+    false
+
+define test_a_window_is_open():
+    h = Hole{far: 5, sill: 1, half: 0.5, spring: 1, pointed: true}
+    require length(left_of([h], 0, 10, 1.5)) is 2 and length(left_of([h], 0, 10, 0.5)) is 1 and length(left_of([h], 0, 10, 4)) is 1
+    require half_at(h, 1.5) is 0.5 and half_at(h, 2.8) < 0.11
