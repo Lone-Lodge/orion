@@ -1848,17 +1848,35 @@ define ray_way(i: number, its: number) -> Vec3:
     wide = sqrt(max(1 - up * up, 0))
     vec3(cos(turned) * wide, up, sin(turned) * wide)
 
-# Which layer it is: `part` 1 is the large points, and `its` which of the turns.
-type PointTurn: part: i32, its: i32
+# Which layer it is: `part` 1 is the large points, `its` which of the turns, and `count` is another number each time.
+type PointTurn: part: i32, its: i32, count: i32
 
 define point_place(across: number, ahead: number, mine: Spread) -> Vec3:
     vec3(held_now(across, mine.low.x, points_across), mine.low.y, held_now(ahead, mine.low.z, points_across))
 
+# 1 for the points of a layer that send rays now. Those send every time that something lies so close to that its light is
+# asked of them. Of the others, for most of a room is air, one of four does until they know something, and then one of seven.
+define find_wanted(f: Flat, blocks: Picture, mine: Spread, was: list of Spread, its: PointTurn) -> Vec4:
+    across = to_whole(floor(f.on.x * points_across))
+    ahead = to_whole(floor(f.on.y * points_across))
+    g = point_place(across, ahead, mine)
+    last = was[its.its as number]
+    each = if last.step is mine.step and is_among(g, last) then 7 else 4
+    if (across + ahead * 3 + its.count as number) % each is 0: return vec4(1, 1, 1, 1)
+    part = its.part as number
+    loop j in 0 until 6:
+        y = g.y * 2 + j - 2
+        low = layer_low(blocks, part, y, cell_of(blocks, part))
+        loop i in 0 until 36:
+            if block_at(blocks, part, 0, low, g.x * 2 + i % 6 - 2, y, g.z * 2 + i // 6 - 2).w > 0.1: return vec4(1, 1, 1, 1)
+    vec4(0, 0, 0, 1)
+
 # What the rays of one layer of points come to: a pixel for each ray, six by eight of them for a point. The fourth number
 # is 0 for one that began inside of something.
-define send_rays(f: Flat, air: Air, blocks: Picture, mine: Spread, its: PointTurn) -> Vec4:
+define send_rays(f: Flat, air: Air, blocks: Picture, mine: Spread, its: PointTurn, wanted: Picture) -> Vec4:
     x = to_whole(floor(f.on.x * points_across * 6))
     y = to_whole(floor(f.on.y * points_across * 8))
+    if pixel_at(wanted, x // 6, y // 8).x < 0.5: return vec4(0, 0, 0, 0)
     from = scale(add(point_place(x // 6, y // 8, mine), vec3(0.5, 0.5, 0.5)), mine.step)
     way = ray_way(x % 6 + y % 8 * 6, its.its as number)
     # The large points ask the small blocks too, where there are any, and see as finely there.
@@ -1888,10 +1906,11 @@ define lit_about(c: Met, from: Vec3, blocks: Picture) -> Vec3:
     scale(sum, 1 / weight)
 
 # From them what comes from each of the six sides, and 1, or 0 in all for a point inside of something: one that comes out in
-# more than a fourth of all ways.
-define sum_rays(f: Flat, sent: Picture, its: PointTurn) -> Vec4:
+# more than a fourth of all ways. The fourth number is -1 for a point that sent none.
+define sum_rays(f: Flat, sent: Picture, its: PointTurn, wanted: Picture) -> Vec4:
     x = to_whole(floor(f.on.x * points_across * 3))
     y = to_whole(floor(f.on.y * points_across * 2))
+    if pixel_at(wanted, x // 3, y // 2).x < 0.5: return vec4(0, 0, 0, -1)
     facing = side_way(x % 3 + y % 2 * 3)
     edit sum = vec3(0, 0, 0)
     edit weight: f32 = 0
@@ -1920,7 +1939,7 @@ define join_turns(f: Flat, now: Picture, kept: Picture, before: Picture, blocks:
     bright = there.x + there.y + there.z
     # Each turn sees its own part of the world, always the same, and holds how light that was beside the whole. So how light
     # the whole is now can be told from one turn, and nothing changes where the world does not.
-    edit sum = new
+    edit sum = if new.w < 0 then vec4(0, 0, 0, 0) else new
     edit used: f32 = 0
     edit beside: f32 = 0
     edit seen: f32 = 0
@@ -1930,7 +1949,7 @@ define join_turns(f: Flat, now: Picture, kept: Picture, before: Picture, blocks:
             if c.w > 0:
                 seen += 1
                 beside += c.w
-                if i is n: used = c.w
+                if i is n and new.w >= 0: used = c.w
                 else:
                     # Made as light as it would be now.
                     by = if there.w < 7.5 then 1 else min((bright + 0.0001) * c.w / (c.x + c.y + c.z + 0.0001), 10)
@@ -1994,10 +2013,12 @@ define nearest_in_row(at: Vec3, way: Vec3, blocks: Picture, part: number) -> f32
     4
 
 # What a turn saw, and how light that is beside the whole.
-define note_turn(f: Flat, now: Picture, all: Picture) -> Vec4:
+define note_turn(f: Flat, now: Picture, all: Picture, kept: Picture, mine: Spread, its: PointTurn) -> Vec4:
     x = to_whole(floor(f.on.x * points_across * 3))
     y = to_whole(floor(f.on.y * points_across * 2))
     c = pixel_at(now, x, y)
+    # It sent no rays now, so what it saw then still holds.
+    if c.w < 0: return point_at(kept, (its.part + its.its * 2) as number, point_place(x // 3, y // 2, mine), x % 3 + y % 2 * 3)
     if c.w < 0.5: return vec4(0, 0, 0, 0)
     a = pixel_at(all, x, y)
     vec4(c.x, c.y, c.z, clamp((c.x + c.y + c.z + 0.0001) / (a.x + a.y + a.z + 0.0001), 0.1, 10))
@@ -3234,7 +3255,7 @@ type Through: first: Look, half: Look, lay: Look, sizes: Given
 # from the others, up to `soon`. `points` is what is known of the light between the blocks, and `point_turns` the same for each
 # of the `turns`: `was_spread` says where each layer lay in each of them, `turn` which layer is next, `done` how many
 # there have been, and `come` how much of that light is shown, 0 to 1.
-type Round: open: Look, even_few: Look, spread_few: Look, facing: Look, leafy: Look, bounce: Look, move: Look, say_where: Look, black: Given, layer_facing: list of Given, layer_open: Given, layer_light: Given, blocks: Given, slabs: list of Slab, middle: Slab, next: number, coming: Coming, wide: Wide, carry: Look, bounced: number, points: Given, point_turns: Given, shown: Given, shown_next: Given, shown_spreads: list of Spread, ease_points: Look, sent: Given, six: Given, six_all: Given, six_noted: Given, spreads: list of Spread, was_spread: list of Spread, turn: number, done: number, owed: f32, come: f32, lit_then: list of Lamp, sun_then: Vec3, hurry: f32, send_rays: Look, sum_rays: Look, join_turns: Look, note_turn: Look, ahead: Vec3, ahead_far: Vec3
+type Round: open: Look, even_few: Look, spread_few: Look, facing: Look, leafy: Look, bounce: Look, move: Look, say_where: Look, black: Given, layer_facing: list of Given, layer_open: Given, layer_light: Given, blocks: Given, slabs: list of Slab, middle: Slab, next: number, coming: Coming, wide: Wide, carry: Look, bounced: number, points: Given, point_turns: Given, shown: Given, shown_next: Given, shown_spreads: list of Spread, ease_points: Look, sent: Given, six: Given, six_all: Given, six_noted: Given, spreads: list of Spread, was_spread: list of Spread, turn: number, done: number, owed: f32, come: f32, lit_then: list of Lamp, sun_then: Vec3, hurry: f32, count: number, wanted: Given, find_wanted: Look, send_rays: Look, sum_rays: Look, join_turns: Look, note_turn: Look, ahead: Vec3, ahead_far: Vec3
 
 # The set of large blocks round the first ones. `made` is how many layers there are in all since it was `begun`,
 # and `middle` is where it lies once it is whole.
@@ -4492,7 +4513,7 @@ define make_room_for_clouds(edit r: Render):
     r.far_shade = picture(cloud_pixels, cloud_pixels, [])
     choose r.round:
         some(w) then:
-            loop g in w.layer_facing + [w.black, w.layer_open, w.layer_light, w.blocks, w.coming.blocks, w.points, w.shown, w.shown_next, w.point_turns, w.sent, w.six, w.six_all, w.six_noted]: forget(g)
+            loop g in w.layer_facing + [w.black, w.layer_open, w.layer_light, w.blocks, w.coming.blocks, w.points, w.shown, w.shown_next, w.wanted, w.point_turns, w.sent, w.six, w.six_all, w.six_noted]: forget(g)
             r.round = none
         none then return
 
@@ -5046,16 +5067,22 @@ define layers_now(edit r: Render, v: View, next: number, bounced: number, hurrie
 # long as it takes the light to go a few times from wall to wall. Lamps that only flicker a little do not count.
 define see_if_light_changed(edit w: Round, v: View):
     w.hurry = max(w.hurry - v.step, 0)
-    if v.step is 0: return
     sun = scale(v.light.sunlight, max(v.light.sun.y, 0) + 0.2)
     if light_change(w.lit_then, v.lamps, v.eye.from) > 0.15 or distance(sun, w.sun_then) > 0.1 * (magnitude(sun) + magnitude(w.sun_then)) + 0.001:
         w.lit_then = v.lamps
         w.sun_then = sun
-        w.hurry = hurry_lasts
+        w.hurry = max(w.hurry, hurry_lasts)
+        # A still is right at once, whatever the light was in the one before.
+        if v.step is 0:
+            w.middle = no_slab
+            w.wide = Wide{..w.wide, made: 0, middle: no_slab}
+            w.spreads = loop _i in w.spreads: collect no_spread
+            w.was_spread = loop _i in w.was_spread: collect no_spread
+            w.done = 0
 
 hurry_lasts = 0.8
 block_hurries = 0.3
-point_hurries = 0.13
+point_hurries = 0.2
 
 # How much of the light of the lamps is another than before, 0 to 1, those nearest most.
 define light_change(before: list of Lamp, now: list of Lamp, eye: Vec3) -> f32:
@@ -5128,12 +5155,12 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
     r.round = some(w)
 
 # How long it takes until every point has had one of its turns, in seconds, on each level.
-point_lasts = [1, 0.8, 0.4, 0.2, 0.2, 0.2]
+point_lasts = [1, 0.8, 0.5, 0.3, 0.3, 0.25]
 
 # The next layers of points have their turn, one of the small and one of the large every other time.
 define keep_points(edit r: Render, edit w: Round, v: View, air: Air):
     w.owed = min(w.owed + v.step * points_layers * 2 / (if w.hurry > 0 then point_hurries else point_lasts[level_of(r)]), 4)
-    many = if v.step is 0 then 8 else if w.done < points_layers * 4 then 4 else to_whole(floor(w.owed))
+    many = if v.step is 0 then max(all_turns - w.done, 16) else if w.done < all_turns then 4 else to_whole(floor(w.owed))
     w.owed = max(w.owed - many, 0)
     loop _i in 0 until many: next_points(edit w, air)
     draw_whole(w.ease_points, w.shown_next, [w.points, w.shown, data(w.spreads), data(w.shown_spreads), one(Easing{part: if v.step is 0 then 1 else 1 - pow(2.718, 0 - v.step * 12)})])
@@ -5141,8 +5168,11 @@ define keep_points(edit r: Render, edit w: Round, v: View, air: Air):
     w.shown = w.shown_next
     w.shown_next = last
     w.shown_spreads = w.spreads
-    # It comes up softly when all points have had two turns, and is there at once in stills.
-    if w.done >= points_layers * 4: w.come = if v.step is 0 then 1 else min(w.come + v.step * 1.5, 1)
+    # It comes up softly when all points have had all their turns, and is there at once in stills.
+    if w.done >= all_turns: w.come = if v.step is 0 then 1 else min(w.come + v.step * 1.5, 1)
+
+# So many layers there are to do until each of the points, small and large, has had all its turns.
+all_turns = 128
 
 define next_points(edit w: Round, air: Air):
     part = w.turn % 2
@@ -5151,7 +5181,7 @@ define next_points(edit w: Round, air: Air):
     w.turn = (w.turn + 1) % (points_layers * 2 * turns)
     blocks = if part is 0 then w.middle else w.wide.middle
     if blocks.cell <= 0: return
-    w.done = min(w.done + 1, points_layers * 4)
+    w.done = min(w.done + 1, all_turns)
     step = blocks.cell * 2
     low = vec3(floor(blocks.low.x / step + 0.25), floor(blocks.low.y / step + 0.25) - points_layers / 2, floor(blocks.low.z / step + 0.25))
     now = Spread{low: vec3(low.x, held_now(layer, low.y, points_layers), low.z), step: step}
@@ -5159,13 +5189,15 @@ define next_points(edit w: Round, air: Air):
     was = loop i in 0 until turns: collect w.was_spread[first + i]
     w.was_spread[first + its] = now
     mine = one(now)
-    which = one(PointTurn{part: part as i32, its: its as i32})
+    w.count += 1
+    which = one(PointTurn{part: part as i32, its: its as i32, count: w.count // (points_layers * 2) as i32})
+    draw_whole(w.find_wanted, w.wanted, [w.blocks, mine, data(was), which])
     x = layer % 8 * points_across * 3
     y = (part * 2 + layer // 8) * points_across * 2
-    draw_whole(w.send_rays, w.sent, [one(air), w.blocks, mine, which])
-    draw_whole(w.sum_rays, w.six, [w.sent, which])
+    draw_whole(w.send_rays, w.sent, [one(air), w.blocks, mine, which, w.wanted])
+    draw_whole(w.sum_rays, w.six, [w.sent, which, w.wanted])
     draw_whole(w.join_turns, w.six_all, [w.six, w.point_turns, w.points, w.blocks, mine, data(was), data(w.spreads), which])
-    draw_whole(w.note_turn, w.six_noted, [w.six, w.six_all])
+    draw_whole(w.note_turn, w.six_noted, [w.six, w.six_all, w.point_turns, mine, which])
     copy_part(w.six_noted, 0, 0, points_across * 3, points_across * 2, w.point_turns, x, y + its * points_across * 8)
     copy_part(w.six_all, 0, 0, points_across * 3, points_across * 2, w.points, x, y)
     w.spreads[part * points_layers + layer] = now
@@ -5205,7 +5237,7 @@ define keep_wide(edit r: Render, edit w: Round, v: View, air: Air, everything: l
     low = low_round(air, v, cell)
     if is_elsewhere(low, cell, w.wide.begun): w.wide = Wide{slabs: loop _i in 0 until grid_layers: collect no_slab, middle: no_slab, begun: middle_of(low, cell, r), next: 0, made: 0, owed: 0}
     at_once = v.step is 0 and w.wide.made is 0
-    w.wide.owed = min(w.wide.owed + v.step * grid_layers / block_lasts[level_of(r)] / far_times, 1)
+    w.wide.owed = min(w.wide.owed + v.step * grid_layers / (if w.hurry > 0 then block_hurries else block_lasts[level_of(r)]) / far_times, 1)
     if w.wide.owed < 1 and v.step > 0 and w.wide.made >= grid_layers: return
     w.wide.owed = 0
     all = in_blocks_of(everything, r, air, cell)
@@ -5347,7 +5379,7 @@ define new_round(clouds: truth) -> Round:
         blocks: sets[0], slabs: none_there, middle: no_slab, next: 0, coming: Coming{blocks: sets[1], slabs: none_there, low: vec3(0, 0, 0), cell: 0, done: -1},
         wide: Wide{slabs: none_there, middle: no_slab, begun: no_slab, next: 0, made: 0, owed: 0}, carry: look(shader_of(on_wide), shader_of(carry_over), plain: true, onto: Onto.bright), bounced: 0,
         points: points[1], shown: points[2], shown_next: points[3], shown_spreads: loop _i in 0 until points_layers * 2: collect no_spread, ease_points: look(shader_of(whole), shader_of(ease_points), plain: true, onto: Onto.bright), point_turns: points[0], sent: light_picture(points_across * 6, points_across * 8), six: light_picture(points_across * 3, points_across * 2), six_all: light_picture(points_across * 3, points_across * 2), six_noted: light_picture(points_across * 3, points_across * 2),
-        spreads: loop _i in 0 until points_layers * 2: collect no_spread, was_spread: loop _i in 0 until points_layers * 2 * turns: collect no_spread, turn: 0, done: 0, owed: 0, come: 0, lit_then: [], sun_then: vec3(0, 0, 0), hurry: 0,
+        spreads: loop _i in 0 until points_layers * 2: collect no_spread, was_spread: loop _i in 0 until points_layers * 2 * turns: collect no_spread, turn: 0, done: 0, owed: 0, come: 0, lit_then: [], sun_then: vec3(0, 0, 0), hurry: 1.2, count: 0, wanted: light_picture(points_across, points_across), find_wanted: look(shader_of(whole), shader_of(find_wanted), plain: true, onto: Onto.bright),
         send_rays: look(shader_of(whole), shader_of(send_rays), plain: true, onto: Onto.bright), sum_rays: look(shader_of(whole), shader_of(sum_rays), plain: true, onto: Onto.bright), join_turns: look(shader_of(whole), shader_of(join_turns), plain: true, onto: Onto.bright), note_turn: look(shader_of(whole), shader_of(note_turn), plain: true, onto: Onto.bright), ahead: vec3(0, 0, 0), ahead_far: vec3(0, 0, 0)}
 
 # Counts the mist for this picture, and answers what looks read. It is made the first time
