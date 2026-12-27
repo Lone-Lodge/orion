@@ -4,6 +4,7 @@
 #            held_mark  is_crafting
 #   Knob     knob  knob_wide
 #   Snap     no_snap  snapped
+#   Dab      dabs
 #   Looker   looker  way_through  place_seen  met_level  met_axis  turned_about
 #
 # It knows nothing of what is made. A game hands over a value with all of it, the places to
@@ -34,6 +35,9 @@ public type Caught: uncaught, by_point, by_line, by_net
 # `from` to `to`, by way of `path`, and `turned` is how far round, in parts of a whole turn.
 # `caught` is what it snapped to. `done` is true in the last one, when the hand lets go.
 public type Tug given mark: mark: maybe mark, from: Vec3, to: Vec3, path: list of Vec3, turned: f32, caught: Caught, done: truth
+
+# One touch of a stroke over a surface: where, which way the surface faces there, and how hard.
+public type Dab: at: Vec3, facing: Vec3, much: f32
 
 type CraftHold given mark: knob: maybe Knob<mark>, pressed: Vec2, tug: Tug<mark>, off: Vec2, last: Vec2, gone: f32, moved: truth
 
@@ -152,6 +156,33 @@ define seen_apart(l: Looker, here: Vec2, q: Vec3) -> f32:
 define nearest_on(a: Vec3, b: Vec3, p: Vec3) -> Vec3:
     along = sub(b, a)
     mix(a, b, clamp(dot(sub(p, a), along) / max(0.000001, dot(along, along)), 0, 1))
+
+# --- Strokes ---
+
+# A stroke laid out in dabs that are `apart` from each other, however fast the hand went. `path` is
+# what lay under the hand, one for each time it was seen. Where it went more than `leap` between two
+# of them it passed an edge to something behind, and nothing is laid in the air between.
+public define dabs(path: list of Dab, apart: f32, leap: f32 = 1) -> list of Dab:
+    example length(dabs([], 0.5)) is 0
+    require apart > 0
+    edit out: list of Dab = []
+    # How far the hand has gone since the last dab.
+    edit gone: f32 = 0
+    loop i, b in path:
+        if i is 0 or distance(path[i - 1].at, b.at) > leap:
+            out = append(out, b)
+            gone = 0
+        else:
+            a = path[i - 1]
+            long = distance(a.at, b.at)
+            edit far = apart - gone
+            loop:
+                if far > long: break
+                t = far / max(long, 0.000001)
+                out = append(out, Dab{at: mix(a.at, b.at, t), facing: norm(mix(a.facing, b.facing, t)), much: a.much + (b.much - a.much) * t})
+                far += apart
+            gone = long - (far - apart)
+    out
 
 # --- What is made, and the moments there have been ---
 
@@ -522,6 +553,19 @@ define test_what_is_not_held_is_for_the_camera():
     require c.now is not [vec3(0, 0, 0)]
     later = stones_turn(edit c, [Event{..finger, key: "2"}, hand("mouse_move", vec3(5, 0, 0))])
     require c.now is [vec3(0, 0, 0)] and length(later.events) is 2
+
+define test_a_stroke_is_even():
+    up = vec3(0, 1, 0)
+    touch = (x: f32, much: f32) -> Dab: Dab{at: vec3(x, 0, 0), facing: up, much: much}
+    # Slow at first and then fast, it is as far between them.
+    laid = dabs([touch(0, 0), touch(0.1, 0.1), touch(0.15, 0.15), touch(1, 1)], 0.25)
+    require length(laid) is 5
+    loop i, d in laid: require distance(d.at, vec3(i * 0.25, 0, 0)) < 0.001 and abs(d.much - i * 0.25) < 0.001
+    # Over an edge it is broken, and begins again.
+    require length(dabs([touch(0, 1), touch(0.5, 1), touch(9, 1), touch(9.5, 1)], 0.25)) is 6
+    # Round a corner it turns by and by.
+    round_it = dabs([touch(0, 1), Dab{at: vec3(0.5, 0, 0), facing: vec3(1, 0, 0), much: 1}], 0.25)
+    require abs(round_it[1].facing.x - round_it[1].facing.y) < 0.001
 
 define test_a_press_chooses():
     edit c = new_craft([vec3(0, 0, 0), vec3(4, 0, 0)], stone_mark(0))
