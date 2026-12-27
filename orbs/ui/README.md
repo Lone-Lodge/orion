@@ -47,7 +47,7 @@ define frame(it: Game, s: Screen) -> Game:
 |---|---|
 | to choose in | `button` `card` (a button with anything in it) `prompt` `toggle` `slider` `amount` `choice` `field` `tabs` `slot` |
 | to look at | `title` `words` `spelled` `icon` `bar` `ring` `image` `patch` `divider` |
-| to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` `branch` `area` |
+| to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` `branch` `region` |
 | the same, a little different | `off` `tip` `toned` `tinted` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `starred` `shows` |
 
 The orb `widgets` has what most games need made out of these: a bag, a talk, meters, tasks,
@@ -131,7 +131,7 @@ add_icons(edit ui, embed "game.icons" as Icons)                   # icon("sword"
 
 **Tools have a look of their own**, `tool_theme()`, and `for_finger(tool_theme())` where they are touched: grey surfaces, and
 thin controls with nothing behind them (`controls: thin_controls` in any theme). `branch(head, inside)` draws what belongs
-together as a constellation, `starred` lights the star of one, `quiet` is a button that is seen when it is pointed at, `area`
+together as a constellation, `starred` lights the star of one, `quiet` is a button that is seen when it is pointed at, `region`
 a surface with a place of its own, and `icon` has `"=star"`, `"=undo"`, `"=pause"`, `"=go"`, `"=step"`, `"=back"`, `"=pin"`,
 `"=compare"`, `"=cross"`, `"=tick"`, `"=more"` and `"=less"` from the start. Parts whose words are of different types stand in
 one view with `heard_as`; the orb [`editor`](../editor/README.md) is made so.
