@@ -60,6 +60,20 @@ gives one with only a step.
   from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
 - **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
 
+## One name, two uses
+
+In games made by `orbit new`, change `[package].title` in Orbit.toml and rebuild.
+The window, menu and generated package use it, or `[package].name` when omitted.
+Keep `name` stable. It names the entry file and the preferences folder.
+Orbit prepares `build/orbit.title`, `build/orbit.name` and `build/orbit.game.config`
+for the entry file to embed. Edit the original optional game.config, never these copies.
+
+An explicit `Engine.title` sets the menu and default caption. A title in game.config
+overrides just the caption. Player choices override game defaults.
+Without `preferences:`, `start_game` still uses `Engine.title/settings`.
+When changing an existing game's title, pass its old title as `preferences:`
+to keep its settings. Game saves still use `keeps`.
+
 ## What stands in a scene
 
 A `.scene` says what there is and how it looks, and the engine draws it, so a game needs no drawing of its own:
