@@ -56,6 +56,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 | one line's own | `styled` `look_of` `in_style_of` `fit` `unfit` `fitting_place` |
 | build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `form_mesh` `why` |
 | rules | `with_rule` `grow` |
+| pens | `Pen` `PenWay` `pen` `pen_on` `line_with` |
 | for a rule | `new_part` `cut` `bays` `floors` `shown` `dice` `tint` `numbered` `fitted` `bend` |
 | what a `Site` knows | `level_at` `corners_of` `spline_of` `bounds_of` |
 
