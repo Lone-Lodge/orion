@@ -24,6 +24,7 @@ orbit ask add . "rock new:
 orbit ask pause
 orbit ask back 200
 orbit ask picture                              # build/pictures/now.png
+orbit ask dial eye away 30                     # what F2 turns in the window
 orbit ask go
 ```
 
