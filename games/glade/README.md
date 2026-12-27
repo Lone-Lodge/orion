@@ -7,12 +7,15 @@ Open http://127.0.0.1:8000 in Chrome or Edge with WebGPU and graphics accelerati
 Use the same browser profile, host and port to keep local saves.
 
 * Right-drag to orbit, wheel to zoom, View to reset. Aim at ground level.
-* Try Erase (3) on the path in front of the gate. Undo (Z) restores the arch. Redo with Y.
+* Castle opens the editable academy. Glade loads the small wall and path. Both are undoable.
+* Tower (4) places a spire at the start of a drag. Drag farther for a taller tower.
+* Hall (5) joins the drag endpoints with a pitched roof. Drag at least two world units.
+* Pick Glade, then try Erase (3) on the path in front of the gate. Undo (Z) restores the arch. Redo with Y.
 * Clear, drag a bow with Wall (1), then drag Path (2) across the middle at an angle.
   Gold marks preview your stroke. Release commits it once. Escape cancels.
   Grazes, short overlaps and crossings too near an end or another arch leave the masonry intact.
 * Save writes one garden. Load replaces the current garden and resets undo history.
-  Only control points, stroke kinds and seeds persist. Scenery stays fixed.
+  Only control points, stroke kinds and seeds persist. Trees stay fixed. Erase buildings by their ground footprint.
 
 Run `orbit run check.or` for geometry, history and save checks.
 Build the web ZIP with `orbit package bramblewick.or web`.
