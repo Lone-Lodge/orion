@@ -50,6 +50,8 @@ bash "$ROOT/tools/self_bootstrap.sh"
 mkdir -p "$DIST"
 if [ -z "$fresh" ] && [ ! -x "$DIST/orion.exe" ] && [ -f "$BUILT/orion.made" ]; then
     cp "$BUILT"/orion.exe "$BUILT"/orion.made "$BUILT"/orbit.exe "$BUILT"/orbit.made "$DIST/"
+    # A folder that is shared over a network may not keep what is a program.
+    chmod +x "$DIST/orion.exe" "$DIST/orbit.exe"
     echo "==> a compiler from $BUILT"
 fi
 before="$(cat "$DIST/orion.made" 2>/dev/null || true)"
