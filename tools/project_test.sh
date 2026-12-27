@@ -25,6 +25,11 @@ for dir in "$ROOT"/tests/*/; do
     fi
 done
 
+# Files that are broken in every way, handed to the program that was just built: half a second.
+if [ "$(uname -s)" = Linux ]; then
+    python3 "$ROOT/tests/broken_files/gate.py" || { echo "  FAIL  broken_files: a broken file"; fail=$((fail + 1)); }
+fi
+
 # `orbit run` stops the run before it, and nothing that only names it.
 case "$(uname -s)" in
     Linux|Darwin)
