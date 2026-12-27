@@ -1,7 +1,7 @@
 # bridge - a live link between a scene's file, the running game, and whoever asks it.
 #
 #   Bridge  open_bridge  meet  usual_port
-#   save_thing  change_thing  add_thing  add_written  remove_thing  undo_change  redo_change  written_of  add_copy  read_alone
+#   save_thing  change_thing  change_values  with_values  add_thing  add_written  remove_thing  undo_change  redo_change  written_of  add_copy  read_alone
 #   templates_of  can_stand
 #   values_of  BridgeValue  bridge_step  bridge_why  is_playing
 #   Question  asked  answer  ask_game  last_answer  ask_bridge
@@ -429,9 +429,11 @@ public define save_thing given game, parts (edit live: Bridge<game, parts>, path
     write_plan(edit live, plan_save(live, path, has_now))
 
 define plan_save given game, parts (live: Bridge<game, parts>, path: text, has_now: parts) -> result BridgeWrite:
+    plan_values(live, path, values_of(has_now), "")
+
+define plan_values given game, parts (live: Bridge<game, parts>, path: text, after: list of BridgeValue, about: text) -> result BridgeWrite:
     scene = try scene_to_write(live)
     thing = try thing_called(scene, path)
-    after = values_of(has_now)
     edit text = live.source
     edit said = ""
     loop other in differences(values_of(thing.has), after):
@@ -444,7 +446,35 @@ define plan_save given game, parts (live: Bridge<game, parts>, path: text, has_n
                 text = try change_config(text, path, new.field, new.value)
         line = "{new.field} = {new.value}\n"
         if not contains(said, line): said = said + line
-    ok(BridgeWrite{about: "", text: text, said: said})
+    ok(BridgeWrite{about: about, text: text, said: said})
+
+# Writes several values of a thing at once, which is one change to undo. They are laid over what it has as `with_values` does. Changes with the
+# same `about` that follow close on each other are undone together too, as when a slider is pulled.
+# no example: writes a file - proven by test_many_values_are_one_change
+public define change_values given game, parts (edit live: Bridge<game, parts>, path: text, values: list of BridgeValue, about: text = "") -> result text:
+    read_again(edit live)
+    choose scene_to_write(live):
+        error(why) then error(why)
+        ok(scene) then
+            choose thing_called(scene, path):
+                error(why) then error(why)
+                ok(thing) then write_plan(edit live, plan_values(live, path, laid_on(values_of(thing.has), values), about))
+
+# What a thing has, with other values: `none` takes one away, with all its parts, and one that is said later lies over one before.
+# no example: needs a type of its own - proven by test_many_values_are_one_change
+public define with_values given parts (has: parts, values: list of BridgeValue) -> result parts:
+    edit lines = ""
+    loop leaf in laid_on(values_of(has), values): lines = "{lines}{leaf.field} = {leaf.value}\n"
+    lines as result parts
+
+define laid_on(leaves: list of BridgeValue, values: list of BridgeValue) -> list of BridgeValue:
+    edit out = leaves
+    loop v in values:
+        edit at = length(out)
+        loop i, leaf in out where leaf.field is v.field: at = i
+        out = keep(out, (leaf: BridgeValue) -> truth: leaf.field is not v.field and not starts_with(leaf.field, v.field + "."))
+        if v.value is not "none": out = part(out, 0, min(at, length(out))) + [v] + part(out, min(at, length(out)), length(out))
+    out
 
 # Writes one value of a thing in the file, as `change_thing(edit live, "house.lamp",
 # "light.reach", write_value(9))`. It is in the game after the next `meet`.
@@ -1324,3 +1354,20 @@ define test_only_what_is_another_is_written():
     after = leaves_of("at = 1\nlight:\n    color = (1, 2)\n    reach = 7\nwall:\n    high = 3\n    stone:\n        kind = granite\n")
     require differences(before, before) is []
     require differences(before, after) is [BridgeValue{field: "light.reach", value: "7"}, BridgeValue{field: "wall", value: "(high: 3, stone: (kind: granite))"}, BridgeValue{field: "old", value: "none"}]
+
+define test_many_values_are_one_change():
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    if not live.is_on: return
+    give_text(edit live, "thing a:\n    at = 3\n    light = (6, true)\nthing b:\n    name = \"b\"\n")
+    before = bridge_text(live)
+    values = [BridgeValue{field: "at", value: "none"}, BridgeValue{field: "light.reach", value: "9"}, BridgeValue{field: "name", value: "\"lamp\""}]
+    require change_values(edit live, "a", values) is not error("")
+    require contains(bridge_text(live), "9") and contains(bridge_text(live), "name = \"lamp\"") and contains(bridge_text(live), "at = none")
+    require with_values(BridgeTestHas{at: some(3), name: none, light: some(BridgeTestLight{reach: 6, warm: true})}, values) is ok(BridgeTestHas{at: none, name: some("lamp"), light: some(BridgeTestLight{reach: 9, warm: true})})
+    _ = undo_change(edit live)
+    require bridge_text(live) is before
+    # A slider that is pulled is one change, however many pictures it took.
+    _ = change_values(edit live, "b", [BridgeValue{field: "light.reach", value: "2"}, BridgeValue{field: "light.warm", value: "true"}], "b light")
+    _ = change_values(edit live, "b", [BridgeValue{field: "light.reach", value: "4"}], "b light")
+    _ = undo_change(edit live)
+    require bridge_text(live) is before
