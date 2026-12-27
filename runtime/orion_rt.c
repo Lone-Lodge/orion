@@ -423,8 +423,8 @@ static void slot_wrong_kind(const char *key, long long kind, const char *wanted)
     static const char *const held[] = {
         "a whole number", "a number with decimals", "text, a list or a table"};
     fflush(stdout);
-    STOP_SAY(stderr, "orion: slot \"%s\" holds %s and is read as %s\n",
-            key, held[kind], wanted);
+    STOP_SAY(stderr, "orion: slot \"%s\" holds %s and is read as %s%s\n",
+            key, held[kind], wanted, kind == SLOT_REAL ? "; say what to expect, `slot_get(key, 0.0)`" : "");
     orion_trail_note_trap();
     exit(70);
 }
