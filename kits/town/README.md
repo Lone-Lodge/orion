@@ -56,7 +56,7 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
 
 - `town_parts(kind)` says which parts of a wall, house, road or fence can have a look, and `town_looks(part)` which looks
   there are. A colour such as `"#7a8c5e"` is a look too.
-- `town_fittings(kind)` says what can be put on it: `"window"` `"door"` `"blank"` `"lamp"` `"banner"` `"chimney"` `"gone"`.
+- `town_fittings(kind)` says what can be put on it: `"window"` `"door"` `"blank"` `"lamp"` `"banner"` `"chimney"` `"gate"` `"gone"`.
 - Windows side by side become one wide window, one by the floor is a door, and a door high up gets a balcony. In a wall they
   are arched openings and gates. A house with a chimney by hand has none of its own.
 - `"gone"` is a bite out of it, and a ruin is left.
@@ -80,7 +80,7 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 | | |
 |---|---|
 | kinds | `"wall"` `"house"` `"road"` `"fence"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| | `draw_town` `town_pens` `town_puts` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
