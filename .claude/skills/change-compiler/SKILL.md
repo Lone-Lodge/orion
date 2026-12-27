@@ -12,7 +12,7 @@ broken one can take away the binary you need to fix it.
 2. Edit. Native and web (`orbit web`) share the lowering and `runtime/orion_rt.c`;
    `runtime/orion_wasm.c` is what a page lacks of the C library.
 3. Rebuild: `bash tools/self_bootstrap.sh && bash tools/build_orbit.sh`. It must
-   end in "fixpoint reached", or "converged after codegen change" when the output
+   end in "fixpoint reached at stage 2", or "at stage 3" when the output
    of the compiler itself changed.
 4. `bash tools/gates.sh`. All of it: compiler bugs show up far from the edit.
 5. Regenerate what a gate calls stale, with the command it names, and read the diff.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # self_bootstrap.sh - rebuild orion.exe using orion.exe itself.
 #
-#   orion.exe  bundle.or -> stage1.ll  ->  clang + orion_rt.c  ->  orion_new.exe
-#   orion_new.exe  bundle.or -> stage2.ll     (the fixpoint check)
+#   orion.exe  bundle.or -> stage1.ll  ->  clang + orion_rt.c  ->  a draft
+#   the draft  bundle.or -> stage2.ll         (the fixpoint check)
 #   stage1.ll == stage2.ll  =>  install orion_new.exe as orion.exe
 #
 # Cross-platform: the compiler ALWAYS emits a Windows target triple (the
@@ -40,7 +40,7 @@ case "$HOST_OS" in
         # The compiler needs the same UTF-8 code page as everything orbit
         # links, or the UTF-8 paths orbit hands it read back as cp1252
         # (see runtime/orion.manifest). Dash-prefixed so MSYS leaves it alone.
-        RETARGET=0; STACK_LINK="-Xlinker /STACK:67108864 -Xlinker -MANIFEST:EMBED -Xlinker -MANIFESTINPUT:$ROOT/runtime/orion.manifest" ;;
+        RETARGET=0; STACK_LINK="-Xlinker /STACK:268435456 -Xlinker -MANIFEST:EMBED -Xlinker -MANIFESTINPUT:$ROOT/runtime/orion.manifest" ;;
     *)
         # Unknown POSIX-ish host: assume ELF/Linux conventions.
         HOST_TRIPLE="x86_64-unknown-linux-gnu"; MANGLE="e" ;;
@@ -57,13 +57,12 @@ fi
 # Windows-triple, which is what the stage1==stage2 fixpoint diff compares (the
 # compiler always re-emits the Windows triple, so both sides must keep it).
 # The sed is portable across GNU and BSD sed (no in-place -i, which differ).
-# orion.exe runs UNOPTIMIZED unless we ask clang to optimize it. -O2 makes the
-# compiler itself ~1.4x faster at every compile (it is map/list heavy) and does
-# NOT change what it emits - verified: the -O2 and -O0 binaries produce byte-
-# identical .ll, so the stage1==stage2 fixpoint holds. It costs ~5s more per
-# clang link; override with OPT=-O0 for fast dev iteration.
+# The compiler that is kept is linked with -O2 (override with OPT=-O0), which makes it about
+# 1.7x faster and takes clang 80 s. The ones on the way to it, which compile one file each,
+# are drafts: -O0 links in 3 s, and what they emit is the same to the byte.
 OPT="${OPT:--O2}"
 link_stage() {
+    local OPT="${3:-$OPT}"
     if [ "$RETARGET" = "1" ]; then
         # Keep a .ll extension - clang dispatches on it to detect LLVM IR.
         sed -e "2s#e-m:w#e-m:${MANGLE}#" \
@@ -85,32 +84,35 @@ BUNDLE="$DIST/orion_self_bundled.or"
 
 echo "==> stage 1: current orion.exe compiles the bundle"
 "$ORION" "$BUNDLE" "$DIST/orion_stage1.ll"
-echo "==> link stage 1 -> orion_new.exe (big stack: the compiler recurses deep)"
-link_stage "$DIST/orion_stage1.ll" "$DIST/orion_new.exe"
 
-echo "==> stage 2: the NEW orion.exe re-compiles the bundle (fixpoint check)"
-"$DIST/orion_new.exe" "$BUNDLE" "$DIST/orion_stage2.ll"
-
-if diff -q "$DIST/orion_stage1.ll" "$DIST/orion_stage2.ll" >/dev/null; then
-    cp "$DIST/orion_new.exe" "$ORION"
-    rm -f "$DIST/orion_stage1.ll" "$DIST/orion_stage2.ll" "$DIST/orion_new.exe"
-    echo "==> SUCCESS: orion.exe rebuilt, self-hosted, fixpoint reached"
+# The compiler that is here already, when it writes itself: nothing to link or compare.
+made_of() { bash "$ROOT/tools/made_of.sh" "$1" "$RT"; }
+if [ "$(made_of "$DIST/orion_stage1.ll")" = "$(cat "$DIST/orion.made" 2>/dev/null)" ]; then
+    rm -f "$DIST/orion_stage1.ll"
+    echo "==> SUCCESS: orion.exe is what this source makes, nothing to rebuild"
     exit 0
 fi
 
-# stage1 != stage2 is EXPECTED after an intentional codegen change: the old
-# compiler renders the (new) bundle differently than the new compiler does.
-# The new compiler must still be STABLE - compiling itself reproducibly. So
-# iterate once more: build from stage2 and check stage2 == stage3.
-echo "==> stage1 != stage2 (codegen changed) - iterating to confirm the new compiler is stable"
-link_stage "$DIST/orion_stage2.ll" "$DIST/orion_new2.exe"
-"$DIST/orion_new2.exe" "$BUNDLE" "$DIST/orion_stage3.ll"
-
-if diff -q "$DIST/orion_stage2.ll" "$DIST/orion_stage3.ll" >/dev/null; then
-    cp "$DIST/orion_new2.exe" "$ORION"
-    rm -f "$DIST/orion_stage1.ll" "$DIST/orion_stage2.ll" "$DIST/orion_stage3.ll" "$DIST/orion_new.exe" "$DIST/orion_new2.exe"
-    echo "==> SUCCESS: converged after codegen change (stage2 == stage3), orion.exe rebuilt"
-else
-    echo "==> FAILED: still diverging (stage2 != stage3) - non-deterministic compile, orion.exe NOT replaced"
-    exit 1
-fi
+# The old compiler may write the new source otherwise than the new one does: what is
+# wanted is a compiler that writes itself. One round when only its text changed, two when
+# what it emits did.
+was=1
+for now in 2 3; do
+    echo "==> stage $now: the compiler of stage $was compiles the bundle"
+    link_stage "$DIST/orion_stage$was.ll" "$DIST/orion_draft.exe" -O0
+    "$DIST/orion_draft.exe" "$BUNDLE" "$DIST/orion_stage$now.ll"
+    if cmp -s "$DIST/orion_stage$was.ll" "$DIST/orion_stage$now.ll"; then
+        echo "==> it writes itself: linking it with $OPT"
+        link_stage "$DIST/orion_stage$now.ll" "$DIST/orion_new.exe"
+        "$DIST/orion_new.exe" "$BUNDLE" "$DIST/orion_stage$was.ll" > /dev/null
+        cmp "$DIST/orion_stage$was.ll" "$DIST/orion_stage$now.ll" || { echo "==> FAILED: $OPT changes what the compiler writes, orion.exe NOT replaced"; exit 1; }
+        mv -f "$DIST/orion_new.exe" "$ORION"
+        made_of "$DIST/orion_stage$now.ll" > "$DIST/orion.made"
+        rm -f "$DIST"/orion_stage[123].ll "$DIST/orion_draft.exe"
+        echo "==> SUCCESS: orion.exe rebuilt, self-hosted, fixpoint reached at stage $now"
+        exit 0
+    fi
+    was=$now
+done
+echo "==> FAILED: still diverging (stage2 != stage3) - non-deterministic compile, orion.exe NOT replaced"
+exit 1
