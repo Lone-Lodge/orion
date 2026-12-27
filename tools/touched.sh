@@ -31,7 +31,7 @@ all=""
 orbs="$(printf '%s\n' $files | sed -n -E 's#^(orbs|kits)/([^/]+)/.*#\2#p' | sort -u)"
 for orb in $orbs; do
     echo "orb $orb"
-    case "$orb" in orion_lsp|orion_fmt|orion_map|orion_names) ;; orion_*|core|iter|assert) all=yes ;; esac
+    case "$orb" in orion_lsp|orion_fmt|orion_map|orion_names|orion_split) ;; orion_*|core|iter|assert) all=yes ;; esac
 done
 case "$files" in *runtime/*|*tools/orion_driver.or*|*tools/bundle_orbs.sh*) all=yes ;; esac
 [ -z "$all" ] || echo compiler
