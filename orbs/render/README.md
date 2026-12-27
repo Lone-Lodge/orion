@@ -67,6 +67,9 @@ define main():
   is the number of lists that costs, not how much there is in them. `as_kind(mixed, n, copy)`
   is the items for a thing that looks as mesh `n`. 44 is how many triangles a piece has: a
   larger mesh becomes several items, a smaller one is filled up.
+  `mixed_over(mixed, meshes, 44)` lays other meshes in its place while the game goes on.
+- **`Copies{..list, stays: true}`** says that items come and go in a list and none of them moves, as in a world one walks
+  through. Then what comes is drawn into the shadows that are kept, and the rest is not taken for moving.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
 - **`near_and_far(near, far, 80)`** is the same for two lists with their own items, as when a
