@@ -178,11 +178,41 @@ define wide(byte: u8) -> number: to_whole(byte as number)
 # A picture row by row from the top, each pixel as 0xAABBGGRR, as `picture` in `gpu` takes it.
 public type Image: width: number, height: number, pixels: list of u32
 
+# Check the complete chunk framing before trusting any dimensions or payload.
+# The CRC covers the chunk type and body, including IHDR and IEND.
+define png_framing(bytes: text) -> text:
+    size = bytes_count(bytes)
+    if size < 33 or text_of(bytes_part(bytes, 0, 8)) is not text_of([137, 80, 78, 71, 13, 10, 26, 10]):
+        return "this is not a .png file"
+    if word_at(bytes, 8) is not 13 or word_at(bytes, 12) is not 1229472850:
+        return "this .png file has no valid IHDR at byte 8"
+    edit at = 8
+    edit data = false
+    loop:
+        if at + 12 > size: return "this .png file is cut short at byte {at}"
+        count = word_at(bytes, at)
+        if count > size - at - 12: return "this .png chunk is cut short at byte {at}"
+        name = word_at(bytes, at + 4)
+        body_end = at + 8 + count
+        chunk_bytes = text_of(bytes_part(bytes, at + 4, body_end))
+        if crc_of(chunk_bytes) is not word_at(bytes, body_end):
+            return "this .png chunk has a wrong CRC at byte {at}"
+        if byte_at(bytes, at + 4) & 32 is 0 and not has([1229472850, 1347179589, 1229209940, 1229278788], name):
+            return "this .png has an unknown critical chunk at byte {at}"
+        if name is 1229472850 and at is not 8: return "this .png repeats IHDR at byte {at}"
+        if name is 1229209940: data = true
+        if name is 1229278788:
+            if count is not 0 or not data or body_end + 4 is not size: return "this .png has an invalid IEND at byte {at}"
+            return ""
+        at = body_end + 4
+    ""
+
 # The picture in the bytes of a .png file, of any kind but the interlaced.
 public define read_png(bytes: text) -> result Image:
     example err_msg(read_png("GIF89a")) is "this is not a .png file"
+    framing = png_framing(bytes)
+    if framing is not "": return error(framing)
     size = bytes_count(bytes)
-    if size < 33 or byte_at(bytes, 0) is not 137 or word_at(bytes, 12) is not 1229472850: return error("this is not a .png file")
     width = word_at(bytes, 16)
     height = word_at(bytes, 20)
     deep = byte_at(bytes, 24)
@@ -465,4 +495,20 @@ define test_a_picture_comes_back():
             require image.width is 40 and image.height is 30 and image.pixels is pixels
         error(_why) then:
             require false
-    require err_msg(read_png(text_of(part(bytes_of(bytes), 0, bytes_count(bytes) // 2)))) is "this .png file is broken"
+    require err_msg(read_png(text_of(part(bytes_of(bytes), 0, bytes_count(bytes) // 2)))) is "this .png chunk is cut short at byte 33"
+
+define test_png_chunks_are_checked():
+    image = png_of(1, 1, [255])
+    edit changed = bytes_of(image)
+    changed[29] = (changed[29] + 1) % 256
+    choose read_png(text_of(changed)):
+        ok(_image) then
+            require false
+        error(why) then
+            require contains(why, "CRC at byte 8")
+    choose read_png(text_of(bytes_part(image, 0, bytes_count(image) - 1))):
+        ok(_image) then
+            require false
+        error(why) then
+            require contains(why, "byte")
+
