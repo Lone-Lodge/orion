@@ -26,6 +26,10 @@ const GAMES = {
   apples_middle: [['set_effort', 1n]],
   apples_full: [['set_effort', 2n]],
   showcase: [],
+  // Ten thousand things in a scene, half of them moving, the same in a list by hand, and a walk through a scene in pieces.
+  things: [['set_way', 0n]],
+  things_hand: [['set_way', 1n]],
+  things_walk: [['set_way', 2n]],
   // One thing at a time, as many as a good telephone should manage: number of the thing, how many.
   stress_stones: [['hold', 1n, 16000n]],
   stress_blocks: [['hold', 2n, 4000n]],
@@ -44,6 +48,8 @@ const COUNTS = {
   draws: 'drawings', triangles: 'triangles that nothing culls', runs: 'computations', turns: 'turns of computing',
   passes: 'pictures drawn on', bytes: 'bytes sent to the card',
 };
+// What `engine` draws is as few drawings as a list written by hand, but for one or two.
+const ALIKE = { things: 'things_hand' };
 // Less than this more of something is never what makes a game lag.
 const SMALL = { draws: 8, triangles: 20000, runs: 8, turns: 20000, passes: 5, bytes: 20000 };
 
@@ -233,12 +239,14 @@ async function games(folder, given, writes) {
   const names = given.flatMap((game) => Object.keys(GAMES).filter((name) => name === game || name.startsWith(`${game}_`)));
   const saved = readSaved(), stick = yardstick();
   let wrong = 0, better = 0;
+  const drawn = {};
   for (const name of names) {
     const game = name.split('_')[0];
     // A scene is drawn as fine however late the card is.
-    for (const hz of game === 'stress' ? [60] : RATES) {
+    for (const hz of game === 'stress' || game === 'things' ? [60] : RATES) {
       const found = await measure(path.join(folder, game, `${game}.wasm`), GAMES[name], hz);
       const { counts } = found;
+      drawn[name] = counts.draws;
       console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  memory ${short(found.memory)} MB  program ${found.ms.toFixed(1)} ms`);
       if (writes) {
         const now = saved[`${name} ${hz}`] = {};
@@ -254,6 +262,10 @@ async function games(folder, given, writes) {
         if (line.startsWith('better')) better++;
       }
     }
+  }
+  for (const [name, hand] of Object.entries(ALIKE)) if (drawn[name] > drawn[hand] + 2) {
+    console.log(`  FAIL ${name}: ${short(drawn[name])} drawings a picture, and the same by hand is ${short(drawn[hand])}`);
+    wrong++;
   }
   const how = 'bash tools/speed_test.sh --write';
   if (writes) {
