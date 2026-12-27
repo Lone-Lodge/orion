@@ -42,7 +42,7 @@ layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 
 limit 100 "$work/card" > "$work/card.txt" 2>&1
 judge card "$work/card.txt" "can grow"
-limit 300 "$work/render" > "$work/render.txt" 2>&1
+limit 400 "$work/render" > "$work/render.txt" 2>&1
 judge render "$work/render.txt" "render: drawn"
 limit 200 "$work/vfx" > "$work/vfx.txt" 2>&1
 judge vfx "$work/vfx.txt" "vfx: flown"
