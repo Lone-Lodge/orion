@@ -1,0 +1,242 @@
+# garden - plants of the orb `flora` as things in a scene, that grow on another core and are drawn with the rest.
+#
+#   Garden  new_garden  growing  with_plant  with_style  size_of  is_grown  empty_garden
+#   text_of_plant  text_of_style  patch_of
+#
+# A thing in a .scene has `plant = (kind: "oak", style: "glade")`. See README.md.
+
+use config
+use engine
+use flora
+use math
+use option (unwrap_or)
+use render (Copies, Copy)
+use scene
+use soon (Later, there, unmade)
+use world
+
+# The plants of a scene on the card. `plants` and `styles` are the game's own, as text by name. `beds` has one for each
+# plant that is unlike the others.
+public type Garden: plants: table of text, styles: table of text, beds: table of Plot, seen: number, looked: number
+
+# Plants that are alike. `spots` is where they stand. `source` and `style` are what they are to be, `asked` what is growing
+# on another core now, and `stands` what one sees meanwhile.
+type Plot: what: Growing, spots: list of Copy, source: text, style: Style, asked: maybe Seedling, later: Later<Planted>, stands: maybe Stand
+type Seedling: source: text, style: Style, seed: number, age: f32
+type Stand: of: Seedling, grove: Grove
+
+# So many pictures go between each time it is seen whether somebody has written in a file.
+look_after = 20
+
+# no example: needs a graphics card - proven by examples/greenhouse
+public define new_garden(plants: table of text = {}, styles: table of text = {}) -> Garden:
+    Garden{plants: plants, styles: styles, beds: {}, seen: -1, looked: 0}
+
+# The text of a kind: the file `<kind>.plant` beside the game, one of its `own`, or one of those that come with `flora`.
+# no example: reads files - proven by test_a_kind_of_ones_own_comes_first
+public define text_of_plant(kind: text, own: table of text = {}) -> text uses files:
+    path = "{kind}.plant"
+    if file_bytes(path) > 0: return file_read(path)
+    if has(own, kind) then own[kind] else plant_text(kind)
+
+# The same for a style, in `<name>.style`.
+# no example: reads files - proven by test_a_kind_of_ones_own_comes_first
+public define text_of_style(name: text, own: table of text = {}) -> text uses files:
+    path = "{name}.style"
+    if file_bytes(path) > 0: return file_read(path)
+    if has(own, name) then own[name] else style_text(name)
+
+# Changes a plant, or gives the garden a new one. Those of its kind stand as they were until the new ones have grown.
+# no example: needs a garden - proven by examples/greenhouse
+public define with_plant(edit g: Garden, kind: text, source: text):
+    g.plants[kind] = source
+    g.looked = 0
+
+# no example: needs a garden - proven by examples/greenhouse
+public define with_style(edit g: Garden, name: text, source: text):
+    g.styles[name] = source
+    g.looked = 0
+
+define key_of(g: Growing) -> text: "{g.kind}|{unwrap_or(g.style, "real")}|{unwrap_or(g.seed, 1)}|{unwrap_or(g.age, 1)}"
+
+# A text that cannot be read is what was there before.
+define style_in(source: text, before: Style) -> Style:
+    choose source as result Style:
+        ok(y) then y
+        error(_why) then before
+
+define grown_one(s: Seedling) -> Planted:
+    choose s.source as result Plant:
+        ok(p) then planted(grown(if length(p.things) > 0 then p else oak(), s.seed, s.age, style: s.style))
+        error(_why) then planted(grown(oak(), s.seed, s.age, style: s.style))
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+# Where all in a patch stand, from its middle and outwards, each a little unlike the others. The first is the one in the
+# middle, as it is said.
+public define patch_of(first: Copy, many: number, within: f32) -> list of Copy:
+    example length(patch_of(Copy{at: vec3(0, 0, 0), turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}, 5, 2)) is 5
+    edit out = [first]
+    step = within / sqrt(max(many, 1))
+    loop i in 1 until many:
+        a = i * 2.3999632
+        far = step * sqrt(i)
+        away = vec3((cos(a) * far + (chance(i, 1) - 0.5) * step) * first.size.x, 0, (sin(a) * far + (chance(i, 2) - 0.5) * step) * first.size.z)
+        tone = 0.88 + 0.24 * chance(i, 3)
+        out = append(out, Copy{at: add(first.at, turn(first.turned, away)), turned: quat_about(vec3(0, 1, 0), chance(i, 4) * 6.2831853),
+            size: scale(first.size, 0.7 + 0.5 * chance(i, 6)), paint: scale(times(first.paint, vec3(0.95 + 0.14 * chance(i, 5), 1, 1)), tone)})
+    out
+
+# Which plants there are, and where each of them stands.
+define plots_of given own (t: Things<own>) -> table of Plot:
+    edit out: table of Plot = {}
+    loop id in things_where(t, (h: Has<own>) -> truth: h.plant is not none and not unwrap_or(h.hidden, false)):
+        h = has_now(t, id)
+        choose h.plant:
+            some(g) then:
+                key = key_of(g)
+                if not has(out, key): out[key] = Plot{what: g, spots: [], source: "", style: real(), asked: none, later: unmade(), stands: none}
+                w = place_in(t, id)
+                edit p = out[key]
+                p.spots = p.spots + patch_of(Copy{at: w.at, turned: w.turned, size: w.size, paint: unwrap_or(h.paint, vec3(1, 1, 1))}, unwrap_or(g.many, 1), unwrap_or(g.within, 1))
+                out[key] = p
+            none then _ = 0
+    out
+
+define place_anew(edit g: Garden, now: table of Plot):
+    edit beds: table of Plot = {}
+    loop key, old in g.beds:
+        if not has(now, key):
+            forget_stand(old)
+            continue
+        edit p = old
+        if now[key].spots is not old.spots:
+            p.spots = now[key].spots
+            choose p.stands:
+                some(s) then:
+                    edit gone = s.grove
+                    forget_grove(edit gone)
+                    p.stands = some(Stand{..s, grove: grove(gone.plant, p.spots)})
+                none then _ = 0
+        beds[key] = p
+    loop key, fresh in now:
+        if not has(beds, key):
+            beds[key] = fresh
+            g.looked = 0
+    g.beds = beds
+
+# What the texts say now.
+define read_texts(edit g: Garden):
+    loop key in keys(g.beds):
+        edit p = g.beds[key]
+        p.source = text_of_plant(p.what.kind, g.plants)
+        p.style = style_in(text_of_style(unwrap_or(p.what.style, "real"), g.styles), p.style)
+        choose p.stands:
+            some(s) then:
+                if s.of.style is not p.style and same_form(s.of.style, p.style):
+                    edit it = s
+                    it.of.style = p.style
+                    it.grove.plant = repainted(s.grove.plant, p.style)
+                    p.stands = some(it)
+            none then _ = 0
+        g.beds[key] = p
+
+define wants_to_grow(p: Plot) -> truth:
+    choose p.stands:
+        some(s) then s.of.source is not p.source or not same_form(s.of.style, p.style)
+        none then true
+
+# All plants of the scene, for `also` in `show_things`. One kind grows at a time.
+# no example: needs a graphics card - proven by examples/greenhouse
+public define growing given own (edit g: Garden, t: Things<own>, eye: Vec3, wind: Wind, season: Season = Season{turned: 0, bare: 0}) -> list of Copies:
+    if g.seen is not t.changed:
+        g.seen = t.changed
+        place_anew(edit g, plots_of(t))
+    if g.looked is 0: read_texts(edit g)
+    g.looked = (g.looked + 1) % look_after
+    tend(edit g)
+    edit out: list of Copies = []
+    loop key in keys(g.beds):
+        edit p = g.beds[key]
+        choose p.stands:
+            some(s) then:
+                edit it = s
+                out = out + standing(edit it.grove, eye, wind, season: season)
+                p.stands = some(it)
+                g.beds[key] = p
+            none then _ = 0
+    out
+
+# Goes on with the one that is growing, or begins with the next.
+define tend(edit g: Garden):
+    edit next = ""
+    loop key, p in g.beds:
+        if p.asked is not none:
+            next = key
+            break
+        if next is "" and wants_to_grow(p): next = key
+    if next is "": return
+    edit p = g.beds[next]
+    of = unwrap_or(p.asked, Seedling{source: p.source, style: p.style, seed: unwrap_or(p.what.seed, 1), age: unwrap_or(p.what.age, 1)})
+    choose there(edit p.later, grown_one, of):
+        some(plant) then:
+            forget_stand(p)
+            p.stands = some(Stand{of: of, grove: grove(plant, p.spots)})
+            p.asked = none
+            p.later = unmade()
+            # Its colours may have been changed since it was begun.
+            g.looked = 0
+        none then:
+            p.asked = some(of)
+    g.beds[next] = p
+
+# If all stand there as they are to be, for one who takes a picture.
+# no example: needs a graphics card - proven by examples/greenhouse
+public define is_grown(g: Garden) -> truth: g.seen >= 0 and not any(keys(g.beds), (key: text) -> truth: g.beds[key].asked is not none or wants_to_grow(g.beds[key]))
+
+# How high and how wide the plants of a kind are as they stand now, or nothing when none has grown.
+# no example: needs a graphics card - proven by examples/greenhouse
+public define size_of(g: Garden, kind: text) -> Vec2:
+    loop _key, p in g.beds:
+        choose p.stands:
+            some(s) then:
+                if p.what.kind is kind: return vec2(s.grove.plant.wide, s.grove.plant.grown.high)
+            none then _ = 0
+    vec2(0, 0)
+
+define forget_stand(p: Plot):
+    choose p.stands:
+        some(s) then:
+            edit gone = s.grove
+            forget_grove(edit gone)
+            forget_planted(gone.plant)
+        none then _ = 0
+
+# Gives back all that it has on the card.
+# no example: needs a graphics card - proven by examples/greenhouse
+public define empty_garden(edit g: Garden):
+    loop _key, p in g.beds: forget_stand(p)
+    g = new_garden(g.plants, g.styles)
+
+# --- Tests ---
+
+define test_plants_that_are_alike_share_one():
+    edit t: Things<truth> = new_things()
+    choose "thing a:\n    at = (1, 0, 2)\n    plant = (kind: \"oak\", style: \"glade\")\nthing b:\n    at = (5, 0, 2)\n    plant = (kind: \"oak\", style: \"glade\")\nthing c:\n    plant = (kind: \"daisy\", many: 30, within: 2)\nthing d:\n    form = ball(1)\n" as result Scene<Has<truth> >:
+        ok(s) then stand_things(edit t, s)
+        error(why) then:
+            require why is ""
+    p = plots_of(t)
+    require length(p) is 2
+    require p["oak|glade|1|1"].spots[1].at is vec3(5, 0, 2)
+    meadow = p["daisy|real|1|1"].spots
+    require length(meadow) is 30
+    loop m in meadow: require magnitude(m.at) < 2.4 and m.at.y is 0
+
+define test_a_kind_of_ones_own_comes_first():
+    require text_of_plant("oak", {"oak": "thing stem"}) is "thing stem"
+    require text_of_plant("oak") is plant_text("oak") and text_of_style("glade") is style_text("glade")
+    require text_of_style("mine", {"mine": "crown = 1"}) is "crown = 1"
