@@ -18,8 +18,10 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 base="${1:-origin/dev}"
 from="$(git merge-base "$base" HEAD)" || { echo "touched.sh: $base is not known here, git fetch origin dev" >&2; exit 1; }
-work="$ROOT/dist/.touched"
-rm -rf "$work"; mkdir -p "$work/was"
+mkdir -p "$ROOT/dist"
+work="$(mktemp -d "$ROOT/dist/.touched.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/was"
 files="$( { git diff --name-only --no-renames "$from"; git ls-files --others --exclude-standard; } | sort -u)"
 printf '%s\n' $files | sed 's/^/file /'
 
@@ -63,4 +65,3 @@ cat "$work/there" "$work"/made.* | tr -d '\r' | awk -v all="$all" -v orbs="$(ech
         for (file in reached) if (file in there) print ((file in inside) ? "within " : "reached ") file
     }
 ' | sort
-rm -rf "$work"

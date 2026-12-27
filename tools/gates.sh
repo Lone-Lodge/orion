@@ -96,11 +96,13 @@ wanted() {
 # named here weighs 15. A wrong weight makes a share slow, and nothing is ever left out.
 weight() {
     case "$1" in
-        reached:*) echo 60 ;; example_check|orb_test) [ -n "$touched" ] && echo 40 || echo 250 ;;
+        reached:*) echo $((10 + $(echo $REACHED | wc -w))) ;;
+        example_check|orb_test) [ -n "$touched" ] && echo 40 || echo 250 ;;
         wasm_conformance:*) echo 250 ;; value_check) echo 180 ;;
         speed_test) echo 120 ;; test) echo 100 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
-        screen_test) [ "$(uname -s)" = Linux ] && echo 450 || echo 120 ;;
+        screen_test) [ -n "${SCREENS:-}" ] && echo 60 && return
+            [ "$(uname -s)" = Linux ] && echo 450 || echo 120 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 200 || echo 60 ;;
         bridge_test|memory_test) echo 45 ;; first_game_test|orb_shapes|negative_test|combo_test|lsp_test|wire_test) echo 30 ;;

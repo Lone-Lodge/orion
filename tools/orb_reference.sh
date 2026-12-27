@@ -5,8 +5,8 @@
 # who wants to build something has to read the source to learn what `net` or
 # `json` exports. This turns every `pub fn` and type in orbs/ into one
 # reference page, generated from the code itself, so it can never drift the
-# way hand-written API docs do. docs_check.sh regenerates it and fails if the
-# committed page is stale, the same promise the guide's samples get.
+# way hand-written API docs do. It is made where the site is
+# published and is not committed; docs_check.sh proves that it can be made.
 #
 #   bash tools/orb_reference.sh            # writes docs/reference.html
 #   bash tools/orb_reference.sh --stdout   # prints to stdout (for the check)
