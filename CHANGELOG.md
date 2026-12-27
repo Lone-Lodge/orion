@@ -15,6 +15,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   in turns with a table at the end. `orbit ask dial wind 5` does the same from a terminal.
 - **A page tells how fast it goes by itself** - an artifact that has a database gets the meter's numbers there, answers what is
   asked in it, also with a picture, and keeps what the page adds with `orionMeter.send`. Nothing is sent anywhere else.
+- **A game that says nothing gets what suits the device** - `new_render()` draws less light where the card is late, and tries
+  more of it again when it keeps up. `Render.goal` is how many pictures a second it holds, 60 unless a game says another, and
+  `drawn_as` says how it is drawn now.
+- **`noise_in`** - noise for a look that is looked up in a picture and not worked out for each pixel. All that `mini` paints
+  uses it.
 - **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.
 - **`engine` draws what stands in a scene** - forms, materials, glass, skin, words and light are written in the `.scene`, and
   the game needs no drawing of its own.
