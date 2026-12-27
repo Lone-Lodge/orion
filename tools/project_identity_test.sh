@@ -11,10 +11,26 @@ sed -i '/^title =/d' Orbit.toml
 printf '\n[native]\ntitle = "NOT_FOR_DISTRIBUTION"\n' >> Orbit.toml
 cat > probe.or <<'ORION'
 define main():
-    print_line(embed "build/orbit.title")
+    print_line(embed  "build/orbit.title")
 ORION
 "$orbit" run probe.or | grep -Fx ferry
 sed -i '/^name =/a title = "Harbour Lights"' Orbit.toml
+"$orbit" run probe.or | grep -Fx 'Harbour Lights'
+cat > defaults_probe.or <<'ORION'
+define main():
+    print_line(embed    "build/orbit.game.config")
+ORION
+printf '# one\n' > game.config
+"$orbit" run defaults_probe.or | grep -Fx '# one'
+printf '# two\n' > game.config
+"$orbit" run defaults_probe.or | grep -Fx '# two'
+mkdir ../standalone
+(
+    cd ../standalone
+    printf 'define main(): print_line("standalone")\n' > plain.or
+    "$orbit" run plain.or | grep -Fx standalone
+    test ! -e build/orbit.title
+)
 if grep -q 'title: "ferry"' ferry.or; then
     echo 'the generated game hard-codes its caption' >&2
     exit 1
