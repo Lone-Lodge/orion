@@ -21,7 +21,9 @@ use shape
 public type Piece: at: Vec3, reach: f32, made_at: Vec3, made_reach: f32, left_at: Vec3, left_reach: f32, made_off: f32, left_off: f32, count: u32, level: u32
 
 # `faces` holds 128 for each piece; the last ones of a piece that has fewer are only a point.
-public type Detail: corners: list of Corner, faces: list of Face, pieces: list of Piece
+# `slides` is where each corner is when what comes instead of its piece takes over, so that one form glides into
+# the next and nobody sees it change. It may be shorter than `corners`: the rest stay where they are.
+public type Detail: corners: list of Corner, faces: list of Face, pieces: list of Piece, slides: list of Vec3
 
 public in_a_piece = 128
 
@@ -39,6 +41,13 @@ public define is_fine_for(at: Vec3, reach: f32, off: f32, eye: Vec3, least: f32)
     example is_fine_for(vec3(0, 0, 0), 1, 0.01, vec3(0, 0, 9), 0.001) is false
     off <= least * max(distance(at, eye) - reach, 0)
 
+# How much of the way a piece has gone from its own form to the one that comes instead of it, when one can see
+# what is `seen` off there: 0 when it takes over itself and 1 when it is taken over.
+public define gone_of(made_off: f32, left_off: f32, seen: f32) -> f32:
+    example gone_of(1, 3, 2) is 0.5
+    example gone_of(0, 2, 5) is 1
+    if left_off >= never then 0 else clamp((seen - made_off) / max(left_off - made_off, 0.0000000001), 0, 1)
+
 # The pieces that together are the whole model seen from `eye`, as a graphics card would
 # choose them: fine enough themselves, but what comes instead is not.
 public define pieces_for(d: Detail, eye: Vec3, least: f32) -> list of number:
@@ -49,8 +58,9 @@ public define pieces_for(d: Detail, eye: Vec3, least: f32) -> list of number:
 # can see, `for_afar(d, 0.06)` is for what is 60 metres away and more.
 public define for_afar(d: Detail, off: f32) -> Detail:
     example length(for_afar(in_pieces(box_mesh(vec3(1, 1, 1))), 1).pieces) is 1
-    edit out = Detail{corners: [], faces: [], pieces: []}
+    edit out = Detail{corners: [], faces: [], pieces: [], slides: []}
     edit new_of: list of i32 = loop _c in d.corners: collect -1 as i32
+    slid = length(d.slides)
     loop i, p in d.pieces where p.left_off > off:
         out.pieces = append(out.pieces, Piece{..p, made_off: if p.made_off <= off then 0 else p.made_off})
         loop f in i * in_a_piece until (i + 1) * in_a_piece:
@@ -59,6 +69,7 @@ public define for_afar(d: Detail, off: f32) -> Detail:
                 if new_of[id] < 0:
                     new_of[id] = length(out.corners) as i32
                     out.corners = append(out.corners, d.corners[id])
+                    if slid > 0: out.slides = append(out.slides, if id < slid then d.slides[id] else d.corners[id].at)
             out.faces = append(out.faces, Face{a: new_of[t.a] as u32, b: new_of[t.b] as u32, c: new_of[t.c] as u32})
     out
 
@@ -105,7 +116,7 @@ public define in_bundles(d: Detail) -> Detail:
     edit faces: list of Face = []
     loop n in order:
         loop f in n * in_a_piece until n * in_a_piece + in_a_piece: faces = append(faces, d.faces[f])
-    Detail{corners: d.corners, faces: faces, pieces: loop n in order: collect d.pieces[n]}
+    Detail{corners: d.corners, faces: faces, pieces: (loop n in order: collect d.pieces[n]), slides: d.slides}
 
 # --- Cutting ---
 
@@ -752,7 +763,7 @@ define add_pieces(edit d: Detail, faces: list of Face, made: maybe Ball, off: f3
 # there is: do it once and keep the answer.
 public define in_pieces(m: Mesh) -> Detail:
     example length(in_pieces(box_mesh(vec3(1, 1, 1))).pieces) is 1
-    edit d = Detail{corners: m.corners, faces: [], pieces: []}
+    edit d = Detail{corners: m.corners, faces: [], pieces: [], slides: []}
     if length(m.faces) is 0: return d
     edit place = places_of(m.corners)
     add_pieces(edit d, m.faces, none, 0, 0)
@@ -843,8 +854,9 @@ public define halved(m: Mesh, bends: list of Bend) -> Halved:
 # `kite` is where the four corners and `kite_face` where the two triangles are that it has from some way off.
 type Leaf: at: Vec3, reach: f32, area: f32, corner: number, corners: number, face: number, faces: number, kite: number, kite_face: number
 
-# A leaf as it is drawn: so many times as large, with its middle there.
-type Grown: leaf: number, at: Vec3, grows: f32
+# A leaf as it is drawn: so many times as large, with its middle there. Its `corners` begin at `first`, and are those
+# of its `kite` or its own.
+type Grown: leaf: number, at: Vec3, grows: f32, first: number, corners: number, kite: truth
 
 # What is changed at once.
 type Bough: leaves: list of Grown, pieces: list of number, ball: Ball, off: f32
@@ -916,8 +928,8 @@ public define crown_in_pieces(m: Mesh) -> Detail:
                 corners = append(corners, c)
             faces = append(faces, Face{a: 0, b: 1, c: 2})
             faces = append(faces, Face{a: 0, b: 2, c: 3})
-        loose = append(loose, Grown{leaf: n, at: at, grows: 1})
-    edit d = if length(solid) > 0 then in_pieces(only(m.corners, solid)) else Detail{corners: [], faces: [], pieces: []}
+        loose = append(loose, Grown{leaf: n, at: at, grows: 1, first: 0, corners: 0, kite: false})
+    edit d = if length(solid) > 0 then in_pieces(only(m.corners, solid)) else Detail{corners: [], faces: [], pieces: [], slides: []}
     # Twigs by themselves and needles by themselves: a needle is never as large as a twig.
     edit least: f32 = 0
     loop:
@@ -1058,7 +1070,7 @@ define simpler(edit d: Detail, those: list of Bough, all: list of Leaf, corners:
             # The larger one stays.
             stays = if a_area >= b_area then a else b
             whole = a_area + b_area
-            g = Grown{leaf: stays.leaf, at: add(scale(a.at, a_area / whole), scale(b.at, b_area / whole)), grows: sqrt(whole / all[stays.leaf].area)}
+            g = Grown{leaf: stays.leaf, at: add(scale(a.at, a_area / whole), scale(b.at, b_area / whole)), grows: sqrt(whole / all[stays.leaf].area), first: 0, corners: 0, kite: false}
             its = append(its, g)
             # Nobody can follow one leaf among the others, only see how large they are, and a needle is thin.
             worst = max(worst, min(all[g.leaf].reach, sqrt(all[g.leaf].area)) * g.grows * 0.18)
@@ -1066,7 +1078,27 @@ define simpler(edit d: Detail, those: list of Bough, all: list of Leaf, corners:
     ball = ball_round(loop b in those: collect b.ball)
     loop b in those:
         loop i in b.pieces: d.pieces[i] = Piece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
-    drawn_bough(edit d, its, all, corners, laid, faces, some(ball), off, level, form)
+    now = drawn_bough(edit d, its, all, corners, laid, faces, some(ball), off, level, form)
+    loop i, was in joined:
+        new = now.leaves[if form is fewer_of_them then i // 2 else i]
+        slide(edit d, was, new)
+    now
+
+# Tells the corners of a leaf where they go: to those of the leaf that comes instead, or all to the middle of it
+# when that has the form of another one.
+define slide(edit d: Detail, was: Grown, new: Grown):
+    loop k in 0 until was.corners:
+        d.slides[was.first + k] = if was.leaf is not new.leaf then new.at else if was.corners is new.corners and was.kite is new.kite then d.corners[new.first + k].at else if was.kite then in_one(d, new, k) else nearest_in(d, new, d.corners[was.first + k].at)
+
+# Where corner `k` of a kite is in the triangle that comes instead: its far end lies on the edge between the others.
+define in_one(d: Detail, new: Grown, k: number) -> Vec3:
+    if k is 2 then scale(add(d.corners[new.first + 1].at, d.corners[new.first + 2].at), 0.5) else d.corners[new.first + min(k, 2)].at
+
+define nearest_in(d: Detail, new: Grown, p: Vec3) -> Vec3:
+    edit best = d.corners[new.first].at
+    loop k in new.first until new.first + new.corners:
+        if distance(d.corners[k].at, p) < distance(best, p): best = d.corners[k].at
+    best
 
 # A kite as one triangle, as long, as wide and as large, round its middle and `grows` times that. What is
 # long and thin gets thicker before it gets longer, or twigs far off would be beams.
@@ -1086,20 +1118,25 @@ define one_of(corners: list of Corner, laid: list of i32, at: number, grows: f32
 
 define drawn_bough(edit d: Detail, its: list of Grown, all: list of Leaf, corners: list of Corner, laid: list of i32, faces: list of Face, made: maybe Ball, off: f32, level: number, form: number) -> Bough:
     start = length(d.faces)
+    edit drawn: list of Grown = []
     loop g in its:
         leaf = all[g.leaf]
         first = length(d.corners)
         if form >= as_one and leaf.faces > 1:
             loop c in one_of(corners, laid, leaf.kite, g.grows): d.corners = append(d.corners, Corner{..c, at: add(g.at, c.at)})
             d.faces = append(d.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32})
+            drawn = append(drawn, Grown{..g, first: first, corners: 3, kite: false})
             continue
         l = if form is as_it_is or leaf.faces < 3 then leaf else Leaf{..leaf, corner: leaf.kite, corners: 4, face: leaf.kite_face, faces: 2}
         loop i in l.corner until l.corner + l.corners:
             c = corners[laid[i]]
             d.corners = append(d.corners, if level is 0 then c else Corner{..c, at: add(g.at, scale(sub(c.at, l.at), g.grows))})
+        drawn = append(drawn, Grown{..g, first: first, corners: l.corners, kite: l.face is not leaf.face})
         loop i in l.face until l.face + l.faces:
             f = faces[i]
             d.faces = append(d.faces, Face{a: (f.a + first) as u32, b: (f.b + first) as u32, c: (f.c + first) as u32})
+    # Until something else is made of them they stay where they are.
+    loop k in length(d.slides) until length(d.corners): d.slides = append(d.slides, d.corners[k].at)
     count = length(d.faces) - start
     point = d.faces[start].a
     loop:
@@ -1114,7 +1151,7 @@ define drawn_bough(edit d: Detail, its: list of Grown, all: list of Leaf, corner
         own = ball_of(d.faces, from, min(count - p * in_a_piece, in_a_piece), d.corners)
         pieces = append(pieces, length(d.pieces))
         d.pieces = append(d.pieces, Piece{at: own.at, reach: own.reach, made_at: whole.at, made_reach: whole.reach, left_at: whole.at, left_reach: whole.reach, made_off: off, left_off: never, count: min(count - p * in_a_piece, in_a_piece) as u32, level: level as u32})
-    Bough{leaves: its, pieces: pieces, ball: whole, off: off}
+    Bough{leaves: drawn, pieces: pieces, ball: whole, off: off}
 
 # --- Tests ---
 
@@ -1267,6 +1304,23 @@ define test_a_round_twig_is_no_thicker_far_off():
     loop i, p in d.pieces where p.level is 1:
         loop f in part(d.faces, i * in_a_piece, i * in_a_piece + p.count as number): covered += magnitude(cross(sub(d.corners[f.b].at, d.corners[f.a].at), sub(d.corners[f.c].at, d.corners[f.a].at))) / 2
     require covered > 300 * 0.02 * 0.8 and covered < 300 * 0.02 * 1.3
+
+# Seen from farther and farther off, each form of a crown ends as the one that comes next begins.
+define test_one_form_glides_into_the_next():
+    d = crown_in_pieces(leaves_of(600, 8, 0.1))
+    require length(d.slides) is length(d.corners)
+    # What all triangles of a level cover, as they are and when they have gone all the way.
+    edit now: list of f32 = loop _l in 0 until 40: collect 0
+    edit then_: list of f32 = loop _l in 0 until 40: collect 0
+    edit highest = 0
+    loop i, p in d.pieces:
+        level: number = p.level
+        highest = max(highest, level)
+        loop f in part(d.faces, i * in_a_piece, i * in_a_piece + p.count as number):
+            now[level] = now[level] + magnitude(cross(sub(d.corners[f.b].at, d.corners[f.a].at), sub(d.corners[f.c].at, d.corners[f.a].at)))
+            then_[level] = then_[level] + magnitude(cross(sub(d.slides[f.b], d.slides[f.a]), sub(d.slides[f.c], d.slides[f.a])))
+    require highest > 3
+    loop l in 0 until highest: require abs(then_[l] - now[l + 1]) < now[l + 1] * 0.02
 
 # A stem among the leaves is still a surface, that is made of fewer triangles and not thinned.
 define test_a_stem_stays_among_the_leaves():
