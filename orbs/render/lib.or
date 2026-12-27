@@ -945,19 +945,20 @@ public define light_round(s: Surface, air: Air, open: Picture) -> Vec4:
     sky_all = around_it(s.facing, air)
     # Nobody looks for corners, so all of the sky is there.
     if open.width < 2: return vec4(sky_all.x, sky_all.y, sky_all.z, 1)
-    x = (s.across.x / s.across.z * 0.5 + 0.5) * open.width - 0.5
-    y = (0.5 - s.across.y / s.across.z * 0.5) * open.height - 0.5
-    edit sum = vec3(0, 0, 0)
-    if air.mist < 0:
-        # A block has one pixel of its own.
-        c = pixel_at(open, to_whole(floor(x + 0.5)), to_whole(floor(y + 0.5)))
-        sum = vec3(c.x, c.y, c.z)
-    else:
-        away = s.across.z
+    u = s.across.x / s.across.z * 0.5 + 0.5
+    v = 0.5 - s.across.y / s.across.z * 0.5
+    x = u * open.width - 0.5
+    y = v * open.height - 0.5
+    # A block has one pixel of its own.
+    edit all = if air.mist < 0 then pixel_at(open, to_whole(floor(x + 0.5)), to_whole(floor(y + 0.5))) else colour_at(open, u, v)
+    away = s.across.z
+    # Away from edges all four lie on the surface, and then the mean of them is as far away as it is.
+    if air.mist >= 0 and (abs(abs(all.w) - away) > 0.004 + away * 0.002 or lies_alike(all.w, s.facing) < 1):
         out = sub(s.place, air.eye)
         side = right_of(air.ahead, air.lean)
         top = cross(side, air.ahead)
         flat_on = dot(s.facing, out)
+        edit sum = vec4(0, 0, 0, 0)
         edit weight: f32 = 0
         loop i in 0 until 4:
             a = floor(x) + i % 2
@@ -967,12 +968,24 @@ public define light_round(s: Surface, air: Air, open: Picture) -> Vec4:
             along = add(scale(out, 1 / away), add(scale(side, (a - x) * 2 * air.lens.x / open.width), scale(top, (y - b) * 2 * air.lens.y / open.height)))
             leans = dot(s.facing, along)
             there = if abs(leans) < 0.001 then away else clamp(flat_on / leans, away * 0.9, away * 1.1)
-            off = (c.w - there) / (0.01 + away * 0.008)
-            w = (1 - abs(x - a)) * (1 - abs(y - b)) / (0.001 + off * off)
-            sum = add(sum, scale(vec3(c.x, c.y, c.z), w))
+            off = (abs(c.w) - there) / (0.004 + away * 0.002)
+            w = max(1 - abs(x - a), 0.01) * max(1 - abs(y - b), 0.01) / (0.001 + off * off) * lies_alike(c.w, s.facing)
+            sum = add4(sum, scale4(c, w))
             weight += w
-        sum = scale(sum, 1 / weight)
-    vec4(sum.x, sum.y, sum.z, min((sum.x + sum.y + sum.z) / max(sky_all.x + sky_all.y + sky_all.z, 0.0001), 1))
+        all = scale4(sum, 1 / weight)
+    vec4(all.x, all.y, all.z, min((all.x + all.y + all.z) / max(sky_all.x + sky_all.y + sky_all.z, 0.0001), 1))
+
+# Where a wall meets a roof or a floor the two are as far away, and would lend each other their light. So the fourth number
+# of the pictures of light from round about is below 0 for what lies down.
+define told_lying(x: f32, facing: Vec3) -> f32:
+    example told_lying(3, vec3(0, -1, 0)) is -3 and told_lying(3, vec3(1, 0, 0)) is 3
+    if facing.y * facing.y > 0.5 then 0 - x else x
+
+# Whether what is told to lie down or to stand may be a surface that faces so. What leans as much both ways may be either.
+define lies_alike(told: f32, facing: Vec3) -> f32:
+    example lies_alike(-3, vec3(0, 1, 0)) is 1 and lies_alike(3, vec3(0, 1, 0)) < 0.01 and lies_alike(3, norm(vec3(1, 1, 0))) is 1
+    lies = facing.y * facing.y
+    if lies > 0.3 and lies < 0.7 or (lies > 0.5) is (told < 0) then 1 else 0.001
 
 define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, open: Picture) -> Vec3:
     for_blocks = air.mist < 0
@@ -1578,22 +1591,30 @@ define from_eye(on: Vec2, away: f32, air: Air) -> Vec3:
 define away_at(depths: Picture, on: Vec2, air: Air) -> f32:
     read_deep(pixel_at(depths, to_whole(floor(on.x * depths.width)), to_whole(floor(on.y * depths.height)))) * air.far
 
-define nearer(a: Vec3, b: Vec3, middle: Vec3) -> Vec3:
-    # Of the steps to both sides, the one that stays on the same surface.
-    one = sub(a, middle)
-    other = sub(middle, b)
-    if abs(one.z) < abs(other.z) then one else other
+define is_outside(on: Vec2) -> truth: on.x < 0 or on.y < 0 or on.x >= 1 or on.y >= 1
 
-# The step along the surface from `here` to the pixel that lies `aside`. At the edge of the picture there is only one side
-# to ask: beyond it the last pixel would be said again, and a wall there would seem to lean towards the eye.
+# How far a surface that goes on through the two next pixels on one side would miss `here`. One over how far away a flat
+# surface is goes evenly over the picture. So where a pillar meets a roof it is known which of the two a pixel lies on,
+# though they are as near on both sides. A long step counts a little too, for beside something thin a line may fit by chance.
+define off_line(on: Vec2, aside: Vec2, here: Vec3, air: Air, depths: Picture) -> f32:
+    one = vec2(on.x + aside.x, on.y + aside.y)
+    two = vec2(one.x + aside.x, one.y + aside.y)
+    beside = max(away_at(depths, one, air), 0.001)
+    # Beside the edge of the picture there is no second one, and the length of the step has to do.
+    if is_outside(two): return abs(beside - here.z)
+    missed = abs(2 / beside - 1 / max(away_at(depths, two, air), 0.001) - 1 / max(here.z, 0.001))
+    missed * here.z * here.z + abs(beside - here.z) * 0.25
+
+# The step along the surface from `here` to the pixel that lies `aside`, or from the one on the other side when that is
+# the one on the same surface. At the edge of the picture there is only one side to ask: beyond it the last pixel would
+# be said again, and a wall there would seem to lean towards the eye.
 define steps_beside(on: Vec2, aside: Vec2, here: Vec3, air: Air, depths: Picture) -> Vec3:
+    back = vec2(0 - aside.x, 0 - aside.y)
     a = vec2(on.x + aside.x, on.y + aside.y)
     b = vec2(on.x - aside.x, on.y - aside.y)
-    if is_outside(a): return sub(here, from_eye(b, away_at(depths, b, air), air))
-    there = from_eye(a, away_at(depths, a, air), air)
-    if is_outside(b) then sub(there, here) else nearer(there, from_eye(b, away_at(depths, b, air), air), here)
-
-define is_outside(on: Vec2) -> truth: on.x < 0 or on.y < 0 or on.x >= 1 or on.y >= 1
+    if is_outside(b) or not is_outside(a) and off_line(on, aside, here, air, depths) <= off_line(on, back, here, air, depths):
+        return sub(from_eye(a, away_at(depths, a, air), air), here)
+    sub(here, from_eye(b, away_at(depths, b, air), air))
 
 # Which way what is seen at `on` faces, as `from_eye` has it.
 define facing_there(on: Vec2, here: Vec3, air: Air, depths: Picture) -> Vec3:
@@ -1613,8 +1634,9 @@ define see_open(f: Flat, air: Air, depths: Picture, before: Picture, before_air:
     away = away_at(depths, f.on, air)
     if away > air.far * 0.9: return vec4(0, 0, 0, away)
     near = open_from(f.on, to_whole(floor(f.on.x * depths.width)) % 4, to_whole(floor(f.on.y * depths.height)) % 4, air, depths, before, before_air, 0.9)
-    sky_all = around_it(in_world(facing_there(f.on, from_eye(f.on, away, air), air, depths), air), air)
-    vec4(near.x + sky_all.x * near.w, near.y + sky_all.y * near.w, near.z + sky_all.z * near.w, away)
+    facing = in_world(facing_there(f.on, from_eye(f.on, away, air), air, depths), air)
+    sky_all = around_it(facing, air)
+    vec4(near.x + sky_all.x * near.w, near.y + sky_all.y * near.w, near.z + sky_all.z * near.w, told_lying(away, facing))
 
 # What a corner hides that is finer than a block, in metres. The rays know what the larger things hide, and counted
 # twice every corner would be black.
@@ -2223,13 +2245,13 @@ define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air
     # The side the eye is on has nothing between, or the place would not be seen.
     back = norm(sub(air.eye, place))
     seen_from = vec3(clamp(back.x * 5, -1, 1), clamp(back.y * 5, -1, 1), clamp(back.z * 5, -1, 1))
-    if within <= 0: return vec4(alone.x, alone.y, alone.z, near.w)
+    if within <= 0: return vec4(alone.x, alone.y, alone.z, told_lying(near.w, facing))
     # Where the small ones end both are asked, so that nobody sees where that is.
     edit all = vec3(0, 0, 0)
     if close > 0 or wide <= 0: all = light_at(place, facing, seen_from, air, points, spreads, 0)
     if close < 1 and wide > 0: all = mix(light_at(place, facing, seen_from, air, points, spreads, 1), all, close)
     c = mix(alone, scale(all, near.w), within)
-    vec4(c.x, c.y, c.z, near.w)
+    vec4(c.x, c.y, c.z, told_lying(near.w, facing))
 
 # How much of the light at a place comes from the points, 0 to 1.
 define lit_by_points(place: Vec3, rays: Rays) -> f32:
@@ -2256,7 +2278,7 @@ define where_asked(x: number, y: number, rays: Rays, depths: Picture) -> Vec2:
 # nothing when it stands out from it. By how far away it is alone the foot of a wall would be one with the floor.
 define in_line(here: Vec3, facing: Vec3, there: Vec3) -> f32:
     to = sub(there, here)
-    off = abs(dot(to, facing)) / (0.004 + here.z * 0.003 + magnitude(to) * 0.15)
+    off = abs(dot(to, facing)) / (0.002 + here.z * 0.001 + magnitude(to) * 0.15)
     1 / (1 + off * off * off * off)
 
 define few_place(x: number, y: number, rays: Rays, air: Air, depths: Picture) -> Vec3:
@@ -2272,17 +2294,18 @@ define even_few(f: Flat, air: Air, rough_picture: Picture, depths: Picture, rays
     here = few_place(x, y, rays, air, depths)
     if here.z > air.far * 0.9: return pixel_at(rough_picture, x, y)
     facing = facing_there(on, here, air, depths)
+    own = pixel_at(rough_picture, x, y)
     edit sum = vec4(0, 0, 0, 0)
     edit weight: f32 = 0
     loop i in 0 until 16:
         a = min(max(x + i % 4 - 2, 0), to_whole(rough_picture.width) - 1)
         b = min(max(y + i // 4 - 2, 0), to_whole(rough_picture.height) - 1)
-        w = in_line(here, facing, few_place(a, b, rays, air, depths))
-        sum = add4(sum, scale4(pixel_at(rough_picture, a, b), w))
+        c = pixel_at(rough_picture, a, b)
+        w = in_line(here, facing, few_place(a, b, rays, air, depths)) * (if (c.w < 0) is (own.w < 0) then 1 else 0)
+        sum = add4(sum, scale4(c, w))
         weight += w
     even = scale4(sum, 1 / weight)
-    own = pixel_at(rough_picture, x, y)
-    c = mix(vec3(even.x, even.y, even.z), scale(vec3(own.x, own.y, own.z), even.w / max(own.w, 0.01)), lit_by_points(add(air.eye, in_world(here, air)), rays))
+    c = mix(vec3(even.x, even.y, even.z), scale(vec3(own.x, own.y, own.z), abs(even.w) / max(abs(own.w), 0.01)), lit_by_points(add(air.eye, in_world(here, air)), rays))
     vec4(c.x, c.y, c.z, even.w)
 
 # What the four of the few round about say on every pixel of the half picture, those most that lie on the same surface.
@@ -2290,6 +2313,7 @@ define spread_few(f: Flat, air: Air, few: Picture, depths: Picture, rays: Rays) 
     here = from_eye(f.on, away_at(depths, f.on, air), air)
     if here.z > air.far * 0.9: return vec4(0, 0, 0, here.z)
     facing = facing_there(f.on, here, air, depths)
+    faces = in_world(facing, air)
     first = where_asked(0, 0, rays, depths)
     x = (f.on.x - first.x) * depths.width * 0.5
     y = (f.on.y - first.y) * depths.height * 0.5
@@ -2298,11 +2322,22 @@ define spread_few(f: Flat, air: Air, few: Picture, depths: Picture, rays: Rays) 
     loop i in 0 until 4:
         a = min(max(to_whole(floor(x)) + i % 2, 0), to_whole(few.width) - 1)
         b = min(max(to_whole(floor(y)) + i // 2, 0), to_whole(few.height) - 1)
-        line = in_line(here, facing, few_place(a, b, rays, air, depths))
+        c = pixel_at(few, a, b)
+        line = in_line(here, facing, few_place(a, b, rays, air, depths)) * lies_alike(c.w, faces)
         w = max(1.05 - abs(x - a), 0.05) * max(1.05 - abs(y - b), 0.05) * (line * line + 0.00001)
-        sum = add4(sum, scale4(pixel_at(few, a, b), w))
+        sum = add4(sum, scale4(c, w))
         weight += w
-    vec4(sum.x / weight, sum.y / weight, sum.z / weight, here.z)
+    # None of the four lies on this surface, as under the edge of a roof: then those farther off are asked too.
+    if weight < 0.05:
+        loop i in 0 until 36:
+            a = min(max(to_whole(floor(x)) + i % 6 - 2, 0), to_whole(few.width) - 1)
+            b = min(max(to_whole(floor(y)) + i // 6 - 2, 0), to_whole(few.height) - 1)
+            c = pixel_at(few, a, b)
+            line = in_line(here, facing, few_place(a, b, rays, air, depths)) * lies_alike(c.w, faces)
+            w = line * line / (1 + (x - a) * (x - a) + (y - b) * (y - b))
+            sum = add4(sum, scale4(c, w))
+            weight += w
+    vec4(sum.x / weight, sum.y / weight, sum.z / weight, told_lying(here.z, faces))
 
 define mix4(a: Vec4, b: Vec4, part: f32) -> Vec4:
     add4(scale4(a, 1 - part), scale4(b, part))
@@ -6024,6 +6059,14 @@ define test_the_grain_goes_with_the_thing():
     face = Face{a: 0, b: 0, c: 0}
     own = loop x in [0.0, 1.7]: collect stand_by(0, face, copy(vec3(x, 0, 0), vec3(1, 2, 1), vec3(1, 1, 1)), corners, air_of(morning())).own
     require own[0] is own[1]
+
+define test_a_wall_and_a_roof_that_meet_lend_no_light():
+    air = Air{..air_of(morning()), eye: vec3(0, 0, 0), ahead: vec3(0, 0, -1), lean: 0, lens: vec2(1, 1), mist: 0}
+    # As far away all of it, the wall to the left and the roof to the right.
+    open = Picture{width: 2, height: 1, pixels: [vec4(1, 1, 1, 5), vec4(9, 9, 9, -5)]}
+    seen = Surface{at: vec4(0, 0, 0, 5), place: vec3(0, 0, -5), facing: vec3(0, 0, 1), paint: vec3(1, 1, 1), on: vec2(0, 0), own: vec3(0, 0, 0), deep: 0, across: vec3(0, 0, 5), turned: quat_none()}
+    require abs(light_round(seen, air, open).x - 1) < 0.05
+    require abs(light_round(Surface{..seen, facing: vec3(0, -1, 0)}, air, open).x - 9) < 0.05
 
 define test_pictures_are_moved_evenly():
     require spread_out(1, 2) is 0.5 and spread_out(2, 2) is 0.25 and spread_out(3, 2) is 0.75
