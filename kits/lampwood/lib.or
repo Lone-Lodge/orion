@@ -1,0 +1,542 @@
+# lampwood - a painted wood in the plane, with no picture file: trees, grass, mushrooms, crystals, earth and stone,
+# a wanderer with a lamp, fireflies, and the light of every hour.
+#
+#   WoodArt  new_wood_art  wood_kinds  wood_air  night_at
+#   Growth  wood_on  lamp_post  far_wood  far_layers  in_view
+#   Gait  new_gait  gait_on  wanderer
+#   Flies  new_flies  fly_on
+#   luck_of  cloudy
+#
+# `flat` draws it, `shine` lights it, and `tiles` is the ground and who runs there. See README.md.
+
+use flat
+use gpu
+use math
+use physics
+use shader
+use shine
+use tiles
+
+# The pictures: `sheet` for `new_flat`, and the number of each.
+public type WoodArt: sheet: Sheet, earth: number, soil: number, stone: number, spruce: number, tree: number, grass: number, fern: number, cap: number, crystal: number, crate: number, lamp: number, orb: number, link: number, plank: number, cloak: number, hood: number, eyes: number, foot: number, spark: number, star: number, stick: number
+
+# --- Chance, the same on every machine ---
+
+public define luck_of(n: number) -> f32:
+    example luck_of(1) is luck_of(1)
+    a = wrapped((n + 1) * 2654435761) & 4294967295
+    b = wrapped((a >> 16 ^ a) * 73244475) & 4294967295
+    c = wrapped((b >> 16 ^ b) * 73244475) & 4294967295
+    (c >> 8 & 65535) / 65536
+
+define smooth(t: f32) -> f32: t * t * (3 - 2 * t)
+
+# Soft chance in the plane, 0 to 1. With `every` it comes again after so many.
+public define cloudy(x: f32, y: f32, seed: number, every: number = 4096) -> f32:
+    example cloudy(0.5, 0.5, 1) < 1
+    fx = floor(x)
+    fy = floor(y)
+    ix = to_whole(fx) + every * 4096
+    iy = to_whole(fy) + every * 4096
+    a = luck_of(ix % every + iy % every * 7919 + seed * 104729)
+    b = luck_of((ix + 1) % every + iy % every * 7919 + seed * 104729)
+    c = luck_of(ix % every + (iy + 1) % every * 7919 + seed * 104729)
+    d = luck_of((ix + 1) % every + (iy + 1) % every * 7919 + seed * 104729)
+    u = smooth(x - fx)
+    v = smooth(y - fy)
+    (a + (b - a) * u) * (1 - v) + (c + (d - c) * u) * v
+
+define edge(x: f32) -> f32: clamp(x + 0.5, 0, 1)
+
+# --- The pictures, painted once when the game starts ---
+
+define paint(r: f32, g: f32, b: f32, w: f32, glow: f32 = 1) -> Paint:
+    Paint{colour: vec4(r, g, b, clamp(w, 0, 1)), glow: glow}
+
+# Leaves lie as scales over one another: the nearest of nine places, turned its own way. What
+# comes back is where its middle is, how light it is, and how much of it is here.
+define leaf(x: f32, y: f32, many: f32, seed: number) -> Vec4:
+    px = x * many
+    py = y * many
+    edit best = vec4(0, 0, 0, 0)
+    edit top: f32 = -9
+    loop j in 0 until 3:
+        loop i in 0 until 3:
+            cx = floor(px) + i - 1
+            cy = floor(py) + j - 1
+            n = to_whole(cx) * 311 + to_whole(cy) * 7727 + seed
+            mx = cx + luck_of(n)
+            my = cy + luck_of(n + 1)
+            turned = rot2(vec2(px - mx, py - my), luck_of(n + 2) * 6.28)
+            here = edge((1 - magnitude2(vec2(turned.x * 0.95, turned.y * 1.9))) * 5)
+            if here > 0.3 and luck_of(n + 3) > top:
+                top = luck_of(n + 3)
+                best = vec4(mx / many, my / many, 0.55 + luck_of(n + 4) * 0.45 - abs(turned.y) * 0.35, here)
+    best
+
+define spruce(x: f32, y: f32) -> Paint:
+    # Branches in tiers that hang at their ends, and a thin top.
+    off = abs(x - 0.5)
+    tier = (y + off * 0.22) * 14 + cloudy(x * 5, y * 5, 1) * 0.7
+    part_of = tier - floor(tier)
+    wide = pow(clamp(1 - y, 0, 1), 0.85) * 0.4 * (0.5 + 0.5 * (1 - part_of))
+    ragged = (cloudy(x * 70, y * 150, 2) - 0.5) * 0.08 * (1.1 - y)
+    needles = edge((wide + ragged - off) * 110) * edge((y - 0.07) * 60)
+    trunk = edge((0.02 * (1.1 - y) - off) * 200)
+    shade = 0.42 + 0.28 * cloudy(x * 110 + off * 40, y * 46, 4) + 0.12 * cloudy(x * 14, y * 20, 6) + 0.32 * part_of
+    paint(0.2 * shade, 0.36 * shade, 0.27 * shade, max(needles, trunk))
+
+# A leafy tree: a trunk that parts in three, and heaps of leaves with holes between.
+define leafy(x: f32, y: f32) -> Paint:
+    bow = sin(y * 5) * 0.02
+    trunk = edge((0.04 * (1.25 - y) + 0.04 * exp(0 - y * 20) - abs(x - 0.5 - bow)) * 200) * edge((0.75 - y) * 40)
+    left = edge((0.02 - abs(x - (0.5 - (y - 0.36) * 0.66))) * 200) * edge((y - 0.37) * 60) * edge((0.72 - y) * 40)
+    right = edge((0.018 - abs(x - (0.5 + (y - 0.42) * 0.74))) * 200) * edge((y - 0.43) * 60) * edge((0.74 - y) * 40)
+    edit full: f32 = 0
+    edit shade: f32 = 0
+    loop layer in 0 until 2:
+        l = leaf(x, y, 52 - layer * 12, 900 + layer * 77)
+        if l.w > full:
+            c = crown(l.x, l.y)
+            if c.x > 0.08 + layer * 0.12:
+                full = l.w
+                shade = l.z * (0.42 + 0.58 * c.y) * (1 - layer * 0.35)
+    wood = max(trunk, max(left, right))
+    bark = 0.7 + 0.5 * cloudy(x * 90, y * 12, 14)
+    leaves = clamp(full * 1.6, 0, 1)
+    paint(mixed(0.27 * bark, 0.34 * shade, leaves), mixed(0.2 * bark, 0.52 * shade, leaves), mixed(0.16 * bark, 0.22 * shade, leaves), max(wood, leaves))
+
+# How far in among the heaps of leaves a place is, and how high up in its heap.
+define crown(x: f32, y: f32) -> Vec2:
+    edit most: f32 = -1
+    edit light: f32 = 0
+    loop i in 0 until 13:
+        cx = 0.5 + (luck_of(i * 3 + 700) - 0.5) * 0.6
+        cy = 0.67 + (luck_of(i * 3 + 701) - 0.5) * 0.32
+        r = 0.08 + luck_of(i * 3 + 702) * 0.075
+        d = 1 - distance2(vec2(x, y), vec2(cx, cy)) / r
+        if d > most:
+            most = d
+            light = clamp((y - cy) / r * 0.5 + 0.5, 0, 1)
+    vec2(most, light)
+
+define mixed(a: f32, b: f32, share: f32) -> f32: a + (b - a) * share
+
+# Blades from the foot, each on a bow of its own.
+define blades(x: f32, y: f32, many: number, seed: number, spread: f32, wide: f32) -> Vec2:
+    edit most: f32 = 0
+    edit light: f32 = 0
+    loop i in 0 until many:
+        foot = 0.5 + (luck_of(seed + i * 5) - 0.5) * 0.6
+        tall = 0.45 + luck_of(seed + i * 5 + 1) * 0.5
+        bow = (luck_of(seed + i * 5 + 2) - 0.5) * spread
+        up = y / tall
+        at = foot + bow * up * up
+        here = edge((wide * (1 - up) - abs(x - at)) * 90) * edge((tall - y) * 60)
+        if here > most:
+            most = here
+            light = 0.45 + 0.55 * up + (luck_of(seed + i) - 0.5) * 0.2
+    vec2(most, light)
+
+define fern(x: f32, y: f32) -> Paint:
+    edit most: f32 = 0
+    edit light: f32 = 0
+    loop i in 0 until 6:
+        lean = (i - 2.5) * 0.3
+        along = clamp(y / (0.85 - abs(lean) * 0.35), 0, 1)
+        at = 0.5 + lean * along * (0.5 + along * 0.5)
+        droop = 0.1 * abs(lean) * along * along
+        off = abs(x - at) + abs(droop) * 0.2
+        comb = 0.5 + 0.5 * sin(y * 130 + off * 60)
+        wide = 0.085 * (1 - along) * smooth(clamp(along * 5, 0, 1)) * (0.35 + 0.65 * comb) + 0.006
+        here = edge((wide - off) * 100) * (if along < 1 then 1 else 0)
+        if here > most:
+            most = here
+            light = 0.5 + along * 0.4 - off * 3
+    paint(0.2 * light, 0.5 * light, 0.24 * light, most)
+
+define mushroom(x: f32, y: f32) -> Paint:
+    stem = edge((0.05 + 0.03 * (1 - y) - abs(x - 0.5 - sin(y * 3) * 0.03)) * 70) * edge((0.62 - y) * 40)
+    dome = distance2(vec2((x - 0.52) * 0.95, (y - 0.5) * 1.05), vec2(0, 0))
+    cap = edge((0.42 - dome) * 50) * edge((y - 0.5 - 0.05 * cos((x - 0.52) * 7)) * 50)
+    dots = edge((cloudy(x * 9, y * 9, 31) - 0.72) * 14) * cap
+    gills = edge((0.1 - abs(y - 0.5)) * 12) * cap
+    paint(mixed(0.75, 0.25 + dots * 0.7, cap), mixed(0.85, 0.8 + dots * 0.2, cap), mixed(0.8, 0.78 + dots * 0.2, cap), max(stem, cap), glow: cap * (0.45 + 0.55 * gills) + dots * 0.5 + stem * 0.12)
+
+define crystals(x: f32, y: f32) -> Paint:
+    edit w: f32 = 0
+    edit light: f32 = 0
+    loop i in 0 until 5:
+        lean = (i - 2) * 0.34 + (luck_of(i + 90) - 0.5) * 0.15
+        tall = 0.95 - abs(i - 2) * 0.2 - luck_of(i + 95) * 0.12
+        along = y / tall
+        at = 0.5 + lean * y * 0.85
+        wide = 0.085 * clamp((1 - along) * 4, 0, 1)
+        off = (x - at) / max(wide, 0.001)
+        here = if wide < 0.006 then 0 else edge((1 - abs(off)) * wide * 110) * edge((1 - along) * 40)
+        if here > 0.01 and here >= w:
+            w = here
+            light = (if off < -0.1 then 0.95 else if off < 0.45 then 0.62 else 0.4) + 0.25 * along
+    paint(0.75 * light, 0.42 * light, light, w, glow: 0.35 + light * 0.65)
+
+define crate(x: f32, y: f32) -> Paint:
+    rim = min(min(x, 1 - x), min(y, 1 - y))
+    slat = y * 4 - floor(y * 4)
+    across_it = abs(x - y)
+    grain = 0.75 + 0.3 * cloudy(x * 5, y * 45, 41)
+    frame = if rim < 0.13 or across_it < 0.085 then 1.18 else 0.85
+    seam = if rim >= 0.13 and across_it >= 0.085 and slat < 0.09 or abs(rim - 0.135) < 0.012 then 0.4 else 1
+    s = grain * frame * seam
+    nail = edge((0.022 - distance2(vec2(min(x, 1 - x), min(y, 1 - y)), vec2(0.065, 0.065))) * 100)
+    paint(0.62 * s - nail * 0.3, 0.43 * s - nail * 0.2, 0.26 * s - nail * 0.05, edge(rim * 60))
+
+define lamp(x: f32, y: f32) -> Paint:
+    # A roof, a glass between two thin bars, and a foot.
+    glass = edge((0.27 - abs(x - 0.5)) * 50) * edge((0.3 - abs(y - 0.44)) * 50)
+    roof = edge((0.42 * (1 - (y - 0.72) / 0.2) - abs(x - 0.5)) * 50) * edge((y - 0.72) * 60) * edge((0.92 - y) * 60)
+    foot = edge((0.34 - abs(x - 0.5)) * 60) * edge((0.05 - abs(y - 0.1)) * 70)
+    bars = edge((0.022 - abs(abs(x - 0.5) - 0.27)) * 90) * edge((0.3 - abs(y - 0.44)) * 60)
+    ring = edge((0.03 - abs(distance2(vec2(x, y), vec2(0.5, 0.94)) - 0.05)) * 70)
+    iron = max(max(roof, foot), max(bars, ring))
+    flame = exp(0 - distance2(vec2((x - 0.5) * 2, y - 0.4), vec2(0, 0)) * 4)
+    paint(mixed(1, 0.2, iron), mixed(0.62 + flame * 0.35, 0.15, iron), mixed(0.24 + flame * 0.5, 0.13, iron), max(glass, iron), glow: (1 - iron) * (0.45 + 0.55 * flame))
+
+define ball_of_light(x: f32, y: f32) -> Paint:
+    d = distance2(vec2(x, y), vec2(0.5, 0.5)) * 2
+    paint(1, 1, 1, edge((0.92 - d) * 20), glow: 1 - d * 0.5)
+
+define soft_dot(x: f32, y: f32) -> Paint:
+    d = distance2(vec2(x, y), vec2(0.5, 0.5)) * 2
+    paint(1, 1, 1, exp(0 - d * d * 5) * edge((1 - d) * 8))
+
+define plank(x: f32, y: f32) -> Paint:
+    s = 0.7 + 0.4 * cloudy(x * 4, y * 9, 51)
+    paint(0.5 * s, 0.36 * s, 0.23 * s, edge(min(min(x, 1 - x) * 60, min(y, 1 - y) * 16)))
+
+# The wanderer: a cloak like a drop, a hood, two eyes.
+define cloak(x: f32, y: f32) -> Paint:
+    wide = 0.13 + 0.33 * pow(1 - y, 0.75) + 0.02 * sin(y * 9)
+    hem = 0.05 + 0.035 * sin(x * 22)
+    fold = 0.72 + 0.28 * sin(x * 24 + sin(y * 4) * 1.4)
+    paint(0.7 * fold, 0.24 * fold, 0.17 * fold, edge((wide - abs(x - 0.5)) * 60) * edge((y - hem) * 60) * edge((0.97 - y) * 40))
+
+define hood(x: f32, y: f32) -> Paint:
+    head = 0.4 - distance2(vec2((x - 0.48) * 0.98, y - 0.44), vec2(0, 0))
+    tip = 0.17 - distance2(vec2(x * 0.75, y), vec2(0.17, 0.78)) * 0.9
+    all = max(head, tip + min(0, 0.35 - abs(x - 0.33)))
+    face = edge((0.255 - distance2(vec2((x - 0.62) * 1.05, y - 0.4), vec2(0, 0))) * 40)
+    shade = 0.75 + 0.3 * y
+    paint(mixed(0.74 * shade, 0.05, face), mixed(0.26 * shade, 0.04, face), mixed(0.18 * shade, 0.07, face), edge(all * 40))
+
+define eyes(x: f32, y: f32) -> Paint:
+    a = distance2(vec2((x - 0.27) * 1.0, (y - 0.5) * 0.62), vec2(0, 0))
+    b = distance2(vec2((x - 0.75) * 1.0, (y - 0.5) * 0.62), vec2(0, 0))
+    paint(1, 0.93, 0.7, edge((0.17 - min(a, b)) * 24))
+
+define edges(corners: number) -> function(f32, f32) -> Paint:
+    (x: f32, y: f32) -> Paint: earth_edge(corners, x, y)
+
+# The edge of the ground: ragged as earth is, and grass-green where it is open upwards.
+define earth_edge(corners: number, x: f32, y: f32) -> Paint:
+    # What is ragged is nothing at the rim, where the next drawing goes on.
+    calm = min(1, min(min(x, 1 - x), min(y, 1 - y)) * 6)
+    full = tile_shape(corners, x, y) + (cloudy(x * 6, y * 6, 60 + corners) - 0.5) * 0.24 * calm
+    w = edge((full - 0.5) * 13)
+    dark = 0.82 + 0.18 * clamp((full - 0.5) * 5, 0, 1)
+    paint(dark, dark, dark, w)
+
+define soil(x: f32, y: f32) -> Paint:
+    a = cloudy(x * 8, y * 8, 70, 8)
+    b = cloudy(x * 32, y * 32, 71, 32)
+    # Pebbles, lighter on top.
+    c = cloudy(x * 16, y * 16, 72, 16)
+    pebble = edge((c - 0.74) * 24)
+    s = 0.62 + a * 0.35 + b * 0.22 + pebble * 0.45
+    paint(0.42 * s, 0.31 * s, 0.24 * s, 1)
+
+define stone(x: f32, y: f32) -> Paint:
+    # Blocks of a broken wall: the two nearest middles, and a crack between them.
+    edit first: f32 = 9
+    edit second: f32 = 9
+    edit whose = 0
+    px = x * 7
+    py = y * 9
+    loop j in 0 until 3:
+        loop i in 0 until 3:
+            cx = floor(px) + i - 1
+            cy = floor(py) + j - 1
+            n = (to_whole(cx) + 7) % 7 + (to_whole(cy) + 9) % 9 * 7
+            d = distance2(vec2(px, py), vec2(cx + 0.2 + luck_of(n + 3000) * 0.6, cy + 0.2 + luck_of(n + 4000) * 0.6))
+            if d < first:
+                second = first
+                first = d
+                whose = n
+            else if d < second: second = d
+    crack = clamp((second - first) * 5, 0, 1)
+    s = (0.65 + luck_of(whose + 5000) * 0.35 + cloudy(x * 40, y * 40, 80, 40) * 0.16) * (0.5 + 0.5 * crack)
+    paint(0.3 * s, 0.33 * s, 0.44 * s, 1)
+
+# Paints them all, which takes a moment: once, when the game starts. The numbers are for `sprite`.
+public define new_wood_art() -> WoodArt:
+    example new_wood_art().earth is 0
+    edit s = new_sheet()
+    edit first = 0
+    loop c in 0 until 16:
+        n = add_drawing(edit s, "edge {c}", Drawing{..painted(24, 24, edges(c)), round: 0.12})
+        if c is 0: first = n
+    bent = (d: Drawing) -> Drawing: Drawing{..d, round: 0.1}
+    soil_look = add_drawing(edit s, "soil", Drawing{..painted(192, 192, soil), wraps: true})
+    stone_look = add_drawing(edit s, "stone", Drawing{..painted(192, 192, stone), wraps: true, round: 0})
+    spruce_look = add_drawing(edit s, "spruce", painted(256, 512, spruce))
+    tree_look = add_drawing(edit s, "tree", painted(480, 600, leafy))
+    grass = add_drawing(edit s, "grass", painted(72, 48, (x: f32, y: f32) -> Paint: grass_of(x, y)))
+    fern_look = add_drawing(edit s, "fern", painted(110, 80, fern))
+    cap = add_drawing(edit s, "mushroom", bent(painted(56, 64, mushroom)))
+    crystal = add_drawing(edit s, "crystal", painted(128, 128, crystals))
+    crate_look = add_drawing(edit s, "crate", bent(painted(72, 72, crate)))
+    lamp_look = add_drawing(edit s, "lamp", painted(40, 60, lamp))
+    orb = add_drawing(edit s, "orb", painted(40, 40, ball_of_light))
+    link = add_drawing(edit s, "link", painted(8, 24, (x: f32, y: f32) -> Paint: paint(0.3, 0.26, 0.22, edge(min(min(x, 1 - x) * 8, min(y, 1 - y) * 24)))))
+    plank_look = add_drawing(edit s, "plank", bent(painted(72, 16, plank)))
+    cloak_look = add_drawing(edit s, "cloak", Drawing{..painted(56, 72, cloak), round: 0.12})
+    hood_look = add_drawing(edit s, "hood", Drawing{..painted(56, 56, hood), round: 0.12})
+    eyes_look = add_drawing(edit s, "eyes", painted(28, 16, eyes))
+    foot = add_drawing(edit s, "foot", painted(16, 24, (x: f32, y: f32) -> Paint: paint(0.16, 0.12, 0.12, edge((0.45 - distance2(vec2(x, y * 0.5), vec2(0.5, clamp(y * 0.5, 0.25, 0.75)))) * 12))))
+    spark = add_drawing(edit s, "spark", painted(16, 16, soft_dot))
+    star = add_drawing(edit s, "star", painted(12, 12, soft_dot))
+    stick = add_drawing(edit s, "post", bent(painted(16, 64, (x: f32, y: f32) -> Paint: paint(0.34 + 0.1 * cloudy(x * 3, y * 20, 7), 0.25, 0.17, edge(min(x, 1 - x) * 14)))))
+    WoodArt{sheet: s, earth: first, soil: soil_look, stone: stone_look, spruce: spruce_look, tree: tree_look, grass: grass, fern: fern_look, cap: cap, crystal: crystal, crate: crate_look, lamp: lamp_look, orb: orb, link: link, plank: plank_look, cloak: cloak_look, hood: hood_look, eyes: eyes_look, foot: foot, spark: spark, star: star, stick: stick}
+
+define grass_of(x: f32, y: f32) -> Paint:
+    b = blades(x, y, 16, 400, 0.5, 0.032)
+    paint(0.3 * b.y, 0.56 * b.y, 0.22 * b.y, b.x)
+
+white = Vec4{x: 1, y: 1, z: 1, w: 1}
+
+# --- What grows ---
+
+# What grows on a map: `still` is drawn behind the ground and `front` before it.
+public type Growth: still: list of Sprite, front: list of Sprite
+
+# Trees, grass, ferns and mushrooms on all the ground of a map whose tiles are `size` wide, and crystals
+# where it is not open to the sky. Tiles of kind 1 are earth, and the same map gives the same wood.
+# no example: needs a map and the pictures - proven by test_a_wood_grows_on_its_ground
+public define wood_on(g: WoodArt, map: Tiles, size: f32, is_open: function(f32, f32) -> truth) -> Growth:
+    edit out = Growth{still: [], front: []}
+    edit tree_at: f32 = 0
+    loop tx in 3 until map.across - 3:
+        loop ty in 3 until map.down - 1:
+            if tile_there(map, tx, ty) is not 0 and tile_there(map, tx, ty + 1) is 0:
+                n = tx * 131 + ty
+                x = (tx + 0.5) * size
+                y = (ty + 1) * size
+                open = is_open(x, y)
+                luck = luck_of(n)
+                shade = 0.75 + luck_of(n + 5) * 0.4
+                if open and tile_there(map, tx, ty) is 1:
+                    loop k in 0 until 2:
+                        s = 0.65 + luck_of(n * 3 + k) * 0.6
+                        out.front = append(out.front, Sprite{..sprite(g.grass, vec2(x + (luck_of(n + k * 9) - 0.5) * 0.6, y + s * 0.26 - 0.07), vec2(s * (if luck_of(n + k) < 0.5 then -1.2 else 1.2), s * 0.62)), bend: 0.35, solid: 0.5, tint: vec4(shade, shade, shade * 0.95, 1)})
+                    if luck < 0.16: out.still = append(out.still, Sprite{..sprite(g.fern, vec2(x, y + 0.42), vec2(1.7, 1.05)), bend: 0.2, solid: 0.6, tint: vec4(shade, shade, shade, 1)})
+                    if luck > 0.86 and x - tree_at > 3.4:
+                        tree_at = x
+                        s = 5.5 + luck_of(n + 77) * 3
+                        out.still = append(out.still, Sprite{..sprite(g.tree, vec2(x, y + s * 0.5 - 0.15), vec2(s * 0.8 * (if luck > 0.93 then 1 else -1), s)), bend: 0.035, solid: 0.25, tint: vec4(shade, shade, shade, 1)})
+                if luck > 0.2 and luck < (if open then 0.27 else 0.4):
+                    s = 0.45 + luck_of(n + 11) * 0.65
+                    warm = luck_of(n + 12) < 0.25
+                    out.still = append(out.still, Sprite{..sprite(g.cap, vec2(x, y + s * 0.5 - 0.04), vec2(s * 0.9, s)), glow: 6, solid: 0.5, tint: if warm then vec4(2.4, 0.75, 0.35, 1) else white})
+                if not open and luck > 0.78 and luck < 0.87:
+                    s = 0.9 + luck_of(n + 13) * 1.1
+                    out.still = append(out.still, Sprite{..sprite(g.crystal, vec2(x, y + s * 0.5 - 0.08), vec2(s, s)), glow: 9, solid: 0.6, tint: if luck_of(n + 14) < 0.35 then vec4(0.5, 1.5, 1.1, 1) else white})
+    out
+
+# A post with a lamp on its arm, that stands at `foot`.
+public define lamp_post(g: WoodArt, foot: Vec2) -> list of Sprite:
+    # no example: needs the pictures - proven by test_a_wood_grows_on_its_ground
+    post = Sprite{..sprite(g.stick, vec2(foot.x, foot.y + 1.6), vec2(0.17, 3.4)), solid: 4}
+    arm = Sprite{..sprite(g.stick, vec2(foot.x + 0.42, foot.y + 3.2), vec2(0.12, 1.1)), turned: 1.45, solid: 4}
+    [post, arm, Sprite{..sprite(g.lamp, vec2(foot.x + 0.85, foot.y + 2.8), vec2(0.46, 0.69)), glow: 80}]
+
+# --- Fireflies, which the card moves by itself ---
+
+public type Flies: all: Given, homes: Given, moves: Work
+
+type Flight: me: Vec2, step: f32, time: f32, glow: f32
+
+define fly(i: number, edit flies: list of Sprite, homes: list of Vec4, f: Flight):
+    s = flies[i]
+    h = homes[i]
+    turn = f.time * h.z + h.w * 6.28
+    goal = vec2(h.x + sin(turn) * 1.6 + sin(turn * 0.37 + h.w * 40) * 2.2, h.y + cos(turn * 0.8) * 0.7 + sin(turn * 0.61) * 0.9)
+    away = sub2(s.at, f.me)
+    near = magnitude2(away)
+    push = scale2(away, max(0, 2.6 - near) * 3 / (near + 0.1))
+    at = add2(s.at, scale2(add2(scale2(sub2(goal, s.at), 0.9), push), f.step))
+    pulse = max(0, sin(turn * 2.3 + h.w * 90))
+    flies[i] = Sprite{..s, at: at, glow: f.glow * pulse * pulse, tint: vec4(s.tint.x, s.tint.y, s.tint.z, 0.25 + 0.75 * pulse)}
+
+# So many of them, each about a home of its own. Every one is a lamp.
+# no example: needs a graphics card - proven by templates/2d
+public define new_flies(g: WoodArt, many: number, home: function(number) -> Vec2) -> Flies:
+    edit all: list of Sprite = []
+    edit homes: list of Vec4 = []
+    loop i in 0 until many:
+        at = home(i)
+        warm = luck_of(i + 70)
+        all = append(all, Sprite{..sprite(g.spark, at, vec2(0.085, 0.085)), glow: 1, tint: vec4(0.75 + warm * 0.25, 1 - warm * 0.25, 0.3 + (1 - warm) * 0.2, 1)})
+        homes = append(homes, vec4(at.x, at.y, 0.3 + luck_of(i + 9) * 0.8, luck_of(i + 31)))
+    Flies{all: keep_data(all), homes: keep_data(homes), moves: work(shader_of(fly))}
+
+# Moves the first `many`, that shy away from `me`, and gives them as a layer. `glow` is 0 to 1.
+# no example: needs a graphics card - proven by templates/2d
+public define fly_on(f: Flies, many: number, me: Vec2, glow: f32, step: f32, time: f32) -> Layer:
+    all = Given{..f.all, count: many}
+    # A hundred thousand share their light: the wood brightens and is still night.
+    shared: f32 = pow(4000 / max(many, 4000), 0.75)
+    if many > 0: compute(f.moves, [all, f.homes, one(Flight{me: me, step: min(step, 0.05), time: time, glow: 24 * shared * glow})])
+    sprites(all)
+
+# --- The hours ---
+
+# The light at an hour, 0 to 24, for `air` in `Flat`.
+public define wood_air(hour: f32) -> Air:
+    example wood_air(12).sun.x > 1
+    # 1 at noon, 0 when the sun stands at the edge, below 0 at night.
+    height: f32 = sin((hour - 6) / 12 * 3.14159)
+    light = smooth(clamp(height * 2.2 + 0.25, 0, 1))
+    low = clamp(1 - abs(height) * 3.2, 0, 1)
+    turn = (if height > 0 then (hour - 6) / 12 else (hour + (if hour < 12 then 6 else 0 - 18)) / 12) * 2.5 + 0.32
+    at = vec2(cos(turn), max(sin(turn), 0.12))
+    day_sun = scale(mix(vec3(1.25, 1.12, 0.9), vec3(1.7, 0.72, 0.28), low), smooth(clamp(height * 5, 0, 1)))
+    moon = scale(vec3(0.2, 0.3, 0.52), smooth(clamp(0 - height * 5, 0, 1)))
+    Air{
+        up: mix(vec3(0.025, 0.05, 0.13), mix(vec3(0.26, 0.48, 0.82), vec3(0.32, 0.3, 0.52), low), light),
+        side: mix(vec3(0.05, 0.1, 0.19), mix(vec3(0.58, 0.72, 0.84), vec3(0.95, 0.5, 0.32), low), light),
+        down: mix(vec3(0.01, 0.015, 0.02), vec3(0.12, 0.12, 0.1), light),
+        sun: add(day_sun, moon), sun_at: at, sun_wide: 0.09}
+
+# How much it is night: 0 by day and 1 when it is dark.
+public define night_at(hour: f32) -> f32:
+    example night_at(12) is 0
+    example night_at(0) is 1
+    1 - clamp(sin((hour - 6) / 12 * 3.14159) * 3 + 0.4, 0, 1)
+
+# --- What is seen ---
+
+# Rows of trees behind one another, each its own list that stays on the card.
+define far_trees(g: WoodArt, row: number, wide: f32, ground: f32) -> list of Sprite:
+    far = [0.86, 0.66, 0.4][row]
+    room = wide * (1 - far) + 34
+    many = to_whole(room * [1.42, 0.8, 0.36][row])
+    edit out: list of Sprite = []
+    loop i in 0 until many:
+        n = i + row * 1000 + 6000
+        # What is far away goes by slower, so it stands closer together.
+        x = (i + luck_of(n) * 0.8) * room / many - 14
+        s = [6.5, 10.5, 15.0][row] * (0.65 + luck_of(n + 1) * 0.6)
+        foot = [12.0, 10.0, 9.0][row] + sin(x * 0.4 + row) * 0.9
+        shade = 0.8 + luck_of(n + 2) * 0.35
+        t = [vec4(0.75, 1.0, 1.15, 1), vec4(0.7, 0.85, 0.95, 1), vec4(0.7, 0.75, 0.75, 1)][row]
+        out = append(out, Sprite{..sprite(g.spruce, vec2(x, (foot + ground) * (1 - far) + 31 * far + s * 0.5 - [27.0, 26.5, 25.0][row]), vec2(s * 0.5, s)), bend: 0.012, tint: vec4(t.x * shade, t.y * shade, t.z * shade, 1)})
+    out
+
+define stars(g: WoodArt) -> list of Sprite:
+    loop i in 0 until 260: collect Sprite{..sprite(g.star, vec2((luck_of(i + 8000) - 0.5) * 44, luck_of(i + 8300) * 8 - 1.5), scale2(vec2(0.05, 0.05), 0.5 + luck_of(i + 8600) * 1.4)), glow: 0.8, tint: vec4(0.8, 0.9, 1, 0.3 + luck_of(i + 8900) * 0.7)}
+
+# What lies far behind a wood that is `wide` metres and whose ground is about `ground` high: stars and
+# three rows of trees. Kept on the card.
+# no example: needs a graphics card - proven by templates/2d
+public define far_wood(g: WoodArt, wide: f32, ground: f32) -> list of Given:
+    [keep_data(stars(g)), keep_data(far_trees(g, 0, wide, ground)), keep_data(far_trees(g, 1, wide, ground)), keep_data(far_trees(g, 2, wide, ground))]
+
+# The sky, `far_wood` and the mist between its rows, from the back to the front.
+# no example: needs a graphics card - proven by templates/2d
+public define far_layers(trees: list of Given, night: f32) -> list of Layer:
+    blue = vec3(0.8, 0.95, 1.1)
+    [
+        backdrop(),
+        Layer{..sprites(trees[0]), far: 0.97, lit: 0, in_light: false, tint: vec4(1, 1, 1, night)},
+        Layer{..sprites(trees[1]), far: 0.86, in_light: false},
+        Layer{..haze(0.42, tint: blue), far: 0.8},
+        Layer{..sprites(trees[2]), far: 0.66, in_light: false},
+        Layer{..haze(0.3, tint: blue), far: 0.6},
+        Layer{..sprites(trees[3]), far: 0.4, in_light: false},
+        Layer{..haze(0.2, tint: blue), far: 0.3}]
+
+# How far somebody has gone on foot, and how much it is drawn out (over 1) or pressed together.
+public type Gait: walked: f32, stretch: f32
+
+public define new_gait() -> Gait:
+    example new_gait().stretch is 1
+    Gait{walked: 0, stretch: 1}
+
+# A step of a sixtieth of a second, after the one of the Runner.
+public define gait_on(edit w: Gait, one: Runner, b: Body):
+    # no example: changes what it is given - proven by test_a_wanderer_is_drawn_out_in_a_leap
+    if one.stands: w.walked = w.walked + abs(b.speed.x) / 60
+    # Drawn out in a leap, pressed together in a landing.
+    goal: f32 = if one.stands then 1 else 1 + clamp(abs(b.speed.y) * 0.016, 0, 0.2)
+    if one.landed and one.landed_at > 4: w.stretch = 1 - clamp(one.landed_at * 0.02, 0, 0.3)
+    w.stretch = w.stretch + (goal - w.stretch) * 0.2
+
+# Who walks, from feet to hood, with a lamp in its hand.
+# no example: needs the pictures - proven by test_a_wanderer_is_drawn_out_in_a_leap
+public define wanderer(g: WoodArt, one: Runner, b: Body, w: Gait, time: f32) -> list of Sprite:
+    f = one.faces
+    foot = b.at.y - one.high * 0.5
+    x = b.at.x
+    s = w.stretch
+    wide = 1 / max(s, 0.5)
+    speed = b.speed.x / one.runs
+    lean = 0 - speed * 0.13
+    stride = w.walked * 3.6
+    going = if one.stands then min(abs(speed) * 1.5, 1) else 0
+    bob = abs(sin(stride)) * 0.05 * going + sin(time * 2.2) * 0.008
+    edit out: list of Sprite = []
+    loop k in 0 until 2:
+        turn = stride + k * 3.14159
+        swing = if one.stands then sin(turn) * 0.19 * going else 0.1 - k * 0.2
+        lift = if one.stands then max(0, cos(turn)) * 0.13 * going else 0.05 + k * 0.04
+        out = append(out, Sprite{..sprite(g.foot, vec2(x + swing * f + (k * 0.16 - 0.08), foot + 0.13 + lift), vec2(0.17, 0.27)), turned: 0 - swing * 0.9 * f, solid: 2})
+    body_at = vec2(x, foot + 0.17 + 0.39 * s + bob)
+    out = append(out, Sprite{..sprite(g.cloak, body_at, vec2(0.8 * wide * f, 0.86 * s)), turned: lean, solid: 1.5, bend: 0.12 + abs(speed) * 0.1})
+    head = vec2(x + (0.04 + 0.03 * abs(speed)) * f - lean * 0.3, foot + 0.17 + 0.87 * s + bob * 1.3)
+    out = append(out, Sprite{..sprite(g.hood, head, vec2(0.66 * f, 0.66)), turned: lean * 1.2 + (if one.stands then 0 else clamp(b.speed.y * 0.015, -0.2, 0.2) * f), solid: 1.5})
+    shut = if to_whole(time * 60) % 210 < 7 then 0.12 else 1.0
+    out = append(out, Sprite{..sprite(g.eyes, vec2(head.x + 0.115 * f, head.y - 0.03), vec2(0.21 * f, 0.13 * shut)), glow: 2.2})
+    hand = vec2(x + 0.36 * f + sin(stride) * 0.04 * going, foot + 0.62 * s + bob)
+    append(out, Sprite{..sprite(g.lamp, vec2(hand.x, hand.y - 0.12), vec2(0.27, 0.4)), turned: 0 - speed * 0.25 + sin(time * 3) * 0.05, glow: 110})
+
+# Only what the eye may see: the card would leave the rest out too, but it need not be sent.
+# no example: a list in and a list out - proven by test_a_wood_grows_on_its_ground
+public define in_view(xs: list of Sprite, c: Scope, wide: f32) -> list of Sprite:
+    loop s in xs where abs(s.at.x - c.at.x) < wide * 0.65 + abs(s.size.x) + abs(s.size.y) * 0.5 and abs(s.at.y - c.at.y) < c.high * 0.65 + abs(s.size.y):
+        collect s
+
+# Earth and stone for `tile_map`: 1 and 2 in the map. `solid` 0 lets light through, for a wall far in.
+# no example: needs the pictures - proven by templates/2d
+public define wood_kinds(g: WoodArt, shade: f32 = 1, solid: f32 = 1.1) -> list of TileKind:
+    one = TileKind{shape: g.earth as u32, sorts: 1, fill: g.soil as u32, over: 8, glow: 0, solid: solid, tint: vec4(shade, shade, shade, 1)}
+    [one, TileKind{..one, fill: g.stone as u32, over: 10}]
+
+# --- Tests ---
+
+define test_a_wood_grows_on_its_ground():
+    edit air = ""
+    loop _i in 0 until 60: air = "{air}."
+    earth = replace(air, ".", "#")
+    map = tiles_from([air, air, air, air, earth, earth, earth, earth, earth], ".#")
+    g = new_wood_art()
+    wood = wood_on(g, map, 0.5, (_x: f32, _y: f32) -> truth: true)
+    require length(wood.front) is 108 and length(wood.still) > 3
+    require length(in_view(wood.front, scope(vec2(5, 2), 4), 6)) < 60
+    require lamp_post(g, vec2(1, 2))[2].glow > 0
+
+define test_a_wanderer_is_drawn_out_in_a_leap():
+    edit w = new_gait()
+    b = Body{..body(circle(1), vec3(0, 0, 0)), speed: vec3(3, 8, 0)}
+    loop _i in 0 until 20: gait_on(edit w, new_runner(), b)
+    require w.stretch > 1.1 and w.walked is 0
+    gait_on(edit w, Runner{..new_runner(), stands: true, landed: true, landed_at: 12}, b)
+    require w.stretch < 0.9 and w.walked > 0.04

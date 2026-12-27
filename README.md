@@ -38,7 +38,8 @@ and the smoke suite runs.
 ```sh
 orbit run hello.or      # compile, link, run
 orbit build hello.or    # leaves ./hello beside the source
-orbit new myapp         # a project; run / build / test work inside it
+orbit new mygame        # an empty game; `orbit new mygame 3d` or `2d` has somebody to steer
+cd mygame && orbit run
 ```
 
 No project file, no output path to name, no clang line to write.
@@ -128,7 +129,7 @@ runtime/    the C runtime the emitted code links against
 vendor/     third-party C an orb links against: sqlite, whisper.cpp
 tools/      bootstrap, test harnesses, benches, the LSP, orbit, the playground
 tests/      the smoke suite, the negatives, and the gates that need a project
-examples/   Orion Showcase and the game of the guide
+examples/   Orion Showcase, the game of the guide, and ten_coins, a game in one file
 docs/       the Field Guide, the library reference, the syntax, how to port Orion
 ```
 

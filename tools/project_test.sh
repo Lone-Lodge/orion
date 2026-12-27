@@ -122,6 +122,16 @@ printf 'public define bark() -> number: 1\n' > "$work/sound.or"
 ( cd "$work" && "$ORBIT" run game.or 2>&1 | grep -q 'sound.or:1:0 - `sound` is an orb as well' ) || { echo "  FAIL  a file with an orb's name is not told of"; fail=$((fail + 1)); }
 rm -rf "$work"
 
+# What `orbit new` makes can be built as it is, and without saying which file.
+work=$(mktemp -d)
+for kind in "" 3d 2d; do
+    game="game$kind"
+    ( cd "$work" && "$ORBIT" new "$game" $kind && cd "$game" && "$ORBIT" build && "$ORBIT" web --quick && [ -f "$game.wasm" ] ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game (${kind:-empty}) is not built"; cat "$work/said.txt"; fail=$((fail + 1)); }
+done
+if ( cd "$work" && "$ORBIT" new game 3d > /dev/null 2>&1 ); then echo "  FAIL  a new game was laid over another"; fail=$((fail + 1)); fi
+if ( cd "$work" && "$ORBIT" new other 4d > /dev/null 2>&1 ) || [ -d "$work/other" ]; then echo "  FAIL  a game began from what is not there"; fail=$((fail + 1)); fi
+rm -rf "$work"
+
 # A test that answers `false` has failed.
 work=$(mktemp -d)
 printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
@@ -138,6 +148,19 @@ printf 'define main() -> number:\n    print_line(file_read(embed beside "my note
 ( cd "$work" && "$ORBIT" build reads.or > /dev/null 2>&1 ) || true
 exe="$work/reads"; [ -f "$exe" ] || exe="$work/reads.exe"
 [ "$( cd / && "$exe" | tr -d '\r' )" = "a note" ] || { echo "  FAIL  a program does not find what lies beside it"; fail=$((fail + 1)); }
+rm -rf "$work"
+
+# With --beside a page's large files lie beside it, and the program sees no difference.
+work=$(mktemp -d)
+cp tests/beside/* "$work"
+node -e 'let n = 1; require("fs").writeFileSync(process.argv[1], Buffer.from(Array.from({ length: 300000 }, () => (n = (n * 48271) % 2147483647) >> 8 & 255)))' "$work/large.bin"
+( cd "$work" && "$ORBIT" run sums.or 2>&1 | tail -1 | tr -d '\r' > alone.txt && "$ORBIT" web sums.or --beside > web.txt 2>&1 ) || { echo "  FAIL  a page with large files beside it is not built"; cat "$work/web.txt"; fail=$((fail + 1)); }
+[ "$(wc -c < "$work/sums.wasm")" -lt 200000 ] || { echo "  FAIL  a large file is still in the page"; fail=$((fail + 1)); }
+for how in "early 1 file, 1 fetched, 0 waited for" "late 1 file, 0 fetched, 1 waited for"; do
+    said=$( cd "$work" && node page.js sums.wasm orion_host.js "${how%% *}" 2>&1 ) || true
+    [ "$said" = "$(cat "$work/alone.txt")
+${how#* }" ] || { echo "  FAIL  a page with its large file ${how%% *} says: $said"; fail=$((fail + 1)); }
+done
 rm -rf "$work"
 
 echo

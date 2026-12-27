@@ -39,7 +39,8 @@ fixpunkt, `orbit` byggs, och röktestsviten körs.
 ```sh
 orbit run hello.or      # kompilera, länka, kör
 orbit build hello.or    # lämnar ./hello bredvid källan
-orbit new myapp         # ett projekt; run / build / test fungerar inuti det
+orbit new mittspel      # ett tomt spel; med `3d` eller `2d` efter finns någon att styra
+cd mittspel && orbit run
 ```
 
 Ingen projektfil, ingen utdatasökväg att namnge, ingen clang-rad att skriva.
@@ -104,7 +105,7 @@ runtime/    C-runtimen som den utsända koden länkar mot
 vendor/     tredjeparts-C som en orb länkar mot: sqlite, whisper.cpp
 tools/      bootstrap, testriggar, mätningar, LSP:n, orbit, lekplatsen
 tests/      röktestsviten, de negativa, och grindarna som behöver ett projekt
-examples/   Orion Showcase och spelet i guiden
+examples/   Orion Showcase, spelet i guiden och ten_coins, ett spel i en fil
 docs/       fältguiden, biblioteket, syntaxen, hur man portar Orion
 ```
 
