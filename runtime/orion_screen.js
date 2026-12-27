@@ -390,12 +390,18 @@ function screenCard(device, adapter, canvas, canWait, write) {
   const clock = passClock(device);
 
   // A new shader takes the browser up to a second to make ready, and made at once it holds up
-  // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits.
+  // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits,
+  // but not for a look that the program asks for with `made`: it draws without it until it is there.
   let making = [];
+  const smoothOn = new Set();
   const begin = (it, kind, make) => {
     if (!canWait) return;
     const made = async () => { it.made[kind] = await make(); };
-    making.push(made().catch((e) => (e.reason === 'internal' ? { it, kind, made } : null)));
+    const done = made().catch((e) => (e.reason === 'internal' ? { it, kind, made } : null));
+    making.push({ it, done });
+    it.coming = (it.coming || 0) + 1;
+    // Also when it is refused, or what it belongs to would never be drawn. What gets one more try is still coming.
+    done.then((refused) => { if (!refused) it.coming--; });
   };
   // A driver can refuse a shader that is right, above all on a telephone. It gets one more try
   // when nothing else is being made, and then the program goes on without what the shader does.
@@ -407,6 +413,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
       it.refused[kind] = true;
       if (!told) write(`orion: this graphics card's driver refuses the shader \`${it.name}\`, so what it does is left out: ${e.message.split('\n')[0]}\n`, true, true);
     }
+    it.coming--;
   };
 
   // An Adreno 7xx stands still in some work of four million turns, and after two seconds the card
@@ -802,11 +809,12 @@ function screenCard(device, adapter, canvas, canWait, write) {
       });
       // One that went wrong is made once more when it is used, and then the page says why.
       it.deep = deep;
-      it.pipeline = (format, flat) => (left.cut && it.made[`${format} ${flat} ${left.cut}`]) || (it.refused[`${format} ${flat}`] ? null : it.made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
+      it.pipeline = (format, flat) => (left.cut && it.made[`${format} ${flat} ${left.cut}`]) || (it.refused[`${format} ${flat}`] || (it.isAsked && it.coming && !it.made[`${format} ${flat}`]) ? null : it.made[`${format} ${flat}`] ||= device.createRenderPipeline(plan(format, flat)));
       // Few looks are drawn with smooth edges, so those are made when they are asked for. While the page shows pictures
       // it goes on without the look, and the next picture waits for it.
       it.smooth = (format) => {
         const kind = `${format} smooth`, how = plan(format, false, module, true);
+        smoothOn.add(format);
         if (it.made[kind] || it.refused[kind]) return it.made[kind];
         if (!turning || !canWait) return it.made[kind] = device.createRenderPipeline(how);
         if (!it.asked?.has(kind)) begin(it, kind, () => device.createRenderPipelineAsync(how));
@@ -815,6 +823,8 @@ function screenCard(device, adapter, canvas, canWait, write) {
       };
       it.pixels = pixels;
       it.left = 0;
+      it.stands = (how & 64) > 0;
+      it.usual = (how & 16) > 0;
       // The same look for the kinds it is drawn on, without what the function `name` does.
       it.cut = async (name) => {
         const less = shaderWithout(pixels, name), kinds = Object.keys(it.made).filter((kind) => /^\S+ (true|false)$/.test(kind));
@@ -846,7 +856,9 @@ function screenCard(device, adapter, canvas, canWait, write) {
     async shadersReady() {
       const all = making;
       making = [];
-      for (const refused of await Promise.all(all)) if (refused) await tryAgain(refused);
+      const waited = all.filter(({ it }) => !it.isAsked), rest = all.filter(({ it }) => it.isAsked);
+      for (const { done } of rest) done.then((refused) => refused && tryAgain(refused));
+      for (const refused of await Promise.all(waited.map(({ done }) => done))) if (refused) await tryAgain(refused);
     },
     // Does what `run` left, and waits for each part of it.
     async rest() {
@@ -881,8 +893,15 @@ function screenCard(device, adapter, canvas, canWait, write) {
       target = id;
       this.part(0, 0, 0, 0);
     },
-    // One the driver refuses is never made, so the whole one goes on being drawn.
-    made: (id) => (things[id].left === 0 ? 1 : 0),
+    // Whether nothing of a look is still being made. One that stands in for another is never made when the driver
+    // refuses it, so the other goes on being drawn. Once pictures are shown nobody waits for a look that is asked for here.
+    made(id) {
+      const it = things[id];
+      if (it.stands) return it.left === 0 ? 1 : 0;
+      it.isAsked = turning && canWait;
+      if (it.isAsked && !it.coming && it.deep && !it.usual) for (const format of smoothOn) it.smooth(format);
+      return it.isAsked && it.coming ? 0 : 1;
+    },
     // What is drawn next covers all of the target, so what was there is not taken in.
     fresh() { fresh = true; },
     // What is drawn from here on, until the next target, goes on this part of it.
