@@ -16,6 +16,7 @@ telephone. Write a part of a name and it is there:
 - **What takes time**: switch on `Record what takes time`, and each `measure` in the program is a line with its time.
 - **The log**: how much each layer says.
 
+`palette("Island", pins: ["wind", "hour"])` has those on the screen from the start: that is all a page for trying something needs.
 `Pin` keeps one on the screen when the palette is closed, and those that are pinned are the panel. `As written` takes a value
 back to what the code says. What was turned and pinned is remembered to the next run, by the title, and the button says how many are turned, so that
 nobody wonders why the program is not as its code.

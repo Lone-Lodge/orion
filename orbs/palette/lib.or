@@ -3,6 +3,7 @@
 #   palette
 #
 #   palette("Island")      # in what a program does once its window is open
+#   palette("Island", pins: ["wind", "hour"])
 #
 # F2, or the small button. See README.md.
 
@@ -27,28 +28,29 @@ type EntryKind: a_dial(number), a_layer(text), a_measure(Measured), the_recordin
 type TurnedDial: layer: text, name: text, to: number
 type Kept: pinned: list of text, turned: list of TurnedDial
 
-type Palette: title: text, ui: Ui, is_open: truth, search: text, kept: Kept, unsaved: f32, measured: list of Measured, since: f32, trial: maybe Trial, table: text, by_finger: truth
+type Palette: title: text, ui: Ui, is_open: truth, search: text, kept: Kept, unsaved: f32, measured: list of Measured, since: f32, trial: maybe Trial, table: text, by_finger: truth, to_pin: list of text
 
 levels = ["off", "error", "warn", "info", "debug"]
 
 # --- To the program ---
 
 # Lays the palette over the program, and turns the dials to what they were when it ran last.
-# `title` is what that is remembered by.
+# `title` is what that is remembered by. The dials in `pins` are pinned from the start.
 # no example: needs a window - proven by tools/sends_test.sh
-public define palette(title: text) uses files, console:
+public define palette(title: text, pins: list of text = []) uses files, console:
+    edit to_pin: list of text = []
     edit kept = Kept{pinned: [], turned: []}
     choose load_game("tools/{title}", kept, []):
         ok(k) then:
             kept = k
         error(_) then:
-            kept = Kept{pinned: [], turned: []}
+            to_pin = pins
     loop t in kept.turned: _ = turn_dial(t.layer, t.name, t.to)
-    slot_set("palette:it", new_palette(title, kept))
+    slot_set("palette:it", new_palette(title, kept, to_pin))
     over_pictures((s: Screen) -> Screen: before_program(s), (s: Screen) -> truth: after_program(s))
 
-define new_palette(title: text, kept: Kept) -> Palette:
-    Palette{title: title, ui: new_ui(size: 0.8), is_open: false, search: "", kept: kept, unsaved: -1, measured: [], since: 9, trial: none, table: "", by_finger: false}
+define new_palette(title: text, kept: Kept, to_pin: list of text) -> Palette:
+    Palette{title: title, ui: new_ui(size: 0.8), is_open: false, search: "", kept: kept, unsaved: -1, measured: [], since: 9, trial: none, table: "", by_finger: false, to_pin: to_pin}
 
 define before_program(s: Screen) -> Screen uses files, console:
     edit p: Palette = slot_get("palette:it")
@@ -71,6 +73,10 @@ define after_program(s: Screen) -> truth:
 
 define palette_turn(edit p: Palette, s: Screen) -> Screen:
     all = dials()
+    if length(p.to_pin) > 0:
+        loop d in all where has(p.to_pin, d.name):
+            p.kept.pinned = append(p.kept.pinned, "dial\t{d.layer}\t{d.name}")
+            p.to_pin = keep(p.to_pin, (name: text) -> truth: name is not d.name)
     asked = dial_to_compare()
     if asked >= 0 and asked < length(all): p.trial = some(begun_trial(all[asked]))
     compare_on(edit p, s)
@@ -159,6 +165,8 @@ define short(v: number) -> text:
 
 define palette_view(p: Palette, all: list of Dial, s: Screen) -> Part<Tool>:
     room = s.height / max(0.25, s.scale) / 0.8
+    # Where there is little room to the sides it lies at the bottom, under what one looks at.
+    is_low = p.by_finger or s.width < s.height
     found = entries(p, all)
     pins = keep(found, (e: Entry) -> truth: has(p.kept.pinned, e.key))
     edit inside: list of Part<Tool> = []
@@ -185,7 +193,7 @@ define palette_view(p: Palette, all: list of Dial, s: Screen) -> Part<Tool>:
     opens = small(button(if count is 0 then "Tools" else "Tools, {count} turned", open_it))
     if length(inside) is 0: return pinned(top, opens, 6)
     if not p.is_open: inside = append(inside, opens)
-    pane("Tools", inside, back: if p.is_open then [close_it] else [], wide: 380, tall: max(160, room * (if p.by_finger then 0.45 else 0.8)), edge: if p.by_finger then bottom else right)
+    pane("Tools", inside, back: if p.is_open then [close_it] else [], wide: 380, tall: max(160, room * (if is_low then 0.45 else 0.8)), edge: if is_low then bottom else right)
 
 define entry_row(p: Palette, all: list of Dial, e: Entry) -> Part<Tool>:
     pins = small(button(if has(p.kept.pinned, e.key) then "Unpin" else "Pin", pin(e.key)))
@@ -248,7 +256,12 @@ define compare_on(edit p: Palette, s: Screen):
         some(before) then:
             edit t = before
             count = length(t.values)
-            t.since += s.step
+            # The window was covered, or the computer slept: this turn begins anew.
+            if s.step > 1:
+                t.since = 0
+                t.pictures = 0
+                t.lasted = 0
+            else: t.since += s.step
             if t.turn >= 0 and t.since > settles:
                 t.pictures += 1
                 t.lasted += s.step
@@ -320,7 +333,7 @@ define palette_test_press(p: Palette, says: text) -> Screen:
 define palette_test_begun() -> Palette:
     _ = dial("palette wind", 3, 0, 10, "orbs/palette_test/lib.or:1:1")
     _ = dial_switch("palette rain", false, "orbs/palette_test/lib.or:2:1")
-    new_palette("test", Kept{pinned: [], turned: []})
+    new_palette("test", Kept{pinned: [], turned: []}, [])
 
 define palette_test_dial(name: text) -> Dial:
     (loop d in dials() where d.name is name: collect d)[0]
@@ -356,6 +369,13 @@ define test_a_key_opens_it_and_a_switch_is_turned():
     # What is pinned stands there when it is closed.
     _ = palette_turn(edit p, palette_test_key("escape"))
     require not p.is_open and contains(read_out(palette_view(p, dials(), palette_test_screen([]))), "palette rain")
+
+define test_what_is_to_be_pinned_is_there_from_the_start():
+    _ = palette_test_begun()
+    edit p = new_palette("test", Kept{pinned: [], turned: []}, ["palette wind", "palette moon"])
+    _ = palette_turn(edit p, palette_test_screen([]))
+    said = read_out(palette_view(p, dials(), palette_test_screen([])))
+    require contains(said, "palette wind") and not contains(said, "palette rain") and p.to_pin is ["palette moon"]
 
 define test_a_comparison_gives_a_table_and_puts_the_value_back():
     edit p = palette_test_begun()
