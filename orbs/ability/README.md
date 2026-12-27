@@ -126,3 +126,30 @@ On one core of a cloud machine, where one in five has a state that lasts: 0.1 ms
 - Go on without end: rules that set each other off more than 24 times over in one moment, or more than
   4,096 of them, are stopped, and the news says `cut_off`. At most 2,048 shots fly at once. So rules from
   a player's mod can make a mess of the game, but not stop it.
+
+## Windowless example
+
+`can_use` and `use_ability` return an answer such as `ready`, `waits` or
+`not_here`. `cooling` returns the fraction of the wait remaining, from 1 to 0.
+The following example uses a `magic.rules` file with a `heal` ability.
+
+<!-- game-parts-example -->
+
+```orion
+use ability
+use world
+
+define main() -> number:
+    choose read_book(config_from("magic.rules")):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit world = new_world()
+            at: Column<Vec3> = new_column()
+            player = create(edit world)
+            edit fx = new_effects()
+            take_part(edit fx, book, world, player, 1, [])
+            print_line(use_ability(edit fx, book, world, at, player, "heal", at_one(player)))
+    0
+```

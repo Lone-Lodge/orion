@@ -196,3 +196,21 @@ at every size and nothing is made anew when they grow. A menu over two panels,
 
 `tools/screen_test.sh` looks at what it draws, natively and in a page. `examples/menu` has
 the menus of a whole game, and `examples/harbours` is a small strategy game with the rest.
+
+## Windowless example
+
+For a windowless test, `press` returns a result. A label shared by several
+usable controls is ambiguous and returns an error.
+
+<!-- game-parts-example -->
+
+```orion
+use ui
+
+type Wish: play, quit
+
+define main() -> number:
+    view = menu([button("Play", play), button("Quit", quit)])
+    require is_ok(press(view, "Play"))
+    0
+```

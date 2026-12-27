@@ -57,3 +57,25 @@ left = put_goods(edit bag, book, "oil", 3)       # how many had no room
 - `goods_faults(book)` is for a book that has been put together in another way than `read_goods`.
 
 `examples/errand` uses all of it.
+
+## Windowless example
+
+A bag has a fixed number of places. Additions return the number that did not fit;
+removals return the number actually taken. Nonpositive counts leave the bag unchanged.
+
+<!-- game-parts-example -->
+
+```orion
+use inventory
+
+define main() -> number:
+    choose read_goods("goods oil"):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit bag = new_bag(1)
+            _ = put_goods(edit bag, book, "oil", 2)
+            print_line(take_goods(edit bag, "oil", 3))
+    0
+```

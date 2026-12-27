@@ -23,3 +23,22 @@ menu([
 
 Icons go by the names given to `add_icons`. `examples/looks` uses nearly all of them, in four looks. What is in a bag, a task or
 a talk comes from [`inventory`](../inventory), [`quest`](../quest) and [`dialogue`](../dialogue), or from the game itself: `examples/errand`.
+
+## Windowless example
+
+The bag takes a list of `maybe Item` values. Use `none` for an empty place.
+
+<!-- game-parts-example -->
+
+```orion
+use widgets
+use ui
+
+type Wish: take(number), put_in(number)
+
+define main() -> number:
+    things: list of maybe Item = [none, none]
+    view = menu([bag(things, 0, (i: number) -> Wish: take(i), (i: number) -> Wish: put_in(i))])
+    print_line(read_out(view))
+    0
+```

@@ -51,3 +51,21 @@ to show, and `keys_chosen` what to keep, for `steering.keys` in `settings`.
 - Tell two players' pads apart: they are taken as one.
 - Shake a pad: that is [`grip`](../grip).
 - Read a pad on a Mac outside a page.
+
+## Windowless example
+
+`give_key` returns the action that lost the key, or an empty string. An unknown
+action leaves the bindings unchanged. Rebinding across devices can swap the
+other action's key to the previous device.
+
+<!-- game-parts-example -->
+
+```orion
+use steer
+
+define main() -> number:
+    edit steering = new_steering([action("jump", ["space"]), action("throw", ["f"])])
+    print_line(give_key(edit steering, "jump", "f"))
+    print_line(key_for(steering, "throw"))
+    0
+```

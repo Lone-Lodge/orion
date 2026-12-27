@@ -56,3 +56,27 @@ loop name in quests_now(g.quests):                      # newest first
   a test that compares them finds the word that is misspelled.
 
 `examples/errand` uses it.
+
+## Windowless example
+
+Create the quest state once. Pass a function that answers facts on each update.
+Starting an already active or completed nonrepeatable quest returns false.
+
+<!-- game-parts-example -->
+
+```orion
+use quest
+
+define main() -> number:
+    choose read_quests("quest lamp:\n    goal oil:\n        of = \"oil\""):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit quests = new_quests()
+            _ = begin_quest(edit quests, book, "lamp")
+            knows = (name: text) -> number: if name is "oil" then 1 else 0
+            _ = follow_quests(edit quests, book, knows)
+            print_line(quest_fact(quests, "lamp.done", 0))
+    0
+```

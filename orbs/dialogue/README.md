@@ -58,3 +58,27 @@ news = answer_talk(edit g.talks, book, "hello.help", knows)
   `talk_asks` and `talk_adds` are for a test, as in `quest`.
 
 `examples/errand` uses it.
+
+## Windowless example
+
+Use the full line and answer name when answering. The returned news contains
+changes for the game to apply. An unavailable answer produces empty news.
+
+<!-- game-parts-example -->
+
+```orion
+use dialogue
+
+define main() -> number:
+    choose read_talks("talk rut:\n    line hello:\n        says = [\"Hi\"]\n        answer help:\n            says = [\"Help\"]"):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit talks = new_talks()
+            knows = (name: text) -> number: 0
+            _ = begin_talk(edit talks, book, "rut", knows)
+            _ = answer_talk(edit talks, book, "hello.help", knows)
+            print_line(talk_fact(talks, "rut.hello.help", 0))
+    0
+```

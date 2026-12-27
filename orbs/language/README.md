@@ -82,3 +82,24 @@ for German, and what is still in plain letters is not in the files. `letters_of`
 - Hindi, Bengali and others whose letters change places are not among the 47, and `typeface` does not draw them right.
 
 `node tools/languages.js` makes the data anew. [`examples/menu`](../../examples/menu) is a game in seven languages.
+
+## Windowless example
+
+The first language is the final fallback. Missing names are returned as text;
+use `line_faults` to find missing translations before shipping. `goes_left`
+tells the UI when to mirror its layout. A type with only payload-free
+variants currently needs `say_named` to look up a line by name.
+
+<!-- game-parts-example -->
+
+```orion
+use language
+
+type Line: play, quit, wolves(number)
+
+define main() -> number:
+    edit lines = languages(["language en = English\nplay = Play"], "en")
+    require say_named(lines, "play") is "Play"
+    print_line(line_faults(lines, play))
+    0
+```
