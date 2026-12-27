@@ -231,7 +231,9 @@ static void letter_value(letter *l, letter_values *all, heap_head *cell) {
         letter_add(l, 0);
         return;
     }
-    letter_add(l, cell->kind);
+    /* A copy of what stands for something outside is only its number: the one it is a copy of gives it back. */
+    int stands = cell->kind == KIND_ENDS;
+    letter_add(l, stands ? KIND_FIELDS : cell->kind);
     if (cell->kind == KIND_TEXT) {
         letter_add(l, at[1]);
         letter_copy(l, at, at[1] + 16);
@@ -267,11 +269,12 @@ static void letter_value(letter *l, letter_values *all, heap_head *cell) {
         bits = 1;
         if (cell->kind == KIND_WIDE) wide_bits(cell, &bits), n -= bits;
         if (cell->kind == KIND_FIELDS && n > 8) n = 8;
+        if (stands) n = 1;
         letter_add(l, n);
         letter_copy(l, at, n * 8);
         letter_add(l, 0);
         links = l->count;
-        for (long long i = 0; i < n; i++)
+        for (long long i = 0; i < n && !stands; i++)
             if (cell->kind == KIND_RECORD || ((cell->kind == KIND_WIDE || i < 8) && field_holds(at, i))) link_add(l, all, i, at[i]);
     }
     l->words[links - 1] = (l->count - links) / 2;

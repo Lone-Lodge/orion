@@ -6,6 +6,9 @@
 // any page, with the shaders that ask for the most. What stands last is done before counting, and a
 // whole number for the program is written `64n`.
 //
+// node speed.js game.wasm --held [--laps 24] set_way,1 set_way,2: does the one and the other over and over, and fails when it
+// goes on taking memory. tools/memory_test.sh does that.
+//
 // The page's own code runs here (runtime/orion_screen.js), on a card that does nothing. So the
 // counts are the same on every computer, and they are what decides. Time is not, and only warns.
 // A page built with `orbit web --times` also tells what the program's time went to.
@@ -62,8 +65,16 @@ const dull = (own = {}) => new Proxy(own, { get: (it, name) => (name in it ? it[
 const sent = { turns: 0, most: 0 }, TOO_MUCH = 5 << 20;
 const counting = () => dull({ dispatchWorkgroups: (across, down = 1) => { sent.turns += across * down * 64; } });
 
+// What the program has on the card, by what it asks of the card and not by what the page has written down.
+const onCard = new Map(), PIXEL = { rgba16float: 8, rgba8unorm: 4, 'rgba8unorm-srgb': 4, depth32float: 4 };
+const bytesOf = ({ size, format }) => (size.length ? size.reduce((all, side) => all * side, PIXEL[format] || 1) : size);
+
 function fakeDevice() {
-  const made = (kind) => (plan) => dull({ destroy: nothing, size: plan?.size, kind });
+  const made = (kind) => (plan) => {
+    const bytes = bytesOf(plan), it = dull({ destroy: () => onCard.delete(it), size: plan.size, bytes });
+    onCard.set(it, `${kind} of ${short(bytes)}`);
+    return it;
+  };
   return dull({
     limits: { maxTextureDimension2D: 8192 }, features: new Set(), lost: new Promise(nothing),
     createCommandEncoder: () => dull({ beginComputePass: counting }),
@@ -127,6 +138,8 @@ async function openPage(file, first) {
   while (!next.length) await Promise.race([opened.then(() => { if (!next.length) throw new Error(`it opened no window: ${wrong.join('') || page.said}`); }), new Promise(setImmediate)]);
   await page.turn(1000 / 60);
   const { exports } = await opened;
+  page.exports = exports;
+  page.resize = (part) => { canvas.clientWidth = WIDE * part; };
   // A text that the program answers with, or nothing from one that has no such function.
   page.text = (name) => {
     if (!exports[name]) return '';
@@ -134,6 +147,8 @@ async function openPage(file, first) {
     return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
   };
   page.memory = () => inside.orionMeter.card.memory().most / 1e6;
+  // What is taken and not given back, now: by the program, on the card, and rows in the page's list of it.
+  page.held = () => ({ program: Number(exports.orion_heap_held()), card: [...onCard.keys()].reduce((sum, it) => sum + it.bytes, 0), things: onCard.size, rows: inside.orionMeter.card.memory().rows });
   page.tally = () => inside.orionMeter.card?.tally;
   return page;
 }
@@ -277,6 +292,40 @@ async function games(folder, given, writes) {
   process.exitCode = wrong ? 1 : 0;
 }
 
+// What a game has after half an hour is to be what it had after a minute. It goes to and fro as `does` says, one after the
+// other, in a window that changes its size, and the most it holds is not to grow. What was made anew may be taken out of a
+// store that fills up, so it is the most in one half that is held against the most in the next.
+async function heldFor(file, does, laps) {
+  const page = await startGame(file, does.slice(0, 1)), most = [{}, {}], kinds = [new Map(), new Map()];
+  const warm = Math.ceil(laps / 3), units = { program: 200e3, card: 6e6, things: 10, rows: 20 };
+  for (let lap = 0; lap < laps; lap++) {
+    const [name, ...given] = does[lap % does.length];
+    page.exports[name](...given);
+    page.resize(lap % 2 ? 0.8 : 1);
+    const half = lap < warm + (laps - warm) / 2 ? 0 : 1;
+    for (let i = 0; i < 60; i++) {
+      await page.turn(1000 / 26);
+      if (lap < warm || i % 5) continue;
+      const now = page.held();
+      for (const key in units) most[half][key] = Math.max(most[half][key] || 0, now[key]);
+    }
+    kinds[half].clear();
+    for (const what of onCard.values()) kinds[half].set(what, (kinds[half].get(what) || 0) + 1);
+  }
+  const words = { program: 'bytes in the program', card: 'bytes on the card', things: 'lists and pictures on the card', rows: "rows in the page's list of them" }, out = [];
+  for (const key in units) if (most[1][key] - most[0][key] > units[key]) out.push(`${short(most[1][key])} ${words[key]}, and it was ${short(most[0][key])}`);
+  if (out.length) for (const [what, n] of kinds[1]) if (n > (kinds[0].get(what) || 0) + 1) out.push(`${n} times a ${what} bytes, and it was ${kinds[0].get(what) || 0}`);
+  return { most: most[1], out };
+}
+
+async function held(file, given) {
+  const laps = given[0] === '--laps' ? Number(given.splice(0, 2)[1]) : 24;
+  const { most, out } = await heldFor(file, given.map((word) => { const [name, ...with_] = word.split(','); return [name, ...with_.map(BigInt)]; }), laps);
+  console.log(`  ${given.join(' ').padEnd(24)} program ${short(most.program / 1e6)} MB  card ${short(most.card / 1e6)} MB  things ${most.things}`);
+  for (const line of out) console.log(`  FAIL ${given.join(' ')} goes on taking memory: ${line}`);
+  process.exitCode = out.length ? 1 : 0;
+}
+
 async function one(file, given) {
   const option = (name, other) => { const at = given.indexOf(name); return at < 0 ? other : Number(given.splice(at, 2)[1]); };
   const pictures = option('--pictures', PICTURES), hz = option('--hz', 60), does = [];
@@ -300,7 +349,8 @@ const [, , at, ...rest] = process.argv;
 // Node ends without a word when everything waits for something that never comes.
 process.exitCode = 1;
 const ends = (why) => { console.log(`  FAIL ${why.message}`); process.exit(1); };
-if (at.endsWith('.wasm')) one(at, rest).then(() => process.exit(0), ends);
+if (at.endsWith('.wasm') && rest[0] === '--held') held(at, rest.slice(1)).then(() => process.exit(), ends);
+else if (at.endsWith('.wasm')) one(at, rest).then(() => process.exit(0), ends);
 else {
   const picked = rest.filter((word) => word !== '--write');
   games(at, picked.length ? picked : [...new Set(Object.keys(GAMES).map((key) => key.split('_')[0]))], rest.includes('--write')).then(() => process.exit(), ends);
