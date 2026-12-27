@@ -46,7 +46,7 @@ gives one with only a step.
 | `hands` | what somebody wants as long as they want it: `hands.go`, `wants(t.hands, "jump")` |
 | `began` | the actions begun since the step before: `began(t, "jump")` |
 | `did` | what was chosen in the buttons of `over` |
-| `step`, `screen` | how long the step is, in seconds, and the window |
+| `step`, `screen` | how long the step is, in seconds, and the window, without what the buttons took |
 
 | for `draw` | |
 |---|---|
