@@ -48,6 +48,8 @@ harbour.mole: wall.height = 5
 | look | `state` `things [path]` `see <path>` `help` |
 | change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` `undo` |
 | see it | `picture [name]` |
+| turn and compare | `dials` `dial <name> <value>` `compare <name>` `compared`, see [`dial`](../dial/README.md) |
+| what takes time | `record on` `recorded` `level <layer> <level>`, see [`log`](../log/README.md) |
 | time | `pause` `go` `step [n]` `back [n]` |
 
 - **Nothing wrong gets in.** A change is checked against the types before it is written. If
