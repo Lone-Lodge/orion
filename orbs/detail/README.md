@@ -48,6 +48,9 @@ first, and mostly has no more to ask: a forest has 26 million pieces to choose a
   that is left, one is taken away of two that are close to each other, and the other grows as
   much. A crown stays as thick as it was from any distance, with fewer and larger leaves.
 
+- **No leaf leaps**: each corner of a crown knows where the next form has it (`slides`), and goes there
+  a little at a time as the eye goes away (`gone_of`). What is cut by `in_pieces` alone shares its corners
+  between the forms, so it does not: there the fault is small enough not to be seen.
 - **A tree or a bush** goes through `crown_in_pieces`, which is faster and gets coarse much sooner: 256 000
   triangles of a spruce are 5 000 from a hundred metres. First each leaf becomes two triangles and then one,
   as long and as large as it was, and only then are there fewer of them. A round twig counts as wide as it is seen, a third
