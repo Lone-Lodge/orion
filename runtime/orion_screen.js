@@ -1571,7 +1571,8 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const asked = new Set(WebAssembly.Module.imports(module).filter((i) => i.module === 'screen').map((i) => i.name));
   // A page may not stand still, so what waits for the card stops the program and goes on
   // with it later. Not every browser can yet.
-  const waits = asked.has('card_read') || asked.has('card_ready'), canWait = 'Suspending' in WebAssembly;
+  const hasBeside = WebAssembly.Module.imports(module).some((i) => i.name === 'host_beside');
+  const waits = asked.has('card_read') || asked.has('card_ready') || hasBeside, canWait = 'Suspending' in WebAssembly;
   let hasPicture = false, waited = 0, pictured = null, says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, left = false, failed = null;
 
   // The card can only be waited for before the program begins.
@@ -1638,6 +1639,16 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     }
   };
   if (waits && canWait && typeof ImageDecoder !== 'undefined') host.env.host_jpg = new WebAssembly.Suspending((...given) => (hasPicture ? 0 : readJpg(...given)));
+
+  if (hasBeside && canWait) {
+    host.env.host_beside = new WebAssembly.Suspending(async (at, n, to, size) => {
+      const path = text(at, n);
+      if (!host.beside.now(path, bytes(to, size))) {
+        await host.beside.fetched(path);
+        host.beside.now(path, bytes(to, size));
+      }
+    });
+  }
 
   const screen = {
     window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
@@ -1757,6 +1768,10 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   };
   const firstPicture = new Promise((done) => {
     pictured = () => {
+      if (hasBeside && !hasPicture) {
+        const all = new Uint8Array(exports.memory.buffer), from = exports.orion_beside_paths();
+        host.beside.all(new TextDecoder().decode(all.subarray(from, all.indexOf(0, from))).split('\n'));
+      }
       hasPicture = true;
       done();
     };

@@ -344,13 +344,13 @@ define usage():
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
     eprint("  measured [name]             " + c_dim("what a program with the orb `palette` measured in its last runs on this computer"))
     eprint("  map <name>                  " + c_dim("what a name is, who uses it and what it uses; an orb: what it offers; other words: a search"))
-    eprint("  new <name>                  " + c_dim("scaffold a project"))
+    eprint("  new <name> [3d | 2d]        " + c_dim("begin a game: an empty one, or one with ground and somebody to steer"))
     eprint("  test                        " + c_dim("run the project's tests"))
     eprint("  add <orb>                   " + c_dim("add a library to Orbit.toml"))
     eprint("  get                         " + c_dim("fetch [deps] git packages into orbs_pkg/, pinned by Orbit.lock"))
     eprint("  update [name]               " + c_dim("refetch package(s) at their ref's newest commit, move the lock"))
     eprint("  fmt                         " + c_dim("format the sources in place"))
-    eprint("  package [file.or] [system]  " + c_dim("the finished program for Windows, the web and this system, in dist/, and for `android`"))
+    eprint("  package [file.or] [system]  " + c_dim("the finished program for Windows, the web and this system, in dist/, and for `android`; --beside lays the large files of a page in a folder beside it, fetched after the first picture"))
     eprint("  setup <name> <ver> <zip>    " + c_dim("a setup exe from any zip; [path-subdir] joins the user PATH"))
     eprint("")
     eprint(c_bold("  projects and games"))
@@ -375,22 +375,38 @@ define list_contains(haystack: [text], needle: text) -> truth:
 
 # ---------- new ----------
 
+# What a new game begins from. The files are those in templates/, taken in when orbit is built.
+type Template: name: text, program: text, scene: text, config: text, project: text
+
+define templates() -> list of Template:
+    [
+        Template{name: "empty", program: embed "../templates/empty/start.or", scene: embed "../templates/empty/scenes/start.scene", config: embed "../templates/empty/game.config", project: embed "../templates/empty/Orbit.toml"},
+        Template{name: "3d", program: embed "../templates/3d/start.or", scene: embed "../templates/3d/scenes/start.scene", config: embed "../templates/3d/game.config", project: embed "../templates/3d/Orbit.toml"},
+        Template{name: "2d", program: embed "../templates/2d/start.or", scene: embed "../templates/2d/scenes/start.scene", config: embed "../templates/2d/game.config", project: embed "../templates/2d/Orbit.toml"}]
+
 define cmd_new():
-    name = first_param()
-    if name is "":
-        die("usage: orbit new <name>")
-    if is_dir(name) or is_file(name):
-        die("orbit: `" + name + "` already exists")
-    mkdir_all(name + "/src")
-    toml_body = "[package]\nname = \"" + name + "\"\nversion = \"0.0.1\"\n\n[orbs]\n"
-    write_or_stop(name + "/Orbit.toml", toml_body)
-    main_body = "define add(left: number, right: number) -> number = left + right\n\n# `orbit test` runs every function named test_*.\ndefine test_add():\n    require add(2, 3) is 5\n"
-    write_or_stop(name + "/src/main.or", main_body)
-    print_line("created `" + name + "`")
-    print_line("  " + name + "/Orbit.toml")
-    print_line("  " + name + "/src/main.or")
+    folder = first_param()
+    asked = if second_param() is "" then "empty" else lower(second_param())
+    if folder is "": die("usage: orbit new <name> [3d | 2d]")
+    chosen = keep(templates(), (t: Template): t.name is asked)
+    if length(chosen) is 0: die("orbit: there is no `{asked}` to begin from: say 3d, 2d, or nothing for an empty game")
+    if is_dir(folder) or is_file(folder): die("orbit: `{folder}` already exists")
+    name = last_part(folder)
+    loop sign in ["\"", "\{", "}", "\\", " "]:
+        if contains(name, sign): die("orbit: a name cannot have `{sign}` in it")
+    from = chosen[0]
+    mkdir_all(folder + "/scenes")
+    write_or_stop("{folder}/Orbit.toml", replace(replace(from.project, "\"start\"", "\"{name}\""), "My game", name))
+    write_or_stop("{folder}/{name}.or", replace(from.program, "My game", name))
+    write_or_stop("{folder}/scenes/start.scene", from.scene)
+    write_or_stop("{folder}/game.config", from.config)
+    print_line("created `{folder}`")
+    print_line("  {name}.or             the game")
+    print_line("  scenes/start.scene   what there is in it")
+    print_line("  game.config          the window and other settings")
+    print_line("  Orbit.toml           its name and version")
     print_line("")
-    print_line("next:  cd " + name + " && orbit test")
+    print_line("next:  cd {folder} && orbit run")
 
 # ---------- add ----------
 
@@ -429,7 +445,13 @@ define cmd_add():
 define resolve_path() -> text:
     loop word in args_after(2):
         if word is not "" and not starts_with(word, "--"): return word
-    "src/main.or"
+    main_file()
+
+# The program of the project one stands in: src/main.or, or the file called what the project is.
+define main_file() -> text:
+    if file_exists("src/main.or") or not file_exists("Orbit.toml"): return "src/main.or"
+    own = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "") + ".or"
+    if file_exists(own) then own else "src/main.or"
 
 define cmd_build():
     live_if_said()
@@ -512,7 +534,99 @@ define web_ir(path: text, ll: text, folder: text) -> result truth:
     if run_command(places.compiler, compile_args + only_used() + places.dirs) is not 0: return error("orbit: `{path}` does not compile for a web page")
     lay_beside(ll, folder)
     if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
+    if list_contains(args_after(2), "--beside"): write_or_stop(ll, with_large_beside(read_file(ll), folder))
     ok(has_web_screen(ll))
+
+# From this many bytes a text that is written in a program, mostly an `embed`, is worth a file of its own.
+large_text = 262144
+
+# A large text: its hash and size as the program has them, its file and what is in it.
+type LargeText: hash: number, size: number, path: text, bytes: text
+
+# The program with its large texts in files in `folder`, and only empty room for them. The page fetches them
+# when its first picture is there, and one that is used before it has come is waited for (runtime/orion_beside.c).
+define with_large_beside(ll: text, folder: text) -> text:
+    all = split(ll, "\n")
+    edit large: table of LargeText = {}
+    loop line in all where length(line) > large_text and starts_with(line, "@.str_"):
+        bytes = written_bytes(line)
+        # Hash, size, bytes and a zero.
+        size = length(bytes) - 17
+        if size >= large_text:
+            hash = whole_from(bytes, 0)
+            large[text_number(line, 0)] = LargeText{hash: hash, size: size, path: "beside/{replace("{hash}", "-", "m")}-{size}{ending_of(part(bytes, 16, 20))}", bytes: text_of(part(bytes, 16, 16 + size))}
+    # Room can only be filled where the program goes by, not for a list that is written out whole.
+    edit used: table of truth = {}
+    edit stays: table of truth = {}
+    loop line in all:
+        if index_of(line, "@.str_") < 1: continue
+        loop i in 1 until length(split(line, "@.str_")):
+            number = text_number(line, i - 1)
+            if is_plain_use(line): used[number] = true
+            else: stays[number] = true
+    # The same text may stand there more than once, and is one file and one room: `rooms` is path and number.
+    edit rooms: table of text = {}
+    loop number, it in large where has(used, number) and not has(stays, number):
+        if not has(rooms, it.path):
+            rooms[it.path] = number
+            write_or_stop_in(folder, it.path, it.bytes)
+    if length(rooms) is 0: return ll
+    edit out: list of text = []
+    loop line in all:
+        number = if contains(line, "@.str_") then text_number(line, 0) else ""
+        if number is "" or not has(large, number) or has(stays, number):
+            out = append(out, line)
+        else if not starts_with(line, "@"):
+            it = large[number]
+            room = "@.str_{rooms[it.path]}"
+            used_line = replace(line, "@.str_{number},", "{room},")
+            out = append(out, "    call void @orion_beside(ptr {room}, i64 {it.hash}, i64 {it.size}, ptr @.beside_{rooms[it.path]})\n{used_line}")
+    loop path, number in rooms: out = append(out, "@.str_{number} = internal global [{large[number].size + 17} x i8] zeroinitializer, align 8\n@.beside_{number} = private constant [{length(path) + 1} x i8] c\"{path}\\00\"")
+    told = join(loop path, _number in rooms: path, "\\0A")
+    out = append(out, "@orion_beside_all = constant [{length(told) - 2 * (length(rooms) - 1) + 1} x i8] c\"{told}\\00\"\ndeclare void @orion_beside(ptr, i64, i64, ptr)\n")
+    join(out, "\n")
+
+# Some places a page is laid look at whether a picture is called one.
+define ending_of(first: list of number) -> text:
+    if first is [137, 80, 78, 71] then ".png" else if part(first, 0, 3) is [255, 216, 255] then ".jpg" else ".bin"
+
+define write_or_stop_in(folder: text, path: text, content: text):
+    mkdir_all(path_parent("{folder}/{path}"))
+    write_or_stop("{folder}/{path}", content)
+
+# The number of text `i`, counted from 0, that is named in a line of a program.
+define text_number(line: text, i: number) -> text:
+    from = split(line, "@.str_")[i + 1]
+    edit n = 0
+    loop:
+        if n >= length(from) or byte_at(from, n) < 48 or byte_at(from, n) > 57: break
+        n += 1
+    part(from, 0, n)
+
+define is_plain_use(line: text) -> truth:
+    contains(line, " = getelementptr i8, ptr @.str_{text_number(line, 0)}, i64 16") and starts_with(line, "    %")
+
+# What stands between the quotes of a text in a program: a byte as it is, or \ and two of 0 to F.
+define written_bytes(line: text) -> list of number:
+    edit out: list of number = []
+    edit at = index_of(line, " c\"") + 3
+    loop:
+        b = byte_at(line, at)
+        if b is 34: break
+        if b is 92:
+            out = append(out, hex_value(byte_at(line, at + 1)) * 16 + hex_value(byte_at(line, at + 2)))
+            at += 3
+        else:
+            out = append(out, b)
+            at += 1
+    out
+
+define hex_value(b: number) -> number: if b < 58 then b - 48 else b - 55
+
+define whole_from(bytes: list of number, at: number) -> number:
+    edit out = 0
+    loop i in 0 until 8: out = out | bytes[at + i] << i * 8
+    out
 
 define or_die(it: result truth) -> truth:
     choose it:
@@ -538,6 +652,7 @@ define web_link(ll: text, wasm: text, how_fast: text) -> result truth:
         link_args = append(link_args, runtime + "/live.c")
     loop n in reaching_out(read_file(ll)): link_args = append(link_args, "{runtime}/{n}")
     if has_steam(read_file(ll)): link_args = append(link_args, runtime + "/steam.c")
+    if contains(read_file(ll), "@orion_beside("): link_args = append(link_args, runtime + "/orion_beside.c")
     if is_timed(): link_args = link_args + [runtime + "/times.c", "-ffreestanding", "-Wl,--export=orion_times_text", "-Wl,--export=orion_times_strip"]
     said = capture_output_in(".", web_clang(), if how_fast is "-O0" then in_a_hurry(link_args) else link_args)
     _ = remove_file("{ll}.quick.ll")
@@ -608,7 +723,7 @@ define cmd_run():
             kill_running(proj + "_cli")
     slot_set("orbit:live", 1)
     second = first_param()
-    if second is "--page": exit_with(run_page(if arg_count() > 3 then arg(3) else "src/main.or"))
+    if second is "--page": exit_with(run_page(if arg_count() > 3 then arg(3) else main_file()))
     # The program as it is, and at its end what each picture's time went to.
     timed = second is "--times"
     if timed: slot_set("orbit:times", 1)
@@ -617,7 +732,7 @@ define cmd_run():
     if recorded: slot_set("orbit:record", 1)
     file = if timed or recorded then second_param() else second
     has_path = ends_with(file, ".or")
-    path = if has_path then file else "src/main.or"
+    path = if has_path then file else main_file()
     fname_index = 2 + (if has_path then 1 else 0) + (if timed or recorded then 1 else 0)
     fname = if arg_count() <= fname_index then "main" else arg(fname_index)
     rest = args_after(fname_index + 1)
@@ -1228,10 +1343,10 @@ define page_title(beside: text, name: text) -> text:
 define cmd_package():
     said = args_after(2)
     paths = loop a in said where ends_with(a, ".or"): a
-    systems = loop a in said where not ends_with(a, ".or"): a
+    systems = loop a in said where not ends_with(a, ".or") and a is not "--beside": a
     loop a in systems:
-        if not has(["windows", "linux", "mac", "web", "android"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web] [android]")
-    path = if length(paths) > 0 then paths[0] else "src/main.or"
+        if not has(["windows", "linux", "mac", "web", "android"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web] [android] [--beside]")
+    path = if length(paths) > 0 then paths[0] else main_file()
     if not file_exists(path): die("orbit: no such file `{path}`")
     p = package_of(path)
     mkdir_all(p.out + "/.work")
