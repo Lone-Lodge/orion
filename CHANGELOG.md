@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
+- **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
+  handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
+  cannot be written to say more plainly what to do.
 - **`scene.Thing`, `scene.load(..)`** - the orb is said where the name stands, so one file can use two orbs that call a
   type or a function the same. `use scene (Thing)` still says it for the whole file.
 - **A field without a name is as wide as it can be** - in `ui`, `field("", ...)` writes over all of its width.
