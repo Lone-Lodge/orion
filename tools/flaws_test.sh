@@ -10,8 +10,8 @@ ROOT="$PWD"
 work="$ROOT/dist/.flaws_test"
 rm -rf "$work"
 mkdir -p "$work"
-cp -R examples/showcase/. "$work"
-cd "$work"
+cp -R examples/showcase examples/models "$work"
+cd "$work/showcase"
 "$ROOT/dist/orbit.exe" build showcase.or > build.log 2>&1 || { cat build.log; exit 1; }
 # One where a material is changed and one where a lamp goes, each on the machine where it is hardest.
 ./build/showcase_cli.exe flaws 1.4 computer measure > one.txt 2>&1 &
