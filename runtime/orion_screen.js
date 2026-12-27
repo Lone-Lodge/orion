@@ -1340,6 +1340,7 @@ const orionMeter = {
 //   numbers/<visit>   the machine, and a row for each ten seconds; `now` has each pass of the card
 //   asks/now          { seq, list: [{ what }, ...] }, written by who wants to know more, `seq` a new one each time
 //   answers/<seq>-<visit>   what came of it, one for each in the list
+//   pictures/<seq>-<visit>-<number>   a picture that was asked for; the answer says which
 //   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`, and the
 //                           table of each comparison made in the program, as `compared <dial>`
 // `what` is `record` (what the program measures, counts and says for `seconds`), `watch` (a row for each second, `seconds` long), `measure` (the short round of
@@ -1360,6 +1361,7 @@ const orionSends = {
       const { canvas } = meter.card;
       this.first = { began: Date.now(), title: document.title, built: canvas.dataset.built || '', card: meter.card.name(), browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio] };
       for (const [name, what] of Object.entries(this.own)) this.tell(name, what);
+      await this.drawn(meter);
       this.db.doc('asks/now').onSnapshot((snap) => { if (snap.exists) this.hear(meter, snap.data()); });
       for (;;) {
         while (this.busy) await this.wait(500);
@@ -1374,6 +1376,16 @@ const orionSends = {
     }
   },
   wait: (ms) => new Promise((done) => { setTimeout(done, ms); }),
+  // Until something has been drawn in the same size for three seconds: what a page shows while it loads is not
+  // what is asked about.
+  async drawn(meter) {
+    for (let since = 0, was = -1; since < 3000; since += 250) {
+      await this.wait(250);
+      const { width } = meter.card.drawn();
+      if (document.hidden || width !== was || !meter.card.tally.last.draws) since = -250;
+      was = width;
+    }
+  },
   // How it goes now. The card's own time is measured for two seconds, unless it is already.
   async row(meter, keep = true) {
     while (document.hidden || meter.pictures === undefined || (meter.trial && !meter.trial.done)) await this.wait(500);
@@ -1398,7 +1410,14 @@ const orionSends = {
     const tell = (done) => this.db.doc(`answers/${ask.seq}-${this.visit}`).set({ visit: this.visit, card: this.first.card, done, text: JSON.stringify(all) });
     try {
       for (const one of ask.list) {
-        all.push(await this.run(meter, one).catch((e) => ({ fault: String(e?.message || e) })));
+        const came = await this.run(meter, one).catch((e) => ({ fault: String(e?.message || e) }));
+        // A picture is large, and who lists the answers does not want it with them.
+        if (came.picture) {
+          const at = `pictures/${ask.seq}-${this.visit}-${all.length}`;
+          await this.db.doc(at).set({ at: Date.now(), picture: came.picture });
+          came.picture = at;
+        }
+        all.push(came);
         await tell(false);
       }
       await tell(true);
@@ -1462,6 +1481,7 @@ const orionSends = {
   },
   // Somebody has compared something in the program itself.
   async compared() {
+    if (!this.exports.orion_page_compared) return;
     const text = this.said('orion_page_compared');
     if (text && text !== this.table) await this.tell(`compared ${text.split(',')[0].replace(/[^\w -]/g, '')}`, text);
     this.table = text;

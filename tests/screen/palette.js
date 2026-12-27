@@ -20,7 +20,7 @@ inPage(process.argv[2], { width: 900, height: 640 }, async (page, find) => {
   await page.keyboard.type('butt');
   await page.waitForTimeout(500);
   const [{ picture }] = await ask({ what: 'picture', wide: 900 });
-  if (process.argv[3]) require('fs').writeFileSync(process.argv[3], Buffer.from(picture.split(',')[1], 'base64'));
+  if (process.argv[3]) require('fs').writeFileSync(process.argv[3], Buffer.from((await page.evaluate((at) => held[at].picture, picture)).split(',')[1], 'base64'));
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   const [{ text }] = await ask({ what: 'compare', name: 'sky' });

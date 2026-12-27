@@ -32,8 +32,9 @@ meter. Whoever works on the page reads it there and need not ask for a picture o
 | `numbers/<visit>` | the card, the browser, the screen, a row for each ten seconds, and each pass of the card in `now.passes` as `[lower fourth, middle, how many]` |
 | `asks/now` | written by who wants to know more: `{seq: 7, list: [{what: "measure"}, {what: "picture"}]}`. It stands for each new visit until another is written, and an empty list ends it |
 | `answers/<seq>-<visit>` | what came of it |
+| `pictures/<seq>-<visit>-<number>` | a picture that was asked for. The answer says only which |
 | `own/<name>-<visit>` | what the page itself added, `orionMeter.send("mark", {times})` |
 
-`what` is `record` (what the program itself measures, counts and says for `seconds`, see [`log`](../log)), `watch` (`seconds`), `measure`, `whole` (a minute), `picture` (`wide`), `text`, or `call`, which calls one of the
+`what` is `dials`, `dial` (`name`, `to`) and `compare` (`name`; each value in turns, see [`dial`](../dial)), `record` (what the program itself measures, counts and says for `seconds`, see [`log`](../log)), `watch` (`seconds`), `measure`, `whole` (a minute), `picture` (`wide`), `text`, or `call`, which calls one of the
 page's own functions (`name`, `given`), so that two ways of drawing can be compared. Other programs on the same card only
 make times longer, so the lower fourth is the one to trust.
