@@ -104,9 +104,6 @@ typedef struct {
     int dead_count;
     VkQueryPool clock;   /* when each pass began and ended, in pictures that are measured */
     int stamps, stamped[STAMPS / 2];
-    VkQueryPool stamp_clock; /* with `--times`: when each pass began, and the last ended */
-    int passes_now;
-    char (*passes)[48];
     /* What is heavy is sent a part at a time, each with commands of its own. `commands` is the
      * one that is written down now, number `part` of these. */
     VkCommandBuffer *parts;
@@ -150,7 +147,7 @@ static int part[4];               /* where on it: x, y down from the top, width 
 static float clear_colour[4] = {0, 0, 0, 1};
 static int fresh_wanted, once_wanted; /* all of the target is drawn over; how deep it is is not asked for later */
 static int pass_flat;
-static int clear_wanted, unnamed; /* `unnamed`: a pass has begun that nothing is drawn in yet */
+static int clear_wanted;
 static char says[256];
 
 const char *gpu_says(void) { return orion_text_from_c(says); }
@@ -242,11 +239,13 @@ static i64 thing_new(thing_kind kind) {
 /* ---- How long it takes ---- */
 
 /* What `gpu_told` tells of. The card's own times are taken for one picture in eight, and only
- * while somebody asks, or what the program measures is recorded. `clock_wanted` is for how many
+ * while somebody asks, what the program measures is recorded, or with `--times` (times.c). `clock_wanted` is for how many
  * pictures more. */
 #define PARTS 96
 static struct { char recorded_as[72], name[64]; double now, ms; } parts[PARTS];
 extern i64 rec_is_on(void), rec_number(const char *name, double value);
+extern i64 orion_times_on(void);
+extern void orion_time_pass(const char *name, double ms), orion_time_card(double ms);
 static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown;
 static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
@@ -316,6 +315,8 @@ static void clock_read(moment *m) {
     for (int i = 0; i < part_count; i++) parts[i].ms += (parts[i].now - parts[i].ms) * by;
     double all = (double)(at[n - 1] - at[0]) * unit;
     card_ms += (all - card_ms) * by;
+    orion_time_card(all);
+    for (int i = 0; i < part_count; i++) if (parts[i].now > 0) orion_time_pass(parts[i].name, parts[i].now);
     if (!rec_is_on()) return;
     rec_number("card, ms in all", all);
     for (int i = 0; i < part_count; i++) if (parts[i].now > 0) rec_number(parts[i].recorded_as, parts[i].now);
@@ -399,42 +400,8 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
     must(pvkBindBufferMemory(device, *buffer, *memory, 0), "keep a list");
 }
 
-/* ---- What the card's time goes to, with `--times` (times.c) ---- */
-#define PASS_STAMPS 2048
-extern i64 orion_times_on(void);
-extern void orion_time_in(const char *name), orion_time_out(void), orion_time_pass(const char *name, double ms), orion_time_card(double ms);
+extern void orion_time_in(const char *name), orion_time_out(void);
 extern i64 orion_measure_in(const char *name), orion_measure_out(void);
-static VkCommandBuffer commands(void);
-
-/* What the card does from here on is called `name`, and is on a picture `on`. */
-static void stamp(const char *name, const thing *on) {
-    if (!orion_times_on() || !card.limits.timestampComputeAndGraphics) return;
-    VkCommandBuffer to = commands();
-    moment *m = &moments[moment_now];
-    if (m->passes_now == PASS_STAMPS) return;
-    if (on) snprintf(m->passes[m->passes_now], sizeof *m->passes, "%s %ux%u", name, on->width, on->height);
-    else snprintf(m->passes[m->passes_now], sizeof *m->passes, "%s", name);
-    pvkCmdWriteTimestamp(to, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, m->stamp_clock, (uint32_t)m->passes_now++);
-}
-
-/* The commands of `m` are done: tells what they took, and makes ready for the next. */
-static void stamps_read(moment *m) {
-    static uint64_t at[PASS_STAMPS];
-    if (!orion_times_on() || !card.limits.timestampComputeAndGraphics) return;
-    if (!m->stamp_clock) {
-        VkQueryPoolCreateInfo info = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, PASS_STAMPS, 0};
-        must(pvkCreateQueryPool(device, &info, NULL, &m->stamp_clock), "tell the time");
-        m->passes = calloc(PASS_STAMPS, sizeof *m->passes);
-        if (!m->passes) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
-    }
-    if (m->passes_now > 1 && pvkGetQueryPoolResults(device, m->stamp_clock, 0, (uint32_t)m->passes_now, sizeof at, at, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-        double each = card.limits.timestampPeriod / 1e6;
-        for (int i = 0; i + 1 < m->passes_now; i++)
-            if (at[i + 1] > at[i]) orion_time_pass(m->passes[i], (double)(at[i + 1] - at[i]) * each);
-        orion_time_card((double)(at[m->passes_now - 1] - at[0]) * each);
-    }
-    m->passes_now = 0;
-}
 
 /* ---- The list of commands ---- */
 static void pipeline_end(making *it);
@@ -504,15 +471,12 @@ static void commands_begin(moment *m) {
     recording = 1;
     unordered = 1;
     if (m->stamps) clock_read(m);
-    clock_on = (clock_wanted || rec_is_on()) && card.limits.timestampComputeAndGraphics && shown % 8 == 0;
+    clock_on = (clock_wanted || rec_is_on() || orion_times_on()) && card.limits.timestampComputeAndGraphics && shown % 8 == 0;
     if (clock_on && !m->clock) {
         VkQueryPoolCreateInfo times = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, STAMPS, 0};
         must(pvkCreateQueryPool(device, &times, NULL, &m->clock), "tell the time");
     }
     if (clock_on) pvkCmdResetQueryPool(m->commands, m->clock, 0, STAMPS);
-    stamps_read(m);
-    if (m->stamp_clock) pvkCmdResetQueryPool(m->commands, m->stamp_clock, 0, PASS_STAMPS);
-    stamp("copy", NULL);
 }
 
 static VkCommandBuffer commands(void) {
@@ -570,7 +534,6 @@ static void send_part(void) {
 /* Sends what is written down; `wait` until the card has done it. */
 static void send(VkSemaphore first, VkSemaphore then, int wait) {
     pass_end();
-    stamp("", NULL);
     moment *m = &moments[moment_now];
     must(pvkEndCommandBuffer(commands()), "take commands");
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
@@ -1173,9 +1136,9 @@ static void part_set(void) {
 
 /* Draws go to the target from here on, on a clean one when that was asked for. `flat` when what is
  * drawn does not ask how deep it is there. */
-static int pass_begin(int flat) {
+static void pass_begin(int flat) {
     if (thing_at(target)->smooth) flat = 0;
-    if (passing && pass_target == target && !clear_wanted && !fresh_wanted && (flat || !pass_flat)) return 0;
+    if (passing && pass_target == target && !clear_wanted && !fresh_wanted && (flat || !pass_flat)) return;
     pass_end();
     commands();
     thing *t = thing_at(target);
@@ -1197,14 +1160,13 @@ static int pass_begin(int flat) {
     passing = 1;
     pass_target = target;
     part_set();
-    return 1;
 }
 
 i64 gpu_clear(double r, double g, double b, double a, i64 once) {
     clear_colour[0] = (float)r, clear_colour[1] = (float)g, clear_colour[2] = (float)b, clear_colour[3] = (float)a;
     clear_wanted = 1;
     once_wanted = once != 0;
-    unnamed = pass_begin(0);
+    pass_begin(0);
     return 0;
 }
 
@@ -1228,7 +1190,7 @@ i64 gpu_fresh(void) {
 
 /* What is drawn from here on, until the next target, goes on this part of it. */
 i64 gpu_part(i64 x, i64 y, i64 w, i64 h) {
-    if (clear_wanted) unnamed = pass_begin(0);
+    if (clear_wanted) pass_begin(0);
     part[0] = (int)x, part[1] = (int)y, part[2] = (int)w, part[3] = (int)h;
     if (passing && pass_target == target) part_set();
     return 0;
@@ -1236,7 +1198,7 @@ i64 gpu_part(i64 x, i64 y, i64 w, i64 h) {
 
 i64 gpu_target(i64 id) {
     /* The background that was asked for is for the one before. */
-    if (clear_wanted) unnamed = pass_begin(0);
+    if (clear_wanted) pass_begin(0);
     fresh_wanted = 0;
     target = id ? id : screen_picture;
     gpu_part(0, 0, 0, 0);
@@ -1245,7 +1207,7 @@ i64 gpu_target(i64 id) {
 
 /* A part of one picture goes on another, as it is. */
 i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) {
-    if (clear_wanted) unnamed = pass_begin(0);
+    if (clear_wanted) pass_begin(0);
     pass_end();
     in_order();
     VkImageSubresourceLayers all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -1268,8 +1230,7 @@ static void drawn_on(thing *t) {
 static void draw_ready(i64 look) {
     thing *t = thing_at(look);
     /* A pass is called what is first drawn in it. */
-    if (pass_begin(!(t->how & LOOK_DEEP)) || unnamed) stamp(t->name, thing_at(target));
-    unnamed = 0;
+    pass_begin(!(t->how & LOOK_DEEP));
     draws++;
     drawn_on(thing_at(target));
     if (clock_open && !clock_named) {
@@ -1300,7 +1261,6 @@ static void run_ready(i64 work) {
     thing *t = thing_at(work);
     pass_end();
     in_order();
-    stamp(t->name, NULL);
     runs++;
     clock_begin(t->name);
     VkDescriptorSet set = gifts_set(t);
@@ -1666,8 +1626,6 @@ i64 gpu_close(void) {
         pvkDestroyFence(device, m->fence, NULL);
         pvkDestroySemaphore(device, m->ready, NULL);
         pvkDestroyCommandPool(device, m->pool, NULL);
-        if (m->stamp_clock) pvkDestroyQueryPool(device, m->stamp_clock, NULL);
-        free(m->passes);
         free(m->parts);
         free(m->dead);
         free(m->rings);
