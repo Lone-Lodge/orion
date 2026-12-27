@@ -82,10 +82,15 @@ author's machine too. That is what a gate nobody runs is worth.
 ## Where the time goes
 
 ```sh
+dist/orbit.exe run --record game.or                             # what it measures, counts and says itself, and game.trace
 dist/orbit.exe run --times game.or                              # and game.times.txt, new every other second
 dist/orbit.exe web --times game.or                              # in the page's meter, `<canvas data-meter>`
 node tools/speed.js game.wasm                                   # the same page without a browser, as on a telephone
 ```
+
+A program measures itself with `measure "find paths":` and the lines to time under it, counts with `log_number`, and
+says things with `log_warn`: see [`log`](orbs/log). `orbit run --record game.or` ends with what took the longest, and
+`game.trace` opens at [ui.perfetto.dev](https://ui.perfetto.dev) with every core on one time line.
 
 Each picture's time by orb and by function, on average and for the longest picture, and by shader on
 the card (not on a Mac). A program built without `--times` has nothing of it.

@@ -233,6 +233,9 @@ minne som tar slut, för djup rekursion eller en loop utan slut.
   det säkert på någon väg ut byggs programmet inte. Går det inte att avgöra prövas det som förut.
 - `defer expr` - kör vid utträde (LIFO). Namnen betyder det de betyder där `defer` står;
   värdet läses när uttrycket körs.
+- `measure "find paths":` - tar tid på raderna under, i en inspelning som panelen, terminalen och
+  ui.perfetto.dev läser. Mätningen slutar på varje väg ut. Raderna hör till blocket runt om, så ett
+  namn som görs i dem finns kvar efteråt. Utan inspelning kostar den nästan ingenting. Se `log`.
 - `effect` / `handle` / `perform` / `resume` - ersätter exceptions, async och generatorer:
 
 ```python

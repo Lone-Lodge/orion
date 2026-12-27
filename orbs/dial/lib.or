@@ -1,0 +1,205 @@
+# dial - values in the code that can be turned while the program runs.
+#
+#   dial  dial_switch  dial_choice  dial_press
+#   dials  turn_dial  Dial  DialKind  compare_dial  dial_to_compare  dial_compared
+#   ask_dials
+#
+#   wind = dial("wind", 3, 0, 10)
+#
+# See README.md.
+
+external define dl_at(place: text, name: text) -> int
+external define dl_new(place: text, name: text, kind: int, first: f64, least: f64, most: f64, choices: text) -> int
+external define dl_now(at: int) -> f64
+external define dl_pressed(at: int) -> int
+external define dl_turn(layer: text, name: text, to: f64) -> int
+external define dl_text() -> text
+external define dl_compare(layer: text, name: text) -> int
+external define dl_to_compare() -> int
+external define dl_compared(table: text)
+external define dl_last_table() -> text
+
+# --- In the code that uses the value ---
+# Each gives what the code says until somebody turns it. The same name in the same file is the
+# same dial. `place` is where the line stands, and nobody writes it.
+
+# A number from `least` to `most`.
+# no example: gives another value when it is turned - proven by test_a_dial_is_turned
+public define dial(name: text, first: number, least: number, most: number, place: text = caller()) -> number:
+    require least <= first and first <= most
+    at = dl_at(place, name)
+    dial_value(if at < 0 then dl_new(place, name, 0, first, least, most, "") else at, first)
+
+# On or off.
+# no example: gives another value when it is turned - proven by test_a_switch_and_a_choice
+public define dial_switch(name: text, first: truth, place: text = caller()) -> truth:
+    begins = if first then 1.0 else 0.0
+    at = dl_at(place, name)
+    dial_value(if at < 0 then dl_new(place, name, 1, begins, 0, 1, "") else at, begins) >= 0.5
+
+# One of several, the first of them until it is turned.
+# no example: gives another value when it is turned - proven by test_a_switch_and_a_choice
+public define dial_choice(name: text, choices: list of text, place: text = caller()) -> text:
+    require length(choices) > 0
+    at = dl_at(place, name)
+    now = dial_value(if at < 0 then dl_new(place, name, 2, 0, 0, length(choices) - 1, join(choices, "|")) else at, 0)
+    choices[min(to_whole(round(now)), length(choices) - 1)]
+
+# True once each time somebody presses it.
+# no example: is true when it is pressed - proven by test_a_press_is_told_once
+public define dial_press(name: text, place: text = caller()) -> truth:
+    at = dl_at(place, name)
+    if at < 0:
+        _ = dl_new(place, name, 3, 0, 0, 1, "")
+        return false
+    dl_pressed(at) is 1
+
+# There is room for 512; those after them are what the code says.
+define dial_value(at: number, first: number) -> number: if at < 0 then first else dl_now(at)
+
+# --- For whoever turns them ---
+
+public type DialKind: a_number, a_switch_dial, a_choice, a_press
+
+# `layer` is the orb or the file its line stands in, `now` what it is turned to and `first` what the
+# code says. A switch is 0 or 1, and a choice its place in `choices`.
+public type Dial: kind: DialKind, layer: text, name: text, now: number, first: number, least: number, most: number, choices: list of text
+
+# All whose lines have been run, in that order.
+# no example: is of the whole program - proven by test_a_dial_is_turned
+public define dials() -> list of Dial:
+    loop line in split(dl_text(), "\n") where line is not "":
+        p = split(line, "\t")
+        kind = [a_number, a_switch_dial, a_choice, a_press][to_whole(p[0] as number)]
+        collect Dial{kind: kind, now: p[1] as number, first: p[2] as number, least: p[3] as number, most: p[4] as number, layer: p[5], name: p[6], choices: if p[7] is "" then [] else split(p[7], "|")}
+
+# Turns one, within its ends. False when there is none by that name yet, and then it is turned when
+# there is. Layer "" is the first with that name.
+# no example: changes what the program does - proven by test_a_dial_is_turned
+public define turn_dial(layer: text, name: text, to: number) -> truth: dl_turn(layer, name, to) is 1
+
+# Asks that what it can be is measured, each in turns. Whoever shows the dials does it: the orb
+# `palette`. False when there is none by that name.
+# no example: is of the whole program - proven by test_a_dial_is_asked_to_be_compared
+public define compare_dial(layer: text, name: text) -> truth: dl_compare(layer, name) is 1
+
+# Which one of `dials()` was asked for, once, or -1.
+# no example: is of the whole program - proven by test_a_dial_is_asked_to_be_compared
+public define dial_to_compare() -> number: dl_to_compare()
+
+# What came of it, for whoever works on the page the program runs in.
+# no example: gives nothing back - proven by tools/sends_test.sh
+public define dial_compared(table: text): dl_compared(table)
+
+# The same in words, for a terminal or an AI: `dials`, `dial wind 5`, `dial sky evening`, `compare sky`,
+# `compared`. `none` when `word` is none of those.
+# no example: is of the whole program - proven by test_dials_are_turned_in_words
+public define ask_dials(word: text, rest: text) -> maybe result text:
+    if word is "dials":
+        all = loop d in dials(): collect "{d.layer}  {d.name}  {spoken_dial(d)}"
+        return some(ok(if length(all) is 0 then "nothing can be turned yet: no line with a `dial` has been run" else join(all, "\n")))
+    if word is "compared": return some(ok(if dl_last_table() is "" then "nothing has been compared" else dl_last_table()))
+    if word is "compare":
+        choose dial_called(rest):
+            some(d) then: return some(if compare_dial(d.layer, d.name) then ok("`{d.name}` is compared now if the program has the palette; `compared` gives the table") else error("a press has nothing to compare"))
+            none then: return some(error(no_dial(rest)))
+    if word is not "dial": return none
+    words = split(rest, " ")
+    said = words[length(words) - 1]
+    name = join(part(words, 0, length(words) - 1), " ")
+    choose dial_called(rest):
+        some(d) then:
+            if d.kind is not a_press: return some(ok("{d.name}  {spoken_dial(d)}"))
+            _ = turn_dial(d.layer, d.name, 1)
+            return some(ok("{d.name}  pressed"))
+        none then:
+            choose dial_called(name):
+                none then: return some(error(no_dial(rest)))
+                some(d) then:
+                    choose dial_said(d, said):
+                        none then: return some(error("`{d.name}` is {spoken_dial(d)}, not `{said}`"))
+                        some(to) then:
+                            _ = turn_dial(d.layer, d.name, to)
+                            choose dial_called(name):
+                                some(now) then: return some(ok("{d.name}  {spoken_dial(now)}"))
+                                none then: return none
+
+define no_dial(rest: text) -> text: "there is no dial `{rest}`; `dials` says what there is, and `dial wind 5` turns one"
+
+# By its name, or by its layer and its name.
+define dial_called(words: text) -> maybe Dial:
+    loop d in dials():
+        if d.name is words or "{d.layer} {d.name}" is words: return some(d)
+    none
+
+define dial_said(d: Dial, said: text) -> maybe number:
+    choose d.kind:
+        a_number then if is_number(said) then some(said as number) else none
+        a_switch_dial then if said is "on" then some(1) else if said is "off" then some(0) else none
+        a_press then none
+        a_choice then:
+            loop i, name in d.choices:
+                if name is said: return some(i)
+            none
+
+define spoken_dial(d: Dial) -> text:
+    choose d.kind:
+        a_number then "{d.now}, from {d.least} to {d.most}, written as {d.first}"
+        a_switch_dial then if d.now >= 0.5 then "on, one of on, off" else "off, one of on, off"
+        a_choice then "{d.choices[to_whole(d.now)]}, one of {join(d.choices, ", ")}"
+        a_press then "to press"
+
+# --- Tests ---
+
+define dial_test_wind() -> number: dial("test wind", 3, 0, 10, "orbs/dial_test/lib.or:1:1")
+
+define test_a_dial_is_turned():
+    require dial_test_wind() is 3
+    require turn_dial("dial_test", "test wind", 4.5) and dial_test_wind() is 4.5
+    require turn_dial("", "test wind", 99) and dial_test_wind() is 10
+    mine = loop d in dials() where d.name is "test wind": collect d
+    require length(mine) is 1 and mine[0].layer is "dial_test" and mine[0].now is 10 and mine[0].first is 3 and mine[0].kind is a_number
+    require dial("test wind", 1, 0, 2, "orbs/dial_other/lib.or:1:1") is 1
+
+define test_a_dial_may_be_turned_before_it_is_there():
+    require not turn_dial("dial_test", "test late", 7)
+    require length(loop d in dials() where d.name is "test late": collect d) is 0
+    require dial("test late", 1, 0, 5, "orbs/dial_test/lib.or:9:1") is 5
+
+define test_a_switch_and_a_choice():
+    place = "orbs/dial_test/lib.or:2:1"
+    require dial_switch("test shadows", true, place) and turn_dial("dial_test", "test shadows", 0) and not dial_switch("test shadows", true, place)
+    skies = ["day", "evening"]
+    require dial_choice("test sky", skies, place) is "day" and turn_dial("dial_test", "test sky", 1) and dial_choice("test sky", skies, place) is "evening"
+
+define test_a_press_is_told_once():
+    place = "orbs/dial_test/lib.or:3:1"
+    require not dial_press("test more", place) and turn_dial("dial_test", "test more", 1)
+    require dial_press("test more", place) and not dial_press("test more", place)
+
+define test_a_dial_is_asked_to_be_compared():
+    _ = dial_test_wind()
+    require not compare_dial("dial_test", "test nothing") and dial_to_compare() is -1
+    require compare_dial("dial_test", "test wind")
+    at = dial_to_compare()
+    require dials()[at].name is "test wind" and dial_to_compare() is -1
+
+define dial_test_answer(word: text, rest: text) -> text:
+    choose ask_dials(word, rest):
+        none then "nobody"
+        some(said) then
+            choose said:
+                ok(t) then t
+                error(why) then "no: {why}"
+
+define test_dials_are_turned_in_words():
+    place = "orbs/dial_test/lib.or:4:1"
+    _ = dial("test far", 3, 0, 10, place)
+    _ = dial_choice("test hour", ["noon", "night"], place)
+    require contains(dial_test_answer("dials", ""), "dial_test  test hour  noon, one of noon, night")
+    require dial_test_answer("dial", "test far 5") is "test far  5, from 0 to 10, written as 3"
+    require dial_test_answer("dial", "dial_test test hour night") is "test hour  night, one of noon, night"
+    require starts_with(dial_test_answer("dial", "test hour dusk"), "no: `test hour` is night, one of noon")
+    require starts_with(dial_test_answer("dial", "test moon 3"), "no: there is no dial")
+    require starts_with(dial_test_answer("compare", "test hour"), "`test hour` is compared now") and dial_to_compare() >= 0
+    require dial_test_answer("dance", "") is "nobody"

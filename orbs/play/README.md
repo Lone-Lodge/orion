@@ -46,6 +46,8 @@ orbit run --page bay.or      # in a web page, at http://127.0.0.1:4180
   `orbit ask save red`, `orbit ask pause`, `orbit ask back 120`, `orbit ask picture`. What is
   changed is written in the scene's file. [`bridge`](../bridge/README.md) has all of it.
 
+- **Turn and measure it.** F2, or the button `Tools`, finds every [`dial`](../dial/README.md) in the code, what takes time and
+  the log, and compares the values of a dial in turns: [`palette`](../palette/README.md).
 - **Look inside it.** With `play_open` from [`inspect`](../inspect/README.md) in place of `play`, F1
   shows its things as a tree, to press, move and change.
 

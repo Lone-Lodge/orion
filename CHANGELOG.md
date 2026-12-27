@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`measure "find paths":`** - times the lines under it, also in `loop parallel`. The measuring ends whichever way they are
+  left. With `log_number` and the log lines it makes one recording: `orbit run --record game.or` ends with what took the
+  longest and writes a file for ui.perfetto.dev.
+- **`wind = dial("wind", 3, 0, 10)`** - a value in the code that is turned while the program runs, with `dial_switch`,
+  `dial_choice` and `dial_press` beside it. The orb `palette` finds them with F2 or a small button, by any part of their
+  name, together with what takes time and what the log says; it remembers what was turned, and compares the values of one
+  in turns with a table at the end. `orbit ask dial wind 5` does the same from a terminal.
+- **A page tells how fast it goes by itself** - an artifact that has a database gets the meter's numbers there, answers what is
+  asked in it, also with a picture, and keeps what the page adds with `orionMeter.send`. Nothing is sent anywhere else.
 - **A game that says nothing gets what suits the device** - `new_render()` draws less light where the card is late, and tries
   more of it again when it keeps up. `Render.goal` is how many pictures a second it holds, 60 unless a game says another, and
   `drawn_as` says how it is drawn now.
