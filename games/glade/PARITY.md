@@ -6,21 +6,19 @@
 - [ ] Fences, stairs, rails, chimneys and balconies.
 - [ ] Material and style choices.
 - [x] Raise and lower terrain, sample slopes for construction and expose a fixed shoreline.
-- [ ] Adjustable water, continuous cliff paths, bridges and smoother retaining walls.
+- [ ] Adjustable water, continuous cliff paths and smoother retaining walls.
 - [ ] Vegetation brushes, ivy and wildlife.
-- [ ] Dynamic daylight, night, fog, seasons and original sound.
-- [ ] Contextual handles, wall point editing, multiselect and snapping.
+- [ ] Continuous day cycle, seasons and original sound.
+- [x] Craft handles for wall points, height, width and roof rise, with optional snapping.
+- [ ] Multiselect.
 - [ ] Multiple autosaved glades and backups.
-- [ ] Photo mode, free camera and filters.
+- [x] Day and dusk presets, photo mode and orbit focus.
+- [ ] Free camera and filters.
 - [ ] Later themes and mods.
 
-## Engine adoption at 49c75601
+## Engine adoption at 839bf73c
 
-- Craft dabs sample a brush sweep every 0.25 m. Pile tests rays against elevated
-  pitched halls. Flora grows the spruce belt beyond the editable shore.
-- Keep the single garden history until Craft handles can replace both building
-  and terrain gestures without nesting undo stacks. Use Pile riders and supports
-  when storeys and projecting balconies become editable.
-- Evaluate Town wings, stairs and rails together with Terrain land_rules for
-  bridges. Those rules expect a Terrain world. The small height grid currently
-  controls both the mesh triangles and the exact terrain height under a stroke.
+- Craft samples brush strokes and handle drags. The garden journal owns undo.
+- Pile picks halls. Upper halls and path bridges are supported in limited layouts.
+- Sea samples the editable bed at a fixed water level. Flat fields stay grassy.
+  The distant hills and Flora spruce belt are scenery outside the editable grid.
