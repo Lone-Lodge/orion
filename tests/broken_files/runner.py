@@ -15,7 +15,7 @@ import time
 import zlib
 
 ROOT = Path(__file__).resolve().parent
-EXE = ROOT / "build" / ("broken_files_cli.exe" if os.name == "nt" else "broken_files_cli")
+EXE = ROOT / "build" / "broken_files_cli.exe"
 SEED = 73129
 MEMORY = 512 * 1024 * 1024
 TIMEOUT = 1.0
