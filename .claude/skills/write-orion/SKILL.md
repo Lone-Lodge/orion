@@ -25,7 +25,7 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 ## Steps
 1. Find the nearest example: `tests/suite/tests/` has one program per feature.
 2. Check `docs/reference.html` before writing a helper. `use` is only needed when
-   two orbs export the same name.
+   two orbs export the same name; `scene.Thing` says which at one place, when a file needs both.
 3. Run it: `dist/orbit.exe run file.or; echo $?`.
 4. Prove it:
    - **Smoke test**: `tests/suite/tests/test_<exit code>_<name>.or`, where `main`

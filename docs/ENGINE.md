@@ -34,6 +34,17 @@ player changes and that are kept, sound, and the game itself kept when the playe
 They go in the order of the list, and nowhere else is it said what comes first. A plug is
 taken out by taking out its line.
 
+## Begin a game
+
+```sh
+orbit new mygame        # empty: a window, a camera and a scene with nothing in it
+orbit new mygame 3d     # ground, sky, sun, and somebody who walks, runs and jumps
+orbit new mygame 2d     # the same in the plane
+cd mygame && orbit run  # or: orbit run --page
+```
+
+Each is one file of code and one scene, from [`templates`](../templates).
+
 ## The folder of a game
 
 As [`examples/arena`](../examples/arena) has it. Only the first file must be there.
@@ -88,6 +99,4 @@ It can be done a piece at a time: first one plug with everything in it, then one
 
 - Plugs go one after another. Which of them could go at the same time can be seen from what
   they read and change, and the compiler is to do that itself.
-- One template. An adventure, a game in the plane and an empty one come after it, and a
-  command that begins a game from one.
 - The older examples start by themselves, with `play` or a loop of their own.
