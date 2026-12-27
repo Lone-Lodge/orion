@@ -16,3 +16,8 @@ Use the same browser profile, host and port to keep local saves.
 
 Run `orbit run check.or` for geometry, history and save checks.
 Build the web ZIP with `orbit package bramblewick.or web`.
+
+The picking workflow comes from Orion's Draw a village (examples/town at 18389b3e).
+Town's draw_town creates the lines. Rules' spline_of and line_near share their
+shape and use the visible widths here. Bramblewick keeps its own small-scale
+stone courses and crossing filters for the lower walls and oblique arches.
