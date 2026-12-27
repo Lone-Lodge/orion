@@ -249,8 +249,25 @@ public define read_png(bytes: text) -> result Image:
         at = from + long + 4
     bits = deep * (if kind is 2 then 3 else if kind is 4 then 2 else if kind is 6 then 4 else 1)
     row = (width * bits + 7) // 8
-    edit raw = undeflated(packed, 2, (row + 1) * height)
-    if length(raw) < (row + 1) * height: return error("this .png file is broken")
+    inflated = inflate_png(packed, 2, (row + 1) * height)
+    if not inflated.whole or (inflated.used + 7) // 8 is not length(packed) - 4: return error("this .png has an incomplete deflate stream")
+    edit raw = inflated.bytes
+    if length(raw) is not (row + 1) * height: return error("this .png file has broken image data")
+    if length(packed) < 6: return error("this .png has a short zlib stream")
+    cm = wide(packed[0])
+    fl = wide(packed[1])
+    if cm & 15 is not 8 or cm >> 4 > 7 or (cm * 256 + fl) % 31 is not 0 or fl & 32 is not 0:
+        return error("this .png has an invalid zlib header")
+    edit a = 1
+    edit b = 0
+    loop v in raw:
+        a = (a + wide(v)) % 65521
+        b = (b + a) % 65521
+    end = length(packed) - 4
+    checksum = wide(packed[end]) << 24 | wide(packed[end + 1]) << 16 | wide(packed[end + 2]) << 8 | wide(packed[end + 3])
+    if checksum is not b * 65536 + a: return error("this .png has a wrong zlib checksum")
+    loop y in 0 until height:
+        if wide(raw[y * (row + 1)]) > 4: return error("this .png has an invalid row filter at row {y}")
     straighten(edit raw, row, height, max(bits // 8, 1))
     pixels = pixels_in(raw, width, height, row, deep, kind, colours, clear)
     if length(pixels) is not width * height: return error("this .png refers to a colour outside its palette")
@@ -309,12 +326,18 @@ define pixels_in(raw: list of u8, width: number, height: number, row: number, de
 type PngWays: ways: list of u32, most_bits: number
 
 define ways_of(sizes: list of number) -> PngWays:
-    edit counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    loop n in sizes: counts[n] = counts[n] + 1
+    edit counts: list of number = loop _i in 0 until 16: collect 0
+    loop n in sizes:
+        if n < 0 or n > 15: return PngWays{ways: [0], most_bits: 0}
+        counts[n] = counts[n] + 1
+    edit room = 1
+    loop n in 1 until 16:
+        room = room * 2 - counts[n]
+        if room < 0: return PngWays{ways: [0], most_bits: 0}
     edit most_bits = 1
     loop n in 1 until 16:
         if counts[n] > 0: most_bits = n
-    edit next = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    edit next: list of number = loop _i in 0 until 16: collect 0
     loop n in 2 until 16: next[n] = next[n - 1] + counts[n - 1] << 1
     edit ways: list of u32 = []
     loop _i in 0 until 1 << most_bits: ways = append(ways, 0)
@@ -360,9 +383,15 @@ define wide_word(x: u32) -> number: to_whole(x as number)
 # What DEFLATE made small, from byte `from` on and at most `most` bytes of it. Where the
 # bytes make no sense it ends.
 public define undeflated(packed: list of u8, from: number, most: number) -> list of u8:
+    inflate_png(packed, from, most).bytes
+
+type PngInflated: bytes: list of u8, whole: truth, used: number
+
+define inflate_png(packed: list of u8, from: number, most: number) -> PngInflated:
     example undeflated([], 0, 10) is []
     edit out: list of u8 = []
     edit r = PngSource{at: from, loose: 0, loose_count: 0}
+    edit whole = false
     loop:
         is_last = take_bits(edit r, packed, 1) is 1
         kind = take_bits(edit r, packed, 2)
@@ -370,7 +399,8 @@ public define undeflated(packed: list of u8, from: number, most: number) -> list
         if kind is 0:
             _ = take_bits(edit r, packed, r.loose_count % 8)
             count = take_bits(edit r, packed, 16)
-            _ = take_bits(edit r, packed, 16)
+            inverse = take_bits(edit r, packed, 16)
+            if inverse is not (count ^ 65535) or count > most - length(out): break
             loop _i in 0 until count:
                 if length(out) >= most: break
                 out = append(out, take_bits(edit r, packed, 8))
@@ -385,8 +415,10 @@ public define undeflated(packed: list of u8, from: number, most: number) -> list
             words = ways_of(part(sizes, 0, letters))
             steps = ways_of(part(sizes, letters, length(sizes)))
             if not unpack_block(edit out, edit r, packed, words, steps, most): break
-        if is_last or length(out) >= most: break
-    out
+        if is_last:
+            whole = true
+            break
+    PngInflated{bytes: out, whole: whole, used: r.at * 8 - r.loose_count}
 
 define fixed_sizes() -> list of number:
     loop i in 0 until 320: collect if i < 144 then 8 else if i < 256 then 9 else if i < 280 then 7 else if i < 288 then 8 else 5
@@ -406,6 +438,7 @@ define take_sizes(edit r: PngSource, packed: list of u8, count: number) -> list 
         if letter < 16:
             out = append(out, letter)
         else:
+            if letter is 16 and length(out) is 0: return []
             again = if letter is 16 then get_or(out, length(out) - 1, 0) else 0
             times = if letter is 16 then 3 + take_bits(edit r, packed, 2) else if letter is 17 then 3 + take_bits(edit r, packed, 3) else 11 + take_bits(edit r, packed, 7)
             loop _i in 0 until times: out = append(out, again)
@@ -456,7 +489,7 @@ define unpack_block(edit out: list of u8, edit r: PngSource, packed: list of u8,
             loose = loose >> more
             count -= extra + (way & 15) + more
             from = length(out) - back
-            if from < 0 or length(out) + long > most + 258: break
+            if from < 0 or length(out) + long > most: break
             loop i in 0 until long: out = append(out, out[from + i])
     r.at = at
     r.loose = loose
@@ -530,4 +563,9 @@ define test_png_colour_depth_is_checked():
             require false
         error(why) then
             require contains(why, "colour depth at byte 24")
+
+define test_invalid_huffman_lengths_are_refused():
+    require length(ways_of([15]).ways) is 32768
+    require ways_of([1, 1, 1]).most_bits is 0
+    require ways_of([16]).most_bits is 0
 
