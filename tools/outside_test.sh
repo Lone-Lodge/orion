@@ -25,14 +25,16 @@ serve() {
 # has file row: that row is in the file, once.
 has() { [ "$(tr -d '\r' < "$1" | grep -cxF -- "$2")" = 1 ] || { wrong "$1 lacks, or has twice: $2"; tail -40 "$1" | cut -c1-300; }; }
 
-serve program
-"$exe" "$chat" "$all" "$site" "$name" > program.txt 2>&1 & played=$!
 page=yes
 if ! node -e 'process.exit(typeof WebSocket === "function" ? 0 : 1)'; then
     page=no; echo "  page: SKIP this node has no WebSocket"
 elif ! "$ORBIT" web reach.or > web.txt 2>&1; then
     page=no; echo "  page: SKIP nothing here builds for the web"; cat web.txt
-else
+fi
+# It says that no turn of its is long, so nothing is built beside it.
+serve program
+"$exe" "$chat" "$all" "$site" "$name" > program.txt 2>&1 & played=$!
+if [ $page = yes ]; then
     serve page
     node "$ROOT/tests/outside/page.js" reach.wasm orion_host.js "$chat" "$all" "$site" > page.txt 2>&1 || wrong "the page stopped"
 fi
