@@ -30,7 +30,7 @@ case "$(uname -s)" in
 esac
 
 # What changed, and with it which of the slow gates have something to say about it.
-touched="" slices=wasm_conformance slow="$GATES"
+touched="" slices="wasm_conformance screen_test" slow="$GATES"
 if [ "${1:-}" = --touched ]; then
     touched="$ROOT/dist/.gates/touched.txt"
     bash tools/touched.sh ${2:-} > "$touched" || exit 1
@@ -71,7 +71,7 @@ $name"*) return 0 ;; esac; done
             example_check|orb_test) [ -n "${ONLY// /}" ] || about "$gate" || continue ;;
             screen_test)
                 export SCREENS=""
-                about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue; } ;;
+                about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue; slices="${slices/ screen_test/}"; } ;;
             value_check|count_test|speed_test|flaws_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
             docs_check|orb_shapes) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
@@ -118,8 +118,8 @@ weight() {
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
         speed_test) echo 120 ;; test) echo 100 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
-        screen_test) [ -n "${SCREENS:-}" ] && echo 60 && return
-            [ "$(uname -s)" = Linux ] && echo 450 || echo 120 ;;
+        screen_test) echo 60 ;;
+        screen_test:*) [ "$(uname -s)" = Linux ] && echo 280 || echo 70 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 200 || echo 60 ;;
         project_test) echo 160 ;; project_identity_test) echo 90 ;;
@@ -171,7 +171,7 @@ fail=0
 rest=""
 for gate in $picked; do
     case "$gate" in
-        test|wasm_conformance*|reached*|orb_test|screen_test|value_check|count_test|example_check|speed_test) run_gate "$gate" || fail=1 ;;
+        test|wasm_conformance*|reached*|orb_test|screen_test*|value_check|count_test|example_check|speed_test) run_gate "$gate" || fail=1 ;;
         *) rest="$rest $gate" ;;
     esac
 done

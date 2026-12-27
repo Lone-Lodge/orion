@@ -5,6 +5,7 @@
 #
 #   bash tools/screen_test.sh                  # all of them
 #   SCREENS="flat ui" bash tools/screen_test.sh    # these (and `card`, which tells whether there is one)
+#   SLICE=2/3 bash tools/screen_test.sh        # the second third of them
 #   bash tools/screen_test.sh --about flat tests/screen/ui.or    # which of them these orbs and files have
 set -u
 cd "$(dirname "$0")/.."
@@ -53,6 +54,7 @@ if [ "${1:-}" = --about ]; then
     done | sort -u
     exit 0
 fi
+[ -z "${SLICE:-}" ] || SCREENS="card $(printf '%s\n' ${SCREENS:-$ALL} | awk -v at="${SLICE%/*}" -v of="${SLICE#*/}" 'NR % of == at % of' | tr '\n' ' ')"
 SCREENS="${SCREENS:+card $SCREENS}"
 asked() { case " ${SCREENS:-$1} " in *" $1 "*) return 0 ;; esac; return 1; }
 ROOT="$PWD"
