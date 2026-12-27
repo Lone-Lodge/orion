@@ -1340,6 +1340,7 @@ const orionMeter = {
 //   numbers/<visit>   the machine, and a row for each ten seconds; `now` has each pass of the card
 //   asks/now          { seq, list: [{ what }, ...] }, written by who wants to know more, `seq` a new one each time
 //   answers/<seq>-<visit>   what came of it, one for each in the list
+//   pictures/<seq>-<visit>-<number>   a picture that was asked for; the answer says which
 //   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`, and the
 //                           table of each comparison made in the program, as `compared <dial>`
 // `what` is `record` (what the program measures, counts and says for `seconds`), `watch` (a row for each second, `seconds` long), `measure` (the short round of
@@ -1349,7 +1350,7 @@ const orionMeter = {
 // where the program has the orb `palette`), or `call` (one of the page's own functions,
 // `name` with `given`, so that two ways of drawing can be compared).
 const orionSends = {
-  db: null, visit: '', first: null, rows: [], exports: null, looks: null,
+  db: null, visit: '', first: null, rows: [], exports: null, looks: null, shown: 0,
   async begin(meter, exports) {
     this.exports = exports;
     if (this.db || typeof claude === 'undefined' || !claude.use) return;
@@ -1360,6 +1361,7 @@ const orionSends = {
       const { canvas } = meter.card;
       this.first = { began: Date.now(), title: document.title, built: canvas.dataset.built || '', card: meter.card.name(), browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio] };
       for (const [name, what] of Object.entries(this.own)) this.tell(name, what);
+      await this.drawn(meter);
       this.db.doc('asks/now').onSnapshot((snap) => { if (snap.exists) this.hear(meter, snap.data()); });
       for (;;) {
         while (this.busy) await this.wait(500);
@@ -1374,15 +1376,31 @@ const orionSends = {
     }
   },
   wait: (ms) => new Promise((done) => { setTimeout(done, ms); }),
+  // Until something has been drawn in the same size for three seconds: what a page shows while it loads is not
+  // what is asked about.
+  async drawn(meter) {
+    for (let since = 0, was = -1; since < 3000; since += 250) {
+      await this.inSight();
+      await this.wait(250);
+      const { width } = meter.card.drawn();
+      if (width !== was || !meter.card.tally.last.draws) since = -250;
+      was = width;
+    }
+  },
+  // Until pictures are shown. A page that lies behind another window draws nothing, and is not `hidden` for that.
+  inSight: () => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }),
   // How it goes now. The card's own time is measured for two seconds, unless it is already.
   async row(meter, keep = true) {
-    while (document.hidden || meter.pictures === undefined || (meter.trial && !meter.trial.done)) await this.wait(500);
-    const { card } = meter, size = card.drawn();
+    while (meter.pictures === undefined || (meter.trial && !meter.trial.done)) await this.wait(500);
+    await this.inSight();
+    const { card } = meter, size = card.drawn(), before = this.shown;
     card.clock.on = true;
     card.clock.every = 2;
     await this.wait(2000);
     card.clock.every = 8;
     card.clock.on = meter.open;
+    // It was covered in the middle: what is known then is of before.
+    if (this.shown - before < 2) return this.row(meter, keep);
     const n = (x) => Math.round(x * 100) / 100;
     const row = { at: Date.now(), pictures: n(meter.pictures), program: n(meter.took), worst: n(meter.longest), card: n(card.clock.whole), drawn: [size.width, size.height], draws: card.tally.last.draws, runs: card.tally.last.runs, triangles: card.tally.last.triangles };
     if (keep) this.rows = [...this.rows.slice(-59), row];
@@ -1391,6 +1409,8 @@ const orionSends = {
   // Runs what is asked, once for each visit: an ask stands until another is written, so that one can
   // be left for the next time the page is opened. An empty list asks for nothing.
   async hear(meter, ask) {
+    // What is asked while it answers waits: a page may be given an old ask first, out of its browser's own memory.
+    this.latest = ask;
     if (this.busy || !ask.list?.length || ask.seq === this.heard) return;
     this.busy = true;
     this.heard = ask.seq;
@@ -1398,7 +1418,15 @@ const orionSends = {
     const tell = (done) => this.db.doc(`answers/${ask.seq}-${this.visit}`).set({ visit: this.visit, card: this.first.card, done, text: JSON.stringify(all) });
     try {
       for (const one of ask.list) {
-        all.push(await this.run(meter, one).catch((e) => ({ fault: String(e?.message || e) })));
+        await this.inSight();
+        const came = await this.run(meter, one).catch((e) => ({ fault: String(e?.message || e) }));
+        // A picture is large, and who lists the answers does not want it with them.
+        if (came.picture) {
+          const at = `pictures/${ask.seq}-${this.visit}-${all.length}`;
+          await this.db.doc(at).set({ at: Date.now(), picture: came.picture });
+          came.picture = at;
+        }
+        all.push(came);
         await tell(false);
       }
       await tell(true);
@@ -1406,6 +1434,7 @@ const orionSends = {
       console.warn(`orion: an answer was not sent: ${e.message}`);
     }
     this.busy = false;
+    if (this.latest.seq !== ask.seq) await this.hear(meter, this.latest);
   },
   async run(meter, one) {
     if (one.what === 'watch') {
@@ -1432,10 +1461,12 @@ const orionSends = {
     if (one.what === 'text') return { text: meter.text() };
     if (one.what === 'dials') return { dials: this.dials() };
     if (one.what === 'dial') {
+      await this.there(one);
       this.named(one);
       return { turned: this.exports.orion_page_turn(one.to) === 1, dials: this.dials() };
     }
     if (one.what === 'compare') {
+      await this.there(one);
       const before = this.said('orion_page_compared');
       this.named(one);
       if (!this.exports.orion_page_compare()) return { fault: `there is no dial ${one.name}` };
@@ -1455,6 +1486,11 @@ const orionSends = {
       return { kind: ['number', 'switch', 'choice', 'press'][kind], layer, name, now: Number(now), first: Number(first), least: Number(least), most: Number(most), ...(choices ? { choices: choices.split('|') } : {}) };
     });
   },
+  // A dial is there when its line has been run, which may be long after the first picture.
+  async there({ layer, name, wait = 60 }) {
+    const is = (it) => it.name === name && (!layer || it.layer === layer);
+    for (let i = 0; i < wait * 2 && !this.dials().some(is); i++) await this.wait(500);
+  },
   // Which dial is meant, for the call after it.
   named({ layer = '', name }) {
     const text = new TextEncoder().encode(`${layer}\t${name}`).slice(0, 255), at = this.exports.orion_page_dial();
@@ -1462,6 +1498,7 @@ const orionSends = {
   },
   // Somebody has compared something in the program itself.
   async compared() {
+    if (!this.exports.orion_page_compared) return;
     const text = this.said('orion_page_compared');
     if (text && text !== this.table) await this.tell(`compared ${text.split(',')[0].replace(/[^\w -]/g, '')}`, text);
     this.table = text;
@@ -1473,6 +1510,7 @@ const orionSends = {
   },
   // A picture is made, and is fetched from the card: the canvas forgets its own at once.
   async pictured(card, canvas) {
+    this.shown++;
     if (!this.looks) return;
     const { wide, done, fail } = this.looks;
     this.looks = null;

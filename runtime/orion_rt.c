@@ -1750,8 +1750,14 @@ const char *orion_dir_list(const char *dir) {
 #endif
 static int self_exe(char *path, size_t room) {
 #if defined(__APPLE__)
-    uint32_t cap = (uint32_t)room;
-    return _NSGetExecutablePath(path, &cap) == 0;
+    /* As it was typed, `dir/../orbit.exe` too, and the folders beside it are sought from its name. */
+    char typed[4096];
+    uint32_t cap = (uint32_t)sizeof typed;
+    char *whole = _NSGetExecutablePath(typed, &cap) == 0 ? realpath(typed, NULL) : NULL;
+    int fits = whole && strlen(whole) < room;
+    if (fits) strcpy(path, whole);
+    free(whole);
+    return fits;
 #else
     ssize_t n = readlink("/proc/self/exe", path, room - 1);
     if (n <= 0) return 0;

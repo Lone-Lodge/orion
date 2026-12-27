@@ -90,7 +90,14 @@ long long orion_measure_in(const char *name) { if (recording) happens(HAPPENED_I
 long long orion_measure_out(void) { if (recording) happens(HAPPENED_OUT, 0, 0); return 0; }
 long long rec_number(const char *name, double value) { if (recording) happens(HAPPENED_NUMBER, name_number(name), value); return 0; }
 /* A picture is done: gpu_show says so, and a program without a window with `log_turn`. */
-long long rec_turn(void) { if (recording) happens(HAPPENED_PICTURE, 0, 0); return 0; }
+long long rec_turn(void) {
+    static int turns;
+    if (!recording) return 0;
+    happens(HAPPENED_PICTURE, 0, 0);
+    /* What the program's values take: the heap's blocks that are in use. */
+    if (turns++ % 30 == 0) rec_number("memory, MB", (double)(heap_lent - heap_idle) * BLOCK_SIZE / 1048576.0);
+    return 0;
+}
 
 /* ---- What was said ---- */
 #define LINES 256
