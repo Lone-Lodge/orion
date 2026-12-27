@@ -14,6 +14,7 @@ or three fingers on a telephone opens it. Nothing of it lies over the game until
   AI over the bridge, or one who wrote in the file. The tick keeps a change, the bent arrow puts it back and leaves the
   others, and the three bars show the game as it was before them all.
 - **Library**, from the orb [`library`](../library/README.md): pictures of the models and materials the game has, to press or to drag in.
+- **Brush**, from the orb [`brush`](../brush/README.md): moss, mud, cracks and paint, painted by hand on what stands there.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
