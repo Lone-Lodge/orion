@@ -21,7 +21,9 @@ as a house of walls and a roof.
 
 - **Press** a thing to choose it. Pressing once more takes what is behind it, or what it is
   made of. A press goes to the game too, except on what is chosen and its arrows.
-- **Pull** the arrows, or the thing itself along the ground. That needs a part called `at`, a
+- **Pull** a thing along the ground right away, without choosing it first: a thin box shows which one the mouse
+  would take. What fills the picture stays, and one looks round it. A finger chooses first.
+- **Pull** the arrows of what is chosen, which are there while the mouse is near it. That needs a part called `at`, a
   `Vec3` that counts from what the thing is under.
 - **Turn** it by its rings and **size** it by the squares past the arrows, the white one all ways at once. That needs the parts
   `turned` and `tilted`, a part of a whole turn about the way up and the way to its right, and `size`, a `Vec3`.
