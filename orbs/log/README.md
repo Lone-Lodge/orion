@@ -61,6 +61,10 @@ numbers                                           now    middle      most
   wolves awake                                    1.00      2.83      6.00
 ```
 
+The engine measures itself: `physics`, `sound is made`, files that are read, materials and looks that are made, and on
+[`engine`](../engine/README.md) each plug of the game by its name. Among the numbers are the memory of the program's own values
+and, in a window on Windows, Linux and Android, what each pass of drawing took on the card, for one picture in eight.
+
 A program can do it itself: `log_record(true)`, and later `log_recorded()` for the text or `log_save("game.trace")` for the file.
 A picture is a turn; a program without a window says `log_turn()` when a turn is over.
 

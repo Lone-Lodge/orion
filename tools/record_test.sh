@@ -29,6 +29,7 @@ says 'seconds, 10 pictures' err.txt
 says '^  step .* 1\.0$' err.txt
 says 'one wolf' err.txt
 says 'wolves awake .* 9\.00$' err.txt
+says 'memory, MB ' err.txt
 says 'error wolves  the well is dry' err.txt
 says 'wolves.trace' err.txt
 if grep -q "nobody sees" "$work"/*.txt; then echo "  record: FAIL debug is shown without being asked for"; fail=1; fi
