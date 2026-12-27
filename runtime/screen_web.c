@@ -240,7 +240,9 @@ i64 gpu_draw(i64 look, i64 corners, i64 items) { shaders_ready(); page_card_draw
 i64 gpu_draw_counted(i64 look, i64 counted) { shaders_ready(); page_card_draw_counted(row_of(look), row_of(counted)); return 0; }
 i64 gpu_run(i64 work, i64 turns) { shaders_ready(); if (page_card_run(row_of(work), (int)turns)) page_card_ready(); return 0; }
 i64 gpu_run_counted(i64 work, i64 counted) { shaders_ready(); page_card_run_counted(row_of(work), row_of(counted)); return 0; }
-i64 gpu_forget(i64 id) { if (row_is(id)) page_card_forget(row_of(id), row_done(id)); return 0; }
+i64 gpu_forget(i64 id) { id = aside_gone(id); if (row_is(id)) page_card_forget(row_of(id), row_done(id)); return 0; }
+/* `number` is from here on another number for what the card calls `id`. */
+i64 gpu_same_as(i64 number, i64 id) { aside_is(number, row_real(id)); return 0; }
 /* A value that gives `id` back when nobody holds it. `on` is that of what it is a part of, or 0. */
 void *gpu_stand_for(i64 id, const void *on) { return orion_stand_for(id, (i64)(uintptr_t)on); }
 i64 gpu_there(i64 id) { return !row_is(id) ? 0 : page_card_there(row_of(id)); }

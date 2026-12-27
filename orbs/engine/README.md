@@ -46,7 +46,7 @@ gives one with only a step.
 | `hands` | what somebody wants as long as they want it: `hands.go`, `wants(t.hands, "jump")` |
 | `began` | the actions begun since the step before: `began(t, "jump")` |
 | `did` | what was chosen in the buttons of `over` |
-| `step`, `screen` | how long the step is, in seconds, and the window |
+| `step`, `screen` | how long the step is, in seconds, and the window, without what the buttons took |
 
 | for `draw` | |
 |---|---|
@@ -62,7 +62,7 @@ gives one with only a step.
 
 ## The editor
 
-While a game is worked on it has the engine's [`editor`](../editor/README.md): **F1**, or the button `Editor`. The tree of the
+While a game is worked on it has the engine's [`editor`](../editor/README.md): **F1**, or three fingers on a telephone. The tree of the
 scene, the values of what is chosen, every dial, the log and time stand round the picture, and things are pressed, moved, turned and sized in it.
 Nothing has to be told: what `show_things` draws is known, and a game with a drawing of its own is read from its scene, a box for
 each thing with an `at` and a `size`. One that wants to say it better gives `sights`, as in [`inspect`](../inspect/README.md).

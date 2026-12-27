@@ -2,6 +2,7 @@
 # Every `define test_` in every orb actually runs.
 #
 #   bash tools/orb_test.sh
+#   ONLY="flat ui" bash tools/orb_test.sh    # these orbs
 #
 # `example_check.sh` already runs every `example` line, and that covers the
 # one-line claims. It does NOT cover the test functions, and nobody noticed:
@@ -71,6 +72,10 @@ export -f one
 export ORBIT KNOWN_RED work
 
 libs=$(grep -l "^define test_\|^public define test_" orbs/*/lib.or kits/*/lib.or)
+if [ -n "${ONLY:-}" ]; then
+    libs=$(for lib in $libs; do case " $ONLY " in (*" $(basename "$(dirname "$lib")") "*) echo "$lib" ;; esac; done)
+    [ -n "$libs" ] || { echo "orb tests: none in $ONLY"; exit 0; }
+fi
 JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
 fail=0
 printf '%s\n' $libs | xargs -P "$JOBS" -I{} bash -c 'one {}' || fail=1

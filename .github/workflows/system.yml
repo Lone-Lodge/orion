@@ -1,4 +1,5 @@
-# Every gate on one system, shared out over a few machines (PART in tools/gates.sh).
+# The gates on one system, shared out over a few machines (PART in tools/gates.sh): every
+# one, or with `touched` those that a pull request has to do with.
 
 name: system
 
@@ -7,6 +8,7 @@ on:
     inputs:
       os: { type: string, required: true }
       shares: { type: string, required: true }
+      touched: { type: boolean, default: false }
 
 permissions:
   contents: read
@@ -15,7 +17,7 @@ jobs:
   gates:
     name: ${{ inputs.os }} ${{ matrix.share }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.touched && 20 || 60 }}
     strategy:
       fail-fast: false   # one red share must not hide another's result
       matrix:
@@ -26,7 +28,10 @@ jobs:
         shell: bash   # Windows runners have Git Bash; every tool here is a bash script
 
     steps:
+      # Of a pull request GitHub hands out what `dev` would be with it: the commit before is
+      # `dev` as it is now, and what differs is the change.
       - uses: actions/checkout@v5
+        with: { fetch-depth: 2 }
 
       # clang on a Windows runner drives the MSVC linker, which shells out to
       # mt.exe for the manifest. The Windows SDK is installed but its bin dir
@@ -53,7 +58,7 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             major=$(clang -dumpversion | cut -d. -f1)
-            sudo apt-get update && sudo apt-get install -y "lld-$major" mesa-vulkan-drivers vulkan-validationlayers xvfb gcc-mingw-w64-x86-64
+            sudo apt-get update && sudo apt-get install -y "lld-$major" mesa-vulkan-drivers vulkan-validationlayers xvfb x11-utils gcc-mingw-w64-x86-64
             echo "/usr/lib/llvm-$major/bin" >> "$GITHUB_PATH"
           else
             brew install llvm lld
@@ -64,16 +69,29 @@ jobs:
       - name: toolchain
         run: clang --version && uname -s
 
-      # Each machine builds its own: handing it over takes as long as it saves.
-      # From a bare checkout with no binary: exactly someone else's first clone.
-      - name: bootstrap from the seed
+      # A compiler that a run before this one made. If it writes itself from today's source it
+      # is today's, whoever made it; if not, the new one is made with it.
+      - uses: actions/cache@v4
+        if: ${{ inputs.touched || !startsWith(matrix.share, '1/') }}
+        with:
+          path: |
+            dist/orion.exe
+            dist/orion.made
+            dist/orbit.exe
+            dist/orbit.made
+          key: compiler-${{ inputs.os }}-${{ hashFiles('orbs/orion_*/lib.or', 'runtime/**', 'tools/orion_driver.or', 'tools/*boot*.sh', 'tools/bundle_orbs.sh') }}
+          restore-keys: compiler-${{ inputs.os }}-
+
+      # The first share of a whole run has none, and starts from the seed: a bare checkout with
+      # no binary, exactly someone else's first clone.
+      - name: bootstrap
         run: bash tools/bootstrap.sh --no-tests
 
       # Whisper and the mic's device phase skip themselves on a runner without
       # a model or a microphone.
       - name: gates
         env: { PART: '${{ matrix.share }}' }
-        run: bash tools/gates.sh
+        run: bash tools/gates.sh ${{ inputs.touched && '--touched HEAD^1' || '' }}
 
       - name: full logs of a red run
         if: failure()
@@ -82,11 +100,11 @@ jobs:
       # Reported, not gated: a runner is a different, slower machine, and a gate
       # that cries wolf gets ignored. The benches gate where the baseline was set.
       - name: compiler speed (reported)
-        if: startsWith(matrix.share, '1/')
+        if: ${{ !inputs.touched && startsWith(matrix.share, '1/') }}
         env: { GATE: '0' }
         run: bash tools/compile_bench.sh
 
       - name: generated-code speed (reported)
-        if: startsWith(matrix.share, '1/')
+        if: ${{ !inputs.touched && startsWith(matrix.share, '1/') }}
         env: { GATE: '0' }
         run: bash tools/runtime_bench.sh

@@ -1350,6 +1350,7 @@ i64 gpu_run_counted(i64 work, i64 counted) {
 }
 
 i64 gpu_forget(i64 id) {
+    id = aside_gone(id);
     if (!gpu_there(id)) return 0;
     thing *t = thing_at(id);
     if (t->borrowed) {
@@ -1363,6 +1364,8 @@ i64 gpu_forget(i64 id) {
     row_free(id);
     return 0;
 }
+/* `number` is from here on another number for what the card calls `id`. */
+i64 gpu_same_as(i64 number, i64 id) { aside_is(number, row_real(id)); return 0; }
 /* A value that gives `id` back when nobody holds it. `on` is that of what it is a part of, or 0. */
 void *gpu_stand_for(i64 id, const void *on) { return orion_stand_for(id, (i64)(uintptr_t)on); }
 
