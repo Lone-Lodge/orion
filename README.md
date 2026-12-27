@@ -65,6 +65,7 @@ The ones worth knowing by name:
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
 | `tools/count_test.sh` | every value is given back, and none while it is still used |
 | `tools/speed_test.sh` | a picture of the example games gives a telephone no more to do than before |
+| `tools/flaws_test.sh` | the picture of Orion Showcase flickers and trails no more than before |
 | `tools/times_test.sh` | `--times` names the function that takes the time |
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/health.or` | gates, speed, memory, leaks and open faults as CSV |
@@ -82,10 +83,15 @@ author's machine too. That is what a gate nobody runs is worth.
 ## Where the time goes
 
 ```sh
+dist/orbit.exe run --record game.or                             # what it measures, counts and says itself, and game.trace
 dist/orbit.exe run --times game.or                              # and game.times.txt, new every other second
 dist/orbit.exe web --times game.or                              # in the page's meter, `<canvas data-meter>`
 node tools/speed.js game.wasm                                   # the same page without a browser, as on a telephone
 ```
+
+A program measures itself with `measure "find paths":` and the lines to time under it, counts with `log_number`, and
+says things with `log_warn`: see [`log`](orbs/log). `orbit run --record game.or` ends with what took the longest, and
+`game.trace` opens at [ui.perfetto.dev](https://ui.perfetto.dev) with every core on one time line.
 
 Each picture's time by orb and by function, on average and for the longest picture, and by shader on
 the card (not on a Mac). A program built without `--times` has nothing of it.
