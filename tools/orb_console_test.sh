@@ -5,12 +5,12 @@
 #
 # WHY, measured: `print_line` had 347 call sites and `log` had none. The
 # shorter thing wins, every time, and the shorter thing is the one with no
-# level, no channel and no way to be turned off. A convention loses that race;
+# level, no place and no way to be turned off. A convention loses that race;
 # the only fix is that the wrong one is not there to reach for.
 #
 # So in a LIBRARY orb there is exactly one way to say something, and it is
 # `log`. In a program - a tool, a test, a shell - `print_line` is right, and
-# the `always` channel exists for output that must never be hushed.
+# `log_answer` is for output that must never be hushed.
 #
 # The list below is not "things we allow"; it is the set of orbs that ARE
 # program code, plus the logger itself. Each one says why. An orb that prints
@@ -42,7 +42,7 @@ for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
         printf '  console ..  %-18s %s call(s) - %s\n' "$orb" "$n" "$why"
     else
         printf '  console: FAIL - %s prints %s time(s) and is a library.\n' "$orb" "$n"
-        printf '           Use `log`: const c = channel("%s"), then info(c, ...).\n' "$orb"
+        printf '           Use `log_info` or `log_warn` of `log`.\n'
         printf '           If it is program code, say so in tools/orb_console_test.sh.\n'
         fail=1
     fi
