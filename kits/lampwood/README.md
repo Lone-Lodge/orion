@@ -1,8 +1,8 @@
 # lampwood
 
 A painted wood in the plane, with no picture file: trees, grass, ferns, glowing mushrooms, crystals, earth
-and stone, a wanderer with a lamp, fireflies, and the light of every hour. It is the wood of
-[the lantern](../../examples/lantern) and of what `orbit new <name> 2d` begins with.
+and stone, a wanderer with a lamp, fireflies, and the light of every hour. It is the wood
+that `orbit new <name> 2d` begins with.
 [`flat`](../../orbs/flat) draws it, [`shine`](../../orbs/shine) lights it and [`tiles`](../../orbs/tiles) is the ground.
 
 ```orion

@@ -12,7 +12,7 @@ loop:
     if meet(edit live, edit g, stand, parts_now): step(edit g)
 ```
 
-`examples/bridge` is a whole program to try it on. For a game in a window or a page,
+`tests/bridge` is a whole program to try it on. For a game in a window or a page,
 [`play`](../play/README.md) does all of this in one call.
 
 - **From the file to the game.** Save the file in any editor, and what was changed in it is

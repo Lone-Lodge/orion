@@ -2,7 +2,7 @@
 
 A country as far as one sees: the ground, the water and what grows of a
 [`terrain`](../terrain), made in the squares of [`roam`](../roam) while somebody walks, and
-drawn with [`render`](../render). `examples/journey` is one to travel through.
+drawn with [`render`](../render).
 
 ```orion
 edit v = new_vista(12000)

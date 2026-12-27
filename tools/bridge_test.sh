@@ -5,7 +5,7 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ORBIT="$ROOT/dist/orbit.exe"
 work=$(mktemp -d)
-cp "$ROOT"/examples/bridge/harbour.* "$work"
+cp "$ROOT"/tests/bridge/harbour.* "$work"
 cd "$work" || exit 1
 port=$((20000 + $$ % 20000))
 sed -i.old "s/usual_port()/$port/" harbour.or
@@ -91,7 +91,7 @@ END
 "$ORBIT" build shown.or --live > shown.txt 2>&1 || { grep ERROR shown.txt; wrong "a window, a world and the bridge do not build together"; }
 
 # The code is followed too: a new version takes over where the one before it was.
-mkdir code; cp "$ROOT"/examples/bridge/harbour.* code; cd code || exit 1
+mkdir code; cp "$ROOT"/tests/bridge/harbour.* code; cd code || exit 1
 sed -i.old "s/usual_port()/$port/" harbour.or
 kill "$game" 2>/dev/null
 "$ORBIT" run harbour.or > out.txt 2>&1 & game=$!
@@ -136,7 +136,7 @@ version_is 3 || wrong "a change during the first build never came into the game"
 until_said "going" state || wrong "the version made after the first build does not answer"
 [ "$(ask stop)" = "the boats wake" ] || wrong "the change during the first build does not run"
 wait "$game" || wrong "orbit run did not end well after a change during its build"
-mv harbour.or changed.or; cp "$ROOT"/examples/bridge/harbour.or .; sed -i.old "s/usual_port()/$port/" harbour.or
+mv harbour.or changed.or; cp "$ROOT"/tests/bridge/harbour.or .; sed -i.old "s/usual_port()/$port/" harbour.or
 "$ORBIT" run harbour.or >> out.txt 2>&1 & game=$!
 until_said "going" state || wrong "nobody answers the second time"
 [ ! -f build/live/harbour/v0.args ] || wrong "the fast version was not kept for the next time"

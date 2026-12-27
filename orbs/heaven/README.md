@@ -2,7 +2,7 @@
 
 The sky for a world drawn with [`render`](../render/README.md): air that scatters the light of the
 sun, clouds with volume that go with the wind, their shadows on the land, beams of sun between
-them, sunrise, dusk, moon and stars. `examples/clouds` is a place to pull at it.
+them, sunrise, dusk, moon and stars.
 
 ```orion
 edit h = new_heaven()
@@ -49,7 +49,7 @@ the finest and 20 at the coarsest.
 ## Numbers
 
 At 623 by 1350 pixels, as on a telephone, a sky took 23 of the 344 milliseconds of a picture of
-`examples/clouds`, on a card made of software in the cloud. No real card has been measured.
+clouds, on a card made of software in the cloud. No real card has been measured.
 
 ## What it does not do
 

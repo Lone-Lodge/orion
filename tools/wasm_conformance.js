@@ -80,7 +80,7 @@ async function check(f) {
 // The page calls a public function, which calls the page's own back.
 async function demo() {
   const source = path.join(TMP, 'demo.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/wasm_demo/demo.or'), source);
+  fs.copyFileSync(path.join(ROOT, 'tests/page/wasm_demo/demo.or'), source);
   // As a page builds it, for a page that offers only what it draws with.
   await run(ORBIT, ['web', source], BUILD, { ...process.env, ORION_LEAKS: '' });
   const colors = [];
@@ -94,7 +94,7 @@ async function demo() {
 // which never runs `main`, with nothing left of those that were used up.
 async function swarm() {
   const source = path.join(TMP, 'swarm.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/swarm/swarm.or'), source);
+  fs.copyFileSync(path.join(ROOT, 'tests/page/swarm/swarm.or'), source);
   await run(ORBIT, ['web', source], BUILD);
   const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source], BUILD)).out);
   const { orionHost } = require('../runtime/orion_host.js');
@@ -107,237 +107,6 @@ async function swarm() {
   for (let i = 1; i < 600; i++) program.step();
   if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
   if (host.memory.buffer.byteLength > before + 4000000) throw new Error('grows for each that is used up');
-}
-
-// A castle that is shot at falls the same way on all cores and on the page's only one.
-// So does a car with a trailer over hills and a hanging bridge, a town that is torn down,
-// a crowd that is led up a stair, one that finds its way through a wall that falls, and
-// somebody who is steered through a ruin. Thousands on a square do, and watchmen who hunt a thief.
-// A land that a hand has shaped is the same land. Marbles on planks fall the same too, and are heard the same.
-async function same_fall(name) {
-  const source = path.join(TMP, `${name}.or`);
-  // What it takes from the folder of another example lies beside it here.
-  const here = fs.readFileSync(path.join(ROOT, `examples/${name}/${name}.or`), 'utf8').replace(/embed "(\.\.\/[^"]+)"/g, (_, file) => {
-    fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, path.basename(file)));
-    return `embed "${path.basename(file)}"`;
-  });
-  fs.writeFileSync(source, here);
-  // Some are built with the text of a film, of rules or of minds in them.
-  for (const file of fs.readdirSync(path.join(ROOT, 'examples', name))) if (/\.(film|rules|minds)$/.test(file)) fs.copyFileSync(path.join(ROOT, 'examples', name, file), path.join(TMP, file));
-  await run(ORBIT, ['web', source], BUILD);
-  const native = (await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out;
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const program = host.start(instance);
-  // `dents` starts in full, or in the light form for phones.
-  program.start(0n);
-  program.do_all();
-  // The time slider hands over whole numbers, and gets them back.
-  if (program.now_at && typeof program.now_at() !== 'bigint') throw new Error('now_at does not give a whole number');
-  const sum = String(program.sum());
-  // As the page's time slider does it: a whole number is a BigInt there.
-  if (name === 'seekers') program.turn_back(BigInt(program.now_at() - 5n));
-  if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
-  if (name === 'dents') {
-    program.start(1n);
-    program.do_all();
-    const light = String(program.sum());
-    if (light !== (/light: .*sum (\d+)/.exec(native) || [])[1]) throw new Error(`the light form gives ${light} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
-  }
-}
-
-// A village burns, spreads its fire and falls the same way in a page.
-async function blaze() {
-  const source = path.join(TMP, 'blaze.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/blaze/blaze.or'), source);
-  await run(ORBIT, ['web', source], BUILD);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'blaze.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const sum = String(host.start(instance).do_all());
-  if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
-}
-
-// A place told in words is the same on the page as on its own, and so is whether its wishes hold.
-async function told() {
-  const folder = path.join(TMP, 'told');
-  fs.cpSync(path.join(ROOT, 'examples/told'), folder, { recursive: true });
-  const source = path.join(folder, 'told.or');
-  await run(ORBIT, ['web', source], BUILD);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(folder, 'told.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const program = host.start(instance);
-  program.do_all();
-  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
-  for (let i = 0; i < 2; i++) program.do_all();
-  const before = host.memory.buffer.byteLength;
-  for (let i = 0; i < 4; i++) program.do_all();
-  if (host.memory.buffer.byteLength > before) throw new Error('grows when the same is told again');
-}
-
-// One line becomes the same town, forest and cave on the page as on its own, with nothing drawn.
-async function realm() {
-  const source = path.join(TMP, 'realm.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/realm/realm.or'), source);
-  await run(ORBIT, ['web', source], BUILD);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'realm.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const program = host.start(instance);
-  program.start(7n);
-  program.do_all();
-  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
-  const drawn_again = () => {
-    program.go_to(0n);
-    program.do_all();
-  };
-  for (let i = 0; i < 4; i++) drawn_again();
-  const before = host.memory.buffer.byteLength;
-  for (let i = 0; i < 6; i++) drawn_again();
-  if (host.memory.buffer.byteLength > before) throw new Error('grows when the same is drawn again');
-}
-
-// Water tears a dam open and floods a valley the same way in a page.
-async function dam() {
-  const source = path.join(TMP, 'dam.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/dam/dam.or'), source);
-  await run(ORBIT, ['web', source], BUILD);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'dam.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const sum = String(host.start(instance).do_all());
-  if (!native || sum !== native[1]) throw new Error(`${sum} on the page, ${native && native[1]} on its own`);
-}
-
-// Rules that are given as text do the same in a page, where the page has to give them.
-async function magic() {
-  const source = path.join(TMP, 'magic.or');
-  for (const name of ['magic.or', 'magic.rules', 'magic.effects', 'magic.look', 'magic.words', 'magic.config', 'music.tune', 'sounds.tune']) fs.copyFileSync(path.join(ROOT, 'examples/magic', name), path.join(TMP, name));
-  await run(ORBIT, ['web', source], BUILD);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'magic.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const program = host.start(instance);
-  for (const byte of fs.readFileSync(path.join(TMP, 'magic.rules'))) program.type_in(BigInt(byte));
-  program.take_rules();
-  program.do_all();
-  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
-}
-
-// All parts at once, in a page: a dam that breaks over a village is saved in the middle of
-// it, and goes on the same way when it is opened. It takes over a minute to build.
-async function island() {
-  const source = path.join(TMP, 'island.or'), folder = path.join(ROOT, 'examples/island');
-  for (const name of ['island.or', 'island.rules', 'island.minds', 'island.tune']) fs.copyFileSync(path.join(folder, name), path.join(TMP, name));
-  await run(ORBIT, ['web', source], 1800000);
-  const { orionHost } = require('../runtime/orion_host.js');
-  let said = '';
-  const host = orionHost((text) => { said += text; });
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'island.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const sum = host.start(instance).do_all();
-  if (!(sum > 0n)) throw new Error(`opened again it went another way: ${said.trim().split('\n').pop()}`);
-}
-
-// Those who live there see, remember and choose the same on the page.
-async function neighbours() {
-  const source = path.join(TMP, 'neighbours.or');
-  for (const name of ['neighbours.or', 'village.rules', 'village.minds']) fs.copyFileSync(path.join(ROOT, 'examples/neighbours', name), path.join(TMP, name));
-  await run(ORBIT, ['web', source], BUILD);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'neighbours.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const program = host.start(instance);
-  const type_in = (name) => { for (const byte of fs.readFileSync(path.join(TMP, name))) program.type_in(BigInt(byte)); };
-  type_in('village.rules');
-  program.rules_typed();
-  type_in('village.minds');
-  program.take_texts();
-  program.do_all();
-  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
-}
-
-// The puppies learn the same on the page, to the last bit of every weight.
-async function puppies() {
-  const source = path.join(TMP, 'puppies.or');
-  for (const name of ['puppies.or', 'glade.rules']) fs.copyFileSync(path.join(ROOT, 'examples/puppies', name), path.join(TMP, name));
-  await run(ORBIT, ['web', source], BUILD);
-  const native = /sum (\d+)/.exec((await run(ORBIT, ['run', source, '--', 'count'], BUILD)).out);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'puppies.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const program = host.start(instance);
-  for (const byte of fs.readFileSync(path.join(TMP, 'glade.rules'))) program.type_in(BigInt(byte));
-  program.take_rules();
-  program.do_all();
-  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
-}
-
-// The same lines become the same stones on the page, with nothing drawn, and going back and forth in time
-// leaves nothing behind.
-async function town() {
-  const source = path.join(TMP, 'town.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/town/town.or'), source);
-  await run(ORBIT, ['web', source], BUILD);
-  const { out, log, err } = await run(ORBIT, ['run', source, '--', 'count'], BUILD);
-  const native = /sum (\d+)/.exec(out);
-  if (!native) throw new Error(`says no sum on its own (${err ? err.killed ? 'too slow' : err.code : 'ended well'}): ${log.slice(-2000)}`);
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'town.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
-  const program = host.start(instance);
-  program.start();
-  const last = program.moments() - 1n;
-  const there_and_back = () => {
-    for (const moment of [0n, 3n, last]) {
-      program.go_to(moment);
-      program.follow();
-      for (let form = 0n; form < program.form_count(); form++) program.pieces_of(form);
-    }
-  };
-  there_and_back();
-  const before = host.memory.buffer.byteLength;
-  for (let i = 0; i < 20; i++) there_and_back();
-  if (!native || String(program.sum()) !== native[1]) throw new Error(`${program.sum()} on the page, ${native && native[1]} on its own`);
-  if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
-}
-
-// The same number and the same lines become the same country on the page, tree for tree,
-// and going back and forth in time leaves nothing behind.
-async function wilds() {
-  const source = path.join(TMP, 'wilds.or');
-  fs.copyFileSync(path.join(ROOT, 'examples/wilds/wilds.or'), source);
-  await run(ORBIT, ['web', source], BUILD);
-  const native = (await run(ORBIT, ['run', source], BUILD)).out;
-  const { orionHost } = require('../runtime/orion_host.js');
-  const host = orionHost(() => {});
-  const { instance } = await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, 'wilds.wasm')), { env: host.env });
-  const program = host.start(instance);
-  program.start(7n);
-  program.follow_eye(0, 30, 0, 1000n);
-  program.do_all();
-  const sum = String(program.sum());
-  if (sum !== (/sum (\d+)/.exec(native) || [])[1] || !native.includes(': the same')) throw new Error(`${sum} on the page, ${native.split('\n').slice(-3).join(' ')} on its own`);
-  const last = program.moments() - 1n;
-  const there_and_back = () => {
-    for (const moment of [0n, 2n, last]) {
-      program.go_to(moment);
-      for (let i = 0; i < 2; i++) program.follow_eye(0, 30, 0, 1000n);
-      for (let kind = 0n; kind < program.kind_count(); kind++) program.pieces_of(kind);
-    }
-  };
-  there_and_back();
-  there_and_back();
-  const before = host.memory.buffer.byteLength;
-  for (let i = 0; i < 8; i++) there_and_back();
-  if (host.memory.buffer.byteLength > before) throw new Error('grows when time goes back and forth');
 }
 
 // A page may ask for a text as often as it likes: each answer is given back at
@@ -369,9 +138,9 @@ async function filesInPage() {
     const host = orionHost(() => {});
     return host.start((await WebAssembly.instantiate(fs.readFileSync(path.join(TMP, `${name}.wasm`)), { env: host.env })).instance);
   };
-  for (const f of fs.readdirSync(path.join(ROOT, 'examples/scene'))) fs.copyFileSync(path.join(ROOT, 'examples/scene', f), path.join(TMP, f));
+  for (const f of fs.readdirSync(path.join(ROOT, 'tests/scene'))) fs.copyFileSync(path.join(ROOT, 'tests/scene', f), path.join(TMP, f));
   const code = (await start('scene')).main();
-  if (Number(code) !== 0) throw new Error(`examples/scene answered ${code}`);
+  if (Number(code) !== 0) throw new Error(`tests/scene answered ${code}`);
   fs.writeFileSync(path.join(TMP, 'files.or'), `type Player: speed: f32
 public define look(first: truth) -> number:
     edit files: Assets = if first then new_assets() else slot_get("files")
@@ -468,8 +237,8 @@ define main() -> number: 0
 // A page asks its own program through the bridge, and only if it was built with `--live`.
 async function bridgeInPage() {
   const source = path.join(TMP, 'bridged.or');
-  const lines = fs.readFileSync(path.join(ROOT, 'examples/bridge/harbour.or'), 'utf8');
-  fs.copyFileSync(path.join(ROOT, 'examples/bridge/harbour.scene'), path.join(TMP, 'harbour.scene'));
+  const lines = fs.readFileSync(path.join(ROOT, 'tests/bridge/harbour.or'), 'utf8');
+  fs.copyFileSync(path.join(ROOT, 'tests/bridge/harbour.scene'), path.join(TMP, 'harbour.scene'));
   fs.writeFileSync(source, `${lines.slice(0, lines.indexOf('define main'))}
 public define start():
     slot_set("game", new_game())
@@ -534,27 +303,55 @@ async function alone() {
 }
 
 // What is asked of each page.
+// What Orion Showcase does on its stands comes out the same on all cores and on the page's only one: physics, walls that
+// break, cloth, jelly, water, those who find their way, and figures.
+async function stands() {
+  const folder = path.join(TMP, 'stands');
+  fs.cpSync(path.join(ROOT, 'examples/showcase'), folder, { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'tests/page/stands.or'), path.join(folder, 'stands_test.or'));
+  await same_sum(path.join(folder, 'stands_test.or'));
+}
+
+// So do a land, a town, a hero, a brain that learns and villagers who live by rules, that the page hands over a letter
+// at a time. Done over and over it leaves nothing behind.
+async function village() {
+  for (const name of ['village.or', 'village.rules']) fs.copyFileSync(path.join(ROOT, 'tests/page', name), path.join(TMP, name));
+  const { program, host, sum } = await same_sum(path.join(TMP, 'village.or'), (program) => {
+    for (const byte of fs.readFileSync(path.join(TMP, 'village.rules'))) program.type_in(BigInt(byte));
+  });
+  const before = host.memory.buffer.byteLength;
+  for (let i = 0; i < 2; i++) if (String(program.do_all()) !== sum) throw new Error('another time it went another way');
+  if (host.memory.buffer.byteLength > before) throw new Error('grows each time');
+}
+
+async function same_sum(source, first = () => {}) {
+  await run(ORBIT, ['web', source], BUILD);
+  const { out, log } = await run(ORBIT, ['run', source], BUILD);
+  const native = /^sum (\d+)/m.exec(out);
+  if (!native) throw new Error(`says no sum on its own: ${log.slice(-2000)}`);
+  const { orionHost } = require('../runtime/orion_host.js');
+  let said = '';
+  const host = orionHost((text) => { said += text; });
+  const { instance } = await WebAssembly.instantiate(fs.readFileSync(source.replace(/\.or$/, '.wasm')), { env: host.env, screen: new Proxy({}, { get: () => () => 0 }) });
+  const program = host.start(instance);
+  first(program);
+  const sum = String(program.do_all());
+  if (sum !== native[1]) throw new Error(`${sum} on the page, ${native[1]} on its own\n${said}\n${out}`);
+  return { program, host, sum };
+}
+
 const PAGES = {
-  'examples/island': island,
-  'examples/wasm_demo': demo,
-  'examples/swarm': swarm,
+  'the stands of the showcase': stands,
+  'a village': village,
+  'numbers and circles': demo,
+  'a swarm': swarm,
   'files in a page': filesInPage,
   'saved games in a page': savesInPage,
   'the bridge in a page': bridgeInPage,
-  'examples/blaze': blaze,
-  'examples/realm': realm,
-  'examples/told': told,
-  'examples/dam': dam,
-  'examples/magic': magic,
-  'examples/neighbours': neighbours,
-  'examples/puppies': puppies,
-  'examples/town': town,
-  'examples/wilds': wilds,
   'a page\'s answers': answers,
   'too deep recursion': deep,
   'export names': async () => { await clash(); await alone(); },
 };
-for (const name of ['castle', 'drive', 'ruins', 'chimes', 'figures', 'windy', 'mane', 'faces', 'tower', 'seekers', 'market', 'journey', 'dents', 'bodies', 'continent', 'keep']) PAGES[`examples/${name}`] = () => same_fall(name);
 
 async function pageAlone(name) {
   const said = await run('node', [__filename, ROOT, '--page', name], 3600000, process.env);
@@ -566,11 +363,9 @@ async function pageAlone(name) {
     await PAGES[PAGE]().catch((e) => { console.log(e.message); process.exitCode = 1; });
     return;
   }
-  // The slowest are spread out, and come first.
-  const heavy = ['keep', 'bodies', 'island', 'tower', 'continent', 'magic', 'neighbours', 'seekers', 'dam', 'market'].map((name) => `examples/${name}`);
   const [at, of] = (process.env.SLICE || '1/1').split('/').map(Number);
   const mine = (_, i) => i % of === at - 1;
-  const pages = [...new Set([...heavy, ...Object.keys(PAGES)])].filter((name) => !filter || filter.some((s) => name.includes(s))).filter(mine);
+  const pages = Object.keys(PAGES).filter((name) => !filter || filter.some((s) => name.includes(s))).filter(mine);
   const tests = files.filter(mine);
   const wrong = [], refused = [], right = [];
   const settle = async (f) => {

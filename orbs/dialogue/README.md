@@ -56,5 +56,3 @@ news = answer_talk(edit g.talks, book, "hello.help", knows)
   everything that is said, for a translator or a voice.
 - `talk_faults` finds answers that lead nowhere and lines nobody can reach; `read_talks` asks it.
   `talk_asks` and `talk_adds` are for a test, as in `quest`.
-
-`examples/errand` uses it.

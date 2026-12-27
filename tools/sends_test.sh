@@ -8,7 +8,7 @@ if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Pla
 work=dist/.sends_test
 rm -rf "$work"
 mkdir -p "$work/apples" "$work/palette"
-cp examples/apples/* "$work/apples"
+cp tests/speed/apples/* "$work/apples"
 cp tests/screen/palette.or "$work/palette"
 
 page() {

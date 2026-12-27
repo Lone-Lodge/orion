@@ -16,8 +16,6 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 | draw | `growing` |
 | a look of your own | `growing_as` `stand_blade` `paint_blade` |
 
-`examples/meadow` is a square kilometre with 67 million blades.
-
 ## How it works
 
 - There is an item for each patch of 4 by 4 metres where something grows. `growing` finds those

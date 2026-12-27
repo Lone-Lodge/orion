@@ -22,8 +22,6 @@ wall = model(covered(box_mesh(vec3(4, 3, 0.3)), m, "brick"))
 draw_scene(edit r, v, [wearing(copies(wall, items, matte), m)])
 ```
 
-`examples/materials` has ten of them, from bark to rusty iron.
-
 ## A recipe
 
 A recipe is an ordinary function from a place on a square sheet, 0 to 1 to the right and down, to a **`Grain`**:
@@ -64,7 +62,7 @@ by how each piece leans, how one looks and where the sun is. How rough it says i
 rows lie: 0 is blue, 1 red.
 
 However many layers there are, light is worked out for at most two: the topmost that nobody sees through, and what is clear above it.
-`sheen` is the light in the down of cloth and `glow` light of its own. `examples/opal` is a car with eight.
+`sheen` is the light in the down of cloth and `glow` light of its own.
 
 ## On things
 
