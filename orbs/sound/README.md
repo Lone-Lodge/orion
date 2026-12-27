@@ -43,12 +43,12 @@ speak(edit s)                       # once a turn of the game
 `high_pass_by` and `band_pass_by` take their pitch from another sound, and `within` makes
 0 to 1 into the pitches you want.
 
-**Dials** are what the game changes: `dial("speed", 0)` in a sound, and
+**Dials** are what the game changes: `sound_dial("speed", 0)` in a sound, and
 `set_dial(edit s, id, "speed", 12)` while it is heard.
 
 ```orion
 define engine() -> Sound:
-    turning = dial("turning", 20)
+    turning = sound_dial("turning", 20)
     low_pass(driven(blend([saw_by(turning), square_by(within(turning, 0, 0.5))]), 3), 900)
 ```
 
@@ -65,7 +65,7 @@ something else down with. `echo_by` and `later_by` take a time that moves, for c
 ## Notes
 
 ```orion
-count = counted(dial("tempo", 100))
+count = counted(sound_dial("tempo", 100))
 line = Notes{notes: [Note{at: 0, long: 1, pitch: 220, hard: 1, often: 1}], beats: 4, seed: 1}
 touch = shaped(noise(1), plucked(line, count, 0.001, 0.008))
 id = play(edit s, string_by(touch, pitch_in(line, count), 3))
@@ -89,7 +89,7 @@ _ = play_at(edit s, recorded(door), at)
 ([`assets`](../assets/README.md) reads them while the game goes on), at any rate. A file that is
 wrong is silent, and the log says why; `read_squeezed` and `read_wav` hand you the reason instead. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
 play it where something is. `recorded(door, 0.8)` is slower and deeper, `looped` goes round
-without a gap, and `looped_by(engine, dial("speed", 1))` lets the game change its speed.
+without a gap, and `looped_by(engine, sound_dial("speed", 1))` lets the game change its speed.
 
 `grains(take, place, speed)` makes a sound out of short pieces from one place in a recording: `place` goes from
 0 to 1 and stands still if you like, and `speed` changes the pitch alone. An engine recorded once
