@@ -1,0 +1,68 @@
+# editor
+
+The engine's editor, inside the game while it runs. It is a desk and nothing more: all that stands on it is a tool, and a
+tool of your own is made in the same way as the engine's.
+
+A game on [`engine`](../engine/README.md) has it by itself while it is worked on. **F1**, or the button `Editor`, opens it.
+
+- **Scene**: the things as a constellation. Press one there or in the picture, and pull its arrows.
+- **Values**: what it is made of. A change is in the game at once and in the scene's file.
+- **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
+- **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
+- **Log**: what was said, the newest first.
+
+**F2** searches: things, dials and tools, all in one place. `Put away Log` and `Show Log` are found there too. The edges
+between the tools are pulled, and how the desk is set is remembered for each game. On a telephone the tools share one sheet.
+
+## A tool of your own
+
+```orion
+use editor
+use ui
+
+type Wish: more_wolves, calm
+
+define wolves_tool() -> Tool<Game, Parts>:
+    tool("Wolves", right_side,
+        (w: Worked<Game, Parts>, _room: Vec2) -> list of Part<Wish>: [
+            words("{length(w.game.wolves)} awake"),
+            toggle("Calm", w.game.calm, calm),
+            button("One more", more_wolves)],
+        (w: Worked<Game, Parts>, did: Did<Wish>) -> Worked<Game, Parts>: wolves_did(w, did))
+
+define wolves_did(w: Worked<Game, Parts>, did: Did<Wish>) -> Worked<Game, Parts>:
+    choose did.what:
+        calm then Worked{..w, game: Game{..w.game, calm: did.on}}
+        more_wolves then Worked{..w, game: one_more(w.game)}
+
+start_game(Engine{...}, tools: [wolves_tool()])
+```
+
+It shows anything [`ui`](../ui/README.md) has, with words of its own type, and knows of no other tool. An orb can have a tool among
+its functions, and every game that names it in `tools` has it.
+
+| `Worked` | what a tool may look at and change |
+|---|---|
+| `game` | the game itself |
+| `live` | the [`bridge`](../bridge/README.md) to the scene's file: `change_thing(edit live, path, "at", "(1, 0, 2)")` |
+| `desk` | `desk.inside.chosen` is the path of what is chosen, `desk.seen` its values, `desk.said` the log, `desk.paces` the last pictures |
+
+| | |
+|---|---|
+| a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
+| what helps it | `sign_button` a sign to press, `kept_note` and `with_note` what it remembers while the program runs |
+| the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `log_tool` |
+| in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` |
+
+What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`.
+
+In a loop of your own, call `edit_turn` once a picture before the steps, and give the game `desk.left`; call `draw_desk` when all
+else is drawn.
+
+## Watch out for
+
+- **In a game that is handed over there is nothing to open**, as there is no bridge.
+- **The tools lie over the picture**, which is drawn as large as before behind them.
+- The view of a tool is made anew for each picture while the editor is open, so let it work out little. For many rows
+  there is `long_list`.
+- A tool that has no parameters to tell which game it is for says it in its type, as `Tool<Game, Parts>` above.

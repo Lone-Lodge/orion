@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -26,13 +26,13 @@ judge() {
 }
 
 # There is something to look inside only while a program is worked on.
-live() { [ "$1" = inspect ] && echo --live; }
+live() { case "$1" in inspect|editor) echo --live ;; esac; }
 
 build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1")) > "$work/$1.log" 2>&1 || { cat "$work/$1.log"; return 1; }; }
 export -f live build
 export ROOT work
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor tree scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window; do
     echo "$name"
 done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
@@ -108,6 +108,8 @@ limit 100 "$work/mini" > "$work/mini.txt" 2>&1
 judge mini "$work/mini.txt" "mini: painted"
 limit 100 "$work/inspect" > "$work/inspect.txt" 2>&1
 judge inspect "$work/inspect.txt" "inspect: drawn"
+limit 100 "$work/editor" > "$work/editor.txt" 2>&1
+judge editor "$work/editor.txt" "editor: drawn"
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
     Xvfb :87 -noreset -screen 0 800x600x24 > /dev/null 2>&1 &
@@ -139,7 +141,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass mini dazzle window aside refused; do
+    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor tree scenery heaven sea marks flat material stream trail glass mini dazzle window aside refused; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -181,6 +183,7 @@ else
     judge "page, vista" "$work/vista.page.txt" "vista: seen"
     judge "page, mini" "$work/mini.page.txt" "mini: painted"
     judge "page, inspect" "$work/inspect.page.txt" "inspect: drawn"
+    judge "page, editor" "$work/editor.page.txt" "editor: drawn"
     judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
     fingers="finger_down 1, mouse_down mouse_left, finger_down 2, finger_move 2, finger_up 1, mouse_up mouse_left, finger_up 2"
     sticks="stick left 0.5 0, stick right 0 1, key_down stick_right, stick left 0 0, stick right 0 0, key_up stick_right"

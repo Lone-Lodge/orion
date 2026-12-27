@@ -60,6 +60,19 @@ gives one with only a step.
   from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
 - **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
 
+## The editor
+
+While a game is worked on it has the engine's [`editor`](../editor/README.md): **F1**, or the button `Editor`. The tree of the
+scene, the values of what is chosen, every dial, the log and time stand round the picture, and things are pressed and pulled in it.
+Nothing has to be told: what `show_things` draws is known, and a game with a drawing of its own is read from its scene, a box for
+each thing with an `at` and a `size`. One that wants to say it better gives `sights`, as in [`inspect`](../inspect/README.md).
+
+```orion
+start_game(Engine{...}, tools: [wolves_tool()])
+```
+
+`tools` are the game's own, beside the engine's. In a finished game there is none of it.
+
 ## What stands in a scene
 
 A `.scene` says what there is and how it looks, and the engine draws it, so a game needs no drawing of its own:
