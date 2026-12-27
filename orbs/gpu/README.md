@@ -60,6 +60,9 @@ define main():
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
 | `screen_peak()` | how many times stronger than white the screen shows light: 1 on most, 3 in a page on an HDR screen from the picture after one asks |
 
+What `data` and `one` lend lasts for the picture it was made in. Kept in the state and drawn with in a
+later one it stops the program, which says which shader it was given to.
+
 `times_written(g)` is another number when what is kept has been written since, by the program or by
 the card, so what follows from it need not be made anew as long as it is the same.
 
@@ -92,5 +95,4 @@ lets the driver check every call, where Vulkan's validation layer is installed.
 In a page `read_data` and the other two need a browser that can wait (Chrome and Edge can).
 
 The C is `runtime/gpu_vulkan.c`, `gpu_metal.m`, and `orion_screen.js` for pages.
-`tools/screen_test.sh` compares the card with the processor, and `examples/lights` is
-200,000 lights that the card moves.
+`tools/screen_test.sh` compares the card with the processor.

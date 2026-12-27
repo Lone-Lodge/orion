@@ -60,8 +60,6 @@ busy_with(w, who)                  # "sit", or "" on the way
 - **`w.guests`** is who the game moves itself. Those near look at it, and step out of its way and back.
 - **`floor_among`** finds where one can walk in any mesh: where nothing is between knee and head.
 
-[`kits/villagers`](../../kits/villagers) shows them, with a movement for each thing to do.
-
 ## To draw them
 
 ```orion
@@ -85,7 +83,7 @@ The eye changes nothing in the throng. What somebody wears comes from its `seed`
 `as_figure` takes somebody out of the throng as a `Figure`, just as it stands: to be hit by
 something in `physics`, or to get a mind of its own. `dressed_figures` draws those with the
 same clothes on, also when they lie on the ground, and `take_back` puts them back where they
-are then. `examples/market` does it with those a firecracker throws.
+are then.
 
 ## How long it takes
 

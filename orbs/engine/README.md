@@ -56,6 +56,8 @@ gives one with only a step.
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
   still meanwhile. It has how much detail, how large words are, how fast it goes, and
   the loudness of each group of sounds that the settings name.
+- **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../flaws/README.md). `find_flaws` does it
+  from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
 - **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
 
 ## What stands in a scene
@@ -103,5 +105,5 @@ those that something is true of, and `place_in` says where one is in the room.
 - **A step gets the game and gives it back**, so begin it with `edit m = before`.
 - A button of `over` that is pressed while no step is taken comes to the next one, and only once.
 
-[`examples/arena`](../../examples/arena) is a whole game on it, [`examples/showcase`](../../examples/showcase) a room drawn from its scene, and [`docs/ENGINE.md`](../../docs/ENGINE.md) how
+[`examples/showcase`](../../examples/showcase) is rooms drawn from their scenes, and [`docs/ENGINE.md`](../../docs/ENGINE.md) how
 all the parts belong together.

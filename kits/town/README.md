@@ -16,7 +16,7 @@ edit town = build(lines, ground, town_rules)
 stones = pieces(town, Form.stone)
 ```
 
-It is a kit: `use town` brings it in, and it never comes by itself. `examples/town` is an island to draw on.
+It is a kit: `use town` brings it in, and it never comes by itself.
 
 ## What the lines know about each other
 

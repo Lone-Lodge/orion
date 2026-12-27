@@ -31,4 +31,3 @@ all = dressed(street_setting([vec3(0, 0, 0), vec3(40, 0, 0)], 7), props, rules, 
 
 Nothing that stands is inside anything else, and the same place with the same seed is always the same. To look good it has to be
 cheap to draw as well: give the things to `near_and_far` in `render`, in a form with few triangles from 20 metres on.
-`playset` has goods and ready rules (`dressing("market homes")`), and `examples/continent` towns and forests dressed with them.

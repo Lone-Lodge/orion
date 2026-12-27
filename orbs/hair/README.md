@@ -53,7 +53,7 @@ small `Daylight.reach`: 1 metre for a face, 9 for a cow.
 
 ## What it takes
 
-`examples/mane` moves 320 strands on a face and 114 in a cow's fringe and tail, 6,500 points in all: 1.8 ms a step natively, the walking cow included. What the card does goes by how many strands are drawn: `share` in `drawn_hair`
+It moves 320 strands on a face and 114 in a cow's fringe and tail, 6,500 points in all: 1.8 ms a step natively, the walking cow included. What the card does goes by how many strands are drawn: `share` in `drawn_hair`
 and `drawn_fur` is a part of them, each as much wider, and 0.3 is right for a phone. Farther
 away than two metres fewer are drawn by themselves.
 

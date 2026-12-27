@@ -55,8 +55,6 @@ loop name in quests_now(g.quests):                      # newest first
 - `quest_asks(book)` is every name the texts ask for and `quest_adds(book)` every name they give:
   a test that compares them finds the word that is misspelled.
 
-`examples/errand` uses it.
-
 ## Windowless example
 
 Create the quest state once. Pass a function that answers facts on each update.

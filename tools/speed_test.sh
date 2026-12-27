@@ -4,7 +4,7 @@
 # not by a page that lags. See tools/speed.js.
 #
 #   bash tools/speed_test.sh            # all of them
-#   bash tools/speed_test.sh island     # one
+#   bash tools/speed_test.sh stress     # one
 #   bash tools/speed_test.sh --write    # the numbers are to be these from now on
 set -u
 cd "$(dirname "$0")/.."
@@ -15,14 +15,17 @@ command -v wasm-ld > /dev/null || { echo "  SKIP no wasm-ld here"; exit 0; }
 writes=""
 names=""
 for word in "$@"; do if [ "$word" = --write ]; then writes=--write; else names="$names $word"; fi; done
-names="${names:-apples arena tabletop forest oldwood market dam island stress}"
+names="${names:-apples stress showcase}"
 
 export ROOT work
+for name in $names; do
+    [ -d "tests/speed/$name" ] || [ -d "examples/$name" ] || { echo "  FAIL no example is called $name"; exit 1; }
+done
 # Quick builds: what is counted is the same, and clang takes most of the time otherwise.
 build() {
     rm -rf "${work:?}/$1"
     mkdir -p "$work/$1"
-    cp -R "examples/$1"/. "$work/$1"
+    cp -R "$(ls -d "tests/speed/$1" "examples/$1" 2>/dev/null | head -1)"/. "$work/$1"
     (cd "$work/$1" && "$ROOT/dist/orbit.exe" web "$1.or" --quick) > "$work/$1.log" 2>&1 || { echo "  FAIL $1 does not build"; cat "$work/$1.log"; return 1; }
 }
 check() { build "$1" && node tools/speed.js "$work" "$1"; }

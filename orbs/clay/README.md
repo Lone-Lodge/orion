@@ -45,7 +45,7 @@ castle = build(lines, on_floor(floor), castle_rules)
 ```
 
 A rock may have many storeys over each other. `new_floor` follows one of them outwards from a place on it, and
-[`rules`](../rules) and [`plan`](../../kits/plan) build there as on any ground.
+[`rules`](../rules) builds there as on any ground.
 
 | | |
 |---|---|
@@ -60,5 +60,5 @@ A rock may have many storeys over each other. `new_floor` follows one of them ou
 - [`terrain`](../terrain) is not made of it: ground for a whole land is still one height in each place.
 - `physics` is not told of it by itself. Give it the `walls` of the tiles as `land`.
 
-`examples/cliff` is a place to shape. Its first cliffs are 480 cubes and 63,000 faces and take some 60 ms on
+Cliffs of 480 cubes and 63,000 faces take some 60 ms on
 four cores; a pull follows the hand in about 7 ms there, and in some 45 ms with drawing in a page, that has one core.

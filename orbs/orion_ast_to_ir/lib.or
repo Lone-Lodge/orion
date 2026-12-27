@@ -458,9 +458,10 @@ define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text
         # answering WHICH is now the only job `use` has left.
         amb = if slot_has("expby:{fn_name}") then slot_get("expby:{fn_name}") else ""
         if contains(amb, " "):
-            compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` is exported by more than one orb ({amb}) - say which with a `use`")
+            first_orb = part(amb, 0, index_of(amb, " "))
+            compile_error("orion: ERROR at {otir_where(line, col)} - more than one orb exports `{fn_name}` ({amb}). Choose one with a `use` line above this call, for example `use {first_orb} ({fn_name})`")
         else:
-            compile_error("orion: ERROR at {otir_where(line, col)} - call to unknown function `{fn_name}`{ufn_hint}")
+            compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` is called here, and there is no function of that name{ufn_hint}")
         result = "i64"
     result
 
@@ -1299,6 +1300,47 @@ define ast_float_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr = ir_fn_push(fn_value, ir_fconst(value_text))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
+# Only offer a typo hint when one name actually bound here is one edit away.
+define one_name_edit(a: text, b: text) -> truth:
+    a_n = length(a)
+    b_n = length(b)
+    # Of names this short any two are alike.
+    if a_n < 3 or b_n < 3 or starts_with(b, "__"): return false
+    if a is b or a_n > b_n + 1 or b_n > a_n + 1: return false
+    if a_n is b_n:
+        edit differs = 0
+        loop i in 0 until a_n:
+            if part(a, i, i + 1) is not part(b, i, i + 1): differs += 1
+            if differs > 1: return false
+        return differs is 1
+    longer = if a_n > b_n then a else b
+    shorter = if a_n > b_n then b else a
+    long_n = max(a_n, b_n)
+    short_n = min(a_n, b_n)
+    edit i = 0
+    edit j = 0
+    edit skipped = false
+    loop:
+        if i >= long_n or j >= short_n: break
+        if part(longer, i, i + 1) is part(shorter, j, j + 1):
+            i += 1
+            j += 1
+        else:
+            if skipped: return false
+            skipped = true
+            i += 1
+    true
+
+define near_scope_name(scope: Scope, name: text) -> text:
+    edit found = ""
+    loop candidate in scope.names:
+        if one_name_edit(name, candidate):
+            if found is "":
+                found = candidate
+            else if found is not candidate:
+                return ""
+    found
+
 define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     name = get(node, "name")
     found_id = scope_lookup(scope, name)
@@ -1377,7 +1419,11 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if name is "yield":
                 compile_error("orion: ERROR at {otir_where(line, col)} - `yield` was retired; collect out of a loop with `collect` (`loop x in xs: collect x * 2`)")
             if nv_id is "" and name is not "for" and name is not "where" and name is not "mut" and name is not "pub" and name is not "extern" and name is not "match" and name is not "yield" and name is not "fn":
-                compile_error("orion: ERROR at {otir_where(line, col)} - unknown identifier `{name}`")
+                close = near_scope_name(scope, name)
+                # A function that is handed on is not fetched from its orb, as one that is called.
+                orbs: text = if close is "" then slot_get("expby:{name}", "") else ""
+                hint = if close is not "" then "is not declared here; did you mean `{close}`?" else if orbs is "" then "is not declared here" else "is not declared here; there is a function of that name in `{split(orbs, " ")[0]}`: write `use {split(orbs, " ")[0]} ({name})`"
+                compile_error("orion: ERROR at {otir_where(line, col)} - `{name}` {hint}")
             pr = ir_fn_push(fn_value, ir_iconst(0))
             result = ConvResult{function: pr.function, scope: scope, id: pr.id}
     is_real_mut = found_id >= 0 and is_mut is 1
@@ -1612,8 +1658,40 @@ define is_real_ir(t: text) -> truth:
 define is_number_ir(t: text) -> truth:
     is_real_ir(t) or is_whole_ir(t)
 
-# The number `id` as `want`, a `number` or an `f32`.
+# The number `id` as `want`, a `number` or an `f32`. A whole number that is known here and
+# that an `f32` would change is refused; `as f32` says that near is enough.
 define as_real(fn_in: IRFn, id: number, want: text) -> PushResult:
+    if want is "f32": refuse_lost(fn_in, id)
+    as_near(fn_in, id, want)
+
+define refuse_lost(fn_value: IRFn, id: number):
+    if id < 0 or is_block_terminated(fn_value) is 1: return
+    known = fn_value.instructions[id]
+    if known.op is "list_lit":
+        loop item in known.args: refuse_lost(fn_value, item)
+        return
+    if not is_whole_ir(get_value_type(fn_value, id)): return
+    below = known.op is "isub" and fn_value.instructions[known.lhs].op is "iconst" and fn_value.instructions[known.lhs].value is 0
+    size = if below then fn_value.instructions[known.rhs] else known
+    if size.op is "iconst" and not fits_f32(size.value):
+        said = "{if below then "-" else ""}{size.value}"
+        compile_error("orion: ERROR at {otir_here()} - an `f32` cannot hold {said} exactly; make it a `number`, or write `{said} as f32` when near is enough")
+
+# 24 bits, and any number of zeros after them. A round number, as 1000000000000 for what is
+# far away, has six digits at most before its zeros: it is read back as it was written.
+define fits_f32(v: number) -> truth:
+    edit digits = v
+    loop:
+        if digits % 10 is not 0 or digits is 0: break
+        digits = digits // 10
+    if digits > -1000000 and digits < 1000000: return true
+    edit left = v
+    loop:
+        if left % 2 is not 0 or left is 0: break
+        left = left // 2
+    left > -16777217 and left < 16777217
+
+define as_near(fn_in: IRFn, id: number, want: text) -> PushResult:
     got = get_value_type(fn_in, id)
     if got is want or not is_number_ir(got):
         return PushResult{function: fn_in, id: id}
@@ -1814,6 +1892,7 @@ define real_change(got: text, want: text, sure: truth) -> number:
 # The same with its numbers made into what `want` holds.
 define list_as_real(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
     got = shape_of_reals(fn_value, id, want)
+    if contains(want, "f32"): refuse_lost(fn_value, id)
     head = "define reals(a) -> table:\n"
     source = if is_maybe_type(want) then "{head}    choose a:\n        some(v) then some(__real(\"{held_types(want)[0]}\", v))\n        none then none\n" else if is_list_type(want) then "{head}    edit out = __none(\"{want}\")\n    loop one in a:\n        out = __push_inplace(out, __real(\"{extract_list_elem(want)}\", one))\n    out\n" else "{head}    edit out = __none(\"{want}\")\n    loop k in map_keys(a):\n        out = set(out, k, __real(\"{extract_map_val(want)}\", a[k]))\n    out\n"
     name = made_fn("reals", [got, want], source, node)
@@ -2483,7 +2562,9 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 ife_f = friendly_beside(else_type, then_type)
                 if (ift_f is "int" and ife_f is "float") or (ift_f is "float" and ife_f is "int"):
                     ifm_hint = ". Choose one: make both branches whole (`//` divides whole, `/` divides real), or make both real with `to_real(x)`"
-                compile_error("orion: ERROR at {otir_where(line, col)} - in `{friendly_fn_name(bad_fn)}`, the if/else branches have different types ({ift_f} vs {ife_f}){ifm_hint}")
+                word = get_or(node, "word", "if")
+                bad_why = if word is "if" then "this `if` gives a `{ift_f}` when true and a `{ife_f}` when false; both must give the same type" else "one side of this `{word}` is a `{ift_f}` and the other a `{ife_f}`; both must be the same type"
+                compile_error("orion: ERROR at {otir_where(line, col)} - in `{friendly_fn_name(bad_fn)}`, {bad_why}{ifm_hint}")
             wide = is_real_ir(then_type) and is_real_ir(else_type) and then_type is not else_type
             pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, if wide then "f64" else met_type(then_type, met_told(told_type(result_fn, then_r.id), told_type(result_fn, else_r.id), node))))
             result_id = pr_phi.id
@@ -2987,7 +3068,7 @@ define apart_type(name: text, orb: text, at: table) -> text:
         return name
     from = apart_from("type", name, orb)
     if length(from) > 1:
-        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - `{name}` is a type in both `{from[0]}` and `{from[1]}`; say which: `use {from[0]} ({name})`")
+        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - `{name}` is a type in both `{from[0]}` and `{from[1]}`; say which: `{from[0]}.{name}`, or `use {from[0]} ({name})` for the whole file")
     if length(from) is 0 then name else apart_name(name, from[0])
 
 # A function of C is called what C calls it.
@@ -3032,7 +3113,8 @@ define apart_either(name: text, orb: text) -> text:
     if length(apart_owners("type", holder)) < 2 then holder else apart_name(holder, from[0])
 
 # Does `name(..)` with that many values call a function here, though a type has a
-# choice of that name? The orb's own function does. So does a builtin, or a function
+# choice of that name? The orb's own function does, and one it asks for by name,
+# `use physics (box)`, where the choice is another's. So does a builtin, or a function
 # the orb sees, when no choice it sees takes that many. `stone()` is the function: a choice
 # that holds nothing is written without `()`.
 define apart_calls_fn(name: text, count: number, orb: text) -> truth:
@@ -3042,6 +3124,7 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
     from = apart_from("fn", name, orb)
     if not has(kinds, orb) and (has(from, orb) or (own_files_have("fn", name, orb) and not own_files_have("choice", name, orb))):
         return true
+    if length(from) is 1 and not has(kinds, orb) and slot_has(otir_k3("only", orb, from[0], name)): return true
     if length(from) is 0 and not apart_is_ours(name):
         return false
     loop one in kinds:
@@ -3054,6 +3137,33 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
 define apart_is_ours(name: text) -> truth:
     is_builtin_name(name) or math_libm_name(name) is not ""
 
+# `scene.Thing`, `scene.load(..)`: the orb is said where the name stands, so that a file can
+# use two orbs that call something the same. A value called `scene` goes before the orb.
+define apart_says_orb(node: table, hidden: [text]) -> truth:
+    if get(node, "kind") is not "Ident": return false
+    from = get(node, "name")
+    slot_has(otir_k1("orbhere", from)) and otir_sees(slot_get("apart:orb"), from) and not apart_is_bound(from, hidden) and length(apart_owners("const", from)) + length(apart_owners("choice", from)) + length(apart_owners("type", from)) is 0
+
+# What the orb `from` calls `name`, as it is called from here on, or "" when others may not use it.
+define apart_given(kind: text, name: text, from: text) -> text:
+    owners = apart_owners(kind, name)
+    gives = if kind is "fn" then slot_has(otir_k2("pub", from, name)) else slot_has(otir_k3("apartgives", kind, name, from))
+    if not has(owners, from) or not gives: return ""
+    if kind is "fn":
+        if length(owners) > 1: return apart_fn_name(name, from)
+        # Also when the list of a `use` leaves it out.
+        slot_set(otir_k3("only", slot_get("apart:orb"), from, name), 1)
+    if length(owners) > 1 then apart_name(name, from) else name
+
+define apart_given_type(name: text, from: text, at: table) -> text:
+    where = otir_where(dfv_line(at), dfv_col(at))
+    if not slot_has(otir_k1("orbhere", from)) or not otir_sees(slot_get("apart:orb"), from):
+        compile_error("orion: ERROR at {where} - `{from}` is no orb that this file uses; write `use {from}` first")
+        return name
+    given = apart_given("type", name, from)
+    if given is "": compile_error("orion: ERROR at {where} - `{from}` has no type `{name}` for others to use")
+    if given is "" then name else given
+
 define apart_types(nodes: [table], hidden: [text]) -> [table]:
     edit out = part(nodes, 0, 0)
     loop one in nodes:
@@ -3065,7 +3175,7 @@ define apart_in_type(node: table, hidden: [text]) -> table:
     edit out = node
     if kind is "Named":
         if not has(hidden, get(node, "name")):
-            out = set(out, "name", apart_type(get(node, "name"), slot_get("apart:orb"), node))
+            out = set(out, "name", if has(node, "from") then apart_given_type(get(node, "name"), get(node, "from"), node) else apart_type(get(node, "name"), slot_get("apart:orb"), node))
         if has(node, "args"):
             out = set(out, "args", apart_types(get_list(node, "args"), hidden))
     if kind is "List":
@@ -3161,16 +3271,27 @@ define apart_in(node: table, hidden: [text]) -> table:
         return set(out, "callee", apart_fn(name, orb))
     if kind is "MethodCall":
         from = get_map(node, "receiver")
-        of_type = get(from, "kind") is "Ident" and not apart_is_bound(get(from, "name"), hidden) and length(apart_owners("type", get(from, "name"))) > 0
+        if apart_says_orb(from, hidden):
+            called = apart_given("fn", get(node, "method"), get(from, "name"))
+            if called is not "":
+                return {"kind": "Call", "callee": called, "args": apart_list(get_list(node, "args"), hidden), "calls_fn": 1, "line": dfv_line(from), "col": dfv_col(from)}
+            return {"kind": "Error", "why": "`{get(from, "name")}` has no function `{get(node, "method")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
+        of_type = get(from, "kind") is "Field" and apart_says_orb(get_map(from, "object"), hidden) or get(from, "kind") is "Ident" and not apart_is_bound(get(from, "name"), hidden) and length(apart_owners("type", get(from, "name"))) > 0
         # `d.roll(9)` may be a function that `d` holds.
         if not of_type and not slot_has(otir_k2("apart", "field", get(node, "method"))):
             out = set(out, "method", apart_fn(get(node, "method"), orb))
+    if kind is "Field" and apart_says_orb(get_map(node, "object"), hidden):
+        from = get(get_map(node, "object"), "name")
+        named = apart_given("type", get(node, "field"), from)
+        called = if named is "" then apart_given("fn", get(node, "field"), from) else named
+        if called is not "": return {"kind": "Ident", "name": called, "line": dfv_line(node), "col": dfv_col(node)}
+        return {"kind": "Error", "why": "`{from}` has no type or function `{get(node, "field")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
     if kind is "Lambda":
         out = set(out, "param_types", apart_types(get_list(node, "param_types"), []))
         if has(node, "ret"): out = set(out, "ret", apart_in_type(get_map(node, "ret"), []))
         return set(out, "body", apart_in(get_map(node, "body"), defer_concat(hidden, get_text_list(node, "params"))))
     if kind is "StructCons" and get(node, "name") is not "":
-        out = set(out, "name", apart_type(get(node, "name"), orb, node))
+        out = set(out, "name", if has(node, "from") then apart_given_type(get(node, "name"), get(node, "from"), node) else apart_type(get(node, "name"), orb, node))
     if kind is "Cast":
         out = set(out, "type", apart_in_type(get_map(node, "type"), slot_get("apart:tyvars")))
     if has(node, "decl_type"):
@@ -3260,7 +3381,7 @@ define apart_pass(program: table) -> table:
                     if get_int(d, "pub") is 1: slot_set(otir_k3("apartgives", "choice", choice, orb), 1)
                     if apart_is_ours(choice): slot_set(otir_k1("apartany", ""), 1)
         if (kind is "Fn" or kind is "Const") and length(apart_owners("choice", name)) > 0: slot_set(otir_k1("apartany", ""), 1)
-    if not slot_has(otir_k1("apartany", "")):
+    if not slot_has(otir_k1("apartany", "")) and not slot_has("psr:says_orb"):
         return program
     orb = ""
     edit out = part(decls, 0, 0)
@@ -5858,7 +5979,7 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if to_float:
             read = if src is "text" then ir_fn_push(inner.function, ir_call("orion_text_to_f64", [inner.id], "f64")) else PushResult{function: inner.function, id: inner.id}
             # A word that only the reader knows as a number is one here.
-            made = if is_number_ir(get_value_type(read.function, read.id)) then as_real(read.function, read.id, if tname is "f32" then "f32" else "f64") else ir_fn_push(read.function, ir_sitofp(read.id))
+            made = if is_number_ir(get_value_type(read.function, read.id)) then as_near(read.function, read.id, if tname is "f32" then "f32" else "f64") else ir_fn_push(read.function, ir_sitofp(read.id))
             ConvResult{function: made.function, scope: inner.scope, id: made.id}
         else:
             # First get an i64 value (fptosi if the source is a float).
@@ -7070,7 +7191,7 @@ define read_too_early(fn_value: IRFn, slot_id: number, was: text, now: text) -> 
 # Two ways to one value, by what is told of each.
 define met_told(a: text, b: text, node: table) -> text:
     if types_clash(a, true, b, true):
-        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this is a `{friendly_beside(a, b)}` one way and a `{friendly_beside(b, a)}` another")
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - these values have different types: `{friendly_beside(a, b)}` in one place and `{friendly_beside(b, a)}` in another")
     joined(a, b)
 
 # The type of their value; `first` is what the first of them said alone.

@@ -27,4 +27,8 @@ for step in "$WORK"/*/; do
         echo "  step $(basename "$step"): FAIL"; tail -8 "$step/build.log"; fail=1
     fi
 done
+# The small game beside it: one round is won and one lost, without a window.
+mkdir -p "$WORK/ten_coins" && cp examples/ten_coins/ten_coins.* "$WORK/ten_coins"
+if (cd "$WORK/ten_coins" && "$ROOT/dist/orbit.exe" run ten_coins.or -- test) 2>&1 | tee "$WORK/ten_coins.log" | grep -q "ten coins: won and lost"; then echo "  ten_coins: ok"
+else echo "  ten_coins: FAIL"; tail -8 "$WORK/ten_coins.log"; fail=1; fi
 exit "$fail"

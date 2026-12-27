@@ -317,7 +317,7 @@ function orionAside(host) {
   };
   const open = () => {
     source ??= URL.createObjectURL(new Blob([
-      [OrionExit, realText, textReal, deepest, orionSpeakers, orionOutside, orionSaves, orionGiven, orionAside, orionHost, orionHelper].map(String).join('\n'), '\norionHelper();',
+      [OrionExit, realText, textReal, deepest, orionSpeakers, orionOutside, orionSaves, orionGiven, orionAside, orionBeside, orionHost, orionHelper].map(String).join('\n'), '\norionHelper();',
     ], { type: 'text/javascript' }));
     const helper = { worker: new Worker(source), jobs: [], sheets: new Set() };
     helper.worker.onerror = (e) => { e.preventDefault(); lose(helper); };
@@ -331,7 +331,7 @@ function orionAside(host) {
       new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
       host.exports.aside_came(at, turn, place, words.byteLength / 8);
     };
-    helper.worker.postMessage({ module: host.module });
+    helper.worker.postMessage({ module: host.module, home: host.beside.home });
     helpers.push(helper);
     return helper;
   };
@@ -358,8 +358,7 @@ function orionAside(host) {
 
 // What such a worker runs.
 function orionHelper() {
-  let said = [], ready = null;
-  const host = orionHost((text, isError) => said.push([text, isError]));
+  let said = [], ready = null, host = null;
   const laid = (words) => {
     const place = host.exports.aside_room(words.byteLength / 8);
     new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
@@ -382,6 +381,7 @@ function orionHelper() {
   };
   onmessage = ({ data }) => {
     if (!data.module) { work(data); return; }
+    host = orionHost((text, isError) => said.push([text, isError]), undefined, 0, data.home);
     // The work has no screen to draw on, and says so by stopping.
     const imports = { env: host.env };
     for (const { module, name } of WebAssembly.Module.imports(data.module)) {
@@ -472,12 +472,67 @@ function orionOutside(speakers) {
   };
 }
 
-function orionHost(write, carrier, version = 0) {
+// The large texts of a program that lie in files beside the page (runtime/orion_beside.c).
+function orionBeside(home, write) {
+  const here = new Map(), coming = new Map();
+  const missing = (path) => {
+    write(`orion: ${path} is not beside the page\n`, true);
+    return new Error(`${path} is not beside the page`);
+  };
+  // A phone loses its line now and then, so it is asked for a few times more.
+  const asked = async (path) => {
+    for (const rest of [500, 2000, 5000, 0]) {
+      const answer = await fetch(new URL(path, home)).catch(() => null);
+      if (answer?.ok) {
+        const file = await answer.arrayBuffer().catch(() => null);
+        if (file) return new Uint8Array(file);
+      }
+      if (answer?.status === 404) break;
+      if (rest) await new Promise((done) => { setTimeout(done, rest); });
+    }
+    throw missing(path);
+  };
+  const fetched = (path) => {
+    if (!coming.has(path)) {
+      coming.set(path, asked(path).then((file) => { here.set(path, file); }, (why) => { coming.delete(path); throw why; }));
+    }
+    return coming.get(path);
+  };
+  // Hands it over if it is here. The program has it from then on, so it is not kept.
+  const now = (path, room) => {
+    const file = here.get(path);
+    if (!file) return 0;
+    if (file.length !== room.length) throw new Error(`${path} is another file than the page was built with`);
+    room.set(file);
+    here.delete(path);
+    return 1;
+  };
+  return {
+    home,
+    fetched,
+    now,
+    // One at a time, so that they do not hold up what the program itself asks for.
+    all: async (paths) => { for (const path of paths) if (!here.has(path)) await fetched(path).catch(() => {}); },
+    // Where a program cannot be made to wait the whole page does.
+    still: (path, room) => {
+      const ask = new XMLHttpRequest();
+      ask.open('GET', new URL(path, home), false);
+      ask.overrideMimeType('text/plain; charset=x-user-defined');
+      ask.send();
+      const file = ask.responseText;
+      if (ask.status !== 200 || file.length !== room.length) throw missing(path);
+      for (let i = 0; i < room.length; i++) room[i] = file.charCodeAt(i);
+      coming.set(path, Promise.resolve());
+    },
+  };
+}
+
+function orionHost(write, carrier, version = 0, home = globalThis.document?.baseURI) {
   const host = { memory: null, module: null, version, write: (text, isError) => write(text, isError) };
   const speakers = orionSpeakers(), outside = orionOutside(speakers), saves = orionSaves(), aside = orionAside(host), given = orionGiven(), lines = [];
   let fetched = null, whyFault = '';
   // Bytes, not text: a character can be split between two writes.
-  const decoders = [new TextDecoder(), new TextDecoder()];
+  const decoders = [new TextDecoder(), new TextDecoder()], beside = host.beside = orionBeside(home, write);
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
   const word = (at, n) => new TextDecoder().decode(bytes(at, n));
   host.env = {
@@ -494,6 +549,8 @@ function orionHost(write, carrier, version = 0) {
         if (file && place) bytes(place, file.byteLength).set(new Uint8Array(file));
       });
     },
+    host_beside_now: (at, n, to, size) => beside.now(word(at, n), bytes(to, size)),
+    host_beside: (at, n, to, size) => beside.still(word(at, n), bytes(to, size)),
     // Letters for orbs/wire: over a WebSocket, to where the page came from if there is no
     // address, or by `carrier` if the address is `page:`. What goes to place -1 is said to the
     // line itself. After a space comes the language it is to speak.

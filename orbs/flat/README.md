@@ -72,5 +72,5 @@ the mouse points, and `on_screen` the other way.
 - `draw_flat(..., on: some(p))` draws on a picture instead of the screen.
 - `ui` goes on top: call `draw_ui` after.
 
-`examples/lantern` is a wood with a cave under it, with all of this at once. `tools/screen_test.sh`
+`tools/screen_test.sh`
 looks at what it draws, natively and in a page.

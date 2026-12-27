@@ -1,0 +1,107 @@
+# Tio mynt: gå, ta dem alla och hinn före klockan. Ett helt litet spel att läsa och bygga vidare på.
+use option (unwrap_or)
+use play
+use render
+use adventure
+use physics (box, fixed)
+use rules (Form, form_mesh)
+use shape (box_mesh)
+use ui
+
+# Vad en sak i ten_coins.scene kan ha.
+type Parts: points: maybe list of Vec3
+
+# Allt som ändras medan man spelar. `spots` är där mynten låg från början, `left` de som är kvar.
+type Game: walk: Adventure, spots: list of Vec3, left: list of Vec3, ticks: number, state: State
+type State: playing, won, lost
+
+seconds = 30
+steps_a_second = 60
+
+define new_round(spots: list of Vec3) -> Game:
+    Game{walk: new_walk(), spots: spots, left: spots, ticks: seconds * steps_a_second, state: State.playing}
+
+define new_game() -> Game: new_round([])
+
+define new_walk() -> Adventure:
+    grass = fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))
+    new_adventure([grass], vec3(0, 0, 22), figure_actions(jump: "Hoppa"), vec3(0, 0, -1))
+
+# Mynten ligger där filen säger. Sparas den börjar omgången om.
+define stand(_before: Game, scene: Scene<Parts>) -> Game:
+    edit spots: list of Vec3 = []
+    loop thing in scene.things: spots = spots + unwrap_or(thing.has.points, [])
+    new_round(spots)
+
+# Var figuren står.
+define place(walk: Adventure) -> Vec3: walk.crowd.figures.items[walk.id.slot].at
+
+# En sextiondels sekund. Sista myntet på sista steget är en vinst.
+define step(before: Game, s: Screen) -> Game:
+    if pressed(s, "r"): return new_round(before.spots)
+    edit g = before
+    if g.state is not playing: return g
+    _ = go_on(edit g.walk, s)
+    here = place(g.walk)
+    g.left = loop coin in g.left where distance(here, coin) > 1.2: collect coin
+    g.ticks -= 1
+    g.state = if length(g.left) is 0 then State.won else if g.ticks is 0 then State.lost else State.playing
+    g
+
+# Det som ligger på grafikkortet.
+type Art: render: Render, ground: Copies, coin: Model, figure: Mannes, ui: Ui
+
+define prepare(_s: Screen) -> Art:
+    grass = copy(vec3(0, -1, 0), vec3(60, 2, 60), vec3(0.15, 0.24, 0.05))
+    Art{render: new_render(), ground: copies(model(box_mesh(vec3(1, 1, 1))), keep_data([grass]), matte), coin: model(form_mesh(Form.pillar)), figure: figure_models(), ui: new_ui()}
+
+# En bild.
+define draw_game(g: Game, before: Art, s: Screen) -> Art:
+    edit art = before
+    draw_scene(edit art.render, view(s, g.walk.eye, day(16)), [art.ground, coins_in(g, art, s.time)] + figure_copies(g.walk, art.figure))
+    _ = ask(edit art.ui, s, words_on(g))
+    draw_ui(edit art.ui, s)
+    art
+
+# Mynten är låga pelare som står på kant, svävar och snurrar.
+define coins_in(g: Game, art: Art, time: f32) -> Copies:
+    gold = vec3(1, 0.6, 0.1)
+    turned = quat_times(quat_about(vec3(0, 1, 0), time * 2), quat_about(vec3(1, 0, 0), 1.57))
+    coins = loop at in g.left: collect Copy{..copy(add(at, vec3(0, 0.8, 0)), vec3(0.7, 0.1, 0.7), gold), turned: turned}
+    copies(art.coin, data(coins), matte)
+
+type Wish: nothing
+
+define words_on(g: Game) -> Part<Wish>:
+    many = length(g.spots)
+    says = choose g.state:
+        playing then "Ta alla mynten innan tiden är slut."
+        won then "Du hann! Tryck R för att spela igen."
+        lost then "Tiden är slut. Tryck R för att försöka igen."
+    # Uppåt, så att det står 1 ända tills tiden är slut.
+    time = (g.ticks + steps_a_second - 1) // steps_a_second
+    screen([pinned(Edge.top_left, panel([words("Mynt: {many - length(g.left)} av {many}"), words("Tid: {time}"), words(says)]))])
+
+# `orbit run ten_coins.or -- test`: en vinst och en förlust, utan fönster.
+define test_rounds():
+    s = Screen{width: 1280, height: 800, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    near = Game{..new_round([vec3(0, 0, 22)]), ticks: 1}
+    far = Game{..new_round([vec3(0, 0, 0)]), ticks: 1}
+    require step(near, s).state is won
+    require step(far, s).state is lost
+    require length(step(Game{..far, ticks: 2}, s).left) is 1
+    print_line("ten coins: won and lost")
+
+define main():
+    if has(arguments, "test"):
+        test_rounds()
+        return
+    play(
+        title: "Tio mynt",
+        scene: embed "ten_coins.scene" as Scene<Parts>,
+        file: "ten_coins.scene",
+        fresh: new_game,
+        stand: stand,
+        step: step,
+        prepare: prepare,
+        draw: draw_game)

@@ -19,12 +19,13 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page, find) => {
   says('an ask is answered', watched.rows.length === 1 && watched.rows[0].pictures > 0, answer.text.slice(0, 300));
   const lit = await page.evaluate(async (from) => {
     const image = new Image();
-    image.src = from;
+    image.src = held[from].picture;
     await image.decode();
     const to = document.createElement('canvas').getContext('2d');
     to.drawImage(image, 0, 0);
     return { wide: image.width, kinds: new Set(new Uint32Array(to.getImageData(0, 0, image.width, image.height).data.buffer)).size };
   }, seen.picture);
+  says('and is kept beside the answer', seen.picture.startsWith('pictures/7-'), seen.picture.slice(0, 40));
   says('a picture of the canvas comes with something on it', lit.wide === 160 && lit.kinds > 20, JSON.stringify(lit));
   says('an ask nobody knows is said to be so', /dance/.test(odd.fault), JSON.stringify(odd));
   says('what the program measures can be asked for', / seconds, \d+ pictures/.test(recorded.text), JSON.stringify(recorded));

@@ -36,7 +36,7 @@ land = with_relief(new_terrain(7), r)
 | by itself | `dreamt` |
 | to ask | `spot_at` `has_place` `touched_by` `stamp_between` `changed_between` |
 
-`examples/continent` is one to draw. For a single cliff with overhangs, see [`clay`](../clay).
+For a single cliff with overhangs, see [`clay`](../clay).
 
 ## What it does not do
 

@@ -16,8 +16,8 @@ send_tally(edit tally)                              # now and then, and when the
 - **What is sent** is the name and version of the game, how many times each thing
   happened, and for what is measured how many, the sum, the least and the most. No name, no number for the
   player, no time and no order.
-- **It goes where the maker chooses.** There is no service of ours. `examples/wishes/receiver.or` takes it,
-  and `read_tallies` adds it up.
+- **It goes where the maker chooses.** There is no service of ours. `read_tallies` adds up what it
+  gets.
 - **The answer is kept** and not asked for again. Give a switch in the settings that calls `answer_tally`.
 
 | | |

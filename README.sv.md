@@ -39,7 +39,8 @@ fixpunkt, `orbit` byggs, och röktestsviten körs.
 ```sh
 orbit run hello.or      # kompilera, länka, kör
 orbit build hello.or    # lämnar ./hello bredvid källan
-orbit new myapp         # ett projekt; run / build / test fungerar inuti det
+orbit new mittspel      # ett tomt spel; med `3d` eller `2d` efter finns någon att styra
+cd mittspel && orbit run
 ```
 
 Ingen projektfil, ingen utdatasökväg att namnge, ingen clang-rad att skriva.
@@ -88,7 +89,7 @@ Det är samma kompilator och samma runtime som ett vanligt program, byggt för
 webbläsaren med clang och `wasm-ld`. Sidan ger det som programmets
 `external define`-rader ber om från sin egen JavaScript, anropar `main` och filens
 `public`-funktioner, och lämnar resten till `orionHost` i `orion_host.js`.
-`examples/wasm_demo` visar det första och `docs/playground.js` det andra. Ett
+`tests/page/wasm_demo` visar det första och `docs/playground.js` det andra. Ett
 `int` eller ett helt `number` går över som en BigInt, ett reellt som ett tal.
 
 Det en sida inte har (nätverk, processer, uppgifter som väntar) nekas med namn vid
@@ -104,7 +105,7 @@ runtime/    C-runtimen som den utsända koden länkar mot
 vendor/     tredjeparts-C som en orb länkar mot: sqlite, whisper.cpp
 tools/      bootstrap, testriggar, mätningar, LSP:n, orbit, lekplatsen
 tests/      röktestsviten, de negativa, och grindarna som behöver ett projekt
-examples/   demos, drivrutiner, wasm-galleriet
+examples/   Orion Showcase, spelet i guiden och ten_coins, ett spel i en fil
 docs/       fältguiden, biblioteket, syntaxen, hur man portar Orion
 ```
 

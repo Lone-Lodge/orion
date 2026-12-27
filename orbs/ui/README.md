@@ -194,8 +194,7 @@ at every size and nothing is made anew when they grow. A menu over two panels,
 - Change the size of a `pane` by its corner.
 - Signs that change places or join in other ways than Arabic, as in Hindi and Khmer.
 
-`tools/screen_test.sh` looks at what it draws, natively and in a page. `examples/menu` has
-the menus of a whole game, and `examples/harbours` is a small strategy game with the rest.
+`tools/screen_test.sh` looks at what it draws, natively and in a page.
 
 ## Windowless example
 

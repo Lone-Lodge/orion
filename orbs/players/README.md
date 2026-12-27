@@ -73,7 +73,7 @@ a wire that takes few or small letters.
   have been. Put it in the world, and play what has become older than `settled`.
 
 A figure that was guessed wrong is suddenly somewhere else. Draw it where it was and let it
-slide there: `examples/marbles` does, in `played`.
+slide there.
 
 ## What it does not do
 

@@ -14,7 +14,7 @@ came_of_it(edit diary, i, -0.8)                     # and it stung
 _ = practise(edit b, diary, i, 1, step)             # it thinks back, a bit in each step
 ```
 
-`examples/puppies` is a glade where this can be seen: a puppy that has been stung by a
+So a puppy that has been stung by a
 thistle keeps away from nettles too, which it has never met.
 
 - **The same everywhere.** Only plus, times and divide in 32 bits, and no clock and no chance

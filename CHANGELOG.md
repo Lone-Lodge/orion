@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
+- **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
+  handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
+  cannot be written to say more plainly what to do.
+- **`scene.Thing`, `scene.load(..)`** - the orb is said where the name stands, so one file can use two orbs that call a
+  type or a function the same. `use scene (Thing)` still says it for the whole file.
 - **`measure "find paths":`** - times the lines under it, also in `loop parallel`. The measuring ends whichever way they are
   left. With `log_number` and the log lines it makes one recording: `orbit run --record game.or` ends with what took the
   longest and writes a file for ui.perfetto.dev.
@@ -13,8 +19,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   `dial_choice` and `dial_press` beside it. The orb `palette` finds them with F2 or a small button, by any part of their
   name, together with what takes time and what the log says; it remembers what was turned, and compares the values of one
   in turns with a table at the end. `orbit ask dial wind 5` does the same from a terminal.
+- **`orbit measured`** - a program in a window leaves behind what it measured: pictures a second, the program's and the card's
+  time, comparisons, for its last five runs. Nobody has to be there or take a picture of the screen.
+- **The engine measures itself** - physics, sound, files that are read, looks that are made, each plug of a game, the
+  program's memory and every pass on the card are in the recording.
 - **A page tells how fast it goes by itself** - an artifact that has a database gets the meter's numbers there, answers what is
   asked in it, also with a picture, and keeps what the page adds with `orionMeter.send`. Nothing is sent anywhere else.
+- **`orbit run game.or -- flaws` finds what is wrong in the picture** - it stands still, walks, turns and moves things, as on a
+  computer and as on a telephone, and says what flickers and trails, where, and which part of the drawing it comes from.
+  The dial `picture` shows only the light, only the shadows, only dark corners or only light that bounces.
 - **A game that says nothing gets what suits the device** - `new_render()` draws less light where the card is late, and tries
   more of it again when it keeps up. `Render.goal` is how many pictures a second it holds, 60 unless a game says another, and
   `drawn_as` says how it is drawn now.
@@ -600,6 +613,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`sound_dial`** - a value turned in a sound was called `dial`, which is now what is turned in a program.
 - **How a form of its own moves, and how deep it is, `render` works out by itself**: `own_form(corners, pixels)` is enough, and
   `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
   through, `solid:` corners that answer a `Surface`. `gone_from` is gone, `own_going` takes the same corners as the look,
@@ -685,6 +699,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A list lent for one picture is not read in the next** - drawing with what `data` or `one` gave in an earlier picture
+  stops the program and names the shader. The card read another list in its place before, and said nothing.
+- **A whole number that an `f32` would change is refused** where it is written: `16777217` became `16777216`. `as f32` says
+  that near is enough.
 - **Nothing smears after what moves.** What the pictures before saw is held only where it is surely the same thing: what
   moves and cannot say how is drawn from this picture alone, and what was hidden is not believed. `tests/screen/ghost.or`
   holds what is drawn against the same moment without any picture before it.
@@ -867,6 +885,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   separator narrowed.
 
 ### Removed
+- **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide
+  and `ten_coins`, and `kits/` holds `town` and `lampwood`. What tested the engine through them are small programs in `tests/` now. Every orb is left.
 - The first WebAssembly backend (`orion prog.or prog.wasm orbs`). `orbit web
   prog.or` builds for a page, with the same compiler and runtime as everything else.
 - The `scheduler` orb and the async orb's timer-queue block. All of it was the

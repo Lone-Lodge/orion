@@ -38,7 +38,8 @@ and the smoke suite runs.
 ```sh
 orbit run hello.or      # compile, link, run
 orbit build hello.or    # leaves ./hello beside the source
-orbit new myapp         # a project; run / build / test work inside it
+orbit new mygame        # an empty game; `orbit new mygame 3d` or `2d` has somebody to steer
+cd mygame && orbit run
 ```
 
 No project file, no output path to name, no clang line to write.
@@ -65,6 +66,7 @@ The ones worth knowing by name:
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
 | `tools/count_test.sh` | every value is given back, and none while it is still used |
 | `tools/speed_test.sh` | a picture of the example games gives a telephone no more to do than before |
+| `tools/flaws_test.sh` | the picture of Orion Showcase flickers and trails no more than before |
 | `tools/times_test.sh` | `--times` names the function that takes the time |
 | `tools/compile_bench.sh` | how fast the compiler runs |
 | `tools/health.or` | gates, speed, memory, leaks and open faults as CSV |
@@ -109,7 +111,7 @@ It is the same compiler and the same runtime as a native program, built for the
 browser with clang and `wasm-ld`. The page gets what the program's `external define`
 lines ask for from its own JavaScript, calls `main` and the `public` functions of the
 file, and hands over the rest with `orionHost` from `orion_host.js`;
-`examples/wasm_demo` shows the first half and `docs/playground.js` the second. An
+`tests/page/wasm_demo` shows the first half and `docs/playground.js` the second. An
 Orion `int` or whole `number` crosses as a BigInt, a real as a number.
 Called through `host.start(instance)`, a function that calls itself too deep stops
 with the same message as natively.
@@ -127,7 +129,7 @@ runtime/    the C runtime the emitted code links against
 vendor/     third-party C an orb links against: sqlite, whisper.cpp
 tools/      bootstrap, test harnesses, benches, the LSP, orbit, the playground
 tests/      the smoke suite, the negatives, and the gates that need a project
-examples/   demos, drivers, the wasm gallery
+examples/   Orion Showcase, the game of the guide, and ten_coins, a game in one file
 docs/       the Field Guide, the library reference, the syntax, how to port Orion
 ```
 
