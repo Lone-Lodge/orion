@@ -35,9 +35,10 @@ use vfx (stir, lights)
 use world
 use worlds
 
-# `at`, `turned` and `tilt` are where one stands and how one looks. `goal` is the stand one is led to, by its number, and
+# `at`, `turned` and `tilt` are where one stands and how one looks. `set` is
+# how much there is on each stand. `goal` is the stand one is led to, by its number, and
 # -1 is none. `pulls` is the one whose slider is held. `chooses` is while the list of rooms is open. `lines` is the text of the room, `fault` what is wrong with it.
-type Visit: room: Things<Mine>, at: Vec3, turned: f32, tilt: f32, near: number, goal: number, pulls: number, reads: truth, chooses: truth, measures: number, lines: list of text, fault: text, yards: list of Moves, folks: list of Lodgers, matches: list of Tables
+type Visit: room: Things<Mine>, set: list of number, at: Vec3, turned: f32, tilt: f32, near: number, goal: number, pulls: number, reads: truth, chooses: truth, measures: number, lines: list of text, fault: text, yards: list of Moves, folks: list of Lodgers, matches: list of Tables
 
 # What moves on stand number `stand`.
 type Moves: stand: number, yard: Yard
@@ -119,13 +120,23 @@ define plugs() -> list of Plug<Visit, Art, Wish>:
     [Plug{..plug("choosing", choosing), over: words_over}, plug("pulling", pulling), Plug{..plug("walking", walking), draw: draw_room}, plug("moving", moving_on)]
 
 define new_visit() -> Visit:
-    Visit{room: new_things(), at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, chooses: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}\n{effects_text}\n{water_text}\n{figures_text}\n{worlds_text}\n{sound_text}\n{games_text}", "\n"), fault: "", yards: [], folks: [], matches: []}
+    Visit{room: new_things(), set: [], at: vec3(0, eye_high, 12.4), turned: 0, tilt: -0.02, near: -1, goal: -2, pulls: -1, reads: false, chooses: false, measures: 0, lines: split("{materials_text}\n{light_text}\n{physics_text}\n{effects_text}\n{water_text}\n{figures_text}\n{worlds_text}\n{sound_text}\n{games_text}", "\n"), fault: "", yards: [], folks: [], matches: []}
 
 define stand_room(before: Visit, scene: Scene<Has<Mine> >) -> Visit:
     edit v = before
-    stand_things(edit v.room, with_rooms(scene))
-    loop id in stands_of(v.room): slide_to(edit v.room, id, slid(v.room, id))
+    stand_in_pieces(edit v.room, set_when_near(with_rooms(scene)))
+    v.set = []
+    come_near(edit v, true)
     v
+
+# What is on the stands comes and goes as one walks, and what follows a slider is put where that says when it has come.
+define come_near(edit v: Visit, all: truth):
+    things_near(edit v.room, v.at, all: all)
+    stands = stands_of(v.room)
+    set = loop id in stands: collect things_on(v.room, id)
+    loop i, id in stands:
+        if set[i] > get_or(v.set, i, 0): slide_to(edit v.room, id, slid(v.room, id))
+    v.set = set
 
 # The rooms are one world, so that one sees from one into the next, and a file each. `start_game` reads the first
 # from its file while one plays, and the others are put to it here.
@@ -152,6 +163,7 @@ define choosing(before: Visit, t: Turn<Wish>) -> Visit:
                 v.reads = false
             to_room(n) then:
                 v.at = inside(n)
+                come_near(edit v, true)
                 v.turned = 0
                 v.tilt = -0.02
                 v.goal = -1
@@ -246,6 +258,7 @@ define walking(before: Visit, t: Turn<Wish>) -> Visit:
             v.turned += nearest_turn(atan2(look.x, 0 - look.z) - v.turned) * part
             v.tilt += (atan2(look.y, sqrt(look.x * look.x + look.z * look.z)) - v.tilt) * part
     v.at = vec3(v.at.x, eye_high, v.at.z)
+    come_near(edit v, false)
     v.near = -1
     edit best: f32 = 7.5
     loop i, id in all:
@@ -343,7 +356,7 @@ define hundredths(x: number) -> text:
 
 # The lines of the stand in the scene, each to be written in.
 define lines_shown(v: Visit, stand: Id) -> list of Part<Wish>:
-    path = split(path_of(v.room.placed, stand), ".")
+    path = split(path_in(v.room, stand), ".")
     name = "    stand {path[length(path) - 1]}:"
     edit out: list of Part<Wish> = [small(words("Så här ser montern ut i sin .scene. Ändra en rad, så ändras rummet."))]
     if v.fault is not "": out = append(out, toned(words(v.fault), bad_tint))
@@ -368,7 +381,7 @@ define draw_room(see: Sight<Visit>, stage: Stage<Art>) -> Stage<Art>:
     v = see.now
     use_effort(edit art.shown.render, effort_named(stage.detail))
     all = stands_of(v.room)
-    loop id in all: wear_down(edit art, stand_named(v.room, id).number, slid(v.room, id))
+    loop id in all where is_set(v.room, id): wear_down(edit art, stand_named(v.room, id).number, slid(v.room, id))
     # One material is made again for each picture, so that a slider that is pulled is not in the way of the rest.
     if length(art.waits) > 0:
         remake(art.shown.materials, art.waits[0])
@@ -574,13 +587,14 @@ define check():
     figures = run_plugs(plugs(), v, Turn{..idle, did: [Did{what: to_room(5), name: "", value: 0, on: false, pick: 0, written: "", carried: [], place: vec2(0, 0)}]})
     require room_at(figures.at.z) is 5 and length(rooms_of(v.room)) >= 6 and length(figures.folks) > 0
     # A line that is wrong says so and changes nothing, and one that is right changes the room.
-    many = length(v.lines)
-    n = position_of(v.lines, "            coat = (rough: 0.04, metal: 0)")
-    wrong = run_plugs(plugs(), v, Turn{..idle, did: [Did{what: line(n), name: "", value: 0, on: false, pick: 0, written: "coat = (rouh: 1)", carried: [], place: vec2(0, 0)}]})
-    require wrong.fault is not "" and wrong.room.changed is v.room.changed
+    # It is asked where the room can be seen, since what is far away is not there to be changed.
+    many = length(w.lines)
+    n = position_of(w.lines, "            coat = (rough: 0.04, metal: 0)")
+    wrong = run_plugs(plugs(), w, Turn{..idle, did: [Did{what: line(n), name: "", value: 0, on: false, pick: 0, written: "coat = (rouh: 1)", carried: [], place: vec2(0, 0)}]})
+    require wrong.fault is not "" and wrong.room.changed is w.room.changed
     print_line(wrong.fault)
     right_one = run_plugs(plugs(), wrong, Turn{..idle, did: [Did{what: line(n), name: "", value: 0, on: false, pick: 0, written: "coat = (rough: 0.5, metal: 0)", carried: [], place: vec2(0, 0)}]})
-    require right_one.fault is "" and right_one.room.changed > v.room.changed and length(right_one.lines) is many
+    require right_one.fault is "" and right_one.room.changed is not w.room.changed and length(right_one.lines) is many
     print_line("showcase: ok")
 
 define position_of(all: list of text, l: text) -> number:
