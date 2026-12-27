@@ -1,0 +1,279 @@
+# orion_split - the program the compiler wrote, cut into parts for clang.
+#
+#   split_program(ir) -> list of Part
+#
+# Clang takes one file on one core, and a game is a file of 60 MB. In parts it is taken on
+# all cores, and a part whose code did not change has the same text as last time, so its
+# object is still good: the engine is built once, and after that only the game. `orbit build`
+# does that; `orbit package` gives clang the whole, which sees over the borders.
+#
+# How a part is made:
+#   - the functions of one orb, or some of them when it is large, or several small orbs;
+#   - what stands in the whole once (a variable, `main`) is in the first part, and the
+#     others say that it is elsewhere;
+#   - constants, and helpers that are written out where they are called, are copied to each
+#     part that uses them, and constants are named there by the order they are met in: the
+#     compiler numbers them through the whole program, so one more text would rename them all;
+#   - a short function is also shown to the others, so that clang can write it out there.
+
+use text
+
+public type Part: name: text, ir: text
+
+type Kind: variable | copied | stated | own | helper
+
+# A thing at the left edge: its lines, and what it names.
+type Item: kind: Kind, name: text, from: number, upto: number, group: text, short: truth
+
+# Where a line names something: which item, and its place in the line.
+type Named: line: number, item: number, from: number, upto: number
+
+# A function with fewer lines than this is shown to the other parts.
+const SHOWN = 12
+# An orb with more lines than this is cut, and smaller ones are put together up to it.
+const FULL = 60000
+
+define goes_on(b: number) -> truth:
+    (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b is '_' or b is '.' or b is '$' or b is '-'
+
+define looked(t: table of number, key: text, without: number) -> number: if has(t, key) then t[key] else without
+
+# Where the name that begins at `at` (its `@`) ends.
+define name_end(line: text, at: number) -> number:
+    n = bytes_count(line)
+    edit i = at + 1
+    if i < n and byte_at(line, i) is '"':
+        i += 1
+        loop:
+            if i >= n: return n
+            if byte_at(line, i) is '"': return i + 1
+            i += 1
+    loop:
+        if i >= n or not goes_on(byte_at(line, i)): break
+        i += 1
+    i
+
+define next_name(line: text, from: number) -> number:
+    n = bytes_count(line)
+    edit i = from
+    loop:
+        if i >= n: break
+        if byte_at(line, i) is '@': return i
+        i += 1
+    -1
+
+define piece(line: text, from: number, upto: number) -> text: text_of(bytes_part(bytes_of(line), from, upto))
+
+# `math__add` is of `math`; what has no orb is the program's own.
+define group_of(name: text) -> text:
+    at = index_of(name, "__")
+    if at < 2 then "prog" else replace(piece(name, 1, at), "\"", "")
+
+define item_at(lines: list of text, i: number) -> maybe Item:
+    line = lines[i]
+    if line is "": return none
+    if byte_at(line, 0) is '@':
+        name = piece(line, 0, name_end(line, 0))
+        # `@name = private unnamed_addr constant ...`: only a constant nobody outside asks for has copies.
+        said = piece(line, bytes_count(name) + 3, min(bytes_count(line), bytes_count(name) + 60))
+        copies = (starts_with(said, "private ") or starts_with(said, "internal ")) and contains(said, "constant ")
+        return some(Item{kind: if copies then copied else if starts_with(said, "external ") then stated else variable, name: name, from: i, upto: i + 1, group: "", short: false})
+    if starts_with(line, "declare "):
+        at = next_name(line, 0)
+        return some(Item{kind: stated, name: piece(line, at, name_end(line, at)), from: i, upto: i + 1, group: "", short: false})
+    if starts_with(line, "define "):
+        at = next_name(line, 0)
+        name = piece(line, at, name_end(line, at))
+        edit end = i
+        loop:
+            if lines[end] is "}": break
+            end += 1
+        inside = starts_with(line, "define internal ")
+        helps = inside and (contains(line, " alwaysinline") or starts_with(name, "@orion_"))
+        return some(Item{kind: if helps then helper else own, name: name, from: i, upto: end + 1, group: if helps then "" else group_of(name), short: end - i < SHOWN})
+    none
+
+# The part a function goes in. The same function goes in the same one next time, also when
+# others have come or gone.
+define divided(items: list of Item) -> (list of text, table of number):
+    edit weight: table of number = {}
+    edit order: list of text = []
+    loop it in items where it.kind is own:
+        if not has(weight, it.group): order = append(order, it.group)
+        weight[it.group] = looked(weight, it.group, 0) + it.upto - it.from
+    edit place: table of number = {}
+    # The program's own come first, in one part or some.
+    own_pieces = looked(weight, "prog", 0) // FULL + 1
+    edit names: list of text = ["the program"]
+    loop k in 1 until own_pieces: names = append(names, "the program {k + 1}")
+    place["prog pieces"] = own_pieces
+    edit room = 0
+    loop group in sorted(order, order_of{less: (a: text, b: text): a < b}) where group is not "prog":
+        w = looked(weight, group, 0)
+        if w > FULL:
+            pieces = w // FULL + 1
+            place[group] = length(names)
+            place["{group} pieces"] = pieces
+            loop k in 0 until pieces: names = append(names, "{group} {k + 1}")
+        else:
+            if w > room or not has(place, "small"):
+                names = append(names, group)
+                room = FULL
+                place["small"] = length(names) - 1
+            place[group] = looked(place, "small", 0)
+            room = room - w
+    (names, place)
+
+define part_of(it: Item, place: table of number) -> number:
+    first = looked(place, it.group, 0)
+    pieces = looked(place, "{it.group} pieces", 1)
+    if pieces is 1: return first
+    edit sum = 0
+    loop i in 0 until bytes_count(it.name): sum = (sum * 31 + byte_at(it.name, i)) % 1000003
+    first + sum % pieces
+
+# A variable as the others see it: `@x = global i64 0` is `@x = external global i64`.
+define elsewhere(line: text, name: text) -> text:
+    rest = piece(line, bytes_count(name) + 3, bytes_count(line))
+    edit word = 0
+    loop kind in ["global ", "constant "]:
+        at = index_of(rest, kind)
+        if at >= 0 and (word is 0 or at + bytes_count(kind) < word): word = at + bytes_count(kind)
+    # The type ends at the first space that stands in no bracket.
+    edit deep = 0
+    edit i = word
+    loop:
+        if i >= bytes_count(rest): break
+        b = byte_at(rest, i)
+        if b is '[' or b is '{' or b is '<' or b is '(': deep += 1
+        if b is ']' or b is '}' or b is '>' or b is ')': deep -= 1
+        if deep is 0 and (b is ' ' or b is ','): break
+        i += 1
+    kept = if starts_with(rest, "internal ") then piece(rest, 9, i) else piece(rest, 0, i)
+    "{name} = external {kept}"
+
+# The first line of a function without the body, as those who only call it see it.
+define told(line: text) -> text:
+    head = piece(line, 0, bytes_count(line) - 2)
+    if starts_with(head, "define internal ") then "declare hidden {piece(head, 16, bytes_count(head))}" else "declare {piece(head, 7, bytes_count(head))}"
+
+define shown(line: text) -> text:
+    if starts_with(line, "define internal ") then "define available_externally hidden {piece(line, 16, bytes_count(line))}" else "define available_externally {piece(line, 7, bytes_count(line))}"
+
+define opened(line: text) -> text:
+    if starts_with(line, "define internal ") then "define hidden {piece(line, 16, bytes_count(line))}" else line
+
+public define split_program(ir: text) -> list of Part:
+    lines = split(ir, "\n")
+    edit items: list of Item = []
+    edit number_of: table of number = {}
+    edit head: list of text = []
+    edit i = 0
+    loop:
+        if i >= length(lines): break
+        choose item_at(lines, i):
+            some(it) then:
+                number_of[it.name] = length(items)
+                items = append(items, it)
+                i = it.upto
+            none then:
+                if lines[i] is not "": head = append(head, lines[i])
+                i += 1
+    names, place = divided(items)
+    # What each item names, in the order it stands; `starts[k]` is where that of item k begins.
+    edit named: list of Named = []
+    edit starts: list of number = []
+    loop k, it in items:
+        starts = append(starts, length(named))
+        # The bytes of a text are not names.
+        if it.kind is copied and contains(piece(lines[it.from], 0, min(bytes_count(lines[it.from]), bytes_count(it.name) + 80)), " c\""): continue
+        loop l in it.from until it.upto:
+            line = lines[l]
+            edit at = next_name(line, if it.upto - it.from is 1 then bytes_count(it.name) else 0)
+            loop:
+                if at < 0: break
+                end = name_end(line, at)
+                if has(number_of, piece(line, at, end)):
+                    other = looked(number_of, piece(line, at, end), 0)
+                    named = append(named, Named{line: l, item: other, from: at, upto: end})
+                at = next_name(line, end)
+    starts = append(starts, length(named))
+
+    loop p, name in names:
+        collect Part{name: name, ir: one_part(p, lines, items, named, starts, place, head)}
+
+define one_part(p: number, lines: list of text, items: list of Item, named: list of Named, starts: list of number, place: table of number, head: list of text) -> text:
+    edit asked: list of number = []
+    edit new_name: table of number = {}
+    edit within: list of truth = loop _k in 0 until length(items): collect false
+    loop k, it in items:
+        if (it.kind is own and part_of(it, place) is p) or (it.kind is variable and p is 0):
+            asked = append(asked, k)
+            within[k] = true
+    edit out = head
+    edit at = 0
+    loop:
+        if at >= length(asked): break
+        k = asked[at]
+        at += 1
+        it = items[k]
+        here = p is 0 and it.kind is variable or it.kind is own and part_of(it, place) is p
+        first = lines[it.from]
+        if not here and (it.kind is variable or it.kind is own and not it.short):
+            out = append(out, if it.kind is variable then elsewhere(first, it.name) else told(first))
+            continue
+        edit n = starts[k]
+        loop l in it.from until it.upto:
+            edit line = lines[l]
+            # Names are looked for from the left, and those of constants are written anew.
+            edit cut = 0
+            edit bits: list of text = []
+            if it.kind is copied:
+                bits = ["@.k{looked(new_name, k as text, 0)}"]
+                cut = bytes_count(it.name)
+            loop:
+                if n >= starts[k + 1] or named[n].line is not l: break
+                m = named[n]
+                n += 1
+                if not within[m.item]:
+                    within[m.item] = true
+                    asked = append(asked, m.item)
+                if items[m.item].kind is copied:
+                    if not has(new_name, m.item as text): new_name[m.item as text] = length(new_name)
+                    bits = append(append(bits, piece(line, cut, m.from)), "@.k{looked(new_name, m.item as text, 0)}")
+                    cut = m.upto
+            if l is it.from and it.kind is own: line = if here then opened(line) else shown(line)
+            if cut > 0: line = join(append(bits, piece(line, cut, bytes_count(line))), "")
+            out = append(out, line)
+    join(out, "\n") + "\n"
+
+# ---- tests ----
+
+define a_program(more: text) -> text:
+    "; made here\n@.str_0 = private unnamed_addr constant [3 x i8] c\"@a\\00\"\n{more}@.str_7 = private unnamed_addr constant [2 x i8] c\"b\\00\"\n@count = global i64 0\ndeclare i64 @puts(ptr)\ndefine internal i64 @orion_help(i64 %a) alwaysinline \{\n  ret i64 %a\n\}\ndefine internal i64 @far__says(i64 %a) \{\n  %b = call i64 @puts(ptr @.str_7)\n  %c = load i64, ptr @count\n  %d = call i64 @orion_help(i64 %c)\n  ret i64 %d\n\}\ndefine i64 @main() \{\n  %a = call i64 @far__says(i64 1)\n  %b = call i64 @puts(ptr @.str_0)\n  ret i64 %a\n\}\n"
+
+define test_what_stands_once_is_in_the_first_part():
+    parts = split_program(a_program(""))
+    require length(parts) is 2 and parts[1].name is "far"  # one part for the program, one for its orb
+    require contains(parts[0].ir, "@count = global i64 0")  # the variable is made in the first
+    require contains(parts[1].ir, "@count = external global i64\n")  # and is elsewhere to the other
+    require contains(parts[0].ir, "define i64 @main()") and not contains(parts[1].ir, "@main")  # main is made once
+    require contains(parts[1].ir, "define hidden i64 @far__says(i64 %a) \{")  # others may call what an orb kept to itself
+    require contains(parts[0].ir, "define available_externally hidden i64 @far__says(")  # a short one is shown
+
+define test_only_what_a_part_uses_is_in_it():
+    far = split_program(a_program(""))[1].ir
+    require contains(far, "@.k0 = private unnamed_addr constant [2 x i8] c\"b\\00\"")  # its text, by a name of its own
+    require not contains(far, "c\"@a")  # not the text of another
+    require contains(far, "define internal i64 @orion_help(") and contains(far, "declare i64 @puts(ptr)")  # and what it calls
+
+define test_a_change_in_the_program_leaves_the_rest_as_it_was():
+    before = split_program(a_program(""))
+    after = split_program(replace(a_program("@.str_3 = private unnamed_addr constant [2 x i8] c\"n\\00\"\n"), "@.str_7", "@.str_8"))
+    require before[1].ir is after[1].ir  # the texts have other numbers, and the part is the same
+
+define test_a_long_function_is_told_of_and_not_shown():
+    edit body = ""
+    loop i in 0 until 20: body += "  %x{i} = add i64 1, 1\n"
+    parts = split_program(replace(a_program(""), "  %c = load", "{body}  %c = load"))
+    require contains(parts[0].ir, "declare hidden i64 @far__says(i64 %a)\n")  # its first line is enough

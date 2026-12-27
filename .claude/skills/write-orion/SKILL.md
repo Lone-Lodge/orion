@@ -5,7 +5,7 @@ description: Write or fix Orion (.or) code - programs, orbs, demos, smoke and ne
 
 Orion looks like Python. Writing it from memory gives retired words, most
 of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one page, and
-`docs/reference.html` lists every orb function.
+`dist/orbit.exe map <orb>` lists what an orb offers.
 
 ## Words that go wrong
 | write | not |
@@ -24,7 +24,7 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 
 ## Steps
 1. Find the nearest example: `tests/suite/tests/` has one program per feature.
-2. Check `docs/reference.html` before writing a helper. `use` is only needed when
+2. `dist/orbit.exe map <words>` before writing a helper: there may be one. `use` is only needed when
    two orbs export the same name; `scene.Thing` says which at one place, when a file needs both.
 3. Run it: `dist/orbit.exe run file.or; echo $?`.
 4. Prove it:
@@ -35,10 +35,11 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
    - **Orb function**: an `example f(2) is 4` line under a `public` signature (the
      gate calls it from outside), and
      `define test_*` in the same `lib.or`, asserting with `require`, for what one
-     line cannot show. Then regenerate (step 5) and `bash tools/gates.sh example orb_ docs`
-5. Exported functions changed: `bash tools/orb_reference.sh`, and the function
-   lists kept by hand in the orb's `README.md` and `lib.or` header. Exported types
-   changed: `bash tools/orb_shapes.sh`. Commit the result.
+     line cannot show. Run them: `ONLY="<orb>" bash tools/gates.sh example orb_test`
+5. Exported functions changed: the function lists kept by hand in the orb's
+   `README.md` and `lib.or` header. Exported types changed: `bash tools/orb_shapes.sh`,
+   and commit `tools/shapes/<orb>.txt`.
+6. Once, when it is done: `bash tools/gates.sh --touched`. Not the whole suite.
 
 ## Gotchas
 - A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
