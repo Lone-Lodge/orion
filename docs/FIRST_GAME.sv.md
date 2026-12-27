@@ -12,6 +12,10 @@ skrivs det bara `orbit`.
 med samma namn i filen, så byt ut det mot det nya. Var i filen det står spelar ingen roll,
 men `use` ska stå överst.
 
+Egna typer skrivs här med stor bokstav, som `Game`. Det är en vana och inget krav, men samma
+namn stavas likadant överallt. `use` säger vilken orb ett namn kommer från. Finns namnet bara i
+en orb hittas det ändå när det anropas, så några rader klarar sig utan.
+
 ## 1. En värld av linjer
 
 Gör en tom mapp och lägg två filer i den. Den första är världen:
@@ -360,5 +364,6 @@ Lägg en bild som heter `icon.png`, 256 gånger 256 punkter, bredvid spelet, så
 | murar som går sönder | [`fracture`](../orbs/fracture/README.md) |
 | eld, rök och damm | [`vfx`](../orbs/vfx/README.md) |
 | folk som ser, minns och hjälper till | [`mind`](../orbs/mind/README.md) |
+| en klocka, en vinst och en förlust | [`examples/ten_coins`](../examples/ten_coins) |
 | att bära och kasta, eller se med figurens ögon | [`adventure`](../orbs/adventure/README.md) |
 | språket, ord för ord | [Orions syntax](SYNTAX.sv.md) |

@@ -27,7 +27,7 @@ public type Place: at: Vec2, cell: f32, across: f32, down: f32
 # of it comes.
 public type Shine: place: Place, before: Place, scene: Given, lit: Given, way: Given, rays: list of Given, cones: list of Given, tools: Tools, fits: truth
 
-type Tools: first: Work, longer: Work, top: Work, nearer: Work, light: Look, side: Look
+type Tools: first: Work, longer: Work, top: Work, nearer: Work, carry: Look, light: Look, side: Look
 
 # What one ray has met, or what comes from one cone: three colours as roots, which
 # keep faint light apart, and the share that comes through. 16 bits each.
@@ -53,7 +53,7 @@ public define dark_air() -> Air:
 public define new_shine() -> Shine:
     none_yet = Given{id: 0, shape: "picture", bytes: 0, count: 0, width: 0, height: 0}
     nowhere_yet = Place{at: vec2(0, 0), cell: 1, across: 0, down: 0}
-    tools = Tools{first: work(shader_of(first_rays)), longer: work(shader_of(longer_rays)), top: work(shader_of(top_cones)), nearer: work(shader_of(nearer_cones)), light: look(shader_of(whole), shader_of(all_light), plain: true, onto: Onto.bright), side: look(shader_of(whole), shader_of(from_where), plain: true, onto: Onto.bright)}
+    tools = Tools{first: work(shader_of(first_rays)), longer: work(shader_of(longer_rays)), top: work(shader_of(top_cones)), nearer: work(shader_of(nearer_cones)), carry: look(shader_of(whole), shader_of(carried), plain: true, onto: Onto.bright), light: look(shader_of(whole), shader_of(all_light), plain: true, onto: Onto.bright), side: look(shader_of(whole), shader_of(from_where), plain: true, onto: Onto.bright)}
     Shine{place: nowhere_yet, before: nowhere_yet, scene: none_yet, lit: none_yet, way: none_yet, rays: [], cones: [], tools: tools, fits: false}
 
 # The cells that cover what lies between two corners, on a grid that stands still in the world:
@@ -89,19 +89,25 @@ define rays_of(wide: number, high: number, span: number) -> number:
 define cones_of(wide: number, high: number, span: number) -> number:
     2 * ((wide + span - 1) // span) * high * span
 
+# How many cells there is room for when `needed` are asked for and there `was` room for so many. A
+# view that glides needs one more now and then, and rooms made anew for it would be seen as flicker.
+define room_for(needed: number, was: number) -> number:
+    if needed <= was and was < needed + 24 then was else (needed + 8) // 8 * 8
+
 # Says where in the world the light is wanted: from corner to corner, and how wide a cell is.
 # Somewhat more than what is seen, so that lamps just outside reach in.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define shine_over(edit s: Shine, low: Vec2, high: Vec2, cell: f32):
     p = shine_place(low, high, cell)
-    # A view that glides needs a column more now and then: room is kept for it.
-    across = (to_whole(p.across) + 7) // 8 * 8
-    down = (to_whole(p.down) + 7) // 8 * 8
+    across = room_for(to_whole(p.across), if s.fits then to_whole(s.place.across) else 0)
+    down = room_for(to_whole(p.down), if s.fits then to_whole(s.place.down) else 0)
     s.before = s.place
     s.place = Place{..p, across: across, down: down}
     if s.fits and s.before.across is s.place.across and s.before.down is s.place.down: return
+    # What was lit still is, so that light that bounces does not go out for a picture.
+    old = s.lit
     if s.fits:
-        loop g in [s.scene, s.lit, s.way] + s.rays + s.cones: forget(g)
+        loop g in [s.scene, s.way] + s.rays + s.cones: forget(g)
     like: list of Ray = []
     edit rays: list of Given = []
     most = max(across, down)
@@ -116,6 +122,9 @@ public define shine_over(edit s: Shine, low: Vec2, high: Vec2, cell: f32):
     s.way = light_picture(across, down)
     draw_on(s.lit)
     background(vec4(0, 0, 0, 1))
+    if s.fits:
+        draw(s.tools.carry, 3, 1, [old, one(Carry{now: s.place, last: s.before})])
+        forget(old)
     s.before = s.place
     s.fits = true
 
@@ -356,6 +365,15 @@ define all_light(s: Spot, level: list of Ray, upright: list of Ray, scene: Pictu
     loop side in 0 until 4: sum = add4(sum, evened(level, upright, scene, p, side, x, y))
     vec4(sum.x * 0.25, sum.y * 0.25, sum.z * 0.25, 1)
 
+# Where the cells lie now, and where they lay before.
+type Carry: now: Place, last: Place
+
+# The light of the picture before, at the same place in the world.
+define carried(s: Spot, old: Picture, c: Carry) -> Vec4:
+    x = c.now.at.x + s.on.x * c.now.cell * c.now.across
+    y = c.now.at.y + s.on.y * c.now.cell * c.now.down
+    colour_at(old, (x - c.last.at.x) / (c.last.cell * c.last.across), 1 - (y - c.last.at.y) / (c.last.cell * c.last.down))
+
 define strength(c: Vec4) -> f32: c.x * 0.3 + c.y * 0.6 + c.z * 0.1
 
 define from_where(s: Spot, level: list of Ray, upright: list of Ray, scene: Picture, p: Pass) -> Vec4:
@@ -367,6 +385,11 @@ define from_where(s: Spot, level: list of Ray, upright: list of Ray, scene: Pict
     under = strength(from_side(level, upright, p, 3, x, y))
     all = right + up + left + under + 0.0001 + pixel_at(scene, x, to_whole(p.high) - 1 - y).w * 0
     vec4((right - left) / all, (up - under) / all, 0, 1)
+
+define test_a_view_that_glides_keeps_its_room():
+    first = room_for(248, 0)
+    require first is 256 and room_for(249, first) is first and room_for(247, first) is first and room_for(240, room_for(239, 0)) is 240
+    require room_for(300, first) > 300 and room_for(100, first) < 120
 
 define test_rays_and_cones_have_room():
     require span_over(5) is 8

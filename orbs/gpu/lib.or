@@ -124,6 +124,7 @@ define one_picture given state (frame: function(state, Screen) -> state) -> numb
     last: Screen = slot_get("gpu:screen")
     screen = screen_now(some(last))
     slot_set("gpu:screen", screen)
+    slot_set("gpu:picture", picture_now() + 1)
     gpu_begin(screen.width, screen.height)
     before: Held<state> = slot_get("gpu:state")
     slot_set("gpu:state", 0)
@@ -277,15 +278,22 @@ public define work(turns: text) -> Work:
 
 # --- What they read ---
 
+# How many pictures `show` has begun.
+define picture_now() -> number: slot_get("gpu:picture", 0)
+
+# What is lent has a number below 0 that says in which picture, above the 32 bits the card's own
+# number takes: the card uses those anew, so a list kept too long would be read as another.
+lent_most = 4294967296
+
 define given_list(id: number, bytes: number, count: number) -> Given:
     Given{id: id, shape: "list", bytes: bytes, count: count, width: 0, height: 0}
 
 # A list for the picture that is being drawn: it is copied to the card and gone when the
-# picture is done, so there is nothing to give back. An empty one is one item of zeros in
+# picture is done, so there is nothing to give back; drawing with it in a later one stops the program. An empty one is one item of zeros in
 # a shader, since a card cannot be given nothing.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define data given item (items: list of item) -> Given:
-    given_list(gpu_lend(items), list_item_bytes(items), length(items))
+    given_list(gpu_lend(items) - picture_now() * lent_most, list_item_bytes(items), length(items))
 
 # The same for one record.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -505,6 +513,7 @@ define refuse_gone(g: Given, shape: text):
 define hand_over(name: text, inputs: list of ShaderInput, given: list of Given):
     if length(inputs) is not length(given):
         _ = stop_with("`{name}` reads {asked(inputs)}, and it was given {length(given)}")
+    now = picture_now()
     loop i, input in inputs:
         g = given[i]
         shape = if input.shape is "one" then "list" else input.shape
@@ -516,9 +525,11 @@ define hand_over(name: text, inputs: list of ShaderInput, given: list of Given):
             _ = stop_with("`{name}` writes in `{input.name}`, and `data` only lends it for this picture; keep it with `keep_data`")
         if g.id > 0 and gpu_there(g.id) is 0:
             _ = stop_with("`{name}` was given a `{input.name}` that is given back with `forget`")
+        if g.id < 0 and (0 - g.id) // lent_most is not now:
+            _ = stop_with("`{name}` was given a `{input.name}` lent for an earlier picture: `data` and `one` last for one picture only; call them anew in each, or keep the list with `keep_data`")
         if input.writes: _ = gpu_changes(g.id, 1)
         # A card cannot be given nothing, so an empty list is one item of zeros there.
-        gpu_give(i, g.id, max(g.count, 1), input.bytes)
+        gpu_give(i, if g.id < 0 then 0 - (0 - g.id) % lent_most else g.id, max(g.count, 1), input.bytes)
 
 define spoken_shape(shape: text) -> text:
     if shape is "layers" then shape else "a {shape}"
