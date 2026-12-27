@@ -1350,7 +1350,7 @@ const orionMeter = {
 // where the program has the orb `palette`), or `call` (one of the page's own functions,
 // `name` with `given`, so that two ways of drawing can be compared).
 const orionSends = {
-  db: null, visit: '', first: null, rows: [], exports: null, looks: null,
+  db: null, visit: '', first: null, rows: [], exports: null, looks: null, shown: 0,
   async begin(meter, exports) {
     this.exports = exports;
     if (this.db || typeof claude === 'undefined' || !claude.use) return;
@@ -1380,21 +1380,27 @@ const orionSends = {
   // what is asked about.
   async drawn(meter) {
     for (let since = 0, was = -1; since < 3000; since += 250) {
+      await this.inSight();
       await this.wait(250);
       const { width } = meter.card.drawn();
-      if (document.hidden || width !== was || !meter.card.tally.last.draws) since = -250;
+      if (width !== was || !meter.card.tally.last.draws) since = -250;
       was = width;
     }
   },
+  // Until pictures are shown. A page that lies behind another window draws nothing, and is not `hidden` for that.
+  inSight: () => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }),
   // How it goes now. The card's own time is measured for two seconds, unless it is already.
   async row(meter, keep = true) {
-    while (document.hidden || meter.pictures === undefined || (meter.trial && !meter.trial.done)) await this.wait(500);
-    const { card } = meter, size = card.drawn();
+    while (meter.pictures === undefined || (meter.trial && !meter.trial.done)) await this.wait(500);
+    await this.inSight();
+    const { card } = meter, size = card.drawn(), before = this.shown;
     card.clock.on = true;
     card.clock.every = 2;
     await this.wait(2000);
     card.clock.every = 8;
     card.clock.on = meter.open;
+    // It was covered in the middle: what is known then is of before.
+    if (this.shown - before < 2) return this.row(meter, keep);
     const n = (x) => Math.round(x * 100) / 100;
     const row = { at: Date.now(), pictures: n(meter.pictures), program: n(meter.took), worst: n(meter.longest), card: n(card.clock.whole), drawn: [size.width, size.height], draws: card.tally.last.draws, runs: card.tally.last.runs, triangles: card.tally.last.triangles };
     if (keep) this.rows = [...this.rows.slice(-59), row];
@@ -1410,6 +1416,7 @@ const orionSends = {
     const tell = (done) => this.db.doc(`answers/${ask.seq}-${this.visit}`).set({ visit: this.visit, card: this.first.card, done, text: JSON.stringify(all) });
     try {
       for (const one of ask.list) {
+        await this.inSight();
         const came = await this.run(meter, one).catch((e) => ({ fault: String(e?.message || e) }));
         // A picture is large, and who lists the answers does not want it with them.
         if (came.picture) {
@@ -1493,6 +1500,7 @@ const orionSends = {
   },
   // A picture is made, and is fetched from the card: the canvas forgets its own at once.
   async pictured(card, canvas) {
+    this.shown++;
     if (!this.looks) return;
     const { wide, done, fail } = this.looks;
     this.looks = null;
