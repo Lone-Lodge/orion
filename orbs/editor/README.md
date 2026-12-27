@@ -26,6 +26,11 @@ it, and the square goes back to how the game was when Play was pressed. What was
 down, shift for faster, drag to look, the wheel for nearer, and F goes to the chosen thing. The game hears nothing of it.
 Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye 0 2 8 0 1 0`, `eye game`.
 
+Keys go to the thing that is chosen, when nobody writes in a field: **Delete**, **Ctrl D** for one more beside it, **Ctrl C, X, V** (what
+is copied is the thing as text, so it can be pasted in another game or in a mail), **Alt** and pull for a copy, **Ctrl Z** and **Ctrl Y**,
+**F** to go to it, **End** for down on what is under, **H** to hide it, arrows and page up and down for a bit at a time, and **Esc** to let
+go of it. The tool Keys, in the list of tools, has them all. With nothing chosen they are the game's.
+
 **F2**, or a press on the search in the header, lists all the tools, to put there or away, with a way back to how it was at
 first. A side that is folded has a flap at its edge that opens it.
 
@@ -77,6 +82,10 @@ its functions, and every game that names it in `tools` has it.
 A part of a tool that is made with `drag` can be let go over the game. The tool hears of it as of a press, with what it was in
 `did.carried`, and `place_let_go(w.desk, up)` and `thing_let_go(w.desk)` say where in the world that was. `with_new_thing` puts
 something in the scene there.
+
+While it is still held a tool can say what would come of it, and the game shows that as if it was so already: give the `Tool` a `would`,
+which answers `would_add(written, place)` with a thing as a scene by itself, or `would_wear(path, material)`. It is seen in games that
+draw with `show_things`; in others the part itself goes with the mouse.
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`.
 
