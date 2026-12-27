@@ -267,11 +267,11 @@ define go_on(edit gone: QuestGone, w: QuestWritten, knows: function(text) -> num
         edit changed = false
         loop i, g in w.goals:
             edit now = goals[i]
-            if not now.opened and all_met(g.after, goals) and not is_let_go(w, goals, g):
+            if not now.opened and all_met(w, g.after, goals) and not is_let_go(w, goals, g):
                 now.opened = true
                 now.from = if g.fresh then knows(g.of) else 0
                 changed = true
-            if now.opened and not now.met and not is_let_go(w, goals, g) and knows(g.of) - now.from >= g.count:
+            if now.opened and not now.met and all_met(w, g.after, goals) and not is_let_go(w, goals, g) and knows(g.of) - now.from >= g.count:
                 now.met = true
                 changed = true
                 out = append(out, QuestNews{what: goal_reached, quest: w.name, goal: g.name, says: g.says, adds: g.adds})
@@ -299,9 +299,11 @@ define go_on(edit gone: QuestGone, w: QuestWritten, knows: function(text) -> num
             return append(out, QuestNews{what: quest_failed, quest: w.name, goal: "", says: w.says, adds: {}})
     out
 
-define all_met(names: list of text, goals: list of GoalGone) -> truth:
+define all_met(w: QuestWritten, names: list of text, goals: list of GoalGone) -> truth:
     loop name in names:
-        if not goal_in(goals, name).met: return false
+        if goal_in(goals, name).met: continue
+        # A substitute opens the next goal without inventing a fact for the skipped one.
+        if not any(w.goals, (g: GoalWritten) -> truth: g.name is name and is_let_go(w, goals, g)): return false
     true
 
 # --- What there is to show ---
@@ -339,7 +341,7 @@ public define goals_now(q: Quests, book: QuestBook, name: text, knows: function(
     w = book.quests[book.index[name]]
     loop g in w.goals:
         now = goal_in(q.all[at].goals, g.name)
-        if now.opened and (now.met or all_met(g.after, q.all[at].goals)) and not is_let_go(w, q.all[at].goals, g):
+        if now.opened and (now.met or all_met(w, g.after, q.all[at].goals)) and not is_let_go(w, q.all[at].goals, g):
             count = if now.met then g.count else max(0, min(g.count, knows(g.of) - now.from))
             out = append(out, Goal{name: g.name, says: g.says, count: count, all: g.count, met: now.met, spare: g.spare})
     out
@@ -404,6 +406,7 @@ define test_what_is_held_may_be_used():
     require after_facts(edit q, all) is ["goal_reached lighthouse.oil", "goal_reached lighthouse.wolves"]
     # Lost before the lamp is lit, so the lamp has to wait again.
     require after_facts(edit q, {"oil": 1, "wolf": 3}) is ["goal_lost lighthouse.oil"]
+    require after_facts(edit q, {"wolf": 3, "lit": 1}) is []
     require length(goals_now(q, tested(), "lighthouse", (_n: text) -> number: 0)) is 3
     _ = after_facts(edit q, all)
     # The oil goes into the lamp.
@@ -443,3 +446,17 @@ define test_what_is_wrong_in_quests_is_told():
 define test_the_names_are_listed():
     require quest_asks(tested()) is ["met rut", "oil", "wolf", "shell", "lit", "boat lost", "home", "cave"]
     require quest_adds(tested()) is ["coin", "courage"]
+
+define test_an_alternative_opens_the_following_goal():
+    source = "quest lamp:\n    goal chase:\n        of = \"wolf\"\n    goal feed:\n        of = \"food\"\n        instead_of = [\"chase\"]\n    goal light:\n        of = \"lit\"\n        after = [\"chase\"]\n"
+    choose read_quests(source):
+        error(why) then:
+            require why is ""
+        ok(book) then:
+            edit q = new_quests()
+            require begin_quest(edit q, book, "lamp")
+            facts = (n: text) -> number: if n is "wolf" then 0 else 1
+            _ = follow_quests(edit q, book, facts)
+            require quest_fact(q, "lamp.done") is 1
+            require quest_fact(q, "lamp.chase") is 0
+            require follow_quests(edit q, book, facts) is []
