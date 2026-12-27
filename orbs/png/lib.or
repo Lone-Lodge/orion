@@ -219,6 +219,10 @@ public define read_png(bytes: text) -> result Image:
     kind = byte_at(bytes, 25)
     if width < 1 or height < 1 or width > 32768 or height > 32768: return error("this .png file is {width} by {height} pixels, which is not read")
     if not has([1, 2, 4, 8, 16], deep) or not has([0, 2, 3, 4, 6], kind): return error("this .png file has colours of a kind there is not")
+    valid_depth = if kind is 0 then has([1, 2, 4, 8, 16], deep) else if kind is 3 then has([1, 2, 4, 8], deep) else has([8, 16], deep)
+    if not valid_depth: return error("this .png has an invalid colour depth at byte 24")
+    if byte_at(bytes, 26) is not 0 or byte_at(bytes, 27) is not 0: return error("this .png has an unknown compression or filter method at byte 26")
+    if width * height > 16777216: return error("this .png has too many pixels at byte 16")
     if byte_at(bytes, 28) is not 0: return error("this .png file is interlaced: save it without that")
     # Colours by number, each see-through or not, and the one colour that stands for nothing.
     edit colours: list of u32 = []
@@ -248,7 +252,9 @@ public define read_png(bytes: text) -> result Image:
     edit raw = undeflated(packed, 2, (row + 1) * height)
     if length(raw) < (row + 1) * height: return error("this .png file is broken")
     straighten(edit raw, row, height, max(bits // 8, 1))
-    ok(Image{width: width, height: height, pixels: pixels_in(raw, width, height, row, deep, kind, colours, clear)})
+    pixels = pixels_in(raw, width, height, row, deep, kind, colours, clear)
+    if length(pixels) is not width * height: return error("this .png refers to a colour outside its palette")
+    ok(Image{width: width, height: height, pixels: pixels})
 
 define word_at(bytes: text, at: number) -> number:
     byte_at(bytes, at) << 24 | byte_at(bytes, at + 1) << 16 | byte_at(bytes, at + 2) << 8 | byte_at(bytes, at + 3)
@@ -291,7 +297,8 @@ define pixels_in(raw: list of u8, width: number, height: number, row: number, de
             else:
                 v = if deep >= 8 then wide(raw[start + x * step]) else wide(raw[start + x * deep // 8]) >> 8 - deep - x * deep % 8 & many
                 if kind is 3:
-                    out = append(out, get_or(colours, v, 4278190080))
+                    if v >= length(colours): return []
+                    out = append(out, colours[v])
                 else:
                     whole = if deep is 16 then v << 8 | wide(raw[start + x * 2 + 1]) else v
                     out = append(out, v * 255 // many * 65793 | (if whole is clear then 0 else 4278190080))
@@ -511,4 +518,16 @@ define test_png_chunks_are_checked():
             require false
         error(why) then
             require contains(why, "byte")
+
+define test_png_colour_depth_is_checked():
+    image = png_of(1, 1, [255])
+    edit bytes = bytes_of(image)
+    bytes[24] = 1
+    crc = four(crc_of(text_of(bytes_part(text_of(bytes), 12, 29))))
+    loop i in 0 until 4: bytes[29 + i] = byte_at(crc, i)
+    choose read_png(text_of(bytes)):
+        ok(_image) then
+            require false
+        error(why) then
+            require contains(why, "colour depth at byte 24")
 
