@@ -2442,6 +2442,9 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         # producing the statement, so a documented core feature had become
         # "unknown identifier `defer`". Nothing caught it: there was no test.
         is_defer = kind_here is "ident" and value_here is "defer"
+        # `measure "find paths":` - the lines in it are timed under that name. `measure` is
+        # a word like any other everywhere else.
+        is_measure = kind_here is "ident" and value_here is "measure" and (psr_peek_kind(tokens, cursor + 1) is "str" or psr_peek_kind(tokens, cursor + 1) is "ident")
         is_return = kind_here is "ident" and value_here is "return"
         # `loop:` - start an unconditional loop block.
         # ONE loop keyword, Go-style: the modifier decides the form. `loop:` is
@@ -2637,6 +2640,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             def_result = psr_parse_expr(tokens, cursor + 1)
             statements = append(statements, {"kind": "Defer", "expr": get_map(def_result, "node")})
             cursor = get_int(def_result, "next")
+        if is_measure:
+            slot_set("psr:defers", 1)
+            mea_result = psr_parse_measure(tokens, cursor)
+            statements = statements + get_list(mea_result, "stmts")
+            cursor = get_int(mea_result, "next")
         if is_return:
             # A BARE `return` (nothing after it on the line) leaves a function
             # that yields no value - `if done: return` is the natural early
@@ -2898,7 +2906,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                     ci = ci - 1
                 statements = append(statements, {"kind": "IfBlock", "cond": get_map(cond_probe, "node"), "then": get_map(then_body_result, "node"), "else": else_node, "line": psr_peek_line(tokens, cursor), "col": if_col})
                 cursor = if_cursor
-        is_plain_expr = not (is_example or is_compound_assign or is_field_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_part_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
+        is_plain_expr = not (is_example or is_compound_assign or is_field_assign or is_mut_decl or is_typed_mut_decl or is_typed_let or is_let_or_assign or is_destructure or is_struct_destr or is_index_assign or is_part_assign or is_break or is_continue or is_yield or is_require or is_ensure or is_defer or is_measure or is_return or is_loop or is_for or is_par_for or is_match or is_if_let or is_loop_let or actually_if_block)
         if is_plain_expr:
             expr_result = psr_parse_expr(tokens, cursor)
             expr_next = get_int(expr_result, "next")
@@ -2915,7 +2923,29 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         cursor = psr_skip_newlines(tokens, cursor)
         if cursor is stmt_start:
             break
-    {"node": {"kind": "Block", "stmts": statements}, "next": cursor}
+    # What is measured last in a block ends with the block, whose value it may be.
+    edit many = length(statements)
+    loop:
+        if many is 0 or get(statements[many - 1], "kind") is not "Measure" or get(statements[many - 1], "way") is not "end": break
+        many = many - 1
+    {"node": {"kind": "Block", "stmts": part(statements, 0, many)}, "next": cursor}
+
+# `measure "find paths":` and its lines. They belong to the block round it, so that a name made
+# in them goes on after them; `defer_pass` sees to it that every way out ends the measuring.
+define psr_parse_measure(tokens: [table], cursor: number) -> table:
+    line = psr_peek_line(tokens, cursor)
+    col = psr_peek_col(tokens, cursor)
+    named = psr_parse_expr(tokens, cursor + 1)
+    name = get_map(named, "node")
+    colon = get_int(named, "next")
+    why = if psr_peek_kind(tokens, cursor + 1) is "str" and get(name, "kind") is not "Str" then "what is measured has the same name each time, or it cannot be summed: `measure \"find paths\":`. What changes goes in `log_number` or `log_info`" else if not psr_is_symbol(tokens, colon, ":") then "`measure` takes a name, a colon and the lines to time under it: `measure \"find paths\":`" else ""
+    if why is not "":
+        return {"stmts": append([], {"kind": "ExprStmt", "expr": {"kind": "Error", "why": why, "line": line, "col": col}}), "next": psr_skip_line(tokens, cursor)}
+    body = psr_parse_body(tokens, colon + 1)
+    nothing = {"kind": "Int", "value": "0"}
+    edit out = append([], {"kind": "Measure", "way": "in", "expr": name, "line": line, "col": col})
+    out = out + get_list(get_map(body, "node"), "stmts")
+    {"stmts": append(out, {"kind": "Measure", "way": "end", "expr": nothing, "line": line, "col": col}), "next": get_int(body, "next")}
 
 define psr_parse_body(tokens: [table], position: number) -> table:
     body_col = psr_peek_col(tokens, position)
@@ -3257,7 +3287,12 @@ define psr_expr_stmt(node: table, line: number) -> table:
         args = get_list(node, "args")
         if length(args) is 1:
             return {"kind": "Return", "expr": args[0], "line": line, "col": get_int(node, "col")}
-    {"kind": "ExprStmt", "expr": node, "line": line}
+    said = {"kind": "ExprStmt", "expr": node, "line": line}
+    # A text that nobody will see is not made.
+    if get(node, "kind") is "Call" and get(node, "callee") is "log_debug":
+        hears = {"kind": "Call", "callee": "log_hears_debug", "args": part([node], 0, 0), "line": line, "col": get_int(node, "col")}
+        return {"kind": "IfBlock", "cond": hears, "then": {"kind": "Block", "stmts": [said]}, "else": {"kind": "Block", "stmts": part([node], 0, 0)}, "line": line, "col": get_int(node, "col")}
+    said
 
 # `handle Effect.op(params) -> ret:` - the handler for one effect operation.
 # A handler IS an ordinary function; only its NAME is synthesized, so that

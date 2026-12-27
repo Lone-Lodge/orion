@@ -737,6 +737,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         is_match_stmt = stmt_kind is "Match"
         is_require_stmt = stmt_kind is "Require"
         is_ensure_stmt = stmt_kind is "Ensure"
+        is_measure_stmt = stmt_kind is "Measure"
         # `example` lines are DOCUMENTATION that the build runs separately -
         # they lower to NOTHING in the function itself.
         if stmt_kind is "Example":
@@ -1023,6 +1024,16 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             pr_chk = ir_fn_push(ws.function, ir_call(checker, [cr.id, ws.id], "i64"))
             current_fn = pr_chk.function
             current_scope = cr.scope
+        # `measure "x":` tells the runtime when it begins, and each way out tells when it ends.
+        if already_done is 0 and is_measure_stmt:
+            if get(stmt, "way") is "in":
+                named = ast_expr_to_ir(current_fn, current_scope, get_map(stmt, "expr"))
+                if type_kind(get_value_type(named.function, named.id)) is not "text":
+                    compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - the name of what is measured is a `text`")
+                current_fn = ir_fn_push(named.function, ir_call("orion_measure_in", [named.id], "i64")).function
+                current_scope = named.scope
+            else:
+                current_fn = ir_fn_push(current_fn, ir_call("orion_measure_out", [], "i64")).function
         # Silent-failure guard: if none of the dispatch flags fired for this
         # statement and the block wasn't already terminated, the parser produced
         # a kind we don't lower. Print an error so it's not invisible.
@@ -1033,7 +1044,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             yl_line = if has(stmt, "line") then get_int(stmt, "line") else 0
             yl_col = if has(stmt, "col") then get_int(stmt, "col") else 0
             compile_error("orion: ERROR at {otir_where(yl_line, yl_col)} - `collect` outside a collecting loop; it only works in the body of a loop whose list is kept, `x = loop v in seq:`")
-        handled = is_expr or is_let or is_if_block or is_for_range or is_for_in or is_loop or is_break or is_continue or is_return or is_match_stmt or is_require_stmt or is_ensure_stmt or stmt_kind is "If" or stmt_kind is "Yield"
+        handled = is_expr or is_let or is_if_block or is_for_range or is_for_in or is_loop or is_break or is_continue or is_return or is_match_stmt or is_require_stmt or is_ensure_stmt or is_measure_stmt or stmt_kind is "If" or stmt_kind is "Yield"
         if already_done is 0 and not handled:
             line = if has(stmt, "line") then get_int(stmt, "line") else 0
             col = if has(stmt, "col") then get_int(stmt, "col") else 0
@@ -7719,7 +7730,7 @@ define defer_append_reverse(out: [table], items: [table], until_edge: truth) -> 
         if get(item, "kind") is "LoopEdge":
             if until_edge:
                 break
-        else if get(item, "kind") is "Ensure":
+        else if get(item, "kind") is "Ensure" or get(item, "kind") is "Measure":
             acc = append(acc, item)
         else:
             acc = append(acc, {"kind": "ExprStmt", "expr": item, "deferred": 1})
@@ -7775,7 +7786,7 @@ define defer_prepend(block: table, defers: [table]) -> table:
     edit out = part(stmts, 0, 0)
     loop i in 0 until length(defers):
         item = defers[i]
-        out = append(out, if get(item, "kind") is "Ensure" then item else {"kind": "Defer", "expr": item})
+        out = append(out, if get(item, "kind") is "Ensure" or get(item, "kind") is "Measure" then item else {"kind": "Defer", "expr": item})
     loop j in 0 until length(stmts):
         out = append(out, stmts[j])
     set(block, "stmts", out)
@@ -7790,6 +7801,13 @@ define defer_tail_ifblock(s: table, defers: [table], inherited: [table]) -> tabl
         out = set(out, "else", defer_tail_ifblock(els, defers, inherited))
     out
 
+# Where the measuring that ends here began among what is to run at the end.
+define measure_begun(mine: [table]) -> number:
+    edit at = 0
+    loop i, one in mine:
+        if get(one, "kind") is "Measure": at = i
+    at
+
 define defer_rewrite_block(block: table, inherited: [table]) -> table:
     stmts = get_list(block, "stmts")
     n = length(stmts)
@@ -7802,6 +7820,17 @@ define defer_rewrite_block(block: table, inherited: [table]) -> table:
             mine = append(mine, get_map(s, "expr"))
         else if k is "Ensure":
             mine = append(mine, s)
+        else if k is "Measure" and get(s, "way") is "out":
+            # Handed down by the block round this one.
+            mine = append(mine, s)
+        else if k is "Measure" and get(s, "way") is "in":
+            out = append(out, defer_rewrite_stmt(s, defer_concat(inherited, mine)))
+            mine = append(mine, set(s, "way", "out"))
+        else if k is "Measure":
+            # What was deferred in the lines that were measured runs first.
+            from = measure_begun(mine)
+            out = defer_append_reverse(out, part(mine, from, length(mine)), false)
+            mine = part(mine, 0, from)
         else:
             visible = defer_concat(inherited, mine)
             is_last = i is n - 1
@@ -7929,7 +7958,16 @@ define dfv_need_block(stmts: [table], inh: [table], acc0: [table], blk_tail: tru
         s = stmts[i]
         k = get(s, "kind")
         tail_here = blk_tail and (i is n - 1)
-        if k is "Defer" or k is "Ensure":
+        if k is "Measure" and get(s, "way") is "end":
+            edit from = length(vis)
+            loop:
+                if from is 0: break
+                from = from - 1
+                if has(vis[from], "measures"): break
+            vis = part(vis, 0, from)
+        else if k is "Measure":
+            vis = append(vis, set(dfv_defloc(s), "measures", 1))
+        else if k is "Defer" or k is "Ensure":
             vis = append(vis, dfv_defloc(s))
         else if k is "Return":
             if length(vis) > 0:
@@ -8257,7 +8295,7 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
             out = set(out, "expr", edits_give(get_map(out, "expr"), names, exprs))
     if kind is "Require":
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
-    if kind is "Ensure":
+    if kind is "Ensure" or kind is "Measure":
         out = set(out, "expr", subst_expr(get(s, "expr"), names, exprs))
     if kind is "Defer":
         before = slot_get_number("edits:calls")
@@ -8977,7 +9015,7 @@ define nlam_block_caps(block: table, bound: [text], caps: [text]) -> table:
         if sk is "MutLet" or sk is "LetOrAssign":
             c = nlam_expr_caps(get(st, "value"), b, c)
             b = append(b, get(st, "name"))
-        if sk is "ExprStmt" or sk is "Return" or sk is "Require" or sk is "Ensure" or sk is "Defer":
+        if sk is "ExprStmt" or sk is "Return" or sk is "Require" or sk is "Ensure" or sk is "Measure" or sk is "Defer":
             c = nlam_expr_caps(get(st, "expr"), b, c)
         if sk is "If" or sk is "Match":
             c = nlam_expr_caps(st, b, c)
@@ -9283,7 +9321,7 @@ define nlam_lift_stmt(stmt: table) -> table:
     edit fld = ""
     if kind is "MutLet" or kind is "LetOrAssign":
         fld = "value"
-    if kind is "ExprStmt" or kind is "Return" or kind is "Require" or kind is "Ensure" or kind is "Defer":
+    if kind is "ExprStmt" or kind is "Return" or kind is "Require" or kind is "Ensure" or kind is "Measure" or kind is "Defer":
         fld = "expr"
     if fld is not "":
         r = nlam_lift(get(stmt, fld))
@@ -9447,7 +9485,7 @@ define nlam_stmt_has(stmt: table) -> truth:
         found = nlam_has(stmt)
     if kind is "MutLet" or kind is "LetOrAssign":
         found = nlam_has(get(stmt, "value"))
-    if kind is "ExprStmt" or kind is "Return" or kind is "Require" or kind is "Ensure" or kind is "Defer":
+    if kind is "ExprStmt" or kind is "Return" or kind is "Require" or kind is "Ensure" or kind is "Measure" or kind is "Defer":
         found = nlam_has(get(stmt, "expr"))
     if kind is "Loop" or kind is "ForRange" or kind is "ForIn":
         if nlam_block_has(get(stmt, "body")):
@@ -9548,7 +9586,7 @@ define upp_bad_tail(node: table, name: text) -> number:
         upp_bad_tail(get_map(node, "then"), name) + upp_bad_tail(get_map(node, "else"), name)
     else if kind is "ExprStmt":
         upp_bad_expr(get_map(node, "expr"), name)
-    else if kind is "MutLet" or kind is "LetOrAssign" or kind is "Return" or kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Break" or kind is "Continue" or kind is "Require" or kind is "Ensure" or kind is "Defer" or kind is "Example":
+    else if kind is "MutLet" or kind is "LetOrAssign" or kind is "Return" or kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Break" or kind is "Continue" or kind is "Require" or kind is "Ensure" or kind is "Measure" or kind is "Defer" or kind is "Example":
         # Already counted as a statement.
         0
     else:
@@ -9653,7 +9691,7 @@ define upp_bad_stmt(s: table, name: text) -> number:
         if upp_is_ident(e, name) then 0 else upp_bad_expr(e, name)
     else if kind is "Example":
         0
-    else if kind is "Require" or kind is "Ensure" or kind is "Defer":
+    else if kind is "Require" or kind is "Ensure" or kind is "Measure" or kind is "Defer":
         upp_bad_expr(get_map(s, "expr"), name)
     else if kind is "Loop":
         upp_bad_block(get_map(s, "body"), name)
@@ -10207,7 +10245,7 @@ define own_reads(node: table) -> [text]:
         ["object", "index"]
     else if kind is "If" or kind is "IfBlock":
         ["cond"]
-    else if kind is "Require" or kind is "Ensure" or kind is "Defer":
+    else if kind is "Require" or kind is "Ensure" or kind is "Measure" or kind is "Defer":
         ["expr"]
     else if kind is "ForRange" or kind is "RangeIter":
         ["low", "high"]
@@ -10735,7 +10773,7 @@ define own_stmt(s: table, how: text, self: text) -> table:
     if kind is "Return":
         own_note("live", [])
         return set(s, "expr", own_expr(get_map(s, "expr"), "keep", ""))
-    if kind is "Require" or kind is "Ensure":
+    if kind is "Require" or kind is "Ensure" or kind is "Measure":
         return own_read(s)
     if kind is "Break" or kind is "Continue":
         own_note("live", own_names("turn"))
@@ -12250,7 +12288,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         num_scan_block(get(stmt, "body"), fn_name)
     if kind is "Block":
         num_scan_block(stmt, fn_name)
-    if kind is "ExprStmt" or kind is "Require" or kind is "Ensure" or kind is "Defer":
+    if kind is "ExprStmt" or kind is "Require" or kind is "Ensure" or kind is "Measure" or kind is "Defer":
         num_scan_expr(get(stmt, "expr"), fn_name)
     if kind is "Call" or kind is "MethodCall" or kind is "Binary" or kind is "If" or kind is "Match":
         num_scan_expr(stmt, fn_name)
@@ -12775,7 +12813,7 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
     if kind is "ForRange":
         out = num_rewrite_held(stmt, fn_name, ["low", "high"])
         out = set(out, "body", num_rewrite_block(get(stmt, "body"), fn_name))
-    if kind is "ExprStmt" or kind is "Require" or kind is "Ensure" or kind is "Defer":
+    if kind is "ExprStmt" or kind is "Require" or kind is "Ensure" or kind is "Measure" or kind is "Defer":
         out = num_rewrite_held(stmt, fn_name, ["expr"])
     if kind is "Return":
         out = set(out, "expr", num_real_elems(num_rewrite_call(get(stmt, "expr"), fn_name), fn_name, num_k_eret(fn_name)))
