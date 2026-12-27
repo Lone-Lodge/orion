@@ -56,6 +56,10 @@ The orb [`nursery`](../nursery/README.md) shapes one with sliders.
   [`detail`](../detail/README.md) cuts each shape in pieces, and the card picks: every leaf near the eye, fewer and larger
   farther away.
 - **Far away it is a cloud of flecks**, as large as the leaves in it. `standing(.., near: 80)` says where they begin.
+- **Real or painted.** `painted = true` on the first thing, or `as_painted(oak())`, draws the same plant as with a brush:
+  round crowns of small round leaves, one soft light over all of it, warm above and cool below, simple bark and a calm wind.
+- **The wind takes each branch by itself**: a twig goes with its bough, that with its limb and that with the stem, each in
+  a time of its own, long and thick ones slowly. Gusts travel over the land. From 60 metres off only the stem bends.
 - **`Season`**: `turned` goes from summer to autumn, `bare` to a tree without leaves. Leaves turn and fall one at a time, and
   those that `stays` do not fall.
 - Forget the grove before the plant when it is no longer wanted.
