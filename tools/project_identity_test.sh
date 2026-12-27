@@ -45,7 +45,7 @@ if [ $on_linux = yes ]; then "$orbit" package ferry.or linux web; else "$orbit" 
 mkdir ../away
 cd ../away
 # Git Bash on Windows has no unzip.
-"$(command -v python3 || command -v python)" -m zipfile -e "$(ls ../ferry/dist/*web.zip)" page
+python -m zipfile -e "$(ls ../ferry/dist/*web.zip)" page
 grep -q '<title>Harbour Lights</title>' page/ferry/index.html
 grep -q 'Harbour Lights' page/ferry/page.webmanifest
 if grep -aFq NOT_FOR_DISTRIBUTION page/ferry/index.html; then exit 1; fi
