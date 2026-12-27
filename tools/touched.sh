@@ -33,8 +33,7 @@ case "$files" in *runtime/*|*tools/orion_driver.or*|*tools/bundle_orbs.sh*) all=
 [ -z "$all" ] || echo compiler
 [ -n "$orbs$all" ] || exit 0
 
-entries() { (cd "$1" && ls orbs/*/lib.or kits/*/lib.or examples/*/*.or templates/*/*.or tests/*/*.or tests/speed/*/*.or tools/orbit.or 2>/dev/null) | grep -v '^tests/broken_files/'; }
-[ -z "$all" ] || { entries "$ROOT" | sed 's/^/reached /'; exit 0; }
+entries() { (cd "$1" && ls orbs/*/lib.or kits/*/lib.or examples/*/*.or templates/*/*.or tests/*/*.or tests/speed/*/*.or tools/orbit.or 2>/dev/null) | grep -vE '^tests/(broken_files|beside|open)/'; }
 
 # Every program and orb there is, and what each is made of, now and before.
 made() {
@@ -43,15 +42,17 @@ made() {
         for file in "$@"; do echo "OF $file"; "$orion" "$tree/$file" orbs "$tree/orbs" "$tree/kits" 2>/dev/null; done > "$out"
     ' _ "$ROOT/dist/orion.exe" "$1" "$2"
 }
-git archive "$from" orbs kits examples templates tests tools/orbit.or | tar -x -C "$work/was"
 made "$ROOT" "$work/made.now"
-made "$work/was" "$work/made.then"
+if [ -z "$all" ]; then
+    git archive "$from" orbs kits examples templates tests tools/orbit.or | tar -x -C "$work/was"
+    made "$work/was" "$work/made.then"
+fi
 entries "$ROOT" > "$work/there"
 # What is read whole as a part of another that is reached needs no reading of its own.
-cat "$work/there" "$work"/made.* | tr -d '\r' | awk -v orbs="$(echo $orbs)" '
+cat "$work/there" "$work"/made.* | tr -d '\r' | awk -v all="$all" -v orbs="$(echo $orbs)" '
     BEGIN { n = split(orbs, o, " "); for (i = 1; i <= n; i++) hit[o[i]] = 1 }
     !/^(OF|ORB) / { there[$0] = 1; next }
-    /^OF / { file = $2; split(file, p, "/"); orb = p[1] == "orbs" || p[1] == "kits"; dir = file; sub(/[^\/]*$/, "", dir); if (orb && (p[2] in hit)) reached[file] = 1; next }
+    /^OF / { file = $2; split(file, p, "/"); orb = p[1] == "orbs" || p[1] == "kits"; if (all != "" || (orb && (p[2] in hit))) reached[file] = 1; next }
     /^ORB / { if ($2 in hit) reached[file] = 1; part[file, ++parts[file]] = $2 }
     END {
         for (file in reached) if (file in there) for (i = 1; i <= parts[file]; i++) {
