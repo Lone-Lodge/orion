@@ -532,6 +532,7 @@ define lay_beside(ll: text, folder: text):
 # Compiles `path` for a page into the file `ll`, and lays what it wants beside it in `folder`. True
 # when the program has a window.
 define web_ir(path: text, ll: text, folder: text) -> result truth:
+    prepare_identity(path)
     places = web_places()
     edit compile_args = [path, ll, "--web", "--quiet"]
     # A page has no environment to ask, so the asking is built in.
@@ -1316,6 +1317,25 @@ define webview_project() -> truth:
 # `is_project` when what is made is the project here, and not a file that happens to lie in it.
 type Package: is_project: truth, path: text, name: text, title: text, version: text, publisher: text, out: text, icon: text, png: text, assets: list of text, held: text
 
+define uses_identity(path: text) -> truth:
+    contains(read_file(path), "embed \"build/orbit.")
+
+# New templates embed just the two public values and their optional defaults.
+# Keep other projects and standalone programs free of generated inputs.
+define prepare_identity(path: text):
+    beside = path_parent(path)
+    manifest = beside + "/Orbit.toml"
+    if not file_exists(manifest) or not file_exists(path): return
+    if not uses_identity(path): return
+    lines = nb_lines(read_file(manifest))
+    name = nb_setting(lines, "name", last_part(path_drop_or(path)))
+    folder = beside + "/build"
+    mkdir_all(folder)
+    write_or_stop(folder + "/orbit.name", name)
+    write_or_stop(folder + "/orbit.title", nb_setting(lines, "title", name))
+    config = beside + "/game.config"
+    write_or_stop(folder + "/orbit.game.config", if file_exists(config) then read_file(config) else "# No game defaults")
+
 define package_of(path: text) -> Package:
     is_project = file_exists("Orbit.toml") and starts_with(replace(path, "\\", "/"), "src/")
     beside = path_parent(path)
@@ -1334,7 +1354,7 @@ define package_of(path: text) -> Package:
     loop a in assets:
         if not is_dir(a) and not is_file(a): die("orbit: no such asset `{a}`")
     Package{
-        is_project: is_project, path: path, name: name, title: nb_setting(lines, "title", page_title(beside, name)),
+        is_project: is_project, path: path, name: name, title: nb_setting(lines, "title", if uses_identity(path) then name else page_title(beside, name)),
         version: nb_setting(lines, "version", if is_project then "0.0.0" else "1.0"),
         publisher: nb_setting(lines, "publisher", ""), out: if is_project then "dist" else beside + "/dist",
         icon: icon, png: if is_png then icon else drawn, assets: assets, held: held
@@ -1694,6 +1714,18 @@ define nb_quoted(line: text) -> text:
     if length(pieces) >= 2 then pieces[1] else ""
 
 define nb_setting(lines: [text], key: text, fallback: text) -> text:
+    # A dependency or native tool may have a title of its own. Older
+    # manifests put their project keys before the first section.
+    if key is "name" or key is "title":
+        edit section = ""
+        edit legacy = fallback
+        loop raw in lines:
+            line = trim(raw)
+            if starts_with(line, "["): section = trim(split(line, "#")[0])
+            if starts_with(line, key + " ="):
+                if section is "[package]": return nb_quoted(line)
+                if section is "": legacy = nb_quoted(line)
+        return legacy
     total = length(lines)
     edit found = fallback
     edit taken = false
@@ -2216,6 +2248,7 @@ define cli_built(path: text) -> text:
         exe = beside
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
+    prepare_identity(path)
     edit compile_args = [path, ll] + only_used()
     dir_total = length(dirs)
     loop d_index in 0 until dir_total:
