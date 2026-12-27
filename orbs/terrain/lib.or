@@ -51,7 +51,7 @@ public type Tone: warm: f32, wet: f32, hilly: f32, ground: Vec3, patch: Vec3
 # than `low` and `top` is touched by it. `stamp` is another as soon as it does anything else.
 public type Course: id: number, does: Deed, biome: number, ring: truth, high: f32, reach: f32, low: Vec2, top: Vec2, line: list of Stretch, stamp: number
 
-public type Deed: shore, sea, ridge, lake, river, paint, level, stand
+public type Deed: shore, sea, ridge, handmade, lake, river, paint, level, stand
 
 # From one place on the line to the next. `level` is how high it lies there, `half` how
 # far out it goes, and `own` is 0 where it leaves the ground alone, as a road on a bridge.
@@ -278,6 +278,9 @@ define shaped(c: Course, g: Ground, x: f32, z: f32, fine: f32, seed: number) -> 
         up = c.high * b.level * k * (0.62 + 0.55 * crests(seed * 64 + 40, x / 46, z / 46))
         # One that is drawn out at sea comes up out of it.
         return Ground{..g, high: blend(g.high, higher(g.high, 0.5), soft_step(k * b.level, 0, 0.25)) + up}
+    if c.does is handmade:
+        if b.own is 0: return Ground{..g, high: g.high + c.high * (1 - soft_step(b.far, 0, b.half))}
+        return Ground{..g, high: blend(g.high, b.level, b.own * (1 - soft_step(b.far, b.half * 0.5, b.half)))}
     if c.does is shore or c.does is sea:
         all_out = c.does is sea and b.inside
         sea_side = if c.does is sea then b.inside else if c.ring then not b.inside else b.right
@@ -346,6 +349,9 @@ public define usual_nature() -> Nature:
 #   "island"  a shore all round, with open sea `wide` metres out from it and the land left as it was inside
 #   "sea"     all inside the line is sea, however large: along a coast and round out of sight
 #   "ridge"   a mountain `high` over what was there, `wide` across
+#   "lift"    a stroke of a hand that lifts the ground `high` metres, or lowers it when that is less than 0, `wide` across.
+#             Stroke upon stroke piles up, but one that crosses itself does not
+#   "even"    a stroke that levels the ground to what it was where the stroke began, all of it when `high` is 1
 #   "lake"    water inside the line, `high` deep
 #   "river"   runs from the higher end to the lower, `wide` across, and digs its own bed
 #   the name of a biome   that is what grows inside the line
@@ -355,6 +361,8 @@ public define draw_land(id: number, kind: text, points: list of Vec3) -> Line:
     example draw_land(1, "ridge", [vec3(0, 0, 0), vec3(90, 0, 0)]).high is 26
     example draw_land(1, "road", [vec3(0, 0, 0), vec3(9, 0, 0)]).high < 1
     if kind is "road": return drawn(id, kind, points, 0.2, 2.4)
+    if kind is "lift": return drawn(id, kind, points, 2, 18)
+    if kind is "even": return drawn(id, kind, points, 1, 18)
     high = if kind is "ridge" then 26 else if kind is "sea" then 9 else if kind is "lake" then 5 else if kind is "river" then 1.3 else 4
     wide = if kind is "ridge" then 84 else if kind is "shore" or kind is "sea" then 90 else if kind is "island" then 1400 else if kind is "river" then 7 else 24
     drawn(id, kind, points, high, wide)
@@ -369,7 +377,7 @@ public define with_lines(t: Terrain, lines: list of Line) -> Terrain:
     edit news: list of Course = loop c in t.courses where not has(lines, line_of(t.lines, c.id)): collect c
     # First what lifts and lowers, then the water that finds its way over it, and last
     # what people have made. In each of them the first that was drawn comes first.
-    loop does in [Deed.shore, Deed.sea, Deed.ridge, Deed.lake, Deed.river, Deed.paint, Deed.level, Deed.stand]:
+    loop does in [Deed.shore, Deed.sea, Deed.ridge, Deed.handmade, Deed.lake, Deed.river, Deed.paint, Deed.level, Deed.stand]:
         loop line in lines:
             if length(line.points) > 1 and does is work_of(t, line.kind):
                 choose kept_course(t, line, news):
@@ -426,6 +434,7 @@ define work_of(t: Terrain, kind: text) -> Deed:
     if kind is "shore" or kind is "island": return shore
     if kind is "sea": return sea
     if kind is "ridge": return ridge
+    if kind is "lift" or kind is "even": return handmade
     if kind is "lake": return lake
     if kind is "river": return river
     if kind is "road" or kind is "house" or kind is "square": return level
@@ -460,6 +469,12 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
         # It comes up out of the ground in its ends.
         long = spline_length(s)
         loop i in 0 until count: levels[i] = if nearly_ring(places) then 1 else 0.12 + 0.88 * soft_step(lower(s.far[i], long - s.far[i]), 0, lower(line.wide * 0.7, long * 0.5))
+    # What is evened out is on a level with where the hand came down. What is lifted owns nothing.
+    if does is handmade:
+        owned: f32 = if line.kind is "even" then within(line.high, 0.01, 1) else 0
+        loop i in 0 until count:
+            levels[i] = grounds[0].high
+            owns[i] = owned
     if line.kind is "island": loop i in 0 until count: halves[i] = beach
     if does is lake:
         edit least = levels[0]
@@ -486,7 +501,7 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
     edit deepest: f32 = 0
     loop i, g in grounds: deepest = higher(deepest, g.high - levels[i])
     banks = within(9 + deepest * 2.4, 14, 60)
-    reach = if does is ridge then line.wide * 0.5 else if does is shore or does is sea then line.wide else if does is lake then banks else if does is river then line.wide * 0.5 + banks else if does is paint then line.wide else line.wide * 0.5 + 5
+    reach = if does is ridge or does is handmade then line.wide * 0.5 else if does is shore or does is sea then line.wide else if does is lake then banks else if does is river then line.wide * 0.5 + banks else if does is paint then line.wide else line.wide * 0.5 + 5
     edit out: list of Stretch = []
     edit low = vec2(places[0].x, places[0].z)
     edit top = low
@@ -523,7 +538,7 @@ define in_steps(s: Spline, step: f32) -> Spline:
     straight(out)
 
 define work_number(does: Deed) -> number:
-    loop i, w in [Deed.shore, Deed.sea, Deed.ridge, Deed.lake, Deed.river, Deed.paint, Deed.level, Deed.stand]:
+    loop i, w in [Deed.shore, Deed.sea, Deed.ridge, Deed.lake, Deed.river, Deed.paint, Deed.level, Deed.stand, Deed.handmade]:
         if w is does: return i
     0
 
@@ -1522,3 +1537,21 @@ define test_a_cliff_has_the_same_colour_in_large_squares():
                 steep += 1
                 off += distance(paint, paint_of(t, p, up))
     require steep > 20 and off / steep < 0.055
+
+define test_a_hand_lifts_lowers_and_evens():
+    line = [vec3(-30, 0, 0), vec3(30, 0, 0)]
+    bare = dry_land(4)
+    here = vec3(5, 0, 0)
+    up = with_lines(bare, [draw_land(1, "lift", line)])
+    require abs(high_at(up, here) - high_at(bare, here) - 2) < 0.01
+    require high_at(up, vec3(5, 0, 10)) is high_at(bare, vec3(5, 0, 10))
+    # Stroke upon stroke, and back again.
+    twice = with_lines(bare, [draw_land(1, "lift", line), draw_land(2, "lift", line), Line{..draw_land(3, "lift", line), high: -3}])
+    require abs(high_at(twice, here) - high_at(bare, here) - 1) < 0.01
+    # In the order they were drawn: what is lifted after it was evened out is not even.
+    even = with_lines(bare, [draw_land(1, "lift", [vec3(0, 0, -30), vec3(0, 0, 30)]), draw_land(2, "even", line)])
+    start = high_at(bare, vec3(-30, 0, 0))
+    loop x in [-20, 0, 20]:
+        loop z in [-4, 0, 4]: require abs(high_at(even, vec3(x, 0, z)) - start) < 0.01
+    after = with_lines(bare, [draw_land(2, "even", line), draw_land(1, "lift", [vec3(0, 0, -30), vec3(0, 0, 30)])])
+    require abs(high_at(after, vec3(0, 0, 0)) - start - 2) < 0.01
