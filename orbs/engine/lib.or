@@ -8,7 +8,8 @@
 #   find_flaws  Place  Motion, to find what flickers and trails
 #
 #   Things  Has  Form  Coat  Lettering  Shines  Pane  Sky  Where
-#   new_things  stand_things  thing_named  things_where  has_now  change_thing  place_in
+#   new_things  stand_things  thing_named  path_in  things_where  has_now  change_thing  move_thing  add_thing  remove_thing  place_in
+#   stand_in_pieces  things_near  things_wait, for a scene too large to be there all at once
 #   Shown  new_shown  show_things  sky_of
 #
 # The second half is what stands in a scene: a `.scene` says what there is and how it looks, and
@@ -29,9 +30,9 @@ use material (Materials, Source, covered, load_material, new_materials, plain, w
 use math
 use meter (meter)
 use play
-use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, finished, just, lit_worn, mixed, new_render, noise_slope, own_look, skin_look, uneven, view, with_marks)
+use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, finished, just, lit_worn, mixed, mixed_over, new_render, noise_slope, own_look, skin_look, uneven, view, with_marks)
 use save
-use scene (Placed, Scene, fill, new_placed, path_of, place, thing_at)
+use scene (Scene, Thing)
 use settings
 use shape
 use sound
@@ -514,7 +515,7 @@ define boxes_of given own (t: Things<own>) -> list of ThingBox:
                 size = times(times(made.size, made.fills), spot.size)
                 if made.name is "tube": up = size.y / 2
             none then _ = 0
-        out = append(out, ThingBox{..thing_box(path_of(t.placed, id), add(spot.at, turn(spot.turned, vec3(0, up, 0))), size), turned: spot.turned})
+        out = append(out, ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, vec3(0, up, 0))), size), turned: spot.turned})
     out
 
 # What the view was turned waits for the next step, if none was taken for the picture before.
@@ -586,65 +587,254 @@ public type Sky: hour: maybe f32, sun: maybe Vec3, sunlight: maybe Vec3, above: 
 # say of it, in `own`. `at` is from the thing it stands under, `turned` parts of a whole turn about the up axis
 # and `tilted` about the one to its right. `model` is one of the meshes the game gave `new_shown`, `wears` one of its
 # materials, and `skin` lets light a little way in, as in wax. What is `hidden` is not drawn, and nor is what is under it.
-public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, own: maybe own
+# `seen_to` is how many metres away it and what is under it matter, for a scene in pieces: `stand_in_pieces` works it out
+# where it is not said.
+public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, seen_to: maybe f32, own: maybe own
+
+# Where one is that `move_thing` has moved, from what it stands under. `turns` is false for one that nobody has said a turn of.
+public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
 
 # The things of a scene in a game: who they are and what each has now. It is data, so it can be saved, sent and
-# taken back in time. `changed` is how many times something in it was.
-public type Things given own: who: World, placed: Placed<Has<own> >, has: Column<Has<own> >, loose: Column<truth>, changed: number
+# taken back in time. `said` is what the scene gave those that the game has changed, `moved` where `move_thing` has put
+# those it was asked to, `stamps` is another number for each as soon as something is seen
+# of it that was not, and `changed` one for them all. `base` is what one stands on that has left the thing it was under.
+public type Things given own: who: World, has: Column<Has<own> >, said: Column<Has<own> >, paths: Column<text>, named: table of Id, loose: Column<truth>, moved: Column<Moved>, base: Column<Where>, stamps: Column<Mark>, changed: u32, land: Land<own>
+
+# `of` is another number each time it looks different, and `spot_no` each time it is somewhere else.
+type Mark: of: u32, spot_no: u32
 
 # Where a thing is in the world.
 public type Where: at: Vec3, turned: Quat, size: Vec3
 
 # no example: says its type where it is made - proven by test_a_thing_stands_on_the_one_above_it
 public define new_things given own () -> Things<own>:
-    Things{who: new_world(), placed: new_placed(), has: new_column(), loose: new_column(), changed: 0}
+    Things{who: new_world(), has: new_column(), said: new_column(), paths: new_column(), named: {}, loose: new_column(), moved: new_column(), base: new_column(), stamps: new_column(), changed: 0, land: Land{cut: "", fresh: false, waits: false, eye: vec3(0, 0, 0), near: {}, kept: {}, gone: {}, away: {}, of: new_column()}}
 
-# Puts a scene there, or changes the one that stands there into it: what the game has done to things that are the
-# same in both stays as it is.
-# no example: changes what it is given - proven by test_a_thing_stands_on_the_one_above_it
+# Puts a scene there, or changes the one that stands there into it. A thing with the same path is the same one, and what the
+# game has done to things that are the same in both stays as it is.
+# no example: changes what it is given - proven by test_a_scene_is_changed_while_it_stands
 public define stand_things given own (edit t: Things<own>, scene: Scene<Has<own> >):
-    place(edit t.who, edit t.placed, scene)
-    fill(edit t.has, t.who, t.placed, (it: Has<own>) -> maybe Has<own>: some(it))
-    t.changed += 1
+    settle(edit t, scene)
+    loop it in scene.things: bring(edit t, LandThing{path: it.path, said: some(it.has), now: it.has, reach: 0, under: []})
+
+# What stands there becomes what the scene says now. What is new in it is not made here.
+define settle given own (edit t: Things<own>, scene: Scene<Has<own> >):
+    edit places: table of number = {}
+    loop i, it in scene.things: places[it.path] = i
+    edit gone: table of truth = {}
+    loop path, _yes in t.land.gone:
+        if has(places, path): gone[path] = true
+    t.land.gone = gone
+    loop path, id in t.named:
+        if not exists(t.who, id):
+            if has(places, path): t.land.gone[path] = true
+        else if not has(places, path):
+            # What the game has made itself is not the scene's to take away.
+            if not is_made(t, id): drop_thing(edit t, id)
+        else if not is_made(t, id):
+            now = scene.things[places[path]].has
+            if as_said(t, id) is not now:
+                change_thing(edit t, id, now)
+                take_out(edit t.said, id)
+    edit named: table of Id = {}
+    loop path, id in t.named:
+        if exists(t.who, id): named[path] = id
+    t.named = named
+
+# The path of what one stands under, as "bay" for "bay.lamp", or "".
+define path_above(path: text) -> text:
+    loop back in 1 to bytes_count(path):
+        i = bytes_count(path) - back
+        if byte_at(path, i) is 46: return part(path, 0, i)
+    ""
+
+# Whether it is not to be made where the scene has it: the game has removed it, or it is somewhere else by now.
+define is_off given own (t: Things<own>, path: text) -> truth:
+    if length(t.land.gone) is 0 and length(t.land.away) is 0: return false
+    edit at = path
+    loop:
+        if at is "": break
+        if has(t.land.gone, at) or has(t.land.away, at): return true
+        at = path_above(at)
+    false
+
+# Makes a thing if it is not there and what it stands under is. `base` is for one that stands under nothing here, and `anyway` for what
+# is not where the scene has it.
+define bring given own (edit t: Things<own>, it: LandThing<own>, base: maybe Where = none, anyway: truth = false):
+    if has(t.named, it.path):
+        if exists(t.who, t.named[it.path]): return
+        t.land.gone[it.path] = true
+    above = path_above(it.path)
+    under = base is none and above is not ""
+    if not anyway and is_off(t, it.path) or under and not is_here(t, above): return
+    id = create(edit t.who)
+    if under: put_under(edit t.who, id, t.named[above])
+    choose base:
+        some(on) then:
+            put(edit t.base, t.who, id, on)
+        none then _ = 0
+    choose it.said:
+        some(before) then:
+            if before is not it.now: put(edit t.said, t.who, id, before)
+        none then _ = 0
+    t.named[it.path] = id
+    put(edit t.paths, t.who, id, it.path)
+    put(edit t.land.of, t.who, id, LandOf{reach: it.reach, under: it.under, made: it.said is none})
+    put(edit t.has, t.who, id, it.now)
+    stamp(edit t, id, mark_of(it.now, length(t.named) as u32), false)
+
+# What the scene gave it, and whether it is not of the scene at all.
+define as_said given own (t: Things<own>, id: Id) -> Has<own>: part_or(t.said, t.who, id, has_now(t, id))
+define is_made given own (t: Things<own>, id: Id) -> truth: part_or(t.land.of, t.who, id, somewhere).made
+
+define is_here given own (t: Things<own>, path: text) -> truth: has(t.named, path) and exists(t.who, t.named[path])
 
 # The thing with a path, as "bay.lamp", or `none`.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
 public define thing_named given own (t: Things<own>, path: text) -> maybe Id:
-    nobody = Id{slot: 0, turn: 0}
-    id = thing_at(t.who, t.placed, path, nobody)
-    if id is nobody and not exists(t.who, id) then none else some(id)
+    if is_here(t, path) then some(t.named[path]) else none
+
+# The path of a thing, as `thing_named` and `change_config` take it.
+# no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
+public define path_in given own (t: Things<own>, id: Id) -> text: part_or(t.paths, t.who, id, "")
 
 # The things that pass a test, in the order they were made.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
 public define things_where given own (t: Things<own>, test: function(Has<own>) -> truth) -> list of Id:
-    ids_where(t.has, t.who, test)
+    edit out: list of Id = []
+    loop slot, it in t.has.items:
+        id = Id{slot: slot, turn: t.has.turns[slot]}
+        if exists(t.who, id) and test(if has_part(t.moved, t.who, id) then has_now(t, id) else it): out = append(out, id)
+    out
 
 define nothing_had given own () -> Has<own>:
-    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, own: none}
+    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, seen_to: none, own: none}
 
 # What a thing has now.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
-public define has_now given own (t: Things<own>, id: Id) -> Has<own>: part_or(t.has, t.who, id, nothing_had())
+public define has_now given own (t: Things<own>, id: Id) -> Has<own>:
+    it = part_or(t.has, t.who, id, nothing_had())
+    if not has_part(t.moved, t.who, id): return it
+    m = t.moved.items[id.slot]
+    Has{..it, at: some(m.at), turned: if m.turns then some(m.turned) else it.turned}
 
 # Gives a thing something else. What has been moved once is drawn as something that moves from then on.
 # no example: changes what it is given - proven by test_a_thing_stands_on_the_one_above_it
 public define change_thing given own (edit t: Things<own>, id: Id, to: Has<own>):
     was = has_now(t, id)
     if was is to: return
-    if was.at is not to.at or was.turned is not to.turned or was.tilted is not to.tilted or was.size is not to.size: put(edit t.loose, t.who, id, true)
+    moves = was.at is not to.at or was.turned is not to.turned or was.tilted is not to.tilted or was.size is not to.size
+    if not has_part(t.said, t.who, id) and not is_made(t, id): put(edit t.said, t.who, id, was)
     put(edit t.has, t.who, id, to)
-    t.changed += 1
+    take_out(edit t.moved, id)
+    if moves: goes_loose(edit t, id)
+    looks = was.hidden is not to.hidden
+    if not moves or Has{..to, at: was.at, turned: was.turned, tilted: was.tilted, size: was.size} is not was:
+        mark = mark_of(to, stamp_of(t, id).of)
+        stamp(edit t, id, mark, false)
+        if looks: stamp_below(edit t, id, mark, false)
+    if moves: stamp_place(edit t, id, moved_as(to))
+
+# Gives a thing another place, and turns it if that is said: the quick way, for what moves in every step.
+# no example: changes what it is given - proven by test_what_is_moved_is_as_what_is_changed
+public define move_thing given own (edit t: Things<own>, id: Id, to: Vec3, turned: maybe f32 = none):
+    if not exists(t.who, id): return
+    first = not has_part(t.moved, t.who, id)
+    was = if first then moved_as(has_now(t, id)) else t.moved.items[id.slot]
+    now = Moved{..was, at: to, turned: said(turned, was.turned), turns: was.turns or turned is not none}
+    if now is was: return
+    if first and not has_part(t.said, t.who, id) and not is_made(t, id): put(edit t.said, t.who, id, has_now(t, id))
+    put(edit t.moved, t.who, id, now)
+    if first: goes_loose(edit t, id)
+    stamp_place(edit t, id, now)
+
+define moved_as given own (it: Has<own>) -> Moved:
+    Moved{at: said(it.at, vec3(0, 0, 0)), turned: said(it.turned, 0), tilted: said(it.tilted, 0), size: said(it.size, vec3(1, 1, 1)), turns: it.turned is not none}
+
+# What moves for the first time is drawn in another list, and so is what is under it.
+define goes_loose given own (edit t: Things<own>, id: Id):
+    if part_or(t.loose, t.who, id, false): return
+    put(edit t.loose, t.who, id, true)
+    mark = mixed_in(stamp_of(t, id).of, 1)
+    stamp(edit t, id, mark, false)
+    stamp_below(edit t, id, mark, false)
+
+define stamp_place given own (edit t: Things<own>, id: Id, m: Moved):
+    edit mark = stamp_of(t, id).spot_no
+    loop x in [m.at.x, m.at.y, m.at.z, m.turned, m.tilted, m.size.x, m.size.y, m.size.z]: mark = mixed_in(mark, fine_part(x))
+    stamp(edit t, id, mark, true)
+    stamp_below(edit t, id, mark, true)
+
+# A number for each eighth of a millimetre.
+define fine_part(x: f32) -> u32: (to_whole(x * 8192) & 4294967295) as u32
+
+# Another number for each value and what was before it, the same on every machine. So who draws can tell what is new to
+# it, also when time has been turned back and gone another way.
+define mark_of given item (value: item, before: u32) -> u32: mark_of_bytes(pack(value), before)
+
+define mark_of_bytes(bytes: text, before: u32) -> u32:
+    edit h: u32 = mixed_in(before, 2166136261)
+    # The first 16 tell what type it is.
+    loop i in min(16, bytes_count(bytes)) until bytes_count(bytes): h = mixed_in(h, byte_at(bytes, i) as u32)
+    h
+
+define mixed_in(h: u32, more: u32) -> u32: (h ^ more) * (16777619 as u32)
+
+define stamp_of given own (t: Things<own>, id: Id) -> Mark: part_or(t.stamps, t.who, id, Mark{of: 0, spot_no: 0})
+
+# `goes` is for where it is, and else the mark is for how it looks.
+define stamp given own (edit t: Things<own>, id: Id, mark: u32, goes: truth):
+    was = stamp_of(t, id)
+    put(edit t.stamps, t.who, id, if goes then Mark{of: was.of, spot_no: mark} else Mark{of: mark, spot_no: was.spot_no})
+    t.changed = mixed_in(mixed_in(t.changed, mark), id.slot)
+
+define stamp_below given own (edit t: Things<own>, id: Id, mark: u32, goes: truth):
+    loop child in children(t.who, id):
+        was = stamp_of(t, child)
+        its = mixed_in(if goes then was.spot_no else was.of, mark)
+        stamp(edit t, child, its, goes)
+        stamp_below(edit t, child, its, goes)
+
+# A thing that the scene does not have, under the one its path says: "house.lamp" under "house", if that is there. It is
+# the game's own, and stays when the scene is changed.
+# no example: changes what it is given - proven by test_what_the_game_makes_and_takes
+public define add_thing given own (edit t: Things<own>, path: text, has_it: Has<own>) -> Id:
+    require path is not "" and not is_here(t, path)
+    above = path_above(path)
+    t.land.gone = map_remove(t.land.gone, path)
+    t.named = map_remove(t.named, path)
+    reach = most_reach(reach_of(has_it, vec3(1, 1, 1)))
+    bring(edit t, LandThing{path: path, said: none, now: has_it, reach: reach, under: []}, if is_here(t, above) then none else some(middle_of_all), true)
+    id = t.named[path]
+    # What stands under something goes where that goes.
+    if parent_or(t.who, id, id) is id: t.land.away[path] = Wanderer{at: place_in(t, id).at, reach: reach, base: middle_of_all, here: true, things: []}
+    id
+
+# Takes away a thing and all under it. It does not come back when the scene is changed or when somebody returns.
+# no example: changes what it is given - proven by test_what_the_game_makes_and_takes
+public define remove_thing given own (edit t: Things<own>, id: Id):
+    if not exists(t.who, id): return
+    path = path_in(t, id)
+    if not is_made(t, id): t.land.gone[path] = true
+    t.land.away = map_remove(t.land.away, path)
+    drop_thing(edit t, id)
+
+# It is not here any longer, and nothing is said of why.
+define drop_thing given own (edit t: Things<own>, id: Id):
+    if not exists(t.who, id): return
+    loop child in children(t.who, id): drop_thing(edit t, child)
+    t.named = map_remove(t.named, path_in(t, id))
+    t.changed = mixed_in(mixed_in(t.changed, id.slot), 1)
+    _ = remove(edit t.who, id)
 
 define said given item (it: maybe item, other: item) -> item:
     choose it:
         some(x) then x
         none then other
 
-define stands_in given own (above: Where, it: Has<own>) -> Where:
-    here = said(it.at, vec3(0, 0, 0))
-    size = said(it.size, vec3(1, 1, 1))
-    by = quat_times(part_turn(vec3(0, 1, 0), said(it.turned, 0)), part_turn(vec3(1, 0, 0), said(it.tilted, 0)))
-    Where{at: add(above.at, turn(above.turned, times(here, above.size))), turned: quat_times(above.turned, by), size: times(above.size, size)}
+define stands_in(above: Where, it: Moved) -> Where:
+    by = if it.turned is 0 and it.tilted is 0 then quat_none() else quat_times(part_turn(vec3(0, 1, 0), it.turned), part_turn(vec3(1, 0, 0), it.tilted))
+    Where{at: add(above.at, turn(above.turned, times(it.at, above.size))), turned: quat_times(above.turned, by), size: times(above.size, it.size)}
 
 middle_of_all = Where{at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 1, y: 1, z: 1}}
 
@@ -652,7 +842,337 @@ middle_of_all = Where{at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0,
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
 public define place_in given own (t: Things<own>, id: Id) -> Where:
     above = parent_or(t.who, id, id)
-    stands_in(if above is id then middle_of_all else place_in(t, above), has_now(t, id))
+    stands_in(if above is id then part_or(t.base, t.who, id, middle_of_all) else place_in(t, above), if has_part(t.moved, t.who, id) then t.moved.items[id.slot] else moved_as(has_now(t, id)))
+
+# --- Scenes too large to be there all at once ---
+
+# A thing on its way in or out: what the scene said of it, `none` for one the game has made, what it has now, how far away it
+# matters, and which pieces those right under it lie in.
+type LandThing given own: path: text, said: maybe Has<own>, now: Has<own>, reach: f32, under: list of number
+type LandOf: reach: f32, under: list of number, made: truth
+
+# Square number `i` along x and `k` along z of all that matters `32 << level` metres away and no farther. `low` and
+# `top` are how high it lies, and `packed` is a list of `LandThing`.
+type LandPiece: level: number, i: number, k: number, low: f32, top: f32, packed: text
+
+# A scene in pieces. It never changes, so it is not in the game, which would be saved with a whole scene in it, but in the
+# program, under the name `Land.cut`. `by_square` is the numbers of the pieces by their squares, `levels` those there are, the farthest first.
+type LandCut: pieces: list of LandPiece, by_square: table of number, levels: list of number
+
+# What of a scene in pieces is here, and what has become of the rest. `near` is the paths in each piece that is here, by its number,
+# `kept` what the game has changed, `gone` what it has removed, and `away` what is far from where the scene has it.
+type Land given own: cut: text, fresh: truth, waits: truth, eye: Vec3, near: table of list of text, kept: table of LandKept<own>, gone: table of truth, away: table of Wanderer<own>, of: Column<LandOf>
+type LandKept given own: said: Has<own>, now: Has<own>
+
+# Something with all under it that goes by where it is and not by where the scene has it. `things` is empty while it is `here`.
+type Wanderer given own: at: Vec3, reach: f32, base: Where, here: truth, things: list of LandThing<own>
+
+# What is so many times farther away than it is large is about four pixels, and nobody sees it come.
+seen_times = 300
+# `render` draws nothing farther away than this.
+farthest_seen = 1024
+# A thing that has gone so far from its place belongs to where it is.
+strayed_from = 8
+# What is here goes when it is so much farther away than where it came.
+goes_at = 1.15
+
+somewhere = LandOf{reach: 32, under: [], made: false}
+
+define level_for(reach: f32) -> number:
+    edit level = 0
+    loop:
+        if (32 << level) >= reach or level is 20: break
+        level += 1
+    level
+
+define wide_at(level: number) -> number: max(16, 8 << level)
+
+# How far away it can be seen, or be of any use to the game.
+define reach_of given own (it: Has<own>, size: Vec3) -> f32:
+    if it.seen_to is not none: return said(it.seen_to, 0)
+    if it.sky is not none: return 32 << 20
+    # A model is not known here, only that it is one.
+    if it.model is not none: return farthest_seen
+    edit large: f32 = 0
+    choose it.form:
+        some(f) then:
+            its = choose f:
+                ball(r) then vec3(r * 2, r * 2, r * 2)
+                box(v) then v
+                block(v) then v
+                tube(v) then vec3(v.x * 2, v.y, v.x * 2)
+            large = large_as_seen(times(size, its))
+        none then _ = 0
+    edit out: f32 = large * seen_times
+    choose it.words:
+        some(w) then:
+            out = max(out, w.high * size.y * seen_times)
+        none then _ = 0
+    choose it.light:
+        some(l) then:
+            out = max(out, l.reach * 60)
+        none then _ = 0
+    if it.own is not none: out = max(out, 128)
+    min(out, farthest_seen)
+
+# The side of a square as large as its largest side: a thin post is not seen from as far as a wall as high.
+define large_as_seen(v: Vec3) -> f32: sqrt(max(v.x * v.y, max(v.y * v.z, v.x * v.z)))
+
+# The same for a whole step, as the pieces go.
+define most_reach(reach: f32) -> f32: 32 << level_for(reach)
+
+define cut_up given own (scene: Scene<Has<own> >) -> LandCut:
+    many = length(scene.things)
+    edit spots: list of Where = []
+    edit needs: list of f32 = []
+    edit most: list of f32 = []
+    loop it in scene.things:
+        spot = stands_in(if it.under < 0 then middle_of_all else spots[it.under], moved_as(it.has))
+        spots = append(spots, spot)
+        limit = min(said(it.has.seen_to, 32 << 20), if it.under < 0 then 32 << 20 else most[it.under])
+        most = append(most, limit)
+        needs = append(needs, min(reach_of(it.has, spot.size), limit))
+    # What something stands under is there before it and goes after it, wherever one comes from: a piece comes when its nearest
+    # corner is near enough, and the thing may be in the other one.
+    loop back in 1 to many:
+        i = many - back
+        up = scene.things[i].under
+        if up >= 0:
+            level = level_for(needs[i])
+            needs[up] = max(needs[up], (32 << level) * goes_at + wide_at(level) * 1.5 + distance(spots[up].at, spots[i].at))
+    edit pieces: list of LandPiece = []
+    edit by_square: table of number = {}
+    edit levels: list of number = []
+    edit whose: list of number = []
+    edit inside: list of list of number = []
+    loop i, spot in spots:
+        level = level_for(needs[i])
+        s = LandPiece{level: level, i: whole_part(spot.at.x) // wide_at(level), k: whole_part(spot.at.z) // wide_at(level), low: spot.at.y, top: spot.at.y, packed: ""}
+        name = square_name(s.level, s.i, s.k)
+        if not has(by_square, name):
+            by_square[name] = length(pieces)
+            pieces = append(pieces, s)
+            inside = append(inside, [])
+            if not has(levels, level): levels = append(levels, level)
+        n = by_square[name]
+        pieces[n] = LandPiece{..pieces[n], low: min(pieces[n].low, spot.at.y), top: max(pieces[n].top, spot.at.y)}
+        whose = append(whose, n)
+    edit under: list of list of number = loop _i in 0 until many: collect []
+    loop i, it in scene.things:
+        n = whose[i]
+        inside[n] = append(inside[n], i)
+        if it.under >= 0:
+            known = under[it.under]
+            if not has(known, n): under[it.under] = append(known, n)
+    loop n, all in inside:
+        own_things = loop i in all: collect LandThing{path: scene.things[i].path, said: none, now: scene.things[i].has, reach: most_reach(needs[i]), under: under[i]}
+        pieces[n] = LandPiece{..pieces[n], packed: pack(own_things)}
+    LandCut{pieces: pieces, by_square: by_square, levels: sorted(levels, order_of{less: (a: number, b: number) -> truth: a > b})}
+
+define square_name(level: number, i: number, k: number) -> text: "{level} {i} {k}"
+
+define whole_part(x: f32) -> number: to_whole(floor(x))
+
+define no_cut() -> LandCut: LandCut{pieces: [], by_square: {}, levels: []}
+
+define cut_of given own (t: Things<own>) -> LandCut:
+    if t.land.cut is "": return no_cut()
+    slot_get(t.land.cut, no_cut())
+
+# Puts a scene there of any size, or changes the one that stands there into it, and then `things_near` has only what matters
+# where somebody is. How far away a thing matters goes by how large it is, so a house is there from afar and the cup on
+# its table when one comes near. What the game has changed, moved, made or removed is kept when it goes, and is so when it comes.
+# no example: changes what it is given - proven by test_a_large_scene_comes_and_goes
+public define stand_in_pieces given own (edit t: Things<own>, scene: Scene<Has<own> >):
+    cut = cut_up(scene)
+    edit name: u32 = 0
+    loop p in cut.pieces: name = mark_of_bytes(p.packed, name)
+    was = t.land.cut
+    t.land.cut = "engine land {name}"
+    if was is not "" and was is not t.land.cut: slot_set(was, no_cut())
+    slot_set(t.land.cut, cut)
+    settle(edit t, scene)
+    t.land.near = {}
+    t.land.fresh = true
+
+# Lets things come and go as somebody walks: call it in each step, with where the eye is. No more than `most` things are made at a
+# time, the largest first, so it takes a millisecond at the most. The first time, and with `all` as after a leap to somewhere
+# else, everything comes at once.
+# no example: changes what it is given - proven by test_a_large_scene_comes_and_goes
+public define things_near given own (edit t: Things<own>, eye: Vec3, most: number = 300, all: truth = false):
+    if t.land.cut is "": return
+    if not all and not t.land.fresh and not t.land.waits and distance(eye, t.land.eye) < 2: return
+    cut = cut_of(t)
+    t.land.eye = eye
+    # The smallest go first, and are gone when what they stand under goes.
+    edit leaving: list of number = []
+    loop name, _paths in t.land.near:
+        n = to_whole(name as number)
+        if n >= length(cut.pieces) or how_far(cut.pieces[n], eye) > (32 << cut.pieces[n].level) * goes_at: leaving = append(leaving, n)
+    loop n in sorted(leaving, order_of{less: (a: number, b: number) -> truth: cut.pieces[a].level < cut.pieces[b].level}): leave_piece(edit t, cut, n)
+    see_wanderers(edit t, eye)
+    edit left = if all or t.land.fresh then 1000000000 else most
+    t.land.waits = false
+    loop n in coming(t, cut, eye):
+        if left <= 0:
+            t.land.waits = true
+            break
+        left -= come_piece(edit t, cut, n)
+    if t.land.fresh: only_what_belongs(edit t)
+    t.land.fresh = false
+
+# Whether something that matters here has not come yet.
+# no example: needs a large scene - proven by test_a_large_scene_comes_and_goes
+public define things_wait given own (t: Things<own>) -> truth: t.land.waits or t.land.fresh
+
+define how_far(p: LandPiece, eye: Vec3) -> f32:
+    wide = wide_at(p.level)
+    magnitude(vec3(past_edge(eye.x - p.i * wide, wide), past_edge(eye.y - p.low, p.top - p.low), past_edge(eye.z - p.k * wide, wide)))
+
+define past_edge(x: f32, wide: f32) -> f32: if x < 0 then 0 - x else if x > wide then x - wide else 0
+
+type Coming: n: number, far: f32
+
+# The pieces that are missing, the farthest seen first and of those the nearest.
+define coming given own (t: Things<own>, cut: LandCut, eye: Vec3) -> list of number:
+    edit out: list of number = []
+    loop level in cut.levels:
+        reach: f32 = 32 << level
+        wide = wide_at(level)
+        edit found: list of Coming = []
+        # Where there are fewer pieces than squares it is sooner to ask the pieces.
+        across = whole_part(2 * reach / wide) + 2
+        if across * across > length(cut.pieces):
+            loop n, p in cut.pieces:
+                if p.level is level: found = with_coming(found, t, p, n, eye, reach)
+        else:
+            loop k in whole_part((eye.z - reach) / wide) to whole_part((eye.z + reach) / wide):
+                loop i in whole_part((eye.x - reach) / wide) to whole_part((eye.x + reach) / wide):
+                    n = get_or(cut.by_square, square_name(level, i, k), -1)
+                    if n >= 0: found = with_coming(found, t, cut.pieces[n], n, eye, reach)
+        loop c in sorted(found, order_of{less: (a: Coming, b: Coming) -> truth: a.far < b.far}): out = append(out, c.n)
+    out
+
+define with_coming given own (found: list of Coming, t: Things<own>, p: LandPiece, n: number, eye: Vec3, reach: f32) -> list of Coming:
+    far = how_far(p, eye)
+    if far > reach or has(t.land.near, "{n}") then found else append(found, Coming{n: n, far: far})
+
+define things_in given own (cut: LandCut, n: number, _like: Things<own>) -> list of LandThing<own>:
+    choose cut.pieces[n].packed as result list of LandThing<own>:
+        ok(all) then all
+        error(why) then:
+            _ = stop_with("a piece of a scene could not be read: {why}")
+            []
+
+# As the scene has it, or as the game left it if the scene says the same as then.
+define as_left given own (t: Things<own>, it: LandThing<own>) -> LandThing<own>:
+    if has(t.land.kept, it.path):
+        left = t.land.kept[it.path]
+        if left.said is it.now: return LandThing{..it, said: some(it.now), now: left.now}
+    LandThing{..it, said: some(it.now)}
+
+define come_piece given own (edit t: Things<own>, cut: LandCut, n: number) -> number:
+    all = things_in(cut, n, t)
+    edit paths: list of text = []
+    loop it in all:
+        bring(edit t, as_left(t, it))
+        if is_here(t, it.path): paths = append(paths, it.path)
+    t.land.near["{n}"] = paths
+    length(all)
+
+define leave_piece given own (edit t: Things<own>, cut: LandCut, n: number):
+    edit leaves: list of Id = []
+    loop path in t.land.near["{n}"]:
+        if not has(t.named, path): continue
+        id = t.named[path]
+        if not exists(t.who, id):
+            # The game has removed it, straight from the world.
+            t.land.gone[path] = true
+            t.named = map_remove(t.named, path)
+            continue
+        if is_off(t, path): continue
+        choose strayed(t, id):
+            some(root) then:
+                wander(edit t, cut, root)
+                continue
+            none then _ = 0
+        now = has_now(t, id)
+        said = as_said(t, id)
+        if now is not said: t.land.kept[path] = LandKept{said: said, now: now}
+        else if has(t.land.kept, path): t.land.kept = map_remove(t.land.kept, path)
+        leaves = append(leaves, id)
+    loop id in leaves:
+        # Those the scene has under it went before it. What is left was put there by the game.
+        loop child in children(t.who, id):
+            if not has(leaves, child): wander(edit t, cut, child)
+    loop id in leaves: drop_thing(edit t, id)
+    t.land.near = map_remove(t.land.near, "{n}")
+
+# The highest of what a thing stands on, and itself, that the game has moved far away.
+define strayed given own (t: Things<own>, id: Id) -> maybe Id:
+    edit out: maybe Id = none
+    edit at = id
+    loop:
+        if part_or(t.loose, t.who, at, false):
+            now = has_now(t, at)
+            said = as_said(t, at)
+            above = parent_or(t.who, at, at)
+            on = if above is at then middle_of_all else place_in(t, above)
+            if distance(stands_in(on, moved_as(now)).at, stands_in(on, moved_as(said)).at) > strayed_from: out = some(at)
+        above = parent_or(t.who, at, at)
+        if above is at: break
+        at = above
+    out
+
+# It and all under it goes by where it is from now on. What is under it and not here is brought first.
+define wander given own (edit t: Things<own>, cut: LandCut, root: Id):
+    path = path_in(t, root)
+    edit all: list of Id = [root]
+    edit i = 0
+    loop:
+        if i >= length(all): break
+        loop n in part_or(t.land.of, t.who, all[i], somewhere).under:
+            if n < length(cut.pieces) and not has(t.land.near, "{n}"):
+                loop it in things_in(cut, n, t) where starts_with(it.path, "{path}."): bring(edit t, as_left(t, it))
+        all = all + children(t.who, all[i])
+        i += 1
+    above = parent_or(t.who, root, root)
+    if above is not root:
+        put(edit t.base, t.who, root, place_in(t, above))
+        let_go(edit t.who, root)
+    t.land.away[path] = Wanderer{at: place_in(t, root).at, reach: part_or(t.land.of, t.who, root, somewhere).reach, base: part_or(t.base, t.who, root, middle_of_all), here: true, things: []}
+
+define see_wanderers given own (edit t: Things<own>, eye: Vec3):
+    loop path, was in t.land.away:
+        if was.here:
+            if not is_here(t, path):
+                t.land.away = map_remove(t.land.away, path)
+                t.land.gone[path] = true
+                t.named = map_remove(t.named, path)
+                continue
+            id = t.named[path]
+            now = place_in(t, id).at
+            if distance(now, eye) > was.reach * goes_at:
+                t.land.away[path] = Wanderer{at: now, reach: was.reach, base: part_or(t.base, t.who, id, middle_of_all), here: false, things: with_all_under(t, id)}
+                drop_thing(edit t, id)
+            else if now is not was.at: t.land.away[path] = Wanderer{..was, at: now}
+        else if distance(was.at, eye) <= was.reach:
+            loop i, it in was.things: bring(edit t, it, if i is 0 then some(was.base) else none, true)
+            t.land.away[path] = Wanderer{..was, here: true, things: []}
+
+define with_all_under given own (t: Things<own>, id: Id) -> list of LandThing<own>:
+    of = part_or(t.land.of, t.who, id, somewhere)
+    edit out = [LandThing{path: path_in(t, id), said: if of.made then none else some(as_said(t, id)), now: has_now(t, id), reach: of.reach, under: of.under}]
+    loop child in children(t.who, id): out = out + with_all_under(t, child)
+    out
+
+# After a scene was changed: what the new pieces near here do not have, goes.
+define only_what_belongs given own (edit t: Things<own>):
+    edit belongs: table of truth = {}
+    loop _n, paths in t.land.near:
+        loop path in paths: belongs[path] = true
+    loop path, id in t.named:
+        if not has(belongs, path) and exists(t.who, id) and not is_made(t, id) and not is_off(t, path): drop_thing(edit t, id)
 
 # --- Letters in the world ---
 
@@ -746,8 +1266,8 @@ define codes_of(says: text) -> list of number:
 
 # --- Drawing what stands there ---
 
-# What decides how a thing is drawn, but not where.
-type Dressed: form: maybe Form, model: maybe text, words: maybe Lettering, paint: Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: truth
+# What decides how a thing is drawn, but not where. `plain` is 0 for what is round close by, and more for what is far away.
+type Dressed: form: maybe Form, model: maybe text, words: maybe Lettering, paint: Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: truth, plain: number
 
 # One piece of a thing: which mesh, in which list, and where it is in the thing itself.
 type Bit: list_no: number, kind: number, at: Vec3, size: Vec3
@@ -756,12 +1276,27 @@ type Coated: rough: f32, metal: f32, glow: f32, grain: f32
 
 # Things that are drawn the same way are one list on the card, however many forms they have: `still` are those the game has
 # not moved. `name` is what tells it from the others.
-type DrawnList: name: text, how: How, still: list of Copy, loose: list of Copy, still_there: Given, loose_there: Given
+type DrawnList: name: text, how: How, still: Rows, loose: Rows
+
+# The items of a list, each in a place of its own until it goes, so that what comes and goes changes little on the card. `whose` is a number
+# for each, 0 where there is `nobody`, `free` the places of those, of which the first `left` count, and `changed` what the
+# card has not been told.
+type Rows: items: list of Copy, whose: list of number, free: list of number, left: number, changed: list of number, there: Given
+
+# One item of a thing: in which list it is, its place there, or -1 for one that has none yet, and which bit it is of.
+type InRow: list_no: number, loose: truth, row: number, bit: number
+type Standing: slot: number, nth: number, to: InRow, item: Copy
+
+# What is drawn of the thing in one place of the world. `Drawn` is who it was and what stamp it had, and `Round` where it is and how
+# far from its middle it reaches, if it is round, and else 0.
+type Drawn: turn: u32, stamp: Mark
+type Round: at: Vec3, radius: f32, plain: f32
+type SlotDrawn: dressed: Dressed, bits: list of Bit, rows: list of InRow, shines: truth, sky: truth
 type How: in_coat, in_material, in_skin(Material), in_glass(Glass)
 
 # What the things of a scene need on the card. One for each game, made in `prepare`. `render` is the game's to set, as
 # its mist and mood.
-public type Shown: render: Render, materials: Materials, models: table of Mesh, letters: Font, carved: Font, look: Look, skin: Look, glass: Look, kinds: list of text, meshes: list of Mesh, model: maybe Mixed, lists: list of DrawnList, free: list of truth, cooks: truth, coats: list of Coated, coats_there: Given, dressed: list of Dressed, bits: list of list of Bit, seen: number, lamps: list of Lamp, beams: list of Beam, light: Daylight, told: number, boxes: list of ThingBox
+public type Shown: render: Render, materials: Materials, models: table of Mesh, letters: Font, carved: Font, look: Look, skin: Look, glass: Look, kinds: table of number, meshes: list of Mesh, model: maybe Mixed, lists: list of DrawnList, free: list of truth, cooks: truth, coats: list of Coated, coats_there: Given, drawn: list of Drawn, round: list of Round, asked_from: Vec3, slots: list of SlotDrawn, seen: u32, lamps: list of Lamp, beams: list of Beam, light: Daylight, told: number, boxes: list of ThingBox
 
 nobody = Copy{at: Vec3{x: 0, y: -1000, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0.001, y: 0.001, z: 0.001}, paint: Vec3{x: 0, y: 0, z: 0}}
 in_a_kind = 48
@@ -772,12 +1307,12 @@ no_coat = Material{rough: 0.85, metal: 0, glow: 0, grain: 0, fine: 6}
 public define new_shown(materials: list of Source = [], models: table of Mesh = {}, side: number = 1024, effort: Effort = by_device()) -> Shown:
     all = new_materials(side, append(materials, plain_white()))
     lists = [new_list("coat", in_coat), new_list("material", in_material)]
-    Shown{render: new_render(effort: effort), materials: all, models: models, letters: font_body(), carved: font_title(), look: own_look(shader_of(paint_coated)), skin: skin_look(), glass: glass_look(), kinds: [], meshes: [], model: none, lists: lists, free: [], cooks: true, coats: [], coats_there: keep_data([coat_of(none)]), dressed: [], bits: [], seen: -1, lamps: [], beams: [], light: day(12), told: -1, boxes: []}
+    Shown{render: new_render(effort: effort), materials: all, models: models, letters: font_body(), carved: font_title(), look: own_look(shader_of(paint_coated)), skin: skin_look(), glass: glass_look(), kinds: {}, meshes: [], model: none, lists: lists, free: [], cooks: true, coats: [], coats_there: keep_data([coat_of(none)]), drawn: [], round: [], asked_from: vec3(0, 0, 0), slots: [], seen: 0, lamps: [], beams: [], light: day(12), told: -1, boxes: []}
 
 define plain_white() -> Source: plain("white", vec3(1, 1, 1), 0.8)
 
 define new_list(name: text, how: How) -> DrawnList:
-    DrawnList{name: name, how: how, still: [], loose: [], still_there: keep_data([nobody]), loose_there: keep_data([nobody])}
+    DrawnList{name: name, how: how, still: no_rows(), loose: no_rows()}
 
 define coat_of(c: maybe Coat) -> Coated:
     choose c:
@@ -795,25 +1330,26 @@ define paint_coated(s: Surface, air: Air, coats: list of Coated, lamps: list of 
     k = Skin{colour: scale(paint, 1 + (slope.w - 0.5) * c.grain), facing: facing, rough: clamp(c.rough + (slope.w - 0.5) * c.grain * 0.4, 0.04, 1), metal: c.metal, glow: c.glow}
     finished(lit_worn(with_marks(just(k), s, air, lamps), s, air, lamps, near_shade, far_shade, lamp_shade, open, depths, before, before_air, blocks), s.place, air)
 
-define ball_form() -> Mesh:
-    m = lathe(loop k in 0 to 32: collect vec2(sin(k / 32 * 3.14159265), 0 - cos(k / 32 * 3.14159265)), 48)
+# What is round has fewer corners the farther away it is: 3,072 triangles, 320 and 96 for a ball. So far away, as many times
+# its own radius, it is less than half a pixel from the one before.
+round_until = [60, 240]
+
+define plain_at(far: f32, radius: f32) -> number:
+    count(round_until, (many: f32) -> truth: far > radius * many)
+
+define ball_form(plain: number) -> Mesh:
+    high = [32, 10, 6][plain]
+    m = lathe(loop k in 0 to high: collect vec2(sin(k / high * 3.14159265), 0 - cos(k / high * 3.14159265)), [48, 16, 8][plain])
     Mesh{..m, corners: loop c in m.corners: collect Corner{..c, facing: norm(c.at)}}
 
 # The mesh with a name, made the first time somebody asks for it.
 define kind_of(edit w: Shown, name: text, wears: text, make: function() -> Mesh) -> number:
     whole = "{name} {wears}"
-    loop i, k in w.kinds:
-        if k is whole: return i
+    if has(w.kinds, whole): return w.kinds[whole]
     made = make()
-    w.kinds = append(w.kinds, whole)
+    w.kinds[whole] = length(w.meshes)
     w.meshes = append(w.meshes, if wears is "" then made else covered(made, w.materials, wears))
-    choose w.model:
-        some(old) then:
-            forget(old.model.corners)
-            forget(old.model.faces)
-        none then _ = 0
-    w.model = none
-    length(w.kinds) - 1
+    length(w.meshes) - 1
 
 define list_for(edit w: Shown, name: text, how: How) -> number:
     loop i, l in w.lists:
@@ -840,7 +1376,10 @@ define bits_of(edit w: Shown, d: Dressed) -> list of Bit:
     choose d.form:
         some(f) then:
             made = form_of(f)
-            kind = kind_of(edit w, made.name, wears, () -> Mesh: mesh_of_form(f))
+            # All that a round form can be comes at once, or the model would be laid anew when one walks towards it.
+            loop plain in 0 to (if has(["ball", "tube"], made.name) then length(round_until) else 0):
+                _ = kind_of(edit w, "{made.name} {plain}", wears, () -> Mesh: mesh_of_form(f, plain))
+            kind = kind_of(edit w, "{made.name} {d.plain}", wears, () -> Mesh: mesh_of_form(f, d.plain))
             fills = made.fills
             out = append(out, Bit{list_no: l, kind: kind, at: vec3(0, 0, 0), size: made.size})
         none then _ = 0
@@ -883,20 +1422,29 @@ define form_of(f: Form) -> FormMade:
     choose f:
         ball(r) then FormMade{name: "ball", size: vec3(r, r, r), fills: vec3(2, 2, 2)}
         box(v) then FormMade{name: "box", size: v, fills: vec3(1, 1, 1)}
-        block(v) then FormMade{name: "block {v}", size: vec3(1, 1, 1), fills: v}
+        block(v) then:
+            near = about_so_large(v)
+            FormMade{name: "block {near}", size: vec3(v.x / near.x, v.y / near.y, v.z / near.z), fills: near}
         tube(v) then FormMade{name: "tube", size: vec3(v.x, v.y, v.x), fills: vec3(2, 1, 2)}
 
-define mesh_of_form(f: Form) -> Mesh:
+define mesh_of_form(f: Form, plain: number) -> Mesh:
     choose f:
-        ball(_r) then ball_form()
+        ball(_r) then ball_form(plain)
         box(_v) then box_mesh(vec3(1, 1, 1))
-        block(v) then stone_mesh(v, min(min(v.x, min(v.y, v.z)) * 0.12, 0.02))
-        tube(_v) then lathe([vec2(1, 0), vec2(1, 1)], 48)
+        block(v) then:
+            near = about_so_large(v)
+            stone_mesh(near, min(min(near.x, min(near.y, near.z)) * 0.12, 0.02))
+        tube(_v) then lathe([vec2(1, 0), vec2(1, 1)], [48, 24, 12][plain])
+
+# One mesh does for all blocks that are about as large, and stretched so little nobody sees it on their edges.
+define about_so_large(v: Vec3) -> Vec3: vec3(in_steps_of_size(v.x), in_steps_of_size(v.y), in_steps_of_size(v.z))
+
+define in_steps_of_size(x: f32) -> f32: pow(2, round(log2(max(x, 0.001)) * 5) / 5)
 
 define dressed_as given own (it: Has<own>) -> Dressed:
-    Dressed{form: it.form, model: it.model, words: it.words, paint: said(it.paint, vec3(1, 1, 1)), coat: it.coat, wears: it.wears, glass: it.glass, skin: said(it.skin, false)}
+    Dressed{form: it.form, model: it.model, words: it.words, paint: said(it.paint, vec3(1, 1, 1)), coat: it.coat, wears: it.wears, glass: it.glass, skin: said(it.skin, false), plain: 0}
 
-undressed = Dressed{form: none, model: none, words: none, paint: Vec3{x: 0, y: 0, z: 0}, coat: none, wears: none, glass: none, skin: false}
+undressed = Dressed{form: none, model: none, words: none, paint: Vec3{x: 0, y: 0, z: 0}, coat: none, wears: none, glass: none, skin: false, plain: 0}
 
 # The light that the scene says, and else that of noon.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
@@ -910,23 +1458,216 @@ public define sky_of given own (t: Things<own>) -> Daylight:
             none then _ = 0
     out
 
-type Standing: bit: Bit, item: Copy, loose: truth
+define no_rows() -> Rows: Rows{items: [], whose: [], free: [], left: 0, changed: [], there: Given{id: 0, shape: "list", bytes: 0, count: 0, width: 0, height: 0}}
 
-# Sorts all things into lists again. It is done only when something was changed, and only what is drawn another way than
-# before is dressed anew.
-define gather_things given own (edit w: Shown, t: Things<own>):
-    w.light = sky_of(t)
+define not_drawn() -> SlotDrawn: SlotDrawn{dressed: undressed, bits: [], rows: [], shines: false, sky: false}
+
+# So many coats that most of them must be ones a slider went by.
+many_coats = 600
+
+# Brings the lists up to what stands there now: only what has got another stamp is looked at, however much there is.
+define gather_things given own (edit w: Shown, t: Things<own>, eye: Vec3):
+    w.seen = t.changed
+    if length(w.coats) > many_coats and length(w.coats) > length(w.slots) // 2: draw_anew(edit w)
+    w.free = loop i, l in w.lists: collect i > 1 and l.still.left is length(l.still.items) and l.loose.left is length(l.loose.items)
+    coats_before = length(w.coats)
+    edit slots = w.slots
+    w.slots = []
+    edit all: list of Standing = []
+    edit lamps_too = false
+    edit sky_too = false
+    loop slot in 0 until max(length(t.who.turns), length(slots)):
+        alive: u32 = get_or(t.who.turns, slot, 0)
+        lives = alive % 2 is 1
+        if slot >= length(slots):
+            slots = append(slots, not_drawn())
+            w.drawn = append(w.drawn, Drawn{turn: 0, stamp: no_mark})
+            w.round = append(w.round, not_round)
+        its = Drawn{turn: if lives then alive else 0 as u32, stamp: if lives then t.stamps.items[slot] else no_mark}
+        had = w.drawn[slot]
+        if had is its: continue
+        w.drawn[slot] = its
+        was = slots[slot]
+        # Most often it has only gone somewhere, and then the rest is as it was.
+        if lives and had.turn is its.turn and had.stamp.of is its.stamp.of:
+            if was.shines: lamps_too = true
+            if length(was.rows) is 0: continue
+            spot = place_in(t, Id{slot: slot, turn: alive})
+            around = round_in(was.dressed.form, spot, eye)
+            if around.plain is was.dressed.plain:
+                w.round[slot] = around
+                loop i, r in was.rows:
+                    b = was.bits[r.bit]
+                    all = append(all, Standing{slot: slot, nth: i, to: r, item: placed_as(b, spot, row_paint(w, r))})
+                continue
+        w.round[slot] = not_round
+        edit now = SlotDrawn{..was, rows: [], shines: false, sky: false}
+        edit items: list of Copy = []
+        edit loose = false
+        if lives:
+            id = Id{slot: slot, turn: alive}
+            it = has_now(t, id)
+            now.sky = it.sky is not none
+            if not is_hidden(t, id):
+                now.shines = it.light is not none
+                spot = place_in(t, id)
+                around = round_in(it.form, spot, eye)
+                w.round[slot] = around
+                d = Dressed{..dressed_as(it), plain: to_whole(around.plain)}
+                if d is not was.dressed:
+                    now.dressed = d
+                    now.bits = bits_of(edit w, d)
+                if length(now.bits) > 0:
+                    loose = is_loose(t, id)
+                    in_first = now.bits[0].list_no is 0
+                    paint = if in_first then vec3(d.paint.x, d.paint.y, min(d.paint.z, 1.99) + 2 * coat_number(edit w, coat_of(d.coat))) else d.paint
+                    m = model_now(edit w)
+                    loop i, b in now.bits:
+                        loop c in as_kind(m, b.kind, placed_as(b, spot, paint)):
+                            items = append(items, c)
+                            now.rows = append(now.rows, InRow{list_no: b.list_no, loose: loose, row: -1, bit: i})
+        if now.shines or was.shines: lamps_too = true
+        if now.sky or was.sky: sky_too = true
+        # Where it lay before is where it lies, if it is as many items in the same lists.
+        same = length(was.rows) is length(now.rows) and all_same_lists(was.rows, now.rows)
+        if same: now.rows = loop i, r in now.rows: collect InRow{..r, row: was.rows[i].row}
+        else:
+            loop r in was.rows: all = append(all, Standing{slot: -1, nth: 0, to: r, item: nobody})
+        loop i, c in items: all = append(all, Standing{slot: slot, nth: i, to: now.rows[i], item: c})
+        slots[slot] = now
+    w.coats_there = if length(w.coats) is coats_before then w.coats_there else replace_data(w.coats_there, w.coats)
+    loop i in 0 until length(w.lists):
+        edit for_still: list of Standing = []
+        edit for_loose: list of Standing = []
+        loop s in all where s.to.list_no is i:
+            if s.to.loose: for_loose = append(for_loose, s)
+            else: for_still = append(for_still, s)
+        if length(for_still) + length(for_loose) is 0: continue
+        edit l = w.lists[i]
+        # Taken out, so that a list that is long is not copied to change one of its items.
+        w.lists[i] = new_list("", in_coat)
+        put_in_rows(edit l.still, for_still, w.drawn, edit slots)
+        put_in_rows(edit l.loose, for_loose, w.drawn, edit slots)
+        w.lists[i] = l
+    w.slots = slots
+    if lamps_too: gather_lamps(edit w, t)
+    if sky_too or length(w.coats) is 0: w.light = sky_of(t)
+
+no_mark = Mark{of: 0, spot_no: 0}
+not_round = Round{at: Vec3{x: 0, y: 0, z: 0}, radius: 0, plain: 0}
+
+define placed_as(b: Bit, spot: Where, paint: Vec3) -> Copy: Copy{at: add(spot.at, turn(spot.turned, times(b.at, spot.size))), turned: spot.turned, size: times(b.size, spot.size), paint: paint}
+
+define row_paint(w: Shown, r: InRow) -> Vec3: (if r.loose then w.lists[r.list_no].loose else w.lists[r.list_no].still).items[r.row].paint
+
+define round_in(form: maybe Form, spot: Where, eye: Vec3) -> Round:
+    choose form:
+        some(f) then:
+            radius = choose f:
+                ball(r) then r
+                tube(v) then v.x
+                _ then 0
+            wide = radius * max(spot.size.x, max(spot.size.y, spot.size.z))
+            if wide > 0: return Round{at: spot.at, radius: wide, plain: plain_at(distance(spot.at, eye), wide)}
+        none then _ = 0
+    not_round
+
+# When the eye has moved, what is round and has come nearer or gone farther away gets as many corners as it needs now.
+define ask_who_is_near(edit w: Shown, eye: Vec3) -> truth:
+    if distance(eye, w.asked_from) < 1: return false
+    w.asked_from = eye
+    edit any_new = false
+    loop i, r in w.round:
+        if r.radius <= 0: continue
+        if plain_at(distance(r.at, eye), r.radius) is not r.plain:
+            w.drawn[i] = Drawn{turn: 0, stamp: no_mark}
+            any_new = true
+    any_new
+
+define all_same_lists(a: list of InRow, b: list of InRow) -> truth:
+    loop i, x in a:
+        if x.list_no is not b[i].list_no or x.loose is not b[i].loose: return false
+    true
+
+# Forgets what was drawn, so that all of it is laid out again.
+define draw_anew(edit w: Shown):
+    w.coats = []
+    w.slots = []
+    w.drawn = []
+    w.round = []
+    w.lists = loop l in w.lists: collect DrawnList{..l, still: emptied(l.still), loose: emptied(l.loose)}
+
+define emptied(r: Rows) -> Rows: Rows{..no_rows(), there: r.there}
+
+define model_now(edit w: Shown) -> Mixed:
+    made = choose w.model:
+        some(m) then:
+            if length(m.starts) is length(w.meshes) + 1: return m
+            mixed_over(m, w.meshes, in_a_kind)
+        none then mixed(w.meshes, in_a_kind)
+    w.model = some(made)
+    made
+
+define put_in_rows(edit r: Rows, all: list of Standing, drawn: list of Drawn, edit slots: list of SlotDrawn):
+    if length(all) is 0: return
+    had = length(r.items)
+    # Those who go make room for those who come.
+    loop s in all where s.slot < 0:
+        r.items[s.to.row] = nobody
+        r.whose[s.to.row] = 0
+        r.changed = append(r.changed, s.to.row)
+        if r.left < length(r.free): r.free[r.left] = s.to.row
+        else: r.free = append(r.free, s.to.row)
+        r.left += 1
+    loop s in all where s.slot >= 0:
+        edit row = s.to.row
+        if row < 0:
+            if r.left is 0: more_rows(edit r)
+            r.left -= 1
+            row = r.free[r.left]
+            edit its = slots[s.slot]
+            its.rows[s.nth] = InRow{..s.to, row: row}
+            slots[s.slot] = its
+        r.items[row] = s.item
+        r.whose[row] = drawn[s.slot].turn * 4294967296 + s.slot * 4096 + s.nth + 1
+        r.changed = append(r.changed, row)
+    if length(r.items) is not had:
+        r.there = if r.there.id is 0 then keep_data(r.items) else replace_data(r.there, r.items)
+    else if length(r.changed) * 4 > length(r.items): write_data(r.there, 0, r.items)
+    else: write_runs(r)
+    r.changed = []
+
+# Twice as many while they are few, and else a fourth more, so that it is seldom done.
+define more_rows(edit r: Rows):
+    had = length(r.items)
+    more = if had is 0 then 1 else if had < 1024 then had else had // 4
+    r.free = []
+    loop i in 1 to more:
+        r.items = append(r.items, nobody)
+        r.whose = append(r.whose, 0)
+        r.free = append(r.free, had + more - i)
+    r.left = more
+
+# What lies close together is written in one go, with those between them.
+define write_runs(r: Rows):
+    rows = sorted(r.changed, order_of{less: (a: number, b: number) -> truth: a < b})
+    edit from = rows[0]
+    edit to = from
+    loop row in rows:
+        if row > to + 16:
+            write_data(r.there, from, part(r.items, from, to + 1))
+            from = row
+        to = row
+    write_data(r.there, from, part(r.items, from, to + 1))
+
+define gather_lamps given own (edit w: Shown, t: Things<own>):
     w.lamps = []
     w.beams = []
-    w.coats = []
-    w.free = loop i in 0 until length(w.lists): collect i > 1 and not any(w.bits, (made: list of Bit) -> truth: length(made) > 0 and made[0].list_no is i)
-    edit all: list of Standing = []
-    loop id in ids(t.who):
-        it = has_now(t, id)
-        if is_hidden(t, id): continue
-        spot = place_in(t, id)
-        choose it.light:
+    loop slot, it in w.slots where it.shines:
+        id = Id{slot: slot, turn: w.drawn[slot].turn}
+        choose has_now(t, id).light:
             some(s) then:
+                spot = place_in(t, id)
                 lamp = Lamp{at: spot.at, reach: s.reach, colour: s.colour}
                 choose s.panel:
                     some(v) then:
@@ -934,46 +1675,6 @@ define gather_things given own (edit w: Shown, t: Things<own>):
                     none then:
                         w.lamps = append(w.lamps, lamp)
             none then _ = 0
-        slot = to_whole(id.slot)
-        loop:
-            if length(w.dressed) > slot: break
-            w.dressed = append(w.dressed, undressed)
-            w.bits = append(w.bits, [])
-        d = dressed_as(it)
-        if d is not w.dressed[slot]:
-            w.dressed[slot] = d
-            made = bits_of(edit w, d)
-            w.bits[slot] = made
-        if length(w.bits[slot]) is 0: continue
-        in_first = w.bits[slot][0].list_no is 0
-        paint = if in_first then vec3(d.paint.x, d.paint.y, min(d.paint.z, 1.99) + 2 * coat_number(edit w, coat_of(d.coat))) else d.paint
-        moves = is_loose(t, id)
-        loop b in w.bits[slot]:
-            all = append(all, Standing{bit: b, item: Copy{at: add(spot.at, turn(spot.turned, times(b.at, spot.size))), turned: spot.turned, size: times(b.size, spot.size), paint: paint}, loose: moves})
-    if length(w.meshes) is 0: return
-    choose w.model:
-        some(_m) then _ = 0
-        none then:
-            w.model = some(mixed(w.meshes, in_a_kind))
-    w.coats_there = replace_data(w.coats_there, if length(w.coats) is 0 then [coat_of(none)] else w.coats)
-    choose w.model:
-        some(m) then:
-            loop i in 0 until length(w.lists):
-                edit l = w.lists[i]
-                still = items_in(m, all, i, false)
-                loose = items_in(m, all, i, true)
-                if still is not l.still: l.still_there = replace_data(l.still_there, if length(still) > 0 then still else [nobody])
-                if loose is not l.loose: l.loose_there = replace_data(l.loose_there, if length(loose) > 0 then loose else [nobody])
-                l.still = still
-                l.loose = loose
-                w.lists[i] = l
-        none then _ = 0
-
-define items_in(m: Mixed, all: list of Standing, list_no: number, loose: truth) -> list of Copy:
-    edit out: list of Copy = []
-    loop s in all where s.bit.list_no is list_no and s.loose is loose:
-        loop c in as_kind(m, s.bit.kind, s.item): out = append(out, c)
-    out
 
 define coat_number(edit w: Shown, c: Coated) -> number:
     loop i, o in w.coats:
@@ -996,9 +1697,8 @@ define is_loose given own (t: Things<own>, id: Id) -> truth:
 # no example: needs a graphics card - proven by examples/showcase
 public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, eye: Eye, also: list of Copies = [], bright: f32 = 1, lit: list of Lamp = []):
     tell_sights(edit w, t, eye)
-    if t.changed is not w.seen:
-        gather_things(edit w, t)
-        w.seen = t.changed
+    others = ask_who_is_near(edit w, eye.from)
+    if others or t.changed is not w.seen: gather_things(edit w, t, eye.from)
     # One material for each picture, so that there is something to see from the first.
     if w.cooks: w.cooks = load_material(edit w.materials)
     w.render.beams = w.beams
@@ -1007,8 +1707,9 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, e
     choose w.model:
         some(m) then:
             loop l in w.lists:
-                loop there in (if length(l.still) > 0 then [l.still_there] else []) + (if length(l.loose) > 0 then [l.loose_there] else []):
-                    c = copies(m.model, there, no_coat)
+                loop nth, rows in [l.still, l.loose]:
+                    if rows.left is length(rows.items): continue
+                    c = Copies{..copies(m.model, rows.there, no_coat), numbers: rows.whose, stays: nth is 0}
                     choose l.how:
                         in_coat then:
                             solid = append(solid, Copies{..c, look: some(w.look), more: {"coats": w.coats_there}})
@@ -1063,7 +1764,7 @@ define test_a_thing_stands_on_the_one_above_it():
             change_thing(edit t, cup, has_now(t, cup))
             require t.changed is was
             change_thing(edit t, cup, Has{..has_now(t, cup), at: some(vec3(0, 1, 0))})
-            require t.changed is was + 1 and distance(place_in(t, cup).at, vec3(1, 4, 0)) < 0.001 and is_loose(t, cup)
+            require t.changed is not was and distance(place_in(t, cup).at, vec3(1, 4, 0)) < 0.001 and is_loose(t, cup)
         none then:
             require false
     require length(things_where(t, (it: Has<EngineTestOwn>) -> truth: it.own is some(EngineTestOwn{speed: 3}))) is 1
@@ -1083,6 +1784,26 @@ define test_the_editor_is_told_where_things_are():
     require distance(all[0].at, vec3(1, 3, 0)) < 0.001 and distance(all[0].size, vec3(2, 2, 2)) < 0.001
     require distance(all[1].at, vec3(3, 2, 0)) < 0.001 and distance(all[1].size, vec3(0.4, 0.4, 0.4)) < 0.001
 
+define test_the_editor_sees_only_what_has_come():
+    town = engine_test_scene(engine_test_town())
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_in_pieces(edit t, town)
+    here = vec3(100, 2, 100)
+    things_near(edit t, here)
+    near = (loop b in boxes_of(t): collect b.path)
+    require has(near, "town.house205.table.cup") and not has(near, "town.house1200.table.cup")
+    # What is changed in the scene while it is not here is as it was changed when it comes.
+    edit things = town.things
+    loop i, it in things:
+        if it.path is "town.house1200.table.cup": things[i] = Thing{..it, has: Has{..it.has, paint: some(vec3(0.6, 0, 0))}}
+    stand_in_pieces(edit t, Scene{..town, things: things})
+    things_near(edit t, here)
+    choose thing_named(t, "town.house1200"):
+        some(house) then things_near(edit t, place_in(t, house).at, all: true)
+        none then:
+            require false
+    require paint_of(t, "town.house1200.table.cup") is 0.6 as f32
+
 define test_a_letter_has_its_holes():
     f = font_title()
     # What an o is filled with is not a part of it, and an i has two pieces.
@@ -1095,3 +1816,189 @@ define area_of(m: Mesh) -> f32:
     edit out: f32 = 0
     loop t in m.faces: out += cross(sub(m.corners[t.b].at, m.corners[t.a].at), sub(m.corners[t.c].at, m.corners[t.a].at)).z / 2
     out
+
+define engine_test_scene(lines: text) -> Scene<Has<EngineTestOwn> >:
+    choose lines as result Scene<Has<EngineTestOwn> >:
+        ok(scene) then scene
+        error(why) then:
+            require why is ""
+            Scene{things: []}
+
+define paint_of(t: Things<EngineTestOwn>, path: text) -> f32:
+    choose thing_named(t, path):
+        some(id) then said(has_now(t, id).paint, vec3(-1, 0, 0)).x
+        none then -2
+
+define spot_of(t: Things<EngineTestOwn>, path: text) -> Vec3:
+    choose thing_named(t, path):
+        some(id) then place_in(t, id).at
+        none then vec3(-9999, 0, 0)
+
+define painted(edit t: Things<EngineTestOwn>, path: text, x: f32):
+    choose thing_named(t, path):
+        some(id) then change_thing(edit t, id, Has{..has_now(t, id), paint: some(vec3(x, 0, 0))})
+        none then:
+            require path is ""
+
+define put_at(edit t: Things<EngineTestOwn>, path: text, at: Vec3):
+    choose thing_named(t, path):
+        some(id) then change_thing(edit t, id, Has{..has_now(t, id), at: some(at)})
+        none then:
+            require path is ""
+
+define taken_away(edit t: Things<EngineTestOwn>, path: text):
+    choose thing_named(t, path):
+        some(id) then remove_thing(edit t, id)
+        none then:
+            require path is ""
+
+define test_a_scene_is_changed_while_it_stands():
+    lines = "template lamp:\n    paint = (0.1, 0, 0)\n    thing bulb:\n        paint = (0.2, 0, 0)\nthing hall:\n    lamp a\n    lamp b\nthing yard:\n    paint = (0.5, 0, 0)\n"
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, engine_test_scene(lines))
+    a = thing_named(t, "hall.a")
+    require population(t.who) is 6 and paint_of(t, "hall.a.bulb") is 0.2 as f32
+    painted(edit t, "hall.a", 0.7)
+    painted(edit t, "yard", 0.8)
+    taken_away(edit t, "hall.b")
+    require population(t.who) is 4
+    stand_things(edit t, engine_test_scene(replace(lines, "0.5", "0.6") + "lamp c\n"))
+    # What the game has changed stands, but for what is new in the scene, and what it took away stays away.
+    require thing_named(t, "hall.a") is a and paint_of(t, "hall.a") is 0.7 as f32 and paint_of(t, "yard") is 0.6 as f32
+    require paint_of(t, "hall.b.bulb") is -2 and paint_of(t, "c.bulb") is 0.2 as f32 and population(t.who) is 6
+    stand_things(edit t, engine_test_scene("thing yard"))
+    require population(t.who) is 1 and paint_of(t, "yard") is -1
+
+define test_what_the_game_makes_and_takes():
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, engine_test_scene("thing cart:\n    at = (5, 0, 0)\n"))
+    _ = add_thing(edit t, "cart.sack", Has{..nothing_had(), at: some(vec3(0, 1, 0))})
+    require spot_of(t, "cart.sack") is vec3(5, 1, 0)
+    stand_things(edit t, engine_test_scene("thing cart:\n    at = (6, 0, 0)\n"))
+    require spot_of(t, "cart.sack") is vec3(6, 1, 0)
+    taken_away(edit t, "cart.sack")
+    require thing_named(t, "cart.sack") is none
+
+# Forty by forty houses 20 metres apart, each with a table and a cup on that.
+define engine_test_town() -> text:
+    edit out = ["thing air:\n    sky.hour = 9\nthing town:\n"]
+    loop i in 0 until 1600:
+        out = append(out, "    thing house{i}:\n        at = ({i % 40 * 20}, 0, {i // 40 * 20})\n        form = box((8, 5, 8))\n        thing table:\n            at = (1, 0, 0)\n            form = box((1, 1, 1))\n            thing cup:\n                at = (0, 1, 0)\n                form = ball(0.05)\n")
+    join(out, "")
+
+define walk_to(edit t: Things<EngineTestOwn>, from: Vec3, to: Vec3):
+    steps = to_whole(distance(from, to) / 4)
+    loop i in 1 to steps: things_near(edit t, mix(from, to, i / steps))
+    loop _i in 0 until 40: things_near(edit t, to)
+
+define test_a_large_scene_comes_and_goes():
+    town = engine_test_scene(engine_test_town())
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_in_pieces(edit t, town)
+    require things_wait(t)
+    here = vec3(100, 2, 100)
+    far = vec3(780, 2, 780)
+    things_near(edit t, here)
+    first = population(t.who)
+    # The house near by with its cup, a far house without, and no more than what matters.
+    require not things_wait(t) and spot_of(t, "town.house205.table.cup") is vec3(101, 1, 100)
+    require thing_named(t, "town.house1200") is not none and thing_named(t, "town.house1200.table.cup") is none and thing_named(t, "air") is not none
+    require first < length(town.things) * 0.8
+    painted(edit t, "town.house205.table.cup", 0.3)
+    taken_away(edit t, "town.house205.table.cup")
+    painted(edit t, "town.house206.table.cup", 0.4)
+    _ = add_thing(edit t, "town.house206.table.plate", Has{..nothing_had(), form: some(ball(0.05))})
+    # A table with its cup is carried along.
+    put_at(edit t, "town.house204.table", vec3(690, 0, 680))
+    walk_to(edit t, here, far)
+    require thing_named(t, "town.house206.table.cup") is none and thing_named(t, "town.house206.table.plate") is none
+    require spot_of(t, "town.house204.table.cup") is vec3(770, 1, 780)
+    kept = t
+    outside = vec3(2000, 2, 2000)
+    walk_to(edit t, far, outside)
+    require thing_named(t, "town.house204.table.cup") is none and population(t.who) < 1700
+    walk_to(edit t, outside, here)
+    require thing_named(t, "town.house205.table") is not none and thing_named(t, "town.house205.table.cup") is none
+    require paint_of(t, "town.house206.table.cup") is 0.4 as f32 and spot_of(t, "town.house206.table.plate") is vec3(121, 0, 100)
+    # A cup is gone, a plate has come, a table with its cup is far away, and the rest is as it was.
+    require thing_named(t, "town.house204.table") is none and thing_named(t, "town.house204") is not none and population(t.who) >= first - 2 and population(t.who) < first * 1.3
+    # The scene is changed: what the game has not touched follows, and what it moved is still where it was put.
+    edit again = kept
+    stand_in_pieces(edit again, engine_test_scene(replace(engine_test_town(), "ball(0.05)", "ball(0.04)")))
+    things_near(edit again, far)
+    require spot_of(again, "town.house204.table.cup") is vec3(770, 1, 780)
+    choose thing_named(again, "town.house1599.table.cup"):
+        some(id) then:
+            require has_now(again, id).form is some(ball(0.04))
+        none then:
+            require false
+
+define test_a_large_scene_is_kept_with_only_what_is_near():
+    edit t: Things<EngineTestOwn> = new_things()
+    town = engine_test_scene(engine_test_town())
+    stand_in_pieces(edit t, town)
+    things_near(edit t, vec3(100, 2, 100))
+    painted(edit t, "town.house206.table.cup", 0.4)
+    walk_to(edit t, vec3(100, 2, 100), vec3(700, 2, 700))
+    fresh: Things<EngineTestOwn> = new_things()
+    require bytes_count(saved_bytes(t)) < 2000000
+    choose from_saved(saved_bytes(t), fresh, []):
+        ok(back) then:
+            edit b = back
+            stand_in_pieces(edit b, town)
+            things_near(edit b, vec3(100, 2, 100), all: true)
+            require paint_of(b, "town.house206.table.cup") is 0.4 as f32
+        error(why) then:
+            require why is ""
+
+define test_the_same_ways_give_the_same_marks():
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, engine_test_scene("thing cart:\n    thing sack:\n        paint = (0, 0, 0)\n"))
+    before = t.changed
+    edit a = t
+    edit b = t
+    put_at(edit a, "cart", vec3(1, 0, 0))
+    put_at(edit b, "cart", vec3(2, 0, 0))
+    require a.changed is not b.changed and a.changed is not before
+    edit c = t
+    put_at(edit c, "cart", vec3(1, 0, 0))
+    require c.changed is a.changed
+    # What stands on it has another place, so it is to be drawn again too.
+    choose thing_named(a, "cart.sack"):
+        some(id) then:
+            require stamp_of(a, id) is not stamp_of(t, id) and stamp_of(a, id).spot_no is not 0
+        none then:
+            require false
+
+define test_what_is_moved_is_as_what_is_changed():
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, engine_test_scene("thing cart:\n    turned = 0.25\n    thing sack:\n        at = (0, 0, 2)\n        paint = (0.5, 0, 0)\n"))
+    edit by_change = t
+    put_at(edit by_change, "cart", vec3(5, 0, 0))
+    edit by_move = t
+    cart = t.named["cart"]
+    sack = t.named["cart.sack"]
+    move_thing(edit by_move, cart, vec3(5, 0, 0))
+    require has_now(by_move, cart) is has_now(by_change, cart)
+    require as_said(by_move, cart) is has_now(t, cart)
+    require place_in(by_move, sack) is place_in(by_change, sack) and place_in(by_move, sack).at.x > 5
+    # What stands on it is to be drawn again, but does not look different the second time.
+    before = by_move
+    move_thing(edit by_move, cart, vec3(6, 0, 0), some(0))
+    require stamp_of(by_move, sack).spot_no is not stamp_of(before, sack).spot_no and stamp_of(by_move, sack).of is stamp_of(before, sack).of
+    require has_now(by_move, cart).turned is some(0) and distance(place_in(by_move, sack).at, vec3(6, 0, 2)) < 0.001
+    was = by_move.changed
+    move_thing(edit by_move, cart, vec3(6, 0, 0))
+    require by_move.changed is was
+    require length(things_where(by_move, (it: Has<EngineTestOwn>) -> truth: it.at is some(vec3(6, 0, 0)))) is 1
+
+define test_what_is_round_gets_fewer_corners_far_away():
+    require plain_at(5, 0.1) is 0 and plain_at(10, 0.1) is 1 and plain_at(30, 0.1) is 2
+
+define test_rows_keep_their_places():
+    edit r = no_rows()
+    loop i in 0 until 5:
+        if r.left is 0: more_rows(edit r)
+        r.left -= 1
+        require r.free[r.left] is i
+    require length(r.items) is 8 and r.left is 3

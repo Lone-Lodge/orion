@@ -102,14 +102,39 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `glass` `skin` | what one sees through, and what light goes into |
 | `light` `sky` | what shines, all round or as a `panel`, and the sky, once in a scene |
 | `hidden` | not drawn, nor what stands under it |
+| `seen_to` | how many metres away it and what is under it matter, for a scene in pieces |
 
-`has_now` and `change_thing` read and change a thing while the game runs, `thing_named` finds one by its path, `things_where`
-those that something is true of, and `place_in` says where one is in the room.
+| while the game runs | |
+|---|---|
+| `thing_named` `path_in` `things_where` | finds one by its path, says the path of one, finds those that something is true of |
+| `has_now` `change_thing` | reads what a thing has, and gives it something else |
+| `move_thing` | another place and turn, the quick way: for what moves in every step |
+| `add_thing` `remove_thing` | makes one that the scene does not have, and takes one away with all under it |
+| `place_in` | where one is in the world |
 
+Only what has changed since the picture before is worked out and sent to the card, so ten thousand things that
+stand still cost next to nothing. What is alike is one drawing, however many there are.
+
+### A scene of any size
+
+`stand_in_pieces(edit room, scene)` in place of `stand_things`, and `things_near(edit room, eye)` in each step. The
+scene is divided into squares by itself, small things in small squares and large ones in large. What one could see
+from where one is comes before it would be seen, some hundred things in each step, and the rest is not there.
+
+- **What the game has changed is kept** when a thing goes, and is there when it comes again: a door that was opened, a box
+  that was removed. What has been moved far goes by where it is now.
+- **A saved game** holds what is near and what has been changed, not the scene.
+- **How far away a thing matters** is worked out from its size, its lamp and its letters. Say `seen_to` for a `model`, whose
+  size is not known, or it is there from a kilometre away, and for what only matters inside a house.
+- **What the game knows of a thing belongs in `own`.** A `Column` of your own on `room.who` forgets it when the thing goes.
+- `things_near(edit room, eye, all: true)` brings all of it at once, for a start or a jump, and `things_wait` says
+  whether something is still on its way.
+
+- **Balls and tubes have fewer corners far away**, by themselves. A `model` has as many as it was given.
 - **Small things that shine strongly give blotches** in the light that bounces. Let a wide thing glow a little, and a
   `light` do the rest.
 - **What stands a little out from a wall gets a dark edge behind it.** Set it against the wall.
-- Not there yet: smooth movement between two steps, models from files, and rooms that load as one comes near.
+- Not there yet: smooth movement between two steps, models from files, and a scene read from its file piece by piece: all of it lies in the program.
 
 ## Watch out for
 
