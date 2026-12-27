@@ -344,12 +344,15 @@ define pass_by(edit r: SaveReader, id: number, deep: number):
         n = next_length(edit r)
         item = t.parts[0]
         size = r.shape.types[item].size
-        if t.kind is save_list and size > 0 and r.shape.types[item].kind is save_number:
-            if n > (bytes_count(r.bytes) - r.at) // size: r.lost = true
-            else: r.at += n * size
-            return
-        if n > 1000000:
-            r.lost = true
+        # A variable value has at least a length or choice tag. Each table
+        # key adds a length. Only zero-width lists need a separate work cap.
+        width = (if size < 0 then 4 else size) + (if t.kind is save_table then 4 else 0)
+        if width is 0:
+            if n > 1000000: r.lost = true
+        else if n > (bytes_count(r.bytes) - r.at) // width: r.lost = true
+        if r.lost: return
+        if t.kind is save_list and size > 0 and (r.shape.types[item].kind is save_number or r.shape.types[item].kind is save_fraction):
+            r.at += n * size
             return
         loop _i in 0 until n:
             if r.lost: return
@@ -757,3 +760,29 @@ define test_a_rehashed_invalid_truth_is_refused():
             require false
         error(why) then
             require why is "this saved game has been cut or changed"
+
+define test_large_flag_lists_still_load():
+    fresh: list of truth = []
+    loop n in [1000000, 1000001]:
+        flags = loop i in 0 until n: collect i is 0
+        before = saved_bytes(flags)
+        choose from_saved(before, fresh, []):
+            error(_why) then
+                require false
+            ok(restored) then
+                require length(restored) is n and restored[0] and not restored[n - 1]
+                require saved_bytes(restored) is before
+
+define test_bad_flag_lists_with_valid_checksums_are_refused():
+    fresh: list of truth = []
+    shape = __shape(fresh)
+    loop count in [0, 1, 2, 4294967295]:
+        _ = save_begin(shape)
+        _ = save_number_put(count, 4)
+        _ = save_number_put(if count is 1 then 2 else 1, 1)
+        packed = save_end()
+        choose from_saved(save_mark + "{bytes_count(shape)}\n" + shape + packed, fresh, []):
+            ok(_v) then
+                require false
+            error(why) then
+                require why is "this saved game has been cut or changed"
