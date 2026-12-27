@@ -50,12 +50,15 @@ harbour.mole: wall.height = 5
 | see it | `picture [name]` |
 | turn and compare | `dials` `dial <name> <value>` `compare <name>` `compared`, see [`dial`](../dial/README.md) |
 | what takes time | `record on` `recorded` `level <layer> <level>`, see [`log`](../log/README.md) |
-| time | `pause` `go` `step [n]` `back [n]` |
+| time | `pause` `go` `play` `stop` `step [n]` `back [n]` |
 
 - **Nothing wrong gets in.** A change is checked against the types before it is written. If
   it does not read, the answer says why, and the file is as it was.
 - **A change can be undone**, `orbit ask undo`, a hundred of them, but not over what somebody
   has written in the file since.
+- **`stop` goes back to where `play` was said**, or to the beginning. Pause and `play` again is still the same play.
+- **`eye hall.lamp`** looks at a thing with an eye of one's own, and `eye game` gives the game's back. It is the
+  [`editor`](../editor) that answers, so a game on [`engine`](../engine) has it.
 - **Time goes back** since a game is a value: `back 60` is how it was 60 steps ago. The file
   stays as it is now, so change a wall, go back, and see what would have happened.
 - **An AI can see the game.** `orbit ask picture before` answers `build/pictures/before.png`,
