@@ -47,6 +47,7 @@ harbour.mole: wall.height = 5
 |---|---|
 | look | `state` `things [path]` `see <path>` `help` |
 | change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` `undo` |
+| go through what has changed | `changes` `agree [path [field]]` `put_back <path> [field]` `before on` |
 | see it | `picture [name]` |
 | turn and compare | `dials` `dial <name> <value>` `compare <name>` `compared`, see [`dial`](../dial/README.md) |
 | what takes time | `record on` `recorded` `level <layer> <level>`, see [`log`](../log/README.md) |
@@ -56,6 +57,9 @@ harbour.mole: wall.height = 5
   it does not read, the answer says why, and the file is as it was.
 - **A change can be undone**, `orbit ask undo`, a hundred of them, but not over what somebody
   has written in the file since.
+- **`changes` lists what is another** than when the program began, with who did it. `agree` takes a change off the list,
+  `put_back` puts the scene back there and leaves the others. `before on` shows the game without them, so an AI takes a
+  picture before and one after: `before on`, `picture before`, `before off`, `picture after`.
 - **`stop` goes back to where `play` was said**, or to the beginning. Pause and `play` again is still the same play.
 - **`eye hall.lamp`** looks at a thing with an eye of one's own, and `eye game` gives the game's back. It is the
   [`editor`](../editor) that answers, so a game on [`engine`](../engine) has it.
@@ -86,6 +90,7 @@ can ask, and web pages that try are hung up on.
 |---|---|
 | in the loop | `open_bridge` `meet` `usual_port` |
 | to the file | `save_thing` `change_thing` `add_thing` `add_written` `remove_thing` `undo_change` |
+| what has changed | `changes_of` `SceneChange` `agree_to` `agree_to_all` `put_back` `show_before` |
 | what a thing has | `values_of` |
 | what can be added | `templates_of` `can_stand` |
 | questions | `asked` `answer` `ask_game` `last_answer` `ask_bridge` |
