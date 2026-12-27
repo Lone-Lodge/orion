@@ -5,7 +5,8 @@
 - [ ] Adapt doors, windows, arches, supports and decorations to all neighbours.
 - [ ] Fences, stairs, rails, chimneys and balconies.
 - [ ] Material and style choices.
-- [ ] Sculpt terrain and cliffs, place water, refine paths and cobbles.
+- [x] Raise and lower terrain, sample slopes for construction and expose a fixed shoreline.
+- [ ] Adjustable water, continuous cliff paths, bridges and smoother retaining walls.
 - [ ] Vegetation brushes, ivy and wildlife.
 - [ ] Dynamic daylight, night, fog, seasons and original sound.
 - [ ] Contextual handles, wall point editing, multiselect and snapping.

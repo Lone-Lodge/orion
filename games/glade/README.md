@@ -6,7 +6,7 @@ For Windows web play, extract the ZIP, open a terminal beside index.html and run
 Open http://127.0.0.1:8000 in Chrome or Edge with WebGPU and graphics acceleration.
 Use the same browser profile, host and port to keep local saves.
 
-* Right-drag to orbit, wheel to zoom, View to reset. Aim at ground level.
+* Right-drag to orbit, wheel to zoom, View to reset. Aim at the ground surface.
 * Castle opens the editable academy. Glade loads the small wall and path. Both are undoable.
 * Tower (4) places a spire at the start of a drag. Drag farther for a taller tower.
 * Hall (5) joins the drag endpoints with a pitched roof. Drag at least two world units.
@@ -15,7 +15,7 @@ Use the same browser profile, host and port to keep local saves.
   Gold marks preview your stroke. Release commits it once. Escape cancels.
   Grazes, short overlaps and crossings too near an end or another arch leave the masonry intact.
 * Save writes one garden. Load replaces the current garden and resets undo history.
-  Saves store stroke kinds, control points, seeds and building dimensions and angles. Trees stay fixed. Erase buildings by their ground footprint.
+  Saves store terrain heights, stroke kinds, control points, seeds and building dimensions and angles. Trees stay fixed. Erase buildings by their ground footprint.
 
 Run `orbit run check.or` for geometry, history and save checks.
 Build the web ZIP with `orbit package bramblewick.or web`.
@@ -41,5 +41,18 @@ Release commits one move. Escape cancels a drag. Each key press is a separate ed
 Load reads earlier Academy saves. Missing dimensions use the original stroke defaults.
 Save writes the new dimensions in the same slot. Undo history lasts until Load or exit.
 Matching collinear halls share a roof and facade. Overlapping buildings suppress covered decoration. Intersecting roof surfaces still
-overlap and the ground-plane wall and path tools still use erase and redraw.
-Load keeps the current camera. Use View to frame the academy again.
+overlap and the wall and path tools still use erase and redraw.
+View restores the wide headland camera.
+
+### The headland
+
+Castle opens the terraced headland. Glade and Clear start flat. Pick Raise (7) or
+Lower (8), then drag over land or water. The ring follows the ground and the dots
+show the sweep. Release to apply one stroke. Escape cancels. Cycle Fine, Medium
+and Wide with the size button or 9. Repeat a stroke to build higher or dig deeper.
+
+The editable area is 30 × 30 metres. The 49 × 49 height grid spans −2 to 7 metres.
+Sea level stays at −0.4. Lower land to flood it, or raise the bed to reclaim it.
+Buildings stay level on foundations. Paths and walls follow local samples.
+Steep changes can leave steps in paths. Older saves load flat. Load resets the
+camera to the wide view for saved terrain.

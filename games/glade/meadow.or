@@ -1,10 +1,11 @@
+use heights
 use rules
 use town
 use math
 use shape
 
 public type Stroke: width: f32, high: f32, rise: f32, twist: f32, kind: text, points: list of Vec3, seed: number
-public type Garden: marks: list of Stroke, seed: number
+public type Garden: field: list of f32, marks: list of Stroke, seed: number
 public type Journal: now: Garden, past: list of Garden, future: list of Garden
 public type Gate: along: f32, radius: f32
 
@@ -15,7 +16,7 @@ public define journal(g: Garden) -> Journal: Journal{now: g, past: [], future: [
 public define start_plot() -> Garden:
     wall = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: "wall", points: [point(-6, -1.5), point(-3, 0.5), point(0, 0.1), point(3, -0.65), point(6, 0.4)], seed: 22}
     path = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: "road", points: [point(-3.4, 8), point(-2, 4), point(0, 0), point(1, -3), point(4, -8)], seed: 47}
-    Garden{marks: [wall, path], seed: 93}
+    Garden{field: [],marks: [wall, path], seed: 93}
 
 # Draw a village uses the same town lines for building and picking.
 define town_line(id: number, m: Stroke) -> Line:
@@ -49,12 +50,12 @@ public define lay(j: Journal, kind: text, points: list of Vec3) -> Journal:
     if kind is "tower":
         end = points[length(points)-1]
         tower = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: kind, points: [points[0],end], seed: j.now.seed}
-        return record_edit(j, Garden{marks: append(j.now.marks, tower), seed: j.now.seed + 1})
+        return record_edit(j, Garden{..j.now,marks: append(j.now.marks, tower), seed: j.now.seed + 1})
     if length(points) < 2: return j
     if kind is "hall" and distance(points[0],points[length(points)-1]) < 2: return j
     m = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: kind, points: if kind is "hall" then [points[0],points[length(points)-1]] else points, seed: j.now.seed}
     if spline_length(curve(m)) < 0.55: return j
-    record_edit(j, Garden{marks: append(j.now.marks, m), seed: j.now.seed + 1})
+    record_edit(j, Garden{..j.now,marks: append(j.now.marks, m), seed: j.now.seed + 1})
 
 public define remove_near(j: Journal, p: Vec3) -> Journal:
     lines = loop i, m in j.now.marks where m.kind is not "tower": town_line(i,m)
@@ -76,7 +77,7 @@ public define forward_edit(j: Journal) -> Journal:
     Journal{now: j.future[n-1], past: append(j.past, j.now), future: part(j.future, 0, n-1)}
 
 public define academy() -> Garden:
-    edit j = journal(Garden{marks: [],seed: 201})
+    edit j = journal(Garden{field: [],marks: [],seed: 201})
     j = lay(j,"wall",[point(-6,-3),point(-6,1),point(-5,4)])
     j = lay(j,"wall",[point(-5,4),point(-1,4.45),point(5,3.5)])
     j = lay(j,"wall",[point(5,3.5),point(6,0),point(6,-4)])
@@ -123,12 +124,13 @@ public define buried(g: Garden, self_id: number, p: Vec3) -> truth:
     false
 
 public define pick(g: Garden, origin: Vec3, ray: Vec3) -> number:
-    loop step_no in 0 until 400:
+    levels = loop m in g.marks: if building(m) then base_height(g,m) else 0
+    loop step_no in 0 until 550:
         p = add(origin,scale(ray,step_no*0.12))
-        if p.y<0: break
+        if p.y<altitude(g.field,p): break
         loop i,m in g.marks:
-            if building(m):
-                f = max(0,(p.y-eaves(m))/pitch_height(m))
+            if building(m) and p.y>=levels[i]:
+                f = max(0,(p.y-levels[i]-eaves(m))/pitch_height(m))
                 if f<=1 and inset(m,p)>=f*breadth(m)/2: return i
     -1
 
@@ -190,3 +192,32 @@ public define fitted(g: Garden) -> Garden:
                 out = remain
         out = append(out,m)
     Garden{..g,marks: out}
+
+public define sculpt(j: Journal, points: list of Vec3, radius: f32, amount: f32) -> Journal:
+    field = painted(j.now.field,points,radius,amount)
+    if field is j.now.field: return j
+    record_edit(j,Garden{..j.now,field: field})
+
+public define citadel() -> Garden:
+    base = academy()
+    coast = Garden{..base,field: headland()}
+    j = lay(journal(coast),"wall",[point(5,3.5),point(7.2,3.8),point(8.2,0),point(7.7,-4.8),point(5.8,-5.9)])
+    k = lay(j,"tower",[point(7.6,-0.6),point(8,-0.6)])
+    lay(k,"road",[point(-2,8),point(-2.4,9),point(-1.6,11.5)]).now
+
+# Level the whole footprint at its highest sampled ground, including the rim.
+public define base_height(g: Garden,m: Stroke) -> f32:
+    if length(g.field) is 0: return 0
+    mid = pivot(m)
+    edit top = altitude(g.field,mid)
+    if m.kind is "tower":
+        loop i in 0 until 16:
+            a = round_at(i/16)
+            top = max(top,altitude(g.field,add(mid,scale(point(a.x,a.y),breadth(m)/2))))
+    else:
+        d = sub(m.points[1],m.points[0])
+        side = cross(norm(d),vec3(0,1,0))
+        loop i in 0 until 17:
+            loop k in [-1,0,1]:
+                top = max(top,altitude(g.field,add(add(m.points[0],scale(d,i/16)),scale(side,k*breadth(m)/2))))
+    top
