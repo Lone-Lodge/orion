@@ -122,6 +122,16 @@ printf 'public define bark() -> number: 1\n' > "$work/sound.or"
 ( cd "$work" && "$ORBIT" run game.or 2>&1 | grep -q 'sound.or:1:0 - `sound` is an orb as well' ) || { echo "  FAIL  a file with an orb's name is not told of"; fail=$((fail + 1)); }
 rm -rf "$work"
 
+# What `orbit new` makes can be built as it is, and without saying which file.
+work=$(mktemp -d)
+for kind in "" 3d 2d; do
+    game="game$kind"
+    ( cd "$work" && "$ORBIT" new "$game" $kind && cd "$game" && "$ORBIT" build && "$ORBIT" web --quick && [ -f "$game.wasm" ] ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game (${kind:-empty}) is not built"; cat "$work/said.txt"; fail=$((fail + 1)); }
+done
+if ( cd "$work" && "$ORBIT" new game 3d > /dev/null 2>&1 ); then echo "  FAIL  a new game was laid over another"; fail=$((fail + 1)); fi
+if ( cd "$work" && "$ORBIT" new other 4d > /dev/null 2>&1 ) || [ -d "$work/other" ]; then echo "  FAIL  a game began from what is not there"; fail=$((fail + 1)); fi
+rm -rf "$work"
+
 # A test that answers `false` has failed.
 work=$(mktemp -d)
 printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
