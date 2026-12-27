@@ -40,7 +40,8 @@ _ = rebuild(edit town, lines, ground, town_rules)
 
 The lower one gets a terrace for a roof, with a rail wherever one could fall, and the upper one a door out to it. A
 stair goes down to the ground the shortest way that is free, past no door and no wall. Where the upper one hangs out there
-are posts under it, and a road goes between them. Those drawn first are the lowest. What stands
+are posts under it, and a road goes between them. One that
+covers all of the lower has no terrace to step out on, and gets a balcony where there is room. Those drawn first are the lowest. What stands
 on what is told by [`pile`](../../orbs/pile). `town_riders` are those to be moved along with one.
 
 ## Your own on top
