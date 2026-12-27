@@ -24,6 +24,8 @@ loop hit in weather_on(edit g.sky, edit g.land, tree_tops, 0.6, 1 / 30):
   grass that is left. Water runs to the lowest place beside it and stands in hollows. Sun and
   wind dry it. Snow melts and leaves the ground wet, and what has burnt grows again. `lush` is how green the grass is: it
   goes yellow in a drought, first where it is dry already, and last by a lake and under a tree.
+- **It may be built on while it rains.** `reshape_land(edit land, low, top, high)` raises or digs between two places, and the
+  snow and the water that lie there stay and run the new way. Roofs that move are said again after `open_land`.
 - **It acts on what the game does.** `slowed_at` is how heavy the going is, `takes_fire` how
   willingly something burns there, `rain_at` how hard it rains, and nothing under a roof.
 - **Lightning takes what is tallest.** `strike_place` says where it goes, so a tree beside
@@ -35,7 +37,7 @@ loop hit in weather_on(edit g.sky, edit g.land, tree_tops, 0.6, 1 / 30):
 |---|---|
 | the sky | `new_sky` `bring` `weather_on` `comes_after` |
 | what it is like | `wind_at` `rain_at` `snows` `grey` |
-| the ground | `new_land` `leave_bare` `cover_land` `open_land` `fill_lake` `under_tree` |
+| the ground | `new_land` `leave_bare` `cover_land` `open_land` `fill_lake` `under_tree` `reshape_land` |
 | what it is like there | `patch_at` `snow_deep` `slowed_at` `takes_fire` |
 | what one does to it | `tread` `wet_land` `light_land` |
 | lightning | `strike_place` `call_down` |
