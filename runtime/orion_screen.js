@@ -116,6 +116,8 @@ function screenWindow(canvas) {
     if (navigator.clipboard) navigator.clipboard.writeText(text).catch(byHand);
     else byHand();
   };
+  // Keys that were pressed together with cmd and may never be said to be let go.
+  const unsaid = new Set();
   let padsBefore = 0;
   const sticksBefore = [0, 0, 0, 0];
   const pads = () => {
@@ -337,9 +339,19 @@ function screenWindow(canvas) {
       if (key > 0 && !e.repeat) add(EVENT.keyDown, key);
       if (e.key.length <= 2 && [...e.key].length === 1 && ours) add(EVENT.text, 0, 0, 0, e.key);
       command(e);
-      if (ours) e.preventDefault();   // what the page would do with it: scroll, move on
+      // A Mac says nothing of a key that is let go while cmd is held.
+      if (key > 0 && e.metaKey && !e.key.startsWith('Meta')) unsaid.add(key);
+      // What the page would do with it: scroll, move on, and with ctrl make a bookmark, search or save.
+      if (ours || !e.altKey && 'dfgsyz'.includes(e.key.toLowerCase())) e.preventDefault();
     });
-    on(canvas, 'keyup', (e) => { if (KEYS.indexOf(e.code) > 0) add(EVENT.keyUp, KEYS.indexOf(e.code)); });
+    on(canvas, 'keyup', (e) => {
+      const key = KEYS.indexOf(e.code);
+      if (key > 0) add(EVENT.keyUp, key);
+      unsaid.delete(key);
+      if (e.key !== 'Meta') return;
+      for (const other of unsaid) add(EVENT.keyUp, other);
+      unsaid.clear();
+    });
     on(canvas, 'focus', () => add(EVENT.focus));
     on(canvas, 'blur', (e) => { if (!paper || e.relatedTarget !== paper) add(EVENT.blur); });
     on(document, 'paste', (e) => {

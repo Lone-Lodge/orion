@@ -39,13 +39,20 @@ define chunk(kind: text, body: text) -> text:
 # CRC-32, as PNG and ZIP have it.
 public define crc_of(t: text) -> number:
     example crc_of("IEND") is 2923585666
-    edit table_of: list of u32 = []
+    crc_between(t, 0, bytes_count(t), crc_table())
+
+define crc_table() -> list of u32:
+    edit out: list of u32 = []
     loop i in 0 until 256:
         edit c = i
         loop _k in 0 until 8: c = if c & 1 is 1 then c >> 1 ^ 3988292384 else c >> 1
-        table_of = append(table_of, c)
+        out = append(out, c)
+    out
+
+# Of the bytes from `from` until `to`, where they lie: a large picture is not copied to be checked.
+define crc_between(t: text, from: number, to: number, table_of: list of u32) -> number:
     edit crc = 4294967295
-    loop i in 0 until bytes_count(t): crc = table_of[(crc ^ byte_at(t, i)) & 255] ^ crc >> 8
+    loop i in from until to: crc = table_of[(crc ^ byte_at(t, i)) & 255] ^ crc >> 8
     crc ^ 4294967295
 
 # Each row as red, green and blue, told as how they differ from the pixel to the left or
@@ -178,6 +185,9 @@ define wide(byte: u8) -> number: to_whole(byte as number)
 # A picture row by row from the top, each pixel as 0xAABBGGRR, as `picture` in `gpu` takes it.
 public type Image: width: number, height: number, pixels: list of u32
 
+# As many as 8192 by 8192: a quarter of a gigabyte, so a file that only says it is large does not take all memory.
+most_pixels = 67108864
+
 # Check the complete chunk framing before trusting any dimensions or payload.
 # The CRC covers the chunk type and body, including IHDR and IEND.
 define png_framing(bytes: text) -> text:
@@ -186,6 +196,7 @@ define png_framing(bytes: text) -> text:
         return "this is not a .png file"
     if word_at(bytes, 8) is not 13 or word_at(bytes, 12) is not 1229472850:
         return "this .png file has no valid IHDR at byte 8"
+    table_of = crc_table()
     edit at = 8
     edit data = false
     loop:
@@ -194,8 +205,7 @@ define png_framing(bytes: text) -> text:
         if count > size - at - 12: return "this .png chunk is cut short at byte {at}"
         name = word_at(bytes, at + 4)
         body_end = at + 8 + count
-        chunk_bytes = text_of(bytes_part(bytes, at + 4, body_end))
-        if crc_of(chunk_bytes) is not word_at(bytes, body_end):
+        if crc_between(bytes, at + 4, body_end, table_of) is not word_at(bytes, body_end):
             return "this .png chunk has a wrong CRC at byte {at}"
         if byte_at(bytes, at + 4) & 32 is 0 and not has([1229472850, 1347179589, 1229209940, 1229278788], name):
             return "this .png has an unknown critical chunk at byte {at}"
@@ -223,7 +233,7 @@ public define read_png(bytes: text) -> result Image:
         valid_depth = if kind is 0 then has([1, 2, 4, 8, 16], deep) else if kind is 3 then has([1, 2, 4, 8], deep) else has([8, 16], deep)
         if not valid_depth: return error("this .png has an invalid colour depth at byte 24")
         if byte_at(bytes, 26) is not 0 or byte_at(bytes, 27) is not 0: return error("this .png has an unknown compression or filter method at byte 26")
-        if width * height > 16777216: return error("this .png has too many pixels at byte 16")
+        if width * height > most_pixels: return error("this .png file is {width} by {height} pixels, and no more than {most_pixels} are read")
         if byte_at(bytes, 28) is not 0: return error("this .png file is interlaced: save it without that")
         # Colours by number, each see-through or not, and the one colour that stands for nothing.
         edit colours: list of u32 = []
@@ -264,9 +274,17 @@ public define read_png(bytes: text) -> result Image:
             return error("this .png has an invalid zlib header")
         edit a = 1
         edit b = 0
-        loop v in raw:
-            a = (a + wide(v)) % 65521
-            b = (b + a) % 65521
+        # The sums have room for far more than this before they are made small again, and that is what takes time.
+        edit from = 0
+        loop:
+            if from >= length(raw): break
+            to = min(from + 4096, length(raw))
+            loop i in from until to:
+                a += wide(raw[i])
+                b += a
+            a = a % 65521
+            b = b % 65521
+            from = to
         end = length(packed) - 4
         checksum = wide(packed[end]) << 24 | wide(packed[end + 1]) << 16 | wide(packed[end + 2]) << 8 | wide(packed[end + 3])
         if checksum is not b * 65536 + a: return error("this .png has a wrong zlib checksum")
