@@ -272,6 +272,8 @@ define work() -> text:
     perform log.msg("starting")         # "ok"
 ```
 
+- `resume(v)` går tillbaka till den som bad. En rad efter den skulle aldrig köras och vägras: skriv den
+  före, eller med `defer`.
 - Uppgifter: `spawn` / `await` / `yield_now` / `run_all`. En timer är en uppgift:
   `every(200, tick)`, `after(1000, f)`. Ingen update-loop matar dem.
 - `deterministic` - ren och reproducerbar, bit-exakt: fixed-point för bråktal.

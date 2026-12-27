@@ -10,7 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `grow(edit xs[i])`, in tables too, and without copying the list. A write to an item of a name that is not `edit` is refused,
   as one to a field already was.
 - **A lambda is told its types by what it is handed to** - `keep(words, (w): length(w) > 3)`, `each(people, (p): p.name)`.
-  `iter` takes functions with types, so a wrong one is refused at the call.
+  `iter` takes functions with types, so a wrong one is refused at the call. Where the call cannot tell, the place its answer
+  lands in does: `one: Tool<Has> = Tool{..blank(), view: (w): w.has.name}`.
+- **A line after `resume(v)` is refused** - it never ran, and nothing said so.
 - **`fs[i](x)`, `adder(1)(x)`** - what an item, a table or a call answers is called where it stands.
 - **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
