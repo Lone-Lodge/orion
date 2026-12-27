@@ -5,7 +5,7 @@ use town
 use math
 use shape
 
-public type Stroke: width: f32, high: f32, rise: f32, twist: f32, kind: text, points: list of Vec3, seed: number
+public type Stroke: parent: number, width: f32, high: f32, rise: f32, twist: f32, kind: text, points: list of Vec3, seed: number
 public type Garden: field: list of f32, marks: list of Stroke, seed: number
 public type Journal: now: Garden, past: list of Garden, future: list of Garden
 public type Gate: along: f32, radius: f32
@@ -15,8 +15,8 @@ public define point(x: f32, z: f32) -> Vec3: vec3(x, 0, z)
 public define journal(g: Garden) -> Journal: Journal{now: g, past: [], future: []}
 
 public define start_plot() -> Garden:
-    wall = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: "wall", points: [point(-6, -1.5), point(-3, 0.5), point(0, 0.1), point(3, -0.65), point(6, 0.4)], seed: 22}
-    path = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: "road", points: [point(-3.4, 8), point(-2, 4), point(0, 0), point(1, -3), point(4, -8)], seed: 47}
+    wall = Stroke{parent: 0,width: 0, high: 0, rise: 0, twist: 0, kind: "wall", points: [point(-6, -1.5), point(-3, 0.5), point(0, 0.1), point(3, -0.65), point(6, 0.4)], seed: 22}
+    path = Stroke{parent: 0,width: 0, high: 0, rise: 0, twist: 0, kind: "road", points: [point(-3.4, 8), point(-2, 4), point(0, 0), point(1, -3), point(4, -8)], seed: 47}
     Garden{field: [],marks: [wall, path], seed: 93}
 
 # Draw a village uses the same town lines for building and picking.
@@ -50,11 +50,11 @@ public define lay(j: Journal, kind: text, points: list of Vec3) -> Journal:
     if length(points) is 0: return j
     if kind is "tower":
         end = points[length(points)-1]
-        tower = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: kind, points: [points[0],end], seed: j.now.seed}
+        tower = Stroke{parent: 0,width: 0, high: 0, rise: 0, twist: 0, kind: kind, points: [points[0],end], seed: j.now.seed}
         return record_edit(j, Garden{..j.now,marks: append(j.now.marks, tower), seed: j.now.seed + 1})
     if length(points) < 2: return j
     if kind is "hall" and distance(points[0],points[length(points)-1]) < 2: return j
-    m = Stroke{width: 0, high: 0, rise: 0, twist: 0, kind: kind, points: if kind is "hall" then [points[0],points[length(points)-1]] else points, seed: j.now.seed}
+    m = Stroke{parent: 0,width: 0, high: 0, rise: 0, twist: 0, kind: kind, points: if kind is "hall" then [points[0],points[length(points)-1]] else points, seed: j.now.seed}
     if spline_length(curve(m)) < 0.55: return j
     record_edit(j, Garden{..j.now,marks: append(j.now.marks, m), seed: j.now.seed + 1})
 
@@ -64,7 +64,12 @@ public define remove_near(j: Journal, p: Vec3) -> Journal:
     loop i, m in j.now.marks:
         if m.kind is "tower" and distance(m.points[0],p)<breadth(m)*0.5+0.22: best = i
     if best < 0: return j
-    rest = loop i, m in j.now.marks where i is not best: m
+    return remove_at(j,best)
+
+public define remove_at(j: Journal,best: number) -> Journal:
+    if best<0 or best>=length(j.now.marks): return j
+    gone = j.now.marks[best].seed
+    rest = loop i, m in j.now.marks where i is not best: if m.parent is gone then Stroke{..m,parent: 0} else m
     record_edit(j, Garden{..j.now, marks: rest})
 
 public define rewind(j: Journal) -> Journal:
@@ -98,7 +103,7 @@ public define academy() -> Garden:
 
 # Zero dimensions in legacy saves mean the original construction defaults.
 public define upgrades() -> list of text:
-    ["Stroke.width = 0", "Stroke.high = 0", "Stroke.rise = 0", "Stroke.twist = 0"]
+    ["Stroke.parent = 0","Stroke.width = 0", "Stroke.high = 0", "Stroke.rise = 0", "Stroke.twist = 0"]
 
 public define building(m: Stroke) -> truth: m.kind is "tower" or m.kind is "hall"
 define reach_of(m: Stroke) -> f32: min(6,distance(m.points[0],m.points[1]))
@@ -120,8 +125,15 @@ public define inset(m: Stroke, p: Vec3) -> f32:
     min(distance(m.points[0],m.points[1])/2-abs(dot(axis,v)),breadth(m)/2-abs(cross(axis,v).y))
 
 public define buried(g: Garden, self_id: number, p: Vec3) -> truth:
+    # Detail positions are local to their storey. Compare in world space.
     loop m in g.marks:
-        if m.seed is not self_id and building(m) and p.y<eaves(m) and inset(m,p)>0.035: return true
+        if m.seed is self_id or not building(m) or inset(m,p)<=0.035: continue
+        edit y = p.y
+        loop own in g.marks where own.seed is self_id:
+            y += base_height(g,own)
+            break
+        bottom = base_height(g,m)
+        if y>=bottom and y<bottom+eaves(m): return true
     false
 
 public define pick(g: Garden, origin: Vec3, ray: Vec3) -> number:
@@ -131,7 +143,7 @@ public define pick(g: Garden, origin: Vec3, ray: Vec3) -> number:
     loop i,m in g.marks where m.kind is "hall":
         size = vec3(distance(m.points[0],m.points[1]),eaves(m),breadth(m))
         at = add(pivot(m),vec3(0,levels[i],0))
-        body = bulk(i,at,size,facing(sub(m.points[1],m.points[0])),pitch_height(m))
+        body = bulk(i,at,size,facing(sub(m.points[1],m.points[0])),if carries_floor(g,m) then 0 else pitch_height(m))
         choose bulk_met(body,origin,ray):
             some(hit) then
                 if hit.far<nearest:
@@ -171,7 +183,20 @@ public define moved(m: Stroke, delta: Vec3) -> Stroke:
 
 public define replace_mark(j: Journal, index: number, mark: Stroke) -> Journal:
     if index<0 or index>=length(j.now.marks) or j.now.marks[index] is mark: return j
-    marks = loop i,m in j.now.marks: if i is index then mark else m
+    if paired(j.now,mark) and distance(mark.points[0],mark.points[1])<3.6: return j
+    old = j.now.marks[index]
+    passengers = aboard(j.now,old)
+    marks = loop i,m in j.now.marks:
+        if i is index:
+            collect seated(j.now,mark)
+        else if has(passengers,m.seed):
+            shift = sub(pivot(mark),pivot(old))
+            axis = facing(sub(old.points[1],old.points[0]))
+            next_axis = facing(sub(mark.points[1],mark.points[0]))
+            delta = quat_times(next_axis,quat_back(axis))
+            pts = loop p in m.points: add(add(pivot(old),shift),turn(delta,sub(p,pivot(old))))
+            collect Stroke{..m,points: pts}
+        else: collect m
     record_edit(j,Garden{..j.now,marks: marks})
 
 # Merge only matching, collinear runs for rendering. The saved strokes stay separate.
@@ -188,11 +213,11 @@ public define fitted(g: Garden) -> Garden:
     edit out: list of Stroke = []
     loop mark in g.marks:
         edit m = mark
-        if m.kind is "hall":
+        if m.kind is "hall" and not paired(g,m):
             loop:
                 edit found = -1
                 loop i,b in out:
-                    if joins(m,b):
+                    if not paired(g,b) and joins(m,b):
                         found = i
                         break
                 if found<0: break
@@ -218,10 +243,30 @@ public define citadel() -> Garden:
     coast = Garden{..base,field: headland()}
     j = lay(journal(coast),"wall",[point(5,3.5),point(7.2,3.8),point(8.2,0),point(7.7,-4.8),point(5.8,-5.9)])
     k = lay(j,"tower",[point(7.6,-0.6),point(8,-0.6)])
-    lay(k,"road",[point(-2,8),point(-2.4,9),point(-1.6,11.5)]).now
+    spur = lay(k,"road",[point(-2,8),point(-2.4,9),point(-1.6,11.5)])
+    west = lay(spur,"hall",[point(-13,-3),point(-13,3.8)])
+    high = stack_on(west,length(west.now.marks)-1)
+    court = lay(high,"wall",[point(-13,3.6),point(-12,5.6),point(-9.7,5.4),point(-9.7,-3),point(-13,-3)])
+    crossing = lay(court,"road",[point(-11,2.4),point(-8.1,2.2),point(-5.8,2.3),point(-2,2.8),point(0,3)])
+    east = lay(crossing,"hall",[point(7,-6.7),point(13,-6.7)])
+    back = lay(east,"wall",[point(12,-6),point(12,-2),point(8,0)])
+    ramp = lay(back,"road",[point(6,-3),point(9,-3),point(12,-3)])
+    tall = Stroke{..ramp.now.marks[9],high: 11.1,width: 3.45,rise: 6.4}
+    skyline = replace_mark(ramp,9,tall)
+    jetty = lay(skyline,"road",[point(1.8,3.2),point(2.6,5.7),point(4.5,10.6)])
+    outwork = lay(jetty,"wall",[point(2.9,10.4),point(3.7,12.6),point(6.6,12.4),point(7.4,10),point(5.7,9.5)])
+    watch = lay(outwork,"tower",[point(6.5,11.5),point(7.2,11.5)])
+    replace_mark(watch,length(watch.now.marks)-1,Stroke{..watch.now.marks[length(watch.now.marks)-1],width: 2.28,rise: 2.4}).now
 
 # Level the whole footprint at its highest sampled ground, including the rim.
 public define base_height(g: Garden,m: Stroke) -> f32:
+    if m.parent>0:
+        loop lower in g.marks where lower.seed is m.parent:
+            return footing(g,lower)+eaves(lower)
+    if paired(g,m): return footing(g,m)
+    return natural(g,m)
+
+define natural(g: Garden,m: Stroke) -> f32:
     if length(g.field) is 0: return 0
     mid = pivot(m)
     edit top = altitude(g.field,mid)
@@ -236,3 +281,48 @@ public define base_height(g: Garden,m: Stroke) -> f32:
             loop k in [-1,0,1]:
                 top = max(top,altitude(g.field,add(add(m.points[0],scale(d,i/16)),scale(side,k*breadth(m)/2))))
     top
+
+public define carries_floor(g: Garden,m: Stroke) -> truth:
+    m.kind is "hall" and any(g.marks,(other: Stroke): other.parent is m.seed)
+
+public define paired(g: Garden,m: Stroke) -> truth: m.parent>0 or carries_floor(g,m)
+
+define as_house(m: Stroke) -> Line:
+    Line{..draw_town(m.seed,"house",m.points),high: eaves(m),wide: breadth(m)}
+
+define footing(g: Garden,m: Stroke) -> f32: natural(g,m)+0.15
+
+define estate(g: Garden,m: Stroke) -> list of Line:
+    houses = [as_house(m)] + (loop other in g.marks where other.parent is m.seed: collect as_house(other))
+    base = natural(g,m)
+    town_stands(houses,(p: Vec3) -> f32: if inset(m,p)>= -0.01 then base else min(base,altitude(g.field,p)))
+
+define aboard(g: Garden,m: Stroke) -> list of number:
+    if not carries_floor(g,m): return []
+    base = natural(g,m)
+    town_riders(estate(g,m),m.seed,(_p: Vec3) -> f32: base)
+
+public define floors(g: Garden,m: Stroke) -> list of Built:
+    base = natural(g,m)
+    build(estate(g,m),(p: Vec3) -> f32: if inset(m,p)>= -0.01 then base else min(base,altitude(g.field,p)),town_rules)
+
+define seated(g: Garden,m: Stroke) -> Stroke:
+    if m.parent is 0: return m
+    loop lower in g.marks where lower.seed is m.parent:
+        if inset(lower,pivot(m))>=0: return m
+    Stroke{..m,parent: 0}
+
+public define stack_on(j: Journal,index: number) -> Journal:
+    if index<0 or index>=length(j.now.marks): return j
+    m = j.now.marks[index]
+    if m.kind is not "hall" or paired(j.now,m): return j
+    d = sub(m.points[1],m.points[0])
+    span = magnitude(d)
+    if span<4.5: return j
+    v = scale(norm(d),max(1.8,span*0.31))
+    points = [sub(pivot(m),v),add(pivot(m),v)]
+    loop other in j.now.marks where other.seed is not m.seed and building(other):
+        if inset(other,pivot(m))>=0: return j
+    upper = Stroke{..m,parent: m.seed,points: points,width: max(2.8,breadth(m)*0.69),high: 3.4,rise: 1.82,seed: j.now.seed}
+    marks = loop i,o in j.now.marks: if i is index then Stroke{..m,width: max(4.2,breadth(m))} else o
+    record_edit(j,Garden{..j.now,marks: append(marks,upper),seed: j.now.seed+1})
