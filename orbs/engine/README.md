@@ -26,7 +26,7 @@ define main():
         fresh: () -> Game: Game{x: 0},
         stand: stand,
         prepare: prepare,
-        plugs: [Plug{..plug("walk", walk), draw: picture_of}]})
+        systems: [System{..system("walk", walk), draw: picture_of}]})
 ```
 
 | | |
@@ -36,9 +36,9 @@ define main():
 | `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew |
 | `theme` | how menus look, from [`widgets`](../widgets/README.md) |
 | `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
-| `plugs` | what the game does, in order |
+| `systems` | what the game does, in order |
 
-A `Plug` has a `step`, and may have words `over` the picture and something to `draw`. `plug(name, step)`
+A `System` has a `step`, and may have words `over` the picture and something to `draw`. `system(name, step)`
 gives one with only a step.
 
 | `Turn`, for a step | |
@@ -58,7 +58,7 @@ gives one with only a step.
   the loudness of each group of sounds that the settings name.
 - **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../flaws/README.md). `find_flaws` does it
   from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
-- **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
+- **A test plays without a window**: `run_systems(systems(), game, turn)` as many times as it takes.
 
 ## What stands in a scene
 

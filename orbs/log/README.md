@@ -40,7 +40,7 @@ there were, and from where.
 `measure "find paths":` times the lines under it. It ends whichever way they are left, with `return`, `break` or at the end, so it
 cannot be forgotten. The lines belong to the block round them: a name that is made in them goes on after. It works in `loop parallel`
 too, and each core has a line of its own. The name is the same every time, or the times could not be summed, so what changes
-goes in a number or a log line. A name may be a value, `measure plug.name:`.
+goes in a number or a log line. A name may be a value, `measure system.name:`.
 
 ```sh
 dist/orbit.exe run --record game.or
@@ -62,7 +62,7 @@ numbers                                           now    middle      most
 ```
 
 The engine measures itself: `physics`, `sound is made`, files that are read, materials and looks that are made, and on
-[`engine`](../engine/README.md) each plug of the game by its name. Among the numbers are the memory of the program's own values
+[`engine`](../engine/README.md) each system of the game by its name. Among the numbers are the memory of the program's own values
 and, in a window on Windows, Linux and Android, what each pass of drawing took on the card, for one picture in eight.
 
 A program can do it itself: `log_record(true)`, and later `log_recorded()` for the text or `log_save("game.trace")` for the file.
