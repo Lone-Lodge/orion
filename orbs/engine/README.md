@@ -73,7 +73,8 @@ thing lamp:
 
 Read it with `embed "room.scene" as Scene<Has<Mine> >`, where `Mine` is what your own game wants to know of a thing, under
 `own`. Then `edit room = new_things()`, `stand_things(edit room, scene)` when the scene comes or is changed, and
-`show_things(edit shown, room, screen, eye)` for each picture, with `shown` from `new_shown`.
+`show_things(edit shown, room, screen, eye)` for each picture, with `shown` from `new_shown`. `also` are lists of your own to draw with
+them, `bright` how strong the day is, and `lit` more lamps than those in the scene.
 
 | `Has` | |
 |---|---|
