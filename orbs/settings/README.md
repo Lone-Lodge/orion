@@ -22,6 +22,7 @@ steering:
     keys = {"jump": ["space", "south"], "ahead": ["w", "up"]}
     mouse = 1.5                    # turns the view half as fast again
     up_is_down = false
+    thumbs = false                 # nobody goes anywhere: no thumb stick on a phone
 language = "sv"
 ```
 

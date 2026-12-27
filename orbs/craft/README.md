@@ -44,11 +44,18 @@ near one has to be is counted on the screen, so it feels the same from near and 
 caught by how high the places are, wherever they stand. A line that is drawn back to where it began is caught there, and
 `t.caught` is `by_point`.
 
+## A stroke over a surface
+
+`dabs(path, 0.3)` lays a stroke out in touches that are as far from each other however fast the hand went. A `Dab` is a
+place, the way the surface faces there and how hard. What it becomes is the caller's: a mark, a plant, a lift of the
+ground. Where the hand passed an edge to something far behind, the stroke is broken.
+
 | | |
 |---|---|
 | the work | `new_craft` `craft_turn` `craft_set` `undo` `redo` `can_undo` `can_redo` `let_go` `held_mark` `is_crafting` |
 | what is pulled | `knob` `Knob` `Slide` `Tug` |
 | snapping | `no_snap` `snapped` `Snap` `Caught` |
+| strokes | `Dab` `dabs` |
 | from the screen to the world | `looker` `way_through` `place_seen` `knob_wide` `met_level` `met_axis` `turned_about` |
 
 ## Watch out for
