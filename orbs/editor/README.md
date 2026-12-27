@@ -5,7 +5,10 @@ tool of your own is made in the same way as the engine's.
 
 A game on [`engine`](../engine/README.md) has it by itself while it is worked on. **F1**, or the button `Editor`, opens it.
 
-- **Scene**: the things as a constellation. Press one there or in the picture, and pull its arrows.
+- **Scene**: the things as a constellation. Press one there or in the picture. Its arrows move it, its rings turn it, and the
+  squares past the arrows make it larger, the white one all ways at once. A turn stays a moment at each eighth.
+- **Add**, under the tree: balls, boxes, lamps, text, and every `template` in the scene's file. So a `template wolf:` there
+  is a wolf to add. It comes in the middle of the picture, and is written last in the file.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
