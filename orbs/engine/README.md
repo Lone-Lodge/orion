@@ -111,6 +111,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `form` | `ball(radius)`, `box(size)`, `block(size)` with soft edges, `tube((radius, long))` |
 | `model` | the name of a form of your own, given to `new_shown` |
 | `words` | letters in the room: `says`, `high`, `from` (`starts`, `middle`, `ends`), `carved` |
+| `line` | a wall, a house or a road along points, built of what the game gave [`mason`](../mason): then the editor has the tool Build |
 | `paint` `coat` | the colour, and how `rough`, `metal`, uneven (`grain`) and glowing (`glow`) it is |
 | `wears` | a material by its name, given to `new_shown` |
 | `glass` `skin` | what one sees through, and what light goes into |
