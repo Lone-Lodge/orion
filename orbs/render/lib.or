@@ -1016,30 +1016,38 @@ public define light_round(s: Surface, air: Air, open: Picture) -> Vec4:
     x = u * open.width - 0.5
     y = v * open.height - 0.5
     # A block has one pixel of its own.
-    edit all = if air.mist < 0 then pixel_at(open, to_whole(floor(x + 0.5)), to_whole(floor(y + 0.5))) else colour_at(open, u, v)
-    away = s.across.z
-    # Away from edges all four lie on the surface, and then the mean of them is as far away as it is.
-    if air.mist >= 0 and (abs(abs(all.w) - away) > 0.004 + away * 0.002 or lies_alike(all.w, s.facing) < 1):
-        out = sub(s.place, air.eye)
-        side = right_of(air.ahead, air.lean)
-        top = cross(side, air.ahead)
-        flat_on = dot(s.facing, out)
-        edit sum = vec4(0, 0, 0, 0)
-        edit weight: f32 = 0
-        loop i in 0 until 4:
-            a = floor(x) + i % 2
-            b = floor(y) + i // 2
-            c = pixel_at(open, to_whole(clamp(a, 0, open.width - 1)), to_whole(clamp(b, 0, open.height - 1)))
-            # How far away the surface would be there, if it went on as it is here.
-            along = add(scale(out, 1 / away), add(scale(side, (a - x) * 2 * air.lens.x / open.width), scale(top, (y - b) * 2 * air.lens.y / open.height)))
-            leans = dot(s.facing, along)
-            there = if abs(leans) < 0.001 then away else clamp(flat_on / leans, away * 0.9, away * 1.1)
-            off = (abs(c.w) - there) / (0.004 + away * 0.002)
-            w = max(1 - abs(x - a), 0.01) * max(1 - abs(y - b), 0.01) / (0.001 + off * off) * lies_alike(c.w, s.facing)
-            sum = add4(sum, scale4(c, w))
-            weight += w
-        all = scale4(sum, 1 / weight)
+    all = if air.mist < 0 then pixel_at(open, to_whole(floor(x + 0.5)), to_whole(floor(y + 0.5))) else on_the_same(s, air, open, x, y)
     vec4(all.x, all.y, all.z, min((all.x + all.y + all.z) / max(sky_all.x + sky_all.y + sky_all.z, 0.0001), 1))
+
+# The mean of the four pixels round `x`, `y` in `open` that lie on the surface `s`. All four are weighed everywhere, with
+# no choice and no loop: with those, only for what lies at an edge, a telephone took 7 ms more for a picture.
+define on_the_same(s: Surface, air: Air, open: Picture, x: f32, y: f32) -> Vec4:
+    away = s.across.z
+    # One over how far away a flat surface is grows evenly over the picture: how much, to the side and down, for one
+    # pixel, as a part of what it is here.
+    side = right_of(air.ahead, air.lean)
+    leans = dot(s.facing, sub(s.place, air.eye))
+    # None where it is seen from its very edge.
+    flat_on = away * leans / (leans * leans + 0.0000001)
+    grows = vec2(dot(s.facing, side) * flat_on * 2 * air.lens.x / open.width, dot(s.facing, cross(side, air.ahead)) * flat_on * -2 * air.lens.y / open.height)
+    left = floor(x)
+    over = floor(y)
+    right = x - left
+    down = y - over
+    one = weighed_in(pixel_at(open, to_whole(max(left, 0)), to_whole(max(over, 0))), 1 - right * grows.x - down * grows.y, (1 - right) * (1 - down), s)
+    two = weighed_in(pixel_at(open, to_whole(min(left + 1, open.width - 1)), to_whole(max(over, 0))), 1 + (1 - right) * grows.x - down * grows.y, right * (1 - down), s)
+    three = weighed_in(pixel_at(open, to_whole(max(left, 0)), to_whole(min(over + 1, open.height - 1))), 1 - right * grows.x + (1 - down) * grows.y, (1 - right) * down, s)
+    four = weighed_in(pixel_at(open, to_whole(min(left + 1, open.width - 1)), to_whole(min(over + 1, open.height - 1))), 1 + (1 - right) * grows.x + (1 - down) * grows.y, right * down, s)
+    sum = add4(add4(one, two), add4(three, four))
+    scale4(sum, 1 / sum.w)
+
+# The light of a pixel of `open`, times how much it counts for the surface `s`, which is the fourth number. If it lay on the
+# surface it would be `nearer` times as near, and `close` is how close by it is.
+define weighed_in(c: Vec4, nearer: f32, close: f32, s: Surface) -> Vec4:
+    away = s.across.z
+    off = (abs(c.w) * clamp(nearer, 0.9, 1.1) - away) / (0.004 + away * 0.002)
+    w = max(close, 0.0001) / (0.001 + off * off) * lies_alike(c.w, s.facing)
+    vec4(c.x * w, c.y * w, c.z * w, w)
 
 # Where a wall meets a roof or a floor the two are as far away, and would lend each other their light. So the fourth number
 # of the pictures of light from round about is below 0 for what lies down.
