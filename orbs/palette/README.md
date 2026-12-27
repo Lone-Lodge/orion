@@ -43,6 +43,11 @@ pictures a second, the program's and the card's time, what is turned, the tables
 `orbit measured island` shows it, for the last five runs. It lies in `tools` in the folder of the saved games. A
 page has no folders: one with a database [sends](../meter/README.md) its numbers instead.
 
+## In a view of your own
+
+`lend_palette(true)` puts the palette away, and `palette_parts("wind")` is then what it would show, to stand where you like:
+give what was done to it to `palette_did`. The engine's [`editor`](../editor/README.md) has the dials so.
+
 ## Watch out for
 
 - A finished game has it if the line is there, and never by itself. Leave the line out, or put it behind something only you know.
