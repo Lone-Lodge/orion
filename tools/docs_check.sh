@@ -223,23 +223,19 @@ awk '
 ' "$ROOT/docs/style.css" || fail=$((fail + 1))
 
 # --- library reference ----------------------------------------------------
-# docs/reference.html is generated from the orbs. A generated file that is
-# committed by hand goes stale the moment someone adds a `pub fn` and forgets
-# to regenerate - the same failure the samples above guard against. So build
-# it fresh and compare: if it differs, the committed page is out of date.
+# docs/reference.html is generated from the orbs where the site is published
+# (.github/workflows/pages.yml), and is not committed: nearly every change would
+# touch it. Here it is made once, with a chapter for every orb.
 echo
 if bash "$ROOT/tools/orb_reference.sh" --stdout > "$WORK/reference.html" 2> "$WORK/reflog.txt"; then
-    # Compare with line endings normalized: a CI checkout with autocrlf=true
-    # hands us a CRLF copy of the committed page and the freshly generated
-    # one is LF - same content, and that must not read as "stale".
-    tr -d '\r' < "$ROOT/docs/reference.html" > "$WORK/ref_committed.norm"
-    tr -d '\r' < "$WORK/reference.html" > "$WORK/ref_fresh.norm"
-    if diff -q "$WORK/ref_committed.norm" "$WORK/ref_fresh.norm" > /dev/null 2>&1; then
-        echo "  reference: up to date with orbs/"
-    else
-        echo "  reference: STALE - run bash tools/orb_reference.sh"
-        fail=$((fail + 1))
-    fi
+    without=""
+    for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
+        orb="$(basename "$dir")"
+        case "$orb" in orion_*) continue ;; esac
+        [ ! -f "$dir/lib.or" ] || grep -q "<h2 id=\"$orb\">" "$WORK/reference.html" || without="$without $orb"
+    done
+    if [ -z "$without" ]; then echo "  reference: every orb has its chapter"
+    else echo "  reference: FAIL - no chapter for$without"; fail=$((fail + 1)); fi
 else
     echo "  reference: generator failed"
     sed 's/^/    /' "$WORK/reflog.txt" | head -10
@@ -248,7 +244,7 @@ fi
 
 echo
 if [ "$fail" = "0" ]; then
-    echo "  docs: $count sample(s) compile, contrast is AA, reference up to date"
+    echo "  docs: $count sample(s) compile, contrast is AA, reference whole"
     rm -rf "$WORK"
     exit 0
 fi
