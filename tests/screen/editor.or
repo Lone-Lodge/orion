@@ -1,0 +1,98 @@
+# What the orb `editor` draws over a game: the desk with the engine's tools and one of the
+# game's own. tools/screen_test.sh runs it. With a file to write, as `editor picture.png 1280 760`, it keeps what it drew.
+use bridge
+use config
+use dial
+use editor
+use gpu
+use inspect
+use log
+use math
+use palette
+use png
+use ui
+use window
+
+type Has: at: maybe Vec3, size: maybe Vec3, paint: maybe Vec3, light: maybe Light
+type Light: reach: f32, warm: truth
+type World3: scene: Scene<Has>, wolves: number
+type Wish: more_wolves, brave
+
+define stand(before: World3, scene: Scene<Has>) -> World3: World3{..before, scene: scene}
+
+define has_now(_g: World3, _path: text) -> maybe Has: none
+
+define sights() -> Sights:
+    Sights{from: vec3(0, 0, 10), at: vec3(0, 0, 0), up: vec3(0, 1, 0), fov: 1, boxes: [thing_box("harbour.crate", vec3(-1, 0, 0), vec3(2, 2, 2)), thing_box("harbour.lamp", vec3(2, 1, 0), vec3(0.6, 3, 0.6))]}
+
+define wolves_tool() -> Tool<World3, Has>:
+    tool("Wolves", right_side, (w: Worked<World3, Has>, _room: Vec2) -> list of Part<Wish>: [words("{w.game.wolves} awake"), toggle("Brave", kept_note(w.desk, "brave") is "yes", brave), button("One more", more_wolves)], (w: Worked<World3, Has>, did: Did<Wish>) -> Worked<World3, Has>: wolves_did(w, did))
+
+define wolves_did(w: Worked<World3, Has>, did: Did<Wish>) -> Worked<World3, Has>:
+    choose did.what:
+        brave then with_note(w, "brave", if did.on then "yes" else "")
+        more_wolves then Worked{..w, game: World3{..w.game, wolves: w.game.wolves + 1}}
+
+define at_place(w: Worked<World3, Has>, says: text, touches: truth) -> list of Event:
+    choose place_of(w.desk.inside.ui, says):
+        some(p) then (if touches then [Event{what: "finger_down", key: "1", x: p.x, y: p.y}] else []) + loop what in ["mouse_move", "mouse_down", "mouse_up"]: collect Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: p.x, y: p.y}
+        none then []
+
+define colour_of(p: list of u32, wide: number, x: number, y: number) -> list of number:
+    c = p[y * wide + x] as number
+    [c % 256, c // 256 % 256, c // 65536 % 256]
+
+define tell(what: text, is_so: truth, found: text) -> number:
+    print_line("{if is_so then "ok  " else "FAIL"} {what}{if is_so then "" else ": {found}"}")
+    if is_so then 0 else 1
+
+define main() -> number:
+    wide = if length(arguments) > 3 then arguments[2] as number else 1280
+    high = if length(arguments) > 3 then arguments[3] as number else 760
+    scale = if length(arguments) > 4 then arguments[4] as number else 1
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    palette("editor test")
+    _ = dial("fog", 0.4, 0, 1, "island.or:1:1")
+    _ = dial("wave height", 2.5, 0, 10, "island.or:2:1")
+    _ = dial_choice("sky", ["day", "dusk", "night"], "sky.or:3:1")
+    _ = dial_switch("rain", false, "sky.or:4:1")
+    _ = turn_dial("island", "fog", 0.7)
+    log_info("the harbour is ready", place: "island.or:5:1")
+    log_warn("the lamp has no wick", place: "island.or:6:1")
+    edit live: Bridge<World3, Has> = open_bridge("", 0)
+    tools: list of Tool<World3, Has> = engine_tools(live) + [wolves_tool()]
+    give_text(edit live, "thing harbour:\n    at = (0, 0, 0)\n    thing crate:\n        at = (-1, 0, 0)\n        size = (2, 2, 2)\n        paint = (0.6, 0.4, 0.2)\n    thing lamp:\n        at = (2, 1, 0)\n        light = (reach: 6, warm: true)\n    thing boat:\n        at = (6, 0, 2)\nthing hill:\n    size = (40, 9, 40)\n    thing oak:\n        at = (3, 9, 1)\n    thing pine:\n        at = (-4, 8, 2)\nthing sun:\n    paint = (1, 0.9, 0.7)\n")
+    edit w = Worked{game: World3{scene: Scene{things: []}, wolves: 4}, live: live, desk: new_desk("editor screen test")}
+    edit p: list of u32 = []
+    loop i in 0 until 70:
+        # A narrow one is a telephone, and is touched.
+        events = if i is 0 and wide < 760 then [Event{what: "finger_down", key: "1", x: 200, y: 200}] else if i is 1 then [Event{what: "key_down", key: "f1", x: 0, y: 0}] else if i is 3 then at_place(w, "crate", wide < 760) else if i is 5 then at_place(w, "One more", wide < 760) else []
+        ms = 14 + (i * 7 % 5) + (if i % 23 is 7 then 12 else 0)
+        s = Screen{width: wide, height: high, scale: scale, time: i / 60, step: ms / 1000, events: events, down: [], mouse_x: 0, mouse_y: 0}
+        w = edit_turn(tools, w, s, sights())
+        edit now_live = w.live
+        edit g = w.game
+        _ = meet(edit now_live, edit g, stand, has_now)
+        w.live = now_live
+        w.game = g
+        background(vec4(0.32, 0.42, 0.5, 1))
+        edit desk = w.desk
+        draw_desk(edit desk, s)
+        w.desk = desk
+        # The pictures between are only for what glides.
+        if i > 66: p = screen_pixels()
+    if length(arguments) > 1: _ = write_file(arguments[1], png_of(wide, high, p))
+    edit wrong = 0
+    wrong += tell("a thing of the tree is chosen", w.desk.inside.chosen is "harbour.crate", w.desk.inside.chosen)
+    wrong += tell("the game's own tool turns the game", wide < 760 or w.game.wolves is 5, "{w.game.wolves}")
+    middle = colour_of(p, wide, wide // 2 + 100, high // 3)
+    wrong += tell("the game is seen between the tools", middle[2] > 100, "{middle}")
+    ground = colour_of(p, wide, wide - 5, high // 2 + 4)
+    wrong += tell("the tools lie on their own ground", wide < 760 or ground[0] < 40 and ground[0] is ground[2], "{ground}")
+    card_stop()
+    print_line("editor: drawn")
+    if wrong > 0 then 1 else 0

@@ -1,0 +1,684 @@
+# editor - the engine's editor, inside the game while it runs. It is a desk and nothing more:
+# all that stands on it is a `Tool`, the engine's own as well as those a game or an orb brings.
+#
+#   Tool  tool  ToolSide  Worked  Desk
+#   new_desk  edit_turn  draw_desk
+#   engine_tools  scene_tool  values_tool  dials_tool  log_tool  time_tool
+#   sign_button  kept_note  with_note
+#
+#   type Wish: more_wolves, calm(truth)
+#
+#   wolves = tool("Wolves", right_side,
+#       (w: Worked<Game, Parts>, _room: Vec2) -> list of Part<Wish>: [words("{length(w.game.wolves)} awake"), button("One more", more_wolves)],
+#       (w: Worked<Game, Parts>, did: Did<Wish>) -> Worked<Game, Parts>: ...)
+#
+#   start_game(Engine{...}, tools: [wolves])
+#
+# See README.md.
+
+use bridge
+use gpu
+use inspect
+use log
+use math
+use palette
+use save
+use scene
+use ui
+use window
+
+# --- What a tool is ---
+
+# Where a tool stands. On a telephone all of them share one sheet, one at a time.
+public type ToolSide: left_side, right_side, under_side
+
+# All that a tool may look at and change: the game itself, the bridge to the scene's file, and
+# the desk, with what is chosen on it.
+public type Worked given game, parts: game: game, live: Bridge<game, parts>, desk: Desk
+
+# A tool as the desk keeps it, made by `tool`. `finds` is what the search in the header finds in it, by name, and
+# `goes` what happens when one of those is taken.
+public type Tool given game, parts: name: text, side: ToolSide, view: function(Worked<game, parts>, Vec2) -> list of Part<text>, did: function(Worked<game, parts>, Vec2, list of Did<text>) -> Worked<game, parts>, finds: function(Worked<game, parts>, text) -> list of text, goes: function(Worked<game, parts>, text) -> Worked<game, parts>
+
+# What the desk keeps from one picture to the next. `inside` has what is chosen, as `inside.chosen`, and
+# `seen` its values and the rows of the tree. `notes` is for what a tool wants to remember, `paces`
+# how long the last pictures took, in milliseconds, and `left` the screen without what was
+# meant for the editor.
+public type Desk: title: text, is_open: truth, inside: Inspector, seen: Inspected, notes: table of text, said: list of LogLine, paces: list of f32, left: Screen, search: text, leaf: number, placed: Arranged, moves: text, moved_from: Vec2, since: f32, unsaved: truth
+
+# How one has set the desk, kept to the next run: which tools are put away, and how large the others are.
+type Arranged: away: list of text, sizes: table of f32
+
+# Makes a tool. `view` is what it shows in the room it is given, in points, anything `ui` has, with words of a
+# type of its own, and `did` does what was done to it. Neither knows of any other tool.
+public define tool given game, parts, wish (name: text, side: ToolSide, view: function(Worked<game, parts>, Vec2) -> list of Part<wish>, did: function(Worked<game, parts>, Did<wish>) -> Worked<game, parts>) -> Tool<game, parts>:
+    # no example: needs a type for its words - proven by test_a_tool_of_ones_own
+    require name is not ""
+    Tool{name: name, side: side, view: (w: Worked<game, parts>, room: Vec2) -> list of Part<text>: told_in_text(view, w, room), did: (w: Worked<game, parts>, room: Vec2, dids: list of Did<text>) -> Worked<game, parts>: did_in_words(view, did, w, room, dids), finds: (_w: Worked<game, parts>, _wanted: text) -> list of text: [], goes: (w: Worked<game, parts>, _name: text) -> Worked<game, parts>: w}
+
+define told_in_text given game, parts, wish (view: function(Worked<game, parts>, Vec2) -> list of Part<wish>, w: Worked<game, parts>, room: Vec2) -> list of Part<text>:
+    loop p in view(w, room): collect heard_as(p, (one: wish) -> text: "{one}")
+
+# The desk hears a tool's words as text, and here they are the tool's own again.
+define did_in_words given game, parts, wish (view: function(Worked<game, parts>, Vec2) -> list of Part<wish>, did: function(Worked<game, parts>, Did<wish>) -> Worked<game, parts>, before: Worked<game, parts>, room: Vec2, dids: list of Did<text>) -> Worked<game, parts>:
+    edit all_words: list of wish = []
+    loop p in view(before, room): all_words = all_words + words_in(p)
+    edit w = before
+    loop d in dids:
+        loop one in own_words(all_words, [d.what]):
+            w = did(w, Did{what: one, name: d.name, value: d.value, on: d.on, pick: d.pick, written: d.written, carried: own_words(all_words, d.carried), place: d.place})
+    w
+
+define own_words given wish (all_words: list of wish, says: list of text) -> list of wish:
+    edit out: list of wish = []
+    loop name in says:
+        edit found = false
+        loop one in all_words:
+            if not found and "{one}" is name:
+                found = true
+                out = append(out, one)
+    out
+
+# What a tool has written down for itself, "" for nothing yet.
+public define kept_note(desk: Desk, name: text) -> text:
+    example kept_note(new_desk("a"), "fold") is ""
+    get_or(desk.notes, name, "")
+
+public define with_note given game, parts (w: Worked<game, parts>, name: text, says: text) -> Worked<game, parts>:
+    # no example: needs a running game - proven by test_a_tool_of_ones_own
+    edit out = w
+    edit desk = w.desk
+    desk.notes[name] = says
+    out.desk = desk
+    out
+
+# A sign to press, one of the orb `ui`'s own ("=undo", "=pause", "=cross") or from `add_icons`, with a name for the one who
+# points at it or cannot see it.
+public define sign_button given wish (shape: text, says: text, does: wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_the_desk_is_set_as_one_likes
+    tip(Part{..quiet(card([icon(shape, 14)], does)), pad: 6}, says)
+
+# --- The engine's own tools ---
+
+# All of them, in the order they stand. The bridge says only which game they are for.
+public define engine_tools given game, parts (live: Bridge<game, parts>) -> list of Tool<game, parts>:
+    # no example: needs a running game - proven by test_a_thing_is_chosen_and_changed
+    [scene_tool(live), values_tool(live), dials_tool(live), time_tool(live), log_tool(live)]
+
+# The things of the scene as a constellation.
+public define scene_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by test_a_thing_is_chosen_and_changed
+    made: Tool<game, parts> = tool("Scene", left_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<InspectWish>: [tree_part(w.desk.inside, w.desk.seen, room.x, room.y)], (w: Worked<game, parts>, did: Did<InspectWish>) -> Worked<game, parts>: did_inside(w, did))
+    Tool{..made, finds: (w: Worked<game, parts>, wanted: text) -> list of text: things_called(w.live.scene, wanted), goes: (w: Worked<game, parts>, path: text) -> Worked<game, parts>: went_to_thing(w, path)}
+
+# What the chosen thing is made of.
+public define values_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by test_a_thing_is_chosen_and_changed
+    tool("Values", right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<InspectWish>: values_part(w.desk.inside, w.desk.seen, room.x - 14), (w: Worked<game, parts>, did: Did<InspectWish>) -> Worked<game, parts>: did_inside(w, did))
+
+# All that can be turned, from the orb `palette`: every `dial` in the program, and what each layer of the log says.
+public define dials_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by tests/screen/editor.or
+    made: Tool<game, parts> = tool("Dials", right_side, (w: Worked<game, parts>, _room: Vec2) -> list of Part<PaletteWish>: dials_shown(kept_note(w.desk, "dials")), (w: Worked<game, parts>, did: Did<PaletteWish>) -> Worked<game, parts>: dial_did(w, did))
+    Tool{..made, finds: (_w: Worked<game, parts>, wanted: text) -> list of text: palette_finds(wanted), goes: (w: Worked<game, parts>, name: text) -> Worked<game, parts>: with_note(w, "dials", name)}
+
+type LogWish: only_grave
+
+# What was said, the newest first.
+public define log_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by tests/screen/editor.or
+    tool("Log", under_side, (w: Worked<game, parts>, _room: Vec2) -> list of Part<LogWish>: log_shown(w.desk), (w: Worked<game, parts>, did: Did<LogWish>) -> Worked<game, parts>: with_note(w, "log", if did.on then "grave" else ""))
+
+type TimeWish: go_or_pause, one_forward, second_back
+
+# The last pictures as a sky: each is a dot, higher the longer it took, and those that were too slow are stars.
+public define time_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by test_time_stands_still
+    tool("Time", under_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<TimeWish>: time_shown(w.desk, room), (w: Worked<game, parts>, did: Did<TimeWish>) -> Worked<game, parts>: time_did(w, did))
+
+define did_inside given game, parts (w: Worked<game, parts>, did: Did<InspectWish>) -> Worked<game, parts>:
+    edit out = w
+    edit desk = w.desk
+    edit it = desk.inside
+    edit live = w.live
+    do_inside(edit it, edit live, desk.seen, did)
+    desk.inside = it
+    out.desk = desk
+    out.live = live
+    out
+
+define things_called given parts (scene: Scene<parts>, wanted: text) -> list of text:
+    loop thing in scene.things where contains(lower(thing.path), lower(wanted)): collect thing.path
+
+define went_to_thing given game, parts (w: Worked<game, parts>, path: text) -> Worked<game, parts>:
+    edit out = w
+    edit desk = w.desk
+    edit it = desk.inside
+    go_to_thing(edit it, path, desk.seen.count)
+    desk.inside = it
+    out.desk = desk
+    out
+
+# With a word that was looked for, only what has it in its name, until all are asked for again.
+define dials_shown(wanted: text) -> list of Part<PaletteWish>:
+    palette_parts(wanted)
+
+define dial_did given game, parts (w: Worked<game, parts>, did: Did<PaletteWish>) -> Worked<game, parts>:
+    palette_did(did)
+    w
+
+define log_shown(desk: Desk) -> list of Part<LogWish>:
+    only = kept_note(desk, "log") is "grave"
+    edit out: list of Part<LogWish> = [toggle("Only what is wrong", only, only_grave)]
+    count = length(desk.said)
+    loop back in 0 until count:
+        l = desk.said[count - 1 - back]
+        is_grave = l.level is "error" or l.level is "warn"
+        if is_grave or not only:
+            tint = if l.level is "error" then bad_tint else if is_grave then warning_tint else quiet_tint
+            out = append(out, row([toned(icon("=star", if is_grave then 11 else 5), tint), small(toned(words(l.layer), quiet_tint)), grow(small(words(l.says)))], gap: 8))
+    if length(out) is 1: out = append(out, small(toned(words("Nothing has been said."), quiet_tint)))
+    out
+
+slow_picture = 1000 / 50
+
+define time_shown(desk: Desk, room: Vec2) -> list of Part<TimeWish>:
+    still = desk.seen.is_paused
+    says = if still then "Stands still at step {desk.seen.step}" else "{to_whole(round(1000 / max(0.1, even_of(desk.paces))))} pictures a second, the slowest {to_whole(round(most_of(desk.paces)))} ms"
+    signs = row([sign_button("=back", "A second back", second_back), sign_button(if still then "=go" else "=pause", if still then "Go on" else "Pause", go_or_pause), sign_button("=step", "One step", one_forward), gap(6), grow(small(toned(words(says), quiet_tint)))], gap: 2)
+    [signs, sky_of(desk.paces, room.x, max(30, room.y - 44))]
+
+define sky_of(paces: list of f32, wide: f32, tall: f32) -> Part<TimeWish>:
+    # As many as there is room for, the newest to the right.
+    fits = min(length(paces), max(1, to_whole(floor(wide / 5))))
+    first = length(paces) - fits
+    # One that hung for seconds stands at the top, and does not press all the others to the bottom.
+    top_ms = max(slow_picture * 1.6, min(most_of(paces), even_of(paces) * 2.5))
+    stars: list of Part<TimeWish> = loop i in 0 until fits:
+        ms = paces[first + i]
+        slow = ms > slow_picture
+        y = tall - 6 - (tall - 12) * min(1, ms / top_ms)
+        collect stands(wide - (fits - i) * 5 + 2, y, if slow then toned(icon("=star", 10), warning_tint) else toned(patch(2, 2, corner: 1), quiet_tint))
+    layers(wide, tall, stars)
+
+define most_of(all_of: list of f32) -> f32:
+    edit most: f32 = 0
+    loop ms in all_of: most = max(most, ms)
+    most
+
+define even_of(all_of: list of f32) -> f32:
+    edit sum: f32 = 0
+    loop ms in all_of: sum += ms
+    sum / max(1, length(all_of))
+
+define time_did given game, parts (w: Worked<game, parts>, did: Did<TimeWish>) -> Worked<game, parts>:
+    edit out = w
+    edit live = w.live
+    choose did.what:
+        go_or_pause then: ask_game(edit live, if live.is_paused then "go" else "pause")
+        one_forward then: ask_game(edit live, "step")
+        second_back then: ask_game(edit live, "back 60")
+    out.live = live
+    out
+
+# --- The desk ---
+
+# What is done to the desk itself. The number is the place of a tool in the list it was given.
+type DeskWish: open_it, close_it, look_for, take(number), of_tool(number, text), put_away(number), turn_leaf, take_back, all_dials
+
+nothing_seen = Sights{from: Vec3{x: 0, y: 0, z: 0}, at: Vec3{x: 0, y: 0, z: -1}, up: Vec3{x: 0, y: 1, z: 0}, fov: 1, boxes: []}
+
+# A desk as it was left in the last run of the program called `title`.
+public define new_desk(title: text) -> Desk uses files:
+    example new_desk("nobody has this title").is_open is false
+    nothing = Arranged{away: [], sizes: {}}
+    edit placed = nothing
+    choose load_game("tools/{title} desk", nothing, []):
+        ok(kept) then:
+            placed = kept
+        error(_) then:
+            placed = nothing
+    Desk{title: title, is_open: false, inside: new_inspector(), seen: Inspected{rows: [], values: [], count: 0, is_there: true, is_filed: false, is_kept: true, is_paused: false, step: 0, wrong: ""}, notes: {}, said: [], paces: [], left: Screen{width: 1, height: 1, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}, search: "", leaf: 0, placed: placed, moves: "", moved_from: vec2(0, 0), since: 9, unsaved: false}
+
+paces_kept = 240
+
+# One picture of it, before the game's steps: shows the tools, does what is asked of them, and leaves in `desk.left` the
+# screen for the game. `sights` is the eye and where things are, for what is pressed and pulled in the
+# picture; without boxes the tree and the values are there all the same.
+public define edit_turn given game, parts (tools: list of Tool<game, parts>, before: Worked<game, parts>, s: Screen, sights: Sights = nothing_seen) -> Worked<game, parts>:
+    # no example: needs a running game - proven by test_a_thing_is_chosen_and_changed
+    edit w = before
+    edit desk = w.desk
+    desk.left = s
+    # In a game that is handed over there is nothing to edit.
+    if not w.live.is_on:
+        w.desk = desk
+        return w
+    if pressed(s, "f1"): set_open(edit desk, not desk.is_open)
+    else if desk.is_open and pressed(s, "escape"):
+        if desk.search is not "": desk.search = ""
+        else: set_open(edit desk, false)
+    else if desk.is_open and pressed(s, "f2"): desk.inside.ui.focus = "look_for"
+    desk.paces = append(if length(desk.paces) >= paces_kept then part(desk.paces, 1, paces_kept) else desk.paces, s.step * 1000)
+    if not desk.is_open:
+        edit it = desk.inside
+        it.lines = []
+        loop did in ask(edit it.ui, s, screen([pinned(top_left, button("Editor", open_it), 8)])):
+            if did.what is open_it: desk.is_open = true
+        desk.inside = it
+        if desk.is_open: set_open(edit desk, true)
+        desk.left = without_keys(desk, rest_of(desk.inside.ui, s))
+        w.desk = desk
+        return w
+    desk.since += s.step
+    if desk.since > 0.5:
+        desk.since = 0
+        desk.said = log_lines()
+    edit it = desk.inside
+    edit live = w.live
+    it.ui.theme = if it.ui.hands is "touch" then for_finger(tool_theme()) else tool_theme()
+    scene = live.scene
+    desk.seen = look_at_things(edit it, live, w.game, (_g: game, path: text) -> maybe parts: filed_parts(scene, path), sights)
+    unit = max(0.25, s.scale * it.ui.size)
+    room = vec2(s.width / unit, s.height / unit)
+    laid = set_out(tools, desk, room)
+    loop l in laid.tools:
+        if tools[l.tool].name is "Scene": show_chosen(edit it, desk.seen, inner_room(l).y)
+    desk.inside = it
+    w.desk = desk
+    gone = pulled_edges(edit desk, laid, s, unit)
+    w.desk = desk
+    found = if desk.search is "" then [] else all_found(tools, w)
+    view = desk_view(tools, w, laid, room, found)
+    it = desk.inside
+    # Asked before the field hears of it, since that leaves the field.
+    edit takes_first = pressed(gone, "enter") and it.ui.focus is "look_for" and length(found) > 0
+    dids = ask(edit it.ui, gone, view)
+    left = rest_of(it.ui, gone)
+    desk.inside = it
+    w.desk = desk
+    # What was done to one tool in this picture goes to it at once.
+    loop n in 0 until length(tools):
+        own: list of Did<text> = loop d in dids where tool_said(d.what, n) is not none: collect did_as_told(d)
+        l = laid_of(laid, n)
+        if length(own) > 0:
+            did_it: function(Worked<game, parts>, Vec2, list of Did<text>) -> Worked<game, parts> = tools[n].did
+            w = did_it(w, inner_room(l), own)
+    loop d in dids:
+        choose d.what:
+            take(i) then:
+                w = taken(tools, w, found[i])
+                takes_first = false
+            _ then: w = desk_did(tools, w, d)
+    if takes_first: w = taken(tools, w, found[0])
+    desk = w.desk
+    live = w.live
+    it = desk.inside
+    desk.left = without_keys(desk, if length(sights.boxes) > 0 then pull_in_picture(edit it, edit live, desk.seen, sights, left) else left)
+    if length(sights.boxes) is 0: it.lines = []
+    desk.inside = it
+    if desk.unsaved and desk.moves is "":
+        desk.unsaved = false
+        _ = save_game("tools/{desk.title} desk", desk.placed)
+    w.live = live
+    w.desk = desk
+    w
+
+# Draws it over what is drawn already. The same `s` as `edit_turn` got.
+# no example: needs a graphics card - proven by tests/screen/editor.or
+public define draw_desk(edit desk: Desk, s: Screen):
+    edit it = desk.inside
+    draw_inspector(edit it, s)
+    desk.inside = it
+
+define set_open(edit desk: Desk, is_open: truth):
+    desk.is_open = is_open
+    desk.search = ""
+    desk.inside.ui.focus = ""
+    # The dials stand on the desk while it is open, and in a palette of their own else.
+    lend_palette(is_open)
+
+define filed_parts given parts (scene: Scene<parts>, path: text) -> maybe parts:
+    loop thing in scene.things:
+        if thing.path is path: return some(thing.has)
+    none
+
+# The keys that are the editor's never reach the game.
+define without_keys(desk: Desk, s: Screen) -> Screen:
+    Screen{..s, events: keep(s.events, (e: Event) -> truth: e.key is not "f1" and not (desk.is_open and (e.key is "escape" or e.key is "f2")))}
+
+define tool_said(what: DeskWish, n: number) -> maybe text:
+    choose what:
+        of_tool(i, says) then if i is n then some(says) else none
+        _ then none
+
+define did_as_told(d: Did<DeskWish>) -> Did<text>:
+    says = (what: DeskWish) -> text: tool_text(what)
+    Did{what: says(d.what), name: says(d.what), value: d.value, on: d.on, pick: d.pick, written: d.written, carried: loop c in d.carried: collect says(c), place: d.place}
+
+define tool_text(what: DeskWish) -> text:
+    choose what:
+        of_tool(_i, says) then says
+        _ then ""
+
+define desk_did given game, parts (tools: list of Tool<game, parts>, before: Worked<game, parts>, d: Did<DeskWish>) -> Worked<game, parts>:
+    edit w = before
+    edit desk = w.desk
+    edit live = w.live
+    choose d.what:
+        close_it then: set_open(edit desk, false)
+        look_for then:
+            desk.search = d.written
+        put_away(n) then: set_away(edit desk, tools[n].name, true)
+        turn_leaf then:
+            desk.leaf = d.pick
+        all_dials then:
+            desk.notes["dials"] = ""
+        take_back then: _ = undo_change(edit live)
+        _ then: return before
+    w.desk = desk
+    w.live = live
+    w
+
+define set_away(edit desk: Desk, name: text, is_away: truth):
+    others = keep(desk.placed.away, (n: text) -> truth: n is not name)
+    desk.placed.away = if is_away then append(others, name) else others
+    desk.unsaved = true
+
+# --- Where each stands ---
+
+type LaidTool: tool: number, x: f32, y: f32, wide: f32, tall: f32
+
+# An edge between two that is pulled: `name` is the size it changes, `by` how much of that a point is.
+type LaidEdge: name: text, x: f32, y: f32, long: f32, is_upright: truth, by: f32, now: f32, least: f32, most: f32
+
+type LaidDesk: tools: list of LaidTool, edges: list of LaidEdge, high: f32, is_narrow: truth
+
+head_room = 36
+
+define inner_room(l: LaidTool) -> Vec2: vec2(max(1, l.wide - 24), max(1, l.tall - 24 - head_room))
+
+define laid_of(laid: LaidDesk, n: number) -> LaidTool:
+    loop l in laid.tools:
+        if l.tool is n: return l
+    LaidTool{tool: n, x: 0, y: 0, wide: 0, tall: 0}
+
+define set_out given game, parts (tools: list of Tool<game, parts>, desk: Desk, room: Vec2) -> LaidDesk:
+    high = desk.inside.ui.theme.control_high + 12
+    narrow = room.x < 760
+    if narrow:
+        # One sheet, with a leaf for each tool.
+        n = min(max(0, desk.leaf), length(tools) - 1)
+        tall = floor(room.y * 0.46)
+        sheet = if length(tools) is 0 then [] else [LaidTool{tool: n, x: 0, y: room.y - tall, wide: room.x, tall: tall}]
+        return LaidDesk{tools: sheet, edges: [], high: high, is_narrow: true}
+    on_side = (side: ToolSide) -> list of number: loop i, t in tools where t.side is side and not has(desk.placed.away, t.name): collect i
+    lefts = on_side(left_side)
+    rights = on_side(right_side)
+    unders = on_side(under_side)
+    left_wide = if length(lefts) > 0 then size_now(desk, "left", 250, 160, room.x * 0.35) else 0
+    right_wide = if length(rights) > 0 then size_now(desk, "right", 350, 220, room.x * 0.4) else 0
+    under_tall = if length(unders) > 0 then size_now(desk, "under", 170, 110, room.y * 0.5) else 0
+    edit out = LaidDesk{tools: [], edges: [], high: high, is_narrow: false}
+    # Each lies a point over the next, so that two edges are one line.
+    tall = room.y - high + 1
+    share_out(edit out, tools, desk, lefts, LaidTool{tool: 0, x: 0, y: high - 1, wide: left_wide, tall: tall}, false)
+    share_out(edit out, tools, desk, rights, LaidTool{tool: 0, x: room.x - right_wide, y: high - 1, wide: right_wide, tall: tall}, false)
+    middle = max(1, room.x - left_wide - right_wide)
+    share_out(edit out, tools, desk, unders, LaidTool{tool: 0, x: max(0, left_wide - 1), y: room.y - under_tall, wide: middle + (if left_wide > 0 then 1 else 0) + (if right_wide > 0 then 1 else 0), tall: under_tall}, true)
+    if left_wide > 0: out.edges = append(out.edges, LaidEdge{name: "left", x: left_wide, y: high, long: tall, is_upright: true, by: 1, now: left_wide, least: 160, most: room.x * 0.35})
+    if right_wide > 0: out.edges = append(out.edges, LaidEdge{name: "right", x: room.x - right_wide, y: high, long: tall, is_upright: true, by: -1, now: right_wide, least: 220, most: room.x * 0.4})
+    if under_tall > 0: out.edges = append(out.edges, LaidEdge{name: "under", x: left_wide, y: room.y - under_tall, long: middle, is_upright: false, by: -1, now: under_tall, least: 110, most: room.y * 0.5})
+    out
+
+define size_now(desk: Desk, name: text, usual: f32, least: f32, most: f32) -> f32:
+    floor(max(least, min(most, get_or(desk.placed.sizes, name, usual))))
+
+# Those that share a side have a part of it each, and an edge between them.
+define share_out given game, parts (edit out: LaidDesk, tools: list of Tool<game, parts>, desk: Desk, who: list of number, whole: LaidTool, across: truth):
+    if length(who) is 0: return
+    share = (n: number) -> f32: max(0.15, get_or(desk.placed.sizes, "{tools[n].name} share", 1))
+    edit sum: f32 = 0
+    loop n in who: sum += share(n)
+    long = if across then whole.wide else whole.tall
+    edit at: f32 = 0
+    loop k, n in who:
+        is_last = k is length(who) - 1
+        mine = if is_last then long - at else floor(long * share(n) / sum)
+        # A point more, under the next one's edge.
+        over_it: f32 = if is_last then 0 else 1
+        out.tools = append(out.tools, if across then LaidTool{tool: n, x: whole.x + at, y: whole.y, wide: mine + over_it, tall: whole.tall} else LaidTool{tool: n, x: whole.x, y: whole.y + at, wide: whole.wide, tall: mine + over_it})
+        at += mine
+        if not is_last:
+            by = sum / max(1, long)
+            out.edges = append(out.edges, if across then LaidEdge{name: "{tools[n].name} share", x: whole.x + at, y: whole.y, long: whole.tall, is_upright: true, by: by, now: share(n), least: 0.15, most: 6} else LaidEdge{name: "{tools[n].name} share", x: whole.x, y: whole.y + at, long: whole.wide, is_upright: false, by: by, now: share(n), least: 0.15, most: 6})
+
+edge_reach = 4
+
+# Pulls the edge that is held, and answers the screen without what was meant for it.
+define pulled_edges(edit desk: Desk, laid: LaidDesk, s: Screen, unit: f32) -> Screen:
+    edit events: list of Event = []
+    loop e in s.events:
+        p = vec2(e.x / unit, e.y / unit)
+        if e.what is "mouse_down" and e.key is "mouse_left":
+            loop edge in laid.edges:
+                along = if edge.is_upright then p.y - edge.y else p.x - edge.x
+                off = if edge.is_upright then p.x - edge.x else p.y - edge.y
+                if desk.moves is "" and abs(off) <= edge_reach and along >= 0 and along <= edge.long:
+                    desk.moves = edge.name
+                    desk.moved_from = p
+        if desk.moves is "": events = append(events, e)
+        else if e.what is "mouse_move":
+            loop edge in laid.edges:
+                if edge.name is desk.moves:
+                    much = (if edge.is_upright then p.x - desk.moved_from.x else p.y - desk.moved_from.y) * edge.by
+                    now = max(edge.least, min(edge.most, get_or(desk.placed.sizes, edge.name, edge.now) + much))
+                    desk.placed.sizes[edge.name] = now
+                    desk.moved_from = p
+        else if e.what is "mouse_up":
+            desk.moves = ""
+            desk.unsaved = true
+    down = if desk.moves is "" then s.down else keep(s.down, (key: text) -> truth: key is not "mouse_left")
+    Screen{..s, events: events, down: down}
+
+# --- What is found ---
+
+# One thing that was found: in which tool, or -1 for the desk itself, which shows and puts away tools.
+type Found: tool: number, name: text
+
+most_found = 12
+
+define all_found given game, parts (tools: list of Tool<game, parts>, w: Worked<game, parts>) -> list of Found:
+    wanted = w.desk.search
+    edit out: list of Found = []
+    loop t in tools:
+        name = if has(w.desk.placed.away, t.name) then "Show {t.name}" else "Put away {t.name}"
+        if contains(lower(name), lower(wanted)): out = append(out, Found{tool: -1, name: name})
+    loop i, t in tools:
+        finds: function(Worked<game, parts>, text) -> list of text = t.finds
+        # Each has its share, so that a thousand trees do not hide a dial.
+        loop k, name in finds(w, wanted) where k < 5: out = append(out, Found{tool: i, name: name})
+    part(out, 0, min(most_found, length(out)))
+
+define taken given game, parts (tools: list of Tool<game, parts>, before: Worked<game, parts>, f: Found) -> Worked<game, parts>:
+    edit w = before
+    edit desk = w.desk
+    desk.search = ""
+    desk.inside.ui.focus = ""
+    if f.tool < 0:
+        loop t in tools:
+            if f.name is "Show {t.name}": set_away(edit desk, t.name, false)
+            if f.name is "Put away {t.name}": set_away(edit desk, t.name, true)
+        w.desk = desk
+        return w
+    set_away(edit desk, tools[f.tool].name, false)
+    desk.leaf = f.tool
+    w.desk = desk
+    goes: function(Worked<game, parts>, text) -> Worked<game, parts> = tools[f.tool].goes
+    goes(w, f.name)
+
+# --- How it looks ---
+
+# The tree lies a shade lighter than the rest, so that one sees where the one ends.
+left_ground = Vec4{x: 0.122, y: 0.122, z: 0.122, w: 1}
+
+define desk_view given game, parts (tools: list of Tool<game, parts>, w: Worked<game, parts>, laid: LaidDesk, room: Vec2, found: list of Found) -> Part<DeskWish>:
+    desk = w.desk
+    edit out: list of Part<DeskWish> = []
+    loop l in laid.tools:
+        t = tools[l.tool]
+        view_of: function(Worked<game, parts>, Vec2) -> list of Part<text> = t.view
+        inner = inner_room(l)
+        inside: list of Part<DeskWish> = loop p in view_of(w, inner): collect heard_as(p, (says: text) -> DeskWish: of_tool(l.tool, says))
+        head = if laid.is_narrow then tabs(loop o in tools: collect o.name, l.tool, turn_leaf) else row(tool_head(t.name, l.tool, kept_note(desk, "dials")), gap: 2)
+        body = Part{..column(inside, wide: inner.x, tall: inner.y), says: "{t.name} body"}
+        whole = area(t.name, l.x, l.y, l.wide, l.tall, [head, body])
+        out = append(out, if t.side is left_side then tinted(whole, left_ground) else whole)
+    out = append(out, header(desk, laid, room))
+    if desk.search is not "":
+        high = desk.inside.ui.theme.control_high
+        wide = min(440, room.x - 16)
+        rows: list of Part<DeskWish> = if length(found) is 0 then [small(toned(words("Nothing is called that."), quiet_tint))] else loop i, f in found: collect found_row(tools, f, i)
+        out = append(out, tinted(Part{..area("found", (room.x - wide) / 2, laid.high - 1, wide, min(room.y * 0.6, max(1, length(rows)) * high + 12), rows), pad: 6, gap: 0}, vec4(0.149, 0.149, 0.149, 1)))
+    screen(out)
+
+define tool_head(name: text, n: number, wanted: text) -> list of Part<DeskWish>:
+    all_again: list of Part<DeskWish> = if name is "Dials" and wanted is not "" then [quiet(small(button("Show all", all_dials))), gap(8)] else []
+    [grow(toned(words(name), quiet_tint))] + all_again + [toned(sign_button("=cross", "Put away {name}", put_away(n)), quiet_tint)]
+
+define found_row given game, parts (tools: list of Tool<game, parts>, f: Found, i: number) -> Part<DeskWish>:
+    where_it_is = if f.tool < 0 then "Tool" else tools[f.tool].name
+    Part{..quiet(card([row([grow(words(f.name)), small(toned(words(where_it_is), quiet_tint))])], take(i), on: i is 0)), pad: 5}
+
+define header(desk: Desk, laid: LaidDesk, room: Vec2) -> Part<DeskWish>:
+    searches = field("Search things, dials and tools", desk.search, look_for, most: 60)
+    signs = row([space(), sign_button("=undo", "Undo", take_back), sign_button("=cross", "Close the editor", close_it)], gap: 2)
+    inside: list of Part<DeskWish> = if laid.is_narrow then [grow(searches), signs] else [grow(row([icon("=star", 14), words(desk.title)], gap: 8)), column([searches], wide: 440), grow(signs)]
+    Part{..area("header", 0, 0, room.x, laid.high, [row(inside)]), pad: 6}
+
+# --- Tests ---
+
+type EditorTestHas: at: maybe Vec3, count: maybe number
+type EditorTestGame: scene: Scene<EditorTestHas>, wolves: number
+type EditorTestWish: more_wolves(number), howl
+
+define editor_test_stand(before: EditorTestGame, scene: Scene<EditorTestHas>) -> EditorTestGame: EditorTestGame{..before, scene: scene}
+define editor_test_now(_g: EditorTestGame, _path: text) -> maybe EditorTestHas: none
+
+define editor_test_wolves() -> Tool<EditorTestGame, EditorTestHas>:
+    made: Tool<EditorTestGame, EditorTestHas> = tool("Wolves", right_side, (w: Worked<EditorTestGame, EditorTestHas>, _room: Vec2) -> list of Part<EditorTestWish>: [words("{w.game.wolves} awake"), button("Two more", more_wolves(2)), button("Howl", howl)], editor_test_did)
+    Tool{..made, finds: (_w: Worked<EditorTestGame, EditorTestHas>, wanted: text) -> list of text: if contains("grey wolf", wanted) then ["grey wolf"] else [], goes: (w: Worked<EditorTestGame, EditorTestHas>, name: text) -> Worked<EditorTestGame, EditorTestHas>: with_note(w, "went", name)}
+
+define editor_test_tools(live: Bridge<EditorTestGame, EditorTestHas>) -> list of Tool<EditorTestGame, EditorTestHas>:
+    [scene_tool(live), values_tool(live), time_tool(live), editor_test_wolves()]
+
+define editor_test_did(w: Worked<EditorTestGame, EditorTestHas>, did: Did<EditorTestWish>) -> Worked<EditorTestGame, EditorTestHas>:
+    edit out = w
+    choose did.what:
+        more_wolves(n) then:
+            edit g = w.game
+            g.wolves += n
+            out.game = g
+        howl then:
+            out = with_note(w, "howls", kept_note(w.desk, "howls") + "o")
+    out
+
+define editor_test_screen(events: list of Event, wide = 1200) -> Screen:
+    Screen{width: wide, height: 800, scale: 1, time: 0, step: 0.1, events: events, down: [], mouse_x: 0, mouse_y: 0}
+
+define editor_test_key(key: text) -> list of Event: [Event{what: "key_down", key: key, x: 0, y: 0}]
+
+define editor_test_mouse(what: text, p: Vec2) -> Event: Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: p.x, y: p.y}
+
+define editor_test_press(w: Worked<EditorTestGame, EditorTestHas>, says: text) -> list of Event:
+    choose place_of(w.desk.inside.ui, says):
+        some(at) then loop what in ["mouse_move", "mouse_down", "mouse_up"]: collect editor_test_mouse(what, at)
+        none then []
+
+define editor_test_begun() -> Worked<EditorTestGame, EditorTestHas>:
+    edit live: Bridge<EditorTestGame, EditorTestHas> = open_bridge("", 0)
+    live.most_kept = 5
+    give_text(edit live, "thing den:\n    at = (0, 0, -10)\n    thing cub:\n        count = 3\nthing tree:\n    count = 1\n")
+    edit w = Worked{game: EditorTestGame{scene: Scene{things: []}, wolves: 1}, live: live, desk: new_desk("nobody has this title")}
+    editor_test_turn(edit w, [])
+    editor_test_turn(edit w, editor_test_key("f1"))
+    editor_test_turn(edit w, [])
+    w
+
+define editor_test_turn(edit w: Worked<EditorTestGame, EditorTestHas>, events: list of Event, wide = 1200):
+    edit after = edit_turn(editor_test_tools(w.live), w, editor_test_screen(events, wide: wide))
+    edit live = after.live
+    edit g = after.game
+    _ = meet(edit live, edit g, editor_test_stand, editor_test_now)
+    after.live = live
+    after.game = g
+    w = after
+
+define test_a_tool_of_ones_own():
+    edit w = editor_test_begun()
+    if not w.live.is_on: return
+    require w.desk.is_open
+    editor_test_turn(edit w, editor_test_press(w, "Two more"))
+    require w.game.wolves is 3
+    editor_test_turn(edit w, editor_test_press(w, "Howl"))
+    require kept_note(w.desk, "howls") is "o" and w.game.wolves is 3
+    # And the search finds what is in it.
+    editor_test_turn(edit w, editor_test_key("f2"))
+    editor_test_turn(edit w, [Event{what: "text", key: "grey", x: 0, y: 0}])
+    require w.desk.search is "grey" and length(w.desk.left.events) is 0
+    editor_test_turn(edit w, [])
+    editor_test_turn(edit w, editor_test_key("enter"))
+    require kept_note(w.desk, "went") is "grey wolf" and w.desk.search is ""
+
+define test_a_thing_is_chosen_and_changed():
+    edit w = editor_test_begun()
+    if not w.live.is_on: return
+    editor_test_turn(edit w, editor_test_press(w, "tree"))
+    editor_test_turn(edit w, [])
+    require w.desk.inside.chosen is "tree" and w.desk.seen.is_filed and length(w.desk.seen.values) is 1
+    editor_test_turn(edit w, editor_test_press(w, "Remove"))
+    require not contains(bridge_text(w.live), "tree") and w.desk.inside.chosen is ""
+    editor_test_turn(edit w, [])
+    editor_test_turn(edit w, editor_test_press(w, "Undo"))
+    require contains(bridge_text(w.live), "tree")
+
+define test_time_stands_still():
+    edit w = editor_test_begun()
+    if not w.live.is_on: return
+    editor_test_turn(edit w, editor_test_press(w, "Pause"))
+    editor_test_turn(edit w, [])
+    require w.live.is_paused
+    editor_test_turn(edit w, editor_test_press(w, "Go on"))
+    editor_test_turn(edit w, [])
+    require not w.live.is_paused
+
+define test_the_desk_is_set_as_one_likes():
+    edit w = editor_test_begun()
+    if not w.live.is_on: return
+    tools = editor_test_tools(w.live)
+    before = set_out(tools, w.desk, vec2(1200, 800))
+    require length(before.tools) is 4 and length(before.edges) is 4
+    # The edge of the left side is pulled (a point is 0.92 of a pixel here), and the game hears nothing of it.
+    from = vec2(230, 300)
+    editor_test_turn(edit w, [editor_test_mouse("mouse_move", from), editor_test_mouse("mouse_down", from), editor_test_mouse("mouse_move", vec2(276, 300))])
+    require not any(w.desk.left.events, (e: Event) -> truth: e.what is "mouse_down")
+    editor_test_turn(edit w, [editor_test_mouse("mouse_up", vec2(276, 300))])
+    require laid_of(set_out(tools, w.desk, vec2(1200, 800)), 0).wide is 300
+    # One that is put away leaves its room to the other, and is found again.
+    editor_test_turn(edit w, [])
+    editor_test_turn(edit w, editor_test_press(w, "Put away Wolves"))
+    require w.desk.placed.away is ["Wolves"]
+    require laid_of(set_out(tools, w.desk, vec2(1200, 800)), 1).tall > laid_of(before, 1).tall + 100
+    w = taken(tools, w, Found{tool: -1, name: "Show Wolves"})
+    require w.desk.placed.away is []
+    _ = remove_saved_game("tools/nobody has this title desk")
+
+define test_on_a_telephone_each_has_a_leaf():
+    edit w = editor_test_begun()
+    if not w.live.is_on: return
+    editor_test_turn(edit w, [], wide: 390)
+    laid = set_out(editor_test_tools(w.live), w.desk, vec2(390, 800))
+    require laid.is_narrow and length(laid.tools) is 1 and laid.tools[0].wide is 390
+    # What is under the sheet and the header is the game's.
+    editor_test_turn(edit w, [editor_test_mouse("mouse_move", vec2(200, 200)), editor_test_mouse("mouse_down", vec2(200, 200))], wide: 390)
+    require any(w.desk.left.events, (e: Event) -> truth: e.what is "mouse_down")
