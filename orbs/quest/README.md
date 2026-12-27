@@ -3,6 +3,32 @@
 What somebody has set out to do. A quest asks the game for numbers by name, and follows them:
 nobody has to tell it that something happened.
 
+## Try it without a window
+
+Save this as `check.or` and run `orbit run check.or`.
+
+```orion
+use quest
+
+define main() -> number:
+    choose read_quests("quest lamp:\n    goal fuel:\n        of = \"oil\"\n"):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit q = new_quests()
+            require begin_quest(edit q, book, "lamp")
+            _ = follow_quests(edit q, book, (n: text) -> number: if n is "oil" then 1 else 0)
+            require quest_fact(q, "lamp.done") is 1
+    0
+```
+
+A quest without conditions starts with `begin_quest`. Call `follow_quests` after the
+facts change and apply rewards from its news once. A goal with `fresh` starts counting
+when it opens. Other goals can use facts that already hold.
+
+## In a game
+
 ```
 # island.quests
 quest lighthouse:
@@ -21,7 +47,7 @@ quest lighthouse:
         says = "Chase the wolves"
         of = "wolf"
         count = 2
-        fresh = true                # counts from when the quest began
+        fresh = true                # counts from when this goal opens
     goal feed:
         says = "Or feed them"
         of = "wolf fed"
