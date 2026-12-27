@@ -1,12 +1,14 @@
 # Bramblewick
 
-From this directory with Orion 49c75601 on PATH, run `orbit run`.
+From this directory with Orion a389d543 on PATH, run `orbit run`.
 For Windows web play, extract the ZIP, open a terminal beside index.html and run
 `py -m http.server 8000 --bind 127.0.0.1` with Python 3 installed.
 Open http://127.0.0.1:8000 in Chrome or Edge with WebGPU and graphics acceleration.
 Use the same browser profile, host and port to keep local saves.
 
 * Right-drag to orbit, wheel to zoom, View to reset. Aim at the ground surface.
+* L switches daylight and dusk. P enters photo mode at full resolution. Orbit and zoom as usual, then press P or Escape to resume building.
+* M toggles full (default) and middle rendering. I prints the active mode and average frame time over five intervals to the console.
 * Castle opens the editable academy. Glade loads the small wall and path. Both are undoable.
 * Tower (4) places a spire at the start of a drag. Drag farther for a taller tower.
 * Hall (5) joins the drag endpoints with a pitched roof. Drag at least two world units.
