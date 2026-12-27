@@ -12,7 +12,8 @@ e = my_game()
 start_game(e, tools: [plants_tool(e)])
 ```
 
-It puts plants in the scene, one or hundreds, in the style one chooses, and shapes the one that is chosen. What is shaped lands
+Press a plant, or drag it into the picture, where it stands as it is to be while it is still held. It puts one or hundreds
+there, in the style one chooses, and shapes the one that is chosen. What is shaped lands
 in `<kind>.plant` and `<style>.style` beside the game, and the running game follows. "Make a kind of its own" leaves the others
 of its kind as they are.
 
