@@ -39,7 +39,7 @@ external define stop_with(why: text) -> int
 public type Model: corners: Given, faces: Given, count: number, reach: f32, cut: maybe CutUp
 
 # `bundles` tells of 32 pieces at a time (`bundles_of`), and `count` is how many pieces there are.
-public type CutUp: pieces: Given, bundles: Given, count: number
+public type CutUp: pieces: Given, bundles: Given, count: number, slides: truth
 
 # One of a model: its middle, how it is turned, how large, and its colour as a designer
 # says it, 0 to 1. Thirteen `f32`, as `Shown` in the orb `rules`.
@@ -93,11 +93,24 @@ public define fine_model(whole: Detail) -> Model:
     d = in_bundles(whole)
     edit reach: f32 = 0
     loop c in d.corners: reach = max(reach, magnitude(c.at))
-    Model{corners: keep_data(d.corners), faces: keep_data(d.faces), count: in_a_piece * 3, reach: reach, cut: some(cut_up(d.pieces))}
+    Model{corners: keep_data(with_slides(d)), faces: keep_data(d.faces), count: in_a_piece * 3, reach: reach, cut: some(CutUp{..cut_up(d.pieces), slides: length(d.slides) > 0})}
+
+# The corners, and after them where they go, two in each: a card has room for eight lists in one look and no more.
+define with_slides(d: Detail) -> list of Corner:
+    if length(d.slides) is 0: return d.corners
+    edit out = d.corners
+    if length(out) % 2 is 1: out = append(out, out[0])
+    count = length(out)
+    loop k in 0 until count // 2:
+        i = k * 2
+        out = append(out, Corner{at: slid(d, i), facing: slid(d, i + 1), on: vec2(0, 0)})
+    out
+
+define slid(d: Detail, i: number) -> Vec3: if i < length(d.slides) then d.slides[i] else if i < length(d.corners) then d.corners[i].at else vec3(0, 0, 0)
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define cut_up(pieces: list of Piece) -> CutUp:
-    CutUp{pieces: keep_data(pieces), bundles: keep_data(bundles_of(pieces)), count: length(pieces)}
+    CutUp{pieces: keep_data(pieces), bundles: keep_data(bundles_of(pieces)), count: length(pieces), slides: false}
 
 # Many models as one, so that things of all kinds lie in one list: the card sorts out what is
 # seen and draws once for each list, not for each thing in it, so ten lists cost ten times
@@ -355,18 +368,27 @@ public type Skin: colour: Vec3, facing: Vec3, rough: f32, metal: f32, glow: f32
 public define stand_whole(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
     stand_by(corner % 3, faces[first_face(items[item]) + corner // 3], items[item], corners, air)
 
-# One piece of one thing.
-public type Cutout: item: u32, piece: u32
+# One piece of one thing, and how much of the way it has `gone` to the form that comes instead of it, from 0 to 1.
+public type Cutout: item: u32, piece: u32, gone: f32
 
 # Where the corners of a model that is cut in pieces stand. A corner function of your own
 # that begins with this one also knows which piece it is.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define stand_cut(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air) -> Surface:
     part = parts[item]
-    stand_by(corner % 3, faces[to_whole(part.piece) * in_a_piece + corner // 3], items[to_whole(part.item)], corners, air)
+    face = faces[to_whole(part.piece) * in_a_piece + corner // 3]
+    n = to_whole(if corner % 3 is 0 then face.a else if corner % 3 is 1 then face.b else face.c)
+    edit c = corners[n]
+    if part.gone > 0:
+        # Two thirds are the corners, and the rest where they go.
+        to = corners[length(corners) // 3 * 2 + n // 2]
+        c = Corner{..c, at: mix(c.at, if n % 2 is 0 then to.at else to.facing, part.gone)}
+    stand_at(c, face, items[to_whole(part.item)], corners, air)
 
 define stand_by(which: number, face: Face, it: Copy, corners: list of Corner, air: Air) -> Surface:
-    c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    stand_at(corners[if which is 0 then face.a else if which is 1 then face.b else face.c], face, it, corners, air)
+
+define stand_at(c: Corner, face: Face, it: Copy, corners: list of Corner, air: Air) -> Surface:
     own = times(c.at, it.size)
     place = add(it.at, turn(it.turned, own))
     facing = turn(it.turned, vec3(c.facing.x / it.size.x, c.facing.y / it.size.y, c.facing.z / it.size.z))
@@ -2853,7 +2875,7 @@ define beside(p: Vec4, at: Vec3, r: f32) -> truth:
 # `word` is where the words of a list begin, `first` where its things do, `place` where those that are seen go and `bundle` where the bundles of its model do,
 # with 32 pieces each; `bundles` is 0 for what is not cut in pieces. `items` is how many things it has, and 0 when it is not
 # asked about. Of a list that is `known` the marks are there already, and no more than `room` of it is drawn.
-type Row: word: u32, words: u32, first: u32, place: u32, items: u32, corners: u32, room: u32, bundles: u32, bundle: u32, pieces: u32, known: u32, bent: u32, reach: f32, from: f32, until: f32, off_flat: f32
+type Row: word: u32, words: u32, first: u32, place: u32, items: u32, corners: u32, room: u32, bundles: u32, bundle: u32, pieces: u32, slides: u32, known: u32, bent: u32, reach: f32, from: f32, until: f32, off_flat: f32
 
 define sight_of_row(row: Row, sight: Sight) -> Sight:
     Sight{..sight, reach: row.reach, from: row.from, until: row.until, off_flat: row.off_flat, bent: row.bent}
@@ -2969,11 +2991,16 @@ define gather_rows(i: number, edit shown: list of Copy, items: list of Copy, mar
 define gather_one(i: number, edit shown: list of Copy, from: list of Copy, marks: list of u32, before: list of u32, row: Row):
     if i < seen_in(row, before): shown[i] = from[seen_as(i, row, marks, before)]
 
-define gather_cut(i: number, edit parts: list of Cutout, marks: list of u32, before: list of u32, row: Row):
+define gather_cut(i: number, edit parts: list of Cutout, marks: list of u32, before: list of u32, items: list of Copy, pieces: list of Piece, row: Row, sight: Sight):
     if i < seen_in(row, before):
         at = seen_as(i, row, marks, before)
         each = to_whole(row.bundles) * in_a_bundle
-        parts[i] = Cutout{item: (at // each) as u32, piece: (at % each) as u32}
+        parts[i] = Cutout{item: (at // each) as u32, piece: (at % each) as u32, gone: if row.slides > 0 then gone_so_far(pieces[at % each], items[at // each], sight_of_row(row, sight)) else 0}
+
+# `is_fine` is true of what comes instead just when this gets to 1, and that one begins with 0.
+define gone_so_far(p: Piece, it: Copy, s: Sight) -> f32:
+    large = largest_of(it.size)
+    gone_of(p.made_off * large, p.left_off * large, max(s.off_flat, s.off * max(distance(place_in(p.left_at, it), s.eye) - p.left_reach * large, 0)))
 
 # Which of all in a list it is that is number `i` of those that are seen.
 define seen_as(i: number, row: Row, marks: list of u32, before: list of u32) -> number:
@@ -3463,14 +3490,14 @@ define is_cut(c: Copies) -> truth:
 most_pieces = 1000000
 
 define room_shown(count: number, cut: truth) -> Given:
-    if cut then keep_room([Cutout{item: 0, piece: 0}], min(count, most_pieces)) else keep_room([copy(vec3(0, 0, 0), vec3(0, 0, 0), vec3(0, 0, 0))], count)
+    if cut then keep_room([Cutout{item: 0, piece: 0, gone: 0}], min(count, most_pieces)) else keep_room([copy(vec3(0, 0, 0), vec3(0, 0, 0), vec3(0, 0, 0))], count)
 
 # Finds out what of each is seen by `sight`. It has to be done before the drawing begins,
 # since a card does not count and draw at the same time.
 define sort_out(edit r: Render, all: list of Copies, sight: Sight, shades_only: truth):
     rows = rows_of(r, all, sight, if shades_only then "shade" else "all", [])
     mark_all(edit r, rows, r.pool.marks, sight, one(r.before[0]), [r.white, r.white, r.white])
-    lay_out(edit r, all, rows, r.pool.marks, late: false)
+    lay_out(edit r, all, rows, r.pool.marks, sight, late: false)
 
 # --- What lies one after the other ---
 
@@ -3673,7 +3700,7 @@ define copy_all(r: Render, to: Given, from: Given):
 # What the card is told of the lists for one look at them: those with a `shade`, those that are `clear`, or `all`. Row 0 is
 # nobody's. `known` says of which lists the marks are there already.
 define rows_of(r: Render, all: list of Copies, sight: Sight, which: text, known: list of truth) -> list of Row:
-    edit rows = [Row{word: 0, words: 0, first: 0, place: 0, items: 0, corners: 0, room: 0, bundles: 0, bundle: 0, pieces: 0, known: 0, bent: 0, reach: 0, from: 0, until: 0, off_flat: 0}]
+    edit rows = [Row{word: 0, words: 0, first: 0, place: 0, items: 0, corners: 0, room: 0, bundles: 0, bundle: 0, pieces: 0, slides: 0, known: 0, bent: 0, reach: 0, from: 0, until: 0, off_flat: 0}]
     edit any_there = false
     loop i, c in all:
         p = r.pool.places[i]
@@ -3681,10 +3708,10 @@ define rows_of(r: Render, all: list of Copies, sight: Sight, which: text, known:
         if there:
             any_there = true
             s = sight_for(c, sight)
-            edit row = Row{word: p.word as u32, words: p.words as u32, first: p.first as u32, place: p.place as u32, items: c.items.count as u32, corners: c.model.count as u32, room: p.shown.count as u32, bundles: 0, bundle: 0, pieces: 0,
+            edit row = Row{word: p.word as u32, words: p.words as u32, first: p.first as u32, place: p.place as u32, items: c.items.count as u32, corners: c.model.count as u32, room: p.shown.count as u32, bundles: 0, bundle: 0, pieces: 0, slides: 0,
                 known: if length(known) > i and known[i] then 1 else 0, bent: s.bent, reach: s.reach, from: s.from, until: s.until, off_flat: s.off_flat}
             choose c.model.cut:
-                some(cut) then row = Row{..row, bundles: cut.bundles.count as u32, bundle: r.pool.models[model_key(cut)].first as u32, pieces: cut.pieces.count as u32}
+                some(cut) then row = Row{..row, bundles: cut.bundles.count as u32, bundle: r.pool.models[model_key(cut)].first as u32, pieces: cut.pieces.count as u32, slides: (if cut.slides then 1 else 0) as u32}
                 none then _ = 0
             rows = append(rows, row)
         # What has a place and is not asked about is told of too, or its marks would be there from before.
@@ -3712,7 +3739,7 @@ define mark_all(edit r: Render, rows: list of Row, marks: Given, sight: Sight, a
 
 # Lays out what was marked, without gaps. What comes `late` has its own amount and list. Each step is taken for all of them
 # before the next, since a card has to wait between a step and one that reads what it wrote.
-define lay_out(edit r: Render, all: list of Copies, rows: list of Row, marks: Given, late: truth):
+define lay_out(edit r: Render, all: list of Copies, rows: list of Row, marks: Given, sight: Sight, late: truth):
     if length(rows) is 0: return
     p = r.pool
     last = last_word(rows)
@@ -3732,12 +3759,17 @@ define lay_out(edit r: Render, all: list of Copies, rows: list of Row, marks: Gi
         at = p.places[i]
         row = one(rows[i + 1])
         shown = if late then at.late_shown else at.shown
-        if at.is_cut: compute_counted(cutting(edit r).gather, at.turns, [shown, mine, before, row])
+        if at.is_cut: compute_counted(cutting(edit r).gather, at.turns, [shown, mine, before, c.items, pieces_in(c), row, one(sight)])
         else if not at.is_short: compute_counted(r.sorting.one, at.turns, [shown, c.items, mine, before, row])
         if r.goes and not at.is_cut:
             choose what_was(r, c, i, "items"):
                 some(was) then compute_counted(r.sorting.one, at.turns, [Given{..was_room(r, i, late), count: was.count}, was, mine, before, row])
                 none then _ = 0
+
+define pieces_in(c: Copies) -> Given:
+    choose c.model.cut:
+        some(cut) then cut.pieces
+        none then c.items
 
 # Without the lists that are nowhere in `sight`, as their `within` says.
 define in_sight(all: list of Copies, sight: Sight) -> list of Copies:
@@ -3791,7 +3823,7 @@ define find_seen(edit r: Render, v: View, air: Air, all: list of Copies, asked_f
     r.pool = Pool{..r.pool, earlier: r.pool.now, now: r.pool.earlier}
     solid = rows_of(r, all, asked, "shade", known)
     mark_all(edit r, solid, r.pool.earlier, asked, one(r.before[0]), here.squares)
-    lay_out(edit r, all, solid, r.pool.earlier, late: false)
+    lay_out(edit r, all, solid, r.pool.earlier, asked, late: false)
     draw_deep(r, on, air, all, r.goes, to_eye: true)
     if on is here.drawn: draw_whole(r.halve, here.depths, [here.drawn])
     loop i, to in here.squares:
@@ -3805,12 +3837,12 @@ define find_seen(edit r: Render, v: View, air: Air, all: list of Copies, asked_f
     if length(anew) > 0:
         words = r.pool.words
         compute(r.sorting.late, [Given{..r.pool.late, count: words}, Given{..r.pool.now, count: words}, Given{..r.pool.earlier, count: words}])
-        lay_out(edit r, all, anew, r.pool.late, late: true)
+        lay_out(edit r, all, anew, r.pool.late, asked, late: true)
     draw_late(r, on, air, all)
     if on is here.drawn and asked_for: draw_whole(r.halve, here.depths, [here.drawn])
     keep_going(edit r, lent)
     # What one sees through comes in its order, and has thrown nothing in the way of anything.
-    lay_out(edit r, all, clear, r.pool.marks, late: false)
+    lay_out(edit r, all, clear, r.pool.marks, asked, late: false)
 
 # A number that is another when the things in a list or the pieces of their model are, or -1 when they are lent for one picture.
 define held_as(c: Copies) -> number:
@@ -5343,7 +5375,7 @@ define test_the_seen_come_without_gaps_and_in_order():
     s = Sight{..sight_of(mat_perspective(1, 1, 0.1, 100), vec3(0, 0, 0), 0, 0, 0, 0), reach: 1, until: 1000}
     zero = 0 as u32
     # Two lists after each other, and words between them that nobody has.
-    row = Row{word: 0, words: 1120, first: 0, place: 0, items: 35190, corners: 3, room: 100000, bundles: 0, bundle: 0, pieces: 0, known: 0, bent: 0, reach: 1, from: 0, until: 1000, off_flat: 0}
+    row = Row{word: 0, words: 1120, first: 0, place: 0, items: 35190, corners: 3, room: 100000, bundles: 0, bundle: 0, pieces: 0, slides: 0, known: 0, bent: 0, reach: 1, from: 0, until: 1000, off_flat: 0}
     rows = [Row{..row, items: 0}, row, Row{..row, word: 1152, words: 160, first: 35200, place: 35840, items: 4600, corners: 6}]
     whose: list of u32 = loop i in 0 until 1312: collect if i < 1120 then 1 else if i < 1152 then 0 else 2
     takers: list of u32 = loop i in 0 until 641: collect if i < 560 then 1 else 2
@@ -5395,7 +5427,7 @@ define test_a_bundle_is_passed_by_only_when_all_of_it_is():
     edit asked = 0
     loop off_flat in [0, 0.02] as list of f32:
         s = Sight{..sight_of(air_of(v).seen, v.eye.from, 0, 0, 0.002, off_flat), reach: 4, until: 1000}
-        row = Row{word: 0, words: (length(items) * length(bundles)) as u32, first: 0, place: 0, items: length(items) as u32, corners: 3, room: 100000, bundles: length(bundles) as u32, bundle: 0, pieces: length(d.pieces) as u32, known: 0, bent: 0, reach: 4, from: 0, until: 1000, off_flat: off_flat}
+        row = Row{word: 0, words: (length(items) * length(bundles)) as u32, first: 0, place: 0, items: length(items) as u32, corners: 3, room: 100000, bundles: length(bundles) as u32, bundle: 0, pieces: length(d.pieces) as u32, slides: 0, known: 0, bent: 0, reach: 4, from: 0, until: 1000, off_flat: off_flat}
         edit marks: list of u32 = loop _i in 0 until length(items) * length(bundles): collect 0 as u32
         loop i in 0 until length(marks): mark_cut(i, edit marks, items, d.pieces, bundles, loop _i in marks: collect 1 as u32, [row, row], s, air_of(v), nowhere, nowhere, nowhere)
         loop i, word in marks:
@@ -5407,6 +5439,24 @@ define test_a_bundle_is_passed_by_only_when_all_of_it_is():
                 require ((word >> j & 1) is 1) is here
                 if here: drawn += 1
     require drawn > 50 and asked * 4 < length(items) * length(bundles) * 2
+
+# What comes instead of a piece begins with 0 just when that ends with 1, wherever one goes.
+define test_a_piece_has_gone_all_the_way_when_it_is_taken_over():
+    d = crown_in_pieces(many_leaves(3000))
+    it = Copy{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1.3, 1, 1), paint: vec3(1, 1, 1)}
+    edit seen = 0
+    loop k in 1 until 60:
+        s = Sight{..sight_of(air_of(morning()).seen, vec3(k * k * 0.05, 0, 0), 0, 0, 0.002, 0), reach: 4, until: 1000}
+        loop p in d.pieces:
+            made = is_fine(p.made_at, p.made_reach, p.made_off, 1.3, it, s)
+            left = is_fine(p.left_at, p.left_reach, p.left_off, 1.3, it, s)
+            gone = gone_so_far(p, it, s)
+            if left: require gone is 1
+            if not made: require gone is 0
+            if made and not left:
+                require gone < 1
+                if gone > 0.1 and gone < 0.9: seen += 1
+    require seen > 50
 
 # Leaves of two triangles each in a ball of three metres.
 define many_leaves(count: number) -> Mesh:
