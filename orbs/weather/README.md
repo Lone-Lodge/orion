@@ -1,7 +1,7 @@
 # weather
 
 Rain, snow, wind, thunder and mist that follow from each other, and a ground that they
-change: it gets wet, snow settles and is trodden down, grass burns and is put out. It only
+change: it gets wet, snow settles and is trodden down, grass dries out, burns and is put out, and sand blows over it. It only
 counts; [`scenery`](../scenery/README.md) shows it and [`thunder`](../thunder/README.md) is
 what one hears.
 
@@ -18,10 +18,12 @@ loop hit in weather_on(edit g.sky, edit g.land, tree_tops, 0.6, 1 / 30):
 - **A weather is air on its way in, not a picture.** `bring` a snowy one and it gets colder and
   damper; clouds gather from the damp, and what falls from them is rain until it is cold enough
   for snow. Rain empties the clouds, and then it clears up. With `by_itself` the next one comes
-  by itself: wind, then rain, then mist or sun. A `season` of -15 makes it winter.
+  by itself: wind, then rain, then mist or sun. A `season` of -15 makes it winter, and [`seasons`](../seasons/README.md)
+  lets a whole year go by. `Weather.sandy` is hot, dry and hard wind that lifts sand: rain washes it out of the air.
 - **The ground remembers.** Every `Patch` has its water, its loose and trodden snow, and the
   grass that is left. Water runs to the lowest place beside it and stands in hollows. Sun and
-  wind dry it. Snow melts and leaves the ground wet, and what has burnt grows again.
+  wind dry it. Snow melts and leaves the ground wet, and what has burnt grows again. `lush` is how green the grass is: it
+  goes yellow in a drought, first where it is dry already, and last by a lake and under a tree.
 - **It acts on what the game does.** `slowed_at` is how heavy the going is, `takes_fire` how
   willingly something burns there, `rain_at` how hard it rains, and nothing under a roof.
 - **Lightning takes what is tallest.** `strike_place` says where it goes, so a tree beside
@@ -33,7 +35,7 @@ loop hit in weather_on(edit g.sky, edit g.land, tree_tops, 0.6, 1 / 30):
 |---|---|
 | the sky | `new_sky` `bring` `weather_on` `comes_after` |
 | what it is like | `wind_at` `rain_at` `snows` `grey` |
-| the ground | `new_land` `leave_bare` `cover_land` `open_land` |
+| the ground | `new_land` `leave_bare` `cover_land` `open_land` `fill_lake` `under_tree` |
 | what it is like there | `patch_at` `snow_deep` `slowed_at` `takes_fire` |
 | what one does to it | `tread` `wet_land` `light_land` |
 | lightning | `strike_place` `call_down` |
