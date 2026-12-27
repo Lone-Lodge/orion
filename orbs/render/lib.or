@@ -1669,15 +1669,19 @@ define is_outside(on: Vec2) -> truth: on.x < 0 or on.y < 0 or on.x >= 1 or on.y 
 
 # How far a surface that goes on through the two next pixels on one side would miss `here`. One over how far away a flat
 # surface is goes evenly over the picture. So where a pillar meets a roof it is known which of the two a pixel lies on,
-# though they are as near on both sides. A long step counts a little too, for beside something thin a line may fit by chance.
+# though they are as near on both sides.
+define missed_by(one: Vec2, two: Vec2, here: Vec3, air: Air, depths: Picture) -> f32:
+    beside = max(away_at(depths, one, air), 0.001)
+    abs(2 / beside - 1 / max(away_at(depths, two, air), 0.001) - 1 / max(here.z, 0.001)) * here.z * here.z
+
+# The same as how badly that side fits. A long step counts a little too, for beside something thin a line may fit by chance.
 define off_line(on: Vec2, aside: Vec2, here: Vec3, air: Air, depths: Picture) -> f32:
     one = vec2(on.x + aside.x, on.y + aside.y)
     two = vec2(one.x + aside.x, one.y + aside.y)
-    beside = max(away_at(depths, one, air), 0.001)
+    long = abs(max(away_at(depths, one, air), 0.001) - here.z)
     # Beside the edge of the picture there is no second one, and the length of the step has to do.
-    if is_outside(two): return abs(beside - here.z)
-    missed = abs(2 / beside - 1 / max(away_at(depths, two, air), 0.001) - 1 / max(here.z, 0.001))
-    missed * here.z * here.z + abs(beside - here.z) * 0.25
+    if is_outside(two): return long
+    missed_by(one, two, here, air, depths) + long * 0.25
 
 # The step along the surface from `here` to the pixel that lies `aside`, or from the one on the other side when that is
 # the one on the same surface. At the edge of the picture there is only one side to ask: beyond it the last pixel would
@@ -1686,9 +1690,19 @@ define steps_beside(on: Vec2, aside: Vec2, here: Vec3, air: Air, depths: Picture
     back = vec2(0 - aside.x, 0 - aside.y)
     a = vec2(on.x + aside.x, on.y + aside.y)
     b = vec2(on.x - aside.x, on.y - aside.y)
-    if is_outside(b) or not is_outside(a) and off_line(on, aside, here, air, depths) <= off_line(on, back, here, air, depths):
+    if is_outside(b): return step_inwards(on, aside, here, air, depths)
+    if is_outside(a): return scale(step_inwards(on, back, here, air, depths), -1)
+    if off_line(on, aside, here, air, depths) <= off_line(on, back, here, air, depths):
         return sub(from_eye(a, away_at(depths, a, air), air), here)
     sub(here, from_eye(b, away_at(depths, b, air), air))
+
+# The step from a pixel at the edge of the picture. When only that one is left of what goes out of the picture, the next lies
+# on something else, and what it is a part of is taken to face the eye. Or it would go dark just before it is gone.
+define step_inwards(on: Vec2, aside: Vec2, here: Vec3, air: Air, depths: Picture) -> Vec3:
+    one = vec2(on.x + aside.x, on.y + aside.y)
+    level = sub(from_eye(one, here.z, air), here)
+    if missed_by(one, vec2(one.x + aside.x, one.y + aside.y), here, air, depths) > magnitude(level) * 4: return level
+    sub(from_eye(one, away_at(depths, one, air), air), here)
 
 # Which way what is seen at `on` faces, as `from_eye` has it.
 define facing_there(on: Vec2, here: Vec3, air: Air, depths: Picture) -> Vec3:
@@ -5921,6 +5935,23 @@ define test_a_light_right_behind_the_eye_is_a_number():
     c = thrown(k, up, up, vec3(1, 1, 1))
     require c.x > 0 and c.x < 10
     require fifth(-0.0000001) is 0 and fifth(1) is 1
+
+define faces_beside(columns: list of f32, x: number) -> Vec3:
+    air = air_of(View{..morning(), width: 90, height: 160})
+    depths = Picture{width: 90, height: 160, pixels: loop i in 0 until 90 * 160: collect packed_deep(columns[i % 90] / air.far)}
+    on = vec2((x + 0.5) / 90, 0.5)
+    facing_there(on, from_eye(on, away_at(depths, on, air), air), air, depths)
+
+define test_the_last_strip_of_a_wall_that_goes_out_of_the_picture_still_faces_the_eye():
+    # A wall behind a block, of which one pixel is left at the edge.
+    loop x in [0, 89]:
+        columns = loop i in 0 until 90: collect (if i is x then 6 else 5) as f32
+        facing = faces_beside(columns, x)
+        require facing.z < -0.99
+    # But a wall that goes away from the eye out to the edge still leans.
+    slanting = loop i in 0 until 90: collect (1 / (0.1 + i * 0.002)) as f32
+    leaning = faces_beside(slanting, 0)
+    require leaning.z > -0.9
 
 define test_what_is_beside_the_picture_is_not_seen():
     v = morning()
