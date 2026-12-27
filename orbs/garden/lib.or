@@ -19,7 +19,7 @@ use world
 # plant that is unlike the others.
 public type Garden: plants: table of text, styles: table of text, beds: table of Plot, seen: number, looked: number
 
-# Plants that are alike. `spots` is where they stand. `source` and `style` are what they are to be, `asked` what is growing
+# Plants that are alike. `spots` is where the scene has them, and round each there are as many more as `what` says. `source` and `style` are what they are to be, `asked` what is growing
 # on another core now, and `stands` what one sees meanwhile.
 type Plot: what: Growing, spots: list of Copy, source: text, style: Style, asked: maybe Seedling, later: Later<Planted>, stands: maybe Stand
 type Seedling: source: text, style: Style, seed: number, age: f32
@@ -57,7 +57,7 @@ public define with_style(edit g: Garden, name: text, source: text):
     g.styles[name] = source
     g.looked = 0
 
-define key_of(g: Growing) -> text: "{g.kind}|{unwrap_or(g.style, "real")}|{unwrap_or(g.seed, 1)}|{unwrap_or(g.age, 1)}"
+define key_of(g: Growing) -> text: "{g.kind}|{unwrap_or(g.style, "real")}|{unwrap_or(g.seed, 1)}|{unwrap_or(g.age, 1)}|{unwrap_or(g.many, 1)}|{unwrap_or(g.within, 0)}"
 
 # A text that cannot be read is what was there before.
 define style_in(source: text, before: Style) -> Style:
@@ -93,7 +93,8 @@ public define patch_of(first: Copy, many: number, within: f32) -> list of Copy:
 # Which plants there are, and where each of them stands.
 define plots_of given own (t: Things<own>) -> table of Plot:
     edit out: table of Plot = {}
-    loop id in things_where(t, (h: Has<own>) -> truth: h.plant is not none and not unwrap_or(h.hidden, false)):
+    loop id in things_where(t, (h: Has<own>) -> truth: h.plant is not none):
+        if is_hidden(t, id): continue
         h = has_now(t, id)
         choose h.plant:
             some(g) then:
@@ -101,32 +102,49 @@ define plots_of given own (t: Things<own>) -> table of Plot:
                 if not has(out, key): out[key] = Plot{what: g, spots: [], source: "", style: real(), asked: none, later: unmade(), stands: none}
                 w = place_in(t, id)
                 edit p = out[key]
-                p.spots = p.spots + patch_of(Copy{at: w.at, turned: w.turned, size: w.size, paint: unwrap_or(h.paint, vec3(1, 1, 1))}, unwrap_or(g.many, 1), unwrap_or(g.within, 1))
+                p.spots = append(p.spots, Copy{at: w.at, turned: w.turned, size: w.size, paint: unwrap_or(h.paint, vec3(1, 1, 1))})
                 out[key] = p
             none then _ = 0
     out
 
+# Those that are gone leave their place to one of the same kind that is new, which stands as they did until it has grown.
 define place_anew(edit g: Garden, now: table of Plot):
     edit beds: table of Plot = {}
+    edit left: list of Plot = []
     loop key, old in g.beds:
-        if not has(now, key):
-            forget_stand(old)
-            continue
-        edit p = old
-        if now[key].spots is not old.spots:
-            p.spots = now[key].spots
-            choose p.stands:
-                some(s) then:
-                    edit gone = s.grove
-                    forget_grove(edit gone)
-                    p.stands = some(Stand{..s, grove: grove(gone.plant, p.spots)})
-                none then _ = 0
-        beds[key] = p
+        if has(now, key):
+            beds[key] = if now[key].spots is old.spots then old else moved_to(Plot{..old, spots: now[key].spots})
+        else: left = append(left, old)
     loop key, fresh in now:
-        if not has(beds, key):
-            beds[key] = fresh
-            g.looked = 0
+        if has(beds, key): continue
+        edit p = fresh
+        edit still_left: list of Plot = []
+        loop old in left:
+            if p.stands is none and old.stands is not none and old.what.kind is p.what.kind and old.what.style is p.what.style: p = moved_to(Plot{..p, stands: old.stands})
+            else: still_left = append(still_left, old)
+        left = still_left
+        beds[key] = p
+        g.looked = 0
+    loop old in left: forget_stand(old)
     g.beds = beds
+
+define moved_to(before: Plot) -> Plot:
+    edit p = before
+    choose p.stands:
+        some(s) then:
+            edit gone = s.grove
+            forget_grove(edit gone)
+            p.stands = some(Stand{..s, grove: planted_out(p, gone.plant)})
+        none then _ = 0
+    p
+
+# Where all of them stand. Where nobody has said how far they reach, they have the room they need.
+define planted_out(p: Plot, plant: Planted) -> Grove:
+    many = unwrap_or(p.what.many, 1)
+    within = unwrap_or(p.what.within, max(plant.wide, plant.grown.high * 0.25) * 1.5 * sqrt(max(many, 1)))
+    edit all: list of Copy = []
+    loop one in p.spots: all = all + patch_of(one, many, within)
+    grove(plant, all)
 
 # What the texts say now.
 define read_texts(edit g: Garden):
@@ -146,7 +164,7 @@ define read_texts(edit g: Garden):
 
 define wants_to_grow(p: Plot) -> truth:
     choose p.stands:
-        some(s) then s.of.source is not p.source or not same_form(s.of.style, p.style)
+        some(s) then s.of.source is not p.source or s.of.seed is not unwrap_or(p.what.seed, 1) or s.of.age is not unwrap_or(p.what.age, 1) or not same_form(s.of.style, p.style)
         none then true
 
 # All plants of the scene, for `also` in `show_things`. One kind grows at a time.
@@ -184,7 +202,7 @@ define tend(edit g: Garden):
     choose there(edit p.later, grown_one, of):
         some(plant) then:
             forget_stand(p)
-            p.stands = some(Stand{of: of, grove: grove(plant, p.spots)})
+            p.stands = some(Stand{of: of, grove: planted_out(p, plant)})
             p.asked = none
             p.later = unmade()
             # Its colours may have been changed since it was begun.
@@ -225,14 +243,14 @@ public define empty_garden(edit g: Garden):
 
 define test_plants_that_are_alike_share_one():
     edit t: Things<truth> = new_things()
-    choose "thing a:\n    at = (1, 0, 2)\n    plant = (kind: \"oak\", style: \"glade\")\nthing b:\n    at = (5, 0, 2)\n    plant = (kind: \"oak\", style: \"glade\")\nthing c:\n    plant = (kind: \"daisy\", many: 30, within: 2)\nthing d:\n    form = ball(1)\n" as result Scene<Has<truth> >:
+    choose "thing a:\n    at = (1, 0, 2)\n    plant = (kind: \"oak\", style: \"glade\")\nthing b:\n    at = (5, 0, 2)\n    plant = (kind: \"oak\", style: \"glade\")\nthing c:\n    plant = (kind: \"daisy\", many: 30, within: 2)\nthing d:\n    form = ball(1)\nthing e:\n    hidden = true\n    thing f:\n        plant = (kind: \"rose\")\n" as result Scene<Has<truth> >:
         ok(s) then stand_things(edit t, s)
         error(why) then:
             require why is ""
     p = plots_of(t)
     require length(p) is 2
-    require p["oak|glade|1|1"].spots[1].at is vec3(5, 0, 2)
-    meadow = p["daisy|real|1|1"].spots
+    require p["oak|glade|1|1|1|0"].spots[1].at is vec3(5, 0, 2)
+    meadow = patch_of(p["daisy|real|1|1|30|2"].spots[0], 30, 2)
     require length(meadow) is 30
     loop m in meadow: require magnitude(m.at) < 2.4 and m.at.y is 0
 
