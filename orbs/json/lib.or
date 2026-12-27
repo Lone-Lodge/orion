@@ -28,17 +28,52 @@ define jsn_ws(b: [number], start: number) -> number:
 
 # Index just past the string that starts at the opening quote `start`, or -1
 # when it never ends.
+define jsn_is_hex(c: number) -> truth:
+    (c >= 48 and c <= 57) or (c >= 65 and c <= 70) or (c >= 97 and c <= 102)
+
+define jsn_code(b: [number], at: number) -> number:
+    jsn_hex_val(b[at]) * 4096 + jsn_hex_val(b[at + 1]) * 256 + jsn_hex_val(b[at + 2]) * 16 + jsn_hex_val(b[at + 3])
+
+# Return the end only for a valid JSON string. Validate escapes and UTF-8 here
+# so both readers see exactly the same bytes.
 define jsn_str_end(b: [number], start: number) -> number:
     n = length(b)
     edit i = start + 1
     loop:
-        if i >= n:
-            return 0 - 1
+        if i >= n: return -1
         c = b[i]
-        if c is 34:
-            break
-        i = if c is 92 then i + 2 else i + 1
-    i + 1
+        if c is 34: return i + 1
+        if c < 32: return -1
+        if c is 92:
+            if i + 1 >= n: return -1
+            e = b[i + 1]
+            if e is 117:
+                if i + 5 >= n: return -1
+                loop k in i + 2 to i + 5:
+                    if not jsn_is_hex(b[k]): return -1
+                cp = jsn_code(b, i + 2)
+                i += 6
+                if cp >= 55296 and cp <= 56319:
+                    if i + 5 >= n or b[i] is not 92 or b[i + 1] is not 117: return -1
+                    loop k in i + 2 to i + 5:
+                        if not jsn_is_hex(b[k]): return -1
+                    low = jsn_code(b, i + 2)
+                    if low < 56320 or low > 57343: return -1
+                    i += 6
+                else if cp >= 56320 and cp <= 57343: return -1
+            else:
+                if not has([34, 92, 47, 98, 102, 110, 114, 116], e): return -1
+                i += 2
+        else if c >= 128:
+            count = if c >= 194 and c <= 223 then 1 else if c >= 224 and c <= 239 then 2 else if c >= 240 and c <= 244 then 3 else 0
+            if count is 0 or i + count >= n: return -1
+            loop k in 1 to count:
+                if b[i + k] < 128 or b[i + k] > 191: return -1
+            second = b[i + 1]
+            if (c is 224 and second < 160) or (c is 237 and second >= 160) or (c is 240 and second < 144) or (c is 244 and second >= 144): return -1
+            i += count + 1
+        else: i += 1
+    -1
 
 define jsn_has_escape(b: [number], from: number, to: number) -> truth:
     edit found = false
@@ -101,12 +136,21 @@ define jsn_unescape(b: [number], from: number, to: number) -> text:
                     out = append(out, 47)
                 if e is 117:
                     if i + 3 < to:
-                        cp = jsn_hex_val(b[i]) * 4096 + jsn_hex_val(b[i + 1]) * 256 + jsn_hex_val(b[i + 2]) * 16 + jsn_hex_val(b[i + 3])
+                        edit cp = jsn_code(b, i)
                         i = i + 4
+                        if cp >= 55296 and cp <= 56319:
+                            low = jsn_code(b, i + 2)
+                            cp = 65536 + (cp - 55296) * 1024 + low - 56320
+                            i += 6
                         if cp < 128:
                             out = append(out, cp)
                         else:
-                            if cp < 2048:
+                            if cp >= 65536:
+                                out = append(out, 240 + cp // 262144)
+                                out = append(out, 128 + cp // 4096 % 64)
+                                out = append(out, 128 + cp // 64 % 64)
+                                out = append(out, 128 + cp % 64)
+                            else if cp < 2048:
                                 out = append(out, 192 + cp // 64)
                                 out = append(out, 128 + cp - (cp // 64) * 64)
                             else:
@@ -134,20 +178,23 @@ external define table_noted(t: table, key: text) -> int
 # is the kind, a place in `jsn_kinds`. What
 # is not JSON at byte `p` answers an "i" of -1 - p, and everyone passes it on.
 
+# Both readers bound recursion before descending into a container.
+jsn_deepest = 200
 jsn_kinds = ["unknown", "number", "text", "truth", "object", "list", "null"]
 
 define jsn_bad(at: number) -> table:
     {"v": 0, "k": 0, "i": 0 - 1 - at}
 
-define jsn_value(b: [number], start: number) -> table:
+define jsn_value(b: [number], start: number, deep: number) -> table:
+    if deep > jsn_deepest: return jsn_bad(start)
     i = jsn_ws(b, start)
     if i >= length(b):
         return jsn_bad(i)
     c = b[i]
     if c is 123:
-        return jsn_object(b, i)
+        return jsn_object(b, i, deep + 1)
     if c is 91:
-        return jsn_array(b, i)
+        return jsn_array(b, i, deep + 1)
     if c is 34:
         after = jsn_str_end(b, i)
         return if after < 0 then jsn_bad(i) else {"v": jsn_text(b, i, after), "k": 2, "i": after}
@@ -157,7 +204,7 @@ define jsn_value(b: [number], start: number) -> table:
         return jsn_word(b, i, "false", 0, 3)
     if c is 110:
         return jsn_word(b, i, "null", 0, 6)
-    jsn_number(b, i)
+    jsn_number(b, i, false)
 
 define jsn_word(b: [number], start: number, word: text, value: number, kind: number) -> table:
     after = start + bytes_count(word)
@@ -179,13 +226,14 @@ define jsn_digits(b: [number], start: number) -> number:
         i = i + 1
     i
 
-define jsn_number(b: [number], start: number) -> table:
+define jsn_number(b: [number], start: number, as_tree: truth) -> table:
     n = length(b)
     neg = b[start] is 45
     first = if neg then start + 1 else start
     edit i = jsn_digits(b, first)
     if i is first:
         return jsn_bad(start)
+    if b[first] is 48 and i > first + 1: return jsn_bad(first + 1)
     edit v = 0
     loop k in first until i:
         digit = b[k] - 48
@@ -200,6 +248,7 @@ define jsn_number(b: [number], start: number) -> table:
         i = jsn_digits(b, frac)
         if i is frac:
             return jsn_bad(start)
+    power_at = i
     if i < n and (b[i] is 101 or b[i] is 69):
         i = i + 1
         if i < n and (b[i] is 43 or b[i] is 45):
@@ -208,9 +257,16 @@ define jsn_number(b: [number], start: number) -> table:
         i = jsn_digits(b, power)
         if i is power:
             return jsn_bad(start)
+    if i > power_at:
+        real = text_of(bytes_part(b, start, i)) as number
+        if real > 1.7976931348623157e308 or real < -1.7976931348623157e308: return jsn_bad(start)
+        if not as_tree:
+            # Larger values cannot be converted through a float without losing integer bits.
+            if real >= 9007199254740992.0 or real <= -9007199254740992.0: return jsn_bad(start)
+            return {"v": to_whole(real), "k": 1, "i": i}
     {"v": if neg then 0 - v else v, "k": 1, "i": i}
 
-define jsn_object(b: [number], start: number) -> table:
+define jsn_object(b: [number], start: number, deep: number) -> table:
     n = length(b)
     edit out = {}
     edit kinds: table of number = {}
@@ -227,7 +283,7 @@ define jsn_object(b: [number], start: number) -> table:
         i = jsn_ws(b, key_end)
         if i >= n or b[i] is not 58:
             return jsn_bad(i)
-        vr = jsn_value(b, i + 1)
+        vr = jsn_value(b, i + 1, deep)
         i = get_int(vr, "i")
         if i < 0:
             return vr
@@ -244,14 +300,14 @@ define jsn_object(b: [number], start: number) -> table:
     table_note(out, kinds)
     {"v": out, "k": 4, "i": i + 1}
 
-define jsn_array(b: [number], start: number) -> table:
+define jsn_array(b: [number], start: number, deep: number) -> table:
     n = length(b)
     edit items = []
     edit i = jsn_ws(b, start + 1)
     if i < n and b[i] is 93:
         return {"v": items, "k": 5, "i": i + 1}
     loop:
-        vr = jsn_value(b, i)
+        vr = jsn_value(b, i, deep)
         i = get_int(vr, "i")
         if i < 0:
             return vr
@@ -273,7 +329,7 @@ public define json_read(src: text) -> result table:
     start = jsn_ws(b, 0)
     if start >= length(b) or b[start] is not 123:
         return error("not a JSON object at byte {start}")
-    r = jsn_object(b, start)
+    r = jsn_object(b, start, 0)
     end = get_int(r, "i")
     if end < 0:
         return error("not JSON at byte {0 - 1 - end}")
@@ -446,8 +502,6 @@ public define json_tree(src: text) -> result Json:
             at = 0 - 1 - at
     if at < 0 then error("not JSON at byte {0 - 1 - at}") else ok(out)
 
-# Deeper than this nobody writes, and each level takes some of the stack.
-jsn_deepest = 200
 
 # The value at `at`, which is moved past it, or to -1 - where it went wrong.
 define jsn_tree(b: [number], edit at: number, deep: number) -> Json:
@@ -466,7 +520,7 @@ define jsn_tree(b: [number], edit at: number, deep: number) -> Json:
         return if after < 0 then Json.JNull else Json.JStr(jsn_text(b, from, after))
     from = at
     # The first scanner knows what is a word and what is a number, and where each ends.
-    r = if c is 116 or c is 102 or c is 110 then jsn_value(b, from) else jsn_number(b, from)
+    r = if c is 116 or c is 102 or c is 110 then jsn_value(b, from, deep) else jsn_number(b, from, true)
     at = get_int(r, "i")
     if at < 0:
         return Json.JNull
@@ -612,3 +666,56 @@ define test_a_tree_is_what_was_written():
     # Cut off anywhere it says so and stops nothing.
     loop i in 0 until bytes_count(whole): require contains(test_said(part(whole, 0, i)), "not JSON at byte")
     require test_said("[1 2]") is "not JSON at byte 3" and test_said("7 8") is "not JSON at byte 2"
+
+# A deeply nested object must be refused by both readers.
+define test_json_nesting_is_bounded():
+    edit src = text_of([123, 125])
+    loop _i in 0 until 202: src = text_of([123, 34, 97, 34, 58]) + src + text_of([125])
+    choose json_read(src):
+        ok(_v) then
+            require false
+        error(why) then
+            require starts_with(why, "not JSON at byte ")
+    choose json_tree(src):
+        ok(_v) then
+            require false
+        error(why) then
+            require starts_with(why, "not JSON at byte ")
+
+define test_json_strings_are_checked():
+    loop src in ["\{\"a\":\"\\q\"\}", "\{\"a\":\"\\u00xz\"\}", "\{\"a\":\"\\ud800\"\}", "\{\"a\":\"\n\"\}"]:
+        choose json_read(src):
+            ok(_v) then
+                require false
+            error(why) then
+                require starts_with(why, "not JSON at byte ")
+    choose json_tree("\"\\ud83d\\ude00\""):
+        ok(j) then
+            require json_words(j, "") is text_of([240, 159, 152, 128])
+        error(_why) then
+            require false
+
+define test_json_numbers_have_no_leading_zero():
+    loop src in ["\{\"x\":01\}", "\{\"x\":-01\}"]:
+        choose json_read(src):
+            ok(_v) then
+                require false
+            error(why) then
+                require starts_with(why, "not JSON at byte ")
+    choose json_tree("01"):
+        ok(_v) then
+            require false
+        error(why) then
+            require why is "not JSON at byte 1"
+
+define test_json_exponents_are_not_silently_discarded():
+    choose json_read("\{\"x\":1e3\}"):
+        ok(obj) then
+            require json_whole(obj, "x") is 1000
+        error(_why) then
+            require false
+    choose json_tree("1e999"):
+        ok(_v) then
+            require false
+        error(why) then
+            require why is "not JSON at byte 0"

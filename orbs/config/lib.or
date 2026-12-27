@@ -256,6 +256,9 @@ define take_line(edit r: ConfigReader, edit out: ConfigSaid, edit seen: table of
         if look(r) is not 46: break
         r.at += 1
         path = append(path, take_name(edit r))
+        if length(path) > most_deep:
+            fault(edit r, "this path is more than {most_deep} names deep")
+            break
         if path[length(path) - 1] is "": fault(edit r, "a name is wanted after `.`")
     skip_spaces(edit r)
     b = look(r)
@@ -440,11 +443,45 @@ define without_marks(content: text) -> text:
 define reader_of(source: text, file: text) -> ConfigReader:
     ConfigReader{source: source, at: 0, size: bytes_count(source), line: 1, line_at: 0, file: file, why: ""}
 
+# Check the encoding before treating high bytes as letters. Keep the reader's
+# position at the first invalid byte for the diagnostic.
+define check_encoding(edit r: ConfigReader):
+    loop:
+        if r.at >= r.size: break
+        c = look(r)
+        if c is 0:
+            fault(edit r, "a text file cannot contain a zero byte")
+            return
+        if c >= 128:
+            count = if c >= 194 and c <= 223 then 1 else if c >= 224 and c <= 239 then 2 else if c >= 240 and c <= 244 then 3 else 0
+            if count is 0 or r.at + count >= r.size:
+                fault(edit r, "invalid UTF-8")
+                return
+            loop k in 1 to count:
+                b = byte_at(r.source, r.at + k)
+                if b < 128 or b > 191:
+                    fault(edit r, "invalid UTF-8")
+                    return
+            second = byte_at(r.source, r.at + 1)
+            if (c is 224 and second < 160) or (c is 237 and second >= 160) or (c is 240 and second < 144) or (c is 244 and second >= 144):
+                fault(edit r, "invalid UTF-8")
+                return
+            r.at += count + 1
+        else:
+            r.at += 1
+            if c is 10:
+                r.line += 1
+                r.line_at = r.at
+    r.at = 0
+    r.line = 1
+    r.line_at = 0
+
 define read_file_text(source: text, file: text) -> result ConfigSaid:
     edit r = reader_of(source, file)
+    check_encoding(edit r)
+    if r.why is not "": return error(r.why)
     edit whole = said(r, said_block, "")
-    if at_line(edit r):
-        take_block(edit r, edit whole, 0, 0)
+    take_block(edit r, edit whole, 0, 0)
     if r.why is not "" then error(r.why) else ok(whole)
 
 # Every file in the text, read, by its path. The first is the one that was asked for.
@@ -817,7 +854,10 @@ define put_value(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> text
         _ = config_put(if s.word is "true" then 1 else 0, 1)
         return ""
     if s.kind is said_number and (t is "f64" or t is "f32"):
-        _ = config_put_real(s.word as number, width_of(t))
+        value = s.word as number
+        limit = if t is "f32" then 3.4028234663852886e38 else 1.7976931348623157e308
+        if value > limit or value < 0 - limit: return told(s, "`{what}` is too large for `{t}`")
+        _ = config_put_real(value, width_of(t))
         return ""
     if s.kind is said_number and (t is "i64" or whole_most(t) > 0): return put_whole(s, t, what)
     item = after(t, "list:")
@@ -1244,3 +1284,35 @@ define read_to_change(source: text) -> result ConfigSaid:
 define still_reads(source: text) -> result text:
     _whole = try read_file_text(source, "")
     ok(source)
+
+define test_config_paths_are_bounded():
+    edit path = "a"
+    loop _i in 0 until 100: path = path + ".a"
+    choose read_file_text(path + " = 1", ""):
+        ok(_v) then
+            require false
+        error(why) then
+            require contains(why, "names deep")
+define test_config_encoding_is_checked():
+    choose read_file_text("a = 1\n" + text_of([255]), ""):
+        ok(_v) then
+            require false
+        error(why) then
+            require why is "line 2:0 - invalid UTF-8"
+
+define test_an_indented_first_line_is_not_skipped():
+    choose read_file_text("    at = 7\n", ""):
+        ok(_v) then
+            require false
+        error(why) then
+            require contains(why, "line 1:4") and contains(why, "stands 4 in")
+
+define test_a_float_outside_its_width_is_refused():
+    edit huge = "x = "
+    loop _i in 0 until 40: huge += "9"
+    huge += "\n"
+    choose config_packed(huge, "struct:Probe\n=struct:Probe\n.x f32"):
+        ok(_v) then
+            require false
+        error(why) then
+            require contains(why, "too large")
