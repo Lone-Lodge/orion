@@ -1409,6 +1409,8 @@ const orionSends = {
   // Runs what is asked, once for each visit: an ask stands until another is written, so that one can
   // be left for the next time the page is opened. An empty list asks for nothing.
   async hear(meter, ask) {
+    // What is asked while it answers waits: a page may be given an old ask first, out of its browser's own memory.
+    this.latest = ask;
     if (this.busy || !ask.list?.length || ask.seq === this.heard) return;
     this.busy = true;
     this.heard = ask.seq;
@@ -1432,6 +1434,7 @@ const orionSends = {
       console.warn(`orion: an answer was not sent: ${e.message}`);
     }
     this.busy = false;
+    if (this.latest.seq !== ask.seq) await this.hear(meter, this.latest);
   },
   async run(meter, one) {
     if (one.what === 'watch') {
@@ -1458,10 +1461,12 @@ const orionSends = {
     if (one.what === 'text') return { text: meter.text() };
     if (one.what === 'dials') return { dials: this.dials() };
     if (one.what === 'dial') {
+      await this.there(one);
       this.named(one);
       return { turned: this.exports.orion_page_turn(one.to) === 1, dials: this.dials() };
     }
     if (one.what === 'compare') {
+      await this.there(one);
       const before = this.said('orion_page_compared');
       this.named(one);
       if (!this.exports.orion_page_compare()) return { fault: `there is no dial ${one.name}` };
@@ -1480,6 +1485,11 @@ const orionSends = {
       const [kind, now, first, least, most, layer, name, choices] = line.split('\t');
       return { kind: ['number', 'switch', 'choice', 'press'][kind], layer, name, now: Number(now), first: Number(first), least: Number(least), most: Number(most), ...(choices ? { choices: choices.split('|') } : {}) };
     });
+  },
+  // A dial is there when its line has been run, which may be long after the first picture.
+  async there({ layer, name, wait = 60 }) {
+    const is = (it) => it.name === name && (!layer || it.layer === layer);
+    for (let i = 0; i < wait * 2 && !this.dials().some(is); i++) await this.wait(500);
   },
   // Which dial is meant, for the call after it.
   named({ layer = '', name }) {

@@ -13,8 +13,10 @@ inPage(process.argv[2], { width: 900, height: 640 }, async (page, find) => {
   };
   const [{ dials }] = await ask({ what: 'dials' });
   says('what can be turned is told', dials.map((d) => `${d.layer} ${d.name} ${d.kind}`).join() === 'palette light number,palette sky choice,palette play once press,palette button switch', JSON.stringify(dials));
-  const [turned, none] = await ask({ what: 'dial', name: 'light', to: 0.9 }, { what: 'dial', name: 'moon', to: 1 });
+  const [turned, none] = await ask({ what: 'dial', name: 'light', to: 0.9 }, { what: 'dial', name: 'moon', to: 1, wait: 1 });
   says('one is turned from outside', turned.turned && turned.dials[0].now === 0.9 && !none.turned, JSON.stringify([turned, none]));
+  const [, late] = await Promise.all([ask({ what: 'dial', name: 'moon', to: 1, wait: 3 }), page.waitForTimeout(500).then(() => ask({ what: 'dials' }))]);
+  says('what is asked while it answers is heard after', late[0].dials.length === 4, JSON.stringify(late));
   await page.keyboard.press('F2');
   await page.waitForTimeout(500);
   await page.keyboard.type('butt');
