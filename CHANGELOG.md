@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`orbit run game.or -- flaws` finds what is wrong in the picture** - it stands still, walks, turns and moves things, as on a
+  computer and as on a telephone, and says what flickers and trails, where, and which part of the drawing it comes from.
+  Beside the speed in the menu a button shows only the light, only the shadows, only dark corners or only light that bounces.
 - **`measure "find paths":`** - times the lines under it, also in `loop parallel`. The measuring ends whichever way they are
   left. With `log_number` and the log lines it makes one recording: `orbit run --record game.or` ends with what took the
   longest and writes a file for ui.perfetto.dev.
