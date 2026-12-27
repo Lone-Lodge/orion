@@ -1,0 +1,386 @@
+# vine - what climbs: a plant that finds its own way over whatever is there.
+#
+#   Habit   ivy  creeper
+#   Vine    grow_vine  vine_so_far
+#   to draw stems_mesh  leaf_spots  ivy_leaf
+#
+# It only asks what a look from a place along a way meets, so it climbs a wall, a rock, a tree or
+# a whole village alike, and grows anew when they change. See README.md.
+
+use math
+use shape (SurfaceHit, Mesh, Corner, Face, new_mesh)
+
+# How a kind of plant grows. Lengths are metres.
+#   step     between two places on a stem, and how far it feels its way
+#   long     the longest way from the root to a tip
+#   forks    how many new stems there are for each metre
+#   strives  how much it wants up, 0 not at all and 1 almost straight
+#   strays   how much it wanders from side to side
+#   apart    how near another stem it will go
+#   wide     the stem at the root
+#   leaves   for each metre, and `leaf` is how large the largest are
+public type Habit: step: f32, long: f32, forks: f32, strives: f32, strays: f32, apart: f32, wide: f32, leaves: f32, leaf: f32
+
+# A place on a stem: which way the surface faces there, which way the stem goes, how far it is from the
+# root along the plant, and how much it likes it there.
+public type VineHold: at: Vec3, facing: Vec3, ahead: Vec3, gone: f32, likes: f32
+
+# All of a plant. Each stem is a line of places that begins in the one it came from.
+public type Vine: habit: Habit, seed: number, stems: list of list of VineHold, long: f32
+
+# A leaf as it lies: its own y is out from the surface and x is towards its tip.
+public type LeafSpot: at: Vec3, turned: Quat, size: f32, tint: f32
+
+# `parent` is the stem it came from, and `begun` where along the plant it left it.
+type Tip: stem: number, parent: number, begun: f32, hold: VineHold, side: f32, since: f32
+
+public define ivy() -> Habit:
+    example ivy().strives > 0
+    Habit{step: 0.12, long: 6, forks: 2.4, strives: 0.35, strays: 0.55, apart: 0.13, wide: 0.022, leaves: 55, leaf: 0.13}
+
+# Thin and quick, with few leaves: along the ground and over stones.
+public define creeper() -> Habit:
+    example creeper().strives < ivy().strives
+    Habit{step: 0.1, long: 3, forks: 1.6, strives: 0.05, strays: 0.8, apart: 0.16, wide: 0.01, leaves: 14, leaf: 0.06}
+
+# --- Growing ---
+
+lift = 0.03
+
+# A whole plant from a root at `at`, where the surface faces `facing`. `met` answers what a look from a
+# place along a way meets. `likes` is how well it likes what was met: 0 where it never goes, as a window or
+# a door, and up to 1, where it is thickest. Shade, wet and what people keep clean are all told so.
+# A root on the ground makes for the nearest wall,
+# if `met` looks that far, a metre and a half. The same root, seed and surroundings give the same plant.
+public define grow_vine(h: Habit, at: Vec3, facing: Vec3, seed: number, met: function(Vec3, Vec3) -> maybe SurfaceHit, likes: function(SurfaceHit) -> f32) -> Vine:
+    example length(grow_vine(ivy(), vec3(0, 0, 0), vec3(0, 1, 0), 1, (_f: Vec3, _w: Vec3) -> maybe SurfaceHit: none, (_h: SurfaceHit) -> f32: 1).stems) is 0
+    require h.step > 0 and h.apart > 0
+    out = norm(facing)
+    edit stems: list of list of VineHold = []
+    edit tips: list of Tip = []
+    none_near: list of Near = []
+    edit near = filled(buckets, none_near)
+    edit drawn = seed
+    root_likes = likes(SurfaceHit{at: at, facing: out, far: 0, path: ""})
+    if root_likes <= 0: return Vine{habit: h, seed: seed, stems: [], long: 0}
+    # A few stems from the same root, each its own way.
+    first = choose to_climb(at, out, met):
+        some(way) then way
+        none then across(out, vec3(0, 1, 0), drawn)
+    loop i in 0 until 3:
+        way = turn(quat_about(out, (i - 1) * 0.9), first)
+        hold = VineHold{at: at, facing: out, ahead: way, gone: 0, likes: root_likes}
+        stems = append(stems, [hold])
+        tips = append(tips, Tip{stem: i, parent: -1, begun: 0, hold: hold, side: 0, since: 0})
+    edit long: f32 = 0
+    loop:
+        if length(tips) is 0: break
+        edit next: list of Tip = []
+        loop tip in tips:
+            drawn = stirred(drawn, 1)
+            # It wanders in long bends, and not from step to step.
+            side = tip.side * 0.8 + (lot(drawn) - 0.5) * h.strays
+            choose stepped(h, tip, side, met, likes, near):
+                none then _ = 0
+                some(on) then:
+                    n = tip.stem
+                    stems[n] = append(stems[n], on)
+                    keep_near(edit near, h, on, n)
+                    long = max(long, on.gone)
+                    edit since = tip.since + h.step
+                    drawn = stirred(drawn, 2)
+                    if since > 0.5 / max(h.forks, 0.01) and lot(drawn) < h.forks * h.step * on.likes and on.gone < h.long * 0.85:
+                        since = 0
+                        which: f32 = if lot(stirred(drawn, 3)) < 0.5 then -1 else 1
+                        away = turn(quat_about(on.facing, which * (0.7 + 0.5 * lot(stirred(drawn, 4)))), on.ahead)
+                        fork = VineHold{..on, ahead: away}
+                        stems = append(stems, [fork])
+                        next = append(next, Tip{stem: length(stems) - 1, parent: n, begun: on.gone, hold: fork, side: which * 0.1, since: 0})
+                    if on.gone < h.long * (0.6 + 0.4 * on.likes): next = append(next, Tip{..tip, hold: on, side: side, since: since})
+        tips = next
+    Vine{habit: h, seed: seed, stems: loop s in stems where length(s) > 1: collect s, long: long}
+
+# How far a root feels for something to climb.
+feels = 1.5
+
+# From a root on the ground, the way to the nearest wall. None where it is on one already, or there is none.
+define to_climb(at: Vec3, out: Vec3, met: function(Vec3, Vec3) -> maybe SurfaceHit) -> maybe Vec3:
+    if out.y < 0.7: return none
+    ahead = across(out, vec3(0, 0, 1), 1)
+    edit best: maybe Vec3 = none
+    edit least: f32 = feels
+    loop i in 0 until 16:
+        way = turn(quat_about(out, i * 0.39269908), ahead)
+        choose met(add(at, scale(out, lift * 4)), way):
+            some(hit) then:
+                if hit.far < least and hit.facing.y < 0.5:
+                    least = hit.far
+                    best = some(way)
+            none then _ = 0
+    best
+
+# One step on, or none when there is nowhere to go. It tries a little to each side before it gives up.
+define stepped(h: Habit, tip: Tip, side: f32, met: function(Vec3, Vec3) -> maybe SurfaceHit, likes: function(SurfaceHit) -> f32, near: list of list of Near) -> maybe VineHold:
+    a = tip.hold
+    up = flattened(vec3(0, 1, 0), a.facing)
+    # What hangs over an edge goes on down, and does not turn about at once.
+    strives = if a.ahead.y < -0.4 then 0 else h.strives
+    ahead = norm(add(add(a.ahead, scale(cross(a.facing, a.ahead), side)), scale(up, strives * 0.5)))
+    loop by in [0, 0.6, -0.6, 1.2, -1.2]:
+        way = turn(quat_about(a.facing, by), ahead)
+        choose clung(a, way, h.step, met):
+            none then _ = 0
+            some(there) then:
+                on, hit = there
+                much = likes(hit)
+                if much > 0 and is_free(near, h, on, tip): return some(VineHold{..on, likes: much})
+    none
+
+# Where a stem that goes on along `way` has hold: up what stands in its way, on along the
+# same surface, or round the edge where that ends.
+define clung(a: VineHold, way: Vec3, step: f32, met: function(Vec3, Vec3) -> maybe SurfaceHit) -> maybe (VineHold, SurfaceHit):
+    from = add(a.at, scale(a.facing, lift))
+    choose met(from, way):
+        some(hit) then
+            if hit.far < step + lift and dot(hit.facing, way) < 0: return some((turned_on(a, hit, a.facing, way), hit))
+        none then _ = 0
+    over = add(from, scale(way, step))
+    choose met(over, scale(a.facing, -1)):
+        some(hit) then
+            if hit.far < lift + step and dot(hit.facing, a.facing) > 0: return some((turned_on(a, hit, way, way), hit))
+        none then _ = 0
+    past = sub(over, scale(a.facing, lift + step * 0.4))
+    choose met(past, scale(way, -1)):
+        some(hit) then
+            if hit.far < step * 1.2 and dot(hit.facing, way) > 0: return some((turned_on(a, hit, scale(a.facing, -1), way), hit))
+        none then _ = 0
+    none
+
+# On a new surface it goes on the way `goes` lies in it.
+define turned_on(a: VineHold, hit: SurfaceHit, goes: Vec3, way: Vec3) -> VineHold:
+    edit ahead = flattened(goes, hit.facing)
+    if dot(ahead, ahead) < 0.01: ahead = flattened(way, hit.facing)
+    if dot(ahead, ahead) < 0.01: ahead = across(hit.facing, vec3(0, 1, 0), 1)
+    VineHold{at: hit.at, facing: hit.facing, ahead: norm(ahead), gone: a.gone + distance(a.at, hit.at), likes: 1}
+
+define flattened(v: Vec3, facing: Vec3) -> Vec3: sub(v, scale(facing, dot(v, facing)))
+
+# A way along the surface: as near `wish` as it goes, and any when that is straight out from it.
+define across(facing: Vec3, wish: Vec3, seed: number) -> Vec3:
+    flat = flattened(wish, facing)
+    if dot(flat, flat) > 0.01: return norm(flat)
+    turned = lot(seed) * 6.2831853
+    norm(flattened(vec3(cos(turned), 0.01, sin(turned)), facing))
+
+# --- Room between the stems ---
+
+type Near: at: Vec3, stem: number, gone: f32
+
+# Places are found by the cell they are in, `apart` wide. Two cells may share a bucket: what is in it
+# is measured all the same.
+buckets = 2048
+
+define bucket_of(h: Habit, p: Vec3, i: number, j: number, k: number) -> number:
+    x = whole_below(p.x / h.apart) + i
+    y = whole_below(p.y / h.apart) + j
+    z = whole_below(p.z / h.apart) + k
+    wrapped(x * 73856093 + y * 19349663 + z * 83492791) & (buckets - 1)
+
+define keep_near(edit near: list of list of Near, h: Habit, on: VineHold, stem: number):
+    n = bucket_of(h, on.at, 0, 0, 0)
+    near[n] = append(near[n], Near{at: on.at, stem: stem, gone: on.gone})
+
+define is_free(near: list of list of Near, h: Habit, on: VineHold, tip: Tip) -> truth:
+    # All that come from the root have to get away from it first.
+    if on.gone < h.apart * 3: return true
+    loop i in -1 to 1:
+        loop j in -1 to 1:
+            loop k in -1 to 1:
+                loop n in near[bucket_of(h, on.at, i, j, k)]:
+                    if distance(n.at, on.at) < h.apart:
+                        # Its own last steps, and those of the stem it has just left, are always near.
+                        own = if n.stem is tip.stem then on.gone - n.gone < h.apart * 1.8 else n.stem is tip.parent and on.gone - tip.begun < h.apart * 2.5
+                        if not own: return false
+    true
+
+# --- As old as it is ---
+
+# The plant when it had only come `gone` metres from its root: let it go from 0 to `v.long` and it grows.
+public define vine_so_far(v: Vine, gone: f32) -> Vine:
+    example vine_so_far(Vine{habit: ivy(), seed: 1, stems: [], long: 3}, 2).long is 2
+    edit stems: list of list of VineHold = []
+    loop s in v.stems:
+        edit kept: list of VineHold = []
+        loop i, a in s:
+            if a.gone <= gone:
+                kept = append(kept, a)
+            else:
+                # The tip is on its way to the next place.
+                if i > 0:
+                    b = s[i - 1]
+                    t = (gone - b.gone) / max(0.0001, a.gone - b.gone)
+                    if t > 0: kept = append(kept, VineHold{..a, at: mix(b.at, a.at, t), gone: gone})
+                break
+        if length(kept) > 1: stems = append(stems, kept)
+    Vine{..v, stems: stems, long: min(v.long, gone)}
+
+# --- To draw ---
+
+# The stems as one mesh: half pipes that lie on the surface, thick at the root and thin at each tip.
+public define stems_mesh(v: Vine) -> Mesh:
+    example length(stems_mesh(Vine{habit: ivy(), seed: 1, stems: [], long: 0}).faces) is 0
+    edit m = new_mesh()
+    loop s in v.stems:
+        last = length(s) - 1
+        first = length(m.corners)
+        loop i, a in s:
+            # It is as thick as what it has to carry is long.
+            thick = v.habit.wide * max(0.12, min(1, (s[last].gone - a.gone + 0.1) / max(0.5, v.habit.long * 0.7)))
+            right = cross(a.ahead, a.facing)
+            loop k in 0 until 4:
+                turned = k * 1.0471976
+                front = add(scale(right, cos(turned)), scale(a.facing, sin(turned)))
+                m.corners = append(m.corners, Corner{at: add(a.at, scale(front, thick)), facing: front, on: vec2(a.gone, k / 3)})
+        loop i in 0 until last:
+            loop k in 0 until 3:
+                c = first + i * 4 + k
+                m.faces = append(m.faces, Face{a: c, b: c + 1, c: c + 5})
+                m.faces = append(m.faces, Face{a: c, b: c + 5, c: c + 4})
+    m
+
+# Where the leaves are. They hang with their tips down and lean out from the surface, small at the
+# tips of the stems and where the plant does not thrive. `tint` is by chance, from 0 to 1.
+public define leaf_spots(v: Vine) -> list of LeafSpot:
+    example length(leaf_spots(Vine{habit: ivy(), seed: 1, stems: [], long: 0})) is 0
+    h = v.habit
+    edit out: list of LeafSpot = []
+    loop n, s in v.stems:
+        edit owed: f32 = 0
+        loop i in 1 until length(s):
+            a = s[i - 1]
+            b = s[i]
+            owed += (b.gone - a.gone) * h.leaves * b.likes
+            loop k in 0 until whole_below(owed):
+                dice = stirred(stirred(v.seed + n * 7919, i), k)
+                t = lot(dice)
+                turned = (lot(stirred(dice, 1)) - 0.5) * 2.2
+                side = (lot(stirred(dice, 2)) - 0.5) * h.leaf * 1.6
+                at = add(mix(a.at, b.at, t), scale(cross(b.facing, b.ahead), side))
+                # Out of the root's place it has not come far, and the leaf is young.
+                size = h.leaf * min(1, 0.25 + (v.long - b.gone) * 0.9) * min(1, 0.35 + (s[length(s) - 1].gone - b.gone) * 0.8) * (0.7 + 0.5 * lot(stirred(dice, 3)))
+                down = across(b.facing, vec3(0, -1, 0), dice)
+                tip = turn(quat_about(b.facing, turned), down)
+                leans = 0.25 + 0.5 * lot(stirred(dice, 4))
+                right = cross(tip, b.facing)
+                face = turn(quat_about(right, 0 - leans), b.facing)
+                out = append(out, LeafSpot{at: add(at, scale(b.facing, 0.01 + 0.035 * lot(stirred(dice, 5)))), turned: laid(face, turn(quat_about(right, 0 - leans), tip)), size: size, tint: lot(stirred(dice, 6))})
+            owed -= whole_below(owed)
+    out
+
+# The turn that makes y point out along `facing` and x along `ahead`, which stand square to each other.
+define laid(facing: Vec3, ahead: Vec3) -> Quat:
+    y = vec3(0, 1, 0)
+    axis = cross(y, facing)
+    first = if dot(axis, axis) > 0.000001 then quat_about(norm(axis), atan2(magnitude(axis), facing.y)) else if facing.y > 0 then quat_none() else quat_about(vec3(1, 0, 0), 3.1415927)
+    x = turn(first, vec3(1, 0, 0))
+    quat_norm(quat_times(quat_about(facing, atan2(dot(facing, cross(x, ahead)), dot(x, ahead))), first))
+
+# A leaf of ivy, one metre long: five points round a vein that lies a little lower. One sheet is
+# enough, since `render` draws and lights it from both sides.
+public define ivy_leaf() -> Mesh:
+    example length(ivy_leaf().faces) is 10
+    edge = [vec2(0, 0), vec2(-0.12, 0.3), vec2(0.18, 0.55), vec2(0.42, 0.27), vec2(0.62, 0.3), vec2(1, 0), vec2(0.62, -0.3), vec2(0.42, -0.27), vec2(0.18, -0.55), vec2(-0.12, -0.3)]
+    edit m = new_mesh()
+    m.corners = append(m.corners, Corner{at: vec3(0.35, -0.03, 0), facing: vec3(0, 1, 0), on: vec2(0.35, 0.5)})
+    loop i, p in edge:
+        m.corners = append(m.corners, Corner{at: vec3(p.x, 0.1 * abs(p.y) - 0.12 * p.x * p.x, p.y), facing: norm(vec3(0.2 * p.x, 1, -0.35 * p.y)), on: vec2(p.x, p.y + 0.5)})
+        m.faces = append(m.faces, Face{a: 0, b: i + 1, c: (i + 1) % 10 + 1})
+    m
+
+define stirred(seed: number, n: number) -> number:
+    a = wrapped((seed + n * 668265263 + 374761393) * 2246822519) & 4294967295
+    b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
+    b ^ (b >> 13)
+
+# From 0 up to 1.
+define lot(seed: number) -> f32: (stirred(seed, 11) & 65535) / 65536
+
+# ----- Tests (`orbit test` runs these) -----
+
+type TestWall: low: Vec3, top: Vec3
+
+# The ground and some boxes that stand on it.
+define box_look(walls: list of TestWall, from: Vec3, way: Vec3) -> maybe SurfaceHit:
+    edit best: maybe SurfaceHit = none
+    edit least: f32 = 1000
+    if way.y < -0.0001 and from.y > 0:
+        least = from.y / (0 - way.y)
+        best = some(SurfaceHit{at: add(from, scale(way, least)), facing: vec3(0, 1, 0), far: least, path: ""})
+    loop w in walls:
+        edit into: f32 = 0
+        edit out: f32 = 1000
+        edit side = vec3(0, 0, 0)
+        loop axis in [vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)]:
+            goes = dot(way, axis)
+            here = dot(from, axis)
+            if abs(goes) < 0.000001:
+                if here < dot(w.low, axis) or here > dot(w.top, axis): out = -1
+            else:
+                a = (dot(w.low, axis) - here) / goes
+                b = (dot(w.top, axis) - here) / goes
+                if min(a, b) > into:
+                    into = min(a, b)
+                    side = scale(axis, if goes > 0 then -1 else 1)
+                out = min(out, max(a, b))
+        if out > into and into > 0 and into < least:
+            least = into
+            best = some(SurfaceHit{at: add(from, scale(way, into)), facing: side, far: into, path: ""})
+    best
+
+test_wall = [TestWall{low: vec3(-3, 0, -0.4), top: vec3(3, 2, 0)}]
+define looks_at_wall(from: Vec3, way: Vec3) -> maybe SurfaceHit: box_look(test_wall, from, way)
+define anywhere(_hit: SurfaceHit) -> f32: 1
+
+define test_it_climbs_and_goes_over_the_top():
+    v = grow_vine(ivy(), vec3(0, 0, 0.3), vec3(0, 1, 0), 3, looks_at_wall, anywhere)
+    edit all: list of VineHold = []
+    loop s in v.stems: all = all + s
+    require any(all, (a: VineHold) -> truth: a.facing.z > 0.9 and a.at.y > 1)
+    require any(all, (a: VineHold) -> truth: a.facing.y > 0.9 and a.at.y > 1.99)
+    require any(all, (a: VineHold) -> truth: a.facing.z < -0.9 and a.at.y < 1.9)
+    # It lies on the wall everywhere, neither in it nor in the air.
+    loop a in all:
+        on_wall = abs(a.at.z) < 0.001 or abs(a.at.z + 0.4) < 0.001 or abs(a.at.y - 2) < 0.001 or abs(abs(a.at.x) - 3) < 0.001
+        require on_wall or abs(a.at.y) < 0.001
+        require abs(dot(a.ahead, a.facing)) < 0.001 and v.long >= a.gone
+
+define test_a_root_beside_a_wall_finds_it():
+    loop seed in 1 to 8:
+        v = grow_vine(ivy(), vec3(0, 0, 1.2), vec3(0, 1, 0), seed, looks_at_wall, anywhere)
+        require any(v.stems, (s: list of VineHold) -> truth: any(s, (a: VineHold) -> truth: a.at.y > 1))
+
+define test_it_keeps_out_of_a_window():
+    window = (hit: SurfaceHit) -> f32: if abs(hit.at.x) < 0.5 and hit.at.y > 0.7 and hit.at.y < 1.5 then 0 else 1
+    v = grow_vine(ivy(), vec3(0, 0, 0), vec3(0, 0, 1), 5, looks_at_wall, window)
+    edit above = 0
+    loop s in v.stems:
+        loop a in s:
+            require abs(a.at.x) >= 0.5 or a.at.y <= 0.7 or a.at.y >= 1.5
+            if a.at.y > 1.5 and abs(a.at.x) < 0.5: above += 1
+    # And finds its way round it.
+    require above > 3
+
+define test_the_same_plant_comes_back_and_grows():
+    v = grow_vine(ivy(), vec3(1, 0, 0), vec3(0, 0, 1), 8, looks_at_wall, anywhere)
+    again = grow_vine(ivy(), vec3(1, 0, 0), vec3(0, 0, 1), 8, looks_at_wall, anywhere)
+    require again.stems is v.stems and leaf_spots(again) is leaf_spots(v)
+    young = vine_so_far(v, 1)
+    require length(young.stems) > 0 and length(leaf_spots(young)) < length(leaf_spots(v)) / 3
+    loop s in young.stems: require s[length(s) - 1].gone < 1.001
+    require length(stems_mesh(young).faces) > 0
+
+define test_a_leaf_lies_as_it_is_told():
+    loop pair in [(vec3(0, 0, 1), vec3(0, -1, 0)), (vec3(0, -1, 0), vec3(1, 0, 0)), (vec3(0, 1, 0), vec3(0, 0, -1)), (vec3(-1, 0, 0), vec3(0, 0.6, 0.8))]:
+        out, ahead = pair
+        q = laid(out, ahead)
+        require distance(turn(q, vec3(0, 1, 0)), out) < 0.001 and distance(turn(q, vec3(1, 0, 0)), ahead) < 0.001
