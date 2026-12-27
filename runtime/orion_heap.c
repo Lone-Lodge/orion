@@ -32,10 +32,11 @@
 
 enum { BLOCK_FREE, BLOCK_SMALL, BLOCK_LARGE, BLOCK_REST };
 /* The emitter passes these numbers to orion_new. */
-enum { KIND_NONE, KIND_TEXT, KIND_LIST, KIND_TABLE, KIND_RECORD, KIND_PLAIN, KIND_C, KIND_FIELDS, KIND_WIDE };
+enum { KIND_NONE, KIND_TEXT, KIND_LIST, KIND_TABLE, KIND_RECORD, KIND_PLAIN, KIND_C, KIND_FIELDS, KIND_WIDE, KIND_ENDS };
 /* KIND_FIELDS is a record, and KIND_WIDE one of more than eight fields. KIND_RECORD
  * is one made by code from an older compiler, as the seed is: any word in it may
- * be a value, and nothing says which. */
+ * be a value, and nothing says which. KIND_ENDS stands for something outside the heap:
+ * a number for it, a value it leans on, and the next of those that nobody holds. */
 /* `holds` of a list: nothing, every item that is a value, or the words in a list
  * apart, whose address lies behind the last item there is room for. */
 enum { HOLDS_NONE, HOLDS_ALL, HOLDS_APART };
@@ -88,6 +89,7 @@ typedef struct {
     heap_head *waiting;               /* values to be taken apart */
 } heap_part;
 static heap_part heap_program;
+static heap_head *heap_ended = NULL; /* see orion_ended */
 #if defined(__wasm__)
 #define HERE (&heap_program)
 #else
@@ -338,6 +340,17 @@ static size_t blocks_take(size_t count, size_t fill) {
     if (heap_idle < heap_least) heap_least = heap_idle;
     blocks_lend(b, fill);
     return b;
+}
+
+/* How many bytes are in use now, for whoever measures: what is taken and not given back. */
+long long orion_heap_held(void) {
+    long long held = 0;
+    for (size_t b = 0; b < heap_used; b++) {
+        const heap_block *info = &heap_info[b];
+        if (info->state == BLOCK_SMALL) held += (long long)info->live * class_size[info->class];
+        if (info->state == BLOCK_LARGE) held += (long long)info->live << BLOCK_SHIFT;
+    }
+    return held;
 }
 
 /* Gives the pages of idle blocks back, from `to` down to `from`, until only `limit` are left. */
@@ -712,6 +725,14 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
                 value_drop(note, waiting);
                 if (*waiting != cell) continue;
             }
+        } else if (cell->kind == KIND_ENDS) {
+            *waiting = waiting_after(cell);
+            words--;
+            heap_enter();
+            *(heap_head **)(at + 2) = heap_ended;
+            heap_ended = cell;
+            heap_leave();
+            continue;
         } else if (cell->kind == KIND_RECORD) {
             long long n = (long long)(cell_size(cell) - sizeof *cell) / 8;
             *waiting = waiting_after(cell);
@@ -894,6 +915,38 @@ static void *value_new(long long size, long long room, long long kind) {
     return cell + 1;
 }
 void *orion_new(long long size, long long kind) { return value_new(size, size, kind); }
+
+/* A value that stands for `what`, a number for something outside the heap, as a list on the graphics
+ * card. When nobody holds it any longer `orion_ended` tells so. `on` is a value it cannot do without, or 0. */
+void *orion_stand_for(long long what, long long on) {
+    long long *it = (long long *)orion_new(24, KIND_ENDS);
+    it[0] = what;
+    it[1] = orion_hold_sure(on);
+    it[2] = 0;
+    ((heap_head *)(uintptr_t)it)[-1].holds = 1;
+    return it;
+}
+
+/* What one that nobody holds stood for, once for each, or 0. Not `but`, which is told another time. Any thread
+ * may let go of the last, in the middle of anything, so they lie here until the program's own asks. */
+long long orion_ended(long long but) {
+    heap_head *cell = NULL;
+    heap_enter();
+    for (heap_head **at = &heap_ended; *at && !cell; ) {
+        long long *it = (long long *)(*at + 1);
+        if (it[0] == but) at = (heap_head **)(it + 2);
+        else {
+            cell = *at;
+            *at = *(heap_head **)(it + 2);
+        }
+    }
+    heap_leave();
+    if (!cell) return 0;
+    long long what = ((long long *)(cell + 1))[0], on = ((long long *)(cell + 1))[1];
+    cell_free(cell);
+    if (on) orion_drop(on);
+    return what;
+}
 
 #if defined(__wasm__)
 /* C's own memory in a web page comes from the same blocks. */
@@ -1829,8 +1882,8 @@ void *orion_table_list(const void *map, long long which) {
 
 /* How many values are left, said on stderr. */
 static long long heap_left(void) {
-    static const char *const names[] = {"", "texts", "lists", "tables", "records", "parts", "", "records", "records"};
-    long long left[KIND_WIDE + 1] = {0}, all = 0;
+    static const char *const names[] = {"", "texts", "lists", "tables", "records", "parts", "", "records", "records", "things outside"};
+    long long left[KIND_ENDS + 1] = {0}, all = 0;
     if (heap_base) heap_tidy(&heap_waiting, 0x7fffffffffffffffLL);
     for (size_t b = 0; b < heap_used; b++) {
         const heap_block *info = &heap_info[b];
@@ -1844,7 +1897,7 @@ static long long heap_left(void) {
                 fprintf(stderr, "orion: left behind, held %u times: \"%.60s\"\n", cell->count, (char *)(cell + 3));
         }
     }
-    for (int k = KIND_TEXT; k <= KIND_WIDE; k++) {
+    for (int k = KIND_TEXT; k <= KIND_ENDS; k++) {
         if (k == KIND_C) continue;
         if (left[k]) fprintf(stderr, "orion: left behind: %lld %s\n", left[k], names[k]);
         all += left[k];
