@@ -11,15 +11,24 @@ bash tools/bootstrap.sh
 ```
 
 From a bare checkout: the committed seed builds a first compiler, that compiler
-rebuilds itself to a fixpoint, `orbit` is built, and the smoke suite runs.
+rebuilds itself to a fixpoint, `orbit` is built, and the smoke suite runs. After that it
+starts from the compiler that is there: one that writes itself from today's source is
+today's, so nothing is built or tested again (9 s). `--fresh` begins from the seed.
 
 ## Prove it
 
 ```sh
-bash tools/gates.sh              # every gate, and exactly what CI runs
+ONLY="flat ui" bash tools/gates.sh orb_test example    # these orbs, while you work
+bash tools/gates.sh --touched    # what your change touches and reaches: once, when it is done
+bash tools/gates.sh              # every gate, as CI runs them on `dev`
 bash tools/gates.sh negative lsp # only the ones whose name contains a word
 PART=2/4 bash tools/gates.sh     # the second of four shares; CI runs them on a machine each
 ```
+
+What a change reaches is asked of the compiler (`tools/touched.sh`): the claims and tests of
+the orbs you changed are run, and every program and orb that is made with them is read by it.
+Do not run the whole suite to be sure. It runs on GitHub after the merge, and a green gate
+says the same thing the second time.
 
 Each gate is also a script of its own in `tools/`, run from the repo root. A new
 `tools/<name>_test.sh` or `<name>_check.sh` is picked up by being there. The lsp
@@ -47,8 +56,10 @@ has been released. Open your pull request against `dev` - it is the default
 branch, so a fork targets it without you having to think about it.
 
 You cannot push here, and that is the point: fork, branch off `dev`, and open a
-pull request. CI runs the gates on every one, on Linux, Windows and macOS, and `dev`
-will not take a merge until they are green. Nothing lands unread and unproven.
+pull request. CI runs `gates.sh --touched` on every one, on Linux and Windows, against `dev` as it is
+that minute, so a newer `dev` need not be taken in unless the two clash. After the merge every
+gate runs on `dev`, on macOS too. Is it red, it is mended or the change taken back before
+anything else goes in: `quick` lets through only a title that begins with "Mend dev" or "Revert".
 
 `main` only moves for a release, and only by the maintainer.
 

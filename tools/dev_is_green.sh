@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# dev_is_green.sh ["title of the pull request"] - did the last whole run on `dev` go well?
+#
+# Every gate runs on `dev` after a merge, not before, so a fault can come in. Then nothing
+# more goes in on top of it: `quick` asks this for each pull request, and only one whose title
+# begins with "Mend dev" or "Revert" passes while it is red. Macs are not asked, there may be none.
+# Needs `gh` and GITHUB_REPOSITORY, as on a runner.
+set -u
+runs="repos/$GITHUB_REPOSITORY/actions/workflows/green.yml/runs?branch=dev&event=push&status=completed&per_page=10"
+for run in $(gh api "$runs" --jq '.workflow_runs[].id'); do
+    said="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name | test("whole on (Linux|Windows)$")) | .conclusion' | sort -u | tr '\n' ' ')"
+    case "$said" in
+        "success ") echo "dev is green: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"; exit 0 ;;
+        *failure*)
+            echo "dev is RED: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
+            case "${1:-}" in "Mend dev"*|"Revert"*) echo "this one mends it"; exit 0 ;; esac
+            echo "Mend it, or take back what broke it, in a pull request whose title begins with \"Mend dev\"."
+            exit 1 ;;
+    esac
+    # Cut short: the one before it knows.
+done
+echo "no whole run of dev has ended yet"
