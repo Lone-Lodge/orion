@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini` and `aside`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -32,7 +32,7 @@ build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1
 export -f live build
 export ROOT work
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass mini dazzle ghost window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect tree scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window; do
     echo "$name"
 done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
@@ -60,6 +60,8 @@ limit 100 "$work/running" > "$work/running.txt" 2>&1
 judge running "$work/running.txt" "running: drawn"
 limit 300 "$work/ghost" > "$work/ghost.txt" 2>&1
 judge ghost "$work/ghost.txt" "ghost: looked for"
+limit 100 "$work/flaws" > "$work/flaws.txt" 2>&1
+judge flaws "$work/flaws.txt" "flaws: found"
 limit 100 "$work/hair" > "$work/hair.txt" 2>&1
 judge hair "$work/hair.txt" "hair: grown"
 limit 100 "$work/flesh" > "$work/flesh.txt" 2>&1
