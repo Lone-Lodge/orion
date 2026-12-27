@@ -10,6 +10,7 @@
 # mandatory-coverage ratchet tightens as the stdlib gets documented.
 #
 #   bash tools/example_check.sh
+#   ONLY="flat ui" bash tools/example_check.sh    # these orbs
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # The compiler recurses deep; Windows reserves stack in the exe (/STACK),
@@ -135,8 +136,10 @@ EOF
         excused=$((excused + c_no))
     ;; esac
     sed -n 's/^[[:space:]]*example //p' "$lib" > "$WORK/$orb.claims"
+    case " ${ONLY:-$orb} " in *" $orb "*) ;; *) rm "$WORK/$orb.claims"; continue ;; esac
     [ ! -s "$WORK/$orb.claims" ] || echo "$orb" >> "$WORK/asked"
 done
+[ -f "$WORK/asked" ] || { echo "  examples: none in $ONLY"; exit 0; }
 JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
 xargs -P "$JOBS" -I{} bash -c 'run_orb {}' < "$WORK/asked" \
     || { echo "  a worker died before it could answer"; exit 1; }
