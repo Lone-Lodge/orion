@@ -46,4 +46,4 @@ and one core is left to the program; in a page at most three.
 What is large is sent once. A list or a table that goes with a second job is held by the
 program and gets a number, and each helper keeps it by that number; one that is changed gets a
 new number, and only that part is sent. So a painted land can go with every job: 10 kB a
-job on the trip over `examples/continent`, and not 700.
+job on a trip over a large land, and not 700.

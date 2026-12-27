@@ -92,7 +92,7 @@ define main():
 - **On an HDR screen sun, fire and lamps are stronger than white**, up to three times, and the rest is as on any other.
   It is `dazzles` in the effort: on in `full`, and it costs nothing where the screen cannot. In a page only, so far.
 
-  | on a telephone, `examples/apples` | `simple` | `middle` | `full` |
+  | on a telephone, `tests/speed/apples` | `simple` | `middle` | `full` |
   |---|---|---|---|
   | drawings in a picture | 18 | 34 | 45 |
   | pictures drawn on | 7.5 | 22 | 26 |
@@ -139,7 +139,6 @@ grass = Copies{..copies(ground, items, matte), look: some(own_look(shader_of(pai
 
 It asks for what it needs by name, in any order: `air`, `material`, `sheet`, `lamps`,
 `near_shade`, `far_shade`, `lamp_shade`, `open`, `depths`, `before`, `before_air`, `blocks`, `behind`, `through`, `mist_picture`, and whatever is in `more`: `more: {"heights": given}`.
-`examples/town` has land and water made like this.
 
 A look that adds the light of lamps in its own way goes through `lamps_at(place, lamps)`, as in
 [`lamps`](../lamps/README.md), and asks `lamp_gets_to(place, facing, its, lamp_shade)` for the shadow.

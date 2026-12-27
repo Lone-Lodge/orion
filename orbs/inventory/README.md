@@ -55,5 +55,3 @@ left = put_goods(edit bag, book, "oil", 3)       # how many had no room
 - **Nothing is half done.** What there is no room or no coins for leaves both bags as they were.
 - `add_goods` takes what a quest or a talk `adds`, and `rest` is what the game writes down itself.
 - `goods_faults(book)` is for a book that has been put together in another way than `read_goods`.
-
-`examples/errand` uses all of it.

@@ -78,6 +78,6 @@ kits/       things a game may choose: `use` finds them as it finds an orb
 runtime/    the C runtime the emitted code links against
 tools/      bootstrap, the gates, benches, the LSP, orbit
 tests/      the smoke suite, the negatives, the project gates
-examples/   demos, drivers, the wasm gallery
+examples/   Orion Showcase, the game of the guide, and ten_coins, a game in one file
 docs/       the Field Guide and the library reference
 ```

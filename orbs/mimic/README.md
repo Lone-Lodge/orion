@@ -19,7 +19,7 @@ mimed(edit all, mimes, crowd, who)        # then `bones`, or `puppet` for a mode
 ```
 
 There are no states to draw up and no transitions to set: with more recordings, it moves in
-more ways. Try it in [`examples/mimes`](../../examples/mimes).
+more ways.
 
 ## Real people, ready to use
 

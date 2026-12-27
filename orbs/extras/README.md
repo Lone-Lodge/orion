@@ -1,7 +1,7 @@
 # extras
 
 Crowds of people from Blender, in clothes that can be mixed, no two alike. On top of [`glb`](../glb) and
-[`render`](../render). [`kits/villagers`](../../kits/villagers) is a ready set of people for it.
+[`render`](../render).
 
 ```orion
 men = folk_of(model_in(embed "male.glb"),

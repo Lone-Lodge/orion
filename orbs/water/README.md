@@ -46,5 +46,4 @@ the water is mirrored in it. `clear` is how many metres down one sees.
 `holds_back` in a `Water` is how much the ground slows it, `heavy` how many kilos a cubic metre
 weighs, `tires` how fast sloshing dies away and `dries` how fast thin puddles go.
 
-128 by 128 squares, all wet, take about 1.2 ms a step on four cores. `examples/dam` is a lake
-above a village, with a dam to break.
+128 by 128 squares, all wet, take about 1.2 ms a step on four cores.

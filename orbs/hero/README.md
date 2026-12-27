@@ -53,8 +53,8 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | how it is | `carried_by` `is_climbing` `is_airborne` `is_swimming` `eyes_of` |
 | what a camera behind it sees past | `clear_past` |
 
-[`steer`](../steer) makes `Hands` out of keys, pads and fingers easy, and `examples/tower` is
-a ruin to try all of it in. A step there takes about 0.2 ms on one core.
+[`steer`](../steer) makes `Hands` out of keys, pads and fingers easy. A step in a
+ruin with all of this takes about 0.2 ms on one core.
 
 ## What it does not do
 

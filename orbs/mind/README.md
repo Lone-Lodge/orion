@@ -40,8 +40,7 @@ mind = g.minds.all.items[alva.slot]       # mind.doing, mind.goes_to, mind.withi
 
 `think` belongs right after `run_effects`. It uses the abilities by itself, and only tells
 where somebody means to go: the game walks them there, with `path`, `motion` or a line of its
-own. Before each step, tell `facing`, the way it looks. `examples/neighbours`
-is a village, and `examples/keep` a yard with watchmen to sneak past.
+own. Before each step, tell `facing`, the way it looks.
 
 ## What the text says
 

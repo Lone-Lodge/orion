@@ -71,8 +71,6 @@ often as one likes: each begins from what the engine has.
 | put to use | `show_by` `set_screen` `render_by` `set_render` `set_speakers` `set_steering` |
 | is it right | `wrong_in` |
 
-`examples/hall` has a menu for all of it, and shows what it writes.
-
 ## Good to know
 
 - `ahead`, `back`, `left`, `right` and `fast` are the keys that go; all other names are the

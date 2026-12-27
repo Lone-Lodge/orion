@@ -32,4 +32,4 @@ stand(edit g, embed "island.scene" as Scene<Parts>)
 | in the world | `new_placed` `place` `fill` |
 | who is who | `thing_at` `path_of` |
 
-`examples/scene` is a whole program.
+`tests/scene` is a whole program.
