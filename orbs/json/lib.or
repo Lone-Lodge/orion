@@ -204,7 +204,7 @@ define jsn_value(b: [number], start: number, deep: number) -> table:
         return jsn_word(b, i, "false", 0, 3)
     if c is 110:
         return jsn_word(b, i, "null", 0, 6)
-    jsn_number(b, i)
+    jsn_number(b, i, false)
 
 define jsn_word(b: [number], start: number, word: text, value: number, kind: number) -> table:
     after = start + bytes_count(word)
@@ -226,7 +226,7 @@ define jsn_digits(b: [number], start: number) -> number:
         i = i + 1
     i
 
-define jsn_number(b: [number], start: number) -> table:
+define jsn_number(b: [number], start: number, as_tree: truth) -> table:
     n = length(b)
     neg = b[start] is 45
     first = if neg then start + 1 else start
@@ -248,6 +248,7 @@ define jsn_number(b: [number], start: number) -> table:
         i = jsn_digits(b, frac)
         if i is frac:
             return jsn_bad(start)
+    power_at = i
     if i < n and (b[i] is 101 or b[i] is 69):
         i = i + 1
         if i < n and (b[i] is 43 or b[i] is 45):
@@ -256,6 +257,13 @@ define jsn_number(b: [number], start: number) -> table:
         i = jsn_digits(b, power)
         if i is power:
             return jsn_bad(start)
+    if i > power_at:
+        real = text_of(bytes_part(b, start, i)) as number
+        if real > 1.7976931348623157e308 or real < -1.7976931348623157e308: return jsn_bad(start)
+        if not as_tree:
+            # Larger values cannot be converted through a float without losing integer bits.
+            if real >= 9007199254740992.0 or real <= -9007199254740992.0: return jsn_bad(start)
+            return {"v": to_whole(real), "k": 1, "i": i}
     {"v": if neg then 0 - v else v, "k": 1, "i": i}
 
 define jsn_object(b: [number], start: number, deep: number) -> table:
@@ -512,7 +520,7 @@ define jsn_tree(b: [number], edit at: number, deep: number) -> Json:
         return if after < 0 then Json.JNull else Json.JStr(jsn_text(b, from, after))
     from = at
     # The first scanner knows what is a word and what is a number, and where each ends.
-    r = if c is 116 or c is 102 or c is 110 then jsn_value(b, from, deep) else jsn_number(b, from)
+    r = if c is 116 or c is 102 or c is 110 then jsn_value(b, from, deep) else jsn_number(b, from, true)
     at = get_int(r, "i")
     if at < 0:
         return Json.JNull
@@ -699,3 +707,15 @@ define test_json_numbers_have_no_leading_zero():
             require false
         error(why) then
             require why is "not JSON at byte 1"
+
+define test_json_exponents_are_not_silently_discarded():
+    choose json_read("\{\"x\":1e3\}"):
+        ok(obj) then
+            require json_whole(obj, "x") is 1000
+        error(_why) then
+            require false
+    choose json_tree("1e999"):
+        ok(_v) then
+            require false
+        error(why) then
+            require why is "not JSON at byte 0"
