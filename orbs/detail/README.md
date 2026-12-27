@@ -49,8 +49,9 @@ first, and mostly has no more to ask: a forest has 26 million pieces to choose a
   much. A crown stays as thick as it was from any distance, with fewer and larger leaves.
 
 - **A tree or a bush** goes through `crown_in_pieces`, which is faster and gets coarse much sooner: 256 000
-  triangles of a spruce are 5 000 from a hundred metres. From the first step on a leaf is two triangles,
-  as long and as large as it was. Stems of more than 500 triangles are still cut by `in_pieces`.
+  triangles of a spruce are 5 000 from a hundred metres. First each leaf becomes two triangles and then one,
+  as long and as large as it was, and only then are there fewer of them. What is thin gets thicker before it gets
+  longer. The pieces are full, for a card draws 128 triangles for each, also those that are not there. Stems of more than 500 triangles are still cut by `in_pieces`.
 
 ## What it does not do
 
