@@ -6,6 +6,8 @@
 #   file tools/orbit.or          it was changed (also what is not committed yet)
 #   orb flat                     an orb or kit whose files were changed
 #   compiler                     the compiler or its runtime was, or an orb every program has
+#   base                         or something that has no part in drawing or playing, so that
+#                                the language, the tools or any program may lean on it
 #   reached examples/first/...   a program or orb that is built with one of those orbs
 #   within orbs/ui/lib.or        so is this, and it is read as a part of one that is reached
 #
@@ -33,6 +35,11 @@ for orb in $orbs; do
 done
 case "$files" in *runtime/*|*tools/orion_driver.or*|*tools/bundle_orbs.sh*) all=yes ;; esac
 [ -z "$all" ] || echo compiler
+# An orb for games has `math` in it; the others are what everything stands on.
+for orb in $orbs; do
+    lib="orbs/$orb/lib.or"; [ -f "$lib" ] || lib="kits/$orb/lib.or"
+    [ "$orb" = math ] || dist/orion.exe "$lib" orbs orbs kits 2>/dev/null | tr -d '\r' | grep -qx "ORB math" || { echo base; break; }
+done
 [ -n "$orbs$all" ] || exit 0
 
 entries() { (cd "$1" && ls orbs/*/lib.or kits/*/lib.or examples/*/*.or templates/*/*.or tests/*/*.or tests/speed/*/*.or tools/orbit.or 2>/dev/null) | grep -vE '^tests/(broken_files|beside|open)/'; }

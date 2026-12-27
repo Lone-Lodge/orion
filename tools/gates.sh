@@ -9,7 +9,8 @@
 #
 # --touched is for the work itself and for a pull request: every small gate, the claims and
 # tests of the orbs that were changed, and the compiler's yes to all that is built with them
-# (tools/touched.sh says what that is). The rest is asked on `dev`, after the merge.
+# (tools/touched.sh says what that is). Is it only games that the change can reach, the small
+# gates that build no game are left out too. The rest is asked on `dev`, after the merge.
 #
 # A tools/*_test.sh or *_check.sh is a gate by being there: a list kept by hand
 # forgets. The few that are named otherwise are added below.
@@ -47,6 +48,20 @@ $name"*) return 0 ;; esac; done
         case " $ONLY" in *" ${1%_test} "*) return 0 ;; esac
         return 1
     }
+    # What a gate builds is in tests/, or is a program in the gate itself that says `use`.
+    builds_reached() {
+        local word
+        for word in $(grep -oE 'use [a-z_]+|tests/[a-z_/]+' "tools/$1.sh" | sed 's/^use //' | sort -u); do
+            case "$word" in
+                tests/) ;;
+                tests/*) grep -qE "^(reached|within|file) $word" "$touched" && return 0 ;;
+                *) grep -qxE "(reached|within) (orbs|kits)/$word/lib.or" "$touched" && return 0 ;;
+            esac
+        done
+        return 1
+    }
+    games=yes; ! grep -qxE 'base|compiler' "$touched" || games=""
+    ! printf '%s\n' $files | grep -E '^(tools|runtime|\.github)/' | grep -qv '^tools/shapes/' || games=""
     compiler=""; grep -qx compiler "$touched" && compiler=yes
     slow=""
     for gate in test $GATES; do
@@ -58,6 +73,8 @@ $name"*) return 0 ;; esac; done
                 export SCREENS=""
                 about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue; } ;;
             value_check|count_test|speed_test|flaws_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
+            docs_check|orb_shapes) ;;
+            *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
         slow="$slow $gate"
     done
