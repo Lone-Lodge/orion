@@ -1,6 +1,6 @@
 # Bramblewick
 
-From this directory with Orion a389d543 on PATH, run `orbit run`.
+From this directory with Orion 839bf73c on PATH, run `orbit run`.
 For Windows web play, extract the ZIP, open a terminal beside index.html and run
 `py -m http.server 8000 --bind 127.0.0.1` with Python 3 installed.
 Open http://127.0.0.1:8000 in Chrome or Edge with WebGPU and graphics acceleration.
@@ -27,9 +27,12 @@ Town's draw_town creates the lines. Rules' spline_of and line_near share their
 shape and use the visible widths here. Bramblewick keeps its own small-scale
 stone courses and crossing filters for the lower walls and oblique arches.
 
-### Edit existing buildings
+### Edit walls and buildings
 
-Choose Edit (6), click a hall or tower and look for the gold ring. Drag to move.
+Choose Edit (6) and click a wall. Drag its gold points to reshape the wall and update gates.
+Click a hall or tower and drag its body to move. Pull the gold handle vertically for wall height,
+blue sideways for width, or pink vertically for roof height. A supporting hall has no roof handle.
+Snap (N) uses a half-metre grid for wall points and half-metre steps along building axes.
 Release commits one move. Escape cancels a drag. Each key press is a separate edit.
 
 | Keys | Change |
