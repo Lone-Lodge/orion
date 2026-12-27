@@ -1588,6 +1588,9 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     VkPhysicalDeviceFeatures features = {0};
     features.robustBufferAccess = VK_TRUE;
     pvkGetPhysicalDeviceFeatures(physical, &able);
+    /* Mesa's software card (26.2) mixes what is left over in the pixel beside into a slanted look at a picture inside
+       an `if`, and then four pixels go black. Only tests are drawn on it. */
+    if (card.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) able.samplerAnisotropy = VK_FALSE;
     features.textureCompressionBC = able.textureCompressionBC;
     features.textureCompressionASTC_LDR = able.textureCompressionASTC_LDR;
     features.textureCompressionETC2 = able.textureCompressionETC2;

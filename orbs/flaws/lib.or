@@ -1,0 +1,305 @@
+# flaws - finds what flickers and trails in the pictures of a game, and which part of the drawing it comes from.
+#
+#   judge  Judged  Worst         what is wrong in some pictures that came one after another, and where
+#   grey                        a picture as it is judged
+#   try_as  Trial  as_it_is     from here on `draw_tried` draws as on a telephone, or with some of it left out
+#   draw_tried                  `draw_scene` that listens to that, and to `show_only`
+#   show_only  shown_now  views only the shadows, only the light, ... in a game that runs
+#   parts                       what can be left out, in the order it is
+#
+# A game made with `engine` has all of it: `orbit run game.or -- flaws`. See README.md.
+
+use gpu
+use math
+use render
+use shader
+
+# --- What is wrong ---
+
+# Where the worst of something is: `much` of 255, in parts of the picture from the upper left.
+public type Worst: much: f32, x: f32, y: f32
+
+# `flicker` is how much light goes up and down between pictures where nothing should: on squares without edges or
+# pattern, as walls, so that what only moves past does not count. `trail` is how far the last picture is from what is
+# there when all has stood still for a while. `shimmer` is how much thin things and edges are never at rest, and only says
+# something of pictures of what stands still. `even_flicker` is the mean of all squares.
+public type Judged: flicker: Worst, even_flicker: f32, trail: Worst, shimmer: Worst
+
+# As light as the eye sees each pixel, 0 to 255.
+public define grey(pixels: list of u32) -> list of f32:
+    example grey([4294967295 as u32])[0] > 254
+    loop p in pixels:
+        n = p as number
+        collect (n % 256 * 0.3 + n // 256 % 256 * 0.59 + n // 65536 % 256 * 0.11) as f32
+
+side = 10
+# More than this from one pixel to the next is an edge, and so near one nothing is judged for flicker.
+edge = 10
+near_edge = 3
+# How uneven a square may be and still be something without a pattern.
+pattern = 4
+
+# `went` are the pictures while something moved, one for each step, and `after` some of when it had stood still for
+# long, or none, all from `grey`. Pictures are `wide` pixels across.
+public define judge(went: list of list of f32, after: list of list of f32, wide: number) -> Judged:
+    require length(went) >= 3 and wide >= side
+    high = length(went[0]) // wide
+    across = wide // side
+    down = high // side
+    calm = loop p in went: collect calm_in(p, wide, high)
+    edit sums = loop _i in 0 until across * down: collect 0 as f32
+    edit turns = loop _i in 0 until across * down: collect 0
+    loop t in 1 until length(went) - 1:
+        loop n in 0 until across * down:
+            edit sum: f32 = 0
+            edit light: f32 = 0
+            edit squared: f32 = 0
+            edit count = 0
+            loop j in n // across * side until n // across * side + side:
+                first = j * wide + n % across * side
+                loop i in first until first + side:
+                    if calm[t - 1][i] and calm[t][i] and calm[t + 1][i]:
+                        # What changes evenly is no flicker.
+                        sum += went[t - 1][i] + went[t + 1][i] - 2 * went[t][i]
+                        light += went[t][i]
+                        squared += went[t][i] * went[t][i]
+                        count += 1
+            if count > side * side / 2 and squared / count - light / count * (light / count) < pattern * pattern:
+                sums[n] = sums[n] + abs(sum) / count
+                turns[n] = turns[n] + 1
+    # A square that was seen in a few of the pictures only says little.
+    flickers = loop i, s in sums: collect if turns[i] * 2 >= length(went) - 2 then s / turns[i] else 0 as f32
+    seen = loop i in 0 until length(sums) where turns[i] * 2 >= length(went) - 2: collect i
+    middle = mean_of(went)
+    shimmers = unrest(went, middle, wide)
+    last = went[length(went) - 1]
+    trails = if length(after) is 0 then flickers else trails_of(last, after, wide)
+    Judged{flicker: worst_of(flickers, across, down), even_flicker: sum_of(flickers) / max(length(seen), 1), trail: if length(after) is 0 then Worst{much: 0, x: 0, y: 0} else worst_of(trails, across, down), shimmer: worst_of(shimmers, across, down)}
+
+# What was not there when all had come to rest, less what never comes to rest.
+define trails_of(last: list of f32, after: list of list of f32, wide: number) -> list of f32:
+    rest = mean_of(after)
+    off = apart(last, rest, wide)
+    never = unrest(after, rest, wide)
+    loop i, x in off: collect max(x - 2 * never[i], 0)
+
+define mean_of(all: list of list of f32) -> list of f32:
+    loop i in 0 until length(all[0]):
+        edit sum: f32 = 0
+        loop p in all: sum += p[i]
+        collect sum / length(all)
+
+define unrest(all: list of list of f32, middle: list of f32, wide: number) -> list of f32:
+    each_one = loop p in all: collect apart(p, middle, wide)
+    mean_of(each_one)
+
+# How far apart two pictures are in each square. By fours: the steps along an edge may lie another way.
+define apart(a: list of f32, b: list of f32, wide: number) -> list of f32:
+    across = wide // side
+    loop n in 0 until across * (length(a) // wide // side):
+        edit sum: f32 = 0
+        loop j in 0 until side // 2:
+            loop i in 0 until side // 2:
+                k = (n // across * side + j * 2) * wide + n % across * side + i * 2
+                sum += abs(a[k] + a[k + 1] + a[k + wide] + a[k + wide + 1] - b[k] - b[k + 1] - b[k + wide] - b[k + wide + 1])
+        collect sum / (side * side)
+
+define sum_of(xs: list of f32) -> f32:
+    edit sum: f32 = 0
+    loop x in xs: sum += x
+    sum
+
+define worst_of(xs: list of f32, across: number, down: number) -> Worst:
+    edit best = 0
+    loop i, x in xs:
+        if x > xs[best]: best = i
+    Worst{much: xs[best], x: (best % across + 0.5) / across, y: (best // across + 0.5) / down}
+
+# Which pixels lie on something even, away from every edge.
+define calm_in(p: list of f32, wide: number, high: number) -> list of truth:
+    edges = loop i, x in p:
+        right = if i % wide < wide - 1 then p[i + 1] else x
+        under = if i + wide < length(p) then p[i + wide] else x
+        collect max(abs(right - x), abs(under - x)) > edge
+    # First along the rows and then down.
+    along = loop i in 0 until length(p):
+        x = i % wide
+        edit found = false
+        loop k in max(x - near_edge, 0) to min(x + near_edge, wide - 1): found = found or edges[i - x + k]
+        collect found
+    loop i in 0 until length(p):
+        y = i // wide
+        edit found = false
+        loop k in max(y - near_edge, 0) to min(y + near_edge, high - 1): found = found or along[k * wide + i % wide]
+        collect not found
+
+# --- To draw it another way ---
+
+# `like` is "computer", "telephone" or "" for what it is. `without` are some of `parts`. `anew` forgets the pictures before, once.
+public type Trial: like: text, without: list of text, anew: truth
+
+public as_it_is = Trial{like: "", without: [], anew: false}
+
+# What can be left out, in the order to do it: what builds on the most of the rest comes first.
+public parts = ["bounced light", "old pictures", "mirrors", "corner shade", "beams", "glow", "shadows"]
+
+# From here on, whatever the game asks of `render`.
+# no example: changes what is drawn - proven by tests/screen/flaws.or
+public define try_as(t: Trial): slot_set("flaws:trial", t)
+
+define less_of(e: Effort, without: list of text) -> Effort:
+    edit out = e
+    loop name in without:
+        choose name:
+            "bounced light" then
+                out.bounce = 0
+            "mirrors" then
+                out.mirrors = false
+            "corner shade" then
+                out.open = false
+            "beams" then
+                out.beams = false
+            "glow" then
+                out.glow = false
+            "shadows" then
+                out.shadows = 0
+            _ then _ = 0
+    out
+
+define test_what_is_left_out_is_gone():
+    e = less_of(full(), ["bounced light", "corner shade"])
+    require e.bounce is 0 and not e.open and e.mirrors and e.shadows is 2
+
+# `draw_scene`, as `try_as` and `show_only` have it. When neither was asked for it is the same.
+# no example: needs a graphics card - proven by tests/screen/flaws.or
+public define draw_tried(edit r: Render, v: View, lists: list of Copies):
+    if slot_has("flaws:trial"): be_tried(edit r)
+    draw_scene(edit r, v, lists)
+    only = shown_now()
+    if only is not "": draw_only(r, only)
+
+# Those of `parts` that are there to leave out. On a telephone each picture is whole by itself.
+public define parts_in(like: text) -> list of text:
+    example has(parts_in("telephone"), "bounced light") is false
+    e = if like is "telephone" then middle() else full()
+    keep(parts, (name: text) -> truth: if name is "old pictures" then like is not "telephone" else less_of(e, [name]) is not e)
+
+define be_tried(edit r: Render):
+    t: Trial = slot_get("flaws:trial")
+    if t.like is not "":
+        phone = t.like is "telephone"
+        r.dense = phone
+        # The level each is drawn on when its card keeps up. With no turns counted it stays there.
+        r.level = if phone then 2 else 3
+        r.highest = r.level
+        r.turns = 0
+        r.slow = 0
+        use_effort(edit r, less_of(if phone then middle() else full(), t.without))
+    else: use_effort(edit r, less_of(r.effort, t.without))
+    if has(t.without, "old pictures"): r.gathering = false
+    if t.anew:
+        see_anew(edit r)
+        slot_set("flaws:trial", Trial{..t, anew: false})
+
+# --- To see one part alone ---
+
+# What `show_only` takes. "" is the picture as it is.
+public views = ["", "light", "shadows", "corner shade", "bounced light"]
+
+# Shows only the light on all things as if they were white, only what comes straight from sun and lamps and so
+# their shadows, only how dark corners get, or only the light that things throw on each other.
+# no example: changes what is drawn - proven by tests/screen/flaws.or
+public define show_only(name: text): slot_set("flaws:only", name)
+
+public define shown_now() -> text:
+    example shown_now() is ""
+    if slot_has("flaws:only") then slot_get("flaws:only") else ""
+
+type View2D: at: Vec4, on: Vec2
+type Wanted: straight: number
+
+define cover_all(corner: number, _item: number) -> View2D:
+    x = if corner is 1 then 3 else 0 - 1
+    y = if corner is 2 then 3 else 0 - 1
+    View2D{at: vec4(x, y, 1, 1), on: vec2(x * 0.5 + 0.5, 0.5 - y * 0.5)}
+
+# Where the middle of the pixel of `depths` that `on` lies in is in the world. They are fewer than those of the picture, and
+# any other place in the same one would lie a little in front of the surface or behind it.
+define place_there(on: Vec2, air: Air, depths: Picture) -> Vec3:
+    x = clamp(to_whole(floor(on.x * depths.width)), 0, depths.width - 1)
+    y = clamp(to_whole(floor(on.y * depths.height)), 0, depths.height - 1)
+    c = pixel_at(depths, x, y)
+    # As `write_deep` in `render` lays it in three numbers.
+    away = (c.x + c.y / 255 + c.z / 65025) * air.far
+    right = norm(cross(air.ahead, vec3(0, 1, 0)))
+    up = cross(right, air.ahead)
+    add(air.eye, scale(add(air.ahead, add(scale(right, ((x + 0.5) / depths.width * 2 - 1) * air.lens.x), scale(up, (1 - (y + 0.5) / depths.height * 2) * air.lens.y))), away))
+
+# At the rim of the picture one of them is nothing.
+define shorter(a: Vec3, b: Vec3) -> Vec3: if dot(b, b) <= 0 or dot(a, a) > 0 and dot(a, a) < dot(b, b) then a else b
+
+define shown_light(c: Vec3) -> Vec4: vec4(bent(c.x), bent(c.y), bent(c.z), 1)
+
+define bent(x: f32) -> f32:
+    y = max(x, 0)
+    pow(y / (y + 1), 0.4545)
+
+define light_alone(f: View2D, air: Air, depths: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    here = place_there(f.on, air, depths)
+    if distance(here, air.eye) > air.far * 0.9: return vec4(0, 0, 0, 1)
+    dx = 1 / depths.width
+    dy = 1 / depths.height
+    # Of the steps to both sides the one that stays on the same surface.
+    along = shorter(sub(place_there(vec2(f.on.x + dx, f.on.y), air, depths), here), sub(here, place_there(vec2(f.on.x - dx, f.on.y), air, depths)))
+    over = shorter(sub(place_there(vec2(f.on.x, f.on.y - dy), air, depths), here), sub(here, place_there(vec2(f.on.x, f.on.y + dy), air, depths)))
+    facing = norm(cross(along, over))
+    s = Surface{at: f.at, place: here, facing: facing, paint: vec3(1, 1, 1), on: f.on, own: here, deep: 0, across: vec3(f.on.x * 2 - 1, 1 - f.on.y * 2, 1), turned: Quat{x: 0, y: 0, z: 0, w: 1}}
+    c = lit(Skin{colour: vec3(0.8, 0.8, 0.8), facing: facing, rough: 1, metal: 0, glow: 0}, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    shown_light(scale(c, air.bright))
+
+define corners_alone(f: View2D, open: Picture) -> Vec4:
+    w = colour_at(open, f.on.x, f.on.y).w
+    vec4(w, w, w, 1)
+
+define bounced_alone(f: View2D, air: Air, open: Picture) -> Vec4:
+    c = colour_at(open, f.on.x, f.on.y)
+    shown_light(scale(vec3(c.x, c.y, c.z), air.bright))
+
+define draw_only(r: Render, name: text):
+    here = r.made[0]
+    # They have changed places since they were drawn.
+    bounces = r.bounce > 0
+    depths = if bounces then here.depths_before else here.depths
+    open = if bounces then here.open_before else if r.effort.open then here.open else r.unshaded
+    air = r.before[0]
+    dark = vec3(0, 0, 0)
+    draw_on_screen()
+    if name is "corner shade": draw(look(shader_of(cover_all), shader_of(corners_alone), plain: true, onto: Onto.usual), 3, 1, [open])
+    else if name is "bounced light": draw(look(shader_of(cover_all), shader_of(bounced_alone), plain: true, onto: Onto.usual), 3, 1, [one(air), if bounces then open else r.unshaded])
+    else:
+        only = name is "shadows"
+        lit_by = if only then Air{..air, above: dark, horizon: dark, below: dark} else air
+        draw(look(shader_of(cover_all), shader_of(light_alone), plain: true, onto: Onto.usual), 3, 1, [one(lit_by), depths, r.lit_by.given, r.near_shade, r.far_shade, r.lit_by.shade, if only then r.unshaded else open])
+
+# --- Tests ---
+
+flat = 100
+
+define test_wall(light: function(number, number) -> f32) -> list of f32:
+    loop i in 0 until flat * flat: collect light(i % flat, i // flat)
+
+define test_a_square_that_blinks_is_found_and_one_that_fades_is_not():
+    blinks = loop t in 0 until 8: collect test_wall((x: number, y: number) -> f32: 100 + t * 2 + (if x // 10 is 7 and y // 10 is 3 and t % 2 is 0 then 3 else 0))
+    found = judge(blinks, [], flat)
+    require abs(found.flicker.much - 6) < 0.01 and abs(found.flicker.x - 0.75) < 0.01 and abs(found.flicker.y - 0.35) < 0.01
+    require found.trail.much is 0 and found.even_flicker < 0.1
+
+define test_an_edge_that_goes_by_is_no_flicker():
+    goes = loop t in 0 until 8: collect test_wall((x: number, _y: number) -> f32: if x < 20 + t * 3 then 200 else 40)
+    require judge(goes, [], flat).flicker.much < 0.01
+
+define test_what_was_left_behind_is_a_trail():
+    clean = test_wall((_x: number, _y: number) -> f32: 90)
+    left = test_wall((x: number, y: number) -> f32: if x < 10 and y >= 90 then 130 else 90)
+    t = judge([clean, clean, left], [clean, clean], flat).trail
+    require abs(t.much - 40) < 0.01 and t.x < 0.1 and t.y > 0.9

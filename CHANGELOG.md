@@ -21,6 +21,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   in turns with a table at the end. `orbit ask dial wind 5` does the same from a terminal.
 - **A page tells how fast it goes by itself** - an artifact that has a database gets the meter's numbers there, answers what is
   asked in it, also with a picture, and keeps what the page adds with `orionMeter.send`. Nothing is sent anywhere else.
+- **`orbit run game.or -- flaws` finds what is wrong in the picture** - it stands still, walks, turns and moves things, as on a
+  computer and as on a telephone, and says what flickers and trails, where, and which part of the drawing it comes from.
+  Beside the speed in the menu a button shows only the light, only the shadows, only dark corners or only light that bounces.
 - **A game that says nothing gets what suits the device** - `new_render()` draws less light where the card is late, and tries
   more of it again when it keeps up. `Render.goal` is how many pictures a second it holds, 60 unless a game says another, and
   `drawn_as` says how it is drawn now.
