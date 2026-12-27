@@ -2015,7 +2015,7 @@ define is_among(g: Vec3, s: Spread) -> truth:
 
 define round_again(a: f32, many: number) -> number: to_whole(a - floor(a / many) * many + 0.5)
 
-# What a point knows of one side. The fourth number is 8 for each turn that saw it in the air, and 1 and how many blocks
+# What a point knows of one side. The fourth number is 8 for each turn that saw it in the air, up to twice round, and 1 and how many blocks
 # away the nearest thing is on that side: 0 in all is a point inside of something.
 define point_at(points: Picture, part: number, g: Vec3, side: number) -> Vec4:
     layer = round_again(g.y, points_layers)
@@ -2122,6 +2122,8 @@ define join_turns(f: Flat, now: Picture, kept: Picture, before: Picture, blocks:
     new = pixel_at(now, x, y)
     there = known_at(before, spreads, part, g, side, mine.step)
     bright = there.x + there.y + there.z
+    had = floor(there.w * 0.125)
+    is_young = had < turns * 2
     # Each turn sees its own part of the world, always the same, and holds how light that was beside the whole. So how light
     # the whole is now can be told from one turn, and nothing changes where the world does not.
     edit sum = if new.w < 0 then vec4(0, 0, 0, 0) else new
@@ -2137,12 +2139,15 @@ define join_turns(f: Flat, now: Picture, kept: Picture, before: Picture, blocks:
                 if i is n and new.w >= 0: used = c.w
                 else:
                     # Made as light as it would be now.
-                    by = if there.w < 7.5 then 1 else min((bright + 0.0001) * c.w / (c.x + c.y + c.z + 0.0001), 10)
+                    by = if is_young then 1 else min((bright + 0.0001) * c.w / (c.x + c.y + c.z + 0.0001), 10)
                     sum = add4(sum, vec4(c.x * by, c.y * by, c.z * by, 1))
     if sum.w < 0.5: return vec4(0, 0, 0, 0)
     mean = scale(vec3(sum.x, sum.y, sum.z), 1 / sum.w)
     far = nearest_on(add(scale(g, 2), vec3(1, 1, 1)), side_way(side), blocks, part)
-    if there.w < 7.5: return vec4(mean.x, mean.y, mean.z, sum.w * 8 + far)
+    # Until all turns have come twice the plain mean is all there is to say: how light each turn is beside the whole is only
+    # known when the whole is.
+    known = if sum.w < turns then sum.w else clamp(had + (if new.w < 0 then 0 else 1), turns, turns * 2)
+    if is_young: return vec4(mean.x, mean.y, mean.z, known * 8 + far)
     edit c = vec3(there.x, there.y, there.z)
     if new.w > 0.5 and used > 0:
         says = scale(vec3(new.x, new.y, new.z), beside / seen / used)
@@ -2161,7 +2166,7 @@ define join_turns(f: Flat, now: Picture, kept: Picture, before: Picture, blocks:
             beside_it = known_at(before, spreads, part, add(g, side_way(k)), side, mine.step)
             if beside_it.w > 7.5: about = add4(about, vec4(beside_it.x, beside_it.y, beside_it.z, 1))
     if about.w > 0.5: c = mix(c, scale(vec3(about.x, about.y, about.z), 1 / about.w), 0.05 * about.w)
-    vec4(c.x, c.y, c.z, sum.w * 8 + mix_one(there.w - floor(there.w * 0.125) * 8, far, 0.25))
+    vec4(c.x, c.y, c.z, known * 8 + mix_one(there.w - floor(there.w * 0.125) * 8, far, 0.25))
 
 define known_at(points: Picture, spreads: list of Spread, part: number, g: Vec3, side: number, step: f32) -> Vec4:
     lay = spreads[part * points_layers + round_again(g.y, points_layers)]
@@ -2270,7 +2275,7 @@ define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, 
                 sees = max(own_way.x, 0) * max(own_way.y, 0) * max(own_way.z, 0) * all * all
                 # Where all are refused what they say still counts, or a corner would be black. But never one that lies behind:
                 # those under a floor see the day outside.
-                much = (close * before * sees + 0.001 * (close + 0.02) * before * (all * all + 0.0001)) * floor(a.w * 0.125)
+                much = (close * before * sees + 0.001 * (close + 0.02) * before * (all * all + 0.0001)) * min(floor(a.w * 0.125), turns)
                 light = add(add(scale(vec3(a.x, a.y, a.z), facing.x * facing.x), scale(vec3(b.x, b.y, b.z), facing.y * facing.y)), scale(vec3(c.x, c.y, c.z), facing.z * facing.z))
                 sum = add(sum, scale(light, much))
                 weight += much
@@ -2305,12 +2310,12 @@ define ease_points(f: Flat, known: Picture, shown: Picture, spreads: list of Spr
     turns_seen = floor(now.w * 0.125)
     edit c = vec3(now.x, now.y, now.z)
     edit from = vec3(before.x, before.y, before.z)
-    # A new one knows little until it has had all its turns, and what a few rays say is chance. So it begins as the large points
-    # have it there, and goes over to its own light turn by turn.
+    # What a few rays say is chance. So a new one shows what the large points have there until it has had all its turns, and
+    # glides over to its own light then.
     if part is 0 and (is_new or turns_seen < turns):
         large = from_points(scale(add(g, vec3(0.5, 0.5, 0.5)), lay.step), side_way(x % 3 + y % 2 * 3), vec3(0, 0, 0), known, spreads, 1)
         about = mix(c, vec3(large.x, large.y, large.z), large.w)
-        c = mix(about, c, turns_seen / turns)
+        c = mix(about, c, min(turns_seen / turns, 1))
         if is_new: from = about
     else if is_new: return now
     c = mix(from, c, easing.part)
