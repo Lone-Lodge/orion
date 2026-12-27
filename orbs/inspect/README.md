@@ -40,6 +40,9 @@ It works in a window, in a page and on a telephone, where it takes the lower par
 | what the game tells | `Sights` `ThingBox` `thing_box` `thing_box_round` |
 | in a loop of your own | `Inspector` `new_inspector` `look_inside` `draw_inspector` |
 
+The engine's [`editor`](../editor/README.md) is made of the same pieces, `look_at_things`, `tree_part`, `values_part`,
+`do_inside` and `pull_in_picture`, and a game on [`engine`](../engine/README.md) has that and needs none of this.
+
 In a loop of your own, call `look_inside` once a picture before the steps, with the bridge, and give
 the game the screen it answers; call `draw_inspector` when all else is drawn.
 
