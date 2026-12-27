@@ -60,7 +60,8 @@ Men **`byte_at`, `bytes_count` och `part` läser en `text` direkt**, för en tex
 packade formen. `bytes_of` behövs bara när du vill `loop`a eller `append`a - och den kopierar
 varje byte till en åtta byte stor plats, så en megabyte från disk blir åtta i minnet.
 
-Egna typer, allt gemener:
+Typnamn är skiftlägeskänsliga, och du får använda både versaler och gemener. Skriv typen
+med samma stavning när du använder den. I spel brukar en egen typ börja med versal:
 
 ```python
 type player: name: text, hp: number     # produkt
@@ -149,7 +150,9 @@ bump(edit hits)                         # hits är nu [1, 7]
 ```
 
 - Efter `edit` i ett anrop står ett namn som självt är `edit`, eller ett fält i ett: `f(edit p.xs)`.
-- Listan ändras där den ligger. Har någon annan samma lista kopieras den en gång, och den andra behåller sin.
+- Att ge en lista ett nytt namn kopierar inte dess innehåll. Namnen delar innehållet tills någon ändrar listan.
+- Ändrar du en delad lista kopieras innehållet en gång; den andra listan behåller sina värden.
+  Äger namnet listan självt kan kompilatorn ändra den på plats utan kopia.
 - Svarar funktionen också med något skrivs det ut: `define pop(edit xs: list of text) -> text:`.
 - Utan `edit` går det inte att skriva i en parameter. Ändra en kopia: `edit mine = xs`.
 - Högersidan räknas ut före platsen den sparas i: efter `p.last = grow(edit p)` finns det `grow`
@@ -157,6 +160,19 @@ bump(edit hits)                         # hits är nu [1, 7]
 - `n = f(edit n)` går inte, för svaret skriver över ändringen, och inte `g(n, f(edit n))`, där
   det inte syns vilket `n` som menas. Ta svaret i ett eget namn först.
 - En funktion med `edit` kan inte lämnas vidare som värde, och `defer` kan inte ta `edit`.
+
+Argument till ett anrop räknas från vänster till höger. Hela argumenten räknas ut innan
+funktionen körs:
+
+```python
+define say(word: text) -> text:
+    print_line(word)
+    word
+
+define pair(first: text, second: text) -> text: "{first}{second}"
+
+pair(say("först"), say("sedan"))  # skriver först, sedan, och svarar "förstsedan"
+```
 
 Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 
@@ -366,20 +382,22 @@ så hämtar `use heroes` filen `heroes.or` bredvid programmet. Det andra filer f
 `public`. Det projektet kallar något går före det en orb kallar likadant, och en fil får inte
 heta som en orb.
 
-**`use` behövs sällan.** Ett namn som exakt en orb på sökvägen exporterar hämtas åt dig -
-kompilatorn visste redan vilket orb det var: felet sa *it is exported by `text`*.
-Två orbar som exporterar samma namn är fortfarande ett fel som namnger båda, och `use` är
-svaret på det. Det är den enda uppgift `use` har kvar.
+**`use` behövs sällan.** När ett funktionsanrop eller ett typnamn saknar en lokal träff
+hämtas det automatiskt om exakt en orb som går att hitta exporterar namnet. Till exempel
+kan `vec3(1, 2, 3)` hitta `vec3` utan `use math`. Ett funktionsnamn som skickas som ett
+värde, till exempel `button{press: jump}`, är inte i anropsposition och behöver importeras
+om det inte redan finns lokalt.
+
+Om två orbar exporterar samma namn gissar Orion inte. Säg vilken med `use scene (Scene)`.
 
 Ett anrop i ett **interpolationshål** räknas. Lexern ger en enda strängtoken för
 `"{min(3, 7)}"`, så hålets namn syntes inte förut: samma rad med och utan hål gav två
 olika svar på om funktionen fanns.
 
-Reglerna, i ordning: det du själv deklarerar vinner. Sedan det du själv importerat.
-Sist auto-import, och bara för namn i **anropsposition** - en lokal variabel som heter
-`first` hämtar ingenting. Kärnorden `some` / `none` / `ok` / `error` hämtar aldrig heller,
-annars hade `log.error` tagit `error(m)` ifrån varje program som skriver det.
-Funktioner OCH typer hämtas. Sökvägen har två halvor: **nära** är det projektet deklarerat
+Reglerna, i ordning: det du själv deklarerar vinner, sedan det du själv importerar,
+sedan auto-import. Auto-import gäller funktionsnamn bara i **anropsposition**; en lokal
+variabel som heter `first` hämtar ingenting. Kärnorden `some` / `none` / `ok` / `error`
+hämtas aldrig heller. Sökvägen har två halvor: **nära** är det projektet deklarerat
 plus verktygskedjan och katalogerna runt entryn, **fjärran** är `orbit`s svep över hela
 arbetsytan som får `namn = "*"` att lösa sig var det än ligger. Båda går att `use`:a; bara
 de nära hämtas åt dig.

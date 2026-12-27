@@ -12,6 +12,12 @@ skrivs det bara `orbit`.
 med samma namn i filen, så byt ut det mot det nya. Var i filen det står spelar ingen roll,
 men `use` ska stå överst.
 
+Typnamn skiljer på stora och små bokstäver. Guiden skriver egna typer med stor bokstav,
+som `Game`. Ett funktionsanrop hittar ett namn utan `use` om bara en orb exporterar det;
+lägg till `use` när flera orbar har samma namn. Listor delar innehållet när de får ett nytt
+namn. Ändras en delad lista kopieras innehållet en gång; en ensam lista kan ändras på plats.
+Argumenten i ett anrop räknas från vänster till höger, innan funktionen körs.
+
 ## 1. En värld av linjer
 
 Gör en tom mapp och lägg två filer i den. Den första är världen:
@@ -306,6 +312,26 @@ define words_on(g: Game, s: Screen) -> Part<Wish>:
     says = if length(g.lit) < many then "Tända lyktor: {length(g.lit)} av {many}" else "Alla lyktor är tända!"
     screen([pinned(top_left, panel([words(says)]))] + thumb_parts(g.walk.steering, s))
 ```
+
+## En nedräkning och ett mål
+
+`play` anropar `step` 60 gånger per sekund. Räkna tiden som hela steg så att den tar slut
+precis: 30 sekunder är `30 * 60` steg. Lägg `ticks_left: number`, `won: truth` och
+`lost: truth` i `Game`, och börja med `ticks_left: 30 * 60`, `won: false`, `lost: false`.
+Efter `go_on` kan ett mynt tas bort när figuren är nära. Sätt vinst före förlust, så att
+sista myntet kan tas på det sista steget:
+
+```orion
+if not g.won and not g.lost:
+    g.coins = loop coin in g.coins where distance(place(g.walk), coin) > 1.4: collect coin
+    g.won = length(g.coins) is 0
+    g.ticks_left = max(g.ticks_left - 1, 0)
+    g.lost = g.ticks_left is 0 and not g.won
+```
+
+Visa sekunder med `g.ticks_left // 60`. `words("Mynt: {10 - length(g.coins)} / 10")` och
+`words("Tid: {g.ticks_left // 60}")` kan ligga i samma `panel`. En annan text visas när
+`g.won` eller `g.lost` är sann.
 
 ## 5. Spara
 

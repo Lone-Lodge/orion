@@ -458,9 +458,10 @@ define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text
         # answering WHICH is now the only job `use` has left.
         amb = if slot_has("expby:{fn_name}") then slot_get("expby:{fn_name}") else ""
         if contains(amb, " "):
-            compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` is exported by more than one orb ({amb}) - say which with a `use`")
+            first_orb = part(amb, 0, index_of(amb, " "))
+            compile_error("orion: ERROR at {otir_where(line, col)} - more than one orb exports `{fn_name}` ({amb}). Choose one with a `use` line above this call, for example `use {first_orb} ({fn_name})`")
         else:
-            compile_error("orion: ERROR at {otir_where(line, col)} - call to unknown function `{fn_name}`{ufn_hint}")
+            compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` is called here, but no function with that name is in scope{ufn_hint}. For a no-argument function, `define {fn_name}() -> number: 0` is valid; otherwise define it with the arguments used here or import its orb")
         result = "i64"
     result
 
@@ -1288,6 +1289,45 @@ define ast_float_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr = ir_fn_push(fn_value, ir_fconst(value_text))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
+# Only offer a typo hint when one name actually bound here is one edit away.
+define one_name_edit(a: text, b: text) -> truth:
+    a_n = length(a)
+    b_n = length(b)
+    if a is b or a_n > b_n + 1 or b_n > a_n + 1: return false
+    if a_n is b_n:
+        edit differs = 0
+        loop i in 0 until a_n:
+            if part(a, i, i + 1) is not part(b, i, i + 1): differs += 1
+            if differs > 1: return false
+        return differs is 1
+    longer = if a_n > b_n then a else b
+    shorter = if a_n > b_n then b else a
+    long_n = max(a_n, b_n)
+    short_n = min(a_n, b_n)
+    edit i = 0
+    edit j = 0
+    edit skipped = false
+    loop:
+        if i >= long_n or j >= short_n: break
+        if part(longer, i, i + 1) is part(shorter, j, j + 1):
+            i += 1
+            j += 1
+        else:
+            if skipped: return false
+            skipped = true
+            i += 1
+    true
+
+define near_scope_name(scope: Scope, name: text) -> text:
+    edit found = ""
+    loop candidate in scope.names:
+        if one_name_edit(candidate, name):
+            if found is "":
+                found = candidate
+            else if found is not candidate:
+                return ""
+    found
+
 define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     name = get(node, "name")
     found_id = scope_lookup(scope, name)
@@ -1366,7 +1406,9 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if name is "yield":
                 compile_error("orion: ERROR at {otir_where(line, col)} - `yield` was retired; collect out of a loop with `collect` (`loop x in xs: collect x * 2`)")
             if nv_id is "" and name is not "for" and name is not "where" and name is not "mut" and name is not "pub" and name is not "extern" and name is not "match" and name is not "yield" and name is not "fn":
-                compile_error("orion: ERROR at {otir_where(line, col)} - unknown identifier `{name}`")
+                close = near_scope_name(scope, name)
+                hint = if close is "" then "is not declared here; declare it before use, for example `edit {name} = 0`" else "is not declared here; did you mean `{close}`? Write `{close}`"
+                compile_error("orion: ERROR at {otir_where(line, col)} - `{name}` {hint}")
             pr = ir_fn_push(fn_value, ir_iconst(0))
             result = ConvResult{function: pr.function, scope: scope, id: pr.id}
     is_real_mut = found_id >= 0 and is_mut is 1
@@ -2505,7 +2547,7 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 ife_f = friendly_beside(else_type, then_type)
                 if (ift_f is "int" and ife_f is "float") or (ift_f is "float" and ife_f is "int"):
                     ifm_hint = ". Choose one: make both branches whole (`//` divides whole, `/` divides real), or make both real with `to_real(x)`"
-                compile_error("orion: ERROR at {otir_where(line, col)} - in `{friendly_fn_name(bad_fn)}`, the if/else branches have different types ({ift_f} vs {ife_f}){ifm_hint}")
+                compile_error("orion: ERROR at {otir_where(line, col)} - in `{friendly_fn_name(bad_fn)}`, this `if` gives `{ift_f}` when true and `{ife_f}` when false. Both branches must give the same type; for example, `if true then 1 else 0` gives a whole number in either branch{ifm_hint}")
             wide = is_real_ir(then_type) and is_real_ir(else_type) and then_type is not else_type
             pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, if wide then "f64" else met_type(then_type, met_told(told_type(result_fn, then_r.id), told_type(result_fn, else_r.id), node))))
             result_id = pr_phi.id
@@ -7130,7 +7172,7 @@ define read_too_early(fn_value: IRFn, slot_id: number, was: text, now: text) -> 
 # Two ways to one value, by what is told of each.
 define met_told(a: text, b: text, node: table) -> text:
     if types_clash(a, true, b, true):
-        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this is a `{friendly_beside(a, b)}` one way and a `{friendly_beside(b, a)}` another")
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - these values have different types: `{friendly_beside(a, b)}` in one place and `{friendly_beside(b, a)}` in another. Make both expressions return the same type; for example, `if true then 1 else 0` returns a whole number either way")
     joined(a, b)
 
 # The type of their value; `first` is what the first of them said alone.
