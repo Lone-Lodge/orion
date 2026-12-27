@@ -41,7 +41,7 @@ the stand costs.
 | `playing.or` | what is played: `own.games` |
 | `recipes.or` | the materials, each a few lines run on the card, for [`material`](../../orbs/material) |
 
-What stands still in a scene is drawn by [`engine`](../../orbs/engine). The files above draw what moves, with an orb each.
+What stands still in a scene is drawn by [`engine`](../../orbs/engine), and what is on a stand is there only when one is within 64 metres of it. The files above draw what moves, with an orb each.
 
 To use one stand in a game of your own, copy its lines out of the scene, and `stand.scene` with them.
 
