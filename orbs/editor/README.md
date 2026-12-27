@@ -23,7 +23,7 @@ or three fingers on a telephone opens it. Nothing of it lies over the game until
 it, and the square goes back to how the game was when Play was pressed. What was changed in the scene meanwhile stays.
 **The camera** beside them flies about freely while the game stays as it is, also when time stands still: W A S D, E up and Q
 down, shift for faster, drag to look, the wheel for nearer, and F goes to the chosen thing. The game hears nothing of it.
-Whoever asks over the bridge, as an AI, has the same: `play`, `stop`, `eye harbour.lamp`, `eye 0 2 8 0 1 0`, `eye game`.
+Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye 0 2 8 0 1 0`, `eye game`.
 
 **F2**, or a press on the search in the header, lists all the tools, to put there or away, with a way back to how it was at
 first. A side that is folded has a flap at its edge that opens it.
