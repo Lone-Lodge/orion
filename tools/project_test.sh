@@ -157,7 +157,7 @@ node -e 'let n = 1; require("fs").writeFileSync(process.argv[1], Buffer.from(Arr
 ( cd "$work" && "$ORBIT" run sums.or 2>&1 | tail -1 | tr -d '\r' > alone.txt && "$ORBIT" web sums.or --beside > web.txt 2>&1 ) || { echo "  FAIL  a page with large files beside it is not built"; cat "$work/web.txt"; fail=$((fail + 1)); }
 [ "$(wc -c < "$work/sums.wasm")" -lt 200000 ] || { echo "  FAIL  a large file is still in the page"; fail=$((fail + 1)); }
 for how in "early 1 file, 1 fetched, 0 waited for" "late 1 file, 0 fetched, 1 waited for"; do
-    said=$( cd "$work" && node page.js sums.wasm orion_host.js "${how%% *}" 2>&1 )
+    said=$( cd "$work" && node page.js sums.wasm orion_host.js "${how%% *}" 2>&1 ) || true
     [ "$said" = "$(cat "$work/alone.txt")
 ${how#* }" ] || { echo "  FAIL  a page with its large file ${how%% *} says: $said"; fail=$((fail + 1)); }
 done
