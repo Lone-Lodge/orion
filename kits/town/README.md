@@ -29,6 +29,19 @@ It is a kit: `use town` brings it in, and it never comes by itself.
 - A square has a well in the middle, and stalls where no road goes over it.
 - Courses of stone are level however the ground slopes, and walls go down to it.
 
+## A house on a house
+
+Hand the lines through `town_stands`, and a house that is drawn over another stands on it:
+
+```orion
+lines = town_stands(lines, ground)
+_ = rebuild(edit town, lines, ground, town_rules)
+```
+
+The lower one gets a terrace for a roof, with a rail wherever one could fall, and the upper one a door out to it. Where the
+upper one hangs out there are posts under it, and a road goes between them. Those drawn first are the lowest. What stands
+on what is told by [`pile`](../../orbs/pile). `town_riders` are those to be moved along with one.
+
 ## Your own on top
 
 `with_rule` puts a rule of yours in the place of one, or beside them: other windows, another roof, a fence.
@@ -48,9 +61,10 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 | | |
 |---|---|
 | kinds | `"wall"` `"house"` `"road"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_rules` `plain_rules` `town_minds` |
+| | `draw_town` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
+- There are no stairs from a terrace down to the ground.
 - A house is not aware of a slope other than by its foundation, and roofs of wings go
   through one another rather than being joined.
