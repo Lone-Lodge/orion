@@ -34,11 +34,26 @@ parts it becomes. A part whose kind has no rule is finished and is seen.
   longer keeps every stone it had, since a stone goes by its number and not its place.
 - `with_rule` with a kind that is there puts yours in its place: other windows, another roof.
 
+## What belongs to one line only
+
+Two lines of the same kind need not look the same. Each `Line` carries what somebody has chosen for it, and a rule asks:
+
+- **`styled(line, "roof", "slate")`** gives a part of it a look of its own, and `look_of(line, "roof", "red")` reads it.
+  `in_style_of(line, other)` copies all of them from another line.
+- **`fit(line, "window", at, wide, ground)`** puts something on it by hand, and `unfit` takes away what is there. It is kept
+  where it was put when the line is pulled or moved: `fitting_place` says where that is now.
+- **A fitting of the kind `"gone"` is a bite.** What was built there is left out, whatever the rules are, and so is what
+  would have hung in the air above it. What is left is a ruin.
+- **`carry(line, Carry{..})`** moves and turns a line with all that is on it. `copied(lines, ids, ..)` gives copies of
+  several, which keep their chance and so look just like those they came from.
+- **`lift`** holds a line above what it stands on, or under it, and `seed` is where its chance begins.
+
 ## What there is to build on
 
 | | |
 |---|---|
-| lines | `drawn` `tidy_draw` `pull` `line_near` |
+| lines | `drawn` `tidy_draw` `pull` `carry` `carried` `copied` `line_near` |
+| one line's own | `styled` `look_of` `in_style_of` `fit` `unfit` `fitting_place` |
 | build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `form_mesh` `why` |
 | rules | `with_rule` `grow` |
 | for a rule | `new_part` `cut` `bays` `floors` `shown` `dice` `tint` `numbered` `fitted` `bend` |
