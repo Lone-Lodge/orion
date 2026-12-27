@@ -2115,8 +2115,8 @@ define note_turn(f: Flat, now: Picture, all: Picture, kept: Picture, mine: Sprea
     a = pixel_at(all, x, y)
     vec4(c.x, c.y, c.z, clamp((c.x + c.y + c.z + 0.0001) / (a.x + a.y + a.z + 0.0001), 0.1, 10))
 
-# The light that comes to a place that faces `facing`, by the eight points round about, and as the fourth number 0 when
-# none of them is in the air.
+# The light that comes to a place that faces `facing`, by the eight points round about, and as the fourth number how
+# much it is to be trusted: 0 when none of them is in the air, and next to nothing when all of them have something between.
 define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, spreads: list of Spread, part: number) -> Vec4:
     step = max(spreads[part * points_layers].step, 0.001)
     here = scale(place, 1 / step)
@@ -2173,13 +2173,14 @@ define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, 
                 own_way = sees_from(to, facing, point_at(points, part, g, if i % 2 is 1 then 3 else 0).w, point_at(points, part, g, if i // 2 % 2 is 1 then 4 else 1).w, point_at(points, part, g, if i // 4 is 1 then 5 else 2).w)
                 all = (if i % 2 is 1 then hold.x else 1 - hold.x) * (if i // 2 % 2 is 1 then hold.y else 1 - hold.y) * (if i // 4 is 1 then hold.z else 1 - hold.z)
                 sees = max(own_way.x, 0) * max(own_way.y, 0) * max(own_way.z, 0) * all * all
-                # Where all are refused what they say still counts, or a corner would be black.
-                much = (close * before * sees + 0.001 * (close + 0.02) * (before + 0.02) * (all * all + 0.0001)) * floor(a.w * 0.125)
+                # Where all are refused what they say still counts, or a corner would be black. But never one that lies behind:
+                # those under a floor see the day outside.
+                much = (close * before * sees + 0.001 * (close + 0.02) * before * (all * all + 0.0001)) * floor(a.w * 0.125)
                 light = add(add(scale(vec3(a.x, a.y, a.z), facing.x * facing.x), scale(vec3(b.x, b.y, b.z), facing.y * facing.y)), scale(vec3(c.x, c.y, c.z), facing.z * facing.z))
                 sum = add(sum, scale(light, much))
                 weight += much
     if weight <= 0: return vec4(0, 0, 0, 0)
-    vec4(sum.x / weight, sum.y / weight, sum.z / weight, 1)
+    vec4(sum.x / weight, sum.y / weight, sum.z / weight, clamp(weight * 400, 0, 1))
 
 # How much is asked of the points on the one side of a place, 0 to 1, and the rest of those on the other, when they see it
 # `one` and `other` well. Close under a thin roof neither sees it well, for nobody knows where in its block the roof is, and
@@ -2217,10 +2218,20 @@ define seen_along(to: f32, faces: f32, knows: f32) -> f32:
 
 # The light from round about at a place, from the small points or, where there are none in the air, from the large ones.
 define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Picture, spreads: list of Spread, first: number) -> Vec3:
-    edit c = vec4(0, 0, 0, 0)
-    loop part in first until 2:
-        if c.w < 0.5: c = from_points(place, facing, seen_from, points, spreads, part)
-    if c.w > 0.5 then vec3(c.x, c.y, c.z) else scale(around_it(facing, air), 0.2)
+    edit sum = vec3(0, 0, 0)
+    edit left: f32 = 1
+    edit poor = vec4(0, 0, 0, 0)
+    # Under a ball on a floor all points in front lie inside the ball and know nothing, or have the ball between, so then
+    # those a step farther out are asked, and then the large ones.
+    loop i in first * 2 until 4:
+        if left > 0.01:
+            out = scale(facing, spreads[i // 2 * points_layers].step * (i % 2))
+            c = from_points(add(place, out), facing, seen_from, points, spreads, i // 2)
+            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * c.w))
+            left = left * (1 - c.w)
+            if c.w > poor.w: poor = c
+    # What nobody knows better than those that were refused.
+    add(sum, scale(if poor.w > 0 then vec3(poor.x, poor.y, poor.z) else scale(around_it(facing, air), 0.2), left))
 
 # The layer in the middle of both sets of blocks, how large the picture is that they are asked in, and how much of the
 # light has come, 0 to 1: it comes up softly once it is known.
@@ -6053,6 +6064,17 @@ define test_only_what_stands_the_same_is_drawn_as_deep_first():
     require known_deep(r, Copies{..bends, depth: some(stands("stand_bent"))})
     # What one sees through hides nothing.
     require not known_deep(r, Copies{..c, shade: false}) and not known_deep(r, only_shadow(c))
+
+define test_what_lies_under_a_floor_does_not_light_it():
+    # The floor is at 8.05. Below it all is bright, the points right above it lie inside a ball, and those over them see little.
+    wide = points_across * 24
+    known = loop i in 0 until wide * points_across * 8:
+        layer = i // wide // (points_across * 2) % 2 * 8 + i % wide // (points_across * 3)
+        collect if layer < 8 then vec4(9, 9, 9, 47) else if layer is 8 then vec4(0, 0, 0, 0) else vec4(1, 1, 1, 47)
+    spreads = loop i in 0 until points_layers * 2: collect if i < points_layers then Spread{low: vec3(0, i, 0), step: 1} else no_spread
+    points = Picture{width: wide, height: points_across * 8, pixels: known}
+    c = light_at(vec3(9.5, 8.05, 9.5), vec3(0, 1, 0), vec3(0, 1, 0), air_of(morning()), points, spreads, 0)
+    require abs(c.x - 1) < 0.05
 
 define test_the_grain_goes_with_the_thing():
     corners = [Corner{at: vec3(0.5, 0.5, 0.5), facing: vec3(0, 1, 0), on: vec2(0, 0)}]
