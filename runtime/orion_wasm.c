@@ -10,7 +10,7 @@
 #include <stdint.h>
 
 #define IMPORT(name) __attribute__((import_module("env"), import_name(#name))) name
-void IMPORT(host_write)(int to_stderr, const void *bytes, size_t n);
+void IMPORT(host_write)(int which, const void *bytes, size_t n);
 _Noreturn void IMPORT(host_exit)(int code);
 double IMPORT(host_now_ms)(void);
 double IMPORT(host_monotonic_ms)(void);
@@ -105,10 +105,12 @@ long long ll_strlen(const char *s) { return (long long)strlen(s); }
 #define SEEK_END 2
 typedef struct Stored { struct Stored *next; char *name; char *bytes; size_t len, cap; long long stamp; } Stored;
 typedef struct { Stored *file; size_t at; int writes; } FILE;
-static FILE std_streams[3];
+static FILE std_streams[4];
 #define stdin (&std_streams[0])
 #define stdout (&std_streams[1])
 #define stderr (&std_streams[2])
+/* What `log` says: a page does not write it over the picture. */
+#define the_log (&std_streams[3])
 static Stored *stored;
 
 void *realloc(void *p, size_t n);
@@ -127,7 +129,7 @@ static size_t fwrite(const void *bytes, size_t size, size_t count, FILE *f) {
     size_t n = size * count;
     Stored *file = f->file;
     if (!file) {
-        host_write(f == stderr, bytes, n);
+        host_write(f == stderr ? 1 : f == the_log ? 2 : 0, bytes, n);
         return count;
     }
     if (f->at + n > file->cap) {
