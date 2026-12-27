@@ -1,0 +1,142 @@
+# What sounds on the stands in the room of sound, and the bars that show how strong it is. The scene says which:
+# `own.sounds = (what: motor)`. Nothing is recorded. Only the stand one is at is heard.
+
+use gpu
+use math
+use render (Copies, Copy, Material, Model, copies, model, named)
+use shape
+use sound (Sound, Speakers, blend, dial, drift, driven, drops, glass, high_pass, how_loud, hush, is_playing, listen_from, louder, low_pass, low_pass_by, metal, moved, move_sound, noise, play_at, saw_by, set_dial, shaped, square_by, stone, struck, tone_by, within, wood)
+use tune (Tune, read_tune)
+
+public type Sings: what: Heard
+public type Heard: pure, motor, rain, music, stuff, flying
+
+# One stand with sound on it: which, where it is on top of its table, and where its slider is.
+public type Source: stand: number, sings: Sings, at: Vec3, turned: Quat, much: f32
+
+# `stand` is whose sound is heard, -1 is none, `voice` its number in the speakers, `bars` how strong it has been lately, and `clock`
+# how long it has been heard.
+public type SoundArt: stand: number, voice: number, bars: list of f32, clock: f32, blows: number, square: Model, tune: maybe Tune
+
+bar_count = 44
+
+# no example: needs a graphics card - proven by examples/showcase
+public define new_sound_art() -> SoundArt:
+    SoundArt{stand: -1, voice: -1, bars: loop _i in 0 until bar_count: collect 0.0, clock: 0, blows: 0, square: model(box_mesh(vec3(1, 1, 1))), tune: tune_here()}
+
+# The music of the stand, or `none` with a line about what is wrong with its text.
+public define tune_here() -> maybe Tune:
+    choose read_tune(embed "scenes/show.tune"):
+        ok(t) then some(t)
+        error(why) then:
+            print_line(why)
+            none
+
+# --- What it is made of ---
+
+# A tone with its overtones, `pitch` swings a second.
+define pure_tone() -> Sound:
+    pitch = dial("pitch", 220)
+    louder(blend([tone_by(pitch), louder(tone_by(moved(pitch, 2, 0)), 0.4), louder(tone_by(moved(pitch, 3, 0)), 0.2)]), 0.25)
+
+define motor_sound() -> Sound:
+    turning = dial("turning", 20)
+    louder(low_pass(driven(blend([saw_by(turning), square_by(moved(turning, 0.5, 0))]), 3), 900), 0.3)
+
+define rain_sound() -> Sound:
+    much = dial("much", 0.3)
+    wind = louder(low_pass_by(noise(1), within(drift(2, 0.5), 200, 1100)), 0.5)
+    pattering = shaped(blend([louder(high_pass(noise(4), 1800), 0.12), louder(low_pass(drops(3, 60), 3200), 1.4)]), much)
+    louder(blend([wind, pattering]), 2.2)
+
+define flying_sound() -> Sound: louder(blend([tone_by(within(drift(5, 7), 380, 520)), louder(saw_by(within(drift(6, 5), 90, 120)), 0.3)]), 0.4)
+
+stuffs = [Stuff{name: "wood", paint: Vec3{x: 0.6, y: 0.36, z: 0.17}}, Stuff{name: "stone", paint: Vec3{x: 0.5, y: 0.5, z: 0.48}}, Stuff{name: "glass", paint: Vec3{x: 0.5, y: 0.85, z: 0.9}}, Stuff{name: "metal", paint: Vec3{x: 0.8, y: 0.78, z: 0.72}}]
+type Stuff: name: text, paint: Vec3
+blow_every = 0.75
+
+define stuff_at(much: f32) -> number: min(to_whole(floor(much * length(stuffs))), length(stuffs) - 1)
+
+define blow_on(which: number) -> Sound:
+    size = vec3(0.6, 0.12, 0.2)
+    if which is 0 then louder(struck(wood(), size, 6), 3) else if which is 1 then struck(stone(), size, 4) else if which is 2 then struck(glass(), size, 3) else struck(metal(), size, 4)
+
+define flies_at(it: Source, clock: f32) -> Vec3:
+    a = clock * (0.4 + it.much * 3.4)
+    add(it.at, turn(it.turned, vec3(sin(a) * 2, 0.75 + 0.15 * sin(a * 2.3), -0.75 + cos(a) * 0.55)))
+
+# Lets the stand that is nearest be heard, and the one before die away. `right` is to the right of who listens.
+# no example: needs speakers - proven by examples/showcase
+public define hear(edit art: SoundArt, edit s: Speakers, all: list of Source, ear: Vec3, right: Vec3, step: f32):
+    listen_from(edit s, ear, right)
+    edit best = -1
+    edit far: f32 = 6
+    loop i, it in all:
+        if distance(it.at, ear) < far:
+            far = distance(it.at, ear)
+            best = i
+    now = if best < 0 then -1 else all[best].stand
+    if now is not art.stand:
+        if art.voice >= 0: hush(edit s, art.voice, 0.3)
+        art.stand = now
+        art.voice = -1
+        art.clock = 0
+        art.blows = 0
+    art.clock += step
+    if best >= 0: sound_out(edit art, edit s, all[best])
+    loud = if art.voice >= 0 then clamp(how_loud(s, art.voice) * 3, 0, 1) else 0
+    art.bars = append(part(art.bars, 1, bar_count), loud)
+
+define sound_out(edit art: SoundArt, edit s: Speakers, it: Source):
+    middle = add(it.at, turn(it.turned, vec3(0, 0.6, -0.75)))
+    if it.sings.what is stuff:
+        if art.clock > art.blows * blow_every:
+            art.blows += 1
+            art.voice = play_at(edit s, blow_on(stuff_at(it.much)), middle, 3)
+        return
+    if art.voice < 0 or not is_playing(s, art.voice):
+        sound = choose it.sings.what:
+            pure then pure_tone()
+            motor then motor_sound()
+            rain then rain_sound()
+            music then
+                choose art.tune:
+                    some(t) then t.music
+                    none then pure_tone()
+            _ then flying_sound()
+        art.voice = play_at(edit s, sound, middle, 2.5)
+    choose it.sings.what:
+        pure then set_dial(edit s, art.voice, "pitch", 80 * pow(12, it.much))
+        motor then set_dial(edit s, art.voice, "turning", 14 + it.much * 90)
+        rain then set_dial(edit s, art.voice, "much", it.much)
+        music then set_dial(edit s, art.voice, "fight", it.much)
+        flying then move_sound(edit s, art.voice, flies_at(it, art.clock))
+        stuff then _ = 0
+
+# --- What one sees ---
+
+lacquer = Material{rough: 0.3, metal: 0, glow: 0, grain: 0, fine: 6}
+shining = Material{rough: 0.4, metal: 0, glow: 0.5, grain: 0, fine: 6}
+
+# no example: needs a graphics card - proven by examples/showcase
+public define drawn_sound(art: SoundArt, it: Source) -> list of Copies:
+    wide = 4.4 / bar_count
+    mine = art.stand is it.stand
+    edit bars = loop i, b in art.bars:
+        # The newest is in the middle, and it goes out to both sides.
+        k = if i % 2 is 0 then i // 2 else bar_count - 1 - i // 2
+        old = art.bars[bar_count - 1 - abs(k * 2 - bar_count + 1)]
+        high = 0.05 + (if mine then old else 0) * 1.15
+        collect Copy{at: add(it.at, turn(it.turned, vec3((k + 0.5) * wide - 2.2, high / 2, -1.15))), turned: it.turned, size: vec3(wide * 0.7, high, 0.12), paint: mix(vec3(0.16, 0.36, 0.85), vec3(0.95, 0.35, 0.2), clamp(high, 0, 1))}
+    edit out = [copies(art.square, data(bars), shining)]
+    if it.sings.what is stuff:
+        struck_now = stuff_at(it.much)
+        since = art.clock - (art.blows - 1) * blow_every
+        plates = loop i, x in stuffs:
+            hop = if mine and i is struck_now then 0.1 * max(1 - since * 5, 0) else 0
+            collect Copy{at: add(it.at, turn(it.turned, vec3(-1.5 + i, 0.22 - hop, -0.45))), turned: it.turned, size: vec3(0.7, 0.12, 0.3), paint: if i is struck_now then scale(x.paint, 1.25) else x.paint}
+        out = append(out, copies(art.square, data(plates), lacquer))
+    if it.sings.what is flying:
+        at = flies_at(it, if mine then art.clock else 0)
+        out = append(out, copies(art.square, data([Copy{at: at, turned: quat_about(norm(vec3(1, 2, 0.5)), art.clock * 3), size: vec3(0.2, 0.2, 0.2), paint: vec3(1, 0.75, 0.25)}]), shining))
+    named("sound {it.stand}", out)
