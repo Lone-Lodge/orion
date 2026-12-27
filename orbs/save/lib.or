@@ -209,11 +209,17 @@ define put_type(edit shape: SaveShape, at: number, new: SaveType):
 # from a file that somebody made, so nothing is taken for granted.
 define save_shape(source: text) -> SaveShape:
     edit shape = SaveShape{types: [], known: {}, why: ""}
+    if bytes_count(source) > 1048576:
+        shape.why = "has too many bytes"
+        return shape
     edit at = -1
     edit now = SaveType{kind: save_unknown, name: "", plain: "", width: 0, names: [], parts: [], starts: [], size: -1}
     loop i, line in split(source, "\n"):
         if length(shape.types) > most_save_types:
             shape.why = "has too many types"
+            return shape
+        if bytes_count(line) > 512:
+            shape.why = "has a type or field name that is too long"
             return shape
         sign = if line is "" then 0 else byte_at(line, 0)
         rest = if line is "" then "" else save_piece(line, 1, bytes_count(line))
@@ -290,7 +296,7 @@ define save_reader(bytes: text, at: number, shape: SaveShape) -> SaveReader:
 
 # Are there `count` bytes more? If not, the reader is lost, and stays so.
 define there_is(edit r: SaveReader, count: number) -> truth:
-    if count > bytes_count(r.bytes) - r.at: r.lost = true
+    if count < 0 or r.at > bytes_count(r.bytes) or count > bytes_count(r.bytes) - r.at: r.lost = true
     not r.lost
 
 define next_count(edit r: SaveReader) -> number:
@@ -318,8 +324,10 @@ define pass_by(edit r: SaveReader, id: number, deep: number):
     if deep > deepest_save: r.lost = true
     if r.lost: return
     t = r.shape.types[id]
-    if t.size >= 0:
-        if there_is(edit r, t.size): r.at += t.size
+    if t.kind is save_number or t.kind is save_fraction or t.kind is save_truth:
+        if there_is(edit r, t.size):
+            if t.kind is save_truth and save_whole(r.bytes, r.at, 1) > 1: r.lost = true
+            r.at += t.size
         return
     if t.kind is save_text:
         n = next_length(edit r)
@@ -336,8 +344,12 @@ define pass_by(edit r: SaveReader, id: number, deep: number):
         n = next_length(edit r)
         item = t.parts[0]
         size = r.shape.types[item].size
-        if t.kind is save_list and size >= 0:
-            if there_is(edit r, n * size): r.at += n * size
+        if t.kind is save_list and size > 0 and r.shape.types[item].kind is save_number:
+            if n > (bytes_count(r.bytes) - r.at) // size: r.lost = true
+            else: r.at += n * size
+            return
+        if n > 1000000:
+            r.lost = true
             return
         loop _i in 0 until n:
             if r.lost: return
@@ -374,10 +386,13 @@ define moved(bytes: text, shape_text: text, fresh: text, changes: list of text, 
     loop change in changes:
         why = take_change(edit m, change, shape_text)
         if why is not "": return error("in `{change}`: {why}")
-    if old_text is shape_text: return ok(packed)
     old = save_shape(old_text)
-    if old.why is not "": return error(hurt)
+    if old.why is not "" or length(old.types) is 0: return error(hurt)
     m.old.shape = old
+    pass_by(edit m.old, 0, 0)
+    if m.old.lost or m.old.at is not bytes_count(packed): return error(hurt)
+    m.old.at = packed_head
+    if old_text is shape_text: return ok(packed)
     m.same = unchanged(old, new)
     _ = save_begin(shape_text)
     move(edit m, 0, 0, packed_head, "the game", 0)
@@ -731,3 +746,14 @@ define test_a_newer_save_version_is_named():
         error(why) then
             require why is "this saved game has an unsupported version at byte 11"
 
+define test_a_rehashed_invalid_truth_is_refused():
+    shape = __shape(false)
+    _ = save_begin(shape)
+    _ = save_number_put(2, 1)
+    packed = save_end()
+    made = save_mark + "{bytes_count(shape)}\n" + shape + packed
+    choose from_saved(made, false, []):
+        ok(_v) then
+            require false
+        error(why) then
+            require why is "this saved game has been cut or changed"
