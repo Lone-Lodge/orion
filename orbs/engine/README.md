@@ -26,7 +26,7 @@ define main():
         fresh: () -> Game: Game{x: 0},
         stand: stand,
         prepare: prepare,
-        plugs: [Plug{..plug("walk", walk), draw: picture_of}]})
+        systems: [System{..system("walk", walk), draw: picture_of}]})
 ```
 
 | | |
@@ -36,9 +36,9 @@ define main():
 | `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew |
 | `theme` | how menus look, from [`widgets`](../widgets/README.md) |
 | `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
-| `plugs` | what the game does, in order |
+| `systems` | what the game does, in order |
 
-A `Plug` has a `step`, and may have words `over` the picture and something to `draw`. `plug(name, step)`
+A `System` has a `step`, and may have words `over` the picture and something to `draw`. `system(name, step)`
 gives one with only a step.
 
 | `Turn`, for a step | |
@@ -58,12 +58,12 @@ gives one with only a step.
   the loudness of each group of sounds that the settings name.
 - **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../flaws/README.md). `find_flaws` does it
   from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
-- **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
+- **A test plays without a window**: `run_systems(systems(), game, turn)` as many times as it takes.
 
 ## The editor
 
 While a game is worked on it has the engine's [`editor`](../editor/README.md): **F1**, or the button `Editor`. The tree of the
-scene, the values of what is chosen, every dial, the log and time stand round the picture, and things are pressed and pulled in it.
+scene, the values of what is chosen, every dial, the log and time stand round the picture, and things are pressed, moved, turned and sized in it.
 Nothing has to be told: what `show_things` draws is known, and a game with a drawing of its own is read from its scene, a box for
 each thing with an `at` and a `size`. One that wants to say it better gives `sights`, as in [`inspect`](../inspect/README.md).
 
@@ -72,6 +72,20 @@ start_game(Engine{...}, tools: [wolves_tool()])
 ```
 
 `tools` are the game's own, beside the engine's. In a finished game there is none of it.
+
+## One name, two uses
+
+In games made by `orbit new`, change `[package].title` in Orbit.toml and rebuild.
+The window, menu and generated package use it, or `[package].name` when omitted.
+Keep `name` stable. It names the entry file and the preferences folder.
+Orbit prepares `build/orbit.title`, `build/orbit.name` and `build/orbit.game.config`
+for the entry file to embed. Edit the original optional game.config, never these copies.
+
+An explicit `Engine.title` sets the menu and default caption. A title in game.config
+overrides just the caption. Player choices override game defaults.
+Without `preferences:`, `start_game` still uses `Engine.title/settings`.
+When changing an existing game's title, pass its old title as `preferences:`
+to keep its settings. Game saves still use `keeps`.
 
 ## What stands in a scene
 

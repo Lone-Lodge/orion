@@ -528,15 +528,16 @@ function orionBeside(home, write) {
 }
 
 function orionHost(write, carrier, version = 0, home = globalThis.document?.baseURI) {
-  const host = { memory: null, module: null, version, write: (text, isError) => write(text, isError) };
+  const host = { memory: null, module: null, version, write: (...said) => write(...said) };
   const speakers = orionSpeakers(), outside = orionOutside(speakers), saves = orionSaves(), aside = orionAside(host), given = orionGiven(), lines = [];
   let fetched = null, whyFault = '';
   // Bytes, not text: a character can be split between two writes.
-  const decoders = [new TextDecoder(), new TextDecoder()], beside = host.beside = orionBeside(home, write);
+  const decoders = [new TextDecoder(), new TextDecoder(), new TextDecoder()], beside = host.beside = orionBeside(home, write);
   const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
   const word = (at, n) => new TextDecoder().decode(bytes(at, n));
   host.env = {
-    host_write: (isError, at, n) => write(decoders[isError].decode(bytes(at, n), { stream: true }), !!isError),
+    // 0 is what is printed, 1 what went wrong, 2 the log.
+    host_write: (which, at, n) => write(decoders[which].decode(bytes(at, n), { stream: true }), which === 1, false, which === 2),
     host_exit: (code) => { throw new OrionExit(code); },
     host_now_ms: () => Date.now(),
     host_monotonic_ms: () => performance.now(),
@@ -619,7 +620,7 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
     fmod: (a, b) => a % b, exp2: (x) => 2 ** x, exp10: (x) => 10 ** x,
     // For a page that is worked on: orion_live.js has them, and without it nobody asks.
     host_live_version: () => 0, host_live_stamp: () => -1, host_live_read: () => {}, host_live_wrote: () => {},
-    host_live_open: () => -1, host_live_next: () => -1, host_live_question: () => {}, host_live_answer: () => {},
+    host_live_open: () => 0, host_live_next: () => -1, host_live_question: () => {}, host_live_answer: () => {},
   };
   if (typeof orionLive !== 'undefined') {
     Object.assign(host.env, orionLive.env(host));
