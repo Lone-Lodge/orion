@@ -15,6 +15,15 @@ A game on [`engine`](../engine/README.md) has it by itself while it is worked on
 - **Console**: what was said, the newest first, and a line for commands: `things`, `dial wind 5`, `change hall.lamp light.reach 9`.
   `help` lists them. Up takes back what was sent before.
 
+**Play**, in the header, and there is no mode for it: the game is the same one that is edited. Play lets time go, Pause holds
+it, and the square goes back to how the game was when Play was pressed. What was changed in the scene meanwhile stays.
+**The camera** beside them flies about freely while the game stays as it is, also when time stands still: W A S D, E up and Q
+down, shift for faster, drag to look, the wheel for nearer, and F goes to the chosen thing. The game hears nothing of it.
+Whoever asks over the bridge, as an AI, has the same: `play`, `stop`, `eye harbour.lamp`, `eye 0 2 8 0 1 0`, `eye game`.
+
+**Tools** in the header lists them all, to put there or away, with a way back to how it was at first. A side that is folded
+has a flap at its edge that opens it.
+
 **F2** searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too. The edges
 between the tools are pulled by their grips, a tool is moved to another side by its name, and the signs in the header fold a
 whole side. How the desk is set is remembered for each game. On a telephone the tools share one sheet, which folds too.
@@ -58,7 +67,7 @@ its functions, and every game that names it in `tools` has it.
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `console_tool` |
-| in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` |
+| in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk`, `Flying` `flies_at` for the free camera in `desk.flies` |
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`.
 

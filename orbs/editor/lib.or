@@ -2,7 +2,7 @@
 # all that stands on it is a `Tool`, the engine's own as well as those a game or an orb brings.
 #
 #   Tool  tool  ToolSide  Worked  Desk
-#   new_desk  edit_turn  draw_desk
+#   new_desk  edit_turn  draw_desk  Flying  flies_at
 #   engine_tools  scene_tool  values_tool  dials_tool  console_tool  time_tool
 #   sign_button  kept_note  with_note
 #
@@ -24,6 +24,7 @@ use math
 use palette
 use save
 use scene
+use steer (Steering, action, new_steering, steered, wants)
 use ui
 use window
 
@@ -44,7 +45,10 @@ public type Tool given game, parts: name: text, side: ToolSide, view: function(W
 # `seen` its values and the rows of the tree. `notes` is for what a tool wants to remember, `paces`
 # how long the last pictures took, in milliseconds, and `left` the screen without what was
 # meant for the editor: only as large as `room`, what the tools leave. `told` is the eye and where things are.
-public type Desk: title: text, is_open: truth, inside: Inspector, seen: Inspected, notes: table of text, said: list of LogLine, paces: list of f32, left: Screen, room: ScreenRoom, search: text, leaf: number, placed: Arranged, moves: text, moved_from: Vec2, since: f32, unsaved: truth, told: Sights, offers: list of Offer, offers_for: text, line: Typed, near: text, lifts: Lifted, lists: truth
+public type Desk: title: text, is_open: truth, inside: Inspector, seen: Inspected, notes: table of text, said: list of LogLine, paces: list of f32, left: Screen, room: ScreenRoom, search: text, leaf: number, placed: Arranged, moves: text, moved_from: Vec2, since: f32, unsaved: truth, told: Sights, offers: list of Offer, offers_for: text, line: Typed, near: text, lifts: Lifted, lists: truth, flies: Flying
+
+# An eye of the editor's own, that flies about while the game's stays with the game.
+public type Flying: is_on: truth, from: Vec3, turned: f32, tilted: f32, hands: Steering
 
 # How one has set the desk, kept to the next run: which tools are put away, how large the others are, which of the
 # `sides` they were moved to and in what `order`, and which sides are `folded`.
@@ -342,7 +346,7 @@ define time_did given game, parts (w: Worked<game, parts>, did: Did<TimeWish>) -
     edit out = w
     edit live = w.live
     choose did.what:
-        go_or_pause then: ask_game(edit live, if live.is_paused then "go" else "pause")
+        go_or_pause then: ask_game(edit live, if live.is_paused then "play" else "pause")
         one_forward then: ask_game(edit live, "step")
         second_back then: ask_game(edit live, "back 60")
     out.live = live
@@ -351,7 +355,7 @@ define time_did given game, parts (w: Worked<game, parts>, did: Did<TimeWish>) -
 # --- The desk ---
 
 # What is done to the desk itself. The number is the place of a tool in the list it was given.
-type DeskWish: open_it, close_it, look_for, take(number), of_tool(number, text), put_away(number), turn_leaf, take_back, fold(text), list_tools, flip_tool(number), as_new, all_dials
+type DeskWish: open_it, close_it, look_for, take(number), of_tool(number, text), put_away(number), turn_leaf, take_back, fold(text), list_tools, flip_tool(number), as_new, play_or_pause, to_play, fly_or_not, all_dials
 
 nothing_seen = Sights{from: Vec3{x: 0, y: 0, z: 0}, at: Vec3{x: 0, y: 0, z: -1}, up: Vec3{x: 0, y: 1, z: 0}, fov: 1, boxes: []}
 
@@ -365,7 +369,7 @@ public define new_desk(title: text) -> Desk uses files:
             placed = kept
         error(_) then:
             placed = nothing
-    Desk{title: title, is_open: false, inside: new_inspector(), seen: Inspected{rows: [], values: [], may: [], count: 0, is_there: true, is_filed: false, is_kept: true, is_paused: false, step: 0, wrong: ""}, notes: {}, said: [], paces: [], left: Screen{width: 1, height: 1, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}, room: whole_screen(), search: "", leaf: 0, placed: placed, moves: "", moved_from: vec2(0, 0), since: 9, unsaved: false, told: nothing_seen, offers: [], offers_for: "", line: Typed{says: "", sent: [], back: 0, waits: false, told: []}, near: "", lifts: no_tool_lifted, lists: false}
+    Desk{title: title, is_open: false, inside: new_inspector(), seen: Inspected{rows: [], values: [], may: [], count: 0, is_there: true, is_filed: false, is_kept: true, is_paused: false, step: 0, wrong: ""}, notes: {}, said: [], paces: [], left: Screen{width: 1, height: 1, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}, room: whole_screen(), search: "", leaf: 0, placed: placed, moves: "", moved_from: vec2(0, 0), since: 9, unsaved: false, told: nothing_seen, offers: [], offers_for: "", line: Typed{says: "", sent: [], back: 0, waits: false, told: []}, near: "", lifts: no_tool_lifted, lists: false, flies: Flying{is_on: false, from: vec3(0, 0, 0), turned: 0, tilted: 0, hands: new_steering([action("rise", ["e"]), action("sink", ["q"])])}}
 
 paces_kept = 240
 
@@ -382,6 +386,11 @@ public define edit_turn given game, parts (tools: list of Tool<game, parts>, bef
     if not w.live.is_on:
         w.desk = desk
         return w
+    loop q in asked(w.live) where split(q.text, " ")[0] is "eye":
+        edit asks = w.live
+        said = eye_told(edit desk.flies, part(q.text, 4, length(q.text)), sights)
+        answer(edit asks, q, said)
+        w.live = asks
     if pressed(s, "f1"): set_open(edit desk, not desk.is_open)
     else if desk.is_open and pressed(s, "escape"):
         if desk.search is not "": desk.search = ""
@@ -467,6 +476,7 @@ public define edit_turn given game, parts (tools: list of Tool<game, parts>, bef
     desk.left = without_keys(desk, if length(sights.boxes) > 0 then pull_in_picture(edit it, edit live, desk.seen, sights, in_room, vec2(desk.room.x, desk.room.y)) else in_room)
     if length(sights.boxes) is 0: it.lines = []
     desk.inside = it
+    if desk.flies.is_on: desk.left = flown(edit desk.flies, desk.left, it.chosen, sights)
     if desk.unsaved and desk.moves is "":
         desk.unsaved = false
         _ = save_game("tools/{desk.title} desk", desk.placed)
@@ -494,6 +504,8 @@ define line_name given game, parts (tools: list of Tool<game, parts>) -> text:
 
 define set_open(edit desk: Desk, is_open: truth):
     desk.is_open = is_open
+    # Without the editor's buttons there would be no way back to the game's eye.
+    if not is_open: desk.flies.is_on = false
     desk.search = ""
     desk.lists = false
     desk.inside.ui.focus = ""
@@ -504,6 +516,65 @@ define filed_parts given parts (scene: Scene<parts>, path: text) -> maybe parts:
     loop thing in scene.things:
         if thing.path is path: return some(thing.has)
     none
+
+# --- An eye that flies ---
+
+# Metres in a second, and with shift.
+fly_speed = 5.0
+fly_fast = 25.0
+
+define ahead_of(f: Flying) -> Vec3: vec3(sin(f.turned) * cos(f.tilted), sin(f.tilted), 0 - cos(f.turned) * cos(f.tilted))
+
+# Where it looks: a point a metre ahead, for one who draws with it.
+public define flies_at(f: Flying) -> Vec3:
+    # no example: needs a desk - proven by test_an_eye_flies
+    add(f.from, ahead_of(f))
+
+define fly_from(edit f: Flying, from: Vec3, at: Vec3):
+    way = norm(sub(at, from))
+    f.is_on = true
+    f.from = from
+    f.turned = atan2(way.x, 0 - way.z)
+    f.tilted = atan2(way.y, magnitude(vec3(way.x, 0, way.z)))
+
+# To the thing, from the way one looks already, so far off that all of it is seen.
+define fly_to(edit f: Flying, b: ThingBox):
+    f.is_on = true
+    f.from = sub(b.at, scale(ahead_of(f), max(1.5, magnitude(b.size) * 1.6)))
+
+# What the hands do goes to the eye, and nothing of it to the game.
+define flown(edit f: Flying, s: Screen, chosen: text, told: Sights) -> Screen:
+    st = steered(edit f.hands, s)
+    f.turned += st.look.x
+    f.tilted = min(1.5, max(-1.5, f.tilted + st.look.y))
+    right = vec3(cos(f.turned), 0, sin(f.turned))
+    up = (if wants(st, "rise") then 1.0 else 0.0) - (if wants(st, "sink") then 1.0 else 0.0)
+    way = add(add(scale(ahead_of(f), st.go.y), scale(right, st.go.x)), vec3(0, up, 0))
+    f.from = add(f.from, scale(way, min(s.step, 0.1) * (if st.fast then fly_fast else fly_speed)))
+    loop e in s.events:
+        if e.what is "wheel": f.from = add(f.from, scale(ahead_of(f), e.y))
+        if e.what is "key_down" and e.key is "f": loop b in told.boxes where b.path is chosen: fly_to(edit f, b)
+    Screen{..s, events: [], down: []}
+
+# `eye` and what comes after it, for one who asks over the bridge: an AI looks at a thing with this and asks for a picture.
+define eye_told(edit f: Flying, says: text, told: Sights) -> result text:
+    if says is "game": f.is_on = false
+    else if says is not "":
+        words = split(says, " ")
+        found = keep(told.boxes, (b: ThingBox) -> truth: b.path is says)
+        if length(words) is 6 and all(words, (n: text) -> truth: is_number(n)):
+            n = loop word in words: collect word as number
+            if n[0] is n[3] and n[1] is n[4] and n[2] is n[5]: return error("the eye cannot look at the place it is in")
+            fly_from(edit f, vec3(n[0], n[1], n[2]), vec3(n[3], n[4], n[5]))
+        else if length(found) > 0:
+            if not f.is_on: fly_from(edit f, told.from, told.at)
+            fly_to(edit f, found[0])
+        else: return error("say `eye x y z x y z` for where from and at what, `eye` and the name of a thing with a place, or `eye game`")
+    from = if f.is_on then f.from else told.from
+    at = if f.is_on then flies_at(f) else told.at
+    ok("{if f.is_on then "a free eye" else "the game's eye"}, from ({short(from)}) towards ({short(at)})")
+
+define short(p: Vec3) -> text: "{round(p.x * 100) / 100}, {round(p.y * 100) / 100}, {round(p.z * 100) / 100}"
 
 # The keys that are the editor's never reach the game.
 define without_keys(desk: Desk, s: Screen) -> Screen:
@@ -540,6 +611,11 @@ define desk_did given game, parts (tools: list of Tool<game, parts>, before: Wor
         take_back then: _ = undo_change(edit live)
         fold(name) then:
             flip_side(edit desk, tools, name)
+        play_or_pause then: ask_game(edit live, if live.is_paused then "play" else "pause")
+        to_play then: ask_game(edit live, "stop")
+        fly_or_not then:
+            if desk.flies.is_on: desk.flies.is_on = false
+            else: fly_from(edit desk.flies, desk.told.from, desk.told.at)
         list_tools then:
             desk.lists = not desk.lists
         flip_tool(n) then:
@@ -900,8 +976,9 @@ define found_row given game, parts (tools: list of Tool<game, parts>, f: Found, 
 define header given game, parts (desk: Desk, tools: list of Tool<game, parts>, laid: LaidDesk, room: Vec2) -> Part<DeskWish>:
     searches = field("Search things, dials and tools", desk.search, look_for, most: 60)
     folds = if laid.is_narrow then [fold_button(desk, tools, "=under", "sheet", "the tools")] else [fold_button(desk, tools, "=left", "left", "the left side"), fold_button(desk, tools, "=under", "under", "what is under"), fold_button(desk, tools, "=right", "right", "the right side"), gap(8)]
+    plays = [sign_button(if desk.seen.is_paused then "=go" else "=pause", if desk.seen.is_paused then "Play" else "Pause the game", play_or_pause), toned(sign_button("=stop", "Back to where Play was pressed", to_play), quiet_tint), tip(Part{..quiet(card([icon("=camera", 14)], fly_or_not, on: desk.flies.is_on)), pad: 6}, if desk.flies.is_on then "See with the game's eye" else "Fly about freely")]
     signs = row([space()] + folds + [sign_button("=undo", "Undo", take_back), sign_button("=cross", "Close the editor", close_it)], gap: 2)
-    inside: list of Part<DeskWish> = if laid.is_narrow then [grow(searches), signs] else [grow(row([icon("=star", 14), words(desk.title), Part{..quiet(card([row([words("Tools"), icon("=less", 12)], gap: 5)], list_tools, on: desk.lists)), pad: 5}], gap: 8)), column([searches], wide: 440), grow(signs)]
+    inside: list of Part<DeskWish> = if laid.is_narrow then [row(plays, gap: 2), grow(searches), signs] else [grow(row([icon("=star", 14), words(desk.title), Part{..quiet(card([row([words("Tools"), icon("=less", 12)], gap: 5)], list_tools, on: desk.lists)), pad: 5}], gap: 8)), row(plays, gap: 2), gap(6), column([searches], wide: 330), grow(signs)]
     Part{..region("header", 0, 0, room.x, laid.high, [row(inside)]), pad: 6}
 
 # --- Tests ---
@@ -1022,6 +1099,43 @@ define test_time_stands_still():
     editor_test_turn(edit w, editor_test_press(w, "Go on"))
     editor_test_turn(edit w, [])
     require not w.live.is_paused
+
+define test_play_goes_back_to_where_it_began():
+    edit w = editor_test_begun()
+    if not w.live.is_on: return
+    editor_test_turn(edit w, editor_test_press(w, "Back to where Play was pressed"))
+    editor_test_turn(edit w, [])
+    require w.live.is_paused and w.live.at_step is 0
+    editor_test_turn(edit w, editor_test_press(w, "Play"))
+    editor_test_turn(edit w, [])
+    require not w.live.is_paused and is_playing(w.live)
+
+define editor_test_eye(edit w: Worked<EditorTestGame, EditorTestHas>, says: text) -> text:
+    edit live = w.live
+    ask_game(edit live, says)
+    w.live = live
+    loop _i in 0 until 3: editor_test_turn(edit w, [])
+    last_answer(w.live)
+
+define test_an_eye_flies():
+    edit w = editor_test_begun()
+    if not w.live.is_on: return
+    require editor_test_eye(edit w, "eye") is "the game's eye, from (0, 0, 0) towards (0, 0, -1)"
+    require editor_test_eye(edit w, "eye 0 2 8 0 2 0") is "a free eye, from (0, 2, 8) towards (0, 2, 7)"
+    # The keys go to it now, and not to the game.
+    held_now = Screen{..editor_test_screen(editor_test_key("w")), down: ["w"]}
+    w = edit_turn(editor_test_tools(w.live), w, held_now)
+    require abs(w.desk.flies.from.z - 7.5) < 0.001 and length(w.desk.left.events) is 0 and length(w.desk.left.down) is 0
+    require starts_with(editor_test_eye(edit w, "eye nobody"), "say `eye")
+    require starts_with(editor_test_eye(edit w, "eye game"), "the game's eye")
+    editor_test_turn(edit w, editor_test_press(w, "Fly about freely"))
+    require w.desk.flies.is_on
+    # It goes to a thing and looks at it from where it stands.
+    edit f = w.desk.flies
+    require eye_told(edit f, "den", Sights{..nothing_seen, boxes: [thing_box("den", vec3(0, 0, -10), vec3(3, 4, 0))]}) is ok("a free eye, from (0, 0, -2) towards (0, 0, -3)")
+    # With the editor shut the game has its own eye again.
+    editor_test_turn(edit w, editor_test_key("f1"))
+    require not w.desk.flies.is_on
 
 define test_the_desk_is_set_as_one_likes():
     edit w = editor_test_begun()
