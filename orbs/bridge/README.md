@@ -82,8 +82,9 @@ can ask, and web pages that try are hung up on.
 | | |
 |---|---|
 | in the loop | `open_bridge` `meet` `usual_port` |
-| to the file | `save_thing` `change_thing` `add_thing` `remove_thing` `undo_change` |
+| to the file | `save_thing` `change_thing` `add_thing` `add_written` `remove_thing` `undo_change` |
 | what a thing has | `values_of` |
+| what can be added | `templates_of` `can_stand` |
 | questions | `asked` `answer` `ask_game` `last_answer` `ask_bridge` |
 | pictures | `picture_asked` `give_picture` |
 | how it is | `bridge_step` `bridge_why` |

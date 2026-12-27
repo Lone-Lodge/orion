@@ -1,6 +1,6 @@
 // The page's side of runtime/screen_web.c: the window is a canvas and the graphics card
 // is WebGPU. `orionScreen(canvas, wasm, write)` runs a compiled program in the canvas:
-// `wasm` is its bytes, `write(text, isError, goesOn)` gets what it prints; `goesOn` is true for an
+// `wasm` is its bytes, `write(text, isError, goesOn, isLog)` gets what it prints; `goesOn` is true for an
 // error that the program goes on after. It needs orion_host.js, which says what `carrier` is, for
 // one that needs it. The answer can be waited for: it is there when the program has ended `main`,
 // or when one with a window has made its first picture and goes on. Only then may the page call
