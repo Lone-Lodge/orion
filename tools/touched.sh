@@ -42,7 +42,8 @@ for orb in $orbs; do
 done
 [ -n "$orbs$all" ] || exit 0
 
-entries() { (cd "$1" && ls orbs/*/lib.or kits/*/lib.or examples/*/*.or templates/*/*.or tests/*/*.or tests/speed/*/*.or tools/orbit.or 2>/dev/null) | grep -vE '^tests/(broken_files|beside|open)/'; }
+# But for those that miss a file until their gate has put it beside them.
+entries() { (cd "$1" && ls orbs/*/lib.or kits/*/lib.or examples/*/*.or templates/*/*.or tests/*/*.or tests/speed/*/*.or tools/orbit.or 2>/dev/null) | grep -vE '^tests/(broken_files|beside|open)/|^tests/page/stands.or'; }
 
 # Every program and orb there is, and what each is made of, now and before.
 made() {

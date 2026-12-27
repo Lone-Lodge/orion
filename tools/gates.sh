@@ -41,7 +41,7 @@ if [ "${1:-}" = --touched ]; then
     files="$(sed -n 's/^file //p' "$touched")"
     # Those that take minutes. One that names a changed file, or is one, is asked all the same.
     about() {
-        local named="tools/$1.sh $(grep -v '^#' "tools/$1.sh" | grep -oE '(tests|examples|templates|tools)/[a-z0-9_/]+(\.[a-z]+)?' | grep -vE '^(tests|tests/suite|tests/suite/.*|tests/screen/|examples|templates|tools)/?$' | sort -u)" name
+        local named="tools/$1.sh $(grep -v '^#' "tools/$1.sh" | grep -oE '(tests|examples|templates|tools)/[a-z0-9_/]+(\.[a-z]+)?' | grep -vE '^(tests|tests/suite|tests/suite/.*|tests/screen/|examples|templates|tools)/?$|^tools/(bootstrap|build_orbit|test|gates)\.sh$' | sort -u)" name
         for name in $named; do case "
 $files" in *"
 $name"*) return 0 ;; esac; done
@@ -115,7 +115,7 @@ weight() {
     case "$1" in
         reached:*) echo $((10 + $(echo $REACHED | wc -w))) ;;
         example_check|orb_test) [ -n "$touched" ] && echo 40 || echo 250 ;;
-        wasm_conformance:*) echo 250 ;; value_check) echo 180 ;;
+        wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
         speed_test) echo 120 ;; test) echo 100 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
         screen_test) [ -n "${SCREENS:-}" ] && echo 60 && return
