@@ -13,6 +13,7 @@ or three fingers on a telephone opens it. Nothing of it lies over the game until
 - **Changes**: what is another in the scene than when the game began, whoever did it. A star is on what somebody else did: an
   AI over the bridge, or one who wrote in the file. The tick keeps a change, the bent arrow puts it back and leaves the
   others, and the three bars show the game as it was before them all.
+- **Library**, from the orb [`library`](../library/README.md): pictures of the models and materials the game has, to press or to drag in.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
@@ -69,9 +70,13 @@ its functions, and every game that names it in `tools` has it.
 | | |
 |---|---|
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
-| what helps it | `sign_button` a sign to press, `kept_note` and `with_note` what it remembers while the program runs |
+| what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
 | in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk`, `Flying` `flies_at` for the free camera in `desk.flies` |
+
+A part of a tool that is made with `drag` can be let go over the game. The tool hears of it as of a press, with what it was in
+`did.carried`, and `place_let_go(w.desk, up)` and `thing_let_go(w.desk)` say where in the world that was. `with_new_thing` puts
+something in the scene there.
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`.
 
