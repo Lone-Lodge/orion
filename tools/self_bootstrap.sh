@@ -75,6 +75,28 @@ link_stage() {
     fi
 }
 
+# The same with -O2, in parts and on all cores: a third of the time. The draft that writes itself
+# builds what cuts it (tools/split.or), and if any of that fails it is linked whole.
+link_in_parts() {
+    local work="$DIST/.parts" jobs; jobs="$(getconf _NPROCESSORS_ONLN)"
+    [ "$jobs" -gt 1 ] || return 1
+    rm -rf "$work"; mkdir -p "$work"
+    "$DIST/orion_draft.exe" "$ROOT/tools/split.or" "$work/split.ll" "$ROOT/orbs" "--lib=$ROOT/orbs" > "$work/log" 2>&1 || return 1
+    local whole="$1"
+    if [ "$RETARGET" = 1 ]; then
+        for file in "$work/split.ll" "$1"; do
+            sed -e "2s#e-m:w#e-m:${MANGLE}#" -e "3s#x86_64-pc-windows-msvc[0-9.]*#${HOST_TRIPLE}#" "$file" > "$work/host.ll"
+            if [ "$file" = "$1" ]; then whole="$work/whole.ll"; mv "$work/host.ll" "$whole"; else mv "$work/host.ll" "$file"; fi
+        done
+    fi
+    "$CLANG" -O1 -w "$work/split.ll" "$ROOT/runtime/orion_cli.c" "$RT" "$ROOT/runtime/net_min.c" $STACK_LINK $([ "$RETARGET" = 0 ] || echo -lm) -o "$work/split.exe" >> "$work/log" 2>&1 || return 1
+    "$work/split.exe" "$whole" "$work/part" >> "$work/log" 2>&1 || return 1
+    export CLANG OPT
+    ls "$work"/part*.ll | xargs -P "$jobs" -I{} bash -c '"$CLANG" $OPT -w -c "$1" -o "${1%.ll}.o"' _ {} >> "$work/log" 2>&1 || return 1
+    "$CLANG" $OPT -w "$work"/part*.o "$RT" $STACK_LINK $([ "$RETARGET" = 0 ] || echo -lm) -o "$2" >> "$work/log" 2>&1 || return 1
+    rm -rf "$work"
+}
+
 echo "==> host: $HOST_OS (retarget=$RETARGET triple=${HOST_TRIPLE:-native})"
 [ -x "$ORION" ] || { echo "no dist/orion.exe - bootstrap from the seed first: bash tools/bootstrap_from_ll.sh"; exit 1; }
 
@@ -103,7 +125,7 @@ for now in 2 3; do
     "$DIST/orion_draft.exe" "$BUNDLE" "$DIST/orion_stage$now.ll"
     if cmp -s "$DIST/orion_stage$was.ll" "$DIST/orion_stage$now.ll"; then
         echo "==> it writes itself: linking it with $OPT"
-        link_stage "$DIST/orion_stage$now.ll" "$DIST/orion_new.exe"
+        link_in_parts "$DIST/orion_stage$now.ll" "$DIST/orion_new.exe" || { echo "==> not in parts, see dist/.parts/log"; link_stage "$DIST/orion_stage$now.ll" "$DIST/orion_new.exe"; }
         "$DIST/orion_new.exe" "$BUNDLE" "$DIST/orion_stage$was.ll" > /dev/null
         cmp "$DIST/orion_stage$was.ll" "$DIST/orion_stage$now.ll" || { echo "==> FAILED: $OPT changes what the compiler writes, orion.exe NOT replaced"; exit 1; }
         mv -f "$DIST/orion_new.exe" "$ORION"
