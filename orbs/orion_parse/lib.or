@@ -1242,6 +1242,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
         if psr_peek_kind(tokens, inner_next) is "symbol" and psr_peek_value(tokens, inner_next) is ")":
             inner_next = inner_next + 1
         if saw_comma:
+            slot_set("psr:tuples", 1)
             result = {"node": {"kind": "Tuple", "items": tuple_items}, "next": inner_next}
         else:
             result = {"node": psr_item_node(tokens, inner), "next": inner_next}
@@ -1997,6 +1998,7 @@ define psr_parse_values(tokens: [table], position: number) -> table:
     if length(items) is 1:
         first
     else:
+        slot_set("psr:tuples", 1)
         {"node": {"kind": "Tuple", "items": items}, "next": cursor}
 
 # --- fn declaration parser ---
@@ -3471,13 +3473,49 @@ define psr_expr_stmt(node: table, line: number) -> table:
     if slot_get_number("psr:in_handle") is 1 and get(node, "kind") is "Call" and get(node, "callee") is "resume":
         args = get_list(node, "args")
         if length(args) is 1:
-            return {"kind": "Return", "expr": args[0], "line": line, "col": get_int(node, "col")}
+            return {"kind": "Return", "resumes": 1, "expr": args[0], "line": line, "col": get_int(node, "col")}
     said = {"kind": "ExprStmt", "expr": node, "line": line}
     # A text that nobody will see is not made.
     if get(node, "kind") is "Call" and get(node, "callee") is "log_debug":
         hears = {"kind": "Call", "callee": "log_hears_debug", "args": part([node], 0, 0), "line": line, "col": get_int(node, "col")}
         return {"kind": "IfBlock", "cond": hears, "then": {"kind": "Block", "stmts": [said]}, "else": {"kind": "Block", "stmts": part([node], 0, 0)}, "line": line, "col": get_int(node, "col")}
     said
+
+# The `resume(v)` that ends every way through `node`, or a node with no kind.
+define psr_resumed(node: table) -> table:
+    kind = get(node, "kind")
+    if kind is "Return" and has(node, "resumes"): return node
+    if kind is "Block":
+        loop one in get_list(node, "stmts"):
+            ends = psr_resumed(one)
+            if get(ends, "kind") is not "": return ends
+    if kind is "IfBlock" and get(psr_resumed(get_map(node, "then")), "kind") is not "": return psr_resumed(get_map(node, "else"))
+    edit last = {"kind": ""}
+    if kind is "Match":
+        loop arm in get_list(node, "arms"):
+            last = psr_resumed(get_map(arm, "body"))
+            if get(last, "kind") is "": break
+    last
+
+# `resume(v)` goes back to who asked, so a line after it would never run. The handler's
+# body, with an error before the first such `resume`.
+define psr_nothing_after_resume(node: table) -> table:
+    kind = get(node, "kind")
+    if kind is "Block":
+        edit stmts = get_list(node, "stmts")
+        loop i, one in get_list(node, "stmts"):
+            ends = psr_resumed(one)
+            if get(ends, "kind") is not "" and i + 1 < length(stmts):
+                wrong = {"kind": "ExprStmt", "expr": {"kind": "Error", "why": "`resume` goes back to who asked, so the lines after it never run; put them before it, or begin with `defer` what is to run last", "line": get_int(ends, "line"), "col": get_int(ends, "col")}, "line": get_int(ends, "line")}
+                edit out = append(part(stmts, 0, i), wrong)
+                loop rest in part(stmts, i, length(stmts)): out = append(out, rest)
+                return set(node, "stmts", out)
+            stmts[i] = psr_nothing_after_resume(one)
+        return set(node, "stmts", stmts)
+    if kind is "IfBlock": return set(set(node, "then", psr_nothing_after_resume(get_map(node, "then"))), "else", psr_nothing_after_resume(get_map(node, "else")))
+    if kind is "Match": return set(node, "arms", loop arm in get_list(node, "arms"): collect set(arm, "body", psr_nothing_after_resume(get_map(arm, "body"))))
+    if (kind is "ForIn" or kind is "ForRange" or kind is "Loop") and has(node, "body"): return set(node, "body", psr_nothing_after_resume(get_map(node, "body")))
+    node
 
 # `handle Effect.op(params) -> ret:` - the handler for one effect operation.
 # A handler IS an ordinary function; only its NAME is synthesized, so that
@@ -3516,7 +3554,7 @@ define psr_parse_handle(tokens: [table], position: number) -> table:
     cursor = get_int(body_result, "next")
     slot_set("psr:in_handle", 0)
     handler_name = "__handler_{eff_name}_{op_name}"
-    {"node": {"kind": "Fn", "name": handler_name, "generics": [], "params": get_map(params_result, "node"), "ret": return_node, "body": get_map(body_result, "node"), "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": handle_line, "col": handle_col}, "next": cursor}
+    {"node": {"kind": "Fn", "name": handler_name, "generics": [], "params": get_map(params_result, "node"), "ret": return_node, "body": psr_nothing_after_resume(get_map(body_result, "node")), "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": handle_line, "col": handle_col}, "next": cursor}
 
 # `effect Name:` + an indented `op: function(params) -> ret` line per operation.
 # The operation signatures are the reader's contract; the HANDLER carries the
