@@ -34,5 +34,3 @@ now = where_now(walk, time)      # now.at, now.ahead, now.goes
   [`throng`](../throng).
 - The ground is not made even under a road: draw it as a line in [`terrain`](../terrain), which does that and
   builds the bridges.
-
-`examples/continent` joins its towns and castles with them.

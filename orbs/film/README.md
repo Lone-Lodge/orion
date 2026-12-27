@@ -108,6 +108,3 @@ as it. The file is read by [`config`](../config), so what is misspelled is told 
 - It holds no recorded motion and no recorded voices. `does` is a name, and the game knows how.
 - People walk straight from place to place. The way round things stands in `walks`.
 - The end of a line is counted from its letters: 15 a second. Write `lasts` for another pace.
-
-[`examples/stranded`](../../examples/stranded) is a whole film, with a page where the time can
-be dragged and the text changed.

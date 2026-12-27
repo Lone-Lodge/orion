@@ -125,7 +125,7 @@ The text never opens a file: it names one, and the game chooses what to hand ove
 
 `change_tune(source, "harp.notes", "\"1 3 5 8\"")` writes one line anew and leaves all others
 as they were, comments too. `tune.pieces` tells where in the text everything stands, for an
-editor that draws it, and `put_in_tune` puts other words there. `examples/tunes` does both.
+editor that draws it, and `put_in_tune` puts other words there.
 
 ## How long it takes
 

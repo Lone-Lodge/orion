@@ -15,7 +15,7 @@ define sights(g: Game, s: Screen) -> Sights:
 
 `sights` is all it has to be told: the eye the picture is drawn with, and a box around each
 thing that can be seen. `thing_box_round` makes the box of a thing that is only made of others,
-as a house of walls and a roof. `examples/inspect` is a whole program.
+as a house of walls and a roof.
 
 **F1**, or `Look inside` in the corner, opens it.
 

@@ -40,7 +40,7 @@ draw_scene(edit r, v, append(scene + drawn_face(form, f, head, v, look), drawn_h
 - **`drawn_down(locks, f, head, v, look)`** is the fine hair over that, which one sees through: the down along the hairline and the
   strands that stand out. Draw it last, and only for somebody near.
 - **`combed_hair(head_skin(likeness), long_cut, many, links, holds, near)`** is the same cut as a `Hair` of the orb [`hair`](../hair), to
-  pull and blow in. `hairline_of(mesh)` says where the strands of its `wig` grow. `examples/mane` does so.
+  pull and blow in. `hairline_of(mesh)` says where the strands of its `wig` grow.
 - **`voice_of(likeness)`** is a voice that goes with it, for [`voice`](../voice).
 
 ## How it lives
@@ -70,8 +70,6 @@ A `LivingFace` is a value without the form: save it, send it, or keep a column o
 feel(edit f, Feelings{..calm, afraid: dial_now(told, "alva.afraid", 0), angry: dial_now(told, "alva.angry", 0)}, 0.2)
 ```
 
-`examples/faces/quarrel.film` is a quarrel between two neighbours, in text only: what they say, feel and look at.
-
 ## With minds
 
 [`mind`](../mind) says what somebody feels for another as one number from -100 to 100, and `feeling_of` makes a face of it:
@@ -94,7 +92,7 @@ A face lives a step in about 30 µs. Its 14,000 corners of skin are bent on the 
 Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. From farther away fewer are drawn by themselves. `strands: false`
 in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so
 that a nose throws a shadow, and `r.bounce = 0`. A window from one side, a weak lamp from the other and one from behind do more
-for a face than anything else. In a dark room, with one warm lamp and cold light from behind, it looks as in a film: `examples/faces`.
+for a face than anything else. In a dark room, with one warm lamp and cold light from behind, it looks as in a film.
 
 [`folk`](../folk) puts the head on a body.
 

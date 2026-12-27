@@ -4,7 +4,7 @@
     python3 tools/compare.py runs.csv              # add to another file
     python3 tools/compare.py runs.csv tables       # only these programs
 
-examples/bench/compare/<program>.<language> are written the plain way in each
+tests/bench/compare/<program>.<language> are written the plain way in each
 language, not tuned. A language whose tool is missing is left out, and so is one
 with no file for a program (C has no table). An answer that differs from the
 others is an error: a fast wrong answer is no result. Time is the best of three
@@ -22,7 +22,7 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SOURCES = os.path.join(ROOT, "examples/bench/compare")
+SOURCES = os.path.join(ROOT, "tests/bench/compare")
 WORK = os.path.join(ROOT, "dist/.compare")
 FIELDS = ["at", "commit", "os", "group", "name", "status", "value", "unit", "baseline", "note"]
 

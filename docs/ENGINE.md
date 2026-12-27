@@ -7,7 +7,7 @@ How a game is put together, in four layers. Each rests only on those before it.
 | **the core** | the window, time in equal steps, the scene from its file, the live link, the start of a game | `orbs/play`, `orbs/engine` | there |
 | **orbs** | one thing each: light, sound, abilities, ways to walk. A game that does not `use` one does not carry it | `orbs/` | over a hundred |
 | **kits** | what a kind of game needs, made of orbs: painted figures, towns, forests | `kits/` | growing |
-| **templates** | a small whole game to begin from and change | `examples/arena` | one |
+| **templates** | a small whole game to begin from and change | `examples/first` | the game of the guide |
 
 ## A game is a value and a list of plugs
 
@@ -47,11 +47,11 @@ Each is one file of code and one scene, from [`templates`](../templates).
 
 ## The folder of a game
 
-As [`examples/arena`](../examples/arena) has it. Only the first file must be there.
+As [`examples/showcase`](../examples/showcase) has it. Only the first file must be there.
 
 | | |
 |---|---|
-| `arena.or` | starts the game with `start_game` and names its plugs; called what the game is called |
+| `game.or` | starts the game with `start_game` and names its plugs; called what the game is called |
 | `match.or` `heroes.or` ... | the rest of the code, a file for each subject |
 | `heroes.rules` | numbers and abilities as text, beside the code they belong to |
 | `scenes/` | places, as `.scene` |
@@ -99,4 +99,3 @@ It can be done a piece at a time: first one plug with everything in it, then one
 
 - Plugs go one after another. Which of them could go at the same time can be seen from what
   they read and change, and the compiler is to do that itself.
-- The older examples start by themselves, with `play` or a loop of their own.

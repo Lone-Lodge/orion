@@ -47,7 +47,7 @@ run_effects(edit g.fx, g.book, g.who, g.at, 1 / 60)
 loop h in news(g.fx): ...
 ```
 
-`run_effects` is a step of time. `examples/magic` is a glade to try it in.
+`run_effects` is a step of time.
 
 - **Rules meet by what things are, not by who made them.** A state has `marks`, and other
   rules go by them. Whoever adds `lava` with the mark `fire` has it put out by water, and

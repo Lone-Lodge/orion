@@ -30,7 +30,7 @@ define step(edit g: Game):
   sways, a ship, a chest.
 - **The wind is a function**, asked for a place. `breeze` has gusts and whirls that go along
   with it, which is what makes a flag wave. `pull` in a cloth is how hard the wind takes in it,
-  in newton: that is what drives the boat in `examples/windy`.
+  in newton: that is what drives a boat.
 - **It goes round what is hard**: balls, bars and boxes with round corners, `hard_ball`,
   `hard_bar` and `hard_box`. Those for all are handed to `move_cloths`, and those for one are in its
   `near`. `went` gives them speed, so that they take the cloth along.
@@ -63,8 +63,7 @@ cloaks.items[slot] = c
 ```
 
 `body_of_wearer` is a `hard_box` for each bone: a `Bone` has the place, the turn and the size it
-asks for. Let `round` be nearly half of how thick the bone is. `dress` in
-`examples/windy/windy.or` is all of it.
+asks for. Let `round` be nearly half of how thick the bone is.
 
 ## How long it takes
 
