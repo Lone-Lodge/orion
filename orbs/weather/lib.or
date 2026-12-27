@@ -3,7 +3,7 @@
 #
 #   Weather  Sky  new_sky  bring  weather_on  comes_after
 #   wind_at  rain_at  snows  grey
-#   Land  Patch  new_land  leave_bare  cover_land  open_land
+#   Land  Patch  new_land  leave_bare  cover_land  open_land  fill_lake  under_tree  reshape_land
 #   patch_at  snow_deep  slowed_at  tread  wet_land  light_land  takes_fire
 #   Strike  strike_place  call_down
 #
@@ -18,21 +18,29 @@
 use math
 
 # What can be on its way in. It is a mass of air, not a picture: rain comes when that air
-# has made clouds that are heavy enough, and snow when it is also cold.
-public type Weather: clear, windy, rainy, snowy, stormy, foggy
+# has made clouds that are heavy enough, and snow when it is also cold. `sandy` is hot, dry air that takes the ground along
+# with it. It never comes by itself, for it belongs to dry lands.
+public type Weather: clear, windy, rainy, snowy, stormy, foggy, sandy
 
 # The air over the land. `warm` is in degrees, `damp` how much water it holds, 1 for all it
 # can. `cloud` is water in clouds, `charge` what lightning is made of, `falls` how hard it
 # falls, 0 to 1, and `mist` how thick that is, 0 to 1. `wind` is in metres a second, and
 # `gone` how far the air has gone by with it. `on_snow`, in metres, and `on_wet`, 0 to 1, are
 # what lies on roofs and trees. `season` is so many degrees warmer or colder than in spring.
+# `sand` is how thick the air is with it, 0 to 1, and `on_sand` how much of it lies on roofs and trees.
 # With `by_itself` the next weather comes when `left` seconds have gone.
-public type Sky: warm: f32, damp: f32, cloud: f32, charge: f32, falls: f32, pours: truth, squall: f32, mist: f32, wind: Vec3, gone: Vec3, on_snow: f32, on_wet: f32, season: f32, coming: Weather, left: f32, by_itself: truth, chance: number, time: f32, earth_wet: f32
+public type Sky: warm: f32, damp: f32, cloud: f32, charge: f32, falls: f32, pours: truth, squall: f32, mist: f32, wind: Vec3, gone: Vec3, on_snow: f32, on_wet: f32, season: f32, coming: Weather, left: f32, by_itself: truth, chance: number, time: f32, earth_wet: f32, sand: f32, on_sand: f32
 
 # A square of ground. `wet` is 0 to 1, `pool` the water that stands on it, 1 for a deep puddle, `snow` and
 # `packed` loose and trodden snow in metres, `fuel` the grass that can burn and `most` how
-# much grows there, `fire` how much burns, and `cover` 1 under a roof.
-public type Patch: wet: f32, pool: f32, snow: f32, packed: f32, fuel: f32, most: f32, fire: f32, cover: f32
+# much grows there, `fire` how much burns, and `cover` 1 under a roof. `lush` is how green the grass is, 1 for fresh and
+# 0 for straw: it comes with warmth and water, and goes with drought and frost. `damp` is how wet it stays there however dry the
+# weather is, by a lake, and 1 under one. `crown` is how much falls there from the trees over it, and `sand` how much of the ground a sandstorm
+# has covered, both 0 to 1.
+public type Patch: wet: f32, pool: f32, snow: f32, packed: f32, fuel: f32, most: f32, fire: f32, cover: f32, lush: f32, damp: f32, crown: f32, sand: f32
+
+# A place where nothing has happened yet.
+new_patch = Patch{wet: 0.2, pool: 0, snow: 0, packed: 0, fuel: 1, most: 1, fire: 0, cover: 0, lush: 1, damp: 0, crown: 0, sand: 0}
 
 # The ground, `across` places in a row that are `step` metres apart, with its middle in the
 # middle of the world, as `hills` in `physics` has it. `down` is the lowest place beside
@@ -53,6 +61,7 @@ define mass_of(w: Weather) -> Mass:
         snowy then Mass{warm: -5, damp: 1.15, wind: 3}
         stormy then Mass{warm: 23, damp: 1.45, wind: 9}
         foggy then Mass{warm: 7, damp: 0.86, wind: 0.4}
+        sandy then Mass{warm: 31, damp: 0.12, wind: 16}
 
 # --- Chance ---
 
@@ -83,7 +92,7 @@ define lumpy(x: f32, z: f32) -> f32:
 # A clear day with a light wind.
 public define new_sky(seed: number = 7) -> Sky:
     example new_sky().falls is 0
-    Sky{warm: 17, damp: 0.4, cloud: 0.15, charge: 0, falls: 0, pours: false, squall: 0, mist: 0, wind: vec3(1.8, 0, 0.8), gone: vec3(0, 0, 0), on_snow: 0, on_wet: 0, season: 0, coming: Weather.clear, left: 40, by_itself: true, chance: 1 + abs(seed) % 2147483646, time: 0, earth_wet: 0.2}
+    Sky{warm: 17, damp: 0.4, cloud: 0.15, charge: 0, falls: 0, pours: false, squall: 0, mist: 0, wind: vec3(1.8, 0, 0.8), gone: vec3(0, 0, 0), on_snow: 0, on_wet: 0, season: 0, coming: Weather.clear, left: 40, by_itself: true, chance: 1 + abs(seed) % 2147483646, time: 0, earth_wet: 0.2, sand: 0, on_sand: 0}
 
 # Lets a weather come in. It takes its time: clouds have to gather before it rains.
 public define bring(edit sky: Sky, coming: Weather, seconds: f32 = 60):
@@ -102,6 +111,7 @@ public define comes_after(w: Weather, warm: f32, dice: f32) -> Weather:
         snowy then Weather.clear
         stormy then Weather.clear
         foggy then Weather.clear
+        sandy then Weather.clear
 
 # How much of what falls is snow, 0 to 1.
 public define snows(sky: Sky) -> f32:
@@ -137,7 +147,9 @@ define move_sky(edit sky: Sky, sun: f32, dt: f32):
         bring(edit sky, next, 40 + 35 * as_part(sky.chance))
     air = mass_of(sky.coming)
     high = clamp(sun, 0, 1)
-    sky.warm += (air.warm + sky.season + 4 * (high - 0.5) - sky.warm) * dt / 11 - sky.falls * dt * 0.2
+    # Snow in June is a sudden cold, and not a summer day's rain.
+    goal = if sky.coming is Weather.snowy then air.warm + min(sky.season, 0) * 0.35 else air.warm + sky.season
+    sky.warm += (goal + 4 * (high - 0.5) - sky.warm) * dt / 11 - sky.falls * dt * 0.2
     # Rain takes water out of the air, and wet ground gives some back.
     sky.damp += (air.damp + sky.earth_wet * 0.06 - sky.damp) * dt / 7 - sky.falls * dt * 0.012
     over = sky.damp - 0.8
@@ -163,10 +175,15 @@ define move_sky(edit sky: Sky, sun: f32, dt: f32):
     calm = 1 / (1 + dot(sky.wind, sky.wind) / 5)
     thick = clamp((sky.damp + sky.earth_wet * 0.2 - 0.82) * 6, 0, 1) * calm * (1 - 0.6 * high * high) * (1 - 0.7 * sky.falls)
     sky.mist += (thick - sky.mist) * dt / 6
+    # It takes a hard wind to lift the sand, and wet ground holds on to it.
+    lifts = if sky.coming is Weather.sandy then clamp((fast - 7) / 6, 0, 1) * clamp(1.6 - sky.earth_wet * 1.6, 0, 1) * (1 - sky.falls) else 0
+    sky.sand = clamp(sky.sand + (lifts - sky.sand) * dt / 5, 0, 1)
+    if sky.sand < 0.002 and lifts <= 0: sky.sand = 0
     # What lies on roofs and trees, as on ground that nobody treads on.
-    lies = lain_on(Patch{wet: sky.on_wet, pool: 0, snow: sky.on_snow, packed: 0, fuel: 0, most: 0, fire: 0, cover: 0}, sky, high, dt)
+    lies = lain_on(Patch{..new_patch, wet: sky.on_wet, snow: sky.on_snow, fuel: 0, most: 0, sand: sky.on_sand}, sky, high, dt)
     sky.on_snow = lies.snow
     sky.on_wet = lies.wet
+    sky.on_sand = lies.sand
 
 # --- The ground ---
 
@@ -178,13 +195,34 @@ public define new_land(heights: list of f32, across: number, step: f32) -> Land:
     edit patches: list of Patch = []
     edit down: list of i32 = []
     loop i in 0 until length(heights):
-        patches = append(patches, Patch{wet: 0.2, pool: 0, snow: 0, packed: 0, fuel: 1, most: 1, fire: 0, cover: 0})
-        edit best = i
-        loop side in 0 until 4:
-            j = beside(i, side, across)
-            if heights[j] < heights[best]: best = j
-        down = append(down, best as i32)
+        patches = append(patches, new_patch)
+        down = append(down, lowest_by(heights, i, across) as i32)
     Land{patches: patches, heights: heights, down: down, across: across, step: step, turn: 0, burning: 0, wet_sum: 0, chance: 77, waits: 0}
+
+# The lowest place beside place `i`, or itself in a hollow.
+define lowest_by(heights: list of f32, i: number, across: number) -> number:
+    edit best = i
+    loop side in 0 until 4:
+        j = beside(i, side, across)
+        if heights[j] < heights[best]: best = j
+    best
+
+# The ground is as high as `high` says from now on between two places: somebody has raised a hill or dug a ditch. What lay there
+# lies there still, snow, water and all, and water runs the new way. A lake that is there is to be said again with `fill_lake`:
+# what has been raised out of it is mud, where grass comes in time. Then `ground_mesh` and `on_ground` in `vfx` want to know.
+# no example: changes what it is given - proven by test_water_leaves_a_hill_that_is_raised
+public define reshape_land(edit land: Land, low: Vec3, top: Vec3, high: function(Vec3) -> f32):
+    n = land.across
+    it = places_within(land, scale(add(low, top), 0.5), (top.x - low.x) * 0.5, (top.z - low.z) * 0.5)
+    loop k in it.first to it.last:
+        loop i in it.left to it.right:
+            here = k * n + i
+            was = land.heights[here]
+            land.heights[here] = high(place_of(land, here))
+            if land.patches[here].damp >= 1 and land.heights[here] > was: land.patches[here] = Patch{..new_patch, wet: 1, fuel: 0}
+    # Those beside it may have got another way down.
+    loop k in max(it.first - 1, 0) to min(it.last + 1, n - 1):
+        loop i in max(it.left - 1, 0) to min(it.right + 1, n - 1): land.down[k * n + i] = lowest_by(land.heights, k * n + i, n) as i32
 
 # The place to one side of place `i`, or itself at the edge.
 define beside(i: number, side: number, across: number) -> number:
@@ -296,7 +334,32 @@ public define cover_land(edit land: Land, at: Vec3, size: Vec3):
 
 # Takes away all roofs, before those that still stand are said again.
 public define open_land(edit land: Land):
-    loop i, p in land.patches: land.patches[i] = Patch{..p, cover: 0}
+    loop i, p in land.patches: land.patches[i] = Patch{..p, cover: if p.damp >= 1 then 1 else 0}
+
+# How many metres from a lake the ground still drinks of it.
+shore = 5
+
+# Still water up to `level` in all that lies lower. Nothing grows or settles under it, and the ground beside it stays
+# damp however dry the weather is. Say `leave_bare` and `cover_land` as usual: the order does not matter.
+public define fill_lake(edit land: Land, level: f32):
+    n = land.across
+    # How far it is to the water, first from the left and from above, and then the other way.
+    edit far: list of f32 = loop h in land.heights: collect if h < level then 0 else 1000
+    loop back in [false, true]:
+        loop k in 0 until n * n:
+            i = if back then n * n - 1 - k else k
+            loop side in 0 until 4:
+                far[i] = min(far[i], far[beside(i, side, n)] + land.step)
+    loop i, p in land.patches:
+        # Water does not climb: what lies high is dry also close by.
+        near = clamp(1 - far[i] / shore, 0, 1) * clamp(1.5 - (land.heights[i] - level), 0, 1)
+        if far[i] <= 0: land.patches[i] = Patch{..p, wet: 1, pool: 0, snow: 0, packed: 0, fuel: 0, most: 0, fire: 0, cover: 1, damp: 1}
+        else if near > 0: land.patches[i] = Patch{..p, damp: max(p.damp, near * 0.9)}
+
+# A tree stands at `at` with a crown that reaches `wide` metres: its leaves fall there.
+public define under_tree(edit land: Land, at: Vec3, wide: f32):
+    require wide > 0
+    change_round(edit land, at, wide, (p: Patch, part: f32) -> Patch: Patch{..p, crown: max(p.crown, clamp(part * 1.5, 0, 1))})
 
 # A while of weather on a patch, without the fire on it.
 define lain_on(p: Patch, sky: Sky, sun: f32, dt: f32) -> Patch:
@@ -313,7 +376,15 @@ define lain_on(p: Patch, sky: Sky, sun: f32, dt: f32) -> Patch:
     # What does not get into the ground stands on it.
     wets = p.wet + rain * 0.075 * dt + water
     pool = max(0, p.pool + max(0, wets - 1) - p.pool * 0.03 * dt - dries * 4)
-    Patch{..p, wet: clamp(min(wets, 1) - (if pool > 0 then 0 else dries), 0, 1), pool: min(pool, 1), snow: min(fresh + sky.falls * cold * open * 0.005 * dt, 0.5), packed: old}
+    Patch{..p, wet: clamp(min(wets, 1) - (if pool > 0 then 0 else dries), p.damp, 1), lush: greened(p, sky.warm, dt), sand: clamp(p.sand + (sky.sand * open * 0.03 - rain * 0.04 - (if sky.sand > 0.05 then 0 else blows * 0.0008)) * dt, 0, 1), pool: min(pool, 1), snow: min(fresh + sky.falls * cold * open * 0.005 * dt, 0.5), packed: old}
+
+# How green the grass is after a while. It asks only how warm and how wet it is where it stands, so a dry summer is yellow
+# with a green rim round the lake, and one good rain later it is green again.
+define greened(p: Patch, warm: f32, dt: f32) -> f32:
+    grows = clamp((warm - 3) / 9, 0, 1) * clamp((p.wet - 0.12) * 5, 0, 1)
+    thirsts = clamp((warm - 9) / 12, 0, 1) * clamp((0.12 - p.wet) * 10, 0, 1)
+    freezes = clamp((1 - warm) / 6, 0, 1)
+    clamp(p.lush + ((1 - p.lush) * grows * 0.035 - thirsts * 0.014 - max(p.lush - 0.12, 0) * freezes * 0.02) * dt, 0, 1)
 
 # Fire in the grass eats it, dries the ground, and is put out by rain, snow and wet.
 define burnt_on(p: Patch, rain: f32, dt: f32) -> Patch:
@@ -506,6 +577,36 @@ define test_fire_goes_with_the_wind_and_rain_puts_it_out():
     loop it in p.land.patches: saved += if it.fuel > 0.95 then 1 else 0
     require saved > 100
 
+define test_a_sandstorm_covers_the_ground_and_rain_washes_it_off():
+    edit p = some_place(Weather.sandy)
+    cover_land(edit p.land, vec3(5, 0, 5), vec3(4, 0, 4))
+    _ = goes_on(edit p, 60)
+    require p.sky.sand > 0.6 and p.sky.falls is 0
+    require patch_at(p.land, vec3(0, 0, 0)).sand > 0.5 and patch_at(p.land, vec3(5, 0, 5)).sand is 0
+    bring(edit p.sky, Weather.rainy)
+    _ = goes_on(edit p, 90)
+    require p.sky.sand is 0 and patch_at(p.land, vec3(0, 0, 0)).sand < 0.1
+
+define test_grass_yellows_in_a_drought_but_not_by_the_lake():
+    edit p = some_place(Weather.clear)
+    p.sky.season = 8
+    # The slope goes from 0 to 0.78: the lake takes the left end of it.
+    fill_lake(edit p.land, 0.1)
+    require patch_at(p.land, vec3(-9.7, 0, 0)).cover is 1
+    _ = goes_on(edit p, 260)
+    high = patch_at(p.land, vec3(6, 0, 0)).lush
+    beside_it = patch_at(p.land, vec3(-6.5, 0, 0)).lush
+    require high < 0.3 and beside_it > 0.9
+    bring(edit p.sky, Weather.rainy)
+    _ = goes_on(edit p, 90)
+    require patch_at(p.land, vec3(6, 0, 0)).lush > 0.7
+    # No snow lies on the bottom of a lake, also when the roofs are said again.
+    open_land(edit p.land)
+    p.sky.season = -20
+    bring(edit p.sky, Weather.snowy)
+    _ = goes_on(edit p, 90)
+    require snow_deep(p.land, vec3(-9.7, 0, 0)) is 0 and snow_deep(p.land, vec3(6, 0, 0)) > 0.05
+
 define test_thunder_comes_with_warm_rain_only():
     edit warm = some_place(Weather.stormy)
     require goes_on(edit warm, 60) > 4
@@ -525,3 +626,29 @@ define test_the_weather_goes_on_by_itself_and_is_the_same_again():
     again.sky.by_itself = true
     _ = goes_on(edit again, 400)
     require again.sky is p.sky and again.land is p.land
+
+define test_water_leaves_a_hill_that_is_raised():
+    edit land = new_land(loop _i in 0 until 81: collect 0, 9, 1)
+    # A hollow in the middle gathers the rain.
+    reshape_land(edit land, vec3(-1, 0, -1), vec3(1, 0, 1), (p: Vec3) -> f32: if p.x is 0 and p.z is 0 then -0.5 else -0.1)
+    edit sky = Sky{..new_sky(), by_itself: false, cloud: 1, falls: 1}
+    loop _i in 0 until 340:
+        sky.falls = 1
+        _ = weather_on(edit sky, edit land, [], 0, 0.05)
+    pool = patch_at(land, vec3(0, 0, 0)).pool
+    require pool > patch_at(land, vec3(3, 0, 3)).pool
+    reshape_land(edit land, vec3(0, 0, 0), vec3(0, 0, 0), (_p: Vec3) -> f32: 1)
+    require patch_at(land, vec3(0, 0, 0)).pool is pool
+    loop _i in 0 until 200:
+        sky.falls = 1
+        _ = weather_on(edit sky, edit land, [], 0, 0.05)
+    require patch_at(land, vec3(0, 0, 0)).pool < pool * 0.5
+
+define test_ground_raised_out_of_a_lake_is_mud():
+    edit land = new_land(loop _i in 0 until 81: collect -1, 9, 1)
+    fill_lake(edit land, 0)
+    reshape_land(edit land, vec3(-1, 0, -1), vec3(1, 0, 1), (_p: Vec3) -> f32: 1)
+    fill_lake(edit land, 0)
+    dry = patch_at(land, vec3(0, 0, 0))
+    require dry.cover is 0 and dry.fuel is 0 and dry.most is 1
+    require patch_at(land, vec3(3, 0, 3)).cover is 1
