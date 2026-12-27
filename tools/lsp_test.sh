@@ -172,7 +172,7 @@ check() {  # $1 = label, $2 = pattern
 check "initialize -> capabilities"      '"documentSymbolProvider":true'
 check "server identifies itself"        '"name":"orion-lsp"'
 check "diagnostics published"           '"method":"textDocument/publishDiagnostics"'
-check "the real error is reported"      'unknown identifier `oops`'
+check "the real error is reported"      '`oops` is not declared here'
 check "diagnostic is on line 6 (0-based 5)" '"line":5'
 check "outline: the type"               '"name":"Point","kind":23'
 check "outline: a function"             '"name":"area","kind":12'
