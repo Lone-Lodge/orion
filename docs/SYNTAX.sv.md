@@ -280,7 +280,7 @@ define work() -> text:
   `number` som har decimaler blir det `number`. Ett `number` som läggs i en `f32` avrundas till
   ungefär sju siffror utan att det sägs till, för annars stod `as f32` överallt i ett spel. Ett
   helt tal som syns i koden och inte får plats vägras: `16777217` blir `16777216` i en `f32`, så
-  skriv `number`, eller `16777217 as f32` när det räcker med nästan. Räkna id-nummer, pengar
+  skriv `number`, eller `16777217 as f32` när det räcker med nästan. Runda tal som `1000000000000` går. Räkna id-nummer, pengar
   och klockslag i `number`. Jämförs en `f32` med något sker det i 32
   bitar, så `x is 0.1` stämmer om `x: f32 = 0.1`.
 - `round` går till närmaste heltal, och en halva bort från noll: `round(2.5)` är 3,
