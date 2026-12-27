@@ -1,0 +1,551 @@
+# craft - make things by hand while the game runs: draw, pull, snap, undo and redo.
+#
+#   Craft    new_craft  craft_turn  craft_set  undo  redo  can_undo  can_redo  let_go
+#            held_mark  is_crafting
+#   Knob     knob  knob_wide
+#   Snap     no_snap  snapped
+#   Looker   looker  way_through  place_seen  met_level  met_axis  turned_about
+#
+# It knows nothing of what is made. A game hands over a value with all of it, the places to
+# take hold of, and a function that says what a pull does to the value. See README.md.
+
+use math
+use window (Screen, Event)
+
+# Who looks, and at how large a picture: what it takes to go from a place on the screen
+# to the world and back.
+public type Looker: from: Vec3, ahead: Vec3, right: Vec3, over: Vec3, zoom: f32, half: Vec2
+
+# How a knob may be pulled: over the ground, along an axis, on the level that an axis stands
+# on, or round one.
+public type Slide: over_ground, slides_along(Vec3), on_a_level(Vec3), turns_round(Vec3)
+
+# A place to take hold of. `mark` is the caller's own word for what it is.
+public type Knob given mark: mark: mark, at: Vec3, slide: Slide
+
+# What a hand is pulled to. `points` win over `lines`, and those over `step`, which is how far
+# apart the places in a net lie, 0 for none. `turns` is how many places there are to stop at in a
+# whole turn. `within` is how near it has to be, in the designer's pixels.
+public type Snap: points: list of Vec3, lines: list of list of Vec3, step: f32, turns: number, within: f32
+
+public type Caught: uncaught, by_point, by_line, by_net
+
+# A hand at work. `mark` is the knob it holds, or none when it draws on the ground. It went from
+# `from` to `to`, by way of `path`, and `turned` is how far round, in parts of a whole turn.
+# `caught` is what it snapped to. `done` is true in the last one, when the hand lets go.
+public type Tug given mark: mark: maybe mark, from: Vec3, to: Vec3, path: list of Vec3, turned: f32, caught: Caught, done: truth
+
+type CraftHold given mark: knob: maybe Knob<mark>, pressed: Vec2, tug: Tug<mark>, off: Vec2, last: Vec2, gone: f32, moved: truth
+
+# What is being made, as it is `now`, also while a hand is still pulling. `kept` is every
+# moment there has been and `moment` the one we are in. `near` is the knob under the mouse, and `pressed`
+# the last one that was pressed and not pulled, to choose by.
+public type Craft given made, mark: now: made, kept: list of made, moment: number, near: maybe mark, pressed: maybe mark, hold: maybe CraftHold<mark>, fingers: list of text
+
+# --- From the screen to the world ---
+
+# The eye in `from` that looks at `at`, and sees `fov` radians from the bottom of the picture to its top.
+public define looker(from: Vec3, at: Vec3, fov: f32, width: f32, height: f32) -> Looker:
+    example looker(vec3(0, 0, 5), vec3(0, 0, 0), 1, 200, 100).ahead is vec3(0, 0, -1)
+    ahead = norm(sub(at, from))
+    # Straight up or down there is no right by itself.
+    right = norm(cross(ahead, if abs(ahead.y) > 0.9999 then vec3(0, 0, -1) else vec3(0, 1, 0)))
+    Looker{from: from, ahead: ahead, right: right, over: cross(right, ahead), zoom: height / 2 * cos(fov / 2) / sin(fov / 2), half: vec2(width / 2, height / 2)}
+
+# The way from the eye through a place on the screen, one long.
+public define way_through(l: Looker, p: Vec2) -> Vec3:
+    example way_through(looker(vec3(0, 0, 5), vec3(0, 0, 0), 1, 200, 100), vec2(100, 50)) is vec3(0, 0, -1)
+    norm(add(l.ahead, add(scale(l.right, (p.x - l.half.x) / l.zoom), scale(l.over, (l.half.y - p.y) / l.zoom))))
+
+# Where on the screen a place in the world is seen, or none when it is behind the eye.
+public define place_seen(l: Looker, at: Vec3) -> maybe Vec2:
+    example place_seen(looker(vec3(0, 0, 5), vec3(0, 0, 0), 1, 200, 100), vec3(0, 0, 0)) is some(vec2(100, 50))
+    example place_seen(looker(vec3(0, 0, 5), vec3(0, 0, 0), 1, 200, 100), vec3(0, 0, 9)) is none
+    d = sub(at, l.from)
+    far = dot(d, l.ahead)
+    if far < 0.05: return none
+    some(vec2(l.half.x + dot(d, l.right) / far * l.zoom, l.half.y - dot(d, l.over) / far * l.zoom))
+
+# How long something in the world is that is `pixels` long on the screen, as far away as `at`.
+public define knob_wide(l: Looker, at: Vec3, pixels: f32) -> f32:
+    example knob_wide(looker(vec3(0, 0, 5), vec3(0, 0, 0), 1, 200, 100), vec3(0, 0, 0), 0) is 0
+    max(0.05, dot(sub(at, l.from), l.ahead)) / l.zoom * pixels
+
+# Where one looks through `p` at the level through `at` that `axis` stands on.
+public define met_level(l: Looker, p: Vec2, at: Vec3, axis: Vec3) -> maybe Vec3:
+    example met_level(looker(vec3(0, 5, 0), vec3(0, 0, 0), 1, 200, 100), vec2(100, 50), vec3(3, 1, 0), vec3(0, 1, 0)) is some(vec3(0, 1, 0))
+    way = way_through(l, p)
+    down = dot(way, axis)
+    if abs(down) < 0.01: return none
+    far = dot(sub(at, l.from), axis) / down
+    if far > 0 then some(add(l.from, scale(way, far))) else none
+
+# The place on the axis through `at` that is nearest to where one looks through `p`.
+public define met_axis(l: Looker, p: Vec2, at: Vec3, axis: Vec3) -> maybe Vec3:
+    example met_axis(looker(vec3(0, 0, 5), vec3(0, 0, 0), 1, 200, 100), vec2(100, 50), vec3(0, 3, 0), vec3(0, 1, 0)) is some(vec3(0, 0, 0))
+    way = way_through(l, p)
+    b = dot(axis, way)
+    flat = 1 - b * b
+    if flat < 0.001: return none
+    d = sub(at, l.from)
+    some(add(at, scale(axis, (b * dot(way, d) - dot(axis, d)) / flat)))
+
+# How far round the axis through `at` one gets from `p` to `q`, in parts of a whole turn, half a turn at the most.
+public define turned_about(l: Looker, at: Vec3, axis: Vec3, p: Vec2, q: Vec2) -> f32:
+    example turned_about(looker(vec3(0, 0, 5), vec3(0, 0, 0), 1, 200, 100), vec3(0, 0, 0), vec3(0, 0, 1), vec2(120, 50), vec2(120, 50)) is 0
+    way = norm(sub(at, l.from))
+    if abs(dot(axis, way)) > 0.2:
+        choose met_level(l, p, at, axis):
+            some(a) then
+                choose met_level(l, q, at, axis):
+                    some(b) then return angle_between(sub(a, at), sub(b, at), axis)
+                    none then _ = 0
+            none then _ = 0
+    # From its edge a turn is a line, and one pulls along it: a third of the picture is half a turn.
+    along = norm(cross(axis, scale(way, -1)))
+    line = vec2(dot(along, l.right), 0 - dot(along, l.over))
+    dot2(sub2(q, p), line) / (l.half.y * 1.33)
+
+define angle_between(a: Vec3, b: Vec3, axis: Vec3) -> f32: atan2(dot(axis, cross(a, b)), dot(a, b)) / 6.2831853
+
+# --- Snapping ---
+
+# Nothing to snap to.
+public define no_snap() -> Snap:
+    example no_snap().step is 0
+    Snap{points: [], lines: [], step: 0, turns: 0, within: 14}
+
+# Where a hand at `p` ends up, and what it caught. Points and lines catch by how near they are on
+# the screen, `unit` pixels to one of the designer's, so it feels the same from near and far.
+public define snapped(s: Snap, l: Looker, p: Vec3, unit: f32 = 1) -> (Vec3, Caught):
+    example snapped(Snap{..no_snap(), step: 2}, looker(vec3(0, 9, 0), vec3(0, 0, 0), 1, 200, 100), vec3(2.9, 0.3, 0)) is (vec3(2, 0.3, 0), by_net)
+    edit best = p
+    edit least = s.within * unit
+    edit caught = uncaught
+    choose place_seen(l, p):
+        none then return (p, uncaught)
+        some(here) then
+            loop q in s.points:
+                off = seen_apart(l, here, q)
+                if off < least:
+                    least = off
+                    best = q
+                    caught = by_point
+            if caught is by_point: return (best, caught)
+            loop line in s.lines:
+                loop i in 1 until length(line):
+                    q = nearest_on(line[i - 1], line[i], p)
+                    off = seen_apart(l, here, q)
+                    if off < least:
+                        least = off
+                        best = q
+                        caught = by_line
+    if caught is by_line: return (best, caught)
+    if s.step > 0: return (vec3(round(p.x / s.step) * s.step, p.y, round(p.z / s.step) * s.step), by_net)
+    (p, uncaught)
+
+define seen_apart(l: Looker, here: Vec2, q: Vec3) -> f32:
+    choose place_seen(l, q):
+        some(there) then distance2(here, there)
+        none then 1000000
+
+define nearest_on(a: Vec3, b: Vec3, p: Vec3) -> Vec3:
+    along = sub(b, a)
+    mix(a, b, clamp(dot(sub(p, a), along) / max(0.000001, dot(along, along)), 0, 1))
+
+# --- What is made, and the moments there have been ---
+
+most_moments = 400
+
+# Something to make by hand, as it is from the beginning. `like` is any mark: it only says what
+# type the marks are of.
+public define new_craft given made, mark (first: made, _like: mark) -> Craft<made, mark>:
+    example new_craft(5, "corner").now is 5
+    Craft{now: first, kept: [first], moment: 0, near: none, pressed: none, hold: none, fingers: []}
+
+# Something else was done to it than by a pull, by a button for one: a moment of its own.
+# What was undone is gone.
+# no example: changes what it is given - proven by test_undo_and_redo
+public define craft_set given made, mark (edit c: Craft<made, mark>, made: made):
+    c.hold = none
+    c.now = made
+    if made is c.kept[c.moment]: return
+    from = max(0, c.moment + 2 - most_moments)
+    c.kept = append(part(c.kept, from, c.moment + 1), made)
+    c.moment = length(c.kept) - 1
+
+public define can_undo given made, mark (c: Craft<made, mark>) -> truth:
+    example can_undo(new_craft(5, "corner")) is false
+    c.moment > 0
+
+public define can_redo given made, mark (c: Craft<made, mark>) -> truth:
+    example can_redo(new_craft(5, "corner")) is false
+    c.moment + 1 < length(c.kept)
+
+# The moment before. A pull that is not done is let go of instead.
+# no example: changes what it is given - proven by test_undo_and_redo
+public define undo given made, mark (edit c: Craft<made, mark>):
+    if c.hold is not none:
+        let_go(edit c)
+    else:
+        go_to_moment(edit c, c.moment - 1)
+
+# no example: changes what it is given - proven by test_undo_and_redo
+public define redo given made, mark (edit c: Craft<made, mark>):
+    let_go(edit c)
+    go_to_moment(edit c, c.moment + 1)
+
+define go_to_moment given made, mark (edit c: Craft<made, mark>, n: number):
+    c.moment = max(0, min(length(c.kept) - 1, n))
+    c.now = c.kept[c.moment]
+
+# The mark of the knob that a hand holds, or none.
+public define held_mark given made, mark (c: Craft<made, mark>) -> maybe mark:
+    example held_mark(new_craft(5, "corner")) is none
+    choose c.hold:
+        some(h) then h.tug.mark
+        none then none
+
+# A hand is pulling a knob, or drawing.
+public define is_crafting given made, mark (c: Craft<made, mark>) -> truth:
+    example is_crafting(new_craft(5, "corner")) is false
+    c.hold is not none
+
+# The hand gives up what it was doing, and all is as it was before.
+# no example: changes what it is given - proven by test_a_pull_is_seen_before_it_is_done
+public define let_go given made, mark (edit c: Craft<made, mark>):
+    if c.hold is none: return
+    c.hold = none
+    c.now = c.kept[c.moment]
+
+# --- The hand ---
+
+public define knob given mark (mark: mark, at: Vec3, slide: Slide = over_ground) -> Knob<mark>:
+    example knob("corner", vec3(1, 2, 3)).at is vec3(1, 2, 3)
+    Knob{mark: mark, at: at, slide: slide}
+
+# How far from a knob one may press and still have it, in the designer's pixels.
+knob_reach = 20
+# A hand that has moved less than this has only pressed.
+still_hand = 5
+
+# One picture of the work, before the game takes what was done in the window: a mouse or a finger
+# takes hold, pulls and lets go. `knobs` are the places to take hold of now. `ground` answers where
+# a look from a place along a way meets what there is to draw on. `change` gives what is made when
+# the hand has gone so far. It is handed what there was before the hand came, so what is seen while
+# it pulls is already the whole answer, and nothing gathers up. With `draws`, a hand that is not on
+# a knob draws on the ground, and its pull has no mark.
+#
+# What is left of the window is the answer: a hand that got hold of nothing is for the camera. So
+# are two fingers, and what one of them had begun is let go of. Escape does the same.
+# no example: changes what it is given - proven by test_a_pull_is_seen_before_it_is_done
+public define craft_turn given made, mark (edit c: Craft<made, mark>, s: Screen, l: Looker, knobs: list of Knob<mark>, ground: function(Vec3, Vec3) -> maybe Vec3, change: function(made, Tug<mark>) -> made, snap: Snap = no_snap(), draws: truth = true) -> Screen:
+    unit = max(0.25, s.scale)
+    edit events: list of Event = []
+    edit was_held = c.hold is not none
+    loop event in s.events:
+        p = vec2(event.x, event.y)
+        edit is_mine = false
+        choose event.what:
+            "finger_down" then:
+                c.fingers = append(c.fingers, event.key)
+                if length(c.fingers) > 1: let_go(edit c)
+            "finger_up" then:
+                c.fingers = loop key in c.fingers where key is not event.key: collect key
+            "mouse_down" then:
+                if event.key is "mouse_left":
+                    take_hold(edit c, l, p, knobs, ground, change, draws, unit)
+                    is_mine = c.hold is not none
+                else:
+                    let_go(edit c)
+            "mouse_move" then:
+                is_mine = c.hold is not none
+                if c.hold is none: c.near = mark_of(knob_under(l, p, knobs, unit))
+                follow_hand(edit c, l, p, ground, change, snap, unit, false)
+            "mouse_up" then:
+                if event.key is "mouse_left" and c.hold is not none:
+                    is_mine = true
+                    follow_hand(edit c, l, p, ground, change, snap, unit, true)
+            "key_down" then:
+                if event.key is "escape" and c.hold is not none:
+                    is_mine = true
+                    let_go(edit c)
+            _ then _ = 0
+        was_held = was_held or is_mine
+        if not is_mine: events = append(events, event)
+    # A finger is told of as a finger too, before it is told of as a mouse.
+    if was_held and length(c.fingers) < 2: events = keep(events, (e: Event) -> truth: not starts_with(e.what, "finger"))
+    down = if c.hold is none then s.down else keep(s.down, (key: text) -> truth: key is not "mouse_left")
+    Screen{..s, events: events, down: down}
+
+define mark_of given mark (k: maybe Knob<mark>) -> maybe mark:
+    choose k:
+        some(it) then some(it.mark)
+        none then none
+
+# The knob that is seen nearest to `p`; of two in the same place, the one nearest to the eye.
+define knob_under given mark (l: Looker, p: Vec2, knobs: list of Knob<mark>, unit: f32) -> maybe Knob<mark>:
+    edit best: maybe Knob<mark> = none
+    edit least: f32 = knob_reach * unit
+    edit away: f32 = 0
+    loop k in knobs:
+        off = seen_apart(l, p, k.at)
+        far = distance(k.at, l.from)
+        if off < least - 2 * unit or best is not none and off < least + 2 * unit and far < away:
+            least = off
+            away = far
+            best = some(k)
+    best
+
+define take_hold given made, mark (edit c: Craft<made, mark>, l: Looker, p: Vec2, knobs: list of Knob<mark>, ground: function(Vec3, Vec3) -> maybe Vec3, change: function(made, Tug<mark>) -> made, draws: truth, unit: f32):
+    let_go(edit c)
+    c.pressed = none
+    if length(c.fingers) > 1: return
+    choose knob_under(l, p, knobs, unit):
+        some(k) then:
+            # It is pulled from where it is, and does not jump to the hand.
+            off = choose place_seen(l, k.at):
+                some(q) then sub2(q, p)
+                none then vec2(0, 0)
+            tug = Tug{mark: some(k.mark), from: k.at, to: k.at, path: [k.at], turned: 0, caught: uncaught, done: false}
+            c.hold = some(CraftHold{knob: some(k), pressed: p, tug: tug, off: off, last: p, gone: 0, moved: false})
+        none then:
+            if not draws: return
+            choose ground(l.from, way_through(l, p)):
+                none then _ = 0
+                some(at) then:
+                    tug: Tug<mark> = Tug{mark: none, from: at, to: at, path: [at], turned: 0, caught: uncaught, done: false}
+                    c.hold = some(CraftHold{knob: none, pressed: p, tug: tug, off: vec2(0, 0), last: p, gone: 0, moved: false})
+                    # What one presses for is seen at once.
+                    c.now = change(c.kept[c.moment], tug)
+
+define follow_hand given made, mark (edit c: Craft<made, mark>, l: Looker, p: Vec2, ground: function(Vec3, Vec3) -> maybe Vec3, change: function(made, Tug<mark>) -> made, snap: Snap, unit: f32, done: truth):
+    choose c.hold:
+        none then return
+        some(held) then:
+            edit h = held
+            if distance2(p, h.pressed) > still_hand * unit: h.moved = true
+            if h.moved: h = pulled(h, l, p, ground, snap, unit)
+            h.tug.done = done
+            if done:
+                if h.knob is not none and not h.moved:
+                    c.pressed = h.tug.mark
+                    let_go(edit c)
+                else:
+                    craft_set(edit c, change(c.kept[c.moment], h.tug))
+            else:
+                c.hold = some(h)
+                if h.moved: c.now = change(c.kept[c.moment], h.tug)
+
+# How long on the screen a drawn line is before its beginning is something to snap to.
+ring_from = 60
+
+define pulled given mark (before: CraftHold<mark>, l: Looker, p: Vec2, ground: function(Vec3, Vec3) -> maybe Vec3, snap: Snap, unit: f32) -> CraftHold<mark>:
+    edit h = before
+    q = add2(p, h.off)
+    choose h.knob:
+        none then
+            choose ground(l.from, way_through(l, p)):
+                none then _ = 0
+                some(at) then:
+                    first = h.tug.path[0]
+                    # Back where it began it is a ring.
+                    long = seen_long(l, h.tug.path)
+                    also = if long > ring_from * unit then Snap{..snap, points: append(snap.points, first)} else snap
+                    to, caught = snapped(also, l, at, unit)
+                    h.tug.to = to
+                    h.tug.caught = caught
+                    last = h.tug.path[length(h.tug.path) - 1]
+                    choose place_seen(l, last):
+                        some(there) then:
+                            if distance2(there, p) > 4 * unit: h.tug.path = append(h.tug.path, at)
+                        none then:
+                            h.tug.path = append(h.tug.path, at)
+        some(k) then
+            # Where it stood is no place to be caught by: it would be hard to move a little.
+            others = Snap{..snap, points: loop o in snap.points where distance(o, k.at) > 0.001: collect o}
+            choose k.slide:
+                over_ground then
+                    choose ground(l.from, way_through(l, q)):
+                        some(at) then:
+                            to, caught = snapped(others, l, at, unit)
+                            h.tug.to = to
+                            h.tug.caught = caught
+                        none then:
+                            _ = 0
+                slides_along(axis) then
+                    choose met_axis(l, q, k.at, axis):
+                        some(at) then:
+                            # Another thing's height is caught, wherever that thing stands.
+                            level = Snap{..others, lines: [], step: 0, points: loop o in others.points: collect add(k.at, scale(axis, dot(sub(o, k.at), axis)))}
+                            to, caught = snapped(level, l, at, unit)
+                            far = dot(sub(to, k.at), axis)
+                            in_net = caught is uncaught and snap.step > 0
+                            h.tug.to = if in_net then add(k.at, scale(axis, round(far / snap.step) * snap.step)) else to
+                            h.tug.caught = if in_net then by_net else caught
+                        none then:
+                            _ = 0
+                on_a_level(axis) then
+                    choose met_level(l, q, k.at, axis):
+                        some(at) then:
+                            flat = Snap{..others, lines: [], step: if axis.y > 0.999 then snap.step else 0, points: loop o in others.points: collect sub(o, scale(axis, dot(sub(o, k.at), axis)))}
+                            to, caught = snapped(flat, l, at, unit)
+                            h.tug.to = to
+                            h.tug.caught = caught
+                        none then:
+                            _ = 0
+                turns_round(axis) then:
+                    # Bit by bit, so that it may go round many times.
+                    h.gone += turned_about(l, k.at, axis, h.last, p)
+                    turned, caught = turn_snapped(snap, h.gone)
+                    h.tug.turned = turned
+                    h.tug.caught = caught
+    h.last = p
+    h
+
+# It stays a while at each of the places in a turn, and is free between them.
+define turn_snapped(s: Snap, x: f32) -> (f32, Caught):
+    if s.turns < 1: return (x, uncaught)
+    at = round(x * s.turns) / s.turns
+    if abs(x - at) < 0.15 / s.turns then (at, by_net) else (x, uncaught)
+
+define seen_long(l: Looker, path: list of Vec3) -> f32:
+    edit long: f32 = 0
+    loop i in 1 until length(path):
+        choose place_seen(l, path[i - 1]):
+            some(a) then long += seen_apart(l, a, path[i])
+            none then _ = 0
+    long
+
+# ----- Tests (`orbit test` runs these) -----
+
+# Two unlike things to make: a list of places, where a hand that draws adds one and a knob
+# moves one, and a sign that is only turned and lifted.
+type CraftSign: high: f32, turned: f32
+type StoneMark: stone_mark(number)
+
+test_eye = looker(vec3(0, 20, 0.02), vec3(0, 0, 0), 1, 400, 400)
+
+define flat_field(from: Vec3, way: Vec3) -> maybe Vec3:
+    if way.y > -0.01 then none else some(add(from, scale(way, from.y / (0 - way.y))))
+
+define seen_from_test(at: Vec3) -> Vec2:
+    choose place_seen(test_eye, at):
+        some(p) then p
+        none then vec2(0, 0)
+
+define hand(what: text, at: Vec3) -> Event:
+    p = seen_from_test(at)
+    Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: p.x, y: p.y}
+
+define test_screen(events: list of Event) -> Screen: Screen{width: 400, height: 400, scale: 1, time: 0, step: 0.016, events: events, down: [], mouse_x: 0, mouse_y: 0}
+
+define moved_stone(stones: list of Vec3, t: Tug<StoneMark>) -> list of Vec3:
+    choose t.mark:
+        some(m) then loop i, s in stones: collect if stone_mark(i) is m then t.to else s
+        none then append(stones, t.to)
+
+define stone_knobs(stones: list of Vec3) -> list of Knob<StoneMark>: loop i, s in stones: collect knob(stone_mark(i), s)
+
+define stones_turn(edit c: Craft<list of Vec3, StoneMark>, events: list of Event, snap: Snap = no_snap()) -> Screen:
+    knobs = stone_knobs(c.now)
+    craft_turn(edit c, test_screen(events), test_eye, knobs, flat_field, moved_stone, snap)
+
+define test_a_pull_is_seen_before_it_is_done():
+    edit c = new_craft([vec3(0, 0, 0)], stone_mark(0))
+    left = stones_turn(edit c, [hand("mouse_down", vec3(0, 0, 0)), hand("mouse_move", vec3(3, 0, 1))])
+    require distance(c.now[0], vec3(3, 0, 1)) < 0.01 and length(c.kept) is 1 and length(left.events) is 0
+    # Whatever way the hand went, it is worked out from where it began.
+    _ = stones_turn(edit c, [hand("mouse_move", vec3(-5, 0, 0)), hand("mouse_move", vec3(2, 0, 2))])
+    require distance(c.now[0], vec3(2, 0, 2)) < 0.01
+    _ = stones_turn(edit c, [Event{what: "key_down", key: "escape", x: 0, y: 0}, hand("mouse_move", vec3(6, 0, 0)), hand("mouse_up", vec3(6, 0, 0))])
+    require c.now is [vec3(0, 0, 0)] and length(c.kept) is 1
+
+define test_undo_and_redo():
+    edit c = new_craft([vec3(0, 0, 0)], stone_mark(0))
+    _ = stones_turn(edit c, [hand("mouse_down", vec3(4, 0, 0)), hand("mouse_up", vec3(4, 0, 0))])
+    _ = stones_turn(edit c, [hand("mouse_down", vec3(4, 0, 0)), hand("mouse_move", vec3(4, 0, 4)), hand("mouse_up", vec3(4, 0, 4))])
+    require length(c.now) is 2 and length(c.kept) is 3 and distance(c.now[1], vec3(4, 0, 4)) < 0.01
+    last = c.now
+    undo(edit c)
+    require distance(c.now[1], vec3(4, 0, 0)) < 0.01 and can_redo(c)
+    undo(edit c)
+    undo(edit c)
+    require length(c.now) is 1 and not can_undo(c)
+    redo(edit c)
+    redo(edit c)
+    require c.now is last and not can_redo(c)
+    undo(edit c)
+    craft_set(edit c, [])
+    require not can_redo(c) and length(c.kept) is 3
+    # The same once more is no moment of its own.
+    craft_set(edit c, [])
+    require length(c.kept) is 3
+
+define test_only_so_many_moments_are_kept():
+    edit c = new_craft([vec3(0, 0, 0)], stone_mark(0))
+    loop i in 1 to most_moments + 50: craft_set(edit c, [vec3(i, 0, 0)])
+    require length(c.kept) is most_moments and c.now[0].x is most_moments + 50
+    undo(edit c)
+    require c.now[0].x is most_moments + 49
+
+define test_a_hand_snaps():
+    snap = Snap{..no_snap(), points: [vec3(5, 0, 5)], lines: [[vec3(-6, 0, -6), vec3(-6, 0, 6)]], step: 1}
+    edit c = new_craft([vec3(0, 0, 0)], stone_mark(0))
+    _ = stones_turn(edit c, [hand("mouse_down", vec3(0, 0, 0)), hand("mouse_move", vec3(5.2, 0, 4.9))], snap)
+    require c.now[0] is vec3(5, 0, 5)
+    _ = stones_turn(edit c, [hand("mouse_move", vec3(-5.8, 0, 1.3))], snap)
+    require distance(c.now[0], vec3(-6, 0, 1.3)) < 0.02
+    _ = stones_turn(edit c, [hand("mouse_move", vec3(2.2, 0, -2.8))], snap)
+    require distance(c.now[0], vec3(2, 0, -3)) < 0.001
+
+define test_a_line_ends_where_it_began():
+    edit ways = new_craft([vec3(0, 0, 0)], stone_mark(0))
+    corners = [vec3(3, 0, 3), vec3(7, 0, 3), vec3(7, 0, 7), vec3(3, 0, 7), vec3(3.1, 0, 3.2)]
+    keep_path = (_was: list of Vec3, t: Tug<StoneMark>) -> list of Vec3: if t.caught is by_point then [t.to] else t.path
+    edit events = [hand("mouse_down", corners[0])]
+    loop p in corners: events = append(events, hand("mouse_move", p))
+    _ = craft_turn(edit ways, test_screen(part(events, 0, 5)), test_eye, [], flat_field, keep_path)
+    require length(ways.now) is 4
+    _ = craft_turn(edit ways, test_screen(part(events, 5, 6)), test_eye, [], flat_field, keep_path)
+    require length(ways.now) is 1 and distance(ways.now[0], corners[0]) < 0.001
+
+define test_what_is_not_held_is_for_the_camera():
+    edit c = new_craft([vec3(0, 0, 0)], stone_mark(0))
+    knobs = stone_knobs(c.now)
+    events = [hand("mouse_down", vec3(5, 0, 0)), hand("mouse_move", vec3(6, 0, 0))]
+    left = craft_turn(edit c, test_screen(events), test_eye, knobs, flat_field, moved_stone, draws: false)
+    require left.events is events and c.now is [vec3(0, 0, 0)]
+    # A second finger means that the hand wants to look about.
+    finger = Event{what: "finger_down", key: "1", x: 200, y: 200}
+    _ = stones_turn(edit c, [finger, hand("mouse_down", vec3(0, 0, 0)), hand("mouse_move", vec3(3, 0, 0))])
+    require c.now is not [vec3(0, 0, 0)]
+    later = stones_turn(edit c, [Event{..finger, key: "2"}, hand("mouse_move", vec3(5, 0, 0))])
+    require c.now is [vec3(0, 0, 0)] and length(later.events) is 2
+
+define test_a_press_chooses():
+    edit c = new_craft([vec3(0, 0, 0), vec3(4, 0, 0)], stone_mark(0))
+    _ = stones_turn(edit c, [hand("mouse_down", vec3(4, 0, 0)), hand("mouse_up", vec3(4.05, 0, 0))])
+    require c.pressed is some(stone_mark(1)) and length(c.kept) is 1
+
+define test_lifted_and_turned():
+    side = looker(vec3(0, 3, 20), vec3(0, 3, 0), 1, 400, 400)
+    lifted = (_was: CraftSign, t: Tug<text>) -> CraftSign: CraftSign{high: t.to.y, turned: t.turned}
+    edit c = new_craft(CraftSign{high: 2, turned: 0}, "sign")
+    knobs = [knob("sign", vec3(0, 2, 0), slides_along(vec3(0, 1, 0)))]
+    _ = craft_turn(edit c, test_screen([Event{..screen_at(side, vec3(0, 2, 0)), what: "mouse_down"}, screen_at(side, vec3(1, 5, 0))]), side, knobs, flat_field, lifted)
+    require abs(c.now.high - 5) < 0.01
+    # Another thing's height is caught, wherever it stands.
+    _ = craft_turn(edit c, test_screen([screen_at(side, vec3(0, 4.1, 0))]), side, knobs, flat_field, lifted, Snap{..no_snap(), points: [vec3(6, 4, 0)]})
+    require abs(c.now.high - 4) < 0.001
+    let_go(edit c)
+    # Three quarters round, by four small pulls, and it stays at the eighth.
+    wheel = [knob("sign", vec3(0, 3, 0), turns_round(vec3(0, 0, 1)))]
+    round_it = loop p in [vec3(0.1, 3, 0), vec3(1, 3, 0), vec3(0, 4, 0), vec3(-1, 3, 0), vec3(0.02, 2, 0)]: collect screen_at(side, p)
+    _ = craft_turn(edit c, test_screen([Event{..round_it[0], what: "mouse_down"}] + part(round_it, 1, 5)), side, wheel, flat_field, lifted, Snap{..no_snap(), turns: 8})
+    require c.now.turned is 0.75
+
+define screen_at(l: Looker, at: Vec3) -> Event:
+    choose place_seen(l, at):
+        some(p) then Event{what: "mouse_move", key: "mouse_left", x: p.x, y: p.y}
+        none then Event{what: "", key: "", x: 0, y: 0}
