@@ -15,6 +15,8 @@ LL="$R/tools/seed/orion.ll"
 CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
 [ -x "$CLANG" ] || CLANG="$(command -v clang || echo clang)"
 mkdir -p "$R/dist"
+rm -f "$R/dist/orion.made"
+# -O0: it compiles one file, and then the compiler of today takes over.
 # Retarget the module header to the host. The seed carries a Windows COFF
 # triple (mangling `e-m:w`); ELF (Linux) wants `e-m:e`, Mach-O (Mac) `e-m:o`.
 case "$(uname -s 2>/dev/null || echo Linux)" in
@@ -23,7 +25,7 @@ case "$(uname -s 2>/dev/null || echo Linux)" in
         # recursion needs (Windows reserves stack in the exe at link time).
         # /MANIFEST:EMBED gives the compiler UTF-8 as its code page, same as
         # every exe orbit links (see runtime/orion.manifest).
-        "$CLANG" "$LL" "$R/runtime/orion_rt.c" -Os -Xlinker /STACK:67108864 \
+        "$CLANG" "$LL" "$R/runtime/orion_rt.c" -O0 -Xlinker /STACK:268435456 \
             -Xlinker -MANIFEST:EMBED -Xlinker "-MANIFESTINPUT:$R/runtime/orion.manifest" \
             -o "$R/dist/orion.exe"
         echo "built dist/orion.exe for Windows (native triple) - verify: printf 'fn main()->int:\\n 42\\n' > /tmp/t.or && dist/orion.exe /tmp/t.or /tmp/t.ll"
@@ -37,5 +39,5 @@ esac
 sed -e "2s#e-m:w#e-m:${MANGLE}#" \
     -e "3s#x86_64-pc-windows-msvc[0-9.]*#${TRIPLE}#" \
     "$LL" > "$R/dist/host.ll"
-"$CLANG" "$R/dist/host.ll" "$R/runtime/orion_rt.c" -Os -lm -o "$R/dist/orion.exe"
+"$CLANG" "$R/dist/host.ll" "$R/runtime/orion_rt.c" -O0 -lm -o "$R/dist/orion.exe"
 echo "built dist/orion.exe for $(uname -s) ($TRIPLE) - verify: printf 'fn main()->int:\\n 42\\n' > /tmp/t.or && dist/orion.exe /tmp/t.or /tmp/t.ll"

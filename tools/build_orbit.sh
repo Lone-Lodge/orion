@@ -36,7 +36,7 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
 esac
 
 echo "==> compile tools/orbit.or -> orbit.ll"
-"$ORION" "$ROOT/tools/orbit.or" "$ROOT/dist/orbit.ll" "$ROOT/orbs"
+"$ORION" "$ROOT/tools/orbit.or" "$ROOT/dist/orbit.ll" "$ROOT/orbs" "--lib=$ROOT/orbs"
 
 LINK_LL="$ROOT/dist/orbit.ll"
 if [ "$RETARGET" = "1" ]; then
@@ -48,10 +48,19 @@ if [ "$RETARGET" = "1" ]; then
     LINK_LL="$ROOT/dist/orbit.host.ll"
 fi
 
+PARTS=("$ROOT/dist/orbit.ll" "$ROOT/runtime/orion_cli.c" "$ROOT/runtime/orion_rt.c" "$ROOT/runtime/live.c")
+MADE="$(bash "$ROOT/tools/made_of.sh" "${PARTS[@]}")"
+if [ -x "$ROOT/dist/orbit.exe" ] && [ "$MADE" = "$(cat "$ROOT/dist/orbit.made" 2>/dev/null)" ]; then
+    rm -f "$ROOT/dist/orbit.ll" "$ROOT/dist/orbit.host.ll"
+    echo "==> dist/orbit.exe is what this source makes, nothing to link"
+    exit 0
+fi
+
 echo "==> link -> dist/orbit.exe"
 # -O2 so orbit itself runs fast (override with OPT=-O0 for a quick dev build).
 OPT="${OPT:--O2}"
 "$CLANG" $OPT "$LINK_LL" "$ROOT/runtime/orion_cli.c" "$ROOT/runtime/orion_rt.c" \
     "$ROOT/runtime/live.c" $STACK_LINK -o "$ROOT/dist/orbit.exe"
+echo "$MADE" > "$ROOT/dist/orbit.made"
 rm -f "$ROOT/dist/orbit.ll" "$ROOT/dist/orbit.host.ll"
 echo "==> dist/orbit.exe ready ($(wc -c < "$ROOT/dist/orbit.exe") bytes)"
