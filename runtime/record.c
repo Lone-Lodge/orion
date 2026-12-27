@@ -25,6 +25,10 @@ static unsigned long long exact_ns(void) {
 }
 #endif
 
+#ifndef the_log
+#define the_log stdout   /* only a page has another place for it */
+#endif
+
 /* ---- What happened ---- */
 enum { HAPPENED_IN = 1, HAPPENED_OUT, HAPPENED_NUMBER, HAPPENED_PICTURE };
 typedef struct { unsigned long long at; double value; int kind, name; } happened;
@@ -198,7 +202,7 @@ long long rec_shows(long long level, const char *place) {
 static struct { const char *place; unsigned long long since; int times; } spoken[PLACES];
 static void say_repeats(int at) {
     if (spoken[at].times > SHOWN_A_SECOND)
-        printf("        %d more from %s\n", spoken[at].times - SHOWN_A_SECOND, spoken[at].place);
+        fprintf(the_log, "        %d more from %s\n", spoken[at].times - SHOWN_A_SECOND, spoken[at].place);
 }
 static void say_all_repeats(void) {
     for (int i = 0; i < PLACES; i++) if (spoken[i].place) say_repeats(i), spoken[i].times = 0;
@@ -245,7 +249,7 @@ long long rec_line(long long level, const char *place, const char *text, long lo
         if (level == 4) printf("%s\n", text);
         else {
             int colour = orion_console_color() != 0;
-            printf("%s%5s%s %s  %s%s  %s%s%s\n", colour ? colours[level] : "", level_words[level], c_off(), layer, text, where, c_dim(), place, c_off());
+            fprintf(the_log, "%s%5s%s %s  %s%s  %s%s%s\n", colour ? colours[level] : "", level_words[level], c_off(), layer, text, where, c_dim(), place, c_off());
         }
         fflush(stdout);
     }
