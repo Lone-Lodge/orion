@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # A page tells its own database how fast it goes, and answers what is asked there: `orionSends`
 # in runtime/orion_screen.js. What can be turned in the program (orbs/dial, orbs/palette) is told there
-# too, turned and compared.
+# too, turned and compared. And what comes into a game that goes on does not hold up its pictures.
 set -eu
 cd "$(dirname "$0")/.."
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"; exit 0; fi
 work=dist/.sends_test
 rm -rf "$work"
-mkdir -p "$work/apples" "$work/palette"
+mkdir -p "$work/apples" "$work/palette" "$work/coming"
 cp tests/speed/apples/* "$work/apples"
 cp tests/screen/palette.or "$work/palette"
+cp tests/screen/coming.or "$work/coming"
 
 page() {
     (cd "$work/$1" && ../../../dist/orbit.exe web "$1.or" > web.txt 2>&1) || { cat "$work/$1/web.txt"; return 1; }
@@ -18,5 +19,7 @@ page() {
 }
 page apples
 page palette
+page coming
 node tests/screen/sends.js "$work/apples"
 node tests/screen/palette.js "$work/palette"
+node tests/screen/coming.js "$work/coming"
