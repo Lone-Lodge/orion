@@ -74,10 +74,16 @@ type button: label: text, press: function(number) -> text   # en funktion som f�
 - `p.hp = 60` och `p.at.x += 1` ändrar ett fält i det `edit`-namn du håller: `p` blir ett nytt
   värde med det fältet ändrat, och en kopia du tog innan är som den var.
 - `p.xs[i] = v` och `p.xs = append(p.xs, v)` ändrar listan i fältet på plats, utan att kopiera den.
+- Detsamma gäller hur djupt som helst: `xs[i].x = v`, `m[a][b] += v`, `p.xs[i].at.x = v` och
+  `grow(edit xs[i])`. Namnet längst ut ska vara `edit`. Högersidan får inte ändra ett namn som
+  platsen läser: `xs[i].x = next(edit i)` vägras.
 - En variant byggs som `command.add("x", 2)`, eller `add("x", 2)`, och läses i `choose`:
   `add(name, n) then ...`. Ett bart namn betyder din egen variant före en funktion med samma
   namn. I en orb gäller orbens egna namn: den ser aldrig programmets varianter.
 - `function(number) -> text` är typen för en funktion som tar ett tal och svarar med text.
+- En lambda får sina typer av det den lämnas till: `keep(words, (w): length(w) > 3)`. Skriv typen
+  där inget säger den: `f = (w: text): w`.
+- Det som en post, en tabell eller ett anrop svarar med kan anropas direkt: `fs[i](x)`, `adder(1)(x)`.
   Skriv alltid ut vad den svarar.
 
 Generiskt med `given`, krav med `requires`. En capability är bara en record av funktioner:

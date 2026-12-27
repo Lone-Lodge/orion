@@ -26,7 +26,6 @@ Done.
 
 ## Also seen
 
-- `100000000 / 1` prints `1e+08`.
 - The line after `resume(v)` never runs, silently.
 - Lists are never freed: 67 bytes a turn for a new four-item list.
 - The compiler copies 103 of its own lists on every append.
