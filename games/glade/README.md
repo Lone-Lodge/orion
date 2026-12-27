@@ -1,6 +1,6 @@
 # Bramblewick
 
-From this directory with Orion 1582fac7 on PATH, run `orbit run`.
+From this directory with Orion 49c75601 on PATH, run `orbit run`.
 For Windows web play, extract the ZIP, open a terminal beside index.html and run
 `py -m http.server 8000 --bind 127.0.0.1` with Python 3 installed.
 Open http://127.0.0.1:8000 in Chrome or Edge with WebGPU and graphics acceleration.
