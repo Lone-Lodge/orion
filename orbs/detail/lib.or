@@ -850,8 +850,8 @@ type Grown: leaf: number, at: Vec3, grows: f32
 type Bough: leaves: list of Grown, pieces: list of number, ball: Ball, off: f32
 
 # The same as `in_pieces` for what is mostly leaves, needles or grass, and faster: a leaf becomes two
-# triangles, and then two leaves close to each other one that is as large as both, over and over. What
-# hangs together in more than 500 triangles, a stem or a stone, is cut by `in_pieces`.
+# triangles and then one, and then two leaves close to each other one that is as large as both, over
+# and over. What hangs together in more than 500 triangles, a stem or a stone, is cut by `in_pieces`.
 public define crown_in_pieces(m: Mesh) -> Detail:
     example length(crown_in_pieces(box_mesh(vec3(1, 1, 1))).pieces) is 1
     edit root = up_to(length(m.corners))
@@ -904,7 +904,7 @@ public define crown_in_pieces(m: Mesh) -> Detail:
         edit reach: f32 = 0
         loop i in l.corner until l.corner + l.corners: reach = max(reach, distance(m.corners[laid[i]].at, at))
         all[n] = Leaf{..l, at: at, reach: reach, kite: l.corner, kite_face: l.face}
-        if l.faces > 2:
+        if l.faces > 1:
             all[n] = Leaf{..all[n], kite: length(laid), kite_face: length(faces)}
             loop c in kite_of(m.corners, laid, all[n]):
                 laid = append(laid, length(corners) as i32)
@@ -927,27 +927,43 @@ public define crown_in_pieces(m: Mesh) -> Detail:
 define add_boughs(edit d: Detail, loose: list of Grown, all: list of Leaf, corners: list of Corner, laid: list of i32, faces: list of Face):
     edit count = 0
     loop g in loose: count += all[g.leaf].faces
-    # Twice as many each time from one to all, so that two that lie together come after each other.
-    edit many = 1
-    loop:
-        if many * in_a_piece * 3 >= count: break
-        many = many * 2
-    each = (length(loose) + many - 1) // many
+    # About three pieces in each, with a little room, for not all leaves have as many triangles.
+    each = max(floor(length(loose) * in_a_piece * 2.8 / count), 1)
     now = side_by_side(loose, each)
     edit boughs: list of Bough = []
     loop b in 0 until (length(now) + each - 1) // each:
         its = side_by_side(part(now, b * each, min(b * each + each, length(now))), 4)
-        boughs = append(boughs, drawn_bough(edit d, its, all, corners, laid, faces, none, 0, 0))
+        boughs = append(boughs, drawn_bough(edit d, its, all, corners, laid, faces, none, 0, 0, as_it_is))
+    # First the leaves get simpler, then fewer.
+    edit form = if count > length(loose) * 3 then as_a_kite else if count > length(loose) * 1.5 then as_one else fewer_of_them
     loop level in 1 until 40:
         if length(boughs) is 1 and length(boughs[0].pieces) < 2: break
-        edit leaves = 0
-        loop b in boughs: leaves += length(b.leaves)
-        # As many together as make about two full pieces, when half of the leaves are gone.
-        some_of = max(in_a_piece * 2 * length(boughs) // max(leaves, 1), 2)
         edit next: list of Bough = []
-        loop b in 0 until (length(boughs) + some_of - 1) // some_of:
-            next = append(next, fewer(edit d, part(boughs, b * some_of, min((b + 1) * some_of, length(boughs))), all, corners, laid, faces, level))
+        edit from = 0
+        loop:
+            if from >= length(boughs): break
+            edit until = from
+            edit leaves = 0
+            # As many together as fill two pieces.
+            loop:
+                if until >= length(boughs): break
+                more = leaves + length(boughs[until].leaves)
+                if until > from + 1 and triangles_of(more, form) > in_a_piece * 2: break
+                leaves = more
+                until += 1
+            next = append(next, simpler(edit d, part(boughs, from, until), all, corners, laid, faces, level, form))
+            from = until
         boughs = next
+        form = min(form + 1, fewer_of_them)
+
+# How a leaf is drawn: with all its triangles, with two, with one, and with one for two of them.
+as_it_is = 0
+as_a_kite = 1
+as_one = 2
+fewer_of_them = 3
+
+define triangles_of(leaves: number, form: number) -> number:
+    if form is as_a_kite then leaves * 2 else if form is as_one then leaves else (leaves + 1) // 2
 
 # From end to end of a leaf and as wide as makes it as large as it was.
 define kite_of(corners: list of Corner, laid: list of i32, l: Leaf) -> list of Corner:
@@ -1011,43 +1027,68 @@ define side_by_side(leaves: list of Grown, most: number) -> list of Grown:
     lay_together(edit order, places, 0, length(order), most)
     loop i in order: collect leaves[i]
 
-# Some boughs as one, with half as many leaves.
-define fewer(edit d: Detail, those: list of Bough, all: list of Leaf, corners: list of Corner, laid: list of i32, faces: list of Face, level: number) -> Bough:
+# Some boughs as one, with simpler leaves or half as many.
+define simpler(edit d: Detail, those: list of Bough, all: list of Leaf, corners: list of Corner, laid: list of i32, faces: list of Face, level: number, form: number) -> Bough:
     edit joined: list of Grown = []
     edit off: f32 = 0
     loop b in those:
         joined = joined + b.leaves
         off = max(off, b.off)
-    joined = side_by_side(joined, 2)
+    joined = side_by_side(joined, if form is fewer_of_them then 2 else 4)
     edit worst: f32 = 0
     edit its: list of Grown = []
-    loop k in 0 until (length(joined) + 1) // 2:
-        a = joined[k * 2]
-        if k * 2 + 1 >= length(joined):
-            its = append(its, a)
-            continue
-        b = joined[k * 2 + 1]
-        a_area = all[a.leaf].area * a.grows * a.grows
-        b_area = all[b.leaf].area * b.grows * b.grows
-        # The larger one stays.
-        stays = if a_area >= b_area then a else b
-        whole = a_area + b_area
-        g = Grown{leaf: stays.leaf, at: add(scale(a.at, a_area / whole), scale(b.at, b_area / whole)), grows: sqrt(whole / all[stays.leaf].area)}
-        its = append(its, g)
-        # Nobody can follow one leaf among the others, only see how large they are, and a needle is thin.
-        worst = max(worst, min(all[g.leaf].reach, sqrt(all[g.leaf].area)) * g.grows * 0.18)
+    if form is not fewer_of_them:
+        its = joined
+        part_of_it: f32 = if form is as_a_kite then 0.08 else 0.12
+        loop g in its: worst = max(worst, min(all[g.leaf].reach, sqrt(all[g.leaf].area)) * g.grows * part_of_it)
+    else:
+        loop k in 0 until (length(joined) + 1) // 2:
+            a = joined[k * 2]
+            if k * 2 + 1 >= length(joined):
+                its = append(its, a)
+                continue
+            b = joined[k * 2 + 1]
+            a_area = all[a.leaf].area * a.grows * a.grows
+            b_area = all[b.leaf].area * b.grows * b.grows
+            # The larger one stays.
+            stays = if a_area >= b_area then a else b
+            whole = a_area + b_area
+            g = Grown{leaf: stays.leaf, at: add(scale(a.at, a_area / whole), scale(b.at, b_area / whole)), grows: sqrt(whole / all[stays.leaf].area)}
+            its = append(its, g)
+            # Nobody can follow one leaf among the others, only see how large they are, and a needle is thin.
+            worst = max(worst, min(all[g.leaf].reach, sqrt(all[g.leaf].area)) * g.grows * 0.18)
     off = sqrt(off * off + worst * worst)
     ball = ball_round(loop b in those: collect b.ball)
     loop b in those:
         loop i in b.pieces: d.pieces[i] = Piece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
-    drawn_bough(edit d, its, all, corners, laid, faces, some(ball), off, level)
+    drawn_bough(edit d, its, all, corners, laid, faces, some(ball), off, level, form)
 
-define drawn_bough(edit d: Detail, its: list of Grown, all: list of Leaf, corners: list of Corner, laid: list of i32, faces: list of Face, made: maybe Ball, off: f32, level: number) -> Bough:
+# A kite as one triangle, as long, as wide and as large, round its middle and `grows` times that. What is
+# long and thin gets thicker before it gets longer, or twigs far off would be beams.
+define one_of(corners: list of Corner, laid: list of i32, at: number, grows: f32) -> list of Corner:
+    a = corners[laid[at]]
+    b = corners[laid[at + 2]]
+    right = corners[laid[at + 1]]
+    left = corners[laid[at + 3]]
+    long = sub(b.at, a.at)
+    side = scale(sub(right.at, left.at), 0.5)
+    thin = magnitude(long) / max(magnitude(side) * 2, 0.0000001)
+    longer = if thin > 3 then max(1, grows * sqrt(3 / thin)) else grows
+    # A twig gets only half as much thicker as it would: many thin ones are mostly hidden, and a thick one is not.
+    out = scale(side, if thin > 6 then grows else grows * grows / longer)
+    base = scale(long, longer / 3)
+    [Corner{..a, at: scale(base, -2)}, Corner{..right, at: add(base, out)}, Corner{..left, at: sub(base, out)}]
+
+define drawn_bough(edit d: Detail, its: list of Grown, all: list of Leaf, corners: list of Corner, laid: list of i32, faces: list of Face, made: maybe Ball, off: f32, level: number, form: number) -> Bough:
     start = length(d.faces)
     loop g in its:
         leaf = all[g.leaf]
-        l = if level is 0 or leaf.faces < 3 then leaf else Leaf{..leaf, corner: leaf.kite, corners: 4, face: leaf.kite_face, faces: 2}
         first = length(d.corners)
+        if form >= as_one and leaf.faces > 1:
+            loop c in one_of(corners, laid, leaf.kite, g.grows): d.corners = append(d.corners, Corner{..c, at: add(g.at, c.at)})
+            d.faces = append(d.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32})
+            continue
+        l = if form is as_it_is or leaf.faces < 3 then leaf else Leaf{..leaf, corner: leaf.kite, corners: 4, face: leaf.kite_face, faces: 2}
         loop i in l.corner until l.corner + l.corners:
             c = corners[laid[i]]
             d.corners = append(d.corners, if level is 0 then c else Corner{..c, at: add(g.at, scale(sub(c.at, l.at), g.grows))})
@@ -1175,6 +1216,34 @@ define test_a_crown_stays_as_thick():
         # Leaves of six centimetres are all there from two metres and not from forty.
         require triangles_in(d, pieces_for(d, vec3(0, 0, 6), 0.001)) is length(m.faces)
         require triangles_in(d, pieces_for(d, vec3(0, 0, 40), 0.001)) < length(m.faces) // 2
+
+# So many flat leaves of `corners` corners each, as long as `long` and a centimetre wide.
+define leaves_of(count: number, corners: number, long: f32) -> Mesh:
+    edit m = new_mesh()
+    loop i in 0 until count:
+        out = vec3(spread(i, 1, 0) % 1000 / 250 - 4, spread(i, 2, 0) % 1000 / 250 - 4, spread(i, 3, 0) % 1000 / 250 - 4)
+        first = length(m.corners)
+        loop k in 0 until corners:
+            round = round_at(k / corners)
+            m.corners = append(m.corners, Corner{at: add(out, vec3(round.x * long / 2, 0, round.y * 0.005)), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+        loop k in 1 until corners - 1: m.faces = append(m.faces, Face{a: first as u32, b: (first + k) as u32, c: (first + k + 1) as u32})
+    m
+
+# A card draws 128 triangles for each piece, also those that are not there.
+define test_small_leaves_are_one_triangle_and_pieces_are_full():
+    d = crown_in_pieces(leaves_of(3000, 8, 0.03))
+    ones = loop p in d.pieces where p.level is 2: collect p.count as number
+    edit sum = 0
+    loop n in ones: sum += n
+    require sum is 3000
+    require length(ones) <= 27
+
+# Two twigs far off are one that is thicker, and hardly longer.
+define test_a_twig_does_not_become_a_beam():
+    d = crown_in_pieces(leaves_of(2000, 8, 1))
+    edit longest: f32 = 0
+    loop f in d.faces: longest = max(longest, distance(d.corners[f.a].at, d.corners[f.b].at))
+    require longest < 2.5
 
 # A stem among the leaves is still a surface, that is made of fewer triangles and not thinned.
 define test_a_stem_stays_among_the_leaves():
