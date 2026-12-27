@@ -33,7 +33,6 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   it answers true.
 - **A `hero` rides** when its `rides` is `is_riding(..)`; `ride` knows nothing of `hero`.
 - **Draw it** from `steed_bones`: 19 places with their turns, for a model of one's own.
-  `examples/saddle/horse.py` makes one, and says where each bone is at rest.
 
 ## On a horse of another kind
 
@@ -62,8 +61,6 @@ strides and the speed that `saddle_on` is told. Up takes 2.6 seconds, and down a
 | on and off | `mount` `get_off` `throw_off` |
 | on another horse | `saddle_on` `beside_horse` `gets_on` `rides_on` `carry_rider` `gets_off` `is_down` `set_down` |
 | how it is | `is_riding` `rider_on` `steed_bones` |
-
-`examples/saddle` is a yard in the snow to try it in.
 
 ## What it does not do
 

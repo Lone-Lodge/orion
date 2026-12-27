@@ -28,7 +28,7 @@ draw_scene(edit r, v, [Copies{..trunks, more: {"bark": picture_now(s, bark)}}]) 
   so a shader does not raise it to 2.2.
 - **Models, hair** and other lists come with `add_list`: the bytes are laid on the card a little at a time, and `stream` answers
   with them as a `list of u32`. A `compute` then makes corners and faces of them with `half_word` and `short_of`. The first version is unpacked by the
-  program with the same function, from `words_of(embed "...")`. `kits/einar` is a short example.
+  program with the same function, from `words_of(embed "...")`.
 - **Anything else** comes with `add_data` as its bytes, once for each version.
 - **Going back:** when a list or data has to give its room to others, `stream` answers with step 0 and no bytes: `forget` what was
   made of the finer one.

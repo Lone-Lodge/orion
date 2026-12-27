@@ -16,7 +16,7 @@ number = put_up(edit g.ruins, edit g.bodies, edit g.space, edit g.who, wall, (_p
 crumble(edit g.ruins, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 ```
 
-`crumble` is a step of time, instead of `simulate`. `examples/ruins` is a town to try it on.
+`crumble` is a step of time, instead of `simulate`.
 
 - **What stands costs next to nothing.** It is one body that never moves. A town of 7,000
   blocks takes no time until somebody hits it.

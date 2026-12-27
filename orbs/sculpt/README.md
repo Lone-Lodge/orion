@@ -20,7 +20,7 @@ mesh = skin_of(lumps, vec3(-0.3, -0.5, -0.4), vec3(0.3, 0.3, 0.4), 0.01)
 - **`skin_of(lumps, low, high, cell)`** makes the mesh inside the box from `low` to `high`, with corners `cell` metres
   apart and normals from the form itself. The box should hold all of it, or it is open where it leaves.
 - **`skin_where(outside, low, high, cell)`** makes the mesh of any form that a function describes, by saying how many metres
-  outside of it a place is. The car in `examples/opal` is made so.
+  outside of it a place is.
 - **`outside_of(lumps, x, y, z)`** is about how many metres outside a place is, and below 0 inside.
 
 Only the blocks that the surface goes through are worked out, and only by the lumps near them: a head of 56,000

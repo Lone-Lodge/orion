@@ -103,5 +103,5 @@ those that something is true of, and `place_in` says where one is in the room.
 - **A step gets the game and gives it back**, so begin it with `edit m = before`.
 - A button of `over` that is pressed while no step is taken comes to the next one, and only once.
 
-[`examples/arena`](../../examples/arena) is a whole game on it, [`examples/showcase`](../../examples/showcase) a room drawn from its scene, and [`docs/ENGINE.md`](../../docs/ENGINE.md) how
+[`examples/showcase`](../../examples/showcase) is rooms drawn from their scenes, and [`docs/ENGINE.md`](../../docs/ENGINE.md) how
 all the parts belong together.

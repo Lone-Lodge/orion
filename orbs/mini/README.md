@@ -48,7 +48,5 @@ items = posed(all, 0, badger, at, facing_there, vec3(1, 1, 1), walk_turns(gone *
 | looks | `new_paint` `in_paint` `paint_pixels` `ground_look` `water_look` |
 | a whole land | `land_things` `land_plain` `land_ground` `land_water`: pixels for `far_look` and `Style` in `vista`, with strokes as large in the picture from the street as from two kilometres up |
 
-`examples/tabletop` has five figures and a board made of nothing else.
-
 What it does not do: elbows and knees, and faces that move. For people as in life there are [`mannequin`](../mannequin) and
 [`face`](../face).

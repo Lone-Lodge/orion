@@ -79,5 +79,3 @@ A `Take` keeps how the camera was held: `record` in every picture, and later
 - Cameras for 2D.
 - Hear a phone in a window outside of a page: a program has to get the three numbers to it.
 - Find out by itself what is said, so a film has its cuts from you.
-
-`examples/cabin` has all of it, with a phone that can hold the camera of a computer.

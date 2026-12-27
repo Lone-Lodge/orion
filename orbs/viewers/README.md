@@ -50,5 +50,3 @@ loop v in viewers_in(s):
 - What comes faster than a game can show is cut: the oldest of a picture's viewers go first.
 - `let_viewers_in` belongs outside of the step, for it listens to the net.
 - Tried against stand-ins that speak as the services do, never against the real ones.
-
-`examples/wishes` is a game where the viewers send up lanterns.

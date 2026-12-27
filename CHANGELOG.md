@@ -858,6 +858,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   separator narrowed.
 
 ### Removed
+- **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase and the game of the guide, and
+  `kits/` holds `town`. What tested the engine through them are small programs in `tests/` now. Every orb is left.
 - The first WebAssembly backend (`orion prog.or prog.wasm orbs`). `orbit web
   prog.or` builds for a page, with the same compiler and runtime as everything else.
 - The `scheduler` orb and the async orb's timer-queue block. All of it was the
