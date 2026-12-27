@@ -73,7 +73,7 @@ export ORBIT KNOWN_RED work
 
 libs=$(grep -l "^define test_\|^public define test_" orbs/*/lib.or kits/*/lib.or)
 if [ -n "${ONLY:-}" ]; then
-    libs=$(for lib in $libs; do case " $ONLY " in *" $(basename "$(dirname "$lib")") "*) echo "$lib" ;; esac; done)
+    libs=$(for lib in $libs; do case " $ONLY " in (*" $(basename "$(dirname "$lib")") "*) echo "$lib" ;; esac; done)
     [ -n "$libs" ] || { echo "orb tests: none in $ONLY"; exit 0; }
 fi
 JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
