@@ -313,6 +313,26 @@ define words_on(g: Game, s: Screen) -> Part<Wish>:
     screen([pinned(top_left, panel([words(says)]))] + thumb_parts(g.walk.steering, s))
 ```
 
+## En nedräkning och ett mål
+
+`play` anropar `step` 60 gånger per sekund. Räkna tiden som hela steg så att den tar slut
+precis: 30 sekunder är `30 * 60` steg. Lägg `ticks_left: number`, `won: truth` och
+`lost: truth` i `Game`, och börja med `ticks_left: 30 * 60`, `won: false`, `lost: false`.
+Efter `go_on` kan ett mynt tas bort när figuren är nära. Sätt vinst före förlust, så att
+sista myntet kan tas på det sista steget:
+
+```orion
+if not g.won and not g.lost:
+    g.coins = loop coin in g.coins where distance(place(g.walk), coin) > 1.4: collect coin
+    g.won = length(g.coins) is 0
+    g.ticks_left = max(g.ticks_left - 1, 0)
+    g.lost = g.ticks_left is 0 and not g.won
+```
+
+Visa sekunder med `g.ticks_left // 60`. `words("Mynt: {10 - length(g.coins)} / 10")` och
+`words("Tid: {g.ticks_left // 60}")` kan ligga i samma `panel`. En annan text visas när
+`g.won` eller `g.lost` är sann.
+
 ## 5. Spara
 
 Spelet är ett enda värde, `Game`, så det finns inget att räkna upp. Det sparas varje gång en
