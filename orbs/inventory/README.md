@@ -3,6 +3,32 @@
 What somebody carries, wears, makes, finds, buys and sells. The things are a text; a bag is a
 value that `save` keeps as it is. It shows nothing: `widgets` does.
 
+## Try it without a window
+
+Save this as `check.or` and run `orbit run check.or`.
+
+```orion
+use inventory
+
+define main() -> number:
+    choose read_goods("goods oil:\n    stack = 2\n"):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit b = new_bag(1)
+            require put_goods(edit b, book, "oil", 3) is 1
+            require take_goods(edit b, "oil", 5) is 2
+    0
+```
+
+A direct insert fills what fits and returns the remainder. A direct removal returns the
+number actually taken. Both treat nonpositive counts as zero. For an all-or-nothing
+exchange use `add_goods` and check `.done`. Negative entries there mean removals.
+For `move_stack` and `give_over`, zero means the whole stack. Negative counts fail.
+
+## In a game
+
 ```
 # things.goods
 goods oil:
@@ -21,7 +47,13 @@ goods sword:
     marks = ["iron"]                # words of your own, for your own questions
     rank = 2                        # how rare
 
-recipe torch:
+goods stick
+goods rope
+goods torch
+goods shell
+goods coin
+
+recipe make_torch:
     needs = {"stick": 2, "rope": 1}
     makes = {"torch": 1}
     at = "fire"                     # where one has to be; leave it out for anywhere
@@ -36,7 +68,7 @@ find beach:
 ```orion
 choose read_goods(embed "things.goods"):
     ok(book) then ...
-    error(why) then ...             # "`torch` - there are no goods `stik`"
+    error(why) then ...             # "`make_torch` - there are no goods `stik`"
 
 edit bag = new_bag(20, carries: 40)              # 20 places, 40 in weight; `only` limits what goes in
 left = put_goods(edit bag, book, "oil", 3)       # how many had no room
@@ -52,6 +84,6 @@ left = put_goods(edit bag, book, "oil", 3)       # how many had no room
 | bought | `buy_goods(buyer, seller, book, name)`: a shop is a bag with coins in it. `times` is what it costs more or less |
 | all at once | `add_goods(edit bag, book, {"oil": -3, "coin": 5, "hero": 1})`: what is no goods comes back in `rest` |
 
-- **Nothing is half done.** What there is no room or no coins for leaves both bags as they were.
+- A failed purchase leaves both bags unchanged.
 - `add_goods` takes what a quest or a talk `adds`, and `rest` is what the game writes down itself.
 - `goods_faults(book)` is for a book that has been put together in another way than `read_goods`.

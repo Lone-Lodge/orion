@@ -2,6 +2,29 @@
 
 What somebody wants to do in a game, whatever they hold: keys, mouse, pad or fingers.
 
+## Try it without a window
+
+Save this as `check.or` and run `orbit run check.or`.
+
+```orion
+use steer
+
+define main() -> number:
+    edit t = new_steering([action("jump", ["f"]), action("throw", ["g"])])
+    require give_key(edit t, "jump", "g") is "throw"
+    require key_for(t, "throw") is "f"
+    0
+```
+
+Two actions declared with the same key both fire. Use `give_key` to reassign a key.
+
+The return value names the action that gave up the key. An empty string means
+no other action moved. Check `key_for` afterwards if a swap might be impossible.
+An unknown action, an empty key or a swap that would leave another action
+without any binding leaves the controls unchanged.
+
+## In a game
+
 ```orion
 steering = new_steering([
     action("jump", ["space", "south"], "Jump"),
@@ -35,7 +58,7 @@ The mouse turns the view while a button of it is down. For a game that keeps the
 "right" and "fast". [`settings`](../settings) sets them all from a file.
 
 The player picks a key in a settings menu: wait for `key_just_used(s)` of [`grip`](../grip), give
-the menu a screen with no `events` meanwhile, and call `give_key(edit g.steering, "jump", key)`. An
+the menu a screen with no `events` meanwhile, and call `_ = give_key(edit g.steering, "jump", key)`. An
 action that loses its only key gets the old one of the other, so none is without. `key_for` is what
 to show, and `keys_chosen` what to keep, for `steering.keys` in `settings`.
 
