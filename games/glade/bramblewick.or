@@ -1,0 +1,119 @@
+use gpu
+use math
+use render
+use shape
+use window
+use ui
+use meadow
+use village
+use save
+
+type Tool: rampart, trail, erase, back_one, next_one, write_plot, read_plot, blank, home
+type Store: stone: Model, green: Model, roof: Model, scenery: list of Copies
+type State: book: Journal, works: Land, art: Store, painter: Render, hud: Ui, tool: Tool, ink: list of Vec3, turning: truth, last_x: number, last_y: number, yaw: f32, tilt: f32, far: f32, note: text, until_time: number
+
+define begin(_s: Screen) -> State:
+    stone = model(stone_mesh(vec3(1,1,1),0.068))
+    green = model(lathe([vec2(0,-1),vec2(0.69,-0.78),vec2(1,-0.12),vec2(0.94,0.37),vec2(0.61,0.82),vec2(0,1)],9))
+    roof = model(lathe([vec2(0,0),vec2(1,0),vec2(1,0.04),vec2(0.74,0.24),vec2(0,1)],12))
+    land = countryside()
+    scenery = [copies(stone,keep_data(land.blocks),matte),copies(green,keep_data(land.leaf),matte),copies(roof,keep_data(land.cones),matte)]
+    art = Store{stone: stone, green: green, roof: roof, scenery: scenery}
+    g = start_plot()
+    colours = Theme{..day_theme(), accent: vec4(0.18,0.34,0.24,1), on_accent: vec4(1,0.95,0.77,1), panel: vec4(1,0.955,0.84,0.96), ink: vec4(0.19,0.15,0.1,1), gap: 6, pad: 10}
+    State{book: journal(g), works: masonry(g), art: art, painter: new_render(effort: Effort{..simple(),open: true}), hud: new_ui(theme: colours), tool: rampart, ink: [], turning: false, last_x: 0, last_y: 0, yaw: 0.22, tilt: 0.54, far: 19, note: "", until_time: 0}
+
+define controls(g: State, s: Screen) -> Part<Tool>:
+    tools = row([button("Wall",rampart,main: g.tool is rampart),button("Path",trail,main: g.tool is trail),button("Erase",erase,main: g.tool is erase),button("Undo",back_one),button("Redo",next_one),button("Clear",blank)])
+    hint = if g.tool is rampart then "Drag to lay stone walls" else if g.tool is trail then "Cross a wall to carve an arch" else "Click a stroke to remove it"
+    screen([pinned(top_left,panel([title("Bramblewick"),small(words(if s.time < g.until_time then g.note else hint))])),pinned(top_right,panel([row([button("View",home),button("Save",write_plot),button("Load",read_plot)])])),pinned(bottom,panel([tools,small(words("Right drag to orbit    /    Wheel to zoom    /    1  2  3   tools"))]))])
+
+define tell(edit g: State, s: Screen, msg: text):
+    g.note = msg
+    g.until_time = s.time+3
+
+define choose_tool(edit g: State, s: Screen, tool: Tool):
+    g.ink = []
+    g.until_time = 0
+    choose tool:
+        rampart then
+            g.tool = rampart
+        trail then
+            g.tool = trail
+        erase then
+            g.tool = erase
+        back_one then
+            g.book = rewind(g.book)
+        next_one then
+            g.book = forward_edit(g.book)
+        blank then
+            g.book = Journal{now: Garden{marks: [],seed: 93},past: append(g.book.past,g.book.now),future: []}
+            tell(edit g,s,"Cleared   /   Undo to restore")
+        home then
+            g.yaw = 0.22
+            g.tilt = 0.54
+            g.far = 19
+        write_plot then
+            choose save_game("Bramblewick/vale",g.book.now):
+                ok(_done) then tell(edit g,s,"Garden saved")
+                error(_why) then tell(edit g,s,"Could not save")
+        read_plot then
+            choose load_game("Bramblewick/vale",start_plot(),[]):
+                ok(saved) then
+                    g.book = journal(saved)
+                    tell(edit g,s,"Garden restored")
+                error(_why) then tell(edit g,s,"No readable save yet")
+
+define frame(before: State, s: Screen) -> State:
+    edit g = before
+    g.hud.size = min(1,max(0.58,s.width / (s.scale*930)))
+    parts = controls(g,s)
+    actions = ask(edit g.hud,s,parts)
+    loop action in actions: choose_tool(edit g,s,action.what)
+    if pressed(s,"1"): choose_tool(edit g,s,rampart)
+    if pressed(s,"2"): choose_tool(edit g,s,trail)
+    if pressed(s,"3"): choose_tool(edit g,s,erase)
+    if pressed(s,"z"): choose_tool(edit g,s,back_one)
+    if pressed(s,"y"): choose_tool(edit g,s,next_one)
+    if pressed(s,"escape"): g.ink = []
+    if held(s,"mouse_right"):
+        if g.turning:
+            g.yaw -= (s.mouse_x-g.last_x)*0.008
+            g.tilt = max(0.26,min(1.32,g.tilt+(s.mouse_y-g.last_y)*0.006))
+        g.ink = []
+    g.turning = held(s,"mouse_right")
+    g.last_x = s.mouse_x
+    g.last_y = s.mouse_y
+    loop e in s.events:
+        if e.what is "wheel": g.far = max(7,min(32,g.far-(if e.y > 0 then 1.4 else -1.4)))
+    eye = eye_round(vec3(0,1.25,-0.7),g.yaw,g.tilt,g.far)
+    v = view(s,eye,Daylight{..day(15.8),fog: 48, clouds: 0.25})
+    ray = way_to(v,s.mouse_x,s.mouse_y)
+    p = add(eye.from,scale(ray,-eye.from.y/min(-0.01,ray.y)))
+    here = point(p.x,p.z)
+    allowed = abs(p.x) < 10 and abs(p.z) < 9 and ray.y < -0.02
+    free = rest_of(g.hud,s)
+    if allowed and not g.turning and pressed(free,"mouse_left") and length(actions) is 0:
+        g.ink = [here]
+    if length(g.ink)>0:
+        if allowed and distance(here,g.ink[length(g.ink)-1])>0.18: g.ink = append(g.ink,here)
+        if released(s,"mouse_left") or not held(s,"mouse_left"):
+            if g.tool is erase: g.book = remove_near(g.book,g.ink[0])
+            else: g.book = lay(g.book,g.tool is rampart,g.ink)
+            g.ink = []
+    if g.book.now is not before.book.now: g.works = masonry(g.book.now)
+    edit scene = g.art.scenery
+    if length(g.works.blocks)>0: scene = append(scene,copies(g.art.stone,data(g.works.blocks),matte))
+    if length(g.works.cones)>0: scene = append(scene,copies(g.art.roof,data(g.works.cones),matte))
+    if length(g.works.leaf)>0: scene = append(scene,copies(g.art.green,data(g.works.leaf),matte))
+    scene = append(scene,grass(data(g.works.blades)))
+    if allowed:
+        ink = if g.tool is erase then vec3(1,0.12,0.04) else vec3(1,0.81,0.29)
+        edit dots = [copy(add(here,vec3(0,0.13,0)),vec3(0.24,0.14,0.24),ink)]
+        loop q in g.ink: dots = append(dots,copy(add(q,vec3(0,0.15,0)),vec3(0.14,0.16,0.14),ink))
+        scene = append(scene,copies(g.art.green,data(dots),Material{..matte,glow: 0.5}))
+    draw_scene(edit g.painter,v,scene)
+    draw_ui(edit g.hud,s)
+    g
+
+define main(): show("Bramblewick",1280,800,begin,frame)

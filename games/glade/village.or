@@ -1,0 +1,155 @@
+use math
+use shape
+use render
+use meadow
+
+public type Land: blocks: list of Copy, leaf: list of Copy, cones: list of Copy, blades: list of Copy
+public define vacant() -> Land: Land{blocks: [], leaf: [], cones: [], blades: []}
+
+define noise(i: number) -> f32:
+    raw = sin(i * 37.17 + 0.7) * 8473.56
+    raw - floor(raw)
+
+define brick(edit l: Land, p: Vec3, size: Vec3, shade: Vec3, q: Quat):
+    l.blocks = append(l.blocks, Copy{at: p, turned: q, size: size, paint: shade})
+
+define bush(edit l: Land, p: Vec3, size: Vec3, shade: Vec3):
+    l.leaf = append(l.leaf, copy(p, size, shade))
+
+define cone(edit l: Land, p: Vec3, r: f32, h: f32, shade: Vec3):
+    l.cones = append(l.cones, copy(p, vec3(r,h,r), shade))
+
+define up(p: Vec3, y: f32) -> Vec3: vec3(p.x, y, p.z)
+define around(p: Vec3, i: f32, r: f32) -> Vec3:
+    dir = round_at(i)
+    add(p, point(dir.x * r, dir.y * r))
+
+define ashlar(edit l: Land, s: Spline, x: f32, y: f32, size: Vec3, shade: Vec3, angle: f32 = 0):
+    spot = spline_at(s,x)
+    turn = quat_times(facing(spot.ahead), quat_about(vec3(0,0,1),angle))
+    brick(edit l, up(spot.at,y), size, shade, turn)
+
+define limestone(i: number) -> Vec3:
+    mix(vec3(0.53,0.38,0.28),vec3(1,0.83,0.61),noise(i))
+
+# Lay staggered courses outside a semicircular void. Narrow stones fill the spandrels.
+define curtain(edit l: Land, s: Spline, gates: list of Gate, seed: number):
+    span = spline_length(s)
+    loop row in 0 until 8:
+        y = 0.16 + row * 0.32
+        edit x: f32 = 0
+        edit k = 0
+        loop:
+            if x >= span: break
+            id = seed + row*101 + k
+            edit w = min(span-x, if k is 0 and row % 2 is 1 then 0.35 else 0.61 + noise(id)*0.28)
+            edit gap = false
+            loop gate in gates:
+                r = gate.radius
+                dx = abs(x - gate.along)
+                if dx < r + 1:
+                    w = min(w,0.21)
+                    across = abs(x + w/2 - gate.along) / r
+                    if across < 1 and y < 1.17 + 1.03*sqrt(1-across*across): gap = true
+            if not gap:
+                ashlar(edit l,s,x+w/2,y,vec3(w+0.008,0.326,0.61+0.052*noise(id+6)),limestone(id))
+            x += w
+            k += 1
+    loop gate in gates:
+        r = gate.radius
+        loop sign in [-1,1]:
+            loop k in 0 until 4:
+                ashlar(edit l,s,gate.along+sign*(r+0.09),0.15+k*0.30,vec3(0.34,0.306,0.84),limestone(k+7))
+        loop i in 0 until 17:
+            angle = (i+0.5)*3.14159/17
+            wide = sqrt(r*r*sin(angle)*sin(angle)+cos(angle)*cos(angle))*0.209
+            ashlar(edit l,s,gate.along+(r+0.085)*cos(angle),1.18+1.12*sin(angle),vec3(wide,if i is 8 then 0.5 else 0.37,0.86),scale(limestone(i),1.19),atan2(r*sin(angle),cos(angle)))
+    count = max(1, floor(span/0.61))
+    loop i in 0 until count:
+        ashlar(edit l,s,(i+0.5)*span/count,2.64,vec3(span/count+0.015,0.19,0.81),scale(limestone(seed+i),0.8))
+    loop end_no in 0 until 2:
+        end = span*end_no
+        loop k in 0 until 8:
+            ashlar(edit l,s,end,0.18+k*0.36,vec3(0.89,0.365,0.93),limestone(seed+k))
+        ashlar(edit l,s,end,2.96,vec3(1.05,0.21,1.08),vec3(0.64,0.38,0.24))
+        cone(edit l,up(spline_at(s,end).at,3.05),0.78,0.76,vec3(0.55,0.15,0.072))
+
+define lane(edit l: Land, s: Spline, seed: number):
+    count = floor(spline_length(s)/0.21)+1
+    loop i in 0 until count:
+        spot = spline_at(s, i*0.21)
+        bush(edit l,up(spot.at,0.006),vec3(0.73,0.027,0.73),vec3(0.74,0.48,0.24))
+        side = cross(spot.ahead,vec3(0,1,0))
+        loop k in 0 until 3:
+            n = seed+i*17+k
+            p = add(spot.at,scale(side,(noise(n)-0.5)*1.46))
+            brick(edit l, up(p,0.04),vec3(0.12+noise(n+1)*0.22,0.047,0.11+noise(n+4)*0.11),scale(vec3(0.9,0.69,0.43),0.65+0.55*noise(n+3)),facing(spot.ahead))
+
+public define masonry(g: Garden) -> Land:
+    edit l = vacant()
+    paths = loop m in g.marks where not m.wall: curve(m)
+    loop m in g.marks:
+        s = curve(m)
+        if m.wall: curtain(edit l,s,openings(s,paths),m.seed)
+        else: lane(edit l,s,m.seed)
+    loop i in 0 until 3600:
+        p = point(noise(i*3)*26-13,noise(i*3+1)*23-12)
+        edit clear = false
+        loop path in paths:
+            if distance(p,spline_at(path,spline_near(path,p)).at) < 0.72: clear = true
+        if not clear:
+            l.blades = append(l.blades,copy(p,vec3(0.12,0.09+noise(i)*0.18,0.12),mix(vec3(0.16,0.34,0.045),vec3(0.61,0.74,0.13),noise(i+37))))
+    l
+
+define oak(edit l: Land, p: Vec3, h: f32, seed: number):
+    trunk = vec3(0.23,0.095,0.038)
+    brick(edit l,up(p,h*0.27),vec3(h*0.115,h*0.6,h*0.115),trunk,quat_none())
+    color = if seed%4 is 0 then vec3(0.96,0.46,0.065) else mix(vec3(0.095,0.29,0.05),vec3(0.53,0.68,0.085),noise(seed))
+    loop i in 0 until 11:
+        q = around(p,i*0.382, h*0.205*noise(i+seed))
+        r = h*(0.15+noise(i*11+seed)*0.12)
+        bush(edit l,up(q,h*(0.52+noise(seed*5+i)*0.38)),vec3(r,r*1.19,r),scale(color,0.68+noise(i+seed)*0.58))
+
+define turret(edit l: Land, p: Vec3):
+    wood = vec3(0.23,0.082,0.041)
+    tile = vec3(0.62,0.135,0.056)
+    loop j in 0 until 13:
+        loop i in 0 until 16:
+            a = (i + (j%2)*0.5)/16
+            at = around(p,a,1.36)
+            brick(edit l,up(at,j*0.32+0.16),vec3(0.59,0.33,0.34),limestone(13*j+i),facing(sub(around(p,a+0.25,1),p)))
+    loop i in 0 until 8:
+        a = i/8
+        q = facing(sub(around(p,a+0.25,1),p))
+        brick(edit l,up(around(p,a,1.53),3.07),vec3(0.4,0.9,0.09),wood,q)
+        brick(edit l,up(around(p,a,1.59),3.1),vec3(0.23,0.68,0.06),vec3(0.065,0.046,0.04),q)
+        brick(edit l,up(around(p,a,1.57),2.62),vec3(0.56,0.1,0.21),limestone(i),q)
+        brick(edit l,up(around(p,a,1.54),3.96),vec3(0.18,0.45,0.52),wood,q)
+    loop i in 0 until 7:
+        cone(edit l,up(p,4.1+i*0.45),2.04-i*0.265,3.52-i*0.45,scale(tile,0.8+noise(i)*0.45))
+    brick(edit l,up(p,7.69),vec3(0.07,1.5,0.07),wood,quat_none())
+    loop i in 0 until 8:
+        brick(edit l,up(add(p,point(0.07+i*0.135,sin(i)*0.08)),8.08+i*0.025),vec3(0.16,0.55-i*0.06,0.08),vec3(0.84,0.055,0.016),quat_none())
+
+public define countryside() -> Land:
+    edit l = vacant()
+    brick(edit l,vec3(0,-0.25,0),vec3(100,0.5,100),vec3(0.32,0.53,0.105),quat_none())
+    turret(edit l,point(-6.4,-3.6))
+    loop i in 0 until 68:
+        p = around(point(0,0),i*0.38197,10+noise(i)*12)
+        if p.z < 2 or abs(p.x)>10:
+            h = 3.2+noise(i+6)*5
+            bush(edit l,up(p,-1.6),vec3(4,2.6,4),vec3(0.21,0.4,0.091))
+            if i%3 is 0: oak(edit l,p,h,i)
+            else:
+                loop j in 0 until 3:
+                    cone(edit l,up(p,0.28+j*h*0.23),h*(0.29-0.046*j),h*0.55,scale(vec3(0.047,0.21,0.115),1+j*0.28))
+    oak(edit l,point(7.6,-2),5.7,8)
+    oak(edit l,point(5.7,-5.4),5.1,7)
+    oak(edit l,point(-8,0),4.6,2)
+    loop i in 0 until 205:
+        p = around(point(0,0),i*0.382,6.8+noise(i+36)*6.6)
+        r = 0.18+noise(i)*0.6
+        if abs(p.x)>4 or p.z<0:
+            bush(edit l,up(p,0.14),vec3(r,r,r),scale(vec3(0.23,0.41,0.055),0.7+noise(i+22)))
+    l
