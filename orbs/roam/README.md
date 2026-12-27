@@ -34,7 +34,7 @@ loop slot in trees.shown: draw_wood(trees.things[slot])
 | | |
 |---|---|
 | squares | `square_at` `low_of` `width_of` `name_of` `far_off` |
-| the world | `new_roam` `roam_to` `make_more` `make_in_pieces` `nothing_begun` `make_aside` `nothing_sent` `waiting` `made_at` `look_again` |
+| the world | `new_roam` `roam_to` `make_more` `make_in_pieces` `nothing_begun` `make_aside` `nothing_sent` `waiting` `made_at` `look_again` `is_new_in` |
 | far from the middle | `home_near` `moved` |
 
 ## What to look out for
