@@ -350,9 +350,10 @@ public define day(hour: f32) -> Daylight:
 # `sun_right` is right for the sun. It sees the land in rings: the first is `near_wide` metres across and
 # each of the others `ring_grows` times the one before, `shade_size` pixels each, and where their middles
 # are lies in `near_at` and `far_at` (`ring_mark`). A record in a list has room for 256 bytes, and this is 256.
+# `looks_at` is where the eye looks, along the sun in steps of two centimetres, sixteen bits each way.
 # `cloud_wide` is how many metres of land the shadows of clouds are known for, 0 without any.
 # `mist` is how far mist is counted, 0 when there is none and below 0 when blocks are drawn.
-public type Air: seen: Mat4, eye: Vec3, time: f32, ahead: Vec3, far: f32, sun: Vec3, near_wide: f32, sunlight: Vec3, ring_grows: f32, above: Vec3, fog: f32, horizon: Vec3, clouds: f32, below: Vec3, stars: f32, sun_right: Vec3, shade_size: f32, away: Vec3, sun_from: f32, near_at: Vec2, far_at: Vec2, lens: Vec2, bright: f32, haze: f32, mist: f32, lean: f32, cloud_wide: f32
+public type Air: seen: Mat4, eye: Vec3, time: f32, ahead: Vec3, far: f32, sun: Vec3, near_wide: f32, sunlight: Vec3, ring_grows: f32, above: Vec3, fog: f32, horizon: Vec3, clouds: f32, below: Vec3, stars: f32, sun_right: Vec3, shade_size: f32, away: Vec3, sun_from: f32, near_at: Vec2, far_at: Vec2, lens: Vec2, bright: f32, haze: f32, mist: f32, lean: f32, cloud_wide: f32, looks_at: u32
 
 # What a pixel is given: where in the picture, where in the world, which way it faces, its
 # colour as light, its place in a picture laid on it, its place in the thing itself in
@@ -610,17 +611,33 @@ define in_shade(p: Vec3, f: Vec3, mark: f32, wide: f32, air: Air) -> Vec3:
     on = in_ring(add(p, scale(f, texel * 1.6)), mark, wide)
     vec3(on.x, on.y, (air.sun_from - p.z - f.z * texel * 1.6 - 0.02 - texel * 2) / sun_deep)
 
-# The first ring that holds a place, 0 to 3, and towards its edge on to the next.
+# The first ring that holds a place, 0 to 3, and towards its edge on to the next. A ring moves along in steps, so the
+# change to the next goes by how far off a place is from what the eye looks at, which moves evenly: or whole pieces of
+# ground would get other shadows at once as one walks. The edge of the ring counts only when it has come behind.
 define finest_ring(p: Vec3, f: Vec3, air: Air) -> f32:
+    aside = round_off(p.x - (air.looks_at & 65535) as f32 * look_step)
+    up = round_off(p.y - (air.looks_at >> 16) as f32 * look_step)
+    away = max(abs(aside), abs(up)) * 2
     edit wide = air.near_wide
     loop i in 0 until rings:
         mark = ring_mark(air, i)
         if mark < 0: return i
         at = in_shade(p, f, mark, wide, air)
         out = max(abs(at.x), abs(at.y))
-        if out < 0.98: return i + soft_step(0.86, 0.98, out)
+        if out < 0.98: return i + max(soft_step(0.86, 0.98, out), soft_step(0.58, 0.8, away / wide))
         wide = wide * air.ring_grows
     rings
+
+look_step = 0.02
+# How far it is until it begins again.
+look_round = 1310.72
+
+define round_off(x: f32) -> f32: x - floor(x / look_round + 0.5) * look_round
+
+define looks_at_of(x: f32, y: f32) -> u32:
+    a = to_whole(floor(x / look_step + 0.5)) % 65536
+    b = to_whole(floor(y / look_step + 0.5)) % 65536
+    ((a + 65536) % 65536 + (b + 65536) % 65536 * 65536) as u32
 
 # The sun is no point: the farther a shadow falls, the wider its edge. How far off that which shades is
 # is asked in a ring two larger than `level`, and the answer is the ring whose pixels are as wide as the edge. So it is
@@ -3447,7 +3464,8 @@ define rings_for(v: View, alone: truth = false) -> Rings:
     near = max(floor((if alone then min(close * 2.5, wide) else close) * 4) / 4, 0.25)
     if alone: return Rings{near: near, grows: 1, count: 1}
     count = if wide > near * 9 then 4 else if wide > near * 3 then 3 else 2
-    Rings{near: near, grows: ceil(pow(wide / near, 1 / (count - 1)) * 16) / 16, count: count}
+    # One more goes on beyond them while there is room for it, or all is lit from there on.
+    Rings{near: near, grows: ceil(pow(wide / near, 1 / (count - 1)) * 16) / 16, count: min(count + 1, rings)}
 
 define wide_of(g: Rings, i: number) -> f32:
     edit wide = g.near
@@ -3469,7 +3487,7 @@ define air_of(v: View, alone: truth = false) -> Air:
         above: l.above, fog: l.fog, horizon: l.horizon, clouds: l.clouds, below: l.below, stars: l.stars,
         sun_right: right, shade_size: ring_pixels, away: l.away, sun_from: floor(dot(at, l.sun) / 32 + 0.5) * 32 + sun_deep / 2,
         near_at: vec2(-1, -1), far_at: vec2(-1, -1),
-        lens: lens_of(v), bright: l.bright, haze: l.haze, mist: 0, lean: v.eye.lean, cloud_wide: 0}
+        lens: lens_of(v), bright: l.bright, haze: l.haze, mist: 0, lean: v.eye.lean, cloud_wide: 0, looks_at: looks_at_of(dot(at, right), dot(at, cross(l.sun, right)))}
 
 define give_by_name(l: Look, there: table of Given) -> list of Given:
     loop input in l.inputs:
@@ -5265,6 +5283,26 @@ define test_the_rings_reach_as_far_as_they_are_asked_to():
     far = wide_of(g, 3)
     require far >= v.light.reach * 2 and far < v.light.reach * 2.5
     require wide_of(Rings{near: 2, grows: 3, count: 4}, 2) is 18
+
+define test_shadows_go_on_beyond_what_is_asked_for():
+    v = View{..morning(), eye: eye_at(vec3(0, 2, 0), vec3(0, 1.9, -1)), light: Daylight{..day(9), reach: 26}}
+    g = rings_for(v)
+    require g.count is 4 and wide_of(g, 2) >= 52 and wide_of(g, 3) >= 90
+
+# As one walks each place goes over to the next ring a little at a time, also when a ring takes a step.
+define test_no_place_leaps_to_another_ring():
+    edit was: list of f32 = []
+    loop n in 0 until 200:
+        v = View{..morning(), eye: eye_at(vec3(n * 0.05, 1.7, 0), vec3(n * 0.05 + 1, 1.6, 0))}
+        g = rings_for(v)
+        base = air_of(v)
+        up = cross(base.sun, base.sun_right)
+        marks = loop i in 0 until 4: collect if i < g.count then mark_of(ring_step(dot(v.eye.at, base.sun_right), wide_of(g, i)), ring_step(dot(v.eye.at, up), wide_of(g, i))) else -1
+        air = Air{..base, near_at: vec2(marks[0], marks[1]), far_at: vec2(marks[2], marks[3]), shade_size: 1024}
+        now = loop k in 0 until 40: collect finest_ring(along_the_sun(vec3(k - 15, 0, 3), air), along_the_sun(vec3(0, 1, 0), air), air)
+        if n > 0:
+            loop k, x in now: require abs(x - was[k]) < 0.12
+        was = now
 
 define test_a_sun_that_goes_slowly_takes_steps():
     v = View{..morning(), step: 0.016}
