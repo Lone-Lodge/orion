@@ -40,8 +40,50 @@ static inline int pixels_bytes(i64 format) { return format < PIXELS_BC7 ? 4 : 16
  * something given back is never that of another. A row that has had as many as there is room to
  * count is not used again. */
 #define ROW_BITS 24
-#define ROW_TURNS ((1LL << 19) - 1)
-#define ROW(id) ((id) > 0 ? (id) & ((1LL << ROW_BITS) - 1) : (id))
+#define ROW_TURNS ((1LL << 18) - 1)
+/* What a helper made (orbs/soon) has a number before it lies on the card, and is found by it when it does. */
+#define MADE_ASIDE (1LL << 42)
+typedef struct { i64 number, real; } made_aside;
+static made_aside *asides;
+static i64 asides_room, asides_used;
+/* Where `number` lies, or the free place for it. */
+static inline made_aside *aside_place(i64 number) {
+    i64 at = (i64)((unsigned long long)number * 0x9E3779B97F4A7C15ULL >> 20) & (asides_room - 1);
+    while (asides[at].number && asides[at].number != number) at = (at + 1) & (asides_room - 1);
+    return &asides[at];
+}
+static inline i64 row_real(i64 id) { return id < MADE_ASIDE ? id : asides_room ? aside_place(id)->real : 0; }
+static inline void aside_is(i64 number, i64 real) {
+    if (asides_used * 2 >= asides_room) {
+        made_aside *old = asides;
+        i64 room = asides_room;
+        asides_room = room ? room * 2 : 64;
+        asides = calloc((size_t)asides_room, sizeof *asides);
+        if (!asides) abort();
+        for (i64 i = 0; i < room; i++) if (old[i].number) *aside_place(old[i].number) = old[i];
+        free(old);
+    }
+    made_aside *place = aside_place(number);
+    if (!place->number) asides_used++;
+    *place = (made_aside){number, real};
+}
+/* The card's own number for `id`, which nothing is found by any longer. */
+static inline i64 aside_gone(i64 id) {
+    if (id < MADE_ASIDE || !asides_room) return id < MADE_ASIDE ? id : 0;
+    made_aside *place = aside_place(id);
+    i64 real = place->real, at = place - asides;
+    if (!place->number) return 0;
+    *place = (made_aside){0, 0};
+    asides_used--;
+    /* Those after it may have been put there because its place was taken. */
+    for (at = (at + 1) & (asides_room - 1); asides[at].number; at = (at + 1) & (asides_room - 1)) {
+        made_aside one = asides[at];
+        asides[at] = (made_aside){0, 0};
+        *aside_place(one.number) = one;
+    }
+    return real;
+}
+#define ROW(id) ((id) > 0 ? row_real(id) & ((1LL << ROW_BITS) - 1) : (id))
 typedef struct { i64 turn, changes; } card_row;
 static inline card_row *row_at(i64 row) {
     static card_row *rows;
@@ -59,12 +101,12 @@ static inline card_row *row_at(i64 row) {
 static i64 rows_used; /* how many have something in them */
 static inline i64 row_number(i64 row) { return row_at(row)->turn << ROW_BITS | row; }
 static inline i64 row_begin(i64 row) { return rows_used++, row_number(row); }
-static inline int row_is(i64 id) { return id > 0 && row_number(ROW(id)) == id; }
+static inline int row_is(i64 id) { return id > 0 && row_real(id) > 0 && row_number(ROW(id)) == row_real(id); }
 /* What `id` was is given back. Whether the row may be used again. */
 static inline int row_done(i64 id) { return rows_used--, ++row_at(ROW(id))->turn < ROW_TURNS; }
 
 /* How many times what the card keeps under each number was written, and `more` to that. */
-static inline i64 changes_of(i64 id, i64 more) { return id < 1 ? 0 : (row_at(ROW(id))->changes += more); }
+static inline i64 changes_of(i64 id, i64 more) { return id < 1 || !ROW(id) ? 0 : (row_at(ROW(id))->changes += more); }
 
 /* A value that stands for what the card keeps, and what none stands for any longer (orion_heap.c). */
 extern void *orion_stand_for(i64 what, i64 on);

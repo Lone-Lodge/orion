@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws`, `aside` and `soon`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -29,7 +29,7 @@ face 100 face: lived
 water 100 water: drawn
 patchwork 100 patchwork: drawn
 turf 100 turf: grown
-tree 100 tree: grown
+flora 100 flora: grown
 scenery 200 scenery: shown
 heaven 100 heaven: shown
 marks 100 marks: drawn
@@ -45,7 +45,7 @@ vista 200 vista: seen
 mini 100 mini: painted
 inspect 100 inspect: drawn
 editor 100 editor: drawn"
-ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window aside refused"
+ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window aside soon refused"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
@@ -128,6 +128,12 @@ else
     fi
 fi
 
+if ! asked soon || grep -q SKIP "$work/card.txt" || { [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; }; then :
+else
+    limit 60 "$work/soon" > "$work/soon.txt" 2>&1
+    judge soon "$work/soon.txt" "soon: came"
+fi
+
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
     for name in $ALL; do
@@ -147,6 +153,7 @@ else
         ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || judge "page, $name" "$work/$name.page.txt" "$last"
     done <<< "$DRAWN"
     ! asked aside || judge "page, aside" "$work/aside.page.txt" "aside: brought"
+    ! asked soon || judge "page, soon" "$work/soon.page.txt" "soon: came"
     if asked window; then
         judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
         fingers="finger_down 1, mouse_down mouse_left, finger_down 2, finger_move 2, finger_up 1, mouse_up mouse_left, finger_up 2"
