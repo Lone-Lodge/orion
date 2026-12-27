@@ -178,18 +178,52 @@ define wide(byte: u8) -> number: to_whole(byte as number)
 # A picture row by row from the top, each pixel as 0xAABBGGRR, as `picture` in `gpu` takes it.
 public type Image: width: number, height: number, pixels: list of u32
 
+# Check the complete chunk framing before trusting any dimensions or payload.
+# The CRC covers the chunk type and body, including IHDR and IEND.
+define png_framing(bytes: text) -> text:
+    size = bytes_count(bytes)
+    if size < 33 or text_of(bytes_part(bytes, 0, 8)) is not text_of([137, 80, 78, 71, 13, 10, 26, 10]):
+        return "this is not a .png file"
+    if word_at(bytes, 8) is not 13 or word_at(bytes, 12) is not 1229472850:
+        return "this .png file has no valid IHDR at byte 8"
+    edit at = 8
+    edit data = false
+    loop:
+        if at + 12 > size: return "this .png file is cut short at byte {at}"
+        count = word_at(bytes, at)
+        if count > size - at - 12: return "this .png chunk is cut short at byte {at}"
+        name = word_at(bytes, at + 4)
+        body_end = at + 8 + count
+        chunk_bytes = text_of(bytes_part(bytes, at + 4, body_end))
+        if crc_of(chunk_bytes) is not word_at(bytes, body_end):
+            return "this .png chunk has a wrong CRC at byte {at}"
+        if byte_at(bytes, at + 4) & 32 is 0 and not has([1229472850, 1347179589, 1229209940, 1229278788], name):
+            return "this .png has an unknown critical chunk at byte {at}"
+        if name is 1229472850 and at is not 8: return "this .png repeats IHDR at byte {at}"
+        if name is 1229209940: data = true
+        if name is 1229278788:
+            if count is not 0 or not data or body_end + 4 is not size: return "this .png has an invalid IEND at byte {at}"
+            return ""
+        at = body_end + 4
+    ""
+
 # The picture in the bytes of a .png file, of any kind but the interlaced.
 public define read_png(bytes: text) -> result Image:
     example err_msg(read_png("GIF89a")) is "this is not a .png file"
     measure "read a .png":
+        framing = png_framing(bytes)
+        if framing is not "": return error(framing)
         size = bytes_count(bytes)
-        if size < 33 or byte_at(bytes, 0) is not 137 or word_at(bytes, 12) is not 1229472850: return error("this is not a .png file")
         width = word_at(bytes, 16)
         height = word_at(bytes, 20)
         deep = byte_at(bytes, 24)
         kind = byte_at(bytes, 25)
         if width < 1 or height < 1 or width > 32768 or height > 32768: return error("this .png file is {width} by {height} pixels, which is not read")
         if not has([1, 2, 4, 8, 16], deep) or not has([0, 2, 3, 4, 6], kind): return error("this .png file has colours of a kind there is not")
+        valid_depth = if kind is 0 then has([1, 2, 4, 8, 16], deep) else if kind is 3 then has([1, 2, 4, 8], deep) else has([8, 16], deep)
+        if not valid_depth: return error("this .png has an invalid colour depth at byte 24")
+        if byte_at(bytes, 26) is not 0 or byte_at(bytes, 27) is not 0: return error("this .png has an unknown compression or filter method at byte 26")
+        if width * height > 16777216: return error("this .png has too many pixels at byte 16")
         if byte_at(bytes, 28) is not 0: return error("this .png file is interlaced: save it without that")
         # Colours by number, each see-through or not, and the one colour that stands for nothing.
         edit colours: list of u32 = []
@@ -209,6 +243,9 @@ public define read_png(bytes: text) -> result Image:
                     loop i in 0 until min(long, length(colours)): colours[i] = colours[i] & 16777215 | byte_at(bytes, from + i) << 24
                 else if kind is 0 and long >= 2:
                     clear = byte_at(bytes, from) << 8 | byte_at(bytes, from + 1)
+                else if kind is 2 and long is 6:
+                    clear = 0
+                    loop i in 0 until 6: clear = clear << 8 | byte_at(bytes, from + i)
             else if name is 1229209940:
                 loop i in from until from + long: packed = append(packed, byte_at(bytes, i))
             else if name is 1229278788:
@@ -216,10 +253,29 @@ public define read_png(bytes: text) -> result Image:
             at = from + long + 4
         bits = deep * (if kind is 2 then 3 else if kind is 4 then 2 else if kind is 6 then 4 else 1)
         row = (width * bits + 7) // 8
-        edit raw = undeflated(packed, 2, (row + 1) * height)
-        if length(raw) < (row + 1) * height: return error("this .png file is broken")
+        inflated = inflate_png(packed, 2, (row + 1) * height)
+        if not inflated.whole or (inflated.used + 7) // 8 is not length(packed) - 4: return error("this .png has an incomplete deflate stream")
+        edit raw = inflated.bytes
+        if length(raw) is not (row + 1) * height: return error("this .png file has broken image data")
+        if length(packed) < 6: return error("this .png has a short zlib stream")
+        cm = wide(packed[0])
+        fl = wide(packed[1])
+        if cm & 15 is not 8 or cm >> 4 > 7 or (cm * 256 + fl) % 31 is not 0 or fl & 32 is not 0:
+            return error("this .png has an invalid zlib header")
+        edit a = 1
+        edit b = 0
+        loop v in raw:
+            a = (a + wide(v)) % 65521
+            b = (b + a) % 65521
+        end = length(packed) - 4
+        checksum = wide(packed[end]) << 24 | wide(packed[end + 1]) << 16 | wide(packed[end + 2]) << 8 | wide(packed[end + 3])
+        if checksum is not b * 65536 + a: return error("this .png has a wrong zlib checksum")
+        loop y in 0 until height:
+            if wide(raw[y * (row + 1)]) > 4: return error("this .png has an invalid row filter at row {y}")
         straighten(edit raw, row, height, max(bits // 8, 1))
-        ok(Image{width: width, height: height, pixels: pixels_in(raw, width, height, row, deep, kind, colours, clear)})
+        pixels = pixels_in(raw, width, height, row, deep, kind, colours, clear)
+        if length(pixels) is not width * height: return error("this .png refers to a colour outside its palette")
+        ok(Image{width: width, height: height, pixels: pixels})
 
 define word_at(bytes: text, at: number) -> number:
     byte_at(bytes, at) << 24 | byte_at(bytes, at + 1) << 16 | byte_at(bytes, at + 2) << 8 | byte_at(bytes, at + 3)
@@ -254,7 +310,14 @@ define pixels_in(raw: list of u8, width: number, height: number, row: number, de
         loop x in 0 until width:
             if kind is 2 or kind is 6:
                 at = start + x * step * (if kind is 2 then 3 else 4)
-                full = if kind is 2 then 255 else wide(raw[at + step * 3])
+                edit full = if kind is 2 then 255 else wide(raw[at + step * 3])
+                if kind is 2 and clear >= 0:
+                    edit sample = 0
+                    loop channel in 0 until 3:
+                        pos = at + channel * step
+                        part = if step is 2 then wide(raw[pos]) * 256 + wide(raw[pos + 1]) else wide(raw[pos])
+                        sample = sample << 16 | part
+                    if sample is clear: full = 0
                 out = append(out, wide(raw[at]) | wide(raw[at + step]) << 8 | wide(raw[at + step * 2]) << 16 | full << 24)
             else if kind is 4:
                 at = start + x * step * 2
@@ -262,7 +325,8 @@ define pixels_in(raw: list of u8, width: number, height: number, row: number, de
             else:
                 v = if deep >= 8 then wide(raw[start + x * step]) else wide(raw[start + x * deep // 8]) >> 8 - deep - x * deep % 8 & many
                 if kind is 3:
-                    out = append(out, get_or(colours, v, 4278190080))
+                    if v >= length(colours): return []
+                    out = append(out, colours[v])
                 else:
                     whole = if deep is 16 then v << 8 | wide(raw[start + x * 2 + 1]) else v
                     out = append(out, v * 255 // many * 65793 | (if whole is clear then 0 else 4278190080))
@@ -273,12 +337,18 @@ define pixels_in(raw: list of u8, width: number, height: number, row: number, de
 type PngWays: ways: list of u32, most_bits: number
 
 define ways_of(sizes: list of number) -> PngWays:
-    edit counts = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    loop n in sizes: counts[n] = counts[n] + 1
+    edit counts: list of number = loop _i in 0 until 16: collect 0
+    loop n in sizes:
+        if n < 0 or n > 15: return PngWays{ways: [0], most_bits: 0}
+        counts[n] = counts[n] + 1
+    edit room = 1
+    loop n in 1 until 16:
+        room = room * 2 - counts[n]
+        if room < 0: return PngWays{ways: [0], most_bits: 0}
     edit most_bits = 1
     loop n in 1 until 16:
         if counts[n] > 0: most_bits = n
-    edit next = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    edit next: list of number = loop _i in 0 until 16: collect 0
     loop n in 2 until 16: next[n] = next[n - 1] + counts[n - 1] << 1
     edit ways: list of u32 = []
     loop _i in 0 until 1 << most_bits: ways = append(ways, 0)
@@ -324,9 +394,15 @@ define wide_word(x: u32) -> number: to_whole(x as number)
 # What DEFLATE made small, from byte `from` on and at most `most` bytes of it. Where the
 # bytes make no sense it ends.
 public define undeflated(packed: list of u8, from: number, most: number) -> list of u8:
+    inflate_png(packed, from, most).bytes
+
+type PngInflated: bytes: list of u8, whole: truth, used: number
+
+define inflate_png(packed: list of u8, from: number, most: number) -> PngInflated:
     example undeflated([], 0, 10) is []
     edit out: list of u8 = []
     edit r = PngSource{at: from, loose: 0, loose_count: 0}
+    edit whole = false
     loop:
         is_last = take_bits(edit r, packed, 1) is 1
         kind = take_bits(edit r, packed, 2)
@@ -334,7 +410,8 @@ public define undeflated(packed: list of u8, from: number, most: number) -> list
         if kind is 0:
             _ = take_bits(edit r, packed, r.loose_count % 8)
             count = take_bits(edit r, packed, 16)
-            _ = take_bits(edit r, packed, 16)
+            inverse = take_bits(edit r, packed, 16)
+            if inverse is not (count ^ 65535) or count > most - length(out): break
             loop _i in 0 until count:
                 if length(out) >= most: break
                 out = append(out, take_bits(edit r, packed, 8))
@@ -349,8 +426,10 @@ public define undeflated(packed: list of u8, from: number, most: number) -> list
             words = ways_of(part(sizes, 0, letters))
             steps = ways_of(part(sizes, letters, length(sizes)))
             if not unpack_block(edit out, edit r, packed, words, steps, most): break
-        if is_last or length(out) >= most: break
-    out
+        if is_last:
+            whole = true
+            break
+    PngInflated{bytes: out, whole: whole, used: r.at * 8 - r.loose_count}
 
 define fixed_sizes() -> list of number:
     loop i in 0 until 320: collect if i < 144 then 8 else if i < 256 then 9 else if i < 280 then 7 else if i < 288 then 8 else 5
@@ -370,6 +449,7 @@ define take_sizes(edit r: PngSource, packed: list of u8, count: number) -> list 
         if letter < 16:
             out = append(out, letter)
         else:
+            if letter is 16 and length(out) is 0: return []
             again = if letter is 16 then get_or(out, length(out) - 1, 0) else 0
             times = if letter is 16 then 3 + take_bits(edit r, packed, 2) else if letter is 17 then 3 + take_bits(edit r, packed, 3) else 11 + take_bits(edit r, packed, 7)
             loop _i in 0 until times: out = append(out, again)
@@ -420,7 +500,7 @@ define unpack_block(edit out: list of u8, edit r: PngSource, packed: list of u8,
             loose = loose >> more
             count -= extra + (way & 15) + more
             from = length(out) - back
-            if from < 0 or length(out) + long > most + 258: break
+            if from < 0 or length(out) + long > most: break
             loop i in 0 until long: out = append(out, out[from + i])
     r.at = at
     r.loose = loose
@@ -466,4 +546,45 @@ define test_a_picture_comes_back():
             require image.width is 40 and image.height is 30 and image.pixels is pixels
         error(_why) then:
             require false
-    require err_msg(read_png(text_of(part(bytes_of(bytes), 0, bytes_count(bytes) // 2)))) is "this .png file is broken"
+    require err_msg(read_png(text_of(part(bytes_of(bytes), 0, bytes_count(bytes) // 2)))) is "this .png chunk is cut short at byte 33"
+
+define test_png_chunks_are_checked():
+    image = png_of(1, 1, [255])
+    edit changed = bytes_of(image)
+    changed[29] = (changed[29] + 1) % 256
+    choose read_png(text_of(changed)):
+        ok(_image) then
+            require false
+        error(why) then
+            require contains(why, "CRC at byte 8")
+    choose read_png(text_of(bytes_part(image, 0, bytes_count(image) - 1))):
+        ok(_image) then
+            require false
+        error(why) then
+            require contains(why, "byte")
+
+define test_png_colour_depth_is_checked():
+    image = png_of(1, 1, [255])
+    edit bytes = bytes_of(image)
+    bytes[24] = 1
+    crc = four(crc_of(text_of(bytes_part(text_of(bytes), 12, 29))))
+    loop i in 0 until 4: bytes[29 + i] = byte_at(crc, i)
+    choose read_png(text_of(bytes)):
+        ok(_image) then
+            require false
+        error(why) then
+            require contains(why, "colour depth at byte 24")
+
+define test_invalid_huffman_lengths_are_refused():
+    require length(ways_of([15]).ways) is 32768
+    require ways_of([1, 1, 1]).most_bits is 0
+    require ways_of([16]).most_bits is 0
+
+define test_rgb_transparency_is_preserved():
+    header = four(1) + four(1) + text_of([8, 2, 0, 0, 0])
+    image = text_of([137, 80, 78, 71, 13, 10, 26, 10]) + chunk("IHDR", header) + chunk("tRNS", text_of([0, 255, 0, 0, 0, 0])) + chunk("IDAT", zlib_of([0, 255, 0, 0])) + chunk("IEND", "")
+    choose read_png(image):
+        ok(p) then
+            require p.pixels is [255]
+        error(_why) then
+            require false

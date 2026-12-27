@@ -3,6 +3,31 @@
 Menus, buttons and what stands on the screen in a game: for mouse, finger, keys and pads,
 in a window and in a page.
 
+## Try it without a window
+
+Save this as `check.or` and run `orbit run check.or`.
+
+```orion
+use ui
+use window
+
+type Wish: play, quit
+
+define main() -> number:
+    edit u = new_ui()
+    s = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    view: Part<Wish> = menu([button("Play", play), button("Quit", quit)])
+    enter = Event{what: "key_down", key: "enter", x: 0, y: 0}
+    hits = ask(edit u, screen_after(s, [Event{..enter, key: "down"}, enter]), view)
+    require length(hits) is 1 and hits[0].what is play
+    0
+```
+
+Use `screen_after` from `window` to feed events without opening a window. With no focus, the first arrow or Enter selects a control. The next Enter activates it. A button
+returns its wish in `did.what`. Use `cut_short(u)` after `ask` to check the layout.
+
+## In a game
+
 ```orion
 type Wish: play, volume, name, quit
 
