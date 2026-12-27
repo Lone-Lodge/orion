@@ -17,7 +17,7 @@ use detail
 use gpu
 use math
 use option (unwrap_or)
-use render (Air, Copies, Copy, Cutout, Lamp, Material, Model, Skin, Surface, copies, fine_model, finished, in_mist, in_steps, leafy, lit_leaf, noise, model, own_form, stand_cut)
+use render (Air, Copies, Copy, Cutout, Lamp, Material, Model, Skin, Surface, copies, fine_and_coarse, finished, in_mist, in_steps, leafy, lit_leaf, noise, model, own_form, stand_cut)
 use scene
 use shader
 use shape
@@ -112,7 +112,7 @@ public define cactus() -> Plant:
 public type Bud: many: number, from: f32, until: f32, sits: Sits, open: f32, closes: f32, long: f32, grows: list of f32, varied: f32, thick: f32, tip: f32, crooked: f32, sinks: f32, shapes: number, apart: f32, blunt: truth, ribs: number, is_leaf: truth, leaf: Outline, wide: f32, folded: f32, leaf_kind: number, paint: f32, under: list of number
 
 # The colours of one kind of leaf, as the screen has them. `falls` and `ages` are 1 or 0.
-public type Tinted: hue: Vec3, falls: f32, autumn: Vec3, ages: f32, glow: f32
+public type Tinted: hue: Vec3, falls: f32, autumn: Vec3, ages: f32, glow: f32, form: f32, wide: f32, long: f32
 
 # A grown plant: stems, some shapes of what grows on them, and `limbs`, where each of those holds
 # on. The stems are there as they are, then with fewer sides, then with still fewer.
@@ -243,7 +243,7 @@ define half_at(o: Outline, part: f32) -> f32:
     choose o:
         oval then sin(3.1415927 * pow(part, 0.85))
         pointed then sin(3.1415927 * pow(part, 0.6))
-        lobed then sin(3.1415927 * pow(part, 1.15)) * (0.8 + 0.28 * cos(part * 25.13))
+        lobed then 1
         heart then pow(sin(3.1415927 * pow(part, 0.42)), 0.75)
         petal then sin(3.1415927 * pow(part, 1.7) * 0.93)
         blade then min(part * 6, 1) * (1 - part * part * part)
@@ -251,15 +251,14 @@ define half_at(o: Outline, part: f32) -> f32:
         star then 1
         berry then 1
 
-# A small leaf is seen from farther away, and needs fewer corners.
-define rows_for(long: f32) -> number: if long > 0.12 then 4 else 3
-
 # A leaf that lies along x from 0 to 1, with its middle in z = 0 and its upper side up. `side` of a corner is
 # how far it is to the side, as large as half its width.
 type Cut: at: Vec2, down: f32
 
-define cut_of(o: Outline, rows: number) -> list of Cut:
+define cut_of(o: Outline) -> list of Cut:
     choose o:
+        # Round lobes with bays between them, larger towards the tip.
+        lobed then [Cut{at: vec2(0.1, 0.16), down: 0}, Cut{at: vec2(0.27, 0.62), down: 0}, Cut{at: vec2(0.36, 0.32), down: 0}, Cut{at: vec2(0.52, 0.95), down: 0}, Cut{at: vec2(0.6, 0.45), down: 0}, Cut{at: vec2(0.77, 0.86), down: 0}, Cut{at: vec2(0.92, 0.42), down: 0}]
         # Five points round where the stalk ends, with bays between them.
         star then loop i in 0 to 10:
             turned = (i - 5) / 5 * 2.3
@@ -267,17 +266,28 @@ define cut_of(o: Outline, rows: number) -> list of Cut:
             collect Cut{at: vec2(0.36 + cos(turned) * far, sin(turned) * far * 1.25), down: far * far}
         _ then:
             edit out: list of Cut = []
-            n = if o is lobed then rows + 3 else rows
-            loop i in 1 until n: out = append(out, Cut{at: vec2(i / n, half_at(o, i / n)), down: 0})
+            loop i in 1 until 4: out = append(out, Cut{at: vec2(i / 4, half_at(o, i / 4)), down: 0})
             out
 
-# `on.x` is the kind of leaf and a chance of its own, and `on.y` how far out in the plant it is.
+# Three numbers in one, for a corner has no room for more: how far out in the plant a leaf is, how far along the leaf the
+# corner is, and how far to the side, from -1 to 1.
+define packed(out_there: f32, x: f32, z: f32) -> f32:
+    example packed(1, 1, 1) is 262143
+    (round(clamp(out_there, 0, 1) * 63) * 64 + round(clamp(x, 0, 1) * 63)) * 64 + round(clamp(z * 0.5 + 0.5, 0, 1) * 63)
+
+define unpacked(kept: f32) -> Vec3:
+    example abs(unpacked(packed(1, 0, -1)).z + 1) < 0.01
+    rest = kept - floor(kept / 4096) * 4096
+    vec3(floor(kept / 4096) / 63, floor(rest / 64) / 63, (rest - floor(rest / 64) * 64) / 31.5 - 1)
+
+# `on.x` is the kind of leaf and a chance of its own, and `on.y` how far out in the plant it is and where on the leaf.
 define add_leaf(edit m: Mesh, it: Leaf, bud: Bud, crown: Vec3, much: f32, out_there: f32):
     side = norm(cross(it.way, it.up))
     over = cross(side, it.way)
     long = bud.long * it.size
     own = bud.leaf_kind + 0.02 + it.own * 0.94
     first = length(m.corners)
+    on_leaf = (x: f32, z: f32) -> Vec2: vec2(own, packed(out_there, x, z))
     # It lights up as the crown does, and not each leaf by itself.
     facing = norm(add(scale(over, 1 - much), scale(crown, much * 1.6)))
     if bud.leaf is berry:
@@ -287,7 +297,7 @@ define add_leaf(edit m: Mesh, it: Leaf, bud: Bud, crown: Vec3, much: f32, out_th
             loop k in 0 until 6:
                 r = round_at(k / 6)
                 out = add(scale(it.way, 0 - cos(down)), scale(add(scale(side, r.x), scale(over, r.y)), sin(down)))
-                m.corners = append(m.corners, Corner{at: add(it.at, scale(add(it.way, out), long / 2)), facing: out, on: vec2(own, out_there)})
+                m.corners = append(m.corners, Corner{at: add(it.at, scale(add(it.way, out), long / 2)), facing: out, on: on_leaf(0.5, 0)})
         loop i in 0 until 4:
             loop k in 0 until 6:
                 a = first + i * 6 + k
@@ -297,26 +307,28 @@ define add_leaf(edit m: Mesh, it: Leaf, bud: Bud, crown: Vec3, much: f32, out_th
         return
     half = long * bud.wide / 2
     lift = half * bud.folded
+    # No two are bent alike.
+    bends = bud.sinks + (it.own * 5 - floor(it.own * 5) - 0.35) * 0.55 * (if bud.leaf is needle then 0 else 1)
     # A place on the leaf: along it, to the side of it, and bent down towards its tip.
-    on_it = (x: f32, z: f32) -> Vec3: add(add(add(it.at, scale(it.way, x * long * (1 - 0.12 * bud.sinks * x))), scale(side, z * half)), add(scale(over, abs(z) * lift), vec3(0, 0 - bud.sinks * x * x * long * 0.7, 0)))
+    on_it = (x: f32, z: f32) -> Vec3: add(add(add(it.at, scale(it.way, x * long * (1 - 0.12 * bends * x))), scale(side, z * half)), add(scale(over, abs(z) * lift), vec3(0, 0 - bends * x * x * long * 0.7, 0)))
     leans = (z: f32) -> Vec3: norm(add(facing, scale(side, z * -0.45 * (0.3 + bud.folded))))
     if bud.leaf is needle:
-        m.corners = append(m.corners, Corner{at: on_it(0, -1), facing: facing, on: vec2(own, out_there)})
-        m.corners = append(m.corners, Corner{at: on_it(0, 1), facing: facing, on: vec2(own, out_there)})
-        m.corners = append(m.corners, Corner{at: on_it(1, 0), facing: facing, on: vec2(own, out_there)})
+        m.corners = append(m.corners, Corner{at: on_it(0, -1), facing: facing, on: on_leaf(0, -1)})
+        m.corners = append(m.corners, Corner{at: on_it(0, 1), facing: facing, on: on_leaf(0, 1)})
+        m.corners = append(m.corners, Corner{at: on_it(1, 0), facing: facing, on: on_leaf(1, 0)})
         m.faces = append(m.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32})
         return
-    cuts = cut_of(bud.leaf, rows_for(bud.long))
+    cuts = cut_of(bud.leaf)
     if bud.leaf is star:
-        m.corners = append(m.corners, Corner{at: on_it(0.36, 0), facing: facing, on: vec2(own, out_there)})
-        loop c in cuts: m.corners = append(m.corners, Corner{at: on_it(c.at.x, c.at.y), facing: leans(c.at.y), on: vec2(own, out_there)})
+        m.corners = append(m.corners, Corner{at: on_it(0.36, 0), facing: facing, on: on_leaf(0.36, 0)})
+        loop c in cuts: m.corners = append(m.corners, Corner{at: on_it(c.at.x, c.at.y), facing: leans(c.at.y), on: on_leaf(c.at.x, c.at.y)})
         loop i in 1 until length(cuts): m.faces = append(m.faces, Face{a: first as u32, b: (first + i) as u32, c: (first + i + 1) as u32})
         return
     # The stalk, rows of left, middle and right, and the tip.
-    m.corners = append(m.corners, Corner{at: it.at, facing: facing, on: vec2(own, out_there)})
+    m.corners = append(m.corners, Corner{at: it.at, facing: facing, on: on_leaf(0, 0)})
     loop c in cuts:
-        loop z in [c.at.y, 0, 0 - c.at.y]: m.corners = append(m.corners, Corner{at: on_it(c.at.x, z), facing: leans(z), on: vec2(own, out_there)})
-    m.corners = append(m.corners, Corner{at: on_it(1, 0), facing: facing, on: vec2(own, out_there)})
+        loop z in [c.at.y, 0, 0 - c.at.y]: m.corners = append(m.corners, Corner{at: on_it(c.at.x, z), facing: leans(z), on: on_leaf(c.at.x, z)})
+    m.corners = append(m.corners, Corner{at: on_it(1, 0), facing: facing, on: on_leaf(1, 0)})
     n = length(cuts)
     last = first + n * 3 + 1
     loop k in 0 until 2:
@@ -503,12 +515,24 @@ define size_of(parts: list of GrownPart, limbs: list of Limb, trunk: list of Bra
                 high = max(high, p.y)
     vec2(out, high)
 
+# How the veins of a leaf go: 0 none, 1 out from a rib in the middle, 2 the same but one to each lobe, 3 from the stalk to
+# each point, 4 along it, and 5 as the folds of a petal.
+define grain_of(o: Outline) -> f32:
+    choose o:
+        lobed then 2
+        star then 3
+        needle then 0
+        blade then 4
+        petal then 5
+        berry then 0
+        _ then 1
+
 define tints_of(p: Plant) -> list of Tinted:
     edit out: list of Tinted = loop i, thing in p.things where thing.has.leaf is not none or i > 0 and thing.has.colour is not none:
         s = thing.has
         green = unwrap_or(s.colour, vec3(0.29, 0.39, 0.13))
         kind = unwrap_or(s.leaf, oval)
-        collect Tinted{hue: green, falls: if unwrap_or(s.stays, false) or s.leaf is none then 0 else 1, autumn: unwrap_or(s.autumn, green), ages: if kind is petal or kind is berry or s.leaf is none then 0 else 1, glow: unwrap_or(s.glow, 0)}
+        collect Tinted{hue: green, falls: if unwrap_or(s.stays, false) or s.leaf is none then 0 else 1, autumn: unwrap_or(s.autumn, green), ages: if kind is petal or kind is berry or s.leaf is none then 0 else 1, glow: unwrap_or(s.glow, 0), form: if s.leaf is none then 0 else grain_of(kind), wide: unwrap_or(s.wide, 0.5) / 2, long: unwrap_or(s.long, 0.1)}
     out
 
 define part_of(g: Growth, buds: list of Bud, middle: Vec3, long: f32, wide: f32) -> GrownPart:
@@ -740,7 +764,7 @@ wind_until = 220
 
 # All that can be worked out before the graphics card has to know, on another core for one who is in a hurry:
 # `aside((g: Grown) -> Prepared: made_ready(g), grown)`.
-public type Prepared: grown: Rooted, tints: list of Tinted, near: Detail, middle: Detail, far: list of Mesh, wide: f32
+public type Prepared: grown: Rooted, tints: list of Tinted, near: Detail, far: list of Mesh, wide: f32
 
 public define made_ready(g: Grown) -> Prepared:
     example length(made_ready(grown(poppy(), 1)).far) is 3
@@ -750,7 +774,7 @@ public define made_ready(g: Grown) -> Prepared:
         if t.falls > 0.5 and i < 32: falls += 1 << i
     Prepared{grown: Rooted{high: g.high, bark: as_light(g.bark), furrows: g.furrows, moss: g.moss, gives: g.gives, falls: falls as u32},
         tints: loop t in g.tints: collect Tinted{..t, hue: as_light(t.hue), autumn: as_light(t.autumn)},
-        near: whole, middle: for_afar(whole, leaf_by_leaf * 0.00045),
+        near: whole,
         far: loop apart in flecks_apart: collect flecks_of(g, max(to_whole(round(g.high / apart)), 3)), wide: g.wide}
 
 # Puts a grown plant together on the card.
@@ -761,15 +785,18 @@ public define planted(g: Grown) -> Planted: planted_from(made_ready(g))
 public define planted_from(p: Prepared) -> Planted:
     # The wind may take it a little farther than it reaches.
     room = (m: Model) -> Model: Model{..m, reach: m.reach * 1.1}
-    Planted{grown: p.grown, wide: p.wide, tints: p.tints, near: room(fine_model(p.near)), middle: room(fine_model(p.middle)), far: loop m in p.far: collect room(model(m)),
+    both = fine_and_coarse(p.near, leaf_by_leaf * 0.00045)
+    Planted{grown: p.grown, wide: p.wide, tints: p.tints, near: room(both[0]), middle: room(both[1]), far: loop m in p.far: collect room(model(m)),
         looks: PlantLooks{near: own_form(shader_of(stand_near), shader_of(paint_near), moves: ["blown"]), far: own_form(shader_of(stand_far), shader_of(paint_far), moves: ["air", "blown"])}}
 
 # Gives back what a plant has on the card, when no grove of it is drawn any more.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget_planted(p: Planted):
-    loop m in [p.near, p.middle] + p.far:
-        forget(m.corners)
-        forget(m.faces)
+    # `middle` has its corners and triangles from `near`.
+    loop i, m in [p.near, p.middle] + p.far:
+        if i is not 1:
+            forget(m.corners)
+            forget(m.faces)
         choose m.cut:
             some(c) then:
                 forget(c.pieces)
@@ -816,7 +843,7 @@ public define standing(edit g: Grove, eye: Vec3, wind: Wind, near: f32 = 110, se
     k = t.grown
     more: table of Given = {
         "blown": one(Blown{way: scale(wind.way, k.gives), time: wind.time, high: k.high, bark: k.bark, still: wind_until, eye: eye, turned: season.turned, bare: season.bare, furrows: k.furrows, moss: k.moss, falls: k.falls}),
-        "tints": data(if length(t.tints) is 0 then [Tinted{hue: k.bark, falls: 0, autumn: k.bark, ages: 0, glow: 0}] else t.tints)}
+        "tints": data(if length(t.tints) is 0 then [Tinted{hue: k.bark, falls: 0, autumn: k.bark, ages: 0, glow: 0, form: 0, wide: 0.5, long: 0.1}] else t.tints)}
     plain = Material{rough: 0.85, metal: 0, glow: 0, grain: 0, fine: 6}
     edit out: list of Copies = []
     detailed = (m: Model, items: Given) -> Copies: leafy(Copies{..copies(m, items, plain), look: some(t.looks.near), more: more})
@@ -853,7 +880,9 @@ define stand_near(corner: number, item: number, corners: list of Corner, faces: 
     at = items[to_whole(parts[item].item)].at
     s = stand_cut(corner, item, corners, faces, items, parts, air)
     own = sub(s.place, at)
-    coloured = Surface{..s, own: own}
+    # A leaf has its place on itself in `own`, and how light it is there in the crown in its colour.
+    on_leaf = unpacked(s.on.y)
+    coloured = if s.on.x < 0 then Surface{..s, own: own} else Surface{..s, own: on_leaf, paint: scale(s.paint, 0.35 + 0.65 * on_leaf.x)}
     # A leaf that has fallen is only a point.
     if is_gone(s.on.x, blown): return put_at(coloured, at, air)
     # Light that goes from thing to thing is counted in still air.
@@ -906,26 +935,123 @@ define through_leaf(s: Surface, colour: Vec3, ages: f32, air: Air) -> Vec3:
     ahead = if air.mist < 0 then 0.3 else 0.14 + 0.75 * toward * toward * toward
     scale(times(colour, mix(vec3(1, 1, 1), vec3(1.25, 1.15, 0.45), ages)), ahead)
 
-# Furrows along it, and moss low down on one side.
-define bark_of(s: Surface, blown: Blown) -> Vec3:
-    rough_one = noise(vec3(s.own.x * 26, s.own.y * 3.4, s.own.z * 26)) * 0.65 + noise(vec3(s.own.x * 60, s.own.y * 9, s.own.z * 60)) * 0.35
-    moss = soft(0.45, 0.75, noise(scale(s.own, 2.2)) + 0.35 * s.facing.x - s.own.y * 0.12)
+# Furrows along it, and moss low down on one side: the colour, and how high the bark stands, in metres. Its
+# cracks and scales are only there `close` by.
+define bark_of(s: Surface, blown: Blown, close: f32) -> Vec4:
+    winds = noise(vec3(s.own.x * 3, s.own.y * 1.5, s.own.z * 3)) * 0.25
+    ridge = 1 - abs(noise(vec3(s.own.x * 17 + winds * 9, s.own.y * 2.3, s.own.z * 17 - winds * 9)) * 2 - 1)
+    flakes = noise(vec3(s.own.x * 48, s.own.y * 11, s.own.z * 48))
+    edit rough_one: f32 = 1 - ridge * ridge * 0.75 - (1 - flakes) * 0.25
+    edit scaly: f32 = 0
     pale = max(max(s.paint.x, s.paint.y), s.paint.z)
+    if close > 0:
+        # Across the ridges it breaks up in plates, and those in scales.
+        cracks = 1 - abs(noise(vec3(s.own.x * 21 + flakes * 2, s.own.y * 13 + winds * 14, s.own.z * 21)) * 2 - 1)
+        scales = 1 - abs(noise(vec3(s.own.x * 95, s.own.y * 38 + flakes * 3, s.own.z * 95)) * 2 - 1)
+        grains = noise(scale(s.own, 260))
+        cut = cracks * cracks * cracks * cracks
+        scaly = (0 - cut * 0.5 - scales * scales * scales * 0.32 + (grains - 0.5) * 0.22) * close * (1 - 0.65 * soft(0.3, 0.6, pale))
+        rough_one = max(rough_one + scaly * 0.55, 0)
+    moss = soft(0.45, 0.75, noise(scale(s.own, 2.2)) + 0.35 * s.facing.x - s.own.y * 0.12)
     # Pale bark has dark marks across it.
     marks = soft(0.68, 0.74, noise(vec3(s.own.x * 5, s.own.y * 16, s.own.z * 5))) * soft(0.3, 0.5, pale)
-    mix(scale(s.paint, mix_one(1, (0.45 + 0.9 * rough_one) * (1 - 0.85 * marks), blown.furrows)), vec3(0.06, 0.1, 0.02), moss * 0.8 * blown.moss)
+    c = mix(scale(s.paint, mix_one(1, (0.3 + 1.1 * rough_one) * (1 - 0.85 * marks), blown.furrows)), vec3(0.06, 0.1, 0.02), moss * 0.8 * blown.moss)
+    vec4(c.x, c.y, c.z, (rough_one * 0.024 - marks * 0.004 + scaly * 0.004) * blown.furrows)
+
+# How much of a line `half` wide is seen `off` from its middle, where a pixel is `pixel` wide.
+define line_at(off: f32, half: f32, pixel: f32) -> f32:
+    room = half * 0.8 + pixel
+    (1 - soft(half * 0.4, half * 0.4 + room, off)) * min(half * 1.6 / room, 1)
+
+# How far a place is from the line from `a` to `b`.
+define off_line(p: Vec2, a: Vec2, b: Vec2) -> f32:
+    x = b.x - a.x
+    y = b.y - a.y
+    t = clamp(((p.x - a.x) * x + (p.y - a.y) * y) / (x * x + y * y), 0, 1)
+    sqrt((p.x - a.x - x * t) * (p.x - a.x - x * t) + (p.y - a.y - y * t) * (p.y - a.y - y * t))
+
+# What is seen on a leaf close by: how high it stands there and how much of a vein it is. `x` is along it and `v` to the
+# side, both in lengths of the leaf, `pixel` how large a pixel is there, and `own` a chance for each leaf.
+define grain_at(x: f32, v: f32, form: f32, wide: f32, own: f32, pixel: f32) -> Vec2:
+    if form < 0.5 or pixel > 0.1: return vec2(0, 0)
+    a = abs(v)
+    if form > 3.5:
+        # Along it, or out from where a petal holds on.
+        many = if form > 4.5 then a / (0.25 + x) * 14 else a / wide * 7
+        off = abs(many - round(many)) * 2
+        seen = min(wide / 7 / (pixel * 4), 1)
+        return vec2((0 - off * off) * (if form > 4.5 then 0.006 else 0.008) * seen, (if form > 4.5 then 0.25 else 0.4) * line_at(off, 0.25, pixel * 14 / wide) * seen)
+    if form > 2.5:
+        # From the stalk to the five points of a star.
+        z = a / wide
+        near_one = off_line(vec2(x, z * wide), vec2(0.1, 0), vec2(0.72, 0.6 * 1.25 * wide))
+        low_one = off_line(vec2(x, z * wide), vec2(0.1, 0), vec2(0.2, 0.47 * 1.25 * wide))
+        nearest = min(min(a, near_one), low_one)
+        rib = line_at(nearest, 0.007, pixel)
+        turned = nearest * 13 + x * 9 + 1.4 * noise(vec3(x * 14, v * 14, own * 50))
+        off = abs(turned - round(turned)) * 2
+        small_one = line_at(off / 26, 0.0025, pixel) * 0.5
+        return vec2(min(nearest * 0.14, 0.014) + off * (2 - off) * 0.0022 - rib * 0.006, max(rib, small_one))
+    # Side veins go out towards the tip, by turns to the right and the left.
+    many = if form > 1.5 then 4 else 8
+    bends = a * (0.95 - 0.5 * a / wide) + (if form > 1.5 then 0 else if v > 0 then 0.03 else -0.03)
+    q = (x - bends) * many
+    off = abs(q - round(q))
+    begins = soft(0.4, 0.6, round(q))
+    rib = line_at(a, 0.013 * (1.15 - x), pixel)
+    side_one = line_at(off / many * 0.75, 0.006 * (1.2 - 0.7 * a / wide), pixel) * begins
+    # And small ones from vein to vein.
+    rung = a * 40 + q * 2.6 + 1.6 * noise(vec3(x * 16, v * 16, own * 50))
+    between_them = abs(rung - round(rung))
+    small_one = line_at(between_them / 40, 0.002, pixel) * 0.35
+    swells = min(off * 2, 1)
+    vec2(swells * (2 - swells) * (0.05 / many) + min(a * 0.12, 0.008) + between_them * 0.0009 - rib * 0.006, max(max(rib, side_one * 0.8), small_one))
+
+# How a surface faces when it stands `high` metres above the flat one, by how that changes to the next pixel.
+define facing_with(plain: Vec3, right: Vec3, below: Vec3, high_right: f32, high_below: f32) -> Vec3:
+    a = cross(below, plain)
+    b = cross(plain, right)
+    size = dot(right, a)
+    lean = scale(add(scale(a, high_right), scale(b, high_below)), if size < 0 then -1 else 1)
+    norm(sub(scale(plain, abs(size) + 0.000000000001), lean))
 
 define paint_near(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
     plain_one = s.on.x < -1.5
     hue = times(s.paint, hue_of(s.on.x, tints, blown))
-    colour = if plain_one then hue else if bark then bark_of(Surface{..s, paint: hue}, blown) else scale(hue, 0.35 + 0.65 * s.on.y)
     t = tints[to_whole(floor(max(s.on.x, 0)))]
+    chance = s.on.x - floor(s.on.x)
+    right = vec3(change_across(s.place.x), change_across(s.place.y), change_across(s.place.z))
+    below = vec3(change_down(s.place.x), change_down(s.place.y), change_down(s.place.z))
+    pixel = max(abs(change_across(s.own.y)) + abs(change_down(s.own.y)), (abs(change_across(s.own.z)) + abs(change_down(s.own.z))) * t.wide)
+    bark_close = soft(0.02, 0.004, magnitude(right))
+    furrowed = if bark and not plain_one then bark_of(Surface{..s, paint: hue}, blown, bark_close) else vec4(hue.x, hue.y, hue.z, 0)
+    grain = if bark then vec2(0, 0) else grain_at(s.own.y, s.own.z * t.wide, t.form, t.wide, chance, pixel)
+    back = norm(sub(air.eye, s.place))
+    flat = cross(right, below)
+    straight = norm(if dot(flat, back) < 0 then scale(flat, -1) else flat)
+    crown = norm(s.facing)
+    # One sees a leaf from below when it turns away from the light that its crown turns to.
+    below_it = not bark and dot(straight, crown) < 0
+    high = if bark then furrowed.w else grain.x * t.long * (if below_it then -1 else 1)
+    # Close by each leaf has its own light, and far off it has the light of the crown.
+    close = if bark then bark_close else soft(0.14, 0.035, pixel)
+    shaped = facing_with(if bark then crown else straight, right, below, change_across(high), change_down(high))
     # What is thin as a straw has light all round it.
     thin = if bark then s.on.y else 0
-    k = Skin{colour: colour, facing: norm(mix(norm(s.facing), vec3(0, 1, 0), thin * 0.6)), rough: if bark then 0.9 else 0.55, metal: 0, glow: if bark then 0 else t.glow}
-    through = if bark then scale(colour, 0.25 * thin) else through_leaf(s, colour, t.ages, air)
+    facing = if bark then norm(mix(mix(crown, shaped, close), vec3(0, 1, 0), thin * 0.6)) else norm(mix(crown, shaped, close * 0.75))
+    vein = grain.y * close
+    patches = if bark or t.form < 0.5 then 0.5 else noise(vec3(s.own.y * 7, s.own.z * 4, chance * 91))
+    fresh = scale(furrowed3(furrowed), 1 + (patches - 0.5) * 0.5 * close)
+    veined = mix(fresh, add(scale(fresh, 1.7), scale(vec3(0.03, 0.035, 0.008), t.ages)), vein * 0.6)
+    under = add(scale(veined, 0.7), scale(vec3(0.09, 0.1, 0.075), t.ages))
+    colour = if bark then fresh else mix(veined, under, if below_it then close * 0.7 else 0)
+    rough = if bark then 0.9 else mix_one(0.55, if below_it then 0.8 else 0.36 + 0.24 * patches + 0.15 * vein, close)
+    k = Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: if bark then 0 else t.glow}
+    through = if bark then scale(colour, 0.25 * thin) else scale(through_leaf(s, fresh, t.ages, air), 1 - 0.6 * vein)
     in_mist(finished(lit_leaf(k, s, through, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air), s.place, air, mist_picture)
+
+define furrowed3(c: Vec4) -> Vec3: vec3(c.x, c.y, c.z)
 
 define paint_far(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
