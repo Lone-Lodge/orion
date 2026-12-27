@@ -26,7 +26,6 @@ Done.
 
 ## Also seen
 
-- The line after `resume(v)` never runs, silently.
 - Lists are never freed: 67 bytes a turn for a new four-item list.
 - The compiler copies 103 of its own lists on every append.
 - `use core.option` is accepted and does nothing.
