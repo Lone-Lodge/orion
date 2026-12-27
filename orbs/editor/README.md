@@ -14,6 +14,7 @@ or three fingers on a telephone opens it. Nothing of it lies over the game until
   AI over the bridge, or one who wrote in the file. The tick keeps a change, the bent arrow puts it back and leaves the
   others, and the three bars show the game as it was before them all.
 - **Library**, from the orb [`library`](../library/README.md): pictures of the models and materials the game has, to press or to drag in.
+- **Material**, from the orb [`coating`](../coating/README.md): fourteen ready-made surfaces, colour, roughness, metal, glow and glass, for the chosen thing.
 - **Brush**, from the orb [`brush`](../brush/README.md): moss, mud, cracks and paint, painted by hand on what stands there.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
@@ -38,6 +39,7 @@ first. A side that is folded has a flap at its edge that opens it.
 What is written there searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too. The edges
 between the tools are pulled by their grips, a tool is moved to another side by its name, and the signs in the header fold a
 whole side. How the desk is set is remembered for each game. On a telephone the tools share one sheet, which folds too.
+When a side has more tools than there is room for, the last ones share a place and have a tab each; a press on a tab brings it to the front.
 The game has the room between the tools, and no more of it is drawn.
 
 ## A tool of your own
@@ -85,7 +87,7 @@ A part of a tool that is made with `drag` can be let go over the game. The tool 
 something in the scene there.
 
 While it is still held a tool can say what would come of it, and the game shows that as if it was so already: give the `Tool` a `would`,
-which answers `would_add(written, place)` with a thing as a scene by itself, or `would_wear(path, material)`. It is seen in games that
+which answers `would_add(written, place)` with a thing as a scene by itself, `would_wear(path, material)`, or `would_change(path, values)`. It is seen in games that
 draw with `show_things`; in others the part itself goes with the mouse.
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`.
