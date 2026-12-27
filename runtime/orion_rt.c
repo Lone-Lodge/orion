@@ -4419,7 +4419,8 @@ static int folder_is_there(const char *path) {
 /* The folder of that name beside the program, or where it was started, or "". */
 static const char *folder_beside_live(const char *name) {
     char path[SAVE_PATH];
-    int n = snprintf(path, sizeof path, "%s", host_self_exe());
+    if (!self_exe(path, sizeof path)) path[0] = 0;
+    int n = (int)strlen(path);
     while (n > 0 && n < SAVE_PATH && path[n - 1] != '/' && path[n - 1] != '\\') n--;
     if (n > 0 && n < SAVE_PATH && snprintf(path + n, sizeof path - (size_t)n, "%s", name) < SAVE_PATH - n && folder_is_there(path)) return orion_text_from_c(path);
     return folder_is_there(name) ? orion_text_from_c(name) : orion_text_empty();
