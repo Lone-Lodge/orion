@@ -242,9 +242,11 @@ static i64 thing_new(thing_kind kind) {
 /* ---- How long it takes ---- */
 
 /* What `gpu_told` tells of. The card's own times are taken for one picture in eight, and only
- * while somebody asks. */
+ * while somebody asks, or what the program measures is recorded. `clock_wanted` is for how many
+ * pictures more. */
 #define PARTS 96
-static struct { char name[64]; double now, ms; } parts[PARTS];
+static struct { char recorded_as[72], name[64]; double now, ms; } parts[PARTS];
+extern i64 rec_is_on(void), rec_number(const char *name, double value);
 static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown;
 static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
@@ -279,7 +281,11 @@ static int part_of(const char *name) {
     int i = 0;
     while (i < part_count && strcmp(parts[i].name, name)) i++;
     if (i == PARTS) return PARTS - 1;
-    if (i == part_count) snprintf(parts[part_count++].name, sizeof parts->name, "%s", name);
+    if (i == part_count) {
+        snprintf(parts[i].name, sizeof parts->name, "%s", name);
+        snprintf(parts[i].recorded_as, sizeof parts->recorded_as, "card: %s", parts[i].name);
+        part_count++;
+    }
     return i;
 }
 
@@ -308,7 +314,11 @@ static void clock_read(moment *m) {
     for (int i = 0; i < part_count; i++) parts[i].now = 0;
     for (int i = 0; i + 1 < n; i += 2) if (at[i + 1] > at[i]) parts[m->stamped[i / 2]].now += (double)(at[i + 1] - at[i]) * unit;
     for (int i = 0; i < part_count; i++) parts[i].ms += (parts[i].now - parts[i].ms) * by;
-    card_ms += ((double)(at[n - 1] - at[0]) * unit - card_ms) * by;
+    double all = (double)(at[n - 1] - at[0]) * unit;
+    card_ms += (all - card_ms) * by;
+    if (!rec_is_on()) return;
+    rec_number("card, ms in all", all);
+    for (int i = 0; i < part_count; i++) if (parts[i].now > 0) rec_number(parts[i].recorded_as, parts[i].now);
 }
 
 /* A picture is done. Once a second what is told is changed. */
@@ -337,6 +347,7 @@ static void turn_done(void) {
         second_at = now;
         second_took = second_worst = second_orders = second_handing = second_turns = 0;
     }
+    if (clock_wanted) clock_wanted--;
     turn_at = now;
     waited = orders = handing = 0;
     draws = runs = 0;
@@ -349,7 +360,7 @@ static void turn_done(void) {
  * `closely` is not 0. */
 const char *gpu_told(i64 closely) {
     static char all[PARTS * 90 + 400];
-    clock_wanted = closely != 0;
+    if (closely) clock_wanted = 60;
     int n = snprintf(all, sizeof all, "%.1f\n%.2f\n%.2f\n%d\n%d\n%u\n%u\n%.2f\n%.2f\n%.2f\n", told_rate, told_program, told_worst, told_draws, told_runs, told_width, told_height, card_ms, told_orders, told_handing);
     for (int i = 0; closely && i < part_count; i++) n += snprintf(all + n, sizeof all - (size_t)n, "part %.2f %s\n", parts[i].ms, parts[i].name);
     return orion_text_from_c(all);
@@ -392,6 +403,7 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
 #define PASS_STAMPS 2048
 extern i64 orion_times_on(void);
 extern void orion_time_in(const char *name), orion_time_out(void), orion_time_pass(const char *name, double ms), orion_time_card(double ms);
+extern i64 orion_measure_in(const char *name), orion_measure_out(void);
 static VkCommandBuffer commands(void);
 
 /* What the card does from here on is called `name`, and is on a picture `on`. */
@@ -492,7 +504,7 @@ static void commands_begin(moment *m) {
     recording = 1;
     unordered = 1;
     if (m->stamps) clock_read(m);
-    clock_on = clock_wanted && card.limits.timestampComputeAndGraphics && shown % 8 == 0;
+    clock_on = (clock_wanted || rec_is_on()) && card.limits.timestampComputeAndGraphics && shown % 8 == 0;
     if (clock_on && !m->clock) {
         VkQueryPoolCreateInfo times = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, STAMPS, 0};
         must(pvkCreateQueryPool(device, &times, NULL, &m->clock), "tell the time");
@@ -934,13 +946,19 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, loose};
     VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, NULL, 0, 2, stages, &nothing_in, &threes, NULL, &view, &raster, &once, &depth,
                                          &blend, &dynamic, t->layout, (kind & 4 ? smooth_pass_for : pass_for)[kind & 1][COLOUR_NEW][kind & 2 ? FLAT : DEEP_NEW], 0, VK_NULL_HANDLE, 0};
-    return pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_in("make a look ready");
+    VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
+    return said;
 }
 
 static VkResult work_made(const thing *t, VkPipeline *made) {
     VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
-    return pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_in("make a look ready");
+    VkResult said = pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
+    return said;
 }
 
 /* The driver takes up to a second for a shader it has not seen, and a game has a hundred.

@@ -41,8 +41,9 @@ A game with several places to look at, or things to move, calls `find_flaws(engi
 
 ## One part alone
 
-With the speed shown in the menu there is a button beside it that takes the picture apart while one plays: only the light, only
-the shadows, only dark corners, only light that bounces. In code it is `show_only("shadows")`, and `show_only("")` for all of it.
+The dial `picture` takes the picture apart while one plays: only the light, only the shadows, only dark corners, only light that
+bounces. Turn it in the [palette](../palette/README.md) (F2), or with `orbit ask dial picture shadows`. In code it is
+`show_only("shadows")`, and `show_only("whole")` for all of it.
 
 | | |
 |---|---|

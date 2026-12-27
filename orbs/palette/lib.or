@@ -3,6 +3,7 @@
 #   palette
 #
 #   palette("Island")      # in what a program does once its window is open
+#   palette("Island", pins: ["wind", "hour"])
 #
 # F2, or the small button. See README.md.
 
@@ -27,28 +28,34 @@ type EntryKind: a_dial(number), a_layer(text), a_measure(Measured), the_recordin
 type TurnedDial: layer: text, name: text, to: number
 type Kept: pinned: list of text, turned: list of TurnedDial
 
-type Palette: title: text, ui: Ui, is_open: truth, search: text, kept: Kept, unsaved: f32, measured: list of Measured, since: f32, trial: maybe Trial, table: text, by_finger: truth
+type Palette: title: text, ui: Ui, is_open: truth, search: text, kept: Kept, unsaved: f32, measured: list of Measured, since: f32, trial: maybe Trial, table: text, by_finger: truth, to_pin: list of text, numbers: Numbers
 
 levels = ["off", "error", "warn", "info", "debug"]
 
 # --- To the program ---
 
 # Lays the palette over the program, and turns the dials to what they were when it ran last.
-# `title` is what that is remembered by.
+# `title` is what that is remembered by. The dials in `pins` are pinned from the start.
 # no example: needs a window - proven by tools/sends_test.sh
-public define palette(title: text) uses files, console:
+public define palette(title: text, pins: list of text = []) uses files, console:
+    edit to_pin: list of text = []
     edit kept = Kept{pinned: [], turned: []}
     choose load_game("tools/{title}", kept, []):
         ok(k) then:
             kept = k
         error(_) then:
-            kept = Kept{pinned: [], turned: []}
+            to_pin = pins
     loop t in kept.turned: _ = turn_dial(t.layer, t.name, t.to)
-    slot_set("palette:it", new_palette(title, kept))
+    edit p = new_palette(title, kept, to_pin)
+    # A page has no folders, and sends its numbers itself.
+    if saves_folder() is not "" and is_ok(save_game("tools/{title}", kept)):
+        p.numbers.path = numbers_path(title)
+        p.numbers.before = runs_before(read_file(p.numbers.path))
+    slot_set("palette:it", p)
     over_pictures((s: Screen) -> Screen: before_program(s), (s: Screen) -> truth: after_program(s))
 
-define new_palette(title: text, kept: Kept) -> Palette:
-    Palette{title: title, ui: new_ui(size: 0.8), is_open: false, search: "", kept: kept, unsaved: -1, measured: [], since: 9, trial: none, table: "", by_finger: false}
+define new_palette(title: text, kept: Kept, to_pin: list of text) -> Palette:
+    Palette{title: title, ui: new_ui(size: 0.8), is_open: false, search: "", kept: kept, unsaved: -1, measured: [], since: 9, trial: none, table: "", by_finger: false, to_pin: to_pin, numbers: Numbers{path: "", before: "", rows: [], tables: [], ran: 0, since: 0}}
 
 define before_program(s: Screen) -> Screen uses files, console:
     edit p: Palette = slot_get("palette:it")
@@ -71,9 +78,14 @@ define after_program(s: Screen) -> truth:
 
 define palette_turn(edit p: Palette, s: Screen) -> Screen:
     all = dials()
+    if length(p.to_pin) > 0:
+        loop d in all where has(p.to_pin, d.name):
+            p.kept.pinned = append(p.kept.pinned, "dial\t{d.layer}\t{d.name}")
+            p.to_pin = keep(p.to_pin, (name: text) -> truth: name is not d.name)
     asked = dial_to_compare()
     if asked >= 0 and asked < length(all): p.trial = some(begun_trial(all[asked]))
     compare_on(edit p, s)
+    numbers_on(edit p, all, s)
     if p.unsaved >= 0: p.unsaved += s.step
     p.since += s.step
     # Reading the recording takes a while, and nobody reads faster than this.
@@ -159,6 +171,8 @@ define short(v: number) -> text:
 
 define palette_view(p: Palette, all: list of Dial, s: Screen) -> Part<Tool>:
     room = s.height / max(0.25, s.scale) / 0.8
+    # Where there is little room to the sides it lies at the bottom, under what one looks at.
+    is_low = p.by_finger or s.width < s.height
     found = entries(p, all)
     pins = keep(found, (e: Entry) -> truth: has(p.kept.pinned, e.key))
     edit inside: list of Part<Tool> = []
@@ -185,7 +199,7 @@ define palette_view(p: Palette, all: list of Dial, s: Screen) -> Part<Tool>:
     opens = small(button(if count is 0 then "Tools" else "Tools, {count} turned", open_it))
     if length(inside) is 0: return pinned(top, opens, 6)
     if not p.is_open: inside = append(inside, opens)
-    pane("Tools", inside, back: if p.is_open then [close_it] else [], wide: 380, tall: max(160, room * (if p.by_finger then 0.45 else 0.8)), edge: if p.by_finger then bottom else right)
+    pane("Tools", inside, back: if p.is_open then [close_it] else [], wide: 380, tall: max(160, room * (if is_low then 0.45 else 0.8)), edge: if is_low then bottom else right)
 
 define entry_row(p: Palette, all: list of Dial, e: Entry) -> Part<Tool>:
     pins = small(button(if has(p.kept.pinned, e.key) then "Unpin" else "Pin", pin(e.key)))
@@ -248,7 +262,12 @@ define compare_on(edit p: Palette, s: Screen):
         some(before) then:
             edit t = before
             count = length(t.values)
-            t.since += s.step
+            # The window was covered, or the computer slept: this turn begins anew.
+            if s.step > 1:
+                t.since = 0
+                t.pictures = 0
+                t.lasted = 0
+            else: t.since += s.step
             if t.turn >= 0 and t.since > settles:
                 t.pictures += 1
                 t.lasted += s.step
@@ -264,6 +283,7 @@ define compare_on(edit p: Palette, s: Screen):
                 if t.turn is count * rounds:
                     _ = turn_dial(t.of.layer, t.of.name, t.of.now)
                     p.table = table_of(t)
+                    p.numbers.tables = append(p.numbers.tables, p.table)
                     log_answer(p.table)
                     dial_compared(p.table)
                     p.trial = none
@@ -305,6 +325,57 @@ define table_of(t: Trial) -> text:
         lines = append(lines, join(parts, ", "))
     join(lines, "\n")
 
+# --- The numbers kept in a file ---
+
+# What a program that is worked on measures is written beside its saved games, so that it can be
+# read afterwards, by one who was not there. `before` is what the runs before this one wrote.
+type Numbers: path: text, before: text, rows: list of text, tables: list of text, ran: f32, since: f32
+
+numbers_each = 10
+rows_kept = 60
+runs_kept = 5
+run_mark = "== "
+
+define numbers_path(title: text) -> text:
+    edit name = title
+    loop sign in ["/", "\\", ":", "\"", "?", "*", "<", ">", "|"]: name = replace(name, sign, "-")
+    saves_folder() + "/tools/" + name + ".numbers.txt"
+
+define runs_before(said: text) -> text:
+    runs = split("\n{said}", "\n{run_mark}")
+    first = max(1, length(runs) - runs_kept + 1)
+    join(loop i in first until length(runs): collect run_mark + trim(runs[i]) + "\n\n", "")
+
+define numbers_on(edit p: Palette, all: list of Dial, s: Screen):
+    if p.numbers.path is "": return
+    # The window was covered, or the computer slept: what is known is of before.
+    if s.step > 1:
+        p.numbers.since = 0
+        return
+    p.numbers.ran += s.step
+    p.numbers.since += s.step
+    # The card's own time is taken for a while only: it costs a little to ask.
+    if p.numbers.since > numbers_each - 2: _ = speed(true)
+    if p.numbers.since < numbers_each: return
+    p.numbers.since = 0
+    told = speed(true)
+    # A program in the plane has no picture but the window's.
+    wide = if told.width > 0 then told.width else s.width
+    high = if told.width > 0 then told.height else s.height
+    row = "{round(p.numbers.ran)} s: {round(told.rate)} pictures a second, program {tenths(told.program)} ms, worst {tenths(told.worst)}, card {tenths(told.card)}, {told.draws} drawn, {told.runs} counted, {wide} x {high}"
+    p.numbers.rows = last_of(append(p.numbers.rows, row), rows_kept)
+    dearest = part(told.parts, 0, min(12, length(told.parts)))
+    turned = loop d in all where d.now is not d.first: collect "{d.layer} {d.name}: {short(d.now)}"
+    edit parts = ["{run_mark}{p.title}, {card_name()}", join(p.numbers.rows, "\n")]
+    if length(dearest) > 0: parts = append(parts, "the card, ms:\n" + join(loop one in dearest: collect "{tenths(one.took)} {one.name}", "\n"))
+    if length(turned) > 0: parts = append(parts, "turned from what the code says:\n" + join(turned, "\n"))
+    parts = parts + p.numbers.tables
+    if log_is_recording(): parts = append(parts, trim(log_recorded()))
+    # A disk that is full must not stop the program that is measured.
+    _ = write_file(p.numbers.path, p.numbers.before + join(parts, "\n") + "\n")
+
+define last_of(all: list of text, count: number) -> list of text: part(all, max(0, length(all) - count), length(all))
+
 # --- Tests ---
 
 define palette_test_screen(events: list of Event, step = 0.1) -> Screen:
@@ -320,7 +391,7 @@ define palette_test_press(p: Palette, says: text) -> Screen:
 define palette_test_begun() -> Palette:
     _ = dial("palette wind", 3, 0, 10, "orbs/palette_test/lib.or:1:1")
     _ = dial_switch("palette rain", false, "orbs/palette_test/lib.or:2:1")
-    new_palette("test", Kept{pinned: [], turned: []})
+    new_palette("test", Kept{pinned: [], turned: []}, [])
 
 define palette_test_dial(name: text) -> Dial:
     (loop d in dials() where d.name is name: collect d)[0]
@@ -357,6 +428,13 @@ define test_a_key_opens_it_and_a_switch_is_turned():
     _ = palette_turn(edit p, palette_test_key("escape"))
     require not p.is_open and contains(read_out(palette_view(p, dials(), palette_test_screen([]))), "palette rain")
 
+define test_what_is_to_be_pinned_is_there_from_the_start():
+    _ = palette_test_begun()
+    edit p = new_palette("test", Kept{pinned: [], turned: []}, ["palette wind", "palette moon"])
+    _ = palette_turn(edit p, palette_test_screen([]))
+    said = read_out(palette_view(p, dials(), palette_test_screen([])))
+    require contains(said, "palette wind") and not contains(said, "palette rain") and p.to_pin is ["palette moon"]
+
 define test_a_comparison_gives_a_table_and_puts_the_value_back():
     edit p = palette_test_begun()
     require compare_dial("palette_test", "palette wind")
@@ -367,3 +445,12 @@ define test_a_comparison_gives_a_table_and_puts_the_value_back():
         if not has(seen, now): seen = append(seen, now)
     require seen is [0, 3, 10] and p.trial is none and palette_test_dial("palette wind").now is 3
     require contains(p.table, "palette wind") and contains(p.table, "\n10: picture 100 (100 to 100)")
+
+define test_the_last_runs_are_kept():
+    edit said = ""
+    loop i in 1 to 7: said = runs_before(said) + "== Island {i}, a card\n10 s: 60 pictures a second\n"
+    require length(split(said, "== ")) is runs_kept + 1
+    require contains(said, "Island 3") and contains(said, "Island 7") and not contains(said, "Island 2,")
+    require runs_before("") is ""
+    require last_of(["a", "b", "c"], 2) is ["b", "c"]
+    require ends_with(numbers_path("One: two/three"), "/tools/One- two-three.numbers.txt")

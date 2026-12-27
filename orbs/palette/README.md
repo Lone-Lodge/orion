@@ -16,6 +16,7 @@ telephone. Write a part of a name and it is there:
 - **What takes time**: switch on `Record what takes time`, and each `measure` in the program is a line with its time.
 - **The log**: how much each layer says.
 
+`palette("Island", pins: ["wind", "hour"])` has those on the screen from the start: that is all a page for trying something needs.
 `Pin` keeps one on the screen when the palette is closed, and those that are pinned are the panel. `As written` takes a value
 back to what the code says. What was turned and pinned is remembered to the next run, by the title, and the button says how many are turned, so that
 nobody wonders why the program is not as its code.
@@ -34,6 +35,13 @@ evening: picture 8 (7.8 to 8.1), card 5.1 (5 to 5.3)
 
 The middle of the turns, and in brackets the least and the most of them. When the brackets reach into each other there is no
 difference to speak of. The table is said in the terminal, and a page with a database sends it by itself.
+
+## What it leaves behind
+
+A program in a window writes what it measures every ten seconds, so that it can be read afterwards by one who was not there:
+pictures a second, the program's and the card's time, what is turned, the tables of comparisons, and what was recorded.
+`orbit measured island` shows it, for the last five runs. It lies in `tools` in the folder of the saved games. A
+page has no folders: one with a database [sends](../meter/README.md) its numbers instead.
 
 ## Watch out for
 
