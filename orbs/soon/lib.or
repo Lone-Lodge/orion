@@ -1,0 +1,134 @@
+# soon - what takes long to make, without the picture standing still meanwhile.
+#
+#   wood = soon((kind: Kind): plant(grow(kind, 3)), birch)     begins at once, on another core
+#   choose came(edit wood):                                    once for each picture
+#       some(tree) then ...
+#       none then ...                                          not yet
+#
+#   edit body = unmade()                                        or in one: begun the first time it is asked for
+#   choose there(edit body, made_body, 0): ...                 and there every time from when it is done
+#
+# The work is written as if it had the card: `keep_data`, `picture`, `look` and `work` in it are noted, and the
+# program lays them on the card a few megabytes for each picture. See README.md.
+
+use aside
+use gpu
+
+external define aside_slots_begin() -> int
+external define aside_slots_end() -> Slots
+external define aside_slots_take(slots: Slots)
+
+# What the work remembered in slots: a list only the runtime reads.
+type Slots: some: number
+# What work answers with: what it made, what of it belongs on the card, and what it has worked out once for all.
+type Made<T>: it: T, noted: list of Noted, slots: Slots
+
+# Something that is being made. `T` is what it will be.
+public type Soon<T>: job: Job<Made<T>>, made: list of Made<T>, at: number, byte: number, over: truth
+
+# How much is laid on the card for each picture unless something else is said: 4 MB, which takes a telephone a few ms.
+public each_picture = 4194304
+# So many numbers one work has for what it makes.
+numbers_each = 65536
+
+# Begins `make(given)` on another core, where it may make lists, pictures and shaders for the card as always.
+# no example: needs a graphics card - proven by tests/screen/soon.or
+public define soon<A, T>(make: function(A) -> T, given: A) -> Soon<T>:
+    first = slot_get("soon:next", 0)
+    slot_set("soon:next", first + numbers_each)
+    none_made: list of Made<T> = []
+    Soon{job: aside((a: A) -> Made<T>: made_aside(make, a, first), given), made: none_made, at: 0, byte: 0, over: false}
+
+define made_aside<A, T>(make: function(A) -> T, given: A, first: number) -> Made<T>:
+    _ = aside_slots_begin()
+    note_from(first)
+    it = make(given)
+    noted = all_noted()
+    Made{it: it, noted: noted, slots: aside_slots_end()}
+
+# What was made, once: `none` until all of it lies on the card. Ask once for each picture, before anything is drawn:
+# each time lays about `most` bytes there, or makes one shader ready. Without `most` all that are asked for in one picture
+# share what is right for one.
+# no example: needs a graphics card - proven by tests/screen/soon.or
+public define came<T>(edit s: Soon<T>, most: number = 0) -> maybe T:
+    if s.over: return none
+    if waits_always(): return some(made_at_once(edit s))
+    if most > 0: return come(edit s, most).it
+    if not is_done(s.job) and length(s.made) is 0: return none
+    picture = slot_get("gpu:picture", 0)
+    # Outside of `show` nobody counts pictures.
+    left = if slot_get("soon:picture", 0) is picture and picture > 0 then slot_get("soon:left", 0) else each_picture
+    if left <= 0: return none
+    slot_set("soon:picture", picture)
+    c = come(edit s, left)
+    slot_set("soon:left", c.left)
+    c.it
+
+type Come<T>: it: maybe T, left: number
+
+define come<T>(edit s: Soon<T>, most: number) -> Come<T>:
+    if length(s.made) is 0:
+        choose brought(s.job):
+            some(made) then:
+                s.made = [made]
+                # To read the answer was work enough for one picture.
+                if length(made.noted) > 0: return Come{it: none, left: 0}
+            none then return Come{it: none, left: most}
+    made = s.made[0]
+    edit left = most
+    loop:
+        if s.at >= length(made.noted) or left <= 0: break
+        n = made.noted[s.at]
+        to = lay(n, s.byte, left)
+        left -= if is_shader(n) then most else (if to < 0 then length(n.words) * 4 else to) - s.byte + 4096
+        if to < 0: s.at += 1
+        s.byte = max(to, 0)
+    if s.at < length(made.noted): return Come{it: none, left: 0}
+    aside_slots_take(made.slots)
+    s.over = true
+    s.made = []
+    Come{it: some(made.it), left: left}
+
+# The same for who cannot go on without it: all is laid on the card at once.
+# no example: needs a graphics card - proven by tests/screen/soon.or
+public define made_at_once<T>(edit s: Soon<T>) -> T:
+    require not s.over
+    if length(s.made) is 0: s.made = [wait_for(s.job)]
+    edit out: list of T = []
+    loop:
+        if length(out) > 0: break
+        choose come(edit s, 1073741824).it:
+            some(it) then out = [it]
+            none then _ = 0
+    out[0]
+
+# Something that is made when it is first asked for.
+public type Later<T>: begun: list of Soon<T>, made: list of T
+
+# no example: needs a graphics card - proven by tests/screen/soon.or
+public define unmade<T>() -> Later<T>:
+    nobody: list of Soon<T> = []
+    nothing: list of T = []
+    Later{begun: nobody, made: nothing}
+
+# What `make(given)` gives: it is begun the first time, and there every time from when it is done. Ask as something comes near,
+# and draw what there is.
+# no example: needs a graphics card - proven by tests/screen/soon.or
+public define there<A, T>(edit l: Later<T>, make: function(A) -> T, given: A) -> maybe T:
+    if length(l.made) > 0: return some(l.made[0])
+    edit s = if length(l.begun) > 0 then l.begun[0] else soon(make, given)
+    choose came(edit s):
+        some(it) then:
+            l.made = [it]
+            l.begun = []
+            return some(it)
+        none then:
+            l.begun = [s]
+    none
+
+# From here on everybody waits for what is made: for films, tests and pictures taken by themselves, where each picture is to
+# have all in it.
+# no example: needs a graphics card - proven by tests/screen/soon.or
+public define wait_always(): slot_set("soon:waits", true)
+
+define waits_always() -> truth: slot_get("soon:waits", false)
