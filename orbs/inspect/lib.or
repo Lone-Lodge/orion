@@ -2,6 +2,7 @@
 # one there or in the picture to see what it is made of, and change a value to see it at once.
 #
 #   play_open  Sights  ThingBox  thing_box  thing_box_round
+#   place_ahead
 #   Inspector  new_inspector  look_inside  draw_inspector
 #   Inspected  InspectWish  look_at_things  tree_part  values_part  do_inside  pull_in_picture  show_chosen  go_to_thing
 #
@@ -56,13 +57,15 @@ public type InspectWish: see_inside, see_out, look_for, fold_row(number), see_ro
 type InspectLine: from: Vec2, to: Vec2, colour: Vec4, thick: f32
 
 # `flipped` are the rows that are the other way round than they would be by themselves. `pulled`
-# is what one drags in the picture: "x", "y" or "z" for an arrow, "ground" for the thing itself.
+# is what one drags in the picture: "x", "y" or "z" for an arrow, "ground" for the thing itself, "turned" and "tilted"
+# for a ring, and "size", "size x", "size y" or "size z" for a square. `stood_at` is what the value was when it was taken hold of,
+# and `stood_half` how far it was from the middle of the thing to its sides.
 # `corner` is where the button that opens it stands, and may be set.
-public type Inspector: ui: Ui, corner: Edge, open: truth, chosen: text, wanted: text, flipped: table of truth, said_wrong: text, leaf: number, twin: text, pulled: text, pressed_at: Vec2, is_pressed: truth, is_moved: truth, is_movable: truth, shows: truth, pulled_from: Vec3, stood_at: Vec3, lines: list of InspectLine, pen: list of Look
+public type Inspector: ui: Ui, corner: Edge, open: truth, chosen: text, wanted: text, flipped: table of truth, said_wrong: text, leaf: number, twin: text, pulled: text, pressed_at: Vec2, is_pressed: truth, is_moved: truth, is_movable: truth, shows: truth, pulled_from: Vec3, stood_at: Vec3, stood_half: Vec3, lines: list of InspectLine, pen: list of Look
 
 public define new_inspector(corner: Edge = top_right) -> Inspector:
     example new_inspector().open is false
-    Inspector{ui: new_ui(0.92, tool_theme()), corner: corner, open: false, chosen: "", wanted: "", flipped: {}, said_wrong: "", leaf: 0, twin: "", pulled: "", pressed_at: vec2(0, 0), is_pressed: false, is_moved: false, is_movable: false, shows: false, pulled_from: vec3(0, 0, 0), stood_at: vec3(0, 0, 0), lines: [], pen: []}
+    Inspector{ui: new_ui(0.92, tool_theme()), corner: corner, open: false, chosen: "", wanted: "", flipped: {}, said_wrong: "", leaf: 0, twin: "", pulled: "", pressed_at: vec2(0, 0), is_pressed: false, is_moved: false, is_movable: false, shows: false, pulled_from: vec3(0, 0, 0), stood_at: vec3(0, 0, 0), stood_half: vec3(1, 1, 1), lines: [], pen: []}
 
 # ----- The tree -----
 
@@ -266,8 +269,9 @@ define row_high(it: Inspector) -> f32: it.ui.theme.control_high
 define row_part(n: number, r: InspectRow, chosen: truth, step: f32) -> Part<InspectWish>:
     row([gap(min(r.deep, 6) * 14 + 6), icon("=star", if chosen then 12 else 6), gap(6), grow(star_row(n, r, chosen, step))], gap: 0)
 
-# All that there is to show, worked out once a picture.
-public type Inspected: rows: list of InspectRow, values: list of InspectValue, count: number, is_there: truth, is_filed: truth, is_kept: truth, is_paused: truth, step: number, wrong: text
+# All that there is to show, worked out once a picture. `may` are those of "turned", "tilted" and "size" that can be pulled in
+# the picture.
+public type Inspected: rows: list of InspectRow, values: list of InspectValue, may: list of text, count: number, is_there: truth, is_filed: truth, is_kept: truth, is_paused: truth, step: number, wrong: text
 
 # The tree, no higher than `tall`.
 # no example: needs a running game - proven by test_a_value_is_changed_in_the_pane
@@ -421,11 +425,11 @@ public define look_at_things given game, parts (edit it: Inspector, live: Bridge
 public define pull_in_picture given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, seen: Inspected, told: Sights, s: Screen) -> Screen:
     it.lines = []
     left = in_the_picture(edit it, edit live, seen, told, s)
-    draw_marks(edit it, told, s)
+    draw_marks(edit it, seen.may, told, s)
     left
 
 define seen_now given game, parts (it: Inspector, live: Bridge<game, parts>, g: game, paths: list of text, now: function(game, text) -> maybe parts) -> Inspected:
-    edit seen = Inspected{rows: rows_seen(paths, it.flipped, it.wanted), values: [], count: length(paths), is_there: true, is_filed: false, is_kept: true, is_paused: live.is_paused, step: live.at_step, wrong: bridge_why(live)}
+    edit seen = Inspected{rows: rows_seen(paths, it.flipped, it.wanted), values: [], may: [], count: length(paths), is_there: true, is_filed: false, is_kept: true, is_paused: live.is_paused, step: live.at_step, wrong: bridge_why(live)}
     if it.chosen is "": return seen
     edit filed: list of BridgeValue = []
     edit shape: list of text = []
@@ -443,7 +447,29 @@ define seen_now given game, parts (it: Inspector, live: Bridge<game, parts>, g: 
         none then
             seen.is_there = not seen.is_filed
             seen.values = loop v in filed: collect looked_at(v, shape)
+    if seen.is_filed: seen.may = pulls_of(seen.values, shape)
     seen
+
+# What of a turn and a size the thing has, or can be given.
+define pulls_of(values: list of InspectValue, shape: list of text) -> list of text:
+    edit out: list of text = []
+    loop name in ["turned", "tilted"]:
+        if has(["f32", "f64"], type_of_field(shape, name)): out = append(out, name)
+    # Without a form there is nothing to make larger, and to some games a size is what makes a thing solid.
+    if value_named(values, "size") is not none:
+        if length(numbers_of(values, "size", [])) is 3: out = append(out, "size")
+    else if any(values, (v: InspectValue) -> truth: has(["form", "model", "words"], split(v.field, ".")[0])) and type_of_field(shape, "size.y") is "f32": out = append(out, "size")
+    out
+
+define value_named(values: list of InspectValue, name: text) -> maybe InspectValue:
+    loop v in values:
+        if v.field is name: return some(v)
+    none
+
+define numbers_of(values: list of InspectValue, name: text, otherwise: list of f32) -> list of f32:
+    choose value_named(values, name):
+        some(v) then v.numbers
+        none then otherwise
 
 define choose_thing(edit it: Inspector, path: text, leaf: number):
     if path is not it.chosen: it.said_wrong = ""
@@ -599,6 +625,25 @@ define met_by(told: Sights, e: InspectEye, p: Vec2) -> list of text:
         else: first = append(first, m.path)
     first + last
 
+# Where something new should stand to be seen at once: on what is in the middle of the picture, `up` over it, and not far away.
+public define place_ahead(told: Sights, up: f32) -> Vec3:
+    example place_ahead(Sights{from: vec3(0, 2, 0), at: vec3(0, 1, -2), up: vec3(0, 1, 0), fov: 1, boxes: []}, 0.5) is vec3(0, 0.5, -4)
+    way = norm(sub(told.at, told.from))
+    # With nothing in the way there is the ground.
+    edit far: f32 = if way.y < -0.05 and told.from.y > 0 then told.from.y / (0 - way.y) else 1000000
+    edit is_side = false
+    loop b in told.boxes:
+        met = met_at(b, told.from, way)
+        if met.x > 0 and met.x < far:
+            far = met.x
+            is_side = told.from.y + way.y * far < b.at.y + b.size.y / 2 - 0.02
+    if far > 14: return tidy(add(told.from, scale(way, 6)))
+    p = add(told.from, scale(way, far))
+    # Before a wall and not in it.
+    if is_side then tidy(sub(p, scale(way, up * 1.5))) else tidy(vec3(p.x, p.y + up, p.z))
+
+define tidy(p: Vec3) -> Vec3: vec3(round(p.x * 100) / 100, round(p.y * 100) / 100, round(p.z * 100) / 100)
+
 define box_of(told: Sights, path: text) -> maybe ThingBox:
     loop b in told.boxes:
         if b.path is path: return some(b)
@@ -623,8 +668,83 @@ define place_value(seen: Inspected) -> maybe InspectValue:
         if v.field is "at" and length(v.numbers) is 3: return some(v)
     none
 
+# How long the arrows are is 1: the rings go inside their heads, and the squares lie past them.
+ring_far = 0.72
+square_far = 1.3
+
+# The way round which a ring goes.
+define ring_axis(b: ThingBox, parent: Quat, name: text) -> Vec3:
+    if name is "turned" then turn(parent, axis_way(1)) else turn(b.turned, axis_way(0))
+
+ring_parts = 48
+
+define ring_points(at: Vec3, axis: Vec3, wide: f32) -> list of Vec3:
+    side = norm(cross(axis, if abs(axis.y) < 0.9 then axis_way(1) else axis_way(0)))
+    loop n in 0 to ring_parts: collect add(at, scale(turn(quat_about(axis, n * 6.2831853 / ring_parts), side), wide))
+
+size_names = ["size x", "size y", "size z", "size"]
+
+# Where the square stands that pulls one way of its size, or the one between them, that pulls all of it.
+define square_at(b: ThingBox, n: number, long: f32) -> Vec3:
+    way = if n < 3 then axis_way(n) else vec3(0.42, 0.42, 0.42)
+    add(b.at, scale(turn(b.turned, way), long * square_far))
+
+# The ring or the square under `p`, or "".
+define shaped_at(may: list of text, b: ThingBox, parent: Quat, e: InspectEye, p: Vec2, reach: f32) -> text:
+    long = arrow_long(e, b.at)
+    if has(may, "size"):
+        loop n, name in size_names:
+            q = from_eye(e, square_at(b, n, long))
+            if q.z > nearest_seen and distance2(p, on_screen(e, q)) < reach: return name
+    edit best = ""
+    edit least = reach * 0.6
+    loop name in ["turned", "tilted"] where has(may, name):
+        points = ring_points(b.at, ring_axis(b, parent, name), long * ring_far)
+        loop n in 0 until ring_parts:
+            from = from_eye(e, points[n])
+            to = from_eye(e, points[n + 1])
+            if from.z > nearest_seen and to.z > nearest_seen:
+                far = far_from_line(p, on_screen(e, from), on_screen(e, to))
+                if far < least:
+                    least = far
+                    best = name
+    best
+
+# How far round, in parts of a whole turn, one has pulled from `p` to `q`.
+define pulled_round(e: InspectEye, at: Vec3, axis: Vec3, wide: f32, p: Vec2, q: Vec2) -> f32:
+    a = on_level(e, p, at, axis)
+    b = on_level(e, q, at, axis)
+    way = norm(sub(at, e.from))
+    if abs(dot(axis, way)) > 0.2 and a is not none and b is not none:
+        from = said_or(a, at)
+        to = said_or(b, at)
+        return atan2(dot(axis, cross(from, to)), dot(from, to)) / 6.2831853
+    # Seen from its edge a ring is a line, and one pulls along it.
+    middle = from_eye(e, at)
+    along = from_eye(e, add(at, scale(norm(cross(axis, scale(way, -1))), wide)))
+    line = sub2(on_screen(e, along), on_screen(e, middle))
+    dot2(sub2(q, p), line) / max(1, dot2(line, line)) / 6.2831853
+
+# From `at` to where one looks through `p` at the level that `axis` stands on.
+define on_level(e: InspectEye, p: Vec2, at: Vec3, axis: Vec3) -> maybe Vec3:
+    way = way_through(e, p)
+    down = dot(way, axis)
+    if abs(down) < 0.01: return none
+    far = dot(sub(at, e.from), axis) / down
+    if far > 0 then some(sub(add(e.from, scale(way, far)), at)) else none
+
+define said_or(p: maybe Vec3, otherwise: Vec3) -> Vec3:
+    choose p:
+        some(v) then v
+        none then otherwise
+
+# It stays a moment at each eighth of a turn, which is most often what one is after.
+define eased_turn(x: f32) -> f32:
+    eighth = round(x * 8) / 8
+    if abs(x - eighth) < 0.012 then eighth else round(x * 200) / 200
+
 # Which arrow is under `p`, or "ground" for the thing itself, or "".
-define pulls_at(it: Inspector, told: Sights, e: InspectEye, p: Vec2, reach: f32) -> text:
+define pulls_at(it: Inspector, may: list of text, told: Sights, e: InspectEye, p: Vec2, reach: f32) -> text:
     choose box_of(told, it.chosen):
         none then ""
         some(b) then
@@ -641,6 +761,8 @@ define pulls_at(it: Inspector, told: Sights, e: InspectEye, p: Vec2, reach: f32)
                         least = far
                         best = name
             # What fills the picture is not pulled by its body: one wants to look round it.
+            shaped = if best is "" then shaped_at(may, b, turned, e, p, reach) else ""
+            if shaped is not "": return shaped
             is_small = magnitude(b.size) / 2 / max(nearest_seen, from_eye(e, b.at).z) * e.zoom < e.half.y * 0.6
             if best is "" and is_small and met_at(b, e.from, way_through(e, p)).x > 0 then "ground" else best
 
@@ -669,6 +791,8 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
     unit = max(0.25, s.scale)
     edit events: list of Event = []
     edit goes_to = ""
+    # The hand may let go in the same picture as it moved.
+    edit what = it.pulled
     edit is_pulling = it.pulled is not ""
     loop event in s.events:
         p = vec2(event.x, event.y)
@@ -680,11 +804,16 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
             it.pulled = ""
             choose place_value(seen):
                 some(v) then
-                    it.pulled = pulls_at(it, told, e, p, 14 * unit)
+                    it.pulled = pulls_at(it, seen.may, told, e, p, 14 * unit)
                     it.stood_at = vec3(v.numbers[0], v.numbers[1], v.numbers[2])
+                    if starts_with(it.pulled, "size"):
+                        size = numbers_of(seen.values, "size", [1, 1, 1])
+                        it.stood_at = vec3(size[0], size[1], size[2])
+                    if has(["turned", "tilted"], it.pulled): it.stood_at = vec3(numbers_of(seen.values, it.pulled, [0])[0], 0, 0)
                     choose box_of(told, it.chosen):
                         some(b) then:
                             it.pulled_from = b.at
+                            it.stood_half = scale(b.size, 0.5)
                         none then:
                             it.pulled = ""
                 none then:
@@ -693,7 +822,9 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
         if event.what is "mouse_move" and it.is_pressed:
             if distance2(p, it.pressed_at) > 6 * unit: it.is_moved = true
             is_mine = it.pulled is not ""
-            if is_mine and it.is_moved: goes_to = place_after(it, told, e, p)
+            if is_mine and it.is_moved:
+                goes_to = value_after(it, told, e, p)
+                what = it.pulled
         if event.what is "mouse_up" and event.key is "mouse_left" and it.is_pressed:
             is_mine = it.pulled is not ""
             it.is_pressed = false
@@ -703,9 +834,43 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
         if not is_mine: events = append(events, event)
     # A finger is told of as a finger too, before it is told of as a mouse.
     if is_pulling: events = keep(events, (e: Event) -> truth: not starts_with(e.what, "finger"))
-    if goes_to is not "": write_it(edit it, edit live, "at", goes_to)
+    if goes_to is not "": write_it(edit it, edit live, field_pulled(what), goes_to)
     down = if it.pulled is "" then s.down else keep(s.down, (key: text) -> truth: key is not "mouse_left")
     Screen{..s, events: events, down: down}
+
+define field_pulled(pulled: text) -> text:
+    if starts_with(pulled, "size") then "size" else if has(["turned", "tilted"], pulled) then pulled else "at"
+
+# What the value that is pulled is with the hand at `p`, as it is written, or "".
+define value_after(it: Inspector, told: Sights, e: InspectEye, p: Vec2) -> text:
+    field = field_pulled(it.pulled)
+    if field is "at": return place_after(it, told, e, p)
+    choose box_of(told, it.chosen):
+        none then ""
+        some(b) then
+            long = arrow_long(e, it.pulled_from)
+            if field is not "size": return neat(eased_turn(it.stood_at.x + pulled_round(e, it.pulled_from, ring_axis(b, ways_of(told, it.chosen), field), long * ring_far, it.pressed_at, p)))
+            size_after(it, b, e, p)
+
+define size_after(it: Inspector, b: ThingBox, e: InspectEye, p: Vec2) -> text:
+    old = it.stood_at
+    if it.pulled is "size":
+        middle = on_screen(e, from_eye(e, it.pulled_from))
+        many = clamp(distance2(p, middle) / max(1, distance2(it.pressed_at, middle)), 0.02, 50)
+        return "({hundredths(old.x * many)}, {hundredths(old.y * many)}, {hundredths(old.z * many)})"
+    n = index_in(size_names, it.pulled)
+    choose pulled_to(e, it.pressed_at, axis_names[n], it.pulled_from, b.turned):
+        none then ""
+        some(first) then
+            choose pulled_to(e, p, axis_names[n], it.pulled_from, b.turned):
+                none then ""
+                some(last) then
+                    # Its side goes as far as the hand, and so does the one across from it.
+                    moved = turn(quat_back(b.turned), sub(last, first))
+                    half = max(0.001, [it.stood_half.x, it.stood_half.y, it.stood_half.z][n])
+                    many = max(0.01, 1 + [moved.x, moved.y, moved.z][n] / half)
+                    now = loop i, x in [old.x, old.y, old.z]: collect if i is n then max(0.01, x * many) else x
+                    "({hundredths(now[0])}, {hundredths(now[1])}, {hundredths(now[2])})"
 
 define place_after(it: Inspector, told: Sights, e: InspectEye, p: Vec2) -> text:
     turned = ways_of(told, it.chosen)
@@ -767,7 +932,7 @@ define mark_box(edit it: Inspector, e: InspectEye, b: ThingBox, colour: Vec4, th
 
 axis_colours = [vec4(1, 0.33, 0.3, 1), vec4(0.45, 0.9, 0.35, 1), vec4(0.35, 0.6, 1, 1)]
 
-define draw_marks(edit it: Inspector, told: Sights, s: Screen):
+define draw_marks(edit it: Inspector, may: list of text, told: Sights, s: Screen):
     e = eye_of(told, s.width, s.height)
     unit = max(0.25, s.scale)
     if it.chosen is "": return
@@ -780,7 +945,8 @@ define draw_marks(edit it: Inspector, told: Sights, s: Screen):
             if not it.is_movable: return
             long = arrow_long(e, b.at)
             turned = ways_of(told, it.chosen)
-            aim = if it.pulled is not "" then it.pulled else pulls_at(it, told, e, vec2(s.mouse_x, s.mouse_y), 14 * unit)
+            aim = if it.pulled is not "" then it.pulled else pulls_at(it, may, told, e, vec2(s.mouse_x, s.mouse_y), 14 * unit)
+            mark_shaping(edit it, may, b, turned, e, aim, unit)
             loop i, name in axis_names:
                 way = turn(turned, axis_way(i))
                 colour = if aim is name then vec4(1, 1, 1, 1) else axis_colours[i]
@@ -791,6 +957,25 @@ define draw_marks(edit it: Inspector, told: Sights, s: Screen):
                 loop k in 0 until 4:
                     out = turn(quat_about(way, k * 1.5707963), side)
                     mark_line(edit it, e, tip_at, add(add(b.at, scale(way, long * 0.82)), scale(out, long * 0.07)), colour, 2.2 * unit)
+
+# The rings it is turned by, thin until one points at them, and the squares that pull its size.
+define mark_shaping(edit it: Inspector, may: list of text, b: ThingBox, turned: Quat, e: InspectEye, aim: text, unit: f32):
+    long = arrow_long(e, b.at)
+    loop name in ["turned", "tilted"] where has(may, name):
+        points = ring_points(b.at, ring_axis(b, turned, name), long * ring_far)
+        plain = axis_colours[if name is "turned" then 1 else 0]
+        is_aim = aim is name
+        loop n in 0 until ring_parts:
+            mark_line(edit it, e, points[n], points[n + 1], if is_aim then chosen_colour else Vec4{..plain, w: 0.55}, (if is_aim then 2 else 1.2) * unit)
+    if not has(may, "size"): return
+    loop n, name in size_names:
+        p = from_eye(e, square_at(b, n, long))
+        if p.z > nearest_seen:
+            q = on_screen(e, p)
+            half = (if aim is name then 5 else 3.5) * unit
+            # A line goes a little past its ends, as wide as it is, and so a short one is a square.
+            colour = if aim is name or n is 3 then chosen_colour else axis_colours[n]
+            it.lines = append(it.lines, InspectLine{from: vec2(q.x - half * 0.2, q.y), to: vec2(q.x + half * 0.2, q.y), colour: colour, thick: half * 2})
 
 type InspectPage: wide: f32, tall: f32
 
@@ -845,10 +1030,10 @@ define drawn(before: Inspector, s: Screen) -> Inspector:
 
 type InspectTestKind: oak, pine, stone
 type InspectTestLight: reach: f32, warm: truth
-type InspectTestHas: at: maybe Vec3, kind: maybe InspectTestKind, light: maybe InspectTestLight, count: maybe number, says: maybe text
+type InspectTestHas: at: maybe Vec3, kind: maybe InspectTestKind, light: maybe InspectTestLight, count: maybe number, says: maybe text, turned: maybe f32, size: maybe Vec3
 type InspectTestGame: scene: Scene<InspectTestHas>
 
-define inspect_test_text() -> text: "thing house:\n    at = (0, 0, -10)\n    kind = oak\n    thing lamp:\n        at = (0, 2, 0)\n        light = (reach: 6, warm: true)\n        says = \"a \\\"b\\\"\"\nthing tree:\n    at = (4, 0, -10)\n    count = 3\n"
+define inspect_test_text() -> text: "thing house:\n    at = (0, 0, -10)\n    kind = oak\n    size = (1, 3, 1)\n    thing lamp:\n        at = (0, 2, 0)\n        light = (reach: 6, warm: true)\n        says = \"a \\\"b\\\"\"\nthing tree:\n    at = (4, 0, -10)\n    count = 3\n"
 
 define inspect_test_stand(_before: InspectTestGame, scene: Scene<InspectTestHas>) -> InspectTestGame: InspectTestGame{scene: scene}
 
@@ -919,7 +1104,7 @@ define test_the_tree_stands_in_order():
     require (loop r in rows_seen(paths, {}, "EE"): collect r.path) is ["a.x.deep"]
 
 define test_a_value_is_known_by_its_type():
-    has = InspectTestHas{at: some(vec3(1, 2, 3)), kind: some(pine), light: some(InspectTestLight{reach: 2.5, warm: true}), count: some(3), says: some("a \"b\"")}
+    has = InspectTestHas{at: some(vec3(1, 2, 3)), kind: some(pine), light: some(InspectTestLight{reach: 2.5, warm: true}), count: some(3), says: some("a \"b\""), turned: none, size: none}
     values = loop v in values_of(has): collect looked_at(v, split(__shape(has), "\n"))
     require (loop v in values: collect v.field) is ["at", "kind", "light.reach", "light.warm", "count", "says"]
     require (loop v in values: collect v.kind) is [some_numbers, one_of, some_numbers, a_truth, some_numbers, some_words]
@@ -957,7 +1142,7 @@ define test_the_chosen_row_is_scrolled_to():
     edit it = new_inspector()
     paths = loop i in 0 until 30: collect "thing{i}"
     go_to_thing(edit it, "thing29", 30)
-    seen = Inspected{rows: rows_seen(paths, it.flipped, ""), values: [], count: 30, is_there: true, is_filed: true, is_kept: true, is_paused: false, step: 0, wrong: ""}
+    seen = Inspected{rows: rows_seen(paths, it.flipped, ""), values: [], may: [], count: 30, is_there: true, is_filed: true, is_kept: true, is_paused: false, step: 0, wrong: ""}
     tall = row_high(it) * 10
     show_chosen(edit it, seen, tall)
     # The world stands first, so the last of them is row 31.
@@ -995,6 +1180,35 @@ define test_a_thing_is_pulled_in_the_picture():
     left = inspect_test_turn(edit t, [Event{what: "finger_down", key: "1", x: from.x, y: from.y}, inspect_test_event("mouse_down", from), inspect_test_event("mouse_move", to)])
     require length(left.events) is 0
     require contains(bridge_text(t.live), "at = (2, 0, -10)")
+
+# The house is chosen, and pulled from one place in the room to another.
+define inspect_test_pull(from: Vec3, to: Vec3) -> text:
+    edit t = inspect_test_begun()
+    e = eye_of(inspect_test_sights(t.g, inspect_test_screen([])), 1200, 800)
+    _ = inspect_test_turn(edit t, inspect_test_click(on_screen(e, from_eye(e, vec3(0, 0, -10)))))
+    _ = inspect_test_turn(edit t, [])
+    _ = inspect_test_turn(edit t, [inspect_test_event("mouse_down", on_screen(e, from_eye(e, from))), inspect_test_event("mouse_move", on_screen(e, from_eye(e, to)))])
+    bridge_text(t.live)
+
+define test_a_thing_is_turned_and_sized_in_the_picture():
+    if not inspect_test_begun().live.is_on: return
+    e = eye_of(inspect_test_sights(InspectTestGame{scene: Scene{things: []}}, inspect_test_screen([])), 1200, 800)
+    house = thing_box("house", vec3(0, 0, -10), vec3(2, 2, 2))
+    long = arrow_long(e, house.at)
+    # The top follows the hand a metre up, and the foot goes as far down.
+    top = square_at(house, 1, long)
+    require contains(inspect_test_pull(top, add(top, vec3(0, 1, 0))), "size = (1, 6, 1)")
+    # The one between them pulls all three alike. It comes nearer the eye as it goes out, so it is a little more than twice.
+    all_of_it = square_at(house, 3, long)
+    require contains(inspect_test_pull(all_of_it, add(house.at, scale(sub(all_of_it, house.at), 2))), "size = (2.2, 6.59, 2.2)")
+    # The ring is seen from its edge here: along it is round it.
+    near = add(house.at, scale(norm(vec3(-1, 0, 1)), long * ring_far))
+    turned = inspect_test_pull(near, add(near, vec3(-0.3, 0, 0)))
+    require contains(turned, "turned = -0.")
+    # From above one pulls round.
+    over = InspectEye{..e, from: vec3(0, 10, 0), right: vec3(1, 0, 0), over: vec3(0, 0, -1), ahead: vec3(0, -1, 0)}
+    round_it = pulled_round(over, vec3(0, 0, 0), axis_way(1), 1, on_screen(over, from_eye(over, vec3(1, 0, 0))), on_screen(over, from_eye(over, vec3(0, 0, -1))))
+    require abs(round_it - 0.25) < 0.001 and eased_turn(0.246) is 0.25 as f32
 
 define test_a_copy_is_one_thing_to_undo():
     edit t = inspect_test_begun()
