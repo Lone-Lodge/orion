@@ -1,0 +1,265 @@
+# Greenhouse - shapes a plant while one looks at it, and lets it stand in a wood of others.
+#
+#   orbit run greenhouse.or          in a window
+#   orbit package greenhouse.or web  a page
+#   orbit run greenhouse.or -- still 1280 720 out oak 0.8    a picture out.png of a plant, in autumn when a number says so
+#
+# `flora` grows it, `nursery` is the panel, and this file is only the ground, the light and the camera.
+
+use aside
+use engine
+use flora
+use gpu
+use math
+use nursery
+use png
+use render (Air, Copies, Copy, Daylight, Eye, Lamp, Model, Render, Skin, Surface, copies, copy, day, draw_scene, effort_named, eye_round, finished, in_mist, lit, model, new_render, noise, own_look, use_effort, view)
+use scene
+use shape
+use sound (new_speakers)
+use steer
+use ui
+use window
+
+# `year` is 0 in summer, 1 when the leaves have turned and 2 when they have fallen. `many` is how it stands: alone,
+# in a glade or as a wood. `shows` is which panel is open, and the last is none.
+type Yard: bed: Bed, near: list of Bed, shows: number, year: f32, wind: f32, hour: f32, many: number, turned: f32, tilt: f32, far: f32, time: f32
+
+type Wish: to_kind(number), to_panel, year_to, wind_to, hour_to, many_to, tends(Tend)
+
+# What stands there now, and the one that grows on another core meanwhile.
+type Art: render: Render, ground: Model, earth: Look, stands: maybe Grove, high: f32, wide: f32, made: number, many: number, grows: maybe Job<Prepared>, asked: number, tuft: maybe Grove, tuft_at: number
+
+kinds = ["oak", "maple", "birch", "willow", "cherry", "spruce", "palm", "bamboo", "bush", "fern", "sunflower", "poppy", "cactus"]
+panels = ["Plants", "Shape", "Colours", "Text", "Try", "Look"]
+
+define main():
+    if has(arguments, "still"): still()
+    else: start_game(greenhouse(), tools: [plant_tool((y: Yard) -> Bed: y.bed, (y: Yard, b: Bed) -> Yard: Yard{..y, bed: b})])
+
+define greenhouse() -> Engine<Yard, Shoot, Art, Wish>:
+    Engine{
+        title: "Greenhouse",
+        settings: embed "game.config" as Settings,
+        scene: Scene{things: []},
+        file: "",
+        actions: [],
+        keeps: "",
+        theme: tool_theme(),
+        says: english(),
+        fresh: () -> Yard: Yard{bed: new_bed("oak", plant_named("oak")), near: [], shows: 0, year: 0, wind: 0.7, hour: 9, many: 0, turned: 0.6, tilt: 0.1, far: 1, time: 0},
+        stand: (y: Yard, _s: Scene<Shoot>) -> Yard: y,
+        prepare: prepare,
+        systems: [System{..system("tending", tending), over: panel_over}, System{..system("looking", looking), draw: draw_yard}]}
+
+# --- What one does ---
+
+define tending(before: Yard, t: Turn<Wish>) -> Yard:
+    edit y = before
+    loop did in t.did:
+        choose did.what:
+            to_kind(i) then:
+                y.bed = Bed{..new_bed(kinds[i], plant_named(kinds[i])), made: y.bed.made + 1, seed: y.bed.seed}
+                y.far = 1
+            to_panel then:
+                y.shows = did.pick
+            year_to then:
+                y.year = did.value
+            wind_to then:
+                y.wind = did.value
+            hour_to then:
+                y.hour = did.value
+            many_to then:
+                y.many = did.pick
+            tends(what) then:
+                y.bed = tended(y.bed, Did{what: what, name: did.name, value: did.value, on: did.on, pick: did.pick, written: did.written, carried: [], place: did.place})
+    y
+
+define is_narrow(s: Screen) -> truth: s.width < 700 * s.scale
+
+define panel_over(y: Yard, s: Screen, _t: Steering) -> list of Part<Wish>:
+    narrow = is_narrow(s)
+    wide = if narrow then s.width / s.scale - 16 else 320
+    tall = s.height / s.scale
+    edit out: list of Part<Wish> = []
+    if y.shows < 5:
+        inside: list of Part<Wish> = if y.shows is 0 then plants_of(y) else if y.shows is 4 then try_of(y) else loop p in bed_parts(y.bed, if y.shows is 1 then shape else if y.shows is 2 then colours else lines): collect heard_as(p, (w: Tend) -> Wish: tends(w))
+        out = append(out, if narrow then region("bed", 8, tall * 0.54, wide, tall * 0.46 - 68, inside) else region("bed", 12, 104, wide, tall - 116, inside))
+    append(out, if narrow then region("panels", 8, tall - 62, wide, 54, [tabs(panels, y.shows, to_panel)]) else region("panels", 12, 44, 320, 54, [tabs(panels, y.shows, to_panel)]))
+
+define plants_of(y: Yard) -> list of Part<Wish>:
+    [tiles(92, loop i, name in kinds: collect card([words(name)], to_kind(i), on: y.bed.name is name))]
+
+define try_of(y: Yard) -> list of Part<Wish>:
+    [button("Another one", tends(other_one), main: true), shows(slider("Age", y.bed.age, tends(grow_to), low: 0.15, high: 1.4), "{to_whole(round(y.bed.age * 100))} %"),
+        shows(slider("Time of year", y.year, year_to, low: 0, high: 2), if y.year < 0.15 then "summer" else if y.year < 1.2 then "autumn" else "winter"),
+        slider("Wind", y.wind, wind_to, low: 0, high: 4), shows(slider("Hour", y.hour, hour_to, low: 5, high: 21), "{to_whole(floor(y.hour))}"),
+        choice("Stands", ["Alone", "A glade", "A wood"], y.many, many_to)]
+
+define looking(before: Yard, t: Turn<Wish>) -> Yard:
+    edit y = before
+    y.time += t.step
+    y.turned -= t.hands.look.x
+    y.tilt = clamp(y.tilt + t.hands.look.y * -1, -0.12, 1.3)
+    y.far = clamp(y.far * exp(0 - t.hands.go.y * t.step), 0.08, 6)
+    y.turned += t.hands.go.x * t.step
+    loop e in t.screen.events:
+        if e.what is "wheel": y.far = clamp(y.far * exp(clamp(e.y, -3, 3) * -0.05), 0.08, 6)
+    y
+
+# --- What one sees ---
+
+define prepare(_s: Screen) -> Art:
+    Art{render: new_render(), ground: model(ground_mesh()), earth: own_look(shader_of(paint_earth)), stands: none, high: 14, wide: 7, made: -1, many: -1, grows: none, asked: -1, tuft: none, tuft_at: -1}
+
+define ground_mesh() -> Mesh:
+    n = 48
+    edit m = Mesh{corners: [], faces: []}
+    loop i in 0 to n:
+        loop k in 0 to n:
+            u = i / n * 2 - 1
+            w = k / n * 2 - 1
+            m.corners = append(m.corners, Corner{at: vec3(u * abs(u) * 400, 0, w * abs(w) * 400), facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    loop i in 0 until n:
+        loop k in 0 until n:
+            a = i * (n + 1) + k
+            m.faces = append(m.faces, Face{a: a as u32, b: (a + 1) as u32, c: (a + n + 1) as u32})
+            m.faces = append(m.faces, Face{a: (a + 1) as u32, b: (a + n + 2) as u32, c: (a + n + 1) as u32})
+    m
+
+define paint_earth(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    p = s.place
+    large = noise(scale(p, 0.21))
+    small_one = noise(scale(p, 2.7)) * 0.5 + noise(scale(p, 8.7)) * 0.3 + noise(scale(p, 26)) * 0.2
+    colour = scale(mix(vec3(0.1, 0.075, 0.035), vec3(0.06, 0.095, 0.022), clamp(large * 1.3 + small_one * 0.8 - 0.45, 0, 1)), 0.5 + small_one)
+    k = Skin{colour: colour, facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
+    in_mist(finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air), p, air, mist_picture)
+
+define chance(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+define one_there(at: Vec3, i: number, size: f32) -> Copy:
+    tone = 0.85 + 0.3 * chance(i, 3)
+    Copy{at: at, turned: quat_about(vec3(0, 1, 0), if i is 0 then 0 else chance(i, 4) * 6.2831853), size: vec3(size, size, size), paint: vec3(tone * (0.92 + 0.2 * chance(i, 5)), tone, tone)}
+
+# Alone it stands in the middle. In a glade there are some round it, and in a wood many, with room between them by how
+# wide they are.
+define spots(many: number, wide: f32) -> list of Copy:
+    edit out = [Copy{..one_there(vec3(0, 0, 0), 0, 1), paint: vec3(1, 1, 1)}]
+    if many is 0: return out
+    count = if many is 1 then 9 else 1600
+    step = max(wide * (if many is 1 then 2.2 else 1.25), 0.25)
+    loop i in 1 until count:
+        a = i * 2.3999632
+        far = step * sqrt(i) * (if many is 1 then 1.25 else 1)
+        out = append(out, one_there(vec3(cos(a) * far + (chance(i, 1) - 0.5) * step, 0, sin(a) * far + (chance(i, 2) - 0.5) * step), i, 0.7 + 0.55 * chance(i, 6)))
+    out
+
+type Asked: plant: Plant, seed: number, age: f32
+
+define grow_aside(b: Bed) -> Job<Prepared>:
+    asked = Asked{plant: b.plant, seed: b.seed, age: b.age}
+    aside((a: Asked) -> Prepared: made_ready(grown(a.plant, a.seed, a.age)), asked)
+
+define draw_yard(see: Sight<Yard>, stage: Stage<Art>) -> Stage<Art>:
+    edit art = stage.art
+    y = see.now
+    s = see.screen
+    use_effort(edit art.render, effort_named(stage.detail))
+    tend_growth(edit art, y)
+    part_now = see.part
+    turned = see.was.turned + (y.turned - see.was.turned) * part_now
+    # The panel covers a part of the picture, so the plant stands in the middle of the rest.
+    narrow = is_narrow(s)
+    size = max(art.high, art.wide * 1.5)
+    far = size * 1.55 * y.far * (if narrow then 1.5 else 1)
+    middle = art.high * clamp(0.5 * y.far, 0.5, 0.62)
+    edit eye = eye_round(vec3(0, middle, 0), turned, y.tilt, far)
+    ahead = norm(sub(eye.at, eye.from))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    shift = if y.shows is 5 then vec3(0, 0, 0) else if narrow then vec3(0, 0 - far * 0.2, 0) else scale(right, 0 - far * 0.17)
+    eye = Eye{..eye, from: add(eye.from, shift), at: add(eye.at, shift), near: max(0.02, far / 400)}
+    eye.from = vec3(eye.from.x, max(eye.from.y, 0.04 + art.high * 0.02), eye.from.z)
+    wind = Wind{way: scale(vec3(0.9, 0, 0.45), y.wind), time: y.time}
+    season = Season{turned: clamp(y.year, 0, 1), bare: clamp(y.year - 0.8, 0, 1.2) / 1.2}
+    edit all = [Copies{..copies(art.ground, data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), matte), look: some(art.earth)}]
+    choose art.stands:
+        some(g) then:
+            edit now = g
+            all = all + standing(edit now, eye.from, wind, season: season)
+            art.stands = some(now)
+        none then _ = 0
+    light = Daylight{..day(y.hour), clouds: 0.45, haze: 0.0015, reach: clamp(far * 1.6, 3, 160)}
+    draw_scene(edit art.render, view(s, eye, light), all)
+    Stage{..stage, art: art}
+
+# While one pulls a slider the plant that is there stands, and the next grows on another core. When it has come, the
+# one that was asked for last is begun.
+define tend_growth(edit art: Art, y: Yard):
+    choose art.grows:
+        some(job) then:
+            choose brought(job):
+                some(ready) then:
+                    choose art.stands:
+                        some(old) then:
+                            edit gone = old
+                            forget_grove(edit gone)
+                            forget_planted(old.plant)
+                        none then _ = 0
+                    plant = planted_from(ready)
+                    art.high = ready.grown.high
+                    art.wide = plant.wide
+                    art.stands = some(grove(plant, spots(y.many, max(plant.wide, art.high * 0.5))))
+                    art.many = y.many
+                    art.made = art.asked
+                    art.grows = none
+                none then _ = 0
+        none then _ = 0
+    if art.grows is none and art.asked is not y.bed.made:
+        art.asked = y.bed.made
+        art.grows = some(grow_aside(y.bed))
+    if art.many is not y.many:
+        choose art.stands:
+            some(old) then:
+                edit gone = old
+                forget_grove(edit gone)
+                art.stands = some(grove(old.plant, spots(y.many, max(art.wide, art.high * 0.5))))
+                art.many = y.many
+            none then _ = 0
+
+# --- A picture without a window ---
+
+define still():
+    edit at = 1
+    loop i, a in arguments:
+        if a is "still": at = i + 1
+    wide = arguments[at] as number
+    high = arguments[at + 1] as number
+    choose card_start(wide, high):
+        ok(_name) then _ = 0
+        error(why) then:
+            print_line(why)
+            return
+    e = greenhouse()
+    name = arguments[at + 3]
+    fresh = Yard{bed: new_bed(name, plant_named(name)), near: [], shows: 1, year: arguments[at + 4] as f32, wind: 0.7, hour: 9, many: arguments[at + 5] as number, turned: 0.6, tilt: 0.1, far: 1, time: 0}
+    s = Screen{width: wide, height: high, scale: if wide < high then wide / 390 else 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit stage = Stage{art: prepare(s), speakers: new_speakers(), detail: ""}
+    edit panel_ui = new_ui(theme: tool_theme())
+    loop i in 0 until 14:
+        stage = draw_yard(Sight{was: fresh, now: fresh, part: 1, screen: s}, stage)
+        if i is 0:
+            choose stage.art.grows:
+                some(job) then _ = is_done(job)
+                none then _ = 0
+            loop:
+                choose stage.art.grows:
+                    some(job) then:
+                        if is_done(job): break
+                    none then break
+    _ = ask(edit panel_ui, s, screen(panel_over(fresh, s, new_steering(e.actions))))
+    draw_ui(edit panel_ui, s)
+    _ = write_file("{arguments[at + 2]}.png", png_of(wide, high, screen_pixels()))
+    card_stop()
