@@ -140,6 +140,19 @@ exe="$work/reads"; [ -f "$exe" ] || exe="$work/reads.exe"
 [ "$( cd / && "$exe" | tr -d '\r' )" = "a note" ] || { echo "  FAIL  a program does not find what lies beside it"; fail=$((fail + 1)); }
 rm -rf "$work"
 
+# With --beside a page's large files lie beside it, and the program sees no difference.
+work=$(mktemp -d)
+cp tests/beside/* "$work"
+node -e 'let n = 1; require("fs").writeFileSync(process.argv[1], Buffer.from(Array.from({ length: 300000 }, () => (n = (n * 48271) % 2147483647) >> 8 & 255)))' "$work/large.bin"
+( cd "$work" && "$ORBIT" run sums.or 2>&1 | tail -1 | tr -d '\r' > alone.txt && "$ORBIT" web sums.or --beside > web.txt 2>&1 ) || { echo "  FAIL  a page with large files beside it is not built"; cat "$work/web.txt"; fail=$((fail + 1)); }
+[ "$(wc -c < "$work/sums.wasm")" -lt 200000 ] || { echo "  FAIL  a large file is still in the page"; fail=$((fail + 1)); }
+for how in "early 1 file, 1 fetched, 0 waited for" "late 1 file, 0 fetched, 1 waited for"; do
+    said=$( cd "$work" && node page.js sums.wasm orion_host.js "${how%% *}" 2>&1 )
+    [ "$said" = "$(cat "$work/alone.txt")
+${how#* }" ] || { echo "  FAIL  a page with its large file ${how%% *} says: $said"; fail=$((fail + 1)); }
+done
+rm -rf "$work"
+
 echo
 if [ "$fail" -gt 0 ]; then
     echo "  $fail project gate(s) FAILED"
