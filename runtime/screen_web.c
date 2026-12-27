@@ -71,7 +71,7 @@ void PAGE(card_draw_counted)(int look, int counted);
 /* 1 when the page has left it, for `card_ready` to do and wait for. */
 int PAGE(card_run)(int work, int turns);
 void PAGE(card_run_counted)(int work, int counted);
-void PAGE(card_forget)(int id);
+void PAGE(card_forget)(int id, int again);
 int PAGE(card_there)(int id);
 
 static const char *page_text(int (*asked)(char *, int)) {
@@ -182,6 +182,12 @@ i64 wnd_tell_turning(i64 on) { page_pads_turns(on != 0); return 0; }
 i64 wnd_pads_ask(void) { return page_pads_ask(); }
 
 /* ---- The card ---- */
+/* The page knows the rows, and not how many have had each. */
+static int row_of(i64 id) { return (int)ROW(id); }
+static i64 made(i64 at) { return at > 0 ? row_begin(at) : at; }
+static i64 target;
+i64 gpu_forget(i64 id);
+static void gone_forget(void) { for (i64 id; (id = orion_ended(target));) gpu_forget(id); }
 i64 gpu_open(i64 with_window, i64 w, i64 h) { return page_card_open((int)with_window, (int)w, (int)h); }
 i64 gpu_close(void) { page_card_close(); return 0; }
 const char *gpu_says(void) { return page_text(page_card_says); }
@@ -189,27 +195,27 @@ const char *gpu_name(void) { return page_text(page_card_name); }
 i64 gpu_language(void) { return 3; }
 /* A page has a meter of its own, so nothing is told but to one who asks for the card's own time. */
 const char *gpu_told(i64 closely) { return closely ? page_text(page_card_told) : orion_text_from_c(""); }
-i64 gpu_begin(i64 w, i64 h) { page_card_begin((int)w, (int)h); return 0; }
+i64 gpu_begin(i64 w, i64 h) { target = 0; gone_forget(); page_card_begin((int)w, (int)h); return 0; }
 i64 gpu_show(void) { page_card_show(); return 0; }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }
-i64 gpu_buffer(const void *list) { return page_card_buffer(list_items(list), items_bytes(list)); }
-i64 gpu_room(i64 bytes) { return page_card_room((int)bytes); }
-i64 gpu_share(i64 whole, i64 from, i64 bytes) { return page_card_share((int)whole, (int)from, (int)bytes); }
-i64 gpu_buffer_set(i64 id, const void *list) { page_card_buffer_set((int)id, list_items(list), items_bytes(list)); return 0; }
-i64 gpu_buffer_part(i64 id, i64 at, const void *list) { page_card_buffer_part((int)id, (int)at, list_items(list), items_bytes(list)); return 0; }
-i64 gpu_buffer_get(i64 id, void *list) { page_card_read((int)id, (void *)list_items(list), items_bytes(list)); return 0; }
-i64 gpu_picture(i64 w, i64 h, const void *pixels) { return page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0); }
-i64 gpu_light_picture(i64 w, i64 h) { return page_card_light_picture((int)w, (int)h); }
-i64 gpu_smooth(i64 id) { page_card_smooth((int)id); return 0; }
+i64 gpu_buffer(const void *list) { gone_forget(); return made(page_card_buffer(list_items(list), items_bytes(list))); }
+i64 gpu_room(i64 bytes) { gone_forget(); return made(page_card_room((int)bytes)); }
+i64 gpu_share(i64 whole, i64 from, i64 bytes) { gone_forget(); return made(page_card_share(row_of(whole), (int)from, (int)bytes)); }
+i64 gpu_buffer_set(i64 id, const void *list) { page_card_buffer_set(row_of(id), list_items(list), items_bytes(list)); return 0; }
+i64 gpu_buffer_part(i64 id, i64 at, const void *list) { page_card_buffer_part(row_of(id), (int)at, list_items(list), items_bytes(list)); return 0; }
+i64 gpu_buffer_get(i64 id, void *list) { page_card_read(row_of(id), (void *)list_items(list), items_bytes(list)); return 0; }
+i64 gpu_picture(i64 w, i64 h, const void *pixels) { gone_forget(); return made(page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0)); }
+i64 gpu_light_picture(i64 w, i64 h) { gone_forget(); return made(page_card_light_picture((int)w, (int)h)); }
+i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }
-i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) { return page_card_layers((int)format, (int)w, (int)h, (int)layers, (int)levels); }
-i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) { page_card_layers_fill((int)id, (int)layer, (int)level, (int)from, (int)at, (int)row, (int)top, (int)high); return 0; }
-i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) { page_card_picture_part((int)to, (int)x, (int)y, (int)from, (int)from_x, (int)from_y, (int)w, (int)h); return 0; }
+i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) { gone_forget(); return made(page_card_layers((int)format, (int)w, (int)h, (int)layers, (int)levels)); }
+i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) { page_card_layers_fill(row_of(id), (int)layer, (int)level, row_of(from), (int)at, (int)row, (int)top, (int)high); return 0; }
+i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) { page_card_picture_part(row_of(to), (int)x, (int)y, row_of(from), (int)from_x, (int)from_y, (int)w, (int)h); return 0; }
 void *gpu_pixels(i64 id) {
-    int count = page_card_picture_size((int)id);
+    int count = page_card_picture_size(row_of(id));
     void *list = orion_list_make_shaped(count, SHAPE_U32);
-    page_card_read((int)id, (void *)list_items(list), count * 4);
+    page_card_read(row_of(id), (void *)list_items(list), count * 4);
     return list;
 }
 /* New shaders are made ready side by side, and waited for when one of them is used. */
@@ -221,19 +227,22 @@ static void shaders_ready(void) {
 }
 i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, const void *pixel_words, const char *shapes, i64 how) {
     shaders_new = 1;
-    return page_card_look(corners, text_bytes(corners), pixels, text_bytes(pixels), (int)how);
+    return made(page_card_look(corners, text_bytes(corners), pixels, text_bytes(pixels), (int)how));
 }
-i64 gpu_work(const char *turns, const void *words, const char *shapes) { shaders_new = 1; return page_card_work(turns, text_bytes(turns)); }
-i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) { page_card_give((int)slot, (int)id, (int)(count * bytes)); return 0; }
+i64 gpu_work(const char *turns, const void *words, const char *shapes) { gone_forget(); shaders_new = 1; return made(page_card_work(turns, text_bytes(turns))); }
+i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) { page_card_give((int)slot, row_of(id), (int)(count * bytes)); return 0; }
 i64 gpu_clear(double r, double g, double b, double a, i64 once) { page_card_clear(r, g, b, a, (int)once); return 0; }
-i64 gpu_made(i64 id) { return page_card_made((int)id); }
+i64 gpu_made(i64 id) { return page_card_made(row_of(id)); }
 i64 gpu_fresh(void) { page_card_fresh(); return 0; }
-i64 gpu_target(i64 id) { page_card_target((int)id); return 0; }
+i64 gpu_target(i64 id) { target = id; page_card_target(row_of(id)); return 0; }
 i64 gpu_part(i64 x, i64 y, i64 w, i64 h) { page_card_part((int)x, (int)y, (int)w, (int)h); return 0; }
-i64 gpu_draw(i64 look, i64 corners, i64 items) { shaders_ready(); page_card_draw((int)look, (int)corners, (int)items); return 0; }
-i64 gpu_draw_counted(i64 look, i64 counted) { shaders_ready(); page_card_draw_counted((int)look, (int)counted); return 0; }
-i64 gpu_run(i64 work, i64 turns) { shaders_ready(); if (page_card_run((int)work, (int)turns)) page_card_ready(); return 0; }
-i64 gpu_run_counted(i64 work, i64 counted) { shaders_ready(); page_card_run_counted((int)work, (int)counted); return 0; }
-i64 gpu_forget(i64 id) { page_card_forget((int)id); return 0; }
-i64 gpu_there(i64 id) { return page_card_there((int)id); }
+i64 gpu_draw(i64 look, i64 corners, i64 items) { shaders_ready(); page_card_draw(row_of(look), (int)corners, (int)items); return 0; }
+i64 gpu_draw_counted(i64 look, i64 counted) { shaders_ready(); page_card_draw_counted(row_of(look), row_of(counted)); return 0; }
+i64 gpu_run(i64 work, i64 turns) { shaders_ready(); if (page_card_run(row_of(work), (int)turns)) page_card_ready(); return 0; }
+i64 gpu_run_counted(i64 work, i64 counted) { shaders_ready(); page_card_run_counted(row_of(work), row_of(counted)); return 0; }
+i64 gpu_forget(i64 id) { if (row_is(id)) page_card_forget(row_of(id), row_done(id)); return 0; }
+/* A value that gives `id` back when nobody holds it. `on` is that of what it is a part of, or 0. */
+void *gpu_stand_for(i64 id, const void *on) { return orion_stand_for(id, (i64)(uintptr_t)on); }
+i64 gpu_there(i64 id) { return !row_is(id) ? 0 : page_card_there(row_of(id)); }
+i64 gpu_kept(void) { return rows_used; }
 i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }

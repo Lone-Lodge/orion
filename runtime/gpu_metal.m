@@ -47,9 +47,11 @@ static id<MTLRenderCommandEncoder> pass;
 static id<MTLRenderPipelineState> shown;
 static CAMetalLayer *layer;
 static NSMutableArray<OrionThing *> *things;
+static NSMutableArray<NSNumber *> *free_rows; /* rows of `things` with nothing in them */
 static NSMutableArray<OrionGift *> *lent;
 static OrionGift *gifts[SLOTS];
 static OrionThing *screen, *target, *pass_target;
+static i64 target_id;
 static int part[4];               /* where on it: x, y down from the top, width and height; no width is all */
 static MTLClearColor clear_colour;
 static int clear_wanted;
@@ -133,11 +135,19 @@ i64 gpu_lend(const void *list) {
     }
 }
 
+i64 gpu_forget(i64 id), gpu_there(i64 id);
 static i64 keep(OrionThing *t) {
+    for (i64 id; (id = orion_ended(target_id));) gpu_forget(id);
+    if (free_rows.count) {
+        i64 row = free_rows.lastObject.longLongValue;
+        [free_rows removeLastObject];
+        things[(NSUInteger)row] = t;
+        return row_begin(row);
+    }
     [things addObject:t];
-    return (i64)things.count - 1;
+    return row_begin((i64)things.count - 1);
 }
-static OrionThing *thing_at(i64 id) { return things[(NSUInteger)id]; }
+static OrionThing *thing_at(i64 id) { return things[(NSUInteger)ROW(id)]; }
 
 static void buffer_fill(OrionThing *t, const void *list) {
     OrionGift *g = lend_list(list);
@@ -483,6 +493,7 @@ i64 gpu_target(i64 id) {
         /* The background that was asked for is for the one before. */
         if (clear_wanted) pass_begin();
         target = id ? thing_at(id) : screen;
+        target_id = id;
         gpu_part(0, 0, 0, 0);
         return 0;
     }
@@ -566,12 +577,17 @@ i64 gpu_run_counted(i64 work, i64 counted) { run(work, -1, counted); return 0; }
 /* The commands hold on to what they use, so it can be let go at once. */
 i64 gpu_forget(i64 id) {
     @autoreleasepool {
+        if (!gpu_there(id)) return 0;
         if (pass_target == thing_at(id)) pass_end();
-        things[(NSUInteger)id] = [OrionThing new];
+        things[(NSUInteger)ROW(id)] = [OrionThing new];
+        if (row_done(id)) [free_rows addObject:@(ROW(id))];
         return 0;
     }
 }
-i64 gpu_there(i64 id) { return id > 0 && (NSUInteger)id < things.count ? thing_at(id).kind : 0; }
+/* A value that gives `id` back when nobody holds it. `on` is that of what it is a part of, or 0. */
+void *gpu_stand_for(i64 id, const void *on) { return orion_stand_for(id, (i64)(uintptr_t)on); }
+i64 gpu_there(i64 id) { return (NSUInteger)ROW(id) < things.count && row_is(id) ? thing_at(id).kind : 0; }
+i64 gpu_kept(void) { return rows_used; }
 i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 
 /* ---- Beginning and end ---- */
@@ -582,6 +598,8 @@ i64 gpu_begin(i64 w, i64 h) {
             screen = picture_make((NSUInteger)w, (NSUInteger)h, COLOUR);
         }
         target = screen;
+        target_id = 0;
+        for (i64 id; (id = orion_ended(0));) gpu_forget(id);
         part[2] = 0, part[0] = part[1] = 0;
         clear_colour = MTLClearColorMake(0, 0, 0, 1);
         clear_wanted = 1;
@@ -637,6 +655,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
         if (!device) return fail(@"this Mac has no graphics card that Metal can use");
         queue = [device newCommandQueue];
         things = [NSMutableArray arrayWithObject:[OrionThing new]];
+        free_rows = [NSMutableArray array];
         lent = [NSMutableArray array];
         moments_free = dispatch_semaphore_create(MOMENTS - 1);
         if (with_window) {
@@ -661,7 +680,10 @@ i64 gpu_close(void) {
         send(1);
         gifts_done();
         for (int i = 0; i < MOMENTS; i++) rings[i] = nil;
+        for (NSUInteger i = 1; i < things.count; i++) row_done(row_number((i64)i)); /* what still stands for it is not to end one of the next card's */
         things = nil;
+        free_rows = nil;
+        rows_used = 0;
         lent = nil;
         screen = target = nil;
         shown = nil;
