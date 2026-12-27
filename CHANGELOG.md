@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **What is on the graphics card is given back by itself** - a list or a picture nobody has any longer is let go of before
+  the next picture, as every other value is. A level begun anew left 84 MB behind each time. `forget` is only for giving
+  back at once. `kept_now()` counts what the card keeps, and `tools/memory_test.sh` is red when a game goes on taking memory.
 - **`xs[i].x = v`** - a part of a part is written where it lies, however deep: `m[a][b] += v`, `p.xs[i].at.x = v`,
   `grow(edit xs[i])`, in tables too, and without copying the list. A write to an item of a name that is not `edit` is refused,
   as one to a field already was.

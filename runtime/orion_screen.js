@@ -439,7 +439,13 @@ function screenCard(device, adapter, canvas, canWait, write) {
   };
 
   const thing = (id) => (id ? things[id] : screen);
-  const keep = (it) => { things.push(it); return things.length - 1; };
+  // A row that was given back is used again.
+  const rows = [];
+  const keep = (it) => {
+    const row = rows.length ? rows.pop() : things.length;
+    things[row] = it;
+    return row;
+  };
   const commands = () => (encoder ||= device.createCommandEncoder());
   const passEnd = () => {
     if (pass) pass.end();
@@ -851,7 +857,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
         slowest = Math.max(slowest, performance.now() - since);
       }
     },
-    memory: () => ({ holds, most }),
+    memory: () => ({ holds, most, rows: things.length }),
     // Where it was, for whoever sees the card go.
     story() {
       const million = (n) => `${(n / 1e6).toFixed(1)} million`, mb = (n) => `${Math.round(n / 1e6)} MB`;
@@ -931,13 +937,14 @@ function screenCard(device, adapter, canvas, canWait, write) {
       things[counted].given = sends;
       counting.dispatchWorkgroupsIndirect(things[counted].buffer, things[counted].offset || 0);
     },
-    forget(id) {
+    forget(id, again) {
       const it = things[id];
       if (!it) return;
       if (passTarget === id) passEnd();
       if (it.kind === 1 && !it.borrowed) rested.push(it);
       if (it.kind === 2) pictureEnd(it);
       things[id] = null;
+      if (again) rows.push(id);
     },
     there: (id) => (things[id] ? things[id].kind : 0),
     name: () => [adapter.info?.vendor, adapter.info?.architecture, adapter.info?.description].filter(Boolean).join(' ') || 'WebGPU',
@@ -1763,7 +1770,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),
     card_run: (work, turns) => card.run(work, turns, canWait && !hasPicture),
     card_run_counted: (work, counted) => card.runCounted(work, counted),
-    card_forget: (id) => card.forget(id),
+    card_forget: (id, again) => card.forget(id, again),
     card_there: (id) => card.there(id),
   };
 
