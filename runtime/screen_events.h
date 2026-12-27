@@ -37,7 +37,8 @@ static int follow_takes_over(window_place *p) {
 static void follow_turn(void) {
     static window_place before;
     static int is_up;
-    if (!live_on()) return;
+    /* A game may have closed its own window in this turn. */
+    if (!live_on() || !still_open) return;
     FILE *f;
     window_place now = {0};
     if (!is_up) {
