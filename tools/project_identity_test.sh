@@ -7,14 +7,17 @@ trap 'rm -rf "$work"' EXIT
 cd "$work"
 "$orbit" new ferry
 cd ferry
-sed -i '/^title =/d' Orbit.toml
+# Not `sed -i`: the Mac's wants more words, and has another `a`.
+grep -v '^title =' Orbit.toml > changed.toml
+mv changed.toml Orbit.toml
 printf '\n[native]\ntitle = "NOT_FOR_DISTRIBUTION"\n' >> Orbit.toml
 cat > probe.or <<'ORION'
 define main():
     print_line(embed  "build/orbit.title")
 ORION
 "$orbit" run probe.or | grep -Fx ferry
-sed -i '/^name =/a title = "Harbour Lights"' Orbit.toml
+awk '{ print } /^name =/ { print "title = \"Harbour Lights\"" }' Orbit.toml > changed.toml
+mv changed.toml Orbit.toml
 "$orbit" run probe.or | grep -Fx 'Harbour Lights'
 cat > defaults_probe.or <<'ORION'
 define main():
