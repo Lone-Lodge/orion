@@ -15,7 +15,7 @@ Use the same browser profile, host and port to keep local saves.
   Gold marks preview your stroke. Release commits it once. Escape cancels.
   Grazes, short overlaps and crossings too near an end or another arch leave the masonry intact.
 * Save writes one garden. Load replaces the current garden and resets undo history.
-  Only control points, stroke kinds and seeds persist. Trees stay fixed. Erase buildings by their ground footprint.
+  Saves store stroke kinds, control points, seeds and building dimensions and angles. Trees stay fixed. Erase buildings by their ground footprint.
 
 Run `orbit run check.or` for geometry, history and save checks.
 Build the web ZIP with `orbit package bramblewick.or web`.
@@ -24,3 +24,22 @@ The picking workflow comes from Orion's Draw a village (examples/town at 18389b3
 Town's draw_town creates the lines. Rules' spline_of and line_near share their
 shape and use the visible widths here. Bramblewick keeps its own small-scale
 stone courses and crossing filters for the lower walls and oblique arches.
+
+### Edit existing buildings
+
+Choose Edit (6), click a hall or tower and look for the gold ring. Drag to move.
+Release commits one move. Escape cancels a drag. Each key press is a separate edit.
+
+| Keys | Change |
+| --- | --- |
+| Q / E | Rotate in 7.5 degree steps |
+| A / D | Narrow / widen |
+| S / W | Shorten / lengthen a hall |
+| F / R | Lower / raise the walls |
+| G / T | Lower / raise the roof independently |
+
+Load reads earlier Academy saves. Missing dimensions use the original stroke defaults.
+Save writes the new dimensions in the same slot. Undo history lasts until Load or exit.
+Matching collinear halls share a roof and facade. Overlapping buildings suppress covered decoration. Intersecting roof surfaces still
+overlap and the ground-plane wall and path tools still use erase and redraw.
+Load keeps the current camera. Use View to frame the academy again.
