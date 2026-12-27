@@ -392,6 +392,7 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
 #define PASS_STAMPS 2048
 extern i64 orion_times_on(void);
 extern void orion_time_in(const char *name), orion_time_out(void), orion_time_pass(const char *name, double ms), orion_time_card(double ms);
+extern i64 orion_measure_in(const char *name), orion_measure_out(void);
 static VkCommandBuffer commands(void);
 
 /* What the card does from here on is called `name`, and is on a picture `on`. */
@@ -934,13 +935,19 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, loose};
     VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, NULL, 0, 2, stages, &nothing_in, &threes, NULL, &view, &raster, &once, &depth,
                                          &blend, &dynamic, t->layout, (kind & 4 ? smooth_pass_for : pass_for)[kind & 1][COLOUR_NEW][kind & 2 ? FLAT : DEEP_NEW], 0, VK_NULL_HANDLE, 0};
-    return pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_in("make a look ready");
+    VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
+    return said;
 }
 
 static VkResult work_made(const thing *t, VkPipeline *made) {
     VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
-    return pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_in("make a look ready");
+    VkResult said = pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
+    return said;
 }
 
 /* The driver takes up to a second for a shader it has not seen, and a game has a hundred.
