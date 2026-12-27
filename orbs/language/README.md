@@ -3,6 +3,32 @@
 What a game says stands in files, one for each language, and is changed while the game goes on.
 The words are data: a line can be written, mended or translated without touching the program.
 
+## Try it without a window
+
+Save this as `check.or` and run `orbit run check.or`.
+
+```orion
+use language
+
+define main() -> number:
+    l = languages(["language en = English\nplay = Play\nquit = Quit", "language ar = العربية\nquit = خروج"], "ar")
+    require goes_left(l)
+    require say_named(l, "play") is "Play"
+    require say_named(l, "quit") is "خروج"
+    0
+```
+
+A missing translation falls back through `otherwise` and then the first file.
+If no file has the line, `say_named` returns the requested name. Check
+`file_faults(l)` for gaps even when the fallback looks right.
+
+For a type made entirely of names such as `type Line: play, quit`, use
+`say_named` and `heard_named`. In generic functions the current compiler
+passes those choices as numbers. Both `say` and `line_faults` report the missing name.
+The typed example below includes choices with arguments, which carry their names.
+
+## In a game
+
 ```
 language sv = Svenska
 otherwise en
