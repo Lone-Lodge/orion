@@ -58,6 +58,44 @@ gives one with only a step.
   the loudness of each group of sounds that the settings name.
 - **A test plays without a window**: `run_plugs(plugs(), game, turn)` as many times as it takes.
 
+## What stands in a scene
+
+A `.scene` says what there is and how it looks, and the engine draws it, so a game needs no drawing of its own:
+
+```
+thing lamp:
+    at = (0, 3, 0)
+    form = ball(0.1)
+    paint = (1, 0.8, 0.5)
+    coat = (rough: 0.3, glow: 2)
+    light = (colour: (4, 3, 2), reach: 5)
+```
+
+Read it with `embed "room.scene" as Scene<Has<Mine> >`, where `Mine` is what your own game wants to know of a thing, under
+`own`. Then `edit room = new_things()`, `stand_things(edit room, scene)` when the scene comes or is changed, and
+`show_things(edit shown, room, screen, eye)` for each picture, with `shown` from `new_shown`. `also` are lists of your own to draw with
+them, `bright` how strong the day is, and `lit` more lamps than those in the scene.
+
+| `Has` | |
+|---|---|
+| `at` `turned` `tilted` `size` | where it is, from the thing it stands under. `turned` and `tilted` are parts of a whole turn |
+| `form` | `ball(radius)`, `box(size)`, `block(size)` with soft edges, `tube((radius, long))` |
+| `model` | the name of a form of your own, given to `new_shown` |
+| `words` | letters in the room: `says`, `high`, `from` (`starts`, `middle`, `ends`), `carved` |
+| `paint` `coat` | the colour, and how `rough`, `metal`, uneven (`grain`) and glowing (`glow`) it is |
+| `wears` | a material by its name, given to `new_shown` |
+| `glass` `skin` | what one sees through, and what light goes into |
+| `light` `sky` | what shines, all round or as a `panel`, and the sky, once in a scene |
+| `hidden` | not drawn, nor what stands under it |
+
+`has_now` and `change_thing` read and change a thing while the game runs, `thing_named` finds one by its path, `things_where`
+those that something is true of, and `place_in` says where one is in the room.
+
+- **Small things that shine strongly give blotches** in the light that bounces. Let a wide thing glow a little, and a
+  `light` do the rest.
+- **What stands a little out from a wall gets a dark edge behind it.** Set it against the wall.
+- Not there yet: smooth movement between two steps, models from files, and rooms that load as one comes near.
+
 ## Watch out for
 
 - **A name at the top of a file is worked out each time it is read.** What is made of a file, as
@@ -65,5 +103,5 @@ gives one with only a step.
 - **A step gets the game and gives it back**, so begin it with `edit m = before`.
 - A button of `over` that is pressed while no step is taken comes to the next one, and only once.
 
-[`examples/arena`](../../examples/arena) is a whole game on it, and [`docs/ENGINE.md`](../../docs/ENGINE.md) how
+[`examples/arena`](../../examples/arena) is a whole game on it, [`examples/showcase`](../../examples/showcase) a room drawn from its scene, and [`docs/ENGINE.md`](../../docs/ENGINE.md) how
 all the parts belong together.

@@ -84,9 +84,10 @@ define main():
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
 - **A game pays for what it wants.** `new_render(effort: simple())` is for a small and plain game: sun, sky, lamps and
-  shadows close by, and nothing more. `middle()` adds shadows all the way out, dark corners, beams and glow, and `full()`,
-  the usual, light that bounces and mirrors of what is in the picture. `by_device()` is `middle` on a telephone and `full` on
-  others, and goes down where that is what makes it too slow. Any switch can be another: `Effort{..simple(), glow: true}`.
+  shadows close by, and nothing more. `middle()` adds shadows all the way out, dark corners, beams and glow, and `full()`
+  light that bounces and mirrors of what is in the picture. A game that says nothing gets `by_device()`: `middle` on a
+  telephone and `full` on others, less where that is what makes it too slow, and more again when it keeps up. `drawn_as`
+  says which it is now. Any switch can be another: `Effort{..simple(), glow: true}`.
   `use_effort` changes it while the game goes on. What is switched off is neither made nor given room on the card.
 - **On an HDR screen sun, fire and lamps are stronger than white**, up to three times, and the rest is as on any other.
   It is `dazzles` in the effort: on in `full`, and it costs nothing where the screen cannot. In a page only, so far.
@@ -168,7 +169,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
+| for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
@@ -221,6 +222,13 @@ changes and found no room is drawn right, but only with what one picture has: co
 `clear: true` is for what one sees through. A look with holes gives `Copies.depth` and `Copies.went` itself:
 `own_going(corners, moves, holes)`, where `holes` answers `write_going`. The number of an item in
 such a look is its number among those that are drawn.
+
+How a list moved is known by which model it is of and its order among the lists of that model. When lists of one
+model come and go, give each thing a name that it keeps: `named("wolf 7", lists)`. Items of one list
+that come and go or change places keep a number each: `with_numbers([4, 7, 9], lists)`.
+
+What is seen of all lists is worked out in one go, however many they are. Things that move by themselves are
+still best kept in few lists, since each is drawn by itself.
 
 ## What it does not do
 
