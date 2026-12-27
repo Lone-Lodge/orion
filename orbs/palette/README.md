@@ -9,8 +9,8 @@ define begin(s: Screen) -> Game:
 ```
 
 That line, once the window is open, is all of it, and a game on [`play`](../play/README.md) or [`engine`](../engine/README.md) has
-it by itself while it is worked on. **F2**, or the small button `Tools`, opens it, in a window, in a page and on a
-telephone. Write a part of a name and it is there:
+it by itself while it is worked on. **F2** opens it, in a window and in a page, and three fingers on a
+telephone. Until then nothing of it is seen. Write a part of a name and it is there:
 
 - **What can be turned**: every [`dial`](../dial/README.md) whose line has been run, under the orb or file it stands in.
 - **What takes time**: switch on `Record what takes time`, and each `measure` in the program is a line with its time.

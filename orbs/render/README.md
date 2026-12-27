@@ -172,7 +172,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | | |
 |---|---|
 | for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
-| eye and light | `eye_at` `eye_round` `way_to` `day` `stands_still` |
+| eye and light | `eye_at` `eye_round` `look_through` and `eye_in_use` for a tool that sees with an eye of its own, `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
@@ -201,10 +201,12 @@ fog = Fog{..new_fog(), look: some(own_mist(shader_of(valley))), more: {"heights"
    the ground under things get darker, and get light from what stands there instead. That
    light is read in the picture before, so it goes on from thing to thing.
    With `bounce` it comes from blocks instead: the world round the eye as 64 by 32 by 64 of
-   them, each with the light that leaves it, a few layers drawn anew for every picture. Round
-   those lie as many again, four times as large each way and drawn anew a fourth as often. Rays
-   go out from each place until they hit a block or the sky, few in one picture, and what
-   they saw is kept and added to in the next.
+   them, each with the light that leaves it on both its sides, a few layers drawn anew for every picture.
+   Round those lie as many again, four times as large each way and drawn anew a fourth as often. Between
+   the blocks lie points, one for two blocks each way, that send rays until they hit a block or the sky.
+   They always send the same rays, so the light stands still where nothing changes, and
+   what one sees reads the points round about. A lamp that is lit or put out, or a sun that moves,
+   makes blocks and points hurry for a moment.
 3. Where the haze misses the sun, a quarter as large: the rest are beams.
 4. The picture, as light: sun, sky, lamps, mirrors, haze.
 5. The mist, when there is any: the air out to `mist.reach` metres in 32 layers of 96 by 54,

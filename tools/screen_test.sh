@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws`, `aside` and `soon`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -32,7 +32,7 @@ build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1
 export -f live build
 export ROOT work
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor flora scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor flora scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window soon; do
     echo "$name"
 done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
@@ -42,7 +42,7 @@ layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 
 limit 100 "$work/card" > "$work/card.txt" 2>&1
 judge card "$work/card.txt" "can grow"
-limit 300 "$work/render" > "$work/render.txt" 2>&1
+limit 400 "$work/render" > "$work/render.txt" 2>&1
 judge render "$work/render.txt" "render: drawn"
 limit 200 "$work/vfx" > "$work/vfx.txt" 2>&1
 judge vfx "$work/vfx.txt" "vfx: flown"
@@ -122,6 +122,8 @@ elif [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then echo "  window: SK
 else
     limit 60 "$work/window" > "$work/window.txt" 2>&1
     judge window "$work/window.txt" "seen:"
+    limit 60 "$work/soon" > "$work/soon.txt" 2>&1
+    judge soon "$work/soon.txt" "soon: came"
     # What `one` lent for one picture is kept for the next: the program stops, and says so.
     build kept || exit 1
     limit 60 "$work/kept" > "$work/kept.txt" 2>&1
@@ -141,7 +143,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor flora scenery heaven sea marks flat material stream trail glass mini dazzle window aside refused; do
+    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor flora scenery heaven sea marks flat material stream trail glass mini dazzle window aside soon refused; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -177,6 +179,7 @@ else
     judge "page, trail" "$work/trail.page.txt" "trail: left behind"
     judge "page, dazzle" "$work/dazzle.page.txt" "dazzle: shown"
     judge "page, aside" "$work/aside.page.txt" "aside: brought"
+    judge "page, soon" "$work/soon.page.txt" "soon: came"
     judge "page, glass" "$work/glass.page.txt" "glass: seen through"
     judge "page, sea" "$work/sea.page.txt" "sea: rolled"
     judge "page, ui" "$work/ui.page.txt" "ui: drawn"

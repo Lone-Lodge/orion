@@ -181,6 +181,78 @@ static long long sheet_of(heap_head *cell) {
     return at;
 }
 
+/* What a helper makes for the graphics card lies there first when the program puts it there (orbs/soon). Its number is known
+ * at once, and a value like this stands for it: the program's copy of that is the one that gives it back. */
+#define STANDS_LATER 0x5AFE5AFE5AFE5AFFLL
+static int stands_later(const heap_head *cell) {
+    return cell->kind == KIND_PLAIN && cell_size(cell) >= sizeof *cell + 16 && ((const long long *)(cell + 1))[1] == STANDS_LATER;
+}
+void *aside_stand_for(long long number) {
+    long long *it = (long long *)orion_new(16, KIND_PLAIN);
+    it[0] = number;
+    it[1] = STANDS_LATER;
+    return it;
+}
+/* Is this work done aside, for a letter? */
+static ORION_TLS int job_inside = 0;
+long long aside_inside(void) { return job_inside; }
+/* A number of 41 bits that says which text it is. */
+long long aside_number(const char *text) {
+    unsigned long long sum = 0xCBF29CE484222325ULL;
+    long long n = ((const long long *)text)[-1];
+    for (long long i = 0; i < n; i++) sum = (sum ^ (unsigned char)text[i]) * 0x100000001B3ULL;
+    return (long long)((sum ^ sum >> 41) & ((1ULL << 41) - 1));
+}
+/* Work that `soon` does begins with no slots, whoever does it, and what it remembers there is handed over with its answer: what
+ * is worked out once for each program, as the people a face is mixed from, is not worked out again by the program.
+ * After this the slots are those from before. */
+static ORION_TLS slot_store slots_before;
+long long aside_slots_begin(void) {
+    slots_before = (slot_store){orion_slots, slot_kinds, slot_kinds_cap};
+    orion_slots = NULL, slot_kinds = NULL, slot_kinds_cap = 0;
+    return 0;
+}
+/* The card's, the answer's and what chance has come to are the work's own. */
+static int slot_stays(const char *key) { return !strncmp(key, "gpu:", 4) || !strncmp(key, "aside:", 6) || !strncmp(key, "rand:", 5); }
+void *aside_slots_end(void) {
+    long long n = orion_slots ? ((long long *)orion_slots)[2] : 0, used = 0;
+    long long *out;
+    for (long long i = 0; i < n; i++) used += !slot_stays((const char *)(uintptr_t)table_entries(orion_slots)[i * 2]);
+    out = (long long *)orion_list_make(used * 3);
+    for (long long i = 0, at = 0; i < n; i++) {
+        long long key = table_entries(orion_slots)[i * 2];
+        if (slot_stays((const char *)(uintptr_t)key)) continue;
+        out[at + 2] = key;
+        orion_keep_word_at(out, at, key);
+        out[at + 3] = *slot_word(i);
+        if (slot_kinds[i] & SLOT_HELD) orion_keep_word_at(out, at + 1, out[at + 3]);
+        out[at + 4] = slot_kinds[i] & (SLOT_HELD - 1);
+        at += 3;
+    }
+    slots_let_go();
+    free(slot_kinds);
+    orion_slots = slots_before.table, slot_kinds = slots_before.kinds, slot_kinds_cap = slots_before.cap;
+    return out;
+}
+/* What the program has in a slot already stays. */
+long long aside_slots_take(const void *list) {
+    const long long *from = (const long long *)list;
+    for (long long i = 0; i < from[1]; i += 3) {
+        const char *key = (const char *)(uintptr_t)from[i + 2];
+        if (!orion_slot_holds(key)) orion_slot_store(key, from[i + 3], from[i + 4]);
+    }
+    return 0;
+}
+
+/* The items of a list as they lie, as whole numbers of 32 bits: what the card is given. */
+void *aside_words(const void *list) {
+    const long long *from = (const long long *)list;
+    long long bytes = from[1] * shape_bytes(list_shape(from));
+    long long *out = (long long *)orion_list_make_shaped((bytes + 3) / 4, SHAPE_U32);
+    memcpy(out + 2, from + 2, (size_t)bytes);
+    return out;
+}
+
 /* The values that are in the letter so far, and by address which number each has. */
 typedef struct { heap_head **cells; long long count, room; long long *index; long long mask; letter *sheets_in; } letter_values;
 
@@ -232,8 +304,8 @@ static void letter_value(letter *l, letter_values *all, heap_head *cell) {
         return;
     }
     /* A copy of what stands for something outside is only its number: the one it is a copy of gives it back. */
-    int stands = cell->kind == KIND_ENDS;
-    letter_add(l, stands ? KIND_FIELDS : cell->kind);
+    int stands = cell->kind == KIND_ENDS, later = stands_later(cell);
+    letter_add(l, later ? KIND_ENDS : stands ? KIND_FIELDS : cell->kind);
     if (cell->kind == KIND_TEXT) {
         letter_add(l, at[1]);
         letter_copy(l, at, at[1] + 16);
@@ -269,7 +341,7 @@ static void letter_value(letter *l, letter_values *all, heap_head *cell) {
         bits = 1;
         if (cell->kind == KIND_WIDE) wide_bits(cell, &bits), n -= bits;
         if (cell->kind == KIND_FIELDS && n > 8) n = 8;
-        if (stands) n = 1;
+        if (stands || later) n = 1;
         letter_add(l, n);
         letter_copy(l, at, n * 8);
         letter_add(l, 0);
@@ -353,6 +425,8 @@ static long long letter_read(const long long *from, letter *kids) {
                     memcpy(table_entries(value), at, (size_t)n * 16);
                     value[2] = n;
                     value[7] = shape;
+                } else if (kind == KIND_ENDS) {
+                    value = (long long *)orion_stand_for(at[0], 0);
                 } else {
                     value = (long long *)orion_new(n * 8, kind == KIND_WIDE ? KIND_FIELDS : kind);
                     memcpy(value, at, (size_t)n * 8);
@@ -410,7 +484,9 @@ static letter job_do(const long long *asked) {
     }
     long long work = letter_read(asked, NULL);
     orion_hold(work);
+    job_inside++;
     orion_call_turn((void *)(uintptr_t)work, 0);
+    job_inside--;
     orion_drop(work);
     slot_seen seen = slot_find(ASIDE_ANSWER);
     letter answer = letter_write(seen.word, seen.at >= 0 && slot_kinds[seen.at] & SLOT_HELD, NULL);

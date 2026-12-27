@@ -22,6 +22,7 @@ choose brought(job):
 
 `loop parallel` is for what has to be done before the next line. This is for what may come a
 few pictures later: `make_aside` in `roam` makes a country that way.
+What belongs on the graphics card is made with the orb `soon`, which lays it there too.
 
 ## Watch out for
 
