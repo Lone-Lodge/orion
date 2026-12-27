@@ -5666,7 +5666,9 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             line = if has(node, "line") then get_int(node, "line") else 0
             col = if has(node, "col") then get_int(node, "col") else 0
             who = if starts_with(field_name, "_") and length(parts) is 0 then "this is one value, a `{friendly_type(obj_type)}`, and there are several names to fill" else "`{friendly_type(obj_type)}` has no field `{field_name}`"
-            compile_error("orion: ERROR at {otir_where(line, col)} - {who}")
+            of = get_map(node, "object")
+            unsaid = get(of, "kind") is "Ident" and is_number_ir(obj_type) and obj_r.function.instructions[obj_r.id].op is "param"
+            compile_error("orion: ERROR at {otir_where(line, col)} - {who}{if unsaid then "; nothing says what `{get(of, "name")}` is, so write its type, `({get(of, "name")}: ..)`" else ""}")
         load = ir_field_load(obj_r.id, field_idx, field_type)
         told_number = field_type is "i64" and slot_has(otir_k2("numberfield", struct_name, "{field_idx}"))
         pr_load = ir_fn_push(obj_r.function, if told_number then Inst{..load, name: "number"} else load)
@@ -13486,6 +13488,12 @@ define is_told(t: table) -> truth:
 define lacks_held(t: table) -> truth:
     get(t, "kind") is "Named" and otir_core_enum(get_or(t, "name", "")) and not has(t, "args")
 
+# `Tool` of something that nothing has told yet.
+define tells_half(t: table) -> truth:
+    loop one in get_list(t, "args"):
+        if get(one, "kind") is "" or has(one, "args") and tells_half(one): return true
+    false
+
 define same_answer(a: table, b: table) -> table:
     if not is_told(a) or not is_told(b):
         return untold_type()
@@ -13970,16 +13978,52 @@ define owner_handed(nodes: [table], callee: text, before: [table], names: table)
     edit out: list of Placed = []
     edit waits = false
     loop one in nodes:
-        later = is_unsaid_lambda(one)
+        later = holds_unsaid(one)
         waits = waits or later
         out = append(out, if later then Placed{n: one, t: untold_type()} else owner_in(one, names))
     if not waits: return out
-    loop i, one in nodes:
-        if is_unsaid_lambda(one):
-            wants = if callee is "" then before else owner_wants(callee, defer_concat(before, owner_told(out)), names)
-            at = if get(one, "kind") is "NamedArg" then owner_param_at(callee, get(one, "name")) else i + length(before)
-            out[i] = owner_in(if callee is not "" and at >= 0 and at < length(wants) then said_lambda(one, wants[at]) else one, names)
+    # A record with such a function in it tells more than the function alone, so it goes first.
+    loop alone in [false, true]:
+        loop i, one in nodes:
+            if is_unsaid_lambda(one) is alone and (alone or holds_unsaid(one)):
+                wants = if callee is "" then before else owner_wants(callee, defer_concat(before, owner_told(out)), names)
+                at = if get(one, "kind") is "NamedArg" then owner_param_at(callee, get(one, "name")) else i + length(before)
+                out[i] = owner_in(if callee is not "" and at >= 0 and at < length(wants) then said(one, wants[at]) else one, names)
     out
+
+# Is there such a function in `node`, as itself or as a part of the value it makes?
+define holds_unsaid(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "Lambda": return is_unsaid_lambda(node)
+    if kind is "NamedArg": return holds_unsaid(get_map(node, "value"))
+    if kind is "StructCons":
+        loop f in get_list(node, "fields"):
+            if holds_unsaid(get_map(f, "value")): return true
+    if kind is "ListLit":
+        loop one in get_list(node, "items"):
+            if holds_unsaid(one): return true
+    false
+
+# `node`, told that a value of the type `want` is wanted there. The functions written out in
+# it, and the records that hold them, take from `want` what they do not say themselves.
+define said(node: table, want: table) -> table:
+    if get(want, "kind") is "" or not slot_has("psr:lambdas"): return node
+    kind = get_or(node, "kind", "")
+    if kind is "Lambda": return said_lambda(node, want)
+    if kind is "StructCons": return if has(want, "args") then set(node, "wanted", want) else node
+    if kind is "NamedArg": return set(node, "value", said(get_map(node, "value"), want))
+    if kind is "ExprStmt": return set(node, "expr", said(get_map(node, "expr"), want))
+    if (kind is "If" or kind is "IfBlock") and has(node, "else"): return set(set(node, "then", said(get_map(node, "then"), want)), "else", said(get_map(node, "else"), want))
+    if kind is "Block":
+        edit stmts = get_list(node, "stmts")
+        if length(stmts) > 0: stmts[length(stmts) - 1] = said(stmts[length(stmts) - 1], want)
+        return set(node, "stmts", stmts)
+    if kind is "Match":
+        return set(node, "arms", loop arm in get_list(node, "arms"): collect set(arm, "body", said(get_map(arm, "body"), want)))
+    if kind is "ListLit":
+        held = owner_held(want)
+        return set(node, "items", loop one in get_list(node, "items"): collect said(one, held))
+    node
 
 define owner_param_at(callee: text, name: text) -> number:
     decl = declared_as("tdfn", callee)
@@ -14145,7 +14189,8 @@ define owner_in(node: table, names: table) -> Placed:
     edit sides: [table] = []
     loop key in ["left", "right", "operand", "expr", "inner", "object", "index", "cond", "low", "high", "then", "else", "value", "body", "cleanup"]:
         if has(node, key):
-            done = owner_in(if key is "value" and has(node, "decl_type") then said_lambda(get_map(node, key), get_map(node, "decl_type")) else get_map(node, key), within)
+            wanted: table = if key is "expr" and kind is "Return" then slot_get("either:answer", {"kind": ""}) else if key is not "value" then untold_type() else if has(node, "decl_type") then get_map(node, "decl_type") else if has(names, get_or(node, "name", "")) then get_map(names, get(node, "name")) else untold_type()
+            done = owner_in(said(get_map(node, key), wanted), within)
             out = set(out, key, done.n)
             if key is "then" or key is "else" or key is "left" or key is "right": sides = append(sides, done.t)
             if key is "expr" or key is "value" or key is "object" or key is "inner": t = done.t
@@ -14175,17 +14220,20 @@ define owner_same(types: [table]) -> table:
     found
 
 define owner_cons(node: table, names: table) -> Placed:
-    edit out = node
+    edit out = map_remove(node, "wanted")
     edit t = plain_type(get(node, "name"))
     if has(node, "spread"):
         from = owner_in(get_map(node, "spread"), names)
         out = set(out, "spread", from.n)
         if get(node, "name") is "" or has(from.t, "args"): t = from.t
+    # `Tool{..blank(), view: (w): ..}` is what the place it lands in says, when `blank()` cannot tell.
+    if has(node, "wanted") and get(owner_decl(t), "name") is get(owner_decl(get_map(node, "wanted")), "name"):
+        if not has(t, "args") or tells_half(t): t = get_map(node, "wanted")
     edit fields: [table] = []
     edit given: [table] = []
     loop f in get_list(node, "fields"):
-        known = if is_unsaid_lambda(get_map(f, "value")) then owner_field(if get(t, "kind") is "" or get_or(t, "name", "") is "" then plain_type(owner_name(untold_type(), get(f, "name"))) else t, get(f, "name")) else untold_type()
-        value = owner_in(said_lambda(get_map(f, "value"), known), names)
+        known = if holds_unsaid(get_map(f, "value")) then owner_field(if get(t, "kind") is "" or get_or(t, "name", "") is "" then plain_type(owner_name(untold_type(), get(f, "name"))) else t, get(f, "name")) else untold_type()
+        value = owner_in(said(get_map(f, "value"), known), names)
         fields = append(fields, set(f, "value", value.n))
         given = append(given, value.t)
     out = set(out, "fields", fields)
@@ -14218,7 +14266,7 @@ define owner_fn(d: table) -> table:
         params = append(params, if has(p, "default") then set(p, "default", meant(owner_in(get_map(p, "default"), {}).n, get_map(names, get(p, "name")))) else p)
     answer = get_map(d, "ret")
     slot_set("either:answer", answer)
-    set(set(d, "params", params), "body", meant(owner_in(get_map(d, "body"), names).n, answer))
+    set(set(d, "params", params), "body", meant(owner_in(said(get_map(d, "body"), answer), names).n, answer))
 
 define owner_pass(decls: [table]) -> [table]:
     if num_none() and not slot_has("either:any") and not slot_has("psr:lambdas"): return decls
