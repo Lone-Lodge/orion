@@ -42,7 +42,7 @@ check() { # test file: says something only when it is wrong
     link_one "$WORK/$name.ll" "$WORK/$name.exe" || { grep -q 'undefined\|unresolved' "$WORK/$name.exe.log" && echo "$name  needs more than this links" || echo "$name  does not link"; return; }
     (cd "$ROOT/tests/suite" && "$WORK/$name.exe" > "$WORK/$name.out" 2>&1 < /dev/null); got=$?
     grep -q '^orion: left behind:' "$WORK/$name.out" && { echo "$name  $(grep '^orion: left behind:' "$WORK/$name.out" | tr '\n' ' ')"; return; }
-    [ "$got" = "$((want % 256))" ] || echo "$name  answered $got"
+    [ "$got" = "$((want % 256))" ] || echo "$name  answered $got, and said: $(tail -n 5 "$WORK/$name.out" | tr '\r\n' '  ' | cut -c1-300)"
     rm -f "$WORK/$name".*
 }
 export -f link_one check
