@@ -911,10 +911,15 @@ public define lit_worn(w: Worn, s: Surface, air: Air, lamps: list of Lamp, near_
     wet = w.over > 0.01
     top = if wet then w.clear else w.skin
     way = thrown_back(s.place, top.facing, air)
-    edit above = sky(way, air)
-    if top.rough < 0.45: above = mix(mirrored(s.place, way, air, depths, before, before_air, blocks), above, soft_step(0.25, 0.45, top.rough))
+    above = seen_if_smooth(sky(way, air), top.rough, s.place, way, air, depths, before, before_air, blocks)
     seen = if wet and w.skin.rough > 0.45 then sky(thrown_back(s.place, w.skin.facing, air), air) else above
     lit_layers(w, s, seen, above, air, lamps, near_shade, far_shade, lamp_shade, open)
+
+# What a surface mirrors: `plain`, the sky alone, when it is rough, and more of what is there the smoother it is.
+define seen_if_smooth(plain: Vec3, rough: f32, place: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
+    if rough >= smooth_below then plain else mix(mirrored(place, way, air, depths, before, before_air, blocks), plain, soft_step(0.25, smooth_below, rough))
+
+smooth_below = 0.45
 
 # `seen` is what is mirrored in the skin, and `above` in what is clear over it.
 define lit_layers(w: Worn, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
@@ -1168,15 +1173,18 @@ public define mirrored(place: Vec3, way: Vec3, air: Air, depths: Picture, before
                 break
         near = far
         far = far * 1.22 + 0.2
-    if not found: return in_blocks(place, facing, way, whole_sky(way, air, blocks), vec3(0, 0, 0), blocks)
-    loop _i in 0 until 6:
-        middle = (near + far) * 0.5
-        past = how_behind(add(place, scale(way, middle)), air, depths) > 0
-        far = if past then middle else far
-        near = if past then near else middle
-    c = was_there(add(place, scale(way, far)), before, before_air)
-    if c.w > 0.99: return vec3(c.x, c.y, c.z)
-    mix(in_blocks(place, facing, way, whole_sky(way, air, blocks), vec3(0, 0, 0), blocks), vec3(c.x, c.y, c.z), c.w)
+    edit c = vec4(0, 0, 0, 0)
+    if found:
+        loop _i in 0 until 6:
+            middle = (near + far) * 0.5
+            past = how_behind(add(place, scale(way, middle)), air, depths) > 0
+            far = if past then middle else far
+            near = if past then near else middle
+        c = was_there(add(place, scale(way, far)), before, before_air)
+        if c.w > 0.99: return vec3(c.x, c.y, c.z)
+    # Asked for in one place only: a card has no calls, so each is the whole way through the blocks once more in every
+    # look, and all that is drawn gets slower by how large its look is.
+    mix(in_blocks(whole_sky(way, air, blocks), place, facing, way, vec3(0, 0, 0), blocks), vec3(c.x, c.y, c.z), c.w)
 
 # From 0 to 1, another for places that lie next to each other.
 define scattered(p: Vec3) -> f32:
@@ -1218,7 +1226,7 @@ public define seen_through(place: Vec3, way: Vec3, rough: f32, splits: f32, air:
     if known >= 1 or straight: return seen
     # The back of something: it is often as what was seen last on the way there.
     last = in_size(vec2(on.x, on.y), 3, through)
-    mix(in_blocks(place, way, way, whole_sky(way, air, blocks), vec3(last.x, last.y, last.z), blocks), seen, known)
+    mix(in_blocks(whole_sky(way, air, blocks), place, way, way, vec3(last.x, last.y, last.z), blocks), seen, known)
 
 # Where in the picture a place is, from 0 to 1. The third number is 0 when it is behind the eye.
 define on_picture(p: Vec3, air: Air) -> Vec3:
@@ -1867,8 +1875,8 @@ define follow(from: Vec3, facing: Vec3, way: Vec3, steps: number, blocks: Pictur
 
 # What a mirror shows of the things that are not in the picture: the blocks, even where one
 # goes over to the next, and `rest` where there are none. `unknown` is for the back of something thin,
-# of which the blocks only know the front.
-define in_blocks(place: Vec3, facing: Vec3, way: Vec3, rest: Vec3, unknown: Vec3, blocks: Picture) -> Vec3:
+# of which the blocks only know the front. `rest` comes first, for that is the answer where `idle_now` leaves this out.
+define in_blocks(rest: Vec3, place: Vec3, facing: Vec3, way: Vec3, unknown: Vec3, blocks: Picture) -> Vec3:
     cell = cell_of(blocks, 0)
     if cell <= 0: return rest
     from = add(place, scale(facing, cell * 1.1))
@@ -4598,7 +4606,7 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
         background(vec4(0, 0, 0, 1), once: r.smooth and not any_reads(ahead, "behind") and not any_reads(ahead, "through"))
     edit there = {"told": r.still, "mist_picture": mist_picture, "air": lent, "white": r.white, "lamps": r.lit_by.given, "lamp_shade": r.lit_by.shade, "near_shade": r.near_shade, "far_shade": r.far_shade, "open": if bounces or e.open then here.open else r.unshaded, "depths": if deep then here.depths else r.white, "before": before, "before_air": before_air, "blocks": blocks, "behind": here.behind, "grains": grains_of(r)}
     dry = one(Air{..air, mist: 0})
-    idle = idle_now(r, sight_of(air.seen, air.eye, 0, 0, 0, 0))
+    idle = idle_now(r, sight_of(air.seen, air.eye, 0, 0, 0, 0), blocks)
     r.drawn_so_far += 1
     edit clear = false
     edit through = r.nothing
@@ -4624,10 +4632,11 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
             if any_reads(ahead, "behind"):
                 draw_whole(r.smaller, here.behind, [here.drawn])
                 draw_on(here.drawn)
+        own = is_some(c.look)
         l = choose c.look:
-            some(own) then own
+            some(its) then its
             none then look_for(r, c, r.solid, "solid")
-        lean = barer_look(edit r, l, idle)
+        lean = barer_look(edit r, l, idle_for(own, c.material, idle))
         drawn = c.items.count > 0 and not has(c.more, "only_shadow")
         # Once in a picture: to go from it and back takes a telephone long.
         if drawn and through.id is r.nothing.id and asks(l, "through"):
@@ -4879,13 +4888,20 @@ define put_ring(i: number, ring: Given, on: Given):
 
 # What the shaders of a picture could leave out: the functions that would find nothing to do in it. A card
 # makes room for all that a shader may come to do, so a scene without marks and lamps pays for them too.
-define idle_now(r: Render, s: Sight) -> list of text:
+define idle_now(r: Render, s: Sight, blocks: Given) -> list of text:
     edit out: list of text = []
+    if blocks.width < grid_across * 8: out = append(out, "in_blocks")
     if length(r.marks) is 0: out = append(out, "with_marks")
     if length(r.beams) is 0 and not any(r.lit_by.all, (l: Lamp) -> truth: may_light(s, l)): out = append(out, "lit_by_lamps")
     # Edges as wide as the sun makes them are for larger pictures of shadows.
     if r.dense: out = append(out, "as_soft_as")
     out
+
+# The same for one list drawn as `paint_solid` does. What is rough all over mirrors nothing but the sky, unless something
+# wet or smooth may lie on it, and the way through the blocks is more than a third of what the card makes room for.
+define idle_for(own: truth, m: Material, idle: list of text) -> list of text:
+    if own or not has(idle, "with_marks") or m.rough - m.grain * 0.25 < smooth_below: return idle
+    keep(idle, (name: text) -> truth: name is not "in_blocks") + ["seen_if_smooth"]
 
 # Whether something that is seen may be so near a lamp that it is lit by it.
 define may_light(s: Sight, l: Lamp) -> truth:
@@ -6087,6 +6103,13 @@ define test_the_grain_goes_with_the_thing():
     face = Face{a: 0, b: 0, c: 0}
     own = loop x in [0.0, 1.7]: collect stand_by(0, face, copy(vec3(x, 0, 0), vec3(1, 2, 1), vec3(1, 1, 1)), corners, air_of(morning())).own
     require own[0] is own[1]
+
+define test_what_is_rough_all_over_has_no_mirror_to_pay_for():
+    none_there = ["with_marks", "in_blocks"]
+    require idle_for(false, matte, none_there) is ["with_marks", "seen_if_smooth"]
+    # A way of its own to draw may be smooth whatever its material says, and so may what a mark leaves behind.
+    require idle_for(true, matte, none_there) is none_there and idle_for(false, matte, ["in_blocks"]) is ["in_blocks"]
+    require idle_for(false, Material{..matte, rough: 0.5}, none_there) is none_there
 
 define test_what_lies_down_is_told_from_what_stands():
     require told_lying(3, vec3(0, -1, 0)) is -3 and told_lying(3, vec3(1, 0, 0)) is 3
