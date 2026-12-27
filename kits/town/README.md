@@ -38,8 +38,9 @@ lines = town_stands(lines, ground)
 _ = rebuild(edit town, lines, ground, town_rules)
 ```
 
-The lower one gets a terrace for a roof, with a rail wherever one could fall, and the upper one a door out to it. Where the
-upper one hangs out there are posts under it, and a road goes between them. Those drawn first are the lowest. What stands
+The lower one gets a terrace for a roof, with a rail wherever one could fall, and the upper one a door out to it. A
+stair goes down to the ground the shortest way that is free, past no door and no wall. Where the upper one hangs out there
+are posts under it, and a road goes between them. Those drawn first are the lowest. What stands
 on what is told by [`pile`](../../orbs/pile). `town_riders` are those to be moved along with one.
 
 ## Your own on top
@@ -65,6 +66,6 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
-- There are no stairs from a terrace down to the ground.
+- Only a terrace just over the ground gets a stair. From one higher up there is none.
 - A house is not aware of a slope other than by its foundation, and roofs of wings go
   through one another rather than being joined.
