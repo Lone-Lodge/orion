@@ -28,7 +28,7 @@ define main():
 | `has_now(game, path) -> maybe Parts` | what the thing with that path has now. It may be left out; then `orbit ask see` and `save` know only what the file says |
 | `settings` | what `embed "game.config" as Settings` gives, from [`settings`](../settings/README.md). It may be left out |
 
-`examples/play` is a whole game in 150 lines. A game with steering, a menu, settings and saving
+A game with steering, a menu, settings and saving
 starts with [`engine`](../engine/README.md), which is made of this.
 
 ## While it runs

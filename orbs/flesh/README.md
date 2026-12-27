@@ -18,8 +18,6 @@ flex(edit tone, body, held, wants, 1 / 60)
 draw_scene(edit r, v, scene + drawn_flesh(it, [living(held, tone, paint)]))
 ```
 
-[`stallion`](../../kits/stallion/README.md) is a horse made with it and [`brawn`](../../kits/brawn/README.md) a person. `examples/sinews` and `examples/brawn` show them.
-
 - **What a muscle does was worked out beforehand.** `tools/horse` puts the whole body together anew from its parts
   in 130 ways of standing, and learns at each corner of the skin which six things matter there: how short a muscle
   is, or how tight. A game only adds those six together. Skin that slides over a shoulder blade costs no more

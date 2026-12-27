@@ -80,9 +80,8 @@ plan or are quite new. `best_future` never takes one where a goal of `always` is
 there is one where none is.
 
 This is also a player: do the first moves of the best, and ask again with the rest of them as
-the plan. It needs nothing but the game's own step and a word on what is good. In
-`examples/futures` a rocket lands that way among moving stones, and takes 0.2 milliseconds a
-step for it.
+the plan. It needs nothing but the game's own step and a word on what is good. A
+rocket lands that way among moving stones, and takes 0.2 milliseconds a step for it.
 
 ## Goals that are guarded
 
@@ -108,6 +107,3 @@ world of them all has met it.
 
 - Learn from one game to the next.
 - Look at pictures or listen: goals ask the world itself.
-
-`examples/playtest` tests a bridge with people on it, and a board to get through.
-`examples/futures` has a rocket that sees its futures, and three goals that are guarded.

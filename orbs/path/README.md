@@ -55,7 +55,6 @@ lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, 0
 ```
 
 Set `minds: 4294967293` to walk over those who have fallen: `motion` gives their bodies bit 2.
-`examples/seekers` is a village to try it in.
 
 ## For whom the map is made
 
@@ -69,7 +68,7 @@ In a village of 6,000 stones, 68 by 64 metres, on four cores of a cloud machine:
 map 15 ms once, then nearly nothing until something changes. A way across it is found in
 less than a millisecond, and sixty who walk take half of one in a step. `plans` is how many
 get a new way in one step, and `tiles` how many squares are made again. In a page, with houses
-that fall all the time, a step of `examples/seekers` takes 4.0 ms instead of 5.1, and the heavy
+that fall all the time, a step of a village takes 4.0 ms instead of 5.1, and the heavy
 ones 6.5 instead of 9.
 
 ## What it does not do

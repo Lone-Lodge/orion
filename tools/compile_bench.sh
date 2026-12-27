@@ -39,9 +39,9 @@ rm -rf "$TMP"; mkdir -p "$TMP"
 # Orion, every language feature), then a few demos that lean on different
 # paths - closures/generics, pattern matching, the text stdlib.
 CASES="bundle:$ROOT/dist/orion_self_bundled.or
-iter:$ROOT/examples/demos/iter_functional.or
-interp:$ROOT/examples/demos/interpreter.or
-csv:$ROOT/examples/demos/csv_table.or"
+iter:$ROOT/tests/demos/iter_functional.or
+interp:$ROOT/tests/demos/interpreter.or
+csv:$ROOT/tests/demos/csv_table.or"
 
 # Make sure the bundle exists (it is generated).
 [ -f "$ROOT/dist/orion_self_bundled.or" ] || bash "$ROOT/tools/bundle_orbs.sh" >/dev/null

@@ -95,5 +95,4 @@ lets the driver check every call, where Vulkan's validation layer is installed.
 In a page `read_data` and the other two need a browser that can wait (Chrome and Edge can).
 
 The C is `runtime/gpu_vulkan.c`, `gpu_metal.m`, and `orion_screen.js` for pages.
-`tools/screen_test.sh` compares the card with the processor, and `examples/lights` is
-200,000 lights that the card moves.
+`tools/screen_test.sh` compares the card with the processor.

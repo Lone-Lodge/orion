@@ -52,7 +52,7 @@ is room for a head, or stop somebody's look.
 
 ## What it does not do
 
-- `physics` is not told of the walls by itself. Give it `open_ground` and the `walls` of all tiles as `land`, as examples/island does; else what rolls in goes through the floor.
+- `physics` is not told of the walls by itself. Give it `open_ground` and the `walls` of all tiles as `land`; else what rolls in goes through the floor.
 - Caves on top of one another from one line, and tunnels that go straight down.
 - The hole in the ground is only cut in ground with a step of at most two metres: from far
   away one sees the rim of the mouth, but the ground lies over what is inside it.

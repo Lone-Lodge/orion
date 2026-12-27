@@ -36,5 +36,3 @@ draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time
 - **A grove lies on the card**, and is sent there again only when the eye has gone some metres.
 - Do `plant` once for each tree and let many copies share it. Four of each kind, turned and of
   different size, are a forest.
-
-`examples/forest` is one with 300 million leaves.

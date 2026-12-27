@@ -40,7 +40,7 @@ draw_scene(edit render, view, land + things + [grass, sky] + draw_sea(edit sheet
 | draw it | `new_sea_view` `draw_sea` `wake_of` |
 | for shaders | `rolled_over` `painted_water` |
 
-`examples/billows` is an island to swim, dive and sail round. There the sea is one of 54 drawings in a
+On an island to dive and sail round, the sea is one of 54 drawings in a
 picture, and 0.3 ms of the program's 1.7 (one core in the cloud, WebAssembly).
 
 ## What it does not do

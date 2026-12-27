@@ -9,14 +9,14 @@
 #   bash tools/runtime_bench.sh --update   # record a new baseline
 #   REPS=5 bash tools/runtime_bench.sh     # more repetitions
 #
-# examples/bench/runtime.or prints one `BENCH <case> <ms> <ops>` row per case,
+# tests/bench/runtime.or prints one `BENCH <case> <ms> <ops>` row per case,
 # each sized to ~100ms. Best of REPS runs (wall clock on a laptop is noisy).
 # A case more than THRESHOLD% slower than the baseline is a failure, and the
 # exit code is the number of regressions, so this can gate.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ORION="$ROOT/dist/orion.exe"
-SRC="$ROOT/examples/bench/runtime.or"
+SRC="$ROOT/tests/bench/runtime.or"
 BASELINE="$ROOT/tools/runtime_baseline.txt"
 REPS="${REPS:-3}"
 THRESHOLD="${THRESHOLD:-25}"
@@ -38,7 +38,7 @@ mkdir -p "$TMP"
 
 # -O2, the same flags a real build uses (tests/suite/src/main.or, orbit).
 # Anything measured at -O0 would be measuring the wrong binary.
-echo "  building examples/bench/runtime.or (-O2)"
+echo "  building tests/bench/runtime.or (-O2)"
 "$ORION" "$SRC" "$TMP/runtime.ll" "$ROOT/orbs" >/dev/null || { echo "  compile FAILED"; exit 1; }
 # a cached object with no invalidation measured a STALE runtime - always fresh
 "$CLANG" -c -Os "$ROOT/runtime/orion_rt.c" -o "$TMP/orion_rt.o"

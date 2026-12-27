@@ -69,7 +69,7 @@ put(edit g.bodies, g.who, id, fixed(shape, tile.middle))
 ```
 
 A space never lets go of ground it has been given, so make a new one with the same bodies
-now and then, as `examples/wilds` does.
+now and then.
 
 ## Drawing it
 
@@ -105,4 +105,4 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 - From far away a narrow river is drawn wider than it is, and a wood with fewer trees.
 
 A tile takes 2 to 4 ms on one core, and all there is within 900 metres about 140 ms on
-four. `examples/wilds` is a country to draw on.
+four.

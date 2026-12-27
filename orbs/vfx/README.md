@@ -66,8 +66,8 @@ define frame(it: State, s: Screen) -> State:
   said for every picture after `stir`. Fires and blasts make holes in it, that drift with the
   air and close again in half a minute. Without it the mist is there, but nothing moves it.
 - **Nothing comes back to the game.** Two cards do not agree to the last bit, so what a game
-  goes by, such as what burns and what it spreads to, it works out itself. `examples/blaze`
-  does, and `spray_reaches` tells it where the water gets to.
+  goes by, such as what burns and what it spreads to, it works out itself. `spray_reaches`
+  tells it where the water gets to.
 
 | | |
 |---|---|
@@ -82,7 +82,7 @@ define frame(it: State, s: Screen) -> State:
 
 There from the beginning, one metre wide each: `fire`, `smoke`, `dust`, `sparks`, `spray`, `splash`,
 `foam`, `slosh`, `steam` and `burst`. They are written in [basic.effects](basic.effects) in the same
-words, and `learn` changes them as any other. `examples/effects` has larger ones and a page where they are changed.
+words, and `learn` changes them as any other.
 
 ## The words
 

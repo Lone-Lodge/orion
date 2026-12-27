@@ -89,7 +89,7 @@ Det är samma kompilator och samma runtime som ett vanligt program, byggt för
 webbläsaren med clang och `wasm-ld`. Sidan ger det som programmets
 `external define`-rader ber om från sin egen JavaScript, anropar `main` och filens
 `public`-funktioner, och lämnar resten till `orionHost` i `orion_host.js`.
-`examples/wasm_demo` visar det första och `docs/playground.js` det andra. Ett
+`tests/page/wasm_demo` visar det första och `docs/playground.js` det andra. Ett
 `int` eller ett helt `number` går över som en BigInt, ett reellt som ett tal.
 
 Det en sida inte har (nätverk, processer, uppgifter som väntar) nekas med namn vid
@@ -105,7 +105,7 @@ runtime/    C-runtimen som den utsända koden länkar mot
 vendor/     tredjeparts-C som en orb länkar mot: sqlite, whisper.cpp
 tools/      bootstrap, testriggar, mätningar, LSP:n, orbit, lekplatsen
 tests/      röktestsviten, de negativa, och grindarna som behöver ett projekt
-examples/   demos, drivrutiner, wasm-galleriet
+examples/   Orion Showcase, spelet i guiden och ten_coins, ett spel i en fil
 docs/       fältguiden, biblioteket, syntaxen, hur man portar Orion
 ```
 

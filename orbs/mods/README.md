@@ -56,7 +56,5 @@ After a change the game asks for its files again. `Mods.all` is the list to show
 
 - Rules and numbers may be read and still be mad. `ability` stops rules that set each other off without end;
   a game that makes things because a rule says so should count how many.
-- A model may be heavy. `examples/magic` refuses a hat of more than 20,000 faces.
+- A model may be heavy. Refuse one with more faces than the game can draw.
 - In a window nothing can be dropped yet. The player puts the folder or the .zip in `mods` beside the program.
-
-[`examples/magic`](../../examples/magic) can be changed in all these ways, and has four mods to try.

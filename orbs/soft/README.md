@@ -32,7 +32,7 @@ once. Let them come last in the scene: what comes later is not seen through the 
   the one gets the other loses, so nothing is gained or lost. Soft things lie on each other
   too, and go to sleep when they are still.
 - **A shell on a body**: `worn_by` puts tin round a body that is inside it. The shell goes along,
-  takes the blow first and slows the body as it crumples. That is the car in `examples/dents`.
+  takes the blow first and slows the body as it crumples. So a car is made.
 - **By hand**: `felt_along` finds what a finger points at, `grab` holds on to it, `let_be` lets go
   and `shove` is a blow.
 - **The answer is the same every time**, on one core, on all of them and in a page, as long as
@@ -67,7 +67,7 @@ under it, at `deep` below.
 
 ## How long it takes
 
-On a cloud machine the yard of `examples/dents`, 1,481 points in 13 things with a car, takes
+On a cloud machine a yard of 1,481 points in 13 things with a car, takes
 about 2.5 ms a step on four cores with the physics in it, and 1.3 ms in its light form. `lighter` sets
 how many small steps a step is split in, and `step` says most: twice as far between the points
 is an eighth as many.

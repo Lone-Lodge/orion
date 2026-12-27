@@ -1,5 +1,5 @@
 #!/bin/bash
-# demos_smoke - compile (and link) every examples/demos/*.or and report
+# demos_smoke - compile (and link) every tests/demos/*.or and report
 # pass/fail. Guards the demos against orb renames and compiler changes.
 #
 #   bash tools/demos_smoke.sh
@@ -38,7 +38,7 @@ CLANG="${CLANG:-C:/Program Files/LLVM/bin/clang.exe}"
 [ -x "$CLANG" ] || CLANG="$(command -v clang || echo clang)"
 
 pass=0; fail=0
-for f in "$ROOT"/examples/demos/*.or; do
+for f in "$ROOT"/tests/demos/*.or; do
     base=$(basename "$f")
     if [ "$base" = "net_demo.or" ] && [ "$INCLUDE_NET" = "0" ]; then
         echo "skip  $base (needs networking; --all to include)"
