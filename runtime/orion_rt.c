@@ -239,14 +239,14 @@ long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
  * DIGITS, and %g switches to exponent form when the exponent reaches the
  * precision - so ten printed as `1e+01`, which round-trips and is not what
  * anybody writes. Every precision that round-trips is tried and the shortest
- * STRING wins; for ten that is `10`, for 1e20 it is `1e+20`. */
+ * STRING wins; for ten that is `10`, for 1e20 it is `1e+20`. A whole number below 1e15
+ * is written with all its digits, as anybody would: 100000, never `1e+05`. */
 static void shortest_text(char *out, double v, int most, int narrow) {
     char buf[40];
-    /* Most are whole. Their digits are the answer, as long as they are kept exactly and do
-     * not end in so many zeros that an exponent is shorter. */
+    /* Most are whole. Their digits are the answer, as long as they are kept exactly. */
     if (v > -1e15 && v < 1e15 && v == (double)(long long)v && (!narrow || (v > -16777216 && v < 16777216))) {
         long long whole = (long long)v;
-        if (whole % 10000 != 0 || (whole == 0 && 1 / v > 0)) {
+        if (whole != 0 || 1 / v > 0) {
             snprintf(out, 40, "%lld", whole);
             return;
         }
@@ -261,6 +261,8 @@ static void shortest_text(char *out, double v, int most, int narrow) {
         }
     }
     if (out[0] == 0) snprintf(out, 40, "%.*g", most, v);
+    /* A large `f32` too, by the digits that are its own. */
+    if (narrow && v > -1e15 && v < 1e15 && (v <= -1e5 || v >= 1e5) && strchr(out, 'e')) snprintf(out, 40, "%lld", (long long)strtod(out, NULL));
 }
 void orion_f64_text_into(char *out, double v) { shortest_text(out, v, 17, 0); }
 
@@ -421,8 +423,8 @@ static void slot_wrong_kind(const char *key, long long kind, const char *wanted)
     static const char *const held[] = {
         "a whole number", "a number with decimals", "text, a list or a table"};
     fflush(stdout);
-    STOP_SAY(stderr, "orion: slot \"%s\" holds %s and is read as %s\n",
-            key, held[kind], wanted);
+    STOP_SAY(stderr, "orion: slot \"%s\" holds %s and is read as %s%s\n",
+            key, held[kind], wanted, kind == SLOT_REAL ? "; say what to expect, `slot_get(key, 0.0)`" : "");
     orion_trail_note_trap();
     exit(70);
 }

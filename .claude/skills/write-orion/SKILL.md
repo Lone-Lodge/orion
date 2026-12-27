@@ -46,9 +46,10 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
   `g(n, f(edit n))` are refused: take the answer in a name first.
 - Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
   a name or parameter never read (call it `_name`), a line that is only a value.
-- `p.x = v` works on an `edit` name and changes only that name's value; `xs[i].x = v` is
-  refused: take it out, change it, put it back.
-- A lambda's parameter without a type is a number: `keep(words, (w: text): w is not "")`.
+- `p.x = v`, `xs[i].x = v`, `m[a][b] += v` and `p.xs[i].at.x = v` write in place, at any
+  depth, and need an `edit` name: `xs[0] = 3` on `xs = [1, 2]` is refused.
+- A lambda's parameter gets its type from what it is handed to: `keep(words, (w): w is not "")`.
+  Say the type where nothing tells it, as in `f = (w: text): w`.
 - A sum past 64 bits stops the program. Hashes say `wrapped(h * 31 + c)`.
 - What is sure to stop when it runs is refused when it is built: an item or key that
   is not there, a call that breaks a `require`. A test of the stop itself hands the

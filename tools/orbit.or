@@ -113,10 +113,16 @@ define nb_object(runtime: text, file: text) -> text:
     o = "{dir}/{file}.o"
     if file_exists(o) and modified_at(o) >= nb_rt_newest(runtime): return o
     mkdir_all(dir)
+    turn = file_turn("{o}.turn")
+    defer file_turn_over(turn)
+    if file_exists(o) and modified_at(o) >= nb_rt_newest(runtime): return o
     arc = if ends_with(file, ".m") then ["-fobjc-arc"] else []
-    args = nb_c_flags() + ["-c", "{runtime}/{file}", "-O2", "-ffunction-sections", "-fdata-sections", "-o", o] + arc
+    args = nb_c_flags() + ["-c", "{runtime}/{file}", "-O2", "-ffunction-sections", "-fdata-sections", "-o", "{o}.new"] + arc
     # A second time to hear why not.
-    if run_command_quiet(target_clang(), args) is 0 or run_command(target_clang(), args) is 0 then o else ""
+    if run_command_quiet(target_clang(), args) is not 0 and run_command(target_clang(), args) is not 0: return ""
+    # Whole at once, for whoever looks without a turn.
+    _ = remove_file(o)
+    if move_path("{o}.new", o) is 0 then o else ""
 
 # The three objects, or an empty list when they could not be made.
 define nb_rt_objects(runtime: text) -> [text]:
@@ -715,13 +721,6 @@ define cmd_map():
 define cmd_run():
     # `orbit run [file.or] [fn] [args...]` - file defaults to src/main.or,
     # fn defaults to main. Bare `orbit run` in a project dir Just Works.
-    # A just-closed app can hold its exe locked for a beat while the window
-    # finishes dying, and the rerun you type immediately after then fails at
-    # the link with permission denied - free the exe first, like `orbit dev`.
-    if file_exists("Orbit.toml"):
-        proj = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "")
-        if proj is not "":
-            kill_running(proj + "_cli")
     slot_set("orbit:live", 1)
     second = first_param()
     if second is "--page": exit_with(run_page(if arg_count() > 3 then arg(3) else main_file()))
@@ -734,6 +733,10 @@ define cmd_run():
     file = if timed or recorded then second_param() else second
     has_path = ends_with(file, ".or")
     path = if has_path then file else main_file()
+    # A just-closed app can hold its exe locked for a beat while the window
+    # finishes dying, and the rerun you type immediately after then fails at
+    # the link with permission denied - free the exe first, like `orbit dev`.
+    if file_exists("Orbit.toml"): kill_running(cli_name(path))
     fname_index = 2 + (if has_path then 1 else 0) + (if timed or recorded then 1 else 0)
     fname = if arg_count() <= fname_index then "main" else arg(fname_index)
     rest = args_after(fname_index + 1)
@@ -750,6 +753,8 @@ define cmd_run():
 # stood. The program goes on until the new one is there, so a fault in the code never
 # stops it.
 
+external define file_turn(path: text) -> int
+external define file_turn_over(turn: int) -> int
 external define env_put(name: text, value: text) -> int
 
 # These orb dirs, and the `kits` beside them, where the compiler looks too.
@@ -2135,6 +2140,23 @@ define build_native(variant: text) -> text:
 # cubsy, the bundle smoke all do). 64MB stack: `orbit run` on the compiler
 # bundle recurses deep; harmless for small programs.
 define cli_build(path: text) -> text:
+    # Another `orbit` may be building the same program: it goes first, and what it made is kept.
+    note = nb_note_path(default_runtime(), cli_name(path))
+    mkdir_all(path_parent(note))
+    turn = file_turn("{note}.turn")
+    exe = cli_built(path)
+    _ = file_turn_over(turn)
+    exe
+
+# A file of a project that is not its main one is a program of its own.
+define cli_name(path: text) -> text:
+    if not file_exists("Orbit.toml"): return path_drop_or(path)
+    name = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "prog")
+    if path is main_file(): return name + "_cli"
+    own = replace(replace(replace(path_drop_or(path), "\\", "_"), "/", "_"), ":", "")
+    "{name}_{own}_cli"
+
+define cli_built(path: text) -> text:
     # STANDALONE: one .or file, no project around it. Everything Orbit.toml
     # supplies here is derivable without it -- the name from the file, the
     # compiler and runtime and orbs from where this exe sits -- so requiring
@@ -2146,7 +2168,6 @@ define cli_build(path: text) -> text:
     # Artifacts land beside the source (hello.or -> hello.exe), not in a build/
     # directory conjured in someone's working directory.
     standalone = not file_exists("Orbit.toml")
-    edit name = "prog"
     edit compiler = default_compiler()
     edit runtime = default_runtime()
     edit ll = ""
@@ -2171,12 +2192,11 @@ define cli_build(path: text) -> text:
         dirs = [default_orbs()]
     else:
         lines = nb_lines(read_file("Orbit.toml"))
-        name = nb_setting(lines, "name", "prog")
         compiler = nb_setting(lines, "compiler", default_compiler())
         runtime = nb_setting(lines, "runtime", default_runtime())
         mkdir_all("build")
-        ll = "build/" + name + "_cli.ll"
-        exe = "build/" + name + "_cli.exe"
+        ll = "build/" + cli_name(path) + ".ll"
+        exe = "build/" + cli_name(path) + ".exe"
         dirs = nb_orb_dirs(lines)
         # `link = "vendor/sqlite3.c vendor/other.o"` - extra sources/objects
         # the project links, space-separated, project-relative. The door to
