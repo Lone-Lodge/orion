@@ -6,10 +6,13 @@ use dial
 use editor
 use gpu
 use inspect
+use library
 use log
+use material (Cover, Covering, Grain, Materials, Source, Swatch, bricks, clouds, grain, layered, load_material, new_materials, over, plain, recipe, shades, soft_step, spot_of)
 use math
 use palette
 use png
+use shape (box_mesh, lathe)
 use ui
 use window
 
@@ -52,6 +55,28 @@ define colour_of(p: list of u32, wide: number, x: number, y: number) -> list of 
     c = p[y * wide + x] as number
     [c % 256, c // 256 % 256, c // 65536 % 256]
 
+# What the library has to show: a wall of bricks, a woven cloth, two that are the same all over, and one on another.
+define brick_wall(i: number, edit out: list of Grain, sheet: Swatch):
+    at = spot_of(i, sheet)
+    b = bricks(at, 4, 8, 0.5)
+    out[i] = over(grain(vec3(0.5, 0.48, 0.44), 0.2, 0.95), grain(shades(b.chance, vec3(0.32, 0.1, 0.06), vec3(0.45, 0.16, 0.09), vec3(0.55, 0.25, 0.14)), 0.8, 0.8), soft_step(0.03, 0.08, b.edge))
+
+define moss(i: number, edit out: list of Grain, sheet: Swatch):
+    c = clouds(spot_of(i, sheet), 12)
+    out[i] = grain(shades(c, vec3(0.03, 0.07, 0.01), vec3(0.09, 0.16, 0.03), vec3(0.2, 0.28, 0.07)), c, 0.95)
+
+define own_materials() -> list of Source:
+    [recipe("bricks", shader_of(brick_wall), 1), recipe("moss", shader_of(moss), 1), plain("gold", vec3(1, 0.72, 0.3), 0.2, metal: 1), plain("rubber", vec3(0.03, 0.03, 0.03), 0.7), layered("mossy bricks", "bricks", "moss", Cover{..cover_all, amount: 0.5})]
+
+define own_forms() -> list of Good:
+    [Good{name: "crate", kind: GoodKind.form(box_mesh(vec3(1, 1, 1))), lines: "size = (1, 1, 1)", up: 0.5}, Good{name: "vase", kind: GoodKind.form(lathe([vec2(0.2, 0), vec2(0.45, 0.5), vec2(0.15, 1), vec2(0.25, 1.2)], 32)), lines: "size = (1, 1.2, 1)", up: 0}]
+
+# White somewhere where the vase has its picture.
+define library_seen(w: Worked<World3, Has>, p: list of u32, wide: number) -> truth:
+    choose place_of(w.desk.inside.ui, "vase"):
+        some(at) then any((loop up in -50 until 20: collect colour_of(p, wide, to_whole(at.x), to_whole(at.y) + up)[1] > 120), (yes: truth) -> truth: yes)
+        none then false
+
 define tell(what: text, is_so: truth, found: text) -> number:
     print_line("{if is_so then "ok  " else "FAIL"} {what}{if is_so then "" else ": {found}"}")
     if is_so then 0 else 1
@@ -74,12 +99,17 @@ define main() -> number:
     log_info("the harbour is ready", place: "island.or:5:1")
     log_warn("the lamp has no wick", place: "island.or:6:1")
     edit live: Bridge<World3, Has> = open_bridge("", 0)
-    tools: list of Tool<World3, Has> = engine_tools(live) + [wolves_tool()]
+    tools: list of Tool<World3, Has> = engine_tools(live) + [library_tool(live), wolves_tool()]
+    edit materials = new_materials(128, own_materials())
+    edit cooks = true
     give_text(edit live, "thing harbour:\n    at = (0, 0, 0)\n    thing crate:\n        at = (-1, 0, 0)\n        size = (2, 2, 2)\n        paint = (0.6, 0.4, 0.2)\n    thing lamp:\n        at = (2, 1, 0)\n        light = (reach: 6, warm: true)\n    thing boat:\n        at = (6, 0, 2)\nthing hill:\n    size = (40, 9, 40)\n    thing oak:\n        at = (3, 9, 1)\n    thing pine:\n        at = (-4, 8, 2)\nthing sun:\n    paint = (1, 0.9, 0.7)\n")
     edit w = Worked{game: World3{scene: Scene{things: []}, wolves: 4}, live: live, desk: new_desk("editor screen test")}
     edit p: list of u32 = []
     half = look(shader_of(half_corner), shader_of(half_pixel), onto: Onto.usual)
-    loop i in 0 until 26:
+    edit is_seen = false
+    # The first pictures of a page are shown while what draws the library is still made.
+    loop i in 0 until 400:
+        if i > 25 and is_seen: break
         # A narrow one is a telephone, and is touched.
         events = if i is 0 and wide < 760 then [Event{what: "finger_down", key: "1", x: 200, y: 200}] else if i is 1 then [Event{what: "key_down", key: "f1", x: 0, y: 0}] else if i is 3 then at_place(w, "crate", wide < 760) else if i is 5 then at_place(w, "One more", wide < 760) else []
         ms = 14 + (i * 7 % 5) + (if i % 9 is 7 then 12 else 0)
@@ -92,6 +122,8 @@ define main() -> number:
         _ = meet(edit now_live, edit g, stand, has_now)
         w.live = now_live
         w.game = g
+        if cooks: cooks = load_material(edit materials)
+        if library_asks(): show_library(materials, own_forms)
         background(vec4(0.32, 0.42, 0.5, 1))
         keep_to(w.desk.room)
         draw(half, 3, 1, [])
@@ -100,11 +132,14 @@ define main() -> number:
         draw_desk(edit desk, s)
         w.desk = desk
         # The pictures between are only for what glides.
-        if i > 23: p = screen_pixels()
+        if i > 23:
+            p = screen_pixels()
+            is_seen = wide < 760 or library_seen(w, p, wide)
     if length(arguments) > 1: _ = write_file(arguments[1], png_of(wide, high, p))
     edit wrong = 0
     wrong += tell("a thing of the tree is chosen", w.desk.inside.chosen is "harbour.crate", w.desk.inside.chosen)
     wrong += tell("the game's own tool turns the game", wide < 760 or w.game.wolves is 5, "{w.game.wolves}")
+    wrong += tell("the library shows what the vase looks like", is_seen, "nothing there")
     middle = colour_of(p, wide, wide // 2 + 100, high // 3)
     wrong += tell("the game is seen between the tools", middle[2] > 100, "{middle}")
     r = w.desk.room

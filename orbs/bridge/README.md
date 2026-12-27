@@ -46,7 +46,7 @@ harbour.mole: wall.height = 5
 | | |
 |---|---|
 | look | `state` `things [path]` `see <path>` `help` |
-| change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` `undo` |
+| change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` `undo` `redo` |
 | go through what has changed | `changes` `agree [path [field]]` `put_back <path> [field]` `before on` |
 | see it | `picture [name]` |
 | turn and compare | `dials` `dial <name> <value>` `compare <name>` `compared`, see [`dial`](../dial/README.md) |
@@ -89,7 +89,7 @@ can ask, and web pages that try are hung up on.
 | | |
 |---|---|
 | in the loop | `open_bridge` `meet` `usual_port` |
-| to the file | `save_thing` `change_thing` `add_thing` `add_written` `remove_thing` `undo_change` |
+| to the file | `save_thing` `change_thing` `add_thing` `add_written` `remove_thing` `undo_change` `redo_change` `written_of` `add_copy` `read_alone` |
 | what has changed | `changes_of` `SceneChange` `agree_to` `agree_to_all` `put_back` `show_before` |
 | what a thing has | `values_of` |
 | what can be added | `templates_of` `can_stand` |

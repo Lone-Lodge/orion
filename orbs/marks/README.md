@@ -30,7 +30,7 @@ r.marks = append(r.marks, moss(corner, vec3(0, 1, 0), 0.6, much: how_old))
 
 | | |
 |---|---|
-| a mark | `SurfaceMark` `mark` `splash` `water` `dust` `mud` `moss` `soot` `cracks` `bullet_hole` |
+| a mark | `SurfaceMark` `mark` `splash` `water` `dust` `mud` `moss` `soot` `cracks` `bullet_hole`, or by name `mark_named` `mark_names` |
 | the list of them | `leave` `wash` `marks_within` `as_held` `carried` |
 | on the card | `lay_marks` `mark_records` `same_marks` `lie_as_before` |
 | in a shader | `Trace` `worn_at` `marks_from`; most looks only need `with_marks` in `render` |
