@@ -5,8 +5,43 @@ shock that jumps between those who are wet, a barrel that goes off, a troll that
 All of it is rules in a text, that a person or an AI puts together, and none of it is code.
 On top of [`world`](../world) and [`config`](../config).
 
+## Try it without a window
+
+Save this as `check.or` and run `orbit run check.or`.
+
+```orion
+use ability
+use math
+use world
+
+define main() -> number:
+    choose read_book("ability ping:\n    wait = 2\n    do = [tell(\"ping\")]\n"):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit w = new_world()
+            id = create(edit w)
+            edit at: Column<Vec3> = new_column()
+            put(edit at, w, id, vec3(0, 0, 0))
+            edit fx = new_effects()
+            take_part(edit fx, book, w, id, 1, [])
+            require use_ability(edit fx, book, w, at, id, "ping", at_me) is ready
+            run_effects(edit fx, book, w, at, 0.1)
+    0
+```
+
+Register both caster and target with `take_part`. Check the result of `use_ability`
+before granting rewards. A second cast during cooldown returns `waits(seconds)`.
+A removed target returns `not_here`. Call `run_effects` before reading the news.
+
+## In a game
+
 ```
 # magic.rules
+number speed:
+    start = 1
+
 number health:
     start = 100
     most = 100
