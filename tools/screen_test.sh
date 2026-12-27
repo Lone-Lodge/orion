@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `tree`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `flaws` and `aside`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 set -u
@@ -32,7 +32,7 @@ build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1
 export -f live build
 export ROOT work
 
-for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor tree scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window; do
+for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor flora scenery heaven sea marks flat material stream trail glass mini dazzle ghost flaws window; do
     echo "$name"
 done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
@@ -76,8 +76,8 @@ limit 100 "$work/patchwork" > "$work/patchwork.txt" 2>&1
 judge patchwork "$work/patchwork.txt" "patchwork: drawn"
 limit 100 "$work/turf" > "$work/turf.txt" 2>&1
 judge turf "$work/turf.txt" "turf: grown"
-limit 100 "$work/tree" > "$work/tree.txt" 2>&1
-judge tree "$work/tree.txt" "tree: grown"
+limit 100 "$work/flora" > "$work/flora.txt" 2>&1
+judge flora "$work/flora.txt" "flora: grown"
 limit 200 "$work/scenery" > "$work/scenery.txt" 2>&1
 judge scenery "$work/scenery.txt" "scenery: shown"
 limit 100 "$work/heaven" > "$work/heaven.txt" 2>&1
@@ -141,7 +141,7 @@ fi
 
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
-    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor tree scenery heaven sea marks flat material stream trail glass mini dazzle window aside refused; do
+    for name in card render vfx glb extras cloth hair flesh face soft water patchwork turf ui vista adventure mannequin running inspect editor flora scenery heaven sea marks flat material stream trail glass mini dazzle window aside refused; do
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
         limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
@@ -166,7 +166,7 @@ else
     judge "page, water" "$work/water.page.txt" "water: drawn"
     judge "page, patchwork" "$work/patchwork.page.txt" "patchwork: drawn"
     judge "page, turf" "$work/turf.page.txt" "turf: grown"
-    judge "page, tree" "$work/tree.page.txt" "tree: grown"
+    judge "page, flora" "$work/flora.page.txt" "flora: grown"
     judge "page, scenery" "$work/scenery.page.txt" "scenery: shown"
     judge "page, heaven" "$work/heaven.page.txt" "heaven: shown"
     judge "page, marks" "$work/marks.page.txt" "marks: drawn"
