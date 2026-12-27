@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`xs[i].x = v`** - a part of a part is written where it lies, however deep: `m[a][b] += v`, `p.xs[i].at.x = v`,
+  `grow(edit xs[i])`, in tables too, and without copying the list. A write to an item of a name that is not `edit` is refused,
+  as one to a field already was.
+- **A lambda is told its types by what it is handed to** - `keep(words, (w): length(w) > 3)`, `each(people, (p): p.name)`.
+  `iter` takes functions with types, so a wrong one is refused at the call.
+- **`fs[i](x)`, `adder(1)(x)`** - what an item, a table or a call answers is called where it stands.
+- **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
+  field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
 - **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
   handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
@@ -699,6 +707,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- `type Names = table of number` holds whole numbers where only whole ones are put in, as without the name.
+- 100000000 was written `1e+08`. A whole number below 1e15 has all its digits.
+- `require a(x) and b(y)` with functions that a record holds was refused as never true. A type may be called `Unit`.
+- A fraction in a slot under `"b{i}"` made every key that is worked out one of fractions.
+- Two `orbit run` of one program at once waited for nobody and could run half a file. A file of a project that is not its main
+  one is built under its own name, and running it no longer stops the main one.
 - **A list lent for one picture is not read in the next** - drawing with what `data` or `one` gave in an earlier picture
   stops the program and names the shader. The card read another list in its place before, and said nothing.
 - **A whole number that an `f32` would change is refused** where it is written: `16777217` became `16777216`. `as f32` says
