@@ -3,6 +3,34 @@
 Talks in a text. The one who writes says what suits when; which line is said is found out of
 what the game knows, so there is no tree to keep in one's head.
 
+## Try it without a window
+
+Save this as `check.or` and run `orbit run check.or`.
+
+```orion
+use dialogue
+
+define main() -> number:
+    choose read_talks("talk rut:\n    line hello:\n        says = [\"Hello\"]\n"):
+        error(why) then:
+            print_line(why)
+            return 1
+        ok(book) then:
+            edit t = new_talks()
+            knows = (_n: text) -> number: 0
+            _ = begin_talk(edit t, book, "rut", knows)
+            require talk_fact(t, "rut.hello", 0) is 1
+            _ = next_said(edit t, book, knows)
+    0
+```
+
+Keep one `Talks` value across conversations. Finish the pages with `next_said` before
+calling `answer_talk` with the answer's full name, such as `hello.help`. Apply each
+result's `adds` and `tells` before moving on. A cycle needs a way in and a way out.
+Use `opens = true` to allow a destination line as a starting point.
+
+## In a game
+
 ```
 # island.talks
 talk rut:
