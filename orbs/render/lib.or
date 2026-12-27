@@ -2095,7 +2095,7 @@ define note_turn(f: Flat, now: Picture, all: Picture, kept: Picture, mine: Sprea
 
 # The light that comes to a place that faces `facing`, by the eight points round about, and as the fourth number 0 when
 # none of them is in the air.
-define from_points(place: Vec3, facing: Vec3, points: Picture, spreads: list of Spread, part: number) -> Vec4:
+define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, spreads: list of Spread, part: number) -> Vec4:
     step = max(spreads[part * points_layers].step, 0.001)
     here = scale(place, 1 / step)
     # A little out from what it lies on, or the points behind would be the nearest.
@@ -2133,7 +2133,7 @@ define from_points(place: Vec3, facing: Vec3, points: Picture, spreads: list of 
                 most_of = add(most_of, times(w, high))
                 least = add(least, times(times(w, deep), counts))
                 least_of = add(least_of, times(w, deep))
-    hold = vec3(sides(most.x / max(most_of.x, 0.00001), least.x / max(least_of.x, 0.00001)), sides(most.y / max(most_of.y, 0.00001), least.y / max(least_of.y, 0.00001)), sides(most.z / max(most_of.z, 0.00001), least.z / max(least_of.z, 0.00001)))
+    hold = vec3(sides(most.x / max(most_of.x, 0.00001), least.x / max(least_of.x, 0.00001), seen_from.x), sides(most.y / max(most_of.y, 0.00001), least.y / max(least_of.y, 0.00001), seen_from.y), sides(most.z / max(most_of.z, 0.00001), least.z / max(least_of.z, 0.00001), seen_from.z))
     edit sum = vec3(0, 0, 0)
     edit weight: f32 = 0
     loop i in 0 until 8:
@@ -2161,8 +2161,10 @@ define from_points(place: Vec3, facing: Vec3, points: Picture, spreads: list of 
 
 # How much is asked of the points on the one side of a place, 0 to 1, and the rest of those on the other, when they see it
 # `one` and `other` well. Close under a thin roof neither sees it well, for nobody knows where in its block the roof is, and
-# above it is day: so the side that sees it the least is not asked at all.
-define sides(one: f32, other: f32) -> f32: soft_step(-0.15, 0.15, one - other)
+# above it is day: so the side that sees it the least is not asked at all. `toward` is 1 when it is seen from the side of `one`
+# and -1 from the other. That decides when neither knows.
+define sides(one: f32, other: f32, toward: f32) -> f32:
+    soft_step(-0.5, 0.5, one - other + toward * 1.5 * (1 - clamp(min(one, other), 0, 1)))
 
 # `seen_along` for each of the three ways.
 define sees_from(to: Vec3, facing: Vec3, x: f32, y: f32, z: f32) -> Vec3:
@@ -2192,24 +2194,24 @@ define seen_along(to: f32, faces: f32, knows: f32) -> f32:
     blend(1, clamp(over * 2, -1, 1), 1 - faces * faces)
 
 # The light from round about at a place, from the small points or, where there are none in the air, from the large ones.
-define light_at(place: Vec3, facing: Vec3, air: Air, points: Picture, spreads: list of Spread, first: number) -> Vec3:
+define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Picture, spreads: list of Spread, first: number) -> Vec3:
     edit c = vec4(0, 0, 0, 0)
     loop part in first until 2:
-        if c.w < 0.5: c = from_points(place, facing, points, spreads, part)
+        if c.w < 0.5: c = from_points(place, facing, seen_from, points, spreads, part)
     if c.w > 0.5 then vec3(c.x, c.y, c.z) else scale(around_it(facing, air), 0.2)
 
 # The layer in the middle of both sets of blocks, how large the picture is that they are asked in, and how much of the
 # light has come, 0 to 1: it comes up softly once it is known.
 type Rays: middle: Slab, wider: Slab, come: f32, across: f32, down: f32
 
-# `see_open`, but with light from the points.
+# `see_open`, but with light from the points. The fourth number is how open the place is, 0 to 1.
 define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air: Air, rays: Rays, points: Picture, spreads: list of Spread) -> Vec4:
     x = to_whole(floor(f.on.x * rays.across))
     y = to_whole(floor(f.on.y * rays.down))
     on = where_asked(x, y, rays, depths)
     near = open_from(on, x % 4, y % 4, air, depths, before, before_air, if rays.come > 0.99 then fine_reach else 0.9)
     away = away_at(depths, on, air)
-    if away > air.far * 0.9: return vec4(0, 0, 0, away)
+    if away > air.far * 0.9: return vec4(0, 0, 0, 1)
     here = from_eye(on, away, air)
     facing = in_world(facing_there(on, here, air, depths), air)
     sky_all = around_it(facing, air)
@@ -2217,14 +2219,23 @@ define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air
     place = add(air.eye, in_world(here, air))
     close = inside_blocks(place, rays.middle)
     wide = inside_blocks(place, rays.wider)
-    within = (if wide > 0 then blend(wide, 1, close) else close) * rays.come
-    if within <= 0: return vec4(alone.x, alone.y, alone.z, away)
+    within = lit_by_points(place, rays)
+    # The side the eye is on has nothing between, or the place would not be seen.
+    back = norm(sub(air.eye, place))
+    seen_from = vec3(clamp(back.x * 5, -1, 1), clamp(back.y * 5, -1, 1), clamp(back.z * 5, -1, 1))
+    if within <= 0: return vec4(alone.x, alone.y, alone.z, near.w)
     # Where the small ones end both are asked, so that nobody sees where that is.
     edit all = vec3(0, 0, 0)
-    if close > 0 or wide <= 0: all = light_at(place, facing, air, points, spreads, 0)
-    if close < 1 and wide > 0: all = mix(light_at(place, facing, air, points, spreads, 1), all, close)
+    if close > 0 or wide <= 0: all = light_at(place, facing, seen_from, air, points, spreads, 0)
+    if close < 1 and wide > 0: all = mix(light_at(place, facing, seen_from, air, points, spreads, 1), all, close)
     c = mix(alone, scale(all, near.w), within)
-    vec4(c.x, c.y, c.z, away)
+    vec4(c.x, c.y, c.z, near.w)
+
+# How much of the light at a place comes from the points, 0 to 1.
+define lit_by_points(place: Vec3, rays: Rays) -> f32:
+    close = inside_blocks(place, rays.middle)
+    wide = inside_blocks(place, rays.wider)
+    (if wide > 0 then blend(wide, 1, close) else close) * rays.come
 
 # How deep inside the blocks a place is, 0 at their edge and beyond.
 define inside_blocks(place: Vec3, middle: Slab) -> f32:
@@ -2252,7 +2263,8 @@ define few_place(x: number, y: number, rays: Rays, air: Air, depths: Picture) ->
     on = where_asked(x, y, rays, depths)
     from_eye(on, away_at(depths, on, air), air)
 
-# As `even_out`, for few pixels.
+# As `even_out`, for few pixels. Only what the corners hide has a pattern to even out. What comes from the points is smooth, and
+# at an edge a mean would change with which pixels happen to lie on the surface in this picture.
 define even_few(f: Flat, air: Air, rough_picture: Picture, depths: Picture, rays: Rays) -> Vec4:
     x = to_whole(floor(f.on.x * rays.across))
     y = to_whole(floor(f.on.y * rays.down))
@@ -2268,7 +2280,10 @@ define even_few(f: Flat, air: Air, rough_picture: Picture, depths: Picture, rays
         w = in_line(here, facing, few_place(a, b, rays, air, depths))
         sum = add4(sum, scale4(pixel_at(rough_picture, a, b), w))
         weight += w
-    scale4(sum, 1 / weight)
+    even = scale4(sum, 1 / weight)
+    own = pixel_at(rough_picture, x, y)
+    c = mix(vec3(even.x, even.y, even.z), scale(vec3(own.x, own.y, own.z), even.w / max(own.w, 0.01)), lit_by_points(add(air.eye, in_world(here, air)), rays))
+    vec4(c.x, c.y, c.z, even.w)
 
 # What the four of the few round about say on every pixel of the half picture, those most that lie on the same surface.
 define spread_few(f: Flat, air: Air, few: Picture, depths: Picture, rays: Rays) -> Vec4:
@@ -2318,7 +2333,7 @@ define see_blocks(f: Flat, air: Air, layer_facing: Picture, mine: Slab, blocks: 
     part = if mine.cell > cell_of(blocks, 0) * 1.5 then 1 else 0
     # No light at all from round about when only the sun is asked for, or the points know nothing yet.
     if mine.turn < 0 or spreads[part * points_layers].step <= 0: return vec4(0, 0, 0, 0)
-    c = light_at(place, facing, air, points, spreads, part)
+    c = light_at(place, facing, vec3(0, 0, 0), air, points, spreads, part)
     vec4(c.x, c.y, c.z, 0)
 
 # Puts what was drawn of one layer in its place among the others.
@@ -5231,7 +5246,7 @@ define test_a_point_above_the_roof_is_not_asked_under_it():
     from_below = seen_along(0.49, down.y, 9)
     from_above = seen_along(-0.55, down.y, 9)
     require from_above < 0 and from_below >= 0
-    require sides(from_above * 4, from_below) < 0.01 and sides(1, 1) is 0.5
+    require sides(from_above * 4, from_below, 0) < 0.01 and sides(1, 1, 1) is 0.5 and sides(-0.1, 0, 1) is 1
 
 define test_a_lamp_that_is_lit_is_a_change_and_one_that_flickers_is_not():
     lamp = Lamp{at: vec3(0, 2, 0), reach: 8, colour: vec3(10, 9, 7)}
