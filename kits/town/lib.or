@@ -423,7 +423,7 @@ define get_or_else(foot: maybe f32, other: f32) -> f32:
         none then other
 
 # The door is where a road comes nearest to the house, or else on its right side. High up it is where one can
-# step out, and if there is no such place there is none.
+# step out on a terrace, or else where there is room for a balcony. If there is neither there is none.
 define doors_of(plot: Plot) -> list of Vec3:
     mine = wings_of(plot.site.line, plot.site.ground)
     first = mine[0]
@@ -437,17 +437,35 @@ define doors_of(plot: Plot) -> list of Vec3:
             if off < closest:
                 closest = off
                 goal = spot
-    edit best: list of Vec3 = if plot.site.line.foot is none then [first.at] else []
+    if plot.site.line.foot is none: return nearest_bay(mine, goal, [first.at], (b: Part) -> truth: not is_shut_in(plot, b))
+    out = nearest_bay(mine, goal, [], (b: Part) -> truth: is_on_terrace(plot, b) and not is_shut_in(plot, b))
+    if length(out) > 0 then out else nearest_bay(mine, goal, [], (b: Part) -> truth: has_room_outside(plot, b))
+
+# Where the door is in the bay that suits and is nearest to `goal`.
+define nearest_bay(mine: list of Part, goal: Vec3, otherwise: list of Vec3, suits: function(Part) -> truth) -> list of Vec3:
+    edit best = otherwise
     edit least: f32 = 1000000
     loop w in mine:
         loop side in sides_of(w):
             loop b in bays(side, "bay", bay_wide):
                 spot = door_place(b)
                 off = distance(vec3(spot.x, 0, spot.z), vec3(goal.x, 0, goal.z))
-                if off < least and (plot.site.line.foot is none or is_on_terrace(plot, b)) and not is_shut_in(plot, b):
+                if off < least and suits(b):
                     least = off
                     best = [spot]
     best
+
+balcony_deep = 1.15
+
+# Whether a balcony outside the bay would hang free, over ground that is well below.
+define has_room_outside(plot: Plot, bay: Part) -> truth:
+    if is_shut_in(plot, bay): return false
+    loop side in [-1, 0, 1]:
+        at = cut(bay, "", vec3(bay.size.x * (0.5 + side * 0.5), 0, bay.size.z + balcony_deep), vec3(0, 0, 0)).at
+        if at.y - level_of(plot.site, at) < 2 or is_by_wall(plot, at, 1): return false
+        loop b in plot.bulks:
+            if is_within(b, add(at, vec3(0, 1, 0)), 0.2): return false
+    true
 
 define is_on_terrace(plot: Plot, bay: Part) -> truth:
     out = cut(bay, "", vec3(bay.size.x * 0.5, 0, bay.size.z + 0.9), vec3(0, 0, 0)).at
@@ -728,7 +746,9 @@ define beam(p: Part) -> Part:
 
 define bay_rule(plot: Plot, p: Part) -> list of Part:
     loop d in plot.doors:
-        if distance(door_place(p), d) < 0.1: return with_hole(p, "door", 1.1, 0, 2.05)
+        if distance(door_place(p), d) < 0.1:
+            if plot.site.line.foot is none or is_on_terrace(plot, p): return with_hole(p, "door", 1.1, 0, 2.05)
+            return append(with_hole(p, "balcony door", 1.1, 0, 2.05), cut(p, "balcony", vec3(0, -0.12, p.size.z), vec3(p.size.x, 1.1, balcony_deep)))
     if dice(p, 1) < 0.12 or is_shut_in(plot, p) or is_by_stair(plot, p): return [shown(Part{..p, kind: "plaster"}, block, p.paint)]
     with_hole(p, "window", 0.85, 0.85, 1.15)
 
@@ -798,6 +818,26 @@ define door_rule(p: Part) -> list of Part:
         shown(cut(p, "step", vec3(-0.25, -0.2, deep), vec3(wide + 0.5, 0.18, 0.55)), stone, rock),
         shown(cut(p, "step", vec3(-0.45, -0.42, deep), vec3(wide + 0.9, 0.24, 0.95)), stone, scale(rock, 0.95))
     ]
+    out
+
+# No steps down from it.
+define balcony_door_rule(p: Part) -> list of Part:
+    keep(door_rule(p), (q: Part) -> truth: q.kind is not "step")
+
+# Boards on three beams with a brace under each, and a rail on the sides where one could fall.
+define balcony_rule(p: Part) -> list of Part:
+    wide = p.size.x
+    deep = p.size.z
+    edit out = loop b in bays(cut(p, "boards", vec3(0, 0.04, 0), vec3(wide, 0.08, deep)), "boards", 0.24): collect shown(b, block, tint(scale(timber, 1.5), b, 0.14))
+    loop k in 0 until 3:
+        far = k * (wide - 0.12) / 2
+        out = append(out, beam(cut(p, "beam", vec3(far, -0.12, 0), vec3(0.12, 0.16, deep + 0.08))))
+        brace = cut(p, "brace", vec3(far + 0.01, -0.54, -0.12), vec3(0.1, 0.1, 1.15))
+        out = append(out, beam(Part{..brace, turned: quat_times(p.turned, part_turn(vec3(1, 0, 0), -0.125))}))
+    out = append(out, cut(p, "rail", vec3(0, 0.12, deep - 0.1), vec3(wide, 0.95, 0.1)))
+    loop k in 0 until 2:
+        middle = cut(p, "rail", vec3(0.05 + k * (wide - 0.1), 0.595, deep * 0.5), vec3(0, 0, 0))
+        out = append(out, numbered(Part{..middle, turned: quat_times(p.turned, part_turn(vec3(0, 1, 0), 0.25)), size: vec3(deep, 0.95, 0.1)}, 5 + k))
     out
 
 # --- Squares, keeps and lamps ---
@@ -973,6 +1013,8 @@ public define town_rules(site: Site) -> list of Rule:
         Rule{kind: "window", makes: window_rule},
         Rule{kind: "flower box", makes: flower_box_rule},
         Rule{kind: "door", makes: door_rule},
+        Rule{kind: "balcony door", makes: balcony_door_rule},
+        Rule{kind: "balcony", makes: balcony_rule},
         Rule{kind: "square", makes: (p: Part) -> list of Part: square_rule(plot, p)},
         Rule{kind: "well", makes: well_rule},
         Rule{kind: "stall", makes: stall_rule},
@@ -1147,3 +1189,12 @@ define test_a_stair_goes_down_to_the_ground_and_past_no_door():
     # Walled in all round there is no way down.
     walls = loop i, a in [vec3(-1.4, 0, -4), vec3(13, 0, -4), vec3(13, 0, 4), vec3(-1.4, 0, 4)]: collect wall_from(3 + i, a, [vec3(13, 0, -4), vec3(13, 0, 4), vec3(-1.4, 0, 4), vec3(-1.4, 0, -4)][i])
     require count_kind(part(build(lines + walls, flat_ground, town_rules), 0, 1), "stair") is 0
+
+define test_a_storey_with_no_terrace_gets_a_balcony():
+    low = draw_town(1, "house", [vec3(0, 0, 0), vec3(9, 0, 0)])
+    lines = town_stands([low, draw_town(2, "house", [vec3(-0.5, 0, 0), vec3(9.5, 0, 0)])], flat_ground)
+    built = build(lines, flat_ground, town_rules)
+    require count_kind(part(built, 1, 2), "balcony") is 1 and count_kind(part(built, 1, 2), "balcony door") is 1
+    require count_kind(part(built, 1, 2), "step") is 0 and count_kind(part(built, 0, 1), "balcony") is 0
+    loop p in built[1].all.parts:
+        if p.kind is "balcony": require p.at.y > low.high and abs(p.at.z) > 3
