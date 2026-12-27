@@ -60,12 +60,14 @@ type InspectLine: from: Vec2, to: Vec2, colour: Vec4, thick: f32
 # is what one drags in the picture: "x", "y" or "z" for an arrow, "ground" for the thing itself, "turned" and "tilted"
 # for a ring, and "size", "size x", "size y" or "size z" for a square. `stood_at` is what the value was when it was taken hold of,
 # and `stood_half` how far it was from the middle of the thing to its sides.
+# `takes` is the thing under a pressed mouse that is not chosen yet: it is, and goes along, once the mouse moves. `is_taken` is that it did.
+# `standing` is how the thing stood when it was taken hold of, if it stood on something: then it does so where it is pulled to as well.
 # `corner` is where the button that opens it stands, and may be set.
-public type Inspector: ui: Ui, corner: Edge, open: truth, chosen: text, wanted: text, flipped: table of truth, said_wrong: text, leaf: number, copied_up: f32, pulled: text, pressed_at: Vec2, is_pressed: truth, is_moved: truth, is_movable: truth, shows: truth, pulled_from: Vec3, stood_at: Vec3, stood_half: Vec3, lines: list of InspectLine, pen: list of Look
+public type Inspector: ui: Ui, corner: Edge, open: truth, chosen: text, wanted: text, flipped: table of truth, said_wrong: text, leaf: number, copied_up: f32, pulled: text, takes: text, is_taken: truth, standing: maybe ThingBox, by_finger: truth, pressed_at: Vec2, is_pressed: truth, is_moved: truth, is_movable: truth, shows: truth, pulled_from: Vec3, stood_at: Vec3, stood_half: Vec3, lines: list of InspectLine, pen: list of Look
 
 public define new_inspector(corner: Edge = top_right) -> Inspector:
     example new_inspector().open is false
-    Inspector{ui: new_ui(0.92, tool_theme()), corner: corner, open: false, chosen: "", wanted: "", flipped: {}, said_wrong: "", leaf: 0, copied_up: 0.5, pulled: "", pressed_at: vec2(0, 0), is_pressed: false, is_moved: false, is_movable: false, shows: false, pulled_from: vec3(0, 0, 0), stood_at: vec3(0, 0, 0), stood_half: vec3(1, 1, 1), lines: [], pen: []}
+    Inspector{ui: new_ui(0.92, tool_theme()), corner: corner, open: false, chosen: "", wanted: "", flipped: {}, said_wrong: "", leaf: 0, copied_up: 0.5, pulled: "", takes: "", is_taken: false, standing: none, by_finger: false, pressed_at: vec2(0, 0), is_pressed: false, is_moved: false, is_movable: false, shows: false, pulled_from: vec3(0, 0, 0), stood_at: vec3(0, 0, 0), stood_half: vec3(1, 1, 1), lines: [], pen: []}
 
 # ----- The tree -----
 
@@ -384,6 +386,7 @@ public define look_inside given game, parts (edit it: Inspector, edit live: Brid
             if did.what is see_inside: it.open = true
         return rest_of(it.ui, s)
     told = sights(g, s)
+    hold_changes(edit live, has(s.down, "mouse_left"))
     seen = look_at_things(edit it, live, g, now, told)
     unit = max(0.25, s.scale * it.ui.size)
     show_chosen(edit it, seen, tree_tall(it, vec2(s.width / unit, s.height / unit)))
@@ -425,6 +428,7 @@ public define look_at_things given game, parts (edit it: Inspector, live: Bridge
 public define pull_in_picture given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, seen: Inspected, told: Sights, s: Screen, corner: Vec2 = vec2(0, 0)) -> Screen:
     it.lines = []
     left = in_the_picture(edit it, edit live, seen, told, s)
+    if not it.by_finger and not it.is_pressed: mark_taken(edit it, live, told, s)
     draw_marks(edit it, seen.may, told, s)
     if corner is not vec2(0, 0): it.lines = loop l in it.lines: collect InspectLine{..l, from: add2(l.from, corner), to: add2(l.to, corner)}
     left
@@ -897,8 +901,65 @@ define pulls_at(it: Inspector, may: list of text, told: Sights, e: InspectEye, p
             # What fills the picture is not pulled by its body: one wants to look round it.
             shaped = if best is "" then shaped_at(may, b, turned, e, p, reach) else ""
             if shaped is not "": return shaped
-            is_small = magnitude(b.size) / 2 / max(nearest_seen, from_eye(e, b.at).z) * e.zoom < e.half.y * 0.6
-            if best is "" and is_small and met_at(b, e.from, way_through(e, p)).x > 0 then "ground" else best
+            if best is "" and is_small(e, b) and met_at(b, e.from, way_through(e, p)).x > 0 then "ground" else best
+
+# Where on it the hand takes hold: the level there is the one it slides on, so that it stays under the hand.
+define place_on(b: ThingBox, e: InspectEye, p: Vec2) -> Vec3:
+    way = way_through(e, p)
+    add(e.from, scale(way, met_at(b, e.from, way).x))
+
+# How high what a hand pulls may step up onto something.
+highest_step = 1.2
+
+# The top of what is under a place, from `highest_step` over `foot` and down, or the ground. The thing itself does not count, nor what is only made of others.
+define top_under(told: Sights, path: text, at: Vec3, foot: f32) -> f32:
+    from = vec3(at.x, foot + highest_step, at.z)
+    edit top: f32 = 0
+    loop b in told.boxes:
+        met = met_at(b, from, vec3(0, -1, 0))
+        if met.x < 0 or from.y - met.x <= top or b.path is path or starts_with(b.path, path + "."): continue
+        if not any(told.boxes, (other: ThingBox) -> truth: starts_with(other.path, b.path + ".")): top = from.y - met.x
+    top
+
+define foot_of(b: ThingBox) -> f32: b.at.y - b.size.y / 2
+
+define stands_now(told: Sights, b: ThingBox) -> maybe ThingBox:
+    if abs(top_under(told, b.path, b.at, foot_of(b)) - foot_of(b)) < 0.06 then some(b) else none
+
+define is_small(e: InspectEye, b: ThingBox) -> truth: magnitude(b.size) / 2 / max(nearest_seen, from_eye(e, b.at).z) * e.zoom < e.half.y * 0.6
+
+# The thing under `p` that can be pulled away without being chosen first, or "". It is the one that a press there would choose.
+define taken_at given game, parts (it: Inspector, live: Bridge<game, parts>, told: Sights, e: InspectEye, p: Vec2) -> text:
+    met = met_by(told, e, p)
+    if length(met) is 0 or met[0] is it.chosen or length(filed_place(live, met[0])) is not 3: return ""
+    choose box_of(told, met[0]):
+        some(b) then if is_small(e, b) then met[0] else ""
+        none then ""
+
+# Where the file has a thing stand, or nothing when it does not say.
+define filed_place given game, parts (live: Bridge<game, parts>, path: text) -> list of f32:
+    loop thing in live.scene.things where thing.path is path: return numbers_of(loop v in values_of(thing.has) where v.field is "at": collect looked_at(v, []), "at", [])
+    []
+
+# What lay under the mouse as it was pressed goes with the hand.
+define take_along given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, seen: Inspected, told: Sights, e: InspectEye, copies: truth):
+    path = it.takes
+    it.takes = ""
+    at = filed_place(live, path)
+    if length(at) is not 3: return
+    choose box_of(told, path):
+        none then return
+        some(b) then
+            choose_thing(edit it, path, 1)
+            it.wanted = ""
+            open_to(edit it, path, seen.count)
+            it.shows = true
+            it.pulled = "ground"
+            it.is_taken = true
+            it.stood_at = vec3(at[0], at[1], at[2])
+            it.pulled_from = place_on(b, e, it.pressed_at)
+            it.standing = stands_now(told, b)
+            if copies: put_copy(edit it, edit live, seen, above_it(path), written_of(live, path), "")
 
 define far_from_line(p: Vec2, a: Vec2, b: Vec2) -> f32:
     along = sub2(b, a)
@@ -928,6 +989,10 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
     # The hand may let go in the same picture as it moved.
     edit what = it.pulled
     edit is_pulling = it.pulled is not ""
+    with_finger = any(s.events, (event: Event) -> truth: starts_with(event.what, "finger"))
+    if with_finger: it.by_finger = true
+    else if any(s.events, (event: Event) -> truth: event.what is "mouse_move"): it.by_finger = false
+    copies = holds_one(s, ["alt", "right_alt"])
     loop event in s.events:
         p = vec2(event.x, event.y)
         edit is_mine = false
@@ -936,6 +1001,8 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
             it.is_pressed = true
             it.is_moved = false
             it.pulled = ""
+            it.is_taken = false
+            it.standing = none
             choose place_value(seen):
                 some(v) then
                     it.pulled = pulls_at(it, seen.may, told, e, p, 14 * unit)
@@ -946,7 +1013,8 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
                     if has(["turned", "tilted"], it.pulled): it.stood_at = vec3(numbers_of(seen.values, it.pulled, [0])[0], 0, 0)
                     choose box_of(told, it.chosen):
                         some(b) then:
-                            it.pulled_from = b.at
+                            it.pulled_from = if it.pulled is "ground" then place_on(b, e, p) else b.at
+                            it.standing = if it.pulled is "ground" then stands_now(told, b) else none
                             it.stood_half = scale(b.size, 0.5)
                         none then:
                             it.pulled = ""
@@ -954,17 +1022,22 @@ define in_the_picture given game, parts (edit it: Inspector, edit live: Bridge<g
                     it.pulled = ""
             is_mine = it.pulled is not ""
             # The copy is what goes with the hand, and the one that was there stays.
-            if is_mine and field_pulled(it.pulled) is "at" and holds_one(s, ["alt", "right_alt"]): put_copy(edit it, edit live, seen, above_it(it.chosen), written_of(live, it.chosen), "")
+            if is_mine and field_pulled(it.pulled) is "at" and copies: put_copy(edit it, edit live, seen, above_it(it.chosen), written_of(live, it.chosen), "")
+            # A finger looks round until a thing is chosen, for it cannot point first.
+            it.takes = if is_mine or it.by_finger then "" else taken_at(it, live, told, e, p)
         if event.what is "mouse_move" and it.is_pressed:
             if distance2(p, it.pressed_at) > 6 * unit: it.is_moved = true
+            if it.is_moved and it.takes is not "": take_along(edit it, edit live, seen, told, e, copies)
             is_mine = it.pulled is not ""
             if is_mine and it.is_moved:
                 goes_to = value_after(it, told, e, p)
                 what = it.pulled
         if event.what is "mouse_up" and event.key is "mouse_left" and it.is_pressed:
-            is_mine = it.pulled is not ""
+            # The game was told of the press before it was known to be a pull, and is told that it is over.
+            is_mine = it.pulled is not "" and not it.is_taken
             it.is_pressed = false
             it.pulled = ""
+            it.takes = ""
             if not it.is_moved: press_at(edit it, met_by(told, e, p), seen.count)
         is_pulling = is_pulling or is_mine
         if not is_mine: events = append(events, event)
@@ -1016,8 +1089,18 @@ define place_after(it: Inspector, told: Sights, e: InspectEye, p: Vec2) -> text:
             choose pulled_to(e, p, it.pulled, it.pulled_from, turned):
                 none then ""
                 some(last) then
-                    at = add(it.stood_at, turn(quat_back(turned), sub(last, first)))
+                    way = sub(last, first)
+                    onto = choose it.standing:
+                        some(b) then vec3(way.x, top_under(told, it.chosen, add(b.at, way), foot_now(told, it.chosen, foot_of(b))) - foot_of(b), way.z)
+                        none then way
+                    at = add(it.stood_at, turn(quat_back(turned), onto))
                     "({hundredths(at.x)}, {hundredths(at.y)}, {hundredths(at.z)})"
+
+# A thing that has stepped up on a table may step on from there.
+define foot_now(told: Sights, path: text, otherwise: f32) -> f32:
+    choose box_of(told, path):
+        some(b) then foot_of(b)
+        none then otherwise
 
 define hundredths(x: f32) -> text: neat(round(x * 100) / 100)
 
@@ -1068,6 +1151,27 @@ define mark_box(edit it: Inspector, e: InspectEye, b: ThingBox, colour: Vec4, th
 
 axis_colours = [vec4(1, 0.33, 0.3, 1), vec4(0.45, 0.9, 0.35, 1), vec4(0.35, 0.6, 1, 1)]
 
+# A thin box round what the mouse is over and would take along.
+define mark_taken given game, parts (edit it: Inspector, live: Bridge<game, parts>, told: Sights, s: Screen):
+    p = vec2(s.mouse_x, s.mouse_y)
+    if p.x < 0 or p.y < 0 or p.x > s.width or p.y > s.height: return
+    e = eye_of(told, s.width, s.height)
+    path = taken_at(it, live, told, e, p)
+    if path is "": return
+    choose box_of(told, path):
+        some(b) then mark_box(edit it, e, b, Vec4{..chosen_colour, w: 0.45}, 1 * max(0.25, s.scale))
+        none then return
+
+# How much is seen of what a thing is pulled by: all when the mouse is over it or near its arrows, and nothing far away. A finger points at nothing, and sees it all.
+define handles_seen(it: Inspector, b: ThingBox, e: InspectEye, p: Vec2) -> f32:
+    # A thing that is carried in the hand needs no handles.
+    if it.pulled is "ground": return 0
+    if it.by_finger or it.pulled is not "" or met_at(b, e.from, way_through(e, p)).x > 0: return 1
+    middle = from_eye(e, b.at)
+    if middle.z < nearest_seen: return 0
+    long = min(110, e.half.y * 0.3)
+    clamp((2.2 - distance2(p, on_screen(e, middle)) / long) / 0.6, 0, 1)
+
 define draw_marks(edit it: Inspector, may: list of text, told: Sights, s: Screen):
     e = eye_of(told, s.width, s.height)
     unit = max(0.25, s.scale)
@@ -1079,6 +1183,9 @@ define draw_marks(edit it: Inspector, may: list of text, told: Sights, s: Screen
             # What it is made of hangs together with it, as in the tree.
             loop part_of in told.boxes where above_it(part_of.path) is b.path: mark_line(edit it, e, b.at, part_of.at, Vec4{..chosen_colour, w: 0.35}, 1.2 * unit)
             if not it.is_movable: return
+            much = handles_seen(it, b, e, vec2(s.mouse_x, s.mouse_y))
+            if much <= 0: return
+            others = length(it.lines)
             long = arrow_long(e, b.at)
             turned = ways_of(told, it.chosen)
             aim = if it.pulled is not "" then it.pulled else pulls_at(it, may, told, e, vec2(s.mouse_x, s.mouse_y), 14 * unit)
@@ -1093,6 +1200,7 @@ define draw_marks(edit it: Inspector, may: list of text, told: Sights, s: Screen
                 loop k in 0 until 4:
                     out = turn(quat_about(way, k * 1.5707963), side)
                     mark_line(edit it, e, tip_at, add(add(b.at, scale(way, long * 0.82)), scale(out, long * 0.07)), colour, 2.2 * unit)
+            if much < 1: it.lines = loop i, l in it.lines: collect if i < others then l else InspectLine{..l, colour: Vec4{..l.colour, w: l.colour.w * much}}
 
 # The rings it is turned by, thin until one points at them, and the squares that pull its size.
 define mark_shaping(edit it: Inspector, may: list of text, b: ThingBox, turned: Quat, e: InspectEye, aim: text, unit: f32):
@@ -1316,6 +1424,44 @@ define test_a_thing_is_pulled_in_the_picture():
     left = inspect_test_turn(edit t, [Event{what: "finger_down", key: "1", x: from.x, y: from.y}, inspect_test_event("mouse_down", from), inspect_test_event("mouse_move", to)])
     require length(left.events) is 0
     require contains(bridge_text(t.live), "at = (2, 0, -10)")
+
+define test_a_thing_is_taken_along_without_being_chosen():
+    edit t = inspect_test_begun()
+    if not t.live.is_on: return
+    e = eye_of(inspect_test_sights(t.g, inspect_test_screen([])), 1200, 800)
+    from = on_screen(e, from_eye(e, vec3(0, -0.5, -9)))
+    to = on_screen(e, from_eye(e, vec3(2, -0.5, -9)))
+    # The game hears the press, for it may be no more than that, and when the hand lets go.
+    left = inspect_test_turn(edit t, [inspect_test_event("mouse_down", from)])
+    require length(left.events) is 1 and t.it.chosen is ""
+    moved = inspect_test_turn(edit t, [inspect_test_event("mouse_move", to)])
+    require length(moved.events) is 0 and t.it.chosen is "house"
+    # It stays under the hand: as far as the place that was taken hold of.
+    require contains(bridge_text(t.live), "at = (2, 0, -10)")
+    over = inspect_test_turn(edit t, [inspect_test_event("mouse_up", to)])
+    require length(over.events) is 1 and t.it.chosen is "house" and t.it.pulled is ""
+
+define test_what_stands_goes_on_standing_where_it_is_pulled():
+    cup = thing_box("cup", vec3(0, 0.1, 0), vec3(0.2, 0.2, 0.2))
+    room = [cup, thing_box("table", vec3(2, 0.4, 0), vec3(1, 0.8, 1)), thing_box("wall", vec3(5, 2, 0), vec3(1, 4, 1)), thing_box("all", vec3(3, 2, 0), vec3(6, 4, 2)), thing_box("all.lamp", vec3(3, 3.9, 0), vec3(0.2, 0.2, 0.2))]
+    told = Sights{from: vec3(0, 2, 5), at: vec3(0, 0, 0), up: vec3(0, 1, 0), fov: 1, boxes: room}
+    require stands_now(told, cup) is some(cup) and stands_now(told, thing_box("bird", vec3(0, 3, 0), vec3(1, 1, 1))) is none
+    require abs(top_under(told, "cup", vec3(2, 0, 0), 0) - 0.8) < 0.001
+    # Not up a wall, and not onto a group, which is only what it holds.
+    require top_under(told, "cup", vec3(5, 0, 0), 0) is 0 and top_under(told, "cup", vec3(1, 0, 0), 0) is 0
+
+define test_a_finger_looks_round_until_a_thing_is_chosen():
+    edit t = inspect_test_begun()
+    if not t.live.is_on: return
+    _ = inspect_test_turn(edit t, [Event{what: "finger_down", key: "1", x: 600, y: 400}, inspect_test_event("mouse_down", vec2(600, 400))])
+    _ = inspect_test_turn(edit t, [Event{what: "finger_move", key: "1", x: 700, y: 400}, inspect_test_event("mouse_move", vec2(700, 400))])
+    require t.it.chosen is "" and contains(bridge_text(t.live), "at = (0, 0, -10)")
+
+define test_handles_are_there_for_what_the_mouse_is_near():
+    e = eye_of(inspect_test_sights(InspectTestGame{scene: Scene{things: []}}, inspect_test_screen([])), 1200, 800)
+    house = thing_box("house", vec3(0, 0, -10), vec3(2, 2, 2))
+    require handles_seen(new_inspector(), house, e, vec2(600, 400)) is 1 and handles_seen(new_inspector(), house, e, vec2(1190, 10)) is 0
+    require handles_seen(Inspector{..new_inspector(), by_finger: true}, house, e, vec2(1190, 10)) is 1
 
 # The house is chosen, and pulled from one place in the room to another.
 define inspect_test_pull(from: Vec3, to: Vec3) -> text:
