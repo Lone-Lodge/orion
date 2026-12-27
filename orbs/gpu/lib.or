@@ -5,7 +5,7 @@
 #   work  compute  Turns  turns_for  compute_counted  part_of_list
 #   Given  data  one  keep_data  keep_room  picture  light_picture  smooth_edges  copy_part  replace_data  write_data
 #   new_layers  takes_pixels  row_bytes  level_count  fill_layer
-#   read_data  read_pixels  times_written  forget
+#   read_data  read_pixels  times_written  forget  kept_now
 #
 #   define place(corner: number, item: number, dots: list of Dot) -> Spot: ...
 #   define paint(s: Spot) -> Vec4: ...
@@ -56,6 +56,8 @@ external define gpu_run(work: int, turns: int)
 external define gpu_run_counted(work: int, counted: int)
 external define gpu_forget(id: int)
 external define gpu_there(id: int) -> int
+external define gpu_stand_for(id: int, on: maybe Kept) -> Kept
+external define gpu_kept() -> int
 external define gpu_changes(id: int, more: int) -> int
 external define list_item_bytes(items: list) -> int
 external define stop_with(why: text) -> int
@@ -73,7 +75,11 @@ public type Work: id: number, name: text, inputs: list of ShaderInput
 
 # What a shader is given to read: `shape` is `list`, `picture` or `layers`, `bytes` what an item
 # takes, `count` how many there are. Below 0 `id` is something lent for this picture only.
-public type Given: id: number, shape: text, bytes: number, count: number, width: number, height: number
+# What stays on the card is given back when no `Given` for it is left, and `forget` does it at once.
+public type Given: id: number, shape: text, bytes: number, count: number, width: number, height: number, kept: maybe Kept
+
+# Made by the card's own code: when nobody holds it any longer, what it stands for is given back.
+type Kept: id: number
 
 # --- Beginning ---
 
@@ -212,9 +218,9 @@ define words_of(s: Shader, inputs: list of ShaderInput, holes = false) -> list o
 
 # What has been made on this card. The same shaders asked for again are not made again: it takes the
 # driver some tenths of a second each time, and a crowd asks for the same ones for each fineness.
-type Known: looks: table of Look, works: table of Work
+type Known: looks: table of Look, works: table of Work, barer: table of Look
 
-nothing_known = Known{looks: {}, works: {}}
+nothing_known = Known{looks: {}, works: {}, barer: {}}
 
 # `look(shader_of(place), shader_of(paint))`: make it once, draw with it many times. With
 # `deep` what is nearer hides what is farther away, in whatever order it is drawn. With
@@ -251,7 +257,12 @@ define look_made(c: Shader, p: Shader, inputs: list of ShaderInput, holes: truth
 public define look_without(l: Look, names: list of text) -> Look:
     if length(l.shaders) is 0: return l
     less = without(l.shaders[1], names)
-    Look{..l, id: look_made(read_shader(l.shaders[0]), read_shader(less), l.inputs, l.how >= 32, l.how % 32 + 64), shaders: [l.shaders[0], less]}
+    key = "{l.how} {l.shaders[0]} {less}"
+    edit known: Known = slot_get("gpu:known", nothing_known)
+    if not has(known.barer, key):
+        known.barer[key] = Look{..l, id: look_made(read_shader(l.shaders[0]), read_shader(less), l.inputs, l.how >= 32, l.how % 32 + 64)}
+        slot_set("gpu:known", known)
+    Look{..l, id: known.barer[key].id, shaders: [l.shaders[0], less]}
 
 # Whether a look can be drawn with at once. One that is not yet made is waited for.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -286,7 +297,11 @@ define picture_now() -> number: slot_get("gpu:picture", 0)
 lent_most = 4294967296
 
 define given_list(id: number, bytes: number, count: number) -> Given:
-    Given{id: id, shape: "list", bytes: bytes, count: count, width: 0, height: 0}
+    Given{id: id, shape: "list", bytes: bytes, count: count, width: 0, height: 0, kept: none}
+
+# One that stays. What it is a part of stays as long.
+define kept_list(id: number, bytes: number, count: number, whole: maybe Kept) -> Given:
+    Given{..given_list(id, bytes, count), kept: some(gpu_stand_for(id, whole))}
 
 # A list for the picture that is being drawn: it is copied to the card and gone when the
 # picture is done, so there is nothing to give back; drawing with it in a later one stops the program. An empty one is one item of zeros in
@@ -300,11 +315,11 @@ public define data given item (items: list of item) -> Given:
 public define one given item (value: item) -> Given:
     data([value])
 
-# A list that stays on the card until `forget`: what is large and seldom changed, and
+# A list that stays on the card as long as the program has it: what is large and seldom changed, and
 # what the card itself writes in.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define keep_data given item (items: list of item) -> Given:
-    given_list(gpu_buffer(items), list_item_bytes(items), length(items))
+    kept_list(gpu_buffer(items), list_item_bytes(items), length(items), none)
 
 # The same with room for `count` items like those of `like`, for the card to write in: nothing is
 # made or copied, and what is there before the card has written is not known.
@@ -312,16 +327,16 @@ public define keep_data given item (items: list of item) -> Given:
 public define keep_room given item (like: list of item, count: number) -> Given:
     require count > 0
     bytes = list_item_bytes(like)
-    given_list(gpu_room(bytes * count), bytes, count)
+    kept_list(gpu_room(bytes * count), bytes, count, none)
 
 # `count` items of what `keep_room` made, from number `first`, as a list by itself: many short lists in one long are written
 # and counted by the card in one go. It has to begin a whole number of 256 bytes in, or anywhere when no shader is to `read` it
-# but only `draw_counted` and `compute_counted`. Give it back with `forget` before the whole.
+# but only `draw_counted` and `compute_counted`. The whole stays as long as a part of it is held.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define part_of_list(g: Given, first: number, count: number, read: truth = true) -> Given:
     refuse_gone(g, "list")
     require (not read or first * g.bytes % 256 is 0) and first + count <= g.count
-    given_list(gpu_share(g.id, first * g.bytes, count * g.bytes), g.bytes, count)
+    kept_list(gpu_share(g.id, first * g.bytes, count * g.bytes), g.bytes, count, g.kept)
 
 # Puts another list where `g` was. The answer is what to go on with.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -329,7 +344,7 @@ public define replace_data given item (g: Given, items: list of item) -> Given:
     refuse_gone(g, "list")
     gpu_buffer_set(g.id, items)
     _ = gpu_changes(g.id, 1)
-    given_list(g.id, list_item_bytes(items), length(items))
+    Given{..g, bytes: list_item_bytes(items), count: length(items)}
 
 # Writes `items` over those that lie in `g` from number `from` on, and leaves the rest. What is
 # large and changed a little at a time, as a world one walks through, is made once with
@@ -366,7 +381,7 @@ public define picture(width: number, height: number, pixels: list of u32) -> Giv
     require length(pixels) is 0 or length(pixels) is width * height
     id = gpu_picture(width, height, if list_item_bytes(pixels) is 4 then pixels else in_32_bits(pixels))
     if id is 0: _ = stop_with(gpu_says())
-    Given{id: id, shape: "picture", bytes: 4, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height)}
+    Given{id: id, shape: "picture", bytes: 4, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
 
 # An empty picture that holds light and not colours of a screen: each of its four numbers
 # may be far above 1, or below 0, and has 16 bits. It is drawn on and read by shaders, and
@@ -377,7 +392,7 @@ public define light_picture(width: number, height: number) -> Given:
     id = gpu_light_picture(width, height)
     if id is 0: _ = stop_with(gpu_says())
     # A size with fractions, as of a window, does not make every `count` in the program one.
-    Given{id: id, shape: "picture", bytes: 8, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height)}
+    Given{id: id, shape: "picture", bytes: 8, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
 
 # The same picture with smooth edges: what is drawn on it from here on is looked at in four places of
 # every pixel, and put together as a pass ends. It is to be asked for before anything is drawn on
@@ -445,7 +460,7 @@ public define new_layers(format: text, width: number, height: number, count: num
     if n > 1 and (width % 4 > 0 or height % 4 > 0): _ = stop_with("`{format}` packs squares of four by four pixels, and {width} by {height} is not made of those")
     id = gpu_layers(n, width, height, count, level_count(width, height))
     if id is 0: _ = stop_with(gpu_says())
-    Given{id: id, shape: "layers", bytes: n, count: count, width: to_whole(width), height: to_whole(height)}
+    Given{id: id, shape: "layers", bytes: n, count: count, width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
 
 # Version `level` of picture `layer`, 0 the largest, from the kept list `from`, which the card
 # may have counted out itself. It begins with item `at` there, and its rows lie `row_bytes` apart. With
@@ -488,12 +503,18 @@ public define read_pixels(g: Given) -> list of u32:
 public define screen_pixels() -> list of u32:
     gpu_pixels(0)
 
-# Gives back what a kept list or a picture takes on the card.
+# Gives back at once what a kept list or a picture takes on the card. Without it that is done before the next picture
+# is drawn, when the program has let go of it; so this is only for what is large and made anew in the middle of one.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget(g: Given):
     if g.id > 0:
         gpu_forget(g.id)
         _ = gpu_changes(g.id, 1)
+
+# How many lists, pictures, looks and works the card keeps for the program now. A program that comes back to where it
+# was has as many as it had, so a number that goes on growing says that something is held for ever.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define kept_now() -> number: gpu_kept()
 
 # How many times what is kept in `g` has been written, by the program or by the card: the same
 # number again says that it is as it was. What is lent for one picture has no number, and it is -1.

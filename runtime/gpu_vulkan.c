@@ -143,6 +143,7 @@ static moment moments[MOMENTS];
 static int moment_now, recording, passing, unordered;
 static thing *things;
 static i64 thing_count;
+static i64 *free_rows, free_count, free_room; /* rows of `things` with nothing in them */
 static gift gifts[32];
 static i64 screen_picture, target;   /* what is drawn on: the screen's picture, or another */
 static i64 pass_target;
@@ -225,9 +226,17 @@ static void must(VkResult r, const char *what) {
     exit(1);
 }
 
-static thing *thing_at(i64 id) { return &things[id]; }
+static thing *thing_at(i64 id) { return &things[ROW(id)]; }
+i64 gpu_forget(i64 id), gpu_there(i64 id);
+static void gone_forget(void) { for (i64 id; (id = orion_ended(target));) gpu_forget(id); }
 static i64 thing_new(thing_kind kind) {
     static i64 room;
+    if (thing_count) gone_forget();
+    if (free_count) {
+        i64 row = free_rows[--free_count];
+        things[row].kind = kind;
+        return row_begin(row);
+    }
     if (thing_count + 1 >= room) {
         room = room ? room * 2 : 64;
         things = realloc(things, (size_t)room * sizeof *things);
@@ -236,7 +245,16 @@ static i64 thing_new(thing_kind kind) {
     if (!thing_count) memset(&things[thing_count++], 0, sizeof *things);
     memset(&things[thing_count], 0, sizeof *things);
     things[thing_count].kind = kind;
-    return thing_count++;
+    return row_begin(thing_count++);
+}
+static void row_free(i64 id) {
+    if (!row_done(id)) return;
+    if (free_count == free_room) {
+        free_room = free_room * 2 + 64;
+        free_rows = realloc(free_rows, (size_t)free_room * sizeof *free_rows);
+        if (!free_rows) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
+    }
+    free_rows[free_count++] = ROW(id);
 }
 
 /* ---- How long it takes ---- */
@@ -1332,20 +1350,25 @@ i64 gpu_run_counted(i64 work, i64 counted) {
 }
 
 i64 gpu_forget(i64 id) {
+    if (!gpu_there(id)) return 0;
     thing *t = thing_at(id);
-    if (t->kind == THING_NONE) return 0;
     if (t->borrowed) {
         memset(t, 0, sizeof *t);
+        row_free(id);
         return 0;
     }
     if (passing && pass_target == id) pass_end();
     commands();
     thing_later(t);
+    row_free(id);
     return 0;
 }
+/* A value that gives `id` back when nobody holds it. `on` is that of what it is a part of, or 0. */
+void *gpu_stand_for(i64 id, const void *on) { return orion_stand_for(id, (i64)(uintptr_t)on); }
 
 /* 0 when it was given back, and otherwise what it is. */
-i64 gpu_there(i64 id) { return id > 0 && id < thing_count ? (i64)things[id].kind : 0; }
+i64 gpu_there(i64 id) { return ROW(id) < thing_count && row_is(id) ? (i64)thing_at(id)->kind : 0; }
+i64 gpu_kept(void) { return rows_used; }
 i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 
 /* ---- The window ---- */
@@ -1438,6 +1461,7 @@ i64 gpu_begin(i64 w, i64 h) {
         picture_make(t, (uint32_t)w, (uint32_t)h, 0);
     }
     target = screen_picture;
+    gone_forget();
     part[2] = 0, part[0] = part[1] = 0;
     clear_colour[0] = clear_colour[1] = clear_colour[2] = 0, clear_colour[3] = 1;
     clear_wanted = 1;
@@ -1653,7 +1677,10 @@ i64 gpu_close(void) {
     if (!device) return 0;
     makers_end();
     pvkDeviceWaitIdle(device);
-    for (i64 i = 1; i < thing_count; i++) thing_end(&things[i]);
+    for (i64 i = 1; i < thing_count; i++) {
+        thing_end(&things[i]);
+        row_done(row_number(i)); /* what still stands for it is not to end one of the next card's */
+    }
     for (int i = 0; i < MOMENTS; i++) {
         moment *m = &moments[i];
         for (int k = 0; k < m->dead_count; k++) thing_end(&m->dead[k]);
@@ -1691,7 +1718,7 @@ i64 gpu_close(void) {
     lent_room = lent_next = lent_now = 0;
     free(things);
     things = NULL;
-    thing_count = 0;
+    thing_count = free_count = rows_used = 0;
     device = VK_NULL_HANDLE;
     return 0;
 }
