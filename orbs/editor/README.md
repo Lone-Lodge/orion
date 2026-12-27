@@ -12,10 +12,13 @@ A game on [`engine`](../engine/README.md) has it by itself while it is worked on
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
-- **Log**: what was said, the newest first.
+- **Console**: what was said, the newest first, and a line for commands: `things`, `dial wind 5`, `change hall.lamp light.reach 9`.
+  `help` lists them. Up takes back what was sent before.
 
-**F2** searches: things, dials and tools, all in one place. `Put away Log` and `Show Log` are found there too. The edges
-between the tools are pulled, and how the desk is set is remembered for each game. On a telephone the tools share one sheet.
+**F2** searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too. The edges
+between the tools are pulled by their grips, a tool is moved to another side by its name, and the signs in the header fold a
+whole side. How the desk is set is remembered for each game. On a telephone the tools share one sheet, which folds too.
+The game has the room between the tools, and no more of it is drawn.
 
 ## A tool of your own
 
@@ -54,7 +57,7 @@ its functions, and every game that names it in `tools` has it.
 |---|---|
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` what it remembers while the program runs |
-| the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `log_tool` |
+| the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `console_tool` |
 | in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` |
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`.
