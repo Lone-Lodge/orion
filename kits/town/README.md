@@ -26,6 +26,7 @@ It is a kit: `use town` brings it in, and it never comes by itself.
 - A house gets a wing for each straight stretch. Its only door is where a road is
   nearest, and no window looks into a wall or another house.
 - A wall that goes into a house stops there.
+- A fence opens where a road goes through it.
 - A square has a well in the middle, and stalls where no road goes over it.
 - Courses of stone are level however the ground slopes, and walls go down to it.
 
@@ -44,13 +45,29 @@ are posts under it, and a road goes between them. One that
 covers all of the lower has no terrace to step out on, and gets a balcony where there is room. Those drawn first are the lowest. What stands
 on what is told by [`pile`](../../orbs/pile). `town_riders` are those to be moved along with one.
 
+## Chosen by hand
+
+What nobody chooses the rules choose. The rest is told line by line, with `styled` and `fit` of `rules`:
+
+```orion
+lines[0] = styled(styled(lines[0], "roof", "slate"), "corners", "stone")
+lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
+```
+
+- `town_parts(kind)` says which parts of a wall, house, road or fence can have a look, and `town_looks(part)` which looks
+  there are. A colour such as `"#7a8c5e"` is a look too.
+- `town_fittings(kind)` says what can be put on it: `"window"` `"door"` `"blank"` `"lamp"` `"banner"` `"chimney"` `"gone"`.
+- Windows side by side become one wide window, one by the floor is a door, and a door high up gets a balcony. In a wall they
+  are arched openings and gates. A house with a chimney by hand has none of its own.
+- `"gone"` is a bite out of it, and a ruin is left.
+
 ## Your own on top
 
-`with_rule` puts a rule of yours in the place of one, or beside them: other windows, another roof, a fence.
+`with_rule` puts a rule of yours in the place of one, or beside them: other windows, another roof, a hedge.
 
 ```orion
 define my_rules(site: Site) -> list of Rule:
-    with_rule(town_rules(site), "fence", fence)
+    with_rule(town_rules(site), "hedge", hedge)
 ```
 
 On the ground of [`terrain`](../../orbs/terrain) roads get bridges: `land_rules(land, town_rules)`.
@@ -62,8 +79,8 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 
 | | |
 |---|---|
-| kinds | `"wall"` `"house"` `"road"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| kinds | `"wall"` `"house"` `"road"` `"fence"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
+| | `draw_town` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
