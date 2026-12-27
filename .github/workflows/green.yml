@@ -6,17 +6,19 @@
 
 name: green
 
-# Manual for the author: a push does not need a runner to repeat what the gates
-# already said on the machine that made the change. A PULL REQUEST is the other
-# case entirely - it is code nobody here has run yet, so it is proven before it
-# is read.
+# After every merge into `dev`, and for a pull request to `main`. What one to `dev` touches is
+# asked in quick.yml, before the merge. While a run is going the merges after it wait, and the
+# newest of them is run next: it holds them all.
 on:
+  push:
+    branches: [dev]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: green-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # One job for each system, so that none waits for another's machines.
@@ -31,22 +33,39 @@ jobs:
     uses: ./.github/workflows/system.yml
     with: { os: macos-latest, shares: '["1/2", "2/2"]' }
 
-  # `dev` takes no merge until these two are green, by these names. A job that did not run
-  # counts as green on GitHub, so they always run, and ask.
-  linux-green:
-    name: ubuntu-latest
-    needs: linux
-    if: always()
+  # What tools/dev_is_green.sh reads, without the Mac.
+  whole-linux:
+    name: whole on Linux
+    needs: [linux, start]
+    if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.linux.result }}" = success
-  windows-green:
-    name: windows-latest
+      - run: test "${{ needs.linux.result }} ${{ needs.start.result }}" = "success success"
+  whole-windows:
+    name: whole on Windows
     needs: windows
-    if: always()
+    if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.windows.result }}" = success
+
+  # Whoever merged since the last green run is told, in the pull request they follow.
+  tell:
+    name: tell who merged
+    needs: [linux, windows, start]
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read, pull-requests: write }
+    env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}' }
+    steps:
+      - run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          good=$(gh api "$repo/actions/workflows/green.yml/runs?branch=dev&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty')
+          for sha in $(gh api "$repo/compare/${good:-$GITHUB_SHA~1}...$GITHUB_SHA" --jq '.commits[].sha' | tail -60); do
+            gh api "$repo/commits/$sha/pulls" --jq '.[] | select(.merged_at != null and .base.ref == "dev") | .number'
+          done | sort -un | tail -5 | while read -r number; do
+            gh api "$repo/issues/$number/comments" -f body="\`dev\` is red after this went in, alone or with others: $RUN. Mend it or take it back, in a pull request whose title begins with \"Mend dev\"; no other passes \`quick\` until then." --jq .html_url
+          done
 
   # A game packaged for Windows on Linux, and started on a Windows that never saw a compiler.
   package:

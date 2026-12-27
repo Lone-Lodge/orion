@@ -662,7 +662,7 @@ define web_link(ll: text, wasm: text, how_fast: text) -> result truth:
     if has_steam(read_file(ll)): link_args = append(link_args, runtime + "/steam.c")
     if contains(read_file(ll), "@orion_beside("): link_args = append(link_args, runtime + "/orion_beside.c")
     if is_timed(): link_args = link_args + [runtime + "/times.c", "-Wl,--export=orion_times_text", "-Wl,--export=orion_times_strip"]
-    said = capture_output_in(".", web_clang(), if how_fast is "-O0" then in_a_hurry(link_args) else link_args)
+    said = capture_output_in(".", web_clang(), in_parts(web_clang(), if how_fast is "-O0" then in_a_hurry(link_args) else link_args))
     _ = remove_file("{ll}.quick.ll")
     if not file_exists(wasm):
         edit missing = []
@@ -783,6 +783,71 @@ define cmd_beside():
     slot_set("orbit:beside", first_param())
     if cli_build(arg(3)) is "": exit_with(1)
 
+# A program of less than this clang takes at once in a few seconds.
+const LARGE = 3000000
+
+# The same words for clang, with a large program given as objects that are made here: in parts
+# (orbs/orion_split), on all cores, and those that were made before are taken as they are. After
+# a change in a game that is one part of twenty. The words are unchanged for a small program, for
+# one that is packaged, which clang sees the whole of, and when a part cannot be made.
+define in_parts(clang: text, args: list of text) -> list of text:
+    edit program = ""
+    edit flags: list of text = ["-c", "-Wno-override-module"]
+    loop a in args:
+        if ends_with(a, ".ll"): program = a
+        else if (starts_with(a, "-O") or starts_with(a, "-m") or starts_with(a, "-f") or starts_with(a, "--target=")) and not starts_with(a, "-fuse-ld"): flags = append(flags, a)
+    if program is "" or packaged_to() is not "" or size_of(program) < LARGE: return args
+    kept = path_parent(default_runtime()) + "/dist/rtcache/parts"
+    mkdir_all(kept)
+    forget_old(kept)
+    how = sha256_hex(join(flags, " ") + capture_stdout(clang, ["--version"]))
+    edit objects: list of text = []
+    edit going: list of Making = []
+    slot_set("orbit:part failed", 0)
+    loop i, one in split_program(read_file(program)):
+        object = "{kept}/{sha256_hex(how + one.ir)}.o"
+        objects = append(objects, object)
+        if file_exists(object): continue
+        # Another build may make the same one meanwhile, so each writes its own and puts it in place whole.
+        source = "{program}.{i}.part.ll"
+        write_or_stop(source, one.ir)
+        # Begun when a core is free.
+        going = made_until(going, cpu_count() - 1)
+        if slot_get_number("orbit:part failed") is 1: break
+        made = "{object}.{sha256_hex(cwd() + source)}.new"
+        going = append(going, Making{job: start_command_to_file(clang, flags + [source, "-o", made], "{source}.said"), source: source, made: made, object: object})
+    going = made_until(going, 0)
+    if slot_get_number("orbit:part failed") is 1: return args
+    edit out: list of text = []
+    loop a in args: out = if a is program then out + objects else append(out, a)
+    out
+
+type Making: job: number, source: text, made: text, object: text
+
+# Waits until no more than `most` are being made, and gives back those.
+define made_until(going: list of Making, most: number) -> list of Making:
+    edit left = going
+    loop:
+        if length(left) <= most: break
+        edit still: list of Making = []
+        loop m in left:
+            if not finished_within(m.job, 5): still = append(still, m)
+            else:
+                if command_result(m.job) is not 0: slot_set("orbit:part failed", 1)
+                # Windows moves nothing onto a file that is there: then somebody else was first.
+                else if not file_exists(m.object): _ = move_path(m.made, m.object)
+                loop file in [m.source, m.made, "{m.source}.said"]: _ = remove_file(file)
+                if not file_exists(m.object): slot_set("orbit:part failed", 1)
+        left = still
+    left
+
+# Three days after they were made. A file's time is counted in seconds, on Windows in thousandths.
+define forget_old(folder: text):
+    stamp = "{folder}/looked"
+    write_or_stop(stamp, "")
+    old = modified_at(stamp) - 259200 * (if os_kind() is 0 then 1000 else 1)
+    loop file in list_dir(folder) where file is not "" and modified_at("{folder}/{file}") < old: _ = remove_file("{folder}/{file}")
+
 # What clang is given to build something at once. What the fast program has put in place in others
 # would here only be copied, and make functions larger than a page takes.
 define in_a_hurry(args: list of text) -> list of text:
@@ -804,7 +869,7 @@ define two_versions(ll: text, link_args: list of text) -> text:
         edit args: list of text = []
         loop a in link_args: args = append(args, if a is stem then exe else a)
         if kind is "quick": args = in_a_hurry(args)
-        if run_command(nb_clang(), args) is not 0: return ""
+        if run_command(nb_clang(), in_parts(nb_clang(), args)) is not 0: return ""
         write_or_stop("{stem}.{kind}", exe)
     _ = remove_file("{ll}.quick.ll")
     _ = remove_file(ll)
@@ -818,7 +883,7 @@ define quick_first(folder: text, exe: text, note: text, made_from: text, link_ar
     stem = "{folder}/v0"
     quick = follow_exe(stem, "quick")
     args = in_a_hurry(loop a in link_args: collect if a is exe then quick else a)
-    if run_command(nb_clang(), args) is not 0: return ""
+    if run_command(nb_clang(), in_parts(nb_clang(), args)) is not 0: return ""
     _ = remove_file("{link_args[0]}.quick.ll")
     # clang may live on after `__finish` is stopped. So it reads and writes files of its own,
     # and never the program that a later start may have made.
@@ -836,7 +901,7 @@ define cmd_finish():
     said = split(read_file("{stem}.args"), "\n")
     exe = said[0]
     args = part(said, 4, length(said))
-    if run_command(nb_clang(), args) is not 0: exit_with(1)
+    if run_command(nb_clang(), in_parts(nb_clang(), args)) is not 0: exit_with(1)
     if file_exists("{stem}.stop"): return
     # Windows moves nothing onto a file that is there.
     _ = remove_file(exe)
@@ -2364,7 +2429,7 @@ define cli_built(path: text) -> text:
         # Only one with a bridge goes on from where it was when the fast one takes over.
         if slot_has("orbit:hurry") and made_from is not "" and contains(said_ll, "@live_on"):
             return quick_first(follow_folder(path), exe, note, made_from, link_args)
-        if run_command(target_clang(), link_args) is not 0:
+        if run_command(target_clang(), in_parts(target_clang(), link_args)) is not 0:
             return ""
         if made_from is not "":
             mkdir_all(path_parent(note))

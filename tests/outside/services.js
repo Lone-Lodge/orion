@@ -84,8 +84,11 @@ const site = http.createServer((asked, answer) => {
       const edge = asked.headers['content-type'].split('boundary=')[1], text = body.toString('latin1'), pieces = text.split(`--${edge}`);
       say('http', asked.method, asked.url, type, pieces.length, pieces[1].split('\r\n\r\n')[1].trim(), crypto.createHash('md5').update(Buffer.from(pieces[2].split('\r\n\r\n').slice(1).join('\r\n\r\n').slice(0, -2), 'latin1')).digest('hex'));
     } else say('http', asked.method, asked.url, type, asked.headers['x-own'] || '-', body.length > 300 ? `${body.length} bytes` : body);
-    answer.writeHead(asked.url === '/no' ? 404 : 200, headers);
-    answer.end(asked.url === '/no' ? 'not here' : 'taken\nin');
+    // Slow, so that a game that waits for it stands still for longer than a busy machine makes it.
+    setTimeout(() => {
+      answer.writeHead(asked.url === '/no' ? 404 : 200, headers);
+      answer.end(asked.url === '/no' ? 'not here' : 'taken\nin');
+    }, 1500);
   });
 });
 
