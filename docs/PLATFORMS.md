@@ -88,6 +88,11 @@ block is JavaScript.
 from others: the emitted module is Windows' own, so clang only needs the headers and
 libraries of mingw-w64. A Mac program takes Apple's, and is made on a Mac.
 
+A page is one file that opens with a double click. `orbit package game.or web --beside` (and `orbit web`)
+takes every text of 256 KB or more that is written in the program, mostly an `embed`, out of it and into
+`beside/`. They are fetched when the first picture is there, and the program waits for one that it uses
+sooner (`runtime/orion_beside.c`). Such a page must come from a server, with that folder beside it.
+
 ## Adding a platform, in order
 
 1. Toolchain row (seam 1) in orbit + test runner + bootstrap scripts.
