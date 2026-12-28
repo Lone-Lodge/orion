@@ -759,6 +759,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`-x as T` is the minus of x made a T** - `-2147483648 as i32` came out positive, and `-1 as u8` was still -1; it is 255 now.
+  `-(x as T)` takes the minus afterwards.
 - A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
   a key now, by what is in it.
 - What is not a number was written `-nan` on some machines. It is `nan` everywhere.
