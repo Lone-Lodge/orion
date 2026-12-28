@@ -684,6 +684,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   wasm in place. A construct wasm cannot lower says "native only".
 - **A library reference page** (`docs/reference.html`), generated from `orbs/`
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
+- **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
+  and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
+  same with `ORION_COVERS=<file>` when it is built and run.
 
 ### Changed
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
@@ -968,6 +971,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   closure's merge block.
 - The LSP ate the first two characters of every diagnostic after the message
   separator narrowed.
+- **`-x as T` is the minus of x made a T** - `-2147483648 as i32` came out positive, and `-1 as u8` was still -1; it is 255 now.
+  `-(x as T)` takes the minus afterwards.
+- **`app` keeps what is sent whole** - what came after a blank line in the body of a request was lost.
+- **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
+- `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
+- A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide

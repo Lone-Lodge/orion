@@ -1,0 +1,197 @@
+# covers - what the tests run of every orb, made of what tools/covers.sh left in dist/.covers.
+#
+#   bash tools/covers.sh          # runs the tests and then this
+#   orbit run tools/covers.or     # only counts again
+#
+# It writes dist/covers.txt, a line for each thing, which tools/covers_view.or shows:
+#
+#   made 3f2a1b 2026-12-28               the commit and the day
+#   gate test ok 65680                   a gate, how it went, how many places it came to
+#   word loop 212 14                     a word of the language, and how many tests that must build
+#                                        and that must not have it
+#   orb compiler orion_lex 640 601       a part of the system, its places, and how many of them ran
+#   from test 580                        under it: what a gate came to there
+#   fn public self_lex 12 40 38          under it: a function, its line, its places, how many ran
+#   miss 31 if base is 0:                under it: a line that nothing ran
+#   refuse 40 compile_error("...")       the same, where the compiler says no to a program
+#   refuses 212 180                      after them: how many such lines the part has, and how many ran
+
+home = "dist/.covers"
+
+# The library that a program without a picture leans on. The compiler is orion_*, and what is
+# neither is the engine.
+library = ["app", "assert", "async", "compress", "core", "dict", "encoding", "file", "http", "iter", "json", "list", "log", "net", "num", "option", "os", "qr", "rand", "regex", "result", "sqlite", "text", "time", "tls"]
+
+words = ["define", "public", "type", "edit", "if", "then", "else", "choose", "loop", "parallel", "break", "continue", "return", "require", "ensure", "defer", "collect", "measure", "effect", "handle", "perform", "resume", "use", "external", "embed", "deterministic", "proven", "and", "or", "not", "in", "where", "is", "to", "until", "try", "given", "requires", "uses", "example", "function", "wrapped", "shader_of", "spawn", "await", "yield_now", "run_all", "true", "false", "some", "none", "ok", "error", "number", "text", "truth", "table", "list", "maybe", "result", "f32", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "as", "print", "print_line", "length", "append", "part", "each", "keep", "combine", "get", "get_or", "set", "has", "contains", "index_of", "bytes_of", "text_of", "byte_at", "bytes_count", "bytes_part", "is_number", "to_whole", "to_real", "abs", "min", "max", "clamp", "floor", "ceil", "round", "sqrt", "sin", "cos", "arguments", "slot_get", "slot_set", "slot_has", "read_file", "write_file", "breakpoint"]
+
+define kind_of(orb: text) -> text:
+    example kind_of("orion_lex") is "compiler"
+    example kind_of("json") is "library"
+    example kind_of("sea") is "engine"
+    if starts_with(orb, "orion_") then "compiler" else if orb is "orbit.or" then "tools" else if has(library, orb) then "library" else "engine"
+
+# "orbs/sea/lib.or:12:4=" is line 12.
+define line_of(place: text) -> number:
+    example line_of("orbs/sea/lib.or:12:4=") is 12
+    split(place, ":")[1] as number
+
+define line_part(place: text) -> text:
+    example line_part("orbs/sea/lib.or:12:4") is "orbs/sea/lib.or:12"
+    parts = split(place, ":")
+    "{parts[0]}:{parts[1]}"
+
+define column_of(place: text) -> number: split(place, ":")[2] as number
+
+# The compiler writes some statements anew, as `grow(edit xs)`, which then stand where `xs`
+# does. What ran is the statement that begins nearest before it on the line.
+define place_written(begins: table of list of number, told: text) -> text:
+    example place_written({"a:3": [4, 20]}, "a:3:9") is "a:3:4"
+    example place_written({"a:3": [4, 20]}, "a:3:20") is "a:3:20"
+    if ends_with(told, "="): return told
+    line = line_part(told)
+    column = column_of(told)
+    edit nearest = -1
+    loop at in get_or(begins, line, []):
+        if at <= column and at > nearest: nearest = at
+    if nearest < 0 then told else "{line}:{nearest}"
+
+define names_in(folder: text) -> list of text:
+    loop name in list_dir(folder) where name is not "." and name is not ".." and not ends_with(name, ".marks"): collect name
+
+# Every word in the code of a program, once.
+define words_of(source: text) -> table of truth:
+    edit found: table of truth = {}
+    size = bytes_count(source)
+    edit from = -1
+    edit quiet = false
+    loop i in 0 to size:
+        c = if i < size then byte_at(source, i) else 10
+        in_word = c is 95 or (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+        if c is 35: quiet = true
+        if c is 10: quiet = false
+        if in_word and not quiet and from < 0: from = i
+        if from >= 0 and (not in_word or quiet):
+            found[bytes_piece_of(source, from, i)] = true
+            from = -1
+    found
+
+define bytes_piece_of(source: text, from: number, to_end: number) -> text:
+    text_of(bytes_part(source, from, to_end))
+
+define said_of_words(out: list of text) -> list of text uses files:
+    edit told = out
+    edit builds: table of number = {}
+    edit refused: table of number = {}
+    loop name in names_in("tests/suite/tests") where ends_with(name, ".or"):
+        loop word in words_of(read_file("tests/suite/tests/{name}")): builds[word] = get_or(builds, word, 0) + 1
+    loop name in names_in("tests/suite/negative") where ends_with(name, ".or"):
+        loop word in words_of(read_file("tests/suite/negative/{name}")): refused[word] = get_or(refused, word, 0) + 1
+    loop word in words: told = append(told, "word {word} {get_or(builds, word, 0)} {get_or(refused, word, 0)}")
+    told
+
+type Function: name: text, public: truth, line: number, places: list of text
+
+define functions_in(said: text) -> list of Function:
+    edit out: list of Function = []
+    loop line in split(said, "\n"):
+        if starts_with(line, "IN "):
+            w = split(line, " ")
+            out = append(out, Function{name: w[2], public: w[1] is "public", line: line_of(w[3]), places: []})
+        else if starts_with(line, "AT "):
+            i = length(out) - 1
+            out[i].places = append(out[i].places, part(line, 3, length(line)))
+    out
+
+define main() -> number:
+    edit out: list of text = []
+    commit = trim(capture_stdout("git", ["rev-parse", "--short", "HEAD"]))
+    out = append(out, "made {commit} {trim(capture_stdout("date", ["+%Y-%m-%d"]))}")
+
+    # The functions of each file, and where on each line a statement begins.
+    edit files: table of list of Function = {}
+    edit begins: table of list of number = {}
+    loop file in names_in("{home}/places"):
+        found = functions_in(read_file("{home}/places/{file}"))
+        files[file] = found
+        loop f in found:
+            loop place in f.places:
+                if not ends_with(place, "="):
+                    line = line_part(place)
+                    begins[line] = append(get_or(begins, line, []), column_of(place))
+
+    # Which gates came to a place, as the places of their names in `gates`.
+    edit ran: table of list of number = {}
+    edit gates: list of text = []
+    loop gate in names_in("{home}/ran"):
+        if gate is "build": continue
+        g = length(gates)
+        gates = append(gates, gate)
+        edit count = 0
+        loop told in split(read_file("{home}/ran/{gate}"), "\n"):
+            if told is "": continue
+            place = place_written(begins, told)
+            who = get_or(ran, place, [])
+            # Two programs at a time may both be the first.
+            if not has(who, g):
+                ran[place] = append(who, g)
+                count += 1
+        word = "{home}/log/{gate}.word"
+        out = append(out, "gate {gate} {if file_exists(word) then trim(read_file(word)) else "?"} {count}")
+    out = said_of_words(out)
+
+    edit all = [0, 0]
+    loop file in names_in("{home}/places"):
+        bits = split(file, "_lib.or")
+        path = if file is "tools_orbit.or" then "tools/orbit.or" else "{replace_first(bits[0])}/lib.or"
+        orb = if file is "tools_orbit.or" then "orbit.or" else split(path, "/")[1]
+        source = split(read_file(path), "\n")
+        edit rows: list of text = []
+        edit from: list of number = loop _g in gates: collect 0
+        edit places = 0
+        edit there = 0
+        edit refusals: table of truth = {}
+        loop f in files[file]:
+            # A test is what asks, not what is asked about.
+            if length(f.places) is 0 or starts_with(f.name, "test_"): continue
+            edit mine = 0
+            edit missed: list of number = []
+            loop place in f.places:
+                line = line_of(place)
+                if starts_with(orb, "orion_") and says_no(source[line - 1]):
+                    refusals["{line}"] = get_or(refusals, "{line}", false) or has(ran, place)
+                if has(ran, place):
+                    mine += 1
+                    loop g in ran[place]: from[g] += 1
+                else if not has(missed, line): missed = append(missed, line)
+            rows = append(rows, "fn {if f.public then "public" else "private"} {f.name} {f.line} {length(f.places)} {mine}")
+            loop line in missed:
+                word = if get_or(refusals, "{line}", true) then "miss" else "refuse"
+                rows = append(rows, "{word} {line} {short(trim(source[line - 1]))}")
+            places += length(f.places)
+            there += mine
+        out = append(out, "orb {kind_of(orb)} {orb} {places} {there}")
+        loop g, count in from:
+            if count > 0: out = append(out, "from {gates[g]} {count}")
+        out = out + rows
+        edit tried = 0
+        loop _line, came in refusals:
+            if came: tried += 1
+        if length(refusals) > 0: out = append(out, "refuses {length(refusals)} {tried}")
+        all = [all[0] + places, all[1] + there]
+    require write_file("dist/covers.txt", join(out, "\n")) is 1
+    print_line("covers: {all[1]} of {all[0]} places ran, {floor(all[1] * 1000 / all[0]) / 10} %. All of it is in dist/covers.txt")
+    0
+
+# "orbs_sea" is orbs/sea: an orb's own name may hold a `_`.
+define replace_first(name: text) -> text:
+    example replace_first("orbs_orion_lex") is "orbs/orion_lex"
+    at = index_of(name, "_")
+    "{part(name, 0, at)}/{part(name, at + 1, length(name))}"
+
+# Does the compiler say no to a program on this line?
+define says_no(line: text) -> truth:
+    example says_no("compile_error(\"orion: ERROR\")")
+    example not says_no("return 0")
+    contains(line, "compile_error(") or contains(line, "loose_refuse(") or contains(line, "wrong(edit w,") or contains(line, "\"kind\": \"Error\"")
+
+define short(line: text) -> text: if length(line) > 140 then "{part(line, 0, 139)}…" else line

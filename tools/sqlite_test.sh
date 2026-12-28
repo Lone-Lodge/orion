@@ -58,8 +58,9 @@ define main() -> number:
     upd = db_run_with(db, "UPDATE scores SET points = ? WHERE name = ?", ["50", "alva"])
     sum_ok = db_one(db, "SELECT sum(points) FROM scores") is "87"
 
+    none_ok = length(db_rows(db, "SELECT * FROM scores WHERE points > 99")) is 0 and length(db_rows_with(db, "SELECT * FROM scores WHERE name = ?", ["nobody"])) is 0 and db_one(db, "SELECT name FROM scores WHERE points > 99") is "" and db_last_id(db) is 3
     bad = db_run(db, "SELECT * FROM saknas")
-    err_ok = not bad and contains(db_error(db), "saknas")
+    err_ok = none_ok and not bad and contains(db_error(db), "saknas")
 
     closed = db_close(db) is 0
     print_line("rows={length(rows)} top={at(top, 0)} err={db_error(db)}")

@@ -522,18 +522,6 @@ define scope_is_mut(scope: Scope, name: text) -> number:
             break
     result
 
-# A `move x = e` binding: linear (immutable), flag 2. Distinct from mut (1) so
-# `is_real_mut` (`is 1`) never treats it as mutable. `scope_is_linear` reads the
-# flag back so a read of a linear value can be counted (see ast_ident_to_ir).
-define scope_bind_linear(scope: Scope, name: text, id: number) -> Scope:
-    new_names = append(scope.names, name)
-    new_ids = append(scope.ids, id)
-    new_flags = append(scope.mut_flags, 2)
-    Scope{names: new_names, ids: new_ids, mut_flags: new_flags, loop_headers: scope.loop_headers, loop_ends: scope.loop_ends, fn_sig_names: scope.fn_sig_names, fn_sig_rets: scope.fn_sig_rets, ds_names: scope.ds_names, ds_specs: scope.ds_specs, en_names: scope.en_names, en_variants: scope.en_variants}
-
-define scope_is_linear(scope: Scope, name: text) -> number:
-    if scope_is_mut(scope, name) is 2 then 1 else 0
-
 # --- Block terminator detection ---
 # A block is terminated if its last instruction is a `br` or `return`.
 # We use this to avoid emitting redundant branches (which LLVM rejects).
@@ -697,6 +685,58 @@ define cut_to_name(fn_value: IRFn, id: number, slot_id: number, name: text, stmt
         compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{subst_spoken_name(name)}` began as a `{held}` and cannot hold every `{friendly_type(given)}`; say what it is where it begins, `edit {subst_spoken_name(name)}: number = ...`, or `: {held}` to go round")
     otir_mask_to(fn_value, id, held)
 
+# --- Which lines have run (ORION_COVERS, see tools/covers.or) ---
+# A program built so tells of each place the first time it gets there. The places are the
+# statements, and the ways out of an `if` or a `choose` that are only a value; those end in `=`.
+
+# The first place written in `node`, as line * 4096 + column, or 0.
+define first_place(node: table) -> number:
+    if not has(node, "kind"): return 0
+    if dfv_line(node) > 0 and dfv_col(node) > 0: return dfv_line(node) * 4096 + dfv_col(node) % 4096
+    loop kid in own_kids(node, "read", "read"):
+        at = first_place(kid.n)
+        if at > 0: return at
+    dfv_line(node) * 4096
+
+define place_of_line(stmt: table) -> text:
+    at = first_place(stmt)
+    if at is 0 then "" else otir_where(at // 4096, at % 4096)
+
+# A block tells of itself, line by line.
+define place_of_way(way: table) -> text:
+    at = if get_or(way, "kind", "Block") is "Block" then 0 else first_place(way)
+    if at is 0 then "" else "{otir_where(at // 4096, at % 4096)}="
+
+define told_it_ran(fn_value: IRFn, place: text) -> IRFn:
+    if place is "" or slot_int_or_zero("drv:covers") is 0 or is_block_terminated(fn_value) is not 0: return fn_value
+    said = ir_fn_push(fn_value, ir_const_str(place))
+    ir_fn_push(said.function, ir_call("covers_ran", [said.id], "i64")).function
+
+# Every place in `node` that can be told of, as `told_it_ran` names them.
+public define place_named(decl: table) -> text: otir_where(dfv_line(decl), dfv_col(decl))
+
+public define places_in(node: table) -> list of text:
+    edit out: list of text = []
+    note_places(node, edit out)
+    out
+
+define note_places(node: table, edit out: list of text):
+    if not has(node, "kind"): return
+    kind = get(node, "kind")
+    if kind is "Block":
+        loop stmt in get_list(node, "stmts"):
+            if get(stmt, "kind") is not "Example": note_place(place_of_line(stmt), edit out)
+    if kind is "If" or kind is "IfBlock":
+        note_place(place_of_way(get_map(node, "then")), edit out)
+        note_place(place_of_way(get_map(node, "else")), edit out)
+    if kind is "Match":
+        loop arm in get_list(node, "arms"): note_place(place_of_way(get_map(arm, "body")), edit out)
+    if kind is "Lambda": note_places(get_map(node, "body"), edit out)
+    loop kid in own_kids(node, "read", "read"): note_places(kid.n, edit out)
+
+define note_place(place: text, edit out: list of text):
+    if place is not "" and not has(out, place): out = append(out, place)
+
 define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     stmts = get_list(node, "stmts")
     total_stmts = length(stmts)
@@ -724,6 +764,8 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             current_fn = ln_s.function
             ln_c = ir_fn_push(current_fn, ir_call("orion_line", [ln_s.id], "i64"))
             current_fn = ln_c.function
+        if stmt_kind is not "Example":
+            current_fn = told_it_ran(current_fn, place_of_line(stmt))
         is_expr = stmt_kind is "ExprStmt"
         is_let = stmt_kind is "LetOrAssign" or stmt_kind is "MutLet"
         is_if_block = stmt_kind is "IfBlock"
@@ -936,12 +978,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                             wide = as_real(current_fn, er.id, ann_type)
                             current_fn = wide.function
                             bind_id = wide.id
-                    if has(stmt, "linear"):
-                        # `move x = e` - bind linear and (re)start its read count.
-                        current_scope = scope_bind_linear(current_scope, name, bind_id)
-                        slot_set("otir:move:" + current_fn.name + ":" + name, 0)
-                    else:
-                        current_scope = scope_bind_inplace(current_scope, name, bind_id)
+                    current_scope = scope_bind_inplace(current_scope, name, bind_id)
                     if get(get(stmt, "value"), "kind") is "MakeClosure":
                         # The closure carries the synth fn's name UNMANGLED;
                         # the signature scope has it stamped with its orb.
@@ -1351,18 +1388,6 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     name = get(node, "name")
     found_id = scope_lookup(scope, name)
     is_mut = scope_is_mut(scope, name)
-    # Linear (`move`) check: a `move x = e` value may be read at most once. Every
-    # read is lowered through here, so counting reads (in a per-function slot)
-    # is complete for straight-line code - a second read is a use-after-move.
-    # Scope is per-function, so keying the count by fn name + var is safe.
-    if found_id >= 0 and scope_is_linear(scope, name) is 1:
-        move_key = "otir:move:" + fn_value.name + ":" + name
-        move_reads = slot_get_number(move_key)
-        if move_reads >= 1:
-            line = if has(node, "line") then get_int(node, "line") else 0
-            col = if has(node, "col") then get_int(node, "col") else 0
-            compile_error("orion: ERROR at {otir_where(line, col)} - value `{name}` used after move (`move` values are linear - read exactly once; bind a plain `{name} = …` if you need to reuse it)")
-        slot_set(move_key, move_reads + 1)
     edit result = ConvResult{function: fn_value, scope: scope, id: found_id}
     # `arguments` - the program's argv as a `list of text`. A value, not a
     # call, so `length(arguments)` and `arguments[0]` read the way they look.
@@ -1657,7 +1682,7 @@ define ast_float_binop_to_ir(fn_in: IRFn, scope: Scope, op: text, left_id: numbe
     if op is "%":
         fop = "frem"
     if fop is "":
-        compile_error("orion: ERROR at {otir_here()} - operator `{op}` not supported for f64 operands")
+        compile_error("orion: ERROR at {otir_here()} - `{op}` works on the bits of whole numbers, and one of these may have a fraction; round it first")
         fop = "fadd"
     pr_f = ir_fn_push(current_fn, ir_fbin(fop, l_id, r_id))
     real_answer(ConvResult{function: pr_f.function, scope: scope, id: pr_f.id}, narrow)
@@ -2684,6 +2709,8 @@ define answers_differ(fn_value: IRFn, a: number, b: number) -> truth:
 define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     cond_node = get(node, "cond")
     is_unread = has(node, "unread") or has(node, "unsaid")
+    # `a and b` is made an `if`, and has no ways of its own.
+    is_joined = has(node, "word")
     then_node = marked_as(get_map(node, "then"), node)
     else_node = marked_as(get_map(node, "else"), node)
 
@@ -2714,7 +2741,7 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # 3) label then; evaluate A.
     scope_before = length(cond_r.scope.names)
     pr_then_lbl = ir_fn_push(fn_after_br, ir_label(then_lbl))
-    then_r = ast_value_to_ir(pr_then_lbl.function, cond_r.scope, then_node)
+    then_r = ast_value_to_ir(told_it_ran(pr_then_lbl.function, if is_joined then "" else place_of_way(then_node)), cond_r.scope, then_node)
     check_branch_shadows(scope_before, then_r.scope, "branch", node)
     then_terminated = is_block_terminated(then_r.function)
     edit then_end_block = ""
@@ -2729,7 +2756,7 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # 4) label else; evaluate B - from the TRUNCATED scope: then's
     # branch-locals are dead here by law.
     pr_else_lbl = ir_fn_push(fn_after_then, ir_label(else_lbl))
-    else_r = ast_value_to_ir(pr_else_lbl.function, scope_truncate(then_r.scope, scope_before), else_node)
+    else_r = ast_value_to_ir(told_it_ran(pr_else_lbl.function, if is_joined then "" else place_of_way(else_node)), scope_truncate(then_r.scope, scope_before), else_node)
     check_branch_shadows(scope_before, else_r.scope, "branch", node)
     else_terminated = is_block_terminated(else_r.function)
     edit else_end_block = ""
@@ -5704,7 +5731,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 
         # Phase 3: body - emit for both wildcard and pattern arms.
         arm_before = length(body_scope.names)
-        body_r = ast_expr_to_ir(current_fn, body_scope, marked_as(body_node, node))
+        body_r = ast_expr_to_ir(told_it_ran(current_fn, place_of_way(body_node)), body_scope, marked_as(body_node, node))
         check_branch_shadows(arm_before, body_r.scope, "match arm", node)
         current_fn = body_r.function
         # Arm-locals (payload binds included) die with the arm.
