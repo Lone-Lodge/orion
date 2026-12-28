@@ -4,7 +4,7 @@
 #   the country  Vista  new_vista  see  scenery  waters  changed_in  is_settled  is_ground_new
 #   to stand on  height_in  water_in
 #   things of a game  Stock  new_stock  put_things  take_things  seen_far  far_look
-#   a look of its own  Style  plain_style  country_skin  is_country_water  country_water  country_lake
+#   a look of its own  Style  plain_style  shedding  sheds  country_skin  is_country_water  country_water  country_lake
 #
 #   edit v = new_vista(12000)
 #   see(edit v, home, eye, speed, 3, (_s: Square) -> Terrain: land)
@@ -36,7 +36,7 @@ public type Wood: plants: list of Plant, near: list of number, far: list of numb
 
 # What the shaders know of who looks. `off` is where home lies in a pattern that is the same
 # whichever home there is.
-public type VistaSeat: eye: Vec3, over: f32, off: Vec3, fine: f32
+public type VistaSeat: eye: Vec3, over: f32, off: Vec3, fine: f32, bare: f32
 
 # Copies of one thing on the card, in handfuls of 32 that are written and emptied one by one.
 public type Stock: given: Given, free: list of number, room: number, top: number
@@ -55,7 +55,7 @@ public type Style: ground: text, water: text, leaves: text, trees: list of Mesh,
 
 type Looks: near: maybe Look, ground: Look, water: Look, far: Look, tree: Look, grove: Look, shift: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, sea: Sea, turn: number, left: number
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, sea: Sea, turn: number, left: number, bare: f32
 
 # Farther than any land goes, in metres.
 everywhere = 1000000000
@@ -110,13 +110,73 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
             far: own_form(shader_of(stand_far), shader_of(paint_far)),
             tree: own_form(shader_of(stand_tree), own.leaves),
             grove: own_form(shader_of(stand_grove), own.leaves), shift: work(shader_of(shift_over))},
-        sea: new_sea(vec3(0, 0, 0), 0), turn: 0, left: 1}
+        sea: new_sea(vec3(0, 0, 0), 0), turn: 0, left: 1, bare: 0}
 
 # How it looks when nobody has said otherwise, to change some of.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define plain_style() -> Style:
     Style{ground: shader_of(paint_ground), water: shader_of(country_lake), leaves: shader_of(paint_far),
         trees: loop p in kept_trees: collect sprout_mesh(p), simple: loop p in kept_trees: collect simple_mesh(p), groves: [dome_mesh(), spikes_mesh()]}
+
+# The same trees, but those that shed their leaves do so as `Vista.bare` goes from 0 to 1, and stand there with their
+# boughs. `sheds` tells the pixels in `leaves` what is such a leaf.
+# no example: needs a graphics card - proven by test_leaves_fall_and_boughs_stay
+public define shedding(style: Style) -> Style:
+    Style{..style, trees: loop p in kept_trees: collect shed_mesh(p), simple: loop p in kept_trees: collect shed_simple(p), groves: [marked(style.groves[0], vec3(0, -1, 0)), style.groves[1]]}
+
+# Whether what is painted is leaves that turn in autumn and fall.
+public define sheds(s: Surface) -> truth: s.on.x > 900
+
+# Leaves have on their picture where they shrink to, on 128 x 128 places, and how high up that is. Below the ground is
+# for those that stay: a grove far away is only a colour.
+define marked(m: Mesh, to: Vec3) -> Mesh:
+    on = vec2(1000 + floor((to.x + 1) * 63.5 + 0.5) * 128 + floor((to.z + 1) * 63.5 + 0.5), to.y)
+    Mesh{..m, corners: loop c in m.corners: collect Corner{..c, on: on}}
+
+define middle_of(m: Mesh) -> Vec3:
+    edit low = m.corners[0].at
+    edit top = low
+    loop c in m.corners:
+        low = vec3(min(low.x, c.at.x), min(low.y, c.at.y), min(low.z, c.at.z))
+        top = vec3(max(top.x, c.at.x), max(top.y, c.at.y), max(top.z, c.at.z))
+    mix(low, top, 0.5)
+
+define wooden(m: Mesh) -> Mesh: Mesh{..m, corners: loop c in m.corners: collect Corner{..c, on: trunk_mark}}
+
+define shed_mesh(s: Sprout) -> Mesh:
+    crowns = crowns_of(s)
+    if length(crowns) is 0: return sprout_mesh(s)
+    edit m = wooden(boughs_of(s))
+    loop c in crowns: join_mesh(edit m, marked(c, middle_of(c)))
+    m
+
+define shed_simple(s: Sprout) -> Mesh:
+    if length(crowns_of(s)) is 0: return simple_mesh(s)
+    all = simple_mesh(s)
+    leaves_only = Mesh{..all, corners: loop c in all.corners where c.on is not trunk_mark: collect c}
+    middle = middle_of(leaves_only)
+    mark = marked(leaves_only, middle).corners[0].on
+    edit m = Mesh{..all, corners: loop c in all.corners: collect if c.on is trunk_mark then c else Corner{..c, on: mark}}
+    # Three boughs are enough so far away.
+    loop k in 0 until 3:
+        r = round_at(k / 3 + 0.1)
+        from = vec3(0, middle.y - 0.2, 0)
+        tip = vec3(r.x * 0.24, middle.y + 0.1, r.y * 0.24)
+        first = length(m.corners)
+        side = vec3(0 - r.y * 0.025, 0, r.x * 0.025)
+        loop p in [sub(from, side), add(from, side), tip]: m.corners = append(m.corners, Corner{at: p, facing: vec3(0, 1, 0), on: trunk_mark})
+        m.faces = append(m.faces, Face{a: first, b: first + 1, c: first + 2})
+        m.faces = append(m.faces, Face{a: first, b: first + 2, c: first + 1})
+    m
+
+# How far in towards its bough a leaf has gone. Those of a tree do not all go at once, nor do the trees.
+define shed_part(c: Corner, tall: f32, bare: f32) -> f32:
+    x = c.at.x * 37.1 + c.at.y * 91.7 + c.at.z * 53.3
+    softly(0, 1, clamp(bare * 2 - (x - floor(x)) * 0.5 - (tall * 7.3 - floor(tall * 7.3)) * 0.5, 0, 1))
+
+define shed_from(on: Vec2) -> Vec3:
+    n = on.x - 1000
+    vec3(floor(n / 128) / 63.5 - 1, on.y, (n - floor(n / 128) * 128) / 63.5 - 1)
 
 # All squares of groves within `far`, and as many again on the way in as there are along the edge.
 define room_for(far: f32) -> number:
@@ -158,8 +218,8 @@ define clump(one_of_them: Mesh, places: list of Vec4) -> Mesh:
     loop p in places: join_mesh(edit m, place_mesh(one_of_them, mat_place(vec3(p.x, 0, p.y), quat_none(), vec3(p.z, p.w, p.z))))
     m
 
-# `stand_tree` paints what has this place on its picture as a trunk.
-trunk_mark = vec2(-1, -1)
+# `stood` paints what has this place on its picture as a trunk.
+trunk_mark = vec2(-1000, -1000)
 
 define on_trunk(leaves_mesh: Mesh, wide: f32, tall: f32) -> Mesh:
     edit m = leaves_mesh
@@ -380,7 +440,7 @@ public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, la
     if home is v.home and eye is v.eye and v.left is 0 and v.turn > 0: return
     if home is not v.home:
         by = moved(v.home, home)
-        loop given in [v.groves.all.given, v.growth.near.given, v.growth.far.given, v.growth.herbs.given, v.growth.tufts.given]: compute(v.looks.shift, [given, one(VistaSeat{eye: by, over: 0, off: by, fine: 0})])
+        loop given in [v.groves.all.given, v.growth.near.given, v.growth.far.given, v.growth.herbs.given, v.growth.tufts.given]: compute(v.looks.shift, [given, one(VistaSeat{eye: by, over: 0, off: by, fine: 0, bare: 0})])
         v.home = home
     v.eye = eye
     v.turn += 1
@@ -620,7 +680,7 @@ leaves = Material{rough: 0.9, metal: 0, glow: 0, grain: 0.35, fine: 3}
 
 define seat_of(v: Vista) -> VistaSeat:
     pattern = 4096
-    VistaSeat{eye: v.eye, over: v.over, off: vec3(v.home.east % pattern, 0, v.home.south % pattern), fine: v.ground.fine}
+    VistaSeat{eye: v.eye, over: v.over, off: vec3(v.home.east % pattern, 0, v.home.south % pattern), fine: v.ground.fine, bare: v.bare}
 
 # The squares that are shown, as the card takes them. A sphere around each, moved closer as
 # `bend` does it, tells whether it is seen.
@@ -833,10 +893,12 @@ public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade:
 
 define stood(corner: number, corners: list of Corner, faces: list of Face, it: Copy, seat: VistaSeat, air: Air) -> Surface:
     c = corners[corner_in(faces[first_face(it) + corner // 3], corner % 3)]
-    own = times(c.at, it.size)
+    sheds_it = seat.bare > 0 and c.on.x > 900 and c.on.y >= 0
+    at = if sheds_it then mix(c.at, shed_from(c.on), shed_part(c, it.size.y, seat.bare)) else c.at
+    own = times(at, it.size)
     facing = turn(it.turned, vec3(c.facing.x / max(it.size.x, 0.001), c.facing.y / max(it.size.y, 0.001), c.facing.z / max(it.size.z, 0.001)))
     own_one = own_paint(it)
-    paint = vec3(pow(own_one.x, 2.2), pow(own_one.y, 2.2), pow(own_one.z, 2.2))
+    paint = if c.on.x < -900 then vec3(0.105, 0.056, 0.026) else vec3(pow(own_one.x, 2.2), pow(own_one.y, 2.2), pow(own_one.z, 2.2))
     # Its own place goes along when it moves.
     Surface{..surface_of(add(it.at, turn(it.turned, own)), norm(facing), paint, c.on, own, seat, air), turned: it.turned}
 
@@ -847,8 +909,7 @@ define stand_far(corner: number, item: number, corners: list of Corner, faces: l
 define stand_tree(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, seat: VistaSeat, air: Air) -> Surface:
     it = items[item]
     left = 1 - softly(wood_far - 130, wood_far, distance(it.at, seat.eye))
-    s = stood(corner, corners, faces, Copy{..it, size: scale(it.size, left)}, seat, air)
-    Surface{..s, paint: if s.on.x < 0 then vec3(0.105, 0.056, 0.026) else s.paint}
+    stood(corner, corners, faces, Copy{..it, size: scale(it.size, left)}, seat, air)
 
 # A grove comes up where the trees themselves are too far away to be there.
 define stand_grove(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, seat: VistaSeat, air: Air) -> Surface:
@@ -872,6 +933,20 @@ define test_one_stands_on_the_triangles():
     # A place without numbers does not stop the game.
     none: f32 = 0
     _ = high_between(high, vec3(none / none, 0, 1.0e30), 32)
+
+define test_leaves_fall_and_boughs_stay():
+    loop s in kept_trees:
+        loop m in [shed_mesh(s), shed_simple(s)]:
+            edit leaf_count = 0
+            loop c in m.corners where c.on.x > 900:
+                leaf_count += 1
+                # Those that are gone are all in one place, inside where they were.
+                to = shed_from(c.on)
+                require distance(to, c.at) < 0.8 and to.y > 0.2 and to.y < 0.9
+                require shed_part(c, 6.3, 1) is 1 and shed_part(c, 6.3, 0) is 0
+            require (leaf_count > 0) is (length(crowns_of(s)) > 0)
+    # No twig comes out of the leaves in summer.
+    loop c in boughs_of(Sprout.crown).corners: require magnitude(vec3(c.at.x, 0, c.at.z)) < 0.33
 
 define test_a_slope_is_the_same_when_it_is_coarser():
     high = loop n in 0 until corner_count: collect flat_run(n) as f32
