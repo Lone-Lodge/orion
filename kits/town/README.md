@@ -73,6 +73,8 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
 - A door, a window or a gate is pulled by its upper corner, higher and wider, and the wall goes up over a gate that is
   higher than it. A window that is wide has no shutters.
 - **Smoke** is for the game to draw: `town_smoke(built)` are the tops of the chimneys, for `smoke` in [`vfx`](../../orbs/vfx).
+- **What would come there**: `town_frame(line, ground)` are the beams of a house, to be shown where the hand is before it says yes,
+  and `town_foot` where its corners stand.
 - **Light in the windows** too: `town_lit(built)` are the panes with somebody at home and the lamps, to be given a glow when it is
   dark.
 - `"gone"` is a bite out of it, and a ruin is left.
@@ -96,7 +98,7 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 | | |
 |---|---|
 | kinds | `"wall"` `"house"` `"road"` `"fence"` `"bunting"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_lit` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_lit` `town_frame` `town_foot` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
