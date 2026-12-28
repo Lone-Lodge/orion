@@ -799,6 +799,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`if … return` and `else … return` may end a function** - it was refused as "its body gives no value", though no way out was
+  without one.
+- **`values` gives what the table holds** - texts, lists, fractions and records came out as numbers that meant nothing (`dict`).
+- **A table with `some(3)` in one place and `none` in another knows what it holds** - it could not be written out.
 - **A function of one's own is that function** - one kept in a name inside another function, or taken as a parameter, brought in
   whatever orb had something by the same name, and then other names could be "exported by more than one orb".
 - **A model made before there is a window says so** - it was a program that fell without a word. Now it says to make it in
