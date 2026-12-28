@@ -39,8 +39,12 @@ MATHS(exp2, (double x), (x))
 MATHS(exp10, (double x), (x))
 double ldexp(double x, int n) { return x * page_exp2(n); }
 
-/* Every compiled program defines this one; a page calls it without arguments. */
-int program_main(int argc, char **argv) __asm__("main");
+/* Every compiled program defines this one; a page calls it without arguments. A page that
+ * writes its programs itself has another there (docs/learn/page_base.c). */
+#ifndef PROGRAM_MAIN
+#define PROGRAM_MAIN "main"
+#endif
+int program_main(int argc, char **argv) __asm__(PROGRAM_MAIN);
 __attribute__((export_name("main"))) int web_main(void) {
     static char *argv[] = {"prog"};
     return program_main(1, argv);
@@ -175,6 +179,12 @@ void *page_store(const char *name, size_t len) {
     }
     file->len = len;
     return file->bytes;
+}
+/* All that is in the file `name`, NULL when there is none. */
+void *page_stored(const char *name, size_t *len) {
+    Stored *file = stored_called(name);
+    *len = file ? file->len : 0;
+    return file ? file->bytes : NULL;
 }
 static long long page_stamp(const char *name) {
     long long live = page_live_stamp(name);

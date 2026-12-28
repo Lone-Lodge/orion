@@ -35,7 +35,7 @@ define begin(_s: Screen) -> State:
     edit fx = new_vfx()
     around(edit fx, [stands(stones)])
     choose learn(edit fx, embed "rocket.effects"):
-        ok(_n) then log("ready")
+        ok(_n) then log_info("ready")
         error(why) then stop_with(why)
     State{render: new_render(), fx: fx, wall: model(box_mesh(vec3(1, 1, 1))), stones: stones}
 

@@ -2282,6 +2282,8 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
       guarded = host.start(instance);
+      // For a page where the runtime is there first and the program is put beside it (docs/learn/run.js).
+      program.joins?.(exports);
       const wants = (name) => WebAssembly.Module.imports(module).some((i) => i.name === name);
       // A large saved game is there from the first picture.
       if (wants('host_save_size')) await host.ready;
