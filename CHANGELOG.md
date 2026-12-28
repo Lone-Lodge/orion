@@ -678,6 +678,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
   and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
   same with `ORION_COVERS=<file>` when it is built and run. What only a shader comes to is counted by itself.
+- **What reads a file is given it broken** - `tools/readers_test.sh` hurts talks, quests, rules, films, tunes, models, pictures and
+  sounds in a thousand ways each, and nothing may stop the program or go on for ever.
 
 ### Changed
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
@@ -968,6 +970,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
 - `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
 - An answer in a `.talk` that says nothing stopped the game that read it. It is told with its place, as other faults are.
+- A film with a scene that goes back to itself, with nothing to choose in it, hung the program.
 - A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
 
 ### Removed
