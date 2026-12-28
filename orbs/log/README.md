@@ -69,6 +69,8 @@ and, in a window on Windows, Linux and Android, what each pass of drawing took o
 A program can do it itself: `log_record(true)`, and later `log_recorded()` for the text or `log_save("game.trace")` for the file.
 A picture is a turn; a program without a window says `log_turn()` when a turn is over.
 
+What is worst in it all, with file and line, is told by `orbit worst` while the program runs ([`blame`](../blame/README.md)).
+
 ## What it costs
 
 Nothing recorded: a measure looks at one word. Recorded: two looks at the clock and 48 bytes. Each core writes in a ring of its own,

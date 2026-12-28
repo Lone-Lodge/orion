@@ -16,6 +16,9 @@ inPage(process.argv[2], { width: 900, height: 640 }, async (page) => {
   const [, , x, y] = less;
   await press(x, y);
   says('it hears what is pressed in it', (await until((t) => t[4] === 1))[4] === 1, `${told.at(-1)}`);
+  // What is worst, as whoever works on the page is told it: a measure of the program, and the line it stands on.
+  const worst = await page.evaluate(() => orionMeter.blame());
+  says('what is worst is told, with where it is written', /program \| lay the menu.* \| .*devtools\.or:\d+/.test(worst), worst);
   // The arrow, and then the button: the program hears nothing of that.
   await press(18, 359);
   await press(x, y);
@@ -25,7 +28,7 @@ inPage(process.argv[2], { width: 900, height: 640 }, async (page) => {
   const tried = await until((t) => t[2] > x);
   says('a part is chosen and tried larger', tried[2] > x && tried[4] === 1, `${tried}`);
   // State, the line `pressed`, and another number written there: the program goes on from that.
-  await press(98, 359);
+  await press(146, 359);
   await press(90, 443);
   await press(700, 449);
   await page.keyboard.press('End');
