@@ -37,6 +37,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
   own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
   there while the program is fetched, for every program with a window.
+  It goes on being made behind the stars also on a screen with more than 60 pictures a second.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
