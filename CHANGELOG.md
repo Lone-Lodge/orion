@@ -10,6 +10,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
   and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
   text to copy. The new orb `controls` has tables that sort, trees, pages, dialogs and notes. `tests/page/parts.or` shows it all.
+- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
+  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+  while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
+- **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
+  there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
+- **Photo mode has light, colours and a focus frame**, and every dial glides to where it is set.
 - **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
   maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
 - **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
