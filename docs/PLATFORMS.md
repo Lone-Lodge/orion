@@ -99,6 +99,6 @@ sooner (`runtime/orion_beside.c`). Such a page must come from a server, with tha
 2. `#else` branches that platform ifdefs differently from POSIX (seam 2).
 3. Run the battery locally: `bash tools/bootstrap.sh` from a bare clone is
    the whole story - seed -> fixpoint -> orbit -> suite.
-4. Add the runner to the green.yml matrix. Green there = supported, and it
+4. Add the runner to green.yml, or a file beside it as mac.yml. Green there = supported, and it
    stays supported because every push re-proves it.
 5. Engine blocks (seam 3) only when a game needs that platform's window.
