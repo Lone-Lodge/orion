@@ -57,6 +57,8 @@ CLANG="${CLANG:-$(command -v clang || echo "C:/Program Files/LLVM/bin/clang.exe"
 # to put it in a state nobody wrote code for.
 CHARS='{}():[]"\|><~,.=-+*/#'"'"
 
+# The same order on every machine.
+LC_ALL=C
 seeds=()
 for f in "$CORPUS"/*.or; do seeds+=("$f"); done
 [ "${#seeds[@]}" -gt 0 ] || { echo "no corpus at $CORPUS"; exit 1; }
@@ -77,7 +79,8 @@ mutate() {  # $1 = source, $2 = destination
         2)  # cut the file short
             head -c "$pos" "$src" > "$dst" ;;
         3)  # insert a character the parser cares about
-            ch=$(printf '%s' "$CHARS" | cut -c "$((RANDOM % ${#CHARS} + 1))")
+            # Not inside $( ): there bash throws dice of its own, and a seed is not the same run twice.
+            ch="${CHARS:$((RANDOM % ${#CHARS})):1}"
             { head -c "$pos" "$src"; printf '%s' "$ch"; tail -c "+$((pos + 1))" "$src"; } > "$dst" ;;
         4)  # delete a line
             if [ "$lines" -lt 2 ]; then cp "$src" "$dst"; else
@@ -129,7 +132,7 @@ for i in $(seq "$ITERS"); do
     # program deserves a diagnostic, not a trap, and it may come after some.
     trap="$(echo "$out" | grep -v "ERROR" | grep -m1 -oE "^orion: (list index|no key|too deep|division|.*does not fit|.*out of range).*")"
     if [ -n "$trap" ]; then
-        internals=$((internals + 1)); report INTERNAL "$case_file" "$(echo "$trap" | cut -c1-90)"; continue
+        internals=$((internals + 1)); report INTERNAL "$case_file" "$(echo "$trap" | cut -c1-200)"; continue
     fi
     if [ "$code" = "0" ]; then
         # Only read, never run: nobody knows what such a program would do.

@@ -1,6 +1,6 @@
 # gpu - drawing and counting on the graphics card, with shaders written in Orion.
 #
-#   show  show_meanwhile  card_start  card_name  in_page  card_stop  Speed  PassTime  speed
+#   show  show_meanwhile  card_start  card_name  in_page  card_stop  Speed  PassTime  LookTime  speed  place_of_shader
 #   look  look_without  is_made  is_work_made  draw  Amount  draw_counted  background  draw_on  draw_over  draw_on_part  draw_on_screen
 #   ScreenRoom  whole_screen  keep_to  lend_screen  screen_in
 #   work  compute  Turns  turns_for  compute_counted  part_of_list
@@ -207,30 +207,58 @@ public define in_page() -> truth: gpu_language() is 3
 # how long the card worked. Of `program`, `orders` is writing down what the card is
 # to do and `handing` is giving it over: the rest is the program's own. `parts` is the card's time for
 # each kind of pass, the longest first, and only there when it was asked for `closely` in the pictures
-# before. Milliseconds. Not known on a Mac, nor in a page, which has a meter of its own (`data-meter`): then `rate`
-# is 0. A page that asks `closely` is told `card` and nothing else, and that is 0 where the browser does not say it.
-public type Speed: rate: number, program: number, worst: number, draws: number, runs: number, width: number, height: number, card: number, orders: number, handing: number, parts: list of PassTime
+# before. Milliseconds. `looks` is what one look or one work takes by itself, asked for with `each_look`: how many times it
+# was drawn or run, how many triangles that was where the program says it, and where its shader is written. Those take a
+# little longer apart than together, so `card` is still of pictures drawn as they are. Not known on a Mac, nor in a page, which has a meter of its own (`data-meter`): then `rate`
+# is 0. A page is told only of the card, and that is 0 where the browser does not say it.
+public type Speed: rate: number, program: number, worst: number, draws: number, runs: number, width: number, height: number, card: number, orders: number, handing: number, parts: list of PassTime, looks: list of LookTime
 public type PassTime: name: text, took: number
+public type LookTime: name: text, place: text, took: number, times: number, triangles: number
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define speed(closely: truth) -> Speed:
-    speed_of(gpu_told(if closely then 1 else 0))
+public define speed(closely: truth, each_look = false) -> Speed:
+    speed_of(gpu_told(if each_look then 2 else if closely then 1 else 0), slot_get("gpu:places", no_places()))
 
-define speed_of(told: text) -> Speed:
+# Where the shaders are written, by what they are called.
+define no_places() -> table of text: {}
+
+define place_noted(s: Shader):
+    edit places: table of text = slot_get("gpu:places", no_places())
+    places[replace(s.name, "_", " ")] = s.place
+    slot_set("gpu:places", places)
+
+# The file and line of a shader by its name, or "" when nothing by that name is made on this card.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define place_of_shader(name: text) -> text: place_named(slot_get("gpu:places", no_places()), name)
+
+# `paint land 640x360` is drawn on a picture of that size.
+define place_named(places: table of text, name: text) -> text:
+    words = split(replace(name, "_", " "), " ")
+    whole = join(words, " ")
+    if has(places, whole): return places[whole]
+    less = join(part(words, 0, max(0, length(words) - 1)), " ")
+    if has(places, less) then places[less] else ""
+
+define speed_of(told: text, places: table of text) -> Speed:
     edit seen: list of number = []
     edit parts: list of PassTime = []
+    edit looks: list of LookTime = []
     loop line in split(told, "\n"):
         words = split(line, " ")
         if words[0] is "part": parts = append(parts, PassTime{name: join(part(words, 2, length(words)), " "), took: words[1] as number})
+        else if words[0] is "look":
+            name = join(part(words, 4, length(words)), " ")
+            looks = append(looks, LookTime{name: name, place: place_named(places, name), took: words[1] as number, times: words[2] as number, triangles: words[3] as number})
         else if line is not "": seen = append(seen, line as number)
-    if length(seen) < 10: return Speed{rate: 0, program: 0, worst: 0, draws: 0, runs: 0, width: 0, height: 0, card: 0, orders: 0, handing: 0, parts: parts}
-    Speed{rate: seen[0], program: seen[1], worst: seen[2], draws: seen[3], runs: seen[4], width: seen[5], height: seen[6], card: seen[7], orders: seen[8], handing: seen[9], parts: sort_by(parts, (a: PassTime, b: PassTime) -> truth: a.took > b.took)}
+    if length(seen) < 10: return Speed{rate: 0, program: 0, worst: 0, draws: 0, runs: 0, width: 0, height: 0, card: 0, orders: 0, handing: 0, parts: parts, looks: looks}
+    Speed{rate: seen[0], program: seen[1], worst: seen[2], draws: seen[3], runs: seen[4], width: seen[5], height: seen[6], card: seen[7], orders: seen[8], handing: seen[9], parts: sort_by(parts, (a: PassTime, b: PassTime) -> truth: a.took > b.took), looks: sort_by(looks, (a: LookTime, b: LookTime) -> truth: a.took > b.took)}
 
 define test_what_the_card_told_is_read():
-    s = speed_of("60.0\n4.50\n9.00\n12\n3\n540\n994\n7.25\n2.50\n0.50\npart 1.00 mark seen\npart 5.00 paint land 64x64\n")
+    s = speed_of("60.0\n4.50\n9.00\n12\n3\n540\n994\n7.25\n2.50\n0.50\npart 1.00 mark seen\npart 5.00 paint land 64x64\nlook 1.00 2.00 0 mark_seen\nlook 4.50 3.00 1200 paint land 64x64\n", {"paint land": "orbs/render/lib.or:7"})
     require s.rate is 60 and s.width is 540 and s.card is 7.25 and s.orders is 2.5 and s.handing is 0.5
     require s.parts[0].name is "paint land 64x64" and s.parts[1].took is 1
-    require speed_of("").rate is 0
+    require s.looks[0] is LookTime{name: "paint land 64x64", place: "orbs/render/lib.or:7", took: 4.5, times: 3, triangles: 1200} and s.looks[1].place is ""
+    require speed_of("", no_places()).rate is 0
 
 # Gives back all that is on the card. A program that ends does it by itself.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -285,6 +313,7 @@ public define look(corners: text, pixels: text, deep = false, light = false, pla
     p = read_shader(pixels)
     if c.stage is not "vertex" or p.stage is not "pixel":
         _ = stop_with("`look` takes a shader for corners and one for pixels, `look(shader_of(place), shader_of(paint))`; `{c.name}` is one for {spoken_stage(c.stage)} and `{p.name}` one for {spoken_stage(p.stage)}")
+    place_noted(p)
     inputs = fitted([c, p])
     like = Look{id: 0, name: c.name, inputs: inputs, beside: [], asks: [], left: [], shaders: [corners, pixels], how: how + (if holes then 32 else 0)}
     written = look_written(key, c, p, inputs, holes, how, like)
@@ -343,6 +372,7 @@ public define work(turns: text) -> Work:
     edit known: Known = slot_get("gpu:known", nothing_known)
     if has(known.works, turns): return known.works[turns]
     s = read_shader(turns)
+    place_noted(s)
     if s.stage is not "compute":
         _ = stop_with("`work` takes a function that counts, `define move(i: number, edit xs: list of T, ...)`; `{s.name}` is one for {spoken_stage(s.stage)}")
     inputs = fitted([s])

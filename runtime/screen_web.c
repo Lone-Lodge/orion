@@ -38,6 +38,7 @@ int PAGE(card_open)(int with_window, int width, int height);
 int PAGE(card_says)(char *out, int room);
 int PAGE(card_name)(char *out, int room);
 int PAGE(card_told)(char *out, int room);
+void PAGE(card_split)(void);
 void PAGE(card_close)(void);
 void PAGE(card_begin)(int width, int height);
 void PAGE(card_show)(void);
@@ -199,7 +200,13 @@ const char *gpu_says(void) { return page_text(page_card_says); }
 const char *gpu_name(void) { return page_text(page_card_name); }
 i64 gpu_language(void) { return 3; }
 /* A page has a meter of its own, so nothing is told but to one who asks for the card's own time. */
-const char *gpu_told(i64 closely) { return closely ? page_text(page_card_told) : orion_text_from_c(""); }
+const char *gpu_told(i64 closely) {
+    if (closely > 1) page_card_split();
+    static char all[1 << 15];
+    if (!closely) return orion_text_from_c("");
+    all[page_card_told(all, (int)sizeof all - 1)] = 0;
+    return orion_text_from_c(all);
+}
 i64 gpu_begin(i64 w, i64 h) { target = 0; gone_forget(); page_card_begin((int)w, (int)h); return 0; }
 i64 gpu_show(void) { page_card_show(); return 0; }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }

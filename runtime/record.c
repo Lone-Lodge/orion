@@ -42,7 +42,7 @@ static unsigned long long recorded_from;
 
 /* Names are few, so each is kept once and has a number. */
 #define NAMES 2048
-static char *record_names[NAMES];
+static char *record_names[NAMES], *record_places[NAMES]; /* and where what is measured by that name is written */
 static int record_name_count = 1;
 #define NAME_CELLS 256
 static ORION_TLS struct { const char *text; int name; } name_cells[NAME_CELLS];
@@ -90,7 +90,14 @@ static void happens(int kind, int name, double value) {
 #endif
 }
 
-long long orion_measure_in(const char *name) { if (recording) happens(HAPPENED_IN, name_number(name), 0); return 0; }
+static char *copy_of(const char *text);
+long long orion_measure_in(const char *name, const char *place) {
+    if (!recording) return 0;
+    int it = name_number(name);
+    if (!record_places[it] && place) record_places[it] = copy_of(place);
+    happens(HAPPENED_IN, it, 0);
+    return 0;
+}
 long long orion_measure_out(void) { if (recording) happens(HAPPENED_OUT, 0, 0); return 0; }
 long long rec_number(const char *name, double value) { if (recording) happens(HAPPENED_NUMBER, name_number(name), value); return 0; }
 /* ---- Memory that only grows ----
@@ -694,6 +701,25 @@ static char *text_answer(const char *text) {
     memcpy(out, text, n);
     return out;
 }
+const char *rec_place(const char *name) {
+    const char *at = record_places[name_number(name)];
+    return text_answer(at ? at : "");
+}
+/* What is worst in the program, which a page is asked for. Whoever hears it in the program (orbs/blame) takes `worst_wanted` in each
+ * picture and tells what it found; where nobody has ever done that, nobody will. */
+static int volatile worst_wanted, worst_heard;
+static char *worst_told;
+long long rec_worst_wanted(void) {
+    long long is = worst_wanted;
+    worst_wanted = 0;
+    worst_heard = 1;
+    return is;
+}
+long long rec_worst_tell(const char *says) {
+    free(worst_told);
+    worst_told = copy_of(says);
+    return 0;
+}
 const char *rec_text(void) { return text_answer(record_text()); }
 /* 1 when it is written. Beside it lies the same as text. */
 long long rec_save(const char *path) {
@@ -708,6 +734,14 @@ long long rec_save(const char *path) {
 #ifdef __wasm__
 /* For the page round the program, which has no texts of ours. */
 void orion_page_record(int on) { rec_on(on); }
+/* 1 when somebody hears it, and then `orion_page_worst_told` is not empty after some seconds. */
+int orion_page_worst(void) {
+    free(worst_told);
+    worst_told = NULL;
+    worst_wanted = worst_heard;
+    return worst_heard;
+}
+const char *orion_page_worst_told(void) { return worst_told ? worst_told : ""; }
 const char *orion_page_recorded(void) { return record_text(); }
 static pile page_file;
 const char *orion_page_file(void) { record_file(&page_file); return page_file.all; }

@@ -1,0 +1,262 @@
+# blame - what is slow or wrong in a program that runs, the worst first, with the file and line where to mend it.
+#
+#   look_for_faults  faults_now  Faults  Finding  FaultKind
+#   faults_text  kind_said
+#   keep_flaws  flaws_kept, what `-- flaws` found in the pictures
+#   worst_turn, once a picture, for one who asks from outside: `orbit worst`, or the numbers of a page
+#
+# F12 shows it as Worst, and has it in every program by itself. See README.md.
+
+use gpu (LookTime, Speed, card_name, speed)
+use log (LogLine, Measured, log_is_recording, log_lines, log_measured, log_place, log_record)
+use math
+
+external define rec_worst_wanted() -> int
+external define rec_worst_tell(says: text)
+external define file_stamp(path: text) -> int
+external define mkdir_all(path: text) -> int
+
+# --- What is found ---
+
+# `fault_card` is a look or a work, `fault_program` a `measure` without what lies in it, `fault_flickers` what `-- flaws` last saw, and `fault_stop` a measure that is mostly quick.
+public type FaultKind: fault_said, fault_grows, fault_flickers, fault_card, fault_program, fault_stop, fault_warned
+
+# `much` is milliseconds of each picture, or of the worst one for `fault_stop`, MB a minute for `fault_grows`, and of 255 for `fault_flickers`. `place` is the file and line, "" where nobody knows.
+public type Finding: kind: FaultKind, name: text, much: f32, says: text, place: text
+
+# `card` and `program` are the milliseconds of a picture, 0 where they are not known, and `room` those there are for one.
+public type Faults: rate: number, card: f32, program: f32, room: f32, wide: number, high: number, found: list of Finding
+
+# What takes less, in milliseconds, is not told of.
+least_much = 0.05
+# A picture that goes on so many times longer than it does otherwise is seen as a stop.
+stops_at = 3
+# What `gpu` calls it when a picture is handed over: that is waiting for the card, and no work.
+card_told = "the card is told"
+
+# What is wrong now, for one who wants `rate` pictures a second. `grows` is how many MB a minute memory has only grown. It is known when it has been
+# called for some pictures, for the card tells only while somebody asks, and the program only while it is recorded.
+# no example: is of the whole program - proven by tests/screen/devtools.or
+public define faults_now(rate: number = 60, grows: f32 = 0, flaws: list of Finding = []) -> Faults:
+    look_for_faults(speed(true, each_look: true), log_measured(), log_lines(256), rate, grows, flaws)
+
+# The same of what somebody has measured.
+public define look_for_faults(s: Speed, measured: list of Measured, said: list of LogLine, rate: number, grows: f32, flaws: list of Finding = []) -> Faults:
+    example look_for_faults(quick, [], [], 50, 0).room is 20
+    room: f32 = 1000 / rate
+    own = by_itself(measured)
+    edit all = flaws
+    loop l in s.looks where l.took >= least_much:
+        many = if l.times < 1.5 then "" else ", {round(l.times)} times"
+        corners = if l.triangles < 1000 then "" else ", {round(l.triangles / 1000)} thousand triangles"
+        all = append(all, Finding{kind: fault_card, name: replace(l.name, "_", " "), much: l.took, says: "{part(many + corners, 2, length(many + corners))}", place: l.place})
+    # A card that says only what its passes take.
+    if length(s.looks) is 0: all = all + loop p in s.parts where p.took >= least_much: collect Finding{kind: fault_card, name: replace(p.name, "_", " "), much: p.took, says: "", place: ""}
+    edit program: f32 = 0
+    loop m in own where m.name is not card_told and m.name is not "devtools":
+        program += m.each
+        if m.each >= least_much: all = append(all, Finding{kind: fault_program, name: m.name, much: m.each, says: if m.times < 1.5 then "" else "{round(m.times)} times", place: short_place(log_place(m.name))})
+    # Of those that lie in each other the innermost is what stopped it.
+    loop i, m in measured where m.longest > room and m.longest > m.each * stops_at and m.name is not card_told and m.name is not "devtools":
+        if not stops_inside(measured, i, m.longest / 2): all = append(all, Finding{kind: fault_stop, name: m.name, much: m.longest, says: "otherwise {two(m.each)} ms", place: short_place(log_place(m.name))})
+    loop l in said where l.level is "error" or l.level is "warn":
+        all = append(all, Finding{kind: if l.level is "error" then fault_said else fault_warned, name: l.layer, much: 0, says: l.says, place: short_place(l.place)})
+    if grows > 0: all = append(all, Finding{kind: fault_grows, name: "memory", much: grows, says: "something is kept that is never let go of", place: ""})
+    told = if s.program > 0 then s.program else program
+    # The card and the program work at the same time, so what is won in the quicker of them is not seen.
+    slower = if s.card >= told then fault_card else fault_program
+    Faults{rate: s.rate, card: s.card, program: told, room: room, wide: s.width, high: s.height, found: sort_by(once_each(all), (a: Finding, b: Finding) -> truth: weight(a, slower, room) > weight(b, slower, room))}
+
+quick = Speed{rate: 60, program: 1, worst: 1, draws: 1, runs: 0, width: 640, height: 360, card: 1, orders: 0, handing: 0, parts: [], looks: []}
+
+define weight(f: Finding, slower: FaultKind, room: f32) -> f32:
+    choose f.kind:
+        fault_said then 100000
+        fault_grows then 50000
+        fault_flickers then 40000
+        fault_stop then min(20000, f.much * 0.5)
+        fault_warned then room * 0.05
+        _ then if f.kind is slower then f.much else f.much * 0.25
+
+# The same place found by the same name again is one, and the longest is kept.
+define once_each(all: list of Finding) -> list of Finding:
+    edit seen: table of number = {}
+    edit out: list of Finding = []
+    loop f in all:
+        key = "{f.kind} {f.name} {f.place} {if f.much > 0 then "" else f.says}"
+        if has(seen, key):
+            at = seen[key]
+            if f.kind is fault_stop: out[at].much = max(out[at].much, f.much)
+            else: out[at].much += f.much
+        else:
+            seen[key] = length(out)
+            out = append(out, f)
+    out
+
+# What each measure takes without those that lie in it.
+define by_itself(all: list of Measured) -> list of Measured:
+    loop i, m in all:
+        edit left = m.each
+        loop k in i + 1 until length(all):
+            if all[k].inside <= m.inside: break
+            if all[k].inside is m.inside + 1: left -= all[k].each
+        collect Measured{..m, each: max(0, left)}
+
+define stops_inside(all: list of Measured, i: number, least: number) -> truth:
+    loop k in i + 1 until length(all):
+        if all[k].inside <= all[i].inside: return false
+        if all[k].longest > least: return true
+    false
+
+# `orbs/wolf/lib.or:3` of a place, wherever it lies on this computer and without the column.
+define short_place(place: text) -> text:
+    parts = split(place, ":")
+    if length(parts) < 3: return place
+    file = replace(join(part(parts, 0, length(parts) - 2), ":"), "\\", "/")
+    from = max(last_place(file, "/orbs/"), last_place(file, "/kits/"))
+    "{if from < 0 then file else part(file, from + 1, length(file))}:{parts[length(parts) - 2]}"
+
+define last_place(all: text, one: text) -> number:
+    pieces = split(all, one)
+    if length(pieces) < 2 then -1 else length(all) - length(pieces[length(pieces) - 1]) - length(one)
+
+# --- As text ---
+
+most_lines = 30
+
+# For who reads it and not sees it: how it goes, and then a line for each thing, the worst first.
+public define faults_text(f: Faults, title: text, card: text) -> text:
+    example contains(faults_text(look_for_faults(quick, [], [], 60, 0), "Island", "a card"), "Island, a card, 640 x 360")
+    size = if f.wide > 0 then ", {f.wide} x {f.high}" else ""
+    rate = if f.rate > 0 then "{round(f.rate)} pictures a second. " else ""
+    known = if f.card > 0 then "the card {two(f.card)} ms" else "the card does not tell"
+    edit lines = ["{title}, {card}{size}", "{rate}Each picture: {known}, the program {two(f.program)} ms. There are {two(f.room)}."]
+    loop i, it in f.found where i < most_lines:
+        much = choose it.kind:
+            fault_said then "error"
+            fault_warned then "warning"
+            fault_grows then "{two(it.much)} MB/min"
+            fault_flickers then "{two(it.much)} of 255"
+            _ then "{two(it.much)} ms"
+        lines = append(lines, "{i + 1}. {much} | {kind_said(it.kind)} | {it.name}{if it.says is "" then "" else ", " + it.says}{if it.place is "" then "" else " | " + it.place}")
+    if length(f.found) > most_lines: lines = append(lines, "and {length(f.found) - most_lines} more that take less")
+    if length(f.found) is 0: lines = append(lines, "nothing is found")
+    join(lines, "\n")
+
+# What it is of, in a word or two.
+public define kind_said(kind: FaultKind) -> text:
+    example kind_said(fault_card) is "card"
+    choose kind:
+        fault_said then "said"
+        fault_warned then "said"
+        fault_grows then "memory"
+        fault_flickers then "picture"
+        fault_card then "card"
+        fault_program then "program"
+        fault_stop then "a stop"
+
+define two(v: number) -> text: "{round(v * 100) / 100}"
+
+# --- What flickers ---
+
+# `orbit run game.or -- flaws` goes through the pictures of a game one by one, which nobody can do while it is played. What it found is kept
+# in `folder` until the next time, and is among the faults of the game.
+# no example: writes a file - proven by test_what_flickers_is_kept_for_the_next_run
+public define keep_flaws(folder: text, title: text, found: list of Finding) uses files:
+    if folder is "": return
+    _ = mkdir_all(folder)
+    _ = write_file(flaws_path(folder, title), join(loop f in found: collect "{f.much}\t{f.name}\t{f.says}\t{f.place}\n", ""))
+
+# no example: reads a file - proven by test_what_flickers_is_kept_for_the_next_run
+public define flaws_kept(folder: text, title: text) -> list of Finding uses files:
+    path = flaws_path(folder, title)
+    if folder is "" or file_stamp(path) <= 0: return []
+    loop line in split(file_read(path), "\n") where length(split(line, "\t")) is 4:
+        words = split(line, "\t")
+        collect Finding{kind: fault_flickers, much: words[0] as number, name: words[1], says: words[2], place: words[3]}
+
+define flaws_path(folder: text, title: text) -> text: "{folder}/{file_named(title)}.flaws.txt"
+
+# --- For who asks from outside ---
+
+# `asked` is what the file held that `orbit worst` writes a number in. While it measures `left` is above 0.
+type WorstTurn: asked: text, looked: f32, measures: truth, went: f32, pictures: number, records: truth, for_file: truth
+
+look_each = 0.5
+measured_for = 4
+fewest_pictures = 24
+longest_wait = 40
+
+# Call it once a picture with the seconds since the last. Somebody has asked when `orbit worst` is run on this computer, or the page is asked for `worst`: then it
+# measures for some seconds, and answers there with `faults_text`.
+# no example: is of the whole program - proven by tools/sends_test.sh
+public define worst_turn(title: text, folder: text, step: f32, grows: f32) uses files:
+    edit w: WorstTurn = slot_get("blame:turn", WorstTurn{asked: "?", looked: 0, measures: false, went: 0, pictures: 0, records: false, for_file: false})
+    if w.measures: measure_on(edit w, title, folder, step, grows)
+    else:
+        w.looked += step
+        if rec_worst_wanted() is 1: begin(edit w, false)
+        else if folder is not "" and w.looked > look_each or w.asked is "?":
+            w.looked = 0
+            now = if folder is "" or file_stamp("{folder}/worst.ask") <= 0 then "" else file_read("{folder}/worst.ask")
+            is_new = w.asked is not "?" and now is not w.asked
+            w.asked = now
+            if is_new: begin(edit w, true)
+    slot_set("blame:turn", w)
+
+define begin(edit w: WorstTurn, for_file: truth):
+    w.measures = true
+    w.for_file = for_file
+    w.went = 0
+    w.pictures = 0
+    w.records = not log_is_recording()
+    if w.records: log_record(true)
+
+define measure_on(edit w: WorstTurn, title: text, folder: text, step: f32, grows: f32) uses files:
+    w.went += step
+    w.pictures += 1
+    if w.went < longest_wait and (w.went < measured_for or w.pictures < fewest_pictures):
+        _ = speed(true, each_look: true)
+        return
+    said = faults_text(faults_now(grows: grows, flaws: flaws_kept(folder, title)), title, card_name())
+    if w.records: log_record(false)
+    w.measures = false
+    if not w.for_file: rec_worst_tell(said)
+    else:
+        _ = mkdir_all(folder)
+        _ = write_file("{folder}/{file_named(title)}.worst.txt", "{w.asked}\n{said}\n")
+
+define file_named(title: text) -> text:
+    edit name = title
+    loop sign in ["/", "\\", ":", "\"", "?", "*", "<", ">", "|"]: name = replace(name, sign, "-")
+    name
+
+# --- Tests ---
+
+define test_the_worst_comes_first_and_says_where():
+    looks = [LookTime{name: "paint_land 640x360", place: "orbs/climate/lib.or:115", took: 9, times: 2, triangles: 42000}, LookTime{name: "dust", place: "", took: 0.01, times: 1, triangles: 0}, LookTime{name: "paint_crown 640x360", place: "", took: 11, times: 1, triangles: 0}]
+    m = Measured{name: "step", inside: 0, each: 5, longest: 6, times: 1}
+    measured = [m, Measured{..m, name: "find paths", inside: 1, each: 4, longest: 40}, Measured{..m, name: card_told, each: 9}]
+    said = [LogLine{level: "error", layer: "wolf", says: "No way home", place: "/x/orbs/wolf/lib.or:3:4"}, LogLine{level: "info", layer: "wolf", says: "Home", place: ""}]
+    f = look_for_faults(Speed{..quick, card: 21, program: 5, looks: looks}, measured, said, 60, 0)
+    require (loop it in f.found: collect "{kind_said(it.kind)} {it.name} {it.much}") is ["said wolf 0", "a stop find paths 40", "card paint crown 640x360 11", "card paint land 640x360 9", "program find paths 4", "program step 1"]
+    text_of_it = faults_text(f, "Island", "a card")
+    require contains(text_of_it, "1. error | said | wolf, No way home | orbs/wolf/lib.or:3")
+    require contains(text_of_it, "9 ms | card | paint land 640x360, 2 times, 42 thousand triangles | orbs/climate/lib.or:115")
+
+define test_what_flickers_is_kept_for_the_next_run():
+    f = Finding{kind: fault_flickers, name: "flicker", much: 14.5, says: "when it turns, from shadows", place: "orbs/render/lib.or:537"}
+    keep_flaws("build/blame_test", "By: hand", [f])
+    kept = flaws_kept("build/blame_test", "By: hand")
+    require kept is [f] and flaws_kept("build/blame_test", "Other") is []
+    seen = look_for_faults(quick, [], [], 60, 0, kept)
+    require contains(faults_text(seen, "By hand", ""), "1. 14.5 of 255 | picture | flicker, when it turns, from shadows | orbs/render/lib.or:537")
+
+define test_what_the_slower_does_comes_before_what_the_quicker_does():
+    m = Measured{name: "step", inside: 0, each: 20, longest: 21, times: 1}
+    f = look_for_faults(Speed{..quick, card: 12, program: 20, looks: [LookTime{name: "paint", place: "", took: 12, times: 1, triangles: 0}]}, [m], [], 60, 2)
+    require (loop it in f.found: collect it.name) is ["memory", "step", "paint"]
+
+define test_a_place_is_said_without_the_folders_of_this_computer():
+    require short_place("/home/bo/orion/orbs/wolf/lib.or:3:4") is "orbs/wolf/lib.or:3"
+    require short_place("") is ""
