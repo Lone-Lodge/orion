@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
+  components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
+  (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
   the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
 - **Land glides after the hand** - ground that is raised, dug or undone moves in every picture (`vista`) instead of taking a
