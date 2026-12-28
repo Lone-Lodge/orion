@@ -72,7 +72,7 @@ $name"*) return 0 ;; esac; done
             screen_test)
                 export SCREENS=""
                 about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue; slices="${slices/ screen_test/}"; } ;;
-            value_check|count_test|speed_test|flaws_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
+            value_check|count_test|speed_test|play_test|flaws_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
             docs_check|orb_shapes) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
@@ -116,7 +116,8 @@ weight() {
         reached:*) echo $((10 + $(echo $REACHED | wc -w) / 3)) ;;
         example_check|orb_test) [ -n "$touched" ] && echo 40 || echo 250 ;;
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
-        speed_test) echo 120 ;; test) echo 100 ;;
+        speed_test) echo 250 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
+        play_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 1 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
         screen_test) echo 60 ;;
         screen_test:*) [ "$(uname -s)" = Linux ] && echo 280 || echo 70 ;;
@@ -171,7 +172,7 @@ fail=0
 rest=""
 for gate in $picked; do
     case "$gate" in
-        test|wasm_conformance*|reached*|orb_test|screen_test*|value_check|count_test|example_check|speed_test) run_gate "$gate" || fail=1 ;;
+        test|wasm_conformance*|reached*|orb_test|screen_test*|value_check|count_test|example_check|speed_test|play_test|fuzz_test) run_gate "$gate" || fail=1 ;;
         *) rest="$rest $gate" ;;
     esac
 done

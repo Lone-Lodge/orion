@@ -28,6 +28,11 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
 - **What comes near something is joined to it**, with both its ends: a wall to a wall or into a house, a road to a road, a
   house against a house. How near is near depends on how far off one looks, and a finger is given more room than a mouse.
   [`joins`](../joins) has how it is done.
+- **What a press would give is known before the press**: `h.offers` is all that is made with it, so that a window sits in the wall while
+  the hand moves over it. Build it, but give `Around` what is built without it. A pen that `ends`, as a house, has `offered_line(h)`, for a
+  sign of what comes, and `hand_lines` draws where it would stand. R turns it, Shift and R the other way. A press on one that is there
+  gives another of the same kind (`varied`).
+- **With Ctrl nothing takes hold of anything.**
 - **What a hand meets is what was there before it came.** A hill does not lift the hand that lifts it, and what is rubbed
   out does not open the way to what is behind it.
 - **`left` is what nobody took hold of**, for the camera.
@@ -38,7 +43,8 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
 |---|---|
 | `draws` | a line from one end to the other |
 | `goes_round` | the same, closed: a lake, a wood |
-| `strokes` | over the ground, as often as one likes: lift, lower, even. It has no grips afterwards |
+| `heaves` | a rise in the land, a mound or a mountain by how long the line is. On one that is there the hand takes hold of the slope: up and down for how high, also under the ground, and to the sides for how gentle. With Ctrl a new one is drawn over it |
+| `strokes` | over the ground, as often as one likes. It has no grips afterwards |
 | `sets` | one thing where the hand lets go: a door, a lamp |
 | `dots` | one wherever it passes: windows |
 | `bites` | takes away what it passes, and leaves a ruin |
@@ -63,5 +69,5 @@ every machine, so this is all there is to save, and somebody else, or an AI, can
 |---|---|
 | the hand | `new_hand` `hand_turn` `hand_does` |
 | what is made | `work_with` `worked` `without` `doubled` `turned_by` `raised` `dressed` `like_first` |
-| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` `hand_lines` `over_chalk` `high_chalk` `out_sign` `near_enough` `reached` |
+| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` `hand_lines` `over_chalk` `high_chalk` `link_chalk` `out_sign` `near_enough` `reached` `pulled_out` |
 | text | `work_text` `work_from` |

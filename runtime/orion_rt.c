@@ -920,6 +920,69 @@ static void orion_dbg_pause(const char *where) {
     orion_step_depth = orion_call_depth;
 }
 
+/* ---- which lines have run ----------------------------------------------
+ * With ORION_COVERS=<file> set, the compiler puts covers_ran("file:line:col")
+ * at every place, and the program adds each place that is not there yet to
+ * <file>. Many programs do so at a time and one after another, so what is
+ * there already is known by a mark in <file>.marks, at the place's hash: a
+ * sparse file, one byte a mark. The byte says a little more of the hash, so
+ * that two places are not taken for one. tools/covers.or reads <file>. */
+#define ORION_MARKS (1u << 26)
+#define ORION_RAN_N (1u << 17)
+long long covers_wanted(void) {
+    const char *p = getenv("ORION_COVERS");
+    return p && p[0];
+}
+#ifdef __wasm__
+long long covers_ran(const char *place) { (void)place; return 0; }
+#else
+static const char *volatile orion_ran_here[ORION_RAN_N]; /* asked by address: the text is a constant */
+long long covers_ran(const char *place) {
+    static FILE *marks = NULL, *said = NULL;
+    static volatile int state = 0; /* 0 not opened, 1 open, 2 nobody asks */
+    static volatile int held = 0;
+    if (state == 2) return 0;
+    size_t at = (((size_t)place) * 0x9E3779B97F4A7C15ull) >> 47;
+    for (size_t i = 0; i < 64; i++) {
+        const char *there = orion_ran_here[(at + i) % ORION_RAN_N];
+        if (there == place) return 0;
+        if (!there) break;
+    }
+    while (__sync_lock_test_and_set(&held, 1)) {}
+    if (state == 0) {
+        const char *path = getenv("ORION_COVERS");
+        char name[1024];
+        state = 2;
+        if (path && path[0] && snprintf(name, sizeof name, "%s.marks", path) < (int)sizeof name) {
+            FILE *made = fopen(name, "ab");
+            if (made) fclose(made);
+            marks = fopen(name, "r+b");
+            said = fopen(path, "ab");
+            if (marks && said) { state = 1; setvbuf(marks, NULL, _IONBF, 0); setvbuf(said, NULL, _IOLBF, 4096); }
+        }
+    }
+    if (state == 1) {
+        unsigned long long h = 14695981039346656037ull;
+        for (const char *c = place; *c; c++) h = (h ^ (unsigned char)*c) * 1099511628211ull;
+        int mark = (int)(h >> 56) | 1;
+        long where = (long)((h >> 8) % ORION_MARKS);
+        int was = fseek(marks, where, SEEK_SET) ? EOF : fgetc(marks);
+        if (was != mark) {
+            fseek(marks, where, SEEK_SET);
+            fputc(mark, marks);
+            fprintf(said, "%s\n", place);
+            fflush(said);
+        }
+        for (size_t i = 0; i < 64; i++) {
+            size_t k = (at + i) % ORION_RAN_N;
+            if (!orion_ran_here[k]) { orion_ran_here[k] = place; break; }
+        }
+    }
+    __sync_lock_release(&held);
+    return 0;
+}
+#endif
+
 static const char *orion_last_line = NULL; /* senaste satsen - trapparnas plats */
 
 long long orion_line(const char *where) {
@@ -2322,7 +2385,14 @@ long long file_stamp(const char *path) {
 
 /* --- The door into a running program, for orbs/bridge ---
  * Shut here. live.c opens it, and is linked only while a program is being worked on. */
+long long __orion_monotonic_ms(void);
 __attribute__((weak)) long long live_on(void) { return 0; }
+/* How much is kept on the graphics card, where there is one: runtime/gpu_*. */
+#ifdef __wasm__
+long long gpu_kept(void);
+#else
+__attribute__((weak)) long long gpu_kept(void) { return 0; }
+#endif
 __attribute__((weak)) const char *live_follow(void) { return orion_text_from_c(""); }
 __attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
 __attribute__((weak)) long long live_shut(void) { return 0; }
@@ -4501,7 +4571,7 @@ static FILE *orion_files[ORION_MAX_FILES];
 
 /* mode: 0 read, 1 write (truncate), 2 append. */
 long long file_open(const char *path, long long mode) {
-    if (!path) return -1;
+    if (!path || !path[0]) return -1;
     const char *m = (mode == 1) ? "wb" : (mode == 2) ? "ab" : "rb";
     FILE *f = mode == 1 || mode == 2 ? fopen(path, m) : file_to_read(path);
     if (!f) return -1;
