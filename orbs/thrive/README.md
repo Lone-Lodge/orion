@@ -39,6 +39,8 @@ define far_off(all: list of Dab) -> f32:
   hand and what comes by itself are drawn by the same lines of a game: a mark, a tuft, a stone.
 - **Rock sticks out where it is steep.** `stone_taste` likes only ground that is too steep for earth, and `stones_of` makes
   the places into beds of rock, half in the bank. Pull a hill steeper, and it becomes a cliff.
+- **A brush of flowers** is `blooms_of(dabs, seed, damp)`: some round each dab, in drifts of one colour, taller and of other
+  kinds by water, and thicker each time it goes over the same place.
 - **It is the same each time**, and the same whatever the corners are. So go through a few metres in each step, and only
   those where something has changed: nothing else moves.
 - For ivy hand `thrives` on: `grow_vine(ivy(), root, up, 1, look, likes)` in [`vine`](../vine).
@@ -47,7 +49,7 @@ define far_off(all: list of Dab) -> f32:
 |---|---|
 | what a place is like | `Nook` `nook_at` `usual_suns` |
 | what likes it | `Taste` `thrives` `moss_taste` `ivy_taste` `sun_taste` `stone_taste` |
-| what comes there | `come_up` `stones_of` |
+| what comes there | `come_up` `stones_of` `blooms_of` |
 
 ## What it costs
 
