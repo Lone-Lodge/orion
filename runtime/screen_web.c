@@ -88,6 +88,11 @@ const char *wnd_says(void) { return orion_text_from_c("this page has no canvas t
 i64 wnd_title(const char *title) { page_window_title(title, text_bytes(title)); return 0; }
 i64 wnd_keep_mouse(i64 on) { page_window_keep_mouse(on != 0); return 0; }
 i64 wnd_fill(i64 on) { page_window_fill(on != 0); return 0; }
+/* The browser has the frame. */
+i64 wnd_own_top(i64 high) { (void)high; return 0; }
+i64 wnd_top_button(i64 x, i64 y, i64 wide, i64 high, i64 maximises) { (void)x, (void)y, (void)wide, (void)high, (void)maximises; return 0; }
+i64 wnd_does(i64 what) { (void)what; return 0; }
+i64 wnd_is_maximised(void) { return 0; }
 i64 wnd_width(void) { return page_window_width(); }
 i64 wnd_height(void) { return page_window_height(); }
 double wnd_scale(void) { return page_window_scale(); }
