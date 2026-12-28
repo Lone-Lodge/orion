@@ -799,6 +799,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **One fraction in a literal makes the rest fractions** also as rows, `[[1, 0], [0, 1.5]]` where `list of list of f32` is
+  asked for, and when the fraction is an `f32` that comes after a whole number, `[0, x]` and `{"a": 0, "b": x}`.
 - **`xs[add(edit xs)]`** works out the place first and then reads the list as it has become; it read the old one and stopped.
 - **`Stack<text>{}`** says what an empty one of a type of one's own holds, as `Stack{} as Stack<text>` does.
 - **A table may be written with whole numbers as keys** - `{1: "x"}`; and `t[1]` of a table written `{"1": "x"}` is no

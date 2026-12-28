@@ -5031,6 +5031,34 @@ define ast_str_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr = ir_fn_push(fn_value, ir_const_str(text))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
+type Even: function: IRFn, ids: list of number
+
+# The values of one literal with their numbers made alike: one fraction among numbers makes them all fractions, and so
+# it does with rows of them, `[[1, 0], [0, 1.5]]`.
+define values_even(fn_value: IRFn, ids: list of number, node: table) -> Even:
+    edit wants = ""
+    loop id in ids:
+        one = get_value_type(fn_value, id)
+        if one is "f64" or wants is "" and (contains(one, "f64") or contains(one, "f32")): wants = one
+    if wants is "": return Even{function: fn_value, ids: ids}
+    edit current_fn = fn_value
+    if is_real_ir(wants):
+        loop id in ids:
+            if not is_number_ir(get_value_type(fn_value, id)) or get_value_type(fn_value, id) is "truth": return Even{function: fn_value, ids: ids}
+    edit out = part(ids, 0, 0)
+    loop id in ids:
+        edit made = id
+        if is_real_ir(wants) and get_value_type(current_fn, id) is not wants:
+            pr = as_real(current_fn, id, wants)
+            current_fn = pr.function
+            made = pr.id
+        else if not is_real_ir(wants) and wants_reals(current_fn, id, wants):
+            pr = list_as_real(current_fn, id, wants, node)
+            current_fn = pr.function
+            made = pr.id
+        out = append(out, made)
+    Even{function: current_fn, ids: out}
+
 define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     items = get_list(node, "items")
     n_items = length(items)
@@ -5057,6 +5085,9 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
             # One `number` among them, and they all are.
             first_elem_class = "f64"
             item_r = coerce_to_elem(item_pre, "f64", item_node)
+        else if is_whole_ir(first_elem_class) and get(items[0], "kind") is not "Cast" and is_real_ir(get_value_type(item_pre.function, item_pre.id)):
+            # `[0, x]` with a fraction in `x`: what came before it is made so below.
+            first_elem_class = get_value_type(item_pre.function, item_pre.id)
         else:
             # `[b, 70000]` holds numbers although `b` is a `u8`; `[1 as u8, n]` says `u8`.
             if get(items[0], "kind") is not "Cast": first_elem_class = wider_whole(first_elem_class, get_value_type(item_pre.function, item_pre.id), item_node)
@@ -5078,6 +5109,9 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
             grown = if first_elem_class is "i64" then as_wide(current_fn, item_ids[0]) else otir_mask_to(current_fn, item_ids[0], first_elem_class)
             current_fn = grown.function
             item_ids[0] = grown.id
+        even = values_even(current_fn, item_ids, node)
+        current_fn = even.function
+        item_ids = even.ids
         first_id = item_ids[0]
         elem_type = get_value_type(current_fn, first_id)
         edit told = "_"
@@ -6104,6 +6138,10 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
     # its pointer - `get(m, 7)` on `{}` answered 140695995932688.
     # `dyn` is the word for "not knowable", and `table of T` is how you say it.
     edit map_val_type = "dyn"
+    if n_pairs > 1:
+        even = values_even(current_fn, loop i in 0 until n_pairs: collect pair_ids[i * 2 + 1], node)
+        current_fn = even.function
+        loop i, id in even.ids: pair_ids[i * 2 + 1] = id
     if n_pairs > 0:
         map_val_type = get_value_type(current_fn, pair_ids[1])
         loop mixed_i in 1 until n_pairs:
