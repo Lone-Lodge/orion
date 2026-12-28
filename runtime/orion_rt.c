@@ -333,7 +333,7 @@ long long table_noted(void *t, const char *key) {
  * of another kind stops instead of answering with somebody else's bits. No
  * slot is ever removed, so an entry's position is its identity. The emitter
  * passes the same numbers to orion_slot_put. */
-enum { SLOT_WHOLE, SLOT_REAL, SLOT_POINTER };
+enum { SLOT_WHOLE, SLOT_REAL, SLOT_POINTER, SLOT_GONE };
 typedef struct { void *table; unsigned char *kinds; long long cap; } slot_store;
 static unsigned char *program_kinds = NULL;
 static long long program_kinds_cap = 0;
@@ -348,6 +348,43 @@ static ORION_TLS slot_store slots_aside;
 #define slot_kinds_cap (*(aside_here ? &slots_aside.cap : &program_kinds_cap))
 #endif
 
+/* A compiler that stays and compiles again what was changed (`orion --stay`) says who writes,
+ * a number that is not 0, and can let go of what somebody wrote first. Nobody else pays more
+ * than a look at `slot_makers`. */
+static int *slot_makers = NULL;
+static long long slot_makers_cap = 0;
+static int slot_maker = 0;
+/* What each made, by where it lies. One that was let go of and made by another is in both. */
+typedef struct { int *at; int n, cap; } slot_list;
+static slot_list *slot_lists = NULL;
+static int slot_lists_cap = 0;
+
+static void slot_made(long long at) {
+    if (at >= slot_makers_cap) {
+        long long was = slot_makers_cap;
+        slot_makers_cap = at * 2 + 1024;
+        slot_makers = (int *)realloc(slot_makers, (size_t)slot_makers_cap * sizeof *slot_makers);
+        if (!slot_makers) heap_out_of_memory();
+        memset(slot_makers + was, 0, (size_t)(slot_makers_cap - was) * sizeof *slot_makers);
+    }
+    if (slot_makers[at] == slot_maker) return;
+    slot_makers[at] = slot_maker;
+    if (slot_maker >= slot_lists_cap) {
+        int was = slot_lists_cap;
+        slot_lists_cap = slot_maker * 2 + 64;
+        slot_lists = (slot_list *)realloc(slot_lists, (size_t)slot_lists_cap * sizeof *slot_lists);
+        if (!slot_lists) heap_out_of_memory();
+        memset(slot_lists + was, 0, (size_t)(slot_lists_cap - was) * sizeof *slot_lists);
+    }
+    slot_list *list = &slot_lists[slot_maker];
+    if (list->n == list->cap) {
+        list->cap = list->cap * 2 + 8;
+        list->at = (int *)realloc(list->at, (size_t)list->cap * sizeof *list->at);
+        if (!list->at) heap_out_of_memory();
+    }
+    list->at[list->n++] = (int)at;
+}
+
 static long long *slot_word(long long at) {
     return (long long *)(uintptr_t)*(long long *)orion_slots + at * 2 + 1;
 }
@@ -360,6 +397,7 @@ static long long slot_write(const char *key, long long word, long long kind, int
     long long was = 0, at = orion_table_find(orion_slots, key);
     if (at >= 0) {
         if (slot_kinds[at] & SLOT_HELD) was = *slot_word(at);
+        if (slot_makers && slot_kinds[at] == SLOT_GONE) slot_made(at);
     } else {
         at = ((long long *)orion_slots)[2];
         if (at == slot_kinds_cap) {
@@ -368,6 +406,7 @@ static long long slot_write(const char *key, long long word, long long kind, int
             if (!slot_kinds) heap_out_of_memory();
         }
         orion_table_set(orion_slots, key, 0);
+        if (slot_makers) slot_made(at);
     }
     *slot_word(at) = word;
     slot_kinds[at] = (unsigned char)(kind | (held ? SLOT_HELD : 0));
@@ -400,6 +439,7 @@ typedef struct { long long at, word, kind; } slot_seen;
 static slot_seen slot_find(const char *key) {
     slot_seen seen = {-1, 0, SLOT_WHOLE};
     if (orion_slots) seen.at = orion_table_find(orion_slots, key);
+    if (seen.at >= 0 && slot_kinds[seen.at] == SLOT_GONE) seen.at = -1;
     if (seen.at >= 0) {
         seen.word = *slot_word(seen.at);
         seen.kind = slot_kinds[seen.at] & (SLOT_HELD - 1);
@@ -415,6 +455,58 @@ static slot_seen slot_read(const char *key) {
 }
 
 long long orion_slot_holds(const char *key) { return slot_read(key).at >= 0; }
+
+/* From now on `who` writes. Answers who did. */
+long long slots_written_by(long long who) {
+    long long was = slot_maker;
+    if (!slot_makers) slot_made(orion_slots ? ((long long *)orion_slots)[2] : 0);
+    slot_maker = (int)who;
+    return was;
+}
+
+static void slot_let_go(long long at) {
+    if (slot_kinds[at] & SLOT_HELD) orion_drop(*slot_word(at));
+    *slot_word(at) = 0;
+    slot_kinds[at] = SLOT_GONE;
+}
+
+long long slot_forgotten(const char *key) {
+    slot_seen seen = slot_find(key);
+    if (seen.at >= 0) slot_let_go(seen.at);
+    return seen.at >= 0;
+}
+
+static const char *slot_key(long long at) { return (const char *)(uintptr_t)*(slot_word(at) - 1); }
+
+/* Every slot that `who` was the first to write and that has `part` in its name; how many. */
+long long slots_let_go_of(long long who, const char *part) {
+    long long gone = 0;
+    for (int i = 0; who > 0 && who < slot_lists_cap && i < slot_lists[who].n; i++) {
+        int at = slot_lists[who].at[i];
+        if (slot_makers[at] != who || slot_kinds[at] == SLOT_GONE || !strstr(slot_key(at), part)) continue;
+        slot_let_go(at);
+        gone++;
+    }
+    return gone;
+}
+
+/* Their names, each on a line. */
+const char *slots_first_by(long long who) {
+    long long size = 0;
+    for (int turn = 0;; turn++) {
+        char *out = turn ? orion_text_alloc(size) : NULL;
+        long long to = 0;
+        for (int i = 0; who > 0 && who < slot_lists_cap && i < slot_lists[who].n; i++) {
+            int at = slot_lists[who].at[i];
+            if (slot_makers[at] != who || slot_kinds[at] == SLOT_GONE) continue;
+            size_t length = strlen(slot_key(at));
+            if (out) { memcpy(out + to, slot_key(at), length); out[to + (long long)length] = '\n'; }
+            to += (long long)length + 1;
+        }
+        size = to;
+        if (out) return out;
+    }
+}
 
 long long orion_trail_note_trap(void);
 
