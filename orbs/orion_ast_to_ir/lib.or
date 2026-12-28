@@ -243,20 +243,40 @@ define enum_first_variant(scope: Scope, enum_name: text) -> text:
 # A match-arm payload slot is normally just a binding name (`Some(x)`). A
 # NESTED sub-pattern (`Some(Ok(x))`) is encoded by the parser as
 # "@Variant:n1,n2", so `bindings` stays a flat [text] like every other arm
-# spec here. These three read that encoding back.
-define is_nested_binding(enc: text) -> truth:
-    b = bytes_of(enc)
-    edit nested = false
-    if length(b) > 0:
-        if b[0] is 64:  # '@'
-            nested = true
-    nested
+# spec here; a pattern among those stands in parentheses, "@Ok:(@Two:a,b),c".
+# These read that encoding back.
+define is_nested_binding(enc: text) -> truth: starts_with(enc, "@")
 
 define nested_binding_variant(enc: text) -> text:
     split_bytes(text_after(enc, 1), 58)[0]
 
 define nested_binding_names(enc: text) -> [text]:
-    split_csv(text_after(enc, bytes_count(nested_binding_variant(enc)) + 2))
+    inner = bytes_of(text_after(enc, bytes_count(nested_binding_variant(enc)) + 2))
+    edit names = part([""], 0, 0)
+    edit depth = 0
+    edit from = 0
+    if bytes_count(inner) is 0: return names
+    loop i in 0 to bytes_count(inner):
+        b = if i < bytes_count(inner) then byte_at(inner, i) else 44
+        if b is 40: depth += 1
+        if b is 41: depth = depth - 1
+        if b is 44 and depth is 0:
+            is_within = byte_at(inner, from) is 40
+            names = append(names, text_of(if is_within then bytes_part(inner, from + 1, i - 1) else bytes_part(inner, from, i)))
+            from = i + 1
+    names
+
+# Every name such a pattern gives a value.
+define nested_names(enc: text) -> [text]:
+    if not is_nested_binding(enc): return [enc]
+    edit names = part([""], 0, 0)
+    loop one in nested_binding_names(enc): names = names + nested_names(one)
+    names
+
+define names_bound(bound: [text]) -> [text]:
+    edit names = part([""], 0, 0)
+    loop one in bound: names = names + nested_names(one)
+    names
 
 # Split a comma csv into parts (payload type lists are tiny).
 define split_csv(csv: text) -> [text]:
@@ -393,7 +413,7 @@ other_words = {
     "reduce": "combine", "sort": "sorted", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
 
 # Words that take a text, and what does the same to a list.
-words_for_lists = {"reverse": "reversed", "index_of": "find", "contains": "includes"}
+words_for_lists = {"add": "xs = append(xs, v)", "reverse": "reversed", "index_of": "find", "contains": "includes"}
 
 # Same as scope_lookup_fn_ret but emits a source-located error if the function
 # isn't registered. The `node` arg is the Call AST node with optional line/col.
@@ -3453,7 +3473,7 @@ define apart_arms(arms: [table], hidden: [text]) -> [table]:
         if has(arm, "bindings"):
             loop one in get_text_list(arm, "bindings"):
                 if is_nested_binding(one):
-                    loop inner in nested_binding_names(one): within = append(within, inner)
+                    loop inner in nested_names(one): within = append(within, inner)
                 else:
                     within = append(within, one)
         edit made = set(arm, "body", apart_in(get_map(arm, "body"), within))
@@ -5011,6 +5031,34 @@ define ast_str_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr = ir_fn_push(fn_value, ir_const_str(text))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
+type Even: function: IRFn, ids: list of number
+
+# The values of one literal with their numbers made alike: one fraction among numbers makes them all fractions, and so
+# it does with rows of them, `[[1, 0], [0, 1.5]]`.
+define values_even(fn_value: IRFn, ids: list of number, node: table) -> Even:
+    edit wants = ""
+    loop id in ids:
+        one = get_value_type(fn_value, id)
+        if one is "f64" or wants is "" and (contains(one, "f64") or contains(one, "f32")): wants = one
+    if wants is "": return Even{function: fn_value, ids: ids}
+    edit current_fn = fn_value
+    if is_real_ir(wants):
+        loop id in ids:
+            if not is_number_ir(get_value_type(fn_value, id)) or get_value_type(fn_value, id) is "truth": return Even{function: fn_value, ids: ids}
+    edit out = part(ids, 0, 0)
+    loop id in ids:
+        edit made = id
+        if is_real_ir(wants) and get_value_type(current_fn, id) is not wants:
+            pr = as_real(current_fn, id, wants)
+            current_fn = pr.function
+            made = pr.id
+        else if not is_real_ir(wants) and wants_reals(current_fn, id, wants):
+            pr = list_as_real(current_fn, id, wants, node)
+            current_fn = pr.function
+            made = pr.id
+        out = append(out, made)
+    Even{function: current_fn, ids: out}
+
 define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     items = get_list(node, "items")
     n_items = length(items)
@@ -5037,6 +5085,9 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
             # One `number` among them, and they all are.
             first_elem_class = "f64"
             item_r = coerce_to_elem(item_pre, "f64", item_node)
+        else if is_whole_ir(first_elem_class) and get(items[0], "kind") is not "Cast" and is_real_ir(get_value_type(item_pre.function, item_pre.id)):
+            # `[0, x]` with a fraction in `x`: what came before it is made so below.
+            first_elem_class = get_value_type(item_pre.function, item_pre.id)
         else:
             # `[b, 70000]` holds numbers although `b` is a `u8`; `[1 as u8, n]` says `u8`.
             if get(items[0], "kind") is not "Cast": first_elem_class = wider_whole(first_elem_class, get_value_type(item_pre.function, item_pre.id), item_node)
@@ -5058,6 +5109,9 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
             grown = if first_elem_class is "i64" then as_wide(current_fn, item_ids[0]) else otir_mask_to(current_fn, item_ids[0], first_elem_class)
             current_fn = grown.function
             item_ids[0] = grown.id
+        even = values_even(current_fn, item_ids, node)
+        current_fn = even.function
+        item_ids = even.ids
         first_id = item_ids[0]
         elem_type = get_value_type(current_fn, first_id)
         edit told = "_"
@@ -5100,17 +5154,21 @@ define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, arm: table, enc: text
     inner_enum = declared_name(inner_type)
     sub_variant = variant_said(scope, inner_enum, nested_binding_variant(enc))
     sub_names = nested_binding_names(enc)
-    v_idx = scope_lookup_enum_variant(scope, inner_enum, sub_variant)
+    v_idx = if inner_type is "truth" then (if sub_variant is "true" then 1 else 0) else scope_lookup_enum_variant(scope, inner_enum, sub_variant)
     if v_idx < 0:
         compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - nested pattern `{sub_variant}(…)` - `{sub_variant}` is not a variant of `{friendly_type(inner_type)}`")
     sub_want = variant_payload_count(scope, inner_enum, sub_variant)
     if length(sub_names) is not sub_want:
         compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - nested pattern `{sub_variant}` binds {length(sub_names)} value(s) but the variant carries {sub_want}")
-    pr_tag = ir_fn_push(current_fn, ir_field_load(inner_id, 0, "i64"))
-    current_fn = pr_tag.function
+    # Where no variant carries anything the slot is the number of the variant itself.
+    edit tag_id = inner_id
+    if inner_type is not "truth" and enum_has_payloads(scope, inner_enum):
+        pr_tag = ir_fn_push(current_fn, ir_field_load(inner_id, 0, "i64"))
+        current_fn = pr_tag.function
+        tag_id = pr_tag.id
     pr_pat = ir_fn_push(current_fn, ir_iconst(v_idx))
     current_fn = pr_pat.function
-    pr_eq = ir_fn_push(current_fn, ir_icmp_eq(pr_tag.id, pr_pat.id))
+    pr_eq = ir_fn_push(current_fn, ir_icmp_eq(tag_id, pr_pat.id))
     current_fn = pr_eq.function
     pr_br = ir_fn_push(current_fn, ir_br_if(pr_eq.id, cont_lbl, next_lbl))
     current_fn = pr_br.function
@@ -5122,83 +5180,84 @@ define otir_lower_nested_pat(fn_value: IRFn, scope: Scope, arm: table, enc: text
         st = if si < n_sub_types then sub_types[si] else "i64"
         pr_slot = ir_fn_push(current_fn, ir_field_load(inner_id, 1 + si, st))
         current_fn = pr_slot.function
-        current_scope = scope_bind(current_scope, sub_names[si], pr_slot.id)
+        if is_nested_binding(sub_names[si]):
+            deeper = otir_lower_nested_pat(current_fn, current_scope, arm, sub_names[si], pr_slot.id, st, next_lbl, "{cont_lbl}_{si}")
+            current_fn = deeper.function
+            current_scope = deeper.scope
+        else:
+            current_scope = scope_bind(current_scope, sub_names[si], pr_slot.id)
     ConvResult{function: current_fn, scope: current_scope, id: inner_id}
 
-# Does this arm carry a nested sub-pattern? Such an arm matches only PART of
-# its variant, so it counts toward coverage only together with its siblings.
-define arm_has_nested(arm: table) -> truth:
-    binds = if has(arm, "bindings") then get_list(arm, "bindings") else []
-    edit nested = false
-    loop bi in 0 until length(binds):
-        if is_nested_binding(binds[bi]):
-            nested = true
-    nested
+# The variants of a type as they are written, `true` and `false` for a truth. Empty for what has none.
+define cases_of(scope: Scope, of_type: text) -> [text]:
+    if of_type is "truth": return ["false", "true"]
+    split_csv(enum_variant_csv(scope, declared_name(of_type)))
 
-# The sub-variant an arm's single nested slot names (`Some(Ok(x))` -> "Ok").
-# An arm nesting in more than one slot is a conjunction, so it covers nothing
-# on its own - report "" and let it need a sibling or a wildcard.
-define otir_arm_nested_sub(arm: table) -> text:
-    binds = if has(arm, "bindings") then get_list(arm, "bindings") else []
-    edit sub = ""
-    edit count = 0
-    loop bi in 0 until length(binds):
-        if is_nested_binding(binds[bi]):
-            count = count + 1
-            sub = nested_binding_variant(binds[bi])
-    if count is 1 then sub else ""
+# A bare word in a slot is a name, but for a variant of the type that lies there: `op(plus)`.
+define slot_said(scope: Scope, bound: text, of_type: text) -> text:
+    if is_nested_binding(bound):
+        inner = declared_name(of_type)
+        variant = variant_said(scope, inner, nested_binding_variant(bound))
+        types = payload_types_in(scope, inner, variant, of_type)
+        edit subs = part([""], 0, 0)
+        loop i, one in nested_binding_names(bound):
+            said = slot_said(scope, one, if i < length(types) then types[i] else "i64")
+            subs = append(subs, if is_nested_binding(said) then "({said})" else said)
+        return "@{variant}:{join(subs, ",")}"
+    word = if of_type is "truth" then bound else variant_said(scope, declared_name(of_type), bound)
+    is_case = has(cases_of(scope, of_type), word) and (of_type is "truth" or variant_payload_count(scope, declared_name(of_type), word) is 0)
+    if is_case then "@{word}:" else bound
 
-define csv_has(csv: text, name: text) -> truth:
-    parts = split_csv(csv)
-    edit found = false
-    loop i in 0 until length(parts):
-        if parts[i] is name:
-            found = true
-    found
+define arms_said(scope: Scope, arms: [table], scrut_type: text) -> [table]:
+    edit out = part(arms, 0, 0)
+    loop arm in arms:
+        binds = if has(arm, "bindings") then get_text_list(arm, "bindings") else part([""], 0, 0)
+        of_enum = if get(arm, "pat_kind") is "ident" and length(binds) > 0 then arm_enum_of(scope, scrut_type, get(arm, "pattern")) else ""
+        types = if of_enum is "" then part([""], 0, 0) else payload_types_in(scope, of_enum, get(arm, "pattern"), scrut_type)
+        edit said = part([""], 0, 0)
+        loop i, one in binds: said = append(said, if i < length(types) then slot_said(scope, one, types[i]) else one)
+        loop one in said:
+            loop name in nested_names(one):
+                if name is "true" or name is "false":
+                    compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - `{name}` stands where no truth lies in this pattern")
+        out = append(out, if length(binds) > 0 then set(arm, "bindings", said) else arm)
+    out
 
-# Do these nested sub-variants together cover the payload enum of `variant`?
-# `Some(Ok(x))` + `Some(Bad(m))` covers `Some` because Ok|Bad IS all of Res.
-# Only a single-slot payload whose type is an enum can be covered this way.
-define otir_subs_cover(scope: Scope, en: text, variant: text, in_type: text, subs_seen: text) -> truth:
-    payloads = payload_types_in(scope, en, variant, in_type)
-    edit covers = false
-    if length(payloads) is 1:
-        inner_enum = declared_name(payloads[0])
-        inner_csv = enum_variant_csv(scope, inner_enum)
-        inner_names = split_csv(inner_csv)
-        edit subs = ""
-        loop said in split_csv(subs_seen):
-            subs = "{subs},{variant_said(scope, inner_enum, said)}"
-        if length(inner_names) > 0:
-            edit all_seen = true
-            loop ii in 0 until length(inner_names):
-                if not csv_has(subs, inner_names[ii]):
-                    all_seen = false
-            covers = all_seen
-    covers
+# Do these rows of patterns together take everything `types` can hold?
+define rows_take_all(scope: Scope, rows: [[text]], types: [text]) -> truth:
+    if length(rows) is 0: return false
+    if length(types) is 0: return true
+    edit asked = false
+    loop row in rows:
+        if is_nested_binding(row[0]): asked = true
+    rest = part(types, 1, length(types))
+    if not asked:
+        return rows_take_all(scope, loop row in rows: collect part(row, 1, length(row)), rest)
+    loop variant in cases_of(scope, types[0]):
+        inner = if types[0] is "truth" then part([""], 0, 0) else payload_types_in(scope, declared_name(types[0]), variant, types[0])
+        edit left = part(rows, 0, 0)
+        loop row in rows:
+            after = part(row, 1, length(row))
+            if not is_nested_binding(row[0]):
+                left = append(left, (loop _ in inner: collect "_") + after)
+            else if nested_binding_variant(row[0]) is variant and length(nested_binding_names(row[0])) is length(inner):
+                left = append(left, nested_binding_names(row[0]) + after)
+        if not rows_take_all(scope, left, inner + rest): return false
+    true
 
-# How many variants of `en` do these arms cover? A plain variant arm covers
-# its variant outright; nested arms cover theirs only together (see above).
+# How many variants of `en` do these arms cover, those with a pattern in them together?
 # Guarded arms cover nothing - their condition can fail at runtime.
 define otir_covered_variants(scope: Scope, arms: [table], en: text, in_type: text) -> number:
-    v_names = split_csv(enum_variant_csv(scope, en))
     edit covered = 0
-    loop vi in 0 until length(v_names):
-        vn = v_names[vi]
-        edit full = false
-        edit subs_seen = ""
-        loop ai in 0 until length(arms):
-            arm = arms[ai]
-            arm_hits = get(arm, "pat_kind") is "ident" and get(arm, "pattern") is vn and not has(arm, "guard")
-            if arm_hits and arm_has_nested(arm):
-                sub_here = otir_arm_nested_sub(arm)
-                subs_seen = "{subs_seen},{sub_here}"
-            if arm_hits and not arm_has_nested(arm):
-                full = true
-        if not full:
-            full = otir_subs_cover(scope, en, vn, in_type, subs_seen)
-        if full:
-            covered = covered + 1
+    loop variant in split_csv(enum_variant_csv(scope, en)):
+        types = payload_types_in(scope, en, variant, in_type)
+        edit rows: [[text]] = []
+        loop arm in arms:
+            if get(arm, "pat_kind") is "ident" and get(arm, "pattern") is variant and not has(arm, "guard"):
+                binds = if has(arm, "bindings") then get_text_list(arm, "bindings") else part([""], 0, 0)
+                # A wrong count is refused where the arm is read.
+                rows = append(rows, if length(binds) is length(types) then binds else (loop _ in types: collect "_"))
+        if rows_take_all(scope, rows, types): covered += 1
     covered
 
 # Numbers, texts, truths and pairs: is something left that no arm takes?
@@ -5214,15 +5273,34 @@ define refuse_what_is_left(scope: Scope, arms: [table], scrutinee: text, node: t
             if not has(arm, "asks_more"): rows = append(rows, set(arm, "places", places_of(arm)))
     at = "orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - "
     if is_tuple:
-        left = place_left(scope, rows, parse_data_spec(scope_lookup_data_spec(scope, strip_struct_prefix(scrutinee))), 0)
-        if left is not "":
-            compile_error("{at}no arm takes `({left})`; write one, or `_ then` for everything else")
+        parts = parse_data_spec(scope_lookup_data_spec(scope, strip_struct_prefix(scrutinee)))
+        if rows_take_all(scope, rows_said(scope, rows, parts), loop i in 0 until length(parts): collect field_type_at(parts, i)): return
+        found = place_left(scope, rows, parts, 0)
+        left = if found is "" then "_" else found
+        compile_error("{at}no arm takes `({left})`; write one, or `_ then` for everything else")
     else if is_truth:
         loop side in ["true", "false"]:
             if not any(arms, (a: table): get(a, "pattern") is side and not has(a, "guard")):
                 compile_error("{at}no arm takes `{side}`; write one, or `_ then` for everything else")
     else if not has(node, "unread") and not has(node, "unsaid"):
         compile_error("{at}no arm takes the other values of a `{friendly_type(scrutinee)}`; write `_ then` for them")
+
+# The rows as `rows_take_all` reads them. One that asks for more than a case takes nothing for certain.
+define rows_said(scope: Scope, rows: [table], parts: [text]) -> [[text]]:
+    edit out: [[text]] = []
+    loop row in rows:
+        edit said = part([""], 0, 0)
+        loop i, place in get_list(row, "places"):
+            of_type = if i < length(parts) then field_type_at(parts, i) else ""
+            one = arms_said(scope, spoken_arms(scope, [place]), of_type)[0]
+            kind = get(one, "pat_kind")
+            name = get(one, "pattern")
+            is_case = kind is "truth" or name is not "_" and has(cases_of(scope, of_type), name)
+            if not has(one, "guard") and (kind is "ident" or kind is "truth"):
+                subs = loop b in get_text_list(one, "bindings"): collect if is_nested_binding(b) then "({b})" else b
+                said = append(said, if is_case then "@{name}:{join(subs, ",")}" else "_")
+        if length(said) is length(parts): out = append(out, said)
+    out
 
 # The pattern of each place in a pair's arm. The body asks them one by one, see `psr_in_places`.
 define places_of(arm: table) -> [table]:
@@ -5239,11 +5317,11 @@ define places_of(arm: table) -> [table]:
     out
 
 # What a place takes as a whole: the name of a variant, `true`, `false` or `_`. "" is only a part of it.
-define place_takes(place: table) -> text:
+define place_takes(scope: Scope, of_type: text, place: table) -> text:
     if has(place, "guard"):
         return ""
-    loop bound in get_list(place, "bindings"):
-        if starts_with(bound, "@"):
+    loop bound in get_text_list(arms_said(scope, spoken_arms(scope, [place]), of_type)[0], "bindings"):
+        if is_nested_binding(bound):
             return ""
     kind = get(place, "pat_kind")
     if kind is "ident" or kind is "truth" then get(place, "pattern") else ""
@@ -5263,12 +5341,12 @@ define place_left(scope: Scope, rows: [table], parts: [text], at: number) -> tex
     variants = if of_type is "truth" then ["true", "false"] else split_csv(enum_variant_csv(scope, declared_name(of_type)))
     edit named = false
     loop row in rows:
-        takes = place_takes(get_list(row, "places")[at])
+        takes = place_takes(scope, of_type, get_list(row, "places")[at])
         if takes is not "" and takes is not "_": named = true
     if length(variants) is 0 or variants[0] is "" or not named:
         edit wide: [table] = []
         loop row in rows:
-            takes = place_takes(get_list(row, "places")[at])
+            takes = place_takes(scope, of_type, get_list(row, "places")[at])
             if takes is not "" and not has(variants, takes): wide = append(wide, row)
         if length(wide) is 0:
             return if at + 1 < many then "_, .." else "_"
@@ -5277,7 +5355,7 @@ define place_left(scope: Scope, rows: [table], parts: [text], at: number) -> tex
     loop variant in variants:
         edit some_rows: [table] = []
         loop row in rows:
-            takes = place_takes(get_list(row, "places")[at])
+            takes = place_takes(scope, of_type, get_list(row, "places")[at])
             # A name that is no variant takes whatever is there.
             if takes is not "" and (takes is variant or spoken_declared(takes) is variant or not has(variants, takes) and not has(variants, spoken_declared(takes))):
                 some_rows = append(some_rows, row)
@@ -5339,14 +5417,15 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # be the worst of both spellings. Translated once, here, so every reader
     # below (coverage, guards, binding) sees the declared name. Same
     # last-resort rule: an enum of your own with a variant `ok` keeps it.
-    arms = spoken_arms(scope, get_list(node, "arms"))
-    n_arms = length(arms)
+    written_arms = spoken_arms(scope, get_list(node, "arms"))
+    n_arms = length(written_arms)
     n = length(fn_value.instructions)
     end_lbl = "match_{n}_end"
 
     scrut_r = ast_expr_to_ir(fn_value, scope, scrutinee_node)
     scrut_id = scrut_r.id
     scrut_type = get_value_type(scrut_r.function, scrut_id)
+    arms = arms_said(scope, written_arms, scrut_type)
 
     # Instruction count BEFORE the result-type probe. `ir_fn_push` mutates the
     # instruction spine in place (push_mut), so lowering an arm body during the
@@ -6014,8 +6093,10 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             col = if has(node, "col") then get_int(node, "col") else 0
             who = if starts_with(field_name, "_") and length(parts) is 0 then "this is one value, a `{friendly_type(obj_type)}`, and there are several names to fill" else "`{friendly_type(obj_type)}` has no field `{field_name}`"
             of = get_map(node, "object")
+            # Names are told apart as `a.2` where two are called the same.
+            of_name = if get(of, "kind") is "Ident" then split(get(of, "name"), ".")[0] else ""
             unsaid = get(of, "kind") is "Ident" and is_number_ir(obj_type) and obj_r.function.instructions[obj_r.id].op is "param"
-            compile_error("orion: ERROR at {otir_where(line, col)} - {who}{if unsaid then "; nothing says what `{get(of, "name")}` is, so write its type, `({get(of, "name")}: ..)`" else ""}")
+            compile_error("orion: ERROR at {otir_where(line, col)} - {who}{if unsaid then "; nothing says what `{of_name}` is, so write its type, `({of_name}: ..)`" else ""}")
         load = ir_field_load(obj_r.id, field_idx, field_type)
         told_number = field_type is "i64" and slot_has(otir_k2("numberfield", struct_name, "{field_idx}"))
         pr_load = ir_fn_push(obj_r.function, if told_number then Inst{..load, name: "number"} else load)
@@ -6059,6 +6140,10 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
     # its pointer - `get(m, 7)` on `{}` answered 140695995932688.
     # `dyn` is the word for "not knowable", and `table of T` is how you say it.
     edit map_val_type = "dyn"
+    if n_pairs > 1:
+        even = values_even(current_fn, loop i in 0 until n_pairs: collect pair_ids[i * 2 + 1], node)
+        current_fn = even.function
+        loop i, id in even.ids: pair_ids[i * 2 + 1] = id
     if n_pairs > 0:
         map_val_type = get_value_type(current_fn, pair_ids[1])
         loop mixed_i in 1 until n_pairs:
@@ -8509,7 +8594,8 @@ define subst_find(names: [text], target: text) -> number:
 # that a fraction in one does not make the other hold fractions.
 define subst_own_name(name: text) -> text:
     owner = if slot_has("subst:owner") then slot_get("subst:owner") else ""
-    if owner is "" or name is "" or name is "_":
+    # In a pattern it may be the case itself, `op(plus)`; the types tell, further on.
+    if owner is "" or name is "" or name is "_" or is_nested_binding(name) or slot_has(otir_k1("caseword", name)):
         return name
     key = otir_k2("bound", owner, name)
     seen = slot_int_or_zero(key)
@@ -8578,10 +8664,11 @@ define subst_arms(arms: [table], names: [text], exprs: [table]) -> [table]:
         a = arms[i]
         bound: [text] = if has(a, "bindings") then get_text_list(a, "bindings") else []
         own = subst_own_names(bound)
-        body = subst_expr(get(a, "body"), defer_concat(names, bound), subst_hide(exprs, own))
-        edit arm = set(set(a, "bindings", own), "body", body)
+        hidden = defer_concat(names, names_bound(bound))
+        shown = subst_hide(exprs, names_bound(own))
+        edit arm = set(set(a, "bindings", own), "body", subst_expr(get(a, "body"), hidden, shown))
         if has(a, "guard"):
-            arm = set(arm, "guard", subst_expr(get(a, "guard"), defer_concat(names, bound), subst_hide(exprs, own)))
+            arm = set(arm, "guard", subst_expr(get(a, "guard"), hidden, shown))
         out = append(out, arm)
     out
 
@@ -8656,6 +8743,7 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
     if kind is "Index":
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
         out = set(out, "index", subst_expr(get(node, "index"), names, exprs))
+        if edits_walked(names) and slot_get_number("edits:calls") > calls: out = edits_late_index(node, out)
     if kind is "Question":
         out = set(out, "inner", subst_expr(get(node, "inner"), names, exprs))
         if edits_walked(names):
@@ -9061,6 +9149,18 @@ define edits_late_sum(node: table, out: table) -> table:
     early = {"kind": "LetOrAssign", "name": name, "value": right, "line": dfv_line(node), "col": dfv_col(node)}
     edits_late_block([early], set(out, "right", {"kind": "Ident", "name": name, "line": dfv_line(node), "col": dfv_col(node)}))
 
+# `xs[add(edit xs)]`: the place is worked out first, and then read in `xs` as it has become.
+define edits_late_index(node: table, out: table) -> table:
+    edit whole = get_map(node, "object")
+    loop:
+        if get(whole, "kind") is not "Index": break
+        whole = get_map(whole, "object")
+    path = edits_path(whole)
+    if path is "" or edits_changer(get_map(node, "index"), path) is "": return out
+    name = edits_late_name()
+    early = {"kind": "LetOrAssign", "name": name, "value": get_map(out, "index"), "line": dfv_line(node), "col": dfv_col(node)}
+    edits_late_block([early], set(out, "index", {"kind": "Ident", "name": name, "line": dfv_line(node), "col": dfv_col(node)}))
+
 # The values up to the last that changes `path`, under names of their own, and
 # the one that reads them there. `was` holds them as they were written.
 define edits_early(was: [table], now: [table], from: number, path: text) -> table:
@@ -9454,9 +9554,11 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
             loop mai in 0 until length(ms_arms):
                 m_arm = ms_arms[mai]
                 edit arm_bound = bound
-                arm_binds = if has(m_arm, "bindings") then get_list(m_arm, "bindings") else []
+                arm_binds = names_bound(if has(m_arm, "bindings") then get_text_list(m_arm, "bindings") else part([""], 0, 0))
                 loop abi in 0 until length(arm_binds):
                     arm_bound = append(arm_bound, arm_binds[abi])
+                if get(m_arm, "pat_kind") is "ident": arm_bound = append(arm_bound, get(m_arm, "pattern"))
+                if has(m_arm, "guard"): out = nlam_expr_caps(get(m_arm, "guard"), arm_bound, out)
                 out = nlam_expr_caps(get(m_arm, "body"), arm_bound, out)
     out
 
@@ -10824,7 +10926,7 @@ define own_binds(node: table) -> [text]:
     if kind is "Match":
         loop a in get_list(node, "arms"):
             if has(a, "bindings"):
-                out = own_join(out, get_text_list(a, "bindings"))
+                out = own_join(out, names_bound(get_text_list(a, "bindings")))
     out
 
 # Note every name given a value in here, parameters of lambdas too.
@@ -11144,7 +11246,7 @@ define own_branches(node: table, how: text, self: text) -> table:
             own_note("live", after)
             edit body = own_expr(get_map(a, "body"), how, self)
             if has(a, "bindings"):
-                body = own_enter(body, get_text_list(a, "bindings"))
+                body = own_enter(body, names_bound(get_text_list(a, "bindings")))
             edit arm = set(a, "body", body)
             if has(a, "guard"):
                 arm = set(arm, "guard", own_expr(get_map(a, "guard"), "read", ""))
@@ -11478,10 +11580,10 @@ define loose_pass(decls: [table]):
 define own_unkept(s: table):
     loop one in num_answers(s):
         callee = if get(one, "kind") is "Call" then get(one, "callee") else ""
-        if (callee is "append" or callee is "set" or callee is "map_remove") and not slot_has(num_k_note("ownfn", callee, "")):
+        if (callee is "append" or callee is "push" or callee is "set" or callee is "map_remove") and not slot_has(num_k_note("ownfn", callee, "")):
             into = get_list(one, "args")[0]
             name = if get(into, "kind") is "Ident" then get(into, "name") else "xs"
-            compile_error("orion: ERROR at {otir_where(dfv_line(one), dfv_col(one))} - `{callee}` answers with the new value and this one is not kept; write `{name} = {callee}({name}, ...)`")
+            compile_error("orion: ERROR at {otir_where(dfv_line(one), dfv_col(one))} - `{callee}` answers with the new value and this one is not kept; write `{name} = {if callee is "push" then "append" else callee}({name}, ...)`")
 
 define own_find_unkept(node: table):
     if own_is_leaf(node):
@@ -13069,7 +13171,7 @@ define num_scan_expr(given: table, fn_name: text):
                     num_one_signature(num_name_site(fn_name, bnds[bi]), num_kept_site(num_k_vpay(get(arm, "pattern"), bi)))
                 level = num_wrap_level(get(arm, "pattern"), bi)
                 if is_nested_binding(bnds[bi]):
-                    loop sub in nested_binding_names(bnds[bi]):
+                    loop sub in nested_names(bnds[bi]):
                         num_note_kind(fn_name, sub, false)
                         if level is 0 and num_elem_real(get_map(node, "scrutinee"), fn_name, 1):
                             num_mark(num_k_var(fn_name, sub))
@@ -14492,7 +14594,7 @@ define owner_arm(arm: table, scrutinee: table, names: table) -> table:
     if not known and get_or(arm, "pat_kind", "") is "ident": out[get(arm, "pattern")] = untold_type()
     loop i, one in (if has(arm, "bindings") then get_text_list(arm, "bindings") else []):
         if is_nested_binding(one):
-            loop inner in nested_binding_names(one): out[inner] = untold_type()
+            loop inner in nested_names(one): out[inner] = untold_type()
         else:
             out[one] = if i < length(payload) then owner_put(payload[i], owner_gens(decl), args) else untold_type()
     out
@@ -14886,6 +14988,11 @@ define num_pass(program: table) -> table:
     # Every key below starts with this, so it is spelled once.
     slot_set("num:run", "num:{slot_int_or_zero(\"num:runs\")}:")
     edit decls = []
+    loop word in ["true", "false", "none"]: slot_set(otir_k1("caseword", word), 1)
+    loop d in get_list(program, "decls"):
+        if get(d, "kind") is "Enum":
+            loop v in get_list(d, "variants"):
+                if length(get_list(v, "payload")) is 0: slot_set(otir_k1("caseword", get(v, "name")), 1)
     loop d in edits_pass(get_list(program, "decls")):
         made_by(get_or(d, "name", ""))
         decls = append(decls, num_own_names(d))
@@ -15298,6 +15405,7 @@ define looked_through(given: IRModule, scope: Scope, errs_before: number) -> IRM
 
 # The functions that are other than they were since `begin_touched`, by their names.
 public define touched() -> table of number: if slot_has("again:touched") then slot_get("again:touched") else {}
+
 public define begin_touched():
     none_yet: table of number = {}
     slot_set("again:touched", none_yet)
