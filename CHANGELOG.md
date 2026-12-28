@@ -799,6 +799,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`xs.push(v)` on a line of its own** was built and did nothing. It says `xs = append(xs, v)` now, as `append` does, and so
+  does `xs.add(v)`.
+- **A pair is taken apart in parentheses too**: `(a, b) = ends(xs)`, `edit (a, b) = ...`, and in a lambda, `((name, n)): n * 2`.
+  `p.0` says how it is written.
 - **One fraction in a literal makes the rest fractions** also as rows, `[[1, 0], [0, 1.5]]` where `list of list of f32` is
   asked for, and when the fraction is an `f32` that comes after a whole number, `[0, x]` and `{"a": 0, "b": x}`.
 - **`xs[add(edit xs)]`** works out the place first and then reads the list as it has become; it read the old one and stopped.
