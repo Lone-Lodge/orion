@@ -28,6 +28,11 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
 - **What comes near something is joined to it**, with both its ends: a wall to a wall or into a house, a road to a road, a
   house against a house. How near is near depends on how far off one looks, and a finger is given more room than a mouse.
   [`joins`](../joins) has how it is done.
+- **What a press would give is known before the press**: `h.offers` is all that is made with it, so that a window sits in the wall while
+  the hand moves over it. Build it, but give `Around` what is built without it. A pen that `ends`, as a house, has `offered_line(h)`, for a
+  sign of what comes, and `hand_lines` draws where it would stand. R turns it, Shift and R the other way. A press on one that is there
+  gives another of the same kind (`varied`).
+- **With Ctrl nothing takes hold of anything.**
 - **What a hand meets is what was there before it came.** A hill does not lift the hand that lifts it, and what is rubbed
   out does not open the way to what is behind it.
 - **`left` is what nobody took hold of**, for the camera.
