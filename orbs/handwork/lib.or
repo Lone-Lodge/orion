@@ -23,8 +23,8 @@ grip_first = 20
 # All that is made, and the number that the next line gets.
 public type Work: lines: list of Line, next: number
 
-# Where a line can be taken hold of: all of it, one of its corners, how high it is, or how wide.
-public type Grip: whole(number), corner(number, number), height(number), width(number)
+# Where a line can be taken hold of: all of it, one of its corners, how high it is, how wide, or a handle of its own.
+public type Grip: whole(number), corner(number, number), height(number), width(number), handle(number, text)
 
 # What a look meets on a line that is built: the place, how far off, and the number of the line.
 public type Met: at: Vec3, far: f32, id: number
@@ -33,8 +33,9 @@ public type Met: at: Vec3, far: f32, id: number
 #   puts     what a thing of a kind becomes on a line of a kind, none where it has no place, and as wide as
 #            its pen where it says 0
 #   riders   the lines that stand on one, and come along with it
+#   handles  what else can be pulled on one of the lines, as the ridge of a roof
 #   runs     the way that a line of a kind finds by itself from a press, as a river does
-public type Around: pens: list of Pen, built: list of Built, ground: function(Vec3) -> f32, sees: function(Vec3, Vec3) -> maybe Vec3, puts: function(text, text) -> maybe Fitting, riders: function(list of Line, number) -> list of number, runs: function(text, Vec3) -> list of Vec3
+public type Around: pens: list of Pen, built: list of Built, ground: function(Vec3) -> f32, sees: function(Vec3, Vec3) -> maybe Vec3, puts: function(text, text) -> maybe Fitting, riders: function(list of Line, number) -> list of number, handles: function(list of Line, number) -> list of Handle, runs: function(text, Vec3) -> list of Vec3
 
 # A hand at work on lines. `pen` is a number in the pens of `Around`, or -1 when it pulls what is there.
 # `picked` are the lines that are chosen, the first of them the one with all its grips, and with
@@ -63,6 +64,7 @@ public define worked(w: Work, t: Tug<Grip>, pen: maybe Pen, picked: list of numb
                 corner(id, n) then changed(w, [id], (l: Line) -> Line: corner_at(l, n, flat(t.to)))
                 height(id) then changed(w, [id], (l: Line) -> Line: Line{..l, high: clamp(l.high + by.y, min(l.high, 1), 140)})
                 width(id) then changed(w, [id], (l: Line) -> Line: Line{..l, wide: clamp(l.wide * distance(flat(t.to), middle_of(l)) / max(0.5, distance(flat(t.from), middle_of(l))), min(l.wide, 1.5), 260)})
+                handle(id, name) then pulled(w, id, name, by, a)
         none then
             choose pen:
                 some(p) then if is_put(p) then put_on(w, t, p, a, eye) else drawn_by(w, t, p, a)
@@ -70,6 +72,12 @@ public define worked(w: Work, t: Tug<Grip>, pen: maybe Pen, picked: list of numb
 
 # Whether it puts things on lines, and draws none.
 define is_put(p: Pen) -> truth: p.way is PenWay.sets or p.way is PenWay.dots or p.way is PenWay.bites
+
+define pulled(w: Work, id: number, name: text, by: Vec3, a: Around) -> Work:
+    edit out = w
+    all: list of Handle = a.handles(w.lines, id)
+    loop h in all where h.name is name: out = changed(w, [id], (l: Line) -> Line: shaped(l, name, handled(h, by)))
+    out
 
 define changed(w: Work, ids: list of number, how: function(Line) -> Line) -> Work:
     edit out: list of Line = []
@@ -179,7 +187,7 @@ public define plain_around(pens: list of Pen, built: list of Built) -> Around:
     Around{
         pens: pens, built: built, ground: (_p: Vec3) -> f32: 0, sees: level_seen,
         puts: (_on: text, kind: text) -> maybe Fitting: some(Fitting{kind: kind, at: vec3(0, 0, 0), wide: 0}),
-        riders: (_lines: list of Line, _id: number) -> list of number: [], runs: (_kind: text, _from: Vec3) -> list of Vec3: []
+        riders: (_lines: list of Line, _id: number) -> list of number: [], handles: (_lines: list of Line, _id: number) -> list of Handle: [], runs: (_kind: text, _from: Vec3) -> list of Vec3: []
     }
 
 define level_seen(from: Vec3, way: Vec3) -> maybe Vec3:
@@ -267,7 +275,12 @@ public define grips_of(w: Work, picked: list of number, a: Around) -> list of Kn
             ring = is_ring(l.points)
             loop i, p in l.points:
                 if not (ring and i is length(l.points) - 1): out = append(out, knob(corner(l.id, i), put(p, 0.8), level))
-            if l.high >= 1: out = append(out, knob(height(l.id), put(mid, max(l.high, 3) + 4), slides_along(vec3(0, 1, 0))))
+            edit over = put(mid, max(l.high, 3) + 4)
+            handles: list of Handle = a.handles(w.lines, l.id)
+            loop h in handles:
+                out = append(out, knob(handle(l.id, h.name), h.at, slides_along(h.way)))
+                over.y = max(over.y, h.at.y + 1.5)
+            if l.high >= 1: out = append(out, knob(height(l.id), over, slides_along(vec3(0, 1, 0))))
             if not ring and l.wide >= 1.5:
                 s = straight(loop p in l.points: collect flat(p))
                 ahead = spline_at(s, spline_length(s) / 2).ahead
@@ -365,6 +378,7 @@ define line_of(g: Grip) -> number:
         corner(id, _n) then id
         height(id) then id
         width(id) then id
+        handle(id, _name) then id
 
 define held_line(c: Craft<Work, Grip>) -> number:
     choose held_mark(c):
@@ -387,7 +401,9 @@ public define work_text(w: Work) -> text:
 public define work_from(words: text) -> result Work: words as result Work
 
 define rounded(l: Line) -> Line:
-    Line{..l, points: loop p in l.points: collect to_mm(p), high: mm(l.high), wide: mm(l.wide), lift: mm(l.lift), fittings: loop f in l.fittings: collect Fitting{..f, at: to_mm(f.at), wide: mm(f.wide)}}
+    edit shape: table of f32 = {}
+    loop name, much in l.shape: shape[name] = mm(much)
+    Line{..l, shape: shape, points: loop p in l.points: collect to_mm(p), high: mm(l.high), wide: mm(l.wide), lift: mm(l.lift), fittings: loop f in l.fittings: collect Fitting{..f, at: to_mm(f.at), wide: mm(f.wide)}}
 
 define mm(v: f32) -> f32: floor(v * 1000 + 0.5) / 1000
 
@@ -423,6 +439,11 @@ define test_a_pull_moves_what_it_holds():
     require both.lines[0].id is 3 and both.lines[1].points[0].x is 3 and both.lines[2].points[0].x is 11
     require pull_by(corner(2, 1), [], vec3(9, 0, 9)).lines[1].points is [vec3(8, 0, -5), vec3(9, 0, 9)]
     require pull_by(height(1), [], vec3(0, 3, 0)).lines[0].high is 5
+    # What the rules let a hand pull is pulled along its own way only.
+    leafy = Around{..a, handles: (_l: list of Line, _id: number) -> list of Handle: [Handle{name: "leaves", at: vec3(0, 2, 0), way: vec3(0, 1, 0), now: 1, each: 0.5, least: 0, most: 3}]}
+    grown = worked(w, tug(some(handle(2, "leaves")), [vec3(0, 0, 0), vec3(7, 2, 0)]), none, [], leafy, test_eye)
+    require grown.lines[1].shape is {"leaves": 2} and grown.lines[0] is w.lines[0]
+    require length(grips_of(w, [2], leafy)) is length(grips_of(w, [2], a)) + 1
     # One that another stands on takes it along.
     carries = Around{..a, riders: (_l: list of Line, id: number) -> list of number: if id is 1 then [3] else []}
     require worked(w, tug(some(whole(1)), [vec3(0, 0, 0), vec3(1, 0, 0)]), none, [], carries, test_eye).lines[2].points[0].x is 21
