@@ -25,12 +25,12 @@ use shader
 # and `heavy` how dark they are below, 1 for thunder. They begin `base` metres up and are `high`
 # metres thick, and go with `wind`, in metres a second. `veil` is thin ice clouds high up, `dust`
 # how much there is in the air to scatter light: 1 on a clear day, 4 when it is hazy. `flash` is
-# lightning in them.
-public type Overhead: hour: f32, cover: f32, heavy: f32, base: f32, high: f32, wind: Vec3, veil: f32, dust: f32, flash: f32
+# lightning in them. `way` turns where the sun and the moon come from, in radians round the compass.
+public type Overhead: hour: f32, cover: f32, heavy: f32, base: f32, high: f32, wind: Vec3, veil: f32, dust: f32, flash: f32, way: f32
 
 public define overhead(hour: f32, cover: f32 = 0.45) -> Overhead:
     example overhead(12).cover is 0.45 as f32
-    Overhead{hour: hour_in_use(hour), cover: cover, heavy: cover * cover * 0.6, base: 1100, high: 1500, wind: vec3(9, 0, 4), veil: 0.4, dust: 1, flash: 0}
+    Overhead{hour: hour_in_use(hour), cover: cover, heavy: cover * cover * 0.6, base: 1100, high: 1500, wind: vec3(9, 0, 4), veil: 0.4, dust: 1, flash: 0, way: 0}
 
 # --- The air ---
 
@@ -157,12 +157,19 @@ define by_sun(l: Lit) -> truth:
 define open_part(o: Overhead) -> f32:
     1 - soft(0.35, 1, o.cover) * 0.9
 
+define lit_from(o: Overhead) -> Lit:
+    l = lit_at(o.hour, o.dust, o.base + o.high * 0.5)
+    if o.way is 0: return l
+    Lit{..l, sun: turned_by(l.sun, o.way), moon: turned_by(l.moon, o.way)}
+
+define turned_by(v: Vec3, by: f32) -> Vec3: vec3(v.x * cos(by) - v.z * sin(by), v.y, v.x * sin(by) + v.z * cos(by))
+
 # The light of an hour under what there is overhead, for `view`. Shadows of clouds are not in it:
 # they come from `show_heaven`.
 public define heaven_light(o: Overhead) -> Daylight:
     example heaven_light(overhead(12, 0)).sun.y > 0.7 is true
     example heaven_light(overhead(0, 0)).stars > 0.9 is true
-    l = lit_at(o.hour, o.dust, o.base + o.high * 0.5)
+    l = lit_from(o)
     up = l.sun.y
     lights = soft(-0.2, 0.1, up)
     thick = 1 - open_part(o)
@@ -549,8 +556,9 @@ define was_at(way: Vec3, k: Vault, l: Looker) -> Vec3:
 
 # The new pixels among those there were. What is no longer so is kept within what is new around it.
 define gather_up(f: Whole, k: Vault, looker: Looker, new: Picture, before: Picture, size: Size) -> Vec4:
-    x = to_whole(floor(f.on.x * before.width))
-    y = to_whole(floor(f.on.y * before.height))
+    # The picture before may have been of another size.
+    x = to_whole(floor(f.on.x * size.wide * 2))
+    y = to_whole(floor(f.on.y * size.tall * 2))
     column = x // 2
     row = y // 2
     here = pixel_at(new, column, row)
@@ -700,7 +708,7 @@ define looker_of(h: Heaven, v: View, steps: number) -> Looker:
     Looker{..now, eye_before: b.eye, wide_before: b.wide, ahead_before: b.ahead, tall_before: b.tall, right_before: b.right, over_before: b.over, fresh: 0}
 
 define vault_of(o: Overhead, v: View, h: Heaven) -> Vault:
-    l = lit_at(o.hour, o.dust, o.base + o.high * 0.5)
+    l = lit_from(o)
     sunny = by_sun(l)
     d = v.light
     lights = if sunny then l.high_up else scale(moon_colour, l.moonlight)
@@ -732,16 +740,19 @@ public define show_heaven(edit h: Heaven, edit r: Render, v: View, o: Overhead) 
     tall = max(down // part, 8)
     if h.new.width is not wide or h.new.height is not tall:
         forget(h.new)
-        loop p in h.kept: forget(p)
         h.new = light_picture(wide, tall)
-        h.kept = [light_picture(wide * 2, tall * 2), light_picture(wide * 2, tall * 2)]
-        h.before = []
+        if length(h.kept) is 0: h.kept = [light_picture(wide * 2, tall * 2), light_picture(wide * 2, tall * 2)]
+    # When `render` draws more or fewer pixels the clouds go on from what there was, one of the two pictures at a time: to
+    # begin anew would show as a flash of grain.
+    if h.kept[h.turn % 2].width is not wide * 2 or h.kept[h.turn % 2].height is not tall * 2:
+        forget(h.kept[h.turn % 2])
+        h.kept[h.turn % 2] = light_picture(wide * 2, tall * 2)
     now = looker_of(h, v, steps_of[level])
     vault = vault_of(o, v, h)
     looker = one(now)
     k = one(vault)
     # Only when the sun has gone on.
-    mark = vec3(o.hour, o.dust, vault.moonlight)
+    mark = vec3(o.hour, o.dust, o.way)
     if mark is not h.lit_for:
         draw_all(h.making.clear, h.clear, [k])
         h.lit_for = mark
@@ -757,4 +768,4 @@ public define show_heaven(edit h: Heaven, edit r: Render, v: View, o: Overhead) 
     h.before = [now]
     draw_on_screen()
     r.heaven = some(Heavens{shade: h.shade, sky: h.mirror, wide: shade_wide})
-    Copies{..copies(h.piece, h.one_item, matte), look: some(h.making.whole), shade: false, more: {"k": k, "looker": looker, "clouds": out, "clear": h.clear}}
+    steadied(Copies{..copies(h.piece, h.one_item, matte), look: some(h.making.whole), shade: false, more: {"k": k, "looker": looker, "clouds": out, "clear": h.clear}})
