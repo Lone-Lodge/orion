@@ -3,6 +3,9 @@
 The common start of a game made with Orion Engine. The game says what it is made of, and
 gets steering, a menu, settings, sound, saving and smooth pictures.
 
+**Most games need none of what stands here.** A game of components and systems has no `main`, and `use engine` is all it takes:
+see [Orion Engine](../../docs/ENGINE.md). What follows is what that stands on, for a game with a drawing of its own.
+
 ```orion
 use engine
 use play

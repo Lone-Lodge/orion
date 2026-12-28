@@ -1,0 +1,184 @@
+# --- How a game in the plane begins that has no `main` of its own ---
+# The compiler puts this last in a program that uses `flat`, or a kit that stands on it, and has no `main`. What the program or
+# the kit says itself is left out here, so all of this is what holds where they say nothing.
+use engine (Engine, Hands, Stage, System, Turn, english, holds, no_actions, no_hands, presses, start_game, system)
+use log (log_warn)
+use math
+use play (Sight, steps_are)
+use scene
+use settings
+use steer (Action, Steering)
+use ui (Part, night)
+use window (Screen)
+use world
+
+steps_a_second = 60
+
+# What one can do: `action("jump", ["space", "south"], "Jump")`, where the last is the word on a phone's button.
+actions = no_actions()
+
+scene_words = ["hidden", "own"]
+
+# Where a thing is in the world, in metres, and how it is turned: 1 is all the way round.
+component at: Vec2 only engine
+component turned: f32 only engine
+# Seconds until it is gone.
+component lasts: f32
+# The thing in the scene that it is like. A hidden thing there is a mould for as many as one wants.
+component look: text only engine
+# What the one who steers it wants. All that has `player` in the scene is given it.
+component hands: Hands only engine
+component player: number
+
+# The picture of a thing by its name on the sheet, how large it is, and how much light it gives.
+component picture: text
+component size: Vec2
+component glow: f32
+component tint: Vec4
+
+event Enter: scene: text, with: list of Id = [], at: text = ""
+
+# What is seen: `high` metres from top to bottom around `at`.
+singleton View: at: Vec2 = Vec2{x: 0, y: 0}, high: f32 = 10
+singleton Place: scene: text = "start", going: maybe Enter = none
+
+system orion_ends(edit lasts, me, now, edit world):
+    lasts -= now.seconds
+    if lasts <= 0: destroy(edit world, me)
+
+system orion_goes(it: Enter, edit place: Place): place.going = some(it)
+
+system orion_no_words(_place: Place) -> list of Part: []
+
+system orion_pictures(at, picture, size, maybe turned, maybe glow, maybe tint) -> list of Sprite:
+    by = choose turned:
+        some(t) then t * 6.2831855
+        none then 0
+    light = choose glow:
+        some(g) then g
+        none then 0
+    colour = choose tint:
+        some(c) then c
+        none then vec4(1, 1, 1, 1)
+    [Sprite{..sprite(picture_named(picture), at, size), turned: by, glow: light, solid: if light > 0 then 0 else 3, tint: colour}]
+
+# What is on the graphics card: the pictures, and what a kit has beside them.
+type OrionArt: flat: Flat
+define orion_art() -> OrionArt: OrionArt{flat: new_flat(keep_sheet(new_sheet()))}
+
+# One picture, from the back to the front, where `things` are those that have a `picture`.
+define orion_layers(edit _art: OrionArt, _g: Game, _s: Screen, things: list of Sprite) -> list of Layer: [backdrop(), sprites(data(things))]
+
+type OrionThing: at: maybe Vec2, turned: maybe f32, hidden: maybe truth, own: maybe Own
+type OrionScene: game: Game, said: table of OrionThing, who: table of Id
+type OrionGame: now: OrionScene, left: table of OrionScene
+
+define orion_scenes() -> table of Scene<OrionThing>:
+    edit all: table of Scene<OrionThing> = {}
+    all["start"] = Scene{things: []}
+    all["EACH_SCENE"] = embed "scenes/EACH_SCENE.scene" as Scene<OrionThing>
+    all
+
+define orion_entity(it: OrionThing, path: text) -> Entity:
+    own = choose it.own:
+        some(mine) then entity_of(mine)
+        none then Entity{}
+    Entity{..own, at: it.at, turned: it.turned, look: some(path)}
+
+# The scene gives the game its things. One that stays as it was said keeps what the game has done to it.
+define orion_stand(edit s: OrionScene, scene: Scene<OrionThing>):
+    edit said: table of OrionThing = {}
+    loop thing in scene.things:
+        it = thing.has
+        said[thing.path] = it
+        if it.hidden is some(true): continue
+        is_new = not has(s.said, thing.path)
+        if is_new: s.who[thing.path] = spawn_now(edit s.game, orion_entity(it, thing.path))
+        else if s.said[thing.path] is not it and exists(s.game.who, s.who[thing.path]): add_now(edit s.game, s.who[thing.path], orion_entity(it, thing.path))
+    loop path, _it in s.said:
+        if not has(said, path) and has(s.who, path) and exists(s.game.who, s.who[path]): _ = remove(edit s.game.who, s.who[path])
+    s.said = said
+    orion_hands(edit s.game, no_hands())
+
+define orion_hands(edit g: Game, hands: Hands):
+    loop slot in 0 until length(g.player.items):
+        id = Id{slot: slot, turn: g.player.turns[slot]}
+        if exists(g.who, id): put(edit g.hands, g.who, id, if g.player.items[slot] is 1 then hands else no_hands())
+
+# Those that were spawned with a `look` have what their mould has, where they did not say something else.
+define orion_follow(edit s: OrionScene, from: list of u32):
+    loop slot in 0 until length(s.game.look.items):
+        id = Id{slot: slot, turn: s.game.look.turns[slot]}
+        if not exists(s.game.who, id) or slot < length(from) and from[slot] is id.turn: continue
+        like = s.game.look.items[slot]
+        if not has(s.said, like):
+            log_warn("nothing in the scene is called `{like}`, so nothing can look like it")
+            continue
+        it = taken(s.game, id)
+        add_now(edit s.game, id, orion_entity(s.said[like], like))
+        add_now(edit s.game, id, it)
+
+define orion_step(before: OrionGame, t: Turn<Event>, scenes: table of Scene<OrionThing>) -> OrionGame:
+    edit g = before
+    g.now.game.now.seconds = t.step
+    from = g.now.game.look.turns
+    orion_hands(edit g.now.game, Hands{go: t.hands.go, look: t.hands.look, fast: t.hands.fast, down: t.hands.down, began: t.began})
+    loop d in t.did: g.now.game.commands.sent = append(g.now.game.commands.sent, d.what)
+    step(edit g.now.game)
+    orion_follow(edit g.now, from)
+    choose g.now.game.place.going:
+        some(to) then orion_enter(edit g, to, scenes)
+        none then _ = 0
+    g
+
+define orion_enter(edit g: OrionGame, to: Enter, scenes: table of Scene<OrionThing>):
+    g.now.game.place.going = none
+    if not has(scenes, to.scene): log_warn("there is no scene called `{to.scene}`")
+    if to.scene is g.now.game.place.scene or not has(scenes, to.scene): return
+    along = loop id in to.with where exists(g.now.game.who, id): collect taken(g.now.game, id)
+    loop id in to.with: if exists(g.now.game.who, id): _ = remove(edit g.now.game.who, id)
+    g.left[g.now.game.place.scene] = g.now
+    was = g.now.game
+    if has(g.left, to.scene): g.now = g.left[to.scene]
+    else:
+        g.now = orion_empty()
+        orion_stand(edit g.now, scenes[to.scene])
+    g.now.game = with_singletons(g.now.game, was)
+    g.now.game.place.scene = to.scene
+    loop it in along: _ = spawn_now(edit g.now.game, Entity{..it, at: if has(g.now.said, to.at) then g.now.said[to.at].at else it.at})
+
+define orion_empty() -> OrionScene: OrionScene{game: new_game(), said: {}, who: {}}
+
+define orion_stood(before: OrionGame, scene: Scene<OrionThing>) -> OrionGame:
+    edit g = before
+    if g.now.game.place.scene is "start": orion_stand(edit g.now, scene)
+    g
+
+# The game as it is between two steps, so that it goes smoothly on any screen.
+define orion_between(see: Sight<OrionGame>) -> Game:
+    edit g = see.now.now.game
+    was = see.was.now.game
+    if was.place.scene is not g.place.scene: return g
+    loop slot in 0 until min(length(g.at.items), length(was.at.items)):
+        if g.at.turns[slot] is was.at.turns[slot] and distance2(g.at.items[slot], was.at.items[slot]) < 1: g.at.items[slot] = mix2(was.at.items[slot], g.at.items[slot], see.part)
+    if distance2(g.view.at, was.view.at) < 2: g.view.at = mix2(was.view.at, g.view.at, see.part)
+    g
+
+define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<OrionArt>:
+    edit stage = before
+    edit art = stage.art
+    g = orion_between(see)
+    layers = orion_layers(edit art, g, see.screen, every_sprite(g))
+    draw_flat(edit art.flat, scope(g.view.at, g.view.high), see.screen, see.screen.time, layers)
+    stage.art = art
+    stage
+
+define main():
+    scenes = orion_scenes()
+    steps_are(steps_a_second)
+    start_game(Engine{
+        title: embed "build/orbit.title", settings: embed "build/orbit.game.config" as Settings, scene: scenes["start"], file: "scenes/start.scene", actions: actions, keeps: "", theme: night(), says: english(),
+        fresh: () -> OrionGame: OrionGame{now: orion_empty(), left: {}},
+        stand: (before: OrionGame, scene: Scene<OrionThing>) -> OrionGame: orion_stood(before, scene),
+        prepare: (_s: Screen) -> OrionArt: orion_art(),
+        systems: [System{..system("game", (g: OrionGame, t: Turn<Event>) -> OrionGame: orion_step(g, t, scenes)), over: (g: OrionGame, _s: Screen, _t: Steering) -> list of Part<Event>: every_part(g.now.game), draw: (see: Sight<OrionGame>, stage: Stage<OrionArt>) -> Stage<OrionArt>: orion_draw(see, stage)}]}, preferences: embed "build/orbit.name")
