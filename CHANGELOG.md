@@ -792,6 +792,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A package cannot lead out of `orbs_pkg`** - one named `..`, also by a package that yours uses, made `orbit update` remove the
+  whole project. Now `get` and `update` take letters, digits, `_` and `-` in a name.
 - **`orbit native` builds on Linux** - two drawing functions were missing there, and no program came out.
 - **A word given to a program is that word** - on Linux and Mac `run_command` and the others in `os` let the shell read
   `$HOME`, backticks and `"` in an argument, so a file name could run a command. On Windows a `"` or a last `\` broke the line.
