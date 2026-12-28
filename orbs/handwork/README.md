@@ -25,6 +25,9 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
 - **Anything is pulled where one takes hold of it**, chosen or not: a house by its wall, its roof by the ridge, a river
   near its middle. Nothing lies over the picture to look for. `hand_signs(h, screen, looker, a)` are the small white arrows that
   show what the hand can do where it is, for `draw_signs` in [`signs`](../signs).
+- **What comes near something is joined to it**, with both its ends: a wall to a wall or into a house, a road to a road, a
+  house against a house. How near is near depends on how far off one looks, and a finger is given more room than a mouse.
+  [`joins`](../joins) has how it is done.
 - **What a hand meets is what was there before it came.** A hill does not lift the hand that lifts it, and what is rubbed
   out does not open the way to what is behind it.
 - **`left` is what nobody took hold of**, for the camera.
@@ -60,5 +63,5 @@ every machine, so this is all there is to save, and somebody else, or an AI, can
 |---|---|
 | the hand | `new_hand` `hand_turn` `hand_does` |
 | what is made | `work_with` `worked` `without` `doubled` `turned_by` `raised` `dressed` `like_first` |
-| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` |
+| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` `near_enough` `reached` |
 | text | `work_text` `work_from` |
