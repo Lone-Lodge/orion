@@ -12,6 +12,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
   there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
 - **Photo mode has light, colours and a focus frame**, and every dial glides to where it is set.
+- **What a hand builds is heard** - the orb `tinker` gives a knock for each piece, a thud for what is set down, a rumble while
+  land rises, a stroke for the brush and air when the camera turns. `hear_craft` hears all that a hand of `craft` does, and
+  `orbs/tinker/hand.tune` is the text that says what each sounds like. `with_dial` in `sound` turns a dial before it is played.
 - **The year goes by** - the orb `seasons` lets a year pass over the weather of `weather`: leaves come, turn and fall, flowers
   rise, cherries bloom, grass yellows and lakes freeze until they bear. `scenery` draws it, with sandstorms and lakes, and
   `thunder` lets rain sound of what it falls on.
