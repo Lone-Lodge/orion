@@ -29,7 +29,7 @@ are pulled, `{"jut": 0.6}`, and `fittings` what is put on it by hand.
 The same words give the same stones on every machine.
 
 **In the editor**: take a pen, and draw in the picture. What is near answers while the hand pulls: a road through a wall
-is a gate, and a house on a house stands on it. What was drawn last is chosen, with rings to pull it by, and
+is a gate, and a house on a house stands on it. What was drawn last is chosen, with small white arrows where it can be pulled, and
 with `Pull` anything is taken by any place on it. `Another` is the
 same line with other chance in it. One pull is one change to undo.
 
