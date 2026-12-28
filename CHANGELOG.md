@@ -8,6 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
   the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
+- **Scenes have colours in VS Code** - `.scene`, `.plant`, `.effects`, `.tune`, `.style`, `.rules`, `.icons` and `game.config`:
+  things, names and fields each have their own, and in a map drawn with signs so do earth, stone and air.
 - **A change in a game is seen at once** - under `orbit run` the compiler stays, makes only the changed functions again and
   links them before the rest. From saved to seen: 1 second in a small program, 2.5 in the 3D template (20 before).
 - **The games are played before anybody else plays them** - `tools/play_test.sh` presses this and that for minutes in each,
