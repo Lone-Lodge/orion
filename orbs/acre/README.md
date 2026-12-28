@@ -38,6 +38,8 @@ thing hill:
 | to see | `AcreDrawn` `new_acre_drawn` `acre_drawn` `acre_waters` |
 | to ask | `acre_land` `acre_high` `acre_water` |
 
+- **One pen shapes the land.** Draw, and there is a mound or a mountain by how long the line is; pull one that is there up, down, or to the sides
+  for a gentler slope.
 - **Nobody falls through.** Who stands where the land rises goes up with it. The ground to stand on is nine squares of 24 metres that go along
   with somebody and are written over, so a long walk takes no more memory than a short one.
 - **Steep ground is rock.** From some 30 degrees it sticks out of the slope by itself, as [`thrive`](../thrive) has it, and more of it the steeper it is
