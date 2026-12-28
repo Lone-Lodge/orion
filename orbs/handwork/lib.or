@@ -171,21 +171,46 @@ public define varied(l: Line) -> Line:
     example varied(drawn(1, "house", [])).id is 1
     Line{..l, seed: (l.seed * 31 + 7) % 1000003}
 
+# With its broad side to the eye, and `t.turned` from there.
+define broadside(t: Tug<Grip>, eye: Vec3) -> Vec3:
+    turn(quat_about(vec3(0, 1, 0), t.turned * 6.2831853), norm(cross(flat(sub(t.to, eye)), vec3(0, 1, 0))))
+
+define half_pressed(p: Pen) -> f32: max(3, p.line.wide * 1.1) * 0.5
+
+# What a press gave goes over, as the hand is drawn on, into what goes from where it was pressed to where the hand is. It turns
+# and grows on the way there, and is never small first.
+define pulled_out(t: Tug<Grip>, eye: Vec3, half: f32) -> list of Vec3:
+    from = flat(t.from)
+    to = flat(t.to)
+    way = sub(to, from)
+    s = clamp((magnitude(way) - only_pressed) / (half * 2), 0, 1)
+    over = s * s * (3 - 2 * s)
+    side = broadside(t, eye)
+    # Its front stays on the side it was.
+    is_back = dot(side, way) < 0
+    first = if is_back then scale(side, -1) else side
+    along = scale(norm(add(scale(first, 1 - over), scale(norm(way), over))), half)
+    near = mix3(sub(to, along), from, over)
+    far = mix3(add(to, along), to, over)
+    if is_back then [far, near] else [near, far]
+
+define mix3(a: Vec3, b: Vec3, t: f32) -> Vec3: add(a, scale(sub(b, a), t))
+
 define drawn_by(w: Work, t: Tug<Grip>, p: Pen, a: Around, eye: Vec3, within: f32) -> Work:
     # It ends where the hand is, and not where it was a moment ago.
     count = length(t.path)
-    path = append(if count > 1 and distance(t.path[count - 1], t.to) < 0.5 then part(t.path, 0, count - 1) else t.path, t.to)
+    edit path = append(if count > 1 and distance(t.path[count - 1], t.to) < 0.5 then part(t.path, 0, count - 1) else t.path, t.to)
     if p.ends and distance(flat(t.from), flat(t.to)) < only_pressed:
         # A press on one of its kind gives another in its place, and beside it a new one, with its broad side to the eye.
         choose line_met(a.built, eye, norm(sub(t.to, eye))):
             some(met) then
                 loop l in w.lines where l.id is met.id and l.kind is p.line.kind: return changed(w, [l.id], varied)
             none then _ = 0
-        across = turn(quat_about(vec3(0, 1, 0), t.turned * 6.2831853), norm(cross(flat(sub(t.to, eye)), vec3(0, 1, 0))))
-        half = scale(across, max(3, p.line.wide * 1.1) * 0.5)
+        half = scale(broadside(t, eye), half_pressed(p))
         choose line_with(p, w.next, [sub(flat(t.to), half), add(flat(t.to), half)]):
             some(l) then return Work{lines: append(w.lines, ends_joined(l, mates_of(w, l, a), within)), next: w.next + 1}
             none then return w
+    if p.ends: path = pulled_out(t, eye, half_pressed(p))
     # Only pressed down, it may find its own way.
     runs = if t.done and distance(flat(t.from), flat(t.to)) < 8 and p.way is PenWay.draws then a.runs(p.line.kind, t.from) else []
     choose line_with(p, w.next, if length(runs) > 1 then runs else path):
@@ -1191,3 +1216,18 @@ define test_a_ring_with_a_link_lies_on_the_ground():
     # The ring is round what it is about, and the links are inside it.
     require any(lines[0].points, (p: Vec2) -> truth: p.x < 370) and any(lines[0].points, (p: Vec2) -> truth: p.x > 430)
     loop c in lines[1].points + lines[2].points: require distance2(c, vec2(400, 296)) < 26
+
+define test_a_house_never_leaps_while_it_is_drawn():
+    pen = Pen{..pen("House", "Build", PenWay.draws, drawn(0, "house", [], 3, 5, true)), ends: true}
+    eye = vec3(0, 12, 14)
+    from = vec3(-4, 0, 2)
+    edit last: list of Vec3 = []
+    loop i in 20 to 120:
+        to = add(from, vec3(i * 0.08, 0, i * -0.03))
+        made = drawn_by(work_with([]), Tug{mark: none, from: from, to: to, path: [from, to], turned: 0, caught: Caught.uncaught, done: false}, pen, plain_around([], []), eye, 0)
+        now = made.lines[0].points
+        require length(now) is 2 and distance(now[0], now[1]) > 3.5
+        if length(last) is 2:
+            require distance(now[0], last[0]) < 0.5 and distance(now[1], last[1]) < 0.5
+        last = now
+    require distance(last[1], vec3(5.6, 0, -1.6)) < 0.01 and distance(last[0], from) < 0.01
