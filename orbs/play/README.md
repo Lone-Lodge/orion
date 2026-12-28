@@ -38,8 +38,8 @@ orbit run bay.or             # in a window
 orbit run --page bay.or      # in a web page, at http://127.0.0.1:4180
 ```
 
-- **Change the code and save.** The game goes on from where it was, with the new code, in a
-  second or two. With a fault in the code it goes on as it was, and the fault is told in the
+- **Change the code and save.** The game goes on from where it was, with the new code, in a few seconds
+  for a small game and up to half a minute for a large one. `stand` is only called again when it, or the scene, has become another. With a fault in the code it goes on as it was, and the fault is told in the
   terminal, over the page, and by `orbit ask state`.
 - **Change the scene and save.** It is in the game a tenth of a second later.
 - **Ask it, from another terminal:** `orbit ask see red`, `orbit ask change red speed 12`,
