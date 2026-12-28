@@ -601,6 +601,17 @@ long long aside_most(void) {
 #endif
 }
 
+/* The number of a job is its place among the jobs and its turn, so that a job whose answer has been taken is never mistaken
+ * for one that got its place after it. */
+#define JOB_BITS 20
+static long long job_number(long long at) { return jobs[at].turn << JOB_BITS | at; }
+static long long job_at(long long number) {
+    long long at = number & ((1LL << JOB_BITS) - 1);
+    if (number < 0 || at >= jobs_room || jobs[at].state == JOB_NONE || jobs[at].turn != number >> JOB_BITS)
+        stop_with("aside: what came of this job has been taken already; keep the answer and let go of the job");
+    return at;
+}
+
 /* The turn of the oldest job that somebody may still read the letter of. */
 static long long jobs_oldest(void) {
     long long oldest = jobs_turn;
@@ -644,7 +655,7 @@ long long aside_begin(void *work) {
     if (helpers) signal_send(&aside_asked);
     lock_give(&aside_lock);
 #endif
-    return at;
+    return job_number(at);
 }
 
 static void job_do_here(long long at) {
@@ -655,7 +666,8 @@ static void job_do_here(long long at) {
 }
 
 /* Is the job done? Without helpers it is done here, when somebody asks. */
-long long aside_is_done(long long at) {
+long long aside_is_done(long long number) {
+    long long at = job_at(number);
 #if !defined(__wasm__)
     if (aside_threads()) {
         lock_take(&aside_lock);
@@ -669,7 +681,8 @@ long long aside_is_done(long long at) {
 }
 
 /* After this the job is done. Answers with a number, as all that Orion calls does. */
-long long aside_finish(long long at) {
+long long aside_finish(long long number) {
+    long long at = job_at(number);
 #if !defined(__wasm__)
     if (aside_threads()) {
         lock_take(&aside_lock);
@@ -683,7 +696,8 @@ long long aside_finish(long long at) {
 }
 
 /* Puts the answer of a job that is done in the slot. */
-long long aside_take(long long at) {
+long long aside_take(long long number) {
+    long long at = job_at(number);
 #if !defined(__wasm__)
     lock_take(&aside_lock);
 #endif
