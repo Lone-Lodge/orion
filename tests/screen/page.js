@@ -1,8 +1,8 @@
-// node page.js folder name: opens name.html in Chromium, moves the mouse and writes in it,
-// and prints what the program says. tools/screen_test.sh runs it.
+// node page.js folder name last: opens name.html in Chromium, moves the mouse and writes in it,
+// and prints what the program says, up to its `last` words. tools/screen_test.sh runs it.
 const fs = require('fs'), http = require('http'), path = require('path');
 const { chromium } = require('playwright');
-const [, , folder, name] = process.argv;
+const [, , folder, name, last] = process.argv;
 const KINDS = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.jpg': 'image/jpeg', '.list': 'application/octet-stream' };
 const server = http.createServer((ask, answer) => {
   // What `embed beside` names lies in a folder of its own.
@@ -85,7 +85,7 @@ server.listen(0, '127.0.0.1', async () => {
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/${name}.html`);
   const said = () => page.evaluate(() => document.getElementById('said').textContent);
-  const until = Date.now() + 560000;
+  const until = Date.now() + 560000, isOver = (words) => words.includes(last) || /SKIP|^orion: /m.test(words);
   while (Date.now() < until && !(await said())) await page.waitForTimeout(50);
   if (name === 'window') {
     // All of the screen, and back.
@@ -144,7 +144,7 @@ server.listen(0, '127.0.0.1', async () => {
     await page.touchscreen.tap(300, 180);
     await page.keyboard.press('z');
   }
-  while (Date.now() < until && !/seen:|can grow|render: drawn|vfx: flown|glb: drawn|extras: drawn|cloth: hung|hair: grown|flesh: worked|face: lived|soft: drawn|water: drawn|patchwork: drawn|turf: grown|ui: drawn|vista: seen|adventure: drawn|mannequin: drawn|running: drawn|inspect: drawn|editor: drawn|overture: painted|flora: grown|scenery: shown|heaven: shown|flat: drawn|material: worn|stream: came|trail: left behind|glass: seen through|dazzle: shown|sea: rolled|marks: drawn|aside: brought|soon: came|refused: gone on|SKIP/.test(await said())) await page.waitForTimeout(50);
+  while (Date.now() < until && !isOver(await said())) await page.waitForTimeout(50);
   console.log(await said());
   const held = await page.evaluate(() => 'Suspending' in WebAssembly ? globalThis.madeAtOnce : 0);
   if (held) console.log(`FAIL ${held} shaders were made at once, and the browser stood still meanwhile`);

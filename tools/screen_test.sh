@@ -148,7 +148,10 @@ else
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+        case "$name" in window) last=seen: ;; aside) last="aside: brought" ;; soon) last="soon: came" ;; refused) last="refused: gone on" ;;
+            *) last="$(sed -n "s/^$name [0-9]* //p" <<< "$DRAWN")" ;;
+        esac
+        limit 600 node tests/screen/page.js "$work" "$name" "$last" > "$work/$name.page.txt" 2>&1
     done
     if asked refused; then
         # Both are named, and all else goes on.
