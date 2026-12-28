@@ -1,0 +1,151 @@
+# signs - small white arrows over the picture that show which ways something can be pulled.
+#
+#   Sign     pull_signs  point_sign
+#   Signs    new_signs  draw_signs
+#
+# There is nothing to see until a hand is over what it can pull. Then the arrows stand where the hand is,
+# and point the ways it goes: up and down for a roof, all four for what is moved. See README.md.
+
+use craft (Looker, Slide, looker, place_seen, knob_wide)
+use gpu
+use math
+use shader
+use window (Screen)
+
+# One arrow, in pixels: where its middle is, the way it points, how long it is, how thick its shaft is for
+# each length, and how clearly it is seen, from 0 to 1.
+public type Sign: at: Vec2, way: Vec2, long: f32, thick: f32, clear: f32
+
+# What draws them.
+public type Signs: pen: list of Look
+
+# How long an arrow is, in the designer's pixels.
+sign_long = 15
+
+public define new_signs() -> Signs:
+    example length(new_signs().pen) is 0
+    Signs{pen: []}
+
+# The arrows round a place in the world for the way `slide` that it can be pulled. `unit` is how many pixels there are
+# to one of the designer's, `s.scale`, and `large` how large they are beside the usual.
+public define pull_signs(l: Looker, at: Vec3, slide: Slide, unit: f32, large: f32 = 1, clear: f32 = 1) -> list of Sign:
+    example length(pull_signs(looker(vec3(0, 0, 9), vec3(0, 0, 0), 1, 200, 100), vec3(0, 0, 0), slides_along(vec3(0, 1, 0)), 1)) is 2
+    example length(pull_signs(looker(vec3(0, 0, 9), vec3(0, 0, 0), 1, 200, 100), vec3(0, 0, 0), over_ground, 1)) is 4
+    choose place_seen(l, at):
+        none then []
+        some(p) then
+            choose slide:
+                over_ground then crossed(p, vec2(1, 0), vec2(0, 1), unit * large, clear)
+                slides_along(axis) then two_of(p, seen_way(l, at, axis), unit * large, clear)
+                on_a_level(axis) then level_signs(l, p, at, axis, unit * large, clear)
+                turns_round(axis) then turning(p, seen_way(l, at, side_of(l, axis)), unit * large, clear)
+
+define crossed(p: Vec2, a: Vec2, b: Vec2, unit: f32, clear: f32) -> list of Sign: two_of(p, a, unit, clear) + two_of(p, b, unit, clear)
+
+define level_signs(l: Looker, p: Vec2, at: Vec3, axis: Vec3, unit: f32, clear: f32) -> list of Sign:
+    # Over the ground it goes everywhere, and a level cross says so. On a wall it is along the wall, and up.
+    if abs(axis.y) > 0.9: return crossed(p, vec2(1, 0), vec2(0, 1), unit, clear)
+    crossed(p, seen_way(l, at, norm(cross(vec3(0, 1, 0), axis))), seen_way(l, at, vec3(0, 1, 0)), unit, clear)
+
+define two_of(p: Vec2, way: Vec2, unit: f32, clear: f32) -> list of Sign:
+    long = sign_long * unit
+    loop side in [-1 as f32, 1]: collect Sign{at: add2(p, scale2(way, side * long * 1.02)), way: scale2(way, side), long: long, thick: 0.36, clear: clear}
+
+# One on each side, that go opposite ways.
+define turning(p: Vec2, way: Vec2, unit: f32, clear: f32) -> list of Sign:
+    long = sign_long * unit * 1.15
+    beside = vec2(0 - way.y, way.x)
+    loop side in [-1 as f32, 1]: collect Sign{at: add2(p, scale2(beside, side * long * 0.55)), way: scale2(way, side), long: long, thick: 0.3, clear: clear}
+
+define side_of(l: Looker, axis: Vec3) -> Vec3:
+    side = cross(axis, l.ahead)
+    if magnitude(side) < 0.05 then l.right else norm(side)
+
+# How a way in the world is seen from here, one long. One that goes straight at the eye is shown as up.
+define seen_way(l: Looker, at: Vec3, way: Vec3) -> Vec2:
+    reach = knob_wide(l, at, 20)
+    choose place_seen(l, sub(at, scale(way, reach))):
+        some(a) then
+            choose place_seen(l, add(at, scale(way, reach))):
+                some(b) then
+                    d = sub2(b, a)
+                    if magnitude2(d) < 2 then vec2(0, 1) else norm2(d)
+                none then vec2(0, 1)
+        none then vec2(0, 1)
+
+# The arrow that stands on `p` and points at it, for a hand that draws on the ground.
+public define point_sign(p: Vec2, unit: f32, clear: f32 = 1) -> Sign:
+    example point_sign(vec2(50, 90), 1).way is vec2(0, 1)
+    long = sign_long * 2.6 * unit
+    Sign{at: vec2(p.x, p.y - long * 0.5 - 2 * unit), way: vec2(0, 1), long: long, thick: 0.13, clear: clear}
+
+# ----- Drawing -----
+
+type SignPage: wide: f32, tall: f32, unit: f32
+
+type SignPixel: at: Vec4, spot: Vec2, long: f32, thick: f32, clear: f32
+
+# How far outside an arrow its shadow goes.
+sign_shade = 4
+
+define sign_corner(corner: number, item: number, page: SignPage, signs: list of Sign) -> SignPixel:
+    s = signs[item]
+    c = square_corner(corner)
+    room = sign_shade * page.unit
+    spot = vec2(c.x * (s.long * 0.5 + room), c.y * (s.long * s.thick + room))
+    x = s.at.x + s.way.x * spot.x - s.way.y * spot.y
+    y = s.at.y + s.way.y * spot.x + s.way.x * spot.y
+    SignPixel{at: vec4(x / page.wide * 2 - 1, 1 - y / page.tall * 2, 0, 1), spot: spot, long: s.long, thick: s.thick * s.long, clear: s.clear}
+
+# How far outside the arrow a spot is, below 0 inside it. Its head is twice as wide as its shaft, and somewhat longer than wide.
+define off_arrow(p: Vec2, long: f32, thick: f32) -> f32:
+    tip = long * 0.5
+    side = abs(p.y)
+    head = thick * 1.35
+    neck = tip - head
+    # The slanted side of the head, from the tip to its corner.
+    steep = sqrt(head * head + thick * thick * 0.81)
+    in_head = max(neck - p.x, (side * head + (p.x - tip) * thick * 0.9) / steep)
+    in_shaft = max(side - thick * 0.45, max(0 - tip - p.x, p.x - neck - 1))
+    min(in_head, in_shaft)
+
+define sign_pixel(p: SignPixel, page: SignPage) -> Vec4:
+    soft = page.unit
+    # A hair rounder than it is cut, as if by hand.
+    off = off_arrow(p.spot, p.long - soft, p.thick - soft) - 0.5 * soft
+    white = clamp(0.5 - off, 0, 1)
+    shade = clamp(1 - off / (sign_shade * page.unit), 0, 1)
+    seen = max(white, shade * shade * 0.42)
+    paint = white / max(0.001, seen)
+    vec4(paint, paint * 0.99, paint * 0.965, seen * p.clear)
+
+# Draws them over what is there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_signs(edit d: Signs, s: Screen, signs: list of Sign):
+    if length(signs) is 0: return
+    if length(d.pen) is 0: d.pen = [look(shader_of(sign_corner), shader_of(sign_pixel), onto: Onto.usual)]
+    draw(d.pen[0], 6, length(signs), [one(SignPage{wide: s.width, tall: s.height, unit: max(0.25, s.scale)}), data(signs)])
+
+# ----- Tests (`orbit test` runs these) -----
+
+define front() -> Looker: looker(vec3(0, 0, 9), vec3(0, 0, 0), 1, 200, 100)
+
+define test_arrows_point_the_way_it_goes():
+    up = pull_signs(front(), vec3(0, 0, 0), slides_along(vec3(0, 1, 0)), 1)
+    loop s in up:
+        require abs(s.way.x) < 0.01 and abs(s.at.x - 100) < 0.01
+        # Away from the hand, on both sides of it.
+        require (s.at.y - 50) * s.way.y > 10
+    # From behind, what goes to the right goes to the left.
+    slope = pull_signs(front(), vec3(1, 0, 0), slides_along(vec3(0.7071, 0.7071, 0)), 2)
+    require slope[1].way.x > 0.6 and slope[1].way.y < -0.6 and slope[1].long is 30
+    turns = pull_signs(front(), vec3(0, 0, 0), turns_round(vec3(0, 1, 0)), 1)
+    require distance2(turns[0].way, scale2(turns[1].way, -1)) < 0.01
+
+define test_what_is_behind_the_eye_has_none():
+    require pull_signs(front(), vec3(0, 0, 20), over_ground, 1) is []
+
+define test_an_arrow_has_a_head_and_a_shaft():
+    require off_arrow(vec2(9, 0), 20, 7) < 0 and off_arrow(vec2(-9, 0), 20, 7) < 0
+    # Wide where the head begins, and not along the shaft.
+    require off_arrow(vec2(1.5, 5), 20, 7) < 0 and off_arrow(vec2(-5, 5), 20, 7) > 0 and off_arrow(vec2(11, 0), 20, 7) > 0
