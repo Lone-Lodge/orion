@@ -12,12 +12,15 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 |---|---|
 | `define`, `public define` | `fn`, `def`, `pub` |
 | `edit x = 0` for anything reassigned | `mut`, `let`, plain `x = 0` |
-| `loop i in 0 until n:`, `loop:` + `break` | `for`, `while` |
+| `loop i in 0 until n by 2:`, `loop while a > 0:`, `loop (k, v) in pairs:`, `loop c in word:` | `for`, `while`, `range` |
 | `choose x:` with `pattern then body` | `match`, `->`, `case` |
 | `is`, `is not` | `==`, `!=` |
 | `number`, `text`, `truth`, `table of T`, `list of T` | `int`, `float`, `str`, `bool`, `Map` |
 | `some` / `none`, `ok` / `error` | `Some`, `None`, `Ok`, `Err` |
 | `length(xs)`, `xs = append(xs, v)`, `part(s, a, b)` | `len`, `xs.push(v)`, `s[a:b]` |
+| `1 to 9 then`, `(some(x), none) then`, `ball(r) \| box(r) then` | nested `if` |
+| `type Hero: name: text, hp: number = 100`, `Hero{name}` | a function that fills in |
+| `sorted(xs)`, `sort_by(xs, (a, b): a.hp < b.hp)` | `xs.sort()`, `key=` |
 | `x as text`, `"{x}"` | `to_text(x)`, `str(x)` |
 
 `/` is real division, `//` floors. The last expression is the return value.

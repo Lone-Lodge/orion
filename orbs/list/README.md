@@ -12,9 +12,11 @@ find([5, 6], 6)       # 1, the index, or -1
 first([9, 8])         # 9
 last([9, 8])          # 8
 filled(4, 0)          # [0, 0, 0, 0]
+remove_at([5, 6], 0)  # [6]
+insert_at([5], 1, 6)  # [5, 6]
 ```
 
 Also here: `max_of`, `min_of`, `avg`, `concat`, `unique`, `take`, `drop`.
 
-`reversed`, `take` and `drop` take a list of anything, the rest a list of
-numbers.
+`range` and `avg` are about numbers, `max_of` and `min_of` take numbers or texts, and the
+rest take a list of anything.
