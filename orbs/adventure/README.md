@@ -41,6 +41,7 @@ way. E takes and lets go, F throws. The mouse turns the view while it is pressed
   is: it wades and swims by itself, the button for jumping is up in deep water and the one for taking is down.
 - **`a.told = some(hands)`** makes the figure do that instead of what the player says, who then steers something
   else, such as a boat. `none` gives it back.
+- **`lift_all(edit a, by)`** takes everybody up with a ground that rises under them, as with [`acre`](../acre).
 - **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
   thing that costs no more than one body.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,

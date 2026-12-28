@@ -35,13 +35,14 @@ same line with other chance in it. One pull is one change to undo.
 
 | | |
 |---|---|
-| what a game builds with | `Masonry` `plain_masonry` `build_with` `has_masonry` |
+| what a game builds with | `Masonry` `plain_masonry` `build_with` `build_on` `has_masonry` |
 | in the scene's file | `MasonLine` |
-| for what draws the game | `MasonLaid` `lay_masonry` `mason_box` `built_box` `MasonDrawn` `new_mason_drawn` `masonry_drawn` |
+| for what draws the game | `MasonLaid` `lay_masonry` `mason_box` `built_box` `MasonDrawn` `new_mason_drawn` `masonry_drawn` `masonry_lines` `masonry_ground` `show_masonry_as` |
 | to know what stands there | `MasonStands` `new_mason_stands` `stand_masonry` `masonry_parts` |
 | the tool | `mason_tool` |
 
 ## Watch out for
 
 - **Order is height**: of two houses in the same place the later one in the file stands on the other. The tool sees to it.
+- The ground may be shaped by lines too: say `build_on` instead, as [`acre`](../acre) does for hills and rivers.
 - It is drawn and pressed. To have it solid to walk into, use [`firm`](../firm).
