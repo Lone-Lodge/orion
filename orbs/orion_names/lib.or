@@ -404,7 +404,7 @@ define names_declare(toks: list of name_tok, at: number) -> name_begun:
                     notes = append(notes, one)
             name_decl{kind: "handle", name: name, seen: false}
         "use" then
-            notes = append(notes, names_note(i + 1, "word", "", ""))
+            notes = append(notes, names_note(i + 1, "orb", "", ""))
             edit only = ""
             loop k in i + 2 until length(toks):
                 if names_ends_line(toks, k):
@@ -987,3 +987,89 @@ public define names_refuse(sheets: list of name_sheet, answer: name_answer, new:
                 if (used and not has(["member", "key", "named", "word", "op"], n.role)) or public_too:
                     return "`{new}` already stands for something at {place}"
     ""
+
+# ----- Tests -----
+
+# Every place that means what stands at the `@` in the first file, `line:col` with the file's
+# number before it when it is another, and what makes it unsure.
+define uses_at(files: list of text, facts: list of name_fact = []) -> text:
+    at = found_at(files)
+    before = split(part(files[0], 0, index_of(files[0], "@")), "\n")
+    found = names_find(at, "a.or", length(before) - 1, bytes_count(before[length(before) - 1]), facts, [])
+    edit out = "{found.symbol.kind}{found.symbol.why}"
+    loop u in found.uses: out = "{out} {if u.path is "a.or" then "" else "{part(u.path, 6, 1)}/"}{u.line + 1}:{u.col}"
+    if found.doubt is "" then out else "{out} ? {found.doubt}"
+
+define found_at(files: list of text) -> list of name_sheet:
+    loop i, said in files: collect names_sheet(if i is 0 then "a.or" else "orbs/o{i}/lib.or", replace(said, "@", ""))
+
+define renamed_at(file: text, new: text) -> text:
+    at = found_at([file])
+    before = split(part(file, 0, index_of(file, "@")), "\n")
+    names_refuse(at, names_find(at, "a.or", length(before) - 1, bytes_count(before[length(before) - 1]), [], []), new)
+
+define test_every_place_that_means_the_same():
+    require uses_at(["effect Say:\n    @tell: function(said: text) -> text\n\ndefine f() -> number:\n    perform Say.tell(\"a\")\n    1\n\nhandle Say.tell(t: text):\n    print_line(t)\n"]) is "operation 2:4 5:16 8:11"
+    require uses_at(["effect @Say:\n    tell: function(said: text) -> text\n\ndefine f():\n    perform Say.tell(\"a\")\n"]) is "effect 1:7 5:12"
+    require uses_at(["effect Say:\n    tell: function(said: text) -> text\n\ndefine f():\n    perform @Say.tell(\"a\")\n"]) is "effect 1:7 5:12"
+    require uses_at(["type Box given kind: held: kind, @more: list of kind\n\ndefine f(b: Box) -> number: length(b.more)\n"]) is "field 1:33 3:37"
+    require uses_at(["type Box given @kind: held: kind, more: list of kind\n"]) is "type variable 1:15 1:27 1:47"
+    require uses_at(["type Row = list of @Box\ntype Box: x: number\ndefine f(r: Row, b: Box) -> number: b.x + length(r)\n"]) is "type 1:19 2:5 3:20"
+    require uses_at(["type Say: @hello(text), bye\ndefine f(s: Say) -> number:\n    choose s:\n        hello(t) then length(t)\n        bye then 0\ndefine g() -> Say: hello(\"a\")\n"]) is "variant 1:10 4:8 6:19"
+    require uses_at(["type Say: hello(text), bye\ndefine f(s: Say) -> number:\n    choose s:\n        hello(@t) then length(t)\n        bye then 0\n"]) is "name 4:14 4:29"
+    require uses_at(["type P: x: number, y: number\ndefine f(p: P) -> number:\n    P\{@x, y\} = p\n    x + y\n"]) is "name 3:6 4:4 ? `P\{x, ..\} =` names a field and a value at once"
+    require uses_at(["define f() -> number:\n    @a, b = two()\n    a + b + a\n"]) is "name 2:4 3:4 3:12"
+    require uses_at(["define f() -> number:\n    @a: number = 2\n    a + a\n"]) is "name 2:4 3:4 3:8"
+    require uses_at(["@most = 3\ndefine f() -> number: most + most\n"]) is "constant 1:0 2:22 2:29"
+    require uses_at(["const @most = 3\ndefine f() -> number: most\n"]) is "constant 1:6 2:22"
+    require uses_at(["external define @sin_of(x: f64) -> f64\ndefine f() -> f64: sin_of(1)\n"]) is "external 1:16 2:19"
+    require uses_at(["define f(@x: number) -> number: x\ndefine g() -> number: f(x: 2) + f(x = 3)\n"]) is "parameter 1:9 1:31 2:24 2:34"
+    require uses_at(["define f() -> number: f(@z: 2)\n"]) is "`f` has no parameter `z`"
+    require uses_at(["define f() -> number: nobody(@z: 2)\n"]) is "`nobody` is not declared in the files here"
+    require uses_at(["define f(p: number) -> number: p.@gone\n"]) is "no type here has a field `gone`"
+    require uses_at(["type A: x: number\ntype B: x: number\ndefine f(a: A) -> number: a.@x\n"]) is "field 3:28 ? more than one type has a field `x`, and the compiler does not say which one is read at a.or:3"
+    require uses_at(["type A: x: number\ndefine half(a: A) -> number: a.x\ndefine f(a: A) -> number: a.@half()\n"]) is "function 2:7 3:28"
+    require uses_at(["type A: go: function(number) -> number\ndefine go(a: A) -> number: 1\ndefine f(a: A) -> number: a.@go(1)\n"]) is "function 2:7 3:28 ? `.go(` may be the function or a field"
+    require uses_at(["use o1\ndefine f() -> number: o1.@far(2)\n", "public define far(x: number) -> number: x\n"]) is "function 2:25 /1:14"
+    require uses_at(["use o1\ndefine f() -> number: o1.@gone(2)\n", "public define far(x: number) -> number: x\n"]) is "no type here has a field `gone`"
+    require uses_at(["use o1 @far\ndefine f() -> number: far(2)\n", "public define far(x: number) -> number: x\n", "public define far(x: number) -> number: 1\n"]) is "function 1:7 2:22 /1:14"
+    require uses_at(["define f() -> number: @far(2)\n", "public define far(x: number) -> number: x\n", "public define far(x: number) -> number: 1\n"]) is "function 1:22 /1:14 ? more than one orb has a public `far`"
+    require uses_at(["use @o1\ndefine f() -> number: 1\n", "public define far(x: number) -> number: x\n"]) is "`o1` is an orb"
+    require uses_at(["define same() -> number: 1\ndefine same(x: number) -> number: x\ndefine f() -> number: @same(1)\n"]) is "function 1:7 2:7 3:22 ? `same` is declared more than once in this file"
+    require uses_at(["define add given @T requires Adds (a: T, b: T) -> T: a\n"]) is "type variable 1:17 1:37 1:43 1:49"
+    require uses_at(["define add given T requires @Adds (a: T, b: T) -> T: a\ntype Adds: add: number\n"]) is "type 1:28 2:5 ? `requires Adds` is a type and a parameter at once"
+    require uses_at(["define f() -> number:\n    g = function(@n: number): n + n\n    g(1)\n"]) is "name 2:17 2:29 2:33"
+    require uses_at(["define f(xs: list of number) -> number:\n    loop parallel @i in 0 until 3: print_line(\"\{i\}\")\n    if let some(v) = maybe_one(): return v\n    0\n"]) is "name 2:18 2:47"
+    require uses_at(["define f(m: maybe number) -> number:\n    if let some(@v) = m: return v\n    0\n"]) is "name 2:16 2:31"
+    require uses_at(["define f(@a: number) -> text:\n    \"\"\"\n    one \{a\}\n    \\t two \{a + a\}\n    \"\"\"\n"]) is "parameter 1:9 3:9 4:12 4:16"
+    require uses_at(["define f() -> number: 1 +@ 2\n"]) is "there is no name here"
+    require uses_at(["@\n"]) is "there is no name here"
+
+define test_a_new_name_is_refused():
+    require renamed_at("define @f(): 1", "2f") is "`2f` is not a name: a-z, A-Z, 0-9 and _, and no digit first"
+    require renamed_at("define @f(): 1", "") is "`` is not a name: a-z, A-Z, 0-9 and _, and no digit first"
+    require renamed_at("define @f(): 1", "good_1") is ""
+    require renamed_at("external define @f() -> int", "g") is "`f` is the name of a C function"
+    require renamed_at("define @main(): 1", "g") is "the program starts at `main`"
+    require renamed_at("define f(): @nobody()", "g") is "`nobody` is not declared in the files here"
+    require renamed_at("type A: @x: number, y: number", "y") is "`A` already has a `y`"
+    require renamed_at("type A: @x: number\ndefine y(): 1", "y") is ""
+    require renamed_at("define @f(): 1\ndefine g(): 1", "g") is "`g` already stands for something at a.or:2"
+    require renamed_at("define f(@a: number, b: number) -> number: a", "b") is "`b` already stands for something at a.or:1"
+    require renamed_at("define f(@a: number) -> number: a\ndefine g(b: number): b", "b") is ""
+    require renamed_at("type A: x: number\ntype B: x: number\ndefine f(a: A) -> number: a.@x", "z") is "more than one type has a field `x`, and the compiler does not say which one is read at a.or:3"
+
+# What the compiler said of each field that was read settles which type is meant.
+define test_the_compiler_settles_whose_field_it_is():
+    two = "type A: x: number\ntype B: x: number\n"
+    read = "{two}define f(a: A) -> number: a.@x\n"
+    of_a = name_fact{path: "a.or", line: 2, col: 27, field: "x", of: "A", at: 0}
+    require uses_at([read], [of_a]) is "field 1:8 3:28"
+    require contains(uses_at([read], [of_a, name_fact{..of_a, of: "B"}]), "does not say which one")
+    # In a text all have the column of the text, and `at` grows from left to right.
+    said = "{two}define f(a: A, b: B) -> text: \"\{b.x\} \{a.@x\}\"\n"
+    in_text = name_fact{..of_a, col: 30, at: 9}
+    before = name_fact{..in_text, of: "B", at: 4}
+    require uses_at([said], [in_text, before]) is "field 1:8 3:40"
+    require contains(uses_at([said], [in_text]), "does not say which one")
+    require contains(uses_at([said], [in_text, before, name_fact{..before, of: "A"}]), "does not say which one")

@@ -494,14 +494,17 @@ define value_size(fmt: number) -> number:
     edit n = 0
     edit bit = 1
     loop _i in 0 until 8:
-        if fmt / bit % 2 is 1:
+        if fmt // bit % 2 is 1:
             n = n + 1
         bit = bit * 2
     n * 2
 
 # X_ADVANCE is bit 2 (0x0004). Without it a pair record says nothing about
 # how far the pen should move, which is the only thing we want.
-define has_xadvance(fmt: number) -> truth = fmt / 4 % 2 is 1
+define has_xadvance(fmt: number) -> truth = fmt // 4 % 2 is 1
+
+# How far into a value record the advance stands: after where the glyph is moved to, when the font says that too.
+define advance_in(fmt: number) -> number: (fmt % 2 + fmt // 2 % 2) * 2
 
 # Where a glyph sits in a coverage table, or -1 for absent.
 define coverage_index(b: [number], cov: number, gid: number) -> number:
@@ -549,14 +552,14 @@ define pair_adjust(b: [number], sub: number, left: number, right: number) -> num
     if ci < 0 or not has_xadvance(vf1):
         0
     else if fmt is 1:
-        pair_adjust_1(b, sub, ci, right, value_size(vf1) + value_size(vf2))
+        pair_adjust_1(b, sub, ci, right, value_size(vf1) + value_size(vf2), advance_in(vf1))
     else if fmt is 2:
-        pair_adjust_2(b, sub, left, right, value_size(vf1) + value_size(vf2))
+        pair_adjust_2(b, sub, left, right, value_size(vf1) + value_size(vf2), advance_in(vf1))
     else:
         0
 
 # Format 1: the left glyph owns a list of (right glyph, adjustment).
-define pair_adjust_1(b: [number], sub: number, ci: number, right: number, rec_size: number) -> number:
+define pair_adjust_1(b: [number], sub: number, ci: number, right: number, rec_size: number, inside: number) -> number:
     count = be_u16(b, sub + 8)
     if ci >= count:
         0
@@ -567,13 +570,13 @@ define pair_adjust_1(b: [number], sub: number, ci: number, right: number, rec_si
         loop i in 0 until pairs:
             rec = set_at + 2 + i * (2 + rec_size)
             if be_u16(b, rec) is right:
-                found = be_i16(b, rec + 2)
+                found = be_i16(b, rec + 2 + inside)
         found
 
 # Format 2: both glyphs are put in classes and the answer is a cell in the
 # matrix. This is how a font expresses the thousands of pairs it would be
 # absurd to list one at a time.
-define pair_adjust_2(b: [number], sub: number, left: number, right: number, rec_size: number) -> number:
+define pair_adjust_2(b: [number], sub: number, left: number, right: number, rec_size: number, inside: number) -> number:
     cd1 = sub + be_u16(b, sub + 8)
     cd2 = sub + be_u16(b, sub + 10)
     n1 = be_u16(b, sub + 12)
@@ -583,7 +586,7 @@ define pair_adjust_2(b: [number], sub: number, left: number, right: number, rec_
     if c1 >= n1 or c2 >= n2 or n2 is 0:
         0
     else:
-        be_i16(b, sub + 16 + (c1 * n2 + c2) * rec_size)
+        be_i16(b, sub + 16 + (c1 * n2 + c2) * rec_size + inside)
 
 # Walk one lookup's subtables. Type 9 is a redirection: read the real type
 # and a 32-bit offset, then treat it as that type.
@@ -1131,3 +1134,96 @@ define test_arabic_letters_join():
             require at.x > 0
         none then
             require false
+
+# Two bytes for each number, as a font has them.
+define in_twos(all: list of number) -> list of number:
+    edit out: list of number = []
+    loop x in all:
+        two = if x < 0 then x + 65536 else x
+        out = append(append(out, two // 256), two % 256)
+    out
+
+# Kerning that a font can write in several ways, each of them by hand: 20 before 31 is 40 closer.
+define test_kerning_in_each_way_it_is_written():
+    # A list of pairs. Coverage at 22, the pairs of glyph 20 at 12.
+    plain = in_twos([1, 22, 4, 0, 1, 12, 2, 30, -7, 31, -40, 1, 1, 20])
+    require pair_adjust(plain, 0, 20, 31) is -40 and pair_adjust(plain, 0, 20, 30) is -7
+    require pair_adjust(plain, 0, 20, 32) is 0 and pair_adjust(plain, 0, 21, 31) is 0
+    # The same, where each pair also moves the glyph itself: that is not the kerning.
+    moved_too = in_twos([1, 24, 7, 0, 1, 12, 1, 31, 500, 600, -40, 0, 1, 1, 20])
+    require pair_adjust(moved_too, 0, 20, 31) is -40
+    # In classes, the first told by a row of glyphs and the second by ranges.
+    in_classes = in_twos([2, 32, 5, 0, 38, 46, 2, 2] + [0, 0, 0, 0, 0, 0, 900, -40] + [1, 1, 20] + [1, 20, 1, 1] + [2, 1, 31, 33, 1])
+    require pair_adjust(in_classes, 0, 20, 32) is -40 and pair_adjust(in_classes, 0, 20, 34) is 0
+    # A part that says nothing of how far the pen goes, and one of a kind there is not.
+    require pair_adjust(in_twos([1, 22, 1, 0, 1, 12, 1, 31, 500, 0, 0, 1, 1, 20]), 0, 20, 31) is 0
+    require pair_adjust(in_twos([3, 8, 4, 0, 1, 1, 20]), 0, 20, 31) is 0
+    # Behind a redirection, and in a lookup that is for something else.
+    require sub_adjust(in_twos([1, 2, 0, 8]) + plain, 9, 0, 20, 31) is -40
+    require sub_adjust(plain, 2, 0, 20, 31) is -40 and sub_adjust(plain, 4, 0, 20, 31) is 0
+
+define test_font(bytes: list of number, loca: list of number) -> Font:
+    Font{..font_body(), bytes: bytes + in_twos(loop at in loca: collect at // 2), loc_fmt: 0, off_glyf: 0, off_loca: length(bytes), off_hhea: 0, off_hmtx: 0}
+
+# A letter put together of others: moved, larger, turned.
+define test_a_letter_made_of_others():
+    # A square of 100 with a corner at 0, 0.
+    square = in_twos([1, 0, 0, 100, 100, 3, 0]) + [1, 1, 1, 1] + in_twos([0, 100, 0, -100, 0, 0, 100, 0])
+    require length(square) is 34
+    head = in_twos([-1, 0, 0, 0, 0])
+    # As it is, moved by small steps; twice as large; wide and low; and turned a quarter to the left.
+    all = square + head + in_twos([32, 0]) + [10, 251] + in_twos([1 + 8 + 32, 0, 300, 0, 16384]) + in_twos([1 + 64 + 32, 0, 0, 300, 24576, 8192]) + in_twos([1 + 128, 0, 0, 0, 0, 16384, -16384, 0])
+    f = test_font(all, [0, length(square), length(all)])
+    g = glyph_outline(f, 1)
+    require g.ok and g.ends is [3, 7, 11, 15] and g.on_curve is (loop _i in 0 until 16: collect 1)
+    require part(g.xs, 0, 4) is [10, 110, 110, 10] and part(g.ys, 0, 4) is [-5, -5, 95, 95]
+    require part(g.xs, 4, 8) is [300, 400, 400, 300] and part(g.ys, 4, 8) is [0, 0, 100, 100]
+    require part(g.xs, 8, 12) is [0, 150, 150, 0] and part(g.ys, 8, 12) is [300, 300, 350, 350]
+    require part(g.xs, 12, 16) is [0, 0, -100, -100] and part(g.ys, 12, 16) is [0, 100, 100, 0]
+    flat_one = flatten_glyph(f, 1)
+    require length(flat_one.ends) is 4 and advance_width(f, 1) is 0 and font_ascent(f) is 0 and font_descent(f) is 0
+
+# A shape with no point on its line at all, as some fonts draw a ring.
+define test_a_ring_of_only_bends():
+    ring = in_twos([1, 0, 0, 100, 100, 3, 0]) + [0, 0, 0, 0] + in_twos([0, 100, 0, -100, 0, 0, 100, 0])
+    p = flatten_glyph(test_font(ring, [0, length(ring)]), 0)
+    # It touches the middle of each side and never comes to a corner.
+    require length(p.ends) is 1 and length(p.px) > 30
+    loop i in 0 until length(p.px):
+        far = sqrt((p.px[i] - 50) * (p.px[i] - 50) + (p.py[i] - 50) * (p.py[i] - 50))
+        require far > 49.9 and far < 54
+
+# Which way each kind of sign goes, as Unicode has it.
+define test_each_sign_has_its_way():
+    loop c in [65, 122, 170, 181, 233, 913, 1040, 8206, 20013, 768 - 1]: require turn_of(c) is to_right
+    loop c in [1488, 8207, 64300, 2000]: require turn_of(c) is to_left
+    loop c in [1575, 64400, 65200]: require turn_of(c) is arabic
+    loop c in [48, 57, 178, 185, 1776]: require turn_of(c) is digit
+    loop c in [1632, 1643, 1536]: require turn_of(c) is own_digit
+    loop c in [43, 45, 8722]: require turn_of(c) is sign
+    loop c in [35, 37, 163, 176, 1642, 8364, 8240]: require turn_of(c) is unit_sign
+    loop c in [44, 46, 47, 58, 160, 1548, 8239]: require turn_of(c) is parting
+    loop c in [9, 10, 32, 8195, 12288]: require turn_of(c) is gap
+    loop c in [768, 1425, 1614]: require turn_of(c) is mark
+    loop c in [33, 40, 215, 247, 1550, 8230, 8592, 65281, 128512]: require turn_of(c) is other
+
+define test_brackets_and_what_is_set_apart():
+    # A pair with nothing of the line's own way in it goes as what stands before it.
+    # (`seen_as` gives the order alone: a bracket is turned round when it is drawn.)
+    require seen_as("אב [גד] ה", false) is "ה ]דג[ בא"
+    require seen_as("a (אב) c", false) is "a (בא) c"
+    require seen_as("abc (def) אב", true) is "בא abc (def)"
+    require seen_as("אב ) a", true) is "a ) בא"
+    # Which way a piece goes on its own is told by its first letter, past what is set apart in it.
+    own = text_of([226, 129, 168])
+    shut = text_of([226, 129, 169])
+    require begins_left(codes_of("{own}אב{shut}abc"), true) is false
+    require begins_left(codes_of("{own}abc{shut}אב"), false) is true
+    require begins_left(codes_of("12 !"), true) is true
+    deep = seen_as("a {own}אב {own}cd{shut} ג{shut} e", false)
+    require contains(deep, "cd") and starts_with(deep, "a ") and ends_with(deep, " e")
+    # Money and per cent go with their number, and are signs like others without one.
+    require seen_as("אב 5€ ג", true) is "ג 5€ בא" and seen_as("אב € ג", true) is "ג € בא"
+
+define test_where_a_line_may_break():
+    require may_break(8203, 97) and may_break(97, 23383) and not may_break(28450, 12355) and not may_break(12300, 23383) and not may_break(28450, 768)

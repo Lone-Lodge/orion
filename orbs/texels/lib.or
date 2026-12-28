@@ -381,3 +381,137 @@ public define press_level(p: PixelPress, to: Given, layer: number, level: number
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget_press(p: PixelPress):
     if p.codes.count > 0: forget(p.codes)
+
+# --- Tests: a card's own way to read the blocks ---
+
+define word_of(b: PackedBlock, k: number) -> number: if k is 0 then b.a else if k is 1 then b.b else if k is 2 then b.c else b.d
+
+define bits_of(b: PackedBlock, at: number, count: number) -> number:
+    edit out = 0
+    loop k in 0 until count: out += ((word_of(b, (at + k) // 32) >> ((at + k) % 32)) & 1) << k
+    out
+
+# Eight pixels wide and four high: what goes from one colour to another, and one colour alone.
+define two_blocks() -> list of u32:
+    loop i in 0 until 32:
+        t = i % 8 + i // 8
+        collect if i % 8 < 4 then colour32(20 + t * 30, 200 - t * 25, 90 + t * 5, 255 - t * 10) else colour32(17, 140, 201, 255)
+
+define colour32(r: number, g: number, b: number, a: number) -> u32: (r | (g << 8) | (b << 16) | (a << 24)) as u32
+
+# How far the reading `read` of a block's pixel `k` is from what was packed, at the most, in steps of 255.
+define farthest_off(words: list of u32, sheet: PixelRows, x: number, b: PackedBlock, read: function(PackedBlock, number) -> Vec4) -> f32:
+    edit far: f32 = 0
+    loop k in 0 until 16:
+        want = pixel_of(words, sheet, x, 0, k)
+        got = read(b, k)
+        loop c in 0 until 4: far = max(far, abs(part4(want, c) - part4(got, c)))
+    far
+
+define bc7_read(b: PackedBlock, k: number) -> Vec4:
+    shares = [0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64]
+    w = shares[if k is 0 then bits_of(b, 65, 3) else bits_of(b, 64 + k * 4, 4)]
+    c = loop n in 0 until 4:
+        from = bits_of(b, 7 + n * 14, 7) * 2 + bits_of(b, 63, 1)
+        to = bits_of(b, 14 + n * 14, 7) * 2 + bits_of(b, 64, 1)
+        collect ((64 - w) * from + w * to + 32) >> 6
+    vec4(c[0], c[1], c[2], c[3])
+
+define test_a_block_for_a_desk_reads_as_it_was():
+    words = two_blocks()
+    sheet = pixel_rows("bc7", 8, 4)
+    edit blocks: list of PackedBlock = loop _i in 0 until sheet.row: collect no_block
+    loop i in 0 until sheet.row: pack_bc7(i, edit blocks, words, sheet)
+    loop i in 0 until 2:
+        require bits_of(blocks[i], 0, 7) is 64
+        require farthest_off(words, sheet, i * 4, blocks[i], bc7_read) < 7
+
+# The eight bits that each hold five of the numbers 0, 1 and 2, as they are told in Khronos' data format specification, 23.12.
+define astc_threes_read(b: PackedBlock, at: number, count: number) -> list of number:
+    edit t = 0
+    edit low: list of number = []
+    edit place = at
+    loop k in 0 until count:
+        low = append(low, bits_of(b, place, 6))
+        place += 6
+        much = if k is 2 or k is 4 then 1 else 2
+        t += bits_of(b, place, much) << [0, 2, 4, 5, 7][k]
+        place += much
+    all = astc_threes(t)
+    loop k in 0 until count:
+        three = all // [1, 3, 9, 27, 81][k] % 3
+        collect low[k] + three * 64
+
+define astc_read(b: PackedBlock, k: number) -> Vec4:
+    ends = astc_threes_read(b, 17, 5) + astc_threes_read(b, 55, 3)
+    step = bits_of(b, 127 - k * 3, 1) + bits_of(b, 126 - k * 3, 1) * 2 + bits_of(b, 125 - k * 3, 1) * 4
+    w = [0, 9, 18, 27, 37, 46, 55, 64][step]
+    c = loop n in 0 until 4: collect (astc_number(ends[n * 2]) * (64 - w) + astc_number(ends[n * 2 + 1]) * w + 32) >> 6
+    vec4(c[0], c[1], c[2], c[3])
+
+define test_a_block_for_a_phone_reads_as_it_was():
+    words = two_blocks()
+    codes = astc_codes()
+    require length(codes) is 256 + 243
+    sheet = pixel_rows("astc", 8, 4)
+    edit blocks: list of PackedBlock = loop _i in 0 until sheet.row: collect no_block
+    loop i in 0 until sheet.row: pack_astc(i, edit blocks, words, codes, sheet)
+    loop i in 0 until 2:
+        require bits_of(blocks[i], 0, 11) is 83 and bits_of(blocks[i], 13, 4) is 12
+        # Seven steps from 20 to 200 are 26 apart, so nothing is more than half of that away.
+        require farthest_off(words, sheet, i * 4, blocks[i], astc_read) < 14
+
+# Every number is among the 192, or beside one that is.
+define test_a_phones_numbers_lie_close():
+    codes = astc_codes()
+    loop x in 0 until 256: require abs(becomes(codes, x) - x) <= 1
+    require astc_number(0) is 0 and astc_number(1) is 255
+    # Each way to have five threes has eight bits that say so.
+    loop n in 0 until 243: require astc_threes(codes[256 + n]) is n
+
+# Two numbers of sixteen bits in each: one goes along the picture and one up.
+define leaning() -> list of u32:
+    loop i in 0 until 32:
+        along = if i % 8 < 4 then 40 + i % 4 * 50 else 99
+        up = if i % 8 < 4 then 220 - i // 8 * 60 else 3
+        collect ((along * 257) | ((up * 257) << 16)) as u32
+
+define bc5_read(b: PackedBlock, k: number, up: number) -> f32:
+    from = bits_of(b, up * 64, 8)
+    to = bits_of(b, up * 64 + 8, 8)
+    step = bits_of(b, up * 64 + 16 + k * 3, 3)
+    if step is 0 then from else if step is 1 then to else ((8 - step) * from + (step - 1) * to) / 7
+
+define eac_read(b: PackedBlock, k: number, up: number) -> f32:
+    codes = eac_codes()
+    byte = (n: number) -> number: bits_of(b, (up * 8 + n) * 8, 8)
+    lies = (k % 4 * 4 + k // 4) * 3
+    edit step = 0
+    loop n in lies until lies + 3: step = step * 2 + ((byte(2 + n // 8) >> (7 - n % 8)) & 1)
+    byte(0) + codes[(byte(1) & 15) * 8 + step] * (byte(1) >> 4)
+
+define test_two_numbers_read_as_they_were():
+    words = leaning()
+    codes = eac_codes()
+    require length(codes) is 128
+    loop kind in ["bc5", "eac"]:
+        sheet = pixel_rows(kind, 8, 4)
+        edit blocks: list of PackedBlock = loop _i in 0 until sheet.row: collect no_block
+        loop i in 0 until sheet.row:
+            if kind is "bc5": pack_bc5(i, edit blocks, words, sheet)
+            else: pack_eac(i, edit blocks, words, codes, sheet)
+        loop i in 0 until 2:
+            loop up in 0 until 2:
+                loop k in 0 until 16:
+                    got = if kind is "bc5" then bc5_read(blocks[i], k, up) else eac_read(blocks[i], k, up)
+                    require abs(got - leans(words, sheet, i * 4, 0, k, up)) < 12
+
+# A card that takes no blocks gets the pixels, with room to the end of its row.
+define test_pixels_that_are_not_packed():
+    words = two_blocks()
+    sheet = pixel_rows("colour", 8, 4)
+    edit out: list of u32 = loop _i in 0 until sheet.row * 4: collect 7 as u32
+    loop i in 0 until length(out): lay_whole(i, edit out, words, sheet)
+    require out[sheet.row + 2] is words[10] and (sheet.row is 8 or out[8] is 0)
+    loop i in 0 until length(out): lay_pairs(i, edit out, leaning(), sheet)
+    require out[1] is (90 | (220 << 8)) as u32

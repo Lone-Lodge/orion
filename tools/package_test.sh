@@ -104,4 +104,15 @@ G "$APKG" add -A; G "$APKG" commit -qm two
 "$ORBIT" run src/main.or main >/dev/null 2>&1; code=$?
 [ "$code" = "42" ] || fail "expected 21+21=42 after update, got $code"
 
+# The folder of a package is removed by `orbit update`, so its name may not lead out of orbs_pkg.
+cp Orbit.toml Orbit.toml.kept; cp Orbit.lock Orbit.lock.kept
+printf '.. = "git:%s"\n' "$(np "$BPKG")" >> Orbit.toml
+"$ORBIT" get 2>&1 | grep -qF 'cannot be called `..`' || fail "a package called .. was fetched"
+cp Orbit.toml.kept Orbit.toml; echo ".. 0123456 x" >> Orbit.lock
+"$ORBIT" update 2>&1 | grep -qF 'cannot be called `..`' || fail "a package called .. was removed"
+[ -f src/main.or ] || fail "orbit update took the project away"
+cp Orbit.lock.kept Orbit.lock
+printf 'dash = "git:--upload-pack=x"\n' >> Orbit.toml
+"$ORBIT" get 2>&1 | grep -qF "is no address of a package" || fail "an address that git takes for an option"
+
 echo "  packages: get/lock/transitive/update all hold (41 -> 41 -> 42)"

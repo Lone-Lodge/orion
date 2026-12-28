@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
+  the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
 - **Land glides after the hand** - ground that is raised, dug or undone moves in every picture (`vista`) instead of taking a
   step each time new squares are made, and the trees on it no longer cost 10 ms a time. A house that is pulled does not lay the
   road beside it again (`terrain`).
@@ -704,7 +706,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 - **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
   and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
-  same with `ORION_COVERS=<file>` when it is built and run.
+  same with `ORION_COVERS=<file>` when it is built and run. What only a shader comes to is counted by itself.
+- **What reads a file is given it broken** - `tools/readers_test.sh` hurts talks, quests, rules, films, tunes, models, pictures and
+  sounds in a thousand ways each, and nothing may stop the program or go on for ever.
 
 ### Changed
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
@@ -795,6 +799,32 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A function that came in is given what its type says** - `f(3)` where `f: function(text) -> text` is a parameter or a field
+  went through, and the program read the number as a text and fell. Now it does not compile.
+- **A number that equals an address gives nothing back** - in a page the runtime's own memory lies among the program's values. A
+  number in a slot, a list or a table that happened to be where it lay freed it, and later a slot had the wrong kind or the page
+  stopped. The room of a table is safe the same way in every program.
+- **A package cannot lead out of `orbs_pkg`** - one named `..`, also by a package that yours uses, made `orbit update` remove the
+  whole project. Now `get` and `update` take letters, digits, `_` and `-` in a name.
+- **`orbit native` builds on Linux** - two drawing functions were missing there, and no program came out.
+- **A word given to a program is that word** - on Linux and Mac `run_command` and the others in `os` let the shell read
+  `$HOME`, backticks and `"` in an argument, so a file name could run a command. On Windows a `"` or a last `\` broke the line.
+- **A port that is taken is taken on Windows too** - `listen` in `net` said yes to a port that another program had, and the two
+  shared who came. Now it fails, as on Linux and Mac, and `app_run` finds another port.
+- **The status a web program gives is sent** - `app` made everything but 200 and 404 into 500.
+- **Kerning in fonts that also move the letter** - `typeface` read the wrong number, or none, when a font's pairs say more than
+  how far the pen goes.
+- **`get_or` reads fractions out of a list in a table** - `get_or(begins, "x", [])` on a `table of list of number` gave whole
+  numbers of nineteen digits when the list had been given a fraction, and compared wrongly, without an error.
+- **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
+  `contains` and most of what is built in.
+- **`deterministic define` keeps its promise** - it let a function read the clock, the network and whatever an `external define`
+  brings in, since it knew them by names they no longer had. The error now says what differs and through which function.
+- **"Go to definition" finds what the project's own orbs declare** - it knew only the orbs that came with Orion, and went to
+  the first name written alike. Now it goes to the very name that is meant: a field, a parameter, a name in a body. A file closed
+  without being saved counts as it lies on disk, and a question the server does not know gets an answer instead of silence.
+- **`orbit add json` adds the library** - it answered that there is no such orb, whichever one named, and wrote the line under
+  whatever section came last. `orbit run` of a file without `main` says so before it builds, and leaves no file behind.
 - **A land one walks through holds still** - each time a square or a tree came into sight, or a house got one piece more, the
   whole ground or all houses were drawn from one raw picture, and flickered. Tufts of grass and groves far off did always.
 - Shadows far away went dark for some pictures when something that moved had come to rest.
@@ -997,7 +1027,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `-(x as T)` takes the minus afterwards.
 - **`app` keeps what is sent whole** - what came after a blank line in the body of a request was lost.
 - **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
+- `unsqueeze` stopped the program when what it was given was not whole. It gives back what can be read.
 - `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
+- An answer in a `.talk` that says nothing stopped the game that read it. It is told with its place, as other faults are.
+- A film with a scene that goes back to itself, with nothing to choose in it, hung the program.
 - A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
 
 ### Removed
