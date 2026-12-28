@@ -255,4 +255,10 @@ at every size and nothing is made anew when they grow. A menu over two panels,
 - Tell a screen reader what it shows. `read_out` has the words for it, but nobody hands them on.
 - Signs that change places or join in other ways than Arabic, as in Hindi and Khmer.
 
+## For tools
+
+`watch_parts(true)` keeps every part with its box, and `parts_seen()` answers with them. `try_part` shows one with other text, letters or
+room without a word being changed in the program, and `put_parts_back()` ends that. [`devtools`](../devtools/README.md), F12 in
+every program, is made of these.
+
 `tools/screen_test.sh` looks at what it draws, natively and in a page.
