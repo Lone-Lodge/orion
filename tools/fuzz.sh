@@ -26,7 +26,9 @@ ORION="$ROOT/dist/orion.exe"
 CORPUS="$ROOT/tests/suite/tests"
 ITERS="${ITERS:-200}"
 SEED="${SEED:-1}"
-TIMEOUT="${FUZZ_TIMEOUT:-20}"
+# A broken name may be one that `editor` has, and then all of its 51 orbs are read: some 14 s, and more on a busy
+# machine. What hangs never answers.
+TIMEOUT="${FUZZ_TIMEOUT:-60}"
 [ -x "$ORION" ] || { echo "no dist/orion.exe - bash tools/bootstrap.sh"; exit 1; }
 
 WORK="$ROOT/dist/.fuzz"

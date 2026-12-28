@@ -6,9 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
-  components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
-  (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
+- **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
+  at one of its edges, to split it; where it would go is shown while it is held, and the desk is kept to the next run.
 - **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
   kind of game it is and when it was opened last, search, and pages for templates, the engine, what there is to read and settings. `title` and `kind` in
   `Orbit.toml` are what a card says.
@@ -717,6 +716,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   same with `ORION_COVERS=<file>` when it is built and run. What only a shader comes to is counted by itself.
 - **What reads a file is given it broken** - `tools/readers_test.sh` hurts talks, quests, rules, films, tunes, models, pictures and
   sounds in a thousand ways each, and nothing may stop the program or go on for ever.
+- **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
+  components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
+  (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
 
 ### Changed
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
@@ -807,6 +809,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`text as result T` reads one value alone**: `"4" as result number`, `"[1, 2]" as result list of number`, a table or a word
+  of a choice. Every such text was called wrong before, and `-> result number` did not agree with it.
+- **After `then` in a `choose` a line may write to a place**, `1 then p.x = 5`, take a pair apart, `require` and `defer`.
+- **`_` may stand in more than one pair** that is taken apart in a function.
+- **Two places change places on one line**: `xs[0], xs[2] = xs[2], xs[0]`, `p.x, p.y = p.y, p.x`, `t["k"], n = f()`. What
+  stands to the right is worked out whole before anything is written.
+- **A function may end with `loop:`** when it is left by `return` alone. It "gave no value" before.
+- `a + b` with two `Vec3` names the type and says `add(a, b)`.
 - **`xs.push(v)` on a line of its own** was built and did nothing. It says `xs = append(xs, v)` now, as `append` does, and so
   does `xs.add(v)`.
 - **A pair is taken apart in parentheses too**: `(a, b) = ends(xs)`, `edit (a, b) = ...`, and in a lambda, `((name, n)): n * 2`.
