@@ -783,6 +783,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **"Go to definition" finds what the project's own orbs declare** - it knew only the orbs that came with Orion, and went to
+  the first name written alike. Now it goes to the very name that is meant: a field, a parameter, a name in a body. A file closed
+  without being saved counts as it lies on disk, and a question the server does not know gets an answer instead of silence.
 - **`orbit add json` adds the library** - it answered that there is no such orb, whichever one named, and wrote the line under
   whatever section came last. `orbit run` of a file without `main` says so before it builds, and leaves no file behind.
 - **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
