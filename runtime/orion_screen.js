@@ -1763,7 +1763,105 @@ function orionStopped({ report, card, at_card, sent, again }) {
   sent.then((is) => { if (is && card) where.textContent = says.sent; });
 }
 
+// What lies over the canvas until the program's first picture: the stars of Orion, lit as it comes. The orb `loading` has the
+// same ones and goes on from there. A page may ask for it before it has the program, and get the program with it:
+// `orionLoading(canvas).get('game.wasm')`. `data-loading="none"` on the canvas is without it, and the colours are
+// `--orion-ground` and `--orion-ink`.
+const orionCovers = new WeakMap();
+function orionLoading(canvas) {
+  const there = orionCovers.get(canvas);
+  if (there) return there;
+  const page = canvas.ownerDocument, has = page?.createElementNS && canvas.after && canvas.dataset?.loading !== 'none';
+  const stars = [[-4.79, -8.41, 1], [2.72, -7.35, 0.75], [0.22, -10.93, 0.45], [-1.19, 0.94, 0.7], [-0.06, 0.2, 0.75], [1, -0.7, 0.65], [-2.94, 8.67, 0.65], [5.37, 7.2, 1], [0.15, 4.91, 0.4]];
+  const lines = [[7, 5], [5, 4], [4, 3], [3, 6], [6, 7], [4, 8], [3, 0], [5, 1], [0, 1], [0, 2], [2, 1]];
+  let cover = null, sky = null, sees = null, lit = [], share = 0;
+  const lay = () => {
+    const wide = canvas.offsetWidth, tall = canvas.offsetHeight;
+    cover.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;transition:opacity .25s;left:${canvas.offsetLeft}px;top:${canvas.offsetTop}px;width:${wide}px;height:${tall}px;background:var(--orion-ground,#191919);color:var(--orion-ink,#f7f7f7)`;
+    sky.setAttribute('transform', `translate(${wide / 2} ${tall * 0.42}) scale(${Math.min(wide, tall) * 0.02})`);
+  };
+  const make = (parent, kind, what) => {
+    const it = page.createElementNS('http://www.w3.org/2000/svg', kind);
+    for (const [name, value] of Object.entries(what)) it.setAttribute(name, value);
+    parent.append(it);
+    return it;
+  };
+  if (has) {
+    cover = page.createElement('div');
+    cover.className = 'orion_loading';
+    cover.setAttribute('role', 'progressbar');
+    const svg = make(cover, 'svg', { width: '100%', height: '100%' });
+    // Only what the browser can move by itself, for the program holds it up while it is made ready.
+    make(svg, 'style', {}).textContent = '@keyframes orion_star{50%{opacity:.45}}.orion_loading circle{animation:orion_star 3.4s ease-in-out infinite}@media(prefers-reduced-motion:reduce){.orion_loading circle{animation:none}}';
+    sky = make(svg, 'g', { fill: 'currentColor', stroke: 'currentColor' });
+    for (const [a, b] of lines) {
+      const [ax, ay] = stars[a], [bx, by] = stars[b], long = Math.hypot(bx - ax, by - ay), room = Math.min(0.75, long / 4) / long;
+      const at = { x1: ax + (bx - ax) * room, y1: ay + (by - ay) * room, x2: bx - (bx - ax) * room, y2: by - (by - ay) * room, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' };
+      make(sky, 'line', { ...at, opacity: 0.1 });
+      lit.push(make(sky, 'line', { ...at, style: 'opacity:0;transition:opacity .6s' }));
+    }
+    stars.forEach(([x, y, bright], i) => make(sky, 'circle', { cx: x, cy: y, r: 0.13 + 0.1 * bright, stroke: 'none', style: `animation-delay:${-i * 0.7}s` }));
+    lay();
+    canvas.after(cover);
+    if (typeof ResizeObserver !== 'undefined') (sees = new ResizeObserver(lay)).observe(canvas);
+  }
+  const it = {
+    // How much of all has come, 0 to 1.
+    share: (now) => {
+      share = Math.max(share, now);
+      lit.forEach((line, i) => { if (i < share * lit.length - 0.5) line.style.opacity = 0.55; });
+    },
+    // The program is here and works. The next ones are lit by the browser alone, one after the other.
+    works: () => {
+      it.share(0.4);
+      lit.forEach((line, i) => {
+        if (i < share * lit.length - 0.5 || i > lit.length * 0.7) return;
+        line.style.transitionDelay = `${(i - share * lit.length + 1) * 0.8}s`;
+        line.style.opacity = 0.55;
+      });
+    },
+    get: async (url) => {
+      const file = await fetch(url), size = Number(file.headers.get('content-length')), parts = [];
+      if (!file.ok) {
+        it.done();
+        throw new Error(`${url} is not there (${file.status})`);
+      }
+      if (!cover || !size || !file.body) return file.arrayBuffer();
+      let come = 0;
+      for (const reader = file.body.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        come += value.length;
+        // What is packed on the way is larger than was said.
+        it.share(0.4 * Math.min(1, come / size));
+      }
+      return new Blob(parts).arrayBuffer();
+    },
+    done: () => {
+      const old = cover;
+      cover = null;
+      orionCovers.delete(canvas);
+      if (!old) return;
+      sees?.disconnect();
+      old.style.opacity = 0;
+      setTimeout(() => old.remove(), 300);
+    },
+  };
+  orionCovers.set(canvas, it);
+  return it;
+}
+
 async function orionScreen(canvas, wasm, tell, carrier, first) {
+  const cover = orionLoading(canvas);
+  try {
+    return await orionStarted(canvas, wasm, tell, carrier, first, cover);
+  } finally {
+    cover.done();
+  }
+}
+
+async function orionStarted(canvas, wasm, tell, carrier, first, cover) {
   const fetched = performance.now(), sends = canvas.dataset.meter !== undefined;
   let lately = '', logged = [], program = null, isTold = false;
   const did = didOn(canvas);
@@ -1806,6 +1904,8 @@ async function orionScreen(canvas, wasm, tell, carrier, first) {
     return e;
   };
   const code = await WebAssembly.compile(wasm), begun = [];
+  // One that only writes has nothing to cover.
+  if (WebAssembly.Module.imports(code).some((it) => it.module === 'screen')) cover.works(); else cover.done();
   let now = null, last = null, give = null;
   const begin = async () => {
     const mine = program = await screenProgram(canvas, code, write, carrier);
@@ -2161,4 +2261,4 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   return program;
 }
 
-if (typeof module !== 'undefined') module.exports = { orionScreen, passClock };
+if (typeof module !== 'undefined') module.exports = { orionScreen, orionLoading, passClock };
