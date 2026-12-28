@@ -14,6 +14,8 @@
 #
 # `use town` brings it in: a kit never comes by itself. See README.md.
 
+use dress (Facade, Kept, Lane, Placed, Setting, dressed)
+use goods (goods, goods_looks, goods_parts, goods_rules)
 use math
 use pile
 use rules
@@ -298,11 +300,12 @@ define bulk_number(plot: Plot, w: Part) -> number:
 # What of a kind of line can have a look of its own, for `styled`.
 public define town_parts(kind: text) -> list of text:
     example town_parts("wall") is ["stone", "roof", "wood", "paint"]
-    if kind is "house" then ["walls", "roof", "wood", "paint", "stone", "corners", "gables"] else if kind is "wall" or kind is "keep" then ["stone", "roof", "wood", "paint"] else if has(["lantern", "fence", "bunting"], kind) then ["wood"] else if kind is "road" then ["stone", "paving"] else ["stone"]
+    if kind is "house" then ["walls", "roof", "wood", "paint", "stone", "corners", "gables", "yard"] else if kind is "wall" or kind is "keep" then ["stone", "roof", "wood", "paint"] else if has(["lantern", "fence", "bunting"], kind) then ["wood"] else if kind is "road" then ["stone", "paving"] else ["stone"]
 
 # The looks there are for a part. For "walls", "roof", "wood", "paint" and "stone" any colour does as well, written as "#a05a3c".
 public define town_looks(part: text) -> list of text:
     example has(town_looks("roof"), "slate")
+    if part is "yard": return goods_looks()
     loop look in all_looks() where look.part is part: collect look.name
 
 # What can be put on a kind of line with `fit`. "blank" is a wall without a window.
@@ -351,7 +354,9 @@ define all_looks() -> list of TownLook:
 define look_for(part: text, name: text) -> TownLook:
     loop look in all_looks():
         if look.part is part and look.name is name: return look
-    if part is "corners" or part is "gables" or part is "paving": _ = stop_with("`{name}` is no look for the {part}: there are {town_looks(part)}")
+    # It paints nothing, and says what stands there.
+    if part is "yard" and has(goods_looks(), name): return TownLook{part: part, name: name, paint: rock, laid: vec2(0, 0)}
+    if part is "corners" or part is "gables" or part is "paving" or part is "yard": _ = stop_with("`{name}` is no look for the {part}: there are {town_looks(part)}")
     choose colour_in(name):
         some(paint) then TownLook{part: part, name: name, paint: paint, laid: vec2(0, 0)}
         none then stop_with("`{name}` is no look for the {part}: there are {town_looks(part)}, and any colour as \"#a05a3c\"")
@@ -1147,7 +1152,7 @@ define outside_of(line: Line, w: Part) -> list of Part:
     loop b in boxes_of(line, w): out = out + sides_of(b)
     out
 
-define house_rule(plot: Plot, _p: Part) -> list of Part:
+define house_rule(plot: Plot, p: Part) -> list of Part:
     site = plot.site
     edit out: list of Part = []
     edit warm = false
@@ -1167,7 +1172,63 @@ define house_rule(plot: Plot, _p: Part) -> list of Part:
             warm = true
         if not has_terrace(plot, w): out = out + chimneys_on(plot, full_size(site.line, w))
     loop s in plot.stairs: out = append(out, stair_part(s))
+    # What is lived in high up has its things indoors.
+    if site.line.foot is none: out = append(out, Part{..p, kind: "yard", bent: false})
     out + hung_on(site)
+
+# What stands along the walls and by the doors, where there is room for it.
+define yard_rule(plot: Plot, p: Part) -> list of Part:
+    site = plot.site
+    look = look_of(site.line, "yard", "lived in")
+    rules = goods_rules(look)
+    if length(rules) is 0: return []
+    mine = wings_of(site.line, site.ground)
+    edit around = Setting{walls: [], kept: [], lanes: [], open: [], given: []}
+    loop i, w in plot.houses:
+        # Under what hangs high up there is room, and others have things of their own by their walls.
+        if w.at.y - w.size.y * 0.5 > level_of(site, w.at) + 2: continue
+        room: f32 = if i < length(mine) then 0.1 else 1
+        around.kept = append(around.kept, Kept{at: on_flat(w.at), ahead: turn(w.turned, vec3(1, 0, 0)), half: vec2(w.size.x * 0.5 + room, w.size.z * 0.5 + room)})
+    loop other in site.near:
+        beside: f32 = if other.kind is "wall" or other.kind is "fence" then 0.5 else if other.kind is "road" or other.kind is "keep" or other.kind is "lantern" then 0.3 else -1
+        if beside < 0: continue
+        points = spline_of(other).points
+        if length(points) > 1: around.lanes = append(around.lanes, Lane{points: loop q in points: collect on_flat(q), wide: other.wide + beside})
+        else if length(points) is 1: around.kept = append(around.kept, Kept{at: on_flat(points[0]), ahead: vec3(1, 0, 0), half: vec2((other.wide + beside) * 0.5, (other.wide + beside) * 0.5)})
+    loop s in plot.stairs where length(s.steps) > 1: around.lanes = append(around.lanes, Lane{points: [on_flat(s.steps[0]), on_flat(s.steps[length(s.steps) - 1])], wide: stair_wide + 0.4})
+    loop w in mine:
+        loop side in sides_of(boxes_of(site.line, w)[0]):
+            out = turn(side.turned, vec3(0, 0, 1))
+            along = turn(side.turned, vec3(1, 0, 0))
+            half = side.size.x * 0.5
+            middle = on_flat(add(side.at, scale(out, side.size.z * 0.5 + 0.13)))
+            around.walls = append(around.walls, Facade{a: sub(middle, scale(along, half)), b: add(middle, scale(along, half)), out: out, high: side.size.y})
+            loop k, d in plot.doors:
+                off = sub(on_flat(d), middle)
+                if abs(dot(off, out)) > 0.3 or abs(dot(off, along)) > half: continue
+                around.kept = append(around.kept, Kept{at: add(on_flat(d), scale(out, 1)), ahead: out, half: vec2(1, 0.8)})
+                # A pot on each side of the door, or on one.
+                loop sign in [-1, 1]:
+                    q = numbered(p, k * 2 + sign)
+                    at = add(add(on_flat(d), scale(out, 0.42)), scale(along, sign * 1.12))
+                    fits = abs(dot(off, along) + sign * 1.12) < half - 0.2 and not is_by_wall(plot, vec3(at.x, side.at.y, at.z), 0.3)
+                    if fits and is_open(around, at) and dice(q, 4) < (if look is "work" then 0.3 else 0.75): around.given = append(around.given, Placed{name: "pot", at: at, turned: side.turned, size: 0.95 + dice(q, 5) * 0.25, seed: q.seed, stands: 0, foot: at})
+    edit out: list of Part = []
+    loop g in around.given + dressed(around, goods(), rules, 0.8, p.seed & 1048575):
+        high = level_of(site, g.foot)
+        edit steep: f32 = 0
+        loop way in [vec3(0.45, 0, 0), vec3(-0.45, 0, 0), vec3(0, 0, 0.45), vec3(0, 0, -0.45)]: steep = max(steep, abs(level_of(site, add(g.foot, way)) - high))
+        if steep < 0.2: out = out + goods_parts(g, high)
+    out
+
+define on_flat(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
+
+# Whether nothing else is to be kept free there but what is one's own house.
+define is_open(around: Setting, p: Vec3) -> truth:
+    loop k in around.kept:
+        off = sub(p, k.at)
+        if abs(dot(off, k.ahead)) < k.half.x and abs(off.x * k.ahead.z - off.z * k.ahead.x) < k.half.y: return false
+    true
 
 # The floor of a wing that stands on another house, and posts where it hangs out over it.
 define under_wing(plot: Plot, w: Part, i: number) -> list of Part:
@@ -1833,6 +1894,7 @@ public define town_rules(site: Site) -> list of Rule:
         Rule{kind: "road", makes: (p: Part) -> list of Part: road_rule(plot, p)},
         Rule{kind: "house", makes: (p: Part) -> list of Part: house_rule(plot, p)},
         Rule{kind: "wing", makes: (p: Part) -> list of Part: wing_rule(plot, p)},
+        Rule{kind: "yard", makes: (p: Part) -> list of Part: yard_rule(plot, p)},
         Rule{kind: "rail", makes: rail_rule},
         Rule{kind: "stair", makes: (p: Part) -> list of Part: stair_rule(plot, p)},
         Rule{kind: "slope", makes: slope_rule},
@@ -1905,6 +1967,25 @@ define test_a_longer_wall_keeps_its_stones():
             loop q in long[0].all.parts:
                 if q.kind is "stone" and distance(p.at, q.at) < 0.001 and q.paint is p.paint: kept += 1
     require asked > 80 and kept is asked
+
+define test_things_stand_by_a_house_and_out_of_the_way():
+    house = draw_town(1, "house", [vec3(0, 0, 0), vec3(12, 0, 0), vec3(12, 0, 10)])
+    road = draw_town(2, "road", [vec3(-6, 0, -5), vec3(18, 0, -5)])
+    other = draw_town(3, "house", [vec3(-8, 0, 2), vec3(-8, 0, 9)])
+    built = build([house, road, other], flat_ground, town_rules)[0]
+    require count_kind([built], "goods") > 30
+    walls = wings_of(house, flat_ground)
+    door = keep(built.all.parts, (p: Part) -> truth: p.kind is "door")[0]
+    loop i, p in built.all.parts where p.kind is "goods" and not built.all.done[i]:
+        require not in_house(walls, p.at, 0) and p.at.y > -0.01 and abs(p.at.z + 5) > 1.1
+        require abs(p.at.x - door.at.x) > 0.7 or distance(p.at, door.at) > 1.9
+    require count_kind(build([styled(house, "yard", "bare"), road], flat_ground, town_rules), "goods") is 0
+    # What stands along a wall stays there when its other end is pulled.
+    longer = build([Line{..house, points: [vec3(0, 0, 0), vec3(12, 0, 0), vec3(12, 0, 13)]}, road, other], flat_ground, town_rules)[0]
+    edit same = 0
+    loop p in built.all.parts where p.kind is "goods":
+        if any(longer.all.parts, (q: Part) -> truth: q.kind is "goods" and distance(q.at, p.at) < 0.01): same += 1
+    require same * 2 > count_kind([built], "goods")
 
 define test_a_house_has_one_door_where_the_road_is():
     house = draw_town(1, "house", [vec3(0, 0, 0), vec3(9, 0, 0), vec3(9, 0, 9)])
