@@ -1151,6 +1151,15 @@ define arc_points(from: Vec2, to: Vec2, wide: f32, tall: f32, lean: f32, large: 
         py = ry * sin(a)
         collect if k is count then to else vec2(c * px - s * py + middle.x, s * px + c * py + middle.y)
 
+# The signs of a text, one by one. `part` walks from the start of its text, so a long one is taken a piece at a time.
+define signs_of(says: text) -> list of text:
+    example signs_of("hål") is ["h", "å", "l"]
+    edit out: list of text = []
+    loop n in 0 until (length(says) + 63) // 64:
+        piece = part(says, n * 64, min(length(says), n * 64 + 64))
+        loop i in 0 until length(piece): out = append(out, part(piece, i, i + 1))
+    out
+
 # Each text is set once, and remembered for as long as it is shown.
 define run_of(edit ui: Ui, bold: truth, says: text) -> Run:
     key = if bold then "b{says}" else "a{says}"
@@ -1160,7 +1169,7 @@ define run_of(edit ui: Ui, bold: truth, says: text) -> Run:
         run = ui.runs[key]
         ui.runs_now[key] = run
         return run
-    signs = loop i in 0 until length(set): collect part(set, i, i + 1)
+    signs = signs_of(set)
     codes = loop sign in signs: collect cp_at(bytes_of(sign), 0)
     # Which font each sign is from. A mark goes with its letter, and a gap with what it stands in.
     edit fonts: list of number = []
@@ -1441,9 +1450,12 @@ finger_high = 44
 # How much of a thin control is its name.
 thin_names = 0.4
 
+# A thin field has its name where one writes, unless something else is said of it: then it has one as other controls have.
+define is_named given wish (p: Part<wish>) -> truth: p.says is not "" and p.step <= 0 and length(p.more) > 0
+
 # The room for a name over its control, 0 when both find room beside each other.
 define above_of given wish (edit ui: Ui, p: Part<wish>, wide: f32) -> f32:
-    if not has([a_slider, a_choice, a_field], p.kind) or p.says is "" or p.kind is a_field and (p.step > 0 or p.bare and extra(p).faint is ""): return 0
+    if not has([a_slider, a_choice, a_field], p.kind) or p.says is "" or p.kind is a_field and (p.step > 0 or p.bare and not is_named(p)): return 0
     if rows_in(p) > 0: return p.size * line_high + 6
     if p.bare: return if wide_of(edit ui, false, p.says, p.size) > wide * thin_names - 8 then p.size * line_high + 4 else 0
     edit widest: f32 = 0
@@ -1706,7 +1718,7 @@ define put_down given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, b
     edit q = if p.kind is an_amount and name is laid.typing then Part{..p, kind: a_field, hint: laid.typed, pick: 14} else if sort_of(p) is "hex" and name is laid.typing then Part{..p, hint: laid.typed} else p
     # All that can be chosen is shown when there is room for it.
     if p.kind is a_choice and p.bare and own_of(p) is "":
-        each = handle_wide(box.wide, above_of(edit ui, p, box.wide)) / length(p.options)
+        each = handle_wide(box.wide, p.says is "" or above_of(edit ui, p, box.wide) > 0) / length(p.options)
         q.step = if widest_option(edit ui, p) + 10 <= each then 1 else 0
     laid.items = append(laid.items, Placed{p: if h.off then Part{..q, off: true} else q, box: box, clip: h.clip, name: name, menu: h.menu, zone: h.zone, in_card: h.in_card, above: if q.kind is a_tabs then (if one_tab(edit ui, q, box.wide) then -1 else 0) else above_of(edit ui, q, box.wide), move: h.move})
     if p.kind is a_field and rows_in(p) > 0:
@@ -1755,7 +1767,10 @@ define lay given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, box: B
                 edit tall: f32 = 0
                 line = part(p.inside, from * across, min(length(p.inside), (from + 1) * across))
                 loop q in line: tall = max(tall, size_of(edit ui, q, cell).y)
-                loop i, q in line: lay(edit ui, edit laid, q, Box{x: box.x + (cell + p.gap) * i, y: y, wide: cell, tall: tall}, h)
+                loop i, q in line:
+                    # What one sets keeps its height beside something higher, in line with it at the top.
+                    own = q.kind is not a_button and is_control(q)
+                    lay(edit ui, edit laid, q, Box{x: box.x + (cell + p.gap) * i, y: y, wide: cell, tall: if own then size_of(edit ui, q, cell).y else tall}, h)
                 y += tall + p.gap
         a_screen then lay_screen(edit ui, edit laid, p, h)
         a_pane then lay_pane(edit ui, edit laid, p, h)
@@ -2043,10 +2058,10 @@ define lay_open given wish (edit ui: Ui, edit laid: Laid<wish>):
         i = laid.items[n]
         choice_box = i.p.kind is a_choice
         from = if choice_box then ground_of(ui, i) else i.box
-        inside = if choice_box then listed(ui, i) else i.p.below
+        inside = if choice_box then listed(ui, i) else loop q in i.p.below: collect as_entry(q)
         wide = if i.p.kind is a_choice then max(from.wide, if sort_of(i.p) is "date" or sort_of(i.p) is "colour" then 240 else 160) else extra(i.p).second
         # What is under a thing scrolls with a wheel, so it has a name of its own.
-        popup_part: Part<wish> = Part{..plain(a_column, "open {i.name}", inside), boxed: true, menu: true, popup: true, wide: wide, pad: 6, gap: 2}
+        popup_part: Part<wish> = Part{..plain(a_column, "open {i.name}", inside), boxed: true, menu: true, popup: true, wide: wide, pad: 6, gap: 2, colour: if ui.theme.controls is thin_controls then [between(ui.theme.panel, ui.theme.ink, 0.06)] else []}
         late = lay_late(edit ui, laid, popup_part, wide)
         size = late.size
         room = laid.screen
@@ -2056,13 +2071,18 @@ define lay_open given wish (edit ui: Ui, edit laid: Laid<wish>):
         most: f32 = if choice_box and own_of(i.p) is "opens" and (sort_of(i.p) is "list" or sort_of(i.p) is "several") then 360 else room.tall - 16
         below = beside or size.y <= under_it or under_it >= over_it
         tall = min(size.y, min(most, if beside then room.tall - 16 else max(80, if below then under_it else over_it)))
-        x = if not beside then from.x else if from.x + from.wide + size.x + 12 < room.wide then from.x + from.wide + 4 else from.x - size.x - 4
+        x = if not beside then from.x else if from.x + from.wide + size.x + 12 < room.wide then from.x + from.wide + 4 else if from.x - size.x - 4 > 8 then from.x - size.x - 4 else from.x + 40
         y = if beside then from.y - 6 else if below then from.y + from.tall + 4 else from.y - tall - 4
         first = length(laid.items)
         lay(edit ui, edit laid, late.p, Box{x: max(8, min(room.wide - size.x - 8, x)), y: max(8, min(room.tall - tall - 8, y)), wide: size.x, tall: tall}, Holder{clip: room, menu: laid.menus, zone: 0, in_card: false, off: false, origin: vec2(0, 0), move: 0})
         # Where one writes to find among many, for a telephone's keyboard.
         if searched(i.p) and depth is length(ui.open) - 1 and length(laid.items) > first + 1: ui.seek = [Box{..laid.items[first + 1].box, x: laid.items[first].box.x, wide: size.x}]
         depth += 1
+
+# A button in a menu that opens is a line of it: its words at the left, and its key or a sign that there is more at the right.
+define as_entry given wish (p: Part<wish>) -> Part<wish>:
+    if p.kind is not a_button or p.strong or length(p.inside) > 0: return p
+    Part{..p, bare: true, middle: false, more: [Extra{..extra(p), sort: "entry"}]}
 
 define searched given wish (p: Part<wish>) -> truth:
     p.kind is a_choice and (sort_of(p) is "list" or sort_of(p) is "several") and length(p.options) > 8
@@ -2233,10 +2253,10 @@ define ground_of given wish (ui: Ui, i: Placed<wish>) -> Box:
     if i.p.kind is a_choice and not i.p.bare: return Box{..handle(i), y: b.y + above + 6, tall: max(1, b.tall - above - 12)}
     if i.p.kind is a_choice:
         h = handle(i)
-        high = min(h.tall, ui.theme.control_high - 6)
+        high = min(h.tall, ui.theme.control_high)
         return Box{..h, y: h.y + (h.tall - high) / 2, tall: high}
     if rows_in(i.p) < 0: return b
-    if i.p.bare: return if i.p.step > 0 then thin_amount(b) else Box{..b, y: b.y + above, tall: b.tall - above}
+    if i.p.bare: return if i.p.step > 0 then thin_amount(b) else if is_named(i.p) then handle(i) else Box{..b, y: b.y + above, tall: b.tall - above}
     w = written_in(i)
     Box{x: w.x, y: w.y + 7, wide: w.wide + 7, tall: w.tall - 14}
 
@@ -2255,14 +2275,14 @@ define said given wish (edit dids: list of Did<wish>, d: Did<wish>):
     dids = append(dids, d)
 
 # Where on a control the rest of it is, to the right of its name or under it.
-define handle_wide(wide: f32, above: f32) -> f32: if above > 0 then wide else wide * (1 - thin_names)
+define handle_wide(wide: f32, alone: truth) -> f32: if alone then wide else wide * (1 - thin_names)
 
 define handle given wish (i: Placed<wish>) -> Box:
     b = i.box
     if is_thin(i.p):
-        wide = handle_wide(b.wide, i.above)
+        wide = handle_wide(b.wide, i.above > 0 or i.p.says is "")
         return Box{x: b.x + b.wide - wide, y: b.y + max(0, i.above), wide: wide, tall: b.tall - max(0, i.above)}
-    if i.above > 0 then Box{x: b.x + 14, y: b.y + i.above, wide: b.wide - 28, tall: b.tall - i.above} else Box{x: b.x + b.wide * 0.44, y: b.y, wide: b.wide * 0.56 - 14, tall: b.tall}
+    if i.above > 0 then Box{x: b.x + 14, y: b.y + i.above, wide: b.wide - 28, tall: b.tall - i.above} else if i.p.says is "" and i.p.kind is a_choice then Box{..b, x: b.x + 14, wide: b.wide - 28} else Box{x: b.x + b.wide * 0.44, y: b.y, wide: b.wide * 0.56 - 14, tall: b.tall}
 
 # Where the number of a thin amount stands: beside its name, unless it is too narrow for both.
 define thin_amount(b: Box) -> Box:
@@ -2273,7 +2293,7 @@ define thin_amount(b: Box) -> Box:
 define written_in given wish (i: Placed<wish>) -> Box:
     b = if i.p.bare and i.above > 0 then Box{..i.box, y: i.box.y + i.above, tall: i.box.tall - i.above} else i.box
     if i.p.bare:
-        within = if i.p.step > 0 then thin_amount(b) else b
+        within = if i.p.step > 0 then thin_amount(b) else if is_named(i.p) then handle(i) else b
         return Box{..within, wide: within.wide - 7}
     if i.p.kind is a_field and i.p.says is "": return Box{x: b.x + 4, y: b.y, wide: b.wide - 14, tall: b.tall}
     if i.p.step is 0 or b.wide > 200 then handle(i) else Box{x: b.x + 18, y: b.y, wide: b.wide - 26, tall: b.tall}
@@ -2972,6 +2992,12 @@ define said_again(edit ui: Ui, s: Screen) -> text:
     ui.again = -0.06
     key
 
+# Whether one of these keys was held before what happened since the last picture.
+define was_held(s: Screen, keys: list of text) -> truth:
+    loop e in s.events:
+        if has(keys, e.key) and (e.what is "key_down" or e.what is "key_up"): return e.what is "key_up"
+    any(keys, (key: text) -> truth: held(s, key))
+
 # What the person has done with `view` since the last picture, in the program's own words.
 # Shows it too, when `draw_ui` comes.
 public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list of Did<wish>:
@@ -2997,8 +3023,8 @@ public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list 
     # What was carried may be gone by itself.
     edit laid = laid_out(edit ui, view, s.width / unit, s.height / unit, unit)
     if ui.carry is not "" and item_named(laid, ui.lifted) < 0: put_back(edit ui)
-    held_shift = held(s, "shift") or held(s, "right_shift")
-    control = held(s, "control") or held(s, "right_control") or held(s, "super")
+    edit held_shift = was_held(s, ["shift", "right_shift"])
+    edit control = was_held(s, ["control", "right_control", "super"])
     # A new menu begins at its first thing for the one who steers with keys.
     if (laid.menus > 0 or laid.steered) and not ui.by_keys and named(laid, ui.focus) < 0:
         ui.focus = ""
@@ -3015,6 +3041,10 @@ public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list 
     again = said_again(edit ui, s)
     if again is not "" and not pressed(s, again): key_pressed(edit ui, edit dids, laid, again, held_shift, control: control)
     loop e in s.events:
+        # Several keys may come between two pictures, and each meets what was held just then.
+        if e.what is "key_down" or e.what is "key_up":
+            if has(["shift", "right_shift"], e.key): held_shift = e.what is "key_down"
+            if has(["control", "right_control", "super"], e.key): control = e.what is "key_down"
         laid.carrying = ui.by_keys
         choose e.what:
             "mouse_move" then:
@@ -3484,7 +3514,7 @@ define line_in(edit ui: Ui, k: Brush, b: Box, says: text, size0: f32, align: f32
     run = run_of(edit ui, false, says)
     whole = run.x[length(run.x) - 1]
     size = if whole * size0 > b.wide + 0.5 then max(size0 * smallest, b.wide / whole) else size0
-    if whole * size > b.wide + 0.5 and not has(ui.tight, says): ui.tight = append(ui.tight, says)
+    if says is not "" and whole * size > b.wide + 0.5 and not has(ui.tight, says): ui.tight = append(ui.tight, says)
     x = b.x + max(0, b.wide - whole * size) * align
     cut_off = Brush{..k, clip: both(k.clip, b)}
     set_row(edit ui, cut_off, run, Row{from: 0, to: length(run.letters)}, false, x, b.y + foot_of(ui.body, size, b.tall), size, colour)
@@ -3880,6 +3910,8 @@ define paint_one given wish (edit ui: Ui, k0: Brush, i: Placed<wish>, over_it: t
         a_column then:
             # One sees a little through a panel, but not when the player has asked for `clearer`.
             if p.menu or p.boxed: framed(edit ui, k, b, if p.menu or t.panel.w > 0.999 then 1 else 0.8, p.menu)
+            # What opens over a surface of the same colour is a little lighter.
+            if p.popup and length(p.colour) > 0: plate(edit ui, k, b, p.colour[0], p.colour[0], t.corner, t.edge, t.line, much: 0)
         a_pane then:
             framed(edit ui, k, b, 1, true)
             fill(edit ui, k, Box{x: b.x + 1, y: b.y + title_high - 1, wide: b.wide - 2, tall: 1}, t.edge, t.edge, 0)
@@ -4090,7 +4122,7 @@ define paint_control given wish (edit ui: Ui, k: Brush, i: Placed<wish>, over_it
         # Only what is in it, and light behind it while it is pointed at.
         if t.controls is thin_controls and p.kind is a_button:
             lit = between(faded(t.control, 0.75 * warm), between(t.control, t.ink, 0.06), if marked then 1 else 0)
-            aside: f32 = if length(p.inside) > 0 then 0 else 6
+            aside: f32 = if length(p.inside) > 0 or sort_of(p) is "entry" then 0 else 6
             fill(edit ui, k, Box{x: b.x - aside, y: b.y, wide: b.wide + aside * 2, tall: b.tall}, lit, lit, corner)
         else if p.kind is a_button and (warm > 0.01 or marked): fill(edit ui, k, Box{x: b.x - 6, y: b.y, wide: b.wide + 12, tall: b.tall}, faded(accent, 0.16 * max(warm, if marked then 1 else 0)), faded(accent, 0.16 * max(warm, if marked then 1 else 0)), corner)
     else:
@@ -4117,6 +4149,9 @@ define paint_control given wish (edit ui: Ui, k: Brush, i: Placed<wish>, over_it
         if length(p.inside) > 0: return
         shown = key_shown(ui, p)
         aside = key_wide(ui, p)
+        if sort_of(p) is "entry":
+            paint_entry(edit ui, k, b, p, shown, ink)
+            return
         if p.bare:
             if shown is not "": paint_key(edit ui, k, Box{x: b.x, y: b.y, wide: 24, tall: b.tall}, shown, 1)
             lines_in(edit ui, k, Box{x: b.x + aside, y: b.y, wide: b.wide - aside + 1, tall: b.tall}, p.says, p.size, if p.middle then 0.5 else 0, ink)
@@ -4194,6 +4229,11 @@ define paint_control given wish (edit ui: Ui, k: Brush, i: Placed<wish>, over_it
             if rows_in(p) > 0: written_rows(edit ui, k, c, focused, time)
             else: written_line(edit ui, k, i, w, room, focused, time)
         _ then return
+
+define paint_entry given wish (edit ui: Ui, k: Brush, b: Box, p: Part<wish>, key: text, ink: Vec4):
+    line_in(edit ui, k, Box{x: b.x + 10, y: b.y, wide: b.wide - 32, tall: b.tall}, p.says, p.size, 0, ink)
+    if own_of(p) is "opens": drawn_icon(edit ui, k, Box{x: b.x + b.wide - 22, y: b.y + b.tall / 2 - 7, wide: 14, tall: 14}, "=more", ui.theme.faint)
+    else if key is not "": line_in(edit ui, k, Box{x: b.x + 10, y: b.y, wide: b.wide - 20, tall: b.tall}, key_text(key), ui.theme.small_size, 1, ui.theme.faint)
 
 # What stands faintly where nothing is written, on one line.
 define lines_top(edit ui: Ui, k: Brush, b: Box, says: text, size: f32, colour: Vec4):
@@ -4314,9 +4354,10 @@ define paint_thin given wish (edit ui: Ui, k: Brush, i: Placed<wish>, focused: t
                 return
             within = if is_amount then thin_amount(b) else ground_of(ui, i)
             is_wrong = extra(p).wrong
-            if i.above > 0: line_in(edit ui, k, named, p.says, p.size, 0, name_ink)
+            if is_named(p): line_in(edit ui, k, named, p.says, p.size, 0, name_ink)
             if is_amount and b.wide > 200: line_in(edit ui, k, named, p.says, p.size, 0, name_ink)
-            fill(edit ui, k, within, ground, ground, t.control_corner, edge: if is_wrong then t.bad else faded(t.accent, if focused then 0.45 else 0), thick: 1)
+            under = if extra(p).locked then faded(ground, 0.45) else ground
+            fill(edit ui, k, within, under, under, t.control_corner, edge: if is_wrong then t.bad else faded(t.accent, if focused then 0.45 else 0), thick: 1)
             # Its name stands where one writes until there is something there.
             faint = if extra(p).faint is "" then p.says else extra(p).faint
             if p.hint is "": lines_top(edit ui, k, Box{x: within.x + 10, y: within.y, wide: within.wide - 20, tall: if rows_in(p) > 0 then field_room(ui, i).y * 2 - within.y * 2 + p.size * line_high else within.tall}, faint, p.size, faded(t.faint, 0.8))
@@ -5728,3 +5769,16 @@ define test_a_word_that_goes_by_itself():
     require names_of(ask(edit ui, screen_of([]), view)) is [] and names_of(ask(edit ui, click(spot(ui, "Play")), view)) is ["go_on"]
     loop _i in 0 until 20: _ = ask(edit ui, screen_of([]), view)
     require length(ui.toasts) is 0
+
+define test_keys_between_two_pictures():
+    edit ui = new_ui()
+    view: Part<Wish> = panel([field("Name", "one two", noted)])
+    key = (what: text, name: text) -> Event: Event{what: what, key: name, x: 0, y: 0}
+    tap = (name: text) -> list of Event: [key("key_down", name), key("key_up", name)]
+    _ = ask(edit ui, screen_of([]), view)
+    _ = ask(edit ui, click(spot(ui, "Name")), view)
+    ui.caret = 7
+    ui.mark = 7
+    # Ctrl and left, and then left alone, all of it between two pictures.
+    _ = ask(edit ui, screen_of([key("key_down", "control")] + tap("left") + [key("key_up", "control")] + tap("left")), view)
+    require ui.caret is 3 and ui.mark is 3
