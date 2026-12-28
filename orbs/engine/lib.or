@@ -39,14 +39,14 @@ use loading
 use log (log_answer, log_warn)
 use marks (SurfaceMark)
 use mason (MasonDrawn, MasonLaid, MasonLine, has_masonry, built_box, lay_masonry, mason_tool, masonry_ground, masonry_told, hear_masonry, masonry_drawn, new_mason_drawn, order_masonry)
-use material (Materials, Source, covered, load_material, new_materials, plain, wearing)
+use material (Cover, Materials, Source, covered, load_material, new_materials, plain, recover, remake, wearing)
 use math
 use meter (meter)
 use pending (note_pending, pending_now)
 use photo (Photo, PhotoWish, PhotoWords, begin_photo, end_photo, new_photo, photo_did, photo_turn, photo_view, photo_words)
 use overture
 use play
-use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, eye_at, eye_in_use, finished, just, lit_worn, look_through, mixed, mixed_over, new_render, noise_slope, own_look, skin_look, uneven, view, with_marks)
+use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, eye_at, eye_in_use, finished, just, lit_worn, look_through, mixed, mixed_over, new_render, noise_slope, own_look, skin_look, uneven, view, way_to, with_marks)
 use save
 use scene (Scene, Thing)
 use settings
@@ -148,15 +148,21 @@ public define start_game given game, parts, art, wish (e: Engine<game, parts, ar
 # What `start.or` stands on: a game that has no `main` is made of components and systems, and its things are those of the scene.
 
 # What a player wants now. `down` are the actions whose key is held and `began` those that were pressed since the step before.
-public type Hands: go: Vec2, look: Vec2, fast: truth, down: list of text, began: list of text
+# `from` and `ahead` are the way into the world through the mouse or the finger, and `is_down` whether it is pressed.
+public type Hands: go: Vec2, look: Vec2, fast: truth, down: list of text, began: list of text, from: Vec3, ahead: Vec3, is_down: truth
 
 public define no_hands() -> Hands:
     example no_hands().fast is false
-    Hands{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: [], began: []}
+    Hands{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: [], began: [], from: vec3(0, 0, 0), ahead: vec3(0, 0, -1), is_down: false}
 
 # For a game where one can do nothing but look and go.
 public define no_actions() -> list of Action:
     example length(no_actions()) is 0
+    []
+
+# For a game whose things wear nothing of its own.
+public define no_materials() -> list of Source:
+    # no example: a recipe cannot be compared - proven by templates/3d
     []
 
 public define holds(hands: Hands, name: text) -> truth:
@@ -166,6 +172,132 @@ public define holds(hands: Hands, name: text) -> truth:
 public define presses(hands: Hands, name: text) -> truth:
     example not presses(Hands{..no_hands(), down: ["jump"]}, "jump")
     has(hands.began, name)
+
+# What a player wants, with where the mouse points seen from `eye`.
+# no example: needs a screen - proven by templates/3d
+public define hands_at given wish (t: Turn<wish>, eye: Eye) -> Hands:
+    Hands{go: t.hands.go, look: t.hands.look, fast: t.hands.fast, down: t.hands.down, began: t.began, from: eye.from, ahead: way_to(view(t.screen, eye, day(12)), t.screen.mouse_x, t.screen.mouse_y), is_down: held(t.screen, "mouse_left")}
+
+# The scenes that a scene has in it: a thing with `scene = "cellar"` has all of scenes/cellar.scene under it, where it stands.
+# no example: needs scenes - proven by test_a_scene_has_others_in_it
+public define with_scenes given own (first: Scene<Has<own> >, all: table of Scene<Has<own> >, deep: number = 0) -> Scene<Has<own> >:
+    edit things = first.things
+    loop i, it in first.things:
+        choose it.has.scene:
+            some(name) then:
+                if not has(all, name):
+                    log_warn("`{it.path}` has `scene = \"{name}\"`, and there is no scenes/{name}.scene")
+                    continue
+                if deep > 8:
+                    log_warn("the scene `{name}` has itself in it")
+                    continue
+                n = length(things)
+                inside = with_scenes(all[name], all, deep + 1)
+                things = things + (loop one in inside.things: collect Thing{path: "{it.path}.{one.path}", under: if one.under < 0 then i else one.under + n, has: one.has})
+            none then _ = 0
+    Scene{things: things}
+
+define no_names() -> list of text: []
+type Covered: name: text, cover: Cover
+define no_covers() -> list of Covered: []
+
+# A material is made again before one of the next pictures, when what its recipe reads has been changed: rust that spreads.
+# no example: seen on a graphics card - proven by examples/showcase
+public define make_again(name: text):
+    names = slot_get("engine:remade", no_names())
+    if not has(names, name): slot_set("engine:remade", append(names, name))
+
+# How much lies on a material of more layers, from the next picture on: snow, moss or water. Costs nothing.
+# no example: seen on a graphics card - proven by examples/showcase
+public define cover_again(name: text, cover: Cover):
+    slot_set("engine:covered", append(keep(slot_get("engine:covered", no_covers()), (it: Covered) -> truth: it.name is not name), Covered{name: name, cover: cover}))
+
+# What a system that shows something keeps from one picture to the next, as models on the card: made the first time it is asked for.
+# no example: seen on a graphics card - proven by examples/showcase
+public define kept_here<art>(name: text, make: function() -> art) -> art:
+    key = "engine:art {name}"
+    none_yet: list of art = []
+    there = slot_get(key, none_yet)
+    if length(there) > 0: return there[0]
+    made = make()
+    slot_set(key, [made])
+    made
+
+# no example: seen on a graphics card - proven by examples/showcase
+public define keep_here<art>(name: text, it: art): slot_set("engine:art {name}", [it])
+
+# How a thing looks now, for the components `paint`, `coat`, `glass`, `light`, `words` and `hidden`.
+# no example: needs a placed scene - proven by templates/3d
+public define looks_of given own (t: Things<own>, id: Id) -> Has<own>: part_or(t.has, t.who, id, nothing_had())
+
+# The things a part of the way from one step to the next, so that what moves goes evenly on a screen that shows more pictures than
+# there are steps. What has gone farther than two metres has not gone but been put there.
+# no example: needs two steps of a game - proven by test_things_go_evenly_between_steps
+public define things_between given own (was: list of Pair, now: list of Pair, things: Things<own>, part: f32) -> Things<own>:
+    edit t = things
+    if part >= 1 or length(was) is 0: return t
+    edit k = 0
+    loop p in now:
+        # Both are in the order they were made, so what is not among those before is new, and so are all after it.
+        loop while k < length(was) and was[k].thing is not p.thing: k += 1
+        if k >= length(was): break
+        q = was[k]
+        if q.thing is p.thing and (q.at is not p.at or q.turned is not p.turned) and distance(q.at, p.at) < 2 and not stands_under(t, p.thing):
+            by = p.turned - q.turned
+            stand_at(edit t, p.thing, mix(q.at, p.at, part), q.turned + (by - floor(by + 0.5)) * part)
+        k += 1
+    t
+
+# no example: needs two steps of a game - proven by test_things_go_evenly_between_steps
+public define eye_between(was: Eye, now: Eye, part: f32) -> Eye:
+    example eye_between(eye_at(vec3(0, 0, 0), vec3(0, 0, -1)), eye_at(vec3(1, 0, 0), vec3(1, 0, -1)), 0.5).from is vec3(0.5, 0, 0)
+    if distance(was.from, now.from) > 2 or distance(was.at, now.at) > 4 then now else Eye{..now, from: mix(was.from, now.from, part), at: mix(was.at, now.at, part)}
+
+# --- What is to be heard ---
+
+# Something that sounds for as long as a system `-> list of Playing` says so. `name` is which it is: the same name goes on with the same
+# sound, and one that is no longer said dies away. `dials` are those of `sound_dial`.
+public type Playing: name: text, sound: Sound, at: maybe Vec3, loud: f32, dials: table of f32
+
+# no example: needs speakers - proven by tests/suite
+public define playing(name: text, sound: Sound, at: maybe Vec3 = none, loud: f32 = 1, dials: table of f32 = {}) -> Playing: Playing{name: name, sound: sound, at: at, loud: loud, dials: dials}
+
+define no_voices() -> table of number: {}
+define no_louds() -> table of f32: {}
+
+# From a place in the world, or as loud everywhere where it has none.
+# no example: needs speakers - proven by examples/showcase
+public define play_there(edit s: Speakers, what: Sound, at: maybe Vec3, loud: f32) -> number:
+    choose at:
+        some(from) then play_at(edit s, what, from, loud)
+        none then play_over(edit s, what, s.ear, vec3(1000, 1000, 1000), loud: loud)
+
+# Lets the speakers play what is said, seen from `eye`, and nothing else of it.
+# no example: needs speakers - proven by examples/showcase
+public define play_out(edit s: Speakers, all: list of Playing, eye: Eye):
+    ahead = norm(sub(eye.at, eye.from))
+    listen_from(edit s, eye.from, norm(cross(ahead, vec3(0, 1, 0))))
+    was = slot_get("engine:voices", no_voices())
+    edit now: table of number = {}
+    edit louds: table of f32 = {}
+    loop it in all:
+        if has(was, it.name): now[it.name] = was[it.name]
+        else:
+            now[it.name] = play_there(edit s, it.sound, it.at, it.loud)
+        voice = now[it.name]
+        if not sound.is_playing(s, voice): continue
+        choose it.at:
+            some(at) then move_sound(edit s, voice, at)
+            none then _ = 0
+        loop dial, value in it.dials: set_dial(edit s, voice, dial, value)
+        louds[it.name] = how_loud(s, voice)
+    loop name, voice in was: if not has(now, name): hush(edit s, voice, 0.3)
+    slot_set("engine:voices", now)
+    slot_set("engine:louds", louds)
+
+# How loud each of them was in the last picture, by its name.
+# no example: needs speakers - proven by examples/showcase
+public define louds_now() -> table of f32: slot_get("engine:louds", no_louds())
 
 # Which thing of the scene shows an object of the game, and where it stood when they were last the same.
 public type Pair: who: Id, thing: Id, at: Vec3, turned: f32
@@ -334,6 +466,40 @@ public define find_flaws given game, parts, art, wish (e: Engine<game, parts, ar
         card_stop()
     if not has(asked, "measure"): keep_flaws("{saves_folder()}/tools", e.title, slot_get("engine:flaws", no_flaws()))
 
+# The game after some seconds in which nobody does anything.
+# no example: needs a whole game - proven by tools/flaws_test.sh
+public define goes_on given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, seconds: f32) -> game:
+    s = Screen{width: 640, height: 360, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit now: game = g
+    loop _i in 0 until to_whole(seconds * 60): now = with_hands(e, now, hands_of(0, 0), s)
+    now
+
+# Pictures of the places without a window: `asked` is how wide, how high, what the files begin with, and after the names of the places
+# maybe "telephone", for what it looks like on one.
+# no example: needs a graphics card - proven by examples/showcase
+public define take_stills given game, parts, art, wish (e: Engine<game, parts, art, wish>, places: list of Place<game>, asked: list of text):
+    if length(asked) < 3 or not is_number(asked[0]) or not is_number(asked[1]):
+        print_line("say how wide, how high and what the files begin with: still 1280 720 build/seen_")
+        return
+    wide = to_whole(asked[0] as number)
+    high = to_whole(asked[1] as number)
+    choose card_start(wide, high):
+        ok(name) then print_line(name)
+        error(why) then:
+            print_line("no card: {why}")
+            return
+    s = Screen{width: wide, height: high, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit film: Film<art> = Film{stage: first_stage(e, s), screen: s, count: 0, card: 0, keeps: ""}
+    loop p in places:
+        try_as(Trial{like: if has(asked, "telephone") then "telephone" else "computer", without: [], anew: true})
+        edit seen: list of u32 = []
+        # Asked for each time, for without a window it is that which has the card do what it was told.
+        loop _i in 0 until 48:
+            show(e, edit film, p.start, p.start)
+            seen = screen_pixels()
+        _ = write_file("{asked[2]}{p.name}.png", png_of(wide, high, seen))
+        print_line("{asked[2]}{p.name}.png")
+
 define no_flaws() -> list of Finding: []
 
 define hands_of(x: f32, turned: f32) -> Steer: Steer{go: vec2(x, 0), look: vec2(turned, 0), fast: false, down: []}
@@ -430,7 +596,7 @@ define look_while given game, parts, art, wish (e: Engine<game, parts, art, wish
 # One picture, on a screen that is not quite even in time, as they are.
 define show given game, parts, art, wish (e: Engine<game, parts, art, wish>, edit film: Film<art>, was: game, now: game):
     _ = speed(true)
-    s = Screen{..film.screen, time: 1, step: 1 / 60 + (film.count % 3 - 1) * 0.0012}
+    s = Screen{..film.screen, time: 1 + film.count / 60, step: 1 / 60 + (film.count % 3 - 1) * 0.0012}
     film.count += 1
     edit stage: Stage<art> = film.stage
     loop p in e.systems:
@@ -539,7 +705,9 @@ define keep_in_slot given game, wish (edit m: Machine<wish>, g: game):
     _ = save_game("{shelf_of(m.slot)}/last", LastPlayed{name: m.slot})
     m.since = 0
 
-define first_stood given game, parts, art, wish (e: Engine<game, parts, art, wish>) -> game:
+# The game as it is when it begins, with its scene in it.
+# no example: needs a whole game - proven by tools/flaws_test.sh
+public define first_stood given game, parts, art, wish (e: Engine<game, parts, art, wish>) -> game:
     fresh: function() -> game = e.fresh
     stand: function(game, Scene<parts>) -> game = e.stand
     stand(fresh(), e.scene)
@@ -1181,7 +1349,7 @@ public type Growing: kind: text, style: maybe text, seed: maybe number, age: may
 # `seen_to` is how many metres away it and what is under it matter, for a scene in pieces: `stand_in_pieces` works it out
 # where it is not said. `painted` is one stroke of the editor's brush, on the thing it stands under. `line` is a wall, a house or a road, for a game that
 # has said what it builds with, see the orb `mason`. `goes` is a way that the thing goes by itself, see the orb `travel` and `things_go`.
-public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, seen_to: maybe f32, painted: maybe Painted, plant: maybe Growing, line: maybe MasonLine, goes: maybe Travel, looks_at: maybe Vec3, lasts: maybe f32, own: maybe own
+public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, seen_to: maybe f32, painted: maybe Painted, plant: maybe Growing, line: maybe MasonLine, goes: maybe Travel, looks_at: maybe Vec3, lasts: maybe f32, scene: maybe text, own: maybe own
 
 # Where one is that `move_thing` has moved, from what it stands under. `turns` is false for one that nobody has said a turn of.
 public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
@@ -1311,7 +1479,7 @@ public define things_where given own (t: Things<own>, test: function(Has<own>) -
     out
 
 define nothing_had given own () -> Has<own>:
-    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, seen_to: none, painted: none, plant: none, line: none, goes: none, looks_at: none, lasts: none, own: none}
+    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, seen_to: none, painted: none, plant: none, line: none, goes: none, looks_at: none, lasts: none, scene: none, own: none}
 
 # What a thing has now.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
@@ -2470,6 +2638,13 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, g
             ground_is((p: Vec3) -> f32: masonry_ground(p))
     # One material for each picture, so that there is something to see from the first.
     if w.cooks: w.cooks = load_material(edit w.materials)
+    else if slot_has("engine:remade") and length(slot_get("engine:remade", no_names())) > 0:
+        # One for each picture here too, so that a slider that is pulled is not in the way of the rest.
+        names = slot_get("engine:remade", no_names())
+        remake(w.materials, names[0])
+        slot_set("engine:remade", part(names, 1, length(names)))
+    loop it in slot_get("engine:covered", no_covers()): recover(edit w.materials, it.name, it.cover)
+    if slot_has("engine:covered"): slot_set("engine:covered", no_covers())
     if coating_asks(): show_coatings()
     if slot_has("helper:now") and not slot_has("engine:names"):
         stuffs = loop s in w.materials.sources: collect s.name
@@ -2503,7 +2678,7 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, g
     # Those of the game itself lie over what is painted in the scene.
     left_by_game = w.render.marks
     if length(w.painted) > 0: w.render.marks = w.painted + left_by_game
-    if length(solid) + length(also) > 0: draw_tried(edit w.render, view(s, eye, Daylight{..w.light, bright: w.light.bright * bright}, w.lamps + lit), solid + also + clear)
+    draw_tried(edit w.render, view(s, eye, Daylight{..w.light, bright: w.light.bright * bright}, w.lamps + lit), solid + also + clear)
     if length(w.painted) > 0: w.render.marks = left_by_game
 
 # --- Tests ---
@@ -3148,3 +3323,25 @@ define test_a_thing_is_let_go_on_what_is_beside_it():
         some(p) then distance(p, vec3(0, 0, 1)) < 0.01
         none then false
     require met_beside(vec3(0, 0, 5), vec3(0, 1, 0), "cart") is none
+
+define test_a_scene_has_others_in_it():
+    edit all: table of Scene<Has<EngineTestOwn> > = {}
+    all["lamp"] = Scene{things: [Thing{path: "foot", under: -1, has: nothing_had()}, Thing{path: "foot.light", under: 0, has: nothing_had()}]}
+    first: Has<EngineTestOwn> = Has{..nothing_had(), scene: some("lamp")}
+    made = with_scenes(Scene{things: [Thing{path: "hall", under: -1, has: nothing_had()}, Thing{path: "lamp", under: 0, has: first}]}, all)
+    require length(made.things) is 4
+    require made.things[2].path is "lamp.foot" and made.things[2].under is 1
+    require made.things[3].path is "lamp.foot.light" and made.things[3].under is 2
+
+define test_things_go_evenly_between_steps():
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, Scene{things: [Thing{path: "a", under: -1, has: Has{..nothing_had(), at: some(vec3(1, 0, 0))}}, Thing{path: "b", under: -1, has: Has{..nothing_had(), at: some(vec3(9, 0, 0))}}]})
+    choose (thing_named(t, "a"), thing_named(t, "b")):
+        (some(a), some(b)) then:
+            pair = (id: Id, x: f32, turned: f32) -> Pair: Pair{who: id, thing: id, at: vec3(x, 0, 0), turned: turned}
+            seen = things_between([pair(a, 0, 0.9), pair(b, 0, 0)], [pair(a, 1, 0.1), pair(b, 9, 0)], t, 0.5)
+            require distance(place_in(seen, a).at, vec3(0.5, 0, 0)) < 0.001 and abs(turn_of(seen, a) - 1) < 0.001
+            # So far nobody goes in a step: it has been put there.
+            require place_in(seen, b).at.x is 9
+        _ then:
+            require false
