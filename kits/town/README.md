@@ -56,9 +56,14 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
 
 - `town_parts(kind)` says which parts of a wall, house, road or fence can have a look, and `town_looks(part)` which looks
   there are. A colour such as `"#7a8c5e"` is a look too.
-- `town_fittings(kind)` says what can be put on it: `"window"` `"door"` `"blank"` `"lamp"` `"banner"` `"chimney"` `"gate"` `"gone"`.
+- `town_fittings(kind)` says what can be put on it: `"window"` `"door"` `"blank"` `"lamp"` `"banner"` `"chimney"` `"dormer"` `"gate"` `"gone"`.
 - Windows side by side become one wide window, one by the floor is a door, and a door high up gets a balcony. In a wall they
   are arched openings and gates. A house with a chimney by hand has none of its own.
+- A dormer stands in the slope as near to where it was put as there is room for, with its own roof below the ridge.
+  A window put on a roof is one.
+- **A house is shaped by pulling.** `town_handles(lines, id, ground)` are what `handwork` shows: `"roof"` is how high it is for
+  each metre of width (0.6, and flat it is a terrace), `"hip"` how far the ridge is drawn in from the ends, `"jut"` how far the
+  storeys above the lowest stand out on their braces. In code: `shaped(line, "jut", 0.6)`.
 - `"gone"` is a bite out of it, and a ruin is left.
 
 ## Your own on top
@@ -80,7 +85,7 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 | | |
 |---|---|
 | kinds | `"wall"` `"house"` `"road"` `"fence"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_pens` `town_puts` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| | `draw_town` `town_pens` `town_puts` `town_handles` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
