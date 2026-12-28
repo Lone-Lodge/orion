@@ -93,9 +93,54 @@ static void happens(int kind, int name, double value) {
 long long orion_measure_in(const char *name) { if (recording) happens(HAPPENED_IN, name_number(name), 0); return 0; }
 long long orion_measure_out(void) { if (recording) happens(HAPPENED_OUT, 0, 0); return 0; }
 long long rec_number(const char *name, double value) { if (recording) happens(HAPPENED_NUMBER, name_number(name), value); return 0; }
-/* A picture is done: gpu_show says so, and a program without a window with `log_turn`. */
+/* ---- Memory that only grows ----
+ * What a game holds goes up and down all the time, so what is looked at is the least it held in each
+ * ten seconds. When that has been more than ever before every time for four minutes, something is kept that is never
+ * let go. A world that is walked through fills its stores and is level after that, and so are the last three minutes
+ * of a game that orbs/bridge keeps to go back to. */
+#define TIDES 24
+#define TIDE_MS 10000
+long long rec_line(long long level, const char *place, const char *text, long long has_where, double x, double y, double z);
+typedef struct { long long floors[TIDES + 1], low; int count, begun; long long since; } tide;
+/* What was held when the growing began, or 0 when there is nothing to tell. */
+static long long tide_grew(tide *t, long long now, long long held, long long least) {
+    if (!t->begun) t->begun = 1, t->since = now, t->low = held;
+    if (held < t->low) t->low = held;
+    if (now - t->since < TIDE_MS) return 0;
+    if (t->count && t->low <= t->floors[t->count - 1]) t->count = 0;
+    t->floors[t->count++] = t->low;
+    t->since = now;
+    t->low = held;
+    if (t->count <= TIDES) return 0;
+    long long from = t->floors[0], to = t->floors[TIDES];
+    for (int i = 0; i < TIDES; i++) t->floors[i] = t->floors[i + 1];
+    t->count = TIDES;
+    if (to - from < least || to - from < from / 20) return 0;
+    t->count = 0; /* told again if it goes on for as long once more */
+    return from ? from : 1;
+}
+/* Only while a program is being worked on, as `orbit run` does, and not in one that is handed to others. */
+static void watch_memory(void) {
+    static tide heap, card;
+    static int turns;
+    char text[256];
+    if (turns++ % 30 || !live_on()) return;
+    long long now = __orion_monotonic_ms(), held = orion_heap_held(), things = gpu_kept(), from = tide_grew(&heap, now, held, 4LL << 20);
+    if (from) {
+        snprintf(text, sizeof text, "the program holds more and more: %lld MB has become %lld MB in four minutes, and it never came down. Look for a list or a table that is added to and never made shorter", from >> 20, held >> 20);
+        rec_line(1, "memory", text, 0, 0, 0, 0);
+    }
+    from = tide_grew(&card, now, things, 60);
+    if (from) {
+        snprintf(text, sizeof text, "more and more is kept on the graphics card: %lld lists and pictures have become %lld in four minutes. Look for what is made with `keep_data`, `picture` or `model` in every picture and never let go", from, things);
+        rec_line(1, "memory", text, 0, 0, 0, 0);
+    }
+}
+
+/* A picture is done: orbs/gpu says so, and a program without a window with `log_turn`. */
 long long rec_turn(void) {
     static int turns;
+    watch_memory();
     if (!recording) return 0;
     happens(HAPPENED_PICTURE, 0, 0);
     /* What the program's values take: the heap's blocks that are in use. */

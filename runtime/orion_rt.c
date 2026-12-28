@@ -2322,7 +2322,14 @@ long long file_stamp(const char *path) {
 
 /* --- The door into a running program, for orbs/bridge ---
  * Shut here. live.c opens it, and is linked only while a program is being worked on. */
+long long __orion_monotonic_ms(void);
 __attribute__((weak)) long long live_on(void) { return 0; }
+/* How much is kept on the graphics card, where there is one: runtime/gpu_*. */
+#ifdef __wasm__
+long long gpu_kept(void);
+#else
+__attribute__((weak)) long long gpu_kept(void) { return 0; }
+#endif
 __attribute__((weak)) const char *live_follow(void) { return orion_text_from_c(""); }
 __attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
 __attribute__((weak)) long long live_shut(void) { return 0; }
