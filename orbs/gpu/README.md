@@ -59,6 +59,7 @@ define main():
 | `keep_to(room)` | for a tool beside a program: all that goes on the screen lies in a part of it, a `ScreenRoom` in pixels, until `keep_to(whole_screen())`. `screen_in(room, s)` is the screen as the program is to see it |
 | `new_layers(format, w, h, n)` | `n` pictures of one size with their smaller versions, read as `Layers`; `fill_layer` puts something in each |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
+| `depth_picture(w, h)` | only how deep what is drawn on it lies, 0 to 1: nothing is coloured, so it takes half the time or less, and shaders ask it with `lets_past`. For shadows |
 | `speed(closely)` | what the last pictures took. With `each_look: true` also what each look and work takes by itself on the card, and the file and line of its shader |
 | `card_took()` | how many milliseconds the card worked on a picture, or 0 where nobody knows. For choosing how much to draw: a picture may be late for other reasons than the card |
 | `screen_peak()` | how many times stronger than white the screen shows light: 1 on most, 3 in a page on an HDR screen from the picture after one asks |
