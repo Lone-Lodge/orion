@@ -177,17 +177,18 @@ async function openPage(file, first, counts) {
 }
 
 // Goes on until the game has been seen for so many pictures: one that makes itself ready behind its loading screen (orbs/loading) hears
-// nothing yet, and what it does there is not what a picture costs. Its stars are drawn for as long as it is there.
+// nothing yet, and what it does there is not what a picture costs. Its mark is drawn for as long as it is there.
+const LOADS = 'mark pixel';
 async function inSight(page, pictures, hz = 60) {
   await page.turn(1000 / hz);
   const tally = page.tally();
   if (!tally) throw new Error('the program draws nothing');
   tally.whole = true;
-  for (let i = 1, gone = 0, stars = 0; i < 1500 && gone < pictures; i++) {
+  for (let i = 1, gone = 0, marks = 0; i < 1500 && gone < pictures; i++) {
     await page.turn(1000 / hz);
-    const now = tally.parts.get('star pixel')?.draws || 0;
-    gone = now > stars ? 0 : gone + 1;
-    stars = now;
+    const now = tally.parts.get(LOADS)?.draws || 0;
+    gone = now > marks ? 0 : gone + 1;
+    marks = now;
   }
   return tally;
 }
@@ -279,6 +280,7 @@ function provenSelf() {
   const holds = said(found(1e5)) === '' && said(found(1.05e5)) === '' && /^FAIL .*500 thousand triangles[^]*rocks 500 thousand, sea/.test(said(found(5e5))) &&
     /^FAIL .*pictures drawn on/.test(judge('apples', 60, { ...found(1e5), counts: { ...was, passes: 3 } }, was).join('')) && /^better/.test(said(found(1e4))) && /^FAIL .*MB on the card/.test(said({ ...found(1e5), memory: 300 })) && /^FAIL .*sent at once/.test(said({ ...found(1e5), heaviest: 3e8 })) && /^FAIL .*drawings on 64x64/.test(said(found(1e5, 30))) && /^FAIL .*4.00 million instructions/.test(said({ ...found(1e5), work: 4e6 }));
   if (!holds) throw new Error('speed.js does not tell a game that got worse from one that did not');
+  if (!fs.readFileSync(path.join(__dirname, '../orbs/loading/lib.or'), 'utf8').includes(`define ${LOADS.replace(' ', '_')}(`)) throw new Error(`orbs/loading draws no \`${LOADS}\`, so nothing here waits for a game to be there: name in LOADS what it draws`);
 }
 
 async function games(folder, given, writes) {
