@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # A page tells its own database how fast it goes, and answers what is asked there: `orionSends`
 # in runtime/orion_screen.js. What can be turned in the program (orbs/dial, orbs/palette) is told there
-# too, turned and compared. A page that cannot start says why there. What is on the card is
+# too, turned and compared. A page that cannot start says why there, and one that stops what was done before. What is on the card is
 # read back, also where a program cannot wait for it. And what comes into a game that goes on does not hold up its pictures.
 set -eu
 cd "$(dirname "$0")/.."
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"; exit 0; fi
 work=dist/.sends_test
 rm -rf "$work"
-mkdir -p "$work/apples" "$work/palette" "$work/coming" "$work/still"
+mkdir -p "$work/apples" "$work/palette" "$work/coming" "$work/still" "$work/stops"
 cp tests/speed/apples/* "$work/apples"
 cp tests/screen/palette.or "$work/palette"
 cp tests/screen/coming.or "$work/coming"
 cp tests/screen/still.or "$work/still"
+cp tests/screen/stops.or "$work/stops"
 
 page() {
     (cd "$work/$1" && ../../../dist/orbit.exe web "$1.or" > web.txt 2>&1) || { cat "$work/$1/web.txt"; return 1; }
@@ -23,6 +24,7 @@ page apples
 page palette
 page coming
 page still
+page stops
 node tests/screen/sends.js "$work/apples"
 node tests/screen/palette.js "$work/palette"
 node tests/screen/coming.js "$work/coming"
@@ -30,3 +32,4 @@ CANNOT_WAIT=1 node tests/screen/coming.js "$work/coming"
 node tests/screen/without.js "$work/apples"
 node tests/screen/still.js "$work/still"
 CANNOT_WAIT=1 node tests/screen/still.js "$work/still"
+node tests/screen/stops.js "$work/stops"
