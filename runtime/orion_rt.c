@@ -4564,7 +4564,7 @@ static FILE *orion_files[ORION_MAX_FILES];
 
 /* mode: 0 read, 1 write (truncate), 2 append. */
 long long file_open(const char *path, long long mode) {
-    if (!path) return -1;
+    if (!path || !path[0]) return -1;
     const char *m = (mode == 1) ? "wb" : (mode == 2) ? "ab" : "rb";
     FILE *f = mode == 1 || mode == 2 ? fopen(path, m) : file_to_read(path);
     if (!f) return -1;
