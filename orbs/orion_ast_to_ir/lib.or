@@ -522,18 +522,6 @@ define scope_is_mut(scope: Scope, name: text) -> number:
             break
     result
 
-# A `move x = e` binding: linear (immutable), flag 2. Distinct from mut (1) so
-# `is_real_mut` (`is 1`) never treats it as mutable. `scope_is_linear` reads the
-# flag back so a read of a linear value can be counted (see ast_ident_to_ir).
-define scope_bind_linear(scope: Scope, name: text, id: number) -> Scope:
-    new_names = append(scope.names, name)
-    new_ids = append(scope.ids, id)
-    new_flags = append(scope.mut_flags, 2)
-    Scope{names: new_names, ids: new_ids, mut_flags: new_flags, loop_headers: scope.loop_headers, loop_ends: scope.loop_ends, fn_sig_names: scope.fn_sig_names, fn_sig_rets: scope.fn_sig_rets, ds_names: scope.ds_names, ds_specs: scope.ds_specs, en_names: scope.en_names, en_variants: scope.en_variants}
-
-define scope_is_linear(scope: Scope, name: text) -> number:
-    if scope_is_mut(scope, name) is 2 then 1 else 0
-
 # --- Block terminator detection ---
 # A block is terminated if its last instruction is a `br` or `return`.
 # We use this to avoid emitting redundant branches (which LLVM rejects).
@@ -990,12 +978,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                             wide = as_real(current_fn, er.id, ann_type)
                             current_fn = wide.function
                             bind_id = wide.id
-                    if has(stmt, "linear"):
-                        # `move x = e` - bind linear and (re)start its read count.
-                        current_scope = scope_bind_linear(current_scope, name, bind_id)
-                        slot_set("otir:move:" + current_fn.name + ":" + name, 0)
-                    else:
-                        current_scope = scope_bind_inplace(current_scope, name, bind_id)
+                    current_scope = scope_bind_inplace(current_scope, name, bind_id)
                     if get(get(stmt, "value"), "kind") is "MakeClosure":
                         # The closure carries the synth fn's name UNMANGLED;
                         # the signature scope has it stamped with its orb.
@@ -1405,18 +1388,6 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     name = get(node, "name")
     found_id = scope_lookup(scope, name)
     is_mut = scope_is_mut(scope, name)
-    # Linear (`move`) check: a `move x = e` value may be read at most once. Every
-    # read is lowered through here, so counting reads (in a per-function slot)
-    # is complete for straight-line code - a second read is a use-after-move.
-    # Scope is per-function, so keying the count by fn name + var is safe.
-    if found_id >= 0 and scope_is_linear(scope, name) is 1:
-        move_key = "otir:move:" + fn_value.name + ":" + name
-        move_reads = slot_get_number(move_key)
-        if move_reads >= 1:
-            line = if has(node, "line") then get_int(node, "line") else 0
-            col = if has(node, "col") then get_int(node, "col") else 0
-            compile_error("orion: ERROR at {otir_where(line, col)} - value `{name}` used after move (`move` values are linear - read exactly once; bind a plain `{name} = …` if you need to reuse it)")
-        slot_set(move_key, move_reads + 1)
     edit result = ConvResult{function: fn_value, scope: scope, id: found_id}
     # `arguments` - the program's argv as a `list of text`. A value, not a
     # call, so `length(arguments)` and `arguments[0]` read the way they look.
@@ -1711,7 +1682,7 @@ define ast_float_binop_to_ir(fn_in: IRFn, scope: Scope, op: text, left_id: numbe
     if op is "%":
         fop = "frem"
     if fop is "":
-        compile_error("orion: ERROR at {otir_here()} - operator `{op}` not supported for f64 operands")
+        compile_error("orion: ERROR at {otir_here()} - `{op}` works on the bits of whole numbers, and one of these may have a fraction; round it first")
         fop = "fadd"
     pr_f = ir_fn_push(current_fn, ir_fbin(fop, l_id, r_id))
     real_answer(ConvResult{function: pr_f.function, scope: scope, id: pr_f.id}, narrow)
