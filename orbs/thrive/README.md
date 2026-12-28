@@ -33,10 +33,12 @@ define far_off(all: list of Dab) -> f32:
   something) and `flat`. `nook_at` finds the last three itself, by looking towards the sun through a day and round about.
   How damp it is the game says: `ground_at(land, at).damp` in [`terrain`](../terrain) knows the rivers and lakes.
 - **`Taste`** is what something likes, in the same words. `thrives(taste, nook)` is how well it does there. There are
-  `moss_taste`, `ivy_taste` and `sun_taste` to begin from; mushrooms are `Taste{..moss_taste(), flat: 1}`.
+  `moss_taste`, `ivy_taste`, `sun_taste` and `stone_taste` to begin from; mushrooms are `Taste{..moss_taste(), flat: 1}`.
 - **`come_up`** goes over all that lies between two corners, from above and from eight sides, and answers with a `Dab` for
   each place where something thrives. That is what a brush lays too (`dabs` in [`craft`](../craft)), so what is painted by
   hand and what comes by itself are drawn by the same lines of a game: a mark, a tuft, a stone.
+- **Rock sticks out where it is steep.** `stone_taste` likes only ground that is too steep for earth, and `stones_of` makes
+  the places into beds of rock, half in the bank. Pull a hill steeper, and it becomes a cliff.
 - **It is the same each time**, and the same whatever the corners are. So go through a few metres in each step, and only
   those where something has changed: nothing else moves.
 - For ivy hand `thrives` on: `grow_vine(ivy(), root, up, 1, look, likes)` in [`vine`](../vine).
@@ -44,8 +46,8 @@ define far_off(all: list of Dab) -> f32:
 | | |
 |---|---|
 | what a place is like | `Nook` `nook_at` `usual_suns` |
-| what likes it | `Taste` `thrives` `moss_taste` `ivy_taste` `sun_taste` |
-| what comes there | `come_up` |
+| what likes it | `Taste` `thrives` `moss_taste` `ivy_taste` `sun_taste` `stone_taste` |
+| what comes there | `come_up` `stones_of` |
 
 ## What it costs
 

@@ -62,9 +62,10 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
   are arched openings and gates. A house with a chimney by hand has none of its own.
 - A dormer stands in the slope as near to where it was put as there is room for, with its own roof below the ridge.
   A window put on a roof is one.
-- **A house is shaped by pulling.** `town_handles(lines, id, ground)` are what `handwork` shows: `"roof"` is how high it is for
-  each metre of width (0.6, and flat it is a terrace), `"hip"` how far the ridge is drawn in from the ends, `"jut"` how far the
-  storeys above the lowest stand out on their braces. In code: `shaped(line, "jut", 0.6)`.
+- **A house is shaped by pulling.** `town_handles(lines, id, ground)` are what `handwork` shows: `"roof"` is how high it is
+  for each metre of width (0.6, and flat it is a terrace), `"sag"` how much it curves in between ridge and eaves (up to
+  0.7), `"hip"` how far the ridge is drawn in from the ends, `"jut"` how far the storeys above the lowest stand out on
+  their braces. In code: `shaped(line, "jut", 0.6)`.
 - A door, a window or a gate is pulled by its upper corner, higher and wider, and the wall goes up over a gate that is
   higher than it. A window that is wide has no shutters.
 - **Smoke** is for the game to draw: `town_smoke(built)` are the tops of the chimneys, for `smoke` in [`vfx`](../../orbs/vfx).
