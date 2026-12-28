@@ -1568,7 +1568,8 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) ->
                     hole_end = get_int(interp_parsed, "next")
                     hole_open = psr_unclosed(interp_tokens)
                     edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open), "line": str_line, "col": str_col} else if psr_line_goes_on(interp_tokens, hole_end) or psr_peek_value(interp_tokens, hole_end) is "else" then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
-                    if get(get_map(interp_parsed, "node"), "kind") is "MapLit":
+                    hole_kind = get(get_map(interp_parsed, "node"), "kind")
+                    if hole_kind is "MapLit" or hole_kind is "Error" and psr_is_symbol(interp_tokens, 0, "\{"):
                         hole_node = {"kind": "Error", "why": "`\{\{` does not write a brace: the first `\{` opens a hole and the second a table; write `\\\{` for a literal brace", "line": str_line, "col": str_col}
                     raw_ident = if slot_has("drv:refs") then psr_stamp_at(hole_node, ident_start, str_line, str_col) else hole_node
                 # Wrap in to_text so ints get fmt'd and strings flow through.
@@ -1616,23 +1617,43 @@ define psr_parse_map_literal(tokens: [table], position: number) -> table:
             break
         if kind_here is "newline":
             cursor = psr_skip_newlines(tokens, cursor)
-        # Key must be a string literal.
-        if kind_here is "str":
-            key_node = psr_interpolate_str(value_here, psr_peek_line(tokens, cursor), psr_peek_col(tokens, cursor))
+        # A text, or a whole number: `t[1]` and `t["1"]` are the same place.
+        else if kind_here is "str" or kind_here is "int":
+            key_node = if kind_here is "int" then {"kind": "Str", "value": value_here} else psr_interpolate_str(value_here, psr_peek_line(tokens, cursor), psr_peek_col(tokens, cursor))
             key_fixed = get(key_node, "kind") is "Str"
             key_text = if key_fixed then get(key_node, "value") else value_here
             key_error = {"kind": "Error", "why": "a key in a table literal is a fixed text; write `t[key] = value` to use a hole", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
-            cursor += 1
-            if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
-                cursor += 1
+            if not psr_is_symbol(tokens, cursor + 1, ":"):
+                return {"node": psr_key_error(tokens, cursor + 1, "a `:` goes between a key and its value, `\{\"a\": 1\}`"), "next": psr_past_close(tokens, cursor)}
+            cursor += 2
             value_result = psr_parse_expr(tokens, cursor)
             pairs = append(pairs, {"key": key_text, "value": if key_fixed then psr_item_node(tokens, value_result) else key_error})
             cursor = get_int(value_result, "next")
             if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
                 cursor += 1
+        else:
+            named = if kind_here is "ident" then ", `\"{value_here}\": ..`; a key worked out is written `t[key] = value`" else ", `\"a\": 1`"
+            return {"node": psr_key_error(tokens, cursor, "a key in a table is a text in quotes{named}"), "next": psr_past_close(tokens, cursor)}
         if cursor is before:
             break
     {"node": {"kind": "MapLit", "pairs": pairs}, "next": cursor}
+
+define psr_key_error(tokens: [table], position: number, why: text) -> table:
+    {"kind": "Error", "why": why, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+
+# Past the `}` that closes what `position` stands in, or the end of the line.
+define psr_past_close(tokens: [table], position: number) -> number:
+    edit cursor = position
+    edit depth = 0
+    loop:
+        kind = psr_peek_kind(tokens, cursor)
+        if kind is "eof" or kind is "newline": return cursor
+        if psr_is_symbol(tokens, cursor, "\{"): depth += 1
+        if psr_is_symbol(tokens, cursor, "\}"):
+            if depth is 0: return cursor + 1
+            depth -= 1
+        cursor += 1
+    cursor
 
 # `[ expr, expr, ... ]` - list literal. Trailing comma optional.
 define psr_parse_list_literal(tokens: [table], position: number) -> table:
@@ -2650,6 +2671,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         dedented = col_here < min_col
         if is_eof or starts_new_decl or dedented:
             break
+        if kind_here is "ident" and value_here is "else" and not psr_is_symbol(tokens, cursor + 1, "="):
+            why = "this `else` has no `if` before it; on one line it is `if x then a else b`, and else each goes on a line of its own"
+            statements = append(statements, {"kind": "ExprStmt", "expr": psr_key_error(tokens, cursor, why)})
+            cursor = psr_skip_line(tokens, cursor)
+            continue
         # `edit name = expr` - declare-and-mark-mutable.
         is_mut_decl = kind_here is "ident" and value_here is "edit" and psr_peek_kind(tokens, cursor + 1) is "ident" and psr_peek_kind(tokens, cursor + 2) is "symbol" and psr_peek_value(tokens, cursor + 2) is "="
         # `edit name: Type = expr` - typed mut binding. The annotation sets the

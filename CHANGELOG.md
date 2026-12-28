@@ -799,6 +799,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A table may be written with whole numbers as keys** - `{1: "x"}`; and `t[1]` of a table written `{"1": "x"}` is no
+  longer refused as a key that is not there. A key without quotes, a forgotten `:` and an `else` after a one-line `if`
+  say what to write.
 - **A case named inside a pattern is that case** - `some(plus) then` and `some(op(minus)) then` took every operator, as
   `plus` was a new name there. They ask now, patterns go as deep as the types do, `flag(true) then` works, and what the arms
   take together is counted through all of it.
