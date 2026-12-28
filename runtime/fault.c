@@ -176,6 +176,20 @@ const char *flt_system(void) {
 }
 
 #if defined(__wasm__)
+/* What `remember` was told, for what a page says of a program that stopped: a row each, the oldest first. */
+const char *flt_page_noted(void) {
+    static char all[NOTES * (NOTE + 1) + 1];
+    char *to = all;
+    for (int k = noted > NOTES ? noted - NOTES : 0; k < noted; k++) {
+        size_t n = strlen(notes[k % NOTES]);
+        memcpy(to, notes[k % NOTES], n);
+        to += n;
+        *to++ = '\n';
+    }
+    *to = 0;
+    return all;
+}
+
 /* The browser stopped the program itself, and says why. */
 void flt_page_fault(void) {
     char why[600];

@@ -24,6 +24,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Brush**, from the orb [`brush`](../brush/README.md): moss, mud, cracks and paint, painted by hand on what stands there.
 - **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
 - **Timeline**, from the orb [`travel`](../travel/README.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
+- **Ask AI**, from the orb [`helper`](../helper/README.md): write what you wish for, and an AI changes the scene while you watch.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
@@ -35,6 +36,8 @@ it, and the square goes back to how the game was when Play was pressed. What was
 **The camera** beside them flies about freely while the game stays as it is, also when time stands still: W A S D, E up and Q
 down, shift for faster, drag to look, the wheel for nearer, and F goes to the chosen thing. The game hears nothing of it.
 Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye 0 2 8 0 1 0`, `eye game`.
+
+Press with **Shift**, in the picture or in the tree, to choose several. For a finger there is a tick under the tree: while it is lit each press takes one more.
 
 Keys go to the thing that is chosen, when nobody writes in a field: **Delete**, **Ctrl D** for one more beside it, **Ctrl C, X, V** (what
 is copied is the thing as text, so it can be pasted in another game or in a mail), **Alt** and pull for a copy, **Ctrl Z** and **Ctrl Y**,
@@ -98,7 +101,8 @@ While it is still held a tool can say what would come of it, and the game shows 
 which answers `would_add(written, place)` with a thing as a scene by itself, `would_wear(path, material)`, or `would_change(path, values)`. It is seen in games that
 draw with `show_things`; in others the part itself goes with the mouse.
 
-What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`.
+What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`,
+and `entered: some(sent)` says what Return does in a field of it: `sent(w, word)`, where `word` is the field's own as text.
 
 In a loop of your own, call `edit_turn` once a picture before the steps, and give the game `desk.left`; call `draw_desk` when all
 else is drawn.
