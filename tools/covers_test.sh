@@ -50,6 +50,20 @@ missing="$(comm -23 all.txt ran.txt | sed 's/prog.or://' | tr '\n' ' ')"
 [ "$missing" = "$(printf '%s\n' $MISSED | sort | tr '\n' ' ')" ] || fail "never run should be: $MISSED, and it says: $missing"
 echo "  a program: $(comm -12 all.txt ran.txt | wc -l | tr -d ' ') of $(wc -l < all.txt | tr -d ' ') places ran, and the others are the right ones"
 
+# What only a shader comes to is told of by who writes the shader.
+cat > drawn.or <<'ORION'
+use shader
+
+define tint(p: Vec4) -> Vec4:
+    if p.x > 1: return p
+    vec4(0, 0, 0, 1)
+
+define main() -> number: if length(shader_of(tint)) > 0 then 0 else 1
+ORION
+ORION_COVERS="$WORK/card" "$ROOT/dist/orbit.exe" run drawn.or > drawn.txt 2>&1 || { cat drawn.txt; fail "a shader does not build when it is asked what ran"; }
+said="$(tr -d '\r' < card | sed -n 's/^drawn.or://p' | sort | tr '\n' ' ')"
+[ "$said" = "4:16~ 4:4~ 5:4~ 7:25 " ] || fail "in a shader: $said"
+
 # The copy that `orbit test` builds is the orb itself.
 said="$(echo "/a/../orbs/sea/__tests_sea.or:3:4=" | bash "$ROOT/tools/covers.sh" --names)"
 [ "$said" = "orbs/sea/lib.or:3:4=" ] || fail "a test beside the orb is not counted for it: $said"

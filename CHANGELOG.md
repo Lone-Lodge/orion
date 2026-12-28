@@ -677,7 +677,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 - **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
   and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
-  same with `ORION_COVERS=<file>` when it is built and run.
+  same with `ORION_COVERS=<file>` when it is built and run. What only a shader comes to is counted by itself.
 
 ### Changed
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,

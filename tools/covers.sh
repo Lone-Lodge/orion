@@ -11,7 +11,8 @@
 # they are. Every program they build tells the same way. dist/.covers/ran/<gate> is what one gate
 # came to, and tools/covers.or makes dist/covers.txt of it all, which examples/covers shows.
 #
-# It does not see what runs in a web page, on the graphics card or in the C runtime. It takes a
+# It does not see what runs in a web page or in the C runtime, and what runs on the graphics card
+# is counted by itself. It takes a
 # quarter of an hour on four cores, so it is nobody's gate.
 set -eu
 
