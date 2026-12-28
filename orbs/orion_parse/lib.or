@@ -1562,14 +1562,16 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) ->
                 # (A nested string literal with `"` still can't appear, since
                 # the outer lexer ends the string at the first inner quote.)
                 edit raw_ident = {"kind": "Ident", "name": ident_text, "line": str_line, "col": str_col}
-                if bytes_count(bytes_of(ident_text)) > 0:
+                if ident_text is "":
+                    raw_ident = {"kind": "Error", "why": "there is nothing between `\{` and `\}` in this text; put a value there, or write `\\\{\}` for the two signs", "line": str_line, "col": str_col}
+                else:
                     # `refs` needs the column inside the hole, so there the nodes are moved instead.
                     hole_tokens = self_lex(ident_text)
                     interp_tokens = if slot_has("drv:refs") then hole_tokens else psr_moved_to(hole_tokens, str_line, str_col)
                     interp_parsed = psr_parse_expr(interp_tokens, 0)
                     hole_end = get_int(interp_parsed, "next")
                     hole_open = psr_unclosed(interp_tokens)
-                    edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open), "line": str_line, "col": str_col} else if psr_line_goes_on(interp_tokens, hole_end) then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
+                    edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open), "line": str_line, "col": str_col} else if psr_line_goes_on(interp_tokens, hole_end) or psr_peek_value(interp_tokens, hole_end) is "else" then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
                     if get(get_map(interp_parsed, "node"), "kind") is "MapLit":
                         hole_node = {"kind": "Error", "why": "`\{\{` does not write a brace: the first `\{` opens a hole and the second a table; write `\\\{` for a literal brace", "line": str_line, "col": str_col}
                     raw_ident = if slot_has("drv:refs") then psr_stamp_at(hole_node, ident_start, str_line, str_col) else hole_node
@@ -2512,7 +2514,7 @@ define psr_said_otherwise(tokens: [table], position: number) -> text:
     found = psr_peek_value(tokens, position)
     before = if position > 0 then psr_peek_value(tokens, position - 1) else ""
     if psr_peek_kind(tokens, position) is "ident":
-        if found is "in" then "is it there? is asked with `has(xs, value)`" else if before is "while" then "write `loop while` and the question" else if before is "elif" then "write `else if`" else if (found is "until" or found is "to") then "a piece of a list or a text is `part(xs, from, until)`; `{found}` belongs in `loop i in 0 {found} n:` and in a pattern" else ""
+        if found is "in" then "is it there? is asked with `has(xs, value)`" else if before is "while" then "write `loop while` and the question" else if before is "elif" then "write `else if`" else if found is "else" then "`else` belongs to an `if`; what a `maybe` holds, or 0, is `option.unwrap_or(x, 0)`" else if (found is "until" or found is "to") then "a piece of a list or a text is `part(xs, from, until)`; `{found}` belongs in `loop i in 0 {found} n:` and in a pattern" else ""
     else if psr_peek_kind(tokens, position) is "symbol":
         if found is "*" and before is "*" then "`pow(a, b)` raises a number" else if found is "!" then "write `not`" else if found is "&" and before is "&" then "write `and`" else if found is "|" and before is "|" then "write `or`" else if before is "while" then "write `loop while` and the question" else ""
     else if before is "while" or before is "elif": if before is "while" then "write `loop while` and the question" else "write `else if`"
@@ -3307,6 +3309,29 @@ define psr_type_vars(tokens: [table], position: number) -> table:
             cursor = cursor + 1
     {"names": names, "next": cursor}
 
+# The types a case holds: `(f32, text)` after its name, or nothing. One written with a name, `(r: f32)`, is kept as "r:"
+# for the error that says how.
+define psr_held_types(tokens: [table], position: number) -> table:
+    edit types: [table] = []
+    if not psr_is_symbol(tokens, position, "("):
+        return {"types": types, "next": position}
+    edit cursor = position + 1
+    loop:
+        kind = psr_peek_kind(tokens, cursor)
+        if psr_is_symbol(tokens, cursor, ")"):
+            cursor += 1
+            break
+        if kind is "eof" or kind is "newline":
+            break
+        is_named = kind is "ident" and psr_is_symbol(tokens, cursor + 1, ":")
+        one = psr_parse_type(tokens, if is_named then cursor + 2 else cursor)
+        named = {"kind": "Named", "name": "{psr_peek_value(tokens, cursor)}:", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
+        types = append(types, if is_named then named else get_map(one, "node"))
+        cursor = get_int(one, "next")
+        if psr_is_symbol(tokens, cursor, ","):
+            cursor += 1
+    {"types": types, "next": cursor}
+
 # `type Name<T, E>: Ok(T) | Err(E)` - the INLINE sum form: variants on one
 # line, `|`-separated, each optionally carrying a `(payload, ...)`. Produces
 # the same Enum node as the indented form. `position` is on the keyword.
@@ -3326,22 +3351,9 @@ define psr_parse_enum_inline(tokens: [table], position: number) -> table:
             break
         variant_name = psr_peek_value(tokens, cursor)
         cursor = cursor + 1
-        payload = []
-        edit payload_list = payload
-        if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "(":
-            cursor = cursor + 1
-            loop:
-                if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ")":
-                    cursor = cursor + 1
-                    break
-                if psr_peek_kind(tokens, cursor) is "eof" or psr_peek_kind(tokens, cursor) is "newline":
-                    break
-                pt_result = psr_parse_type(tokens, cursor)
-                payload_list = append(payload_list, get_map(pt_result, "node"))
-                cursor = get_int(pt_result, "next")
-                if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
-                    cursor = cursor + 1
-        variant_list = append(variant_list, {"name": variant_name, "payload": payload_list})
+        held = psr_held_types(tokens, cursor)
+        cursor = get_int(held, "next")
+        variant_list = append(variant_list, {"name": variant_name, "payload": get_list(held, "types")})
         # `|` or `,` continues the sum; anything else ends it. Both spellings
         # are real: `type R: Ok(T) | Err(E)` reads as a sum, and the older
         # comma form (`type Tile: Empty, Wall, Loot`) is what the whole corpus
@@ -3441,25 +3453,9 @@ define psr_parse_enum(tokens: [table], position: number) -> table:
         if kind_here is "ident":
             variant_name = psr_peek_value(tokens, cursor)
             cursor += 1
-            payload = []
-            edit payload_list = payload
-            # Optional payload: `Variant(int, text)`
-            if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is "(":
-                cursor += 1
-                loop:
-                    payload_kind = psr_peek_kind(tokens, cursor)
-                    payload_value = psr_peek_value(tokens, cursor)
-                    if payload_kind is "symbol" and payload_value is ")":
-                        cursor += 1
-                        break
-                    if payload_kind is "eof":
-                        break
-                    type_result = psr_parse_type(tokens, cursor)
-                    payload_list = append(payload_list, get_map(type_result, "node"))
-                    cursor = get_int(type_result, "next")
-                    if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
-                        cursor += 1
-            variant_list = append(variant_list, {"name": variant_name, "payload": payload_list})
+            held = psr_held_types(tokens, cursor)
+            cursor = get_int(held, "next")
+            variant_list = append(variant_list, {"name": variant_name, "payload": get_list(held, "types")})
             cursor = psr_skip_newlines(tokens, cursor)
     {"node": {"kind": "Enum", "name": name, "generics": enum_gen_list, "variants": variant_list, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": cursor}
 
