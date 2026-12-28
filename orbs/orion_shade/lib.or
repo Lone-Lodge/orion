@@ -667,7 +667,8 @@ define is_four_reals(edit w: Work, type_text: text) -> truth:
         if kind_of(edit w, field_type(field)) is not "real": return false
     true
 
-define shader_text(functions: list of IRFn, place: table of number, name: text, edit why: text) -> text:
+# `used` gets the names of the functions it is made of.
+define shader_text(functions: list of IRFn, place: table of number, name: text, edit why: text, edit used: list of text) -> text:
     f = functions[place[name]]
     stage = stage_of(f)
     edit w = new_work(functions, place, name, stage)
@@ -704,6 +705,7 @@ define shader_text(functions: list of IRFn, place: table of number, name: text, 
     if w.wrong is "" and stage is "compute":
         if not has(w.written, true): wrong(edit w, "`{called}` changes nothing: give it a list to write in, `edit xs: list of T`")
         else: refuse_far_reads(edit w, number)
+    used = [name] + loop key, _at in w.made: split_bytes(key, 32)[0]
     if w.wrong is not "":
         why = "`{called}` cannot run on a graphics card: {w.wrong}"
         return ""
@@ -727,22 +729,51 @@ define refuse_far_reads(edit w: Work, number: number):
                 name = w.input_names[words[4] as number]
                 wrong(edit w, "it reads `{name}` in another place than its own, while the others write there: give it the old values as a list of its own, `before: ...`")
 
-# Every `shader_of(f)` in the program as the text it is.
-public define shaders_written(module: IRModule) -> IRModule:
-    edit functions = module.functions
+define any_of(names: list of text, changed: table of number) -> truth:
+    loop name in names: if has(changed, name): return true
+    false
+
+define has_shaders(functions: list of IRFn) -> truth:
+    loop f in functions:
+        loop inst in f.instructions:
+            if inst.op is "const_str" and inst.value is 1: return true
+    false
+
+define first_places(functions: list of IRFn) -> table of number:
     edit place: table of number = {}
+    loop j, g in functions:
+        if not has(place, g.name): place[g.name] = j
+    place
+
+# Every `shader_of(f)` in the program as the text it is.
+public define shaders_written(module: IRModule) -> IRModule: shaders_kept(module, {}, false)
+
+# A shader as it was written the last time, and the functions it is made of.
+type Kept: ir: text, used: list of text
+
+# The same for a compiler that stays (`--stay`): only a shader with one of `changed` in it is written again.
+public define shaders_written_after(module: IRModule, changed: table of number) -> IRModule: shaders_kept(module, changed, true)
+
+define shaders_kept(module: IRModule, changed: table of number, keeps: truth) -> IRModule:
+    edit kept: table of Kept = if keeps and slot_has("shade:kept") then slot_get("shade:kept") else {}
+    if not has_shaders(module.functions): return module
+    # Not to be changed, so every shader may hold it without a copy.
+    place = first_places(module.functions)
+    edit functions = module.functions
     edit known: table of text = {}
     loop k, f in module.functions:
         loop i, inst in f.instructions:
             if inst.op is "const_str" and inst.value is 1:
-                if length(place) is 0:
-                    loop j, g in module.functions:
-                        if not has(place, g.name): place[g.name] = j
                 parts = split_bytes(inst.name, 124)
                 name = parts[1]
                 if not has(known, name):
                     edit why = ""
-                    known[name] = shader_text(module.functions, place, name, edit why)
+                    if has(kept, name) and not any_of(kept[name].used, changed): known[name] = kept[name].ir
+                    else:
+                        edit used: list of text = []
+                        known[name] = shader_text(module.functions, place, name, edit why, edit used)
+                        if keeps and why is "": kept[name] = Kept{ir: known[name], used: used}
                     if why is not "": compile_error("orion: ERROR at {parts[0]} - {why}")
                 functions[k] = ir_fn_set_inst(functions[k], i, ir_const_str(known[name]))
+    if keeps: slot_set("shade:kept", kept)
     IRModule{..module, functions: functions}
