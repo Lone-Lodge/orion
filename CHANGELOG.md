@@ -967,6 +967,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`app` keeps what is sent whole** - what came after a blank line in the body of a request was lost.
 - **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
 - `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
+- An answer in a `.talk` that says nothing stopped the game that read it. It is told with its place, as other faults are.
 - A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
 
 ### Removed
