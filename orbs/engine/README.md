@@ -54,7 +54,7 @@ gives one with only a step.
 | `Stage` | what is on the card (`art`), the `speakers`, and the `detail` the player chose, for `effort_named` in [`render`](../render/README.md) |
 
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
-  still meanwhile. It lies over the game as strokes of a brush, see [`overture`](../overture/README.md): there is no picture
+  still meanwhile. It lies over the game as strokes of a brush, see [`overture`](../overture/README.md): there is no menu
   before the game. Its settings have how much detail, how large words are, how fast it goes, and
   the loudness of each group of sounds that the settings name.
 - **Ways to begin** are given to `start_game`, and "New" is then a list of them, where the one pointed at is seen behind the
@@ -67,6 +67,8 @@ gives one with only a step.
   ```
 
   `fresh` is the game it begins, and `seen` the game one is in as that one would look, which has to be quick.
+- **The game comes into sight when all of it is there**: until then the stars of Orion are lit, or a screen of the game's own given
+  as `loading:`, see [`loading`](../loading/README.md).
 - **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../flaws/README.md). `find_flaws` does it
   from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
 - **A test plays without a window**: `run_systems(systems(), game, turn)` as many times as it takes.
