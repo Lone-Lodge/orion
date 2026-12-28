@@ -71,6 +71,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
   time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
   over the program, which writes nothing itself. What is handed over never has it.
+- **`orbit run --state`** - all that the program keeps from one picture to the next is under F12 too, State, to be opened like a
+  tree and changed while it goes on. It takes the compiler longer, so it is there when it is asked for.
 - **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
   handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
   cannot be written to say more plainly what to do.

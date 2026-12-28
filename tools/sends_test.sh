@@ -27,7 +27,7 @@ page palette
 page coming
 page still
 page stops
-page devtools --live
+page devtools "--live --state"
 node tests/screen/sends.js "$work/apples"
 node tests/screen/palette.js "$work/palette"
 node tests/screen/coming.js "$work/coming"
