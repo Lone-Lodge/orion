@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Scenes have colours in VS Code** - `.scene`, `.plant`, `.effects`, `.tune`, `.style`, `.rules`, `.icons` and `game.config`:
+  things, names and fields each have their own, and in a map drawn with signs so do earth, stone and air.
 - **The games are played before anybody else plays them** - `tools/play_test.sh` presses this and that for minutes in each,
   as on a telephone and as on a computer, and tells the picture, the place and what was pressed when one stops. Each night
   `hunt.yml` plays longer and another way, and feeds the compiler 20,000 damaged programs.
