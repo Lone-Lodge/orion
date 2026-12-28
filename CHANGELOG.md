@@ -783,6 +783,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`orbit add json` adds the library** - it answered that there is no such orb, whichever one named, and wrote the line under
+  whatever section came last. `orbit run` of a file without `main` says so before it builds, and leaves no file behind.
 - **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
 - A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
   a key now, by what is in it.
