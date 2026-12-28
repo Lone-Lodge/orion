@@ -94,6 +94,7 @@ can ask, and web pages that try are hung up on.
 | what a thing has | `values_of` |
 | what can be added | `templates_of` `can_stand` |
 | questions | `asked` `answer` `ask_game` `last_answer` `ask_bridge` |
+| an AI let in by the program | `ask_for_helper` `helper_answers` `as_one_change` |
 | pictures | `picture_asked` `give_picture` |
 | how it is | `bridge_step` `bridge_why` |
 | no file, as in a page | `has_file` `give_scene` `give_text` `bridge_text` |

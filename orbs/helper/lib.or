@@ -1,0 +1,287 @@
+# helper - an AI that builds with you, as a tool on the editor's desk: write what you wish for, and the scene changes while you watch.
+#
+#   helper_tool   the tool
+#   helper_turn   once a picture, so that it goes on also when the tool is put away
+#
+# `engine` has it by itself. See README.md.
+
+use bridge
+use editor (Tool, ToolSide, Worked, new_desk, sign_button, tool)
+use outside (LineNews, OpenLine, hang_up, in_page, line_to, news_from, no_line, tell_line)
+use ui
+
+# `waits` until somebody has taken the wish, and then it `works`.
+type HelperStage: rests, waits, works
+
+type WishDone: wish: text, says: text
+
+# `before` is the scene's text when the wish was made, and `after` what it was when all was done, if that is one change to
+# undo. `begun` are the commands that wait for an answer, in the order they came: the bridge knows them by their number here.
+type HelperNow: line: OpenLine, has_asked: truth, stage: HelperStage, written: text, wish: text, says: text, why: text, did: list of text, begun: list of HelperCommand, before: text, after: text, past: list of WishDone, chosen: text
+
+type HelperCommand: id: text, text: text
+
+nothing_wished = HelperNow{line: no_line(), has_asked: false, stage: rests, written: "", wish: "", says: "", why: "", did: [], begun: [], before: "", after: "", past: [], chosen: ""}
+
+# What it may say to the bridge. Not what is agreed to or thrown away for good, or how time goes: that is for the one who wishes.
+may_say = ["things", "see", "change", "add", "remove", "undo", "state", "dials", "dial"]
+
+# So much of the scene is sent with a wish. The rest it can ask for.
+most_scene = 12000
+# So many of its steps are seen, and so many wishes before this one are told.
+most_steps = 5
+most_past = 3
+
+define helper_now() -> HelperNow:
+    if not slot_has("helper:now"): return nothing_wished
+    now: HelperNow = slot_get("helper:now")
+    now
+
+# --- What it is told ---
+
+how_it_goes = "You build in a running game together with the person who plays it. The game's scene is a text, and you change it with commands through the tool `run`; the person watches each thing appear. Do what is wished for with taste, as someone who makes a small beautiful place by hand: look at what stands there first, keep to its ground, scale and colours, and place things so that they make sense together. Work in small steps, one thing for each command, the largest first. If a command is refused, read why and mend it. When you are done, say in one or two short sentences what you did, in the language of the wish, in plain text. If the wish is a question, only answer it.\n\nCOMMANDS\nthings [path]\nsee <path>\nchange <path> <field> <value>, as in `change house.lamp light.reach 9`, where <value> is written as in the scene\nadd <path or .> <lines>, as in `add . thing stone:` and then its fields on lines of their own, four spaces in\nremove <path>\nundo\ndials, dial <name> <value>\n\nUp is y, one unit is a metre, and `at` is from the thing it stands under. Do not change what the wish does not ask about."
+
+define told_all(now: HelperNow, scene: text, about: text) -> text:
+    short = if length(scene) > most_scene then "{part(scene, 0, most_scene)}\n(there is more: ask with `things` and `see`)" else scene
+    edit past = ""
+    loop p in now.past: past = "{past}The person: {p.wish}\nYou: {p.says}\n"
+    if past is not "": past = "\n\nBEFORE THIS\n{past}"
+    chosen = if now.chosen is "" then "" else "\n\nThe person has chosen `{now.chosen}`: \"this\" and \"here\" mean that."
+    "{how_it_goes}\n\n{about}\n\nTHE SCENE NOW\n{short}{past}{chosen}"
+
+# --- Once a picture ---
+
+# Hears what the AI wants done, and does it. `about` is what is true of this game: it is asked for only when a wish is made.
+public define helper_turn given game, parts (edit live: Bridge<game, parts>, about: function() -> text) uses net, clock, random:
+    # no example: needs a running game - proven by test_a_wish_is_carried_out
+    if not slot_has("helper:now") or not live.is_on: return
+    edit now = helper_now()
+    line = now.line
+    edit open = line
+    news = news_from(edit open)
+    now.line = open
+    loop it in news: heard(edit now, edit live, it)
+    # A line that was lost is not opened again: Claude is either around the page or not.
+    if now.line.why is "" and now.line.handle < 0: hang_up(edit now.line)
+    asks_outside(edit now, edit live, about)
+    if now.stage is waits and now.line.is_open:
+        edit out = now.line
+        if tell_line(edit out, "wish {told_all(now, bridge_text(live), about())}\n\nTHE WISH\n{now.wish}"): now.stage = works
+        now.line = out
+    loop said in helper_answers(edit live) where said.id < length(now.begun):
+        command = now.begun[said.id]
+        edit out = now.line
+        _ = tell_line(edit out, "did {command.id} {if said.went_well then "" else "refused: "}{said.says}")
+        now.line = out
+        seen = step_told(command.text)
+        if said.went_well and seen is not "": now.did = append(now.did, seen)
+    slot_set("helper:now", now)
+
+define heard given game, parts (edit now: HelperNow, edit live: Bridge<game, parts>, news: LineNews):
+    choose news:
+        opened then:
+            now.why = ""
+        lost(_) then: if now.stage is works: is_over(edit now, edit live, "", "the line to Claude was lost")
+        told(all) then:
+            if now.stage is not works: return
+            line = cut_at(all, " ")
+            choose line[0]:
+                "run" then:
+                    command = cut_at(line[1], " ")
+                    word = split(split(trim(command[1]), " ")[0], "\n")[0]
+                    if has(may_say, word):
+                        ask_for_helper(edit live, length(now.begun), trim(command[1]))
+                    else:
+                        ask_for_helper(edit live, length(now.begun), "refused {word}")
+                    now.begun = append(now.begun, HelperCommand{id: command[0], text: command[1]})
+                "said" then:
+                    now.says = line[1]
+                "end" then is_over(edit now, edit live, line[1], "")
+                "wrong" then is_over(edit now, edit live, now.says, in_words(line[1]))
+                _ then _ = 0
+
+# An AI on the same computer asks for the wish with `orbit ask wish`, changes the scene as anybody does, and says `orbit ask wished <words>`.
+define asks_outside given game, parts (edit now: HelperNow, edit live: Bridge<game, parts>, about: function() -> text):
+    loop q in asked(live):
+        line = cut_at(q.text, " ")
+        if line[0] is "wish":
+            if now.stage is rests:
+                answer(edit live, q, ok("nothing is wished for"))
+            else:
+                now.stage = works
+                answer(edit live, q, ok("{told_all(now, bridge_text(live), about())}\n\nEach command is said as `orbit ask <command>`, and when you are done `orbit ask wished <what you did>`.\n\nTHE WISH\n{now.wish}"))
+        if line[0] is "wished":
+            if now.stage is works: is_over(edit now, edit live, line[1], "")
+            answer(edit live, q, ok("the person has been told"))
+
+define is_over given game, parts (edit now: HelperNow, edit live: Bridge<game, parts>, says: text, why: text):
+    now.stage = rests
+    now.says = says
+    now.why = why
+    now.after = if as_one_change(edit live, now.before, now.wish) then bridge_text(live) else ""
+    if says is not "": now.past = part(append(now.past, WishDone{wish: now.wish, says: says}), max(0, length(now.past) + 1 - most_past), length(now.past) + 1)
+
+define cut_at(all: text, sign: text) -> list of text:
+    first = split(all, sign)[0]
+    [first, if length(first) is length(all) then "" else part(all, length(first) + 1, length(all))]
+
+# What Claude's page says when it will not, in words for the one who wished.
+define in_words(why: text) -> text:
+    if why is "not_granted" then "You did not let this page ask Claude" else if why is "rate_limited" then "Claude has had enough for now: try again in a while" else "It did not work: {replace(why, "_", " ")}"
+
+# A step in plain words, and nothing for one that only looked.
+define step_told(command: text) -> text:
+    all = split(split(trim(command), "\n")[0], " ")
+    if length(all) < 2: return ""
+    choose all[0]:
+        "change" then if length(all) > 2 then "{all[1]}: {all[2]}" else ""
+        "add" then "+ {replace(replace(all[length(all) - 1], ":", ""), "\"", "")}"
+        "remove" then "- {all[1]}"
+        "undo" then "undone"
+        "dial" then part(command, 5, length(command))
+        _ then ""
+
+# --- The tool ---
+
+type HelperWish: writes, sends, stops, puts_back
+
+# no example: needs a running game - proven by test_a_wish_is_carried_out
+public define helper_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    made = tool("Ask AI", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<HelperWish>: helper_shown(asked_for(), bridge_text(w.live), w.desk.inside.chosen, room.x - 14), (w: Worked<game, parts>, did: Did<HelperWish>) -> Worked<game, parts>: helper_did(w, did))
+    Tool{..made, entered: some((w: Worked<game, parts>, _word: text) -> Worked<game, parts>: wished(w))}
+
+# Claude is asked for first when somebody has seen the tool.
+define asked_for() -> HelperNow:
+    edit now = helper_now()
+    if not now.has_asked:
+        now.has_asked = true
+        if in_page(): now.line = line_to("claude:")
+        slot_set("helper:now", now)
+    now
+
+define helper_did given game, parts (w: Worked<game, parts>, did: Did<HelperWish>) -> Worked<game, parts>:
+    edit now = helper_now()
+    edit live = w.live
+    edit out = w
+    choose did.what:
+        writes then:
+            now.written = did.written
+        sends then: return wished(w)
+        stops then:
+            edit line = now.line
+            _ = tell_line(edit line, "stop")
+            now.line = line
+            is_over(edit now, edit live, "", "Stopped")
+        puts_back then:
+            ask_game(edit live, "undo")
+            now.after = ""
+            now.did = []
+            now.says = ""
+    slot_set("helper:now", now)
+    out.live = live
+    out
+
+define wished given game, parts (w: Worked<game, parts>) -> Worked<game, parts>:
+    now = helper_now()
+    wish = trim(now.written)
+    if wish is "" or now.stage is not rests: return w
+    slot_set("helper:now", HelperNow{..now, stage: waits, written: "", wish: wish, says: "", why: "", did: [], begun: [], before: bridge_text(w.live), after: "", chosen: w.desk.inside.chosen})
+    w
+
+define helper_shown(now: HelperNow, scene: text, chosen: text, wide: f32) -> list of Part<HelperWish>:
+    is_alone = in_page() and now.line.why is not ""
+    if is_alone: return [quiet_words("Claude is not with this page. Open it in Claude, and it can build with you here.")]
+    is_busy = now.stage is not rests
+    edit out: list of Part<HelperWish> = [row([grow(field("What do you wish for?", now.written, writes, most: 600)), if is_busy then sign_button("=cross", "Stop", stops) else sign_button("=go", "Ask", sends)], gap: 4)]
+    if now.wish is "":
+        about = if chosen is "" then "It changes the scene while you watch, and one press puts it all back." else "\"This\" is {chosen}."
+        return append(out, quiet_words(about))
+    out = append(out, quiet_words("> {now.wish}"))
+    if now.stage is waits: out = append(out, quiet_words(if in_page() then "Asking Claude" else "Waits for an AI on this computer: it asks with `orbit ask wish`"))
+    loop step in part(now.did, max(0, length(now.did) - most_steps), length(now.did)): out = append(out, quiet_words(step))
+    if now.says is not "": out = append(out, column([small(words(now.says))], wide: wide))
+    else if now.stage is works: out = append(out, quiet_words("Working"))
+    if now.why is not "": out = append(out, toned(small(words(now.why)), warning_tint))
+    if not is_busy and now.after is not "" and now.after is scene: out = append(out, button("Put it all back", puts_back))
+    out
+
+define quiet_words(says: text) -> Part<HelperWish>: toned(small(words(says)), quiet_tint)
+
+# --- Tests ---
+
+type HelperTestHas: at: number
+type HelperTestGame: scene: Scene<HelperTestHas>
+
+define helper_test_turn(edit w: Worked<HelperTestGame, HelperTestHas>):
+    edit live = w.live
+    edit g = w.game
+    _ = meet(edit live, edit g, (_g: HelperTestGame, scene: Scene<HelperTestHas>) -> HelperTestGame: HelperTestGame{scene: scene}, (_g: HelperTestGame, _path: text) -> maybe HelperTestHas: none)
+    helper_turn(edit live, () -> text: "It is a yard.")
+    w.live = live
+    w.game = g
+
+define helper_test_begun() -> Worked<HelperTestGame, HelperTestHas>:
+    edit live: Bridge<HelperTestGame, HelperTestHas> = open_bridge("", 0)
+    if live.is_on: give_text(edit live, "thing house:\n    at = 1\n")
+    slot_set("helper:now", HelperNow{..nothing_wished, has_asked: true})
+    edit w = Worked{game: HelperTestGame{scene: Scene{things: []}}, live: live, desk: new_desk("nobody has this title")}
+    helper_test_turn(edit w)
+    w
+
+define helper_test_hears(edit w: Worked<HelperTestGame, HelperTestHas>, says: text):
+    edit live = w.live
+    edit now = helper_now()
+    heard(edit now, edit live, told(says))
+    slot_set("helper:now", now)
+    w.live = live
+    helper_test_turn(edit w)
+
+define helper_test_did(what: HelperWish, written: text = "") -> Did<HelperWish>: Did{what: what, name: "", value: 0, on: false, pick: 0, written: written, carried: [], place: vec2(0, 0)}
+
+define test_a_wish_is_carried_out():
+    edit w = helper_test_begun()
+    if not w.live.is_on: return
+    was = bridge_text(w.live)
+    w = helper_did(w, helper_test_did(writes, "a barn"))
+    w = helper_did(w, helper_test_did(sends))
+    require helper_now().stage is waits and helper_now().wish is "a barn" and helper_now().written is ""
+    slot_set("helper:now", HelperNow{..helper_now(), stage: works})
+    helper_test_hears(edit w, "run 1 add . thing barn:\n    at = 4")
+    helper_test_hears(edit w, "run 2 see barn")
+    helper_test_hears(edit w, "run 3 change barn at 5")
+    require contains(bridge_text(w.live), "thing barn:\n    at = 5") and helper_now().did is ["+ barn", "barn: at"]
+    helper_test_hears(edit w, "end There is a barn.")
+    require helper_now().stage is rests and helper_now().says is "There is a barn." and helper_now().after is bridge_text(w.live)
+    # All of it goes with one press.
+    w = helper_did(w, helper_test_did(puts_back))
+    helper_test_turn(edit w)
+    require bridge_text(w.live) is was and helper_now().did is []
+
+define test_it_may_not_do_everything():
+    edit w = helper_test_begun()
+    if not w.live.is_on: return
+    slot_set("helper:now", HelperNow{..helper_now(), stage: works, wish: "all", before: bridge_text(w.live)})
+    helper_test_hears(edit w, "run 1 change house at 3")
+    helper_test_hears(edit w, "run 2 agree")
+    helper_test_hears(edit w, "run 3 pause")
+    require not w.live.is_paused and helper_now().did is ["house: at"] and length(changes_of(w.live)) is 1
+
+define test_nothing_is_done_after_stop():
+    edit w = helper_test_begun()
+    if not w.live.is_on: return
+    slot_set("helper:now", HelperNow{..helper_now(), stage: works, wish: "all", before: bridge_text(w.live)})
+    w = helper_did(w, helper_test_did(stops))
+    helper_test_hears(edit w, "run 1 change house at 3")
+    require contains(bridge_text(w.live), "at = 1") and helper_now().why is "Stopped"
+
+define test_what_comes_is_cut_and_told_in_plain_words():
+    require cut_at("run 3 see house", " ") is ["run", "3 see house"] and cut_at("stop", " ") is ["stop", ""]
+    require step_told("change house at (1, 0, 2)") is "house: at" and step_told("see house") is ""
+    require step_told("add . thing barn:\n    at = 4") is "+ barn"
+    require in_words("not_granted") is "You did not let this page ask Claude"
+
+define test_it_is_told_where_it_is():
+    now = HelperNow{..nothing_wished, chosen: "house", past: [WishDone{wish: "a barn", says: "There it is."}]}
+    said = told_all(now, "thing house:\n", "It is a yard.")
+    require contains(said, "It is a yard.") and contains(said, "THE SCENE NOW\nthing house:") and contains(said, "`house`") and contains(said, "The person: a barn\nYou: There it is.")
+    require length(told_all(now, repeat("a", 90000), "")) < most_scene + 4000

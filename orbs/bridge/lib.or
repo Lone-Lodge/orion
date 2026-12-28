@@ -5,6 +5,7 @@
 #   templates_of  can_stand
 #   values_of  BridgeValue  bridge_step  bridge_why  is_playing
 #   Question  asked  answer  ask_game  last_answer  ask_bridge
+#   HelperAnswer  ask_for_helper  helper_answers  as_one_change, for an AI that the program lets in itself
 #   SceneChange  changes_of  agree_to  agree_to_all  put_back  show_before
 #   picture_asked  give_picture  give_text  give_scene  has_file  bridge_text
 #
@@ -45,7 +46,7 @@ type BridgeState: left_step: number, stands_still: truth, whole: text, saved: te
 
 # A change that was made in the file from here: the text `before` and `after` it, what was
 # changed, and when.
-type BridgeUndo: before: text, after: text, about: text, at_ms: number
+type BridgeUndo: before: text, after: text, about: text, at_ms: number, by: text
 
 # What is another in the scene than when it was last agreed to: a value, or with `field` "" a whole thing that has come
 # or gone. `by` is "here" for who sits at the program, "asked" for who asks from outside, as an AI, and "file" for who
@@ -65,11 +66,16 @@ public type Question: asker: number, text: text
 # not answered is told that nobody knows, for a game that takes many steps in a picture. `agreed` is the scene as it was
 # when somebody last agreed to it, or when the program began, and `makers` who has changed what since. `edits` is another
 # number when either has changed, and with `shows_before` the game has the scene that was agreed to.
-public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, scene_from: text, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text, undos: list of BridgeUndo, redos: list of BridgeUndo, held_since: number, begun: list of BridgeMoment<game>, patience: number, waited: number, agreed: Scene<parts>, has_agreed: truth, makers: table of text, hand: text, edits: number, shows_before: truth, port: number, follow: text, version: number, is_next: truth
+public type Bridge given game, parts: path: text, is_on: truth, door: text, source: text, others: text, files: list of text, stamps: text, new_stamps: text, new_since: number, tried: number, scene: Scene<parts>, scene_from: text, is_new: truth, why: text, is_paused: truth, owed: number, owed_to: number, at_step: number, most_kept: number, kept: list of BridgeMoment<game>, waiting: list of Question, pictures: list of Question, asked_ms: number, own: list of text, heard: text, lent: list of Question, lent_said: list of HelperAnswer, undos: list of BridgeUndo, redos: list of BridgeUndo, held_since: number, begun: list of BridgeMoment<game>, patience: number, waited: number, agreed: Scene<parts>, has_agreed: truth, makers: table of text, hand: text, edits: number, shows_before: truth, port: number, follow: text, version: number, is_next: truth
 
 # Who asks: a caller by number, the program itself, or nobody.
 own_program = -1
 nobody_asks = -2
+# And from here down a helper that the program has let in, as Claude in a page, by the number of what it asked.
+first_helper = -10
+
+# What a helper's question number `id` was answered.
+public type HelperAnswer: id: number, went_well: truth, says: text
 
 # Of the moments that are kept the last two in five are every step, and those before them
 # one step in `keep_one_in`.
@@ -108,7 +114,7 @@ public define open_bridge given game, parts (path: text, port: number) -> Bridge
     version = if length(said) is 2 and is_number(said[1]) then to_whole(said[1] as number) else 0
     is_next = version > 1
     door = if is_on and port > 0 and not is_next then opened(port) else ""
-    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, scene_from: "", is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: "", undos: [], redos: [], held_since: 0, begun: [], patience: 0, waited: 0, agreed: Scene{things: []}, has_agreed: false, makers: {}, hand: "here", edits: 0, shows_before: false, port: port, follow: if version > 0 then said[0] else "", version: version, is_next: is_next}
+    Bridge{path: path, is_on: is_on, door: door, source: "", others: "", files: [path], stamps: "", new_stamps: "", new_since: 0, tried: 0, scene: Scene{things: []}, scene_from: "", is_new: false, why: "", is_paused: false, owed: 0, owed_to: nobody_asks, at_step: 0, most_kept: 300, kept: [], waiting: [], pictures: [], asked_ms: 0, own: [], heard: "", lent: [], lent_said: [], undos: [], redos: [], held_since: 0, begun: [], patience: 0, waited: 0, agreed: Scene{things: []}, has_agreed: false, makers: {}, hand: "here", edits: 0, shows_before: false, port: port, follow: if version > 0 then said[0] else "", version: version, is_next: is_next}
 
 define opened(port: number) -> text:
     if live_open(port) >= 0: return ""
@@ -140,6 +146,9 @@ public define meet given game, parts (edit live: Bridge<game, parts>, edit g: ga
     mine = live.own
     live.own = []
     loop line in mine: take_question(edit live, edit g, Question{asker: own_program, text: line}, now)
+    lent = live.lent
+    live.lent = []
+    loop q in lent: take_question(edit live, edit g, q, now)
     loop _i in 0 until 64:
         # What was changed stands in the game before the next one asks.
         stand_new(edit live, edit g, stand)
@@ -411,7 +420,7 @@ define remember given game, parts (edit live: Bridge<game, parts>, new: BridgeWr
             before = last.before
             live.undos = part(live.undos, 0, count - 1)
     kept = part(live.undos, max(0, length(live.undos) - most_undos + 1), length(live.undos))
-    live.undos = append(kept, BridgeUndo{before: before, after: new.text, about: new.about, at_ms: now_ms})
+    live.undos = append(kept, BridgeUndo{before: before, after: new.text, about: new.about, at_ms: now_ms, by: live.hand})
     live.redos = []
 
 # Tell each picture whether a hand holds something. What it does to one value is one change to undo, also when it rests on the way.
@@ -487,6 +496,23 @@ define laid_on(leaves: list of BridgeValue, values: list of BridgeValue) -> list
 public define change_thing given game, parts (edit live: Bridge<game, parts>, path: text, field: text, value: text) -> result text:
     read_again(edit live)
     write_plan(edit live, plan_asked(live, "change", "{path} {field} {value}"))
+
+# The scene's text as it was `before`, and all that has been asked for from outside since then: one change to undo from now on, called `about`. An AI
+# that builds a yard makes twenty, and nobody wants to undo a yard twenty times. False if there is none, or if somebody
+# at the program changed something in between: that is not to go with it.
+# no example: needs a bridge of a type - proven by test_what_a_helper_did_is_one_change
+public define as_one_change given game, parts (edit live: Bridge<game, parts>, before: text, about: text) -> truth:
+    edit first = length(live.undos)
+    loop:
+        if first is 0: return false
+        first -= 1
+        one = live.undos[first]
+        if one.by is not "asked": return false
+        if one.before is before: break
+    last = live.undos[length(live.undos) - 1]
+    if last.after is not live.source: return false
+    live.undos = append(part(live.undos, 0, first), BridgeUndo{..last, before: before, about: about})
+    true
 
 # Takes back the last change that was made in the file with any of these functions, or by
 # `orbit ask`. Not when somebody has written in the file since then: that is not ours to take.
@@ -792,6 +818,19 @@ public define ask_game given game, parts (edit live: Bridge<game, parts>, questi
 # no example: needs a bridge of a type - proven by test_who_asks_is_answered
 public define last_answer given game, parts (live: Bridge<game, parts>) -> text: live.heard
 
+# The same for somebody else that the program speaks for, as an AI in a page: what it changes counts as asked for from outside.
+# `id` is a number from 0 up, to know the answer by.
+# no example: needs a bridge of a type - proven by test_a_helper_is_let_in
+public define ask_for_helper given game, parts (edit live: Bridge<game, parts>, id: number, question: text):
+    live.lent = append(live.lent, Question{asker: first_helper - id, text: question})
+
+# What has been answered since the last time.
+# no example: needs a bridge of a type - proven by test_a_helper_is_let_in
+public define helper_answers given game, parts (edit live: Bridge<game, parts>) -> list of HelperAnswer:
+    said = live.lent_said
+    live.lent_said = []
+    said
+
 # Asks another program on this computer, one that has a bridge at `port`.
 public define ask_bridge(port: number, question: text) -> result text uses net:
     example ask_bridge(1, "state") is error("no program with a bridge is running at port 1")
@@ -822,6 +861,7 @@ define tell given game, parts (edit live: Bridge<game, parts>, asker: number, sa
             word = "no"
             body = why
     if asker is own_program: live.heard = body
+    if asker <= first_helper: live.lent_said = append(live.lent_said, HelperAnswer{id: first_helper - asker, went_well: word is "ok", says: body})
     if asker >= 0: _ = live_answer(asker, "{word} {bytes_count(body)}\n{body}")
 
 # The first word, and the rest as it stands.
@@ -1159,6 +1199,40 @@ define bridge_test_step(edit g: BridgeTestGame):
     update(edit g.at, g.who, (at: f32) -> f32: at + 1)
 
 define bridge_test_text() -> text: "# a hall\nthing hall:\n    at = 1      # here\n    thing lamp:\n        at = 2\n        light = (reach: 6, warm: true)\n"
+
+define test_a_helper_is_let_in():
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    give_text(edit live, bridge_test_text())
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    ask_for_helper(edit live, 0, "things")
+    ask_for_helper(edit live, 1, "change hall.lamp at 9")
+    ask_for_helper(edit live, 2, "change hall.door at 9")
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    said = helper_answers(edit live)
+    require length(said) is 3 and said[0] is HelperAnswer{id: 0, went_well: true, says: "hall\nhall.lamp"}
+    require said[1].id is 1 and said[1].went_well and said[2].id is 2 and not said[2].went_well
+    require length(helper_answers(edit live)) is 0 and last_answer(live) is ""
+    # Others see that it was not done by hand.
+    require contains(told_when_asked(edit live, edit g, "changes"), "asked")
+
+define test_what_a_helper_did_is_one_change():
+    edit g = bridge_test_game()
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    give_text(edit live, bridge_test_text())
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    before = bridge_text(live)
+    require not as_one_change(edit live, before, "the yard")
+    ask_for_helper(edit live, 0, "change hall.lamp at 9")
+    ask_for_helper(edit live, 1, "change hall at 7")
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    require as_one_change(edit live, before, "the yard") and length(live.undos) is 1
+    require undo_change(edit live) is ok("undone: the yard") and bridge_text(live) is before
+    # What a hand did in between stays its own.
+    ask_for_helper(edit live, 2, "change hall.lamp at 9")
+    _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
+    _ = told_when_asked(edit live, edit g, "change hall at 8")
+    require not as_one_change(edit live, before, "the yard") and length(live.undos) is 2
 
 define test_who_asks_is_answered():
     edit g = bridge_test_game()
