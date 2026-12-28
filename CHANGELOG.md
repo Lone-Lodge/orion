@@ -792,6 +792,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A port that is taken is taken on Windows too** - `listen` in `net` said yes to a port that another program had, and the two
+  shared who came. Now it fails, as on Linux and Mac, and `app_run` finds another port.
+- **The status a web program gives is sent** - `app` made everything but 200 and 404 into 500.
 - **Kerning in fonts that also move the letter** - `typeface` read the wrong number, or none, when a font's pairs say more than
   how far the pen goes.
 - **`get_or` reads fractions out of a list in a table** - `get_or(begins, "x", [])` on a `table of list of number` gave whole

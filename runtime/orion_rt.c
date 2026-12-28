@@ -3954,8 +3954,12 @@ static long long tcp_listen_at(long long port, unsigned long from) {
     orion_net_init();
     orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == ORION_BADSOCK) return -1;
+#ifndef _WIN32
+    /* On Windows this lets two programs listen on one port, and neither knows. There a port
+     * that was just let go can be taken again without it. */
     int yes = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof(yes));
+#endif
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;
