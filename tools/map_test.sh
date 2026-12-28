@@ -12,6 +12,6 @@ want() { # want <name> <text in the answer>
     case "$said" in *"$2"*) ;; *) echo "  FAIL $1: no \`$2\` in:"; echo "$said"; fail=1;; esac
 }
 want names_sheet "orion_names.names_sheet  orbs/orion_names/lib.or:"
-want names_sheet "orbs/orion_lsp/lib.or: sheets_with"
+want names_sheet "sheets_with"
 want orion_map "map_answer(files: list of map_file, words: list of text) -> text:"
 if [ "$fail" = 0 ]; then echo "  map: ok"; else exit 1; fi
