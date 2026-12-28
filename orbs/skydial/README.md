@@ -15,9 +15,12 @@ light = painted_light(light_over(over, sky, seen), d.now.hour)
 r.fog = layer_fog(d, sky, ground)
 r.mood = some(painted_mood(d.now.hour))
 
-# In the view, and what is done with it:
-pinned(centre, heard_as(sky_dials(d, wide), my_wish))
-sky_did(edit d, did)
+# In the view, where `Wish` has `dials(SkyWish)`:
+pinned(Edge.centre, heard_as(sky_dials(d, wide), (w: SkyWish) -> Wish: dials(w)))
+
+# And what is done with it:
+choose did.what:
+    dials(w) then: sky_did(edit d, w, did.place)
 ```
 
 - **The fog has three dials**: how thick it is, how high it reaches and how soft its edge is, 0 to 1. What is far off goes into
