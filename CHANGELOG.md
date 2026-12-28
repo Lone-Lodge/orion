@@ -72,6 +72,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
+- **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
+  time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
+  over the program, which writes nothing itself. What is handed over never has it.
 - **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
   handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
   cannot be written to say more plainly what to do.
@@ -766,6 +769,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
 - A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
   a key now, by what is in it.
 - What is not a number was written `-nan` on some machines. It is `nan` everywhere.
