@@ -43,6 +43,7 @@ same line with other chance in it. One pull is one change to undo.
 | for what draws the game | `MasonLaid` `lay_masonry` `mason_box` `built_box` `MasonDrawn` `new_mason_drawn` `masonry_drawn` `masonry_lines` `masonry_ground` `show_masonry_as` |
 | to know what stands there | `MasonStands` `new_mason_stands` `stand_masonry` `masonry_parts` |
 | the tool | `mason_tool` |
+| for an AI | `masonry_told`: the pens and looks there are, in words |
 
 ## Watch out for
 
