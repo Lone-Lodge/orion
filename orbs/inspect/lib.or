@@ -184,54 +184,33 @@ type InspectKind: some_numbers, a_truth, some_words, one_of, as_written
 # fractions.
 type InspectValue: field: text, written: text, kind: InspectKind, numbers: list of f32, options: list of text, whole: truth
 
-# The type of a field, from what the compiler says of a type: a line `=name` for each, then
-# `.field type` for what is in it, or `-name` for each it may be. See orbs/config.
-define type_of_field(shape: list of text, field: text) -> text:
-    edit kind = if length(shape) > 0 then shape[0] else ""
-    loop name in split(field, "."):
-        kind = certain(shape, kind)
-        edit found = ""
-        loop line in lines_of_type(shape, kind):
-            if starts_with(line, ".{name} "): found = part(line, length(name) + 2, length(line))
-        kind = found
-    certain(shape, kind)
+# What the type says of a field, `none` for one that there is not.
+define told_of given parts (has: parts, field: text) -> maybe FieldInfo:
+    choose field_at(has, field):
+        ok(told) then some(told)
+        error(_why) then none
 
-define lines_of_type(shape: list of text, kind: text) -> list of text:
-    edit out: list of text = []
-    edit is_in = false
-    loop i, line in shape:
-        if i > 0 and starts_with(line, "="): is_in = line is "={kind}"
-        else if is_in: out = append(out, line)
-    out
+define looked_at(v: BridgeValue, told: maybe FieldInfo) -> InspectValue:
+    plain = InspectValue{field: v.field, written: v.value, kind: as_written, numbers: [], options: [], whole: true}
+    choose told:
+        none then numbers_seen(plain)
+        some(t) then
+            if t.kind is kind_truth: return InspectValue{..plain, kind: a_truth}
+            if t.kind is kind_text: return InspectValue{..plain, kind: some_words, written: unquoted(v.value)}
+            # One of the names, when none of them holds anything more.
+            if has(t.choices, v.value) and not any(t.holds, (n: number) -> truth: n > 0): return InspectValue{..plain, kind: one_of, options: t.choices}
+            numbers_seen(InspectValue{..plain, whole: t.kind is not kind_fraction})
 
-# Without the `maybe`.
-define certain(shape: list of text, kind: text) -> text:
-    if not starts_with(kind, "struct:Option<"): return kind
-    lines = lines_of_type(shape, kind)
-    if length(lines) > 1 then trim(lines[1]) else kind
-
-# The names it may be, when none of them holds anything more.
-define options_of(shape: list of text, kind: text) -> list of text:
-    edit out: list of text = []
-    loop line in lines_of_type(shape, kind):
-        if not starts_with(line, "-"): return []
-        out = append(out, part(line, 1, length(line)))
-    out
-
-define looked_at(v: BridgeValue, shape: list of text) -> InspectValue:
-    kind = type_of_field(shape, v.field)
-    plain = InspectValue{field: v.field, written: v.value, kind: as_written, numbers: [], options: [], whole: false}
-    if kind is "truth": return InspectValue{..plain, kind: a_truth}
-    if kind is "text": return InspectValue{..plain, kind: some_words, written: unquoted(v.value)}
-    options = options_of(shape, kind)
-    if has(options, v.value): return InspectValue{..plain, kind: one_of, options: options}
-    if is_number(v.value): return InspectValue{..plain, kind: some_numbers, numbers: [v.value as number], whole: kind is not "f32" and kind is not "f64"}
-    if not starts_with(v.value, "(") or contains(v.value, ":"): return plain
+# A number, or up to four in brackets.
+define numbers_seen(plain: InspectValue) -> InspectValue:
+    value = plain.written
+    if is_number(value): return InspectValue{..plain, kind: some_numbers, numbers: [value as number]}
+    if not starts_with(value, "(") or contains(value, ":"): return InspectValue{..plain, whole: false}
     edit numbers: list of f32 = []
-    loop word in split(part(v.value, 1, length(v.value) - 1), ", "):
-        if not is_number(word): return plain
+    loop word in split(part(value, 1, length(value) - 1), ", "):
+        if not is_number(word): return InspectValue{..plain, whole: false}
         numbers = append(numbers, word as number)
-    if length(numbers) > 4 then plain else InspectValue{..plain, kind: some_numbers, numbers: numbers}
+    if length(numbers) > 4 then InspectValue{..plain, whole: false} else InspectValue{..plain, kind: some_numbers, numbers: numbers, whole: false}
 
 # `"a \"b\""` as it is read.
 define unquoted(value: text) -> text:
@@ -475,33 +454,38 @@ define seen_now given game, parts (it: Inspector, live: Bridge<game, parts>, g: 
     edit seen = Inspected{rows: rows_seen(paths, it.flipped, it.wanted), values: [], may: [], count: length(paths), is_there: true, is_filed: false, is_kept: true, is_paused: live.is_paused, step: live.at_step, wrong: bridge_why(live)}
     if it.chosen is "": return seen
     edit filed: list of BridgeValue = []
-    edit shape: list of text = []
+    edit may: list of text = []
     loop thing in live.scene.things:
         if thing.path is it.chosen:
             seen.is_filed = true
             filed = values_of(thing.has)
-            shape = split(__shape(thing.has), "\n")
+            may = can_be_pulled(thing.has)
+            seen.values = loop v in filed: collect looked_at(v, told_of(thing.has, v.field))
     choose now(g, it.chosen):
         some(has_now) then
             values = values_of(has_now)
-            if not seen.is_filed: shape = split(__shape(has_now), "\n")
-            seen.values = loop v in values: collect looked_at(v, shape)
+            seen.values = loop v in values: collect looked_at(v, told_of(has_now, v.field))
             seen.is_kept = not seen.is_filed or values is filed
         none then
             seen.is_there = not seen.is_filed
-            seen.values = loop v in filed: collect looked_at(v, shape)
-    if seen.is_filed: seen.may = pulls_of(seen.values, shape)
+    if seen.is_filed: seen.may = pulls_of(seen.values, may)
     seen
 
-# What of a turn and a size the thing has, or can be given.
-define pulls_of(values: list of InspectValue, shape: list of text) -> list of text:
+# Which of the fields that a pull can change the type has.
+define can_be_pulled given parts (has: parts) -> list of text:
     edit out: list of text = []
-    loop name in ["turned", "tilted"]:
-        if has(["f32", "f64"], type_of_field(shape, name)): out = append(out, name)
+    loop f in fields_of(has):
+        if (f.name is "turned" or f.name is "tilted") and f.kind is kind_fraction: out = append(out, f.name)
+        if f.name is "size" and has(["Vec3", "maybe Vec3"], f.type_name): out = append(out, f.name)
+    out
+
+# What of a turn and a size the thing has, or can be given.
+define pulls_of(values: list of InspectValue, may: list of text) -> list of text:
+    edit out = loop name in ["turned", "tilted"] where has(may, name): collect name
     # Without a form there is nothing to make larger, and to some games a size is what makes a thing solid.
     if value_named(values, "size") is not none:
         if length(numbers_of(values, "size", [])) is 3: out = append(out, "size")
-    else if any(values, (v: InspectValue) -> truth: has(["form", "model", "words"], split(v.field, ".")[0])) and type_of_field(shape, "size.y") is "f32": out = append(out, "size")
+    else if any(values, (v: InspectValue) -> truth: has(["form", "model", "words"], split(v.field, ".")[0])) and has(may, "size"): out = append(out, "size")
     out
 
 define value_named(values: list of InspectValue, name: text) -> maybe InspectValue:
@@ -593,10 +577,10 @@ define write_it given game, parts (edit it: Inspector, edit live: Bridge<game, p
 # As the file has it, or as it is when the file does not say. Nothing for a place that is not told.
 define filed_numbers given game, parts (live: Bridge<game, parts>, path: text, field: text) -> list of f32:
     usual: list of f32 = if field is "size" then [1, 1, 1] else if field is "at" then [] else [0]
-    loop thing in live.scene.things where thing.path is path: return numbers_of(loop v in values_of(thing.has) where v.field is field: collect looked_at(v, []), field, usual)
+    loop thing in live.scene.things where thing.path is path: return numbers_of(loop v in values_of(thing.has) where v.field is field: collect looked_at(v, none), field, usual)
     []
 
-define numbers_in(value: text) -> list of f32: looked_at(BridgeValue{field: "at", value: value}, []).numbers
+define numbers_in(value: text) -> list of f32: looked_at(BridgeValue{field: "at", value: value}, none).numbers
 
 # One more of each that is chosen, and the new ones are chosen instead. `aside` is how far from the ones there were.
 define twins_of given game, parts (edit it: Inspector, edit live: Bridge<game, parts>, aside: f32):
@@ -747,7 +731,7 @@ define is_placed_text(written: text) -> truth: contains(written, "\n    at = (")
 
 define is_shape_known given game, parts (live: Bridge<game, parts>, path: text, field: text) -> truth:
     loop thing in live.scene.things:
-        if thing.path is path: return type_of_field(split(__shape(thing.has), "\n"), field) is not ""
+        if thing.path is path: return told_of(thing.has, field) is not none
     false
 
 # How far its place is above what it stands on.
@@ -1114,7 +1098,7 @@ define taken_at given game, parts (it: Inspector, live: Bridge<game, parts>, tol
 
 # Where the file has a thing stand, or nothing when it does not say.
 define filed_place given game, parts (live: Bridge<game, parts>, path: text) -> list of f32:
-    loop thing in live.scene.things where thing.path is path: return numbers_of(loop v in values_of(thing.has) where v.field is "at": collect looked_at(v, []), "at", [])
+    loop thing in live.scene.things where thing.path is path: return numbers_of(loop v in values_of(thing.has) where v.field is "at": collect looked_at(v, none), "at", [])
     []
 
 # What lay under the mouse as it was pressed goes with the hand.
@@ -1546,7 +1530,7 @@ define test_the_tree_stands_in_order():
 
 define test_a_value_is_known_by_its_type():
     has = InspectTestHas{at: some(vec3(1, 2, 3)), kind: some(pine), light: some(InspectTestLight{reach: 2.5, warm: true}), count: some(3), says: some("a \"b\""), turned: none, size: none}
-    values = loop v in values_of(has): collect looked_at(v, split(__shape(has), "\n"))
+    values = loop v in values_of(has): collect looked_at(v, told_of(has, v.field))
     require (loop v in values: collect v.field) is ["at", "kind", "light.reach", "light.warm", "count", "says"]
     require (loop v in values: collect v.kind) is [some_numbers, one_of, some_numbers, a_truth, some_numbers, some_words]
     require values[1].options is ["oak", "pine", "stone"] and values[5].written is "a \"b\""
