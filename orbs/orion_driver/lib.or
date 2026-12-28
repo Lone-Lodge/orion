@@ -1191,9 +1191,16 @@ define drv_wants_wasm(p: text) -> truth:
 # it is, and then it is asked by the files `ask.1`, `ask.2` and on, each with the path that the
 # program as it is now is to be written to. The answer is in `said.1` and on. Its first line is
 #
-#     ok       it is written, the same as if all had been compiled
+#     ok       it is written, the same as if all had been compiled. The next line is its number: with
+#              the number of the one before it is the same program. If `base` follows, those that come
+#              after are written as what is changed since this one
 #     wrong    it does not compile, and the lines after it say why
 #     no       it cannot be told without compiling all, and the compiler has ended
+#
+# To write all of a large program takes a few seconds. So before that `soon.1` tells that the functions
+# that are other than they were in the base are in `<path>.changed.ll`, to be linked before its parts
+# (`changed_part` in orbs/orion_split). Its lines are the number and which answer the base was, 0 for the first
+# program. There is none when the others would have to change too.
 #
 # It ends by itself when nobody has written something new in `folder/alive` for a while, or when it says `over`
 # or the folder is gone.
@@ -1204,6 +1211,8 @@ const STAYS_MS = 20000
 const WAITS_MS = 300000
 
 define drv_stay(folder: text, entry_path: text):
+    slot_set("emit:keeps", 0)
+    begin_touched()
     _ = file_write("{folder}/ready", "{monotonic_ms() - slot_get_number("drv:began")}\n")
     edit turn = 1
     edit alive = ""
@@ -1224,12 +1233,13 @@ define drv_stay(folder: text, entry_path: text):
         if file_read("{folder}/ask.{turn + 1}") is not "":
             turn += 1
             continue
-        answer = drv_again(text_of(bytes_part(bytes_of(out_path), 0, bytes_count(out_path) - 1)), entry_path)
+        answer = drv_again(text_of(bytes_part(bytes_of(out_path), 0, bytes_count(out_path) - 1)), entry_path, folder, turn)
         _ = file_write("{folder}/said.{turn}", answer + "\nend\n")
         if starts_text(answer, "no"): return
         turn += 1
 
-define drv_again(out_path: text, entry_path: text) -> text:
+define drv_again(out_path: text, entry_path: text, folder: text, turn: number) -> text:
+    was = version()
     slot_set("again:why", "")
     slot_set("err:kept", "")
     errors = compile_errors()
@@ -1244,11 +1254,29 @@ define drv_again(out_path: text, entry_path: text) -> text:
     if compile_errors() > errors: return drv_wrong()
     drv_check_deterministic(module)
     t2 = monotonic_ms()
-    written = emit_module(drv_prune(module))
-    if compile_errors() > errors: return drv_wrong()
-    if file_write(out_path, written + (if slot_has("psr:beside") then slot_get("psr:beside") else "")) is not 1: return "no\ncannot write {out_path}"
+    beside = if slot_has("psr:beside") then slot_get("psr:beside") else ""
+    changed = emit_changed(module, touched())
+    is_apart = changed is not ""
+    if is_apart and file_write("{out_path}.changed.ll", changed + beside) is not 1: return "no\ncannot write {out_path}"
+    if is_apart: _ = file_write("{folder}/soon.{turn}", "{version()}\n{slot_get_number("drv:base")}\nend\n")
+    t3 = monotonic_ms()
     slot_set("drv:owed", drv_nothing_owed())
-    "ok\n{length(decls)} (read {t1 - t0} | ir {t2 - t1} | emit {monotonic_ms() - t2})"
+    # Whoever asked may see by the number that nothing is new, or somebody asks for a newer one.
+    if is_apart and version() is was: sleep_ms(500)
+    if is_apart and drv_is_given_up(out_path, folder, turn): return "ok\n{version()}\n"
+    slot_set("emit:keeps", if is_apart then 0 else 1)
+    written = emit_module(drv_prune(module))
+    slot_set("emit:keeps", 0)
+    if compile_errors() > errors: return drv_wrong()
+    if file_write(out_path, written + beside) is not 1: return "no\ncannot write {out_path}"
+    if not is_apart:
+        slot_set("drv:base", turn)
+        begin_touched()
+    "ok\n{version()}\n{if is_apart then "" else "base"}\n{length(decls)} (read {t1 - t0} | ir {t2 - t1} | changed {t3 - t2} | all {monotonic_ms() - t3}) {why_not_by_parts()}"
+
+# `x.ll` is given up when there is an `x.stop`.
+define drv_is_given_up(out_path: text, folder: text, turn: number) -> truth:
+    file_read("{folder}/ask.{turn + 1}") is not "" or file_read(text_of(bytes_part(bytes_of(out_path), 0, bytes_count(out_path) - 3)) + ".stop") is not ""
 
 # A name that nobody had may be in an orb that has got it since.
 define drv_wrong() -> text:
@@ -1546,6 +1574,7 @@ public define driver_main() -> number:
                 slot_set("drv:web", 1)
             if starts_text(argv(flag_i), "--stay="):
                 slot_set("drv:stays", text_after(argv(flag_i), 7))
+                slot_set("emit:keeps", 1)
         # `types`-laget: lowering skriver TYPEHINT rad:namn:typ for varje
         # let utan typannotation - editorns spok-typer (code vision).
         if out_path is "types":

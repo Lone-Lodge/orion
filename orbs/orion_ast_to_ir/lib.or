@@ -14972,9 +14972,6 @@ define missing_capability(module: IRModule, name: text, declared: text, seen: te
                 return missing
     ""
 
-define names_a_function(op: text) -> truth:
-    op is "call" or op is "fn_ref" or op is "make_closure"
-
 # `uses files` promises that nothing it calls, hands on or performs reaches the
 # console. What an `external define` does is not known.
 define refuse_hidden_uses(module: IRModule):
@@ -15281,8 +15278,50 @@ define looked_through(given: IRModule, scope: Scope, errs_before: number) -> IRM
         refuse_unproven(module)
     if compile_errors() is errs_before:
         module = keep_promises(module)
+        promised = module
         module = shaders_written(module)
+        if slot_has("drv:stays"): touch_shaders(promised, module)
     module
+
+# The functions that are other than they were since `begin_touched`, by their names.
+public define touched() -> table of number: slot_get("again:touched")
+public define begin_touched():
+    none_yet: table of number = {}
+    slot_set("again:touched", none_yet)
+
+# How often something has become other than it was, so that two with the same number are the same program.
+public define version() -> number: slot_int_or_zero("again:version")
+
+define is_same_fn(a: IRFn, b: IRFn) -> truth:
+    if a.return_type is not b.return_type or length(a.params) is not length(b.params) or length(a.instructions) is not length(b.instructions): return false
+    loop i, p in a.params:
+        if p.name is not b.params[i].name or p.type_text is not b.params[i].type_text: return false
+    loop i, x in a.instructions:
+        y = b.instructions[i]
+        if x.op is not y.op or x.value is not y.value or x.lhs is not y.lhs or x.rhs is not y.rhs or x.type_text is not y.type_text or x.name is not y.name or length(x.args) is not length(y.args): return false
+        loop k, arg in x.args:
+            if arg is not y.args[k]: return false
+    true
+
+define touch(name: text):
+    if slot_int_or_zero("again:version at") is not slot_int_or_zero("again:turns"):
+        slot_set("again:version at", slot_int_or_zero("again:turns"))
+        slot_set("again:version", version() + 1)
+    edit all = touched()
+    all[name] = 1
+    slot_set("again:touched", all)
+
+# A shader is written out in the function that draws with it, also when it was changed elsewhere.
+define touch_shaders(before: IRModule, after: IRModule):
+    edit held: table of text = if slot_has("again:shaders") then slot_get("again:shaders") else {}
+    loop k, f in before.functions:
+        edit now = ""
+        loop i, inst in f.instructions:
+            if inst.op is "const_str" and inst.value is 1: now = now + after.functions[k].instructions[i].name
+        if now is "" or (has(held, f.name) and held[f.name] is now): continue
+        if has(held, f.name): touch(f.name)
+        held[f.name] = now
+    slot_set("again:shaders", held)
 
 public define ast_program_to_ir(program: table) -> IRModule:
     # New EPOCH for the private-name registry. A host can compile many programs
@@ -16065,15 +16104,22 @@ define again_lowered(decls: [table], errs_before: number) -> IRModule:
         slot_set("otir:curorb", get(d, "orb"))
         _ = slots_let_go_of(maker_of("{name} lowered"), name)
         made = lowered_fn(set(d, "name", name), scope)
-        if has(place, name): functions[place[name]] = made
-        else: functions = append(functions, made)
+        if has(place, name):
+            if not is_same_fn(functions[place[name]], made): touch(name)
+            functions[place[name]] = made
+        else:
+            touch(name)
+            functions = append(functions, made)
         if slot_has(otir_k1("gen", name)):
             loop i in 0 until first:
                 inst = slot_get(otir_k1("inst", "{i}"))
                 if slot_get(otir_k1("instcallee", inst)) is name:
                     _ = slots_let_go_of(maker_of("{inst} lowered"), inst)
-                    functions[place[inst]] = instance_made(inst, scope, errs_before)
+                    one = instance_made(inst, scope, errs_before)
+                    if not is_same_fn(functions[place[inst]], one): touch(inst)
+                    functions[place[inst]] = one
     module = instances_made(IRModule{functions: functions}, first, scope, errs_before)
     if compile_errors() > errs_before: return ir_module_new()
+    loop i in length(functions) until length(module.functions): touch(module.functions[i].name)
     slot_set("again:module", module)
     looked_through(module, scope, errs_before)
