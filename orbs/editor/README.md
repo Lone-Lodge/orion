@@ -48,9 +48,13 @@ go of it. The tool Keys, in the list of tools, has them all. With nothing chosen
 first. A side that is folded has a flap at its edge that opens it.
 
 What is written there searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too. The edges
-between the tools are pulled by their grips, a tool is moved to another side by its name, and the signs in the header fold a
-whole side. How the desk is set is remembered for each game. On a telephone the tools share one sheet, which folds too.
-When a side has more tools than there is room for, the last ones share a place and have a tab each; a press on a tab brings it to the front.
+between the tools are pulled by their grips, and the signs in the header fold a whole side.
+
+**A tool is pulled by its tab** to where it is to be. In the middle of another place it shares that, among its tabs; at an edge of
+it the place is split; and at the edge of the game it lies beside all of that side. Where it would go is lighter while it is held, and over
+the middle of the game nothing happens. Where there is no room for every name, the tabs behind show their icon.
+How the desk is set is remembered for each game. On a telephone the tools share one sheet, which folds too.
+
 The game has the room between the tools, and no more of it is drawn.
 
 ## A tool of your own

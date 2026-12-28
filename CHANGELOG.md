@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
+  at one of its edges, to split it; where it would go is shown while it is held, and the desk is kept to the next run.
 - **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
   kind of game it is and when it was opened last, search, and pages for templates, the engine, what there is to read and settings. `title` and `kind` in
   `Orbit.toml` are what a card says.
