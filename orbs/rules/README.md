@@ -57,6 +57,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 | lines | `drawn` `tidy_draw` `pull` `carry` `carried` `copied` `line_near` |
 | one line's own | `styled` `look_of` `shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
 | build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `form_mesh` `why` |
+| build on another core | `to_rebuild` `built_of` `with_built` |
 | rules | `with_rule` `grow` |
 | pens | `Pen` `PenWay` `pen` `pen_on` `line_with` |
 | for a rule | `new_part` `cut` `bays` `floors` `shown` `dice` `tint` `numbered` `fitted` `bend` |
@@ -68,6 +69,8 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 - **`rebuild` builds what has changed and what is near it**, and leaves the rest.
 - **`rebuild_some` does the same a few lines at a time**, so that no step of a game takes
   long, however many a new wall crosses.
+- **`to_rebuild`, `built_of` and `with_built` are the three parts of `rebuild`**: what is to be built again, the building
+  itself, and putting it in. `built_of` takes nearly all the time, so let another core do it (`aside(..)`) while a hand pulls.
 - **`rebuild_near` is for more than one can see all of**: what is near the eye is made finely, a few
   lines at a time, and the rest by plainer rules of yours. `minds` says whom a plain line cares about.
 - **A `Shown` is thirteen numbers of 32 bits** (place, turn, size, colour): draw each form
