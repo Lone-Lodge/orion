@@ -56,7 +56,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 |---|---|
 | lines | `drawn` `tidy_draw` `pull` `carry` `carried` `copied` `line_near` |
 | one line's own | `styled` `look_of` `shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
-| build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `form_mesh` `why` |
+| build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `swung` `form_mesh` `why` |
 | build on another core | `to_rebuild` `built_of` `with_built` |
 | rules | `with_rule` `grow` |
 | pens | `Pen` `PenWay` `pen` `pen_on` `line_with` |
