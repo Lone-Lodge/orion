@@ -27,6 +27,7 @@ It is a kit: `use town` brings it in, and it never comes by itself.
   nearest, and no window looks into a wall or another house.
 - A wall that goes into a house stops there.
 - A fence opens where a road goes through it.
+- Bunting hangs from post to post, and is tied to a house or a wall where it comes to one.
 - Where a road is steep it goes up in steps of stone.
 - A square has a well in the middle, and stalls where no road goes over it.
 - Courses of stone are level however the ground slopes, and walls go down to it.
@@ -89,7 +90,7 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 
 | | |
 |---|---|
-| kinds | `"wall"` `"house"` `"road"` `"fence"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
+| kinds | `"wall"` `"house"` `"road"` `"fence"` `"bunting"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
 | | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
