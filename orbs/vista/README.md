@@ -40,7 +40,7 @@ sent again.
 | to stand on | `height_in` `water_in` |
 | waves | `v.sea`, a `Sea` of [`sea`](../sea) that the game rolls: put it in before `scenery` in each picture. Still water until then |
 | things of a game | `new_stock` `put_things` `take_things` `seen_far` `far_look` |
-| a look of its own | `Style`, the last thing `new_vista` takes: pixels for ground, water and leaves, and the trees. `plain_style` is what it changes, `shedding` makes its trees drop their leaves as `Vista.bare` goes to 1 (`sheds` tells the pixels which are leaves), and `country_skin` `is_country_water` `country_water` `country_lake` are what those pixels begin with |
+| a look of its own | `Style`, the last thing `new_vista` takes: pixels for ground, water and leaves, and the trees. `plain_style` is what it changes, `shedding` makes its trees drop their leaves as `Vista.bare` goes to 1 (`sheds` tells the pixels which are leaves), `leaving_out` leaves some of the trees to somebody else, as [`woodland`](../woodland), and `country_skin` `is_country_water` `country_water` `country_lake` are what those pixels begin with |
 
 ## Numbers
 
