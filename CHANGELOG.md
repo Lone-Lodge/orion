@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
+  the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
 - **The games are played before anybody else plays them** - `tools/play_test.sh` presses this and that for minutes in each,
   as on a telephone and as on a computer, and tells the picture, the place and what was pressed when one stops. Each night
   `hunt.yml` plays longer and another way, and feeds the compiler 20,000 damaged programs.
