@@ -319,8 +319,11 @@ async function village() {
   const { program, host, sum } = await same_sum(path.join(TMP, 'village.or'), (program) => {
     for (const byte of fs.readFileSync(path.join(TMP, 'village.rules'))) program.type_in(BigInt(byte));
   });
+  const again = () => { if (String(program.do_all()) !== sum) throw new Error('another time it went another way'); };
+  // The second time may need a little more: what the first one keeps lies in the way of its largest lists.
+  again();
   const before = host.memory.buffer.byteLength;
-  for (let i = 0; i < 2; i++) if (String(program.do_all()) !== sum) throw new Error('another time it went another way');
+  for (let i = 0; i < 2; i++) again();
   if (host.memory.buffer.byteLength > before) throw new Error('grows each time');
 }
 

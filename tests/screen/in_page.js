@@ -19,6 +19,8 @@ async function inPage(folder, viewport, tests) {
   try {
     const page = await browser.newPage({ viewport });
     page.on('pageerror', (e) => says('nothing goes wrong', false, e.message));
+    // As Safari on an iPad before iPadOS 27, where a program cannot stand and wait for the card.
+    if (process.env.CANNOT_WAIT) await page.addInitScript(() => { delete WebAssembly.Suspending; delete WebAssembly.promising; delete globalThis.ImageDecoder; });
     // As the database of an artifact, but in the page.
     await page.addInitScript(() => {
       const held = globalThis.held = {}, hears = {};

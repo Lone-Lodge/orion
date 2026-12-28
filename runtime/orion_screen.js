@@ -407,7 +407,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
   let making = [];
   const smoothOn = new Set();
   const begin = (it, kind, make) => {
-    if (!canWait) return;
+    if (!canWait && !turning) return;   // drawn with at once, long before it would be there
     const made = async () => { it.made[kind] = await make(); };
     const done = made().catch((e) => (e.reason === 'internal' ? { it, kind, made } : null));
     making.push({ it, done });
@@ -828,7 +828,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
         const kind = `${format} smooth`, how = plan(format, false, module, true);
         smoothOn.add(format);
         if (it.made[kind] || it.refused[kind]) return it.made[kind];
-        if (!turning || !canWait) return it.made[kind] = device.createRenderPipeline(how);
+        if (!turning) return it.made[kind] = device.createRenderPipeline(how);
         if (!it.asked?.has(kind)) begin(it, kind, () => device.createRenderPipelineAsync(how));
         (it.asked ||= new Set()).add(kind);
         return null;
@@ -910,7 +910,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
     made(id) {
       const it = things[id];
       if (it.stands) return it.left === 0 ? 1 : 0;
-      it.isAsked = turning && canWait;
+      it.isAsked = turning;
       if (it.isAsked && !it.coming && it.deep && !it.usual) for (const format of smoothOn) it.smooth(format);
       return it.isAsked && it.coming ? 0 : 1;
     },
@@ -1372,6 +1372,19 @@ const orionMeter = {
   },
 };
 
+// Why there is no graphics card for a page, in words for who sits at the machine. '' where nothing is known to be in the way.
+// An iPad says that it is a Mac, but no Mac is touched. All browsers on an iPhone and an iPad are Safari within.
+const cardMissing = ({ userAgent: name = '', maxTouchPoints: fingers = 0, language = 'en' } = navigator, safe = globalThis.isSecureContext) => {
+  const sv = globalThis.document?.documentElement.lang === 'sv' || language.startsWith('sv'), pad = /iPad/.test(name) || (/Macintosh/.test(name) && fingers > 1), phone = /iPhone|iPod/.test(name);
+  if (safe === false) return sv ? 'Grafikkortet får bara användas av sidor som öppnas med https. Öppna adressen med https i början.' : 'Only pages opened with https may use the graphics card. Open the address with https in front.';
+  if (pad || phone) {
+    const it = pad ? 'iPad' : 'iPhone', system = pad ? 'iPadOS' : 'iOS';
+    return sv ? `Den här ${pad ? 'iPaden' : 'telefonen'} låter inte sidor rita med grafikkortet (WebGPU). Det kräver ${system} 26 eller nyare, både i Safari och i appar. Uppdatera under Inställningar > Allmänt > Programuppdatering. Är den redan uppdaterad kan låst läge vara på, under Inställningar > Integritet och säkerhet.`
+      : `This ${it} does not let pages draw with the graphics card (WebGPU). That takes ${system} 26 or later, in Safari and in apps alike. Update in Settings > General > Software Update. If it is up to date, Lockdown Mode may be on, in Settings > Privacy & Security.`;
+  }
+  return sv ? 'Den här webbläsaren kan inte rita med grafikkortet (WebGPU). En nyare Chrome, Edge, Safari eller Firefox kan det.' : 'This browser cannot draw with the graphics card (WebGPU). A newer Chrome, Edge, Safari or Firefox can.';
+};
+
 // Sends what the meter knows to whoever works on the page, so that nobody has to take a picture of
 // it. It goes to the page's own database where it has one (`db` of an artifact), which only those
 // who may change the page can write to, and nowhere else. The open meter says so.
@@ -1379,6 +1392,7 @@ const orionMeter = {
 //   asks/now          { seq, list: [{ what }, ...] }, written by who wants to know more, `seq` a new one each time
 //   answers/<seq>-<visit>   what came of it, one for each in the list
 //   pictures/<seq>-<visit>-<number>   a picture that was asked for; the answer says which
+//   faults/<visit>          why it stopped or never began, also where there is no card to measure
 //   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`, and the
 //                           table of each comparison made in the program, as `compared <dial>`
 // `what` is `record` (what the program measures, counts and says for `seconds`), `watch` (a row for each second, `seconds` long), `measure` (the short round of
@@ -1395,7 +1409,7 @@ const orionSends = {
     try {
       this.db = await claude.use('db');
       if (!this.db) return;
-      this.visit = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      this.visit ||= `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const { canvas } = meter.card;
       this.first = { began: Date.now(), title: document.title, built: canvas.dataset.built || '', card: meter.card.name(), browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio] };
       for (const [name, what] of Object.entries(this.own)) this.tell(name, what);
@@ -1567,6 +1581,20 @@ const orionSends = {
       fail(e);
     }
   },
+  // What went wrong, also when nothing was ever drawn: that is when nobody can be asked.
+  faults: [],
+  async fault(text) {
+    if (this.faults.some((it) => text.includes(it) || it.includes(text.trim()))) return;
+    this.faults = [...this.faults.slice(-9), text.trimEnd().slice(0, 2000)];
+    if (typeof claude === 'undefined' || !claude.use) return;
+    try {
+      const db = this.db || await claude.use('db');
+      this.visit ||= `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      if (db) await db.doc(`faults/${this.visit}`).set({ at: Date.now(), title: document.title, browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio], fingers: navigator.maxTouchPoints, webgpu: !!navigator.gpu, waits: 'Suspending' in WebAssembly, card: orionMeter.card?.name() || '', at_card: orionMeter.card?.story() || '', faults: this.faults });
+    } catch (e) {
+      console.warn(`orion: what went wrong is not sent: ${e.message}`);
+    }
+  },
   // What a page has found out by itself: any small object, kept under its name.
   own: {},
   async tell(name, what) {
@@ -1575,12 +1603,28 @@ const orionSends = {
   },
 };
 
-async function orionScreen(canvas, wasm, write, carrier, first) {
-  const fetched = performance.now();
+async function orionScreen(canvas, wasm, tell, carrier, first) {
+  const fetched = performance.now(), sends = canvas.dataset.meter !== undefined;
+  let lately = '';
+  const write = (text, isError, goesOn, isLog) => {
+    tell(text, isError, goesOn, isLog);
+    if (isLog) return;
+    lately = (lately + text).slice(-2000);
+    if (sends && isError) orionSends.fault(text);
+  };
+  // What it said as it stopped goes with it, for a page that shows only what went wrong.
+  const stopped = (e) => {
+    const at = lately.lastIndexOf('orion: ');
+    if (e instanceof OrionExit && !e.code) return e;
+    if (e instanceof OrionExit && at >= 0) e.message = lately.slice(at + 7).trim();
+    if (sends) orionSends.fault(e instanceof OrionExit ? e.message : `${e.stack || e.message}`);
+    return e;
+  };
   const code = await WebAssembly.compile(wasm), begun = [];
   let now = null, last = null, give = null;
   const begin = async () => {
     const program = await screenProgram(canvas, code, write, carrier);
+    program.stopped = stopped;
     const said = await program.start(first);
     now = last = said.exports;
     give = said.give;
@@ -1599,7 +1643,7 @@ async function orionScreen(canvas, wasm, write, carrier, first) {
       if (!(e instanceof OrionExit)) write(`orion: it could not begin anew: ${e.message}\n`, true);
     }
   };
-  const said = await begin(), exports = {};
+  const said = await begin().catch((e) => { throw stopped(e); }), exports = {};
   // Seconds: until the page had the program, the program's own work, and what it waited for the card.
   orionMeter.start = [fetched, performance.now() - fetched - said.waited, said.waited].map((ms) => ms / 1000);
   // Nobody may call into one that has not made its first picture.
@@ -1621,7 +1665,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   // with it later. Not every browser can yet.
   const hasBeside = WebAssembly.Module.imports(module).some((i) => i.name === 'host_beside');
   const waits = asked.has('card_read') || asked.has('card_ready') || hasBeside, canWait = 'Suspending' in WebAssembly;
-  let hasPicture = false, waited = 0, pictured = null, says = 'this browser has no WebGPU; a newer Chrome, Edge, Safari or Firefox has it', card = null, exports = null, guarded = null, open = false, left = false, failed = null;
+  let hasPicture = false, waited = 0, pictured = null, says = cardMissing(), card = null, exports = null, guarded = null, open = false, left = false, failed = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -1849,6 +1893,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       page.close();
       open = false;
       pictured();
+      program.stopped?.(e);
       if (program.ended) return program.ended(e);
       if (!(e instanceof OrionExit)) throw e;
       return;
