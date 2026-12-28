@@ -22,10 +22,8 @@ A missing translation falls back through `otherwise` and then the first file.
 If no file has the line, `say_named` returns the requested name. Check
 `file_faults(l)` for gaps even when the fallback looks right.
 
-For a type made entirely of names such as `type Line: play, quit`, use
-`say_named` and `heard_named`. In generic functions the current compiler
-passes those choices as numbers. Both `say` and `line_faults` report the missing name.
-The typed example below includes choices with arguments, which carry their names.
+A type made entirely of names, such as `type Line: play, quit`, is said the same way:
+`say(l, play)`. `say_named` and `heard_named` are for names that come from a file.
 
 ## In a game
 
