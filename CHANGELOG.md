@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
+  is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
+  and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
+  text to copy. The new orb `controls` has tables that sort, trees, pages, dialogs and notes. `tests/page/parts.or` shows it all.
 - **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
   maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
 - **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
