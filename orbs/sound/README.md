@@ -44,7 +44,8 @@ speak(edit s)                       # once a turn of the game
 0 to 1 into the pitches you want.
 
 **Dials** are what the game changes: `sound_dial("speed", 0)` in a sound, and
-`set_dial(edit s, id, "speed", 12)` while it is heard.
+`set_dial(edit s, id, "speed", 12)` while it is heard. It glides there; `with_dial(sound, "speed", 12)`
+begins there, for what is over at once.
 
 ```orion
 define engine() -> Sound:
