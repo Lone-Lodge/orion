@@ -13,6 +13,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   program or on the graphics card.
 - **The program's own work is counted** - `tools/speed_test.sh` counts instructions and not time, so that an editor that costs
   twice as much is a red gate on every computer.
+- **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
+  is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
+  and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
+  text to copy. The new orb `controls` has tables that sort, trees, pages, dialogs and notes. `tests/page/parts.or` shows it all.
 - **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
   picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
   while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
@@ -36,6 +40,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is on the graphics card is given back by itself** - a list or a picture nobody has any longer is let go of before
   the next picture, as every other value is. A level begun anew left 84 MB behind each time. `forget` is only for giving
   back at once. `kept_now()` counts what the card keeps, and `tools/memory_test.sh` is red when a game goes on taking memory.
+- **A program knows its own types** - the orb `mirror`: `fields_of(monster)` tells the name, type and value of each field, and
+  `change_at(edit game, "monsters[3].hp", "40")` changes one, or says why not. The compiler writes the way into the types that
+  are asked about and nothing for the others. `inspect` and `language` read types with it. `all_choices(Colour)` is a list of
+  all that a choice may be.
 - **`xs[i].x = v`** - a part of a part is written where it lies, however deep: `m[a][b] += v`, `p.xs[i].at.x = v`,
   `grow(edit xs[i])`, in tables too, and without copying the list. A write to an item of a name that is not `edit` is refused,
   as one to a field already was.
