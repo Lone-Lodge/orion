@@ -31,7 +31,7 @@ The same words give the same stones on every machine.
 Each pen has a picture of what it builds, made with the rules themselves, so a new pen has one at once
 ([`miniature`](../miniature)). For one that the rules build nothing of, as a hill, `shows` in `Masonry` says what it is of.
 
-**In the editor**: take a pen, and draw in the picture. What is near answers while the hand pulls: a road through a wall
+**In the editor**: press Space in the picture and the pens come where the mouse is, or take one in Build, and draw. What is near answers while the hand pulls: a road through a wall
 is a gate, and a house on a house stands on it. What was drawn last is chosen, with small white arrows where it can be pulled, and
 with `Pull` anything is taken by any place on it. `Another` is the
 same line with other chance in it. One pull is one change to undo.

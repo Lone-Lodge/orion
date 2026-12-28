@@ -26,7 +26,7 @@ belt_shown(belt, s)
 
 | | |
 |---|---|
-| what there is to choose | `ToolKind` `ToolSign` `building_sign` |
+| what there is to choose | `ToolKind` `ToolSign` `building_sign` `has_sign` |
 | each step | `Toolbelt` `new_toolbelt` `belt_turn` |
 | each picture | `belt_shown` |
 | what a key does just now | `key_hint("Ctrl", "Draw over")` |
