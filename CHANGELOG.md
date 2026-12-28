@@ -6,10 +6,6 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, the stars of Orion that are lit as
-  things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
-  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
-  there while the program is fetched, for every program with a window.
 - **The game goes on when the code changes** - under `orbit run` the scene was stood in the game again each time, so whoever
   walked about was back at the start. Now it is only done when `stand` or the scene has become another. What can be undone,
   the open editor and what is chosen in it are there after a change too, and in the templates one stays where one is.
@@ -28,6 +24,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   them, `1_000_000` is a number, and `edit a, b = pair` takes a pair apart in names that change.
 - **`sorted(xs)`, `sort_by`, `max_by` and `min_by` take a list of anything**, and `remove_at` and `insert_at` are in `list`.
   `read_line()` in `os` answers the next line somebody writes.
+- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, the stars of Orion that are lit as
+  things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
+  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
+  there while the program is fetched, for every program with a window.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
