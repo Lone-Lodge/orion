@@ -158,7 +158,8 @@ REQ_FILE="$TMP/requests"
 
 OUT="$TMP/out"
 TO="$(command -v timeout || command -v gtimeout || true)"
-${TO:+"$TO" 90} "$LSP" < "$REQ_FILE" > "$OUT" 2>"$TMP/err" || true
+# So long that only a server that hangs reaches it: a slow Windows runner takes up to 90 s.
+${TO:+"$TO" 240} "$LSP" < "$REQ_FILE" > "$OUT" 2>"$TMP/err" || true
 
 pass=0; fail=0
 check() {  # $1 = label, $2 = pattern
