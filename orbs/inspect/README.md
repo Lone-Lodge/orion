@@ -21,6 +21,8 @@ as a house of walls and a roof.
 
 - **Press** a thing to choose it. Pressing once more takes what is behind it, or what it is
   made of. A press goes to the game too, except on what is chosen and its arrows.
+- **Choose several** with Shift or Ctrl held, in the picture or in the tree, and once more to let one go. They are moved, turned, sized, copied and
+  removed together, as one change to undo, and a value that is changed is changed in them all.
 - **Pull** a thing along the ground right away, without choosing it first: a thin box shows which one the mouse
   would take. What fills the picture stays, and one looks round it. A finger chooses first.
 - **Pull** the arrows of what is chosen, which are there while the mouse is near it. That needs a part called `at`, a
