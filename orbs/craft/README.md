@@ -57,7 +57,7 @@ ground. Where the hand passed an edge to something far behind, the stroke is bro
 
 | | |
 |---|---|
-| the work | `new_craft` `craft_turn` `craft_set` `undo` `redo` `can_undo` `can_redo` `let_go` `held_mark` `is_crafting` |
+| the work | `new_craft` `craft_turn` `craft_set` `undo` `redo` `can_undo` `can_redo` `let_go` `held_mark` `is_crafting` `held_place` |
 | what is pulled | `knob` `Knob` `Slide` `Tug` |
 | snapping | `no_snap` `snapped` `Snap` `Caught` |
 | strokes | `Dab` `dabs` |
