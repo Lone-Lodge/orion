@@ -25,9 +25,8 @@ define tag_is(b: [number], off: number, c0: number, c1: number, c2: number, c3: 
 
 # A parsed font: the raw bytes plus resolved table offsets and header fields.
 # loc_fmt: 0 = short loca (u16 offsets, doubled), 1 = long loca (u32).
-# cache: which glyph a sign has, and the kerning of two glyphs, kept once looked up. A
-# mutable handle, shared by the copies of the Font that go round in a renderer.
-public type Font: bytes: [number], upm: number, nglyphs: number, loc_fmt: number, off_head: number, off_maxp: number, off_cmap: number, off_loca: number, off_glyf: number, off_hhea: number, off_hmtx: number, off_gpos: number, off_gsub: number, ok: truth, cache: table of number
+# mark: another for each font, from 0 up to 2^29. What has been looked up in it is remembered under that.
+public type Font: bytes: [number], upm: number, nglyphs: number, loc_fmt: number, off_head: number, off_maxp: number, off_cmap: number, off_loca: number, off_glyf: number, off_hhea: number, off_hmtx: number, off_gpos: number, off_gsub: number, ok: truth, mark: number
 
 # Parse the sfnt table directory and the head/maxp headers from an
 # embedded blob. Returns a Font with ok=false when the blob isn't a
@@ -36,7 +35,7 @@ public define load_font_blob(blob: text) -> Font:
     b = bytes_of(blob)
     n = bytes_count(b)
     if n < 12:
-        return Font{bytes: b, upm: 0, nglyphs: 0, loc_fmt: 0, off_head: 0, off_maxp: 0, off_cmap: 0, off_loca: 0, off_glyf: 0, off_hhea: 0, off_hmtx: 0, off_gpos: 0, off_gsub: 0, ok: false, cache: {}}
+        return Font{bytes: b, upm: 0, nglyphs: 0, loc_fmt: 0, off_head: 0, off_maxp: 0, off_cmap: 0, off_loca: 0, off_glyf: 0, off_hhea: 0, off_hmtx: 0, off_gpos: 0, off_gsub: 0, ok: false, mark: 0}
     ntables = be_u16(b, 4)
     edit head = 0
     edit maxp = 0
@@ -74,23 +73,13 @@ public define load_font_blob(blob: text) -> Font:
     upm = if head > 0 then be_u16(b, head + 18) else 0
     loc_fmt = if head > 0 then be_i16(b, head + 50) else 0
     nglyphs = if maxp > 0 then be_u16(b, maxp + 4) else 0
-    Font{bytes: b, upm: upm, nglyphs: nglyphs, loc_fmt: loc_fmt, off_head: head, off_maxp: maxp, off_cmap: cmap, off_loca: loca, off_glyf: glyf, off_hhea: hhea, off_hmtx: hmtx, off_gpos: gpos, off_gsub: gsub, ok: head > 0 and maxp > 0 and glyf > 0 and loca > 0, cache: {}}
+    Font{bytes: b, upm: upm, nglyphs: nglyphs, loc_fmt: loc_fmt, off_head: head, off_maxp: maxp, off_cmap: cmap, off_loca: loca, off_glyf: glyf, off_hhea: hhea, off_hmtx: hmtx, off_gpos: gpos, off_gsub: gsub, ok: head > 0 and maxp > 0 and glyf > 0 and loca > 0, mark: if head > 0 then (be_u32(b, head + 8) + n * 7919) % 536870912 else 0}
 
 # ---- cmap: codepoint -> glyph id (format 4, Unicode BMP) ----
 
 # Locate a format-4 Unicode subtable within the cmap table; return its
 # absolute byte offset, or 0 if none. Prefers a Windows-Unicode (3,1) or
 # Unicode (0,*) record, but accepts any subtable that is format 4.
-# Which subtable, remembered. The scan below walks every record in the
-# cmap - four of them in Inter - and it has no reason to run twice.
-define cmap_sub_cached(f: Font) -> number:
-    key = 3298534883327
-    if has(f.cache, key):
-        return f.cache[key]
-    sub = cmap_format4_sub(f)
-    __set_inplace(f.cache, key, sub)
-    sub
-
 define cmap_format4_sub(f: Font) -> number:
     b = f.bytes
     base = f.off_cmap
@@ -150,17 +139,26 @@ public define cp_at(b: [number], i: number) -> number:
     four = (lead - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
     if step is 1 then lead else if step is 2 then two else if step is 3 then three else four
 
+# What has been looked up in the fonts: which glyph a sign has, and the kerning of two glyphs. It lies in a slot and not in the
+# font: a write in something that others hold makes every program with a text in it slower (`steady`, orbs/orion_count).
+define looked_up() -> table of number: slot_get("typeface:looked_up", {})
+
+define look_up_once(key: number, found: number) -> number:
+    edit all = looked_up()
+    slot_set("typeface:looked_up", 0)
+    all[key] = found
+    slot_set("typeface:looked_up", all)
+    found
+
 public define glyph_id(f: Font, cp: number) -> number:
-    key = 3298534883328 + cp
-    if has(f.cache, key):
-        return f.cache[key]
-    g = glyph_id_slow(f, cp)
-    __set_inplace(f.cache, key, g)
-    g
+    key = f.mark * 8589934592 + cp
+    all = looked_up()
+    if has(all, key): return all[key]
+    look_up_once(key, glyph_id_slow(f, cp))
 
 define glyph_id_slow(f: Font, cp: number) -> number:
     b = f.bytes
-    sub = cmap_sub_cached(f)
+    sub = cmap_format4_sub(f)
     if sub is 0:
         return 0
     seg2 = be_u16(b, sub + 6)
@@ -639,12 +637,10 @@ public define kern_pair(f: Font, left: number, right: number) -> number:
 # for a pair never changes, so remember it. The key is disjoint from the
 # glyph-span keys above.
 public define kern_cached(f: Font, left: number, right: number) -> number:
-    key = 2199023255552 + left * 65536 + right
-    if has(f.cache, key):
-        return f.cache[key]
-    v = kern_pair(f, left, right)
-    __set_inplace(f.cache, key, v)
-    v
+    key = f.mark * 8589934592 + 4294967296 + left * 65536 + right
+    all = looked_up()
+    if has(all, key): return all[key]
+    look_up_once(key, kern_pair(f, left, right))
 
 # ----- Right to left -----
 #

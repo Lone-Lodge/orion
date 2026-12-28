@@ -67,7 +67,9 @@ The ones worth knowing by name:
 | `tools/wasm_conformance.sh` | the smoke tests answer the same in a web page |
 | `tools/lsp_test.sh` | the editor server answers the way an editor asks |
 | `tools/count_test.sh` | every value is given back, and none while it is still used |
-| `tools/speed_test.sh` | a picture of the example games gives a telephone no more to do than before |
+| `tools/speed_test.sh` | a picture of the games gives the card and the program no more to do than before, also with the editor open |
+| `tools/play_test.sh` | the games go on when somebody presses this and that for minutes, and take no more memory when left alone |
+| `tools/fuzz_test.sh` | damaged programs are refused with a place, and what is taken is code that clang takes too |
 | `tools/flaws_test.sh` | the picture of Orion Showcase flickers and trails no more than before |
 | `tools/times_test.sh` | `--times` names the function that takes the time |
 | `tools/compile_bench.sh` | how fast the compiler runs |
