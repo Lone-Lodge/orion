@@ -176,6 +176,22 @@ async function openPage(file, first, counts) {
   return page;
 }
 
+// Goes on until the game has been seen for so many pictures: one that makes itself ready behind its loading screen (orbs/loading) hears
+// nothing yet, and what it does there is not what a picture costs. Its stars are drawn for as long as it is there.
+async function inSight(page, pictures, hz = 60) {
+  await page.turn(1000 / hz);
+  const tally = page.tally();
+  if (!tally) throw new Error('the program draws nothing');
+  tally.whole = true;
+  for (let i = 1, gone = 0, stars = 0; i < 1500 && gone < pictures; i++) {
+    await page.turn(1000 / hz);
+    const now = tally.parts.get('star pixel')?.draws || 0;
+    gone = now > stars ? 0 : gone + 1;
+    stars = now;
+  }
+  return tally;
+}
+
 // What the page sets, before the first picture, and then the presses.
 async function startGame(file, does, counts) {
   const page = await openPage(file, (exports) => {
@@ -188,7 +204,7 @@ async function startGame(file, does, counts) {
   for (const [name, ...given] of does) {
     if (name === 'key') {
       // Not before the game has begun: its first pictures are its own.
-      for (let i = 0; i < 30; i++) await page.turn(1000 / 60);
+      await inSight(page, 30);
       for (const what of ['keydown', 'keyup']) { page.does(what, { code: given[0], key: given[0] }); await page.turn(1000 / 60); }
     }
     if (name !== 'press') continue;
@@ -201,10 +217,9 @@ async function startGame(file, does, counts) {
 async function measure(file, does, hz, pictures = PICTURES, counts = false) {
   sent.most = 0;
   const page = await startGame(file, does, counts);
-  for (let i = 0; i < WARM; i++) await page.turn(1000 / hz);
-  const tally = page.tally();
-  if (!tally) throw new Error('the program draws nothing');
-  tally.whole = true;
+  const tally = await inSight(page, WARM, hz);
+  tally.parts.clear();
+  tally.sizes.clear();
   page.text('orion_times_text');   // what came before is not to be in it
   const sums = {}, took = [], before = page.work();
   for (let i = 0; i < pictures; i++) {

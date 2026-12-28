@@ -31,7 +31,7 @@ page still
 page stops
 page waits
 sed -i.old 's/, tell))$/, tell)).then((it) => { globalThis.game = it.exports; })/' "$work/waits/index.html"
-page devtools --live
+page devtools "--live --state"
 node tests/screen/sends.js "$work/apples"
 node tests/screen/palette.js "$work/palette"
 node tests/screen/coming.js "$work/coming"

@@ -1,5 +1,5 @@
 // The orb `devtools` over tests/screen/devtools.or, which knows nothing of it: opened with F12, a part of the program pointed at
-// and tried otherwise, a picture taken apart, and shut again.
+// and tried otherwise, a value of the program's own changed, and shut again.
 //   node devtools.js folder [picture.png]
 const { says, inPage } = require('./in_page.js');
 
@@ -24,7 +24,17 @@ inPage(process.argv[2], { width: 900, height: 640 }, async (page) => {
   await press(840, 505);
   const tried = await until((t) => t[2] > x);
   says('a part is chosen and tried larger', tried[2] > x && tried[4] === 1, `${tried}`);
+  // State, the line `pressed`, and another number written there: the program goes on from that.
+  await press(98, 359);
+  await press(90, 443);
+  await press(700, 449);
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('7');
+  await page.keyboard.press('Enter');
+  const changed = await until((t) => t[4] === 7);
+  says('what the program keeps is changed', changed[4] === 7, `${changed}`);
   await page.keyboard.press('F12');
   const after = await until((t) => t[1] === 640);
-  says('shut, all is as it was', after.join() === [...whole.slice(0, 4), 1].join(), `${after}`);
+  says('shut, all is as it was', after.join() === [...whole.slice(0, 4), 7].join(), `${after}`);
 }).catch((e) => says('it goes on to the end', false, e.message));
