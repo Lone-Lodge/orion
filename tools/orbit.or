@@ -360,6 +360,7 @@ define usage():
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
+    eprint("  worst [title]               " + c_dim("what is slow or wrong in the programs that run here now, the worst first, with file and line"))
     eprint("  measured [name]             " + c_dim("what a program with the orb `palette` measured in its last runs on this computer"))
     eprint("  map <name>                  " + c_dim("what a name is, who uses it and what it uses; an orb: what it offers; other words: a search"))
     eprint("  new <name> [3d | 2d]        " + c_dim("begin a game: an empty one, or one with ground and somebody to steer"))
@@ -662,7 +663,7 @@ define web_link(ll: text, wasm: text, how_fast: text) -> result truth:
     runtime = web_places().runtime
     host = nb_rt_web(runtime)
     if host is "": return error("orbit: this clang cannot build for the web - it needs the wasm32 target (name one in ORION_WEB_CLANG)")
-    screen_args = if has_web_screen(ll) then ["-Wl,--export=orion_screen_turn", "-Wl,--export=orion_heap_held"] + (loop name in ["record", "recorded", "file", "file_size", "dial", "dials", "turn", "compare", "compared"]: collect "-Wl,--export=orion_page_{name}") else []
+    screen_args = if has_web_screen(ll) then ["-Wl,--export=orion_screen_turn", "-Wl,--export=orion_heap_held"] + (loop name in ["record", "recorded", "file", "file_size", "dial", "dials", "turn", "compare", "compared", "worst", "worst_told"]: collect "-Wl,--export=orion_page_{name}") else []
     # Without -ffreestanding clang makes a loop of ours a call to C's `strlen`, whose types a page's own has not.
     edit link_args = ["--target=wasm32", how_fast, "-msimd128", "-nostdlib", "-ffreestanding", "-ffunction-sections", ll, host, "-Wl,--no-entry", "-Wl,--gc-sections", "-Wl,--strip-all", "-Wl,--export-memory", "-Wl,--export=__stack_pointer", "-Wl,--export-table", "-Wl,--export-if-defined=orion_recursive", "-Wl,--export-if-defined=flt_page_fault", "-Wl,--export-if-defined=flt_page_noted", "-Wl,--stack-first", "-Wl,-z,stack-size=1048576", "-o", wasm] + screen_args + aside_exports(ll)
     if is_live():
@@ -713,6 +714,31 @@ define cmd_measured():
         found += 1
     if found is 0:
         die("orbit measured: nothing in {folder}" + if word is "" then ". A program with `palette`, or on `play`, writes there while it runs" else " is called `{word}`")
+
+# `orbit worst [part of a title]`: what is slow or wrong in the programs that run here now, the worst first, with file and line. Each program
+# started by `orbit run` hears of it through a file in the folder of its tools (orbs/blame).
+define cmd_worst():
+    folder = saves_folder() + "/tools"
+    ask = "{folder}/worst.ask"
+    was = if file_exists(ask) then trim(read_file(ask)) else "0"
+    number = "{if is_number(was) then to_whole(was as number) + 1 else 1}"
+    _ = mkdir_all(folder)
+    _ = write_file(ask, number)
+    word = lower(join(args_after(2), " "))
+    edit told: table of truth = {}
+    edit waited = 0
+    # A slow program measures for longer. When one has answered, others that run have a little time more.
+    loop:
+        if waited >= 60000 or length(told) > 0 and waited >= 1500: break
+        sleep_ms(250)
+        waited += 250
+        loop file in list_dir(folder) where ends_with(file, ".worst.txt") and contains(lower(file), word) and not has(told, file):
+            said = read_file("{folder}/{file}")
+            if starts_with(said, "{number}\n"):
+                told[file] = true
+                print_line(part(said, length(number) + 1, length(said)))
+                waited = 0
+    if length(told) is 0: die("orbit worst: no program answered. Start one with `orbit run`, and ask while it runs")
 
 define cmd_map():
     if first_param() is "": die("orbit map: a name, an orb, or words to look for")
@@ -824,7 +850,8 @@ define compiled(compiler: text, args: list of text) -> truth:
         if not is_dir("{folder}/{n}"): break
         n += 1
     mkdir_all("{folder}/{n}")
-    write_or_stop("{folder}/now", "{folder}/{n}\n{made_by}")
+    # Started from where nothing may be written, as `/`: the program runs all the same.
+    if write_file("{folder}/now", "{folder}/{n}\n{made_by}") is 0: return run_command(compiler, args) is 0
     job = start_command(compiler, args + ["--stay={folder}/{n}"])
     loop:
         if finished_within(job, 10): return command_result(job) is 0
@@ -3160,6 +3187,8 @@ public define main():
             cmd_phone()
         else if command is "launch":
             cmd_launch()
+        else if command is "worst":
+            cmd_worst()
         else if command is "ask":
             cmd_ask()
         else if command is "map":
