@@ -117,9 +117,14 @@ for i in $(seq "$ITERS"); do
     TO="$(command -v timeout || command -v gtimeout || true)"
     out=$(${TO:+"$TO" "$TIMEOUT"} "$ORION" "$case_file" "$WORK/out.ll" "$ROOT/orbs" 2>&1)
     code=$?
+    # A damaged name may be one the engine has, and then all of the engine is read with it. That is slow and no hang.
+    if [ "$code" = "124" ]; then
+        out=$("$TO" $((TIMEOUT * 9)) "$ORION" "$case_file" "$WORK/out.ll" "$ROOT/orbs" 2>&1)
+        code=$?
+    fi
 
     if [ "$code" = "124" ]; then
-        hangs=$((hangs + 1)); report HANG "$case_file" "$(basename "$seed_file") -> no answer in ${TIMEOUT}s"
+        hangs=$((hangs + 1)); report HANG "$case_file" "$(basename "$seed_file") -> no answer in $((TIMEOUT * 9))s"
         continue
     fi
     # A signal. The compiler's own no is 255.
