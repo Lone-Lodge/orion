@@ -390,7 +390,10 @@ define scope_lookup_fn_ret(scope: Scope, fn_name: text) -> text:
 other_words = {
     "len": "length", "size": "length", "slice": "part", "to_int": "to_whole", "to_float": "to_real", "bytes_from_text": "bytes_of",
     "bytes_to_text": "text_of", "bytes_length": "bytes_count", "bytes_slice": "bytes_part", "map": "each", "filter": "keep",
-    "reduce": "combine", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
+    "reduce": "combine", "sort": "sorted", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
+
+# Words that take a text, and what does the same to a list.
+words_for_lists = {"reverse": "reversed", "index_of": "find", "contains": "includes"}
 
 # Same as scope_lookup_fn_ret but emits a source-located error if the function
 # isn't registered. The `node` arg is the Call AST node with optional line/col.
@@ -415,7 +418,7 @@ define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text
         amb = if slot_has("expby:{fn_name}") then slot_get("expby:{fn_name}") else ""
         if contains(amb, " "):
             first_orb = part(amb, 0, index_of(amb, " "))
-            compile_error("orion: ERROR at {otir_where(line, col)} - more than one orb exports `{fn_name}` ({amb}). Choose one with a `use` line above this call, for example `use {first_orb} ({fn_name})`")
+            compile_error("orion: ERROR at {otir_where(line, col)} - more than one orb exports `{fn_name}` ({amb}). Say which: `{first_orb}.{fn_name}(..)`, or `use {first_orb} ({fn_name})` above")
         else:
             compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` is called here, and there is no function of that name{ufn_hint}")
         result = "i64"
@@ -2782,7 +2785,9 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result_id = then_r.id
     if then_terminated is 1 and else_terminated is 0:
         result_id = else_r.id
-    # If both terminated, merge block is dead; result_id stays -1.
+    # With no way out of either nobody comes to what is after them, and the block says so by going nowhere else:
+    # `if n is 0: return 1` and `else: return 2` may end a function that answers.
+    if then_terminated is 1 and else_terminated is 1: result_fn = ir_fn_push(result_fn, ir_br(merge_lbl)).function
 
     # Branch-locals die at the boundary - the continuation sees the
     # scope as it was before the if (law half 1).
@@ -3725,7 +3730,7 @@ define otir_resolve(name: text) -> text:
     if hits is 1:
         return slot_get(otir_k2("pub", pick, name))
     if hits > 1:
-        compile_error("orion: ERROR at {otir_here()} - `{name}` is exported by more than one orb you import ({listed} ) - say which: `use <orb> ({name})`")
+        compile_error("orion: ERROR at {otir_here()} - `{name}` is exported by more than one orb you import ({listed} ); say which in the call, `orb.{name}(..)`, or once with `use orb ({name})`")
         return name
     # Not visible from here. Do not print yet: the CALLER knows line/col, and
     # the located consumer (unknown fn / unknown ident) prints ONE merged
@@ -6057,8 +6062,13 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
     if n_pairs > 0:
         map_val_type = get_value_type(current_fn, pair_ids[1])
         loop mixed_i in 1 until n_pairs:
-            if get_value_type(current_fn, pair_ids[mixed_i * 2 + 1]) is not map_val_type:
-                map_val_type = "dyn"
+            other_type = get_value_type(current_fn, pair_ids[mixed_i * 2 + 1])
+            if other_type is not map_val_type:
+                # `some(3)` in one place says what the `none` in another is of.
+                said_first = untold(map_val_type)
+                said_other = untold(other_type)
+                is_one = is_ptr_ir_type(map_val_type) and is_ptr_ir_type(other_type) and has_parts(map_val_type) and declared_name(map_val_type) is declared_name(other_type) and not types_clash(said_first, true, said_other, true)
+                map_val_type = if is_one then met_type(map_val_type, joined(said_first, said_other)) else "dyn"
     pr = ir_fn_push(current_fn, ir_map_lit(pair_ids, map_val_type))
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
 
@@ -6315,7 +6325,7 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
         arg_node = argument_at(node, index)
         line = if has(arg_node, "line") then get_int(arg_node, "line") else (if has(node, "line") then get_int(node, "line") else 0)
         col = if has(arg_node, "col") then get_int(arg_node, "col") else 0
-        compile_error("orion: ERROR at {otir_where(line, col)} - argument {index + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`")
+        compile_error("orion: ERROR at {otir_where(line, col)} - argument {index + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`{if index is 0 and type_kind(got) is "list" and has(words_for_lists, spoken) then "; for a list it is `{words_for_lists[spoken]}`" else ""}")
     # NB an i64-arg -> ptr-param check was TRIED here and REVERTED:
     # erasure means a real list value can carry the type "i64" (a
     # list that lost its element type through a dynamic getter or
@@ -7868,7 +7878,8 @@ define refuse_unknown_type(type_node: table, name: text):
         said = otir_k2("badtype", "{get_int(type_node, \"line\")}", "{get_int(type_node, \"col\")}")
         if not slot_has(said):
             slot_set(said, 1)
-            compile_error("orion: ERROR at {otir_where(get_int(type_node, \"line\"), get_int(type_node, \"col\"))} - there is no type `{name}`")
+            why = if ends_with(name, ":") then "a case holds types without names, `(f32)` and not `({name} f32)`; for named values give it a type with fields" else "there is no type `{name}`"
+            compile_error("orion: ERROR at {otir_where(get_int(type_node, \"line\"), get_int(type_node, \"col\"))} - {why}")
 
 # Same as ast_type_to_ir but knows about data structs declared in scope.
 # A Named type whose name matches a struct decl becomes "struct:Name".
