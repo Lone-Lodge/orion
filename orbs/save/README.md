@@ -46,6 +46,10 @@ A new `maybe` is `none`, and a new list or table is empty. **Keep a saved game f
 version that is handed out** and open it in a test: that is how a forgotten line is found by you
 and not by somebody who plays.
 
+A saved game that did not open is not lost when the game goes on without it. The first
+`save_game` under the same name sets the old one aside, as `Island/evening (not opened 1)`, and a later version that has
+the missing line opens it by that name.
+
 ## In between two builds
 
 `saved_bytes(game)` gives the same bytes without a file, and `from_saved(bytes, fresh, changes)`

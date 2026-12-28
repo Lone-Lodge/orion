@@ -20,13 +20,13 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 ## How it works
 
 - There is an item for each patch of 4 by 4 metres where something grows. `growing` finds those
-  near the eye, anew when it has gone 4 metres, and the card leaves out what is not seen. A patch has 1,024 blades, 64 on a square metre.
+  near the eye, anew when it has gone 4 metres, and the card leaves out what is not seen. A patch has 2,048 blades, 128 on a square metre.
 - Six metres off the card begins to leave blades out, one at a time: twice as far away there
   are less than half as many, and each is twice as wide. So the ground is as covered as
   before, and nobody sees a blade go. A patch has four lists, with a fourth of the blades in
   each after the first, and goes over to the next when no more than that are left.
 - Where a blade stands comes from its number, so that the first 16 of a patch lie as evenly
-  on it as all 1,024 do.
+  on it as all 2,048 do.
 
 ## When something changes
 

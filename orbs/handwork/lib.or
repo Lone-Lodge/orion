@@ -4,7 +4,8 @@
 #   Hand     new_hand  hand_turn  hand_does
 #   Work     work_with  worked  without  doubled  turned_by  raised  dressed  like_first
 #   Around   plain_around  line_met
-#   grips    grips_of  line_under  hand_signs
+#   grips    grips_of  line_under  hand_signs  hand_lines
+#   a line   over_chalk  high_chalk  out_sign
 #   joining  near_enough  reached
 #   text     work_text  work_from
 #
@@ -469,7 +470,8 @@ public define hand_signs(h: Hand, s: Screen, l: Looker, a: Around) -> list of Si
         some(mark) then:
             its_body = if h.pen >= 0 then [] else by_its_body(h.craft.now, a, l, s, grips, h.picked)
             loop k in its_body + grips where k.mark is mark and length(out) is 0:
-                out = pull_signs(l, k.at, k.slide, unit, 1.15)
+                if k.mark is whole(line_of(k.mark)): out = out_sign(a.built, line_of(k.mark), l, hand_at(s), unit)
+                if length(out) is 0: out = pull_signs(l, k.at, k.slide, unit, 1.15)
                 taken = spots_of(l, k.at)
         none then _ = 0
     if h.pen >= 0: return out
@@ -478,6 +480,150 @@ public define hand_signs(h: Hand, s: Screen, l: Looker, a: Around) -> list of Si
             if not any(taken, (q: Vec2) -> truth: distance2(p, q) < 34 * unit):
                 taken = append(taken, p)
                 out = out + pull_signs(l, k.at, k.slide, unit, 0.72, 0.9)
+    out
+
+# One broad arrow out of what is built as line `id`, where `hand` is on it in the picture. It stands on what `over_chalk` draws.
+# no example: takes something built - proven by test_arrows_stand_where_the_hand_is
+public define out_sign(built: list of Built, id: number, l: Looker, hand: Vec2, unit: f32) -> list of Sign:
+    way = way_through(l, hand)
+    if magnitude(flat(way)) < 0.01: return []
+    loop b in built where b.line.id is id:
+        choose line_met([b], l.from, way):
+            some(met) then return way_sign(l, met.at, scale(by_the_wall(there_in(b, met.at), met.at, norm(flat(way))), -1), unit * 1.15)
+            none then return []
+    []
+
+# The white lines that say what a hand is about, for `draw_chalk` in `signs`. One lies on what the hand is over, bends as that
+# does and shows which way it runs. What is chosen has an upright one beside it for how high it is.
+# no example: takes a page to call - proven by test_a_line_lies_on_what_the_hand_is_over
+public define hand_lines(h: Hand, s: Screen, l: Looker, a: Around) -> list of Chalk:
+    unit = max(0.25, s.scale)
+    hand = hand_at(s)
+    edit out: list of Chalk = []
+    held = held_mark(h.craft)
+    over = if held is not none then held else if is_crafting(h.craft) then none else h.craft.near
+    choose over:
+        some(mark) then:
+            id = line_of(mark)
+            if mark is whole(id): out = over_chalk(a.built, id, l, hand, unit)
+            else if is_tall(mark): out = high_chalk(a.built, id, l, unit)
+        none then _ = 0
+    if length(out) is 0 and length(h.picked) > 0 and h.pen < 0:
+        out = high_chalk(a.built, h.picked[0], l, unit)
+    out
+
+define is_tall(g: Grip) -> truth:
+    choose g:
+        height(_id) then true
+        _ then false
+
+# A level line on what is built as line `id`, where `hand` is on it in the picture.
+# no example: takes something built - proven by test_a_line_lies_on_what_the_hand_is_over
+public define over_chalk(built: list of Built, id: number, l: Looker, hand: Vec2, unit: f32) -> list of Chalk:
+    way = way_through(l, hand)
+    loop b in built where b.line.id is id:
+        choose line_met([b], l.from, way):
+            some(met) then return [chalk_seen(l, "over {id}", traced(b, met.at, way), hand, unit)]
+            none then return []
+    []
+
+# Upright from the foot of line `id` to as high as it is, on the side of it that is to the right.
+# no example: takes something built - proven by test_a_line_lies_on_what_the_hand_is_over
+public define high_chalk(built: list of Built, id: number, l: Looker, unit: f32) -> list of Chalk:
+    loop b in built where b.line.id is id and b.line.high >= 1 and length(b.all.parts) > 0:
+        foot = beside_it(b, l, knob_wide(l, middle_of(b.line), 14 * unit))
+        line = chalk_seen(l, "high {id}", [foot, add(foot, vec3(0, b.line.high, 0))], vec2(0, 0), unit)
+        choose place_seen(l, foot):
+            some(p) then return [Chalk{..line, from: p, dots: true}]
+            none then return []
+    []
+
+# A place at the foot of what is built, so many metres out to the right of all of it.
+define beside_it(b: Built, l: Looker, out: f32) -> Vec3:
+    right = norm(flat(l.right))
+    mid = middle_of(b.line)
+    edit reach: f32 = 0
+    edit foot: f32 = far_away
+    loop i, p in b.all.parts where not b.all.done[i]:
+        # As far out as it goes, whichever way it is turned.
+        x = turn(p.turned, vec3(p.size.x, 0, 0))
+        y = turn(p.turned, vec3(0, p.size.y, 0))
+        z = turn(p.turned, vec3(0, 0, p.size.z))
+        reach = max(reach, dot(sub(flat(p.at), mid), right) + (abs(dot(x, right)) + abs(dot(y, right)) + abs(dot(z, right))) * 0.5)
+        foot = min(foot, p.at.y - (abs(x.y) + abs(y.y) + abs(z.y)) * 0.5)
+    stands = choose b.line.foot:
+        some(y) then y
+        none then foot
+    add(mid, add(scale(right, reach + out), vec3(0, stands, 0)))
+
+# How far a line on what is built goes to each side of the hand, how long its pieces are, and how deep it follows.
+trace_far = 3.6
+trace_step = 0.3
+trace_deep = 0.9
+
+# A level line on what is built, from `at` where a look that goes `way` met it, to both sides as far as it goes on.
+define traced(b: Built, at: Vec3, way: Vec3) -> list of Vec3:
+    toward = flat(way)
+    if magnitude(toward) < 0.01: return [at]
+    near = there_in(b, at)
+    here = by_the_wall(near, at, norm(toward))
+    left = followed(near, at, here, -1)
+    right = followed(near, at, here, 1)
+    n = length(left)
+    evened((loop i in 0 until n: collect left[n - 1 - i]) + [at] + right)
+
+# Each place halfway to between those beside it.
+define evened(points: list of Vec3) -> list of Vec3:
+    last = length(points) - 1
+    loop i, p in points: collect if i is 0 or i is last then p else mid3(p, mid3(points[i - 1], points[i + 1]))
+
+define mid3(a: Vec3, b: Vec3) -> Vec3: scale(add(a, b), 0.5)
+
+# Only what is near can be met, and a house is of thousands of parts.
+define there_in(b: Built, at: Vec3) -> list of Part:
+    loop i, p in b.all.parts where not b.all.done[i] and distance(p.at, at) < trace_far + magnitude(p.size): collect p
+
+# The level way into the wall at `at`, straight at it.
+define by_the_wall(parts: list of Part, at: Vec3, toward: Vec3) -> Vec3:
+    side = vec3(0 - toward.z, 0, toward.x)
+    choose wall_at(parts, add(at, scale(side, 0.25)), toward):
+        none then toward
+        some(a) then
+            choose wall_at(parts, sub(at, scale(side, 0.25)), toward):
+                none then toward
+                some(b) then
+                    along = norm(flat(sub(a, b)))
+                    into = vec3(along.z, 0, 0 - along.x)
+                    if dot(into, toward) > 0 then into else scale(into, -1)
+
+define wall_at(parts: list of Part, at: Vec3, into: Vec3) -> maybe Vec3:
+    from = sub(at, scale(into, trace_deep))
+    edit far: f32 = trace_deep * 2
+    edit is_met = false
+    loop p in parts:
+        off = box_met(p, from, into)
+        if off >= 0 and off < far:
+            far = off
+            is_met = true
+    if is_met then some(add(from, scale(into, far))) else none
+
+define followed(parts: list of Part, at: Vec3, toward: Vec3, side: f32) -> list of Vec3:
+    edit out: list of Vec3 = []
+    edit last = at
+    edit into = toward
+    loop _i in 0 until to_whole(trace_far / trace_step):
+        along = scale(vec3(0 - into.z, 0, into.x), side)
+        choose wall_at(parts, add(last, scale(along, trace_step)), into):
+            none then return out
+            some(p) then:
+                went = norm(sub(p, last))
+                turned = scale(vec3(went.z, 0, 0 - went.x), side)
+                # Round a corner that is not seen there is nothing to show.
+                if dot(turned, toward) < 0.05: return out
+                # Stones lie a little in and out, and the line does not.
+                into = norm(add(scale(into, 0.7), scale(turned, 0.3)))
+                last = add(add(last, scale(along, trace_step)), scale(into, dot(sub(p, add(last, scale(along, trace_step))), into) * 0.5))
+                out = append(out, last)
     out
 
 define spots_of(l: Looker, at: Vec3) -> list of Vec2:
@@ -701,22 +847,44 @@ define test_arrows_stand_where_the_hand_is():
     l = looker(test_eye, vec3(0, 0, 0), 0.9, test_width, test_height)
     edit h = new_hand(w, around(w))
     over = (p: Vec3, what: text) -> Screen: Screen{width: test_width, height: test_height, scale: 1, time: 0, step: 0.016, events: [Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: on_screen(l, p).x, y: on_screen(l, p).y}], down: [], mouse_x: on_screen(l, p).x, mouse_y: on_screen(l, p).y}
-    # Nothing to see beside everything, and four ways to go on the hedge, right where the hand is.
+    # Nothing to see beside everything, and an arrow out of the hedge, right where the hand is.
     away = over(vec3(3, 0, 9), "mouse_move")
     _ = hand_turn(edit h, away, l, around(w))
     require hand_signs(h, away, l, around(w)) is []
     on = over(vec3(0, 2, 2), "mouse_move")
     _ = hand_turn(edit h, on, l, around(w))
     all = hand_signs(h, on, l, around(w))
-    require length(all) is 4 and distance2(mix2(all[0].at, all[1].at, 0.5), vec2(on.mouse_x, on.mouse_y)) < 1
+    require length(all) is 1 and distance2(all[0].at, vec2(on.mouse_x, on.mouse_y)) < 30
+    require length(hand_lines(h, on, l, around(w))) is 1 and hand_lines(h, away, l, around(w)) is []
     # Chosen, it has them at its corners as well, and smaller.
     h.picked = [1]
     more = hand_signs(h, on, l, around(w))
-    require length(more) > 4 and more[length(more) - 1].long < more[0].long
+    require length(more) > 1 and more[length(more) - 1].long < more[0].long
     # A pen shows where it draws, while it does.
     h.pen = 0
     _ = hand_turn(edit h, over(vec3(3, 0, 9), "mouse_down"), l, around(w))
     require length(hand_signs(h, away, l, around(w))) is 1
+
+define test_a_line_lies_on_what_the_hand_is_over():
+    w = work_with([hedge(1, 0)])
+    a = around(w)
+    l = looker(test_eye, vec3(0, 0, 0), 0.9, test_width, test_height)
+    side = vec3(20, 8, 0)
+    way = norm(sub(vec3(0, 1, 0), side))
+    edit on = vec3(0, -9, 0)
+    choose line_met(a.built, side, way):
+        some(met) then on = met.at
+        none then _ = 0
+    line = traced(a.built[0], on, way)
+    require length(line) > 12
+    loop p in line: require p.y is on.y and distance(p, on) < 4
+    # A round tower of parts, seen from the side: the line goes round it.
+    round = Built{..a.built[0], all: Grown{..a.built[0].all, done: loop _i in 0 until 24: collect false, parts: loop i in 0 until 24: collect Part{..a.built[0].all.parts[0], at: vec3(sin(i * 6.28318 / 24) * 3, 1, cos(i * 6.28318 / 24) * 3), turned: quat_about(vec3(0, 1, 0), i * 6.28318 / 24), size: vec3(0.85, 2, 0.3)}}}
+    ring = traced(round, vec3(0, 1, 3.15), vec3(0, 0, -1))
+    require length(ring) > 15 and ring[0].z < 2.4 and ring[length(ring) - 1].z < 2.4 and ring[0].z > -1
+    loop p in ring: require abs(magnitude(flat(p)) - 3.15) < 0.25
+    foot = beside_it(round, l, 1)
+    require magnitude(flat(foot)) > 3.9 and abs(foot.y) < 0.01
 
 define test_what_is_made_is_kept_as_text():
     lamp = Fitting{kind: "lamp", at: vec3(1.23456, 2, 0), wide: 1, sized: none}
