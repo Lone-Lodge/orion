@@ -43,7 +43,8 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
 |---|---|
 | `draws` | a line from one end to the other |
 | `goes_round` | the same, closed: a lake, a wood |
-| `strokes` | over the ground, as often as one likes: lift, lower, even. It has no grips afterwards |
+| `heaves` | a rise in the land, a mound or a mountain by how long the line is. On one that is there the hand takes hold of the slope: up and down for how high, also under the ground, and to the sides for how gentle. With Ctrl a new one is drawn over it |
+| `strokes` | over the ground, as often as one likes. It has no grips afterwards |
 | `sets` | one thing where the hand lets go: a door, a lamp |
 | `dots` | one wherever it passes: windows |
 | `bites` | takes away what it passes, and leaves a ruin |
