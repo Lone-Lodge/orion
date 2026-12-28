@@ -96,7 +96,7 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 | ground | `new_terrain` `usual_nature` `with_lines` `changed_places` `with_relief` `terrain_in` `ground_at` `high_at` `footing_at` `water_at` `seen_ground` `ground_of` `paint_of` |
 | lines | `draw_land` `spring_line` `land_pens` |
 | biomes | `usual_biomes` `biome_at` |
-| near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` |
+| near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` `crowns_of` `boughs_of` |
 | building | `lines_to_build` `land_rules` |
 
 ## What it does not do

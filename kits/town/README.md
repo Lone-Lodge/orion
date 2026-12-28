@@ -28,8 +28,11 @@ It is a kit: `use town` brings it in, and it never comes by itself.
 - A wall that goes into a house stops there.
 - A fence opens where a road goes through it.
 - Bunting hangs from post to post, and is tied to a house or a wall where it comes to one.
+  Its flags have the form `flag`: hand each of `pieces(built, Form.flag)` to `swung` in `rules` with the wind, and they blow.
 - Where a road is steep it goes up in steps of stone.
 - A square has a well in the middle, and stalls where no road goes over it.
+- Along the walls of a house stand the things of kit [`goods`](../goods): pots by the door, barrels, firewood and a bench. They keep off
+  roads, doors, stairs and other houses, and stay where they are when the other end is pulled. The look "yard" says what there is.
 - Courses of stone are level however the ground slopes, and walls go down to it.
 
 ## A house on a house
