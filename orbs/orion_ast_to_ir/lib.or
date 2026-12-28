@@ -9468,6 +9468,7 @@ define note_bound(node: table, what: text, owner: text):
     kind = get_or(node, "kind", "")
     if kind is "" or own_is_leaf(node):
         return
+    if what is "bound": note_bound_twice(node, kind, owner)
     if kind is "MutLet" or kind is "LetOrAssign":
         slot_set(otir_k2(what, owner, get(node, "name")), 1)
     if kind is "ForRange" or kind is "ForIn":
@@ -9489,6 +9490,22 @@ define note_bound(node: table, what: text, owner: text):
     else:
         loop kid in own_kids(node, "read", "read"):
             note_bound(kid.n, what, owner)
+
+# The type a parameter says it has is no longer all that is known of a name given again.
+define note_bound_twice(node: table, kind: text, owner: text):
+    edit names: [text] = []
+    if kind is "MutLet" or kind is "LetOrAssign": names = [get(node, "name")]
+    if kind is "ForRange" or kind is "ForIn": names = [get(node, "var")]
+    if kind is "ForIn" and get(node, "index_var") is not "": names = append(names, get(node, "index_var"))
+    if kind is "Lambda": names = get_text_list(node, "params")
+    if kind is "Match":
+        loop arm in get_list(node, "arms"):
+            if has(arm, "bindings"):
+                loop name in get_text_list(arm, "bindings"):
+                    names = append(names, name)
+                    if is_nested_binding(name): names = names + nested_names(name)
+    loop name in names:
+        if slot_has(otir_k2("bound", owner, name)): slot_set(otir_k2("twice", owner, name), 1)
 
 # ---- nested lambda lift (lambda in a call-arg / expression position) -----
 # The main lift handles `name = function(...)` and bare/returned lambdas. This lifts
@@ -11816,7 +11833,7 @@ define num_k_pnum(fn_name: text, i: number) -> text:
 # type answers for its own field. Where it could not tell, the type is "": that site is
 # real when the field is in any type that has one, which is the safe direction.
 define num_k_field(of_type: text, field: text) -> text:
-    num_ask(of_type)
+    num_ask(if of_type is "" then field else of_type)
     "{slot_get(\"num:run\")}f:{of_type}:{field}"
 
 define num_field_site(node: table) -> text:
@@ -12327,6 +12344,7 @@ define num_join_elems(a: table, b: table, j: number):
 # `name` of `owner` holds this value: a function there has one signature.
 define num_hold_fn(home: table, value: table, fn_name: text):
     loop site in num_fn_sites(value, fn_name):
+        num_note_keeps(home)
         if get(home, "at") is "name":
             num_mark(num_k_note("fnp", get(home, "owner"), get(home, "name")))
         num_site_takes(home, num_site_count(site))
@@ -12340,6 +12358,12 @@ define num_hold_fn(home: table, value: table, fn_name: text):
 
 # The functions a list or a table keeps have one signature: `site` is where its elements
 # are asked about.
+# Most lists and tables never have a function in them, and need not be told of each other's.
+define num_keeps_fn(site: table) -> truth: slot_has(num_k_note("keeps", get(site, "owner"), get(site, "name")))
+
+define num_note_keeps(site: table):
+    if get(site, "at") is "kept": num_mark(num_k_note("keeps", get(site, "owner"), get(site, "name")))
+
 define num_kept_site(site: text) -> table:
     {"at": "kept", "owner": "", "name": site}
 
@@ -12353,6 +12377,7 @@ define num_register_kept(t: table, site: text):
     if get(held, "kind") is "FnType":
         num_mark(num_k_note("keepsfns", "", ""))
         home = num_kept_site(site)
+        num_note_keeps(home)
         ps = get_list(held, "params")
         num_site_takes(home, length(ps))
         if num_is_declared_real(get_or(get_map(held, "ret"), "name", "")): num_mark(num_site_key(home, 0 - 1))
@@ -12376,7 +12401,9 @@ define num_keep_fns(node: table, fn_name: text, site: text, depth: number):
         loop inner in num_wrapped(one):
             at = depth + get_int(inner, "level")
             if at is 0 then num_hold_fn(home, get_map(inner, "arg"), fn_name) else num_keep_fns(get_map(inner, "arg"), fn_name, site, at - 1)
-        if sites[i] is not "" and num_k_in(sites[i], depth) is not site: num_one_signature(home, num_kept_site(num_k_in(sites[i], depth)))
+        if sites[i] is not "":
+            at = num_k_in(sites[i], depth)
+            if at is not site and (num_keeps_fn(home) or num_keeps_fn(num_kept_site(at))): num_one_signature(home, num_kept_site(at))
 
 # The values written in a literal, or the one a store puts there.
 define num_stored(node: table) -> [table]:
@@ -12391,6 +12418,8 @@ define num_stored(node: table) -> [table]:
     out
 
 define num_one_signature(a: table, b: table):
+    num_note_keeps(a)
+    num_note_keeps(b)
     num_site_takes(a, num_site_count(b))
     num_site_takes(b, num_site_count(a))
     loop j in 0 - 1 until num_site_count(a):
@@ -12505,6 +12534,13 @@ define num_is_other(t: table, generics: [text]) -> truth:
             return false
     get(t, "kind") is "Named" and name is not "" and name is not "table" and name is not "map" and name is not "list" and not num_is_number(t) and not num_is_declared_real(name)
 
+# Has a value of this type nothing inside it that `xs[i]` or a loop could take out? Its
+# fields are places of their own. An answer of false only means that it is not known.
+define num_is_flat(t: table) -> truth:
+    if get(t, "kind") is not "Named" or has(t, "untyped") or has(t, "args"): return false
+    name = get_or(t, "name", "")
+    name is "text" or name is "truth" or name is "int" or name is "number" or num_is_declared_real(name) or is_whole_ir(name) or slot_has(num_k_known("flat", "", name))
+
 # Is a value of this type never a number, whole or real?
 define num_is_no_number(t: table, generics: [text]) -> truth:
     if get(t, "kind") is not "Named":
@@ -12518,6 +12554,11 @@ define num_innermost(t: table) -> table:
 # Remember which kind of value a name was seen with.
 define num_note_kind(owner: text, name: text, no_number: truth):
     num_mark(num_k_note(if no_number then "other" else "maybe", owner, name))
+
+# The value of `name` is given for the first time in this function, so nothing read it before.
+define num_note_new(owner: text, name: text, no_number: truth):
+    slot_set("num:new", if slot_has(num_k_note("other", owner, name)) or slot_has(num_k_note("maybe", owner, name)) then "" else name)
+    num_note_kind(owner, name, no_number)
 
 define num_only_other(owner: text, name: text) -> truth:
     slot_has(num_k_note("other", owner, name)) and not slot_has(num_k_note("maybe", owner, name))
@@ -12634,8 +12675,9 @@ define num_elem_site(given: table, fn_name: text) -> text:
     node = num_as_call(given, fn_name)
     kind = get(node, "kind")
     if kind is "Ident":
-        return num_k_elem(fn_name, get(node, "name"))
+        return if slot_has(num_k_known("flat", fn_name, get(node, "name"))) then "" else num_k_elem(fn_name, get(node, "name"))
     if kind is "Field":
+        if has(node, "of") and slot_has(num_k_known("flat", num_field_site(node), "")): return ""
         place = num_tuple_place(node, fn_name)
         # A list read out of a type nobody knows may be any type's.
         if place is "" and not has(node, "of"): num_mark(num_k_note("anyof", "", get(node, "field")))
@@ -12691,7 +12733,19 @@ define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
     if num_none():
         return false
     holders = num_holders(node)
-    num_holders_real(holders, num_sites(holders, fn_name), fn_name, depth)
+    sites = num_sites(holders, fn_name)
+    num_can_hold(holders, sites, fn_name) and num_holders_real(holders, sites, fn_name, depth)
+
+# May any of these hold something? A name or a field that has no site does not, nor does the
+# answer of a function that says it gives back a number, a text or a record.
+define num_can_hold(holders: [table], sites: [text], fn_name: text) -> truth:
+    loop i, one in holders:
+        if sites[i] is not "": return true
+        kind = get(one, "kind")
+        if kind is "Call":
+            if not slot_has(num_k_known("flat", num_callee(fn_name, get(one, "callee")), "")): return true
+        else if not (kind is "Ident" or kind is "Field"): return true
+    false
 
 # The answers of `node` that can hold something, and the site of each.
 define num_holders(node: table) -> [table]:
@@ -12774,6 +12828,7 @@ define num_agree(node: table, fn_name: text, site: text, from: number):
     if length(holders) is 0:
         return
     sites = num_sites(holders, fn_name)
+    if not num_can_hold(holders, sites, fn_name): return
     tuples = num_keeps_tuples()
     keeps_fns = slot_has(num_k_note("keepsfns", "", ""))
     loop d in 0 until num_levels():
@@ -12817,15 +12872,26 @@ define num_mark(key: text):
         if slot_has("drv:reals"): print_line("{slot_get("num:now", "")} makes {key} real")
         num_learnt(key)
 
+# Whose place a key tells of: `num:1:v:f:x` is of `f`, and so is one that has that key for its name.
+define num_whose(parts: [text], from: number) -> text:
+    if from >= length(parts): return ""
+    if parts[from] is "": return num_whose(parts, from + 1)
+    if parts[from] is "num" and length(parts) > from + 3 then num_whose(parts, from + 3) else parts[from]
+
 # Who asked about the owner of `key` is to be gone through again.
 define num_learnt(key: text):
     slot_set("num:changed", 1)
     if slot_has("again:learnt"): slot_set("again:learnt", append(slot_get("again:learnt"), key))
     parts = split_bytes(key, 58)
-    asked = "num:asked:{parts[1]}:{if parts[3] is "" and length(parts) > 4 then parts[4] else parts[3]}"
+    asked = "num:asked:{parts[1]}:{num_whose(parts, 3)}"
     if slot_has(asked):
         names: list of text = slot_get(asked)
-        loop name in names: slot_set("num:again:{name}", 1)
+        # What a name of its own is seen with is noted where it is given, before it is read.
+        kind = parts[2]
+        is_early = kind is "other" or kind is "maybe" or ((kind is "v" or kind is "e" or kind is "typed") and parts[4] is not "" and parts[4] is slot_get("num:new", "") and parts[3] is slot_get("num:asking name", ""))
+        own = if is_early then slot_get("num:asking name", "") else ""
+        loop name in names:
+            if name is not own: slot_set("num:again:{name}", 1)
 
 # The function that is gone through asks about something of `owner`, a function, a type or
 # a field.
@@ -12837,7 +12903,7 @@ define num_ask(owner: text):
     seen = "{asking}:{owner}"
     if slot_has(seen): return
     slot_set(seen, 1)
-    first = split_bytes(owner, 58)[0]
+    first = num_whose(split_bytes(owner, 58), 0)
     once = "{asking}::{first}"
     if not slot_has(once):
         slot_set(once, 1)
@@ -12966,7 +13032,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
     if kind is "LetOrAssign" or kind is "MutLet":
         val = get(stmt, "value")
         num_scan_expr(val, fn_name)
-        num_note_kind(fn_name, get(stmt, "name"), num_never(val, fn_name))
+        num_note_new(fn_name, get(stmt, "name"), num_never(val, fn_name))
         if (get(val, "kind") is "Str" or get(val, "kind") is "Call") and not slot_has(num_k_note("keyof", fn_name, get(stmt, "name"))):
             slot_set(num_k_note("keyof", fn_name, get(stmt, "name")), num_slot_key(val, fn_name))
         if get(val, "kind") is "Lambda":
@@ -12987,6 +13053,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
             num_register_fntype(get_map(stmt, "decl_type"), fn_name, get(stmt, "name"))
             num_register_kept(get_map(stmt, "decl_type"), num_k_elem(fn_name, get(stmt, "name")))
         num_hold_fn(num_name_site(fn_name, get(stmt, "name")), val, fn_name)
+        slot_set("num:new", "")
     if kind is "Return":
         rex = get(stmt, "expr")
         num_scan_expr(rex, fn_name)
@@ -13005,7 +13072,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         num_scan_block(get(stmt, "body"), fn_name)
     if kind is "ForIn":
         num_scan_expr(get(stmt, "iter"), fn_name)
-        num_note_kind(fn_name, get(stmt, "var"), false)
+        num_note_new(fn_name, get(stmt, "var"), false)
         # The loop variable IS an element. Without this a body summing a real
         # list saw its own loop name as whole, and the sum refused to hold
         # what it had just been handed.
@@ -13016,6 +13083,7 @@ define num_scan_stmt(stmt: table, fn_name: text):
         if slot_has(num_k_note("keepsfns", "", "")):
             num_hold_fn(num_name_site(fn_name, get(stmt, "var")), {"kind": "Index", "object": get_map(stmt, "iter"), "index": {"kind": "Int", "value": "0"}}, fn_name)
         num_carry_tv(fn_name, get(stmt, "var"), get(stmt, "iter"), 1)
+        slot_set("num:new", "")
         num_scan_block(get(stmt, "body"), fn_name)
     if kind is "ForRange":
         num_scan_expr(get(stmt, "low"), fn_name)
@@ -13132,6 +13200,7 @@ define num_scan_expr(given: table, fn_name: text):
             # A field that is a `Vec3` never holds a fraction, though what is laid in it is of no known type.
             if not slot_has(num_k_note("fother", of_type, get(fd, "name"))):
                 if num_expr_real(get(fd, "value"), fn_name): num_mark(num_k_field(of_type, get(fd, "name")))
+                if slot_has(num_k_known("flat", num_k_field(of_type, get(fd, "name")), "")): continue
                 num_agree(get(fd, "value"), fn_name, num_k_in(num_k_field(of_type, get(fd, "name")), 1), 0)
                 num_join_tuple(get_map(fd, "value"), fn_name, num_tuple_at(num_k_field(of_type, get(fd, "name"))), 0)
             if slot_has(num_k_known("ffargs", "", get(fd, "name"))):
@@ -13229,6 +13298,9 @@ define num_scan_expr(given: table, fn_name: text):
 # site can say which one its argument reached.
 define num_register(decls: [table]):
     loop d in decls:
+        if get(d, "kind") is "Data" and not (has(d, "generics") and length(get_list(d, "generics")) > 0):
+            slot_set(num_k_known("flat", "", get(d, "name")), 1)
+    loop d in decls:
         # What C answers with is all that is known of a function of C.
         if get(d, "kind") is "ExternFn" and has(d, "ret") and num_is_declared_real(get_or(get(d, "ret"), "name", "")):
             slot_set(num_k_ret(get(d, "name")), 1)
@@ -13242,6 +13314,7 @@ define num_register(decls: [table]):
                 num_tell_tv(fname, "", get(d, "ret"), gens)
                 if get_or(get(d, "ret"), "name", "") is not "__nothing":
                     num_tell(num_k_note("typed", fname, ""), get_or(get(d, "ret"), "name", ""))
+            if has(d, "ret") and length(gens) is 0 and num_is_flat(get(d, "ret")): slot_set(num_k_known("flat", fname, ""), 1)
             num_note_answer_tv(d)
             if has(d, "ret") and num_is_no_number(get(d, "ret"), gens):
                 slot_set(num_k_note("rother", "", fname), 1)
@@ -13251,6 +13324,7 @@ define num_register(decls: [table]):
                 slot_set(num_k_known("own", fname, get(p, "name")), 1)
                 num_note_kind(fname, get(p, "name"), has(p, "type") and num_is_no_number(get(p, "type"), gens))
                 if has(p, "type"):
+                    if num_is_flat(get(p, "type")) and not slot_has(otir_k2("twice", fname, get(p, "name"))): slot_set(num_k_known("flat", fname, get(p, "name")), 1)
                     num_tell_tv(fname, get(p, "name"), get(p, "type"), gens)
                     num_tell(num_k_note("typed", fname, get(p, "name")), get_or(get(p, "type"), "name", ""))
                     num_register_fntype(get(p, "type"), fname, get(p, "name"))
@@ -13314,6 +13388,7 @@ define num_register(decls: [table]):
                 loop of_type in ["", get(d, "name")]:
                     num_note_kind("", num_k_field(of_type, get(fd, "name")), num_is_no_number(get(fd, "type"), data_gens))
                     num_tell(num_k_note("typed", "", num_k_field(of_type, get(fd, "name"))), get_or(get(fd, "type"), "name", ""))
+                if num_is_flat(get(fd, "type")): slot_set(num_k_known("flat", num_k_field(get(d, "name"), get(fd, "name")), ""), 1)
                 # Fields share a site by name, so one that holds no numbers says so.
                 if num_is_other(num_innermost(get(fd, "type")), data_gens):
                     slot_set(num_k_note("fother", get_or(d, "name", ""), get(fd, "name")), 1)
@@ -15050,9 +15125,10 @@ define num_pass(program: table) -> table:
         loop d in decls:
             again = "num:again:{get_or(d, "name", "")}"
             if get(d, "kind") is "Fn" and not all and slot_int_or_zero(again) is 0: continue
-            slot_set(again, 0)
+            # An orb may have the name of a function.
+            if get(d, "kind") is "Fn": slot_set(again, 0)
             if slot_has("drv:reals"): slot_set("num:now", "{rounds} {get_or(d, "name", "")}")
-            if rounds is 0:
+            if rounds is 0 or not all:
                 slot_set("num:asking", "num:asks:{slot_int_or_zero("num:runs")}:{get_or(d, "name", "")}")
                 slot_set("num:asking name", get_or(d, "name", ""))
                 slot_set("num:asked last", "")
@@ -15072,8 +15148,10 @@ define num_pass(program: table) -> table:
             if get(d, "kind") is "Data":
                 num_settle_data(d)
         slot_set("num:asking", "")
+        slot_set("num:asking name", "")
         made_by("")
         rounds = rounds + 1
+        if slot_has("drv:reals"): print_line("round {rounds} of {if all then "all" else "some"}")
         # The lattice has two points and marks only ever go one way, so this
         # settles. The bound is a guard against a shape nobody thought of, not
         # a real limit.
@@ -15418,14 +15496,14 @@ define instance_made(inst: text, scope: Scope, errs_before: number) -> IRFn:
 # The functions made for the types they are called with, from number `first` on.
 # Instances ask for further instances, so the list grows while it is walked.
 define instances_made(before: IRModule, first: number, scope: Scope, errs_before: number) -> IRModule:
-    edit module = before
+    edit functions = before.functions
     edit i = first
     loop:
         if i >= slot_int_or_zero(otir_k1("inst", "count")) or compile_errors() > errs_before or slot_int_or_zero("drv:refs") is 1:
             break
-        module = ir_module_add_fn(module, instance_made(slot_get(otir_k1("inst", "{i}")), scope, errs_before))
+        functions = append(functions, instance_made(slot_get(otir_k1("inst", "{i}")), scope, errs_before))
         i = i + 1
-    module
+    IRModule{functions: functions}
 
 # What can only be told when all is lowered.
 define looked_through(given: IRModule, scope: Scope, errs_before: number) -> IRModule:
@@ -15914,7 +15992,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
     # ExternFn becomes a body-less IRFn (params + ret, zero instructions);
     # emit turns those into `declare` lines with real LLVM types.
     errs_before = compile_errors()
-    edit module = ir_module_new()
+    edit functions = ir_module_new().functions
     edit has_main = 0
     edit orb_2 = ""
     loop index in 0 until total:
@@ -15944,7 +16022,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
             # the end of the list but must still resolve names as its own orb.
             slot_set("otir:curorb", orb_of_2)
             fn_ir = lowered_fn(set(decl, "name", otir_mangle(orb_of_2, get_or(decl, "name", ""))), sig_scope)
-            module = ir_module_add_fn(module, fn_ir)
+            functions = append(functions, fn_ir)
             if fn_ir.name is "main":
                 has_main = 1
         # Two orbs may ask for the same function of C.
@@ -15958,8 +16036,8 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 ep = ext_params[epi]
                 ep_type = ast_type_to_ir_with_scope(get(ep, "type"), sig_scope)
                 ext_fn = ir_fn_add_param(ext_fn, get(ep, "name"), ep_type)
-            module = ir_module_add_fn(module, ext_fn)
-    module = instances_made(module, 0, sig_scope, errs_before)
+            functions = append(functions, ext_fn)
+    edit module = instances_made(IRModule{functions: functions}, 0, sig_scope, errs_before)
     if has_main is 0:
         edit stub = ir_fn_new("main", "i64")
         zero = ir_fn_push(stub, ir_iconst(0))
