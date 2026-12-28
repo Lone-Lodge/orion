@@ -22,6 +22,7 @@ loop it in news_from(edit line):
 - **`ws://`** gives whole messages, **`tcp://`** and **`pipe:`** the bytes that have come so far.
   `pipe:` is another program on the same computer.
 - **`wss://` works in a page only.** A program has no TLS of its own.
+- **`claude:` works in a page that Claude shows only**: a line to Claude itself, see [`helper`](../helper/README.md). Elsewhere it is lost at once.
 - **Requests** in a program are made by `curl`, which Windows, Mac and most Linux have. Without it the
   answer has status 0 and says why. What is sent is never seen in the list of what runs.
 
