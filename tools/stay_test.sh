@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# The compiler that stays (`--stay`, used by `orbit run`) gives after each change the program that a
+# whole compile gives, and says what is wrong without ending.
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ORION="$ROOT/dist/orion.exe"
+work=$(mktemp -d)
+cd "$work" || exit 1
+mkdir stay
+fail=0
+wrong() { echo "  FAIL  $1"; fail=1; }
+
+cat > a.or <<'P'
+use helpers
+
+type Place: x: number, y: number
+
+const FIRST = 3
+
+define half(x: number) -> number: x / 2
+
+define grow(edit xs: list of number, by: number):
+    loop i in 0 until length(xs): xs[i] += by
+
+define pick<T>(xs: list of T, at: number) -> T: xs[at]
+
+define main():
+    edit xs = [1, 2, 3]
+    grow(edit xs, FIRST)
+    add = (a: number) -> number: a + length(xs)
+    p = Place{x: 1, y: 2}
+    print_line("{embed "said.txt"} {help_me(4)} {xs[0]} {add(3)} {pick(["a", "b"], 1)} {half(4)} {p.x + p.y}")
+P
+printf '%b\n' 'public define help_me(x: number) -> number: x * 3' > helpers.or
+printf 'name = "a"\n' > Orbit.toml
+printf hello > said.txt
+
+"$ORION" a.or first.ll "--lib=$ROOT/orbs" "$ROOT/orbs" --stay=stay > log.txt 2>&1 & stayed=$!
+trap 'kill "$stayed" 2>/dev/null; rm -rf "$work"' EXIT
+for _i in $(seq 1200); do [ -f stay/ready ] || [ -f stay/over ] && break; sleep 0.1; done
+[ -f stay/ready ] || { cat log.txt; wrong "it does not compile"; exit 1; }
+
+n=0
+said=""
+ask() {
+    local i
+    n=$((n + 1)); said=""
+    echo "out$n.ll" > stay/tmp; mv stay/tmp "stay/ask.$n"
+    for i in $(seq 1200); do
+        [ $((i % 20)) = 1 ] && echo "$n $i" > stay/alive
+        said=$(cat "stay/said.$n" 2>/dev/null)
+        case "$said" in *end) return ;; esac
+        kill -0 "$stayed" 2>/dev/null || break
+        sleep 0.05
+    done
+}
+# The functions, whatever numbers the texts and lambdas in them were given.
+functions() { sed -n '/^define /,/^}/p' "$1" | sed -E 's/@\.(str|list|const|clist)[a-z_]*[0-9]+/@/g; s/\$[0-9]+/$/g; s/lambda_[0-9]+/lambda/g' | sort; }
+same() {
+    ask
+    case "$said" in ok*) ;; *) wrong "$1: $said"; return ;; esac
+    "$ORION" a.or whole.ll "--lib=$ROOT/orbs" "$ROOT/orbs" --quiet > whole.txt 2>&1 || { wrong "$1: a whole compile says no"; return; }
+    functions "out$n.ll" > one.txt; functions whole.ll > two.txt
+    [ -s one.txt ] && cmp -s one.txt two.txt || { wrong "$1: another program than a whole compile gives"; diff one.txt two.txt | head -10; }
+}
+put() { sed "$1" "$2" > new.txt; grep -qF "$3" new.txt || wrong "the test itself: no \`$3\`"; cp new.txt "$2"; }
+
+put 's|x / 2|x / 4|' a.or "x / 4";                   same "a function"
+put 's|FIRST = 3|FIRST = 5|' a.or "FIRST = 5";       same "a constant"
+put 's|x \* 3|x * 7|' helpers.or "x * 7";            same "another file"
+printf goodbye > said.txt;                           same "a file in the program"
+grep -q goodbye "out$n.ll" || wrong "the file in the program is the old one"
+put 's|by: number)|by: number, more: number)|; s|xs, FIRST)|xs, FIRST, 2)|; s|+= by|+= by * more|' a.or "FIRST, 2)"
+same "what a function takes"
+printf '\ndefine shout(t: text) -> text: "{t}!"\n' >> a.or
+put 's|{half(4)}|{shout("hey")}|' a.or 'shout("hey")'; same "a new function, and one nobody uses"
+
+put 's|shout("hey")|shout(unheard_of)|' a.or "unheard_of"; ask
+case "$said" in wrong*unheard_of*) ;; *) wrong "a name that is not there: $said" ;; esac
+put 's|unheard_of|"hey"|' a.or 'shout("hey")';            same "after a mistake"
+put 's|type Place: x: number|type Place: z: number, x: number|' a.or "z: number"; ask
+case "$said" in no*) ;; *) wrong "a type cannot be changed without compiling the whole: $said" ;; esac
+for _i in $(seq 50); do kill -0 "$stayed" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$stayed" 2>/dev/null && wrong "it stays though it said no"
+
+[ "$fail" = 0 ] && echo "stay: $n changes, each as a whole compile makes it"
+exit "$fail"

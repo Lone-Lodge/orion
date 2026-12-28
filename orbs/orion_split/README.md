@@ -8,6 +8,9 @@ good: after a change in a game one part of twenty is made again.
 split_program(ir) -> list of Part{name, ir}
 ```
 
+While a game is worked on, `split_loosely(ir)` gives parts where any function can be replaced, and
+`changed_part(ir)` makes of a few functions what is linked before them, so nothing else is made again.
+
 `orbit build`, `run` and `web` use it for a program of 3 MB or more, and keep the objects
 in `dist/rtcache/parts` for three days. `orbit package` does not: there clang sees the whole.
 
