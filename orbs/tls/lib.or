@@ -459,6 +459,86 @@ define test_the_seal_is_as_the_rfc_says():
     key = hex_decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b")
     require hex_encode(poly1305(key, bytes_of("Cryptographic Forum Research Group"))) is "a8061dc1305136c6c22b8baf0c0127a9"
 
+# With a key that is 1 the seal is the words themselves, as a number, less a prime as often as it goes.
+define test_a_seal_at_the_very_edge_of_the_prime():
+    key = append([1], 0) + (loop _i in 0 until 30: collect 0)
+    ends_in = (first: number) -> list of number: [first] + (loop _i in 0 until 15: collect 255) + (loop _i in 0 until 32: collect 0)
+    none_at_all = loop _i in 0 until 16: collect 0
+    require poly1305(key, ends_in(251)) is none_at_all
+    require poly1305(key, ends_in(253)) is [2] + part(none_at_all, 1, 16)
+    require poly1305(key, ends_in(250)) is [250] + (loop _i in 0 until 15: collect 255)
+
+define test_hello(session: number, more: list of number) -> list of number:
+    shares = [0, 51, 0, 38, 0, 36, 0, 29, 0, 32] + (loop i in 0 until 32: collect i)
+    extras = [0, 43, 0, 3, 2, 3, 4] + more + shares
+    body = [3, 3] + (loop _i in 0 until 32: collect 7) + [session] + (loop i in 0 until session: collect i) + [0, 4, 19, 1, 19, 3, 1, 0] + with_size(extras)
+    message(1, body)
+
+# A hello from anybody at all: cut short anywhere, or with any byte in it another.
+define test_a_broken_hello_is_no_hello():
+    whole = test_hello(32, [])
+    choose hello_in(whole):
+        some(h) then:
+            require length(h.session) is 32 and h.share is (loop i in 0 until 32: collect i)
+        none then:
+            require false
+    require hello_in(test_hello(0, [0, 0, 0, 2, 1, 1])) is not none
+    loop n in 0 until length(whole): require hello_in(part(whole, 0, n)) is none
+    loop i in 0 until length(whole):
+        loop other in [0, 1, 127, 255]:
+            edit hurt = whole
+            hurt[i] = other
+            _ = hello_in(hurt)
+            edit line = new_tls("", "", "/nowhere/key")
+            _ = tls_take(edit line, text_of([22, 3, 1] + with_size(part(hurt, 0, 60))))
+            require not tls_is_open(line)
+
+define test_a_line_that_says_too_much_is_shut():
+    edit long = new_tls("", "", "")
+    _ = tls_take(edit long, text_of([22, 3, 1, 255, 255]))
+    require tls_is_shut(long)
+    # A hello that says it is larger than any hello is.
+    edit large = new_tls("", "", "")
+    _ = tls_take(edit large, text_of([22, 3, 1, 0, 4, 1, 2, 0, 0]))
+    require tls_is_shut(large)
+    # One that knows none of the ways here is told so.
+    edit old = new_tls("", "", "")
+    said = tls_take(edit old, text_of([22, 3, 1] + with_size(message(1, loop _i in 0 until 60: collect 0))))
+    require tls_is_shut(old) and said.reply is text_of([21, 3, 3, 0, 2, 2, 40])
+
+# From when both know the secret: what the browser says last, words both ways, and goodbye.
+define test_an_open_line_carries_words_and_ends():
+    secret = loop i in 0 until 32: collect i
+    way_in = way_of(loop i in 0 until 32: collect 99 - i)
+    begun = Tls{..new_tls("", "", ""), step: waits_for_finished, heard: [1, 2, 3], client_secret: secret, reads: way_of(secret), says: way_in, next_reads: way_in}
+    edit theirs = way_of(secret)
+    last = sealed(edit theirs, message(20, finished(secret, sha256_bytes([1, 2, 3]))), 22)
+    edit line = begun
+    require tls_bye(edit line) is ""
+    # The word from older versions first, and all of it in two pieces.
+    require tls_take(edit line, "{text_of([20, 3, 3, 0, 1, 1])}{text_of(bytes_part(last, 0, 9))}").said is ""
+    _ = tls_take(edit line, text_of(bytes_part(last, 9, bytes_count(last))))
+    require tls_is_open(line)
+    edit peer = way_in
+    require tls_take(edit line, sealed(edit peer, bytes_of("hej") + [0, 0], 23)).said is text_of(bytes_of("hej") + [0, 0])
+    edit reads = way_in
+    require opened(edit reads, bytes_of(tls_say(edit line, "svar"))) is some(bytes_of("svar") + [23])
+    # Goodbye from the other end shuts it, and from this end too.
+    edit other = line
+    edit peer_too = peer
+    _ = tls_take(edit other, sealed(edit peer_too, [1, 0], 21))
+    require tls_is_shut(other)
+    require opened(edit reads, bytes_of(tls_bye(edit line))) is some([1, 0, 21]) and tls_is_shut(line)
+    # A last word that is another, one that nobody could have sealed, and one of a kind there is not.
+    loop wrong in [sealed_first(secret, message(20, secret), 22), sealed_first(way_in.key, message(20, secret), 22), text_of([24, 3, 3, 0, 1, 1]), sealed_first(secret, [], 0)]:
+        edit bad = begun
+        _ = tls_take(edit bad, wrong)
+        require tls_is_shut(bad)
+
+define sealed_first(secret: list of number, body: list of number, kind: number) -> text:
+    edit w = way_of(secret)
+    sealed(edit w, body, kind)
+
 define test_two_come_to_the_same_secret():
     alice = hex_decode("77076d0a7318a57d3c16c17251b26645cc6f0a2e8ef1f8c0d9ff3b9a4f5d5a5e")
     one = entropy_bytes(32)
