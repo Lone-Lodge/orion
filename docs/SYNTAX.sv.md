@@ -55,6 +55,23 @@ En text är tecken, inte bytes. `length("räksmörgås")` är 10, `bytes_count` 
 `part(s, index_of(s, "ö"), index_of(s, "ö") + 1)` ger `"ö"`. Det var byte överallt förut,
 och då komponerade de tre inte: `part` kunde skära en bokstav mitt itu.
 
+**Nyckeln får vara vad som helst utom en funktion.** Ett par, en egen typ, ett val eller ett bråk är nyckel genom
+det som finns i den: `t[(x, y)] = 3` läses med ett annat `(x, y)` med samma tal. `loop k in t` ger nyckeln som text.
+
+`loop c in "räka":` ger ett tecken i taget, var och ett som en `text`.
+
+En text över flera rader står mellan `"""`. Den börjar på raden efter, och det som den avslutande raden är
+indragen med tas bort från varje rad. Hål och `\n` fungerar som vanligt, och `"` behöver inget `\`:
+
+```python
+letter = """
+    Hej "{name}",
+      du har {n} mynt.
+    """
+```
+
+`\u{1F600}` är tecknet med det numret.
+
 Bytes är `list of number`. Ingen egen typ - `bytes_of(t)` ger en vanlig lista.
 Men **`byte_at`, `bytes_count` och `part` läser en `text` direkt**, för en text redan ÄR den
 packade formen. `bytes_of` behövs bara när du vill `loop`a eller `append`a - och den kopierar
@@ -70,6 +87,10 @@ type command: add(text, number), quit   # val som bär värden
 type button: label: text, press: function(number) -> text   # en funktion som fält
 ```
 
+- Ett fält kan ha ett förval: `type player: name: text, hp: number = 100`. Då räcker `player{name: "Ada"}`.
+  Förvalet får läsa konstanter och anropa funktioner, och räknas ut för varje ny post. Ett fält utan förval
+  måste skrivas ut. I en fil som läses `as player` skrivs alla fält ut utom de som är `maybe`.
+- `player{name, hp}` är `player{name: name, hp: hp}`.
 - `player{..p, hp: 60}` är en ny `player` med alla fält ur `p` utom de som skrivs ut.
 - `p.hp = 60` och `p.at.x += 1` ändrar ett fält i det `edit`-namn du håller: `p` blir ett nytt
   värde med det fältet ändrat, och en kopia du tog innan är som den var.
@@ -134,7 +155,8 @@ så migrationen var ren omstavning - identisk IR.
 - Returtyp inferreras för privata, valfri på publika som kontrakt.
 - Named arguments och default-värden: `spawn(at: origin, health: 50)`, `health = 100`.
   Utan utskriven typ är parametern vad dess värde är: `loud = 1.0` tar tal med decimaler, `who = ""` text.
-- Anonym funktion utan keyword: `(n): n + k`. `each(xs, (n): n * 2)`.
+- Anonym funktion utan keyword: `(n): n + k`. `each(xs, (n): n * 2)`. Behöver den flera rader står de
+  indragna under `(n):`, och parentesen stängs på den sista raden eller på raden efter.
 - `x.f()` betyder `f(x)`.
 - `uses` säger vad en publik funktion rör: `public define save(w: world) uses files:`.
   Capabilities: `console`, `files`, `net`, `clock`, `random`. Privata och `main` inferreras.
@@ -187,7 +209,9 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 - `if cond: … else: …` eller `if cond then a else b`. Allt är ett uttryck.
 - `loop:` (oändlig, `break`), `loop x in xs:`, `loop i, x in xs:` (plats, värde).
   Samma två former över en `table`.
-- `0 to n` till och med, `0 until n` fram till.
+- `loop while hp > 0:` går så länge svaret är ja.
+- `0 to n` till och med, `0 until n` fram till. `0 until n by 3` tar vart tredje, och `n to 0 by -1` går nedåt.
+- `loop (name, hp) in pairs:` tar isär ett par, `loop i, (name, hp) in pairs:` ger platsen också.
 - `collect` samlar ur en loop, `where` filtrerar. `ys = loop x in xs:` håller listan, och en
   funktion som slutar med en samlande loop svarar med den.
 - `loop parallel i in 0 until n:` kör varven på flera trådar, så många som datorn har
@@ -197,7 +221,10 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   värdena, skriv `before = out` före loopen. Allt annat som når utanför varvet vägras.
   `continue` hoppar över ett varv, och `break` går inte.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
-- `u, v = v, u` byter plats: hela högersidan läses först.
+  `1 | 2 then` och `ball(r) | box(r) then` tar flera, `1 to 9 then` och `1 until 10 then` ett spann, och
+  `n if n > 50 then` frågar en sak till. `choose (a, b):` tar flera värden på en gång:
+  `(some(x), none) then`, `(up, 1 to 9) then`, `(_, true) then`. Saknas ett fall vägras programmet, och felet säger vilket.
+- `u, v = v, u` byter plats: hela högersidan läses först. `edit a, b = pair` tar isär i namn som får ändras.
 - En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).
 - Kedjor av `each`/`keep`/`collect` fuserar - inga mellanlistor.
 
@@ -281,6 +308,10 @@ define work() -> text:
 ## Builtins (ingen `use`)
 
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
+- Ordning: `sorted(xs)` för tal och texter, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
+  `max_by(players, (p): p.hp)` och `min_by`.
+- Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`.
+- `read_line()` svarar med nästa rad som någon skriver, `some(rad)`, eller `none` när det är slut. På en sida alltid `none`.
 - `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
 - `has(t, k)` frågar en table efter en nyckel och `has(xs, v)` en lista efter ett värde.
   `get_or(t, k, d)` och `get_or(xs, i, d)` ger `d` när nyckeln eller platsen inte finns.
@@ -294,6 +325,7 @@ define work() -> text:
   Svaret följer anropet: `min(3, 5)` är ett heltal även om någon annan skriver `min(0.5, 1)`.
   Detsamma gäller en egen funktion som bara räknar med det den får, utan `/`, namn eller loop.
 - `+` lägger ihop två tal, två texter eller två listor. `"5" + 3` vägras: skriv `"5" + (3 as text)`, eller `"{x}{y}"`.
+- Ett långt tal får ha mellanrum för ögat: `1_000_000`.
 - Ett helt tal går från -9223372036854775808 till 9223372036854775807. Blir en summa, skillnad
   eller produkt större stoppar programmet och säger var. Ska räkningen gå runt, som i en hash,
   skrivs det ut: `wrapped(h * 31 + c)` gäller de `+`, `-` och `*` som står inom parentesen,
@@ -429,7 +461,7 @@ Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.
 folio från 6 till 2, orions egna orbar och verktyg
 från 70 till 1 - `use net` i `setup_stub`, för `local_port` finns i mer än en orb.
 
-En toppnivå-binding ÄR en konstant. `define main():` är startpunkten. Fel går via
+En toppnivå-binding ÄR en konstant, och får räknas ut av dem som står före: `area = width * 11`. `define main():` är startpunkten. Fel går via
 `result`/effekter. Svarar `main` med ett tal, `define main() -> number:`, är det exit-koden.
 
 ---

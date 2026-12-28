@@ -1113,11 +1113,12 @@ define ast_for_in_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult
     fin_iter_type = get_value_type(iter_r.function, iter_r.id)
     fin_is_map = is_map_type(fin_iter_type) and fin_iter_type is not "dyn"
     fin_map_val_type = extract_map_val(fin_iter_type)
-    if (not fin_is_map) and (not is_list_type(fin_iter_type)):
+    fin_is_text = fin_iter_type is "text"
+    if (not fin_is_map) and (not fin_is_text) and (not is_list_type(fin_iter_type)):
         fin_who = if get(iter_node, "kind") is "Ident" then "`{get(iter_node, "name")}`" else "that value"
         fin_line = if has(iter_node, "line") then get_int(iter_node, "line") else (if has(node, "line") then get_int(node, "line") else 0)
         fin_col = if has(iter_node, "col") then get_int(iter_node, "col") else (if has(node, "col") then get_int(node, "col") else 0)
-        compile_error("orion: ERROR at {otir_where(fin_line, fin_col)} - cannot loop over {fin_who}: it is `{friendly_type(fin_iter_type)}`, and `loop ... in` walks a list or a map (text: `bytes_of(s)`; a parameter without a type is a number, so write its type)")
+        compile_error("orion: ERROR at {otir_where(fin_line, fin_col)} - cannot loop over {fin_who}: it is `{friendly_type(fin_iter_type)}`, and `loop ... in` walks a list, a table or a text (a parameter without a type is a number, so write its type)")
 
     # A map is walked through its key list, so the counting loop below is
     # unchanged: one source of truth for break/continue, `where`, and nesting.
@@ -1129,6 +1130,11 @@ define ast_for_in_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult
         pr_keys = ir_fn_push(fin_fn, ir_map_keys(iter_r.id))
         fin_fn = pr_keys.function
         list_id = pr_keys.id
+
+    if fin_is_text:
+        pr_letters = ir_fn_push(fin_fn, ir_text_letters(iter_r.id))
+        fin_fn = pr_letters.function
+        list_id = pr_letters.id
 
     is_strip = has(node, "strip")
     pr_len = if is_strip then strip_edge_to_ir(fin_fn, iter_r.scope, "__end") else ir_fn_push(fin_fn, ir_list_len(list_id))
@@ -1578,6 +1584,13 @@ define grown_item_to_ir(given: ConvResult, key_id: number, args: [table], node: 
     within = scope_bind_inplace(grown.scope, "__grown", grown.id)
     ast_call_to_ir(grown.function, within, set(node, "args", [args[0], at, set(at, "name", "__grown")]))
 
+# The key a table is asked for. Texts and whole numbers are kept as they are; anything else, a
+# fraction, a pair or a type of one's own, is its text: `t[(1, 2)]` is `t["(1, 2)"]`.
+define as_key(prior: ConvResult, node: table) -> ConvResult:
+    kind = get_value_type(prior.function, prior.id)
+    if kind is "text" or is_unreliable_ptr(prior.function, prior.id): return prior
+    if kind is "truth" or is_real_ir(kind) or has_parts(kind) or is_enum_type(kind) or is_fn_type(kind) then ast_cast_to_text(prior, node) else prior
+
 define demote_number_index(prior: ConvResult, node: table) -> ConvResult:
     if is_real_ir(get_value_type(prior.function, prior.id)):
         pr_dm = ir_fn_push(prior.function, ir_placed(ir_fptosi(prior.id), otir_place(node)))
@@ -2014,7 +2027,7 @@ define text_source(scope: Scope, t: text) -> text:
         loop i in 0 until length(split_csv(scope_lookup_variant_payloads(scope, name, variant))):
             before = if i is 0 then "(" else ", "
             held = "{held}\"{before}\", __shown(a{i}), "
-        word = if name is not "Option" and name is not "Result" then variant else if variant is "Some" then "some" else if variant is "None" then "none" else if variant is "Ok" then "ok" else "error"
+        word = if name is not "Option" and name is not "Result" then variant else spoken_side(variant)
         said = if held is "" then "\"{word}\"" else "__joined([\"{word}\", {held}\")\"])"
         pattern = variant_pattern(scope, t, variant, "a")
         arms = "{arms}        {pattern} then {said}\n"
@@ -3542,6 +3555,7 @@ define apart_in(node: table, hidden: [text]) -> table:
         edit pairs: [table] = []
         loop one in get_list(node, key):
             pairs = append(pairs, set(one, "value", apart_in(get_map(one, "value"), hidden)))
+        if kind is "StructCons" and not has(node, "spread"): pairs = fields_filled(get(out, "name"), pairs)
         out = set(out, key, pairs)
     loop key in ["left", "right", "operand", "expr", "inner", "receiver", "object", "index", "cond", "then", "else", "low", "high", "iter", "body", "scrutinee", "spread"]:
         if has(node, key):
@@ -3560,6 +3574,54 @@ define apart_params(params: [table], hidden: [text]) -> [table]:
         if has(p, "type"): one = set(one, "type", apart_in_type(get_map(p, "type"), hidden))
         if has(p, "default"): one = set(one, "default", apart_in(get_map(p, "default"), []))
         out = append(out, one)
+    out
+
+# ---- fields with a value of their own, `hp: number = 100` ----
+
+# `fields` and those of the type `name` that are not written and have a value of their own.
+define fields_filled(name: text, fields: [table]) -> [table]:
+    edit key = otir_k1("defaults", name)
+    if not slot_has(key) and slot_has(otir_k1("apartalias", name)):
+        target: table = slot_get(otir_k1("apartalias", name))
+        key = otir_k1("defaults", get_or(target, "name", ""))
+    if not slot_has(key): return fields
+    own: [table] = slot_get(key)
+    edit out = fields
+    loop one in own:
+        if not any(fields, (f: table): get(f, "name") is get(one, "name")): out = append(out, one)
+    out
+
+# Is this the same wherever it stands? Other values are worked out by a function in the
+# orb of the type, that reads the names there.
+define is_same_anywhere(value: table) -> truth:
+    kind = get(value, "kind")
+    if kind is "Unary": return is_same_anywhere(get_map(value, "operand"))
+    kind is "Int" or kind is "Float" or kind is "Str" or kind is "Error" or (kind is "Ident" and get(value, "name") is "none") or (kind is "ListLit" and length(get_list(value, "items")) is 0)
+
+define default_function(type_name: text, field: text) -> text: "__default_{type_name}_{field}"
+
+# Notes the fields of the type `d`, called `name` by all, that have a value of their own.
+define note_defaults(d: table, name: text):
+    edit own: [table] = []
+    loop f in get_list(d, "fields"):
+        if has(f, "default"):
+            value = get_map(f, "default")
+            asked = {"kind": "Call", "callee": default_function(name, get(f, "name")), "args": [], "line": get_int(f, "line"), "col": get_int(f, "col")}
+            own = append(own, {"name": get(f, "name"), "value": if is_same_anywhere(value) then value else asked, "line": get_int(f, "line"), "col": get_int(f, "col")})
+    if length(own) > 0:
+        slot_set(otir_k1("defaults", name), own)
+        slot_set(otir_k1("apartany", ""), 1)
+
+# The functions that work out what the fields of `d` are when nothing is said.
+define default_functions(d: table) -> [table]:
+    edit out: [table] = []
+    loop f in get_list(d, "fields"):
+        if has(f, "default") and not is_same_anywhere(get_map(f, "default")):
+            line = get_int(f, "line")
+            col = get_int(f, "col")
+            slot_set(otir_k1("defaultof", friendly_fn_name(default_function(get(d, "name"), get(f, "name")))), "field `{get(f, "name")}` of `{friendly_fn_name(get(d, "name"))}`")
+            body = {"kind": "Block", "stmts": append([], {"kind": "ExprStmt", "expr": get_map(f, "default"), "line": line})}
+            out = append(out, {"kind": "Fn", "name": default_function(get(d, "name"), get(f, "name")), "generics": get_text_list(d, "generics"), "params": [], "ret": get_map(f, "type"), "body": body, "uses": "", "defers": 0, "edits": 0, "line": line, "col": col})
     out
 
 define apart_decl(d: table, orb: text) -> table:
@@ -3623,6 +3685,8 @@ define apart_pass(program: table) -> table:
     orb = ""
     loop d in decls:
         if get(d, "kind") is "OrbMark": orb = get(d, "name")
+        if get(d, "kind") is "Data":
+            note_defaults(d, if orb is not "core" and length(apart_owners("type", get(d, "name"))) > 1 then apart_name(get(d, "name"), orb) else get(d, "name"))
         if get(d, "kind") is "TypeAlias" and orb is not "core":
             target = get_map(d, "target")
             name = if length(apart_owners("type", get(d, "name"))) > 1 then apart_name(get(d, "name"), orb) else get(d, "name")
@@ -3638,7 +3702,9 @@ define apart_pass(program: table) -> table:
         slot_set("apart:orb", orb)
         slot_set("apart:at", otir_k1("{i}", ""))
         slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
-        out = append(out, apart_decl(d, orb))
+        made = apart_decl(d, orb)
+        out = append(out, made)
+        if get(d, "kind") is "Data": out = out + default_functions(made)
     set(program, "decls", out)
 
 # The name a call binds to, resolved AS THE CALLING ORB SEES IT:
@@ -3780,8 +3846,6 @@ define checked_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
     if inst.op is "text_slice" and is_builtin_name(callee):
         loop id in [inst.lhs, inst.rhs]:
             if made.function.instructions[id].op is "text_cpoff": refuse_operand(made.function, made.function.instructions[id].lhs, 78, callee, node)
-    if is_builtin_name(callee) and ((starts_with(inst.op, "map_get") or inst.op is "map_has" or inst.op is "map_set_val" or inst.op is "map_remove") and is_real_ir(get_value_type(made.function, inst.lhs))):
-        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a table is looked in by a text or a whole number, and this may have a fraction")
     if inst.op is "sleep_ms" and is_real_ir(get_value_type(made.function, inst.value)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `sleep_ms` takes whole milliseconds, and this may have a fraction; round it")
     kinds = bytes_of(operand_kinds(inst.op))
@@ -4329,7 +4393,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             item = ast_value_to_ir(map_r.function, held, {"kind": "Index", "object": temp_name(node, map_r.id), "index": key_node, "line": dfv_line(node), "col": dfv_col(node)})
             return ConvResult{function: item.function, scope: map_r.scope, id: item.id}
         refuse_no_table(map_r, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         # The map's value type rides in its type_text (`map:<T>`), so it
         # survives mut slots, set-results and copies - unlike the old peek at
         # the producing map_lit, which defaulted to `text` for any indirection
@@ -4345,7 +4409,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if is_sure_list(map_r):
             return list_has_to_ir(map_r, ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         refuse_no_table(map_r, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         pr = ir_fn_push(key_r.function, ir_map_has(map_r.id, key_r.id))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_set_call:
@@ -4355,7 +4419,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # A name is read last: held over the value it would cost a count.
         sc_named = get(args[0], "kind") is "Ident"
         sc_first = if sc_named then ConvResult{function: fn_value, scope: scope, id: 0} else ast_expr_to_ir(fn_value, scope, args[0])
-        sc_key = demote_number_index(ast_expr_to_ir(sc_first.function, sc_first.scope, args[1]), node)
+        sc_asked = ast_expr_to_ir(sc_first.function, sc_first.scope, args[1])
+        # What a named target is, is known before it is read.
+        sc_for_table = if sc_named then is_map_type(get_value_type(fn_value, scope_lookup(scope, get(args[0], "name")))) else is_map_type(get_value_type(sc_asked.function, sc_first.id))
+        sc_key = if sc_for_table then as_key(sc_asked, node) else demote_number_index(sc_asked, node)
         sc_given = if sc_named then psr_grown_by(args[2], args[0], args[1]) else {}
         if has(sc_given, "kind"):
             return grown_item_to_ir(ast_value_to_ir(sc_key.function, sc_key.scope, sc_given), sc_key.id, args, node)
@@ -4404,7 +4471,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if is_sure_list(go_map):
             return list_get_or_to_ir(go_map, args[1], args[2], node)
         refuse_no_table(go_map, callee, node)
-        go_key = ast_expr_to_ir(go_map.function, go_map.scope, args[1])
+        go_key = as_key(ast_expr_to_ir(go_map.function, go_map.scope, args[1]), node)
         go_dflt = ast_expr_to_ir(go_key.function, go_key.scope, args[2])
         go_held = extract_map_val(get_value_type(go_dflt.function, go_map.id))
         go_fit = if is_real_ir(go_held) then as_real(go_dflt.function, go_dflt.id, go_held) else PushResult{function: go_dflt.function, id: go_dflt.id}
@@ -4490,7 +4557,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # In-place swap-remove keyed by text or int (family picked at
         # emit from the key's shape). Yields the map back.
         m_r = table_to_ir(fn_value, scope, args[0], callee, node)
-        k_r = ast_expr_to_ir(m_r.function, m_r.scope, args[1])
+        k_r = as_key(ast_expr_to_ir(m_r.function, m_r.scope, args[1]), node)
         pr = ir_fn_push(k_r.function, ir_map_remove(m_r.id, k_r.id))
         result = ConvResult{function: pr.function, scope: k_r.scope, id: pr.id}
     if is_vec_add:
@@ -4593,7 +4660,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         sub_r = ast_expr_to_ir(text_r.function, text_r.scope, sub_node)
         ct_type = get_value_type(sub_r.function, text_r.id)
         if is_map_type(ct_type):
-            pr_ch = ir_fn_push(sub_r.function, ir_map_has(text_r.id, sub_r.id))
+            asked = as_key(sub_r, node)
+            pr_ch = ir_fn_push(asked.function, ir_map_has(text_r.id, asked.id))
             result = ConvResult{function: pr_ch.function, scope: sub_r.scope, id: pr_ch.id}
         else:
             if is_list_type(ct_type):
@@ -4756,21 +4824,21 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         map_node = args[0]
         key_node = args[1]
         map_r = table_to_ir(fn_value, scope, map_node, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, "i64"), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_get_map:
         map_node = args[0]
         key_node = args[1]
         map_r = table_to_ir(fn_value, scope, map_node, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, "map"), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_get_list or is_get_text_list or is_get_int_list:
         map_node = args[0]
         key_node = args[1]
         map_r = table_to_ir(fn_value, scope, map_node, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         # Precedence: the named reader says it outright; otherwise a TYPED map
         # (`table<[text]>` -> `map:list:text`) knows; otherwise the historic
         # default, a list of maps, which is what AST walking wants.
@@ -5185,6 +5253,91 @@ define otir_covered_variants(scope: Scope, arms: [table], en: text, in_type: tex
             covered = covered + 1
     covered
 
+# Numbers, texts, truths and pairs: is something left that no arm takes?
+define refuse_what_is_left(scope: Scope, arms: [table], scrutinee: text, node: table):
+    edit rows: [table] = []
+    edit is_truth = false
+    edit is_tuple = false
+    loop arm in arms:
+        if get(arm, "pat_kind") is "truth": is_truth = true
+        if get(arm, "pat_kind") is "tuple":
+            is_tuple = true
+            # What stands after `if` may say no.
+            if not has(arm, "asks_more"): rows = append(rows, set(arm, "places", places_of(arm)))
+    at = "orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - "
+    if is_tuple:
+        left = place_left(scope, rows, parse_data_spec(scope_lookup_data_spec(scope, strip_struct_prefix(scrutinee))), 0)
+        if left is not "":
+            compile_error("{at}no arm takes `({left})`; write one, or `_ then` for everything else")
+    else if is_truth:
+        loop side in ["true", "false"]:
+            if not any(arms, (a: table): get(a, "pattern") is side and not has(a, "guard")):
+                compile_error("{at}no arm takes `{side}`; write one, or `_ then` for everything else")
+    else if not has(node, "unread") and not has(node, "unsaid"):
+        compile_error("{at}no arm takes the other values of a `{friendly_type(scrutinee)}`; write `_ then` for them")
+
+# The pattern of each place in a pair's arm. The body asks them one by one, see `psr_in_places`.
+define places_of(arm: table) -> [table]:
+    edit out: [table] = []
+    loop name in get_list(arm, "bindings"):
+        edit one = {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0)}
+        edit inner = get_map(arm, "body")
+        loop:
+            if get(inner, "kind") is not "Match" or not has(inner, "known"): break
+            first = get_list(inner, "arms")[0]
+            if get(get_map(inner, "scrutinee"), "name") is name: one = first
+            inner = get_map(first, "body")
+        out = append(out, one)
+    out
+
+# What a place takes as a whole: the name of a variant, `true`, `false` or `_`. "" is only a part of it.
+define place_takes(place: table) -> text:
+    if has(place, "guard"):
+        return ""
+    loop bound in get_list(place, "bindings"):
+        if starts_with(bound, "@"):
+            return ""
+    kind = get(place, "pat_kind")
+    if kind is "ident" or kind is "truth" then get(place, "pattern") else ""
+
+# A side of a `maybe` or a `result` as it is written.
+define spoken_side(variant: text) -> text:
+    if variant is "Some" then "some" else if variant is "None" then "none" else if variant is "Ok" then "ok" else if variant is "Error" or variant is "Err" then "error" else variant
+
+# The first pair that none of `rows` takes, from place `at` on, or "".
+define place_left(scope: Scope, rows: [table], parts: [text], at: number) -> text:
+    many = if length(rows) > 0 then length(get_list(rows[0], "places")) else 1
+    if at >= many:
+        return ""
+    of_type = if at < length(parts) then field_type_at(parts, at) else ""
+    variants = if of_type is "truth" then ["true", "false"] else split_csv(enum_variant_csv(scope, declared_name(of_type)))
+    edit named = false
+    loop row in rows:
+        takes = place_takes(get_list(row, "places")[at])
+        if takes is not "" and takes is not "_": named = true
+    if length(variants) is 0 or variants[0] is "" or not named:
+        edit wide: [table] = []
+        loop row in rows:
+            takes = place_takes(get_list(row, "places")[at])
+            if takes is not "" and not has(variants, takes): wide = append(wide, row)
+        if length(wide) is 0:
+            return if at + 1 < many then "_, .." else "_"
+        after = place_left(scope, wide, parts, at + 1)
+        return if after is "" then "" else "_, {after}"
+    loop variant in variants:
+        edit some_rows: [table] = []
+        loop row in rows:
+            takes = place_takes(get_list(row, "places")[at])
+            # A name that is no variant takes whatever is there.
+            if takes is not "" and (takes is variant or spoken_declared(takes) is variant or not has(variants, takes) and not has(variants, spoken_declared(takes))):
+                some_rows = append(some_rows, row)
+        if length(some_rows) is 0:
+            return if at + 1 < many then "{spoken_side(variant)}, .." else spoken_side(variant)
+        after = place_left(scope, some_rows, parts, at + 1)
+        if after is not "":
+            return "{spoken_side(variant)}, {after}"
+    ""
+
 # `choose scrutinee: <pattern> -> <body>, ..., _ -> <default>`
 # Rewrite each arm's pattern name through `spoken_variant`. Only `ident`
 # patterns name a variant; `_`, literals and tuples pass through untouched.
@@ -5372,7 +5525,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # A non-variant bare ident is a binding pattern - covers everything.
             if not chk_is_variant:
                 has_wildcard = true
-    if not has_wildcard and matched_enum is not "":
+    if not has_wildcard and matched_enum is not "" and not has(node, "known"):
         # Look up total variants for this enum (CSV - comma count + 1).
         en_total = length(scope.en_names)
         edit total_variants = 0
@@ -5394,6 +5547,8 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             mcol = if has(node, "col") then get_int(node, "col") else 0
             missing = total_variants - covered_variants
             compile_error("orion: ERROR at {otir_where(mline, mcol)} - non-exhaustive match on enum `{matched_enum}` ({missing} variant(s) not covered, no wildcard arm)")
+
+    if not has_wildcard and matched_enum is "" and not has(node, "known"): refuse_what_is_left(scope, arms, scrut_type, node)
 
     edit arm_index = 0
     loop arm_idx in 0 until n_arms:
@@ -6169,7 +6324,7 @@ define refuse_other_signature(fn_value: IRFn, value_id: number, want: text, name
 # Argument `index` as it was written; a parameter's default was not.
 define argument_at(node: table, index: number) -> table:
     # `Crowd{all: ..}` with a default in it has none.
-    written = if has(node, "args") then get_list(node, "args") else []
+    written: [table] = if has(node, "args") then get_list(node, "args") else []
     if index < length(written) and has(written[index], "line") then written[index] else node
 
 # Call-arg pointer-subtype guard (direct calls only - a closure
@@ -6532,8 +6687,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         idx_obj = get(node, "object")
         idx_key = get(node, "index")
         obj_r = ast_expr_to_ir(fn_value, scope, idx_obj)
-        key_r = ast_expr_to_ir(obj_r.function, obj_r.scope, idx_key)
-        obj_type = get_value_type(key_r.function, obj_r.id)
+        obj_type = get_value_type(obj_r.function, obj_r.id)
+        asked_r = ast_expr_to_ir(obj_r.function, obj_r.scope, idx_key)
+        key_r = if is_map_type(obj_type) then as_key(asked_r, node) else asked_r
         # A BARE `table` joins `dyn` here. It used to guess `text`, so
         # `based["next"]` on `{"token": <table>, "next": <number>}` read a
         # number as a pointer and the program died at 0xffffffffffffffff. A
@@ -7516,6 +7672,12 @@ define extract_map_val(type_text: text) -> text:
 # orbs can each keep a private helper of the same name; that prefix is the
 # compiler's business, and printing it in a diagnostic shows the reader a name
 # that appears nowhere in their file.
+define answers_another(name: text, wanted: text, given: text) -> text:
+    if slot_has(otir_k1("defaultof", friendly_fn_name(name))):
+        field: text = slot_get(otir_k1("defaultof", friendly_fn_name(name)))
+        return "{field} is a `{friendly_beside(wanted, given)}`, and what stands after its `=` is a `{friendly_beside(given, wanted)}`"
+    "function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(wanted, given)}` but its body returns `{friendly_beside(given, wanted)}`"
+
 define friendly_fn_name(n: text) -> text:
     b = bytes_of(n)
     edit total = length(b)
@@ -7939,7 +8101,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         if has(ret_type_node, "unsaid") and is_ptr_ir_type(rt_body):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - this function answers a `{friendly_type(rt_body)}` and does not say so; write it, `(...) -> {friendly_type(rt_body)}: ...`")
         if (not ret_undeclared) and signatures_differ(ret_type, rt_body):
-            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(ret_type, rt_body)}` but its body returns `{friendly_beside(rt_body, ret_type)}`")
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         if ret_undeclared and (is_ptr_ir_type(rt_body) or is_real_ir(rt_body) or rt_body is "truth"):
             slot_set(otir_k1("untold", name), "ERROR at {otir_where(fn_at_line, fn_at_col)} - `{friendly_fn_name(name)}` answers a `{friendly_type(rt_body)}` that is used, and does not say so; say what it answers with, `-> type`")
         rt_exempt = ret_undeclared or is_fn_type(ret_type) or is_real_ir(ret_type) or ret_type is "__nothing" or is_fn_type(rt_body) or is_real_ir(rt_body) or rt_body is "void" or rt_body is "__nothing"
@@ -7947,9 +8109,9 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         rt_decl_ll = if is_ptr_ir_type(ret_type) then "ptr" else "i64"
         rt_body_ll = if is_ptr_ir_type(rt_body) then "ptr" else "i64"
         if (not rt_exempt) and rt_decl_ll is not rt_body_ll:
-            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(ret_type, rt_body)}` but its body returns `{friendly_beside(rt_body, ret_type)}`")
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         if (not ret_undeclared) and is_ptr_ir_type(ret_type) and not is_fn_type(ret_type) and is_real_ir(rt_body):
-            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(ret_type, rt_body)}` but its body returns `{friendly_beside(rt_body, ret_type)}`")
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         # Sharpened guard: among POINTER shapes, catch confusing two concrete
         # kinds (text/list/struct). `map`/`fn`/generic stay wildcards (kind ""),
         # the deliberate dynamic escape. And we SKIP bodies whose type is
@@ -7958,7 +8120,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         # flagged, only a value with a trustworthy static shape. This is the
         # first real pointer-subtype typing, using info the IR already tracks.
         if (not rt_exempt) and rt_decl_ll is rt_body_ll and value_clashes(body_result.function, body_result.id, ret_type, not slot_has(otir_k1("gen", name))):
-            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(ret_type, rt_body)}` but its body returns `{friendly_beside(rt_body, ret_type)}`")
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         # The `number` boundary, return side: a whole-number tail in a
         # function declared f64 is promoted, mirroring the argument rule.
         edit tail_id = body_result.id
@@ -15038,7 +15200,11 @@ public define ast_program_to_ir(program: table) -> IRModule:
         if get(cnd, "kind") is "OrbMark":
             cn_orb = get(cnd, "name")
         if get(cnd, "kind") is "Const":
-            cn_value = get_map(cnd, "value")
+            # `AREA = WIDE * HIGH`: what stands above is known here.
+            edit cn_value = get_map(cnd, "value")
+            if not own_is_leaf(cn_value) or get(cn_value, "kind") is "Ident":
+                above = consts_seen_by(cn_orb, all_consts)
+                cn_value = subst_expr(cn_value, loop one in above: get(one, "name"), loop one in above: get_map(one, "value"))
             cn_made = kept_at_top(cn_value, "__top_{cni}")
             cn_kept = append(cn_kept, cn_made)
             all_consts = append(all_consts, {"name": get(cnd, "name"), "value": if has(cn_made, "name") then {"kind": "Call", "callee": "__top_{cni}", "args": [], "line": dfv_line(cn_value), "col": dfv_col(cn_value)} else cn_value, "orb": cn_orb})
