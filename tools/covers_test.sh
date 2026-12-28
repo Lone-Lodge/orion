@@ -50,6 +50,10 @@ missing="$(comm -23 all.txt ran.txt | sed 's/prog.or://' | tr '\n' ' ')"
 [ "$missing" = "$(printf '%s\n' $MISSED | sort | tr '\n' ' ')" ] || fail "never run should be: $MISSED, and it says: $missing"
 echo "  a program: $(comm -12 all.txt ran.txt | wc -l | tr -d ' ') of $(wc -l < all.txt | tr -d ' ') places ran, and the others are the right ones"
 
+# The copy that `orbit test` builds is the orb itself.
+said="$(echo "/a/../orbs/sea/__tests_sea.or:3:4=" | bash "$ROOT/tools/covers.sh" --names)"
+[ "$said" = "orbs/sea/lib.or:3:4=" ] || fail "a test beside the orb is not counted for it: $said"
+
 # The page, with the tests that stand in it, and what makes its file.
 for name in covers_view covers; do
     mkdir -p "$name/src" "$name/dist"

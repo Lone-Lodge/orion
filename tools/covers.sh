@@ -14,6 +14,12 @@
 # It does not see what runs in a web page, on the graphics card or in the C runtime. It takes a
 # quarter of an hour on four cores, so it is nobody's gate.
 set -eu
+
+# A place is named by its file in the tree, wherever the gate stood. `orbit test` builds a copy
+# that lies beside the orb, with the tests' own call after it.
+named() { sed -E 's#^.*/((orbs|kits)/[^/]*)/(lib|__tests_[^/]*)\.or:#\1/lib.or:#; s#^.*/(tools/orbit\.or:)#\1#'; }
+if [ "${1:-}" = --names ]; then named; exit; fi
+
 cd "$(dirname "$0")/.."
 ROOT="$PWD" HOME_OF="$PWD/dist/.covers" TREE="$PWD/dist/.covers/tree"
 [ -x dist/orion.exe ] && [ -x dist/orbit.exe ] || { echo "build first: bash tools/bootstrap.sh"; exit 1; }
@@ -100,10 +106,10 @@ if [ "${1:-}" != --count ]; then
     for gate in $orbs; do run_gate "$gate"; done
 fi
 
-# A place is named by its file in the tree, wherever the gate stood, and once.
+# Every place once.
 for file in "$HOME_OF"/ran/*; do
     case "$file" in *.marks|*/build) continue ;; esac
-    sed -E 's#^.*/((orbs|kits)/[^/]*/lib\.or:)#\1#; s#^.*/(tools/orbit\.or:)#\1#' "$file" | grep -E '^(orbs|kits|tools)/' | sort -u > "$file.new" || true
+    named < "$file" | grep -E '^(orbs|kits|tools)/' | sort -u > "$file.new" || true
     mv "$file.new" "$file"
 done
 
