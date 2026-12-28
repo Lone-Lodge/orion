@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What a game reads that somebody else has written, talks, quests, rules, films, tunes, models, pictures and sounds,
+# What a game reads that somebody else has written, talks, quests, rules, films, tunes, models, pictures, sounds, letters over the net,
 # is read hurt some thousand times each. A fault may be told, but nothing may stop the program or go on for ever.
 #
 #   bash tools/readers_test.sh                 # all of them, always the same hurts
@@ -13,7 +13,7 @@ rm -rf "$work"; mkdir -p "$work"; cp tests/readers/readers.or "$work/"; cd "$wor
 "$ROOT/dist/orbit.exe" build readers.or > build.log 2>&1 || { cat build.log; echo "readers: FAIL, it does not build"; exit 1; }
 program=./readers; [ -f "$program" ] || program=./readers.exe
 from="${FROM:-0}" many="${MANY:-1000}"
-export program from many
+export program from many work
 one() {
     # Whoever hangs says as little as whoever stops.
     timeout 120 "$program" "$from" $((from + many)) "$1" ../.. > "$1.txt" 2>&1 && { tail -1 "$1.txt"; exit 0; }
@@ -28,5 +28,5 @@ one() {
     echo "  FAIL $1 took more than two minutes"; exit 1
 }
 export -f one
-printf '%s\n' ${*:-talk quests goods minds rules props brains config film tune bones model png jpg wav ogg} | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'one {}' || exit 1
+printf '%s\n' ${*:-talk quests goods minds rules props brains config film tune bones model png jpg wav ogg letter saved json squeezed pattern} | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'one {}' || exit 1
 echo "readers: ok"

@@ -968,6 +968,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `-(x as T)` takes the minus afterwards.
 - **`app` keeps what is sent whole** - what came after a blank line in the body of a request was lost.
 - **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
+- `unsqueeze` stopped the program when what it was given was not whole. It gives back what can be read.
 - `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
 - An answer in a `.talk` that says nothing stopped the game that read it. It is told with its place, as other faults are.
 - A film with a scene that goes back to itself, with nothing to choose in it, hung the program.
