@@ -783,6 +783,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
+  `contains` and most of what is built in.
 - **`deterministic define` keeps its promise** - it let a function read the clock, the network and whatever an `external define`
   brings in, since it knew them by names they no longer had. The error now says what differs and through which function.
 - **"Go to definition" finds what the project's own orbs declare** - it knew only the orbs that came with Orion, and went to
