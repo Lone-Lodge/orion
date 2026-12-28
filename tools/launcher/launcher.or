@@ -12,7 +12,6 @@ use gpu
 use math
 use os
 use shader
-use typeface
 use ui
 use window
 
@@ -39,8 +38,8 @@ define main():
     show("Orion", 1360, 860, (_s: Screen) -> Launcher: opened(), frame)
 
 define opened() -> Launcher:
-    edit ui = new_ui(theme: embed "launcher.theme" as Theme)
-    add_font(edit ui, "nunito", load_font_blob(embed "../../examples/looks/nunito.ttf"))
+    # The look of the engine's own tools.
+    edit ui = new_ui(theme: Theme{..tool_theme(), veil: vec4(0.04, 0.04, 0.04, 1)})
     add_icons(edit ui, embed "launcher.icons" as Icons)
     # It lies in dist/launcher, beside the `orbit` it gives its commands to.
     root = path_parent(path_parent(path_parent(replace(program_path(), "\\", "/"))))
@@ -116,6 +115,7 @@ define title_of(folder: text, name: text) -> text:
 # The first sentence of what stands first in a program, without the name it may begin with.
 define first_words(source: text) -> text:
     example first_words("# boat - a boat at sea. It sails.\n\nuse gpu") is "A boat at sea"
+    example first_words("# Big Boat - it sails.") is "It sails"
     example first_words("# Two\n# lines. More.") is "Two lines"
     example first_words("use gpu\n# late") is ""
     edit rows: list of text = []
@@ -124,7 +124,7 @@ define first_words(source: text) -> text:
         rows = append(rows, trim(part(line, 1, length(line))))
     whole = join(rows, " ")
     begun = split(whole, " - ")
-    said = if length(begun) > 1 and not contains(begun[0], " ") then part(whole, length(begun[0]) + 3, length(whole)) else whole
+    said = if length(begun) > 1 and length(split(begun[0], " ")) < 4 then part(whole, length(begun[0]) + 3, length(whole)) else whole
     first = split(said, ". ")[0]
     edit words = if ends_with(first, ".") then part(first, 0, length(first) - 1) else first
     if words is "": return ""
@@ -135,52 +135,35 @@ define first_words(source: text) -> text:
 card_wide = 800
 card_tall = 450
 
-# Its corners above are taken off here, so that the picture fills the card to its edge.
 define picture_for(p: Project) -> Given:
     beside_it = path_parent("{p.folder}/{p.path}") + "/card.jpg"
     at = if is_file(beside_it) then beside_it else p.folder + "/card.jpg"
     if is_file(at):
         choose read_jpg(read_file(at)):
-            ok(read) then return picture(read.width, read.height, cut_corners(read.pixels, read.width, read.height))
+            ok(read) then return picture(read.width, read.height, read.pixels)
             error(_) then return drawn_for(p.name)
     drawn_for(p.name)
 
-# A sky of its own for each name that has no picture: two colours, and some stars.
+# Stars of its own for each name that has no picture.
 define drawn_for(name: text) -> Given:
     wide = card_wide // 2
     tall = card_tall // 2
     edit seed = 7
     loop b in bytes_of(name): seed = (seed * 31 + b) % 1000003
-    hue = 1.1 + seed % 160 / 100
     edit pixels: list of u32 = []
     loop y in 0 until tall:
         loop x in 0 until wide:
-            far = magnitude2(vec2((x - wide * 0.72) / wide, (y - tall * 0.2) / tall))
-            glow = exp(0 - far * far * 5)
-            shade = (n: number) -> number: 0.07 + glow * (0.26 + 0.2 * cos(hue + n * 2.1))
-            pixels = append(pixels, packed(shade(0), shade(1), shade(2)))
+            pixels = append(pixels, packed(0.075, 0.075, 0.08))
     edit star = seed
     loop _i in 0 until 46:
         star = (star * 7919 + 104729) % 1000003
         light = 0.35 + star % 60 / 100
         pixels[star % (wide * tall)] = packed(light, light, light)
-    picture(wide, tall, cut_corners(pixels, wide, tall))
+    picture(wide, tall, pixels)
 
 define packed(r: number, g: number, b: number) -> u32:
     one_of_four = (v: number) -> number: to_whole(clamp(v, 0, 1) * 255)
     (one_of_four(r) | one_of_four(g) << 8 | one_of_four(b) << 16 | 255 << 24) as u32
-
-define cut_corners(given: list of u32, wide: number, tall: number) -> list of u32:
-    edit pixels = given
-    round_it = min(wide * 18 / 400, tall)
-    loop y in 0 until to_whole(ceil(round_it)):
-        loop x in 0 until to_whole(ceil(round_it)):
-            far = sqrt((round_it - x - 0.5) * (round_it - x - 0.5) + (round_it - y - 0.5) * (round_it - y - 0.5))
-            much = to_whole(clamp(round_it - far + 0.5, 0, 1) * 255)
-            loop at in [y * wide + x, y * wide + wide - 1 - x]:
-                whole_one = to_whole(pixels[at] as number)
-                pixels[at] = (whole_one & 16777215 | much << 24) as u32
-    pixels
 
 define code_picture(address: text) -> Given:
     code = qr_of(address)
@@ -229,6 +212,8 @@ define heed(edit g: Launcher, did: Did<Wish>, now: f32):
         begin(i) then:
             g.making = i
             g.naming = ""
+            # One writes at once, without pressing the field first.
+            g.ui.focus = "name_it"
         name_it then:
             g.naming = did.written
         leave_it then:
@@ -328,15 +313,25 @@ define fault_in(said: text) -> text:
 
 # --- What is seen ---
 
-margin = 40
-bar_tall = 76
-below = 84
+margin = 24
+bar_tall = 48
+# Under a card's picture: its name, what it says and its buttons.
+below = 100
+inset = 12
 
 # The buttons of the window, in the top row that takes the place of the system's.
 top_buttons = ["minimise", "maximise", "close"]
 top_wide = 46
-top_room = 150
-between_cards = 22
+top_room = 138
+between_cards = 14
+
+add_wide = 112
+add_tall = 28
+
+# A button as high as the editor's.
+define low_card(inside: list of Part<Wish>, does: Wish) -> Part<Wish>: Part{..card(inside, does), pad: 5}
+
+define heading(says: text) -> Part<Wish>: sized(words(says), 15)
 
 define put(x: f32, y: f32, wide: f32, tall: f32, p: Part<Wish>) -> Part<Wish>: stands(x + wide / 2, y + tall / 2, p)
 
@@ -344,26 +339,28 @@ define seen(g: Launcher, s: Screen) -> Part<Wish>:
     wide = s.width / s.scale / g.ui.size
     tall = s.height / s.scale / g.ui.size
     room = wide - margin * 2
-    across = max(1, floor((room + between_cards) / (330 + between_cards)))
+    across = max(1, floor((room + between_cards) / (270 + between_cards)))
     each = (room - between_cards * (across - 1)) / across
     edit rows: list of Part<Wish> = []
     rows = rows + shelf(g, "Your projects", own, across, each, s.time) + shelf(g, "New project", template, across, each, s.time) + shelf(g, "Examples", example_one, across, each, s.time)
     list = row([gap(margin), column(rows, wide: room + 14, tall: tall - bar_tall, gap: 0)], gap: 0)
     edit all = [pinned(top_left, column([gap(bar_tall), list], wide: wide, gap: 0), margin: 0),
-        pinned(top_left, layers(200, bar_tall, [put(76, 20, 110, 36, broad(title_words("Orion"), 110))]), margin: 0),
-        pinned(top_right, layers(wide, bar_tall, [put(add_folder_at(wide, g.has_top), 17, 134, 42, broad(card([row([icon("folder", 20), words("Add folder")], gap: 8)], add_folder), 134))]), margin: 0)]
+        pinned(top_left, layers(wide, bar_tall, [
+            put(0, bar_tall - 1, wide, 1, tinted(patch(wide, 1), g.ui.theme.edge)),
+            put(50, 14, 80, 20, broad(sized(words("Orion"), 14), 80)),
+            put(add_folder_at(wide, g.has_top), 10, add_wide, add_tall, broad(low_card([row([icon("folder", 15), words("Add folder")], gap: 6)], add_folder), add_wide))]), margin: 0)]
     choose g.phone:
         some(ph) then all = append(all, phone_view(g, ph))
         none then:
-            if g.fault is not "": all = append(all, menu([title("It stopped"), words(g.fault), gap(6), button("All right", hide_fault, main: true)], back: [hide_fault], wide: 560, dim: 0.6))
+            if g.fault is not "": all = append(all, menu([heading("It stopped"), words(g.fault), gap(6), button("All right", hide_fault, main: true)], back: [hide_fault], wide: 560, dim: 0.6))
     if g.making >= 0:
         is_bad = not is_a_name(trim(g.naming))
-        all = append(all, menu([title("New {g.projects[g.making].name} project"), field("Name", g.naming, name_it), small(toned(words("Letters, digits, - and _. It is put in {folder_for_new()}"), quiet_tint)), gap(4), off(button("Create", make(g.making), main: true), when: is_bad)], back: [leave_it], wide: 440, dim: 0.7))
+        all = append(all, menu([heading("New {g.projects[g.making].name} project"), field("Name", g.naming, name_it), small(toned(words("Letters, digits, - and _. It is put in {folder_for_new()}"), quiet_tint)), gap(4), off(button("Create", make(g.making), main: true), when: is_bad)], back: [leave_it], wide: 440, dim: 0.6))
     # In front of everything, for a window can always be put away and closed.
     if g.has_top: all = append(all, pinned(top_left, window_buttons(g, s, wide), margin: 0))
     screen(all)
 
-define add_folder_at(wide: f32, has_top: truth) -> f32: wide - 134 - (if has_top then top_room + 14 else margin)
+define add_folder_at(wide: f32, has_top: truth) -> f32: wide - add_wide - (if has_top then top_room + 10 else margin)
 
 # Which of the window's buttons the mouse is over, "" for none.
 define top_under(g: Launcher, s: Screen) -> text:
@@ -378,9 +375,9 @@ define window_buttons(g: Launcher, s: Screen, wide: f32) -> Part<Wish>:
         name = top_buttons[i]
         x = wide - top_room + i * top_wide
         is_red = name is "close" and name is over
-        if name is over and (g.top_held is "" or g.top_held is name): all = append(all, put(x + 4, 19, 38, 38, tinted(patch(38, 38, corner: 10), if is_red then vec4(0.86, 0.2, 0.2, 1) else vec4(1, 1, 1, 0.1))))
+        if name is over and (g.top_held is "" or g.top_held is name): all = append(all, put(x, 0, top_wide, bar_tall - 1, tinted(patch(top_wide, bar_tall - 1), if is_red then vec4(0.77, 0.17, 0.11, 1) else g.ui.theme.edge)))
         picture = if name is "maximise" and window_is_maximised() then "restore" else name
-        all = append(all, put(x + 15, 30, 16, 16, tinted(icon(picture, 16), if name is over then vec4(1, 1, 1, 1) else vec4(0.72, 0.75, 0.8, 1))))
+        all = append(all, put(x + 16, 17, 14, 14, tinted(icon(picture, 14), if name is over then vec4(1, 1, 1, 1) else g.ui.theme.faint)))
     layers(wide, bar_tall, all)
 
 # What is said to the system of the top row for this picture, and what is pressed in it.
@@ -389,7 +386,7 @@ define keep_top(edit g: Launcher, s: Screen):
     wide = s.width / s.scale / size
     g.has_top = window_own_top(bar_tall * size)
     if not g.has_top or g.open_since < 0: return
-    top_button_at(add_folder_at(wide, true) * size, 17 * size, 134 * size, 42 * size)
+    top_button_at(add_folder_at(wide, true) * size, 10 * size, add_wide * size, add_tall * size)
     loop i in 0 until 3: top_button_at((wide - top_room + i * top_wide) * size, 0, top_wide * size, bar_tall * size, maximises: top_buttons[i] is "maximise")
     over = top_under(g, s)
     if pressed(s, "mouse_left"): g.top_held = over
@@ -397,12 +394,10 @@ define keep_top(edit g: Launcher, s: Screen):
         if over is not "" and over is g.top_held: window_does(over)
         g.top_held = ""
 
-define title_words(says: text) -> Part<Wish>: Part{..words(says), strong: true, size: 24}
-
 define shelf(g: Launcher, name: text, on: Shelf, across: number, each: f32, now: f32) -> list of Part<Wish>:
     which = loop i in 0 until length(g.projects) where g.projects[i].on is on: collect i
     if length(which) is 0: return []
-    edit out: list of Part<Wish> = [gap(14), Part{..words(name), strong: true, size: 17}, gap(14)]
+    edit out: list of Part<Wish> = [gap(18), toned(small(words(name)), quiet_tint), gap(8)]
     loop from in 0 until (length(which) + across - 1) // across:
         cards = loop n in from * across until min(length(which), (from + 1) * across): collect arriving(project_card(g, which[n], each, now), "card {which[n]}", here: true, later: 0.05 * min(n, 12))
         out = append(append(out, row(cards, gap: between_cards)), gap(between_cards))
@@ -410,19 +405,25 @@ define shelf(g: Launcher, name: text, on: Shelf, across: number, each: f32, now:
 
 define project_card(g: Launcher, i: number, wide: f32, now: f32) -> Part<Wish>:
     p = g.projects[i]
-    high = floor(wide * card_tall / card_wide)
-    tall = high + below + 58
-    edit on_it = [put(0, 0, wide, tall, tinted(patch(wide, tall, corner: 18), g.ui.theme.panel))]
-    if length(p.sheet) > 0: on_it = append(on_it, put(0, 0, wide, high, pointed(image(p.sheet[0], wide, high), if p.on is template then begin(i) else start(i))))
+    high = floor((wide - 2) * card_tall / card_wide)
+    tall = high + below
+    inner = wide - inset * 2
+    edit on_it = [
+        put(0, 0, wide, tall, tinted(patch(wide, tall), card_grey)),
+        put(0, 0, wide, tall, tinted(patch(wide, tall, filled: false), g.ui.theme.edge))]
+    if length(p.sheet) > 0: on_it = append(on_it, put(1, 1, wide - 2, high, pointed(image(p.sheet[0], wide - 2, high), if p.on is template then begin(i) else start(i))))
     on_it = on_it + [
-        put(18, high + 12, wide - 36, 26, broad(Part{..words(p.name), strong: true, size: 19}, wide - 36)),
-        put(18, high + 38, wide - 36, if length(p.says) * 7.2 > wide - 36 then 40 else 21, broad(toned(sized(words(cut_after(p.says, floor((wide - 36) / 7.4) * 2 - 8)), 14), quiet_tint), wide - 36)),
-        put(18, high + below + 2, 128, 40, start_button(p, i))]
+        put(inset, high + 11, inner, 18, broad(words(p.name), inner)),
+        put(inset, high + 32, inner, 17, broad(toned(small(words(cut_after(p.says, floor(inner / 5.9)))), quiet_tint), inner)),
+        put(inset, high + 60, 84, 28, start_button(p, i))]
     if p.on is not template: on_it = on_it + [
-        put(156, high + below + 2, 104, 40, broad(card([row([icon("phone", 19), words("Phone")], gap: 7)], to_phone(i)), 104)),
-        put(wide - 58, high + below + 2, 40, 40, tip(card([icon("folder", 20)], open_folder(i)), "Open the folder"))]
-    if p.state is building: on_it = append(on_it, put(0, high - 3, wide, 5, bar(1 - exp(0 - (now - p.since) / 9), wide: wide, name: "building {i}")))
+        put(inset + 90, high + 60, 80, 28, broad(low_card([row([icon("phone", 14), words("Phone")], gap: 6)], to_phone(i)), 80)),
+        put(wide - inset - 28, high + 60, 28, 28, tip(low_card([icon("folder", 15)], open_folder(i)), "Open the folder"))]
+    if p.state is building: on_it = append(on_it, put(1, high - 1, wide - 2, 2, bar(1 - exp(0 - (now - p.since) / 9), wide: wide - 2, name: "building {i}")))
     layers(wide, tall, on_it)
+
+# A little lighter than the ground, as the tree is in the editor.
+card_grey = vec4(0.122, 0.122, 0.122, 1)
 
 # Whole words, as many as there is room for.
 define cut_after(says: text, most: number) -> text:
@@ -436,18 +437,15 @@ define cut_after(says: text, most: number) -> text:
     out + "…"
 
 define start_button(p: Project, i: number) -> Part<Wish>:
-    dark = vec4(0.04, 0.045, 0.06, 1)
-    if p.on is template: return broad(Part{..card([row([tinted(icon("plus", 18), dark), tinted(words("Create"), dark)], gap: 7)], begin(i)), strong: true}, 128)
-    says = choose p.state:
-        idle then "Start"
-        building then "Building"
-        running then "Running"
-    if p.state is not idle: return broad(off(card([row([words(says)])], start(i))), 128)
-    broad(Part{..card([row([tinted(icon("play", 18), dark), tinted(words(says), dark)], gap: 7)], start(i)), strong: true}, 128)
+    if p.on is template: return broad(low_card([row([icon("plus", 14), words("Create")], gap: 6)], begin(i)), 84)
+    choose p.state:
+        idle then broad(low_card([row([icon("play", 13), words("Start")], gap: 6)], start(i)), 84)
+        building then broad(off(low_card([row([words("Building")])], start(i))), 84)
+        running then broad(off(low_card([row([words("Running")])], start(i))), 84)
 
 define phone_view(g: Launcher, ph: Phone) -> Part<Wish>:
     name = g.projects[ph.who].name
-    edit inside = [title(name)]
+    edit inside = [heading(name)]
     if length(ph.code) is 0: inside = append(inside, centred(words("One moment")))
     else:
         inside = inside + [
@@ -456,7 +454,7 @@ define phone_view(g: Launcher, ph: Phone) -> Part<Wish>:
             centred(toned(small(words(ph.address)), quiet_tint)),
             centred(if ph.news is not "" then toned(small(words("From the phone: {ph.news}")), bad_tint) else if ph.is_ready then toned(small(words("Ready. The page follows your code.")), good_tint) else small(words("Is being built, and opens by itself."))),
             centred(toned(small(words("The first time the browser warns: choose Advanced, and go on.")), quiet_tint))]
-    menu(append(inside, button("Done", end_phone, main: true)), back: [end_phone], wide: 400, dim: 0.7)
+    menu(append(inside, button("Done", end_phone, main: true)), back: [end_phone], wide: 400, dim: 0.6)
 
 define frame(it: Launcher, s: Screen) -> Launcher:
     edit g = it
@@ -471,7 +469,9 @@ define frame(it: Launcher, s: Screen) -> Launcher:
     keep_top(edit g, s)
     draw_sky(g, s)
     if g.open_since < 0 or s.time - g.open_since < 0.45: return g
+    was_naming = g.making >= 0 and g.ui.focus is "name_it"
     loop did in ask(edit g.ui, s, seen(g, s)): heed(edit g, did, s.time)
+    if was_naming and g.making >= 0 and pressed(s, "enter"): make_new(edit g, g.projects[g.making].path)
     look_after(edit g, s.time)
     draw_ui(edit g.ui, s)
     g
@@ -498,7 +498,7 @@ define draw_sky(g: Launcher, s: Screen):
     tall = s.height / s.scale
     far = if g.open_since < 0 then 0 else min(1, (s.time - g.open_since) / 0.8)
     gone = far * far * (3 - 2 * far)
-    sky = Sky{wide: wide, tall: tall, x: wide / 2 + (46 - wide / 2) * gone, y: tall / 2 + (38 - tall / 2) * gone, big: min(wide, tall) * 0.24 * (1 - gone) + 21 * gone, gone: gone, time: s.time, dot: 1 / s.scale}
+    sky = Sky{wide: wide, tall: tall, x: wide / 2 + (30 - wide / 2) * gone, y: tall / 2 + (24 - tall / 2) * gone, big: min(wide, tall) * 0.24 * (1 - gone) + 14 * gone, gone: gone, time: s.time, dot: 1 / s.scale}
     draw(g.sky[0], 3, 1, [one(sky), data(orion_stars), data(orion_reaches)])
 
 define whole(corner: number, _item: number) -> Spot:
@@ -515,15 +515,14 @@ define paint_sky(spot: Spot, sky: Sky, stars: list of Star, reaches: list of Rea
     q = vec2((p.x - sky.x) / sky.big, (sky.y - p.y) / sky.big)
     # A little light behind it, that stays in the corner afterwards.
     near = exp(0 - dot2(q, q) * 0.55) * (1 - sky.gone)
-    edit c = add(vec3(0.034, 0.037, 0.05), scale(vec3(0.03, 0.05, 0.11), near))
-    c = add(c, scale(vec3(0.012, 0.016, 0.03), max(0, 1 - p.y / sky.tall)))
+    edit c = add(vec3(0.098, 0.098, 0.098), scale(vec3(0.03, 0.032, 0.038), near))
     # Far stars, which go as it opens.
     cell = vec2(floor(p.x / 46), floor(p.y / 46))
     lucky = chance(cell.x, cell.y)
     if lucky > 0.55:
         here = vec2((cell.x + 0.15 + 0.7 * chance(cell.y, cell.x + 3)) * 46, (cell.y + 0.15 + 0.7 * chance(cell.x, cell.y + 9)) * 46)
         glint = 0.6 + 0.4 * sin(sky.time * (0.6 + lucky) + lucky * 60)
-        c = add(c, scale(vec3(0.7, 0.8, 1), soft_step(1.1, 0.2, distance2(p, here)) * (lucky - 0.5) * glint * 0.7 * min(1, sky.time * 2) * (1 - sky.gone)))
+        c = add(c, scale(vec3(0.9, 0.92, 1), soft_step(1.1, 0.2, distance2(p, here)) * (lucky - 0.5) * glint * 0.7 * min(1, sky.time * 2) * (1 - sky.gone)))
     # From star to star, one after the other.
     dot = sky.dot / sky.big
     edit line: f32 = 0
@@ -537,13 +536,13 @@ define paint_sky(spot: Spot, sky: Sky, stars: list of Star, reaches: list of Rea
         # In the corner it is small, and its lines as thick as before.
         half = 0.0025 + 0.02 * sky.gone
         if grown > 0: line = max(line, soft_step(half + dot, half, off_it))
-    c = add(c, scale(vec3(0.5, 0.62, 0.9), line * (0.32 + 0.35 * sky.gone)))
+    c = add(c, scale(vec3(0.6, 0.62, 0.68), line * (0.32 + 0.35 * sky.gone)))
     loop i in 0 until 7:
         star = stars[i]
         lit = clamp(sky.time * 6 - i, 0, 1)
         far = distance2(q, vec2(star.x, star.y))
         size = star.big * (0.014 + 0.055 * sky.gone) * (1 + (1 - lit) * 2)
-        tint = mix(vec3(0.82, 0.9, 1), vec3(1, 0.72, 0.42), star.warm)
+        tint = mix(vec3(0.94, 0.95, 1), vec3(1, 0.8, 0.58), star.warm)
         halo = exp(0 - far * 26 / star.big) * 0.5 * (1 - sky.gone) * (0.85 + 0.15 * sin(sky.time * 2 + i * 1.7))
         c = add(c, scale(tint, lit * (soft_step(size + dot, size, far) + halo)))
     # Noise too small to see, so that the dark has no steps in it.
