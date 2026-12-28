@@ -29,7 +29,8 @@ What belongs on the graphics card is made with the orb `soon`, which lays it the
 - **All of it is copied**, what the work holds and what it answers. Give it the part it
   needs and not the whole game. Nothing it does is seen by anybody but through its answer:
   a slot it writes is its own, and it cannot draw.
-- **An answer is taken once.** `brought` gives it away, and the job is over.
+- **An answer is taken once.** `brought` gives it away, and the job is over: who asks again stops the program. So a game
+  that keeps a job in what it hands on goes on from the new one, and not from a copy of the old.
 - **With no helpers a job is done when somebody asks**, by `brought`, `is_done` or `wait_for`,
   and that takes its time. Large work is then better done here a piece at a time: ask
   `helpers()`.

@@ -9,6 +9,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
   and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
   same with `ORION_COVERS=<file>` when it is built and run.
+- **The game goes on when the code changes** - under `orbit run` the scene was stood in the game again each time, so whoever
+  walked about was back at the start. Now it is only done when `stand` or the scene has become another. What can be undone,
+  the open editor and what is chosen in it are there after a change too, and in the templates one stays where one is.
+- **No saved game is written over because it did not open** - the first `save_game` sets the old one aside, as
+  `Island/evening (not opened 1)`. `start_game(.., changes: [..])` says what a game kept by an older version does not know of,
+  and a text that is opened as a game is refused instead of giving a new one.
 - **A field may have a value of its own** - `type Hero: name: text, hp: number = 100`, and `Hero{name: "Ada"}` is enough.
   `Hero{name, hp}` is `Hero{name: name, hp: hp}`.
 - **`loop while hp > 0:`, `loop i in 0 until n by 3:`, `loop i in n to 0 by -1:`, `loop (name, hp) in pairs:`**, and

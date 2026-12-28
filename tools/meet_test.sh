@@ -16,7 +16,9 @@ wrong() { echo "  FAIL  $1"; fail=1; }
 "$ORBIT" build play.or > build.txt 2>&1 || { cat build.txt; exit 1; }
 exe=play; [ -f $exe ] || exe=play.exe
 node helpers.js > outside.txt & helpers=$!
-for _i in $(seq 50); do [ -s outside.txt ] && break; sleep 0.1; done
+# A busy machine may take its time to start node, and without the ports nobody can meet.
+for _i in $(seq 300); do [ -s outside.txt ] && break; sleep 0.1; done
+[ -s outside.txt ] || { echo "  FAIL  the helpers did not start in 30 seconds"; exit 1; }
 ports=$(head -1 outside.txt | tr -d '\r')
 
 # Of the steps that both have made a number of, all have to be the same, and there must be some.
