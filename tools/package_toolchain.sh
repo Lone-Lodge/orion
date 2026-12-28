@@ -9,7 +9,7 @@
 #
 # Same stub every `orbit package` app ships with - the toolchain eats its
 # own installer. What ships: dist/{orbit,orion,orion-lsp}.exe, runtime/
-# (the C every build links against), orbs/ (the stdlib). clang is NOT
+# (the C every build links against), orbs/ (the stdlib), and the documentation. clang is NOT
 # bundled - the first build without it says what to install.
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,6 +23,10 @@ cp "$ROOT/dist/orbit.exe" "$ROOT/dist/orion.exe" "$STAGE/dist/"
 cp -r "$ROOT/orbs" "$STAGE/orbs"
 [ -d "$ROOT/kits" ] && cp -r "$ROOT/kits" "$STAGE/kits"
 cp -r "$ROOT/runtime" "$STAGE/runtime"
+# What `orbit learn` shows. The one who installs it has no need of what it is made with.
+bash "$ROOT/tools/learn.sh" page
+mkdir -p "$STAGE/dist/learn"
+cp -r "$ROOT/dist/learn/site" "$STAGE/dist/learn/site"
 
 ZIP="$ROOT/dist/orion-$VERSION-win.zip"
 rm -f "$ZIP"
