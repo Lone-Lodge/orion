@@ -28,11 +28,12 @@ use editor (Desk, Tool, Worked, WouldBe, draw_desk, edit_turn, engine_tools, fli
 use flaws
 use glass (Glass, glass_look, glazed, solid_glass, thin_glass, window_glass)
 use gpu
+use helper (helper_tool, helper_turn)
 use inspect (Sights, ThingBox, ground_is, ground_met, thing_box)
 use library (Good, GoodKind, LibraryWish, library_asks, library_tool, show_library)
 use log (log_answer, log_warn)
 use marks (SurfaceMark)
-use mason (MasonDrawn, MasonLaid, MasonLine, has_masonry, built_box, lay_masonry, mason_tool, masonry_ground, masonry_drawn, new_mason_drawn, order_masonry)
+use mason (MasonDrawn, MasonLaid, MasonLine, has_masonry, built_box, lay_masonry, mason_tool, masonry_ground, masonry_told, masonry_drawn, new_mason_drawn, order_masonry)
 use material (Materials, Source, covered, load_material, new_materials, plain, wearing)
 use math
 use meter (meter)
@@ -491,8 +492,10 @@ define edited given game, parts, wish (was: Around<game, parts, Machine<wish> >,
     if (is_open or asks) and length(told.boxes) is 0: told = sights_by_scene(was.live.scene, if asks then 100000 else most_guessed)
     if is_open: m.desk.would_is_seen = slot_get("engine:would seen", false)
     slot_set("engine:would seen", false)
-    w = edit_turn(engine_tools(was.live) + [coating_tool(was.live), library_tool(was.live), brush_tool(was.live, brush_ground()), cost_tool(was.live), travel_tool(was.live, travel_ground())] + (if has_masonry() then [mason_tool(was.live)] else []) + tools, Worked{game: was.now, live: was.live, desk: m.desk}, was.left, told)
+    edit w = edit_turn(engine_tools(was.live) + [coating_tool(was.live), library_tool(was.live), brush_tool(was.live, brush_ground()), cost_tool(was.live), travel_tool(was.live, travel_ground()), helper_tool(was.live)] + (if has_masonry() then [mason_tool(was.live)] else []) + tools, Worked{game: was.now, live: was.live, desk: m.desk}, was.left, told)
     m.desk = w.desk
+    seen_with = w.desk.told
+    helper_turn(edit w.live, () -> text: told_of_game(seen_with))
     cost_turn(was.left.step)
     if m.desk.is_open: travel_seen(edit m.desk, screen_in(m.desk.room, was.left), travel_ground())
     if m.desk.is_open or slot_has("engine:would"): slot_set("engine:would", if m.desk.is_open then m.desk.would else none)
@@ -501,6 +504,27 @@ define edited given game, parts, wish (was: Around<game, parts, Machine<wish> >,
     if not m.desk.is_open and slot_has("engine:edited"): slot_set("engine:edited", 0)
     if m.desk.is_open: keep_to(m.desk.room)
     Around{..was, now: w.game, live: w.live, kept: m, left: w.desk.left}
+
+can_have = "WHAT A THING CAN HAVE\n    at = (x, y, z)\n    turned = 0.25, parts of a whole turn about the up axis, and tilted = 0.1\n    size = (1, 2, 1), times as large\n    form = ball(0.5), box((1, 1, 1)), block((1, 1, 1)) with soft edges, or tube((0.2, 3)), radius and length\n    model = \"name\", and wears = \"material\"\n    paint = (0.6, 0.4, 0.3), red, green and blue from 0 to 1\n    coat = (rough: 0.8, metal: 0, glow: 2), all may be left out\n    light = (colour: (3, 2, 1), reach: 6)\n    goes = (over: 12, how: round_and_round, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (3, 0, 0))]), a way it goes by itself, from its `at`\nA thing may have things of its own under it, four spaces in, as `thing glow:`. Their `at` is from it. Names are small letters, digits and `_`, and no two alike in the same place."
+
+# What is true of this game, for an AI that is to build in it.
+define told_of_game(seen: Sights) -> text:
+    edit out = can_have
+    if slot_has("engine:names"):
+        names: text = slot_get("engine:names")
+        out = "{out}\n{names}"
+    if has_masonry():
+        out = "{out}\n\nWHAT IS DRAWN ALONG LINES HERE\nAs `line = (kind: \"house\", points: [(-3, 0, 0), (3, 0, 0)], seed: 2)`: the points are from the thing's `at`, a house is drawn along its ridge, and `high`, `wide`, `style: \{\"roof\": \"slate\"\}`, `shape` and `fittings` may be added. They join by themselves: a road through a wall makes a gate, a house drawn over another stands on it, and all of them follow the ground, so y is 0 in them.\n{masonry_told()}"
+    if seen.from is seen.at: return out
+    out = "{out}\n\nTHE PERSON looks from {short_place(seen.from)} towards {short_place(seen.at)}."
+    if not has_masonry(): return out
+    choose ground_met((p: Vec3) -> f32: masonry_ground(p), seen.from, norm(sub(seen.at, seen.from))):
+        some(p) then
+            rows = loop x in [-8, 0, 8]: collect join((loop z in [-8, 0, 8]: collect short_place(vec3(p.x + x, masonry_ground(vec3(p.x + x, 0, p.z + z)), p.z + z))), ", ")
+            "{out} The middle of the picture is on the ground at {short_place(p)}. The ground near there, for what is no line: {join(rows, ", ")}."
+        none then out
+
+define short_place(p: Vec3) -> text: "({round(p.x * 10) / 10}, {round(p.y * 10) / 10}, {round(p.z * 10) / 10})"
 
 # From now on `view` tells what it is seen with.
 define ask_for_eye():
@@ -2099,6 +2123,9 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, g
     # One material for each picture, so that there is something to see from the first.
     if w.cooks: w.cooks = load_material(edit w.materials)
     if coating_asks(): show_coatings()
+    if slot_has("helper:now") and not slot_has("engine:names"):
+        stuffs = loop s in w.materials.sources: collect s.name
+        slot_set("engine:names", "{if length(w.models) > 0 then "Models there are: {join(keys(w.models), ", ")}. " else ""}Materials: {join(stuffs, ", ")}.")
     if library_asks():
         models = w.models
         show_library(w.materials, () -> list of Good: forms_and(models))
@@ -2256,6 +2283,19 @@ define test_the_library_has_forms_and_models():
         choose read:
             ok(scene) then:
                 require length(scene.things) is 1
+            error(why) then:
+                require why is ""
+
+# What an AI is told can be written, and is read.
+define test_what_is_told_of_a_game_can_be_written():
+    said = told_of_game(no_sights)
+    loop line in ["turned = 0.25", "size = (1, 2, 1)", "form = block((1, 1, 1))", "form = tube((0.2, 3))", "coat = (rough: 0.8, metal: 0, glow: 2)", "light = (colour: (3, 2, 1), reach: 6)", "goes = (over: 12, how: round_and_round, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (3, 0, 0))])"]:
+        name = split(line, " ")[0]
+        require contains(said, if name is "form" then split(line, "form = ")[1] else line)
+        read = "thing a:\n    {line}\n    thing glow:\n        at = (0, 1, 0)\n" as result Scene<Has<EngineTestOwn> >
+        choose read:
+            ok(scene) then:
+                require length(scene.things) is 2
             error(why) then:
                 require why is ""
 

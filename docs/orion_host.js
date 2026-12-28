@@ -423,11 +423,44 @@ function orionOutside(speakers) {
     Promise.resolve(file).then((it) => share(it, words)).catch(() => 3).then((how) => { shares[id] = how; });
     return id;
   };
+  // Claude, for a page that is shown inside it, as if it was a line. The program says `wish <all that Claude is to know>`, and hears
+  // `run <n> <command>` for each thing Claude wants done, to be answered with `did <n> <words>`, then `said <all so far>` as it
+  // answers, and at last `end <all>` or `wrong <why>`. `stop` breaks it off. What it costs is the viewer's, who is asked first.
+  const claudeLine = () => {
+    const line = { readyState: 0, onmessage: null }, waits = new Map();
+    let sample = null, stop = null, count = 0;
+    const tell = (words) => line.onmessage?.({ data: words });
+    const wish = async (words) => {
+      const mine = stop = new AbortController();
+      const run = {
+        name: 'run',
+        description: 'Runs one command in the game and gives what it answers.',
+        inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+        execute: ({ command }) => new Promise((done) => { waits.set(String(count += 1), done); tell(`run ${count} ${command}`); }),
+      };
+      try {
+        const answer = await sample([{ role: 'user', content: words }], { signal: mine.signal, tools: [run], onText: ({ text }) => { if (stop === mine) tell(`said ${text}`); } });
+        if (stop === mine) tell(`end ${answer.text}`);
+      } catch (why) {
+        if (stop === mine) tell(`wrong ${why?.code || why?.message || why}`);
+      }
+    };
+    line.send = (words) => {
+      const [, word, rest] = /^(\S+) ?([^]*)$/.exec(words) || [];
+      if (word === 'wish') wish(rest);
+      if (word === 'did') { const n = rest.split(' ', 1)[0]; waits.get(n)?.(rest.slice(n.length + 1)); waits.delete(n); }
+      if (word === 'stop') { const was = stop; stop = null; was?.abort(); waits.forEach((done) => done('stopped')); waits.clear(); }
+    };
+    line.close = () => { line.send('stop'); line.readyState = 3; };
+    const claude = globalThis.claude;
+    Promise.resolve(claude?.use?.('sample')).catch(() => null).then((it) => { sample = it; if (line.readyState === 0) line.readyState = it ? 1 : 3; });
+    return line;
+  };
   const at = (all, it) => { const free = all.indexOf(null); if (free < 0) return all.push(it) - 1; all[free] = it; return free; };
   return {
     open: (address) => {
       let socket;
-      try { socket = new WebSocket(address); } catch { return -1; }
+      try { socket = address === 'claude:' ? claudeLine() : new WebSocket(address); } catch { return -1; }
       const line = { socket, came: [] };
       socket.binaryType = 'arraybuffer';
       socket.onmessage = ({ data }) => { if (line.came.length < most) line.came.push(typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data)); };
@@ -676,4 +709,4 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
   return host;
 }
 
-if (typeof module !== 'undefined') module.exports = { orionHost, OrionExit, realText };
+if (typeof module !== 'undefined') module.exports = { orionHost, orionOutside, OrionExit, realText };

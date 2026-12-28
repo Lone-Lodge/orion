@@ -71,5 +71,6 @@ has program.asked 'discord 1 {"cmd":"SET_ACTIVITY","args":{"pid":"pid","activity
 grep -q '^shared saved .*/Orion_reach/a view.png' program.txt && [ "$(wc -c < "pictures/Orion_reach/a view.png")" -eq 100000 ] || wrong "the picture was not saved"
 [ -z "$(ls "$work" | grep -E '^(orion-|ori.*tmp)')" ] || wrong "something sent was left on the disk: $(ls "$work")"
 [ $page = no ] || { has page.txt 'the phone got a view.png 100000 look'; has page.txt 'shared shared '; }
+node "$ROOT/tests/outside/claude.js" "$ROOT/runtime/orion_host.js" > claude.txt 2>&1 || { wrong "the line to Claude"; tail -20 claude.txt; }
 [ $fail = 0 ] && echo "outside: a program$([ $page = no ] || echo ", and a page,") heard the viewers, and the services heard it"
 exit $fail
