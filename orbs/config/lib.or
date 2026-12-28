@@ -923,8 +923,39 @@ define field_said(s: ConfigSaid, name: text, index: number) -> list of ConfigSai
             return [s.items[i]]
     if s.kind is said_over then field_said(s.things[0], name, index) else []
 
-define put_record(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> text:
+# What a record has not itself but its `own` has is said without `own.`: `life = 3` in a thing is `own.life = 3`.
+define with_own_apart(shape: ConfigShape, s: ConfigSaid, members: list of ConfigMember) -> ConfigSaid:
+    if s.kind is not said_block and s.kind is not said_over: return s
+    edit mine: list of text = []
+    loop m in members:
+        if m.name is "own" and is_maybe(shape, m.types[0]):
+            loop some_type in shape.choices[m.types[0]]:
+                if length(some_type.types) is 1 and has(shape.records, some_type.types[0]): mine = member_names(shape.records[some_type.types[0]])
+    if length(mine) is 0: return s
+    names = member_names(members)
+    edit out = s
+    if s.kind is said_over: out.things[0] = with_own_apart(shape, s.things[0], members)
+    if not any(s.names, (name: text) -> truth: not has(names, name) and has(mine, name)): return out
+    edit own = ConfigSaid{..s, kind: said_block, names: [], items: [], things: []}
+    out.names = []
+    out.items = []
+    loop i, name in s.names:
+        if name is "own" and s.items[i].kind is said_block:
+            own.names = own.names + s.items[i].names
+            own.items = own.items + s.items[i].items
+        else if not has(names, name) and has(mine, name):
+            own.names = append(own.names, name)
+            own.items = append(own.items, s.items[i])
+        else:
+            out.names = append(out.names, name)
+            out.items = append(out.items, s.items[i])
+    out.names = append(out.names, "own")
+    out.items = append(out.items, own)
+    out
+
+define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: text) -> text:
     members = shape.records[t]
+    s = with_own_apart(shape, given_said, members)
     plain = s.kind is said_call and s.word is ""
     if not plain and s.kind is not said_block and s.kind is not said_over:
         return told(s, "`{what}` is {spoken_type(t)}, and this is {spoken(s)}")
@@ -1470,3 +1501,18 @@ define test_a_value_of_another_kind_is_told():
         ["form = round(most: 1)", "the values in `round(...)` have no names"],
         ["form = oblong(1, true)", "`oblong` is a whole number"]
     ]: require contains(config_test_read("light = (5, true)\n{c[0]}\n"), c[1])
+
+type ConfigTestMine: life: maybe f32, name: maybe text
+type ConfigTestThing: at: maybe number, own: maybe ConfigTestMine
+
+define test_what_only_own_has_is_said_without_it():
+    choose "at = 2\nlife = 3\nown.name = \"fox\"\n" as result ConfigTestThing:
+        ok(it) then:
+            require it.at is some(2) and it.own is some(ConfigTestMine{life: some(3), name: some("fox")})
+        error(why) then:
+            require why is ""
+    choose "lief = 3\n" as result ConfigTestThing:
+        ok(it) then:
+            require it.at is some(-1)
+        error(why) then:
+            require contains(why, "no `lief`")
