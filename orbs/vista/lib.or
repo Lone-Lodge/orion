@@ -55,9 +55,20 @@ type Groves: far: f32, squares: Roam<Wood>, begun: Begun<list of Plant>, sent: S
 # `simple` the same as they are over 130 metres away, trunk and all, and `groves` are one for leaves and one for firs.
 public type Style: ground: text, water: text, leaves: text, trees: list of Mesh, simple: list of Mesh, groves: list of Mesh
 
-type Looks: near: maybe Look, ground: Look, water: Look, far: Look, tree: Look, grove: Look, shift: Work
+type Looks: near: maybe Look, ground: Look, water: Look, far: Look, tree: Look, grove: Look, shift: Work, glide: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, sea: Sea, turn: number, left: number, bare: f32
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, turn: number, left: number, bare: f32
+
+# Squares of ground that somebody has changed, on their way from how they were to how they are: they glide there instead of
+# taking a step each time new ones are made. What is made waits in `held` until all that was changed is there, so that no
+# square moves before the one beside it. `goal` is where the squares in `ways` are going, one after the other, and `on_card`
+# which square each slot shows.
+type Held: slot: number, spots: list of VistaSpot
+type Way: slot: number, left: f32
+public type Gliding: held: list of Held, since: number, ways: list of Way, goal: Given, on_card: list of Square, at: number
+
+# How the square in a slot moves in this picture, as the card takes it: where in `goal` it is going, and how much of what is left.
+public type VistaWay: place: f32, part: f32
 
 # Farther than any land goes, in metres.
 everywhere = 1000000000
@@ -78,6 +89,13 @@ grove_step = 21
 herb_far = 75
 # From this step on there is no water of its own: the ground is painted as water.
 wet_step = 8
+# So many squares can glide at once. More than that is another land, and not a hand that pulls at it.
+way_count = 24
+# In this many seconds two thirds of the way is gone, and after so many all of it.
+glide_time = 0.045
+glide_end = 0.3
+# So long what is made waits for the rest of what was changed, in milliseconds.
+held_most = 120
 
 # --- To begin with ---
 
@@ -111,7 +129,8 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
             water: own_form(shader_of(stand_water), own.water, clear: true),
             far: own_form(shader_of(stand_far), shader_of(paint_far)),
             tree: own_form(shader_of(stand_tree), own.leaves),
-            grove: own_form(shader_of(stand_grove), own.leaves), shift: work(shader_of(shift_over))},
+            grove: own_form(shader_of(stand_grove), own.leaves), shift: work(shader_of(shift_over)), glide: work(shader_of(glide_over))},
+        gliding: Gliding{held: [], since: 0, ways: [], goal: keep_room(spots, way_count * corner_count), on_card: [], at: 0},
         sea: new_sea(vec3(0, 0, 0), 0), turn: 0, left: 1, bare: 0}
 
 # How it looks when nobody has said otherwise, to change some of.
@@ -149,8 +168,8 @@ define test_what_is_left_out_is_not_seen():
     # Nor does its trunk stand there alone, and a fir keeps its own.
     require left_out(all.trees) is [] and left_out(some_of.trees) is [Sprout.oak]
     oak_here = Plant{sprout: Sprout.oak, at: vec3(0, 0, 0), turned: quat_none(), size: vec3(6, 8, 6), paint: bark}
-    require length(near_parts([], oak_here, vec3(0, 0, 0))) is 2 and near_parts([Sprout.oak], oak_here, vec3(0, 0, 0)) is []
-    require length(near_parts([Sprout.oak], Plant{..oak_here, sprout: Sprout.fir}, vec3(0, 0, 0))) is 2
+    require is_left_out([Sprout.oak], Sprout.oak) and not is_left_out([Sprout.oak], Sprout.fir) and not is_left_out([], Sprout.oak)
+    require trunk_size(oak_here).y > 5 and trunk_size(Plant{..oak_here, sprout: Sprout.fir}).y > 3 and trunk_size(Plant{..oak_here, sprout: Sprout.bush}) is vec3(0, 0, 0)
 
 # Whether what is painted is leaves that turn in autumn and fall.
 public define sheds(s: Surface) -> truth: s.on.x > 900
@@ -346,6 +365,24 @@ define shift_over(i: number, edit all: list of Copy, by: VistaSeat):
     it = all[i]
     all[i] = Copy{..it, at: add(it.at, by.eye)}
 
+# One turn for every corner on the card, and nearly all of them have nowhere to go.
+define glide_over(i: number, edit spots: list of VistaSpot, goal: list of VistaSpot, ways: list of VistaWay):
+    way = ways[i // corner_count]
+    if way.part > 0: spots[i] = between(spots[i], goal[to_whole(way.place) * corner_count + i % corner_count], way.part)
+
+# A corner on its way from one ground to another. Where water comes or goes there is nothing to glide from.
+define between(a: VistaSpot, b: VistaSpot, part: f32) -> VistaSpot:
+    if part >= 1: return b
+    is_wet = a.water > no_water + 1 and b.water > no_water + 1
+    VistaSpot{
+        high: a.high + (b.high - a.high) * part, later: a.later + (b.later - a.later) * part,
+        lean_x: a.lean_x + (b.lean_x - a.lean_x) * part, lean_z: a.lean_z + (b.lean_z - a.lean_z) * part,
+        water: if is_wet then a.water + (b.water - a.water) * part else b.water,
+        paint: paint_between(a.paint, b.paint, part), wooded: paint_between(a.wooded, b.wooded, part)}
+
+define paint_between(a: u32, b: u32, part: f32) -> u32:
+    (eight(byte_of(a, 0) + (byte_of(b, 0) - byte_of(a, 0)) * part) | eight(byte_of(a, 8) + (byte_of(b, 8) - byte_of(a, 8)) * part) << 8 | eight(byte_of(a, 16) + (byte_of(b, 16) - byte_of(a, 16)) * part) << 16 | eight(byte_of(a, 24) + (byte_of(b, 24) - byte_of(a, 24)) * part) << 24) as u32
+
 # --- A square of ground ---
 
 define pack_paint(c: Vec3) -> u32:
@@ -436,30 +473,36 @@ define wood_of(pieces: list of list of Plant) -> Wood:
 
 define is_herb(s: Sprout) -> truth: s is tuft or s is flower or s is fern or s is mushroom
 
-# As they are close by: a trunk is a thing of its own.
+# As they are close by: a trunk is a thing of its own. A kind that somebody else draws has none here either.
 define near_copies(g: Growth, w: Wood, low: Vec3) -> list of Copy:
     edit out: list of Copy = []
+    trees = kept_trees
     loop p in w.plants:
-        loop part in near_parts(g.gone, p, low): out = out + as_kind(g.close, part.kind, part.it)
+        if is_left_out(g.gone, p.sprout): continue
+        it = Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint}
+        loop c in as_kind(g.close, kind_in(trees, p.sprout), it): out = append(out, c)
+        trunk = trunk_size(p)
+        if trunk.y > 0:
+            loop c in as_kind(g.close, 0, Copy{..it, size: trunk, paint: bark}): out = append(out, c)
     out
 
-type NearPart: kind: number, it: Copy
+define is_left_out(gone: list of Sprout, s: Sprout) -> truth: length(gone) > 0 and has(gone, s)
 
-# A kind that somebody else draws has no trunk here either.
-define near_parts(gone: list of Sprout, p: Plant, low: Vec3) -> list of NearPart:
-    if has(gone, p.sprout): return []
-    it = Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint}
-    whole = NearPart{kind: kind_in(kept_trees, p.sprout), it: it}
-    if not has([Sprout.fir, Sprout.crown, Sprout.palm, Sprout.oak], p.sprout): return [whole]
-    thick = p.size.x * (if p.sprout is palm then 0.045 else if p.sprout is oak then 0.13 else 0.075)
-    tall = p.size.y * (if p.sprout is palm then 0.95 else if p.sprout is oak then 0.7 else 0.4)
-    [whole, NearPart{kind: 0, it: Copy{..it, size: vec3(thick, tall, thick), paint: bark}}]
+# How large the trunk of a plant is, and none for one that has no trunk of its own.
+define trunk_size(p: Plant) -> Vec3:
+    choose p.sprout:
+        palm then vec3(p.size.x * 0.045, p.size.y * 0.95, p.size.x * 0.045)
+        oak then vec3(p.size.x * 0.13, p.size.y * 0.7, p.size.x * 0.13)
+        fir then vec3(p.size.x * 0.075, p.size.y * 0.4, p.size.x * 0.075)
+        crown then vec3(p.size.x * 0.075, p.size.y * 0.4, p.size.x * 0.075)
+        _ then vec3(0, 0, 0)
 
 bark = vec3(0.36, 0.27, 0.19)
 
 define copies_of(m: Mixed, kinds: list of Sprout, w: Wood, low: Vec3) -> list of Copy:
     edit out: list of Copy = []
-    loop p in w.plants where has(kinds, p.sprout): out = out + as_kind(m, kind_in(kinds, p.sprout), Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint})
+    loop p in w.plants where has(kinds, p.sprout):
+        loop c in as_kind(m, kind_in(kinds, p.sprout), Copy{at: add(p.at, low), turned: p.turned, size: p.size, paint: p.paint}): out = append(out, c)
     out
 
 define kind_in(kinds: list of Sprout, s: Sprout) -> number:
@@ -476,7 +519,9 @@ define kind_in(kinds: list of Sprout, s: Sprout) -> number:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, land: function(Square) -> Terrain):
     # All that is seen from here is there already.
-    if home is v.home and eye is v.eye and v.left is 0 and v.turn > 0: return
+    if home is v.home and eye is v.eye and v.left is 0 and v.turn > 0:
+        glide_on(edit v, false)
+        return
     if home is not v.home:
         by = moved(v.home, home)
         loop given in [v.groves.all.given, v.growth.near.given, v.growth.far.given, v.growth.herbs.given, v.growth.tufts.given]: compute(v.looks.shift, [given, one(VistaSeat{eye: by, over: 0, off: by, fine: 0, bare: 0})])
@@ -521,6 +566,7 @@ public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, la
             else if turn is 3 and v.groves.far > 0 then fill_groves(edit v, left, land, waits)
             else 0)
         idle = if came > 0 then 0 else idle + 1
+    glide_on(edit v, patient or helpers() is 0)
     if sees_woods: change_woods(edit v, flat_eye)
 
 define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain, waits: truth) -> number:
@@ -530,9 +576,66 @@ define fill_ground(edit v: Vista, ms: f32, land: function(Square) -> Terrain, wa
     new = if helpers() > 0 then make_aside(edit v.ground, edit v.ground_sent, land, (s: Square, t: Terrain) -> Field: field_of(loop n in 0 until strips: collect rows_of(t, s, n), s.size is last), waits) else make_in_pieces(edit v.ground, edit v.ground_begun, ms, strips, piece, whole)
     loop slot in new:
         it = v.ground.things[slot]
-        write_data(v.spots, slot * corner_count, it.spots)
+        show_square(edit v, slot, it.spots)
         v.ground.things[slot] = Field{..it, spots: []}
     length(new)
+
+# A square that was not there is put on the card at once, and one that is now another waits to glide there.
+define show_square(edit v: Vista, slot: number, spots: list of VistaSpot):
+    edit g = v.gliding
+    s = v.ground.squares[slot]
+    is_changed = slot < length(g.on_card) and g.on_card[slot] is s
+    g.held = loop h in g.held where h.slot is not slot: collect h
+    if is_changed:
+        if length(g.held) is 0: g.since = monotonic_ms()
+        g.held = append(g.held, Held{slot: slot, spots: spots})
+    else:
+        write_data(v.spots, slot * corner_count, spots)
+        g.ways = loop w in g.ways: collect if w.slot is slot then Way{slot: -1, left: 0} else w
+        if slot < length(g.on_card): g.on_card[slot] = s
+        else: g.on_card = append(g.on_card, s)
+    v.gliding = g
+
+# Moves the ground that was changed a part of the way, by how long it is since the last picture. With `at_once` it is there.
+define glide_on(edit v: Vista, at_once: truth):
+    edit g = v.gliding
+    now = monotonic_ms()
+    seconds = clamp((now - g.at) / 1000, 0.001, 0.1)
+    g.at = now
+    if length(g.held) > 0 and (at_once or now - g.since > held_most or is_ground_new(v, vec3(-everywhere, 0, -everywhere), vec3(everywhere, 0, everywhere))):
+        loop h in g.held:
+            n = way_for(g.ways, h.slot)
+            if at_once or n >= way_count:
+                write_data(v.spots, h.slot * corner_count, h.spots)
+                if n < length(g.ways): g.ways[n] = Way{slot: -1, left: 0}
+                continue
+            write_data(g.goal, n * corner_count, h.spots)
+            way = Way{slot: h.slot, left: glide_end}
+            if n < length(g.ways): g.ways[n] = way
+            else: g.ways = append(g.ways, way)
+        g.held = []
+    if length(g.ways) > 0:
+        part = 1 - exp(0 - seconds / glide_time)
+        edit steps = loop n in 0 until v.spots.count // corner_count: collect VistaWay{place: 0, part: 0}
+        loop n, w in g.ways:
+            if w.slot >= 0: steps[w.slot] = VistaWay{place: n, part: if w.left <= seconds then 1 else part}
+        compute(v.looks.glide, [v.spots, g.goal, data(steps)])
+        g.ways = loop w in g.ways: collect if w.left <= seconds then Way{slot: -1, left: 0} else Way{..w, left: w.left - seconds}
+        if not any_way(g.ways): g.ways = []
+    v.gliding = g
+
+define any_way(ways: list of Way) -> truth:
+    loop w in ways:
+        if w.slot >= 0: return true
+    false
+
+# Where a slot glides already, or else the first place that is free: as many as there are when none is.
+define way_for(ways: list of Way, slot: number) -> number:
+    edit free = length(ways)
+    loop n, w in ways:
+        if w.slot is slot: return n
+        if w.slot < 0 and free is length(ways): free = n
+    free
 
 define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain, waits: truth) -> number:
     # A square 128 metres wide is number 2 of those of the ground.
@@ -540,14 +643,22 @@ define fill_woods(edit v: Vista, ms: f32, land: function(Square) -> Terrain, wai
     piece = (s: Square, n: number) -> list of Plant: plants_of(wide_land(s), s, wood_wide, 4, n, false)
     whole = (_s: Square, pieces: list of list of Plant) -> Wood: wood_of(pieces)
     new = if helpers() > 0 then make_aside(edit v.woods, edit v.woods_sent, wide_land, (s: Square, t: Terrain) -> Wood: wood_of(loop n in 0 until 16: collect plants_of(t, s, wood_wide, 4, n, false)), waits) else make_in_pieces(edit v.woods, edit v.woods_begun, ms, 16, piece, whole)
+    # Most of what somebody changes is not where the trees are.
+    if length(new) is 1 and length(v.woods.gone) is 1 and v.woods.gone[0].plants is v.woods.things[new[0]].plants:
+        v.woods.things[new[0]] = v.woods.gone[0]
+        return 1
+    was_near = loop w in v.woods.gone: collect w.is_near
     loop w in v.woods.gone: clear_wood(edit v, w, false)
-    loop slot in new:
+    loop i, slot in new:
         w = v.woods.things[slot]
         low = low_of(v.woods, v.home, v.woods.squares[slot])
         edit g = v.growth
         far = put_things(edit g.far, copies_of(g.simple, kept_trees, w, low))
+        # Those that were seen close by are there in the same picture, and count as part of what this one has time for.
+        is_near = i < length(was_near) and was_near[i]
+        near = if is_near then put_things(edit g.near, near_copies(g, w, low)) else []
         v.growth = g
-        v.woods.things[slot] = Wood{..w, far: far}
+        v.woods.things[slot] = Wood{..w, near: near, far: far, is_near: is_near}
     length(new)
 
 define fill_groves(edit v: Vista, ms: f32, land: function(Square) -> Terrain, waits: truth) -> number:
@@ -746,13 +857,14 @@ define squares_of(v: Vista, wet: truth) -> list of Copy:
 public define scenery(v: Vista) -> list of Copies:
     seat = one(seat_of(v))
     ground = copies(v.net, data(squares_of(v, false)), earth)
-    edit all = [Copies{..ground, look: some(v.looks.ground), more: {"spots": v.spots, "seat": seat, "swells": data(v.sea.swells), "sea": one(v.sea.now)}}]
+    # None of it moves by itself, and squares and trees come and go all the time.
+    edit all = [Copies{..ground, stays: true, look: some(v.looks.ground), more: {"spots": v.spots, "seat": seat, "swells": data(v.sea.swells), "sea": one(v.sea.now)}}]
     g = v.growth
-    close = Copies{..copies(g.close.model, in_stock(g.near), leaves), until: fine_until}
+    close = Copies{..copies(g.close.model, in_stock(g.near), leaves), until: fine_until, stays: true}
     all = append(all, if v.looks.near is none then close else Copies{..close, look: v.looks.near, more: {"seat": seat}})
-    all = append(all, Copies{..copies(g.simple.model, in_stock(g.far), leaves), from: fine_until, until: wood_far, look: some(v.looks.tree), more: {"seat": seat}})
-    if v.groves.far > 0: all = append(all, seen_bent(Copies{..copies(v.groves.kinds.model, in_stock(v.groves.all), leaves), from: wood_far - 170, look: some(v.looks.grove), more: {"seat": seat}, shade: false}))
-    all = append(all, Copies{..copies(g.small.model, in_stock(g.herbs), leaves), until: herb_far})
+    all = append(all, Copies{..copies(g.simple.model, in_stock(g.far), leaves), stays: true, from: fine_until, until: wood_far, look: some(v.looks.tree), more: {"seat": seat}})
+    if v.groves.far > 0: all = append(all, steadied(seen_bent(Copies{..copies(v.groves.kinds.model, in_stock(v.groves.all), leaves), stays: true, from: wood_far - 170, look: some(v.looks.grove), more: {"seat": seat}, shade: false})))
+    all = append(all, Copies{..copies(g.small.model, in_stock(g.herbs), leaves), until: herb_far, stays: true})
     append(all, Copies{..v.tufts, items: in_stock(g.tufts)})
 
 fine_until = 130
@@ -1130,3 +1242,17 @@ define test_cobbles_lie_close_and_differ():
         if c.edge < 0.01: joints += 1
         if not has(kinds, c.own): kinds = append(kinds, c.own)
     require joints > 10 and length(kinds) > 15
+
+define test_ground_glides_between_two_heights():
+    a = VistaSpot{high: 0, later: 2, lean_x: 0, lean_z: 0, water: no_water, paint: 0, wooded: 255}
+    b = VistaSpot{high: 4, later: 4, lean_x: 0.5, lean_z: 0, water: 1, paint: 200, wooded: 255}
+    half = between(a, b, 0.5)
+    require half.high is 2 and half.later is 3 and half.lean_x is 0.25
+    # A lake that was not there does not rise from far under the ground.
+    require half.water is 1 and half.paint is 100 as u32 and half.wooded is 255 as u32
+    require between(a, b, 1) is b
+
+define test_a_square_glides_in_one_place():
+    ways = [Way{slot: 7, left: 1}, Way{slot: -1, left: 0}, Way{slot: 3, left: 1}]
+    require way_for(ways, 3) is 2 and way_for(ways, 9) is 1 and way_for([], 9) is 0
+    require any_way(ways) and not any_way([Way{slot: -1, left: 0}])

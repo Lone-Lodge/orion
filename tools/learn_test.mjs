@@ -1,0 +1,80 @@
+// node tools/learn_test.mjs [quick]: see tools/learn_test.sh.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { hasPicture, newOrion } from '../docs/learn/run.js';
+
+const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'dist/learn'), quick = process.argv[2] === 'quick';
+const { orionHost, OrionExit } = createRequire(import.meta.url)('../runtime/orion_host.js');
+const module = (name) => new WebAssembly.Module(fs.readFileSync(path.join(OUT, name)));
+const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const orion = newOrion({ base: module('base.wasm'), orbs: {}, orionHost, OrionExit });
+const work = fs.mkdtempSync(path.join(os.tmpdir(), 'learn_'));
+const run = (exe, args) => new Promise((done) => {
+  execFile(path.join(ROOT, 'dist', exe), args, { cwd: ROOT, encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26 }, (why, out, err) => done({ code: why ? why.code : 0, out: out.replaceAll('\r', ''), all: out + err }));
+});
+const wrong = [], refused = [], count = { programs: 0, tests: 0 };
+
+async function made(file, lib) {
+  const ll = path.join(work, `${file.replaceAll('/', '_')}.ll`), said = await run('orion.exe', [file, ll, '--web', '--quiet', `--lib=${lib}`, lib]);
+  if (said.code !== 0) throw new Error(said.all);
+  const text = fs.readFileSync(ll, 'utf8');
+  fs.rmSync(ll);
+  return orion.make(text);
+}
+function ran(it) {
+  let out = '';
+  return { code: orion.run(it, (text) => { out += text; }), get out() { return out; } };
+}
+
+async function program(file) {
+  const it = await made(file, 'orbs');
+  count.programs++;
+  if (hasPicture(it)) return;
+  const here = ran(it), natively = await run('orbit.exe', ['run', file]);
+  // First it says that it builds.
+  natively.out = natively.out.split(/^ +ok  .*\n/m).at(-1);
+  if (here.code !== natively.code || here.out !== natively.out) throw new Error(`a page says\n${here.out}(${here.code}) and natively it is\n${natively.out}(${natively.code})`);
+}
+
+// What a page cannot do is listed by the gate that runs the same tests as pages of their own.
+const nativeOnly = /const NATIVE_ONLY = \[([^\]]*)\]/.exec(read('tools/wasm_conformance.js'))[1];
+async function test(file) {
+  const want = Number(/test_(\d+)/.exec(file)[1]);
+  try {
+    const { code } = ran(await made(file, 'orbs'));
+    count.tests++;
+    if ((code & 255) !== (want & 255)) wrong.push(`${file}  answers ${code}`);
+  } catch (why) {
+    const listed = nativeOnly.includes(`'${path.basename(file)}'`);
+    if (listed && /a page has no/.test(why.message)) refused.push(file); else throw why;
+  }
+}
+
+const examples = fs.readdirSync(path.join(ROOT, 'orbs')).map((orb) => `orbs/${orb}/examples`).filter((dir) => fs.existsSync(path.join(ROOT, dir)))
+  .flatMap((dir) => fs.readdirSync(path.join(ROOT, dir)).filter((name) => name.endsWith('.or')).map((name) => `${dir}/${name}`));
+const tests = fs.readdirSync(path.join(ROOT, 'tests/suite/tests')).filter((name) => /^test_\d+.*\.or$/.test(name)).sort().filter((_, i) => !quick || i % 8 === 0).map((name) => `tests/suite/tests/${name}`);
+const left = [...examples.map((file) => [program, file]), ...tests.map((file) => [test, file])];
+await Promise.all(Array.from({ length: os.availableParallelism() }, async () => {
+  while (left.length) {
+    const [does, file] = left.shift();
+    await does(file).catch((why) => wrong.push(`${file}  ${String(why.message).slice(0, 600)}`));
+  }
+}));
+
+if (!quick) {
+  const orbs = Object.fromEntries(['core', 'iter', 'text'].filter((orb) => fs.existsSync(path.join(ROOT, 'orbs', orb, 'lib.or'))).map((orb) => [orb, read(`orbs/${orb}/lib.or`)]));
+  const whole = newOrion({ base: module('base.wasm'), compiler: module('compiler.wasm'), orbs, orionHost, OrionExit });
+  const good = whole.compile('use text\n\ndefine main():\n    print_line(trim("  hi  "))\n');
+  let out = '';
+  if (good.ll) whole.run(whole.make(good.ll), (text) => { out += text; });
+  if (out !== 'hi\n') wrong.push(`the compiler in a page: ${good.said || out}`);
+  const bad = whole.compile('define main():\n    print_line(nobody)\n');
+  if (!/page\.or:2.*nobody/s.test(bad.said)) wrong.push(`the compiler in a page says of a fault: ${bad.said}`);
+}
+fs.rmSync(work, { recursive: true });
+for (const it of wrong) console.log(`  FAIL ${it}`);
+console.log(`  learn: ${count.programs} programs of orbs, ${count.tests} of the language's tests, ${refused.length} native only, ${wrong.length} wrong`);
+process.exit(wrong.length ? 1 : 0);
