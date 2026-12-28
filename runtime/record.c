@@ -93,13 +93,60 @@ static void happens(int kind, int name, double value) {
 long long orion_measure_in(const char *name) { if (recording) happens(HAPPENED_IN, name_number(name), 0); return 0; }
 long long orion_measure_out(void) { if (recording) happens(HAPPENED_OUT, 0, 0); return 0; }
 long long rec_number(const char *name, double value) { if (recording) happens(HAPPENED_NUMBER, name_number(name), value); return 0; }
-/* A picture is done: gpu_show says so, and a program without a window with `log_turn`. */
-long long rec_turn(void) {
+/* ---- Memory that only grows ----
+ * What a game holds goes up and down all the time, so what is looked at is the least it held in each
+ * ten seconds. When that has been more than ever before every time for four minutes, something is kept that is never
+ * let go. A world that is walked through fills its stores and is level after that, and so are the last three minutes
+ * of a game that orbs/bridge keeps to go back to. */
+#define TIDES 24
+#define TIDE_MS 10000
+long long rec_line(long long level, const char *place, const char *text, long long has_where, double x, double y, double z);
+typedef struct { long long floors[TIDES + 1], low; int count, begun; long long since; } tide;
+/* What was held when the growing began, or 0 when there is nothing to tell. */
+static long long tide_grew(tide *t, long long now, long long held, long long least) {
+    if (!t->begun) t->begun = 1, t->since = now, t->low = held;
+    if (held < t->low) t->low = held;
+    if (now - t->since < TIDE_MS) return 0;
+    if (t->count && t->low <= t->floors[t->count - 1]) t->count = 0;
+    t->floors[t->count++] = t->low;
+    t->since = now;
+    t->low = held;
+    if (t->count <= TIDES) return 0;
+    long long from = t->floors[0], to = t->floors[TIDES];
+    for (int i = 0; i < TIDES; i++) t->floors[i] = t->floors[i + 1];
+    t->count = TIDES;
+    if (to - from < least || to - from < from / 20) return 0;
+    t->count = 0; /* told again if it goes on for as long once more */
+    return from ? from : 1;
+}
+/* Only while a program is being worked on, as `orbit run` does, and not in one that is handed to others. */
+static void watch_memory(void) {
+    static tide heap, card;
     static int turns;
+    char text[256];
+    if (turns++ % 30 || !live_on()) return;
+    long long now = __orion_monotonic_ms(), held = orion_heap_held(), things = gpu_kept(), from = tide_grew(&heap, now, held, 4LL << 20);
+    if (from) {
+        snprintf(text, sizeof text, "the program holds more and more: %lld MB has become %lld MB in four minutes, and it never came down. Look for a list or a table that is added to and never made shorter", from >> 20, held >> 20);
+        rec_line(1, "memory", text, 0, 0, 0, 0);
+    }
+    from = tide_grew(&card, now, things, 60);
+    if (from) {
+        snprintf(text, sizeof text, "more and more is kept on the graphics card: %lld lists and pictures have become %lld in four minutes. Look for what is made with `keep_data`, `picture` or `model` in every picture and never let go", from, things);
+        rec_line(1, "memory", text, 0, 0, 0, 0);
+    }
+}
+
+/* What the program's values take, in bytes: the heap's blocks that are in use. */
+double rec_memory(void) { return (double)(heap_lent - heap_idle) * BLOCK_SIZE; }
+/* A picture is done: gpu_show says so, and a program without a window with `log_turn`. Its value is which one it was. */
+static long long turns_recorded;
+long long rec_turns(void) { return turns_recorded; }
+long long rec_turn(void) {
+    watch_memory();
     if (!recording) return 0;
-    happens(HAPPENED_PICTURE, 0, 0);
-    /* What the program's values take: the heap's blocks that are in use. */
-    if (turns++ % 30 == 0) rec_number("memory, MB", (double)(heap_lent - heap_idle) * BLOCK_SIZE / 1048576.0);
+    if (turns_recorded % 30 == 0) rec_number("memory, MB", rec_memory() / 1048576.0);
+    happens(HAPPENED_PICTURE, 0, (double)++turns_recorded);
     return 0;
 }
 
@@ -107,7 +154,7 @@ long long rec_turn(void) {
 #define LINES 256
 typedef struct { unsigned long long at; char *place, *text; int level, times; double where[3]; int has_where; } said_line;
 static said_line said_lines[LINES];
-static long long said_count;
+static long long said_count, times_said;
 static const char *const level_words[] = {"error", "warn", "info", "debug", "answer"};
 static struct { char name[32]; int most; } layers[64];
 static int layer_count, layers_read;
@@ -237,6 +284,7 @@ long long rec_line(long long level, const char *place, const char *text, long lo
     unsigned long long now = exact_ns();
     lock_take(&record_lock);
     int repeated = level != 4 && is_repeated(place, now);
+    times_said++;
     said_line *last = said_count ? &said_lines[(said_count - 1) % LINES] : NULL;
     if (last && strcmp(last->place, place) == 0 && strcmp(last->text, text) == 0) last->times++;
     else {
@@ -442,6 +490,76 @@ static const char *record_text(void) {
     free(last);
     free(many);
     return p.all;
+}
+
+/* A line for each measure of one picture, in the order they began: how many it lies in, when it began and how long it took in
+   milliseconds, and its name. Nothing when the picture has been written over. Only the core that shows the pictures. */
+const char *rec_picture(long long number) {
+    static pile p;
+    p.count = 0;
+    pile_say(&p, "");
+    for (ring *r = rings; r; r = r->next) {
+        unsigned long long begin = ring_begin(r), end = r->count, from;
+        while (end > begin && !(r->all[(end - 1) % RING].kind == HAPPENED_PICTURE && r->all[(end - 1) % RING].value <= (double)number)) end--;
+        if (end == begin || r->all[(end - 1) % RING].value != (double)number) continue;
+        for (from = end - 1; from > begin && r->all[(from - 1) % RING].kind != HAPPENED_PICTURE;) from--;
+        /* The first picture that is recorded began before it was. */
+        if (from == begin && begin) break;
+        unsigned long long began = r->all[from % RING].at;
+        if (from > begin) began = r->all[(from - 1) % RING].at;
+        int deep = 0;
+        for (unsigned long long i = from; i < end; i++) {
+            const happened it = r->all[i % RING];
+            if (it.kind == HAPPENED_OUT && deep) deep--;
+            if (it.kind != HAPPENED_IN) continue;
+            int open = 1;
+            unsigned long long over = i + 1;
+            for (; over < end; over++) {
+                if (r->all[over % RING].kind == HAPPENED_IN) open++;
+                else if (r->all[over % RING].kind == HAPPENED_OUT && !--open) break;
+            }
+            pile_number(&p, deep++, 0, 0);
+            pile_say(&p, "\t");
+            pile_number(&p, (double)(it.at - began) / 1e6, 4, 0);
+            pile_say(&p, "\t");
+            pile_number(&p, (double)(r->all[(over < end ? over : end - 1) % RING].at - it.at) / 1e6, 4, 0);
+            pile_say(&p, "\t");
+            pile_say(&p, record_names[it.name]);
+            pile_say(&p, "\n");
+        }
+        break;
+    }
+    return text_answer(p.all);
+}
+
+/* How many times anything was said, so that whoever shows the lines knows when there are more. */
+long long rec_said_count(void) { return times_said; }
+/* The last lines, as many as `most`: level, layer, times, place and text with a tab between. */
+const char *rec_said(long long most) {
+    static pile p;
+    p.count = 0;
+    pile_say(&p, "");
+    lock_take(&record_lock);
+    if (most > LINES) most = LINES;
+    for (long long i = said_count > most ? said_count - most : 0; i < said_count; i++) {
+        const said_line *it = &said_lines[i % LINES];
+        char layer[32], line[96];
+        layer_of(it->place, layer, sizeof layer);
+        snprintf(line, sizeof line, "%s\t%s\t%d\t", level_words[it->level], layer, it->times);
+        pile_say(&p, line);
+        pile_say(&p, it->place);
+        pile_say(&p, "\t");
+        size_t from = p.count;
+        pile_say(&p, it->text);
+        for (; from < p.count; from++) if (p.all[from] == '\n' || p.all[from] == '\t') p.all[from] = ' ';
+        if (it->has_where) {
+            snprintf(line, sizeof line, " at %.4g, %.4g, %.4g", it->where[0], it->where[1], it->where[2]);
+            pile_say(&p, line);
+        }
+        pile_say(&p, "\n");
+    }
+    lock_give(&record_lock);
+    return text_answer(p.all);
 }
 
 /* ---- As a file that ui.perfetto.dev opens: protobuf, Trace of perfetto_trace.proto ---- */

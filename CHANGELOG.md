@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The games are played before anybody else plays them** - `tools/play_test.sh` presses this and that for minutes in each,
+  as on a telephone and as on a computer, and tells the picture, the place and what was pressed when one stops. Each night
+  `hunt.yml` plays longer and another way, and feeds the compiler 20,000 damaged programs.
+- **A program that only grows says so** - under `orbit run`, when it has held more every ten seconds for four minutes, in the
+  program or on the graphics card.
+- **The program's own work is counted** - `tools/speed_test.sh` counts instructions and not time, so that an editor that costs
+  twice as much is a red gate on every computer.
+- **Programs with text on the screen do 5 to 17 % less work a picture** - what fonts remember lay where others held it, and
+  then the compiler could lend nothing anywhere in the program.
 - **The game goes on when the code changes** - under `orbit run` the scene was stood in the game again each time, so whoever
   walked about was back at the start. Now it is only done when `stand` or the scene has become another. What can be undone,
   the open editor and what is chosen in it are there after a change too, and in the templates one stays where one is.
@@ -24,6 +33,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   them, `1_000_000` is a number, and `edit a, b = pair` takes a pair apart in names that change.
 - **`sorted(xs)`, `sort_by`, `max_by` and `min_by` take a list of anything**, and `remove_at` and `insert_at` are in `list`.
   `read_line()` in `os` answers the next line somebody writes.
+- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, the stars of Orion that are lit as
+  things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
+  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
+  there while the program is fetched, for every program with a window.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
@@ -68,6 +81,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
+- **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
+  time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
+  over the program, which writes nothing itself. What is handed over never has it.
 - **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
   handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
   cannot be written to say more plainly what to do.
@@ -672,6 +688,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   wasm in place. A construct wasm cannot lower says "native only".
 - **A library reference page** (`docs/reference.html`), generated from `orbs/`
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
+- **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
+  and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
+  same with `ORION_COVERS=<file>` when it is built and run.
 
 ### Changed
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
@@ -762,6 +781,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
 - A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
   a key now, by what is in it.
 - What is not a number was written `-nan` on some machines. It is `nan` everywhere.
@@ -955,6 +975,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   closure's merge block.
 - The LSP ate the first two characters of every diagnostic after the message
   separator narrowed.
+- **`-x as T` is the minus of x made a T** - `-2147483648 as i32` came out positive, and `-1 as u8` was still -1; it is 255 now.
+  `-(x as T)` takes the minus afterwards.
+- **`app` keeps what is sent whole** - what came after a blank line in the body of a request was lost.
+- **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
+- `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
+- A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide

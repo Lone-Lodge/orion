@@ -1,0 +1,69 @@
+# One program that serves and one that asks it: the orbs `app` and `http` against each other.
+#
+#   tools/serve_test.sh
+use app
+use assert
+use http (fetch, fetch_with, post, post_with, success)
+use net (local_port)
+use os
+
+PORT = "port.txt"
+
+define said(req: request) -> response: text_response("{req.method} {req.query} {req.body}")
+define hall(_r: request) -> response: page("<p>hall</p>")
+
+define serve_all() -> number:
+    server = serve(0)
+    _ = write_file(PORT, "{local_port(server)}")
+    app_bar()
+    slot_set("app:headless", "0")
+    run_until_interrupted(server, [on_get("/said", said), on_post("/said", said), on_get("/hall", hall), on_get("/api/window", window_api)], "site")
+    0
+
+# Never waits long: the other program is on this machine.
+define port_told() -> text:
+    loop i in 0 until 200:
+        if file_exists(PORT) and read_file(PORT) is not "": return read_file(PORT)
+        sleep_ms(50)
+    ""
+
+define main() -> number:
+    if length(arguments) > 1: return serve_all()
+    server = start_command(program_path(), ["serve"])
+    at = "http://127.0.0.1:{port_told()}"
+    asked = fetch("{at}/said?a=1")
+    require success(asked) and asked.body is "GET a=1 "
+    require post("{at}/said", "text/plain", "hej").body is "POST  hej"
+    # A blank line in what is sent is a part of it.
+    require post("{at}/said", "text/plain", "one\r\n\r\ntwo").body is "POST  one\r\n\r\ntwo"
+    require post_with("{at}/said", "text/plain", "x", ["X-Name: a \"b\""]).body is "POST  x"
+    long = repeat("å", 100000)
+    require post("{at}/said", "text/plain", long).body is "POST  {long}"
+    # Every page gets the bar, also one that is only a file.
+    require contains(fetch("{at}/hall").body, "<p>hall</p><script src=\"/orb/bar.js\">")
+    home = fetch("{at}/")
+    require starts_with(home.body, "<h1>home</h1>") and contains(home.body, "/orb/bar.js")
+    require contains(fetch("{at}/orb/bar.js").body, "/api/window")
+    require fetch("{at}/a%20b.css").body is "body \{ color: red \}\n"
+    require fetch("{at}/nothing").status is 404
+    require fetch("{at}/%2e%2e/serve.or").status is 404
+    # The same again, when it has not changed.
+    tag = etag_of("{at}/a%20b.css")
+    require tag is not "" and fetch_with("{at}/a%20b.css", ["If-None-Match: {tag}"]).status is 304
+    # Nobody has a window of that name.
+    loop what in ["top", "frameless", "opacity", "through", "moveto", "dragstart", "dragto", "min", "hide", "show", "tool", "max", "close", "ghost", "nonsense"]:
+        require fetch("{at}/api/window?do={what}&title=no-such-window-here&v=1&t=1").body is "\{\"ok\":false\}"
+    require fetch("{at}/api/window?do=state&title=no-such-window-here").body is "\{\"through\":false\}"
+    require fetch("http://127.0.0.1:1/").status is 0
+    # The page says goodbye, and the program ends by itself.
+    require post("{at}/api/bye", "text/plain", "").body is "\{\"bye\":true\}"
+    require finished_within(server, 20000)
+    require command_result(server) is 0
+    print_line("serve: ok")
+    0
+
+define etag_of(url: text) -> text:
+    head = capture_stdout("curl", ["-sI", "-X", "GET", url])
+    loop l in lines(head):
+        if starts_with(l, "ETag: "): return trim(replace(l, "ETag: ", ""))
+    ""

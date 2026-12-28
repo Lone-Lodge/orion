@@ -1,5 +1,6 @@
 // node page.js meet.wasm orion_host.js ws://127.0.0.1:4200 5: plays as a web page does for
-// so many seconds, and prints what it came to. tools/wire_test.sh runs it.
+// so many seconds, and then on until there is a step to lay beside the host's, and prints
+// what it came to. tools/wire_test.sh runs it.
 const fs = require('fs'), path = require('path');
 const [, , wasm, hostFile, address, seconds] = process.argv;
 const { orionHost } = require(path.resolve(hostFile));
@@ -11,12 +12,14 @@ WebAssembly.instantiate(fs.readFileSync(wasm), { env: host.env }).then(({ instan
   page.join_page();
   const begun = performance.now();
   let last = begun;
-  const turns = setInterval(() => {
+  const said = () => {
+    const at = Number(page.said()), bytes = new Uint8Array(instance.exports.memory.buffer);
+    return new TextDecoder().decode(bytes.subarray(at, bytes.indexOf(0, at)));
+  };
+  setInterval(() => {
     const now = performance.now();
-    if (now - begun > seconds * 1000) {
-      clearInterval(turns);
-      const at = Number(page.said()), bytes = new Uint8Array(instance.exports.memory.buffer);
-      console.log(new TextDecoder().decode(bytes.subarray(at, bytes.indexOf(0, at))));
+    if (now - begun > 40000 || (now - begun > seconds * 1000 && /\d+:\d+/.test(said()))) {
+      console.log(said());
       process.exit(0);
     }
     const ms = Math.floor(now - last);
