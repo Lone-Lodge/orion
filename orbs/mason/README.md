@@ -35,7 +35,7 @@ Each pen has a picture of what it builds, made with the rules themselves, so a n
 is a gate, and a house on a house stands on it. What was drawn last is chosen, with small white arrows where it can be pulled, and
 with `Pull` anything is taken by any place on it. A window or a lamp is seen in its place before the press, and a house as the beams
 that `frames` in `Masonry` gives; R turns it. What the hand does is heard, and each piece
-that is laid, as `sounds` in `Masonry` says; `engine` calls `hear_masonry`. `Another` is the
+that is laid, as `sounds` in `Masonry` says, and `beside` puts a ring by what belongs to a place, as the goods by a door; `engine` calls `hear_masonry`. `Another` is the
 same line with other chance in it. One pull is one change to undo.
 
 | | |
