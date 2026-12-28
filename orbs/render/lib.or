@@ -4,7 +4,7 @@
 #   new_render  draw_scene  view  move_picture
 #   Model  model  fine_model  Copy  copy  Copies  copies  ball_round  named  with_numbers  coarser  near_and_far  in_steps  leafy  Material  matte  grass
 #   Mixed  mixed  mixed_over  as_kind  first_face  own_paint
-#   Eye  eye_at  eye_round  look_through  eye_in_use  sharpen_at  at_hour  hour_in_use  hour_of  hour_seen  way_to  Daylight  day  Lamp  stands_still
+#   Eye  eye_at  eye_round  look_through  eye_in_use  sharpen_at  tone_with  picture_drawn  at_hour  hour_in_use  hour_of  hour_seen  way_to  Daylight  day  Lamp  stands_still
 #   for a look of your own: own_look  stand_whole  stand_cut  Cutout  own_form  own_depth  Surface  Air  Skin  lit  lit_with  mirrored
 #   with_marks  Worn  just  TopLayer  laid_on  lit_worn  lit_but_sun  lit_skin  skin_by_day  lamp_gets_to  sun_into  skin_look  behind_at  seen_through  sun_at  finished  sky  noise  noise_slope  uneven
 #   Heavens  on_sky  way_on_sky  whole_sky
@@ -345,13 +345,37 @@ public define eye_in_use(eye: Eye) -> Eye:
 
 # What is in this place of the picture is what is sharp, whatever that is and however far away: 0 to 1 from the left and
 # from the top. How soft the rest is `Eye.blur` says. With `none` it is again what lies `Eye.sharp_at` metres off.
+# On its way from another place, `part` of it from 0 to 1, what is sharp is as far off as that part of the way: as when
+# somebody turns the ring of a lens.
 # no example: changes what every picture is - proven by test_a_tool_sees_with_an_eye_of_its_own
-public define sharpen_at(spot: maybe Vec2): slot_set("render:sharp_spot", spot)
+public define sharpen_at(spot: maybe Vec2, was: Vec2 = vec2(0.5, 0.5), part: f32 = 1):
+    slot_set("render:sharp_spot", spot)
+    slot_set("render:sharp_way", vec3(was.x, was.y, clamp(part, 0, 1)))
 
 define sharp_spot() -> maybe Vec2:
     if not slot_has("render:sharp_spot"): return none
     spot: maybe Vec2 = slot_get("render:sharp_spot")
     spot
+
+# Where the sharpness comes from, and how much of the way it has gone.
+define sharp_way() -> Vec3: slot_get("render:sharp_way", vec3(0.5, 0.5, 1))
+
+# For a tool that shows a game in other colours: they lie over those the game has itself, until it is `none`.
+# no example: changes what every picture is - proven by test_a_tool_sees_with_an_eye_of_its_own
+public define tone_with(mood: maybe Mood): slot_set("render:own_mood", mood)
+
+define own_mood() -> maybe Mood:
+    if not slot_has("render:own_mood"): return none
+    mood: maybe Mood = slot_get("render:own_mood")
+    mood
+
+# The last picture that `draw_scene` made for the screen, as it is seen there and without what was drawn over it, for a tool
+# that paints on it: `none` before there is one. It is good for what is drawn before the next `draw_scene`.
+public define picture_drawn() -> maybe Given:
+    example picture_drawn() is none
+    if not slot_has("render:drawn"): return none
+    made: maybe Given = slot_get("render:drawn")
+    made
 
 # For a tool that shows a game at another time of the day: from here on `day`, and what asks `hour_in_use`, has this hour,
 # whatever the game says, until it is `none`.
@@ -2910,12 +2934,21 @@ define spread_glow(f: Flat, smaller: Picture) -> Vec4:
 # --- What is not sharp ---
 
 # With `by_spot` it is what is seen in `spot` that is sharp, and not what is `sharp_at` metres off.
-type Lens: sharp_at: f32, blur: f32, spot: Vec2, by_spot: f32
+# `was` is where the sharpness comes from, and `part` how much of the way it has gone.
+type Lens: sharp_at: f32, blur: f32, spot: Vec2, by_spot: f32, was: Vec2, part: f32
 
 define lens_for(eye: Eye, spot: maybe Vec2) -> Lens:
     choose spot:
-        some(p) then Lens{sharp_at: 1, blur: eye.blur, spot: vec2(clamp(p.x, 0, 0.9999), clamp(p.y, 0, 0.9999)), by_spot: 1}
-        none then Lens{sharp_at: eye.sharp_at, blur: eye.blur, spot: vec2(0, 0), by_spot: 0}
+        some(p) then:
+            way = sharp_way()
+            Lens{sharp_at: 1, blur: eye.blur, spot: in_picture(p), by_spot: 1, was: in_picture(vec2(way.x, way.y)), part: way.z}
+        none then Lens{sharp_at: eye.sharp_at, blur: eye.blur, spot: vec2(0, 0), by_spot: 0, was: vec2(0, 0), part: 1}
+
+define in_picture(p: Vec2) -> Vec2: vec2(clamp(p.x, 0, 0.9999), clamp(p.y, 0, 0.9999))
+
+# How far off a lens is sharp that is on its way: near things take as much of the ring as all that is far.
+define on_the_way(from: f32, to: f32, part: f32) -> f32:
+    1 / max(0.00001, (1 - part) / max(from, 0.1) + part / max(to, 0.1))
 
 # How large a point at `away` metres becomes, as a part of how high the picture is.
 define spread_at(away: f32, lens: Lens) -> f32:
@@ -2924,7 +2957,7 @@ define spread_at(away: f32, lens: Lens) -> f32:
 # Every pixel becomes a disc, here seen from the other side: which discs reach this one?
 # How much of the answer to use is in its `w`. After a method by Dennis Gustafsson.
 define see_soft(f: Flat, air: Air, depths: Picture, sharp: Picture, asked: Lens) -> Vec4:
-    lens = if asked.by_spot > 0.5 then Lens{..asked, sharp_at: away_at(depths, asked.spot, air)} else asked
+    lens = if asked.by_spot > 0.5 then Lens{..asked, sharp_at: on_the_way(away_at(depths, asked.was, air), away_at(depths, asked.spot, air), asked.part)} else asked
     away = away_at(depths, f.on, air)
     own = spread_at(away, lens) * sharp.height
     most = lens.blur * 0.022 * 1.6 * sharp.height
@@ -3879,7 +3912,7 @@ public define drawn_as(r: Render) -> text:
     "{name}, {round(pixels * 100)} %"
 
 # The eye that gets used to the light, and a mood, read what glows.
-define effort_now(r: Render) -> Effort: Effort{..r.effort, glow: r.effort.glow or r.pupil is not none or r.mood is not none}
+define effort_now(r: Render) -> Effort: Effort{..r.effort, glow: r.effort.glow or r.pupil is not none or r.mood is not none or own_mood() is not none}
 
 define less_than(e: Effort) -> Effort: Effort{..(if e.bounce > 0 then middle() else simple()), eases: e.eases}
 
@@ -4941,10 +4974,12 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
         sum = gathered(edit r, v, lent, steady, solids.width > 1)
         draw_on_screen()
         draw(r.last, 3, 1, [sum, one(Last{soften: 0})])
+        slot_set("render:drawn", some(sum))
     else:
         r.holds = false
         draw_on_screen()
         draw(r.last, 3, 1, [here.colours, one(Last{soften: if r.width < v.width * 1.9 and not r.smooth then 1 else 0})])
+        slot_set("render:drawn", some(here.colours))
     if gathers(r, v): remember(edit r, all)
     r.before = [air]
 
@@ -4962,9 +4997,19 @@ define room_for_solids(edit r: Render) -> Given:
 
 # What `develop` is told, with `shown` below 0 when there is nothing to tell.
 define mood_shown(r: Render) -> Mood:
-    choose r.mood:
-        some(m) then m
-        none then if r.pupil is none then Mood{..new_mood(), shown: 0 - 1} else new_mood()
+    choose own_mood():
+        some(over) then:
+            choose r.mood:
+                some(m) then mood_over(m, over)
+                none then over
+        none then:
+            choose r.mood:
+                some(m) then m
+                none then if r.pupil is none then Mood{..new_mood(), shown: 0 - 1} else new_mood()
+
+# One mood on top of another.
+define mood_over(m: Mood, over: Mood) -> Mood:
+    Mood{darks: times(m.darks, over.darks), lights: times(m.lights, over.lights), colourful: m.colourful * over.colourful, contrast: m.contrast * over.contrast, shown: m.shown * over.shown}
 
 # Lets the eye get used to the light in this picture, and answers how much it is by now.
 define get_used(edit r: Render, v: View, air: Given, smallest: Given) -> Given:
