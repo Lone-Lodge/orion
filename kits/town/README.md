@@ -60,6 +60,7 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
 - Windows side by side become one wide window, one by the floor is a door, and a door high up gets a balcony. In a wall they
   are arched openings and gates. A house with a chimney by hand has none of its own.
 - A dormer stands in the slope as near to where it was put as there is room for, with its own roof below the ridge.
+  A window put on a roof is one.
 - **A house is shaped by pulling.** `town_handles(lines, id, ground)` are what `handwork` shows: `"roof"` is how high it is for
   each metre of width (0.6, and flat it is a terrace), `"hip"` how far the ridge is drawn in from the ends, `"jut"` how far the
   storeys above the lowest stand out on their braces. In code: `shaped(line, "jut", 0.6)`.
