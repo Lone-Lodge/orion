@@ -1,7 +1,7 @@
 # mannequin - the figure that everybody in a game can be: a body with panels, joints that
 # bend, and a mask for a face. It takes the poses of `motion`, wherever they come from.
 #
-#   Manne  ask_body  embla_body  bjorn_body  manne_build
+#   Manne  orion_body  ask_body  embla_body  bjorn_body  manne_build
 #   MannePart  Stand  manne_stand  manne_bones  manne_bone_count
 #   Mannes  mannes_on_card  drawn_mannes  dressed_crowd  crowd_stands
 #
@@ -14,6 +14,7 @@
 use gpu
 use math
 use motion
+use png
 use render
 use shape (Corner, Face, Mesh)
 use world
@@ -29,9 +30,11 @@ public type MannePull: bones: u32, much: u32
 
 # A body, `fine` first and coarser after. In a corner `on.x` is what it is made of: 0 suit,
 # 1 shell, 2 band, 3 star, 4 metal, 5 rubber, 6 darker shell, 7 glass, 8 the red star, and `on.y` how much
-# light gets to it, 0 to 1.
-public type MannePelt: mesh: Mesh, pulls: list of MannePull
-public type Manne: build: Build, throat: Vec3, parts: list of MannePart, pelts: list of MannePelt
+# light gets to it, 0 to 1. A body with a `sheet` has all that in a picture, and `on` is where in it: red and
+# green are how the surface leans, blue what it is, 0 shell, 1/2 dark, 1 star, and alpha how much light gets to it. `sides`
+# are then which way the picture goes to the right at each corner, in ten bits for each of x, y and z.
+public type MannePelt: mesh: Mesh, pulls: list of MannePull, sides: list of u32
+public type Manne: build: Build, throat: Vec3, parts: list of MannePart, pelts: list of MannePelt, sheet: maybe Image
 
 # 0 hips, 1 waist, 2 chest, 3 neck, 4 head, and then for the left side and the right:
 # shoulder, upper arm, elbow, forearm, wrist, hand, fingers, their ends, hip, thigh, knee, shin, foot, toes.
@@ -51,7 +54,9 @@ define signed_at(s: text, at: number) -> number:
 # A body out of the bytes of a `.manne`.
 # no example: needs a file - proven by test_a_body_is_whole
 public define read_manne(s: text) -> Manne:
-    require part(s, 0, 8) is "MANNE001"
+    kind = part(s, 0, 8)
+    require kind is "MANNE001" or kind is "MANNE002"
+    pictured = kind is "MANNE002"
     many = int_at(s, 8)
     edit n: list of f32 = []
     loop i in 0 until many: n = append(n, int_at(s, 20 + i * 4) / 1000000)
@@ -69,33 +74,48 @@ public define read_manne(s: text) -> Manne:
     loop _k in 0 until int_at(s, 16):
         corners = int_at(s, at)
         faces = int_at(s, at + 4)
-        pelts = append(pelts, pelt_at(s, at + 8, corners, faces))
-        at += 8 + corners * 19 + faces * 6
-    Manne{build: b, throat: three(24), parts: parts, pelts: pelts}
+        pelts = append(pelts, pelt_at(s, at + 8, corners, faces, pictured))
+        at += 8 + corners * (if pictured then 24 else 19) + faces * 6
+    Manne{build: b, throat: three(24), parts: parts, pelts: pelts, sheet: none}
 
-define pelt_at(s: text, first: number, corners: number, faces: number) -> MannePelt:
+define pelt_at(s: text, first: number, corners: number, faces: number, pictured: truth) -> MannePelt:
     edit c: list of Corner = []
     edit p: list of MannePull = []
+    edit sides: list of u32 = []
     edit f: list of Face = []
     facing = first + corners * 6
-    made = facing + corners * 3
-    bones = made + corners * 2
+    side = facing + corners * 3
+    made = if pictured then side + corners * 3 else side
+    bones = made + corners * (if pictured then 4 else 2)
     much = bones + corners * 4
     step = 2.2 / 65535
     loop i in 0 until corners:
         at = first + i * 6
         n = facing + i * 3
+        on = if pictured then vec2(small_at(s, made + i * 4) / 65535, small_at(s, made + i * 4 + 2) / 65535) else vec2(byte_at(s, made + i * 2 + 1) + 0, byte_at(s, made + i * 2) / 255)
         c = append(c, Corner{
             at: vec3(small_at(s, at) * step - 1, small_at(s, at + 2) * step - 0.1, small_at(s, at + 4) * step - 1),
-            facing: norm(vec3(signed_at(s, n), signed_at(s, n + 1), signed_at(s, n + 2))), on: vec2(byte_at(s, made + i * 2 + 1) + 0, byte_at(s, made + i * 2) / 255)})
+            facing: norm(vec3(signed_at(s, n), signed_at(s, n + 1), signed_at(s, n + 2))), on: on})
+        if pictured: sides = append(sides, tens(signed_at(s, side + i * 3)) | tens(signed_at(s, side + i * 3 + 1)) << 10 | tens(signed_at(s, side + i * 3 + 2)) << 20)
         p = append(p, MannePull{bones: whole_at(s, bones + i * 4), much: whole_at(s, much + i * 4)})
     corner_of = much + corners * 4
     loop i in 0 until faces:
         at = corner_of + i * 6
         f = append(f, Face{a: small_at(s, at) as i32, b: small_at(s, at + 2) as i32, c: small_at(s, at + 4) as i32})
-    MannePelt{mesh: Mesh{corners: c, faces: f}, pulls: p}
+    MannePelt{mesh: Mesh{corners: c, faces: f}, pulls: p, sides: sides}
+
+# -127 to 127 in ten bits.
+define tens(x: number) -> number: to_whole((x / 127 * 0.5 + 0.5) * 1023 + 0.5)
 
 define whole_at(s: text, at: number) -> u32: (byte_at(s, at) + byte_at(s, at + 1) * 256 + byte_at(s, at + 2) * 65536 + byte_at(s, at + 3) * 16777216) as u32
+
+# Orion's own: a light shell, dark joints and a star at the side of the head.
+# no example: a whole body - proven by test_a_body_is_whole
+public define orion_body() -> Manne:
+    sheet = choose read_png(embed "orion.png"):
+        ok(image) then some(image)
+        error(_why) then none
+    Manne{..read_manne(embed "orion.manne"), sheet: sheet}
 
 # Three to choose from: Ask and Embla, the first two people in the old tales, and a bear of a man.
 # no example: a whole body - proven by test_a_body_is_whole
@@ -249,10 +269,11 @@ define made_longer(m: Manne, k: number, next: number, long: f32) -> f32: long / 
 # --- On the card ---
 
 # A body on the graphics card. Make it once for each kind.
-public type Mannes: manne: Manne, pelts: list of Model, pulls: list of Given, look: Look, whole_until: f32, plain_from: f32
+public type Mannes: manne: Manne, pelts: list of Model, more: list of table of Given, look: Look, whole_until: f32, plain_from: f32
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define mannes_on_card(m: Manne) -> Mannes: mannes_with(m, own_form(shader_of(stand_manne), shader_of(paint_manne), moves: ["bones"]))
+public define mannes_on_card(m: Manne) -> Mannes:
+    if m.sheet is none then mannes_with(m, own_form(shader_of(stand_manne), shader_of(paint_manne), moves: ["bones"])) else mannes_with(m, own_form(shader_of(stand_pictured), shader_of(paint_pictured), moves: ["bones"]))
 
 # The same with a look of your own: `own_form(shader_of(stand_manne), shader_of(yours), moves: ["bones"])`. In `turned` of the
 # `Surface` are `suit` and `band` of its `Stand` as `packed` made them, for `unpacked`.
@@ -260,8 +281,46 @@ public define mannes_on_card(m: Manne) -> Mannes: mannes_with(m, own_form(shader
 public define mannes_with(m: Manne, look: Look) -> Mannes:
     # As far as an arm reaches, from the hips.
     pelts = loop p in m.pelts: collect Model{..model(p.mesh), reach: 1.35}
-    pulls = loop p in m.pelts: collect keep_data(p.pulls)
-    Mannes{manne: m, pelts: pelts, pulls: pulls, look: look, whole_until: 5, plain_from: 22}
+    laid: maybe Given = choose m.sheet:
+        none then none
+        some(i) then
+            whole = with_smaller(i)
+            some(picture(whole.width, whole.height, whole.pixels))
+    more = loop p in m.pelts: collect lent_with(p, laid)
+    Mannes{manne: m, pelts: pelts, more: more, look: look, whole_until: if m.sheet is none then 5 else 9, plain_from: if m.sheet is none then 22 else 30}
+
+# A square picture with all its smaller versions in a row under it, each half as large as the one before: what is
+# finer than a pixel of the screen is read from those, or thin lines would flicker far away.
+define with_smaller(i: Image) -> Image:
+    n = i.width
+    require n is i.height and n >= 2
+    edit all = i.pixels
+    loop _k in 0 until n * (n // 2): all = append(all, 0)
+    edit from = 0
+    edit size = n
+    loop while size > 1:
+        half = size // 2
+        to = if size is n then n * n else from + size
+        loop y in 0 until half:
+            loop x in 0 until half:
+                at = from + y * 2 * n + x * 2
+                all[to + y * n + x] = middle_of(all[at], all[at + 1], all[at + n], all[at + n + 1])
+        from = to
+        size = half
+    Image{width: n, height: n + n // 2, pixels: all}
+
+# The middle of four pixels, each number by itself: two at a time in one sum.
+define middle_of(a: u32, b: u32, c: u32, d: u32) -> u32:
+    low = 16711935
+    even: number = ((a & low) + (b & low) + (c & low) + (d & low) + 131074) // 4 & low
+    odd: number = ((a >> 8 & low) + (b >> 8 & low) + (c >> 8 & low) + (d >> 8 & low) + 131074) // 4 & low
+    (even | odd << 8) as u32
+
+# What the card is lent beside the corners.
+define lent_with(p: MannePelt, laid: maybe Given) -> table of Given:
+    choose laid:
+        none then {"pulls": keep_data(p.pulls)}
+        some(sheet) then {"pulls": keep_data(p.pulls), "sides": keep_data(p.sides), "laid": sheet}
 
 # Three colours, 0 to 1, in one number that a card keeps whole.
 define packed(c: Vec3) -> f32:
@@ -281,8 +340,10 @@ public define drawn_mannes(it: Mannes, all: list of Stand) -> list of Copies:
     here = data(items)
     wraps = Material{rough: 0.4, metal: 0, glow: 0, grain: 0, fine: 1}
     loop k in 0 until 3:
+        edit more = it.more[k]
+        more["bones"] = held
         collect Copies{
-            ..copies(it.pelts[k], here, wraps), look: some(it.look), more: {"pulls": it.pulls[k], "bones": held},
+            ..copies(it.pelts[k], here, wraps), look: some(it.look), more: more,
             from: if k is 0 then 0 else if k is 1 then it.whole_until else it.plain_from, until: if k is 0 then it.whole_until else if k is 1 then it.plain_from else 100000}
 
 # Everybody on two legs in a `Crowd`, in their own colours. `all` is what `skeletons` answered, and
@@ -305,18 +366,14 @@ public define crowd_stands(crowd: Crowd, world: World, all: Skeletons, eyes: may
             out = append(out, Stand{..manne_stand(f.build, all.poses[i], f.paint), grip: clamp(fast * 1.1 - 0.25, 0.05, 0.8), head: seen, place: i})
     out
 
-# Where a corner is when the bones have moved it, and what is there.
-# no example: runs on the card - proven by tools/screen_test.sh
-public define stand_manne(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, pulls: list of MannePull, bones: list of Pull) -> Surface:
-    face = faces[corner // 3]
-    which = corner % 3
-    n = if which is 0 then face.a else if which is 1 then face.b else face.c
-    c = corners[n]
-    pull = pulls[n]
-    it = items[item]
-    first = to_whole(it.turned.x + 0.5) * 33
+# Where a corner is when the bones have moved it, which way it faces, and which way what was `side` goes. `above` is how much
+# of it goes with the neck and the head.
+type Bent: place: Vec3, facing: Vec3, side: Vec3, above: f32
+
+define bent_by(c: Corner, side: Vec3, pull: MannePull, first: number, bones: list of Pull) -> Bent:
     edit place = vec3(0, 0, 0)
     edit facing = vec3(0, 0, 0)
+    edit along = vec3(0, 0, 0)
     edit who: u32 = pull.bones
     edit much: u32 = pull.much
     edit above: f32 = 0
@@ -327,14 +384,43 @@ public define stand_manne(corner: number, item: number, corners: list of Corner,
             made = add(scale(c.at, b.wide), scale(b.along, b.more * dot(b.along, c.at)))
             place = add(place, scale(add(b.at, turn(b.turned, made)), share))
             facing = add(facing, scale(turn(b.turned, c.facing), share))
+            along = add(along, scale(turn(b.turned, side), share))
             if to_whole(who & 255) is 3 or to_whole(who & 255) is 4: above += share
         who = who >> 8
         much = much >> 8
-    # Without a head, what is mostly neck closes the collar.
-    if it.turned.w < 0 and above > 0.25: place = bones[first + 3].at
+    Bent{place: place, facing: facing, side: along, above: above}
+
+define corner_in(face: Face, which: number) -> u32: if which is 0 then face.a else if which is 1 then face.b else face.c
+
+# The corner on the card, and what is there.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define stand_manne(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, pulls: list of MannePull, bones: list of Pull) -> Surface:
+    n = corner_in(faces[corner // 3], corner % 3)
+    c = corners[n]
+    it = items[item]
+    first = to_whole(it.turned.x + 0.5) * 33
+    b = bent_by(c, vec3(0, 0, 0), pulls[n], first, bones)
+    laid_at(c, it, b, shut(b, it, first, bones), air)
+
+# Without a head, what is mostly neck closes the collar.
+define shut(b: Bent, it: Copy, first: number, bones: list of Pull) -> Vec3: if it.turned.w < 0 and b.above > 0.25 then bones[first + 3].at else b.place
+
+define laid_at(c: Corner, it: Copy, b: Bent, place: Vec3, air: Air) -> Surface:
     seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     paint = vec3(pow(it.paint.x, 2.2), pow(it.paint.y, 2.2), pow(it.paint.z, 2.2))
-    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: norm(facing), paint: paint, on: c.on, own: c.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: it.turned}
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: norm(b.facing), paint: paint, on: c.on, own: c.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: it.turned}
+
+# The same for a body with a `sheet`: `turned` is which way the picture goes to the right, and `own` the suit, the band and how
+# bright the star is.
+define stand_pictured(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, pulls: list of MannePull, sides: list of u32, bones: list of Pull) -> Surface:
+    n = corner_in(faces[corner // 3], corner % 3)
+    c = corners[n]
+    it = items[item]
+    first = to_whole(it.turned.x + 0.5) * 33
+    s = sides[n]
+    side = vec3(to_whole(s & 1023) / 511.5 - 1, to_whole(s >> 10 & 1023) / 511.5 - 1, to_whole(s >> 20 & 1023) / 511.5 - 1)
+    b = bent_by(c, side, pulls[n], first, bones)
+    Surface{..laid_at(c, it, b, shut(b, it, first, bones), air), turned: Quat{x: b.side.x, y: b.side.y, z: b.side.z, w: 0}, own: vec3(it.turned.y, it.turned.z, if it.turned.w < 0 then -1 - it.turned.w else it.turned.w)}
 
 # The light that a colour packed in one number throws back.
 public define unpacked(x: f32) -> Vec3:
@@ -396,6 +482,47 @@ define paint_manne(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pictur
     much = coat * (0.04 + 0.96 * pow(1 - straight, 5)) * free * free
     finished(add(scale(look, 1 - much), scale(sky(way, air), much)), s.place, air)
 
+# A shell of matt lacquer with dark joints, out of its picture.
+define paint_pictured(s: Surface, air: Air, laid: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    aside = vec2(change_across(s.on.x), change_across(s.on.y))
+    down = vec2(change_down(s.on.x), change_down(s.on.y))
+    seen = laid_at_size(laid, s.on, laid.width * sqrt(max(dot2(aside, aside), dot2(down, down))))
+    n = norm(s.facing)
+    across = norm(sub(vec3(s.turned.x, s.turned.y, s.turned.z), scale(n, dot(n, vec3(s.turned.x, s.turned.y, s.turned.z)))))
+    # 128 is flat, in eight bits.
+    x = seen.x * 2 - 1.00392
+    y = seen.y * 2 - 1.00392
+    leans = norm(add(add(scale(across, x), scale(cross(n, across), y)), scale(n, sqrt(max(1 - x * x - y * y, 0.01)))))
+    dark = clamp(seen.z * 2, 0, 1)
+    star = clamp(seen.z * 2 - 1, 0, 1)
+    free = 0.35 + 0.65 * seen.w
+    colour = mix(mix(scale(s.paint, 0.8), scale(unpacked(s.own.x), 0.6), dark), unpacked(s.own.y), star)
+    k = Skin{colour: scale(colour, free), facing: leans, rough: mix1(0.46, 0.55, dark), metal: 0, glow: star * 3 * s.own.z}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
+# What lies at `on` in a picture `with_smaller`, where a pixel of the screen covers `wide` of its pixels.
+define laid_at_size(laid: Picture, on: Vec2, wide: f32) -> Vec4:
+    edit size: f32 = laid.width
+    edit left: f32 = 0
+    edit top: f32 = 0
+    edit covers = max(wide, 1)
+    loop while covers > 2 and size > 4:
+        left = if top is 0 then 0 else left + size
+        top = laid.width
+        size = size / 2
+        covers = covers / 2
+    fine = in_version(laid, on, left, top, size)
+    if covers <= 1: return fine
+    next = in_version(laid, on, if top is 0 then 0 else left + size, laid.width, size / 2)
+    mix4(fine, next, covers - 1)
+
+define in_version(laid: Picture, on: Vec2, left: f32, top: f32, size: f32) -> Vec4:
+    colour_at(laid, (left + clamp(on.x * size, 0.5, size - 0.5)) / laid.width, (top + clamp(on.y * size, 0.5, size - 0.5)) / laid.height)
+
+define mix4(a: Vec4, b: Vec4, much: f32) -> Vec4: add4(scale4(a, 1 - much), scale4(b, much))
+
+define mix1(a: f32, b: f32, much: f32) -> f32: a + (b - a) * much
+
 # The sky and the ground as a rough mirror sees them.
 define soft_sky(way: Vec3, rough: f32, air: Air) -> Vec3:
     wide = 0.05 + rough * 1.1
@@ -406,7 +533,7 @@ define soft_sky(way: Vec3, rough: f32, air: Air) -> Vec3:
 # ----- Tests (`orbit test` runs these) -----
 
 define test_a_body_is_whole():
-    loop m in [ask_body(), embla_body(), bjorn_body()]:
+    loop m in [orion_body(), ask_body(), embla_body(), bjorn_body()]:
         require length(m.parts) is manne_bone_count and length(m.pelts) is 3
         require m.build.high > 1.6 and m.build.high < 1.95
         loop p in m.pelts:
@@ -445,3 +572,8 @@ define test_it_stands_where_its_pose_says():
         require abs(low) < 0.02 * high
         require abs(top - high) < 0.03 * high
         require wide < 0.25 * high
+
+define test_a_smaller_picture_is_the_middle_of_four():
+    i = with_smaller(Image{width: 2, height: 2, pixels: [4278190080, 4278190335, 4278190335, 4278190080]})
+    require i.width is 2 and i.height is 3
+    require i.pixels[4] is 4278190208
