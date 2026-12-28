@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
   the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
+- **Land glides after the hand** - ground that is raised, dug or undone moves in every picture (`vista`) instead of taking a
+  step each time new squares are made, and the trees on it no longer cost 10 ms a time. A house that is pulled does not lay the
+  road beside it again (`terrain`).
 - **Scenes have colours in VS Code** - `.scene`, `.plant`, `.effects`, `.tune`, `.style`, `.rules`, `.icons` and `game.config`:
   things, names and fields each have their own, and in a map drawn with signs so do earth, stone and air.
 - **A change in a game is seen at once** - under `orbit run` the compiler stays, makes only the changed functions again and
@@ -822,6 +825,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   without being saved counts as it lies on disk, and a question the server does not know gets an answer instead of silence.
 - **`orbit add json` adds the library** - it answered that there is no such orb, whichever one named, and wrote the line under
   whatever section came last. `orbit run` of a file without `main` says so before it builds, and leaves no file behind.
+- **A land one walks through holds still** - each time a square or a tree came into sight, or a house got one piece more, the
+  whole ground or all houses were drawn from one raw picture, and flickered. Tufts of grass and groves far off did always.
+- Shadows far away went dark for some pictures when something that moved had come to rest.
+- A computer is drawn with fewer pixels already below 50 pictures a second, not first below 38.
 - **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
 - A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
   a key now, by what is in it.

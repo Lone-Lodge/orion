@@ -22,6 +22,7 @@ mannequin 100 mannequin: drawn
 running 100 running: drawn
 ghost 300 ghost: looked for
 flaws 100 flaws: found
+rings 100 rings: whole
 hair 100 hair: grown
 flesh 100 flesh: worked
 soft 100 soft: drawn

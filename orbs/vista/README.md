@@ -30,7 +30,8 @@ draw_scene(edit render, view, scenery(v) + houses + waters(v))
   right order. `seen_far` does it with anything of your own: a village, a beacon.
 - **The land may be many.** `land` is asked for each square, so each part of the world can
   have its own roads and houses. When they change, say so with `changed_in`; what was there
-  is shown until the new is made.
+  is shown until the new is made, and then the ground glides there, all of it at once, so that
+  a hill follows the hand that pulls it. With 200 `ms` or more in `see` it is there at once.
 
 For a map that is seen from high above, `new_vista(far, room, fine, groves)`: `fine` is how detailed
 the ground is, 2 as usual, and `groves` how far away a forest has trees that stand up out of it.
