@@ -103,5 +103,17 @@ printf '[package]\nname = "small"\n[native]\ncompiler = "gone/orion.exe"\n' > "$
 refused game "not found at \`gone/orion.exe\`" native
 refused game "not found at \`gone/orion.exe\`" build
 
+# On a Mac there is no window to give it, and it says so.
+printf '[package]\nname = "small"\n' > "$work/game/Orbit.toml"
+printf 'define main() -> number:\n    print_line("in its window")\n    0\n' > "$work/game/src/main.or"
+case "$(uname -s)" in
+    (Darwin) refused game "no GUI backend for macos" native ;;
+    (*) if [ "$(uname -s)" != Linux ] || [ -f /usr/include/X11/Xlib.h ]; then
+            does game "small.exe" native
+            [ "$("$work/game/build/small.exe")" = "in its window" ] || { echo "  FAIL orbit native: the program does not run"; bad=1; }
+            does game "in its window" dev
+        fi ;;
+esac
+
 [ "$bad" = 0 ] && { echo "orbit_test: ok ($tried asked)"; rm -rf "$work"; }
 exit $bad
