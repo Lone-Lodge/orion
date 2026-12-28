@@ -1,0 +1,77 @@
+# Examples in Safari's own WebKit on a Mac, as an iPad with iPadOS 27 has it and, without
+# waiting for the card, as iPadOS 26. A push that changes tests/apple/ask.txt runs it, on any
+# branch: Macs are few, so nobody else waits for this.
+
+name: apple
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [tests/apple/ask.txt]
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          major=$(clang -dumpversion | cut -d. -f1)
+          sudo apt-get update && sudo apt-get install -y "lld-$major"
+          echo "/usr/lib/llvm-$major/bin" >> "$GITHUB_PATH"
+      - run: bash tools/bootstrap.sh --no-tests
+      - run: |
+          root=$PWD
+          mkdir pages
+          for name in $(sed 's/#.*//' tests/apple/ask.txt); do
+            (cd "examples/$name" && "$root/dist/orbit.exe" package "$name.or" web) &
+          done
+          wait
+          for name in $(sed 's/#.*//' tests/apple/ask.txt); do cp -r "examples/$name/dist/$name-web" "pages/$name"; done
+      - uses: actions/upload-artifact@v4
+        with: { name: pages, path: pages, retention-days: 1 }
+
+  safari:
+    needs: pages
+    strategy:
+      fail-fast: false
+      matrix: { waits: ['', '1'] }
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env: { CANNOT_WAIT: '${{ matrix.waits }}' }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: pages, path: pages }
+      - run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/play" playwright@latest
+          cd "$RUNNER_TEMP/play" && npx playwright install webkit
+          echo "NODE_PATH=$RUNNER_TEMP/play/node_modules" >> "$GITHUB_ENV"
+      - run: node tests/apple/see.js 40 $(sed 's/#.*//; s|\([a-z_]\{1,\}\)|\1=pages/\1|' tests/apple/ask.txt)
+
+  # GitHub gives up after a quarter of an hour when it has no Mac to lend.
+  again:
+    needs: safari
+    if: ${{ !cancelled() && needs.safari.result == 'cancelled' }}
+    strategy:
+      fail-fast: false
+      matrix: { waits: ['', '1'] }
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env: { CANNOT_WAIT: '${{ matrix.waits }}' }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: pages, path: pages }
+      - run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/play" playwright@latest
+          cd "$RUNNER_TEMP/play" && npx playwright install webkit
+          echo "NODE_PATH=$RUNNER_TEMP/play/node_modules" >> "$GITHUB_ENV"
+      - run: node tests/apple/see.js 40 $(sed 's/#.*//; s|\([a-z_]\{1,\}\)|\1=pages/\1|' tests/apple/ask.txt)
