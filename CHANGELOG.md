@@ -39,6 +39,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
   own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
   there while the program is fetched, for every program with a window.
+  It goes on being made behind the stars also on a screen with more than 60 pictures a second.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
@@ -86,6 +87,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
   time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
   over the program, which writes nothing itself. What is handed over never has it.
+- **`orbit run --state`** - all that the program keeps from one picture to the next is under F12 too, State, to be opened like a
+  tree and changed while it goes on. It takes the compiler longer, so it is there when it is asked for.
 - **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
   handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
   cannot be written to say more plainly what to do.

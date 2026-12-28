@@ -8,7 +8,7 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page) => {
   await page.evaluate(() => {
     globalThis.pictures = 0;
     const turn = orionMeter.turn, { createRenderPipelineAsync: slow, createRenderPipeline: atOnce } = GPUDevice.prototype;
-    // The sun's shadows are not drawn anew in every picture, so the most of ten is what a scene has in it.
+    // The sun's shadows are not drawn anew in every picture, so the least of ten is what the scene has in it.
     globalThis.drawn = [];
     orionMeter.turn = function (...given) { pictures++; drawn = [...drawn.slice(-9), orionMeter.card.tally.last.triangles]; return turn.apply(this, given); };
     globalThis.asked = 0;
@@ -20,7 +20,7 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page) => {
   });
   // Until then the game begins, and that waits for all of it.
   says('the game goes on', await shown(45));
-  const state = () => page.evaluate(() => ({ pictures, asked, stood, triangles: Math.max(...drawn) }));
+  const state = () => page.evaluate(() => ({ pictures, asked, stood, triangles: Math.min(...drawn) }));
   const before = await state();
   await page.evaluate(() => { globalThis.holds = true; document.querySelector('canvas').focus(); });
   await page.keyboard.press('a');
@@ -32,5 +32,5 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page) => {
   says('nothing is made while all wait', meanwhile.stood === 0, `${meanwhile.stood} looks`);
   says('it is not seen before it is ready', meanwhile.triangles === before.triangles, `${before.triangles} and ${meanwhile.triangles} triangles`);
   await page.evaluate(() => letGo());
-  says('it is seen when it is ready', await page.waitForFunction((n) => orionMeter.card.tally.last.triangles > n, before.triangles, { timeout: 60000 }).then(() => true, () => false));
+  says('it is seen when it is ready', await page.waitForFunction((n) => Math.min(...drawn) > n, before.triangles, { timeout: 60000 }).then(() => true, () => false));
 }).catch((e) => says('it goes on to the end', false, e.message));

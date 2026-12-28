@@ -1,7 +1,7 @@
 # devtools
 
 F12 in every program with a window, as in a web browser: point at a part of a menu and change it, take one picture's time apart,
-see whether memory is given back, read the log, and turn what can be turned.
+change what the program keeps, see whether memory is given back, read the log, and turn what can be turned.
 
 ```sh
 orbit run notes.or        # F12
@@ -23,6 +23,17 @@ nothing is written in the code.
 
 **Tablet** and **Phone** show the program as on a screen of that size.
 
+## State
+
+```sh
+orbit run --state game.or
+```
+
+All that the program keeps from one picture to the next, as a tree: press a record, a list or a choice to open it and a value to change it, and the
+program goes on from what is written. What does not fit its type is refused with the reason. Nothing is declared for it, the orb
+[`mirror`](../mirror/README.md) knows the types. It is only there when it is asked for, with `--state` after `run`, `build` or `web`, because
+the compiler takes a third to a half longer to write the way into everything.
+
 ## Time
 
 A line for each picture, as high as the time it took. One that took half as long again as they do is yellow. Press one, or `The slowest`, and
@@ -32,7 +43,7 @@ of it. `Go on` goes on.
 ## Memory
 
 What the program's own values take, and how many things the card keeps. That it goes up and down is as it should be. What tells of a
-fault is the least it has been in each ten seconds: when that has only risen for 70 seconds, it says so here and in the log, also when the tools are shut.
+fault is the least it has been in each ten seconds: when that has only risen for four minutes, it says so here and in the log, also when the tools are shut.
 `Mark` tells what is another since then: mark, open a level, leave it, and see what was left behind.
 
 ## Log and Values
