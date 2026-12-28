@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A page tells its own database how fast it goes, and answers what is asked there: `orionSends`
 # in runtime/orion_screen.js. What can be turned in the program (orbs/dial, orbs/palette) is told there
-# too, turned and compared. And what comes into a game that goes on does not hold up its pictures.
+# too, turned and compared. A page that cannot start says why there. And what comes into a game that goes on does not hold up its pictures.
 set -eu
 cd "$(dirname "$0")/.."
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"; exit 0; fi
@@ -23,3 +23,5 @@ page coming
 node tests/screen/sends.js "$work/apples"
 node tests/screen/palette.js "$work/palette"
 node tests/screen/coming.js "$work/coming"
+CANNOT_WAIT=1 node tests/screen/coming.js "$work/coming"
+node tests/screen/without.js "$work/apples"
