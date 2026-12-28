@@ -5,6 +5,7 @@
 #   to stand on  height_in  water_in
 #   things of a game  Stock  new_stock  put_things  take_things  seen_far  far_look
 #   a look of its own  Style  plain_style  shedding  sheds  leaving_out  country_skin  is_country_water  country_water  country_lake
+#   roads in the ground  Cobble  cobble_at
 #
 #   edit v = new_vista(12000)
 #   see(edit v, home, eye, speed, 3, (_s: Square) -> Terrain: land)
@@ -24,7 +25,8 @@ use terrain
 
 # A corner of the ground: how high it is, how high the coarser ground is that it turns into
 # farther away, how it leans, how high water stands there, its colour, 8 bits each,
-# and the colour from far away, where trees hide some of it.
+# and the colour from far away, where trees hide some of it. In the last 8 bits of `paint` is how far inside the edge of
+# a road the corner is: that blends evenly between corners, so that the edge is fine though they are a metre apart.
 public type VistaSpot: high: f32, later: f32, lean_x: f32, lean_z: f32, water: f32, paint: u32, wooded: u32
 
 # A square of ground. `spots` are only there until they are on the card.
@@ -343,6 +345,10 @@ define pack_paint(c: Vec3) -> u32:
 
 define eight(x: f32) -> number: to_whole(clamp(x, 0, 1) * 255 + 0.5)
 
+# How far inside the edge of a road a place is, 0 to 255: from this far outside and up to a metre in.
+road_out = 1.55
+define road_code(paved: f32) -> u32: eight((paved + road_out) / 2.55) as u32
+
 # Some rows of the ground of a square: what takes time, so that no picture has to wait for
 # all of it. `wooded` is packed as on the card.
 type Rows: strip: Strip, paints: list of u32, wooded: list of u32
@@ -383,7 +389,7 @@ define field_of(rows: list of Rows, last: truth) -> Field:
             low = min(low, h)
             top = max(top, max(h, surface))
             up = r.strip.facings[m]
-            spots = append(spots, VistaSpot{high: h, later: if last then h else coarser_high(high, length(spots)), lean_x: up.x, lean_z: up.z, water: surface, paint: r.paints[m], wooded: r.wooded[m]})
+            spots = append(spots, VistaSpot{high: h, later: if last then h else coarser_high(high, length(spots)), lean_x: up.x, lean_z: up.z, water: surface, paint: r.paints[m] | road_code(r.strip.paved[m]) << 24, wooded: r.wooded[m]})
     Field{high: high, water: water, low: low, top: top, wet: wet, spots: spots}
 
 # `trees` are there for every other place.
@@ -791,7 +797,7 @@ define surface_of(place: Vec3, facing: Vec3, paint: Vec3, on: Vec2, own: Vec3, s
 define corner_in(face: Face, which: number) -> number:
     if which is 0 then face.a else if which is 1 then face.b else face.c
 
-# `on.x` is how deep it is under water.
+# `on.x` is how deep it is under water. `on.y` is 1 where that is painted on it, and less than 0 by a road, by `road_code`.
 define stand_ground(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, swells: list of Swell, sea: SeaNow, air: Air) -> Surface:
     it = items[item]
     given_corner = corner_in(faces[corner // 3], corner % 3)
@@ -815,7 +821,7 @@ define stand_ground(corner: number, item: number, faces: list of Face, items: li
     bare = vec3(byte_of(s.paint, 0), byte_of(s.paint, 8), byte_of(s.paint, 16))
     wooded = vec3(byte_of(s.wooded, 0), byte_of(s.wooded, 8), byte_of(s.wooded, 16))
     c = mix(bare, wooded, softly(wood_far - 260, wood_far - 20, distance(vec3(x, 0, z), vec3(seat.eye.x, 0, seat.eye.z))))
-    surface_of(place, facing, vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2)), vec2(deep, if step >= wet_step then 1 else 0), add(rest, seat.off), seat, air)
+    surface_of(place, facing, vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2)), vec2(deep, if step >= wet_step then 1 else 0 - byte_of(s.paint, 24)), add(rest, seat.off), seat, air)
 
 # The ground as it is before it is lit, for a `Style` of your own that lays something on it.
 # no example: runs on the card - proven by tools/screen_test.sh
@@ -827,8 +833,109 @@ public define country_skin(s: Surface, air: Air) -> Skin:
     small = noise_slope(scale(s.own, 5.1))
     wide = noise(scale(s.own, 0.045))
     grain = 1 + (wide - 0.5) * 0.18 + (large.w - 0.5) * 0.35 * middle + (small.w - 0.5) * 0.5 * near
-    slope = add(scale(vec3(large.x, large.y, large.z), 0.16 * middle), scale(vec3(small.x, small.y, small.z), 0.1 * near))
-    Skin{colour: scale(s.paint, grain), facing: uneven(norm(s.facing), slope, 1), rough: 0.95, metal: 0, glow: 0}
+    # Where it is too steep for grass the rock has split along flat sides.
+    rocky = 1 - softly(0.74, 0.86, s.facing.y)
+    split = if rocky > 0 then scale(facets(s.own), rocky * middle) else vec3(0, 0, 0)
+    slope = add(split, add(scale(vec3(large.x, large.y, large.z), 0.16 * middle), scale(vec3(small.x, small.y, small.z), 0.1 * near)))
+    k = Skin{colour: scale(s.paint, grain), facing: uneven(norm(s.facing), slope, 1), rough: 0.95, metal: 0, glow: 0}
+    if s.on.y < 0: return cobbled(k, s, 0 - s.on.y * 2.55 - road_out, wide, away)
+    k
+
+# --- Roads in the ground ---
+
+# The stone of a road that is nearest to a place: the way to its middle, how far it is to the edge between it and the
+# next, the way over that edge, and a number of its own from 0 to 1.
+public type Cobble: middle: Vec2, edge: f32, over: Vec2, own: f32
+
+cobble_long = 0.33
+cobble_wide = 0.22
+
+define cobble_in(i: f32, k: f32) -> Vec2:
+    # Every other row half a stone along, as one lays them.
+    along = i + (k - floor(k / 2) * 2) * 0.42
+    vec2((along + (chance_on(i, k, 1) - 0.5) * 0.7) * cobble_long, (k + (chance_on(i, k, 2) - 0.5) * 0.62) * cobble_wide)
+
+define chance_on(i: f32, k: f32, n: f32) -> f32:
+    a = part_of(i * 0.1031 + n * 0.3713)
+    b = part_of(k * 0.1031 + n * 0.1931)
+    more = a * (b + 33.33) + b * (a + 31.32) + a * (a + 29.17)
+    part_of((a + b + more * 2) * (a + more))
+
+define part_of(x: f32) -> f32: x - floor(x)
+
+# Stones laid by hand: no two are alike, each has as many sides as it has neighbours, and all the ground is covered.
+public define cobble_at(x: f32, z: f32) -> Cobble:
+    example cobble_at(3, 4).edge >= 0
+    example cobble_at(3, 4).own is cobble_at(3.001, 4).own
+    row = floor(z / cobble_wide + 0.5)
+    column = floor(x / cobble_long + 0.25)
+    edit first: f32 = 1000
+    edit mine = vec2(0, 0)
+    edit own: f32 = 0
+    loop k in -1 to 1:
+        loop i in -1 to 1:
+            c = cobble_in(column + i, row + k)
+            to = vec2(c.x - x, c.y - z)
+            far = to.x * to.x + to.y * to.y
+            if far < first:
+                first = far
+                mine = to
+                own = chance_on(column + i, row + k, 3)
+    edit edge: f32 = 1000
+    edit over = vec2(1, 0)
+    loop k in -1 to 1:
+        loop i in -1 to 1:
+            c = cobble_in(column + i, row + k)
+            way = vec2(c.x - x - mine.x, c.y - z - mine.y)
+            long = sqrt(way.x * way.x + way.y * way.y)
+            if long > 0.001:
+                far = ((mine.x + way.x * 0.5) * way.x + (mine.y + way.y * 0.5) * way.y) / long
+                if far < edge:
+                    edge = far
+                    over = vec2(way.x / long, way.y / long)
+    Cobble{middle: mine, edge: max(edge, 0), over: over, own: own}
+
+cobble_grey = vec3(0.285, 0.25, 0.2)
+cobble_earth = vec3(0.085, 0.062, 0.038)
+
+# The ground with the stones of a road in it, where a place is `inside` its edge by so many metres. The edge wanders, the
+# stones there lie by themselves in the earth, and what grows beside it comes in between them.
+define cobbled(k: Skin, s: Surface, inside: f32, wide: f32, away: f32) -> Skin:
+    # The rows bend a little to and fro, so that they do not run the same way through a whole land.
+    bent = noise(vec3(s.own.x * 0.33, 7, s.own.z * 0.33))
+    ragged = noise(vec3(s.own.x * 1.3, 3, s.own.z * 1.3)) - 0.5 + (noise(vec3(s.own.x * 4.7, 5, s.own.z * 4.7)) - 0.5) * 0.5
+    way = inside + ragged * 0.55
+    if way < -0.25: return k
+    earth_there = softly(-0.25, 0.1, way)
+    far = mix(mix(k.colour, cobble_earth, earth_there * 0.6), scale(cobble_grey, 0.86), softly(0, 0.4, way))
+    near = 1 - softly(16, 55, away)
+    if near <= 0: return Skin{..k, colour: far}
+    c = cobble_at(s.own.x + bent * 0.8, s.own.z + noise(vec3(s.own.x * 0.29, 19, s.own.z * 0.29)) * 0.9)
+    # By the edge only some of the stones are left.
+    other = part_of(c.own * 7)
+    there = softly(0, 0.05, way - c.own * 0.4)
+    round = softly(0.004 + other * 0.008, 0.028 + c.own * 0.02, c.edge)
+    stone = there * round
+    tone = 0.78 + 0.44 * c.own + (wide - 0.5) * 0.2
+    # A few of them are of another rock, warmer or bluer.
+    hue = if other > 0.8 then vec3(1.14, 0.98, 0.78) else if other < 0.2 then vec3(0.92, 0.98, 1.1) else vec3(1, 1, 1)
+    # What grows there is let in between the outermost.
+    between = mix(k.colour, mix(scale(k.colour, 0.42), cobble_earth, softly(0, 0.7, way)), earth_there)
+    close = mix(between, times(scale(cobble_grey, tone), hue), stone)
+    # Each is worn round at its edges, and none lies quite level.
+    fall = (1 - softly(0.005, 0.06, c.edge)) * 0.8 * there * near
+    lean = vec3(0 - c.over.x * fall + (c.own - 0.5) * 0.16 * stone * near, 0, 0 - c.over.y * fall + (other - 0.5) * 0.16 * stone * near)
+    Skin{..k, colour: mix(far, close, near), facing: uneven(k.facing, lean, 1), rough: 0.95 - 0.2 * stone * near}
+
+# How a face of split rock leans: the same all over each flat side, and another on the next. Folds that cross each other.
+define facets(p: Vec3) -> Vec3:
+    # None of them runs quite straight.
+    b = (noise(scale(p, 0.4)) - 0.5) * 2.4
+    add(fold(p, vec3(0.62, 0.35, 0.7), 0.34, b, 0.42), add(fold(p, vec3(-0.75, 0.3, 0.59), 0.41, b, 0.38), add(fold(p, vec3(0.2, 0.95, -0.25), 0.55, b, 0.3), fold(p, vec3(0.9, -0.4, -0.2), 0.93, b, 0.16))))
+
+define fold(p: Vec3, way: Vec3, often: f32, bent: f32, much: f32) -> Vec3:
+    x = dot(p, way) * often + bent * often
+    scale(way, if x - floor(x) < 0.5 then much else 0 - much)
 
 # Whether the ground there is water, painted because it is far away: then `country_water` is what is seen.
 # no example: runs on the card - proven by tools/screen_test.sh
@@ -997,3 +1104,13 @@ define test_a_cliff_is_as_grey_from_far_away():
                 require r.wooded[m] is r.paints[m]
             else if r.wooded[m] is not r.paints[m]: woods += 1
     require steep > 20 and woods > 20
+
+define test_cobbles_lie_close_and_differ():
+    edit joints = 0
+    edit kinds: list of f32 = []
+    loop i in 0 until 400:
+        c = cobble_at(5 + i * 0.02, 3)
+        require c.edge < cobble_long
+        if c.edge < 0.01: joints += 1
+        if not has(kinds, c.own): kinds = append(kinds, c.own)
+    require joints > 10 and length(kinds) > 15
