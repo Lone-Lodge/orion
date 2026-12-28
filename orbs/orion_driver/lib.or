@@ -767,6 +767,11 @@ define drv_only_used(tokens: [table], pieces: list of Piece) -> [table]:
                         stays[k] = true
                         next = append(next, k)
     edit out: [table] = []
+    if slot_has("drv:stays"):
+        edit left: table of truth = {}
+        loop i, p in pieces:
+            if not stays[i]: left[p.name] = true
+        slot_set("drv:left out", left)
     loop i, p in pieces:
         if stays[i]:
             loop k in p.from until p.upto: out = append(out, tokens[k])
@@ -775,6 +780,9 @@ define drv_only_used(tokens: [table], pieces: list of Piece) -> [table]:
 # The entry's own lines are numbered from here, whatever is loaded before it:
 # it is lexed first, and the orbs it needs are known only then.
 const ENTRY_LINE = 100000000
+
+# A file the program is made of, and the line of the whole that its first one comes after.
+type File: owner: text, path: text, src: text, base: number
 
 # The whole program as tokens: every orb it needs, then the entry itself.
 public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [table]:
@@ -803,6 +811,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     edit ends = []
     edit given: list of truth = []
     edit asked = 0
+    edit files: list of File = []
     edit entry_asked = false
     edit qi = 0
     edit orb_count = 0
@@ -861,6 +870,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
         owners = append(owners, name)
         ends = append(ends, length(tokens))
         given = append(given, drv_is_given(name, src))
+        if slot_has("drv:stays"): files = append(files, File{owner: name, path: path, src: src, base: line_at - drv_count_lines(src) - 2})
         deps = drv_uses_of(src)
         n_deps = length(deps)
         loop di in 0 until n_deps:
@@ -873,6 +883,9 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     # The entry program is its own scope: `""` owns whatever it declares
     # privately, so a game's local helper cannot collide with an orb's.
     drv_map_chunk(map_n, ENTRY_LINE, entry_path)
+    if slot_has("drv:stays"):
+        slot_set("drv:files", append(files, File{owner: "", path: entry_path, src: entry_src, base: ENTRY_LINE}))
+        slot_set("drv:loaded", loaded_names)
     slot_set("drv:bytes", orb_bytes + bytes_count(entry_src))
     slot_set("drv:lines", line_at + drv_count_lines(entry_src))
     tokens = drv_add_chunk(tokens, "", entry_tokens)
@@ -1169,6 +1182,260 @@ define drv_wants_wasm(p: text) -> truth:
         return false
     b[n - 5] is 46 and b[n - 4] is 119 and b[n - 3] is 97 and b[n - 2] is 115 and b[n - 1] is 109
 
+# --- The compiler that stays ---
+#
+# `--stay=folder`: when the program is written the compiler does not end. `folder/ready` tells that
+# it is, and then it is asked by the files `ask.1`, `ask.2` and on, each with the path that the
+# program as it is now is to be written to. The answer is in `said.1` and on. Its first line is
+#
+#     ok       it is written, the same as if all had been compiled
+#     wrong    it does not compile, and the lines after it say why
+#     no       it cannot be told without compiling all, and the compiler has ended
+#
+# It ends by itself when nobody has written in `folder/alive` for a while.
+
+const STAYS_MS = 20000
+
+define drv_stay(folder: text, entry_path: text):
+    _ = file_write("{folder}/ready", "ready\n")
+    edit turn = 1
+    edit alive = ""
+    edit heard = monotonic_ms()
+    edit looked = heard
+    loop:
+        sleep_ms(10)
+        now = monotonic_ms()
+        if now - looked > 1000:
+            looked = now
+            said = file_read("{folder}/alive")
+            if said is not alive: heard = now
+            alive = said
+            if now - heard > STAYS_MS: return
+        out_path = file_read("{folder}/ask.{turn}")
+        if not drv_ends(out_path, "\n"): continue
+        # Whoever asked is gone if somebody asked after it.
+        if file_read("{folder}/ask.{turn + 1}") is not "":
+            turn += 1
+            continue
+        answer = drv_again(text_of(bytes_part(bytes_of(out_path), 0, bytes_count(out_path) - 1)), entry_path)
+        _ = file_write("{folder}/said.{turn}", answer + "\nend\n")
+        if starts_text(answer, "no"): return
+        turn += 1
+
+define drv_again(out_path: text, entry_path: text) -> text:
+    slot_set("again:why", "")
+    slot_set("err:kept", "")
+    errors = compile_errors()
+    t0 = monotonic_ms()
+    decls = drv_changed(entry_path)
+    why = why_not_again()
+    if compile_errors() > errors: return "wrong\n{slot_get("err:kept")}"
+    if why is not "": return "no\n{why}"
+    t1 = monotonic_ms()
+    module = ast_changed_to_ir(decls)
+    if why_not_again() is not "": return "no\n{why_not_again()}"
+    if compile_errors() > errors: return "wrong\n{slot_get("err:kept")}"
+    drv_check_deterministic(module)
+    t2 = monotonic_ms()
+    written = emit_module(drv_prune(module))
+    if compile_errors() > errors: return "wrong\n{slot_get("err:kept")}"
+    if file_write(out_path, written + (if slot_has("psr:beside") then slot_get("psr:beside") else "")) is not 1: return "no\ncannot write {out_path}"
+    slot_set("drv:owed", drv_nothing_owed())
+    "ok\n{length(decls)} (read {t1 - t0} | ir {t2 - t1} | emit {monotonic_ms() - t2})"
+
+define drv_nothing_owed() -> table of truth: {}
+
+# What is written in a piece, and with `lines` also where in its file.
+define drv_piece_text(tokens: [table], p: Piece, base: number, lines: truth) -> text:
+    edit out: [text] = []
+    loop i in p.from until p.upto:
+        kind = get(tokens[i], "kind")
+        if kind is "newline" and not lines: continue
+        out = append(out, "{kind} {get(tokens[i], "value")} {get_int(tokens[i], "col")} {if lines then get_int(tokens[i], "line") - base else 0}\n")
+    orion_text_join(out)
+
+# The name a piece gives to a value, `SPEED = 3` or `const SPEED = 3`, or "".
+define drv_const_name(tokens: [table], p: Piece) -> text:
+    edit at = p.from
+    if get(tokens[at], "value") is "public" and at + 1 < p.upto: at += 1
+    if get(tokens[at], "value") is "const" and at + 1 < p.upto: at += 1
+    if at + 1 < p.upto and get(tokens[at], "kind") is "ident" and get(tokens[at + 1], "value") is "=" then get(tokens[at], "value") else ""
+
+# From the first word to the `)` after the parameters: what a call goes by.
+define drv_head_text(tokens: [table], p: Piece) -> text:
+    edit deep = 0
+    edit upto = p.from
+    loop:
+        if upto >= p.upto: break
+        word = get(tokens[upto], "value")
+        upto += 1
+        if get(tokens[upto - 1], "kind") is not "symbol": continue
+        if word is "(": deep += 1
+        if word is ")":
+            deep -= 1
+            if deep is 0: break
+    drv_piece_text(tokens, Piece{from: p.from, upto: upto, name: "", given: false}, 0, false)
+
+define drv_mentions(tokens: [table], p: Piece, names: table of truth) -> truth:
+    holes = drv_holes(tokens, p.from, p.upto)
+    inside = if holes is "" then part([{}], 0, 0) else self_lex(holes)
+    loop name in drv_names_in(tokens, p.from, p.upto):
+        if has(names, name): return true
+    loop name in drv_names_in(inside, 0, length(inside)):
+        if has(names, name): return true
+    false
+
+# What the parser makes of the functions that are not what they were, after the marks of their orbs.
+define drv_changed(entry_path: text) -> [table]:
+    nothing = part([{}], 0, 0)
+    flags = again_flags()
+    files: list of File = slot_get("drv:files")
+    left_out: table of truth = if slot_has("drv:left out") then slot_get("drv:left out") else {}
+    # Those of a version that did not compile went some of the way, so they go again.
+    owed: table of truth = if slot_has("drv:owed") then slot_get("drv:owed") else {}
+    edit now: list of File = []
+    # Each with the orb it is in, or "*" for several.
+    edit consts: table of text = {}
+    edit chosen: [table] = []
+    edit const_tokens: [table] = []
+    # The functions of the changed files that are other than they were.
+    loop f in files:
+        src = file_read(f.path)
+        if src is f.src and not has(owed, f.owner):
+            now = append(now, f)
+            continue
+        if src is "":
+            not_again("{f.path} is gone")
+            return nothing
+        n = slot_get_number("drv:rebased") + 1
+        slot_set("drv:rebased", n)
+        base = 200000000 + n * 1000000
+        if n > 700 or drv_count_lines(src) > 900000:
+            not_again("it has been changed too many times")
+            return nothing
+        slot_set("src:map:{slot_get_number("src:map:n")}:at", base)
+        slot_set("src:map:{slot_get_number("src:map:n")}:path", orion_persist_text(f.path))
+        slot_set("src:map:n", slot_get_number("src:map:n") + 1)
+        forget_where()
+        was = self_lex_at(f.src, f.base + 1)
+        tokens = self_lex_at(src, base + 1)
+        now = append(now, File{owner: f.owner, path: f.path, src: src, base: base})
+        drv_note_defines(src, f.owner)
+        queue = drv_queue_reaches([], slot_get("drv:loaded"), drv_reaches(tokens, 0, length(tokens) - 1, f.owner), f.owner, entry_path)
+        if length(queue) > 0:
+            not_again("`{queue[0]}` is used now")
+            return nothing
+        edit old_fns: table of number = {}
+        edit old_rest: [text] = []
+        edit old_consts: table of text = {}
+        old_pieces = drv_pieces(was, 0, length(was) - 1, false)
+        loop i, p in old_pieces:
+            named = drv_const_name(was, p)
+            if p.name is not "": old_fns[p.name] = i
+            else if named is not "": old_consts[named] = drv_piece_text(was, p, 0, false)
+            else: old_rest = append(old_rest, drv_piece_text(was, p, 0, false))
+        edit rest = 0
+        edit found = 0
+        edit mine: [table] = []
+        loop p in drv_pieces(tokens, 0, length(tokens) - 1, false):
+            named = drv_const_name(tokens, p)
+            if p.name is not "":
+                if has(old_fns, p.name):
+                    found += 1
+                    old = old_pieces[old_fns[p.name]]
+                    if not has(owed, "{f.owner} {p.name}") and drv_piece_text(was, old, f.base, true) is drv_piece_text(tokens, p, base, true): continue
+                    if not has_function(f.owner, p.name): continue
+                    if drv_head_text(was, old) is not drv_head_text(tokens, p):
+                        not_again("`{p.name}` takes something else")
+                        return nothing
+                if drv_mentions(tokens, p, left_out):
+                    not_again("`{p.name}` uses what nobody used before")
+                    return nothing
+                loop i in p.from until p.upto: mine = append(mine, tokens[i])
+            else if named is not "":
+                if not has(old_consts, named):
+                    not_again("`{named}` is new")
+                    return nothing
+                found += 1
+                if old_consts[named] is not drv_piece_text(tokens, p, 0, false):
+                    consts[named] = if has(consts, named) then "*" else f.owner
+                    const_tokens = drv_marked(const_tokens, f.owner)
+                    loop i in p.from until p.upto: const_tokens = append(const_tokens, tokens[i])
+            else:
+                if rest >= length(old_rest) or old_rest[rest] is not drv_piece_text(tokens, p, 0, false):
+                    not_again("something other than functions was changed in {f.path}")
+                    return nothing
+                rest += 1
+        if rest < length(old_rest) or found < length(old_fns) + length(old_consts):
+            not_again("something is gone from {f.path}")
+            return nothing
+        if length(mine) > 0: chosen = drv_marked(chosen, f.owner) + mine
+    slot_set("drv:files", now)
+    if length(consts) > 0:
+        if not drv_const_change(const_tokens): return nothing
+        # And every function that reads what has another value.
+        chosen = drv_readers(now, consts, chosen)
+        if why_not_again() is not "": return nothing
+    if length(chosen) is 0: return nothing
+    slot_set("drv:owed", drv_names_of(chosen))
+    ast = self_parse(append(chosen, drv_end_token()))
+    if again_flags() is not flags: not_again("it has its first tuple, lambda or number with a fraction")
+    get_list(ast, "decls")
+
+define drv_end_token() -> table:
+    all = self_lex("")
+    all[length(all) - 1]
+
+define drv_marked(tokens: [table], owner: text) -> [table]:
+    drv_add_chunk(tokens, owner, [drv_end_token()])
+
+define drv_const_change(tokens: [table]) -> truth:
+    edit orb = ""
+    loop d in get_list(self_parse(append(tokens, drv_end_token())), "decls"):
+        if get(d, "kind") is "OrbMark": orb = get(d, "name")
+        else if get(d, "kind") is "Const": const_changed(d, orb)
+        else: not_again("a value at the top was changed into something else")
+    why_not_again() is ""
+
+define drv_reads_at_top(tokens: [table], p: Piece, names: table of truth) -> truth:
+    loop i in p.from until p.upto - 1:
+        if get(tokens[i], "kind") is "ident" and has(names, get(tokens[i], "value")) and get(tokens[i + 1], "value") is not ":": return true
+    false
+
+# Each function as "orb name", and each orb.
+define drv_names_of(chosen: [table]) -> table of truth:
+    edit out: table of truth = {}
+    edit owner = ""
+    loop i in 0 until length(chosen) - 1:
+        word = get(chosen[i], "value")
+        if word is "orb" and get_int(chosen[i], "line") is 0:
+            owner = get(chosen[i + 1], "value")
+            out[owner] = true
+        if word is "define" and get_int(chosen[i], "col") <= 20: out["{owner} {get(chosen[i + 1], "value")}"] = true
+    out
+
+define drv_readers(files: list of File, consts: table of text, chosen: [table]) -> [table]:
+    edit out: [table] = []
+    # Those that were changed themselves are there already.
+    there = drv_names_of(chosen)
+    loop f in files:
+        edit seen: table of truth = {}
+        # What the program itself has at the top is nothing to an orb.
+        loop name, orb in consts:
+            if (orb is not "" or f.owner is "") and contains(f.src, name): seen[name] = true
+        if length(seen) is 0: continue
+        tokens = self_lex_at(f.src, f.base + 1)
+        edit mine: [table] = []
+        loop p in drv_pieces(tokens, 0, length(tokens) - 1, false):
+            if not drv_mentions(tokens, p, seen): continue
+            if p.name is "":
+                # Its own line, a field of a type that is called the same, or something that is made of it.
+                if not has(consts, drv_const_name(tokens, p)) and drv_reads_at_top(tokens, p, seen): not_again("a value that others at the top are made of was changed")
+            else if has_function(f.owner, p.name) and not has(there, "{f.owner} {p.name}"):
+                loop i in p.from until p.upto: mine = append(mine, tokens[i])
+        if length(mine) > 0: out = drv_marked(out, f.owner) + mine
+    out + chosen
+
 public define driver_main() -> number:
     if argc() < 2:
         print_line("usage: orion_self <input.or> [output.ll] [orb-root...]")
@@ -1229,6 +1496,8 @@ public define driver_main() -> number:
                 slot_set("drv:leaks", 1)
             if argv(flag_i) is "--web":
                 slot_set("drv:web", 1)
+            if starts_text(argv(flag_i), "--stay="):
+                slot_set("drv:stays", text_after(argv(flag_i), 7))
         # `types`-laget: lowering skriver TYPEHINT rad:namn:typ for varje
         # let utan typannotation - editorns spok-typer (code vision).
         if out_path is "types":
@@ -1303,6 +1572,7 @@ public define driver_main() -> number:
             if ok is 1:
                 if not drv_want_quiet():
                     print_line(drv_green("  ok") + drv_dim("  {out_path}"))
+                if slot_has("drv:stays"): drv_stay(slot_get("drv:stays"), in_path)
                 0
             else:
                 print_line(drv_red("write failed"))

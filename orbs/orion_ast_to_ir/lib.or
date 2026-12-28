@@ -15767,3 +15767,282 @@ public define ast_program_to_ir(program: table) -> IRModule:
         slot_set("again:scope", sig_scope)
         slot_set("again:module", module)
     looked_through(module, sig_scope, errs_before)
+
+# ---- once more, for what was changed ----
+# Under `orbit run` the compiler stays when the program is written, and what a function said in
+# its slots stays with it. When the text of some functions is changed, only they go the whole way
+# again, through the same passes as the first time. That is right as long as the others would
+# have become the same: what a changed function tells the rest, its types, what it does with what
+# it is given and which numbers it makes fractions, is compared with what it told before. If any
+# of it is another, `why_not_again` says what, and the whole program is compiled.
+
+# A file got other lines than the ones that were noted (`src:map:*`).
+public define forget_where():
+    slot_set(otir_k1("where", "from"), 0)
+    slot_set(otir_k1("where", "to"), 0)
+
+public define why_not_again() -> text: slot_get("again:why")
+
+public define not_again(why: text):
+    if slot_get("again:why") is "": slot_set("again:why", why)
+
+# What a program without a single tuple, lambda or fraction leaves undone for all of it.
+public define again_flags() -> text:
+    edit out = ""
+    loop key in ["psr:tuples", "psr:says_orb", "psr:lambdas", "lex:reals", "either:any"]: out = "{out}{if slot_has(key) then 1 else 0}"
+    out
+
+define again_name(orb: text, name: text) -> text:
+    if orb is not "" and length(apart_owners("fn", name)) > 1 then apart_name(name, orb) else name
+
+public define has_function(orb: text, name: text) -> truth:
+    slot_has(otir_priv_key(orb, again_name(orb, name))) and slot_has(otir_k1("decl", otir_mangle(orb, again_name(orb, name))))
+
+# Is `name` something already, so that a new function of that name would mean more than itself?
+define is_taken(name: text) -> truth:
+    if is_builtin_name(name) or name is "main" or slot_has(otir_k1("typename", name)) or slot_has(otir_k1("extname", name)) or slot_has(otir_k1("constin", name)): return true
+    slot_int_or_zero(otir_k1("defn", name)) > 0 or length(apart_owners("fn", name)) + length(apart_owners("choice", name)) + length(apart_owners("const", name)) > 0
+
+# What those who call the function go by.
+define fn_told(name: text) -> text:
+    decl: table = slot_get(otir_k1("decl", name))
+    edit out = "{slot_get(otir_k1("gen", name))}/{slot_get("otir:rsrc:" + name)}/{type_src_text(get_map(decl, "ret"))}/{get_or(decl, "uses", "")}/{get_or(decl, "modifier", "")}/{if has(decl, "edit_fn") then 1 else 0}{if has(decl, "proven") then 1 else 0}{if has(decl, "read_off") then 1 else 0}"
+    loop i, p in get_list(decl, "params"):
+        out = "{out}/{get(p, "name")}:{slot_get("otir:paramtype:" + name + ":{i}")}:{slot_get("otir:psrc:" + name + ":{i}")}:{slot_int_or_zero("otir:pknown:" + name + ":{i}")}"
+    out
+
+# What going through the function `name` learnt about others, or about what others see of it.
+define told_others(name: text, params: [text]) -> table:
+    edit out: table = {}
+    loop key in split_bytes(slots_first_by(maker_of(name)), 10):
+        if is_for_others(key, name, params): out[key] = 1
+    out
+
+define is_for_others(key: text, name: text, params: [text]) -> truth:
+    if not starts_text(key, slot_get("num:run")): return false
+    parts = split_bytes(key, 58)
+    kind = parts[2]
+    # Notes that only the function itself, or nobody after the first round, asks for.
+    if length(parts) < 4 or kind is "asks" or kind is "sofar": return false
+    # A lambda goes by where it stands, and nobody else knows of it.
+    if contains(key, ":lampar:{name}:"): return false
+    owner = parts[3]
+    if owner is not name and not starts_text(owner, "{name}."): return true
+    if owner is name and (length(parts) is 4 or parts[4] is ""): return true
+    if kind is "tr" or kind is "er" or kind is "r": return true
+    owner is name and has(params, parts[4])
+
+# A value at the top of a file, `const SPEED = 3`, got another one.
+public define const_changed(d: table, orb: text):
+    all: [table] = slot_get("again:consts")
+    name = get(d, "name")
+    edit above: [table] = []
+    edit out: [table] = []
+    edit found = false
+    loop one in all:
+        if get(one, "name") is name and get(one, "orb") is orb:
+            found = true
+            slot_set("apart:orb", orb)
+            slot_set("apart:at", otir_k1("again{slot_int_or_zero("again:turns")}", name))
+            slot_set("apart:tyvars", part([""], 0, 0))
+            given = if is_told_apart() then apart_decl(d, orb) else d
+            edit value = get_map(given, "value")
+            if not own_is_leaf(value) or get(value, "kind") is "Ident":
+                seen = consts_seen_by(orb, above)
+                value = subst_expr(value, loop c in seen: get(c, "name"), loop c in seen: get_map(c, "value"))
+            was = get_map(one, "value")
+            if (get(was, "kind") is "Call" and starts_text(get(was, "callee"), "__top_")) or has(kept_at_top(value, "__top"), "name"): not_again("`{name}` is worked out when the program runs")
+            out = append(out, set(one, "value", value))
+        else: out = append(out, one)
+        above = append(above, one)
+    if not found: not_again("`{name}` is new")
+    slot_set("again:consts", out)
+
+define is_told_apart() -> truth: slot_has(otir_k1("apartany", "")) or slot_has("psr:says_orb")
+
+# The program with these functions as they are now: `given` is what the parser made of their
+# text, after the mark of the orb they are in. No functions when there were errors, or when it
+# cannot be told this way.
+public define ast_changed_to_ir(given: [table]) -> IRModule:
+    nothing = ir_module_new()
+    errs_before = compile_errors()
+    if length(given) is 0: return looked_through(slot_get("again:module"), slot_get("again:scope"), errs_before)
+    turn = slot_int_or_zero("again:turns") + 1
+    slot_set("again:turns", turn)
+    slot_set("again:on", 1)
+    edit orb = ""
+    edit seen = consts_seen_by("", slot_get("again:consts"))
+    edit decls: [table] = []
+    edit news: table = {}
+    loop i, d in given:
+        if get(d, "kind") is "OrbMark":
+            orb = get(d, "name")
+            seen = consts_seen_by(orb, slot_get("again:consts"))
+            continue
+        if get(d, "kind") is not "Fn":
+            not_again("something other than a function was changed")
+            return nothing
+        raw = get(d, "name")
+        if not has_function(orb, raw):
+            tried = otir_k2("againnew", orb, raw)
+            if not slot_has(tried) and is_taken(raw):
+                not_again("`{raw}` is new and has a name that is something already")
+                return nothing
+            news[raw] = 1
+            slot_set(tried, 1)
+            if get_or(d, "pub", 1) is 1:
+                slot_set(otir_k2("pub", orb, raw), otir_mangle(orb, raw))
+                slot_set(otir_k1("defo", raw) + ":0", orb)
+                slot_set(otir_k1("defn", raw), 1)
+            apart_note("fn", raw, orb)
+        slot_set("otir:curorb", orb)
+        id = "again{turn}.{i}"
+        slot_set(loose_note(orb, raw), d)
+        slot_set(loose_note(orb, raw) + ":orb", orb)
+        _ = slot_forgotten(loose_note(orb, raw) + ":answers")
+        loose_fn(d, loose_note("fn", "{id}:"))
+        slot_set("apart:orb", orb)
+        slot_set("apart:at", otir_k1(id, ""))
+        slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
+        apart = if is_told_apart() then apart_decl(d, orb) else d
+        slot_set(otir_k1("topfn", get(apart, "name")), apart)
+        edit one = with_consts(apart, seen, id)
+        if length(edits_of(one)) > 0:
+            named = set(one, "edit_type", edits_type(orb, get(one, "name")))
+            slot_set(edits_key(orb, get(one, "name")), named)
+            slot_set(edits_key("*", get(one, "name")), named)
+            if has(news, raw) and length(edits_data(one, orb)) > 0: not_again("`{raw}` is new and gives back several values")
+        # The orb goes along, as the marks between orbs do not.
+        decls = append(decls, set(edits_fn(one, orb), "orb", orb))
+    if compile_errors() > errs_before or why_not_again() is not "": return nothing
+    decls = again_numbers(decls, news)
+    if compile_errors() > errs_before or why_not_again() is not "": return nothing
+    decls = again_owned(decls, news)
+    if compile_errors() > errs_before or why_not_again() is not "": return nothing
+    again_lowered(decls, errs_before)
+
+define again_numbers(given: [table], news: table) -> [table]:
+    edit before: table = {}
+    edit out: [table] = []
+    slot_set("num:asking", "")
+    slot_set("again:learnt", part([""], 0, 0))
+    loop d in given:
+        name = get(d, "name")
+        loop key in map_keys(told_others(name, own_param_names(d))): before[key] = 1
+        _ = slots_let_go_of(maker_of(name), "")
+    loop d in given:
+        name = get(d, "name")
+        made_by(name)
+        named = num_own_names(d)
+        made_by("")
+        followed_before = slot_has(num_k_note("follow", "", name))
+        follows = if num_none() then named else followed(named)
+        if followed_before is not has(get_list_or_none(follows, "generics"), follow_word()) and not has(news, name): not_again("`{name}` follows its numbers no longer, or does now")
+        edit one = if num_none() or not slot_has("again:found") then follows else handed_on(follows, slot_get("again:found"))
+        edit any = false
+        loop p in get_list(one, "params"): any = any or is_untyped(p)
+        if any and not num_none(): one = asked_untyped(one, slot_get("again:takes"))
+        num_register([one])
+        if get(declared_as("tdfn", name), "kind") is "Fn" or has(news, name): slot_set(num_k_note("tdfn", "", name), one)
+        out = append(out, one)
+    edit told: [table] = []
+    loop d in out:
+        name = get(d, "name")
+        made_by(name)
+        one = told_answer(d)
+        slot_set(num_k_note("tdfn", "", name), one)
+        made_by("")
+        if get_or(get_map(one, "ret"), "name", "") is not get_or(get_map(d, "ret"), "name", ""): num_register([one])
+        told = append(told, one)
+    out = []
+    loop d in told:
+        made_by(get(d, "name"))
+        out = append(out, if num_none() and not slot_has("either:any") and not slot_has("psr:lambdas") then d else owner_fn(d))
+        made_by("")
+    edit rounds = 0
+    loop:
+        slot_set("num:changed", 0)
+        loop d in out:
+            if not num_none() or slot_has(num_k_known("takesfn", get(d, "name"), "")):
+                made_by(get(d, "name"))
+                num_scan_fn(d)
+                made_by("")
+        rounds += 1
+        if slot_get_number("num:changed") is 0 or rounds > 99: break
+    learnt: [text] = slot_get("again:learnt")
+    _ = slot_forgotten("again:learnt")
+    # Two that went again together may have told it in the other order.
+    loop key in map_keys(before):
+        if not slot_has(key): not_again("nothing tells {key} any more")
+    edit after = learnt
+    loop d in out: after = after + map_keys(told_others(get(d, "name"), own_param_names(d)))
+    loop key in after:
+        if has(before, key) or not slot_has(key): continue
+        edit own = false
+        loop d in out: own = own or has(news, get(d, "name")) or not is_for_others(key, get(d, "name"), own_param_names(d))
+        if not own: not_again("something new is told: {key}")
+    num_settle_fnsigs(out)
+    edit done: [table] = []
+    loop d in out:
+        made_by(get(d, "name"))
+        done = append(done, num_rewrite_fn(d))
+        made_by("")
+    done
+
+define get_list_or_none(d: table, key: text) -> [text]:
+    if has(d, key) then get_text_list(d, key) else part([""], 0, 0)
+
+# Who holds what, and the lambdas out of their functions.
+define again_owned(given: [table], news: table) -> [table]:
+    edit before: table of number = {}
+    loop d in given:
+        name = get(d, "name")
+        loop param in append(own_param_names(d), ""):
+            key = num_k_note("ownkeeps", name, param)
+            if slot_has(key): before[key] = slot_get_number(key)
+            _ = slot_forgotten(key)
+        _ = slots_let_go_of(maker_of("{name} own"), "")
+    program = own_pass(part_pass(defer_pass({"kind": "Program", "decls": given})))
+    edit out: [table] = []
+    loop d in get_list(program, "decls"):
+        name = get(d, "name")
+        loop param in append(own_param_names(d), ""):
+            key = num_k_note("ownkeeps", name, param)
+            if has(before, key):
+                now = own_ask(key, slot_get(num_k_note("ownfn", name, "")), param)
+                if now is not (before[key] is 1) and not has(news, name): not_again("`{name}` does something else with what it is given")
+        loop one in lambdas_out(set(d, "body", upp_promote_fn(get_map(d, "body"), name)), get(d, "orb")): out = append(out, one)
+    out
+
+define again_lowered(decls: [table], errs_before: number) -> IRModule:
+    edit scope: Scope = slot_get("again:scope")
+    loop d in decls:
+        name = otir_mangle(get(d, "orb"), get(d, "name"))
+        is_old = slot_has(otir_k1("decl", name))
+        was = if is_old then fn_told(name) else ""
+        register_fn(d, get(d, "orb"), edit scope)
+        if is_old and fn_told(name) is not was: not_again("`{get(d, "name")}` is another to those who call it: {was} is now {fn_told(name)}")
+    if why_not_again() is not "" or compile_errors() > errs_before: return ir_module_new()
+    slot_set("again:scope", scope)
+    edit module: IRModule = slot_get("again:module")
+    edit place: table of number = {}
+    loop i, f in module.functions: place[f.name] = i
+    edit functions = module.functions
+    first = slot_int_or_zero(otir_k1("inst", "count"))
+    loop d in decls:
+        name = otir_mangle(get(d, "orb"), get(d, "name"))
+        slot_set("otir:curorb", get(d, "orb"))
+        _ = slots_let_go_of(maker_of("{name} lowered"), name)
+        made = lowered_fn(set(d, "name", name), scope)
+        if has(place, name): functions[place[name]] = made
+        else: functions = append(functions, made)
+        if slot_has(otir_k1("gen", name)):
+            loop i in 0 until first:
+                inst = slot_get(otir_k1("inst", "{i}"))
+                if slot_get(otir_k1("instcallee", inst)) is name:
+                    _ = slots_let_go_of(maker_of("{inst} lowered"), inst)
+                    functions[place[inst]] = instance_made(inst, scope, errs_before)
+    module = instances_made(IRModule{functions: functions}, first, scope, errs_before)
+    if compile_errors() > errs_before: return ir_module_new()
+    slot_set("again:module", module)
+    looked_through(module, scope, errs_before)
