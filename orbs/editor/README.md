@@ -5,6 +5,11 @@ tool of your own is made in the same way as the engine's.
 
 A game on [`engine`](../engine/README.md) has it by itself while it is worked on. **F1**, the key under escape,
 or three fingers on a telephone opens it. Nothing of it lies over the game until then, but for a line on how to open it the first time.
+The menu of such a game has it too, as **Editor**; a menu of your own calls `show_editor`.
+
+**With fingers**: a tool in the hand has one finger, and two that are drawn over the picture turn the view. Spread them to go
+ahead, bring them together to go back. On a telephone all the tools share one sheet, below, or to the right when it lies down;
+the button in the header folds it away, and what is in the hand stays there.
 
 - **Scene**: the things as a constellation. Press one there or in the picture. Its arrows move it, its rings turn it, and the
   squares past the arrows make it larger, the white one all ways at once. A turn stays a moment at each eighth.
@@ -80,7 +85,7 @@ its functions, and every game that names it in `tools` has it.
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
-| in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk`, `Flying` `flies_at` for the free camera in `desk.flies` |
+| in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` `show_editor`, `Flying` `flies_at` for the free camera in `desk.flies` |
 
 A part of a tool that is made with `drag` can be let go over the game. The tool hears of it as of a press, with what it was in
 `did.carried`, and `place_let_go(w.desk, up)` and `thing_let_go(w.desk)` say where in the world that was. `with_new_thing` puts
