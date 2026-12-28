@@ -792,6 +792,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A number that equals an address gives nothing back** - in a page the runtime's own memory lies among the program's values. A
+  number in a slot, a list or a table that happened to be where it lay freed it, and later a slot had the wrong kind or the page
+  stopped. The room of a table is safe the same way in every program.
 - **A package cannot lead out of `orbs_pkg`** - one named `..`, also by a package that yours uses, made `orbit update` remove the
   whole project. Now `get` and `update` take letters, digits, `_` and `-` in a name.
 - **`orbit native` builds on Linux** - two drawing functions were missing there, and no program came out.

@@ -393,7 +393,7 @@ static long long *slot_word(long long at) {
  * slot held before, or 0. */
 #define SLOT_HELD 4
 static long long slot_write(const char *key, long long word, long long kind, int held) {
-    if (!orion_slots) orion_slots = orion_table_new(16);
+    if (!orion_slots) orion_hold((long long)(uintptr_t)(orion_slots = orion_table_new(16)));
     long long was = 0, at = orion_table_find(orion_slots, key);
     if (at >= 0) {
         if (slot_kinds[at] & SLOT_HELD) was = *slot_word(at);
@@ -419,7 +419,6 @@ static void slots_let_go(void) {
         if (slot_kinds[i] & SLOT_HELD) orion_drop(*slot_word(i));
         *slot_word(i) = 0;
     }
-    orion_hold((long long)(uintptr_t)orion_slots);
     orion_drop((long long)(uintptr_t)orion_slots);
     orion_slots = NULL;
 }
