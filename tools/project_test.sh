@@ -30,6 +30,9 @@ if [ "$(uname -s)" = Linux ]; then
     python3 "$ROOT/tests/broken_files/gate.py" || { echo "  FAIL  broken_files: a broken file"; fail=$((fail + 1)); }
 fi
 
+# On Windows a folder is held for a moment by a program that has just ended.
+away() { local _; for _ in 1 2 3 4 5; do rm -rf "$1" 2>/dev/null && return 0; sleep 1; done; echo "  left behind: $1"; }
+
 # `orbit run` stops the run before it, and nothing that only names it.
 case "$(uname -s)" in
     Linux|Darwin)
@@ -44,7 +47,7 @@ case "$(uname -s)" in
         if kill "$old" 2>/dev/null; then echo "  FAIL  the run before is still going"; fail=$((fail + 1)); fi
         if ! kill "$other" 2>/dev/null; then echo "  FAIL  orbit run stopped a command that only names it"; fail=$((fail + 1)); fi
         wait "$old" "$other" 2>/dev/null || true
-        rm -rf "$work" ;;
+        away "$work" ;;
 esac
 
 # A program that has not changed keeps its exe; a changed program, or an exe
@@ -61,7 +64,7 @@ echo spoiled > "$exe"
 [ "$(again)" = "one" ] || { echo "  FAIL  an exe that was overwritten was kept"; fail=$((fail + 1)); }
 sed -i.old 's/one/two/' "$work/same.or"
 [ "$(again)" = "two" ] || { echo "  FAIL  a changed program was not built again"; fail=$((fail + 1)); }
-rm -rf "$work"
+away "$work"
 
 # Runs of one program at once wait for each other's building, and a file of a project that is
 # not its main one leaves the main one alone.
@@ -77,7 +80,7 @@ printf 'define main() -> number:\n    print_line("main")\n    0\n' > "$work/src/
 ( cd "$work" && "$ORBIT" run twice.or > said.b 2>&1 || true ) &
 wait
 [ "$(tail -1 "$work/said.a" | tr -d '\r')$(tail -1 "$work/said.b" | tr -d '\r')" = "mainboth" ] || { echo "  FAIL  two files of a project at once"; cat "$work/said.a" "$work/said.b"; fail=$((fail + 1)); }
-rm -rf "$work"
+away "$work"
 
 # With `--lib` only what is used of the toolchain's orbs is compiled, whichever way it is
 # named, and all of an orb that is not the toolchain's.
@@ -95,7 +98,7 @@ only() { ( cd "$work" && "$ROOT/dist/orion.exe" used.or used.ll "$1" "$ROOT/orbs
 only "$work/lib" || { echo "  FAIL  what is not used of an orb is compiled"; cat "$work/used.txt"; fail=$((fail + 1)); }
 { cat "$work/lib/shed/lib.or"; echo "# mine"; } > "$work/own/shed/lib.or"
 if only "$work/own"; then echo "  FAIL  a fault in an orb of one's own is not told"; fail=$((fail + 1)); fi
-rm -rf "$work"
+away "$work"
 
 # A kit beside the orbs is there for whoever writes `use`, and never by itself. An orb with
 # the same name goes first, and only what is used of a kit is compiled.
@@ -116,7 +119,7 @@ printf 'type Doer: act_on: function(number) -> number\n\ndefine main() -> number
 printf 'define main() -> number: 2.act_on()\n' > "$work/called.or"
 kit held.or || { echo "  FAIL  an orb came for a function that a field holds"; cat "$work/out.txt"; fail=$((fail + 1)); }
 if kit called.or; then echo "  FAIL  an orb did not come for its function"; fail=$((fail + 1)); fi
-rm -rf "$work"
+away "$work"
 
 # A project may be several files: `use rules` is rules.or beside the program, which reads its own
 # data from there. Without an Orbit.toml each file is a program of its own.
@@ -141,7 +144,7 @@ printf 'use pond\nuse shore\n\ntype Held: does: function() -> number\n\ndefine m
 printf 'use sound\n\ndefine main() -> number: 0\n' > "$work/game.or"
 printf 'public define bark() -> number: 1\n' > "$work/sound.or"
 ( cd "$work" && "$ORBIT" run game.or 2>&1 | grep -q 'sound.or:1:0 - `sound` is an orb as well' ) || { echo "  FAIL  a file with an orb's name is not told of"; fail=$((fail + 1)); }
-rm -rf "$work"
+away "$work"
 
 # What `orbit new` makes can be built as it is, and without saying which file.
 work=$(mktemp -d)
@@ -151,7 +154,7 @@ for kind in "" 3d 2d; do
 done
 if ( cd "$work" && "$ORBIT" new game 3d > /dev/null 2>&1 ); then echo "  FAIL  a new game was laid over another"; fail=$((fail + 1)); fi
 if ( cd "$work" && "$ORBIT" new other 4d > /dev/null 2>&1 ) || [ -d "$work/other" ]; then echo "  FAIL  a game began from what is not there"; fail=$((fail + 1)); fi
-rm -rf "$work"
+away "$work"
 
 # A test that answers `false` has failed.
 work=$(mktemp -d)
@@ -159,7 +162,7 @@ printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
 if ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ); then echo "  FAIL  a test that answers false passed"; fail=$((fail + 1)); fi
 sed -i.old 's/is 2/is 1/' "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
-rm -rf "$work"
+away "$work"
 
 # What `embed beside` left beside a program is found wherever that is started from.
 work=$(mktemp -d)
@@ -169,7 +172,7 @@ printf 'define main() -> number:\n    print_line(file_read(embed beside "my note
 ( cd "$work" && "$ORBIT" build reads.or > /dev/null 2>&1 ) || true
 exe="$work/reads"; [ -f "$exe" ] || exe="$work/reads.exe"
 [ "$( cd / && "$exe" | tr -d '\r' )" = "a note" ] || { echo "  FAIL  a program does not find what lies beside it"; fail=$((fail + 1)); }
-rm -rf "$work"
+away "$work"
 
 # With --beside a page's large files lie beside it, and the program sees no difference.
 work=$(mktemp -d)
@@ -182,7 +185,7 @@ for how in "early 1 file, 1 fetched, 0 waited for" "late 1 file, 0 fetched, 1 wa
     [ "$said" = "$(cat "$work/alone.txt")
 ${how#* }" ] || { echo "  FAIL  a page with its large file ${how%% *} says: $said"; fail=$((fail + 1)); }
 done
-rm -rf "$work"
+away "$work"
 
 echo
 if [ "$fail" -gt 0 ]; then
