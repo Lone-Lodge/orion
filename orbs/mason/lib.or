@@ -1,8 +1,8 @@
 # mason - walls, houses, roads and all else that is drawn along lines, as things of a scene, and the tool that draws them.
 #
-#   Masonry  plain_masonry  build_with
+#   Masonry  plain_masonry  build_with  build_on
 #   MasonLine  MasonLaid  mason_box  built_box  order_masonry  lay_masonry
-#   MasonDrawn  new_mason_drawn  masonry_drawn, for what draws the game
+#   MasonDrawn  new_mason_drawn  masonry_drawn  masonry_lines  masonry_ground  show_masonry_as, for what draws the game
 #   MasonStands  new_mason_stands  stand_masonry  masonry_parts, for a game that has to know what stands there
 #   mason_tool
 #
@@ -17,7 +17,7 @@ use config (write_value)
 use craft (Looker, is_crafting, knob_wide, looker)
 use editor (Tool, ToolSide, Worked, new_desk, tool)
 use handwork (Grip, Hand, Work, doubled, dressed, grips_of, hand_turn, new_hand, without, work_with)
-use inspect (Sights, ring_in_picture)
+use inspect (Sights, ground_met, ring_in_picture)
 use iter
 use log (log_warn)
 use math
@@ -45,15 +45,48 @@ public define plain_masonry(pens: list of Pen, rules: function(Site) -> list of 
 
 # Say it once, before `start_game`. Then things may have a `line`, and the editor has the tool Build.
 # no example: changes what the program builds with - proven by test_a_wall_is_drawn_and_is_a_thing_of_the_scene
-public define build_with(m: Masonry): slot_set("mason:kit", m)
+public define build_with(m: Masonry):
+    slot_set("mason:kit", m)
+    slot_set("mason:make", makes([]))
+
+# The same when some of the lines shape the ground that the others stand on: `make` answers with what one builds with where these lines are.
+# It is asked once for each change, and first with none. `acre` does it for a land of `terrain`.
+# no example: changes what the program builds with - proven by test_a_line_may_lift_the_others
+public define build_on(make: function(list of Line) -> Masonry):
+    build_with(make([]))
+    slot_set("mason:make", makes([MasonMake{make: make}]))
+    slot_set("mason:made", kits_made([]))
+
+type MasonMake: make: function(list of Line) -> Masonry
+type MasonMade: lines: list of Line, kit: Masonry
+
+define makes(all: list of MasonMake) -> list of MasonMake: all
+define kits_made(all: list of MasonMade) -> list of MasonMade: all
+
+# What one builds with where these lines are. Two are remembered: what the scene has, and what a hand is making of it.
+define masonry_for(lines: list of Line) -> Masonry:
+    asked: list of MasonMake = slot_get("mason:make")
+    if length(asked) is 0: return plain_kit()
+    made: list of MasonMade = slot_get("mason:made")
+    loop m in made:
+        if m.lines is lines:
+            slot_set("mason:made", kits_made([m] + (loop o in made where o.lines is not lines: collect o)))
+            return m.kit
+    make = asked[0].make
+    new = MasonMade{lines: lines, kit: make(lines)}
+    slot_set("mason:made", kits_made([new] + part(made, 0, min(length(made), 1))))
+    new.kit
 
 public define has_masonry() -> truth:
     example not has_masonry()
     slot_has("mason:kit")
 
-define masonry_now() -> Masonry:
+# Its pens are the same whatever has been drawn.
+define plain_kit() -> Masonry:
     kit: Masonry = slot_get("mason:kit")
     kit
+
+define masonry_now() -> Masonry: masonry_for(mason_now().lines)
 
 # --- What is in the scene's file ---
 
@@ -133,7 +166,7 @@ define settled(l: Line) -> Line:
 # Where the middle of it is from its thing, and how large a box it needs, to be pressed in the editor.
 public define mason_box(l: MasonLine) -> (Vec3, Vec3):
     example mason_box(MasonLine{kind: "wall", points: [vec3(-2, 0, 0), vec3(2, 0, 0)], high: some(3), wide: some(1), stiff: none, lift: none, seed: some(1), style: none, shape: none, fittings: none}) is (vec3(0, 1.5, 0), vec3(5, 3, 1))
-    usual = if has_masonry() then usual_line(masonry_now(), l.kind) else drawn(0, l.kind, [])
+    usual = if has_masonry() then usual_line(plain_kit(), l.kind) else drawn(0, l.kind, [])
     high = or_else(l.high, usual.high)
     wide = or_else(l.wide, usual.wide)
     edit low = vec3(0, 0, 0)
@@ -144,14 +177,16 @@ public define mason_box(l: MasonLine) -> (Vec3, Vec3):
     lift = or_else(l.lift, 0)
     (vec3((low.x + top.x) / 2, (low.y + top.y + high) / 2 + lift, (low.z + top.z) / 2), vec3(top.x - low.x + wide, top.y - low.y + high, top.z - low.z + wide))
 
-# The same round all that was built of the thing with that path, roof and towers too, or `mason_box` before anything is.
+# The same round all that was built of the thing with that path, roof and towers too, or `mason_box` before anything is. Where nothing came of its line it is small.
 public define built_box(path: text, l: MasonLine) -> (Vec3, Vec3):
     # no example: asks what was built - proven by test_a_box_is_round_all_that_was_built
-    boxes = mason_now().boxes
-    if has(keys(boxes), path):
-        b = boxes[path]
+    now = mason_now()
+    if has(keys(now.boxes), path):
+        b = now.boxes[path]
         return (scale(add(b.low, b.top), 0.5), sub(b.top, b.low))
-    mason_box(l)
+    middle, whole = mason_box(l)
+    # A line that shapes the ground has nothing of its own to press, and must not be in the way of all that stands on it.
+    if any(now.made_of, (o: Line) -> truth: o.id is get_or(now.numbers, path, 0)) then (middle, vec3(1, 1, 1)) else (middle, whole)
 
 define box_round(b: Built, laid: MasonLaid) -> maybe BuiltBox:
     back = quat_back(laid.turned)
@@ -206,7 +241,7 @@ public define lay_masonry(told: list of MasonLaid):
     laid = in_file_order(told)
     edit now = mason_now()
     if laid is now.laid: return
-    kit = masonry_now()
+    kit = plain_kit()
     now.laid = laid
     now.lines = loop l in laid: collect line_in(kit, l, number_for(edit now, l.path))
     slot_set("mason:now", now)
@@ -217,15 +252,35 @@ define number_for(edit now: MasonNow, path: text) -> number:
         now.next += 1
     now.numbers[path]
 
+# The lines as they are to be seen now: those of the scene, or what a hand is making of them.
+# no example: tells what was laid - proven by test_what_is_seen_may_wait_for_the_ground
+public define masonry_lines() -> list of Line:
+    now = mason_now()
+    if now.held_for > 0 then now.held else now.lines
+
+# How high the ground is under what is built.
+# no example: needs something to build with - proven by test_a_line_may_lift_the_others
+public define masonry_ground(p: Vec3) -> f32:
+    kit = masonry_now()
+    kit.ground(p)
+
+# For a ground that takes some pictures to make: from now on it is these lines that are seen, until others are told.
+# no example: changes what is seen - proven by test_what_is_seen_may_wait_for_the_ground
+public define show_masonry_as(lines: list of Line): slot_set("mason:seen", seen_as([lines]))
+
+define seen_as(all: list of list of Line) -> list of list of Line: all
+
 # Builds what is new or changed, and says how many times that has happened: another number is something else to draw.
 define mason_built() -> number:
     edit now = mason_now()
-    lines = if now.held_for > 0 then now.held else now.lines
+    wanted = if now.held_for > 0 then now.held else now.lines
+    seen: list of list of Line = if slot_has("mason:seen") then slot_get("mason:seen") else []
+    lines = if length(seen) > 0 then seen[0] else wanted
     if now.held_for > 0:
         now.held_for -= 1
         slot_set("mason:now", now)
     if lines is now.made_of and now.stamp > 0: return now.stamp
-    kit = masonry_now()
+    kit = masonry_for(lines)
     ground = kit.ground
     rules_for = kit.rules
     _ = rebuild(edit now.built, kit.stands(lines), ground, rules_for)
@@ -269,26 +324,28 @@ public define masonry_drawn(edit d: MasonDrawn):
 # --- For a game that has to know what stands there ---
 
 # What one builds of lines for oneself, and not to draw it: to walk into, or to find a way through.
-public type MasonStands: built: list of Built, numbers: table of number, next: number
+public type MasonStands: built: list of Built, numbers: table of number
 
 public define new_mason_stands() -> MasonStands:
-    example new_mason_stands().next is 1
-    MasonStands{built: [], numbers: {}, next: 1}
+    example length(new_mason_stands().built) is 0
+    MasonStands{built: [], numbers: {}}
 
 # Builds what is new or changed, also what only has something new beside it, and answers with the paths of those and of what is gone.
 # no example: changes what it is given - proven by test_only_what_is_another_is_told
 public define stand_masonry(edit s: MasonStands, told: list of MasonLaid) -> list of text:
     if not has_masonry(): return []
-    kit = masonry_now()
+    plain = plain_kit()
     laid = in_file_order(told)
+    # The same numbers as what is drawn has, so that the ground under it is worked out once for both.
+    edit now = mason_now()
     edit paths: list of text = []
     edit lines: list of Line = []
     loop l in laid:
-        if not has(s.numbers, l.path):
-            s.numbers[l.path] = s.next
-            s.next += 1
+        s.numbers[l.path] = number_for(edit now, l.path)
         paths = append(paths, l.path)
-        lines = append(lines, line_in(kit, l, s.numbers[l.path]))
+        lines = append(lines, line_in(plain, l, s.numbers[l.path]))
+    slot_set("mason:now", now)
+    kit = masonry_for(lines)
     edit out: list of text = []
     loop path in keys(s.numbers):
         if not has(paths, path): out = append(out, path)
@@ -338,27 +395,6 @@ define around_now(kit: Masonry) -> handwork.Around:
         riders: (lines: list of Line, id: number) -> list of number: all_along(lines, id),
         handles: (lines: list of Line, id: number) -> list of Handle: all_handles(lines, id), runs: (_kind: text, _from: Vec3) -> list of Vec3: []
     }
-
-# Where a look comes down through the ground, none when it does not within 400 metres.
-define ground_met(ground: function(Vec3) -> f32, from: Vec3, way: Vec3) -> maybe Vec3:
-    edit near: f32 = 0
-    edit step: f32 = 0.5
-    loop:
-        far = near + step
-        p = add(from, scale(way, far))
-        if p.y <= ground(vec3(p.x, 0, p.z)):
-            edit a = near
-            edit b = far
-            loop _ in 0 until 18:
-                mid = (a + b) / 2
-                q = add(from, scale(way, mid))
-                if q.y <= ground(vec3(q.x, 0, q.z)): b = mid
-                else: a = mid
-            return some(add(from, scale(way, b)))
-        near = far
-        step *= 1.1
-        if near > 400: return none
-    none
 
 # Take a pen, and draw in the picture. Take it again, or press Esc, and the hand is as before.
 public define mason_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
@@ -604,6 +640,7 @@ define mason_test_met(edit w: Worked<MasonTestGame, MasonTestHas>):
 
 define mason_test_begun() -> Worked<MasonTestGame, MasonTestHas>:
     build_with(mason_test_kit())
+    slot_set("mason:seen", seen_as([]))
     slot_set("mason:now", MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, boxes: {}})
     slot_set("mason:hand", MasonHand{hand: new_hand(work_with([]), around_now(mason_test_kit())), chosen: "", part_seen: ""})
     edit live: Bridge<MasonTestGame, MasonTestHas> = open_bridge("", 0)
@@ -707,6 +744,39 @@ define test_the_later_one_in_the_file_comes_last():
     fresh: table of number = {}
     slot_set("mason:order", fresh)
 
+# A "hill" lifts all of the ground as high as it is.
+define test_a_line_may_lift_the_others():
+    _ = mason_test_begun()
+    build_on((lines: list of Line) -> Masonry: mason_test_on(lines))
+    lay_masonry([mason_test_laid("wall")])
+    stands = around_now(masonry_now())
+    require stands.ground(vec3(0, 0, 0)) is 0
+    hill = MasonLaid{..mason_test_laid("hill"), line: MasonLine{..mason_test_laid("hill").line, high: some(4)}}
+    lay_masonry([mason_test_laid("wall"), hill])
+    lifted = around_now(masonry_now())
+    require lifted.ground(vec3(0, 0, 0)) is 4 and masonry_ground(vec3(0, 0, 0)) is 4
+    # Whoever builds it for himself has the same ground, and the numbers that are drawn.
+    edit s = new_mason_stands()
+    _ = stand_masonry(edit s, [mason_test_laid("wall"), hill])
+    require (loop b in s.built: collect b.line.id) is (loop l in mason_now().lines: collect l.id)
+
+define mason_test_on(lines: list of Line) -> Masonry:
+    edit up: f32 = 0
+    loop l in lines where l.kind is "hill": up += l.high
+    Masonry{..mason_test_kit(), ground: (_p: Vec3) -> f32: up}
+
+define test_what_is_seen_may_wait_for_the_ground():
+    _ = mason_test_begun()
+    lay_masonry([mason_test_laid("wall")])
+    old = masonry_lines()
+    show_masonry_as(old)
+    lay_masonry([mason_test_laid("wall"), mason_test_laid("fence")])
+    _ = mason_built()
+    require length(masonry_lines()) is 2 and mason_now().made_of is old
+    show_masonry_as(masonry_lines())
+    _ = mason_built()
+    require length(mason_now().made_of) is 2
+
 define test_the_file_says_only_what_is_unusual():
     require line_as_text(mason_test_laid("wall").line) is "(kind: \"wall\", points: [(0, 0, 0)], seed: 1)"
 
@@ -729,7 +799,8 @@ define test_a_line_goes_where_its_thing_is():
 define test_a_box_is_round_all_that_was_built():
     _ = mason_test_begun()
     post = (p: rules.Part) -> list of rules.Part: [rules.Part{..p, kind: "stone", at: vec3(p.at.x, 3, 0), size: vec3(8, 6, 2)}]
-    build_with(plain_masonry([], (_site: Site) -> list of Rule: [Rule{kind: "wall", makes: post}]))
+    nothing = (_p: rules.Part) -> list of rules.Part: []
+    build_with(plain_masonry([], (_site: Site) -> list of Rule: [Rule{kind: "wall", makes: post}, Rule{kind: "hill", makes: nothing}]))
     line = MasonLine{kind: "wall", points: [vec3(-4, 0, 0), vec3(4, 0, 0)], high: some(1), wide: some(1), stiff: none, lift: none, seed: some(1), style: none, shape: none, fittings: none}
     lay_masonry([MasonLaid{path: "wall", at: vec3(20, 0, 5), turned: quat_none(), line: line}])
     _ = mason_built()
@@ -737,6 +808,11 @@ define test_a_box_is_round_all_that_was_built():
     require distance(middle, vec3(0, 3, 0)) < 0.01 and distance(whole, vec3(8, 6, 2)) < 0.01
     # Nothing is built of one that is new, and then it is as large as it is said to be.
     require built_box("other", line) is mason_box(line)
+    # And of a hill nothing ever is, so what stands on it can still be pressed.
+    lay_masonry([MasonLaid{..mason_test_laid("hill"), line: MasonLine{..line, kind: "hill", wide: some(60)}}])
+    _ = mason_built()
+    _here, small = built_box("hill", MasonLine{..line, kind: "hill", wide: some(60)})
+    require small is vec3(1, 1, 1)
 
 define test_only_what_is_another_is_told():
     post = (p: rules.Part) -> list of rules.Part: [rules.Part{..p, kind: "stone"}]
