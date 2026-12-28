@@ -1,21 +1,23 @@
-// Opens pages in Safari on a Mac and on an iPad that Xcode pretends to be, and prints what they say.
-//   node see.js mac|<id of the iPad> seconds name=folder...
+// Opens pages in Playwright's WebKit on a Mac, which is Safari's own and draws with Metal, and prints what they say.
+// Real Safari finds no graphics card on GitHub's Macs. The page gets runtime/*.js as they are now.
+//   node see.js seconds name=folder...
 const { createServer } = require('http');
-const { readFileSync, existsSync, writeFileSync } = require('fs');
-const { execFileSync } = require('child_process');
+const { readFileSync, existsSync } = require('fs');
+const { webkit } = require('playwright');
 const { join } = require('path');
 
-const [, , where, seconds, ...pages] = process.argv;
+const [, , seconds, ...pages] = process.argv;
 // Goes first in the page: tells what the browser has, and all that goes wrong.
 const listens = () => {
   const from = performance.now(), told = [], count = { sync: 0, async: 0, syncMs: 0, sent: 0, pictures: 0, modules: 0 };
   let changed = true;
   const say = (...what) => { changed = true; told.push(`${((performance.now() - from) / 1000).toFixed(1)} ${what.join(' ')}`); };
+  const was = { log: console.log };
   const short = (e) => String(e?.message || e).slice(0, 600);
-  setInterval(() => { if (!changed && !document.hidden) say('counts', JSON.stringify(count), document.getElementById('said')?.textContent.slice(0, 600) || ''); fetch('/told', { method: 'POST', body: told.splice(0).join('\n') }).catch(() => {}); changed = false; }, 2500);
+  setInterval(() => { if (!changed && !document.hidden) say('counts', JSON.stringify(count), document.getElementById('said')?.textContent.slice(0, 600) || ''); for (const one of told.splice(0)) was.log.call(console, `TOLD ${one}`); changed = false; }, 2500);
   addEventListener('error', (e) => say('ERROR', short(e.error || e.message)));
   addEventListener('unhandledrejection', (e) => say('REJECTED', short(e.reason)));
-  for (const kind of ['warn', 'error', 'log']) { const was = console[kind]; console[kind] = (...what) => { say(kind, what.map(short).join(' ')); was.apply(console, what); }; }
+  for (const kind of ['warn', 'error', 'log']) { console[kind] = (...what) => say(kind, what.map(short).join(' ')); }
   say(navigator.userAgent);
   say('waits', 'Suspending' in WebAssembly, 'pictures', typeof ImageDecoder, 'webgpu', !!navigator.gpu, 'secure', isSecureContext, 'touch', navigator.maxTouchPoints);
   if (!navigator.gpu) return;
@@ -56,15 +58,13 @@ const listens = () => {
 (async () => {
   let folder = '';
   const server = createServer((ask, give) => {
-    if (ask.method === 'POST') {
-      let text = '';
-      ask.on('data', (part) => { text += part; }).on('end', () => { if (text) console.log(text); give.end(); });
-      return;
-    }
     const name = ask.url.split('?')[0], file = join(folder, name === '/' ? 'index.html' : name);
     if (!existsSync(file)) { give.writeHead(404); return give.end(); }
     let body = readFileSync(file);
-    if (name === '/') body = body.toString().replace(/<head>/, `<head><script>(${listens})()</script>`);
+    if (name === '/') {
+      body = body.toString().replace(/<script data-from="(orion_\w+\.js)">[^]*?<\/script>/g, (all, from) => `<script>${readFileSync(join(__dirname, '../../runtime', from))}</script>`);
+      body = body.replace('<head>', () => `<head><script>(${listens})()</script>`);
+    }
     give.writeHead(200, { 'content-type': file.endsWith('.wasm') ? 'application/wasm' : file.endsWith('.js') ? 'text/javascript' : 'text/html', 'cache-control': 'no-store' });
     give.end(body);
   });
@@ -72,15 +72,16 @@ const listens = () => {
   for (const page of pages) {
     const [name, at] = page.split('=');
     folder = at;
-    console.log(`==== ${name} on ${where}`);
-    const url = `http://localhost:8123/?${name}`;
-    if (where === 'mac') execFileSync('open', ['-a', 'Safari', url]);
-    else execFileSync('xcrun', ['simctl', 'openurl', where, url]);
+    console.log(`==== ${name}`);
+    const browser = await webkit.launch({ headless: process.env.SHOWN !== '1' });
+    const seen = await browser.newPage({ viewport: { width: 820, height: 1180 } });
+    seen.on('console', (one) => console.log(one.text().replace('TOLD ', '')));
+    seen.on('pageerror', (e) => console.log(`PAGE ${e.message}`));
+    seen.on('crash', () => console.log('CRASH'));
+    await seen.goto(`http://localhost:8123/?${name}`).catch((e) => console.log(e.message));
     await new Promise((done) => { setTimeout(done, seconds * 1000); });
-    try {
-      if (where === 'mac') execFileSync('screencapture', ['-x', `${name}-mac.png`]);
-      else execFileSync('xcrun', ['simctl', 'io', where, 'screenshot', `${name}-ipad.png`]);
-    } catch (e) { console.log(`no picture: ${e.message}`); }
+    await seen.screenshot({ path: `${name}.png`, timeout: 20000 }).catch((e) => console.log(`no picture: ${e.message}`));
+    await browser.close();
   }
   server.close();
   process.exit(0);
