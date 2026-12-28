@@ -223,7 +223,7 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
   `1 | 2 then` och `ball(r) | box(r) then` tar flera, `1 to 9 then` och `1 until 10 then` ett spann, och
   `n if n > 50 then` frågar en sak till. Ett värde får stå inne i ett mönster: `wolf(3) then`,
-  `some(1 to 9) then`, `bear(_, "Bo") then`. `choose (a, b):` tar flera värden på en gång:
+  `some(1 to 9) then`, `bear(_, "Bo") then`, `some(op(plus)) then`. `choose (a, b):` tar flera värden på en gång:
   `(some(x), none) then`, `(up, 1 to 9) then`, `(_, true) then`. Saknas ett fall vägras programmet, och felet säger vilket.
 - `u, v = v, u` byter plats: hela högersidan läses först. `edit a, b = pair` tar isär i namn som får ändras.
 - En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).
