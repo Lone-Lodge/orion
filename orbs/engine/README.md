@@ -33,7 +33,7 @@ define main():
 |---|---|
 | `title` `settings` `scene` `file` `fresh` `stand` `prepare` | as in [`play`](../play/README.md) |
 | `actions` | what one can do, for keys, pad and fingers, from [`steer`](../steer/README.md) |
-| `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew |
+| `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew. What a game kept by an older version does not know of is said with `start_game(.., changes: ["Monster.hunger = 0.5"])`, as in [`save`](../save/README.md) |
 | `theme` | how menus look, from [`widgets`](../widgets/README.md) |
 | `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
 | `systems` | what the game does, in order |
