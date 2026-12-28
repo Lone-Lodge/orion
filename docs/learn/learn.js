@@ -157,6 +157,7 @@ const pictures = {
   async show(made, base, canvas, write) {
     this.end();
     const mine = this.turn;
+    if (!await navigator.gpu?.requestAdapter()) throw new Error('This one draws with WebGPU, and this browser has none. Newer Chrome, Edge and Safari have it.');
     const { screenProgram, OrionExit } = await import(here('engine.js'));
     const own = await screenProgram(canvas, await WebAssembly.compile(base), write);
     if (mine !== this.turn) { own.drop(); return null; }
