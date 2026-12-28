@@ -1,0 +1,490 @@
+# orion_systems - `component`, `event`, `singleton` and `system`, turned into plain Orion before the program is read.
+#
+#     component life: f32                         what a thing may have
+#     event Hurt: to: Id, much: f32               what may happen
+#     singleton Bag: coins: number = 0            what there is one of, whatever things come and go
+#     system hurt(it: Hurt, edit life):           for ONE thing; the parameters say which things it is for
+#         life -= it.much
+#     component gold: number only owner           known by who has it and the server; `only server` by nobody else
+#     system falls(edit life, me) on server:      does not run where a game is only guessed ahead
+#
+# The files of a program are its own `name.or` beside it and the program itself. Each keeps its lines where they were:
+# the head of a system becomes the head of a function on the same line, and what goes round over the things comes
+# after the last one. What all of them share, the game as a value and its step, comes last in the program.
+
+public type Source: name: text, path: text, src: text
+
+# `mode` is "edit", "maybe" or "". `kind` is "component", "me", "now", "world", "event", "singleton" or "all".
+# `shown` is the name in the system itself: `_shade` for a component that is only asked for and not read.
+type SysParam: mode: text, name: text, shown: text, kind: text, type_text: text, fields: list of text
+
+type Sys:
+    name: text
+    file: number
+    # The name of its file: what `enable` calls the feature.
+    feature: text
+    line: number
+    params: list of SysParam
+    every: text
+    when: text
+    after: text
+    rest: text
+    # What it gives, for one that does not run in the step: "Part" for `-> list of Part`.
+    gives: text
+    on_server: truth
+    changes: list of text
+    reads: list of text
+
+# `only` is "owner", "server" or "" for a component that all may know of.
+type SysComponent: name: text, type_text: text, file: number, only: text
+type SysEvent: name: text, has_to: truth
+
+type SysAll: components: list of SysComponent, events: list of SysEvent, singletons: list of text, systems: list of Sys
+
+const SYS_NAME = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+
+# Does a line say one of the four words where a declaration begins?
+define sys_word(line: text) -> text:
+    loop word in ["component ", "event ", "singleton ", "system "]:
+        if starts_with(line, word) and sys_name_at(line, bytes_count(word)) is not "": return word
+    ""
+
+public define has_systems(src: text) -> truth: any(split(src, "\n"), (line: text) -> truth: sys_word(line) is not "")
+
+define sys_name_at(line: text, from: number) -> text:
+    edit upto = from
+    loop while upto < bytes_count(line) and contains(SYS_NAME, part(line, upto, upto + 1)): upto += 1
+    part(line, from, upto)
+
+define sys_wrong(from: Source, line: number, why: text): compile_error("orion: ERROR at {from.path}:{line}:0 - {why}")
+
+# `a: T, b: all(c, d)` at the commas that are in no bracket.
+define sys_apart(said: text) -> list of text:
+    edit out: list of text = []
+    edit deep = 0
+    edit from = 0
+    loop i in 0 until bytes_count(said):
+        one = part(said, i, i + 1)
+        if contains("([<\{", one): deep += 1
+        if contains(")]>\}", one): deep -= 1
+        if one is "," and deep is 0:
+            out = append(out, trim(part(said, from, i)))
+            from = i + 1
+    last = trim(part(said, from, bytes_count(said)))
+    if last is "" then out else append(out, last)
+
+# The place of the bracket that closes the one at `from`, or -1.
+define sys_closes(line: text, from: number) -> number:
+    edit deep = 0
+    loop i in from until bytes_count(line):
+        one = part(line, i, i + 1)
+        if one is "(": deep += 1
+        if one is ")":
+            deep -= 1
+            if deep is 0: return i
+    -1
+
+define sys_after_word(said: text, word: text) -> text:
+    pieces = split(" " + said, " {word} ")
+    if length(pieces) < 2 then "" else split(trim(pieces[1]), " ")[0]
+
+# --- What the files say ---
+
+define sys_gathered(files: list of Source) -> SysAll:
+    edit known = SysAll{components: [], events: [], singletons: [], systems: []}
+    # What the scene says of a thing already is no name for a component.
+    edit taken: list of text = []
+    loop from in files:
+        loop line in split(from.src, "\n") where starts_with(line, "scene_words = "): taken = split(line, "\"")
+    loop f, from in files:
+        loop i, line in split(from.src, "\n"):
+            word = sys_word(line)
+            if word is "": continue
+            name = sys_name_at(line, bytes_count(word))
+            whole = trim(split(part(line, bytes_count(word) + bytes_count(name), bytes_count(line)), " # ")[0])
+            only = if word is not "component " then "" else if ends_with(whole, " only owner") then "owner" else if ends_with(whole, " only server") then "server" else if ends_with(whole, " only engine") then "engine" else ""
+            said = if only is "" then whole else trim(part(whole, 0, bytes_count(whole) - bytes_count(only) - 6))
+            if word is "component ":
+                before = keep(known.components, (p: SysComponent) -> truth: p.name is name)
+                if not starts_with(said, ":") or trim(part(said, 1, bytes_count(said))) is "": sys_wrong(from, i + 1, "a component says its type, `component {name}: f32`")
+                else if has(taken, name) and only is "": sys_wrong(from, i + 1, "`{name}` is something a scene says of all things already; give the component another name")
+                else if length(before) > 0: sys_wrong(from, i + 1, "`{name}` is a component in {files[before[0].file].path} too; use that one, or give this one another name")
+                else: known.components = append(known.components, SysComponent{name: name, type_text: trim(part(said, 1, bytes_count(said))), file: f, only: only})
+            if word is "event ": known.events = append(known.events, SysEvent{name: name, has_to: any(sys_apart(part(said, 1, bytes_count(said))), (field: text) -> truth: starts_with(field, "to: Id"))})
+            if word is "singleton ": known.singletons = append(known.singletons, name)
+    loop f, from in files:
+        loop i, line in split(from.src, "\n"):
+            if sys_word(line) is "system ": known.systems = append(known.systems, sys_read(known, files, f, i + 1, line))
+    known
+
+define sys_read(known: SysAll, files: list of Source, f: number, at: number, line: text) -> Sys:
+    from = files[f]
+    name = sys_name_at(line, 7)
+    opens = 7 + bytes_count(name)
+    closes = if part(line, opens, opens + 1) is "(" then sys_closes(line, opens) else -1
+    edit made = Sys{name: name, file: f, feature: from.name, line: at, params: [], every: "", when: "", after: "", rest: "", gives: "", on_server: false, changes: [], reads: []}
+    if closes < 0:
+        sys_wrong(from, at, "a system says what it is for on one line, `system {name}(edit life, now):`")
+        return made
+    tail = part(line, closes + 1, bytes_count(line))
+    arrow = split(split(tail, ":")[0], "-> list of ")
+    made.gives = if length(arrow) > 1 then trim(arrow[1]) else ""
+    pieces = split(tail, ":")
+    if length(pieces) < 2:
+        sys_wrong(from, at, "the head of a system ends with `:`")
+        return made
+    head = trim(arrow[0])
+    made.rest = part(tail, bytes_count(pieces[0]) + 1, bytes_count(tail))
+    made.every = sys_after_word(head, "every")
+    made.when = sys_after_word(head, "when")
+    made.after = sys_after_word(head, "after")
+    made.on_server = sys_after_word(head, "on") is "server"
+    right = (if made.every is "" then "" else " every {made.every} seconds") + (if made.when is "" then "" else " when {made.when} changes") + (if made.after is "" then "" else " after {made.after}") + (if made.on_server then " on server" else "")
+    if length(sys_words(head)) is not length(sys_words(right)) or any(sys_words(head), (w: text) -> truth: not has(sys_words(right), w)):
+        sys_wrong(from, at, "after the parameters a system may say `every 0.5 seconds`, `when life changes`, `after other` and `on server`, and this says `{head}`")
+    if made.every is not "" and not is_number(made.every): sys_wrong(from, at, "`every {made.every}` says no number of seconds, as in `every 0.5 seconds`")
+    loop one in sys_apart(part(line, opens + 1, closes)):
+        p = sys_param(known, from, at, name, one)
+        made.params = append(made.params, p)
+        names = if p.kind is "component" then [p.name] else if p.kind is "singleton" then [p.type_text] else p.fields
+        if p.mode is "edit" and p.kind is not "world": made.changes = made.changes + names
+        else: made.reads = made.reads + names
+    heard = keep(made.params, (p: SysParam) -> truth: p.kind is "event")
+    if length(heard) > 1: sys_wrong(from, at, "`{name}` hears two kinds of event; write a system for each")
+    if length(heard) > 0 and (made.every is not "" or made.when is not ""): sys_wrong(from, at, "`{name}` runs when it is sent, so it says no `every` or `when`")
+    if made.gives is not "" and (length(made.changes) > 0 or length(heard) > 0 or head is not "" or any(made.params, (p: SysParam) -> truth: p.kind is "world")): sys_wrong(from, at, "`{name}` gives something to be seen, so it only reads: no `edit`, no event, and nothing of when it runs")
+    own = keep(made.params, (p: SysParam) -> truth: p.kind is "component")
+    if length(own) > 0 and all(own, (p: SysParam) -> truth: p.mode is "maybe"): sys_wrong(from, at, "`{name}` would be for every thing there is; let one of its components be there without `maybe`")
+    if length(own) is 0 and any(made.params, (p: SysParam) -> truth: p.kind is "me"): sys_wrong(from, at, "`{name}` asks for `me` and for no component, so there is no thing it is for")
+    if made.when is not "" and not any(own, (p: SysParam) -> truth: p.name is made.when and p.mode is not "maybe"): sys_wrong(from, at, "`when {made.when} changes` needs `{made.when}` among the parameters")
+    made
+
+define sys_words(said: text) -> list of text: loop w in split(trim(said), " ") where w is not "": collect w
+
+define sys_param(known: SysAll, from: Source, at: number, system: text, said: text) -> SysParam:
+    mode = if starts_with(said, "edit ") then "edit" else if starts_with(said, "maybe ") then "maybe" else ""
+    rest = trim(part(said, if mode is "" then 0 else bytes_count(mode) + 1, bytes_count(said)))
+    name = sys_name_at(rest, 0)
+    after = trim(part(rest, bytes_count(name), bytes_count(rest)))
+    type_text = if starts_with(after, ":") then trim(part(after, 1, bytes_count(after))) else ""
+    made = SysParam{mode: mode, name: name, shown: name, kind: "", type_text: type_text, fields: []}
+    if type_text is "":
+        if name is "me" or name is "now":
+            if mode is not "": sys_wrong(from, at, "`{name}` is only read")
+            return SysParam{..made, kind: name}
+        if name is "world":
+            if mode is not "edit": sys_wrong(from, at, "write `edit world`: it is what a system sends, spawns and destroys with")
+            return SysParam{..made, kind: "world"}
+        loop p in known.components: if p.name is name: return SysParam{..made, kind: "component", type_text: p.type_text}
+        loop p in known.components: if "_" + p.name is name and mode is "": return SysParam{..made, name: p.name, kind: "component", type_text: p.type_text}
+        near = sys_nearest(name, (loop p in known.components: collect p.name) + ["me", "now", "world"])
+        sys_wrong(from, at, "`{system}` asks for `{name}`, and nothing says `component {name}: ...`" + (if near is "" then "" else "; did you mean `{near}`?"))
+        return SysParam{..made, kind: "component", type_text: "number"}
+    if any(known.events, (n: SysEvent) -> truth: n.name is type_text): return SysParam{..made, kind: "event"}
+    if has(known.singletons, type_text): return SysParam{..made, kind: "singleton"}
+    if starts_with(type_text, "all ") or starts_with(type_text, "all("):
+        opens = bytes_count(split(type_text, "(")[0])
+        fields = sys_apart(part(type_text, opens + 1, max(opens + 1, bytes_count(type_text) - 1)))
+        if length(fields) is 0: sys_wrong(from, at, "say which components, `{name}: all(at, team)`")
+        loop field in fields:
+            if not any(known.components, (p: SysComponent) -> truth: p.name is field): sys_wrong(from, at, "`{system}` asks for `{field}`, and nothing says `component {field}: ...`")
+        return SysParam{..made, kind: "all", fields: fields}
+    if any(known.components, (p: SysComponent) -> truth: p.name is name): sys_wrong(from, at, "`{name}` is a component and has its type already; write only `{name}`")
+    else: sys_wrong(from, at, "`{type_text}` is no `event` and no `singleton`; a component is written with its name only")
+    SysParam{..made, kind: "component"}
+
+# The name that is one letter from `name`: one too many, one missing, another, or two that have changed places.
+define sys_nearest(name: text, names: list of text) -> text:
+    loop one in names: if sys_is_near(name, one): return one
+    ""
+
+define sys_is_near(a: text, b: text) -> truth:
+    if bytes_count(a) > bytes_count(b): return sys_is_near(b, a)
+    if bytes_count(b) - bytes_count(a) > 1 or bytes_count(b) < 3: return false
+    edit i = 0
+    loop while i < bytes_count(a) and part(a, i, i + 1) is part(b, i, i + 1): i += 1
+    same_long = bytes_count(a) is bytes_count(b)
+    # Two letters that have changed places.
+    if same_long and i + 1 < bytes_count(a) and part(a, i, i + 1) is part(b, i + 1, i + 2) and part(a, i + 1, i + 2) is part(b, i, i + 1): return part(a, i + 2, bytes_count(a)) is part(b, i + 2, bytes_count(b))
+    end_a = part(a, if same_long then min(i + 1, bytes_count(a)) else i, bytes_count(a))
+    end_a is part(b, min(i + 1, bytes_count(b)), bytes_count(b))
+
+# --- In which order ---
+
+# As written in a file. Between files the one that changes a component goes before the one that only reads it, and where that
+# says nothing the files go in the order they are used in.
+define sys_order(known: SysAll, files: list of Source) -> list of number:
+    run = loop i, s in known.systems where not sys_hears(s) and s.gives is "": collect i
+    edit before: list of list of number = loop _s in known.systems: collect []
+    loop i in run:
+        after = known.systems[i].after
+        if after is "": continue
+        found = keep(run, (j: number) -> truth: known.systems[j].name is after)
+        if length(found) is 0: sys_wrong(files[known.systems[i].file], known.systems[i].line, "`{known.systems[i].name}` goes after `{after}`, and there is no such system that runs in every step")
+        before[i] = found
+    loop n in 1 until length(run):
+        if known.systems[run[n]].file is known.systems[run[n - 1]].file and not sys_goes_after(before, run[n - 1], run[n]): before[run[n]] = append(before[run[n]], run[n - 1])
+    loop i in run:
+        loop j in run:
+            if i is j or not sys_gives(known.systems[i], known.systems[j]) or sys_gives(known.systems[j], known.systems[i]): continue
+            if not sys_goes_after(before, i, j): before[j] = append(before[j], i)
+    edit out: list of number = []
+    loop while length(out) < length(run):
+        next = keep(run, (i: number) -> truth: not has(out, i) and all(before[i], (j: number) -> truth: has(out, j)))
+        if length(next) is 0:
+            s = known.systems[keep(run, (i: number) -> truth: not has(out, i))[0]]
+            sys_wrong(files[s.file], s.line, "`{s.name}` waits for a system that waits for it")
+            return out
+        out = append(out, next[0])
+    out
+
+# Those that hear an event, as they are written and in the order of the files, but for one that says `after`.
+define sys_hearers(known: SysAll, files: list of Source, name: text) -> list of Sys:
+    edit left = keep(known.systems, (s: Sys) -> truth: any(s.params, (p: SysParam) -> truth: p.kind is "event" and p.type_text is name))
+    names = loop s in left: collect s.name
+    edit out: list of Sys = []
+    loop while length(left) > 0:
+        waits = keep(left, (s: Sys) -> truth: any(left, (other: Sys) -> truth: other.name is s.after))
+        ready = keep(left, (s: Sys) -> truth: not any(left, (other: Sys) -> truth: other.name is s.after))
+        if length(ready) is 0:
+            sys_wrong(files[left[0].file], left[0].line, "`{left[0].name}` waits for a system that waits for it")
+            return out
+        loop s in ready where s.after is not "" and not has(names, s.after): sys_wrong(files[s.file], s.line, "`{s.name}` goes after `{s.after}`, and no such system hears `{name}`")
+        out = out + ready
+        left = waits
+    out
+
+define sys_hears(s: Sys) -> truth: any(s.params, (p: SysParam) -> truth: p.kind is "event")
+
+# Does `a` change something that `b` only reads?
+define sys_gives(a: Sys, b: Sys) -> truth: any(a.changes, (c: text) -> truth: has(b.reads, c) and not has(b.changes, c))
+
+# Is `a` one that waits for `b`, at once or through others?
+define sys_goes_after(before: list of list of number, a: number, b: number) -> truth:
+    edit seen = [a]
+    edit i = 0
+    loop while i < length(seen):
+        loop j in before[seen[i]]:
+            if j is b: return true
+            if not has(seen, j): seen = append(seen, j)
+        i += 1
+    false
+
+# --- What they become ---
+
+# The files as plain Orion, in the same order. The last is the program itself.
+public define without_systems(files: list of Source) -> list of Source:
+    known = sys_gathered(files)
+    order = sys_order(known, files)
+    edit out: list of Source = []
+    loop f, from in files:
+        edit lines = loop i, line in split(from.src, "\n"): collect sys_line(known, f, i + 1, line)
+        loop s in known.systems where s.file is f: lines = lines + sys_round(known, s)
+        if f is length(files) - 1: lines = lines + sys_game(known, files, order)
+        out = append(out, Source{..from, src: join(lines, "\n") + "\n"})
+    out
+
+define sys_line(known: SysAll, f: number, at: number, line: text) -> text:
+    word = sys_word(line)
+    if word is "": return sys_sent(line)
+    if word is "component ": return ""
+    if word is "event ": return "public type " + part(line, 6, bytes_count(line))
+    if word is "singleton ": return "public type " + part(line, 10, bytes_count(line))
+    loop s in known.systems:
+        if s.file is f and s.line is at:
+            params = loop p in s.params: collect (if p.mode is "edit" then "edit " else "") + "{p.shown}: {sys_type(s, p)}"
+            return "define {s.name}({join(params, ", ")}){sys_answer(s)}:" + sys_sent(s.rest)
+    ""
+
+# A `Part` says what happens when it is pressed: one of the events.
+define sys_answer(s: Sys) -> text: if s.gives is "" then "" else " -> list of {sys_given_type(s.gives)}"
+define sys_given_type(gives: text) -> text: if gives is "Part" then "Part<Event>" else gives
+
+define sys_type(s: Sys, p: SysParam) -> text:
+    if p.kind is "me": return "Id"
+    if p.kind is "now": return "Now"
+    if p.kind is "world": return "Commands"
+    if p.kind is "all": return "Rows<{sys_row(s, p)}>"
+    (if p.mode is "maybe" then "maybe " else "") + p.type_text
+
+define sys_row(s: Sys, p: SysParam) -> text: "Row_{s.name}_{p.name}"
+
+# `send(edit world, Hurt{..})` is `send_hurt(edit world, Hurt{..})`, and `send(Hurt{..})` the event itself, for a button.
+define sys_sent(whole: text) -> text:
+    buttons = split(whole, "send(")
+    edit line = buttons[0]
+    loop i in 1 until length(buttons):
+        name = sys_name_at(buttons[i], 0)
+        is_event = name is not "" and part(name, 0, 1) is not lower(part(name, 0, 1))
+        line = line + (if is_event then "Event.it_{lower(name)}(" else "send(") + buttons[i]
+    pieces = split(line, "send(edit world, ")
+    edit out = pieces[0]
+    loop i in 1 until length(pieces): out = out + "send_{lower(sys_name_at(pieces[i], 0))}(edit world, " + pieces[i]
+    out
+
+# What goes round over the things that have the components, and calls the system for each.
+define sys_round(known: SysAll, s: Sys) -> list of text:
+    own = keep(s.params, (p: SysParam) -> truth: p.kind is "component")
+    first = keep(own, (p: SysParam) -> truth: p.mode is not "maybe")
+    call = (if s.gives is "" then "" else "given = given + ") + "{s.name}({join(loop p in s.params: collect sys_given(p), ", ")})"
+    edit takes: list of text = if length(own) > 0 then ["who_turns: list of u32", "ghosts: list of u32"] else []
+    loop p in s.params:
+        lead = if p.mode is "edit" then "edit " else ""
+        if p.kind is "component": takes = takes + ["{lead}{p.name}: list of {p.type_text}", "{p.name}_turns: list of u32"]
+        else if p.kind is not "me": takes = append(takes, "{lead}{p.name}: {sys_type(s, p)}")
+    if s.every is not "" and length(own) > 0: takes = takes + ["beats: number", "beat: number"]
+    if s.when is not "": takes = append(takes, "was: list of {sys_component(known, s.when)}")
+    edit out: list of text = [""]
+    loop p in s.params where p.kind is "all": out = append(out, "public type {sys_row(s, p)}: id: Id, {join(loop field in p.fields: collect "{field}: {sys_component(known, field)}", ", ")}")
+    out = append(out, "public define all_{s.name}({join(takes, ", ")}){sys_answer(s)}:")
+    if s.gives is not "": out = append(out, "    edit given: list of {sys_given_type(s.gives)} = []")
+    last: list of text = if s.gives is "" then [] else ["    given"]
+    if length(first) is 0: return out + ["    {call}"] + last
+    lead = "{first[0].name}_turns"
+    edit asks = "{lead}[slot] is who_turns[slot] and (slot >= length(ghosts) or ghosts[slot] is not who_turns[slot])"
+    loop p in part(first, 1, length(first)): asks = asks + " and slot < length({p.name}_turns) and {p.name}_turns[slot] is {lead}[slot]"
+    if s.when is not "": asks = asks + " and (slot >= length(was) or was[slot] is not {s.when}[slot])"
+    turn = if any(s.params, (p: SysParam) -> truth: p.kind is "me" or p.mode is "maybe") then ["            turn = {lead}[slot]"] else []
+    loop p in s.params where p.kind is "event" and sys_has_to(known, p.type_text):
+        return out + ["    loop slot in {p.name}.to.slot until min({p.name}.to.slot + 1, length({lead})):", "        if {lead}[slot] is {p.name}.to.turn and {asks}:"] + turn + ["            {call}"]
+    out + ["    loop slot in {if s.every is "" then "0" else "beat"} until length({lead}){if s.every is "" then "" else " by beats"}:", "        if {asks}:"] + turn + ["            {call}"] + last
+
+define sys_given(p: SysParam) -> text:
+    if p.kind is "me": return "Id\{slot: slot, turn: turn\}"
+    if p.kind is not "component": return (if p.mode is "edit" then "edit " else "") + p.name
+    if p.mode is "maybe": return "(if slot < length({p.name}_turns) and {p.name}_turns[slot] is turn then some({p.name}[slot]) else none)"
+    (if p.mode is "edit" then "edit " else "") + "{p.name}[slot]"
+
+define sys_component(known: SysAll, name: text) -> text:
+    loop p in known.components: if p.name is name: return p.type_text
+    "number"
+
+define sys_has_to(known: SysAll, name: text) -> truth: any(known.events, (n: SysEvent) -> truth: n.name is name and n.has_to)
+
+# What the whole program shares: the game as one value, its step, and the ways a thing comes and goes.
+define sys_game(known: SysAll, files: list of Source, order: list of number) -> list of text:
+    changing = loop s in known.systems where s.when is not "": collect s
+    edit fields = ["is_server: truth", "disabled: list of text", "ghosts: list of u32", "sent_away: list of Event", "who: World", "commands: Commands", "now: Now"]
+    edit fresh = ["is_server: true", "disabled: []", "ghosts: []", "sent_away: []", "who: new_world()", "commands: no_commands()", "now: Now\{seconds: 1 / 60, step: 0, clock: 0\}"]
+    loop p in known.components:
+        fields = append(fields, "{p.name}: Column<{p.type_text}>")
+        fresh = append(fresh, "{p.name}: new_column()")
+    loop k in known.singletons:
+        fields = append(fields, "{lower(k)}: {k}")
+        fresh = append(fresh, "{lower(k)}: {k}\{\}")
+    loop s in changing:
+        fields = append(fields, "was_{s.name}: list of {sys_component(known, s.when)}")
+        fresh = append(fresh, "was_{s.name}: []")
+    edit out = ["",
+        "public type Now: seconds: f32, step: number, clock: f32",
+        "public type Event: {join((loop n in known.events: collect "it_{lower(n.name)}({n.name})") + ["nothing_happened"], ", ")}",
+        "public type Entity: {join(if length(known.components) is 0 then ["nothing: maybe truth = none"] else loop p in known.components: collect "{p.name}: maybe {p.type_text} = none", ", ")}",
+        "public type Added: to: Id, what: Entity",
+        "public type Commands: sent: list of Event, spawned: list of Entity, added: list of Added, destroyed: list of Id",
+        "public type Game: {join(fields, ", ")}",
+        "public define no_commands() -> Commands: Commands\{sent: [], spawned: [], added: [], destroyed: []\}",
+        "public define new_game() -> Game: Game\{{join(fresh, ", ")}\}",
+        "public define spawn(edit world: Commands, it: Entity): world.spawned = append(world.spawned, it)",
+        "public define add_components(edit world: Commands, to: Id, what: Entity): world.added = append(world.added, Added\{to: to, what: what\})",
+        "public define enable(edit g: Game, feature: text, is_on: truth):",
+        "    g.disabled = keep(g.disabled, (one: text) -> truth: one is not feature)",
+        "    if not is_on: g.disabled = append(g.disabled, feature)",
+        "public define destroy(edit world: Commands, id: Id): world.destroyed = append(world.destroyed, id)"]
+    loop n in known.events: out = append(out, "public define send_{lower(n.name)}(edit world: Commands, it: {n.name}): world.sent = append(world.sent, Event.it_{lower(n.name)}(it))")
+    out = out + ["public define spawn_now(edit g: Game, it: Entity) -> Id:", "    id = create(edit g.who)", "    add_now(edit g, id, it)", "    id", if length(known.components) is 0 then "define add_now(edit _g: Game, _id: Id, _it: Entity):" else "define add_now(edit g: Game, id: Id, it: Entity):"]
+    loop p in known.components: out = out + ["    choose it.{p.name}:", "        some(has_it) then put(edit g.{p.name}, g.who, id, has_it)", "        none then _ = 0"]
+    out = out + ["    return", "public define taken({if length(known.components) is 0 then "_g: Game, _id" else "g: Game, id"}: Id) -> Entity: Entity\{{join(loop p in known.components: collect "{p.name}: maybe_part(g.{p.name}, g.who, id)", ", ")}\}"]
+    at = keep(known.components, (p: SysComponent) -> truth: p.name is "at")
+    if length(at) > 0 and at[0].type_text is "Vec3": out = append(out, "public define near given row (known: Rows<row>, at: Vec3, far: f32) -> list of row: rows_near(known, at, far)")
+    if length(at) > 0 and at[0].type_text is "Vec2": out = append(out, "public define near given row (known: Rows<row>, at: Vec2, far: f32) -> list of row: rows_near(known, vec3(at.x, 0, at.y), far)")
+    loop s in known.systems: out = out + sys_run(known, s)
+    has_to = loop n in known.events where n.has_to: collect n.name
+    out = out + ["define is_for_ghost({if length(has_to) is 0 then "_g" else "g"}: Game, it: Event) -> truth:", "    choose it:"]
+    loop name in has_to: out = append(out, "        it_{lower(name)}(said) then said.to.slot < length(g.ghosts) and g.ghosts[said.to.slot] is said.to.turn")
+    out = append(out, "        _ then false")
+    hidden = loop p in known.components where p.only is "server" or p.only is "owner": collect "{p.name}: {if p.only is "server" then "none" else "if is_owner then it.{p.name} else none"}"
+    out = append(out, "public define known_to(it: Entity, {if any(known.components, (p: SysComponent) -> truth: p.only is "owner") then "" else "_"}is_owner: truth) -> Entity: {if length(hidden) is 0 then "it" else "Entity\{..it, {join(hidden, ", ")}\}"}")
+    out = out + sys_for_engine(known)
+    out = out + ["define settle(edit g: Game):",
+        "    edit rounds = 0",
+        "    loop while length(g.commands.sent) + length(g.commands.spawned) + length(g.commands.added) + length(g.commands.destroyed) > 0:",
+        "        rounds += 1",
+        "        # Events that send events without end stop the program here.",
+        "        require rounds < 1000",
+        "        asked = g.commands",
+        "        g.commands = no_commands()",
+        "        loop it in asked.sent:",
+        "            if is_for_ghost(g, it):",
+        "                g.sent_away = append(g.sent_away, it)",
+        "                continue",
+        "            choose it:"]
+    loop n in known.events:
+        hears = sys_hearers(known, files, n.name)
+        out = append(out, "                it_{lower(n.name)}({if length(hears) is 0 then "_" else "said"}) then{if length(hears) is 0 then " _ = 0" else ":"}")
+        loop s in hears: out = append(out, "                    run_{s.name}(edit g, said)")
+    out = out + ["                nothing_happened then _ = 0",
+        "        loop it in asked.spawned: _ = spawn_now(edit g, it)",
+        "        loop one in asked.added:",
+        "            if exists(g.who, one.to): add_now(edit g, one.to, one.what)",
+        "        loop id in asked.destroyed:",
+        "            if exists(g.who, id): _ = remove(edit g.who, id)",
+        "public define step(edit g: Game):",
+        "    settle(edit g)"]
+    loop i in order: out = append(out, "    run_{known.systems[i].name}(edit g)")
+    out + ["    g.now.step += 1", "    g.now.clock += g.now.seconds"]
+
+# What the engine asks of a game: what a scene may say of its things, what is there to be seen, and what goes along to another scene.
+define sys_for_engine(known: SysAll) -> list of text:
+    in_scene = loop p in known.components where p.only is not "engine": collect p.name
+    kinds = loop i, s in known.systems where s.gives is not "" and not any(part(known.systems, 0, i), (other: Sys) -> truth: other.gives is s.gives): collect s.gives
+    edit out = ["public type Own: {join(if length(in_scene) is 0 then ["nothing: maybe truth"] else loop p in known.components where p.only is not "engine": collect "{p.name}: maybe {p.type_text}", ", ")}",
+        "public define entity_of({if length(in_scene) is 0 then "_own" else "own"}: Own) -> Entity: Entity\{{join(loop name in in_scene: collect "{name}: own.{name}", ", ")}\}",
+        "public define with_singletons(to: Game, from: Game) -> Game: Game\{{join(["..to", "now: from.now", "disabled: from.disabled"] + loop k in known.singletons: collect "{lower(k)}: from.{lower(k)}", ", ")}\}"]
+    loop kind in kinds:
+        out = out + ["public define every_{lower(kind)}(g: Game) -> list of {sys_given_type(kind)}:", "    edit out: list of {sys_given_type(kind)} = []"]
+        loop s in known.systems where s.gives is kind: out = append(out, "    out = out + run_{s.name}(g)")
+        out = append(out, "    out")
+    out
+
+# One system in a step: what it asks for is taken out of the game, and what it sent and spawned is seen to before the next.
+define sys_run(known: SysAll, s: Sys) -> list of text:
+    has_own = any(s.params, (p: SysParam) -> truth: p.kind is "component")
+    hears = keep(s.params, (p: SysParam) -> truth: p.kind is "event")
+    edit gives: list of text = if has_own then ["g.who.turns", "g.ghosts"] else []
+    loop p in s.params:
+        lead = if p.mode is "edit" then "edit " else ""
+        if p.kind is "component": gives = gives + ["{lead}g.{p.name}.items", "g.{p.name}.turns"]
+        if p.kind is "singleton": gives = append(gives, "{lead}g.{lower(p.type_text)}")
+        if p.kind is "all" or p.kind is "now": gives = append(gives, p.name)
+        if p.kind is "event": gives = append(gives, "it")
+        if p.kind is "world": gives = append(gives, "edit g.commands")
+    if s.every is not "" and has_own: gives = gives + ["beats", "g.now.step % beats"]
+    if s.when is not "": gives = append(gives, "g.was_{s.name}")
+    edit out = ["define run_{s.name}({if s.gives is "" then "edit g" else "g"}: Game{if length(hears) > 0 then ", it: {hears[0].type_text}" else ""}){sys_answer(s)}:"]
+    out = append(out, "    if any(g.disabled, (one: text) -> truth: one is \"{s.feature}\"): return{if s.gives is "" then "" else " []"}")
+    if s.on_server: out = append(out, "    if not g.is_server: return")
+    if s.every is not "": out = append(out, "    beats = max(1, to_whole(round({s.every} / g.now.seconds)))")
+    if s.every is not "" and not has_own: out = append(out, "    if g.now.step % beats is not 0: return")
+    if any(s.params, (p: SysParam) -> truth: p.kind is "now"): out = append(out, "    now = {if s.every is "" then "g.now" else "Now\{..g.now, seconds: beats * g.now.seconds\}"}")
+    loop p in s.params where p.kind is "all": out = append(out, "    {p.name} = rows_{s.name}_{p.name}(g)")
+    out = append(out, "    all_{s.name}({join(gives, ", ")})")
+    if s.when is not "": out = append(out, "    g.was_{s.name} = g.{s.when}.items")
+    if length(hears) is 0 and s.gives is "": out = append(out, "    settle(edit g)")
+    loop p in s.params where p.kind is "all": out = out + sys_rows(known, s, p)
+    out
+
+# Those that have all of `fields`, and with `at` among them also where they are.
+define sys_rows(known: SysAll, s: Sys, p: SysParam) -> list of text:
+    lead = p.fields[0]
+    row = sys_row(s, p)
+    where = if has(p.fields, "at") then sys_component(known, "at") else ""
+    is_placed = where is "Vec3" or where is "Vec2"
+    edit asks = "turn is g.who.turns[slot]"
+    loop field in part(p.fields, 1, length(p.fields)): asks = asks + " and slot < length(g.{field}.turns) and g.{field}.turns[slot] is turn"
+    edit out = ["define rows_{s.name}_{p.name}(g: Game) -> Rows<{row}>:", "    edit rows: list of {row} = []"]
+    if is_placed: out = append(out, "    edit spots: list of Vec3 = []")
+    out = out + ["    loop slot in 0 until length(g.{lead}.items):", "        turn = g.{lead}.turns[slot]", "        if {asks}:"]
+    out = append(out, "            rows = append(rows, {row}\{id: Id\{slot: slot, turn: turn\}, {join(loop field in p.fields: collect "{field}: g.{field}.items[slot]", ", ")}\})")
+    if where is "Vec3": out = append(out, "            spots = append(spots, g.at.items[slot])")
+    if where is "Vec2": out = append(out, "            spots = append(spots, vec3(g.at.items[slot].x, 0, g.at.items[slot].y))")
+    append(out, "    new_rows(rows, {if is_placed then "spots" else "[]"})")
