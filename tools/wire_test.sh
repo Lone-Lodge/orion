@@ -20,7 +20,7 @@ elif ! "$ORBIT" web meet.or > web.txt 2>&1; then
 fi
 mkdir web
 echo "a page" > web/index.html
-"$exe" host "$port" web 9 > host.txt 2>&1 & host=$!
+"$exe" host "$port" web > host.txt 2>&1 & host=$!
 trap 'kill "$host" 2>/dev/null; rm -rf "$work"' EXIT
 for _i in $(seq 50); do grep -q open host.txt && break; sleep 0.1; done
 "$exe" join "127.0.0.1:$port" 7 > guest.txt 2>&1 & guest=$!
@@ -32,7 +32,8 @@ if [ $page = yes ]; then
       Promise.all([fetch(at + "/").then((a) => a.text()), fetch(at + "/meet.or").then((a) => a.status)])
         .then(([text, code]) => process.exit(text === "a page\n" && code === 404 ? 0 : 1), () => process.exit(1));' "$port" || wrong "the page is not had from the host, or more than it is"
 fi
-wait "$guest" "$host"
+wait "$guest"
+kill "$host" 2> /dev/null; wait "$host" 2> /dev/null
 
 # Of the steps that two have made a number of, all have to be the same, and there must be some.
 alike() {
