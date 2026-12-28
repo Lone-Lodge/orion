@@ -1666,14 +1666,15 @@ const orionSends = {
   },
   // What went wrong, also when nothing was ever drawn: that is when nobody can be asked.
   faults: [],
-  async fault(text) {
-    if (this.faults.some((it) => text.includes(it) || it.includes(text.trim()))) return;
-    this.faults = [...this.faults.slice(-9), text.trimEnd().slice(0, 2000)];
+  async fault(text, anew = false) {
+    if (!anew && this.faults.some((it) => text.includes(it) || it.includes(text.trim()))) return;
+    if (!this.faults.some((it) => it.includes(text.trim()))) this.faults = [...this.faults.slice(-9), text.trimEnd().slice(0, 2000)];
     if (typeof claude === 'undefined' || !claude.use) return;
     try {
       const db = this.db || await claude.use('db');
       this.visit ||= `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      if (db) await db.doc(`faults/${this.visit}`).set({ at: Date.now(), title: document.title, browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio], fingers: navigator.maxTouchPoints, webgpu: !!navigator.gpu, waits: 'Suspending' in WebAssembly, card: orionMeter.card?.name() || '', at_card: orionMeter.card?.story() || '', faults: this.faults });
+      if (db) await db.doc(`faults/${this.visit}`).set({ at: Date.now(), title: document.title, ...(this.last || {}), browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio], fingers: navigator.maxTouchPoints, webgpu: !!navigator.gpu, waits: 'Suspending' in WebAssembly, card: orionMeter.card?.name() || '', at_card: orionMeter.card?.story() || '', faults: this.faults });
+      return !!db;
     } catch (e) {
       console.warn(`orion: what went wrong is not sent: ${e.message}`);
     }
@@ -1686,39 +1687,131 @@ const orionSends = {
   },
 };
 
+// The last presses on the canvas, and when. Of what is written only that something was.
+function didOn(canvas) {
+  const all = [], from = performance.now(), named = /^(Key[WASDQE]|Arrow.*|Escape|Enter|Space|Tab|Shift.*|Control.*|F\d+)$/;
+  const add = (what) => { all.push(`${((performance.now() - from) / 1000).toFixed(1)} s ${what}`); if (all.length > 60) all.splice(0, 30); };
+  const at = (e) => `${Math.round(e.offsetX / Math.max(canvas.clientWidth, 1) * 100)} % across, ${Math.round(e.offsetY / Math.max(canvas.clientHeight, 1) * 100)} % down`;
+  canvas.addEventListener?.('pointerdown', (e) => add(`${e.pointerType} down at ${at(e)}`), { passive: true });
+  canvas.addEventListener?.('pointerup', (e) => add(`${e.pointerType} up at ${at(e)}`), { passive: true });
+  canvas.addEventListener?.('keydown', (e) => { if (!e.repeat) add(named.test(e.code) ? e.code : 'another key'); }, { passive: true });
+  return all;
+}
+
+// Shows that a program has stopped, in words for who plays it: what happened, what is known of it, and what can be done.
+function orionStopped({ report, card, at_card, sent, again }) {
+  const sv = (navigator.language || '').startsWith('sv');
+  const says = sv
+    ? { head: 'Spelet stannade', never: 'Spelet kan inte starta', body: (s) => `Något gick fel efter ${s} sekunder. Det är spelets fel, inte ditt.`, sent: 'Rapporten är sparad hos den som gör spelet.', not: 'Kopiera rapporten och skicka den till den som gör spelet.', again: 'Börja om', copy: 'Kopiera rapport', copied: 'Kopierad', why: 'Vad', where: 'Var', pressed: 'Senast tryckt', card: 'Grafikkort', built: 'Bygge', nothing: 'okänt' }
+    : { head: 'The game stopped', never: 'The game cannot start', body: (s) => `Something went wrong after ${s} seconds. It is the game's fault, not yours.`, sent: 'The report is saved for whoever makes the game.', not: 'Copy the report and send it to whoever makes the game.', again: 'Begin again', copy: 'Copy report', copied: 'Copied', why: 'What', where: 'Where', pressed: 'Last pressed', card: 'Graphics card', built: 'Built', nothing: 'unknown' };
+  const make = (kind, style, text = '') => { const it = document.createElement(kind); it.style.cssText = style; it.textContent = text; return it; };
+  document.getElementById('orion_stopped')?.remove();
+  document.documentElement.classList.add('orion_stopped');
+  const over = make('div', 'position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:#0008;overflow:auto');
+  over.id = 'orion_stopped';
+  const box = make('div', 'box-sizing:border-box;width:100%;max-width:460px;margin:auto;padding:24px;border-radius:12px;background:#16181d;color:#e6e9ef;font:15px/1.5 system-ui,sans-serif;box-shadow:0 12px 48px #000a');
+  box.setAttribute('role', 'alertdialog');
+  const head = make('h2', 'margin:0 0 8px;font-size:20px;font-weight:600', says.head), body = make('p', 'margin:0 0 4px', says.body(Math.round(report.seconds))), where = make('p', 'margin:0 0 16px;color:#a7afbd', says.not);
+  // Without a card it never began, and what it says is for who sits there.
+  if (!card) {
+    head.textContent = says.never;
+    body.textContent = report.why;
+    where.textContent = '';
+  }
+  const rows = make('dl', 'display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0 0 20px;font-size:13px');
+  if (card) for (const [name, what] of [[says.why, report.why.split('\n')[0].slice(0, 300)], [says.where, report.where], [says.pressed, report.pressed.slice(-3).map((it) => it.replace(/^pressed /, '').replaceAll('_', ' ')).join(', ')], [says.card, card], [says.built, report.built]]) {
+    if (what) rows.append(make('dt', 'color:#a7afbd', name), make('dd', 'margin:0;overflow-wrap:anywhere', what));
+  }
+  const press = 'flex:1;min-height:44px;padding:0 16px;border:0;border-radius:8px;font:inherit;cursor:pointer;';
+  const row = make('div', 'display:flex;flex-wrap:wrap;gap:8px'), copy = make('button', `${press}background:#2b2f38;color:#e6e9ef`, says.copy), begin = make('button', `${press}background:#e6e9ef;color:#16181d`, says.again);
+  const all = JSON.stringify({ ...report, card, at_card, browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio] }, null, 2);
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(all); } catch {
+      const sheet = make('textarea', 'position:fixed;opacity:0');
+      sheet.value = all;
+      box.append(sheet);
+      sheet.select();
+      document.execCommand('copy');
+      sheet.remove();
+    }
+    copy.textContent = says.copied;
+  };
+  begin.onclick = () => {
+    over.remove();
+    document.documentElement.classList.remove('orion_stopped');
+    const said = document.getElementById('said');
+    if (said) said.textContent = '';
+    again();
+  };
+  row.append(copy, begin);
+  box.append(head, body, where, rows, row);
+  over.append(box);
+  document.body.append(over);
+  begin.focus();
+  sent.then((is) => { if (is && card) where.textContent = says.sent; });
+}
+
 async function orionScreen(canvas, wasm, tell, carrier, first) {
   const fetched = performance.now(), sends = canvas.dataset.meter !== undefined;
-  let lately = '';
+  let lately = '', logged = [], program = null, isTold = false;
+  const did = didOn(canvas);
   const write = (text, isError, goesOn, isLog) => {
     tell(text, isError, goesOn, isLog);
+    if (isLog) logged = [...logged.slice(-39), text.trimEnd().slice(0, 300)];
     if (isLog) return;
     lately = (lately + text).slice(-2000);
     if (sends && isError) orionSends.fault(text);
   };
   // What it said as it stopped goes with it, for a page that shows only what went wrong.
+  // Who has the page hears it as an event on the canvas, with all there is to say of it: `orionStopped` shows that.
+  const tellAll = (why, stack = '') => {
+    if (isTold) return;
+    isTold = true;
+    const [, says, file, row] = why.match(/^([^]*?) at (\S+?):(\d+)(?::\d+)?\s*$/) || [null, why, '', ''];
+    const exports = program?.host.exports, noted = exports?.flt_page_noted ? orionSends.said.call({ exports }, 'flt_page_noted').trim().split('\n').filter(Boolean) : [];
+    const where = file && `${file.replace(/^.*\/(?=(orbs|kits)\/)/, '')}:${row}`;
+    const report = { game: document.title, why: says.trim(), where, built: canvas.dataset.built || '', seconds: Math.round((performance.now() - fetched) / 100) / 10, pressed: noted.slice(-15), did: did.slice(-25), log: logged, ...(stack ? { stack: stack.slice(0, 2000) } : {}) };
+    orionSends.last = report;
+    canvas.dispatchEvent(new CustomEvent('orionstopped', { detail: {
+      report,
+      card: orionMeter.card?.name() || '',
+      at_card: orionMeter.card?.story() || '',
+      sent: sends ? orionSends.fault(why, true) : Promise.resolve(false),
+      again: async () => {
+        isTold = false;
+        lately = '';
+        now = null;
+        program?.drop();
+        await begin().catch((e) => { stopped(e); });
+      },
+    } }));
+  };
   const stopped = (e) => {
     const at = lately.lastIndexOf('orion: ');
     if (e instanceof OrionExit && !e.code) return e;
     if (e instanceof OrionExit && at >= 0) e.message = lately.slice(at + 7).trim();
-    if (sends) orionSends.fault(e instanceof OrionExit ? e.message : `${e.stack || e.message}`);
+    tellAll(e.message, e instanceof OrionExit ? '' : `${e.stack || ''}`);
     return e;
   };
   const code = await WebAssembly.compile(wasm), begun = [];
   let now = null, last = null, give = null;
   const begin = async () => {
-    const program = await screenProgram(canvas, code, write, carrier);
-    program.stopped = stopped;
-    const said = await program.start(first);
+    const mine = program = await screenProgram(canvas, code, write, carrier);
+    mine.stopped = stopped;
+    const said = await mine.start(first);
     now = last = said.exports;
     give = said.give;
-    program.lost = () => again(program);
+    mine.lost = () => again(mine);
     return said;
   };
   const again = async (program) => {
     now = null;
     program.drop();
     // A card that is lost time after time is lost by the program.
-    if (begun.push(performance.now()) > 3 && begun.at(-1) - begun.at(-4) < 60000) return write('orion: the graphics card was lost time after time\n', true);
+    if (begun.push(performance.now()) > 3 && begun.at(-1) - begun.at(-4) < 60000) {
+      write('orion: the graphics card was lost time after time\n', true);
+      return tellAll('the graphics card was lost time after time');
+    }
     while (document.hidden) await new Promise((done) => { document.addEventListener('visibilitychange', done, { once: true }); });
     try {
       await begin();
@@ -1993,6 +2086,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const hears = new AbortController();
   const program = {
     canvas,
+    host,
     held: [],   // the keys that are down already
     lost: null, // what to do when the card is taken away, once the program goes on
     drop: () => {
