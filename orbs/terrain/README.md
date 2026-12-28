@@ -41,7 +41,7 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 | `"island"` | a ring with open sea `wide` metres out from it, and the land inside left as it was |
 | `"sea"` | all inside the line is sea, so go along the coast and round out of sight |
 | a biome's name | that is what grows inside the line |
-| `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water |
+| `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water. A path, narrower than 1.7 m, goes over shallow water on stones |
 | `"wall"` and any other | nothing grows there |
 
 A river keeps its way when somebody draws a ridge across it: it cuts through.
@@ -93,10 +93,10 @@ land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usua
 
 | | |
 |---|---|
-| ground | `new_terrain` `usual_nature` `with_lines` `with_relief` `terrain_in` `ground_at` `high_at` `footing_at` `water_at` `seen_ground` `ground_of` `paint_of` |
+| ground | `new_terrain` `usual_nature` `with_lines` `changed_places` `with_relief` `terrain_in` `ground_at` `high_at` `footing_at` `water_at` `seen_ground` `ground_of` `paint_of` |
 | lines | `draw_land` `spring_line` `land_pens` |
 | biomes | `usual_biomes` `biome_at` |
-| near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` |
+| near | `new_around` `follow` `make_tile` `tile_strip` `plants_on` `trees_over` `grove_over` `sprouts` `sprout_mesh` `crowns_of` `boughs_of` |
 | building | `lines_to_build` `land_rules` |
 
 ## What it does not do

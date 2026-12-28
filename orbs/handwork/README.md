@@ -11,7 +11,7 @@ pens = town_pens() + land_pens()
 edit h = new_hand(work_with([]), plain_around(pens, []))
 
 # In each step: `built` is what the lines have become, `sees` where a look meets the ground.
-a = Around{pens: pens, built: built, ground: ground, sees: sees, puts: town_puts, riders: riders, runs: runs}
+a = Around{pens: pens, built: built, ground: ground, sees: sees, puts: town_puts, riders: riders, handles: town_handles, runs: runs}
 left = hand_turn(edit h, screen, looker(eye.from, eye.at, eye.fov, screen.width, screen.height), a)
 _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rules)
 ```
@@ -20,8 +20,14 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
   of buttons is made from the list, and a new kit is in it as soon as its pens are.
 - **`h.craft.now.lines` is what to build**, also while the hand is still pulling. When the hand lets go it is one step
   for `undo(edit h.craft)`.
-- **What was drawn last is chosen**, so that it can be pulled at once. Show the grips with `grips_of(h.craft.now, h.picked, a)`,
-  or only those near the mouse, `h.craft.near`.
+- **What the rules have handles for can be pulled too**, as the ridge of a roof: `handles` in `Around` answers with those of a line.
+- **What was drawn last is chosen**, so that it can be pulled at once.
+- **Anything is pulled where one takes hold of it**, chosen or not: a house by its wall, its roof by the ridge, a river
+  near its middle. Nothing lies over the picture to look for. `hand_signs(h, screen, looker, a)` are the small white arrows that
+  show what the hand can do where it is, for `draw_signs` in [`signs`](../signs).
+- **What comes near something is joined to it**, with both its ends: a wall to a wall or into a house, a road to a road, a
+  house against a house. How near is near depends on how far off one looks, and a finger is given more room than a mouse.
+  [`joins`](../joins) has how it is done.
 - **What a hand meets is what was there before it came.** A hill does not lift the hand that lifts it, and what is rubbed
   out does not open the way to what is behind it.
 - **`left` is what nobody took hold of**, for the camera.
@@ -57,5 +63,5 @@ every machine, so this is all there is to save, and somebody else, or an AI, can
 |---|---|
 | the hand | `new_hand` `hand_turn` `hand_does` |
 | what is made | `work_with` `worked` `without` `doubled` `turned_by` `raised` `dressed` `like_first` |
-| around it | `plain_around` `line_met` `grips_of` |
+| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` `near_enough` `reached` |
 | text | `work_text` `work_from` |

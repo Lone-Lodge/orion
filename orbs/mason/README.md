@@ -1,0 +1,48 @@
+# mason
+
+Walls, houses, roads and all else that is drawn along lines, as things of a scene, and the tool **Build** that draws them
+in the [`editor`](../editor). It knows no kinds of its own: a game says what it builds with, once, before it starts.
+
+```orion
+use mason
+use town
+
+ground = (_p: Vec3) -> f32: 0
+stands = (lines: list of Line) -> list of Line: town_stands(lines, ground)
+along = (lines: list of Line, id: number) -> list of number: town_riders(stands(lines), id, ground)
+handles = (lines: list of Line, id: number) -> list of Handle: town_handles(lines, id, ground)
+build_with(Masonry{..plain_masonry(town_pens(), town_rules), ground: ground, stands: stands, along: along, handles: handles, puts: town_puts, parts: town_parts, looks: town_looks})
+start_game(my_game())
+```
+
+Then a thing in the scene's file may have a `line`, for a game on [`engine`](../engine):
+
+```
+thing wall:
+    at = (4, 0, 2)
+    line = (kind: "wall", points: [(-4, 0, 0), (4, 0, 0)])
+```
+
+`points` are from the place of the thing, so it is moved, turned, copied and taken away as any other. What is not said is
+as the pen of its kind has it. `style` is how its parts look, `{"roof": "slate"}`, `shape` how far its handles
+are pulled, `{"jut": 0.6}`, and `fittings` what is put on it by hand.
+The same words give the same stones on every machine.
+
+**In the editor**: take a pen, and draw in the picture. What is near answers while the hand pulls: a road through a wall
+is a gate, and a house on a house stands on it. What was drawn last is chosen, with small white arrows where it can be pulled, and
+with `Pull` anything is taken by any place on it. `Another` is the
+same line with other chance in it. One pull is one change to undo.
+
+| | |
+|---|---|
+| what a game builds with | `Masonry` `plain_masonry` `build_with` `build_on` `has_masonry` |
+| in the scene's file | `MasonLine` |
+| for what draws the game | `MasonLaid` `lay_masonry` `mason_box` `built_box` `MasonDrawn` `new_mason_drawn` `masonry_drawn` `masonry_lines` `masonry_ground` `show_masonry_as` |
+| to know what stands there | `MasonStands` `new_mason_stands` `stand_masonry` `masonry_parts` |
+| the tool | `mason_tool` |
+
+## Watch out for
+
+- **Order is height**: of two houses in the same place the later one in the file stands on the other. The tool sees to it.
+- The ground may be shaped by lines too: say `build_on` instead, as [`acre`](../acre) does for hills and rivers.
+- It is drawn and pressed. To have it solid to walk into, use [`firm`](../firm).

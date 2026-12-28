@@ -1,11 +1,11 @@
 # terrain - ground and biomes made from rules, as far as anybody walks, and changed by
 # the lines that are drawn on it.
 #
-#   ground   new_terrain  usual_nature  with_lines  with_relief  ground_at  high_at  water_at
+#   ground   new_terrain  usual_nature  with_lines  changed_places  with_relief  ground_at  high_at  water_at
 #            footing_at  ground_of  seen_ground  paint_of
 #   lines    draw_land  spring_line  land_pens
 #   biomes   usual_biomes  biome_at
-#   near     new_around  follow  make_tile  tile_strip  plants_on  trees_over  grove_over  sprouts  sprout_mesh  terrain_in
+#   near     new_around  follow  make_tile  tile_strip  plants_on  trees_over  grove_over  sprouts  sprout_mesh  crowns_of  boughs_of  terrain_in
 #   building lines_to_build  land_rules
 #
 # A terrain is a seed, a nature, biomes and lines, and that is all there is to save: the
@@ -402,6 +402,18 @@ public define with_lines(t: Terrain, lines: list of Line) -> Terrain:
     out.squares = squares_of(out)
     out
 
+# A piece of the land, between its lowest and its highest corner.
+public type LandPatch: low: Vec3, top: Vec3
+
+# Every place where one land may differ from the other: what has to be made again there, as with `changed_in` of `vista`. None when what is another leaves the ground as it is.
+# no example: takes a page to write out - proven by test_only_what_is_another_is_a_changed_place
+public define changed_places(old: Terrain, new: Terrain) -> list of LandPatch:
+    edit out: list of LandPatch = []
+    loop pair in [[old, new], [new, old]]:
+        loop c in pair[0].courses:
+            if not has(pair[1].courses, c): out = append(out, LandPatch{low: vec3(c.low.x, 0, c.low.y), top: vec3(c.top.x, 0, c.top.y)})
+    out
+
 define no_squares() -> Squares: Squares{low: vec2(0, 0), wide: 1, more: 0, near: []}
 
 define squares_of(t: Terrain) -> Squares:
@@ -502,7 +514,7 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
                 owns[i] = 0
             levels[i] = now
             halves[i] = line.wide * 0.5 * (0.45 + 0.55 * soft_step(i / count, 0, 0.7))
-    if line.kind is "road": bridge_over(edit levels, edit owns, grounds, s)
+    if line.kind is "road": bridge_over(edit levels, edit owns, grounds, s, line.wide)
     if line.kind is "house" or line.kind is "square":
         edit sum: f32 = 0
         loop l in levels: sum += l
@@ -565,9 +577,14 @@ define high_near(t: Terrain, p: Vec3) -> f32: ground_here(t, t.courses, p.x, p.z
 # How far over the water a bridge goes.
 over_water = 1.1
 
+# A road narrower than this is a path, and goes over shallow water on stones that stand this high out of it.
+path_wide = 1.7
+over_ford = 0.16
+ford_deep = 1.6
+
 # A road is as even as one can walk, and where there is water under it, it goes from bank
 # to bank and leaves the ground alone.
-define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: list of Ground, s: Spline):
+define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: list of Ground, s: Spline, wide: f32):
     count = length(levels)
     loop i, g in grounds:
         # A step on dry land at each end of the bridge.
@@ -583,6 +600,8 @@ define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: li
                 last += 1
             edit surface: f32 = 0
             loop k in i to last: surface = higher(surface, grounds[k].water)
+            edit deep: f32 = 0
+            loop k in i to last: deep = higher(deep, grounds[k].water - grounds[k].high)
             first = if i > 0 then i - 1 else 0
             least = surface + over_water
             a = higher(levels[first], least)
@@ -591,7 +610,7 @@ define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: li
             # A little higher in the middle.
             loop k in first to last:
                 gone = (s.far[k] - s.far[first]) / long
-                levels[k] = blend(a, b, gone) + 4 * gone * (1 - gone) * lower(long * 0.04, 0.9)
+                levels[k] = if wide < path_wide and deep < ford_deep then surface + over_ford else blend(a, b, gone) + 4 * gone * (1 - gone) * lower(long * 0.04, 0.9)
             i = last
         i += 1
     # Where it goes up to a bridge it starts in good time.
@@ -930,27 +949,87 @@ public define sprout_mesh(sprout: Sprout) -> Mesh:
         cactus then cactus_mesh()
         boulder then place_mesh(stone_mesh(vec3(1, 0.9, 0.8), 0.24), mat_place(vec3(0, 0.3, 0), quat_none(), vec3(1, 1, 1)))
         tuft then blades_mesh(6, 0.09, 0.32)
-        oak then oak_mesh()
+        oak then join_of(joined(crowns_of(Sprout.oak)), oak_wood())
         fern then blades_mesh(9, 0.13, 0.95)
         mushroom then lathe([vec2(0, 0), vec2(0.13, 0), vec2(0.1, 0.5), vec2(0.46, 0.46), vec2(0.4, 0.72), vec2(0.22, 0.94), vec2(0, 1)], 8)
         log then place_mesh(lathe([vec2(0, 0), vec2(0.075, 0), vec2(0.062, 1), vec2(0, 1)], 8), mat_place(vec3(-0.5, 0.075, 0), part_turn(vec3(0, 0, 1), -0.25), vec3(1, 1, 1)))
         flower then join_of(blades_mesh(3, 0.06, 0.16), place_mesh(lathe([vec2(0, 0), vec2(0.16, 0.12), vec2(0, 0.2)], 5), mat_place(vec3(0.05, 0.8, 0), quat_none(), vec3(1, 1, 1))))
 
-# An old one: several crowns on branches that go out from the trunk.
-define oak_mesh() -> Mesh:
+# The leaves of a tree that sheds them, a mesh for each crown it has, and none for what is green all winter.
+public define crowns_of(sprout: Sprout) -> list of Mesh:
+    example length(crowns_of(Sprout.oak)) is 6
+    example length(crowns_of(Sprout.fir)) is 0
+    if sprout is crown or sprout is bush: return [sprout_mesh(sprout)]
+    if sprout is not oak: return []
+    # An old one: several crowns on branches that go out from the trunk.
     blob = lathe([vec2(0, 0), vec2(0.17, 0.05), vec2(0.24, 0.17), vec2(0.2, 0.29), vec2(0, 0.38)], 8)
-    edit m = place_mesh(blob, mat_place(vec3(0, 0.62, 0), quat_none(), vec3(1.2, 1, 1.2)))
-    loop k in 0 until 5:
-        r = round_at(k / 5 + 0.06)
-        high = 0.4 + (k * 2 % 5) * 0.045
-        join_mesh(edit m, place_mesh(blob, mat_place(vec3(r.x * 0.3, high, r.y * 0.3), quat_none(), vec3(1, 0.85, 1))))
-        # The branch, thin and leaning out under its crown.
-        join_mesh(edit m, place_mesh(lathe([vec2(0, 0), vec2(0.03, 0), vec2(0.018, 1), vec2(0, 1)], 5), mat_place(vec3(0, 0.28, 0), facing_up(vec3(r.x * 0.3, high - 0.2, r.y * 0.3)), vec3(1, 0.36, 1))))
+    edit all = [place_mesh(blob, mat_place(vec3(0, 0.62, 0), quat_none(), vec3(1.2, 1, 1.2)))]
+    loop k in 0 until 5: all = append(all, place_mesh(blob, mat_place(oak_crown(k), quat_none(), vec3(1, 0.85, 1))))
+    all
+
+# The boughs and twigs inside those crowns, which is what is left of them in winter. They do not show through the leaves.
+public define boughs_of(sprout: Sprout) -> Mesh:
+    example length(boughs_of(Sprout.fir).faces) is 0
+    edit m = new_mesh()
+    if sprout is bush:
+        loop k in 0 until 6:
+            r = round_at(k * 0.382)
+            twig(edit m, vec3(r.x * 0.05, 0, r.y * 0.05), vec3(r.x * 0.32, 0.6 + (k % 3) * 0.08, r.y * 0.32), 0.03)
+    if sprout is crown:
+        twig(edit m, vec3(0, 0.3, 0), vec3(0, 0.92, 0), 0.03)
+        loop k in 0 until 6:
+            r = round_at(k * 0.382 + 0.1)
+            wide = 0.29 - k * 0.026
+            from = vec3(0, 0.35 + k * 0.065, 0)
+            to = vec3(r.x * wide, from.y + 0.18, r.y * wide)
+            twig(edit m, from, to, 0.02)
+            side = if k % 2 is 0 then 0.1 else -0.1
+            twig(edit m, mix(from, to, 0.45), add(mix(from, to, 0.7), vec3(0 - r.y * side, 0.09, r.x * side)), 0.011)
+    if sprout is oak:
+        m = oak_wood()
+        loop k in 0 until 3:
+            r = round_at(k / 3)
+            twig(edit m, vec3(0, 0.6, 0), vec3(r.x * 0.17, 0.88, r.y * 0.17), 0.018)
+        loop k in 0 until 5:
+            c = oak_crown(k)
+            r = round_at(k / 5 + 0.06)
+            from = add(vec3(0, 0.28, 0), scale(norm(vec3(c.x, c.y - 0.2, c.z)), 0.33))
+            loop side in [-0.11, 0.02, 0.12]: twig(edit m, from, vec3(c.x * (1 + abs(side)) - r.y * side, c.y + 0.24 - abs(side) * 0.4, c.z * (1 + abs(side)) + r.x * side), 0.012)
     m
 
-# The turn that makes up point along `way`.
+# Thick at `from` and nothing at `to`.
+define twig(edit m: Mesh, from: Vec3, to: Vec3, wide: f32):
+    way = sub(to, from)
+    join_mesh(edit m, place_mesh(lathe([vec2(wide, 0), vec2(0, 1)], 3), mat_place(from, facing_up(way), vec3(1, magnitude(way), 1))))
+
+# Where the crown on branch `k` of an oak begins.
+define oak_crown(k: number) -> Vec3:
+    r = round_at(k / 5 + 0.06)
+    vec3(r.x * 0.3, 0.4 + (k * 2 % 5) * 0.045, r.y * 0.3)
+
+# The branches, thin and leaning out under their crowns.
+define oak_wood() -> Mesh:
+    edit m = new_mesh()
+    loop k in 0 until 5:
+        c = oak_crown(k)
+        join_mesh(edit m, place_mesh(lathe([vec2(0, 0), vec2(0.03, 0), vec2(0.018, 1), vec2(0, 1)], 5), mat_place(vec3(0, 0.28, 0), facing_up(vec3(c.x, c.y - 0.2, c.z)), vec3(1, 0.36, 1))))
+    m
+
+define joined(all: list of Mesh) -> Mesh:
+    edit m = new_mesh()
+    loop one_of in all: join_mesh(edit m, one_of)
+    m
+
+# The shortest turn that makes up point along `way`, which is not straight down.
 define facing_up(way: Vec3) -> Quat:
-    quat_times(facing(way), part_turn(vec3(0, 0, 1), -0.25))
+    w = norm(way)
+    long = sqrt(w.x * w.x + w.z * w.z + (1 + w.y) * (1 + w.y))
+    require long > 0
+    Quat{x: w.z / long, y: 0, z: 0 - w.x / long, w: (1 + w.y) / long}
+
+define test_a_bough_goes_where_it_should():
+    loop way in [vec3(0, 1, 0), vec3(1, 2, 0), vec3(-1, 0.5, 3)]:
+        require distance(turn(facing_up(way), vec3(0, 1, 0)), norm(way)) < 0.001
 
 define join_of(a: Mesh, b: Mesh) -> Mesh:
     edit out = a
@@ -1328,6 +1407,15 @@ define bridges(t: Terrain, site: Site, p: Part, c: Course) -> list of Part:
         if b.own <= 0.5:
             q = numbered(Part{..p, bent: true}, n)
             y = b.level - 0.02
+            if site.line.wide < path_wide:
+                g = ground_at(t, at)
+                if b.level < max(g.water, g.high) + 0.5:
+                    # A stone for each step, a little to the left and then to the right, down into the bed.
+                    if n % 2 is 0:
+                        low = lower(g.high, y) - 0.4
+                        aside = (if n % 4 is 0 then 0.14 else -0.14) + (dice(q, 1) - 0.5) * 0.14
+                        out = append(out, shown(Part{..q, kind: "step stone", at: vec3(far, (y + low) * 0.5 + (dice(q, 2) - 0.5) * 0.05, aside), size: vec3(0.56 + dice(q, 3) * 0.14, y - low, 0.62 + dice(q, 4) * 0.2)}, stone, tint(rock_paint, q, 0.2)))
+                    continue
             out = append(out, shown(Part{..q, kind: "plank", at: vec3(far, y, 0), size: vec3(plank * 0.9, 0.12, wide + (dice(q, 1) - 0.5) * 0.2)}, block, tint(plank_paint, q, 0.2)))
             loop side in [-1, 1]:
                 edge = side * (wide * 0.5 - 0.1)
@@ -1479,6 +1567,16 @@ define test_a_sea_goes_on_out_of_sight():
 define paved(_site: Site) -> list of Rule:
     [Rule{kind: "road", makes: (p: Part) -> list of Part: bays(p, "cobble", 0.5)}]
 
+define test_only_what_is_another_is_a_changed_place():
+    lift = draw_land(1, "lift", [vec3(0, 0, 0), vec3(20, 0, 0)])
+    far_off = draw_land(2, "lift", [vec3(400, 0, 0), vec3(420, 0, 0)])
+    land = with_lines(new_terrain(1), [lift, far_off])
+    require length(changed_places(land, land)) is 0
+    places = changed_places(land, with_lines(land, [Line{..lift, high: 5}, far_off]))
+    require length(places) is 2
+    loop place in places:
+        require place.low.x < 0 and place.top.x > 20 and place.top.x < 200
+
 define test_a_road_goes_over_a_river():
     lines = [draw_land(1, "river", [vec3(0, 0, -80), vec3(0, 0, 80)]), draw_land(2, "road", [vec3(-40, 0, 0), vec3(40, 0, 0)])]
     t = with_lines(dry_land(4), lines)
@@ -1502,6 +1600,23 @@ define test_a_road_goes_over_a_river():
     # The bridge is there also for somebody who has no rule for roads.
     bare = build(lines_to_build(t), ground_of(t), land_rules(t, (_site: Site) -> list of Rule: []))
     require length(keep(bare[1].all.parts, (p: Part): p.kind is "plank")) is planks
+
+define test_a_path_goes_over_on_stones():
+    river = draw_land(1, "river", [vec3(0, 0, -80), vec3(0, 0, 80)])
+    road = draw_land(2, "road", [vec3(-40, 0, 0), vec3(40, 0, 0)])
+    built = (l: Line) -> list of Part: crossing(with_lines(dry_land(3), [river, l]))
+    path = built(Line{..road, wide: 1.5})
+    require length(path) > 3 and length(built(road)) is 0
+    t = with_lines(dry_land(3), [river, Line{..road, wide: 1.5}])
+    loop p in path:
+        g = ground_at(t, p.at)
+        top = p.at.y + p.size.y * 0.5
+        # Out of the water, no higher than a foot, and down in the bed.
+        if g.water > g.high: require top > g.water and top < g.water + 0.3 and p.at.y - p.size.y * 0.5 < g.high
+
+define crossing(t: Terrain) -> list of Part:
+    built = build(lines_to_build(t), ground_of(t), land_rules(t, (_site: Site) -> list of Rule: []))
+    keep(built[1].all.parts, (p: Part): p.kind is "step stone")
 
 define test_nothing_grows_where_somebody_has_built():
     lines = [draw_land(1, "wood", [vec3(-60, 0, -60), vec3(90, 0, -60), vec3(90, 0, 90), vec3(-60, 0, 90)]), draw_land(2, "road", [vec3(0, 0, 0), vec3(64, 0, 64)])]

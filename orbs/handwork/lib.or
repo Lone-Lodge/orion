@@ -4,7 +4,8 @@
 #   Hand     new_hand  hand_turn  hand_does
 #   Work     work_with  worked  without  doubled  turned_by  raised  dressed  like_first
 #   Around   plain_around  line_met
-#   grips    grips_of
+#   grips    grips_of  line_under  hand_signs
+#   joining  near_enough  reached
 #   text     work_text  work_from
 #
 # `craft` has the hand and `rules` what the lines become. This is what lies between them, and it
@@ -12,16 +13,27 @@
 
 use config
 use craft
+use joins
 use math
 use rules
 use shape
+use signs
 use window (Screen, Event)
+
+# How near a grip the hand is when it is the grip that it takes, in the designer's pixels.
+grip_first = 20
+
+# How near something a hand brings a line for it to be joined to that, in the designer's pixels, but never less or more
+# than so many metres.
+join_reach = 22
+join_least = 0.6
+join_most = 4
 
 # All that is made, and the number that the next line gets.
 public type Work: lines: list of Line, next: number
 
-# Where a line can be taken hold of: all of it, one of its corners, how high it is, or how wide.
-public type Grip: whole(number), corner(number, number), height(number), width(number)
+# Where a line can be taken hold of: all of it, one of its corners, how high it is, how wide, or a handle of its own.
+public type Grip: whole(number), corner(number, number), height(number), width(number), handle(number, text)
 
 # What a look meets on a line that is built: the place, how far off, and the number of the line.
 public type Met: at: Vec3, far: f32, id: number
@@ -30,8 +42,9 @@ public type Met: at: Vec3, far: f32, id: number
 #   puts     what a thing of a kind becomes on a line of a kind, none where it has no place, and as wide as
 #            its pen where it says 0
 #   riders   the lines that stand on one, and come along with it
+#   handles  what else can be pulled on one of the lines, as the ridge of a roof
 #   runs     the way that a line of a kind finds by itself from a press, as a river does
-public type Around: pens: list of Pen, built: list of Built, ground: function(Vec3) -> f32, sees: function(Vec3, Vec3) -> maybe Vec3, puts: function(text, text) -> maybe Fitting, riders: function(list of Line, number) -> list of number, runs: function(text, Vec3) -> list of Vec3
+public type Around: pens: list of Pen, built: list of Built, ground: function(Vec3) -> f32, sees: function(Vec3, Vec3) -> maybe Vec3, puts: function(text, text) -> maybe Fitting, riders: function(list of Line, number) -> list of number, handles: function(list of Line, number) -> list of Handle, runs: function(text, Vec3) -> list of Vec3
 
 # A hand at work on lines. `pen` is a number in the pens of `Around`, or -1 when it pulls what is there.
 # `picked` are the lines that are chosen, the first of them the one with all its grips, and with
@@ -49,27 +62,49 @@ public define work_with(lines: list of Line) -> Work:
     Work{lines: lines, next: next}
 
 # What a pull does: with a pen it draws or puts on, without one it moves what it holds, and all of `picked`
-# if that is one of them. `eye` is where one looks from.
+# if that is one of them. `eye` is where one looks from. What comes nearer than `within` metres to something is joined to it.
 # no example: takes a page to call - proven by test_a_pull_moves_what_it_holds
-public define worked(w: Work, t: Tug<Grip>, pen: maybe Pen, picked: list of number, a: Around, eye: Vec3) -> Work:
+public define worked(w: Work, t: Tug<Grip>, pen: maybe Pen, picked: list of number, a: Around, eye: Vec3, within: f32 = 0) -> Work:
     by = sub(t.to, t.from)
     choose t.mark:
         some(mark) then
             choose mark:
-                whole(id) then moved(w, if has(picked, id) then picked else [id], by, a)
-                corner(id, n) then changed(w, [id], (l: Line) -> Line: corner_at(l, n, flat(t.to)))
+                whole(id) then moved(w, id, if has(picked, id) then picked else [id], by, a, within)
+                corner(id, n) then changed(w, [id], (l: Line) -> Line: corner_joined(corner_at(l, n, flat(t.to)), n, mates_of(w, l, a), within))
                 height(id) then changed(w, [id], (l: Line) -> Line: Line{..l, high: clamp(l.high + by.y, min(l.high, 1), 140)})
                 width(id) then changed(w, [id], (l: Line) -> Line: Line{..l, wide: clamp(l.wide * distance(flat(t.to), middle_of(l)) / max(0.5, distance(flat(t.from), middle_of(l))), min(l.wide, 1.5), 260)})
+                handle(id, name) then pulled(w, id, name, by, a)
         none then
             choose pen:
-                some(p) then if is_put(p) then put_on(w, t, p, a, eye) else drawn_by(w, t, p, a)
+                some(p) then if is_put(p) then put_on(w, t, p, a, eye) else drawn_by(w, t, p, a, within)
                 none then w
 
 # Whether it puts things on lines, and draws none.
 define is_put(p: Pen) -> truth: p.way is PenWay.sets or p.way is PenWay.dots or p.way is PenWay.bites
 
+define pulled(w: Work, id: number, name: text, by: Vec3, a: Around) -> Work:
+    edit out = w
+    all: list of Handle = a.handles(w.lines, id)
+    loop h in all where h.name is name: out = changed(out, [id], (l: Line) -> Line: by_handle(l, h, by))
+    out
+
 define changed(w: Work, ids: list of number, how: function(Line) -> Line) -> Work:
-    Work{..w, lines: loop l in w.lines: collect if has(ids, l.id) then how(l) else l}
+    edit out: list of Line = []
+    loop l in w.lines:
+        if has(ids, l.id):
+            new: Line = how(l)
+            out = append(out, new)
+        else: out = append(out, l)
+    Work{..w, lines: out}
+
+# How near something, in metres, what a hand brings to `at` is to come for it to be joined to that. A finger covers more.
+public define near_enough(l: Looker, at: Vec3, unit: f32, by_finger: truth) -> f32:
+    example near_enough(looker(vec3(0, 900, 0), vec3(0, 0, 0), 1, 200, 100), vec3(0, 0, 0), 1, false) is 4
+    clamp(knob_wide(l, at, join_reach * unit * (if by_finger then finger_wide else 1)), join_least, join_most)
+
+# What a line can be joined to.
+define mates_of(w: Work, l: Line, a: Around) -> list of Line:
+    mates(l, w.lines, loop b in a.built where length(b.all.parts) > 0: collect b.line.id)
 
 define flat(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
 
@@ -79,21 +114,31 @@ define corner_at(l: Line, n: number, to: Vec3) -> Line:
     ring = is_ring(l.points)
     Line{..l, points: loop i, p in l.points: collect if i is n or ring and n is 0 and i is last then to else p}
 
-# With all that stands on them. They come last among the lines, so that they may stand on any other.
-define moved(w: Work, ids: list of number, by: Vec3, a: Around) -> Work:
+# With all that stands on them. They come last among the lines, so that they may stand on any other. All of them go
+# the little further that it takes for `held` to be joined to what it has come to.
+define moved(w: Work, held: number, ids: list of number, by: Vec3, a: Around, within: f32) -> Work:
     edit along = ids
     loop id in ids:
         loop r in a.riders(w.lines, id):
             if not has(along, r): along = append(along, r)
     c = Carry{by: flat(by), about: vec3(0, 0, 0), turned: 0}
-    Work{..w, lines: (loop l in w.lines where not has(along, l.id): collect l) + (loop l in w.lines where has(along, l.id): collect carry(l, c))}
+    stay = loop l in w.lines where not has(along, l.id): collect l
+    edit go = loop l in w.lines where has(along, l.id): collect carry(l, c)
+    if within > 0:
+        loop l in go where l.id is held:
+            more = carry_to_join(l, mates_of(Work{..w, lines: stay}, l, a), within)
+            go = loop o in go: collect carry(o, more)
+            break
+    Work{..w, lines: stay + go}
 
-define drawn_by(w: Work, t: Tug<Grip>, p: Pen, a: Around) -> Work:
-    path = if length(t.path) is 0 or distance(t.path[length(t.path) - 1], t.to) > 0.5 then append(t.path, t.to) else t.path
+define drawn_by(w: Work, t: Tug<Grip>, p: Pen, a: Around, within: f32) -> Work:
+    # It ends where the hand is, and not where it was a moment ago.
+    count = length(t.path)
+    path = append(if count > 1 and distance(t.path[count - 1], t.to) < 0.5 then part(t.path, 0, count - 1) else t.path, t.to)
     # Only pressed down, it may find its own way.
     runs = if t.done and distance(flat(t.from), flat(t.to)) < 8 and p.way is PenWay.draws then a.runs(p.line.kind, t.from) else []
     choose line_with(p, w.next, if length(runs) > 1 then runs else path):
-        some(l) then Work{lines: append(w.lines, l), next: w.next + 1}
+        some(l) then Work{lines: append(w.lines, if p.way is PenWay.draws then ends_joined(l, mates_of(w, l, a), within) else l), next: w.next + 1}
         none then w
 
 # What a pen for things leaves: one where it is now, or one wherever it has passed.
@@ -169,8 +214,8 @@ public define like_first(w: Work, ids: list of number) -> Work:
 public define plain_around(pens: list of Pen, built: list of Built) -> Around:
     Around{
         pens: pens, built: built, ground: (_p: Vec3) -> f32: 0, sees: level_seen,
-        puts: (_on: text, kind: text) -> maybe Fitting: some(Fitting{kind: kind, at: vec3(0, 0, 0), wide: 0}),
-        riders: (_lines: list of Line, _id: number) -> list of number: [], runs: (_kind: text, _from: Vec3) -> list of Vec3: []
+        puts: (_on: text, kind: text) -> maybe Fitting: some(Fitting{kind: kind, at: vec3(0, 0, 0), wide: 0, sized: none}),
+        riders: (_lines: list of Line, _id: number) -> list of number: [], handles: (_lines: list of Line, _id: number) -> list of Handle: [], runs: (_kind: text, _from: Vec3) -> list of Vec3: []
     }
 
 define level_seen(from: Vec3, way: Vec3) -> maybe Vec3:
@@ -241,12 +286,13 @@ define middle_of(l: Line) -> Vec3:
 
 # --- To take hold of ---
 
-# The middle of every line, and all the grips of the first of the `picked`. Strokes over the ground have none.
+# The middle of each of the `picked`, and all the grips of the first of them. Strokes over the ground have none. What is
+# not chosen is taken where the hand meets it.
 # no example: takes a page to call - proven by test_the_chosen_one_has_all_its_grips
 public define grips_of(w: Work, picked: list of number, a: Around) -> list of Knob<Grip>:
     strokes = loop p in a.pens where p.way is PenWay.strokes: collect p.line.kind
     edit out: list of Knob<Grip> = []
-    loop l in w.lines where length(l.points) > 0 and not has(strokes, l.kind):
+    loop l in w.lines where has(picked, l.id) and length(l.points) > 0 and not has(strokes, l.kind):
         foot = foot_of(a.built, l.id)
         level = choose foot:
             some(_y) then on_a_level(vec3(0, 1, 0))
@@ -254,15 +300,23 @@ public define grips_of(w: Work, picked: list of number, a: Around) -> list of Kn
         put = (p: Vec3, over: f32) -> Vec3: stood(p, foot, l.lift + over, a)
         mid = middle_of(l)
         out = append(out, knob(whole(l.id), put(mid, 1.5), level))
-        if length(picked) > 0 and picked[0] is l.id:
+        if picked[0] is l.id:
             ring = is_ring(l.points)
             loop i, p in l.points:
                 if not (ring and i is length(l.points) - 1): out = append(out, knob(corner(l.id, i), put(p, 0.8), level))
-            if l.high >= 1: out = append(out, knob(height(l.id), put(mid, max(l.high, 3) + 4), slides_along(vec3(0, 1, 0))))
+            edit over = put(mid, l.high + 1.2)
+            handles: list of Handle = a.handles(w.lines, l.id)
+            loop i, h in handles:
+                # The second of two is the other way that the first can be pulled.
+                pair = i > 0 and handles[i - 1].name is h.name
+                if pair: out[length(out) - 1].slide = on_a_level(norm(cross(handles[i - 1].way, h.way)))
+                else: out = append(out, knob(handle(l.id, h.name), h.at, slides_along(h.way)))
+                over.y = max(over.y, h.at.y + 1.5)
+            if l.high >= 1: out = append(out, knob(height(l.id), over, slides_along(vec3(0, 1, 0))))
             if not ring and l.wide >= 1.5:
                 s = straight(loop p in l.points: collect flat(p))
                 ahead = spline_at(s, spline_length(s) / 2).ahead
-                out = append(out, knob(width(l.id), put(add(mid, scale(vec3(0 - ahead.z, 0, ahead.x), l.wide / 2 + 3)), 0.8), level))
+                out = append(out, knob(width(l.id), put(add(mid, scale(vec3(0 - ahead.z, 0, ahead.x), l.wide / 2 + 1)), 0.8), level))
     out
 
 define stood(p: Vec3, foot: maybe f32, over: f32, a: Around) -> Vec3:
@@ -287,21 +341,23 @@ public define hand_turn(edit h: Hand, s: Screen, l: Looker, a: Around) -> Screen
     on_all = choose pen:
         some(p) then p.line.stiff or is_put(p)
         none then false
-    ground = (from: Vec3, way: Vec3) -> maybe Vec3: seen(still, from, way, on_all)
     held = held_line(h.craft)
-    # The ends of other lines are what one most often wants to come to.
-    edit ends: list of Vec3 = []
-    snaps = choose pen:
-        some(p) then p.way is PenWay.draws or p.way is PenWay.goes_round
-        none then true
-    if snaps:
-        loop o in h.craft.now.lines where o.id is not held and length(o.points) > 0:
-            loop p in [o.points[0], o.points[length(o.points) - 1]]: ends = append(ends, vec3(p.x, still.ground(flat(p)), p.z))
+    w_now = h.craft.now
+    # What a wall is pulled to is what one sees under the hand, and not the ground behind that.
+    reaches = choose pen:
+        some(p) then p.way is PenWay.draws and p.line.high >= 1
+        none then holds_corner(h.craft)
+    ground = (from: Vec3, way: Vec3) -> maybe Vec3: if reaches and not on_all then reached(w_now, still.built, held, from, way, still.sees(from, way)) else seen(still, from, way, on_all)
+    unit = max(0.25, s.scale)
+    by_finger = length(h.craft.fingers) > 0
     from = l.from
-    change = (w: Work, t: Tug<Grip>) -> Work: worked(w, t, pen, picked, still, from)
+    change = (w: Work, t: Tug<Grip>) -> Work: worked(w, t, pen, picked, still, from, near_enough(l, t.to, unit, by_finger))
     before = h.craft.kept[h.craft.moment].next
-    grips = if pen is none then grips_of(h.craft.now, picked, still) else keep(grips_of(h.craft.now, picked, still), (k): has(picked, line_of(k.mark)))
-    left = craft_turn(edit h.craft, s, l, grips, ground, change, Snap{..no_snap(), points: ends, turns: 16, within: 14}, draws: pen is not none)
+    # Only when a hand has done something is there anything to look for.
+    asks = any(s.events, (e: Event) -> truth: starts_with(e.what, "mouse"))
+    grips = if asks then with_pen(grips_of(h.craft.now, picked, still), pen is not none and not is_crafting(h.craft)) else []
+    held_by = if not asks then [] else if pen is none and not is_crafting(h.craft) then grips + by_its_body(h.craft.now, still, l, s, grips, picked) else grips
+    left = craft_turn(edit h.craft, s, l, held_by, ground, change, Snap{..no_snap(), turns: 16}, draws: pen is not none)
     choose h.craft.pressed:
         some(mark) then:
             h.picked = chosen(h.picked, line_of(mark), h.several)
@@ -317,6 +373,16 @@ public define hand_turn(edit h: Hand, s: Screen, l: Looker, a: Around) -> Screen
     h.picked = keep(h.picked, (id): has_line(h.craft.now, id))
     left
 
+# With a pen one draws, also from the end of what was drawn last, and only what is up on that can be pulled.
+define with_pen(grips: list of Knob<Grip>, draws: truth) -> list of Knob<Grip>:
+    if draws then keep(grips, (k): is_up(k.mark)) else grips
+
+define is_up(g: Grip) -> truth:
+    choose g:
+        height(_id) then true
+        handle(_id, _name) then true
+        _ then false
+
 # What a button does to what is made, as one step to undo: `hand_does(edit h, without(h.craft.now, h.picked))`.
 # no example: changes what it is given - proven by test_buttons_change_all_that_is_chosen
 public define hand_does(edit h: Hand, w: Work):
@@ -325,6 +391,109 @@ public define hand_does(edit h: Hand, w: Work):
     # Copies are what one goes on with.
     if w.next > first: h.picked = loop i in first until w.next: collect i
     h.picked = keep(h.picked, (id): has_line(w, id))
+
+# A thing is pulled where one takes hold of it, not only by its middle. Beside a grip it is the grip that is taken, also
+# of one that is not chosen yet: a roof is pulled by its ridge at once.
+define by_its_body(w: Work, a: Around, l: Looker, s: Screen, grips: list of Knob<Grip>, picked: list of number) -> list of Knob<Grip>:
+    p = hand_at(s)
+    if is_by_one(l, p, s, grips): return []
+    choose line_under(w, a, l, p):
+        some(met) then:
+            its_own = if length(picked) > 0 and picked[0] is met.id then [] else keep(grips_of(w, [met.id], a), (k): k.mark is not whole(met.id))
+            if is_by_one(l, p, s, its_own): return its_own
+            [knob(whole(met.id), met.at, on_a_level(vec3(0, 1, 0)))]
+        none then []
+
+define hand_at(s: Screen) -> Vec2:
+    edit p = vec2(s.mouse_x, s.mouse_y)
+    loop e in s.events:
+        if starts_with(e.what, "mouse"): p = vec2(e.x, e.y)
+    p
+
+define is_by_one(l: Looker, p: Vec2, s: Screen, grips: list of Knob<Grip>) -> truth:
+    by_finger = any(s.events, (e: Event) -> truth: e.what is "finger_down")
+    reach = grip_first * max(0.25, s.scale) * (if by_finger then finger_wide else 1)
+    loop k in grips:
+        choose place_seen(l, k.at):
+            some(q) then if distance2(p, q) < reach: return true
+            none then _ = 0
+    false
+
+# The line that is seen at `p`: what is built there, or else a line on the ground, as a river or a hill, near its middle.
+# no example: takes a page to call - proven by test_a_line_on_the_ground_is_met
+public define line_under(w: Work, a: Around, l: Looker, p: Vec2) -> maybe Met:
+    way = way_through(l, p)
+    built = line_met(a.built, l.from, way)
+    if built is not none: return built
+    choose a.sees(l.from, way):
+        none then none
+        some(at) then:
+            strokes = loop pen in a.pens where pen.way is PenWay.strokes: collect pen.line.kind
+            edit best: maybe Met = none
+            edit least: f32 = far_away
+            loop o in w.lines where length(o.points) > 0 and not has(strokes, o.kind) and not is_built(a.built, o.id):
+                long = straight(loop q in o.points: collect flat(q))
+                off = distance(spline_at(long, spline_near(long, flat(at))).at, flat(at))
+                if off < clamp(o.wide * 0.5, 0.5, 3) and off < least:
+                    least = off
+                    best = some(Met{at: at, far: distance(at, l.from), id: o.id})
+            best
+
+define is_built(built: list of Built, id: number) -> truth:
+    loop b in built where b.line.id is id: return length(b.all.parts) > 0
+    false
+
+# The arrows that say what a hand can do now, for `draw_signs` in `signs`. Where it is, they are the ways that what it is
+# over can be pulled, and what is chosen has them smaller at its other grips. With a pen, one points at the ground while it draws.
+# no example: takes a page to call - proven by test_arrows_stand_where_the_hand_is
+public define hand_signs(h: Hand, s: Screen, l: Looker, a: Around) -> list of Sign:
+    unit = max(0.25, s.scale)
+    grips = grips_of(h.craft.now, h.picked, a)
+    held = held_mark(h.craft)
+    if is_crafting(h.craft):
+        choose held_place(h.craft):
+            none then return []
+            some(to) then:
+                choose held:
+                    none then:
+                        choose place_seen(l, to):
+                            some(p) then return [point_sign(p, unit)]
+                            none then return []
+                    some(mark) then:
+                        # What is moved is held where it was taken, and a grip goes along with what it pulls.
+                        loop k in grips where k.mark is mark: return pull_signs(l, if mark is whole(line_of(mark)) then to else k.at, k.slide, unit, 1.15)
+                        return []
+    edit out: list of Sign = []
+    edit taken: list of Vec2 = []
+    choose h.craft.near:
+        some(mark) then:
+            its_body = if h.pen >= 0 then [] else by_its_body(h.craft.now, a, l, s, grips, h.picked)
+            loop k in its_body + grips where k.mark is mark and length(out) is 0:
+                out = pull_signs(l, k.at, k.slide, unit, 1.15)
+                taken = spots_of(l, k.at)
+        none then _ = 0
+    if h.pen >= 0: return out
+    loop k in chosen_first(grips):
+        loop p in spots_of(l, k.at):
+            if not any(taken, (q: Vec2) -> truth: distance2(p, q) < 34 * unit):
+                taken = append(taken, p)
+                out = out + pull_signs(l, k.at, k.slide, unit, 0.72, 0.9)
+    out
+
+define spots_of(l: Looker, at: Vec3) -> list of Vec2:
+    choose place_seen(l, at):
+        some(p) then [p]
+        none then []
+
+# Where there is no room for all of them, what is said by a roof or a door goes before a corner.
+define chosen_first(grips: list of Knob<Grip>) -> list of Knob<Grip>:
+    is_own = (k: Knob<Grip>) -> truth: k.mark is not whole(line_of(k.mark)) and not is_corner(k.mark)
+    keep(grips, is_own) + keep(grips, (k): not is_own(k))
+
+define is_corner(g: Grip) -> truth:
+    choose g:
+        corner(_id, _n) then true
+        _ then false
 
 define seen(a: Around, from: Vec3, way: Vec3, on_all: truth) -> maybe Vec3:
     ground = a.sees(from, way)
@@ -336,12 +505,31 @@ define seen(a: Around, from: Vec3, way: Vec3, on_all: truth) -> maybe Vec3:
         some(met) then if met.far < far then some(met.at) else ground
         none then ground
 
+# The place that a look reaches: on a line that is built, other than number `but`, or else `on`, which is on the ground.
+# no example: takes a page to call - proven by test_what_is_seen_is_what_one_comes_to
+public define reached(w: Work, built: list of Built, but: number, from: Vec3, way: Vec3, on: maybe Vec3) -> maybe Vec3:
+    far = choose on:
+        some(p) then distance(p, from)
+        none then far_away as f32
+    choose line_met(keep(built, (b: Built) -> truth: b.line.id is not but), from, way):
+        none then on
+        some(met) then:
+            if met.far > far: return on
+            loop o in w.lines where o.id is met.id: return some(brought_to(o, met.at))
+            on
+
 define line_of(g: Grip) -> number:
     choose g:
         whole(id) then id
         corner(id, _n) then id
         height(id) then id
         width(id) then id
+        handle(id, _name) then id
+
+define holds_corner(c: Craft<Work, Grip>) -> truth:
+    choose held_mark(c):
+        some(mark) then is_corner(mark)
+        none then false
 
 define held_line(c: Craft<Work, Grip>) -> number:
     choose held_mark(c):
@@ -364,7 +552,14 @@ public define work_text(w: Work) -> text:
 public define work_from(words: text) -> result Work: words as result Work
 
 define rounded(l: Line) -> Line:
-    Line{..l, points: loop p in l.points: collect to_mm(p), high: mm(l.high), wide: mm(l.wide), lift: mm(l.lift), fittings: loop f in l.fittings: collect Fitting{..f, at: to_mm(f.at), wide: mm(f.wide)}}
+    edit shape: table of f32 = {}
+    loop name, much in l.shape: shape[name] = mm(much)
+    Line{..l, shape: shape, points: loop p in l.points: collect to_mm(p), high: mm(l.high), wide: mm(l.wide), lift: mm(l.lift), fittings: loop f in l.fittings: collect Fitting{..f, at: to_mm(f.at), wide: mm(f.wide), sized: size_mm(f.sized)}}
+
+define size_mm(v: maybe Vec2) -> maybe Vec2:
+    choose v:
+        some(s) then some(vec2(mm(s.x), mm(s.y)))
+        none then none
 
 define mm(v: f32) -> f32: floor(v * 1000 + 0.5) / 1000
 
@@ -400,9 +595,61 @@ define test_a_pull_moves_what_it_holds():
     require both.lines[0].id is 3 and both.lines[1].points[0].x is 3 and both.lines[2].points[0].x is 11
     require pull_by(corner(2, 1), [], vec3(9, 0, 9)).lines[1].points is [vec3(8, 0, -5), vec3(9, 0, 9)]
     require pull_by(height(1), [], vec3(0, 3, 0)).lines[0].high is 5
+    # What the rules let a hand pull is pulled along its own way only.
+    leafy = Around{..a, handles: (_l: list of Line, _id: number) -> list of Handle: [handle_on("leaves", vec3(0, 2, 0), vec3(0, 1, 0), 1, 0.5, 0, 3)]}
+    grown = worked(w, tug(some(handle(2, "leaves")), [vec3(0, 0, 0), vec3(7, 2, 0)]), none, [], leafy, test_eye)
+    require grown.lines[1].shape is {"leaves": 2} and grown.lines[0] is w.lines[0]
+    require length(grips_of(w, [2], leafy)) is length(grips_of(w, [2], a)) + 1
+    # A corner is pulled both ways at once.
+    door = Fitting{kind: "door", at: vec3(0, 0, 0), wide: 1, sized: none}
+    put = Work{..w, lines: [Line{..hedge(1, 0), fittings: [door]}]}
+    corner_of = handle_on("put 0", vec3(0, 2, 0), vec3(1, 0, 0), 1, 2, 0, 9)
+    both_ways = Around{..a, handles: (_l: list of Line, _id: number) -> list of Handle: [Handle{..corner_of, what: "wide", fitting: 0}, Handle{..corner_of, what: "high", fitting: 0, way: vec3(0, 1, 0), each: 1}]}
+    require worked(put, tug(some(handle(1, "put 0")), [vec3(0, 0, 0), vec3(1, 2, 0)]), none, [], both_ways, test_eye).lines[0].fittings[0].sized is some(vec2(3, 3))
+    require length(grips_of(put, [1], both_ways)) is length(grips_of(put, [1], a)) + 1
     # One that another stands on takes it along.
     carries = Around{..a, riders: (_l: list of Line, id: number) -> list of number: if id is 1 then [3] else []}
     require worked(w, tug(some(whole(1)), [vec3(0, 0, 0), vec3(1, 0, 0)]), none, [], carries, test_eye).lines[2].points[0].x is 21
+
+define test_what_comes_near_is_joined():
+    w = work_with([hedge(1, 0), hedge(2, 8)])
+    a = around(w)
+    ends = (n: number, made: Work) -> list of Vec3: made.lines[n].points
+    # Drawn from beside the one to beside the other, it goes from the one to the other.
+    between = worked(w, tug(none, [vec3(0.6, 0, 1), vec3(4, 0, 1), vec3(7.3, 0, 1)]), some(hedge_pens()[0]), [], a, test_eye, 1)
+    require ends(2, between) is [vec3(0, 0, 1), vec3(8, 0, 1)]
+    require ends(1, worked(w, tug(some(corner(2, 0)), [vec3(8, 0, -5), vec3(0.4, 0, -5.4)]), none, [], a, test_eye, 1))[0] is vec3(0, 0, -5)
+    # All of it is pulled so far that its nearest end is there.
+    require ends(1, worked(w, tug(some(whole(2)), [vec3(8, 0, 0), vec3(0.4, 0, 9.6)]), none, [], a, test_eye, 1)) is [vec3(0, 0, 5), vec3(0, 0, 15)]
+    # Nothing is, when nothing is near.
+    require ends(1, worked(w, tug(some(whole(2)), [vec3(8, 0, 0), vec3(5, 0, 0)]), none, [], a, test_eye, 1))[0] is vec3(5, 0, -5)
+
+define test_what_is_seen_is_what_one_comes_to():
+    w = work_with([hedge(1, 0)])
+    a = around(w)
+    # Its side, seen from beside it: behind it the ground is seen 6 m further off.
+    from = vec3(9, 6, 0)
+    way = norm(sub(vec3(0.5, 1.5, 1), from))
+    look = (but: number) -> Vec3: placed(reached(w, a.built, but, from, way, a.sees(from, way)))
+    require distance(flat(look(0)), vec3(0, 0, 1)) < 0.1 and look(1).x < -2
+
+define placed(p: maybe Vec3) -> Vec3:
+    choose p:
+        some(it) then it
+        none then vec3(0, -1, 0)
+
+define test_a_finger_draws_on_from_an_end():
+    edit h = new_hand(work_with([hedge(1, 0)]), around(work_with([hedge(1, 0)])))
+    a = around(h.craft.now)
+    l = looker(test_eye, vec3(0, 0, 0), 0.9, test_width, test_height)
+    h.pen = 0
+    # It is chosen, and still it is a new one that is drawn from its end and not its end that is pulled.
+    h.picked = [1]
+    finger = (what: text, p: Vec3) -> list of Event: loop kind in ["finger", "mouse"]: collect Event{what: "{kind}_{what}", key: if kind is "finger" then "1" else if what is "move" then "" else "mouse_left", x: on_screen(l, p).x, y: on_screen(l, p).y}
+    loop events in [finger("down", vec3(0.5, 0, 5.8)), finger("move", vec3(4, 0, 7)), finger("move", vec3(9, 0, 9)), finger("up", vec3(9, 0, 9))]:
+        _ = hand_turn(edit h, Screen{width: test_width, height: test_height, scale: 1, time: 0, step: 0.016, events: events, down: ["mouse_left"], mouse_x: events[0].x, mouse_y: events[0].y}, l, a)
+    require length(h.craft.now.lines) is 2 and h.craft.now.lines[0] is hedge(1, 0)
+    require h.craft.now.lines[1].points[0] is vec3(0, 0, 5)
 
 define test_things_are_put_where_the_hand_goes():
     w = work_with([drawn(1, "hedge", [vec3(-10, 0, 0), vec3(10, 0, 0)], 3, 1)])
@@ -419,8 +666,9 @@ define test_things_are_put_where_the_hand_goes():
 define test_the_chosen_one_has_all_its_grips():
     w = work_with([hedge(1, 0), hedge(2, 8), drawn(3, "lift", [vec3(0, 0, 0), vec3(1, 0, 0)], 2, 9)])
     marks = (picked: list of number) -> list of Grip: loop k in grips_of(w, picked, around(w)): collect k.mark
-    require marks([]) is [whole(1), whole(2)]
-    require marks([2]) is [whole(1), whole(2), corner(2, 0), corner(2, 1), height(2)]
+    require marks([]) is []
+    require marks([2]) is [whole(2), corner(2, 0), corner(2, 1), height(2)]
+    require marks([2, 1]) is [whole(1), whole(2), corner(2, 0), corner(2, 1), height(2)]
 
 define test_buttons_change_all_that_is_chosen():
     w = work_with([hedge(1, 0), hedge(2, 8)])
@@ -435,8 +683,43 @@ define test_buttons_change_all_that_is_chosen():
     undo(edit h.craft)
     require length(h.craft.now.lines) is 4
 
+define test_a_line_on_the_ground_is_met():
+    w = work_with([Line{..drawn(1, "river", [vec3(-3, 0, 4), vec3(9, 0, 4)], 0, 4)}, hedge(2, -7)])
+    # Of these only the hedge is built.
+    a = Around{..around(w), built: keep(around(w).built, (b: Built) -> truth: b.line.id is 2)}
+    l = looker(test_eye, vec3(0, 0, 0), 0.9, test_width, test_height)
+    met = (p: Vec3) -> number: id_met(line_under(w, a, l, on_screen(l, p)))
+    require met(vec3(3, 0, 5)) is 1 and met(vec3(3, 0, 8)) is 0 and met(vec3(-7, 2, -2)) is 2
+
+define id_met(m: maybe Met) -> number:
+    choose m:
+        some(it) then it.id
+        none then 0
+
+define test_arrows_stand_where_the_hand_is():
+    w = work_with([hedge(1, 0)])
+    l = looker(test_eye, vec3(0, 0, 0), 0.9, test_width, test_height)
+    edit h = new_hand(w, around(w))
+    over = (p: Vec3, what: text) -> Screen: Screen{width: test_width, height: test_height, scale: 1, time: 0, step: 0.016, events: [Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: on_screen(l, p).x, y: on_screen(l, p).y}], down: [], mouse_x: on_screen(l, p).x, mouse_y: on_screen(l, p).y}
+    # Nothing to see beside everything, and four ways to go on the hedge, right where the hand is.
+    away = over(vec3(3, 0, 9), "mouse_move")
+    _ = hand_turn(edit h, away, l, around(w))
+    require hand_signs(h, away, l, around(w)) is []
+    on = over(vec3(0, 2, 2), "mouse_move")
+    _ = hand_turn(edit h, on, l, around(w))
+    all = hand_signs(h, on, l, around(w))
+    require length(all) is 4 and distance2(mix2(all[0].at, all[1].at, 0.5), vec2(on.mouse_x, on.mouse_y)) < 1
+    # Chosen, it has them at its corners as well, and smaller.
+    h.picked = [1]
+    more = hand_signs(h, on, l, around(w))
+    require length(more) > 4 and more[length(more) - 1].long < more[0].long
+    # A pen shows where it draws, while it does.
+    h.pen = 0
+    _ = hand_turn(edit h, over(vec3(3, 0, 9), "mouse_down"), l, around(w))
+    require length(hand_signs(h, away, l, around(w))) is 1
+
 define test_what_is_made_is_kept_as_text():
-    lamp = Fitting{kind: "lamp", at: vec3(1.23456, 2, 0), wide: 1}
+    lamp = Fitting{kind: "lamp", at: vec3(1.23456, 2, 0), wide: 1, sized: none}
     w = work_with([Line{..styled(hedge(1, 1 / 3), "leaves", "red"), fittings: [lamp]}, Line{..hedge(2, 8), foot: some(3)}])
     words = work_text(w)
     choose work_from(words):
@@ -486,6 +769,10 @@ define test_a_hand_draws_and_what_it_drew_is_chosen():
     h.pen = -1
     hand_goes(edit h, [vec3(0, 1.5, 0), vec3(0, 1.5, 6)])
     require h.craft.now.lines[0].points[0].z > 3
+    # And by any place on it.
+    before = h.craft.now.lines[0].points[0].z
+    hand_goes(edit h, [vec3(-6, 2, before + 0.5), vec3(-6, 2, before - 3.5)])
+    require h.craft.now.lines[0].points[0].z < before - 3 and h.craft.now.lines[0].points[0].z > before - 5
     was = h.craft.now
     hand_goes(edit h, [vec3(0, 0, -9)])
     require h.craft.now is was

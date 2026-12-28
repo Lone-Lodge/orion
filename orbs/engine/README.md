@@ -62,7 +62,7 @@ gives one with only a step.
 
 ## The editor
 
-While a game is worked on it has the engine's [`editor`](../editor/README.md): **F1**, or three fingers on a telephone. The tree of the
+While a game is worked on it has the engine's [`editor`](../editor/README.md): **F1**, three fingers on a telephone, or **Editor** in the menu. The tree of the
 scene, the values of what is chosen, every dial, the log and time stand round the picture, and things are pressed, moved, turned and sized in it.
 Nothing has to be told: what `show_things` draws is known, and a game with a drawing of its own is read from its scene, a box for
 each thing with an `at` and a `size`. One that wants to say it better gives `sights`, as in [`inspect`](../inspect/README.md).
@@ -111,6 +111,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `form` | `ball(radius)`, `box(size)`, `block(size)` with soft edges, `tube((radius, long))` |
 | `model` | the name of a form of your own, given to `new_shown` |
 | `words` | letters in the room: `says`, `high`, `from` (`starts`, `middle`, `ends`), `carved` |
+| `line` | a wall, a house or a road along points, built of what the game gave [`mason`](../mason): then the editor has the tool Build |
 | `paint` `coat` | the colour, and how `rough`, `metal`, uneven (`grain`) and glowing (`glow`) it is |
 | `wears` | a material by its name, given to `new_shown` |
 | `glass` `skin` | what one sees through, and what light goes into |

@@ -168,7 +168,7 @@ that reads `motes`. [`scenery`](../scenery/README.md) makes its rain and snow so
 
 1. What stands there is drawn into a picture of the box in layers, when it has changed.
 2. The air is moved on by itself, pushed, and evened out so that as much leaves each cell as
-   comes in. `fx.turns` is how many times: more is truer and takes longer.
+   comes in. `fx.turns` is how many times at most, 14 to begin with: more is truer and takes longer. That many are only needed just after a blast. Else five are, since each picture goes on from the pressure of the one before.
 3. All motes of all effects lie in one list. One work moves them, one stops them at the ground and walls, and
    two let new ones be born: a telephone's driver refuses them as one long shader, and what nobody needs in a
    picture is left out. Each reads the list as it was in the picture before, so one that is to be born finds its mother there and nobody has to count.

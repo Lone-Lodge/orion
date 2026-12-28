@@ -27,7 +27,12 @@ It is a kit: `use town` brings it in, and it never comes by itself.
   nearest, and no window looks into a wall or another house.
 - A wall that goes into a house stops there.
 - A fence opens where a road goes through it.
+- Bunting hangs from post to post, and is tied to a house or a wall where it comes to one.
+  Its flags have the form `flag`: hand each of `pieces(built, Form.flag)` to `swung` in `rules` with the wind, and they blow.
+- Where a road is steep it goes up in steps of stone.
 - A square has a well in the middle, and stalls where no road goes over it.
+- Along the walls of a house stand the things of kit [`goods`](../goods): pots by the door, barrels, firewood and a bench. They keep off
+  roads, doors, stairs and other houses, and stay where they are when the other end is pulled. The look "yard" says what there is.
 - Courses of stone are level however the ground slopes, and walls go down to it.
 
 ## A house on a house
@@ -56,9 +61,18 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
 
 - `town_parts(kind)` says which parts of a wall, house, road or fence can have a look, and `town_looks(part)` which looks
   there are. A colour such as `"#7a8c5e"` is a look too.
-- `town_fittings(kind)` says what can be put on it: `"window"` `"door"` `"blank"` `"lamp"` `"banner"` `"chimney"` `"gate"` `"gone"`.
+- `town_fittings(kind)` says what can be put on it: `"window"` `"door"` `"blank"` `"lamp"` `"banner"` `"chimney"` `"dormer"` `"gate"` `"gone"`.
 - Windows side by side become one wide window, one by the floor is a door, and a door high up gets a balcony. In a wall they
   are arched openings and gates. A house with a chimney by hand has none of its own.
+- A dormer stands in the slope as near to where it was put as there is room for, with its own roof below the ridge.
+  A window put on a roof is one.
+- **A house is shaped by pulling.** `town_handles(lines, id, ground)` are what `handwork` shows: `"roof"` is how high it is
+  for each metre of width (0.6, and flat it is a terrace), `"sag"` how much it curves in between ridge and eaves (up to
+  0.7), `"hip"` how far the ridge is drawn in from the ends, `"jut"` how far the storeys above the lowest stand out on
+  their braces. In code: `shaped(line, "jut", 0.6)`.
+- A door, a window or a gate is pulled by its upper corner, higher and wider, and the wall goes up over a gate that is
+  higher than it. A window that is wide has no shutters.
+- **Smoke** is for the game to draw: `town_smoke(built)` are the tops of the chimneys, for `smoke` in [`vfx`](../../orbs/vfx).
 - `"gone"` is a bite out of it, and a ruin is left.
 
 ## Your own on top
@@ -79,8 +93,8 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 
 | | |
 |---|---|
-| kinds | `"wall"` `"house"` `"road"` `"fence"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_pens` `town_puts` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| kinds | `"wall"` `"house"` `"road"` `"fence"` `"bunting"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
+| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
