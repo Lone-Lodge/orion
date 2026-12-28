@@ -10,6 +10,7 @@
 # A hill, a river and a wood are lines in the scene's file as a wall is, and come from the pens of `terrain`.
 # Where the ground is pulled too steep to hold any earth, rock sticks out of it. See README.md.
 
+use aside (Job, aside, brought, helpers)
 use engine (Things, lines_laid)
 use iter
 use mason (Masonry, build_on, lay_masonry, masonry_lines, plain_masonry, show_masonry_as)
@@ -21,7 +22,7 @@ use roam (Home, Square)
 use rules
 use scene
 use shape (SurfaceHit, rock_mesh)
-use terrain (LandPatch, Terrain, changed_places, draw_land, ground_at, ground_of, high_at, land_pens, land_rules, lines_to_build, new_terrain, usual_nature, with_lines)
+use terrain (LandPatch, Terrain, changed_places, draw_land, ground_at, ground_of, high_at, in_ground, land_pens, land_rules, lines_seen, lines_to_build, new_terrain, terrain_in, usual_nature, with_lines)
 use thrive (Nook, Stone, come_up, stone_taste, stones_of, thrives)
 use vista (Style, Vista, changed_in, is_ground_new, new_vista, scenery, see, waters)
 use world (Column, Id, World, create, exists, new_column, new_world, put, remove)
@@ -235,19 +236,22 @@ define carry_up(edit bodies: Column<Body>, old: Terrain, land: Terrain, places: 
 # --- To see ---
 
 # `land` is what is drawn, `due` where the ground has yet to be made, and `waited` for how long the land has been another.
-public type AcreDrawn: vista: Vista, land: list of Terrain, due: list of LandPatch, waited: f32, pictures: number, rock: AcreRock
+# `land` is the last that was asked for, `seen` its lines when it is there to see, and `calm` how many seconds the lines have been `asked`.
+public type AcreDrawn: vista: Vista, land: list of Terrain, due: list of LandPatch, waited: f32, pictures: number, rock: AcreRock, seen: list of Line, asked: list of Line, calm: f32
 
 # The rock that is drawn: `there` by its square, `todo` the squares that are to be gone through, the nearest first, and `mid` the square the eye was in then.
-type AcreRock: stone: Model, there: table of list of Stone, todo: list of AcrePlace, mid: AcrePlace, is_new: truth, rows: list of Copies
+type AcreRock: stone: Model, there: table of list of Stone, todo: list of AcrePlace, sent: list of AcreSent, mid: AcrePlace, is_new: truth, rows: list of Copies
 type AcrePlace: i: number, k: number
+type AcreSent: place: AcrePlace, job: Job<list of Stone>
 
 # A land that is seen `far` metres away. `style` is how it looks, as in `vista`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_acre_drawn(far: f32 = 1500, style: maybe Style = none) -> AcreDrawn:
-    AcreDrawn{vista: new_vista(far, 400, style: style), land: [], due: [], waited: 0, pictures: 0, rock: AcreRock{stone: model(rock_mesh(3)), there: {}, todo: [], mid: AcrePlace{i: 1000000, k: 0}, is_new: false, rows: []}}
+    AcreDrawn{vista: new_vista(far, 400, style: style), land: [], due: [], waited: 0, pictures: 0, rock: AcreRock{stone: model(rock_mesh(3)), there: {}, todo: [], sent: [], mid: AcrePlace{i: 1000000, k: 0}, is_new: false, rows: []}, seen: [], asked: [], calm: 0}
 
-# The ground and what grows on it, for `also` of `show_things`: call it before that in each picture, with the seconds since the last. What is built is seen
-# to move when the ground under it has, a few pictures after the hand, and what leaves the ground as it is at once.
+# The ground and what grows on it, for `also` of `show_things`: call it before that in each picture, with the seconds since the last. What stands on the
+# ground follows the hand in every picture, and the ground under it is made again when the hand rests. A hill, a river and a road are seen, with what stands on
+# them, when the ground is made, a few pictures after the hand.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define acre_drawn given own (edit d: AcreDrawn, t: Things<own>, given_eye: Eye, seconds: f32) -> list of Copies:
     eye = eye_in_use(given_eye)
@@ -259,18 +263,20 @@ public define acre_drawn given own (edit d: AcreDrawn, t: Things<own>, given_eye
         rock.todo = rock.todo + squares_near(rock.mid, d.due)
         d.rock = rock
         d.due = []
-        show_masonry_as(d.land[0].lines)
+        d.seen = d.land[0].lines
     lines = masonry_lines()
     if length(d.land) is 0:
         land = land_with(lines)
         d.land = [land]
-        show_masonry_as(lines)
-    else if d.land[0].lines is not lines:
+        d.seen = lines
+    d.calm = if lines is d.asked then d.calm + seconds else 0
+    d.asked = lines
+    if d.land[0].lines is not lines and (d.calm > at_rest or in_ground(d.land[0], lines) is not in_ground(d.land[0], d.land[0].lines)):
         land = land_with(lines)
         places = changed_places(d.land[0], land)
         if length(places) is 0 and length(d.due) is 0:
             d.land = [land]
-            show_masonry_as(lines)
+            d.seen = lines
         # The next change waits until the one before is seen, but not for ever.
         else if length(d.due) is 0 or d.waited > 0.4:
             loop place in places:
@@ -279,6 +285,7 @@ public define acre_drawn given own (edit d: AcreDrawn, t: Things<own>, given_eye
             d.land = [land]
             d.waited = 0
     now = d.land[0]
+    show_masonry_as(lines_seen(now, d.seen, lines))
     # Where a picture takes long, more of the ground may be made in it, or it would never be done.
     slot_set("acre:seen", now)
     see(edit d.vista, Home{east: 0, south: 0}, eye.from, vec3(0, 0, 0), if d.pictures < 4 then 300 else clamp(seconds * 200, 8, 60), (_s: Square) -> Terrain: now)
@@ -286,6 +293,9 @@ public define acre_drawn given own (edit d: AcreDrawn, t: Things<own>, given_eye
     rock_followed(edit rock, now, eye.from, if d.pictures < 4 then 300 else clamp(seconds * 100, 4, 30))
     d.rock = rock
     scenery(d.vista) + rock.rows
+
+# So long a hand has to hold still before the ground is made again under what it moves, in seconds.
+at_rest = 0.15
 
 rock_far = 6
 rock_stuff = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 3}
@@ -320,17 +330,45 @@ define rock_followed(edit r: AcreRock, land: Terrain, eye: Vec3, ms: f32):
         r.todo = todo
         r.mid = mid
         r.is_new = true
+    if helpers() > 0:
+        rock_aside(edit r, land)
+        return
     began = monotonic_ms()
     edit done = 0
     loop p in r.todo:
         if done > 0 and monotonic_ms() - began > ms: break
-        stones = crags_in(land, p.i, p.k)
-        if not has(r.there, rock_key(p)) or r.there[rock_key(p)] is not stones:
-            r.there[rock_key(p)] = stones
-            r.is_new = true
+        rock_found(edit r, p, crags_in(land, p.i, p.k))
         done += 1
     r.todo = part(r.todo, done, length(r.todo))
-    if not r.is_new or length(r.todo) > 0: return
+    rock_laid(edit r)
+
+define rock_found(edit r: AcreRock, p: AcrePlace, stones: list of Stone):
+    if has(r.there, rock_key(p)) and r.there[rock_key(p)] is stones: return
+    r.there[rock_key(p)] = stones
+    r.is_new = true
+
+# The same on other cores, so that no picture waits for it. A square is asked for again only when its last answer is there.
+define rock_aside(edit r: AcreRock, land: Terrain):
+    edit left: list of AcreSent = []
+    loop one in r.sent:
+        choose brought(one.job):
+            some(stones) then rock_found(edit r, one.place, stones)
+            none then left = append(left, one)
+    edit todo: list of AcrePlace = []
+    loop p in r.todo:
+        if length(left) >= rock_jobs or any(left, (o: AcreSent) -> truth: o.place is p): todo = append(todo, p)
+        else:
+            low = vec2(p.i * acre_wide - 2, p.k * acre_wide - 2)
+            near = terrain_in(land, low, vec2(low.x + acre_wide + 4, low.y + acre_wide + 4))
+            left = append(left, AcreSent{place: p, job: aside((t: Terrain) -> list of Stone: crags_in(t, p.i, p.k), near)})
+    r.sent = left
+    r.todo = todo
+    rock_laid(edit r)
+
+rock_jobs = 3
+
+define rock_laid(edit r: AcreRock):
+    if not r.is_new or length(r.todo) > 0 or length(r.sent) > 0: return
     r.is_new = false
     edit all: list of Copy = []
     loop key in keys(r.there):

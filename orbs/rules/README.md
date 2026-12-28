@@ -56,7 +56,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 |---|---|
 | lines | `drawn` `tidy_draw` `pull` `carry` `carried` `copied` `line_near` |
 | one line's own | `styled` `look_of` `shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
-| build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `swung` `form_mesh` `why` |
+| build | `build` `rebuild` `rebuild_held` `rebuild_some` `rebuild_near` `pieces` `swung` `form_mesh` `why` |
 | build on another core | `to_rebuild` `built_of` `with_built` |
 | rules | `with_rule` `grow` |
 | pens | `Pen` `PenWay` `pen` `pen_on` `line_with` |
@@ -67,6 +67,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
   on every machine and in a page. Keep the lists of lines there have been, and time can
   be turned back.
 - **`rebuild` builds what has changed and what is near it**, and leaves the rest.
+- **`rebuild_held` is for what a hand pulls**: that is built in every picture, and what stands near it a line at a time.
 - **`rebuild_some` does the same a few lines at a time**, so that no step of a game takes
   long, however many a new wall crosses.
 - **`to_rebuild`, `built_of` and `with_built` are the three parts of `rebuild`**: what is to be built again, the building
