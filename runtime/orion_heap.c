@@ -1854,6 +1854,22 @@ void orion_table_remove_number(void *map, long long key) {
     table_remove_at((long long *)map, orion_table_find_number(map, key));
 }
 
+/* The characters of a text as a list of texts. A byte that begins none is one by itself. */
+void *orion_text_letters(const char *text) {
+    long long bytes = ((const long long *)text)[-1], n = 0;
+    for (long long i = 0; i < bytes; i++) n += (text[i] & 0xC0) != 0x80 || i == 0;
+    long long *list = (long long *)orion_list_make(n);
+    for (long long i = 0, at = 0; i < n; i++) {
+        long long from = at++;
+        while (at < bytes && (text[at] & 0xC0) == 0x80) at++;
+        char *letter = orion_text_alloc(at - from);
+        memcpy(letter, text + from, (size_t)(at - from));
+        list[i + 2] = (long long)(uintptr_t)letter;
+        orion_keep(list, list[i + 2]);
+    }
+    return list;
+}
+
 /* The keys (`which` 0) or the values (1) as a list. With 2 the values are texts,
  * and a 0 among them is the empty one. */
 void *orion_table_list(const void *map, long long which) {

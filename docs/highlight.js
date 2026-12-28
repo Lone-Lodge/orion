@@ -52,7 +52,9 @@
       }
       // double-quoted string (with \ escapes); interpolation holes ride along
       if (ch === '"') {
-        let j = i + 1;
+        const block = src.startsWith('"""', i);
+        let j = block ? src.indexOf('"""', i + 3) + 2 : i + 1;
+        if (block && j < 2) j = n;
         while (j < n && src[j] !== '"') { j += (src[j] === '\\') ? 2 : 1; }
         j = Math.min(j + 1, n);
         out += span('hl-s', src.slice(i, j));

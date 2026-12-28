@@ -6,6 +6,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A field may have a value of its own** - `type Hero: name: text, hp: number = 100`, and `Hero{name: "Ada"}` is enough.
+  `Hero{name, hp}` is `Hero{name: name, hp: hp}`.
+- **`loop while hp > 0:`, `loop i in 0 until n by 3:`, `loop i in n to 0 by -1:`, `loop (name, hp) in pairs:`**, and
+  `loop c in word:`, which gives a character at a time.
+- **More is asked in one arm of `choose`** - spans, `1 to 9 then`; several values at once, `choose (a, b):` with
+  `(some(x), none) then`; and `ball(r) | box(r) then`. A case that is left out is refused by name. Numbers and texts
+  without a `_ then` whose answer was used gave 0 without a word.
+- **A text over several lines** between `"""`, without the indent of its last line, and `\u{1F600}` for a character by number.
+- **A function without a name may have several lines**, also inside a call. Constants may be worked out from the ones before
+  them, `1_000_000` is a number, and `edit a, b = pair` takes a pair apart in names that change.
+- **`sorted(xs)`, `sort_by`, `max_by` and `min_by` take a list of anything**, and `remove_at` and `insert_at` are in `list`.
+  `read_line()` in `os` answers the next line somebody writes.
+- **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
+  `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
   is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
   and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
@@ -654,6 +668,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
 
 ### Changed
+- **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
+  and the type `order_of` is gone. `max_by` and `min_by` of an empty list stop the program, as `max_of` does.
 - **`sound_dial`** - a value turned in a sound was called `dial`, which is now what is turned in a program.
 - **How a form of its own moves, and how deep it is, `render` works out by itself**: `own_form(corners, pixels)` is enough, and
   `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
@@ -740,6 +756,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
+  a key now, by what is in it.
+- What is not a number was written `-nan` on some machines. It is `nan` everywhere.
 - `type Names = table of number` holds whole numbers where only whole ones are put in, as without the name.
 - 100000000 was written `1e+08`. A whole number below 1e15 has all its digits.
 - `require a(x) and b(y)` with functions that a record holds was refused as never true. A type may be called `Unit`.

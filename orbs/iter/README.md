@@ -9,7 +9,10 @@ doubled = each([1, 2, 3], (x): x * 2)
 lengths = each(words, (s): length(s))
 evens   = keep(xs, (x): x % 2 is 0)
 total   = combine(xs, 0, (acc, x): acc + x)      # sum
+names   = sorted(["pear", "apple"])              # numbers or texts, smallest first
+ranked  = sort_by(players, (a, b): a.score > b.score)
+best    = max_by(players, (p): p.score)
 ```
 
 The split against `list` is exactly this: if it takes a function, it is here.
-If it does not, it is there.
+If it does not, it is there. (`sum` and `sorted` stand here beside their kin.)
