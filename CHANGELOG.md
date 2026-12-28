@@ -716,6 +716,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   sounds in a thousand ways each, and nothing may stop the program or go on for ever.
 
 ### Changed
+- **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
+  instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
+  where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
   and the type `order_of` is gone. `max_by` and `min_by` of an empty list stop the program, as `max_of` does.
 - **`sound_dial`** - a value turned in a sound was called `dial`, which is now what is turned in a program.
