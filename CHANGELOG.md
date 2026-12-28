@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The games are played before anybody else plays them** - `tools/play_test.sh` presses this and that for minutes in each,
+  as on a telephone and as on a computer, and tells the picture, the place and what was pressed when one stops. Each night
+  `hunt.yml` plays longer and another way, and feeds the compiler 20,000 damaged programs.
+- **A program that only grows says so** - under `orbit run`, when it has held more every ten seconds for four minutes, in the
+  program or on the graphics card.
+- **The program's own work is counted** - `tools/speed_test.sh` counts instructions and not time, so that an editor that costs
+  twice as much is a red gate on every computer.
 - **What a hand builds is heard** - the orb `tinker` gives a knock for each piece, a thud for what is set down, a rumble while
   land rises, a stroke for the brush and air when the camera turns. `hear_craft` hears all that a hand of `craft` does, and
   `orbs/tinker/hand.tune` is the text that says what each sounds like. `with_dial` in `sound` turns a dial before it is played.
