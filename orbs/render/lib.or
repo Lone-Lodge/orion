@@ -707,7 +707,16 @@ public define sun_at(place: Vec3, facing: Vec3, air: Air, near_shade: Picture, f
     through = through_clouds(place, air, far_shade)
     p = along_the_sun(place, air)
     f = along_the_sun(facing, air)
-    level = as_soft_as(p, f, air, near_shade, finest_ring(p, f, air))
+    through * by_the_rings(p, f, as_soft_as(p, f, air, near_shade, finest_ring(p, f, air)), air, near_shade, false)
+
+# The same for a blade of grass: so thin that nobody sees how soft the edge of a shadow is on it, and there are so many
+# that they are most of the picture. It reads five places where `sun_at` reads some thirty.
+define sun_at_blade(place: Vec3, air: Air, near_shade: Picture, far_shade: Picture) -> f32:
+    p = along_the_sun(place, air)
+    f = along_the_sun(air.sun, air)
+    through_clouds(place, air, far_shade) * by_the_rings(p, f, finest_ring(p, f, air), air, near_shade, true)
+
+define by_the_rings(p: Vec3, f: Vec3, level: f32, air: Air, near_shade: Picture, thin: truth) -> f32:
     # The two rings it lies between, so that no line shows. What no ring sees is lit.
     edit sum: f32 = 0
     edit left: f32 = 1
@@ -720,10 +729,11 @@ public define sun_at(place: Vec3, facing: Vec3, air: Air, near_shade: Picture, f
         if part > 0.01:
             at = in_shade(p, f, mark, wide, air)
             if max(abs(at.x), abs(at.y)) < 0.98 and at.z > 0 and at.z < 1:
-                sum += part * shade_in(near_shade, ring_pixel(vec2(at.x, at.y), i, air), at.z, air.shade_size < 1200)
+                on = ring_pixel(vec2(at.x, at.y), i, air)
+                sum += part * (if thin then shade_in_four(near_shade, on, at.z) else shade_in(near_shade, on, at.z, air.shade_size < 1200))
                 left -= part
         wide = wide * air.ring_grows
-    through * (sum + max(left, 0))
+    sum + max(left, 0)
 
 # Where in a ring a place is, and how far from the sun. It is lifted a little off its surface, or that
 # would shade itself.
@@ -928,6 +938,15 @@ define shade_in_nine(shade: Picture, at: Vec2, deep: f32) -> f32:
             sum += lets_by(shade, column + i - 1, row + j - 1, deep) * wide * tall
     sum / 4
 
+# The four closest, even between them.
+define shade_in_four(shade: Picture, at: Vec2, deep: f32) -> f32:
+    x = at.x - 0.5
+    y = at.y - 0.5
+    column = to_whole(floor(x))
+    row = to_whole(floor(y))
+    right = x - floor(x)
+    blend(blend(lets_by(shade, column, row, deep), lets_by(shade, column + 1, row, deep), right), blend(lets_by(shade, column, row + 1, deep), lets_by(shade, column + 1, row + 1, deep), right), y - floor(y))
+
 define lets_by(shade: Picture, x: number, y: number, deep: f32) -> f32: if read_deep(pixel_at(shade, x, y)) >= deep then 1 else 0
 
 # How much a light from `way` is thrown back to `back`: the soft part and the shine.
@@ -975,6 +994,19 @@ public define lit_leaf(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list
     straight = thrown(skin, air.sun, towards_eye(skin, s, air), air.sunlight)
     sun = sun_at(s.place, air.sun, air, near_shade, far_shade)
     add(scale(add(straight, times(through, air.sunlight)), sun), lit_but_sun(skin, s, sky(thrown_back(s.place, skin.facing, air), air), air, lamps, lamp_shade, open))
+
+# As `lit_leaf`, for grass that stands so close that it covers the ground: `lit_leaf` asks a dozen questions more for
+# each pixel, and nobody sees the answers on something as thin as a blade.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define lit_blade(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
+    skin = with_marks(just(k), s, air, lamps).skin
+    sun = scale(add(scale(skin.colour, max(dot(skin.facing, air.sun), 0)), through), sun_at_blade(s.place, air, near_shade, far_shade))
+    # The light from round about is that of the ground it stands on, as it lies there in `open`.
+    u = clamp(s.across.x / s.across.z * 0.5 + 0.5, 0, 1)
+    v = clamp(0.5 - s.across.y / s.across.z * 0.5, 0, 1)
+    ground = colour_at(open, u, v)
+    comes = if open.width < 2 then around_it(s.facing, air) else vec3(ground.x, ground.y, ground.z)
+    add(times(sun, air.sunlight), add(times(skin.colour, comes), lit_by_lamps(skin, s, air, lamps, lamp_shade)))
 
 # The sun that comes round to where it does not shine, `much` of it from 0 to 1: add it to `lit` or `lit_leaf` for soft
 # shadows, as in what is painted, or in what the light goes far into.
@@ -1696,7 +1728,7 @@ define tuft_mesh() -> Mesh:
 public define grass(items: Given) -> Copies:
     tuft = model(tuft_mesh())
     # The wind may bend it as far as it is high.
-    Copies{..copies(Model{..tuft, reach: tuft.reach * 2}, items, matte), look: some(look(shader_of(stand_in_wind), shader_of(paint_blade), deep: true, onto: Onto.bright)), shade: false, until: 65}
+    steadied(Copies{..copies(Model{..tuft, reach: tuft.reach * 2}, items, matte), look: some(look(shader_of(stand_in_wind), shader_of(paint_blade), deep: true, onto: Onto.bright)), shade: false, until: 65})
 
 define stand_in_wind(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
     face = faces[corner // 3]
@@ -3178,8 +3210,9 @@ define look_about(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture, 
     before = mat_vec4(h.before, vec4(place.x, place.y, place.z, 1))
     stood = vec2(before.x / max(before.w, 0.05) * 0.5 + 0.5, 0.5 - before.y / max(before.w, 0.05) * 0.5)
     on = if way.z < 0 then vec2(at.x + way.x, at.y + way.y) else stood
-    hidden = was_hidden(on, if way.z < 0 then abs(way.z) else before.w, h, went_before)
-    vec4(clear, if hidden then 1 else 0, if went_past(held, on) then 1 else 0, 1)
+    away = if way.z < 0 then abs(way.z) else before.w
+    hidden = was_hidden(on, away, h, went_before)
+    vec4(clear, if hidden then 1 else 0, if went_past(held, on) then 1 else 0, if went_all_round(on, away, h, went_before) then 1 else 0)
 
 # A picture for each pixel of the window, out of few pixels: each picture is moved a part of a pixel,
 # and what those before saw is held where it is surely the same thing. `went` says of each pixel that was drawn how it
@@ -3234,7 +3267,8 @@ define gather_over(f: Flat, air: Air, h: Holding, drawn: Picture, held: Picture,
     # past is told by what is held too, and what is held there is not believed when it has gone.
     here = pixel_at(held, to_whole(floor(on.x * held.width)), to_whole(floor(on.y * held.height))).w
     told = if past and here < goes_by then here + goes_by else here
-    if told >= goes_by and not goes or hidden: return first
+    # In the middle of something that went there is nothing beside it to take along: a hill under a hand that stops.
+    if told >= goes_by and not goes and all_round.w < 0.5 or hidden: return first
     kept = enlarged(held, on)
     was = in_hues(vec3(kept.x, kept.y, kept.z))
     # The nearer the middle of a pixel that was drawn now, the more that one knows.
@@ -3279,6 +3313,21 @@ define went_past(held: Picture, on: Vec2) -> truth:
     edit most: f32 = 0
     loop n in 0 until 4: most = max(most, pixel_at(held, min(max(x + n % 2, 0), to_whole(held.width) - 1), min(max(y + n // 2, 0), to_whole(held.height) - 1)).w)
     most >= goes_by
+
+# Whether what is there now went in the picture before, and what is beside it too, two pixels out: all of it moved then, and
+# nothing of it stood nearer than `away`, or it was something else that hid what is there now.
+define went_all_round(on: Vec2, away: f32, h: Holding, went_before: Picture) -> truth:
+    x = to_whole(floor(on.x * went_before.width + h.shift_before.x))
+    y = to_whole(floor(on.y * went_before.height + h.shift_before.y))
+    edit all = true
+    loop n in 0 until 5:
+        # The middle, and then the four corners round it.
+        aside = if n is 4 then 0 else n % 2 * 4 - 2
+        down = if n is 4 then 0 else n // 2 * 4 - 2
+        there = pixel_at(went_before, min(max(x + aside, 0), to_whole(went_before.width) - 1), min(max(y + down, 0), to_whole(went_before.height) - 1))
+        # How far away the nearest beside it was, less than nothing where that one went.
+        if there.z > 0.1 - away * 0.95 or there.w > away * 1.05 + 0.1: all = false
+    all
 
 # Whether what was at `on` in the picture before all stood nearer than `away`, and so hid what is there now. What was
 # farther off hid nothing: that is only something thin that fell between the pixels.
@@ -3768,8 +3817,9 @@ type KeptList: stamp: number, quiet: number, rooted: number, calm: number
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
 # What the sun saw when a ring was drawn. Each ring has its own, with its middle in steps.
-# `age` counts for what moves, and `still_age` for what stands still, which was `standing` then.
-type Shade: x: number, y: number, wide: f32, sun: Vec3, from: f32, age: f32, still_age: f32, standing: number, moved: truth
+# `age` counts for what moves, and `still_age` for what stands still, which was `standing` then. `laid` says that it was
+# drawn, for where nothing stood still nobody has.
+type Shade: x: number, y: number, wide: f32, sun: Vec3, from: f32, age: f32, still_age: f32, standing: number, moved: truth, laid: truth
 
 # Of each ring that the sun sees. A telephone gets fewer.
 ring_pixels = 1536
@@ -3824,8 +3874,8 @@ define choose_level(edit r: Render, v: View):
     r.turns += 1
     if r.turns < 40 and (r.slow < 1.5 or r.turns < 4): return
     each_took = r.slow / r.turns
-    # A computer may be later before it gets coarser, but finer pixels are never worth the 60 pictures it had.
-    late = (if r.dense or r.rises then 1.06 else 1.56) / r.goal
+    # A computer may be a little later before it gets coarser, but finer pixels are never worth the 60 pictures it had.
+    late = (if r.dense or r.rises then 1.06 else 1.2) / r.goal
     in_time = 1.05 / r.goal
     # Under 0 it counts how long to wait before the next try.
     r.good = if r.good < 0 or each_took < in_time then r.good + 1 else 0
@@ -4516,7 +4566,7 @@ define put_going(r: Render, all: list of Copies, i: number, goes: truth, there: 
     edit mine = there
     # A look for what moves says it itself. What is lent anew has no number to know it by.
     # When only its colours or materials were written, all of it is where it was.
-    if goes and r.lit_by.kept[i].quiet is 0 and not is_where_it_was(r, c, i): mine["told"] = r.unsaid
+    if goes and r.lit_by.kept[i].quiet is 0 and not is_where_it_was(r, c, i) and not is_made_anew(r, c, i): mine["told"] = r.unsaid
     put(l, c, r.rooms[i], mine, late)
 
 define deep_there(r: Render, air: Air) -> table of Given:
@@ -4613,6 +4663,8 @@ define now_of(c: Copies, what: text) -> Given:
 define what_was(r: Render, c: Copies, i: number, what: text) -> maybe Given:
     if not any(r.movers[i].asks, (asked: text) -> truth: asked is what): return none
     now = now_of(c, what)
+    # Items that stay were where they are, also when others have come or gone among them.
+    if what is "items" and c.stays: return some(now)
     key = r.movers[i].name + what
     # What nobody has written since then is what it was.
     if now.id > 0 and has(r.stamps, key) and r.stamps[key] is written_stamp(now): return some(now)
@@ -4643,6 +4695,11 @@ define has_been(r: Render, c: Copies, i: number) -> truth:
     loop what in r.movers[i].asks:
         if not has(c.more, "{what}_before"): return false
     true
+
+# Whether it is a list that is kept, and was made again with more or fewer in it: a house that got a window. What moves is
+# lent anew for each picture, or written, so this stands where it stood, and what little does not is found out by its colours.
+define is_made_anew(r: Render, c: Copies, i: number) -> truth:
+    c.items.id > 0 and c.model.corners.id > 0 and is_some(r.movers[i].went) and not has_been(r, c, i)
 
 define is_where_it_was(r: Render, c: Copies, i: number) -> truth:
     choose r.movers[i].went:
@@ -5118,7 +5175,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     air.shade_size = size
     level = level_of(r)
     g = rings_for(v, r.effort.shadows is 1)
-    never = Shade{x: 0, y: 0, wide: 0, sun: vec3(0, 0, 0), from: 0, age: 0, still_age: 0, standing: 0, moved: false}
+    never = Shade{x: 0, y: 0, wide: 0, sun: vec3(0, 0, 0), from: 0, age: 0, still_age: 0, standing: 0, moved: false, laid: false}
     if length(r.shades) is not g.count:
         # Not all in the same picture later on.
         r.shades = loop i in 0 until g.count: collect Shade{..never, age: 0.01 * i}
@@ -5148,17 +5205,24 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
         # One ring at a time, unless it is late.
         along = off > 3 or off > 1 and moved_along is 0
         # What is far off comes in one ring at a time when something is new in it.
-        anew = lost or along or (i < 2 or not drawn_far) and (standing is not was.standing or was.still_age + v.step > 3 + i * 0.4)
+        any_moves = any_of(moves)
+        # What stands still is another than what is kept of it, or nobody has drawn that and it is asked for now.
+        other = standing is not was.standing or not any_moves and not was.laid
+        anew = lost or along or (i < 2 or not drawn_far) and (other or was.still_age + v.step > 3 + i * 0.4)
         if anew and i > 1: drawn_far = true
         edit now = Shade{..was, age: was.age + v.step, still_age: was.still_age + v.step}
         if lost or along: now = Shade{..now, x: x, y: y, wide: wide, sun: air.sun, from: air.sun_from}
         if along: moved_along += 1
-        any_moves = any_of(moves)
         if anew:
-            if any_of(still) or not any_moves:
+            laid = any_of(still) or not any_moves
+            if laid:
                 draw_ring(edit r, air, v, now, still)
                 put_ring(i, r.rough_shade, r.still_shade)
-            now = Shade{..now, still_age: 0, standing: standing}
+            now = Shade{..now, still_age: 0, standing: standing, laid: laid}
+        else if other:
+            # It has to wait for its turn, and stays as it is whole until then: what moves now does not fit on what is kept.
+            r.shades[i] = now
+            continue
         # A small card draws the first and one of the others in a picture, the one that has waited longest for its time.
         if any_moves and (anew or i is 0 or now.age >= ring_lasts(level, i, g.count) and (level > 2 or i is turn)):
             draw_ring(edit r, air, v, now, moves)
@@ -6185,7 +6249,7 @@ define test_no_place_leaps_to_another_ring():
 define test_a_sun_that_goes_slowly_takes_steps():
     v = View{..morning(), step: 0.016}
     edit r = a_render()
-    r.shades = [Shade{x: 0, y: 0, wide: 14, sun: v.light.sun, from: 0, age: 0, still_age: 0, standing: 0, moved: false}]
+    r.shades = [Shade{x: 0, y: 0, wide: 14, sun: v.light.sun, from: 0, age: 0, still_age: 0, standing: 0, moved: false, laid: false}]
     sun = v.light.sun
     turned = (by: f32) -> View: View{..v, light: Daylight{..v.light, sun: norm(vec3(sun.x + by, sun.y, sun.z))}}
     r.sun_age = 1
@@ -6543,6 +6607,27 @@ define test_a_list_that_stays_is_still_when_something_comes():
     watch_lists(edit r, [Copies{..things, stays: false}])
     require not stands_still(r, 0)
 
+# Else a whole land is drawn anew, and flickers, each time a piece of it comes into sight.
+define test_what_stays_is_known_to_be_where_it_was_when_more_of_it_comes():
+    edit r = a_render()
+    lent = (n: number, many: number) -> Given: Given{..nothing_given(), id: 0 - n, bytes: 52, count: many}
+    r.movers = [Mover{name: "land 0 ", kin: "land", went: none, asks: ["items"], is_known: true}]
+    r.trail["land 0 items"] = lent(7, 4)
+    nothing = Model{corners: nothing_given(), faces: nothing_given(), count: 3, reach: 1, cut: none}
+    land = Copies{..copies(nothing, lent(8, 5), matte), stays: true}
+    require has_been(r, with_before(r, land, 0, false), 0)
+    require not has_been(r, with_before(r, Copies{..land, stays: false}, 0, false), 0)
+
+# Else all houses flicker while one of them is built on.
+define test_a_kept_list_that_got_more_in_it_stands_still():
+    edit r = a_render()
+    given = (id: number, many: number) -> Given: Given{..nothing_given(), id: id, bytes: 52, count: many}
+    wall = copies(Model{corners: given(3, 24), faces: given(4, 12), count: 36, reach: 1, cut: none}, given(8, 5), matte)
+    r.movers = [Mover{name: "wall 0 ", kin: "wall", went: some(r.solid_gone), asks: ["items"], is_known: true}]
+    r.trail["wall 0 items"] = given(7, 4)
+    require is_made_anew(r, with_before(r, wall, 0, false), 0)
+    require not is_made_anew(r, with_before(r, Copies{..wall, items: given(0 - 8, 5)}, 0, false), 0)
+
 # The wind is one for all trees and new for each picture, and bones are one for each.
 define test_a_wood_in_the_wind_is_rooted_and_people_are_not():
     edit r = a_render()
@@ -6671,8 +6756,22 @@ define test_a_picture_that_gets_no_faster_stays_fine():
         if levels[r.level] is not 2: coarse += 1
     require levels[r.level] is 2 and coarse < 130
     # Once it does help, it is done.
-    loop _i in 0 until 1200: choose_level(edit r, View{..v, step: 0.02 + r.level * 0.004})
+    loop _i in 0 until 2400: choose_level(edit r, View{..v, step: 0.015 + r.level * 0.004})
     require levels[r.level] is 0.65
+
+# A card that keeps 69 pictures a second with few pixels and 38 with many shall not stay at 38.
+define test_finer_pixels_do_not_take_the_pictures():
+    edit r = a_render()
+    v = View{..morning(), width: 2223, height: 1264, step: 0.0144}
+    # At first there is little to draw, and it climbs.
+    loop _i in 0 until 2000: choose_level(edit r, v)
+    top = r.level
+    edit slow = 0
+    loop _i in 0 until 4000:
+        step = if r.level is top then 0.0266 else if r.level is top - 1 then 0.0214 else 0.0144
+        if step > 0.02: slow += 1
+        choose_level(edit r, View{..v, step: step})
+    require slow < 600
 
 # What the light costs is given up last, and only where that helps.
 define test_a_slow_device_gets_less_effort():

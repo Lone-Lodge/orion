@@ -69,7 +69,9 @@ define main():
   larger mesh becomes several items, a smaller one is filled up.
   `mixed_over(mixed, meshes, 44)` lays other meshes in its place while the game goes on.
 - **`Copies{..list, stays: true}`** says that items come and go in a list and none of them moves, as in a world one walks
-  through. Then what comes is drawn into the shadows that are kept, and the rest is not taken for moving.
+  through. Then what comes is drawn into the shadows that are kept, and the rest is not taken for moving: without it the
+  whole list flickers when it gets longer. A list from `keep_data` that is made again is taken to stand still as well; what
+  moves is lent with `data`.
 - **`coarser(copies, model, 40)`** draws the same items with a model of fewer corners from 40
   metres on. It answers two `Copies`; do it again with the last for a third model.
 - **`near_and_far(near, far, 80)`** is the same for two lists with their own items, as when a
@@ -178,7 +180,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `tone_with` for the colours of a tool's own, `picture_drawn` to paint with what was just drawn, `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `write_going` `lit` `lit_leaf` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `write_going` `lit` `lit_leaf` `lit_blade` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:
