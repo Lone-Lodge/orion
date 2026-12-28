@@ -3,7 +3,7 @@
 #   Spline   spline  straight  spline_length  spline_at  spline_near  crossings
 #   lines    tidy_line  is_ring
 #   Outline  area_above  is_inside  fill
-#   Mesh     new_mesh  box_mesh  wedge_mesh  stone_mesh  flag_mesh  lathe  raise  sweep
+#   Mesh     new_mesh  box_mesh  wedge_mesh  stone_mesh  rock_mesh  flag_mesh  lathe  raise  sweep
 #            place_mesh  join_mesh  mesh_met  SurfaceHit
 #   turns    round_at  part_turn  facing
 #
@@ -413,6 +413,64 @@ public define stone_mesh(size: Vec3, cut: f32) -> Mesh:
                     put_three(edit m, a, c, b)
     m
 
+# A rock that has split along flat sides, about one wide in every direction: a box that planes have cut the corners of. The same `seed` is the same rock.
+public define rock_mesh(seed: number) -> Mesh:
+    example rock_mesh(3) is rock_mesh(3)
+    example length(rock_mesh(3).faces) > 20
+    lot = (n: number) -> f32: (wrapped((seed * 7919 + n) * 2654435761 + 12345) & 4294967295) // 65536 / 65536
+    x = vec3(0.5, 0, 0)
+    y = vec3(0, 0.5, 0)
+    z = vec3(0, 0, 0.5)
+    edit sides: list of list of Vec3 = []
+    loop s in [-1, 1]:
+        loop a in [[x, y, z], [y, z, x], [z, x, y]]:
+            out = scale(a[0], s)
+            u = scale(a[1], s)
+            v = a[2]
+            sides = append(sides, [sub(sub(out, u), v), sub(add(out, u), v), add(add(out, u), v), add(sub(out, u), v)])
+    # One for each corner and four more, so that no two edges are alike.
+    loop k in 0 until 12:
+        way = vec3((if k % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4)), (if k // 2 % 2 is 0 then 1 else -1) * (0.25 + lot(k * 4 + 1)), (if k // 4 % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4 + 2)))
+        sides = cut_off(sides, norm(way), 0.44 + 0.16 * lot(k * 4 + 3))
+    edit m = new_mesh()
+    loop side in sides:
+        loop i in 2 until length(side): put_three(edit m, side[0], side[i - 1], side[i])
+    m
+
+# What is left of a body with flat sides, none of them hollow, when all that lies further out than `far` along `way` is gone.
+define cut_off(sides: list of list of Vec3, way: Vec3, far: f32) -> list of list of Vec3:
+    edit out: list of list of Vec3 = []
+    edit rim: list of Vec3 = []
+    loop side in sides:
+        edit left: list of Vec3 = []
+        loop i, a in side:
+            b = side[(i + 1) % length(side)]
+            over_a = dot(a, way) - far
+            over_b = dot(b, way) - far
+            if over_a <= 0: left = append(left, a)
+            if over_a * over_b < 0:
+                there = mix(a, b, over_a / (over_a - over_b))
+                left = append(left, there)
+                rim = append(rim, there)
+        if length(left) > 2: out = append(out, left)
+    if length(rim) < 3: return out
+    # The new side: its corners in their order round the middle.
+    edit middle = vec3(0, 0, 0)
+    loop p in rim: middle = add(middle, scale(p, 1 / length(rim)))
+    u = norm(sub(rim[0], middle))
+    v = cross(way, u)
+    turned = (p: Vec3) -> f32: atan2(dot(sub(p, middle), v), dot(sub(p, middle), u))
+    append(out, sorted_by_turn(rim, turned))
+
+define sorted_by_turn(places: list of Vec3, turned: function(Vec3) -> f32) -> list of Vec3:
+    edit out: list of Vec3 = []
+    loop p in places:
+        edit at_place = 0
+        loop q in out:
+            if turned(q) < turned(p): at_place += 1
+        out = part(out, 0, at_place) + [p] + part(out, at_place, length(out))
+    out
+
 define from_axis(v: Vec3, axis: number) -> f32:
     a = axis % 3
     if a is 0 then v.x else if a is 1 then v.y else v.z
@@ -643,3 +701,13 @@ define test_crossings_come_in_order():
     require length(found) is 3
     require near3(found[0].at, vec3(2.5, 0, 0)) and near3(found[2].at, vec3(4.5, 0, 0))
     require near3(spline_at(zigzag, found[0].other).at, found[0].at)
+
+define test_a_rock_is_whole_and_faces_outward():
+    loop seed in 0 until 12:
+        m = rock_mesh(seed)
+        edit sum = vec3(0, 0, 0)
+        loop f in m.faces:
+            out = cross(sub(m.corners[f.b].at, m.corners[f.a].at), sub(m.corners[f.c].at, m.corners[f.a].at))
+            require dot(out, m.corners[f.a].at) > -0.00001
+            sum = add(sum, out)
+        require magnitude(sum) < 0.001

@@ -38,7 +38,8 @@ define far_off(all: list of Dab) -> f32:
   each place where something thrives. That is what a brush lays too (`dabs` in [`craft`](../craft)), so what is painted by
   hand and what comes by itself are drawn by the same lines of a game: a mark, a tuft, a stone.
 - **Rock sticks out where it is steep.** `stone_taste` likes only ground that is too steep for earth, and `stones_of` makes
-  the places into beds of rock, half in the bank. Pull a hill steeper, and it becomes a cliff.
+  the places into beds of rock, half in the bank, that stand up to a wall of large rocks where it is steepest. Draw them
+  with `rock_mesh` in `shape`. Pull a hill steeper, and it becomes a cliff.
 - **A brush of flowers** is `blooms_of(dabs, seed, damp)`: some round each dab, in drifts of one colour, taller and of other
   kinds by water, and thicker each time it goes over the same place.
 - **It is the same each time**, and the same whatever the corners are. So go through a few metres in each step, and only

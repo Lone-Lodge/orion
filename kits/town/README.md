@@ -30,6 +30,11 @@ It is a kit: `use town` brings it in, and it never comes by itself.
 - Bunting hangs from post to post, and is tied to a house or a wall where it comes to one.
   Its flags have the form `flag`: hand each of `pieces(built, Form.flag)` to `swung` in `rules` with the wind, and they blow.
 - Where a road is steep it goes up in steps of stone.
+- **Stairs** are one line as well: up from the ground, level as a bridge as high as the line is, and down again, with a curb
+  on each side and on arches where there is room under it. An end by a wall or a terrace goes up to it: the teeth of the wall
+  or the rail leave room, and the terrace has no wooden stair then. A corner whose y is not 0 is gone over that high. A short
+  one is lower, and a road goes under in an arch of its own.
+- On a land of [`terrain`](../../orbs/terrain) the cobbles of roads and squares lie in the ground itself, as `vista` draws it.
 - A square has a well in the middle, and stalls where no road goes over it.
 - Along the walls of a house stand the things of kit [`goods`](../goods): pots by the door, barrels, firewood and a bench. They keep off
   roads, doors, stairs and other houses, and stay where they are when the other end is pulled. The look "yard" says what there is.
@@ -93,8 +98,8 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 
 | | |
 |---|---|
-| kinds | `"wall"` `"house"` `"road"` `"fence"` `"bunting"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| kinds | `"wall"` `"house"` `"road"` `"stairs"` `"fence"` `"bunting"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
+| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_parts` `town_looks` `town_samples` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
