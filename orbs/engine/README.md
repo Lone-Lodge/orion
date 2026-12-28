@@ -33,7 +33,7 @@ define main():
 |---|---|
 | `title` `settings` `scene` `file` `fresh` `stand` `prepare` | as in [`play`](../play/README.md) |
 | `actions` | what one can do, for keys, pad and fingers, from [`steer`](../steer/README.md) |
-| `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew |
+| `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew. The next time one is in it at once, where one was |
 | `theme` | how menus look, from [`widgets`](../widgets/README.md) |
 | `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
 | `systems` | what the game does, in order |
@@ -54,8 +54,19 @@ gives one with only a step.
 | `Stage` | what is on the card (`art`), the `speakers`, and the `detail` the player chose, for `effort_named` in [`render`](../render/README.md) |
 
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
-  still meanwhile. It has how much detail, how large words are, how fast it goes, and
+  still meanwhile. It lies over the game as strokes of a brush, see [`overture`](../overture/README.md): there is no picture
+  before the game. Its settings have how much detail, how large words are, how fast it goes, and
   the loudness of each group of sounds that the settings name.
+- **Ways to begin** are given to `start_game`, and "New" is then a list of them, where the one pointed at is seen behind the
+  list. With `keeps`, a new game does not write over the old one: "Open" has them all.
+
+  ```orion
+  start_game(Engine{...}, begins: [
+      Beginning{name: "Summer", fresh: () -> Game: glade(summer()), seen: (g): Game{..g, season: summer()}},
+      Beginning{name: "Winter", fresh: () -> Game: glade(winter()), seen: (g): Game{..g, season: winter()}}])
+  ```
+
+  `fresh` is the game it begins, and `seen` the game one is in as that one would look, which has to be quick.
 - **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../flaws/README.md). `find_flaws` does it
   from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
 - **A test plays without a window**: `run_systems(systems(), game, turn)` as many times as it takes.

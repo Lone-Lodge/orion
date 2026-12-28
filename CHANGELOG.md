@@ -20,6 +20,20 @@ versions follow [Semantic Versioning](https://semver.org/).
   `read_line()` in `os` answers the next line somebody writes.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
+- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
+  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+  while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
+- **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
+  there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
+- **Photo mode has light, colours and a focus frame**, and every dial glides to where it is set.
+- **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
+  maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
+- **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
+  phone, and new projects from the templates. A button gives the same command as one writes in a terminal.
+- **`orbit phone`** - the game on a phone on the same wifi: scan the code it shows. The page follows the code, a fault
+  on the phone is said in the terminal, and `--app` hands over the Android app instead.
+- **`tls` and `qr` orbs** - what a server says for a browser to call its page secure (TLS 1.3, for the own network), and
+  an address as a square that a camera reads.
 - **What a hand builds is heard** - the orb `tinker` gives a knock for each piece, a thud for what is set down, a rumble while
   land rises, a stroke for the brush and air when the camera turns. `hear_craft` hears all that a hand of `craft` does, and
   `orbs/tinker/hand.tune` is the text that says what each sounds like. `with_dial` in `sound` turns a dial before it is played.

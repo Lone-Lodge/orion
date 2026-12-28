@@ -120,6 +120,10 @@ enum { EV_NONE, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_MOVE, EV_MOUSE_DOWN, EV_MOUSE_U
  * `command_names` in orbs/window. What is pasted comes as EV_PASTE. */
 enum { COMMAND_ALL = 1, COMMAND_COPY, COMMAND_CUT };
 
+/* What a window is asked to do by a button of the game's own. The numbers are those of
+ * `deed_names` in orbs/window. */
+enum { DOES_MINIMISE = 1, DOES_MAXIMISE, DOES_CLOSE };
+
 /* A key is named after where it sits, as on an American keyboard, so that WASD is
  * under the same fingers everywhere. What it writes comes as EV_TEXT. The numbers are
  * those of `key_names` in orbs/window. */

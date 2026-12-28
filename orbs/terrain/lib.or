@@ -49,7 +49,7 @@ public type Tone: warm: f32, wet: f32, hilly: f32, ground: Vec3, patch: Vec3
 
 # A line as the ground knows it: what it does and how high it lies. Nothing further away
 # than `low` and `top` is touched by it. `stamp` is another as soon as it does anything else.
-public type Course: id: number, does: Deed, biome: number, ring: truth, high: f32, reach: f32, low: Vec2, top: Vec2, line: list of Stretch, stamp: number
+public type Course: id: number, does: Deed, biome: number, ring: truth, high: f32, reach: f32, low: Vec2, top: Vec2, line: list of Stretch, paved: truth, verge: f32, stamp: number
 
 public type Deed: shore, sea, ridge, handmade, lake, river, paint, level, stand
 
@@ -59,8 +59,10 @@ public type Stretch: from: Vec2, to: Vec2, way: Vec2, long: f32, level: f32, nex
 
 # What there is in one place. `water` is how high the water stands, over the ground or
 # under it, `flow` which way it runs and how fast, `damp` how near fresh water is, `bare` how
-# much somebody has built there and `ash` how burnt it is, from 0 to 1.
-public type Ground: high: f32, water: f32, flow: Vec2, damp: f32, bare: f32, ash: f32, warm: f32, wet: f32
+# much somebody has built there and `ash` how burnt it is, from 0 to 1. `clear` is as `bare` but goes further out: no tree
+# stands so near to what is built, though grass does. `paved` is how many metres inside the edge of a road or a square of
+# stones a place is, and less than 0 outside: to know the edge finely it is enough to ask here and there and blend.
+public type Ground: high: f32, water: f32, flow: Vec2, damp: f32, bare: f32, clear: f32, paved: f32, ash: f32, warm: f32, wet: f32
 
 # A square of the world. `coarse` 0 is the finest, and each number after it twice as wide
 # with as many places in it. `heights` are rows of `across` numbers, `step` apart, along x.
@@ -84,6 +86,7 @@ sand_paint = vec3(0.76, 0.66, 0.46)
 rock_paint = vec3(0.43, 0.4, 0.37)
 snow_paint = vec3(0.93, 0.95, 0.98)
 earth_paint = vec3(0.47, 0.37, 0.26)
+paving_paint = vec3(0.58, 0.54, 0.47)
 ash_paint = vec3(0.21, 0.185, 0.18)
 
 # --- Chance ---
@@ -248,9 +251,10 @@ define beside_line(c: Course, x: f32, z: f32) -> TerrainBeside:
     TerrainBeside{far: sqrt(best), level: blend(p.level, p.next_level, at_part), half: blend(p.half, p.next_half, at_part), own: blend(p.own, p.next_own, at_part), way: p.way, drop: (p.level - p.next_level) / p.long, right: on_right, inside: inside}
 
 no_water = -1000
+not_paved = -100
 
 define untouched(b: TerrainBare) -> Ground:
-    Ground{high: b.high, water: no_water, flow: vec2(0, 0), damp: 0, bare: 0, ash: b.ash, warm: b.warm, wet: b.wet}
+    Ground{high: b.high, water: no_water, flow: vec2(0, 0), damp: 0, bare: 0, clear: 0, paved: not_paved, ash: b.ash, warm: b.warm, wet: b.wet}
 
 # Water at `level` in a bed: `out` is how far it is outside the edge, less than zero in
 # the water. The ground beside is dug down to it, or raised to keep it in.
@@ -263,6 +267,11 @@ define bedded(g: Ground, level: f32, out: f32, bed: f32, reach: f32, steep: f32,
     high = higher(high, brim - higher(out - bank, 0) * 0.4)
     # The water goes on a little in under its bank, so that the bank makes the edge.
     Ground{..g, high: blend(g.high, high, left), water: if out < bank then level else g.water, damp: higher(g.damp, 1 - soft_step(out, 2, 26))}
+
+# Grass comes right up to a wall, and in between the stones of a road.
+define built_by(g: Ground, b: TerrainBeside, paved: truth) -> Ground:
+    bare = if paved then b.half - 0.5 else b.half - 0.1
+    Ground{..g, bare: higher(g.bare, 1 - soft_step(b.far, bare, bare + 0.8)), clear: higher(g.clear, 1 - soft_step(b.far, b.half + 0.3, b.half + 3.4))}
 
 # What one line makes of the ground in a place. `fine` is how close the places that are
 # asked about lie: what is narrower than that is made as wide.
@@ -309,9 +318,12 @@ define shaped(c: Course, g: Ground, x: f32, z: f32, fine: f32, seed: number) -> 
         return Ground{..made, flow: if b.far < half + 6 then scale2(b.way, fast) else g.flow}
     if c.does is level:
         k = (1 - soft_step(b.far, b.half, c.reach)) * b.own
-        return Ground{..g, high: blend(g.high, b.level, k), bare: higher(g.bare, 1 - soft_step(b.far, b.half + 0.3, b.half + 3.4))}
+        # A square is level a metre further out than its stones go.
+        edge = higher(b.half - c.verge, fine * 0.5)
+        paved = if c.paved then higher(g.paved, edge - b.far - (1 - b.own) * 3) else g.paved
+        return Ground{..built_by(g, b, c.paved), high: blend(g.high, b.level, k), paved: paved}
     if c.does is stand:
-        return Ground{..g, bare: higher(g.bare, 1 - soft_step(b.far, b.half + 0.3, b.half + 3.4))}
+        return built_by(g, b, false)
     g
 
 define ground_here(t: Terrain, courses: list of Course, x: f32, z: f32, fine: f32) -> Ground:
@@ -528,7 +540,8 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
     edit out: list of Stretch = []
     edit low = vec2(places[0].x, places[0].z)
     edit top = low
-    edit stamp = stir(stir(to_whole(line.high * 4096), to_whole(line.wide * 4096)), biome_number(t, line.kind))
+    paved = line.kind is "square" or line.kind is "road" and look_of(line, "paving", "cobbles") is not "dirt"
+    edit stamp = stir(stir(to_whole(line.high * 4096), to_whole(line.wide * 4096)), biome_number(t, line.kind) * 2 + (if paved then 1 else 0))
     loop i, p in places:
         low = vec2(lower(low.x, p.x), lower(low.y, p.z))
         top = vec2(higher(top.x, p.x), higher(top.y, p.z))
@@ -541,7 +554,7 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
     # A ring ends with the very numbers that it starts with, or a place on a level with them is
     # crossed twice or not at all.
     if ring and length(out) > 0: out[length(out) - 1] = Stretch{..out[length(out) - 1], to: out[0].from}
-    Course{id: line.id, does: does, biome: biome_number(t, line.kind), ring: ring, high: line.high, reach: reach, low: vec2(low.x - reach, low.y - reach), top: vec2(top.x + reach, top.y + reach), line: out, stamp: stir(stamp, work_number(does))}
+    Course{id: line.id, does: does, biome: biome_number(t, line.kind), ring: ring, high: line.high, reach: reach, low: vec2(low.x - reach, low.y - reach), top: vec2(top.x + reach, top.y + reach), line: out, paved: paved, verge: if line.kind is "square" then 1 else 0, stamp: stir(stamp, work_number(does))}
 
 define crossed_by(courses: list of Course, places: list of Vec3) -> list of Course:
     edit low = places[0]
@@ -859,7 +872,7 @@ define plants_in(t: Terrain, courses: list of Course, x: f32, z: f32, wide: f32,
                 # From far away nobody counts the trees of a wood.
                 if step >= 8 and lot(seed, 10) > 0.45: continue
                 g = ground_here(t, courses, px, pz, 0)
-                if g.high > g.water + 0.35 and g.high > 1.3 and g.bare < 0.1 and g.ash < 0.3:
+                if g.high > g.water + 0.35 and g.high > 1.3 and g.clear < 0.1 and g.ash < 0.3:
                     p = plant_at(t, courses, g, px, pz, seed)
                     choose p:
                         some(it) then:
@@ -911,7 +924,7 @@ public define trees_over(t: Terrain, p: Vec3) -> Vec4:
 public define grove_over(t: Terrain, p: Vec3) -> maybe Plant:
     example grove_over(new_terrain(1, Nature{..usual_nature(), sea: 9}), vec3(0, 0, 0)) is none
     g = ground_at(t, p)
-    if g.high < g.water + 0.35 or g.high < 1.3 or g.bare > 0.1 or g.ash > 0.3 or climate_of(t, g).x < 0.13: return none
+    if g.high < g.water + 0.35 or g.high < 1.3 or g.clear > 0.1 or g.ash > 0.3 or climate_of(t, g).x < 0.13: return none
     thick = groves_at(t, p.x, p.z)
     edit paint = vec3(0, 0, 0)
     edit hidden: f32 = 0
@@ -1212,8 +1225,8 @@ public define make_tile(t: Terrain, p: Place, plants = true) -> Tile:
 
 # Some rows of the ground of a square, for whoever makes it a little at a time: `tile_strip`
 # with all rows gives the same numbers as `make_tile`. `water` is how high water stands,
-# also under dry land beside it, and `wet` if there is any in these rows or the next to them.
-public type Strip: heights: list of f32, facings: list of Vec3, paints: list of Vec3, water: list of f32, wet: truth
+# also under dry land beside it, `wet` if there is any in these rows or the next to them, and `paved` as in `Ground`.
+public type Strip: heights: list of f32, facings: list of Vec3, paints: list of Vec3, water: list of f32, paved: list of f32, wet: truth
 
 # no example: takes a page to write out - proven by test_strips_are_the_same_as_the_tile
 public define tile_strip(t: Terrain, p: Place, first: number, rows: number) -> Strip:
@@ -1226,7 +1239,7 @@ public define tile_strip(t: Terrain, p: Place, first: number, rows: number) -> S
     across = tile_cells + 1
     more = across + 2
     grounds = loop n in 0 until more * (rows + 2): collect ground_here(t, courses, x0 + (n % more - 1) * step, z0 + (n // more - 1) * step, step)
-    edit out = Strip{heights: [], facings: [], paints: [], water: [], wet: false}
+    edit out = Strip{heights: [], facings: [], paints: [], water: [], paved: [], wet: false}
     loop g in grounds:
         if g.high < g.water: out.wet = true
     loop k in 0 until rows:
@@ -1241,7 +1254,10 @@ public define tile_strip(t: Terrain, p: Place, first: number, rows: number) -> S
             lean_x = higher(abs(grounds[n - 1].high - g.high), abs(grounds[n + 1].high - g.high))
             lean_z = higher(abs(grounds[n - more].high - g.high), abs(grounds[n + more].high - g.high))
             steepest = if step < 4 then up.y else (up.y + step / sqrt(step * step + lean_x * lean_x + lean_z * lean_z)) * 0.5
-            out.paints = append(out.paints, paint_at(t, courses, g, x0 + i * step, z0 + k * step, steepest))
+            paint = paint_at(t, courses, g, x0 + i * step, z0 + k * step, steepest)
+            # From too far away to see its stones a road has the colour of them.
+            out.paints = append(out.paints, if step < 8 then paint else mix(paint, paving_paint, soft_step(g.paved, -0.5, 0.5) * 0.8))
+            out.paved = append(out.paved, g.paved)
             out.water = append(out.water, if out.wet then water_beside(grounds, n, more) else g.water)
     out
 
@@ -1363,8 +1379,8 @@ public define lines_to_build(t: Terrain) -> list of Line:
             if c.id is line.id and c.does is not level and c.does is not stand: wide = c.reach * 2
         collect Line{..line, wide: wide}
 
-# The rules for `build` when the lines are those of the terrain: your own `usual` ones, a bridge
-# where a road goes over water, and nothing for the lines that are only for the ground. For
+# The rules for `build` when the lines are those of the terrain: your own `usual` ones but for the parts "cobble", which
+# are stones in the ground itself, a bridge where a road goes over water, and nothing for the lines that are only for the ground. For
 # `rebuild_near`, ask once more with those for what is far away.
 # no example: a function cannot be compared - proven by test_a_road_goes_over_a_river
 public define land_rules(t: Terrain, usual: function(Site) -> list of Rule) -> function(Site) -> list of Rule:
@@ -1372,7 +1388,10 @@ public define land_rules(t: Terrain, usual: function(Site) -> list of Rule) -> f
 
 define rules_on(t: Terrain, site: Site, usual: list of Rule) -> list of Rule:
     kind = site.line.kind
-    if kind is "wall" or kind is "house" or kind is "square": return usual
+    if kind is "wall" or kind is "house": return usual
+    if kind is "square":
+        paving = loop r in usual where r.kind is "square": collect r
+        return if length(paving) is 0 then usual else with_rule(usual, "square", (p: Part) -> list of Part: not_in_ground(t, site, paved_by(paving[0], p)))
     if kind is "road":
         paving = loop r in usual where r.kind is "road": collect r
         return with_rule(usual, "road", (p: Part) -> list of Part: road_and_bridge(t, site, p, paving))
@@ -1382,7 +1401,7 @@ define rules_on(t: Terrain, site: Site, usual: list of Rule) -> list of Rule:
 plank_paint = vec3(0.46, 0.33, 0.21)
 
 define road_and_bridge(t: Terrain, site: Site, p: Part, paving: list of Rule) -> list of Part:
-    laid = if length(paving) > 0 then paved_by(paving[0], p) else [p]
+    laid = if length(paving) > 0 then not_in_ground(t, site, paved_by(paving[0], p)) else [p]
     loop c in t.courses:
         if c.id is site.line.id and c.does is level:
             edit out: list of Part = []
@@ -1391,6 +1410,10 @@ define road_and_bridge(t: Terrain, site: Site, p: Part, paving: list of Rule) ->
                 if beside_line(c, at.x, at.z).own > 0.5: out = append(out, q)
             return out + bridges(t, site, p, c)
     laid
+
+# The ground is paved itself: whoever draws it puts the stones in it (`paved` in `Ground`), and none are laid on top.
+define not_in_ground(t: Terrain, site: Site, laid: list of Part) -> list of Part:
+    keep(laid, (q: Part) -> truth: q.kind is not "cobble" or ground_at(t, if q.bent then spline_at(site.spline, q.at.x).at else q.at).paved < -0.5)
 
 define paved_by(r: Rule, p: Part) -> list of Part:
     makes = r.makes
@@ -1600,6 +1623,20 @@ define test_a_road_goes_over_a_river():
     # The bridge is there also for somebody who has no rule for roads.
     bare = build(lines_to_build(t), ground_of(t), land_rules(t, (_site: Site) -> list of Rule: []))
     require length(keep(bare[1].all.parts, (p: Part): p.kind is "plank")) is planks
+
+define test_a_road_is_paved_in_the_ground():
+    road = draw_land(1, "road", [vec3(-40, 0, 0), vec3(40, 0, 0)])
+    t = with_lines(dry_land(4), [road])
+    inside = (z: f32) -> f32: ground_at(t, vec3(0, 0, z)).paved
+    # As far inside its edge as it is, and as far outside.
+    require abs(inside(0) - 1.2) < 0.01 and abs(inside(1.2)) < 0.01 and abs(inside(-2) + 0.8) < 0.01 and inside(30) < -20
+    require ground_at(t, vec3(0, 0, 2.2)).bare < 0.01 and ground_at(t, vec3(0, 0, 2.2)).clear > 0.5
+    # So no stones are laid on top of it, other than where there is none of its own.
+    laid = (l: Line) -> number: length(keep(build(lines_to_build(with_lines(dry_land(4), [l])), all_flat, land_rules(with_lines(dry_land(4), [l]), paved))[0].all.parts, (p: Part) -> truth: p.kind is "cobble"))
+    require laid(road) is 0 and laid(styled(road, "paving", "dirt")) > 100
+    require length(changed_places(t, with_lines(t, [styled(road, "paving", "dirt")]))) > 0
+
+define all_flat(_p: Vec3) -> f32: 0
 
 define test_a_path_goes_over_on_stones():
     river = draw_land(1, "river", [vec3(0, 0, -80), vec3(0, 0, 80)])
