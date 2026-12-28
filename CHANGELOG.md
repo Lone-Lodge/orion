@@ -792,6 +792,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Kerning in fonts that also move the letter** - `typeface` read the wrong number, or none, when a font's pairs say more than
+  how far the pen goes.
 - **`get_or` reads fractions out of a list in a table** - `get_or(begins, "x", [])` on a `table of list of number` gave whole
   numbers of nineteen digits when the list had been given a fraction, and compared wrongly, without an error.
 - **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
