@@ -11,7 +11,7 @@
 # they are. Every program they build tells the same way. dist/.covers/ran/<gate> is what one gate
 # came to, and tools/covers.or makes dist/covers.txt of it all, which examples/covers shows.
 #
-# It does not see what runs in a web page or in the C runtime, and what runs on the graphics card
+# It does not see what runs in a browser or in the C runtime, and what runs on the graphics card
 # is counted by itself. It takes a
 # quarter of an hour on four cores, so it is nobody's gate.
 set -eu
@@ -28,7 +28,7 @@ ulimit -s unlimited 2>/dev/null || ulimit -s 65500 2>/dev/null || true
 mkdir -p "$HOME_OF/ran" "$HOME_OF/log"
 
 # These time things, look at how a program is built, run what another runs, look at texts, or run only in a page or with the bare seed.
-LEFT_OUT=" loops_test speed_test count_test value_check docs_check seed_check page_live_test sends_test guard_test ship_test package_test setup_test orb_deps "
+LEFT_OUT=" loops_test count_test value_check docs_check seed_check page_live_test sends_test guard_test ship_test package_test setup_test orb_deps "
 GATES="test demos_smoke"
 for f in tools/*_test.sh tools/*_check.sh; do
     name="$(basename "$f" .sh)"
@@ -74,6 +74,8 @@ run_gate() {
     [ "$1" != screen_test ] || printf '#!/bin/sh\nexit 1\n' > "$HOME_OF/bin/node"
     [ "$1" = screen_test ] || rm -f "$HOME_OF/bin/node"
     [ ! -f "$HOME_OF/bin/node" ] || chmod +x "$HOME_OF/bin/node"
+    # These play their pages in node, which can tell.
+    case "$1" in speed_test|play_test) export ORION_COVERS_PAGES=1 NODE_OPTIONS="--require $TREE/tools/covers_page.js" ;; *) unset ORION_COVERS_PAGES NODE_OPTIONS ;; esac
     (cd "$TREE" && unset CLANG && PATH="$HOME_OF/bin:$PATH" ORION_COVERS="$HOME_OF/ran/$1" timeout 900 bash "tools/$1.sh") > "$HOME_OF/log/$1.log" 2>&1 || word=RED
     rm -f "$HOME_OF/ran/$1.marks"
     echo "$word" > "$HOME_OF/log/$1.word"
@@ -97,7 +99,7 @@ if [ "${1:-}" != --count ]; then
     for gate in $picked; do
         case "$gate" in
             test) whole="$gate" ;;
-            bridge_test|orb_test|example_check|screen_test) orbs="$orbs $gate" ;;
+            bridge_test|orb_test|example_check|screen_test|speed_test|play_test) orbs="$orbs $gate" ;;
             *) rest="$rest $gate" ;;
         esac
     done

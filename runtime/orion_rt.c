@@ -934,11 +934,11 @@ long long covers_wanted(void) {
     const char *p = getenv("ORION_COVERS");
     return p && p[0];
 }
+/* A page tells only who puts tools/covers_page.js before it, as covers.sh does. */
+long long covers_pages(void) { return covers_wanted() && getenv("ORION_COVERS_PAGES") != NULL; }
 #ifdef __wasm__
-long long covers_ran(const char *place) { (void)place; return 0; }
-long long covers_drawn(const char *place) { (void)place; return 0; }
+__attribute__((import_module("env"), import_name("host_covers"))) void covers_tell(const char *place);
 #else
-static const char *volatile orion_ran_here[ORION_RAN_N]; /* asked by address: the text is a constant */
 static void covers_tell(const char *place) {
     static FILE *marks = NULL, *said = NULL;
     static volatile int state = 0; /* 0 not opened, 1 open, 2 nobody asks */
@@ -972,6 +972,8 @@ static void covers_tell(const char *place) {
     }
     __sync_lock_release(&held);
 }
+#endif
+static const char *volatile orion_ran_here[ORION_RAN_N]; /* asked by address: the text is a constant */
 long long covers_ran(const char *place) {
     size_t at = (((size_t)place) * 0x9E3779B97F4A7C15ull) >> 47;
     for (size_t i = 0; i < 64; i++) {
@@ -986,6 +988,7 @@ long long covers_ran(const char *place) {
     }
     return 0;
 }
+#ifndef __wasm__
 /* The compiler wrote this place into a shader. A card cannot tell whether it came there. */
 long long covers_drawn(const char *place) {
     char told[1024];

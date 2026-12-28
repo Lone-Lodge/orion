@@ -50,6 +50,16 @@ missing="$(comm -23 all.txt ran.txt | sed 's/prog.or://' | tr '\n' ' ')"
 [ "$missing" = "$(printf '%s\n' $MISSED | sort | tr '\n' ' ')" ] || fail "never run should be: $MISSED, and it says: $missing"
 echo "  a program: $(comm -12 all.txt ran.txt | wc -l | tr -d ' ') of $(wc -l < all.txt | tr -d ' ') places ran, and the others are the right ones"
 
+# A page tells the same to who plays it in node.
+if command -v node > /dev/null && command -v wasm-ld > /dev/null; then
+    ORION_COVERS="$WORK/page.build" ORION_COVERS_PAGES=1 "$ROOT/dist/orbit.exe" web prog.or --quick > page.txt 2>&1 || { cat page.txt; fail "it does not build for a page"; }
+    page="$WORK/page"
+    [ "$(uname -s)" = Linux ] || [ "$(uname -s)" = Darwin ] || page="$(cygpath -m "$page")"
+    ORION_COVERS="$page" node --require "$ROOT/tools/covers_page.js" "$ROOT/tools/wasm_run.js" prog.wasm > page.txt 2>&1 || { cat page.txt; fail "the page does not run"; }
+    grep '^prog.or:' page | sort > page.txt
+    grep '^prog.or:' ran.txt | cmp -s - page.txt || fail "a page tells something else than the program"
+fi
+
 # What only a shader comes to is told of by who writes the shader.
 cat > drawn.or <<'ORION'
 use shader
