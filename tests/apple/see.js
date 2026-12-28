@@ -94,7 +94,9 @@ const listens = () => {
       execFileSync('sips', ['-Z', '520', '-s', 'format', 'jpeg', '-s', 'formatOptions', '55', `${name}.png`, '--out', `${name}.jpg`]);
       for (const part of readFileSync(`${name}.jpg`).toString('base64').match(/.{1,8000}/g)) console.log(`PICTURE ${name} ${part}`);
     }
-    const good = shown > 100 && !wrong;
+    const said = await seen.evaluate(() => document.getElementById('said')?.textContent || '').catch(() => '');
+    if (said) console.log(said);
+    const good = shown > 100 && !wrong && !/FAIL|orion: /.test(said);
     console.log(`${good ? 'ok' : 'FAIL'} ${name} shows pictures (${shown}) and nothing goes wrong (${wrong})`);
     if (!good) process.exitCode = 1;
     await browser.close();

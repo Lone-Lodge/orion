@@ -646,6 +646,93 @@ function screenCard(device, adapter, canvas, canWait, write) {
     return half & 32768 ? 0 : Math.min(Math.round(value * 255), 255);
   };
 
+  // What is on the card, in a buffer that can be read, and how its bytes are told to the program.
+  const copied = (id, bytes, usage = GPUBufferUsage.MAP_READ) => {
+    const it = thing(id), light = it.format === LIGHT, row = Math.ceil(it.width * (light ? 8 : 4) / 256) * 256;
+    if (clear && it === thing(target)) passBegin();
+    passEnd();
+    const picture = it.kind === 2, size = picture ? row * it.height : Math.min(bytes, it.bytes);
+    const copy = device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
+    if (picture) commands().copyTextureToBuffer({ texture: it.texture }, { buffer: copy, bytesPerRow: row }, [it.width, it.height]);
+    else commands().copyBufferToBuffer(it.buffer, it.offset || 0, copy, 0, size);
+    send();
+    const done = (from) => {
+      const out = picture ? new Uint8Array(bytes) : from.slice();
+      if (light) for (let y = 0; y < it.height; y++) out.set(new Uint16Array(from.buffer, from.byteOffset + y * row, it.width * 4).map(byteOf), y * it.width * 4);
+      else if (picture) for (let y = 0; y < it.height; y++) out.set(from.subarray(y * row, y * row + it.width * 4), y * it.width * 4);
+      if (!id && !context) brighten();   // without a window this is where a picture ends
+      return out;
+    };
+    return { copy, size, done };
+  };
+
+  // Only a canvas gives back at once what the card made, so the bytes are painted on one: three of each four as
+  // red, green and blue, and then the fourth, for one that lets something through does not give back what it got.
+  const WIDE = 1024;
+  let paints = null;
+  // `way` 1 hands the picture over, and 0 looks at the canvas: which of them gives anything is up to the browser.
+  const paint = (buffer, first, words, way) => {
+    if (!paints) {
+      const flat = document.createElement('canvas');
+      const module = device.createShaderModule({ code: `
+@group(0) @binding(0) var<storage, read> words: array<u32>;
+@group(0) @binding(1) var<storage, read> from_word: array<u32>;
+@vertex fn corner(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(p.y) * ${WIDE}u + u32(p.x), arrayLength(&words) - 1u)]); }
+@fragment fn three(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(word(p).rgb, 1.0); }
+@fragment fn fourth(@builtin(position) p: vec4f) -> @location(0) vec4f { return vec4f(word(p).aaa, 1.0); }` });
+      const group = device.createBindGroupLayout({ entries: [0, 1].map((binding) => ({ binding, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } })) }), layout = device.createPipelineLayout({ bindGroupLayouts: [group] });
+      const made = ['three', 'fourth'].map((entryPoint) => device.createRenderPipeline({ layout, vertex: { module }, fragment: { module, entryPoint, targets: [{ format: FORMAT }] } }));
+      paints = { on: [], flat, to: flat.getContext('2d', { willReadFrequently: true }), group, made };
+    }
+    const { flat, to, group, made } = paints, high = Math.ceil(words / WIDE), out = new Uint8Array(high * WIDE * 4);
+    const on = paints.on[way] ||= (way ? new OffscreenCanvas(1, 1) : document.createElement('canvas')).getContext('webgpu'), { canvas } = on;
+    canvas.width = flat.width = WIDE;
+    canvas.height = flat.height = high;
+    on.configure({ device, format: FORMAT, alphaMode: 'opaque' });
+    const at = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(at, 0, Uint32Array.of(first));
+    const set = device.createBindGroup({ layout: group, entries: [buffer, at].map((it, binding) => ({ binding, resource: { buffer: it } })) });
+    made.forEach((pipeline, fourth) => {
+      const lines = device.createCommandEncoder(), one = lines.beginRenderPass({ colorAttachments: [{ view: on.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
+      one.setPipeline(pipeline);
+      one.setBindGroup(0, set);
+      one.draw(3);
+      one.end();
+      device.queue.submit([lines.finish()]);
+      const seen = way ? canvas.transferToImageBitmap() : canvas;
+      to.drawImage(seen, 0, 0);
+      seen.close?.();
+      const { data } = to.getImageData(0, 0, WIDE, high);
+      if (fourth) for (let i = 0; i < data.length; i += 4) out[i + 3] = data[i];
+      else out.set(data);
+    });
+    at.destroy();
+    return out;
+  };
+  // Tried once on bytes that are known. A browser that hides who it is may change a little of what a canvas gives
+  // back: a picture bears that, numbers do not. How far off the worst byte is, and by which way.
+  let best = null;
+  const painted = (buffer, size, isPicture) => {
+    if (!best) {
+      const known = Uint32Array.from({ length: WIDE * 4 }, (_, i) => Math.imul(i + 1, 2654435761)), test = device.createBuffer({ size: known.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(test, 0, known);
+      const bytes = new Uint8Array(known.buffer);
+      best = [1, 0].map((way) => {
+        try {
+          return { way, off: paint(test, 0, known.length, way).reduce((most, it, i) => Math.max(most, Math.abs(it - bytes[i])), 0) };
+        } catch {
+          return { way, off: 255 };
+        }
+      }).sort((a, b) => a.off - b.off)[0];
+      test.destroy();
+    }
+    if (best.off > (isPicture ? 8 : 0)) return null;
+    const out = new Uint8Array(size), most = WIDE * 2048;
+    for (let first = 0; first * 4 < size; first += most) out.set(paint(buffer, first, Math.min(most, Math.ceil(size / 4) - first), best.way).subarray(0, size - first * 4), first * 4);
+    return out;
+  };
+
   screen = pictureOf(1, 1);
   return {
     open(withWindow, width, height) {
@@ -785,21 +872,17 @@ function screenCard(device, adapter, canvas, canWait, write) {
     },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
-      const it = thing(id), light = it.format === LIGHT, row = Math.ceil(it.width * (light ? 8 : 4) / 256) * 256;
-      if (clear && it === thing(target)) passBegin();
-      passEnd();
-      const picture = it.kind === 2, size = picture ? row * it.height : Math.min(bytes, it.bytes);
-      const copy = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-      if (picture) commands().copyTextureToBuffer({ texture: it.texture }, { buffer: copy, bytesPerRow: row }, [it.width, it.height]);
-      else commands().copyBufferToBuffer(it.buffer, it.offset || 0, copy, 0, size);
-      send();
+      const { copy, done } = copied(id, bytes);
       await copy.mapAsync(GPUMapMode.READ);
-      const from = new Uint8Array(copy.getMappedRange());
-      const out = picture ? new Uint8Array(bytes) : from.slice();
-      if (light) for (let y = 0; y < it.height; y++) out.set(new Uint16Array(from.buffer, y * row, it.width * 4).map(byteOf), y * it.width * 4);
-      else if (picture) for (let y = 0; y < it.height; y++) out.set(from.subarray(y * row, y * row + it.width * 4), y * it.width * 4);
+      const out = done(new Uint8Array(copy.getMappedRange()));
       copy.destroy();
-      if (!id && !context) brighten();   // without a window this is where a picture ends
+      return out;
+    },
+    // The same where the program cannot stand and wait. null where the browser does not give back what was painted.
+    readNow(id, bytes) {
+      const { copy, size, done } = copied(id, bytes, GPUBufferUsage.STORAGE);
+      const from = painted(copy, size, thing(id).kind === 2), out = from && done(from);
+      copy.destroy();
       return out;
     },
     // `how` is LOOK_DEEP and the others of runtime/screen.h.
@@ -1798,8 +1881,10 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_share: (whole, from, bytes) => card.share(whole, from, bytes),
     card_buffer_set: (id, at, n) => card.bufferSet(id, bytes(at, n)),
     card_buffer_part: (id, from, at, n) => card.bufferPart(id, from, bytes(at, n)),
-    card_read: canWait ? new WebAssembly.Suspending(read) : () => {
-      write('orion: this browser cannot wait for the graphics card, so nothing can be read back from it here\n', true);
+    card_read: canWait ? new WebAssembly.Suspending(read) : (id, at, n) => {
+      const items = card.readNow(id, n);
+      if (items) return bytes(at, items.length).set(items);
+      write('orion: this browser cannot wait for the graphics card, so what is on it cannot be read back here\n', true);
       throw new OrionExit(1);
     },
     card_picture: (width, height, at) => {
