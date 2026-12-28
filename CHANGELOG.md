@@ -796,6 +796,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A function that came in is given what its type says** - `f(3)` where `f: function(text) -> text` is a parameter or a field
+  went through, and the program read the number as a text and fell. Now it does not compile.
 - **A number that equals an address gives nothing back** - in a page the runtime's own memory lies among the program's values. A
   number in a slot, a list or a table that happened to be where it lay freed it, and later a slot had the wrong kind or the page
   stopped. The room of a table is safe the same way in every program.

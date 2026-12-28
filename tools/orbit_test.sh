@@ -67,6 +67,8 @@ for command in run build check web debug phone package; do refused bare "no such
 refused bare "is not a .or file" build icon.txt
 refused bare "is not a .or file" check icon.txt
 refused bare "has no \`main\`" run no_main.or
+printf 'public define memory() -> number: 1\ndefine main() -> number: memory()\n' > "$work/bare/named_memory.or"
+refused bare "cannot be named \`memory\`" web named_memory.or
 
 # ----- Sources in order -----
 printf 'define   main() -> number:\n    0   \n\n\n\n' > "$work/game/src/untidy.or"

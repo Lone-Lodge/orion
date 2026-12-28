@@ -386,6 +386,12 @@ define scope_lookup_fn_ret(scope: Scope, fn_name: text) -> text:
     at = slot_get_number(otir_k1("sigat", fn_name))
     if at < length(scope.fn_sig_names) and scope.fn_sig_names[at] is fn_name then scope.fn_sig_rets[at] else ""
 
+# What a word from another language, or from an older Orion, is called here.
+other_words = {
+    "len": "length", "size": "length", "slice": "part", "to_int": "to_whole", "to_float": "to_real", "bytes_from_text": "bytes_of",
+    "bytes_to_text": "text_of", "bytes_length": "bytes_count", "bytes_slice": "bytes_part", "map": "each", "filter": "keep",
+    "reduce": "combine", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
+
 # Same as scope_lookup_fn_ret but emits a source-located error if the function
 # isn't registered. The `node` arg is the Call AST node with optional line/col.
 define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text:
@@ -402,47 +408,7 @@ define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text
             compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` needs a `use`; it is exported by{nv}")
             slot_set("otir:notvis:{fn_name}", "")
             return "i64"
-        # The retired stdlib spellings each name their replacement - a reader
-        # coming from v1 gets the new word, not a shrug.
-        edit ufn_hint = ""
-        # 2026-08-13: the surface says the whole word. The parser maps the
-        # spoken name to the one this file knows (psr_spoken_builtin), so
-        # these OLD spellings arrive here unmapped - and each names its
-        # replacement rather than shrugging.
-        if fn_name is "len":
-            ufn_hint = " (retired; the word is `length` now)"
-        if fn_name is "slice":
-            ufn_hint = " (retired; a piece of a list is `part`)"
-        if fn_name is "to_int":
-            ufn_hint = " (retired; `to_whole` - the numbers are `number`, not int)"
-        if fn_name is "to_float":
-            ufn_hint = " (retired; `to_real`)"
-        if fn_name is "bytes_from_text":
-            ufn_hint = " (retired; `bytes_of`)"
-        if fn_name is "bytes_to_text":
-            ufn_hint = " (retired; `text_of`)"
-        if fn_name is "bytes_length":
-            ufn_hint = " (retired; `bytes_count`)"
-        if fn_name is "bytes_slice":
-            ufn_hint = " (retired; `bytes_part`)"
-        if fn_name is "push":
-            ufn_hint = " (retired; append to a list with `append`)"
-        if fn_name is "push_mut":
-            ufn_hint = " (retired; write `append` - the compiler promotes it in place when safe)"
-        if fn_name is "map":
-            ufn_hint = " (retired; transform each element with `each`)"
-        if fn_name is "filter":
-            ufn_hint = " (retired; keep matching elements with `keep`)"
-        if fn_name is "reduce":
-            ufn_hint = " (retired; fold with `combine`)"
-        if fn_name is "print_raw":
-            ufn_hint = " (retired; `print` prints without a newline now, `print_line` with)"
-        if fn_name is "println":
-            ufn_hint = " (retired; write `print_line`)"
-        if fn_name is "assert_eq" or fn_name is "assert_true" or fn_name is "assert_text_eq":
-            ufn_hint = " (retired; ONE `assert(cond, label)` - write the condition with `is`)"
-        if fn_name is "size":
-            ufn_hint = " (retired; `len` counts everything)"
+        ufn_hint = if has(other_words, fn_name) then "; it is called `{other_words[fn_name]}` here" else ""
         # A name several orbs export is the one thing an auto-use cannot
         # decide. Naming the candidates is what makes `use` answerable - and
         # answering WHICH is now the only job `use` has left.
@@ -4913,20 +4879,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # type unnormalized was the bug that made `truth` become `i1` and
                 # corrupt the call, so we map to the class, never the spelling.
                 hoc_ret = otir_ret_storage(slot_get("otir:fnparam_ret:" + callee))
-                # Argument-shape check, same conservative rule as direct calls
-                # (see the is_not_local branch above): a reliably-shaped arg of
-                # one concrete pointer kind passed where a DIFFERENT concrete kind
-                # is declared is a real error. i64/fn/generic wildcards and
-                # unreliable-typed args are skipped, so erased values never
-                # false-positive.
-                loop hac_i in 0 until length(arg_ids):
-                    hac_key = "otir:fnparam_pt:" + callee + ":{hac_i}"
-                    if slot_has(hac_key):
-                        hac_decl = concrete_ptr_kind(slot_get(hac_key))
-                        hac_aid = arg_ids[hac_i]
-                        hac_arg = concrete_ptr_kind(get_value_type(current_fn, hac_aid))
-                        if hac_decl is not "" and hac_arg is not "" and hac_decl is not hac_arg and (not is_unreliable_ptr(current_fn, hac_aid)):
-                            compile_error("orion: ERROR at {otir_where(hoc_line, hoc_col)} - argument {hac_i + 1} to `{callee}` is a `{friendly_beside(get_value_type(current_fn, hac_aid), slot_get(hac_key))}` but the parameter is declared `{friendly_beside(slot_get(hac_key), get_value_type(current_fn, hac_aid))}`")
+                takes: list of text = slot_get("otir:fnparam_takes:" + callee)
+                refuse_wrong_call(current_fn, arg_ids, takes, callee, node)
             # The local holds a closure value ([fn_ptr, flag, caps...]); call
             # through it, with the declared pointer return type when known (see
             # hoc_ret above), else i64.
@@ -6430,6 +6384,23 @@ public define ast_expr_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
 define refuse_function_here(node: table):
     compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a function of numbers with fractions can be called, bound to a name, handed to a function, kept in a list or a table of such functions, or in a field declared `function(number) -> number`, but not used here")
 
+# What a function type says that it takes, "" for what any type may stand for.
+define said_to_take(fn_type: table, scope: Scope) -> list of text:
+    edit types: list of text = []
+    loop p in get_list(fn_type, "params"):
+        t = ast_type_to_ir_with_scope(p, scope)
+        types = append(types, if t is "i64" and get_or(p, "name", "") is not "number" then "" else t)
+    types
+
+# What is called by a name with such a type is given as much, and of those types: else the program would read a number as a text.
+define refuse_wrong_call(fn_value: IRFn, ids: list of number, takes: list of text, spoken: text, node: table):
+    if length(ids) is not length(takes): return
+    loop i, want in takes:
+        if want is not "" and value_clashes(fn_value, ids[i], want, true):
+            at = argument_at(node, i)
+            got = get_value_type(fn_value, ids[i])
+            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {i + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`")
+
 # Call through a function value, giving each argument the register its
 # signature says.
 define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [number], ret: text, spoken: text, node: table) -> ConvResult:
@@ -6935,6 +6906,10 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                                 cf_fn = a_r.function
                                 cf_scope = a_r.scope
                                 cf_args = append(cf_args, a_r.id)
+                            takes_key = "otir:fldtakes:{slot_int_or_zero(\"otir:ep\")}:{strip_struct_prefix(rcv_ty)}:{method}"
+                            if slot_has(takes_key):
+                                takes: list of text = slot_get(takes_key)
+                                refuse_wrong_call(cf_fn, cf_args, takes, method, node)
                             fld_key = "otir:fldfn:{slot_int_or_zero(\"otir:ep\")}:{strip_struct_prefix(rcv_ty)}:{method}"
                             cf_told = if slot_has(fld_key) then field_answer(slot_get(fld_key), strip_struct_prefix(rcv_ty), fidx, rcv_ty) else "i64"
                             cf_ret = if cf_told is "truth" then cf_told else otir_ret_storage(cf_told)
@@ -8039,12 +8014,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         if has(param, "type") and get(param_type_node, "kind") is "FnType":
             slot_set("otir:fnparam_arity:" + param_name, length(get_list(param_type_node, "params")))
             slot_set("otir:fnparam_gen:" + param_name, tv_gen)
-            # Each declared parameter type, for the call-site argument-shape
-            # check (below). Stored as the erased IR type; the check only reads
-            # its concrete pointer kind, so a type var stays a wildcard.
-            fpt_list = get_list(param_type_node, "params")
-            loop fpt_i in 0 until length(fpt_list):
-                slot_set("otir:fnparam_pt:" + param_name + ":{fpt_i}", ast_type_to_ir_with_scope(fpt_list[fpt_i], initial_scope))
+            # Each declared parameter type, for `refuse_wrong_call`.
+            slot_set("otir:fnparam_takes:" + param_name, said_to_take(param_type_node, initial_scope))
             # Declared return type, for the call-site return-type propagation.
             slot_set("otir:fnparam_ret:" + param_name, ast_type_to_ir_with_scope(get_map(param_type_node, "ret"), initial_scope))
     slot_set("fn:at:{fn_value.name}", otir_where(fn_at_line, fn_at_col))
@@ -15696,6 +15667,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 if is_fn_type(ast_type_to_ir_with_scope(get_map(dfd, "type"), sig_scope)):
                     slot_set(otir_k1("callfield", get(dfd, "name")), 1)
                 if get(get(dfd, "type"), "kind") is "FnType":
+                    slot_set("otir:fldtakes:{slot_int_or_zero(\"otir:ep\")}:{struct_name}:{get(dfd, \"name\")}", said_to_take(get_map(dfd, "type"), sig_scope))
                     slot_set("otir:fldfn:{slot_int_or_zero(\"otir:ep\")}:{struct_name}:{get(dfd, \"name\")}", ast_type_to_ir_with_scope(get_map(get(dfd, "type"), "ret"), sig_scope))
             sig_scope = scope_add_data_decl(sig_scope, struct_name, spec)
         if get(decl, "kind") is "Enum":
