@@ -4,6 +4,7 @@
 const { createServer } = require('http');
 const { readFileSync, existsSync } = require('fs');
 const { webkit } = require('playwright');
+const { execFileSync } = require('child_process');
 const { join } = require('path');
 
 const [, , seconds, ...pages] = process.argv;
@@ -74,13 +75,19 @@ const listens = () => {
     folder = at;
     console.log(`==== ${name}`);
     const browser = await webkit.launch({ headless: process.env.SHOWN !== '1' });
-    const seen = await browser.newPage({ viewport: { width: 820, height: 1180 } });
+    const seen = await browser.newPage({ viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, hasTouch: true });
+    // As on iPadOS 26, which cannot stand and wait for the card.
+    if (process.env.CANNOT_WAIT) await seen.addInitScript(() => { delete WebAssembly.Suspending; delete WebAssembly.promising; });
     seen.on('console', (one) => console.log(one.text().replace('TOLD ', '')));
     seen.on('pageerror', (e) => console.log(`PAGE ${e.message}`));
     seen.on('crash', () => console.log('CRASH'));
     await seen.goto(`http://localhost:8123/?${name}`).catch((e) => console.log(e.message));
     await new Promise((done) => { setTimeout(done, seconds * 1000); });
     await seen.screenshot({ path: `${name}.png`, timeout: 20000 }).catch((e) => console.log(`no picture: ${e.message}`));
+    if (existsSync(`${name}.png`)) {
+      execFileSync('sips', ['-Z', '520', '-s', 'format', 'jpeg', '-s', 'formatOptions', '55', `${name}.png`, '--out', `${name}.jpg`]);
+      for (const part of readFileSync(`${name}.jpg`).toString('base64').match(/.{1,8000}/g)) console.log(`PICTURE ${name} ${part}`);
+    }
     await browser.close();
   }
   server.close();
