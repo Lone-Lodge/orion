@@ -10,7 +10,7 @@ use rules
 
 edit lines = [
     draw_castle(1, "hall", [vec3(-14, 0, 0), vec3(8, 0, 0)]),
-    draw_castle(2, "spire", [vec3(-17, 0, -6), vec3(0, 0, 20)], high: 27, wide: 8)
+    draw_tower(2, "spire", vec3(-17, 0, -6), vec3(0, 0, 1), 27, 8)
 ]
 edit castle = build(lines, ground, castle_kit)
 stones = pieces(castle, Form.stone)
@@ -22,16 +22,25 @@ It is a kit: `use castle` brings it in, and it never comes by itself.
 
 | kind | the line is | what it becomes |
 |---|---|---|
-| `spire` | where it stands, and a place it faces | a round tower with a pointed roof |
+| `spire` | from one side of it to the other | a round tower with a pointed roof |
 | `drum` | the same | a low round tower with teeth |
 | `hall` | from gable to gable | a house with tall windows, buttresses and a steep roof |
-| `rampart` | a stretch for each two places | a wall with teeth, and a pier where it turns |
+| `rampart` | a stretch for each two places | a wall with teeth, a pier where it turns, and a gate where one is put |
 | `gatehouse` | the outside, then the inside | two slender towers with an arch and a grating between |
-| `viaduct` | the first place says how high the deck lies | a level way on arches |
+| `viaduct` | from shore to shore, `high` over the higher of them | a level way on arches |
 
-`high` and `wide` are metres. Walls go down to the ground however it slopes.
+`high` and `wide` are metres. `draw_tower(id, kind, at, faces, high, wide)` makes a tower from its middle. Walls go down to the ground however it slopes.
+
+## By hand
+
+`castle_pens()` and `castle_puts` are what [`handwork`](../../orbs/handwork) needs: Tower, Turret, Hall, Wall,
+Gatehouse and Bridge are drawn, Gate opens a wall where it is pressed, and Ruin lets fall what it is rubbed over.
+`games/bramblewick/building.or` is a whole game's use of them.
 
 ## What else it knows
+
+- `castle_feet` is where the walls stand, `off_walls` how far a place is from them, and `along_walls` gives places at
+  the foot of a line, for grass and trees that make room and flowers that come up beside.
 
 - `is_pane` and `is_slate` say which finished parts are windows and roof, for a look of their own.
 - `castle_met` answers what a look meets, without going through each stone. `grow_vine` in
