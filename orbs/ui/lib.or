@@ -9,6 +9,7 @@
 #   new_ui  ask  draw_ui  rest_of  Did  carrying  swept  Sweep  show_row  hands_on
 #   read_out  press  carry  place_of  cut_short
 #   branch  starred  region  quiet  shows  heard_as  words_in
+#   SeenPart  watch_parts  parts_seen  TriedPart  try_part  parts_tried  put_parts_back
 #   Theme  night  day_theme  tool_theme  for_finger  clearer  theme_faults  add_font  add_icons
 #
 #   type Wish: play, volume, quit
@@ -1112,7 +1113,7 @@ type Move: shown: f32, right: f32, down: f32, grown: f32, box: Box, folded: trut
 # Things from `first_item` until `last_item` are in it.
 type Zone: name: text, box: Box, high: f32, menu: number, first_item: number, last_item: number
 
-type Laid given wish: items: list of Placed<wish>, zones: list of Zone, moves: list of Move, menus: number, wheel: truth, names: table of number, screen: Box, unit: f32, steered: truth, sweeps: truth, carrying: truth, typing: text, typed: text
+type Laid given wish: items: list of Placed<wish>, zones: list of Zone, moves: list of Move, menus: number, wheel: truth, names: table of number, screen: Box, unit: f32, steered: truth, sweeps: truth, carrying: truth, typing: text, typed: text, seen: list of Box
 
 line_high = 1.35
 
@@ -1367,6 +1368,7 @@ define widest_option given wish (edit ui: Ui, p: Part<wish>) -> f32:
     widest
 
 define lay given wish (edit ui: Ui, edit laid: Laid<wish>, p: Part<wish>, box: Box, h: Holder):
+    if p.nr < length(laid.seen): laid.seen[p.nr] = box
     choose p.kind:
         a_column then lay_column(edit ui, edit laid, p, box, h)
         a_button then:
@@ -1611,12 +1613,129 @@ define laid_out given wish (edit ui: Ui, view: Part<wish>, wide: f32, tall: f32,
     whole = Box{x: 0, y: 0, wide: wide, tall: tall}
     dress(edit ui)
     ui.room = vec2(wide, tall)
-    edit laid: Laid<wish> = Laid{items: [], zones: [], moves: [], menus: 0, wheel: false, names: {}, screen: whole, unit: unit, steered: false, sweeps: false, carrying: ui.by_keys, typing: ui.typing, typed: ui.typed}
+    edit laid: Laid<wish> = Laid{items: [], zones: [], moves: [], menus: 0, wheel: false, names: {}, screen: whole, unit: unit, steered: false, sweeps: false, carrying: ui.by_keys, typing: ui.typing, typed: ui.typed, seen: []}
     edit count = 0
-    whole_view = dressed(ui.theme, view, edit count)
+    is_watched = slot_get_number("ui:watched") is 1
+    whole_view = dressed(ui.theme, if is_watched then as_tried(view) else view, edit count)
+    if is_watched: laid.seen = loop _i in 0 to count: collect nowhere_yet
     ui.sizes = loop _i in 0 to count: collect never_sized
     lay_alone(edit ui, edit laid, whole_view, Holder{clip: whole, menu: 0, zone: 0, in_card: false, off: false, origin: vec2(0, 0), move: 0})
+    if is_watched: tell_watcher(ui, whole_view, laid)
     laid
+
+# ----- For a tool that looks at the parts of another program -----
+
+# One part of what was shown in the last picture. `view` is which `ask` of the picture it came from, `way` which part it is: the
+# place in what it lies in, for each step from the outermost. `inside` is the place in the list of what it lies in, -1 for the outermost,
+# and `deep` how many it lies in. The box is in pixels, and has no size when the part has none. `size`, `pad` and `gap` are in points.
+public type SeenPart: view: number, way: text, inside: number, deep: number, kind: text, says: text, wish: text, hint: text, x: f32, y: f32, wide: f32, tall: f32, size: f32, pad: f32, gap: f32, least_wide: f32, least_tall: f32, unit: f32, is_off: truth
+
+# Another value for a part while a tool tries it. `what` is "says", "size", "pad", "gap", "wide" or "tall", and it stands for as long as there
+# is a part of that `kind` there. `says` is for the text and `to` for the rest.
+public type TriedPart: view: number, way: text, kind: text, what: text, to: f32, says: text
+
+nowhere_yet = Box{x: 0, y: 0, wide: -1, tall: -1}
+
+# From here on each `ask` tells what it lays out, or no longer does. Costs nothing until then.
+# no example: is of the whole program - proven by test_the_parts_are_told
+public define watch_parts(yes: truth):
+    slot_set("ui:watched", if yes then 1 else 0)
+
+# What was told since this was asked last. Each part stands after what it lies in.
+# no example: is of the whole program - proven by test_the_parts_are_told
+public define parts_seen() -> list of SeenPart:
+    if not slot_has("ui:seen"): return []
+    all: list of SeenPart = slot_get("ui:seen")
+    none_left: list of SeenPart = []
+    slot_set("ui:seen", none_left)
+    slot_set("ui:views", 0)
+    all
+
+# Shows a part otherwise from the next picture on, while the parts are watched.
+# no example: is of the whole program - proven by test_a_part_is_tried_otherwise
+public define try_part(t: TriedPart):
+    others = keep(parts_tried(), (o: TriedPart) -> truth: o.view is not t.view or o.way is not t.way or o.what is not t.what)
+    slot_set("ui:tried", append(others, t))
+
+# no example: is of the whole program - proven by test_a_part_is_tried_otherwise
+public define parts_tried() -> list of TriedPart:
+    if not slot_has("ui:tried"): return []
+    all: list of TriedPart = slot_get("ui:tried")
+    all
+
+# All as the program says it.
+# no example: is of the whole program - proven by test_a_part_is_tried_otherwise
+public define put_parts_back():
+    none_left: list of TriedPart = []
+    slot_set("ui:tried", none_left)
+
+define as_tried given wish (view: Part<wish>) -> Part<wish>:
+    edit now = view
+    loop t in parts_tried() where t.view is slot_get_number("ui:views"): now = tried_in(now, split(t.way, "."), 1, t)
+    now
+
+define tried_in given wish (p: Part<wish>, way: list of text, at: number, t: TriedPart) -> Part<wish>:
+    edit q = p
+    if at < length(way):
+        i = to_whole(way[at] as number)
+        if i < length(p.inside): q.inside[i] = tried_in(p.inside[i], way, at + 1, t)
+        return q
+    if kind_name(p.kind) is not t.kind: return p
+    choose t.what:
+        "says" then:
+            q.says = t.says
+        "size" then:
+            q.size = t.to
+        "pad" then:
+            q.pad = t.to
+        "gap" then:
+            q.gap = t.to
+        "wide" then:
+            q.wide = t.to
+        "tall" then:
+            q.tall = t.to
+        _ then return p
+    q
+
+# `a_text` is "text".
+define kind_name(kind: Kind) -> text:
+    name = "{kind}"
+    part(name, index_of(name, "_") + 1, length(name))
+
+define tell_watcher given wish (ui: Ui, view: Part<wish>, laid: Laid<wish>):
+    edit all: list of SeenPart = []
+    if slot_has("ui:seen"): all = slot_get("ui:seen")
+    slot_set("ui:seen", 0)
+    edit boxes = laid.seen
+    # What has no box of its own has the last that was put down for it, as a pane.
+    loop i in laid.items:
+        if i.p.nr > 0 and i.p.nr < length(boxes) and boxes[i.p.nr].wide < 0: boxes[i.p.nr] = i.box
+    first = length(all)
+    number_now = slot_get_number("ui:views")
+    seen_in(edit all, ui, view, boxes, laid.unit, number_now, "0", -1, 0)
+    # Who only holds others is as large as they are together.
+    edit n = length(all) - 1
+    loop:
+        if n <= first: break
+        p = all[n]
+        # They are numbered from 1 in the order they stand here.
+        if p.wide > 0 and boxes[p.inside - first + 1].wide < 0: all[p.inside] = around(all[p.inside], p)
+        n -= 1
+    slot_set("ui:seen", all)
+    slot_set("ui:views", number_now + 1)
+
+define around(holder: SeenPart, p: SeenPart) -> SeenPart:
+    if holder.wide <= 0: return SeenPart{..holder, x: p.x, y: p.y, wide: p.wide, tall: p.tall}
+    x = min(holder.x, p.x)
+    y = min(holder.y, p.y)
+    SeenPart{..holder, x: x, y: y, wide: max(holder.x + holder.wide, p.x + p.wide) - x, tall: max(holder.y + holder.tall, p.y + p.tall) - y}
+
+define seen_in given wish (edit all: list of SeenPart, ui: Ui, p: Part<wish>, boxes: list of Box, unit: f32, view: number, way: text, inside: number, deep: number):
+    b = boxes[p.nr]
+    x = if ui.mirrored then ui.across - (b.x + b.wide) * unit else b.x * unit
+    all = append(all, SeenPart{view: view, way: way, inside: inside, deep: deep, kind: kind_name(p.kind), says: p.says, wish: if length(p.does) > 0 then "{p.does[0]}" else "", hint: p.hint, x: x, y: b.y * unit, wide: max(0, b.wide) * unit, tall: max(0, b.tall) * unit, size: p.size, pad: p.pad, gap: p.gap, least_wide: p.wide, least_tall: p.tall, unit: unit, is_off: p.off})
+    me = length(all) - 1
+    loop i, q in p.inside: seen_in(edit all, ui, q, boxes, unit, view, "{way}.{i}", me, deep + 1)
 
 # ----- What the person does -----
 
@@ -4240,3 +4359,42 @@ define test_a_single_long_word_in_a_mirrored_menu():
     _ = ask(edit u, wide_screen(320, 900), view)
     require box_of(u, word).tall > 60
     require cut_short(u) is []
+
+define test_the_parts_are_told():
+    edit ui = new_ui()
+    view: Part<Wish> = screen([pinned(top_left, panel([button("Go on", go_on), row([words("a"), words("b")])]))])
+    _ = ask(edit ui, screen_of([]), view)
+    require parts_seen() is []
+    watch_parts(true)
+    _ = ask(edit ui, screen_of([]), view)
+    _ = ask(edit ui, screen_of([]), view)
+    watch_parts(false)
+    all = parts_seen()
+    require length(all) is 14 and parts_seen() is []
+    require (loop p in part(all, 0, 7): collect p.kind) is ["screen", "place", "column", "button", "row", "text", "text"]
+    require (loop p in part(all, 0, 7): collect p.way) is ["0", "0.0", "0.0.0", "0.0.0.0", "0.0.0.1", "0.0.0.1.0", "0.0.0.1.1"]
+    require all[3].wish is "go_on" and all[3].inside is 2 and all[3].deep is 3 and all[10].view is 1 and all[10].inside is 9
+    # A place has no box of its own and is as large as what stands in it, and each lies in what holds it.
+    require all[1].wide is all[2].wide and all[2].wide > 0
+    require all[3].x >= all[2].x and all[3].x + all[3].wide <= all[2].x + all[2].wide
+    require all[4].tall >= all[5].tall and all[6].x > all[5].x
+
+define test_a_part_is_tried_otherwise():
+    edit ui = new_ui()
+    view: Part<Wish> = panel([button("Go on", go_on), words("a")])
+    watch_parts(true)
+    _ = ask(edit ui, screen_of([]), view)
+    was = parts_seen()
+    try_part(TriedPart{view: 0, way: "0.0", kind: "button", what: "says", to: 0, says: "Go on with the game"})
+    try_part(TriedPart{view: 0, way: "0", kind: "column", what: "pad", to: 50, says: ""})
+    # It is of another kind there, and of a view there is none of.
+    try_part(TriedPart{view: 0, way: "0.1", kind: "button", what: "says", to: 0, says: "b"})
+    try_part(TriedPart{view: 0, way: "0.7", kind: "button", what: "says", to: 0, says: "b"})
+    _ = ask(edit ui, screen_of([]), view)
+    now = parts_seen()
+    require now[1].says is "Go on with the game" and now[2].says is "a" and now[0].pad is 50 and now[0].wide > was[0].wide
+    require length(parts_tried()) is 4
+    put_parts_back()
+    _ = ask(edit ui, screen_of([]), view)
+    require parts_seen()[1].says is "Go on" and parts_tried() is []
+    watch_parts(false)
