@@ -20,6 +20,7 @@ define scope_empty() -> Scope:
 
 # Register an enum: variant_csv = "Active,Idle,Done" (comma-joined names).
 define scope_add_enum_decl(scope: Scope, enum_name: text, variant_csv: text) -> Scope:
+    slot_set(otir_k1("enumat", enum_name), length(scope.en_names))
     new_names = append(scope.en_names, enum_name)
     new_vars = append(scope.en_variants, variant_csv)
     Scope{names: scope.names, ids: scope.ids, mut_flags: scope.mut_flags, loop_headers: scope.loop_headers, loop_ends: scope.loop_ends, fn_sig_names: scope.fn_sig_names, fn_sig_rets: scope.fn_sig_rets, ds_names: scope.ds_names, ds_specs: scope.ds_specs, en_names: new_names, en_variants: new_vars}
@@ -99,23 +100,19 @@ define count_spec_fields(spec: text) -> number:
 # Payload type spec for one variant: comma csv of IR types, stored as
 # a synthetic "Enum$Variant" entry in the enum tables. "" = no payload
 # (or unknown variant).
-define scope_lookup_variant_payloads(scope: Scope, enum_name: text, variant: text) -> text:
-    key = "{enum_name}${variant}"
-    total = length(scope.en_names)
-    edit result = ""
-    loop index in 0 until total:
-        if scope.en_names[index] is key:
-            result = scope.en_variants[index]
-    result
+define scope_lookup_variant_payloads(scope: Scope, enum_name: text, variant: text) -> text: enum_variant_csv(scope, "{enum_name}${variant}")
 
 # The comma-joined variant names of an enum (stored under the bare enum key).
 define enum_variant_csv(scope: Scope, enum_name: text) -> text:
-    total = length(scope.en_names)
-    edit result = ""
-    loop index in 0 until total:
-        if scope.en_names[index] is enum_name:
-            result = scope.en_variants[index]
-    result
+    # The last one added under a name is the one that counts.
+    at = slot_get_number(otir_k1("enumat", enum_name))
+    if at < length(scope.en_names) and scope.en_names[at] is enum_name then scope.en_variants[at] else ""
+
+# `t` in its parts, which are asked for many times over.
+define split_once(t: text, mark: number) -> [text]:
+    key = "otir:parts:{mark}:{t}"
+    if not slot_has(key): slot_set(key, split_bytes(t, mark))
+    slot_get(key)
 
 # Does any variant of this enum carry a payload? A plain enumeration (all
 # zero-payload, like `Color: Red, Green, Blue`) is used as integer tags, so
@@ -284,32 +281,21 @@ define split_csv(csv: text) -> [text]:
 
 # Find the index of a variant in an enum. -1 if not enum or no match.
 define scope_lookup_enum_variant(scope: Scope, enum_name: text, variant: text) -> number:
-    total = length(scope.en_names)
-    edit result = 0 - 1
-    loop index in 0 until total:
-        if scope.en_names[index] is enum_name:
-            names = split_bytes(scope.en_variants[index], 44)
-            edit found_at = 0 - 1
-            loop i in 0 until length(names):
-                if found_at < 0 and names[i] is variant:
-                    found_at = i
-            if found_at >= 0:
-                result = found_at
-    result
+    loop i, name in split_once(enum_variant_csv(scope, enum_name), 44):
+        if name is variant: return i
+    0 - 1
 
 # Encode a data decl's fields as "name1:type1|name2:type2|..." text for
 # easy parallel storage in Scope.
 define scope_add_data_decl(scope: Scope, struct_name: text, spec: text) -> Scope:
+    slot_set(otir_k1("structat", struct_name), length(scope.ds_names))
     new_names = append(scope.ds_names, struct_name)
     new_specs = append(scope.ds_specs, spec)
     Scope{names: scope.names, ids: scope.ids, mut_flags: scope.mut_flags, loop_headers: scope.loop_headers, loop_ends: scope.loop_ends, fn_sig_names: scope.fn_sig_names, fn_sig_rets: scope.fn_sig_rets, ds_names: new_names, ds_specs: new_specs, en_names: scope.en_names, en_variants: scope.en_variants}
 
 define scope_lookup_data_spec(scope: Scope, struct_name: text) -> text:
-    total = length(scope.ds_names)
-    edit result = ""
-    loop index in 0 until total:
-        if scope.ds_names[index] is struct_name:
-            result = scope.ds_specs[index]
+    at = slot_get_number(otir_k1("structat", struct_name))
+    edit result = if at < length(scope.ds_names) and scope.ds_names[at] is struct_name then scope.ds_specs[at] else ""
     # Fallback: synthesized anonymous-tuple structs register their spec in a
     # slot (they're created on the fly at lowering, not declared in scope).
     if result is "":
@@ -373,7 +359,7 @@ define declared_name(t: text) -> text:
     if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
 
 define parse_data_spec(spec: text) -> [text]:
-    edit parts = split_bytes(spec, 124)
+    parts = split_once(spec, 124)
     if parts[length(parts) - 1] is "" then part(parts, 0, length(parts) - 1) else parts
 
 # Given parsed parts ["name:type", ...] find the index of field_name.
@@ -2930,6 +2916,7 @@ define enum_out_of_sight(en_name: text) -> truth:
 # Which enum declares this variant, searching only the core types or only the
 # rest. "" when none does.
 define variant_enum_where(scope: Scope, callee: text, want_core: truth) -> text:
+    if not slot_has(otir_k1("variant", callee)): return ""
     n_enums = length(scope.en_names)
     edit found = ""
     loop ei in 0 until n_enums:
@@ -12898,6 +12885,10 @@ define num_learnt(key: text):
         loop name in names:
             if name is not own: slot_set("num:again:{name}", 1)
 
+define num_is_asked(owner: text) -> truth:
+    now: table of number = slot_get("num:asked now")
+    has(now, owner)
+
 # The function that is gone through asks about something of `owner`, a function, a type or
 # a field.
 define num_ask(owner: text):
@@ -12905,9 +12896,11 @@ define num_ask(owner: text):
     if asking is "" or slot_get("num:asked last", "") is owner:
         return
     slot_set("num:asked last", owner)
-    seen = "{asking}:{owner}"
-    if slot_has(seen): return
-    slot_set(seen, 1)
+    if num_is_asked(owner): return
+    edit now: table of number = slot_get("num:asked now")
+    slot_set("num:asked now", 0)
+    now[owner] = 1
+    slot_set("num:asked now", now)
     first = num_whose(split_bytes(owner, 58), 0)
     once = "{asking}::{first}"
     if not slot_has(once):
@@ -15137,6 +15130,8 @@ define num_pass(program: table) -> table:
                 slot_set("num:asking", "num:asks:{slot_int_or_zero("num:runs")}:{get_or(d, "name", "")}")
                 slot_set("num:asking name", get_or(d, "name", ""))
                 slot_set("num:asked last", "")
+                none_yet: table of number = {}
+                slot_set("num:asked now", none_yet)
             # Without fractions all that is left to learn is what a handed
             # function is called with (`fttype`, `fttv`).
             if get(d, "kind") is "Fn" and (not num_none() or slot_has(num_k_known("takesfn", get(d, "name"), ""))):
