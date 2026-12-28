@@ -141,6 +141,54 @@ mv harbour.or changed.or; cp "$ROOT"/tests/bridge/harbour.or .; sed -i.old "s/us
 until_said "going" state || wrong "nobody answers the second time"
 [ ! -f build/live/harbour/v0.args ] || wrong "the fast version was not kept for the next time"
 ask stop > /dev/null; wait "$game" || wrong "the second time did not end well"
+
+# A game whose scene is stood from the beginning each time: what has happened to it since is kept when the code
+# changes, until it is `stand` itself, or the scene, that has become another. What was done can be undone after it too.
+cat > tide.scene <<'END'
+thing water:
+    high = 5
+END
+cat > tide.or <<END
+type Parts: high: maybe f32
+type Tide: high: f32, steps: number
+
+define stand(_was: Tide, scene: Scene<Parts>) -> Tide:
+    choose scene.things[0].has.high:
+        some(high) then Tide{high: high, steps: 0}
+        none then Tide{high: 0, steps: 0}
+define parts_now(t: Tide, _path: text) -> maybe Parts: some(Parts{high: some(t.high)})
+
+define main():
+    edit t = Tide{high: 0, steps: 0}
+    edit live: Bridge<Tide, Parts> = open_bridge("tide.scene", $port)
+    loop:
+        if meet(edit live, edit t, stand, parts_now): t = Tide{high: t.high + 1, steps: t.steps + 1}
+        loop question in asked(live):
+            if question.text is "stop":
+                answer(edit live, question, ok("version 1"))
+                return
+        sleep_ms(4)
+END
+"$ORBIT" run tide.or >> out.txt 2>&1 & game=$!
+tide_is() { local _i; for _i in $(seq 400); do [ -f "build/live/tide/took.$1" ] && return 0; sleep 0.1; done; return 1; }
+until_said "going" state || wrong "the tide does not answer"
+tide_is 2
+ask change water high 7 > /dev/null
+until_said "high = 7" see water
+ask pause > /dev/null; ask step 90 > /dev/null; until_said "standing still" state
+ask see water > water.txt
+sed -i.old 's/"version 1"/"version 2"/' tide.or
+tide_is 4 || wrong "a change in the code never came into the tide"
+until_said "standing still" state
+[ "$(ask see water)" = "$(cat water.txt)" ] || wrong "the scene was stood again when only other code had changed: $(ask see water)"
+sed -i.old 's/some(high) then Tide{high: high,/some(high) then Tide{high: high + 1000,/' tide.or
+tide_is 6 || wrong "a change in stand never came into the tide"
+until_said "standing still" state
+until_said "high = 1007" see water || wrong "what stand makes of the scene now is not seen: $(ask see water)"
+ask undo > /dev/null || wrong "what was changed before the code did cannot be undone"
+until_said "high = 1005" see water || wrong "the undone change is not in the game"
+[ "$(ask stop)" = "version 2" ] || wrong "the new tide does not run"
+wait "$game" || wrong "the tide did not end well"
 cd ..
 [ "$fail" = 0 ] && echo "  bridge: green" || cat code/out.txt
 exit "$fail"
