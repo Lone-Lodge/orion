@@ -10,6 +10,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   `change_at(edit game, "monsters[3].hp", "40")` changes one, or says why not. The compiler writes the way into the types that
   are asked about and nothing for the others. `inspect` and `language` read types with it. `all_choices(Colour)` is a list of
   all that a choice may be.
+- **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
+  maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
+- **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
+  phone, and new projects from the templates. A button gives the same command as one writes in a terminal.
+- **`orbit phone`** - the game on a phone on the same wifi: scan the code it shows. The page follows the code, a fault
+  on the phone is said in the terminal, and `--app` hands over the Android app instead.
+- **`tls` and `qr` orbs** - what a server says for a browser to call its page secure (TLS 1.3, for the own network), and
+  an address as a square that a camera reads.
 - **What a hand builds is heard** - the orb `tinker` gives a knock for each piece, a thud for what is set down, a rumble while
   land rises, a stroke for the brush and air when the camera turns. `hear_craft` hears all that a hand of `craft` does, and
   `orbs/tinker/hand.tune` is the text that says what each sounds like. `with_dial` in `sound` turns a dial before it is played.
