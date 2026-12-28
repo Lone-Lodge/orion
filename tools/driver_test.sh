@@ -36,6 +36,8 @@ ORION
 says() { # label, a whole line that must be there
     case "$out" in *"$2"*) ;; *) echo "  FAIL $1: no \`$2\` in"; printf '%s\n' "$out" | head -12; bad=1 ;; esac
 }
+# The compiler ends with -1, which is 255 to a shell and 127 to that of Windows.
+no=255; case "$(uname -s)" in (MINGW*|MSYS*|CYGWIN*) no=127 ;; esac
 ends() { [ "$code" = "$2" ] || { echo "  FAIL $1: ended with $code, not $2"; bad=1; }; }
 asked() { out="$("$ORION" "$@" 2>&1 | tr -d '\r'; exit "${PIPESTATUS[0]}")"; code=$?; }
 
@@ -59,11 +61,11 @@ says perf 'PERF total_ms='
 says perf ' ms_per_kloc='
 [ -s a.ll ] || { echo "  FAIL a program: nothing written"; bad=1; }
 
-asked; ends "nothing asked" 255; says "nothing asked" 'usage: orion <input.or>'
+asked; ends "nothing asked" $no; says "nothing asked" 'usage: orion <input.or>'
 asked a.or a.wasm; ends "a page" 1; says "a page" 'is built with `orbit web a.or`'
-asked gone.or a.ll; ends "no such file" 255; says "no such file" 'cannot read `gone.or`'
-asked a.or gone/a.ll "$ROOT/orbs" --scan sweep; ends "nowhere to write" 255; says "nowhere to write" 'write failed'
-asked a.or b.ll "$ROOT/orbs"; ends "an orb that is not there" 255; says "an orb that is not there" 'swept'
+asked gone.or a.ll; ends "no such file" $no; says "no such file" 'cannot read `gone.or`'
+asked a.or gone/a.ll "$ROOT/orbs" --scan sweep; ends "nowhere to write" $no; says "nowhere to write" 'write failed'
+asked a.or b.ll "$ROOT/orbs"; ends "an orb that is not there" $no; says "an orb that is not there" 'swept'
 [ ! -e b.ll ] || { echo "  FAIL after an error a program was written"; bad=1; }
 
 [ "$bad" = 0 ] && { echo "driver_test: ok"; cd "$ROOT" && rm -rf "$work"; }
