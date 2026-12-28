@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Things are pulled in steps** - a magnet in the editor's header, or Ctrl while one pulls, moves, turns and sizes by even
+  steps, and puts what stands on something close to the side of what it comes near.
 - **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
   at one of its edges, to split it; where it would go is shown while it is held, and the desk is kept to the next run.
 - **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
