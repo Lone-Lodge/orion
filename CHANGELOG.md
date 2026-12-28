@@ -783,6 +783,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`deterministic define` keeps its promise** - it let a function read the clock, the network and whatever an `external define`
+  brings in, since it knew them by names they no longer had. The error now says what differs and through which function.
 - **"Go to definition" finds what the project's own orbs declare** - it knew only the orbs that came with Orion, and went to
   the first name written alike. Now it goes to the very name that is meant: a field, a parameter, a name in a body. A file closed
   without being saved counts as it lies on disk, and a question the server does not know gets an answer instead of silence.
