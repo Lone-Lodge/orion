@@ -98,6 +98,12 @@ packs "must be a PNG" 'icon = "icon.txt"'
 packs "\`held\` is" 'held = "slanted"'
 packs "no such asset \`gone\`" 'assets = ["gone"]'
 
+# ----- What is made for the card before there is one -----
+printf 'use gpu\n\ndefine main() -> number:\n    print_line("{keep_data([1, 2]).count}")\n    0\n' > "$work/game/src/early.or"
+# Once before, for what is built is left there.
+(cd "$work/game" && "$ORBIT" run src/early.or) > /dev/null 2>&1
+refused game "no graphics card to put this on yet" run src/early.or
+
 # ----- Programs with a window of their own -----
 refused bare "usage: orbit native [ship]" native boat
 for command in native dev shot; do refused bare "no Orbit.toml in this directory" "$command"; done
