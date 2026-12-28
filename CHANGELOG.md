@@ -791,6 +791,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A land one walks through holds still** - each time a square or a tree came into sight, or a house got one piece more, the
   whole ground or all houses were drawn from one raw picture, and flickered. Tufts of grass and groves far off did always.
 - Shadows far away went dark for some pictures when something that moved had come to rest.
+- A computer is drawn with fewer pixels already below 50 pictures a second, not first below 38.
 - **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
 - A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
   a key now, by what is in it.
