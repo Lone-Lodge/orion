@@ -804,6 +804,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`text as result T` reads one value alone**: `"4" as result number`, `"[1, 2]" as result list of number`, a table or a word
+  of a choice. Every such text was called wrong before, and `-> result number` did not agree with it.
+- **After `then` in a `choose` a line may write to a place**, `1 then p.x = 5`, take a pair apart, `require` and `defer`.
+- **`_` may stand in more than one pair** that is taken apart in a function.
+- **Two places change places on one line**: `xs[0], xs[2] = xs[2], xs[0]`, `p.x, p.y = p.y, p.x`, `t["k"], n = f()`. What
+  stands to the right is worked out whole before anything is written.
+- **A function may end with `loop:`** when it is left by `return` alone. It "gave no value" before.
+- `a + b` with two `Vec3` names the type and says `add(a, b)`.
 - **`xs.push(v)` on a line of its own** was built and did nothing. It says `xs = append(xs, v)` now, as `append` does, and so
   does `xs.add(v)`.
 - **A pair is taken apart in parentheses too**: `(a, b) = ends(xs)`, `edit (a, b) = ...`, and in a lambda, `((name, n)): n * 2`.
