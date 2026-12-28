@@ -25,6 +25,7 @@ has bodies can use it, with [`adventure`](../adventure) or without.
 - **Every stone is there**, so one goes through a gate, up a stair and in where a wall has been erased. A thing of many stones
   costs a step as much as one body until somebody is near it. The village of the page "Orion Build", 3,000 stones, is made in 9 ms.
 - **Only what was changed is made again**, and what only has something new beside it, as a wall that a road goes through.
+  One line in a step, so that no step waits for all.
 - What is thin in two ways, as window frames and flowers, is only to be seen.
 
 ## Watch out for

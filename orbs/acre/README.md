@@ -44,7 +44,8 @@ thing hill:
   with somebody and are written over, so a long walk takes no more memory than a short one.
 - **Steep ground is rock.** From some 30 degrees it sticks out of the slope by itself, as [`thrive`](../thrive) has it, and more of it the steeper it is
   pulled. It is there to stand on, and gone when the slope is made gentle or built on.
-- **What is built moves when the ground under it is seen to**, a few pictures after the hand. What leaves the ground as it is, as a window, is seen at once.
+- **What a hand moves is seen in every picture.** A house or a wall stands at the hand at once, and the ground under it is made again when
+  the hand rests. A hill, a river and a road are seen when their ground is made, a few pictures after the hand.
 - **Only what is near a change is made again**, both of the land and of what stands on it.
 
 ## Watch out for

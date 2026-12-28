@@ -4,7 +4,7 @@
 #   MasonLine  MasonLaid  mason_box  built_box  order_masonry  lay_masonry
 #   MasonDrawn  new_mason_drawn  masonry_drawn  masonry_lines  masonry_ground  show_masonry_as, for what draws the game
 #   MasonStands  new_mason_stands  stand_masonry  masonry_parts, for a game that has to know what stands there
-#   mason_tool  masonry_told, the pens in words
+#   mason_tool  masonry_told, the pens in words  hear_masonry
 #
 #   thing wall:
 #       at = (4, 0, 2)
@@ -14,20 +14,23 @@
 
 use bridge
 use config (write_value)
-use craft (Looker, is_crafting, looker)
+use craft (Looker, is_crafting, looker, way_through)
 use editor (Tool, ToolSide, Worked, new_desk, tool)
-use handwork (Hand, Work, doubled, dressed, hand_lines, hand_signs, hand_turn, new_hand, offered_line, varied, without, work_with)
+use handwork (Hand, Work, doubled, dressed, hand_lines, hand_signs, hand_turn, line_met, link_chalk, new_hand, offered_line, varied, without, work_with)
 use inspect (Sights, chalk_in_picture, ground_met, signs_in_picture)
 use iter
 use log (log_warn)
 use math
 use miniature (Miniature, Miniatures, can_draw_miniatures, miniature, new_miniatures, pen_miniature)
 use render (Copies, Copy, Material, Model, copies, model)
-use rules (Built, Fitting, Line, Pen, PenWay, Rule, Site, corners_of, drawn, form_mesh, look_of, pen, rebuild)
+use rules (Beside, Built, Fitting, Line, Pen, PenWay, Rule, Site, corners_of, drawn, form_mesh, look_of, pen, rebuild, rebuild_held, rebuild_some)
 use scaffold (Scaffold, build_up, follow_scaffold, going, is_at_rest, new_scaffold, resting)
 use scene
 use shape (Mesh)
+use signs (Chalk)
+use sound (Speakers, listen_from, new_speakers)
 use text
+use tinker (Tinker, hear_craft, hear_tinker, new_tinker, tap, taps)
 use toolbelt (ToolKind, ToolSign, Toolbelt, belt_shown, belt_turn, building_sign, has_sign, new_toolbelt)
 use ui
 use window (Event, Screen)
@@ -38,7 +41,9 @@ use window (Event, Screen)
 # `along` which lines go along when one is moved, `handles` what else of one can be pulled, as the ridge of a roof, and `parts` and `looks` what can be given another look.
 # `shows` is what the picture of a pen is of, for one that the rules build nothing of, as a hill, and `frames` a sign of what a line would become,
 # as the beams of a house, while the hand has only come to the place.
-public type Masonry: pens: list of Pen, rules: function(Site) -> list of Rule, ground: function(Vec3) -> f32, stands: function(list of Line) -> list of Line, puts: function(text, text) -> maybe Fitting, along: function(list of Line, number) -> list of number, handles: function(list of Line, number) -> list of Handle, parts: function(text) -> list of text, looks: function(text) -> list of text, shows: function(Pen) -> list of Miniature, frames: function(Line) -> list of rules.Part
+# `beside` is where things stand that belong to what the hand is over at a place, as the goods by a door: the middle of each group and how wide it is.
+# `sounds` is what the pieces of a kind of line sound as, by the names in `tinker`.
+public type Masonry: pens: list of Pen, rules: function(Site) -> list of Rule, ground: function(Vec3) -> f32, stands: function(list of Line) -> list of Line, puts: function(text, text) -> maybe Fitting, along: function(list of Line, number) -> list of number, handles: function(list of Line, number) -> list of Handle, parts: function(text) -> list of text, looks: function(text) -> list of text, shows: function(Pen) -> list of Miniature, frames: function(Line) -> list of rules.Part, beside: function(Built, Vec3) -> list of Beside, sounds: function(text) -> text
 
 # On flat ground, where nothing stands on anything else: change what is another.
 # no example: holds functions - proven by test_a_wall_is_drawn_and_is_a_thing_of_the_scene
@@ -47,7 +52,7 @@ public define plain_masonry(pens: list of Pen, rules: function(Site) -> list of 
         pens: pens, rules: rules, ground: (_p: Vec3) -> f32: 0, stands: (lines: list of Line) -> list of Line: lines,
         puts: (_on: text, kind: text) -> maybe Fitting: some(Fitting{kind: kind, at: vec3(0, 0, 0), wide: 0, sized: none}),
         along: (_lines: list of Line, _id: number) -> list of number: [], handles: (_lines: list of Line, _id: number) -> list of Handle: [], parts: (_kind: text) -> list of text: [], looks: (_part: text) -> list of text: [],
-        shows: (_p: Pen) -> list of Miniature: [], frames: (_line: Line) -> list of rules.Part: []
+        shows: (_p: Pen) -> list of Miniature: [], frames: (_line: Line) -> list of rules.Part: [], beside: (_b: Built, _at: Vec3) -> list of Beside: [], sounds: (_kind: text) -> text: "stone"
     }
 
 # Say it once, before `start_game`. Then things may have a `line`, and the editor has the tool Build.
@@ -218,10 +223,10 @@ type BuiltBox: low: Vec3, top: Vec3
 
 # What the scene has, what a hand is making of it just now, and what was built. A thing keeps its number for as long as the game runs.
 # `held_for` is how many pictures more the hand's is what is seen, for one who has let go tells nobody.
-type MasonNow: laid: list of MasonLaid, numbers: table of number, next: number, lines: list of Line, held: list of Line, held_for: number, built: list of Built, made_of: list of Line, stamp: number, boxes: table of BuiltBox
+type MasonNow: laid: list of MasonLaid, numbers: table of number, next: number, lines: list of Line, held: list of Line, held_for: number, built: list of Built, made_of: list of Line, stamp: number, owes: truth, boxes: table of BuiltBox
 
 define mason_now() -> MasonNow:
-    if not slot_has("mason:now"): return MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, boxes: {}}
+    if not slot_has("mason:now"): return MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, owes: false, boxes: {}}
     now: MasonNow = slot_get("mason:now")
     now
 
@@ -308,11 +313,15 @@ define mason_built() -> number:
     if now.held_for > 0:
         now.held_for -= 1
         slot_set("mason:now", now)
-    if lines is now.made_of and now.stamp > 0: return now.stamp
+    if lines is now.made_of and now.stamp > 0 and not now.owes: return now.stamp
+    is_pulled = now.owes or now.held_for > 0 and length(now.built) > 0
     kit = masonry_for(lines)
     ground = kit.ground
     rules_for = kit.rules
-    _ = rebuild(edit now.built, kit.stands(lines), ground, rules_for)
+    # While the hand goes on, what stands near is another again in each picture, and a third of them is enough for it.
+    beside = if lines is now.made_of or now.stamp % 3 is 0 then 1 else 0
+    now.owes = is_pulled and rebuild_held(edit now.built, kit.stands(lines), ground, rules_for, beside, now.stamp // 3) > 0
+    if not is_pulled: _ = rebuild(edit now.built, kit.stands(lines), ground, rules_for)
     now.made_of = lines
     now.stamp += 1
     now.boxes = {}
@@ -346,6 +355,7 @@ public define masonry_drawn(edit d: MasonDrawn):
     d.at = now
     beams = frame_now()
     if stamp is d.stamp and is_at_rest(d.scaffold) and d.laid is d.scaffold.stamp:
+        follow_scaffold(edit d.scaffold, dt)
         d.rows = with_beams(d, beams)
         return
     if stamp is not d.stamp: build_up(edit d.scaffold, mason_now().built)
@@ -388,6 +398,63 @@ define frame_now() -> list of Copy:
 
 define as_copies(all: list of rules.Shown) -> list of Copy: loop p in all: collect Copy{at: p.at, turned: p.turned, size: p.size, paint: p.paint}
 
+# --- What is heard ---
+
+# `built` is what stood there the last time, and `stamp` which it was.
+type MasonEars: tinker: Tinker, belt: maybe Toolbelt, built: list of Built, stamp: number
+
+define mason_ears() -> MasonEars:
+    if not slot_has("mason:ears"): return MasonEars{tinker: new_tinker(), belt: none, built: mason_now().built, stamp: mason_now().stamp}
+    ears: MasonEars = slot_get("mason:ears")
+    ears
+
+# What the hand does with the pens, and each piece that is laid or taken away, is heard from where one looks. Call it once a picture, before `speak`.
+# no example: needs speakers - proven by test_what_is_built_is_heard
+public define hear_masonry(edit s: Speakers, told: Sights, seconds: f32):
+    if not has_masonry(): return
+    edit ears = mason_ears()
+    h = mason_hand()
+    now = mason_now()
+    kit = masonry_now()
+    listen_from(edit s, told.from, norm(cross(sub(told.at, told.from), vec3(0, 1, 0))))
+    hear_craft(edit ears.tinker, h.hand.craft, if h.hand.pen >= 0 and h.hand.pen < length(kit.pens) then stroke_heard(kit.pens[h.hand.pen]) else "pull")
+    hear_belt(edit ears.tinker, ears.belt, h.belt)
+    ears.belt = h.belt
+    if now.stamp is not ears.stamp:
+        hear_pieces(edit ears.tinker, ears.built, now.built, kit.sounds)
+        ears.built = now.built
+        ears.stamp = now.stamp
+    hear_tinker(edit ears.tinker, edit s, seconds)
+    slot_set("mason:ears", ears)
+
+define stroke_heard(p: Pen) -> text:
+    if p.way is PenWay.heaves or p.way is PenWay.strokes then "land" else if has(["river", "lake"], p.line.kind) then "flow" else if p.line.kind is "wood" then "leafing" else if p.way is PenWay.bites then "brush" else "pull"
+
+define hear_belt(edit t: Tinker, before: maybe Toolbelt, now: maybe Toolbelt):
+    choose now:
+        some(b) then:
+            choose before:
+                some(was) then:
+                    if b.now is not was.now: tap(edit t, "chosen")
+                    else if is_some(b.at) and (not is_some(was.at) or b.kind is not was.kind or b.over is not was.over): tap(edit t, "over")
+                none then _ = 0
+        none then _ = 0
+
+# So many pieces are told of at the most, and fewer than this that are another make no noise.
+most_heard = 60
+least_heard = 4
+
+# A whole other place makes no noise.
+define hear_pieces(edit t: Tinker, before: list of Built, now: list of Built, sound_of: function(text) -> text):
+    if length(before) is 0: return
+    edit was: table of number = {}
+    loop b in before: was["{b.line.id}"] = length(b.all.parts)
+    loop b in now where length(b.line.points) > 0 and not b.plain:
+        more = length(b.all.parts) - get_or(was, "{b.line.id}", 0)
+        if abs(more) >= least_heard: taps(edit t, sound_of(b.line.kind), middle_under(b.line), min(most_heard, abs(more)), 0.4, back: more < 0)
+    loop b in before where length(b.line.points) > 0 and not any(now, (o: Built) -> truth: o.line.id is b.line.id):
+        taps(edit t, sound_of(b.line.kind), middle_under(b.line), min(most_heard, length(b.all.parts)), 0.4, back: true)
+
 # --- The pictures of the pens ---
 
 type PenPicture: name: text, picture: maybe Given
@@ -425,8 +492,9 @@ public define new_mason_stands() -> MasonStands:
     MasonStands{built: [], numbers: {}}
 
 # Builds what is new or changed, also what only has something new beside it, and answers with the paths of those and of what is gone.
+# With `at_most` it builds no more than so many: call it again until it has nothing to tell, so that no step of a game waits for all.
 # no example: changes what it is given - proven by test_only_what_is_another_is_told
-public define stand_masonry(edit s: MasonStands, told: list of MasonLaid) -> list of text:
+public define stand_masonry(edit s: MasonStands, told: list of MasonLaid, at_most: number = 0) -> list of text:
     if not has_masonry(): return []
     plain = plain_kit()
     laid = in_file_order(told)
@@ -449,7 +517,7 @@ public define stand_masonry(edit s: MasonStands, told: list of MasonLaid) -> lis
     before = s.built
     ground = kit.ground
     rules_for = kit.rules
-    _ = rebuild(edit s.built, kit.stands(lines), ground, rules_for)
+    _ = rebuild_some(edit s.built, kit.stands(lines), ground, rules_for, if at_most > 0 then at_most else 2 * length(lines))
     loop b in s.built:
         if not any(before, (o: Built) -> truth: o.line is b.line and o.near is b.near): out = append(out, paths[place_with(lines, b.line.id)])
     out
@@ -681,10 +749,24 @@ define built_by given game, parts (before: Worked<game, parts>, all: Screen) -> 
         if path is not "": it.chosen = path
     m.chosen = it.chosen
     signs_in_picture(edit it, hand_signs(hand, s, look, around), vec2(w.desk.room.x, w.desk.room.y))
-    chalk_in_picture(edit it, hand_lines(hand, s, look, around), vec2(w.desk.room.x, w.desk.room.y))
+    chalk_in_picture(edit it, hand_lines(hand, s, look, around) + what_belongs(hand, s, look, around), vec2(w.desk.room.x, w.desk.room.y))
     w.desk.inside = it
     slot_set("mason:hand", m)
     w
+
+# The signs on the ground by what belongs to the place that the hand is over, but for while it draws.
+define what_belongs(hand: Hand, s: Screen, look: Looker, around: handwork.Around) -> list of Chalk:
+    kit = masonry_now()
+    beside = kit.beside
+    at = vec2(s.mouse_x, s.mouse_y)
+    edit out: list of Chalk = []
+    if is_crafting(hand.craft): return out
+    choose line_met(mason_now().built, look.from, way_through(look, at)):
+        some(met) then:
+            loop b in mason_now().built where b.line.id is met.id:
+                loop g in beside(b, met.at): out = out + link_chalk(g, look, around.ground, at, max(0.25, s.scale))
+        none then _ = 0
+    out
 
 # The path of a line that may have been written just now, before the scene has it.
 define path_after(id: number) -> text:
@@ -784,7 +866,7 @@ define mason_test_met(edit w: Worked<MasonTestGame, MasonTestHas>):
 define mason_test_begun() -> Worked<MasonTestGame, MasonTestHas>:
     build_with(mason_test_kit())
     slot_set("mason:seen", seen_as([]))
-    slot_set("mason:now", MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, boxes: {}})
+    slot_set("mason:now", MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, owes: false, boxes: {}})
     slot_set("mason:hand", MasonHand{hand: new_hand(work_with([]), around_now(mason_test_kit())), chosen: "", part_seen: "", belt: none, before: [], before_of: []})
     edit live: Bridge<MasonTestGame, MasonTestHas> = open_bridge("", 0)
     if live.is_on: give_text(edit live, "thing sun:\n    at = (0, 9, 0)\n")
@@ -984,4 +1066,51 @@ define test_only_what_is_another_is_told():
     require length(stand_masonry(edit s, [laid("a", 0), laid("b", 100)])) is 0
     # Far from the other it says nothing of that.
     require stand_masonry(edit s, [laid("a", 0), laid("b", 140)]) is ["b"]
+    # A little at a time, and in the end nothing is left to tell.
+    edit few = new_mason_stands()
+    pair = [laid("a", 0), laid("b", 100)]
+    require length(stand_masonry(edit few, pair, 1)) is 2 and length(masonry_parts(few, "a")) is 1 and length(masonry_parts(few, "b")) is 0
+    require stand_masonry(edit few, pair, 1) is ["b"] and length(masonry_parts(few, "b")) is 1 and length(stand_masonry(edit few, pair, 1)) is 0
     require stand_masonry(edit s, [laid("b", 140)]) is ["a"] and length(masonry_parts(s, "a")) is 0
+
+define test_what_is_built_is_heard():
+    edit w = mason_test_begun()
+    if not w.live.is_on: return
+    edit s = new_speakers()
+    hear_masonry(edit s, w.desk.told, 0.02)
+    require length(s.voices) is 0
+    mason_test_press(edit w, take_pen(0))
+    mason_test_hand(edit w, "mouse_down", 50, 100)
+    hear_masonry(edit s, w.desk.told, 0.02)
+    require length(s.voices) > 0
+    # A wall that goes up is a row of knocks, and one that is taken down too.
+    parts = (_site: Site) -> list of Rule: [Rule{kind: "wall", makes: (p: rules.Part) -> list of rules.Part: loop i in 0 until 20: collect rules.shown(rules.Part{..p, kind: "stone", at: vec3(i, 1, 0)}, rules.Form.block, vec3(1, 1, 1))}]
+    other = rules.build([drawn(1, "wall", [vec3(0, 0, 0), vec3(9, 0, 0)])], (_p: Vec3) -> f32: 0, parts)
+    wall = rules.build([drawn(1, "wall", [vec3(0, 0, 0), vec3(9, 0, 0)]), drawn(2, "wall", [vec3(0, 0, 5), vec3(9, 0, 5)])], (_p: Vec3) -> f32: 0, parts)
+    edit t = new_tinker()
+    hear_pieces(edit t, other, other, (_kind: text) -> text: "stone")
+    require length(t.waits) is 0
+    hear_pieces(edit t, other, wall, (_kind: text) -> text: "stone")
+    up = length(t.waits)
+    require up > 2 and t.waits[0].along < t.waits[up - 1].along
+    hear_pieces(edit t, wall, other, (_kind: text) -> text: "stone")
+    require length(t.waits) is up * 2 and t.waits[up].along > t.waits[up * 2 - 1].along
+
+define test_what_belongs_to_a_place_has_a_ring():
+    edit w = mason_test_begun()
+    if not w.live.is_on: return
+    mason_test_press(edit w, take_pen(0))
+    mason_test_hand(edit w, "mouse_down", 50, 100)
+    loop x in [100, 150]: mason_test_hand(edit w, "mouse_move", x, 100)
+    mason_test_hand(edit w, "mouse_up", 150, 100)
+    mason_test_met(edit w)
+    mason_test_press(edit w, pull_only)
+    alone = length(w.desk.inside.chalk)
+    build_with(Masonry{..mason_test_kit(), beside: (_b: Built, at: Vec3) -> list of Beside: [Beside{at: add(at, vec3(0, 0, 3)), wide: 0.6}]})
+    _ = mason_built()
+    # One ring and two links, while the hand is over the wall.
+    mason_test_hand(edit w, "mouse_move", 100, 100)
+    require length(keep(w.desk.inside.chalk, (c): starts_with(c.about, "belongs"))) is 3 and alone < 3
+    w.desk.inside.chalk = []
+    mason_test_hand(edit w, "mouse_move", 100, 10)
+    require length(keep(w.desk.inside.chalk, (c): starts_with(c.about, "belongs"))) is 0
