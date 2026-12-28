@@ -17,5 +17,6 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ;; *) ulimit -s unlimited 2>/dev/nul
 how="${1:-}"
 [ -z "${REACHED+set}" ] || how=quick
 bash tools/learn.sh base || exit 1
-[ "$how" = quick ] || bash tools/learn.sh compiler || exit 1
+# With the compiler touched it is at least built for a page: a function the runtime lacks there shows in the link.
+[ "$how" = quick ] && [ -z "${COMPILER:-}" ] || bash tools/learn.sh compiler || exit 1
 node tools/learn_test.mjs $how
