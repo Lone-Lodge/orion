@@ -1,0 +1,275 @@
+# scaffold - what rules have built goes up before one's eyes, piece by piece, and is taken down the same way.
+#
+#   Scaffold  new_scaffold
+#   build_up       what stands now is another
+#   follow_scaffold  is_at_rest   for each picture
+#   resting  going                the pieces to draw: those that stand, and those on their way
+#
+#   edit s = new_scaffold()
+#   build_up(edit s, built)              # each time that something is built again
+#   follow_scaffold(edit s, dt)
+#   loop f in forms: draw(resting(s, f) + going(s, f))
+#
+# A piece that stood nearly where a new one stands is the same piece, so a wall that is pulled does not fall and rise
+# again. See README.md.
+
+use math
+use rules
+
+# When each piece of a line began to go up, or `stands` for one that is there. An empty list is a line where all stand.
+type Begun: id: number, at: list of f32
+
+# A piece on its way down, since `from`.
+type Leaving: form: Form, piece: Shown, from: f32
+
+# `stamp` is another number each time that what `resting` answers is another.
+public type Scaffold: stamp: number, built: list of Built, begun: list of Begun, leaving: list of Leaving, time: f32, is_first: truth
+
+stands = -1000
+
+# How long one piece takes, in seconds, up and down, and the most that all of them wait for each other.
+one_up = 0.2
+one_down = 0.14
+all_along = 0.45
+all_high = 0.38
+
+# With more new pieces than this at once it is another place that is shown, and all of it stands there.
+too_many = 12000
+
+public define new_scaffold() -> Scaffold:
+    example is_at_rest(new_scaffold())
+    Scaffold{stamp: 0, built: [], begun: [], leaving: [], time: 0, is_first: true}
+
+# `built` stands there from now on. What was not there before goes up, from the ground and from where its line begins, and
+# what is no more goes the other way. The first that is told stands there at once.
+# no example: changes what it is given - proven by test_a_house_goes_up_from_the_ground
+public define build_up(edit s: Scaffold, built: list of Built):
+    edit begun: list of Begun = []
+    edit leaving = s.leaving
+    edit places: table of number = {}
+    loop i, b in s.built: places["{b.line.id}"] = i
+    edit is_kept = loop _b in s.built: collect false
+    edit count = 0
+    loop b in built:
+        was = get_or(places, "{b.line.id}", -1)
+        if was >= 0: is_kept[was] = true
+        if s.is_first or b.plain or was >= 0 and s.built[was].plain: begun = append(begun, Begun{id: b.line.id, at: []})
+        else if was >= 0 and s.built[was].all.parts is b.all.parts: begun = append(begun, s.begun[was])
+        else:
+            old = if was < 0 then [] else s.built[was].all.parts
+            seen = if was < 0 then [] else s.built[was].all.done
+            their = if was < 0 then [] else s.begun[was].at
+            now = met_with(b.all.parts, b.all.done, old, seen)
+            fresh = loop i, m in now where m < 0 and not b.all.done[i]: collect i
+            count += length(fresh)
+            waits = waits_of(b.line, b.all.parts, fresh)
+            edit at: list of f32 = loop m in now: collect if m >= 0 and m < length(their) and s.time - their[m] < one_up then their[m] else stands as f32
+            loop k, i in fresh: at[i] = s.time + waits[k]
+            begun = append(begun, Begun{id: b.line.id, at: at})
+            if was >= 0: leaving = leaving + gone_from(s, s.built[was], met_with(old, seen, b.all.parts, b.all.done))
+    if not s.is_first:
+        loop i, b in s.built where not is_kept[i] and not b.plain: leaving = leaving + gone_from(s, b, loop _p in b.all.parts: collect -1)
+    s.built = built
+    s.begun = if count > too_many then (loop b in built: collect Begun{id: b.line.id, at: []}) else begun
+    s.leaving = if length(leaving) > too_many then [] else leaving
+    s.is_first = false
+    s.stamp += 1
+
+# Those that have nothing in `met` go away, the highest and the last first.
+define gone_from(s: Scaffold, b: Built, met: list of number) -> list of Leaving:
+    gone = loop i, m in met where m < 0 and not b.all.done[i]: collect i
+    waits = waits_of(b.line, b.all.parts, gone)
+    edit most: f32 = 0
+    loop w in waits: most = max(most, w)
+    loop k, i in gone: collect Leaving{form: b.all.parts[i].form, piece: seen_as(b.all.parts[i]), from: s.time + (most - waits[k]) * 0.6}
+
+define seen_as(p: Part) -> Shown: Shown{at: p.at, turned: p.turned, size: p.size, paint: p.paint}
+
+# How long each of the pieces `which` waits before it goes up. A wall that was drawn begins where the hand began, and what is
+# higher waits for what it stands on.
+define waits_of(line: Line, parts: list of Part, which: list of number) -> list of f32:
+    if length(which) is 0: return []
+    drawn_out = not line.stiff and length(line.points) > 1 and distance(line.points[0], line.points[length(line.points) - 1]) > 0.01
+    ways = loop i in which: collect if drawn_out then way_along(line.points, parts[i].at) else 0
+    edit low = parts[which[0]].at.y
+    edit top = low
+    edit first = ways[0]
+    edit last = first
+    loop k, i in which:
+        low = min(low, parts[i].at.y)
+        top = max(top, parts[i].at.y)
+        first = min(first, ways[k])
+        last = max(last, ways[k])
+    up = min(all_high as f32, (top - low) * 0.06)
+    along = min(all_along as f32, (last - first) * 0.03)
+    loop k, i in which: collect (parts[i].at.y - low) / max(0.01, top - low) * up + (ways[k] - first) / max(0.01, last - first) * along + dice(parts[i], 77) * 0.05
+
+# How many metres along the line the place on it is that is nearest to `p`, seen from above.
+define way_along(points: list of Vec3, p: Vec3) -> f32:
+    edit best: f32 = 0
+    edit least: f32 = 1000000
+    edit gone: f32 = 0
+    loop i in 1 until length(points):
+        a = points[i - 1]
+        x = points[i].x - a.x
+        z = points[i].z - a.z
+        long = sqrt(x * x + z * z)
+        if long > 0.001:
+            t = clamp(((p.x - a.x) * x + (p.z - a.z) * z) / (long * long), 0, 1)
+            u = p.x - a.x - x * t
+            v = p.z - a.z - z * t
+            if u * u + v * v < least:
+                least = u * u + v * v
+                best = gone + long * t
+        gone += long
+    best
+
+# --- Which piece is which ---
+
+cells = 4096
+
+define cell_of(x: number, y: number, z: number) -> number: (wrapped(x * 73856093) ^ wrapped(y * 19349663) ^ wrapped(z * 83492791)) & (cells - 1)
+
+define cell_at(v: f32) -> number: to_whole(floor(v))
+
+# For each of `parts` the place in `others` of one of the same form that stands nearly there, or -1.
+define met_with(parts: list of Part, done: list of truth, others: list of Part, gone: list of truth) -> list of number:
+    if length(others) is 0: return loop _p in parts: collect -1
+    # Those in the same cubic metre hang together: `first` has one of them, and `next` the one after each.
+    edit first = loop _i in 0 until cells: collect -1
+    edit next = loop _o in others: collect -1
+    loop i, o in others where not gone[i]:
+        c = cell_of(cell_at(o.at.x), cell_at(o.at.y), cell_at(o.at.z))
+        next[i] = first[c]
+        first[c] = i
+    loop i, p in parts: collect if done[i] then -1 else nearest(p, others, first, next)
+
+define nearest(p: Part, others: list of Part, first: list of number, next: list of number) -> number:
+    # The one in the middle of its three sizes says how far a piece may go and still be the same.
+    s = p.size
+    middle = max(min(s.x, s.y), min(max(s.x, s.y), s.z))
+    reach = min(0.12 + middle * 0.5, 0.9)
+    edit best = -1
+    edit least = reach * reach
+    loop x in cell_at(p.at.x - reach) to cell_at(p.at.x + reach):
+        loop y in cell_at(p.at.y - reach) to cell_at(p.at.y + reach):
+            loop z in cell_at(p.at.z - reach) to cell_at(p.at.z + reach):
+                edit i = first[cell_of(x, y, z)]
+                loop:
+                    if i < 0: break
+                    o = others[i]
+                    if o.form is p.form:
+                        a = o.at.x - p.at.x
+                        b = o.at.y - p.at.y
+                        c = o.at.z - p.at.z
+                        off = a * a + b * b + c * c
+                        if off < least:
+                            least = off
+                            best = i
+                    i = next[i]
+    best
+
+# --- For each picture ---
+
+# `dt` seconds later.
+# no example: changes what it is given - proven by test_a_house_goes_up_from_the_ground
+public define follow_scaffold(edit s: Scaffold, dt: f32):
+    if is_at_rest(s): return
+    s.time += dt
+    s.leaving = keep(s.leaving, (l: Leaving) -> truth: s.time - l.from < one_down)
+    loop i, b in s.begun where length(b.at) > 0:
+        if not any(b.at, (from: f32) -> truth: s.time - from < one_up):
+            s.begun[i] = Begun{id: b.id, at: []}
+            s.stamp += 1
+    # A long time is kept in few numbers, and nothing waits for it here.
+    if is_at_rest(s): s.time = 0
+
+# Whether all stands, and nothing goes up or down.
+public define is_at_rest(s: Scaffold) -> truth:
+    example is_at_rest(new_scaffold())
+    length(s.leaving) is 0 and not any(s.begun, (b: Begun) -> truth: length(b.at) > 0)
+
+# The pieces of a form that stood there before, or on a line that is finished.
+# no example: takes something built - proven by test_a_house_goes_up_from_the_ground
+public define resting(s: Scaffold, form: Form) -> list of Shown:
+    edit out: list of Shown = []
+    loop n, b in s.built:
+        at = s.begun[n].at
+        loop i, p in b.all.parts where p.form is form and not b.all.done[i]:
+            if i >= length(at) or at[i] is stands: out = append(out, seen_as(p))
+    out
+
+# The other pieces of a form that are seen now: each comes from a little above, askew, and settles.
+# no example: takes something built - proven by test_a_house_goes_up_from_the_ground
+public define going(s: Scaffold, form: Form) -> list of Shown:
+    edit out: list of Shown = []
+    loop n, b in s.built where length(s.begun[n].at) > 0:
+        at = s.begun[n].at
+        loop i, p in b.all.parts where p.form is form and not b.all.done[i] and at[i] is not stands and s.time > at[i]:
+            out = append(out, on_its_way(seen_as(p), min(1, (s.time - at[i]) / one_up), dice(p, 78) - 0.5))
+    loop l in s.leaving where l.form is form: out = append(out, on_its_way(l.piece, clamp(1 - (s.time - l.from) / one_down, 0, 1), 0.4))
+    out
+
+# A piece `t` of the way, from 0 to 1, that leans one way or the other by `lean`.
+define on_its_way(p: Shown, t: f32, lean: f32) -> Shown:
+    left = (1 - t) * (1 - t) * (1 - t)
+    # It is as large as it will be long before it lies still.
+    large = 1 - pow(1 - t, 5)
+    tilt = quat_times(quat_about(vec3(0, 0, 1), left * lean * 1.4), quat_about(vec3(1, 0, 0), left * lean * 0.9))
+    Shown{..p, at: vec3(p.at.x, p.at.y + left * 0.45, p.at.z), turned: quat_times(p.turned, tilt), size: scale(p.size, max(0.02, large))}
+
+# ----- Tests (`orbit test` runs these) -----
+
+define flat_ground(_p: Vec3) -> f32: 0
+
+define brick_rules(_site: Site) -> list of Rule:
+    [Rule{kind: "wall", makes: (p: Part) -> list of Part: floors(p, "row", 0.5)}, Rule{kind: "row", makes: (p: Part) -> list of Part: loop b in bays(p, "brick", 1): collect shown(b, Form.block, vec3(1, 1, 1))}]
+
+define wall_to(x: f32, high: f32) -> list of Line: [drawn(1, "wall", [vec3(0, 0, 0), vec3(x, 0, 0)], high, 0.4)]
+
+define built_wall(x: f32, high: f32) -> list of Built: build(wall_to(x, high), flat_ground, brick_rules)
+
+define count_now(s: Scaffold) -> (number, number): (length(resting(s, Form.block)), length(going(s, Form.block)))
+
+define test_a_house_goes_up_from_the_ground():
+    edit s = new_scaffold()
+    build_up(edit s, [])
+    build_up(edit s, built_wall(8, 4))
+    all = length(pieces(s.built, Form.block))
+    require all > 40 and not is_at_rest(s) and length(resting(s, Form.block)) is 0
+    follow_scaffold(edit s, 0.12)
+    some_of = going(s, Form.block)
+    require length(some_of) > 0 and length(some_of) < all
+    # What is low and near the beginning is there before the rest.
+    edit low: f32 = 0
+    loop p in some_of: low += p.at.y / length(some_of)
+    require low < 2.4
+    loop _i in 0 until 60: follow_scaffold(edit s, 0.02)
+    require is_at_rest(s) and length(resting(s, Form.block)) is all and going(s, Form.block) is []
+
+define test_what_stood_there_stands_still():
+    edit s = new_scaffold()
+    build_up(edit s, built_wall(8, 4))
+    require is_at_rest(s)
+    before = length(resting(s, Form.block))
+    # A little longer: the same stones a little farther on.
+    build_up(edit s, built_wall(8.2, 4))
+    follow_scaffold(edit s, 0.05)
+    require length(resting(s, Form.block)) is before
+    # Higher: what is new is on top, and nothing below it moves.
+    build_up(edit s, built_wall(8.2, 5))
+    follow_scaffold(edit s, 0.1)
+    still, comes = count_now(s)
+    require still is before and comes > 0
+    loop p in going(s, Form.block): require p.at.y > 3.9
+
+define test_it_is_taken_down_from_the_top():
+    edit s = new_scaffold()
+    build_up(edit s, built_wall(8, 4))
+    build_up(edit s, [])
+    follow_scaffold(edit s, 0.02)
+    require resting(s, Form.block) is [] and length(going(s, Form.block)) > 40
+    follow_scaffold(edit s, 0.15)
+    loop p in going(s, Form.block): require p.at.y < 4.6
+    loop _i in 0 until 20: follow_scaffold(edit s, 0.05)
+    require is_at_rest(s) and going(s, Form.block) is []
