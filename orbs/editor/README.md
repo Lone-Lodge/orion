@@ -9,7 +9,8 @@ The menu of such a game has it too, as **Editor**; a menu of your own calls `sho
 
 **With fingers**: a tool in the hand has one finger, and two that are drawn over the picture turn the view. Spread them to go
 ahead, bring them together to go back. On a telephone all the tools share one sheet, below, or to the right when it lies down;
-the button in the header folds it away, and what is in the hand stays there.
+its name at the top lists the others, and
+the button in the header folds it away. What is in the hand stays there.
 
 - **Scene**: the things as a constellation. Press one there or in the picture. Its arrows move it, its rings turn it, and the
   squares past the arrows make it larger, the white one all ways at once. A turn stays a moment at each eighth.
