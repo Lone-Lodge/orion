@@ -1,7 +1,7 @@
 # climate - the weather of `weather` and the year of `seasons` over a country of `vista`, and over what is
 # built in it with `rules`, also while somebody builds.
 #
-#   to count    land_in  land_follows  roofs_over
+#   to count    land_in  land_follows  roofs_over  GroundRead  read_ground  lay_ground
 #   to see      climate_style  country_in  waters_in
 #
 #   edit land = land_in(terrain, 128, 1.5)
@@ -35,14 +35,36 @@ public define land_in(t: Terrain, across: number, step: f32) -> Land:
 # The terrain is another between two places. The snow and the water that lie there stay.
 # no example: changes what it is given - proven by test_a_road_is_bare_and_a_roof_is_dry
 public define land_follows(edit land: Land, t: Terrain, low: Vec3, top: Vec3):
-    reshape_land(edit land, low, top, (p: Vec3) -> f32: high_at(t, p))
+    lay_ground(edit land, read_ground(t, land.across, land.step, low, top))
+
+# The same in two halves. To read the ground takes nearly all the time and needs nothing of what the weather has done, so
+# another core can do it while a hand draws (orbs/aside), and to lay it takes next to none.
+public type GroundRead: left: number, first: number, wide: number, all: list of Ground
+
+# What a `Land` of `across` places, `step` metres apart, has to know of the terrain between two places.
+public define read_ground(t: Terrain, across: number, step: f32, low: Vec3, top: Vec3) -> GroundRead:
+    example length(read_ground(new_terrain(3), 9, 2, vec3(-1, 0, -1), vec3(1, 0, 1)).all) is 9
+    half = (across - 1) * step * 0.5
+    # One more on each side, whichever way a place between two is counted.
+    place = (x: f32, more: number) -> number: to_whole(clamp(floor((x + half) / step) + more, 0, across - 1))
+    left = place(low.x, 0)
+    first = place(low.z, 0)
+    wide = place(top.x, 1) - left + 1
+    all = loop n in 0 until wide * (place(top.z, 1) - first + 1): collect ground_at(t, vec3((left + n % wide) * step - half, 0, (first + n // wide) * step - half))
+    GroundRead{left: left, first: first, wide: wide, all: all}
+
+# no example: changes what it is given - proven by test_a_road_is_bare_and_a_roof_is_dry
+public define lay_ground(edit land: Land, read: GroundRead):
     half = (land.across - 1) * land.step * 0.5
-    place = (x: f32) -> number: to_whole(clamp((x + half) / land.step, 0, land.across - 1))
-    loop k in place(low.z) to place(top.z):
-        loop i in place(low.x) to place(top.x):
-            g = ground_at(t, vec3(i * land.step - half, 0, k * land.step - half))
-            here = k * land.across + i
-            land.patches[here] = grown_by(land.patches[here], g.high, g.water, g.bare)
+    rows = length(read.all) // read.wide
+    corner = (i: number, k: number) -> Vec3: vec3((read.left + i) * land.step - half, 0, (read.first + k) * land.step - half)
+    reshape_land(edit land, corner(0, 0), corner(read.wide - 1, rows - 1), (p: Vec3) -> f32: read.all[read_at(read, rows, (p.x + half) / land.step, (p.z + half) / land.step)].high)
+    loop n, g in read.all:
+        here = (read.first + n // read.wide) * land.across + read.left + n % read.wide
+        land.patches[here] = grown_by(land.patches[here], g.high, g.water, g.bare)
+
+define read_at(read: GroundRead, rows: number, x: f32, z: f32) -> number:
+    clamp(to_whole(floor(z + 0.5)) - read.first, 0, rows - 1) * read.wide + clamp(to_whole(floor(x + 0.5)) - read.left, 0, read.wide - 1)
 
 # Under water nothing dries, and nothing grows there or where a road goes.
 define grown_by(p: Patch, high: f32, water: f32, bare: f32) -> Patch:
@@ -138,6 +160,12 @@ define test_a_road_is_bare_and_a_roof_is_dry():
     require land.patches[middle].most > 0.9
     land.patches[middle].snow = 0.1
     land_follows(edit land, road, vec3(-14, 0, -4), vec3(14, 0, 4))
+    loop n in 0 until 33 * 33:
+        x = n % 33 - 16
+        z = n // 33 - 16
+        # Between the two it is the new, and well outside them as it was.
+        if abs(x) <= 14 and abs(z) <= 4: require land.heights[n] is high_at(road, vec3(x, 0, z))
+        if abs(x) > 15 or abs(z) > 5: require land.heights[n] is high_at(t, vec3(x, 0, z))
     require land.patches[middle].most < 0.5 and land.patches[middle].snow > 0.05 and land.patches[4 * 33 + 16].most > 0.9
     roofs_over(edit land, build([drawn(2, "roof", way, 3, 4)], ground_of(road), roof_rules))
     require land.patches[middle].cover is 1 and land.patches[4 * 33 + 16].cover is 0
