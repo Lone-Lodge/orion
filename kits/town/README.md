@@ -102,7 +102,7 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 
 | | |
 |---|---|
-| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_lit` `town_frame` `town_foot` `town_parts` `town_looks` `town_samples` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_lit` `town_sounds` `town_frame` `town_foot` `town_parts` `town_looks` `town_samples` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 | kinds | `"wall"` `"house"` `"road"` `"stairs"` `"fence"` `"bunting"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
