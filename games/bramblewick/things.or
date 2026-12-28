@@ -1,5 +1,6 @@
 # What stands about: the stones of the way, lanterns, a landing with a boat, flags, birds, and ivy on the walls.
 
+use building
 use castle
 use land
 use looks
@@ -7,6 +8,7 @@ use math
 use render
 use rules (Line)
 use shape
+use soon
 use sea (Sea, sea_high)
 use vine
 
@@ -120,7 +122,7 @@ public define flag_mesh() -> Mesh:
     m
 
 public define flags(lines: list of Line) -> list of Copy:
-    loop i, p in tips_of(lines, ground): collect put(add(p, vec3(0, 0.15, 0)), -0.5 + 0.13 * i, vec3(0.75, 0.9, 1), if i % 2 is 0 then vec3(0.72, 0.13, 0.12) else vec3(0.85, 0.60, 0.16))
+    loop i, p in tips_of(lines, footing): collect put(add(p, vec3(0, 0.15, 0)), -0.5 + 0.13 * i, vec3(0.75, 0.9, 1), if i % 2 is 0 then vec3(0.72, 0.13, 0.12) else vec3(0.85, 0.60, 0.16))
 
 public define stand_flag(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
     s = stand_whole(corner, item, corners, faces, items, air)
@@ -169,37 +171,101 @@ public define stand_bird(corner: number, item: number, corners: list of Corner, 
 
 type Root: at: Vec3, long: f32
 
-# Where ivy has come up by the walls, and how far it has got.
-define roots() -> list of Root:
+# Where ivy has come up by the walls of the castle as it was, and how far it has got.
+define old_roots() -> list of Root:
     [
         Root{at: vec3(-6.6, 0, 18.1), long: 7}, Root{at: vec3(8.4, 0, 18.3), long: 6}, Root{at: vec3(16.4, 0, 13.4), long: 8}, Root{at: vec3(20.6, 0, 11.4), long: 11},
         Root{at: vec3(-13.4, 0, 17.6), long: 7}, Root{at: vec3(-23.4, 0, 7.0), long: 13}, Root{at: vec3(-17.6, 0, 10.3), long: 6}, Root{at: vec3(12.8, 0, -10.3), long: 17},
         Root{at: vec3(-13.6, 0, -6.6), long: 18}, Root{at: vec3(6.6, 0, 1.4), long: 13}, Root{at: vec3(0.8, 0, -0.5), long: 11}, Root{at: vec3(15.6, 0, 6.2), long: 9}
     ]
 
-public type Ivied: stems: list of Mesh, leaves: list of Copy
+# What climbs a line. One that nobody has touched has its old ivy, and at the foot of others it comes up here and there.
+define roots_of(line: Line) -> list of Root:
+    first = castle_lines()
+    if has(first, line):
+        return loop r in old_roots() where nearest_line(first, r.at) is line.id: collect r
+    if line.kind is "gatehouse" or line.kind is "viaduct": return []
+    edit out: list of Root = []
+    loop i, w in along_walls(line, 4.5):
+        own = line.seed * 131 + i
+        at = add(w.at, scale(w.out, 0.35))
+        if chance(own, 71) < 0.5 and high_at(at.x, at.z) > 0.4: out = append(out, Root{at: at, long: min(4 + 9 * chance(own, 72), line.high * 1.3)})
+    out
 
-public define ivies(lines: list of Line) -> Ivied:
+define nearest_line(lines: list of Line, at: Vec3) -> number:
+    edit best: f32 = 1000
+    edit id = 0
+    loop l in lines:
+        off = off_walls(castle_feet([l]), at.x, at.z)
+        if off < best:
+            best = off
+            id = l.id
+    id
+
+# The ivy of a line, and all that stood near when it grew.
+public type Ivied: line: Line, near: list of Line, parts: list of Copies
+public type IvyAsked: line: Line, near: list of Line, leaf: Model
+public type Shoots: ivy: Soon<Ivied>
+
+# What an ivy may climb over to.
+public define beside(lines: list of Line, line: Line) -> list of Line:
+    feet = castle_feet([line])
+    loop l in lines where l.id is not line.id and any_near(castle_feet([l]), feet): collect l
+
+define any_near(a: list of CastleFoot, b: list of CastleFoot) -> truth:
+    loop f in a:
+        loop k in 0 to 4:
+            p = mix(f.a, f.b, k / 4)
+            if off_walls(b, p.x, p.z) < f.half + 3: return true
+    false
+
+public define ivy_on(asked: IvyAsked) -> Ivied:
+    lines = append(asked.near, asked.line)
     met = (from: Vec3, way: Vec3) -> maybe SurfaceHit: met_here(lines, from, way, 1.5)
     likes = (hit: SurfaceHit) -> f32: if hit.path is "glass" then 0 else if hit.path is "ground" then 0.2 else if hit.path is "roof" then 0.5 else 0.95
-    each = roots()
-    # Several stems come up beside each other, and cover the wall together.
-    edit vines: list of Vine = loop _i in 0 until length(each) * 3: collect Vine{habit: ivy(), seed: 0, stems: [], long: 0}
-    loop parallel i in 0 until length(vines):
-        r = each[i // 3]
-        x = r.at.x + 0.9 * (chance(i, 61) - 0.5)
-        z = r.at.z + 0.9 * (chance(i, 62) - 0.5)
-        vines[i] = grow_vine(Habit{..ivy(), long: r.long * (0.55 + 0.45 * chance(i, 63)), leaf: 0.24, leaves: 22, step: 0.16, apart: 0.24, forks: 2.0, strays: 0.6}, vec3(x, high_at(x, z), z), facing_at(x, z, 0.5), 41 + i * 17, met, likes)
-    edit stems: list of Mesh = []
+    edit stems = new_mesh()
     edit leaves: list of Copy = []
-    loop v in vines:
-        if length(v.stems) is 0: continue
-        stems = append(stems, stems_mesh(v))
-        loop l in leaf_spots(v): leaves = append(leaves, Copy{at: add(l.at, turn(l.turned, vec3(0, 0.05, 0))), turned: l.turned, size: vec3(l.size, l.size, l.size), paint: mix(vec3(0.20, 0.33, 0.10), vec3(0.45, 0.55, 0.19), l.tint * l.tint)})
-    Ivied{stems: stems, leaves: leaves}
+    loop r in roots_of(asked.line):
+        # Several stems come up beside each other, and cover the wall together.
+        loop k in 0 until 3:
+            own = asked.line.id * 1009 + to_whole(floor(r.at.x * 10)) * 31 + to_whole(floor(r.at.z * 10)) * 7 + k
+            x = r.at.x + 0.9 * (chance(own, 61) - 0.5)
+            z = r.at.z + 0.9 * (chance(own, 62) - 0.5)
+            v = grow_vine(Habit{..ivy(), long: r.long * (0.55 + 0.45 * chance(own, 63)), leaf: 0.24, leaves: 22, step: 0.16, apart: 0.24, forks: 2.0, strays: 0.6}, vec3(x, high_at(x, z), z), facing_at(x, z, 0.5), 41 + abs(own), met, likes)
+            if length(v.stems) is 0: continue
+            join_mesh(edit stems, stems_mesh(v))
+            loop l in leaf_spots(v): leaves = append(leaves, Copy{at: add(l.at, turn(l.turned, vec3(0, 0.05, 0))), turned: l.turned, size: vec3(l.size, l.size, l.size), paint: mix(vec3(0.20, 0.33, 0.10), vec3(0.45, 0.55, 0.19), l.tint * l.tint)})
+    edit parts: list of Copies = []
+    if length(leaves) > 0:
+        parts = [copies(model(stems), keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(0.3, 0.22, 0.14))]), matte), leafy(copies(asked.leaf, keep_data(leaves), Material{..matte, grain: 0.1}))]
+    Ivied{line: asked.line, near: asked.near, parts: parts}
+
+# What grows at the foot of a wall that somebody has built: the same as by the old ones.
+public define by_new_walls(lines: list of Line, name: text) -> list of Copy:
+    which = position_of(["lupin", "foxglove", "rose", "bush"], name)
+    edit out: list of Copy = []
+    if which < 0: return out
+    first = castle_lines()
+    feet = castle_feet(lines)
+    path = path_places()
+    loop l in lines where not has(first, l) and l.kind is not "viaduct":
+        loop i, w in along_walls(l, if which < 2 then 0.55 else 3.4):
+            own = l.seed * 977 + i * 5 + which
+            at = add(w.at, scale(w.out, 0.55 + 0.9 * chance(own, 81)))
+            clump = noise(vec3(at.x * 0.33 + which * 31, 9, at.z * 0.33))
+            if high_at(at.x, at.z) < 0.9 or off_path(path, at.x, at.z) < 1.4 or off_walls(feet, at.x, at.z) < 0.4: continue
+            if which < 2 and clump < 0.5 or which > 1 and chance(own, 82) > 0.35: continue
+            size = 0.72 + 0.55 * chance(own, 83)
+            out = append(out, Copy{at: vec3(at.x, high_at(at.x, at.z) - 0.08, at.z), turned: quat_about(vec3(0, 1, 0), chance(own, 84) * 6.28), size: vec3(size, size, size), paint: vec3(1, 1, 1)})
+    out
+
+define position_of(names: list of text, name: text) -> number:
+    loop i, n in names:
+        if n is name: return i
+    -1
 
 define met_here(lines: list of Line, from: Vec3, way: Vec3, far: f32) -> maybe SurfaceHit:
-    hit = castle_met(lines, ground, from, way, far)
+    hit = castle_met(lines, footing, from, way, far)
     if hit is not none: return hit
     # The ground, for a look down on it.
     high = from.y - high_at(from.x, from.z)
