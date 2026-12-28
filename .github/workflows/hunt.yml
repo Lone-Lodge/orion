@@ -1,0 +1,53 @@
+# Each night, on `dev` as it is then, what is too long to ask at every merge: thousands of damaged programs for the compiler,
+# and every game played for a long time, another way each night. What it finds is told in an issue called "The hunt found
+# something", with the seed that shows it again. It holds up no merge.
+
+name: hunt
+
+on:
+  schedule: [{ cron: '17 2 * * *' }]
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+jobs:
+  hunt:
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: compiler, run: 'ITERS=20000 bash tools/fuzz.sh' }
+          - { what: games, run: 'PICTURES=15000 bash tools/play_test.sh' }
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          major=$(clang -dumpversion | cut -d. -f1)
+          sudo apt-get update && sudo apt-get install -y "lld-$major"
+          echo "/usr/lib/llvm-$major/bin" >> "$GITHUB_PATH"
+      - run: bash tools/bootstrap.sh --no-tests
+      - run: |
+          set -o pipefail
+          mkdir -p dist/hunt
+          { echo 'SEED=${{ github.run_number }} ${{ matrix.run }}'; SEED=${{ github.run_number }} ${{ matrix.run }} 2>&1; } | tee dist/hunt/${{ matrix.what }}.txt
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: 'hunt-${{ matrix.what }}', path: "dist/hunt\ndist/.fuzz-findings", include-hidden-files: true }
+
+  tell:
+    needs: hunt
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions: { contents: read, issues: write, actions: read }
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: found }
+      - run: |
+          title="The hunt found something"
+          { echo "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}, at ${GITHUB_SHA:0:8}"
+            for file in $(find found -name '*.txt'); do echo '```'; { head -n 1 "$file"; tail -n +2 "$file" | tail -n 40; } | cut -c1-600; echo '```'; done; } > said.md
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then gh issue comment "$open" --body-file said.md; else gh issue create --title "$title" --body-file said.md; fi

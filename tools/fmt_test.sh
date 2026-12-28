@@ -156,6 +156,8 @@ cp -r "$ROOT/orbs" "$WORK/tree/orbs"
 cp -r "$ROOT/templates" "$WORK/tree/templates"   # orbit has them in it
 cp "$ROOT/tools/orbit.or" "$WORK/tree/tools/"
 cd "$WORK/tree"
+# What tells of its lines (tools/covers.sh) says other lines when the layout is another.
+unset ORION_COVERS
 code_of orbs tools/orbit.or > "$WORK/before" || fail=$((fail + 1))
 cd "$WORK"; orbit tree > "$WORK/tree.log"; cd "$WORK/tree"
 check "the orbs were reached" grep -q "orbs/orion_parse/lib.or" "$WORK/tree.log"
