@@ -46,7 +46,7 @@ Both normal and leak-enabled runs passed all 33 orb tests.
 The interrupted-save test preserved the 109-byte old save on its first attempt.
 
 The scene and rules orbs do not define separate file formats. Scene uses the
-config reader and rules consumes typed lines. The probe checks the latter's
+config reader and rules consumes typed lines. The probe reads a line type of its own and checks the latter's
 minimum point count and positive dimensions before use. Assets transports
 bytes and the probe checks byte preservation followed by JSON decoding.
 Text-value comparisons use an independent model of the restricted fixture
