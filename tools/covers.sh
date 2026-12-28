@@ -76,7 +76,9 @@ run_gate() {
     [ ! -f "$HOME_OF/bin/node" ] || chmod +x "$HOME_OF/bin/node"
     # These play their pages in node, which can tell.
     case "$1" in speed_test|play_test) export ORION_COVERS_PAGES=1 NODE_OPTIONS="--require $TREE/tools/covers_page.js" ;; *) unset ORION_COVERS_PAGES NODE_OPTIONS ;; esac
-    (cd "$TREE" && unset CLANG && PATH="$HOME_OF/bin:$PATH" ORION_COVERS="$HOME_OF/ran/$1" timeout 900 bash "tools/$1.sh") > "$HOME_OF/log/$1.log" 2>&1 || word=RED
+    # Pictures and the orbs' tests are slow without -O2, and what is cut off in the middle looks as if nobody tested it.
+    local most=900; case "$1" in screen_test|orb_test) most=3600 ;; esac
+    (cd "$TREE" && unset CLANG && PATH="$HOME_OF/bin:$PATH" ORION_COVERS="$HOME_OF/ran/$1" timeout "$most" bash "tools/$1.sh") > "$HOME_OF/log/$1.log" 2>&1 || word=RED
     rm -f "$HOME_OF/ran/$1.marks"
     echo "$word" > "$HOME_OF/log/$1.word"
     printf '  %-4s %-24s %4ds %7d places\n' "$word" "$1" $((SECONDS - t)) "$(cat "$HOME_OF/ran/$1" 2>/dev/null | wc -l)"
