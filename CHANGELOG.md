@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
+  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+  while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
+- **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
+  there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
+- **Photo mode has light, colours and a focus frame**, and every dial glides to where it is set.
 - **The year goes by** - the orb `seasons` lets a year pass over the weather of `weather`: leaves come, turn and fall, flowers
   rise, cherries bloom, grass yellows and lakes freeze until they bear. `scenery` draws it, with sandstorms and lakes, and
   `thunder` lets rain sound of what it falls on.
