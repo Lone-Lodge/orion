@@ -1,0 +1,158 @@
+# cost - what each part of a game takes of a picture, on the card and in the program, as a tool on the editor's desk.
+#
+#   cost_tool   the tool
+#   cost_turn   once a picture, so that nothing is measured when nobody looks
+#
+# `engine` has it by itself. See README.md.
+
+use bridge
+use editor (Tool, ToolSide, Worked, kept_note, new_desk, tool, with_note)
+use gpu (PassTime, Speed, speed)
+use log (Measured, log_is_recording, log_measured, log_record)
+use math
+use ui
+
+# What takes time. `inside` is how many others of the program's it lies in.
+type Spent: name: text, inside: number, ms: f32
+
+# What was last measured. `looks` is whether somebody has seen the tool since the last picture, `is_ours` whether it is for this that the program
+# records, and `waited` the seconds since it was read.
+type CostNow: looks: truth, is_ours: truth, waited: f32, card: f32, program: f32, on_card: list of Spent, in_program: list of Spent
+
+nothing_yet = CostNow{looks: false, is_ours: false, waited: 0, card: 0, program: 0, on_card: [], in_program: []}
+
+# How often it is read, in seconds: numbers that change in every picture cannot be read by anybody.
+read_each = 0.7
+# What takes less than this, in milliseconds, is not worth a line.
+least_spent = 0.05
+# What `gpu` calls it when a picture is handed over.
+card_told = "the card is told"
+most_lines = 24
+
+define cost_now() -> CostNow:
+    if not slot_has("cost:now"): return nothing_yet
+    now: CostNow = slot_get("cost:now")
+    now
+
+# Call it once a picture with the seconds since the last: it records while somebody looks at the tool, and lets that be when they have stopped.
+# A recording that somebody else began goes on.
+# no example: changes the whole program - proven by test_it_measures_only_while_somebody_looks
+public define cost_turn(seconds: f32):
+    edit now = cost_now()
+    if not now.looks:
+        if now.is_ours:
+            log_record(false)
+            slot_set("cost:now", nothing_yet)
+        return
+    if not log_is_recording():
+        log_record(true)
+        now.is_ours = true
+    now.looks = false
+    now.waited += seconds
+    s = speed(true)
+    if now.waited > read_each:
+        now.waited = 0
+        measured = log_measured()
+        now.card = s.card
+        now.on_card = on_card(s.parts)
+        # To hand over a picture takes as long as the card has more to do: that is no work of the program's.
+        now.in_program = in_program(keep(measured, (m: Measured) -> truth: m.name is not card_told or m.each <= s.program or s.rate is 0))
+        # A page does not say how long the program worked, but all that it does is measured.
+        now.program = if s.rate > 0 then s.program else outermost(now.in_program)
+    slot_set("cost:now", now)
+
+define on_card(parts: list of PassTime) -> list of Spent:
+    out = loop p in parts where p.took >= least_spent: collect Spent{name: replace(p.name, "_", " "), inside: 0, ms: p.took}
+    part(out, 0, min(length(out), most_lines))
+
+# In the order they came: the one that takes most first, and after each what lies in it.
+define in_program(all: list of Measured) -> list of Spent:
+    out = loop m in all where m.each >= least_spent and m.inside < 3: collect Spent{name: m.name, inside: m.inside, ms: m.each}
+    part(out, 0, min(length(out), most_lines))
+
+define outermost(all: list of Spent) -> f32:
+    edit sum: f32 = 0
+    loop s in all where s.inside is 0: sum += s.ms
+    sum
+
+# --- The tool ---
+
+type CostWish: aim_at(number)
+
+# How many pictures a second one wants, and beside each part a line as long as its share of the time there is for one.
+public define cost_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by test_what_is_dear_is_seen
+    tool("Cost", ToolSide.left_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<CostWish>: looked_at(kept_note(w.desk, "cost"), room.x - 14), (w: Worked<game, parts>, did: Did<CostWish>) -> Worked<game, parts>: cost_did(w, did.what))
+
+define cost_did given game, parts (w: Worked<game, parts>, what: CostWish) -> Worked<game, parts>:
+    choose what:
+        aim_at(rate) then with_note(w, "cost", "{rate}")
+
+define looked_at(aim: text, wide: f32) -> list of Part<CostWish>:
+    now = cost_now()
+    slot_set("cost:now", CostNow{..now, looks: true})
+    cost_shown(now, if aim is "120" then 120 else 60, wide)
+
+define cost_shown(now: CostNow, rate: number, wide: f32) -> list of Part<CostWish>:
+    room_for: f32 = 1000 / rate
+    aims = loop r in [60, 120]: collect Part{..quiet(card([small(words("{r}"))], aim_at(r), on: r is rate)), pad: 6}
+    dearest = max(now.card, now.program)
+    edit out: list of Part<CostWish> = [row([grow(toned(small(words(verdict(dearest, rate))), if dearest > room_for then warning_tint else quiet_tint))] + aims, gap: 2)]
+    if dearest is 0: return out
+    # Side by side where there is room, and else the one under the other.
+    in_two = wide > 460
+    each = if in_two then (wide - 24) / 2 else wide
+    program = column(cost_part("The program", now.program, now.in_program, room_for, each), wide: each, gap: 3)
+    card_side = column(cost_part("The card", now.card, now.on_card, room_for, each), wide: each, gap: 3)
+    # The slower of them first: it is there that something is to be won.
+    both = if now.card > now.program then [card_side, program] else [program, card_side]
+    out = if in_two then append(out, row([both[0], gap(24), both[1]], gap: 0)) else out + [both[0], gap(4), both[1]]
+    out
+
+# The card and the program work at the same time, so it is the slower of them that decides.
+define verdict(dearest: f32, rate: number) -> text:
+    room_for = 1000 / rate
+    if dearest is 0 then "Measuring" else if dearest > room_for then "{tenths(dearest - room_for)} ms too much for {rate} a second" else "{tenths(room_for - dearest)} ms to spare at {rate} a second"
+
+define cost_part(name: text, ms: f32, all: list of Spent, room_for: f32, wide: f32) -> list of Part<CostWish>:
+    # The card does not tell its time everywhere.
+    if ms is 0 and length(all) is 0: return [small(toned(words("{name}: not told here"), quiet_tint))]
+    [cost_line(name, 0, ms, room_for, wide, true)] + loop s in all: collect cost_line(s.name, s.inside + 1, s.ms, room_for, wide, false)
+
+# A part that alone takes a quarter of the time there is, is one to look at.
+dear_share = 0.25
+
+define cost_line(name: text, inside: number, ms: f32, room_for: f32, wide: f32, is_whole: truth) -> Part<CostWish>:
+    share = min(1, ms / room_for)
+    is_dear = share > (if is_whole then 1 else dear_share) - 0.0001
+    tint = if is_dear then warning_tint else quiet_tint
+    indent = Part{..gap(inside * 10), tall: 1}
+    line = row([indent, grow(if is_whole then small(words(name)) else toned(small(words(name)), quiet_tint)), toned(small(words("{tenths(ms)} ms")), if is_dear then warning_tint else quiet_tint)], gap: 0)
+    long = max(1, (wide - inside * 10) * share)
+    column([broad(line, wide), row([indent, toned(patch(long, if is_whole then 3 else 1.5), tint)], gap: 0)], wide: wide, gap: 1)
+
+define tenths(ms: f32) -> text: "{round(ms * 10) / 10}"
+
+# --- Tests ---
+
+define test_it_measures_only_while_somebody_looks():
+    cost_turn(1)
+    require not log_is_recording()
+    _ = looked_at("", 300)
+    cost_turn(1)
+    require log_is_recording()
+    cost_turn(1)
+    require not log_is_recording()
+    # What somebody else records is let be.
+    log_record(true)
+    _ = looked_at("", 300)
+    cost_turn(1)
+    cost_turn(1)
+    require log_is_recording()
+    log_record(false)
+
+define test_what_is_dear_is_seen():
+    now = CostNow{..nothing_yet, card: 9, program: 3, on_card: on_card([PassTime{name: "paint_land", took: 6}, PassTime{name: "dust", took: 0.01}]), in_program: [Spent{name: "step", inside: 0, ms: 3}]}
+    require length(now.on_card) is 1 and now.on_card[0].name is "paint land"
+    require length(cost_shown(now, 60, 300)) is 4 and length(cost_shown(now, 60, 600)) is 2
+    require contains(verdict(9, 60), "7.7 ms to spare") and contains(verdict(9, 120), "0.7 ms too much")
