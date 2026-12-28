@@ -1229,7 +1229,7 @@ const orionMeter = {
     this.box = document.createElement('button');
     this.box.id = 'orion_meter';
     // The look of the engine's own tools: greys, thin lines, and as low as the editor's buttons where no finger is to hit it.
-    const low = matchMedia('(pointer: fine)').matches;
+    const low = globalThis.matchMedia?.('(pointer: fine)').matches;
     this.box.style.cssText = `position:fixed;right:10px;z-index:9;min-height:${low ? 28 : 44}px;min-width:64px;width:auto;margin:0;padding:${low ? 4 : 8}px 12px;border:1px solid #303030;border-radius:4px;background:#191919e6;color:#f0f0f0;font:${low ? 12 : 14}px/1.55 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:left;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation`;
     this.box.style.top = `${top}px`;
     this.box.style.maxHeight = `calc(100dvh - ${top + 10}px)`;
