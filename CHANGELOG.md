@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
   and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
   same with `ORION_COVERS=<file>` when it is built and run.
+- **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
+  is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
+  and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
+  text to copy. The new orb `controls` has tables that sort, trees, pages, dialogs and notes. `tests/page/parts.or` shows it all.
 - **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
   picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
   while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
