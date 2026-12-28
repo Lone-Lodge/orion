@@ -10,6 +10,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
   own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
   there while the program is fetched, for every program with a window.
+- **The game goes on when the code changes** - under `orbit run` the scene was stood in the game again each time, so whoever
+  walked about was back at the start. Now it is only done when `stand` or the scene has become another. What can be undone,
+  the open editor and what is chosen in it are there after a change too, and in the templates one stays where one is.
+- **No saved game is written over because it did not open** - the first `save_game` sets the old one aside, as
+  `Island/evening (not opened 1)`. `start_game(.., changes: [..])` says what a game kept by an older version does not know of,
+  and a text that is opened as a game is refused instead of giving a new one.
 - **A field may have a value of its own** - `type Hero: name: text, hp: number = 100`, and `Hero{name: "Ada"}` is enough.
   `Hero{name, hp}` is `Hero{name: name, hp: hp}`.
 - **`loop while hp > 0:`, `loop i in 0 until n by 3:`, `loop i in n to 0 by -1:`, `loop (name, hp) in pairs:`**, and

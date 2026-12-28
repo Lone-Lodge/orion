@@ -129,16 +129,17 @@ public define run_systems given game, art, wish (systems: list of System<game, a
 # Runs the game until its window is closed, or in a page or an app for as long as it is open. While it is worked
 # on it has the engine's editor: F1, or three fingers. `tools` are the game's own tools on its desk, made with
 # `tool` in the orb `editor`, and `sights` tells it where things are, for a game that does not draw them with `show_things`.
+# `changes` says what a game kept by an older version does not know of, as in `load_game`: "Monster.hunger = 0.5".
 # `begins` are the ways to begin a new game, for "New" in the menu, and `loading` is what is seen until all of it is there.
 # no example: opens a window - proven by examples/showcase
-public define start_game given game, parts, art, wish (e: Engine<game, parts, art, wish>, tools: list of Tool<game, parts> = [], sights: function(game, Screen) -> Sights = seen_things, preferences: text = "", begins: list of Beginning<game> = [], loading: LoadingScreen = orion_loading()):
+public define start_game given game, parts, art, wish (e: Engine<game, parts, art, wish>, tools: list of Tool<game, parts> = [], sights: function(game, Screen) -> Sights = seen_things, preferences: text = "", begins: list of Beginning<game> = [], loading: LoadingScreen = orion_loading(), changes: list of text = []):
     if length(arguments) > 1 and arguments[1] is "flaws":
         find_flaws(e, [Place{name: "start", start: first_stood(e), moves: []}], part(arguments, 2, length(arguments)))
         return
     path = preference_path(e.title, preferences)
     kept: Settings = kept_or(path, no_settings())
-    made = Play{title: e.title, settings: e.settings, scene: e.scene, file: e.file, fresh: () -> game: first_seen(e, loading), stand: e.stand, has_now: (_g: game, _path: text) -> maybe parts: none, step: (g: game, m: Machine<wish>, s: Screen, i: number) -> game: one_step(e, g, m, s, i), prepare: (s: Screen) -> Stage<art>: first_stage(e, s), draw: (see: Sight<game>, m: Machine<wish>, stage: Stage<art>) -> Stage<art>: one_picture(e, as_pointed_at(see, m, begins), m, stage)}
-    play_with(made, new_machine(e, kept, loading), (around: Around<game, parts, Machine<wish> >) -> Around<game, parts, Machine<wish> >: until_ready(e, around, tools, sights, path, begins), (m: Machine<wish>, s: Screen) -> Machine<wish>: drawn_over(m, s, e.title))
+    made = Play{title: e.title, settings: e.settings, scene: e.scene, file: e.file, fresh: () -> game: first_seen(e, loading, changes), stand: e.stand, has_now: (_g: game, _path: text) -> maybe parts: none, step: (g: game, m: Machine<wish>, s: Screen, i: number) -> game: one_step(e, g, m, s, i), prepare: (s: Screen) -> Stage<art>: first_stage(e, s), draw: (see: Sight<game>, m: Machine<wish>, stage: Stage<art>) -> Stage<art>: one_picture(e, as_pointed_at(see, m, begins), m, stage)}
+    play_with(made, new_machine(e, kept, loading), (around: Around<game, parts, Machine<wish> >) -> Around<game, parts, Machine<wish> >: until_ready(e, around, tools, sights, path, begins, changes), (m: Machine<wish>, s: Screen) -> Machine<wish>: drawn_over(m, s, e.title))
 
 # --- To find what is wrong in the pictures ---
 
@@ -314,20 +315,25 @@ define as_photo(did: Did<MenuWish>, wish: PhotoWish) -> Did<PhotoWish>:
 define preference_path(title: text, preferences: text) -> text:
     if preferences is "" then "{title}/settings" else "{preferences}/settings"
 
-define kept_or given item (name: text, other: item) -> item:
-    choose load_game(name, other, []):
+# What cannot be opened is told, and `save` sets it aside before anything is kept in its place.
+define kept_or given item (name: text, other: item, changes: list of text = []) -> item:
+    if not has_saved_game(name): return other
+    choose load_game(name, other, changes):
         ok(kept) then kept
-        error(_why) then other
+        error(why) then:
+            # A new version of the code goes on with the game of the one before it.
+            if not takes_over(): log_warn("{why}. The game begins anew, and the one that was kept is set aside")
+            other
 
-define first_game given game, parts, art, wish (e: Engine<game, parts, art, wish>) -> game:
+define first_game given game, parts, art, wish (e: Engine<game, parts, art, wish>, changes: list of text) -> game:
     fresh: function() -> game = e.fresh
-    if e.keeps is "" then fresh() else kept_or(slot_of(e.keeps), fresh())
+    if e.keeps is "" then fresh() else kept_or(slot_of(e.keeps), fresh(), changes)
 
 # The first game, with the loading screen in the window while it and what it needs are made.
-define first_seen given game, parts, art, wish (e: Engine<game, parts, art, wish>, loading: LoadingScreen) -> game:
-    if not is_next_version():
+define first_seen given game, parts, art, wish (e: Engine<game, parts, art, wish>, loading: LoadingScreen, changes: list of text) -> game:
+    if not takes_over():
         show_meanwhile((s: Screen) -> truth: is_drawn_once(new_loading(e.title, loading), s))
-    first_game(e)
+    first_game(e, changes)
 
 define is_drawn_once(given_l: Loading, s: Screen) -> truth:
     edit l = given_l
@@ -363,6 +369,16 @@ define free_slot(keeps: text, name: text) -> text:
         out = "{shelf_of(keeps)}/{name} {nth}"
     out
 
+# Another of the kept games. One that does not open is told, and one stays in the game one is in.
+define opened_slot given game, wish (edit m: Machine<wish>, g: game, name: text, changes: list of text) -> game:
+    choose load_game(name, g, changes):
+        ok(kept) then:
+            m.slot = name
+            kept
+        error(why) then:
+            log_warn(why)
+            g
+
 define keep_in_slot given game, wish (edit m: Machine<wish>, g: game):
     if m.slot is "": return
     _ = save_game(m.slot, g)
@@ -379,7 +395,7 @@ define first_stage given game, parts, art, wish (e: Engine<game, parts, art, wis
     Stage{art: prepare(s), speakers: new_speakers(), detail: ""}
 
 define new_machine given game, parts, art, wish (e: Engine<game, parts, art, wish>, mine: Settings, loading: LoadingScreen) -> Machine<wish>:
-    edit m = Machine{ui: new_ui(theme: e.theme), menu: new_ui(theme: e.theme), steering: new_steering(e.actions), mine: mine, now: e.settings, open: false, hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], since: 0, all_speed: false, desk: new_desk(e.title), photo: new_photo(), takes: false, noted: "", words: new_ui(theme: overture_theme()), overture: new_overture(), page: front_page, slot: slot_of(e.keeps), kept: [], near: -1, load: Loading{..new_loading(e.title, loading), is_on: not is_next_version()}, has_stepped: false}
+    edit m = Machine{ui: new_ui(theme: e.theme), menu: new_ui(theme: e.theme), steering: new_steering(e.actions), mine: mine, now: e.settings, open: false, hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], since: 0, all_speed: false, desk: new_desk(e.title), photo: new_photo(), takes: false, noted: "", words: new_ui(theme: overture_theme()), overture: new_overture(), page: front_page, slot: slot_of(e.keeps), kept: [], near: -1, load: Loading{..new_loading(e.title, loading), is_on: not takes_over()}, has_stepped: false}
     dress_overture(edit m.words)
     put_to_use(edit m, e.settings, e.actions)
     m
@@ -501,11 +517,11 @@ define as_pointed_at given game, wish (see: Sight<game>, m: Machine<wish>, begin
 # and what is left is steering.
 # While the loading screen is there the game is drawn under it and stands still, so that all it asks for is made and nothing has
 # happened when one comes in. What it asks for in its steps is only heard if it takes some.
-define until_ready given game, parts, art, wish (e: Engine<game, parts, art, wish>, around: Around<game, parts, Machine<wish> >, tools: list of Tool<game, parts>, sights: function(game, Screen) -> Sights, path: text, begins: list of Beginning<game>) -> Around<game, parts, Machine<wish> >:
+define until_ready given game, parts, art, wish (e: Engine<game, parts, art, wish>, around: Around<game, parts, Machine<wish> >, tools: list of Tool<game, parts>, sights: function(game, Screen) -> Sights, path: text, begins: list of Beginning<game>, changes: list of text) -> Around<game, parts, Machine<wish> >:
     edit m = around.kept
     if m.load.seen > 0 and around.stepped > 0: m.has_stepped = true
     waits = loading_turn(edit m.load, around.left.step)
-    if not waits: return before_steps(e, Around{..around, kept: m}, tools, sights, path, begins)
+    if not waits: return before_steps(e, Around{..around, kept: m}, tools, sights, path, begins, changes)
     m.began = []
     m.did = []
     m.hands = Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}
@@ -514,7 +530,7 @@ define until_ready given game, parts, art, wish (e: Engine<game, parts, art, wis
     is_stuck = m.load.same_for > 3 and floor(m.load.same_for / 2) > floor((m.load.same_for - min(around.left.step, 0.25)) / 2)
     Around{..around, kept: m, left: Screen{..around.left, events: [], down: []}, still: m.has_stepped and not asks_in_steps and not is_stuck}
 
-define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wish>, given_now: Around<game, parts, Machine<wish> >, tools: list of Tool<game, parts>, sights: function(game, Screen) -> Sights, path: text, begins: list of Beginning<game>) -> Around<game, parts, Machine<wish> >:
+define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wish>, given_now: Around<game, parts, Machine<wish> >, tools: list of Tool<game, parts>, sights: function(game, Screen) -> Sights, path: text, begins: list of Beginning<game>, changes: list of text) -> Around<game, parts, Machine<wish> >:
     was = edited(given_now, tools, sights)
     edit m = was.kept
     edit g = was.now
@@ -556,9 +572,8 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
                 m.open = false
             open_one(i) then:
                 keep_in_slot(edit m, g)
-                m.slot = m.kept[i]
-                g = kept_or(m.slot, g)
-                load_again()
+                g = opened_slot(edit m, g, m.kept[i], changes)
+                if m.slot is m.kept[i]: load_again()
                 keep_now = true
                 m.open = false
             go_on then:
@@ -2360,7 +2375,11 @@ define test_games_are_kept_beside_each_other():
     keep_in_slot(edit m, 7)
     require free_slot(keeps, "Winter") is "OrionMenuTest/Winter 2" and games_kept(keeps, m.slot) is ["OrionMenuTest/Winter", keeps]
     # The one played last is the one that one comes back to.
-    require first_game(e) is 7 and name_shown(keeps) is "First"
+    require first_game(e, []) is 7 and name_shown(keeps) is "First"
+    # One that does not open leaves one in the game one is in.
+    _ = save_game("OrionMenuTest/words", "no number")
+    require opened_slot(edit m, 7, "OrionMenuTest/words", []) is 7 and m.slot is "OrionMenuTest/Winter"
+    require opened_slot(edit m, 7, keeps, []) is 5 and m.slot is keeps
     loop name in saved_games("OrionMenuTest"): remove_saved_game(name)
 
 define test_what_is_pointed_at_is_what_is_seen():
@@ -2398,6 +2417,18 @@ define test_preferences_survive_a_new_caption():
     require now.language is some("sv")
     require preference_path("Harbour Lights", id) is "OrionPreferenceTest-ferry/settings"
     remove_saved_game(preference_path("Harbour Lights", id))
+
+type EngineTestSpot: x: f32
+type EngineTestSpotNow: x: f32, warm: f32
+
+define test_a_game_kept_by_an_older_version_goes_on():
+    name = "OrionPreferenceTest-old/kept"
+    nobody: list of EngineTestSpotNow = []
+    require length(kept_or(name, nobody)) is 0
+    _ = save_game(name, [EngineTestSpot{x: 3}])
+    require kept_or(name, nobody, ["EngineTestSpotNow.warm = 0.5"]) is [EngineTestSpotNow{x: 3, warm: 0.5}]
+    require length(kept_or(name, nobody)) is 0
+    remove_saved_game(name)
 
 define test_what_is_chosen_lies_over_what_was_made():
     did = Did{what: go_on, name: "", value: 0.3, on: false, pick: 1, written: "", carried: [], place: vec2(0, 0)}
