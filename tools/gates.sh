@@ -63,6 +63,7 @@ $name"*) return 0 ;; esac; done
     games=yes; ! grep -qxE 'base|compiler' "$touched" || games=""
     ! printf '%s\n' $files | grep -E '^(tools|runtime|\.github)/' | grep -qv '^tools/shapes/' || games=""
     compiler=""; grep -qx compiler "$touched" && compiler=yes
+    export COMPILER="$compiler"
     slow=""
     for gate in test $GATES; do
         case "$gate" in
