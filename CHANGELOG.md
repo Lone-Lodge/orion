@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
+- **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
+  kind of game it is and when it was opened last, search, and pages for templates, the engine, what there is to read and settings. `title` and `kind` in
+  `Orbit.toml` are what a card says.
 - **A tool has an icon by what it is for** - the new orb `icons` holds Orion's icon library, and the editor, the tools at the
   hand and F12 draw from it. `tool("Water", ...)` has the icon of its name, and `sign: "water"` says another.
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
@@ -47,11 +50,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   them, `1_000_000` is a number, and `edit a, b = pair` takes a pair apart in names that change.
 - **`sorted(xs)`, `sort_by`, `max_by` and `min_by` take a list of anything**, and `remove_at` and `insert_at` are in `list`.
   `read_line()` in `os` answers the next line somebody writes.
-- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, the stars of Orion that are lit as
+- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, Orion's mark, whose way is lit as
   things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
-  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
+  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the mark is
   there while the program is fetched, for every program with a window.
-  It goes on being made behind the stars also on a screen with more than 60 pictures a second.
+  It goes on being made behind it also on a screen with more than 60 pictures a second.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
