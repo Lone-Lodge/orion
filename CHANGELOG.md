@@ -799,6 +799,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`xs[add(edit xs)]`** works out the place first and then reads the list as it has become; it read the old one and stopped.
+- **`Stack<text>{}`** says what an empty one of a type of one's own holds, as `Stack{} as Stack<text>` does.
 - **A table may be written with whole numbers as keys** - `{1: "x"}`; and `t[1]` of a table written `{"1": "x"}` is no
   longer refused as a key that is not there. A key without quotes, a forgotten `:` and an `else` after a one-line `if`
   say what to write.
