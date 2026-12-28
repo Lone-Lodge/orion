@@ -19,7 +19,7 @@ PAGE="--target=wasm32 -ffreestanding -mbulk-memory"
 runtime() { "$CLANG" $PAGE -c "$ROOT/runtime/orion_wasm.c" -O2 -ffunction-sections -fdata-sections "${@:2}" -o "$OUT/$1"; }
 
 base() {
-    runtime base_rt.o '-DPROGRAM_MAIN="page_program"'
+    runtime base_rt.o '-DPROGRAM_MAIN="page_program"' -DPAGE_BASE
     "$CLANG" $PAGE -c "$ROOT/docs/learn/page_base.c" -O2 -o "$OUT/page_base.o"
     "$CLANG" $PAGE -nostdlib "$OUT/base_rt.o" "$OUT/page_base.o" -Wl,--no-entry -Wl,--export-all -Wl,--export=__stack_pointer -Wl,--strip-debug \
         -Wl,--allow-undefined -Wl,--export-table -Wl,--growable-table -Wl,--stack-first -Wl,-z,stack-size=1048576 -o "$OUT/base.wasm"

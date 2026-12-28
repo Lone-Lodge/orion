@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
+  at one of its edges, to split it; where it would go is shown while it is held, and the desk is kept to the next run.
 - **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
   kind of game it is and when it was opened last, search, and pages for templates, the engine, what there is to read and settings. `title` and `kind` in
   `Orbit.toml` are what a card says.
@@ -867,6 +869,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   whatever section came last. `orbit run` of a file without `main` says so before it builds, and leaves no file behind.
 - **A land one walks through holds still** - each time a square or a tree came into sight, or a house got one piece more, the
   whole ground or all houses were drawn from one raw picture, and flickered. Tufts of grass and groves far off did always.
+- What is thinner than a pixel that is drawn, as the slats of a fence, the bars of a window and ivy, no longer flickers when it
+  stands still: `render` forgot it as soon as it was missed several pictures in a row.
 - Shadows far away went dark for some pictures when something that moved had come to rest.
 - A computer is drawn with fewer pixels already below 50 pictures a second, not first below 38.
 - **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
