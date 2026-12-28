@@ -1,0 +1,37 @@
+# climate
+
+The weather of [`weather`](../weather) and the year of [`seasons`](../seasons) over a whole country of [`vista`](../vista), and
+over what is built in it with [`rules`](../rules), also while somebody builds: the ground gets wet and white, crowns turn,
+nothing grows on a road, and it is dry under a roof.
+
+```orion
+edit land = land_in(terrain, 128, 1.5)
+edit v = new_vista(1400, 400, style: some(climate_style()))
+
+# In each step, as with any other `Land`:
+hits = weather_on(edit sky, edit land, tops, sun, dt)
+
+# When a line has changed, between two places, and then the roofs of all that is built:
+land_follows(edit land, terrain, low, top)
+roofs_over(edit land, built)
+
+# In each picture, where `seen` is the `Scenery` of `scenery`:
+weather = show_weather(edit seen, edit fx, sky, land, hits, view)
+draw_scene(edit render, view, country_in(seen, v) + [outside(seen, houses)] + lawn(seen, blades) + waters(v) + weather)
+```
+
+- **It lies on the country as it was painted.** `climate_style` keeps the colours of the biomes and lets grass go yellow, crowns
+  turn each in their own time, and leaves, puddles, sand and snow lie on top.
+- **What lies there stays when a hill is raised.** `land_follows` works only through what is between the two places.
+- **A roof is all that is built higher over the ground than one can walk under.** No house has to say that it has one.
+
+| | |
+|---|---|
+| to count | `land_in` `land_follows` `roofs_over` |
+| to see | `climate_style` `country_in` |
+
+## What it does not do
+
+- The ground is remembered only near the middle of the world, `across * step` metres wide. Outside of that it is as at the edge.
+- Rivers and lakes of the terrain do not freeze.
+- Crowns stay on the trees in winter, brown and with snow on them.
