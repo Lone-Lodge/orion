@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { newOrion, packed } from '../docs/learn/run.js';
+import { hasPicture, newOrion, packed } from '../docs/learn/run.js';
+import { tunable, wrongPoints } from '../docs/learn/numbers.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'dist/learn'), SITE = path.join(OUT, 'site');
 const { orionHost, OrionExit } = createRequire(import.meta.url)('../runtime/orion_host.js');
@@ -14,7 +15,7 @@ const plain = (file) => read(file).replace(/^import .*$/gm, '').replace(/^export
 
 fs.rmSync(SITE, { recursive: true, force: true });
 fs.mkdirSync(path.join(SITE, 'made'), { recursive: true });
-for (const name of ['index.html', 'learn.js', 'learn.css', 'run.js', 'll_to_wasm.js']) fs.copyFileSync(path.join(ROOT, 'docs/learn', name), path.join(SITE, name));
+for (const name of ['index.html', 'learn.js', 'learn.css', 'run.js', 'll_to_wasm.js', 'numbers.js', 'signs.js', 'inter.woff2', 'mono.woff2', 'fonts.txt']) fs.copyFileSync(path.join(ROOT, 'docs/learn', name), path.join(SITE, name));
 // Some places a page is laid take no `.wasm`.
 for (const name of ['base', 'compiler']) fs.copyFileSync(path.join(OUT, `${name}.wasm`), path.join(SITE, `${name}.bin`));
 fs.writeFileSync(path.join(SITE, 'engine.js'), `${read('runtime/orion_host.js')}\n${read('runtime/orion_screen.js')}\nexport { orionHost, OrionExit, screenProgram };\n`);
@@ -33,18 +34,64 @@ for (const orb of fs.readdirSync(path.join(ROOT, 'orbs')).sort()) {
 fs.writeFileSync(path.join(SITE, 'orbs.json'), JSON.stringify({ orbs, beside }));
 
 const orion = newOrion({ base: new WebAssembly.Module(fs.readFileSync(path.join(OUT, 'base.wasm'))), orbs: {}, orionHost, OrionExit });
+// LLVM's text of a program and what lies beside it, or an error with what the compiler said.
+function compiled(it, source, beside) {
+  const work = path.join(OUT, 'work'), ll = path.join(work, 'page.ll');
+  fs.rmSync(work, { recursive: true, force: true });
+  fs.mkdirSync(work);
+  for (const [name, text] of Object.entries({ 'page.or': source, ...beside })) fs.writeFileSync(path.join(work, name), text);
+  try {
+    execFileSync(path.join(ROOT, 'dist/orion.exe'), ['dist/learn/work/page.or', ll, '--web', '--quiet', '--lib=orbs', 'orbs'], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' });
+    return fs.readFileSync(ll, 'utf8');
+  } catch (why) { throw new Error(`${it.path}: ${why.stdout || ''}${why.stderr || why.message}`); }
+}
+// The program with its numbers as dials, and room after each text it embeds, so that both can be
+// changed in what is already made. A line that the compiler will not have so keeps its numbers.
+function turned(it) {
+  const beside = Object.fromEntries(Object.entries(it.beside).map(([name, text]) => [name, text.trimEnd() + '\n'.repeat(ROOM)])), not = [];
+  for (;;) {
+    const { source, live } = tunable(it.source, not);
+    try {
+      const made = orion.make(compiled(it, source, beside));
+      it.live = live;
+      it.room = Object.fromEntries(Object.entries(beside).map(([name, text]) => [name, text.length]));
+      return made;
+    } catch (why) {
+      const rows = [...why.message.matchAll(/page\.or:(\d+)/g)].map(([, row]) => Number(row)).filter((row) => !not.includes(row));
+      if (!rows.length || !live.length) { console.log(`  ${it.path}  its numbers cannot be turned: ${why.message.slice(0, 300)}`); return null; }
+      not.push(...rows);
+    }
+  }
+}
+const ROOM = 1000;
 const pages = JSON.parse(fs.readFileSync(path.join(OUT, 'learn.json'), 'utf8'));
 for (const page of pages) {
   for (const it of page.examples) {
     it.id = `${page.orb}-${path.basename(it.path, '.or')}`;
     // What it embeds lies beside it, and is there to be changed too.
     it.beside = Object.fromEntries([...read(it.path).matchAll(/\bembed "([^"]+)"/g)].map(([, name]) => [name, read(path.join(path.dirname(it.path), name))]));
-    const ll = path.join(OUT, `${it.id}.ll`);
-    execFileSync(path.join(ROOT, 'dist/orion.exe'), [it.path, ll, '--web', '--quiet', '--lib=orbs', 'orbs'], { cwd: ROOT, stdio: 'inherit' });
-    const file = packed(orion.make(fs.readFileSync(ll, 'utf8')));
-    fs.rmSync(ll);
+    const stem = it.path.replace(/\.or$/, '');
+    if (fs.existsSync(path.join(ROOT, `${stem}.json`))) {
+      it.shows = JSON.parse(read(`${stem}.json`));
+      const wrong = wrongPoints(it.source, it.shows);
+      if (wrong.length) throw new Error(`${stem}.json: ${wrong.join('; ')}`);
+    }
+    // What is there before the first picture is drawn, and where none can be.
+    if (fs.existsSync(path.join(ROOT, `${stem}.jpg`))) { it.still = `made/${it.id}.jpg`; fs.copyFileSync(path.join(ROOT, `${stem}.jpg`), path.join(SITE, it.still)); }
+    let made = orion.make(compiled(it, it.source, it.beside));
+    if (hasPicture(made)) made = turned(it) || made;
+    const file = packed(made);
     fs.writeFileSync(path.join(SITE, 'made', `${it.id}.bin`), file);
-    console.log(`  ${it.path}  ${Math.round(file.length / 1024)} kB`);
+    console.log(`  ${it.path}  ${Math.round(file.length / 1024)} kB${it.live ? `, ${it.live.length} numbers to turn` : ''}`);
   }
 }
 fs.writeFileSync(path.join(SITE, 'learn.json'), JSON.stringify(pages));
+fs.rmSync(path.join(OUT, 'work'), { recursive: true, force: true });
+
+// The same for who reads text: a file for each orb, and one that tells of them all.
+const told = (note) => note.split(/^no example:/m)[0].trim();
+const asMarkdown = (page) => [page.guide.trim(), ...page.examples.map((it) => `## Example: ${it.title}\n\n${it.about}\n\n${Object.entries({ [path.basename(it.path)]: it.source, ...it.beside }).map(([name, text]) => `\`${name}\`\n\n\`\`\`${name.endsWith('.or') ? 'orion' : ''}\n${text.trimEnd()}\n\`\`\``).join('\n\n')}`),
+  '## Reference', ...page.facts.map((fact) => [`### ${fact.name}`, `\`\`\`orion\n${[fact.head, ...fact.examples.map((one) => `    example ${one}`)].join('\n')}\n\`\`\``, told(fact.note)].filter(Boolean).join('\n\n'))].join('\n\n') + '\n';
+for (const page of pages) fs.writeFileSync(path.join(SITE, `${page.orb}.md`), asMarkdown(page));
+const lead = (page) => page.guide.replace(/^# .*\n+/, '').split(/\n\s*\n/)[0].replaceAll('\n', ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
+fs.writeFileSync(path.join(SITE, 'llms.txt'), `# Orion\n\n> A language that looks like Python and is not, and an engine written in it. One file for each library, made from its code.\n\n${pages.map((page) => `- [${page.orb}](${page.orb}.md): ${lead(page)}`).join('\n')}\n`);
