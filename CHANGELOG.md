@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
+  time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
+  over the program, which writes nothing itself. What is handed over never has it.
 - **What a hand builds is heard** - the orb `tinker` gives a knock for each piece, a thud for what is set down, a rumble while
   land rises, a stroke for the brush and air when the camera turns. `hear_craft` hears all that a hand of `craft` does, and
   `orbs/tinker/hand.tune` is the text that says what each sounds like. `with_dial` in `sound` turns a dial before it is played.
@@ -718,6 +721,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A choice said in a generic function is said by its name** - one whose words carry nothing came out as a number.
 - `type Names = table of number` holds whole numbers where only whole ones are put in, as without the name.
 - 100000000 was written `1e+08`. A whole number below 1e15 has all its digits.
 - `require a(x) and b(y)` with functions that a record holds was refused as never true. A type may be called `Unit`.

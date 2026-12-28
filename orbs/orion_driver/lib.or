@@ -749,6 +749,26 @@ define drv_only_used(tokens: [table], pieces: list of Piece) -> [table]:
 # it is lexed first, and the orbs it needs are known only then.
 const ENTRY_LINE = 100000000
 
+# `--tools`: a program that opens a window has the orb `devtools` laid over it, though nothing in it says so. `gpu` calls
+# `lay_no_tools` as the window opens, and here that call is one of `devtools`, which is then found as any other name is.
+# -1 when nothing the program reaches opens one: orbs are loaded for a name alone, and that is no window.
+define drv_tools_at(tokens: [table], kept: [table]) -> number:
+    if drv_tools_call(kept) < 0 then 0 - 1 else drv_tools_call(tokens)
+
+define drv_tools_call(tokens: [table]) -> number:
+    loop i in 1 until length(tokens):
+        if get(tokens[i], "value") is "lay_no_tools" and get(tokens[i - 1], "value") is not "define": return i
+    0 - 1
+
+# What is left of the orbs in `tokens`, each ending where `ends` says, when the entry in `entry_tokens` is what asks.
+define drv_reached(tokens: [table], given: list of truth, ends: [number], entry_tokens: [table]) -> [table]:
+    edit all = drv_add_chunk(part(tokens, 0, length(tokens)), "", entry_tokens)
+    all = append(all, entry_tokens[length(entry_tokens) - 1])
+    if not has(given, true): return all
+    edit pieces: list of Piece = []
+    loop i, g in given: pieces += drv_pieces(all, if i is 0 then 0 else ends[i - 1], ends[i], g)
+    drv_only_used(all, append(pieces, Piece{from: ends[length(ends) - 1], upto: length(all), name: "", given: false}))
+
 # The whole program as tokens: every orb it needs, then the entry itself.
 public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [table]:
     drv_build_export_index(roots)
@@ -777,6 +797,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     edit given: list of truth = []
     edit asked = 0
     edit entry_asked = false
+    edit wants_tools = slot_has("drv:tools")
     edit qi = 0
     edit orb_count = 0
     edit orb_bytes = 0
@@ -801,6 +822,13 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
             if not entry_asked:
                 queue = drv_queue_reaches(queue, loaded_names, drv_reaches(entry_tokens, 0, length(entry_tokens), ""), "", entry_path)
                 entry_asked = true
+        if qi >= length(queue) and wants_tools and drv_list_has(loaded_names, "gpu"):
+            wants_tools = false
+            at = drv_tools_at(tokens, drv_reached(tokens, given, ends, entry_tokens))
+            if at >= 0:
+                tokens[at] = set(tokens[at], "value", "devtools")
+                queue = append(queue, "devtools")
+                slot_set("drv:autouse:{slot_get_number("drv:cnum")}:gpu:devtools", 1)
         if qi >= length(queue):
             break
         name = queue[qi]
@@ -848,12 +876,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     drv_map_chunk(map_n, ENTRY_LINE, entry_path)
     slot_set("drv:bytes", orb_bytes + bytes_count(entry_src))
     slot_set("drv:lines", line_at + drv_count_lines(entry_src))
-    tokens = drv_add_chunk(tokens, "", entry_tokens)
-    tokens = append(tokens, entry_tokens[length(entry_tokens) - 1])
-    if not has(given, true): return tokens
-    edit pieces: list of Piece = []
-    loop i, g in given: pieces += drv_pieces(tokens, if i is 0 then 0 else ends[i - 1], ends[i], g)
-    drv_only_used(tokens, append(pieces, Piece{from: ends[length(ends) - 1], upto: length(tokens), name: "", given: false}))
+    drv_reached(tokens, given, ends, entry_tokens)
 
 # ---- Effect inference: facts all the way down (Orion 2 / L2 v0) ----
 # `orion <input> facts` prints every function's inferred effect row
@@ -1200,6 +1223,9 @@ public define driver_main() -> number:
             # `orbit web`: the page calls the program's public functions.
             if argv(flag_i) is "--leaks":
                 slot_set("drv:leaks", 1)
+            # `orbit run`: F12 in every program with a window.
+            if argv(flag_i) is "--tools":
+                slot_set("drv:tools", 1)
             if argv(flag_i) is "--web":
                 slot_set("drv:web", 1)
         # `types`-laget: lowering skriver TYPEHINT rad:namn:typ for varje

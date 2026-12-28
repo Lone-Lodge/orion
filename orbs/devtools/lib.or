@@ -1,0 +1,755 @@
+# devtools - F12 in every program with a window: what is on the screen, what takes time, what memory does, the log, and what can be turned.
+#
+#   devtools
+#
+# `orbit run` lays it over the program by itself, and what is handed over never has it. See README.md.
+
+use dial
+use gpu
+use log
+use math
+use palette
+use save
+use ui
+use window
+
+# --- What it knows ---
+
+type DevWish: shut, to_section(number), aim, take_part(number), try_number(text), try_words, put_back, see_as(number), to_side, at_picture, slowest, run_on, mark_memory, search_log, least_said, copy_place(text), search_values, turn_value(PaletteWish)
+
+# How long a picture stood, in milliseconds. `number` is which one it is in the recording, 0 for none.
+type Pace: number: number, ms: f32
+
+# What is remembered to the next run.
+type DevKept: is_open: truth, section: number, at_side: truth, tall: f32, wide: f32
+
+# Memory as it was: bytes of the program's own values, and how many things the card keeps.
+type Held: values: f32, card: number
+
+type DevTools: title: text, ui: Ui, marks: Ui, kept: DevKept, unsaved: f32, by_finger: truth, fingers: list of text, pulls: truth, aims: truth, seen: list of SeenPart, near: number, taken: maybe SeenPart, sees_as: number, paces: list of Pace, picked: number, moments: list of PictureStep, measured: list of Measured, since: f32, records: truth, memory: list of f32, memory_since: f32, floors: list of f32, floor_now: f32, floor_since: f32, warned: truth, marked: maybe Held, said: list of LogLine, said_count: number, wanted: text, least: number, values: text
+
+sections = ["Parts", "Time", "Memory", "Log", "Values"]
+parts_section = 0
+time_section = 1
+log_section = 3
+values_section = 4
+
+# The program as it is, or as large as another screen, in points.
+screens = ["Whole", "Tablet", "Phone"]
+levels = ["error", "warn", "info", "debug"]
+
+# --- To the program ---
+
+# Lays the tools over the program. Nothing is seen of them until F12, or three fingers where nothing else takes those.
+# `title` is what they are remembered by.
+# no example: needs a window - proven by tests/screen/devtools.or
+public define devtools(title: text) uses files, console:
+    choose load_game("tools/{title} devtools", kept_at_first(), []):
+        ok(k) then: slot_set("devtools:it", new_devtools(title, k))
+        error(_) then: slot_set("devtools:it", new_devtools(title, kept_at_first()))
+    over_pictures((s: Screen) -> Screen: before_program(s), (s: Screen) -> truth: after_program(s))
+
+define kept_at_first() -> DevKept: DevKept{is_open: false, section: parts_section, at_side: false, tall: 300, wide: 420}
+
+define new_devtools(title: text, kept: DevKept) -> DevTools:
+    edit ui = new_ui(theme: tool_theme())
+    add_icons(edit ui, Icons{across: 16, shapes: {"aim": "M3 2L13.5 7.2L8.9 8.9L7.2 13.5z"}})
+    DevTools{title: title, ui: ui, marks: new_ui(theme: tool_theme()), kept: kept, unsaved: -1, by_finger: false, fingers: [], pulls: false, aims: false, seen: [], near: -1, taken: none, sees_as: 0, paces: [], picked: 0, moments: [], measured: [], since: 9, records: false, memory: [], memory_since: 0, floors: [], floor_now: 0, floor_since: 0, warned: false, marked: none, said: [], said_count: -1, wanted: "", least: 2, values: ""}
+
+define before_program(s: Screen) -> Screen uses files, console:
+    edit d: DevTools = slot_get("devtools:it")
+    slot_set("devtools:it", 0)
+    # A program that has none gets one, so that what can be turned is here too.
+    if not slot_has("palette:it"): palette(d.title)
+    edit left = s
+    measure "devtools":
+        left = tools_turn(edit d, s)
+        if d.unsaved > 1:
+            d.unsaved = -1
+            _ = save_game("tools/{d.title} devtools", d.kept)
+    if d.kept.is_open: lend_screen(room_for_program(d, s))
+    watch_parts(is_looking(d))
+    slot_set("devtools:it", d)
+    left
+
+define after_program(s: Screen) -> truth:
+    edit d: DevTools = slot_get("devtools:it")
+    slot_set("devtools:it", 0)
+    watch_parts(false)
+    if d.kept.is_open:
+        measure "devtools":
+            lend_screen(whole_screen())
+            if is_looking(d): d.seen = worth_seeing(parts_seen())
+            if is_looking(d) or d.sees_as > 0:
+                _ = ask(edit d.marks, Screen{..s, events: [], down: []}, marks_view(d, s))
+                draw_ui(edit d.marks, s)
+            draw_ui(edit d.ui, s)
+    slot_set("devtools:it", d)
+    true
+
+define is_looking(d: DevTools) -> truth: d.kept.is_open and d.kept.section is parts_section
+
+# --- Where it lies ---
+
+# In points: the whole window, and what the tools have of it.
+type DevRoom: wide: f32, tall: f32, x: f32, y: f32, own_wide: f32, own_tall: f32, at_side: truth
+
+head_high = 38
+finger_head_high = 50
+
+define dev_room(d: DevTools, s: Screen) -> DevRoom:
+    unit = max(0.25, s.scale)
+    wide = s.width / unit
+    tall = s.height / unit
+    # There is no room beside a program on a telephone that stands.
+    if d.kept.at_side and wide > 700:
+        own = max(300, min(wide * 0.7, d.kept.wide))
+        return DevRoom{wide: wide, tall: tall, x: wide - own, y: 0, own_wide: own, own_tall: tall, at_side: true}
+    own = max(130, min(tall * 0.75, d.kept.tall))
+    DevRoom{wide: wide, tall: tall, x: 0, y: tall - own, own_wide: wide, own_tall: own, at_side: false}
+
+# What is left for the program, in pixels: beside the tools, and no larger than the screen it is to be seen as on.
+define room_for_program(d: DevTools, s: Screen) -> ScreenRoom:
+    unit = max(0.25, s.scale)
+    r = dev_room(d, s)
+    free = vec2(if r.at_side then r.x else r.wide, if r.at_side then r.tall else r.y)
+    as_on = choose d.sees_as:
+        1 then vec2(820, 1180)
+        2 then vec2(390, 844)
+        _ then free
+    wide = min(free.x, as_on.x)
+    tall = min(free.y, as_on.y)
+    ScreenRoom{x: to_whole((free.x - wide) / 2 * unit), y: to_whole((free.y - tall) / 2 * unit), width: max(1, to_whole(wide * unit)), height: max(1, to_whole(tall * unit))}
+
+# --- One picture ---
+
+define tools_turn(edit d: DevTools, s: Screen) -> Screen:
+    if any(s.events, (e: Event) -> truth: e.what is "finger_down"): d.by_finger = true
+    d.ui.theme = if d.by_finger then for_finger(tool_theme()) else tool_theme()
+    if d.unsaved >= 0: d.unsaved += s.step
+    memory_on(edit d, Held{values: log_memory(), card: kept_now()}, s.step)
+    # The editor and a palette of the program's own have the three fingers before this has.
+    by_fingers = three_fingers(edit d.fingers, s) and not slot_has("palette:fingers_taken")
+    if pressed(s, "f12") or by_fingers: open_or_shut(edit d, not d.kept.is_open)
+    others = keep(s.events, (e: Event) -> truth: e.key is not "f12")
+    if not d.kept.is_open: return Screen{..s, events: others}
+    pace_on(edit d, s.step)
+    read_on(edit d, s.step)
+    edit now = Screen{..s, events: others}
+    if d.aims and pressed(now, "escape"):
+        d.aims = false
+        now.events = keep(now.events, (e: Event) -> truth: e.key is not "escape")
+    pull_edge(edit d, edit now)
+    aim_on(edit d, edit now)
+    loop did in ask(edit d.ui, now, tools_view(d, now)): do_it(edit d, did)
+    if not d.kept.is_open: return rest_of(d.ui, now)
+    screen_in(room_for_program(d, s), rest_of(d.ui, now))
+
+define open_or_shut(edit d: DevTools, is_open: truth):
+    d.kept.is_open = is_open
+    d.unsaved = 0
+    d.aims = false
+    d.pulls = false
+    d.since = 9
+    if not is_open:
+        put_parts_back()
+        stop_recording(edit d)
+
+define stop_recording(edit d: DevTools):
+    # A recording that somebody else began goes on.
+    if d.records: log_record(false)
+    d.records = false
+
+# The edge towards the program is pulled to make more or less room.
+define pull_edge(edit d: DevTools, edit s: Screen):
+    unit = max(0.25, s.scale)
+    r = dev_room(d, s)
+    near = if d.by_finger then 12 else 5
+    far = if r.at_side then s.mouse_x / unit - r.x else s.mouse_y / unit - r.y
+    if pressed(s, "mouse_left") and abs(far) < near: d.pulls = true
+    if not d.pulls: return
+    if r.at_side: d.kept.wide = max(300, r.wide - s.mouse_x / unit)
+    else: d.kept.tall = max(130, r.tall - s.mouse_y / unit)
+    if not held(s, "mouse_left"): d.pulls = false
+    d.unsaved = 0
+    s.events = keep(s.events, (e: Event) -> truth: not starts_with(e.what, "mouse_"))
+
+# While one aims, the mouse chooses among the parts and the program hears nothing of it.
+define aim_on(edit d: DevTools, edit s: Screen):
+    d.near = -1
+    if not d.aims: return
+    room = room_for_program(d, s)
+    x = s.mouse_x - room.x
+    y = s.mouse_y - room.y
+    if x < 0 or y < 0 or x >= room.width or y >= room.height: return
+    d.near = part_at(d.seen, x, y)
+    if pressed(s, "mouse_left") and d.near >= 0:
+        d.taken = some(d.seen[d.near])
+        d.aims = false
+        show_row(edit d.ui, "devtools parts", d.near, list_high(d, s), row_high(d))
+    s.events = keep(s.events, (e: Event) -> truth: not starts_with(e.what, "mouse_") and not starts_with(e.what, "finger_"))
+
+# The part that is seen there: the last that was laid, and the innermost of what it lies in.
+define part_at(seen: list of SeenPart, x: f32, y: f32) -> number:
+    edit at = -1
+    loop i, p in seen:
+        if p.wide > 0 and x >= p.x and y >= p.y and x < p.x + p.wide and y < p.y + p.tall and p.kind is not "screen" and p.kind is not "place": at = i
+    at
+
+# Empty room is no part to look at, and neither is a view with nothing in it.
+define worth_seeing(all: list of SeenPart) -> list of SeenPart:
+    loop i, p in all where p.kind is not "gap" and p.kind is not "space" and (p.deep > 0 or p.kind is not "screen" or i + 1 < length(all) and all[i + 1].deep > 0): collect p
+
+# --- Time ---
+
+most_paces = 400
+
+define pace_on(edit d: DevTools, step: f32):
+    # The number is of the picture that was shown last, and it stood until now.
+    if d.picked is 0: d.paces = last_paces(append(d.paces, Pace{number: if log_is_recording() then log_turns() else 0, ms: step * 1000}))
+
+define last_paces(all: list of Pace) -> list of Pace: part(all, max(0, length(all) - most_paces), length(all))
+
+define read_on(edit d: DevTools, step: f32):
+    d.since += step
+    if d.kept.section is time_section:
+        if not log_is_recording():
+            log_record(true)
+            d.records = true
+        # The card tells its passes for as long as somebody asks.
+        _ = speed(true)
+    else: stop_recording(edit d)
+    if d.since > 0.5:
+        d.since = 0
+        if d.kept.section is time_section and d.picked is 0: d.measured = keep(log_measured(), (m: Measured) -> truth: m.name is not "devtools")
+    if d.kept.section is log_section and d.said_count is not log_count():
+        d.said_count = log_count()
+        d.said = log_lines(256)
+
+define pick_picture(edit d: DevTools, i: number):
+    if i < 0 or i >= length(d.paces): return
+    d.picked = d.paces[i].number
+    d.moments = keep(log_picture(d.picked), (m: PictureStep) -> truth: m.name is not "devtools")
+    # It was not recorded, or is written over: there is nothing to stand still for.
+    if length(d.moments) is 0: d.picked = 0
+
+define slowest_of(all: list of Pace) -> number:
+    edit at = -1
+    loop i, p in all:
+        if p.number > 0 and (at < 0 or p.ms > all[at].ms): at = i
+    at
+
+# What one picture did, by name, the dearest first.
+define by_name(moments: list of PictureStep) -> list of PictureStep:
+    edit out: list of PictureStep = []
+    loop m in moments:
+        at = place_of_name(out, m.name)
+        if at < 0: out = append(out, m)
+        else: out[at].took += m.took
+    sorted(out, order_of{less: (a: PictureStep, b: PictureStep) -> truth: a.took > b.took})
+
+define place_of_name(all: list of PictureStep, name: text) -> number:
+    loop i, m in all:
+        if m.name is name: return i
+    -1
+
+# --- Memory ---
+
+memory_each = 0.5
+most_memory = 240
+floor_each = 10
+rising_floors = 7
+megabyte = 1048576
+
+# Memory goes up and down while a program runs, and that is as it should be. What tells of a fault is the least it has been in each ten seconds:
+# when that only rises, something is kept that nobody lets go of.
+define memory_on(edit d: DevTools, now: Held, step: f32):
+    # The window was covered, or the computer slept.
+    if step > 1: return
+    d.memory_since += step
+    d.floor_since += step
+    if d.floor_now is 0 or now.values < d.floor_now: d.floor_now = now.values
+    if d.memory_since >= memory_each:
+        d.memory_since = 0
+        d.memory = append(d.memory, now.values)
+        if length(d.memory) > most_memory: d.memory = part(d.memory, 1, length(d.memory))
+    if d.floor_since >= floor_each:
+        d.floor_since = 0
+        d.floors = append(d.floors, d.floor_now)
+        if length(d.floors) > rising_floors: d.floors = part(d.floors, 1, length(d.floors))
+        d.floor_now = 0
+        grows = growing(d.floors)
+        if grows > 0 and not d.warned: log_warn("memory has only grown for {rising_floors * floor_each} seconds, {tenths(grows)} MB a minute: is something kept that is never let go of? F12, Memory")
+        d.warned = grows > 0
+
+# How many MB a minute it grows, 0 when it does not grow all the time.
+define growing(floors: list of f32) -> f32:
+    n = length(floors)
+    if n < rising_floors: return 0
+    loop i in 1 until n:
+        if floors[i] <= floors[i - 1]: return 0
+    each_minute = (floors[n - 1] - floors[0]) / megabyte / ((n - 1) * floor_each / 60)
+    if each_minute < 0.25 then 0 else each_minute
+
+# --- What is done in it ---
+
+define do_it(edit d: DevTools, did: Did<DevWish>):
+    choose did.what:
+        shut then: open_or_shut(edit d, false)
+        to_section(i) then:
+            d.kept.section = i
+            d.unsaved = 0
+            d.since = 9
+            d.aims = false
+            d.picked = 0
+            if i is not values_section: lend_palette(false)
+        aim then:
+            d.aims = not d.aims
+        take_part(i) then:
+            if i < length(d.seen): d.taken = some(d.seen[i])
+        try_number(what) then: try_on(d, what, did.value, "")
+        try_words then: try_on(d, "says", 0, did.written)
+        put_back then: put_parts_back()
+        see_as(i) then:
+            d.sees_as = i
+        to_side then:
+            d.kept.at_side = not d.kept.at_side
+            d.unsaved = 0
+        at_picture then: pick_picture(edit d, to_whole(floor(did.place.x * shown_paces(d))) + max(0, length(d.paces) - shown_paces(d)))
+        slowest then: pick_picture(edit d, slowest_of(d.paces))
+        run_on then:
+            d.picked = 0
+            d.paces = []
+        mark_memory then:
+            d.marked = some(Held{values: log_memory(), card: kept_now()})
+        search_log then:
+            d.wanted = did.written
+        least_said then:
+            d.least = did.pick
+        copy_place(place) then: _ = copy_text(place)
+        search_values then:
+            d.values = did.written
+        turn_value(w) then: palette_did(Did{what: w, name: did.name, value: did.value, on: did.on, pick: did.pick, written: did.written, carried: [], place: did.place})
+
+define try_on(d: DevTools, what: text, to: f32, says: text):
+    choose d.taken:
+        some(p) then: try_part(TriedPart{view: p.view, way: p.way, kind: p.kind, what: what, to: to, says: says})
+        none then: return
+
+# The part that is chosen as it is now, and none when there is no such part any longer.
+define taken_now(d: DevTools) -> number:
+    choose d.taken:
+        some(t) then:
+            loop i, p in d.seen:
+                if p.view is t.view and p.way is t.way and p.kind is t.kind: return i
+            -1
+        none then -1
+
+# --- How it looks ---
+
+define tenths(v: number) -> text: "{round(v * 10) / 10}"
+
+define faint_words(says: text) -> Part<DevWish>: small(toned(words(says), quiet_tint))
+
+define sign(shape: text, says: text, does: DevWish, on = false) -> Part<DevWish>:
+    tip(Part{..quiet(card([icon(shape, 15)], does, on: on)), pad: 6}, says)
+
+define head_of(d: DevTools) -> f32: if d.by_finger then finger_head_high else head_high
+define row_high(d: DevTools) -> f32: if d.by_finger then 44 else 22
+
+edge_room = 12
+
+define list_high(d: DevTools, s: Screen) -> f32: max(40, dev_room(d, s).own_tall - head_of(d) - edge_room * 2 - 2)
+
+define tools_view(d: DevTools, s: Screen) -> Part<DevWish>:
+    r = dev_room(d, s)
+    head = head_of(d)
+    body = vec2(r.own_wide - edge_room * 2, r.own_tall - head - edge_room * 2 - 2)
+    inside = choose d.kept.section:
+        0 then parts_view(d, body)
+        1 then time_view(d, body)
+        2 then memory_view(d, body)
+        3 then log_view(d, body)
+        _ then values_view(d, body)
+    screen([
+        Part{..region("devtools head", r.x, r.y, r.own_wide, head, [head_view(d, r)]), pad: 5},
+        Part{..region("devtools body", r.x, r.y + head, r.own_wide, r.own_tall - head, inside), pad: edge_room}])
+
+define head_view(d: DevTools, r: DevRoom) -> Part<DevWish>:
+    names = loop i, name in sections: collect Part{..quiet(card([small(words(name))], to_section(i), on: i is d.kept.section)), pad: 6}
+    grave = length(keep(d.said, (l: LogLine) -> truth: l.level is "error"))
+    screens_part = loop i, name in screens: collect Part{..quiet(card([small(words(name))], see_as(i), on: i is d.sees_as)), pad: 6}
+    # Where there is little room only what is needed to go about in it.
+    more = if r.own_wide > 760 then screens_part + [gap(10)] else []
+    row([sign("aim", "Point at a part (Esc stops)", aim, d.aims)] + names + [grow(if grave > 0 then toned(small(words("{grave} errors")), bad_tint) else faint_words(""), least: 1)] + more + [sign(if r.at_side then "=under" else "=right", if r.at_side then "Lie below" else "Lie beside", to_side), sign("=cross", "Close (F12)", shut)], gap: 2)
+
+# --- Parts ---
+
+define parts_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
+    if length(d.seen) is 0: return [faint_words("Nothing on the screen is made with the orb `ui`.")]
+    chosen = taken_now(d)
+    aside = min(300, body.x)
+    is_two = body.x >= aside * 2
+    list_wide = if is_two then body.x - aside - 16 else body.x
+    list_tall = if is_two then body.y else body.y * 0.5
+    tree = long_list(d.ui, "devtools parts", length(d.seen), (i: number) -> Part<DevWish>: part_row(d.seen[i], i, i is chosen or i is d.near), wide: list_wide, tall: list_tall, step: row_high(d))
+    about = if chosen < 0 then [faint_words("Press the arrow and then a part of the program, or a line here.")] else about_part(d.seen[chosen], chosen + 1 < length(d.seen) and d.seen[chosen + 1].deep > d.seen[chosen].deep)
+    if is_two then [row([tree, Part{..broad(column(about, wide: aside, tall: body.y), aside), tall: body.y}], gap: 16)] else [tree, column(about, wide: aside)]
+
+define part_row(p: SeenPart, i: number, on: truth) -> Part<DevWish>:
+    says = if p.says is not "" then cut(p.says, 40) else if p.wish is not "" then p.wish else ""
+    indent = Part{..gap(min(p.deep, 24) * 12), tall: 1}
+    star = toned(icon("=star", if p.deep is 0 then 11 else 7), if on then accent_tint else quiet_tint)
+    line = row([indent, star, small(words(p.kind)), faint_words(says)], gap: 6)
+    Part{..quiet(card([grow(line)], take_part(i), on: on)), pad: 2}
+
+define cut(says: text, most: number) -> text: if length(says) > most then part(says, 0, most) + "…" else says
+
+define about_part(p: SeenPart, holds: truth) -> list of Part<DevWish>:
+    edit out: list of Part<DevWish> = [words(p.kind), faint_words("{whole(p.wide / p.unit)} × {whole(p.tall / p.unit)} at {whole(p.x / p.unit)}, {whole(p.y / p.unit)}{if p.is_off then ", off" else ""}")]
+    if p.wish is not "": out = append(out, faint_words("says {cut(p.wish, 60)}"))
+    if p.hint is not "": out = append(out, faint_words("tip: {cut(p.hint, 60)}"))
+    if has(["text", "button", "toggle", "slider", "amount", "choice", "field", "pane"], p.kind) and p.says is not "": out = append(out, field("Text", p.says, try_words, most: 200))
+    if has(["text", "button", "toggle", "slider", "amount", "choice", "field", "icon", "ring", "tabs"], p.kind): out = append(out, tried_slider("Letters", "size", p.size, 6, 72))
+    if holds and has(["column", "button", "pane", "area"], p.kind): out = append(out, tried_slider("Room inside", "pad", p.pad, 0, 60))
+    if holds and has(["column", "row", "grid", "button"], p.kind): out = append(out, tried_slider("Between", "gap", p.gap, 0, 60))
+    if p.least_wide > 0: out = append(out, tried_slider("Wide", "wide", p.least_wide, 1, 1200))
+    if p.least_tall > 0: out = append(out, tried_slider("High", "tall", p.least_tall, 1, 1000))
+    if length(parts_tried()) > 0: out = append(out, button("All as written", put_back))
+    out
+
+define whole(v: f32) -> number: to_whole(round(v))
+
+define tried_slider(says: text, what: text, now: f32, low: f32, high: f32) -> Part<DevWish>:
+    shows(slider(says, now, try_number(what), low: low, high: high, step: 1), "{whole(now)}")
+
+# What is pointed at and what is chosen, drawn over the program: its box, the room in it, and how large it is.
+define marks_view(d: DevTools, s: Screen) -> Part<DevWish>:
+    room = room_for_program(d, s)
+    unit = max(0.25, s.scale)
+    chosen = taken_now(d)
+    edit marks: list of Part<DevWish> = []
+    looks = is_looking(d)
+    if looks and chosen >= 0: marks = marks + marks_of(d.seen[chosen], false)
+    if looks and d.near >= 0 and d.near < length(d.seen) and d.near is not chosen: marks = marks + marks_of(d.seen[d.near], true)
+    if length(marks) is 0 and d.sees_as is 0: return screen([])
+    # The corner of the program is the corner of these layers.
+    wide = room.width / unit
+    tall = room.height / unit
+    whole_wide = s.width / unit
+    whole_tall = s.height / unit
+    moved = layers(wide, tall, marks)
+    pinned(top_left, layers(whole_wide, whole_tall, outside_of(room.x / unit, room.y / unit, wide, tall, dev_room(d, s)) + [stands(room.x / unit + wide / 2, room.y / unit + tall / 2, moved)]), margin: 0)
+
+# What is no part of the smaller screen that the program is seen on is dark.
+define outside_of(x: f32, y: f32, wide: f32, tall: f32, r: DevRoom) -> list of Part<DevWish>:
+    free = vec2(if r.at_side then r.x else r.wide, if r.at_side then r.tall else r.y)
+    dark = (from_x: f32, from_y: f32, to_x: f32, to_y: f32) -> Part<DevWish>: stands((from_x + to_x) / 2, (from_y + to_y) / 2, tinted(patch(to_x - from_x, to_y - from_y), vec4(0.06, 0.06, 0.06, 1)))
+    beside = if x < 1 then [] else [dark(0, 0, x, free.y), dark(x + wide, 0, free.x, free.y)]
+    if y < 1 then beside else beside + [dark(x, 0, x + wide, y), dark(x, y + tall, x + wide, free.y)]
+
+pad_colour = vec4(0.498, 0.69, 1, 0.22)
+box_colour = vec4(0.498, 0.69, 1, 0.12)
+
+define marks_of(p: SeenPart, is_near: truth) -> list of Part<DevWish>:
+    wide = p.wide / p.unit
+    tall = p.tall / p.unit
+    if wide <= 0 or tall <= 0: return []
+    x = p.x / p.unit
+    y = p.y / p.unit
+    # Its room inside is seen as a frame of another shade.
+    pad = if has(["column", "button", "pane", "area"], p.kind) then min(p.pad, min(wide, tall) / 2) else 0
+    line = if is_near then vec4(1, 1, 1, 0.9) else vec4(0.498, 0.69, 1, 1)
+    edit out: list of Part<DevWish> = [
+        stands(x + wide / 2, y + tall / 2, tinted(patch(wide, tall), box_colour)),
+        stands(x + wide / 2, y + tall / 2, tinted(patch(wide, tall, filled: false), line))]
+    if pad > 0:
+        out = out + [
+            stands(x + wide / 2, y + pad / 2, tinted(patch(wide, pad), pad_colour)),
+            stands(x + wide / 2, y + tall - pad / 2, tinted(patch(wide, pad), pad_colour)),
+            stands(x + pad / 2, y + tall / 2, tinted(patch(pad, tall - pad * 2), pad_colour)),
+            stands(x + wide - pad / 2, y + tall / 2, tinted(patch(pad, tall - pad * 2), pad_colour))]
+    label = Part{..panel([small(words("{p.kind}  {whole(wide)} × {whole(tall)}"))]), pad: 4}
+    # Above it, or in it when it stands highest up.
+    append(out, stands(max(60, x + 50), if y > 26 then y - 14 else y + 14, label))
+
+# --- Time ---
+
+graph_high = 70
+bar_step = 3
+
+
+
+define shown_paces(d: DevTools) -> number: min(most_paces, max(1, to_whole(floor(time_wide(d) / bar_step))))
+
+# How wide the graph is: as wide as the tools, which `ask` was told of last.
+define time_wide(d: DevTools) -> f32:
+    whole_wide = if d.ui.room.x > 0 then d.ui.room.x else 600
+    (if d.kept.at_side and whole_wide > 700 then max(300, min(whole_wide * 0.7, d.kept.wide)) else whole_wide) - edge_room * 2 - 14
+
+define time_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
+    count = shown_paces(d)
+    first = max(0, length(d.paces) - count)
+    shown = part(d.paces, first, length(d.paces))
+    edit sum: f32 = 0
+    edit worst: f32 = 0
+    loop p in shown:
+        sum += p.ms
+        worst = max(worst, p.ms)
+    even = sum / max(1, length(shown))
+    told = speed(true)
+    says = if d.picked > 0 then "A picture of {tenths(picked_ms(d))} ms" else "{whole(1000 / max(0.1, even))} a second, the slowest {tenths(worst)} ms{if told.program > 0 then ", the program {tenths(told.program)} ms, the card {tenths(told.card)} ms" else ""}"
+    line = row([grow(small(words(says))), Part{..quiet(card([small(words("The slowest"))], slowest)), pad: 6}, Part{..quiet(card([small(words("Go on"))], run_on, on: d.picked is 0)), pad: 6}], gap: 2)
+    out = [line, paces_view(d, shown, count, even)]
+    if d.picked > 0 then out + [picture_view(d.moments, picked_ms(d), body.x - 14)] + took_lines(by_name(d.moments)) else out + even_lines(d, told)
+
+define picked_ms(d: DevTools) -> f32:
+    loop p in d.paces:
+        if p.number is d.picked: return p.ms
+    0
+
+# A line for each picture, as high as it took. One that took half as long again as they do is yellow.
+define paces_view(d: DevTools, shown: list of Pace, count: number, even: f32) -> Part<DevWish>:
+    wide = count * bar_step
+    top = max(20, even * 3)
+    edit bars: list of Part<DevWish> = [stands(wide / 2, graph_high - 0.5, toned(patch(wide, 1), quiet_tint))]
+    loop i, p in shown:
+        high = max(1, min(1, p.ms / top) * graph_high)
+        tint = if p.number > 0 and p.number is d.picked then accent_tint else if p.ms > even * 1.5 then warning_tint else quiet_tint
+        bars = append(bars, stands((i + 0.5) * bar_step, graph_high - high / 2, toned(patch(bar_step - 1, high), tint)))
+    layers(wide, graph_high, append(bars, stands(wide / 2, graph_high / 2, pointed(tinted(patch(wide, graph_high), vec4(0, 0, 0, 0)), at_picture))))
+
+moment_high = 18
+# What `gpu` calls it when a picture is handed over. Most of it is waiting for the screen, so it is not what is dear.
+card_told = "the card is told"
+
+# One picture from left to right: what lies in something else stands below it.
+define picture_view(moments: list of PictureStep, ms: f32, wide: f32) -> Part<DevWish>:
+    edit deepest = 0
+    edit long = ms
+    loop m in moments:
+        deepest = max(deepest, m.inside)
+        long = max(long, m.began + m.took)
+    each = wide / max(0.001, long)
+    marks = loop m in moments where m.took * each >= 1:
+        own = max(1, m.took * each - 1)
+        says = "{m.name}  {tenths(m.took)}"
+        middle = vec2((m.began + m.took / 2) * each, (m.inside + 0.5) * moment_high)
+        bar = tip(tinted(patch(own, moment_high - 2, corner: 2), if m.took > ms * 0.25 and m.name is not card_told then vec4(0.42, 0.36, 0.22, 1) else vec4(0.227, 0.227, 0.227, 1)), says)
+        collect stands(middle.x, middle.y, if own > length(says) * 7 + 8 then layers(own, moment_high - 2, [bar, stands(own / 2, moment_high / 2 - 1, small(words(says)))]) else bar)
+    layers(wide, (deepest + 1) * moment_high, marks)
+
+most_took = 16
+
+define took_lines(all: list of PictureStep) -> list of Part<DevWish>:
+    loop i, m in all where i < most_took: collect took_line(m.name, 0, m.took)
+
+define took_line(name: text, inside: number, ms: f32) -> Part<DevWish>:
+    row([Part{..gap(inside * 12), tall: 1}, grow(faint_words(name)), small(words("{round(ms * 100) / 100} ms"))], gap: 0)
+
+# What it is made of when no picture is chosen: the middle of all that is recorded, and the passes of the card.
+define even_lines(d: DevTools, told: Speed) -> list of Part<DevWish>:
+    program = loop i, m in d.measured where i < most_took: collect took_line(m.name, m.inside, m.each)
+    card_side = loop i, p in told.parts where i < most_took: collect took_line(replace(p.name, "_", " "), 0, p.took)
+    edit out = append(program, faint_words("Press a line above to see what that picture did. `measure \"name\":` in the program makes a line here."))
+    if length(card_side) > 0: out = out + [gap(6), small(words("The card"))] + card_side
+    out
+
+# --- Memory ---
+
+define megabytes(bytes: f32) -> text: "{tenths(bytes / megabyte)} MB"
+
+define memory_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
+    now = Held{values: log_memory(), card: kept_now()}
+    grows = growing(d.floors)
+    verdict = if grows > 0 then toned(small(words("It has only grown for {rising_floors * floor_each} seconds, {tenths(grows)} MB a minute. Something is kept that is never let go of.")), warning_tint)
+        else if length(d.floors) < rising_floors then faint_words("Goes up and down as it should, so far. It takes {rising_floors * floor_each} seconds to be sure.")
+        else faint_words("It goes up and down, as it should.")
+    since = choose d.marked:
+        some(m) then words("{more_or_less((now.values - m.values) / megabyte)} MB and {more_or_less(now.card - m.card)} on the card since the mark")
+        none then faint_words("Mark, do something in the program, undo it, and see what was left behind.")
+    told = row([grow(words("{megabytes(now.values)} in the program's values, {now.card} things kept on the card")), Part{..quiet(card([small(words("Mark"))], mark_memory)), pad: 6}])
+    [told, since, memory_graph(d.memory, body.x - 14), verdict]
+
+define more_or_less(v: number) -> text: if v > 0 then "+{round(v * 10) / 10}" else "{round(v * 10) / 10}"
+
+define memory_graph(all: list of f32, wide: f32) -> Part<DevWish>:
+    edit top: f32 = 1
+    loop v in all: top = max(top, v)
+    each = wide / most_memory
+    bars = loop i, v in all:
+        high = max(1, v / top * (graph_high - 4))
+        collect stands((i + 0.5) * each, graph_high - high / 2, toned(patch(max(1, each - 0.5), high), quiet_tint))
+    layers(wide, graph_high, bars)
+
+# --- Log ---
+
+define log_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
+    found = keep(d.said, (l: LogLine) -> truth: is_wanted(l, d.wanted, d.least))
+    high = if d.by_finger then 52 else 36
+    wide = min(body.x, 640)
+    head = if wide > 560 then [row([broad(field("Search", d.wanted, search_log, most: 40), wide / 2), broad(choice("Shows", levels, d.least, least_said), wide / 2 - 8)], gap: 8)] else [field("Search", d.wanted, search_log, most: 40), choice("Shows", levels, d.least, least_said)]
+    if length(found) is 0: return append(head, faint_words(if length(d.said) is 0 then "Nothing has been said. `log_info(\"...\")` in the program says something." else "Nothing that was said is like that."))
+    # The newest first: it is what one waits for.
+    lines = long_list(d.ui, "devtools log", length(found), (i: number) -> Part<DevWish>: log_row(found[length(found) - 1 - i], body.x), wide: body.x, tall: max(60, body.y - high * length(head)), step: if d.by_finger then 44 else 22)
+    append(head, lines)
+
+define is_wanted(l: LogLine, wanted: text, least: number) -> truth:
+    all_of = lower("{l.layer} {l.says} {l.place}")
+    deep = index_of_level(l.level)
+    deep <= least and not any(split(lower(wanted), " "), (w: text) -> truth: w is not "" and not contains(all_of, w))
+
+# What a tool was asked for is always shown.
+define index_of_level(level: text) -> number:
+    loop i, l in levels:
+        if l is level: return i
+    -1
+
+define log_row(l: LogLine, wide: f32) -> Part<DevWish>:
+    level = if l.level is "error" then toned(small(words(l.level)), bad_tint) else if l.level is "warn" then toned(small(words(l.level)), warning_tint) else faint_words(l.level)
+    # As much of it as there is room for on its line.
+    room = max(10, to_whole((wide - 330) / 6.5))
+    place = cut_start(l.place, 30)
+    tip(Part{..quiet(card([grow(row([broad(level, 40), broad(faint_words(cut(l.layer, 12)), 80), grow(small(words(cut(l.says, room)))), if wide > 560 then faint_words(place) else gap(0)], gap: 6))], copy_place(l.place))), pad: 2}, "{l.says}\n{l.place}, press to copy")
+
+define cut_start(says: text, most: number) -> text: if length(says) > most then "…" + part(says, length(says) - most, length(says)) else says
+
+# --- Values ---
+
+define values_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
+    # While it is lent the palette shows its lines whole, with what each can do.
+    lend_palette(true)
+    lines = loop p in palette_parts(d.values): collect heard_as(p, (w: PaletteWish) -> DevWish: turn_value(w))
+    [column([field("Search", d.values, search_values, most: 40)] + lines, wide: min(body.x - 14, 640))]
+
+# --- Tests ---
+
+type DevTestWish: go_on, stop
+
+define dev_test_screen(events: list of Event, step = 0.1) -> Screen:
+    Screen{width: 1200, height: 900, scale: 1, time: 0, step: step, events: events, down: [], mouse_x: 0, mouse_y: 0}
+
+define dev_test_key(key: text) -> Screen: dev_test_screen([Event{what: "key_down", key: key, x: 0, y: 0}])
+
+define dev_test_press_at(x: f32, y: f32) -> Screen:
+    s = dev_test_screen(loop what in ["mouse_move", "mouse_down", "mouse_up"]: collect Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: x, y: y})
+    Screen{..s, mouse_x: x, mouse_y: y}
+
+define dev_test_press(d: DevTools, says: text) -> Screen:
+    choose place_of(d.ui, says):
+        some(at) then dev_test_press_at(at.x, at.y)
+        none then dev_test_screen([])
+
+define dev_test_open(section: number) -> DevTools:
+    edit d = new_devtools("test", DevKept{..kept_at_first(), section: section})
+    _ = tools_turn(edit d, dev_test_key("f12"))
+    _ = tools_turn(edit d, dev_test_screen([]))
+    d
+
+# What a program shows, as the tools would have it told.
+define dev_test_program(edit ui: Ui, d: DevTools) -> list of SeenPart:
+    view: Part<DevTestWish> = screen([pinned(top_left, panel([button("Go on", go_on), button("Stop", stop)]))])
+    watch_parts(true)
+    _ = ask(edit ui, screen_in(room_for_program(d, dev_test_screen([])), dev_test_screen([])), view)
+    watch_parts(false)
+    worth_seeing(parts_seen())
+
+define test_a_key_opens_it_and_the_program_has_what_is_left():
+    edit d = new_devtools("test", kept_at_first())
+    require tools_turn(edit d, dev_test_screen([])).height is 900 and not d.kept.is_open
+    # The program never hears of the key.
+    left = tools_turn(edit d, dev_test_key("f12"))
+    require d.kept.is_open and left.height is 600 and left.width is 1200 and left.events is []
+    _ = tools_turn(edit d, dev_test_screen([]))
+    _ = tools_turn(edit d, dev_test_press(d, "to_side"))
+    require d.kept.at_side and tools_turn(edit d, dev_test_screen([])).width is 780
+    require tools_turn(edit d, dev_test_key("f12")).width is 1200 and not d.kept.is_open
+
+define test_the_program_is_seen_as_on_another_screen():
+    edit d = dev_test_open(parts_section)
+    _ = tools_turn(edit d, dev_test_press(d, "see_as(2)"))
+    room = room_for_program(d, dev_test_screen([]))
+    require room is ScreenRoom{x: 405, y: 0, width: 390, height: 600}
+    # Where it is pressed is counted from its own corner.
+    left = tools_turn(edit d, dev_test_press_at(505, 40))
+    require left.width is 390 and left.mouse_x is 100 and length(left.events) is 3
+
+define test_a_part_is_pointed_at_and_tried():
+    edit d = dev_test_open(parts_section)
+    edit program = new_ui()
+    d.seen = dev_test_program(edit program, d)
+    _ = tools_turn(edit d, dev_test_press(d, "aim"))
+    require d.aims
+    stop = keep(d.seen, (p: SeenPart) -> truth: p.wish is "stop")[0]
+    # The program hears nothing of the press.
+    require tools_turn(edit d, dev_test_press_at(stop.x + 5, stop.y + 5)).events is []
+    require not d.aims and taken_now(d) is 4 and d.seen[4].wish is "stop"
+    try_on(d, "size", 40, "")
+    d.seen = dev_test_program(edit program, d)
+    require d.seen[4].size is 40 and d.seen[4].tall > stop.tall
+    require contains(read_out(marks_view(d, dev_test_screen([]))), "button")
+    _ = tools_turn(edit d, dev_test_screen([]))
+    _ = tools_turn(edit d, dev_test_press(d, "All as written"))
+    require parts_tried() is []
+    # What is no longer there is not chosen.
+    d.seen = []
+    require taken_now(d) is -1
+
+define test_an_empty_view_is_not_shown():
+    p = SeenPart{view: 0, way: "0", inside: -1, deep: 0, kind: "screen", says: "", wish: "", hint: "", x: 0, y: 0, wide: 9, tall: 9, size: 1, pad: 0, gap: 0, least_wide: 0, least_tall: 0, unit: 1, is_off: false}
+    all = [p, SeenPart{..p, view: 1}, SeenPart{..p, view: 1, deep: 1, kind: "gap"}, SeenPart{..p, view: 1, deep: 1, kind: "text"}]
+    require (loop s in worth_seeing(all): collect "{s.view} {s.kind}") is ["1 screen", "1 text"]
+    require part_at(worth_seeing(all), 5, 5) is 1 and part_at(all, 10, 5) is -1
+
+define test_the_slowest_picture_can_be_looked_into():
+    require not log_is_recording()
+    edit d = dev_test_open(time_section)
+    require log_is_recording()
+    loop i in 0 until 4:
+        measure "dev test work": log_number("dev test n", i)
+        log_turn()
+        _ = tools_turn(edit d, dev_test_screen([], if i is 2 then 0.2 else 0.01))
+    _ = tools_turn(edit d, dev_test_press(d, "slowest"))
+    require d.picked > 0 and picked_ms(d) is 200 and length(d.moments) is 1 and d.moments[0].name is "dev test work"
+    # It stands still while one looks.
+    many = length(d.paces)
+    _ = tools_turn(edit d, dev_test_screen([]))
+    require length(d.paces) is many
+    _ = tools_turn(edit d, dev_test_press(d, "run_on"))
+    require d.picked is 0
+    _ = tools_turn(edit d, dev_test_key("f12"))
+    require not log_is_recording()
+
+define test_what_a_picture_did_is_summed_by_name():
+    step = PictureStep{name: "a", inside: 0, began: 0, took: 1}
+    all = by_name([step, PictureStep{..step, name: "b", took: 1.5}, PictureStep{..step, began: 3, took: 2}])
+    require (loop m in all: collect "{m.name} {m.took}") is ["a 3", "b 1.5"]
+
+define test_only_what_never_goes_down_is_a_fault():
+    mb = megabyte
+    require growing([mb, mb * 2, mb * 3, mb * 4, mb * 5, mb * 6]) is 0
+    require growing([mb, mb * 2, mb * 3, mb * 4, mb * 5, mb * 6, mb * 7]) is 6
+    require growing([mb, mb * 2, mb * 3, mb * 2, mb * 5, mb * 6, mb * 7]) is 0
+    require growing([mb, mb + 1, mb + 2, mb + 3, mb + 4, mb + 5, mb + 6]) is 0
+    # A game that fills and empties: the least of each ten seconds is what counts.
+    edit d = new_devtools("test", kept_at_first())
+    loop i in 0 until 1000: memory_on(edit d, Held{values: mb * (10 + i % 40), card: 0}, 0.1)
+    require length(d.floors) is rising_floors and growing(d.floors) is 0 and not d.warned
+    loop i in 0 until 1000: memory_on(edit d, Held{values: mb * (10 + i % 40 + i * 0.1), card: 0}, 0.1)
+    require d.warned and growing(d.floors) > 10 and length(d.memory) <= most_memory
+
+define test_the_log_is_searched():
+    l = LogLine{level: "warn", layer: "wolf", says: "No way home", place: "orbs/wolf/lib.or:3:4"}
+    require is_wanted(l, "HOME wolf", 1) and not is_wanted(l, "", 0) and not is_wanted(l, "sheep", 3)
+    require is_wanted(LogLine{..l, level: "answer"}, "", 0)
+    require cut("abcdef", 3) is "abc…" and cut_start("abcdef", 3) is "…def" and cut("abc", 3) is "abc"
+
+define test_the_values_of_the_program_are_turned():
+    _ = dial_for_dev_test()
+    palette("devtools test")
+    edit d = dev_test_open(values_section)
+    said = read_out(tools_view(d, dev_test_screen([])))
+    require contains(said, "dev test wind")
+    lend_palette(false)
+
+define dial_for_dev_test() -> number: dial("dev test wind", 3, 0, 10)
