@@ -30,6 +30,10 @@ the orbs you changed are run, and every program and orb that is made with them i
 Do not run the whole suite to be sure. It runs on GitHub after the merge, and a green gate
 says the same thing the second time.
 
+`bash tools/covers.sh` runs the gates with a compiler that tells of each line it comes to, and
+`orbit run tools/covers_view.or` shows what no test runs yet, orb by orb and line by line. It takes
+a quarter of an hour, so it is for finding what to test and not for every change.
+
 Each gate is also a script of its own in `tools/`, run from the repo root. A new
 `tools/<name>_test.sh` or `<name>_check.sh` is picked up by being there. The lsp
 and wasm gates want `node`, the wasm gates a clang with the wasm32 target and

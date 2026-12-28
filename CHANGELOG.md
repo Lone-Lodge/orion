@@ -33,6 +33,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   them, `1_000_000` is a number, and `edit a, b = pair` takes a pair apart in names that change.
 - **`sorted(xs)`, `sort_by`, `max_by` and `min_by` take a list of anything**, and `remove_at` and `insert_at` are in `list`.
   `read_line()` in `os` answers the next line somebody writes.
+- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, the stars of Orion that are lit as
+  things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
+  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
+  there while the program is fetched, for every program with a window.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
@@ -686,6 +690,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   wasm in place. A construct wasm cannot lower says "native only".
 - **A library reference page** (`docs/reference.html`), generated from `orbs/`
   so it cannot drift. `docs_check.sh` fails if the committed page is stale.
+- **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
+  and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
+  same with `ORION_COVERS=<file>` when it is built and run.
 
 ### Changed
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
@@ -970,6 +977,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   closure's merge block.
 - The LSP ate the first two characters of every diagnostic after the message
   separator narrowed.
+- **`-x as T` is the minus of x made a T** - `-2147483648 as i32` came out positive, and `-1 as u8` was still -1; it is 255 now.
+  `-(x as T)` takes the minus afterwards.
+- **`app` keeps what is sent whole** - what came after a blank line in the body of a request was lost.
+- **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
+- `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
+- A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide
