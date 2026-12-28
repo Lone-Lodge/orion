@@ -1,0 +1,438 @@
+# samples - what something can be made of, as small round samples in an arc round the thing itself.
+#
+#   Sample  sample  Weave
+#   Fan     new_fan  open_fan  close_fan  refill_fan  fan_turn  fan_near  fan_picked  draw_fan
+#   where they stand   fan_places  FanPlace
+#
+# One presses on a house and its walls, its roof and its wood stand round it. The house wears the one under the
+# hand at once, and keeps it when it is pressed. See README.md.
+
+use craft (Looker, looker, place_seen, knob_wide)
+use gpu
+use math
+use shader
+use window (Event, Screen)
+
+# What a sample shows beside its colour: how the thing is laid.
+public type Weave: as_colour, as_blocks, as_bricks, as_planks, as_tiles, as_straw, as_beams, as_steps, as_teeth, as_cobbles, as_goods, as_petals, as_logs, as_nothing
+
+# One thing to choose: `part` is what it is for, and those of one part stand together, `look` is its name, and `on` whether
+# it is what is worn now.
+public type Sample: part: text, look: text, paint: Vec3, weave: Weave, on: truth
+
+public define sample(part: text, look: text, paint: Vec3, weave: Weave = as_colour, on: truth = false) -> Sample:
+    example sample("roof", "slate", vec3(0.3, 0.36, 0.44)).on is false
+    Sample{part: part, look: look, paint: paint, weave: weave, on: on}
+
+# The samples round something at `at`, which is `round` metres to its sides. `grown` goes from 0 to 1 while they come out,
+# and back when it is closed.
+public type Fan: samples: list of Sample, at: Vec3, round: f32, is_open: truth, grown: f32, near: number, picked: number, pressed: number, warm: list of f32, hand: Vec2, by_finger: truth, places: list of FanPlace, pen: list of Look
+
+# Where a sample stands in the picture, and how large it is there, in pixels.
+public type FanPlace: at: Vec2, wide: f32
+
+public define new_fan() -> Fan:
+    example new_fan().is_open is false
+    Fan{samples: [], at: vec3(0, 0, 0), round: 0, is_open: false, grown: 0, near: -1, picked: -1, pressed: -1, warm: [], hand: vec2(-1, -1), by_finger: false, places: [], pen: []}
+
+public define open_fan(edit f: Fan, at: Vec3, round: f32, samples: list of Sample):
+    # no example: changes what it is given - proven by test_a_sample_is_tried_and_taken
+    f = Fan{..f, samples: samples, at: at, round: round, is_open: length(samples) > 0, grown: 0, near: -1, picked: -1, pressed: -1, warm: loop _s in samples: collect 0}
+
+public define close_fan(edit f: Fan):
+    # no example: changes what it is given - proven by test_a_sample_is_tried_and_taken
+    f.is_open = false
+    f.near = -1
+    f.picked = -1
+    f.pressed = -1
+
+# The same samples with another of them on, after one was taken or an undo.
+public define refill_fan(edit f: Fan, samples: list of Sample):
+    # no example: changes what it is given - proven by test_a_sample_is_tried_and_taken
+    if length(samples) is length(f.samples): f.samples = samples
+    else if f.is_open: open_fan(edit f, f.at, f.round, samples)
+
+# The one under the hand, for the thing to wear as long as the hand is there.
+public define fan_near(f: Fan) -> maybe Sample:
+    example fan_near(new_fan()) is none
+    if f.near >= 0 and f.near < length(f.samples) then some(f.samples[f.near]) else none
+
+# The one that was taken in this turn, for the thing to keep.
+public define fan_picked(f: Fan) -> maybe Sample:
+    example fan_picked(new_fan()) is none
+    if f.picked >= 0 and f.picked < length(f.samples) then some(f.samples[f.picked]) else none
+
+# ----- Where they stand -----
+
+# In the designer's pixels: how wide a sample is, how far from one to the next, and what is left between two parts.
+sample_wide = 25
+sample_step = 28
+part_gap = 13
+# A finger covers more.
+finger_wide = 34
+finger_step = 38
+
+# From the lower left, under the thing, and up on its right side: where the arc has its middle, and how far round it
+# goes at most, in radians.
+arc_middle = 0.8
+arc_most = 5.1
+
+# Where each of the samples stands round `at` in a picture of `wide` and `high` pixels. The arc is `round` pixels from the
+# middle or more, all of it stays in the picture, and what has no room in it goes in one more arc inside.
+# `room` is what is kept free at the edges.
+public define fan_places(samples: list of Sample, at: Vec2, round: f32, wide: f32, high: f32, unit: f32, by_finger: truth = false) -> list of FanPlace:
+    example length(fan_places([sample("a", "x", vec3(1, 1, 1)), sample("a", "y", vec3(1, 1, 1))], vec2(400, 300), 90, 800, 600, 1)) is 2
+    step = (if by_finger then finger_step else sample_step) * unit
+    size = (if by_finger then finger_wide else sample_wide) * unit
+    most = max(step * 2, min(wide, high) * 0.5 - size * 0.5 - 10 * unit)
+    # How far along the arc each of them is.
+    edit along: list of f32 = []
+    edit far: f32 = 0
+    loop i, s in samples:
+        if i > 0: far += step + (if s.part is samples[i - 1].part then 0 else part_gap * unit)
+        along = append(along, far)
+    radius = clamp(max(round, far / 4.3), min(76 * unit, most), most)
+    middle = vec2(kept_in(at.x, radius + size, wide), kept_in(at.y, radius + size, high))
+    edit out: list of FanPlace = []
+    edit ring = radius
+    edit from: number = 0
+    loop:
+        if from >= length(samples): break
+        # As many as there is room for in this arc.
+        edit to = from
+        loop:
+            if to + 1 >= length(samples) or along[to + 1] - along[from] > ring * arc_most: break
+            to += 1
+        span = (along[to] - along[from]) / ring
+        loop i in from to to:
+            turned = arc_middle + span * 0.5 - (along[i] - along[from]) / ring
+            out = append(out, FanPlace{at: vec2(middle.x + cos(turned) * ring, middle.y + sin(turned) * ring), wide: size})
+        from = to + 1
+        ring = max(ring - step * 1.08, step)
+    out
+
+define kept_in(at: f32, room: f32, wide: f32) -> f32: if room * 2 >= wide then wide * 0.5 else clamp(at, room, wide - room)
+
+# ----- By hand -----
+
+# How long they take to come out, and to go, in seconds.
+comes_in = 0.32
+goes_in = 0.16
+
+# One step: what is left of the screen's events is not for the samples. `f.near` is what the hand is over and `f.picked` what
+# was taken now. A finger that slides over them tries one after the other, and takes the one where it lets go.
+public define fan_turn(edit f: Fan, s: Screen, l: Looker) -> Screen:
+    # no example: changes what it is given - proven by test_a_sample_is_tried_and_taken
+    f.picked = -1
+    f.grown = clamp(f.grown + (if f.is_open then s.step / comes_in else 0 - s.step / goes_in), 0, 1)
+    unit = max(0.25, s.scale)
+    loop e in s.events:
+        if starts_with(e.what, "finger"): f.by_finger = true
+        else if e.what is "mouse_move": f.by_finger = false
+    choose place_seen(l, f.at):
+        none then:
+            f.places = []
+            f.near = -1
+        some(p) then:
+            f.places = fan_places(f.samples, p, f.round * s.height / max(1, knob_wide(l, f.at, s.height)), s.width, s.height, unit, f.by_finger)
+    if not f.is_open: return s
+    edit left: list of Event = []
+    edit hand = if f.by_finger then f.hand else vec2(s.mouse_x, s.mouse_y)
+    loop e in s.events:
+        down = e.what is "mouse_down" and e.key is "mouse_left" or e.what is "finger_down"
+        up = e.what is "mouse_up" and e.key is "mouse_left" or e.what is "finger_up"
+        moves = e.what is "mouse_move" or e.what is "finger_move"
+        if down or up or moves: hand = vec2(e.x, e.y)
+        over = sample_under(f, hand)
+        if down and over >= 0:
+            f.pressed = over
+            continue
+        if up and f.pressed >= 0:
+            f.picked = over
+            f.pressed = -1
+            # A finger that is lifted is nowhere.
+            if f.by_finger: hand = vec2(-1, -1)
+            continue
+        if moves and f.pressed >= 0: continue
+        left = append(left, e)
+    f.hand = hand
+    f.near = if f.picked >= 0 then f.picked else if f.by_finger and f.pressed < 0 then -1 else sample_under(f, hand)
+    f.warm = loop i, w in f.warm: collect w + ((if i is f.near then 1 else 0) - w) * (1 - exp(0 - s.step * 16))
+    Screen{..s, events: left}
+
+# The nearest of them that the hand is on, or -1.
+define sample_under(f: Fan, hand: Vec2) -> number:
+    edit best = -1
+    edit least: f32 = 1000000
+    loop i, p in f.places:
+        off = distance2(p.at, hand)
+        if off < p.wide * 0.62 and off < least:
+            least = off
+            best = i
+    best
+
+# How large sample `i` of `count` is while they come out: those in the middle first, each a little over its size and back.
+define swell(grown: f32, i: number, count: number) -> f32:
+    late = abs((i + 0.5) / max(count, 1) * 2 - 1) * 0.55
+    t = clamp((grown - late) / 0.45, 0, 1)
+    over = t - 1
+    1 + 2.4 * over * over * over + 1.4 * over * over
+
+# ----- Drawing -----
+
+type FanPage: wide: f32, tall: f32, unit: f32
+
+# `size` is half as wide as it is drawn, `ring` how much of a ring it has, and `weave` a number for how it is laid.
+type FanDot: at: Vec2, size: f32, ring: f32, paint: Vec3, weave: f32, clear: f32
+
+type FanPixel: at: Vec4, spot: Vec2, size: f32, ring: f32, paint: Vec3, weave: f32, clear: f32
+
+# How far outside a sample there is something to draw, in the designer's pixels.
+dot_room = 7
+
+define dot_corner(corner: number, item: number, page: FanPage, dots: list of FanDot) -> FanPixel:
+    d = dots[item]
+    c = square_corner(corner)
+    spot = scale2(c, d.size + dot_room * page.unit)
+    FanPixel{at: vec4((d.at.x + spot.x) / page.wide * 2 - 1, 1 - (d.at.y + spot.y) / page.tall * 2, 0, 1), spot: spot, size: d.size, ring: d.ring, paint: d.paint, weave: d.weave, clear: d.clear}
+
+define whole_below(x: f32) -> f32: x - fraction(x)
+
+define fraction(x: f32) -> f32: x - floor(x)
+
+# Something between 0 and 1 for each place in a wall.
+define luck(x: f32, y: f32) -> f32: fraction(sin(x * 12.99 + y * 78.23) * 437.5)
+
+# 1 on what is laid and less in the joint round it, for a stone that is `half` wide and high, seen from its middle.
+define in_joints(p: Vec2, half: Vec2, soft: f32) -> f32:
+    clamp(min(half.x - abs(p.x), half.y - abs(p.y)) / soft, 0, 1)
+
+# A wall of stones so wide and high, each somewhat lighter or darker than the next.
+define laid_stones(p: Vec2, wide: f32, high: f32) -> f32:
+    row = floor(p.y / high)
+    x = p.x / wide + row * 0.5
+    stone = floor(x)
+    on = vec2((fraction(x) - 0.5) * wide, (fraction(p.y / high) - 0.5) * high)
+    joint = in_joints(on, vec2(wide * 0.5 - 0.035, high * 0.5 - 0.035), 0.05)
+    (0.45 + 0.55 * joint) * (0.86 + 0.26 * luck(stone, row))
+
+define laid_planks(p: Vec2) -> f32:
+    x = p.x / 0.42
+    plank = floor(x)
+    joint = clamp((0.5 - abs(fraction(x) - 0.5)) * 9, 0, 1)
+    (0.45 + 0.55 * joint) * (0.84 + 0.22 * luck(plank, 3)) * (0.95 + 0.05 * sin(p.x * 60 + sin(p.y * 4) * 2))
+
+# Rows that lie over each other from above, each tile with a round foot.
+define laid_tiles(p: Vec2) -> f32:
+    high = 0.46
+    row = floor(p.y / high)
+    x = p.x / 0.44 + row * 0.5
+    down = fraction(p.y / high)
+    side = abs(fraction(x) - 0.5) * 2
+    foot = 0.86 - side * side * side * 0.34
+    (if down > foot then 0.5 else 1 - 0.2 * down + 0.1 * side) * (0.84 + 0.26 * luck(floor(x), row))
+
+define laid_straw(p: Vec2) -> f32:
+    0.86 + 0.16 * sin(p.x * 34 + sin(p.y * 5 + p.x * 3) * 1.6) - 0.22 * clamp(sin(p.y * 7.5) * 3 - 2, 0, 1)
+
+# How dark it is there, for what is a wall with timber in it.
+define laid_beams(p: Vec2) -> f32:
+    slanted = abs(p.x * 0.7 + p.y * 0.7 - 0.05)
+    least = min(min(abs(p.x + 0.42), abs(p.y + 0.35)), slanted + (if p.x < -0.42 or p.y < -0.35 then 9 else 0))
+    clamp((0.13 - least) / 0.05, 0, 1)
+
+define laid_steps(p: Vec2) -> f32:
+    step = floor((abs(p.x) + 0.12) / 0.26)
+    if p.y > step * 0.3 - 0.62 then 1 else 0
+
+define laid_teeth(p: Vec2) -> f32:
+    top = if fraction(p.x / 0.62 + 0.25) < 0.5 then -0.36 else 0.02
+    if p.y > top then 1 else 0
+
+define laid_cobbles(p: Vec2) -> f32:
+    row = floor(p.y / 0.42)
+    x = p.x / 0.5 + row * 0.5 + luck(row, 7) * 0.2
+    on = vec2((fraction(x) - 0.5) * 0.5, (fraction(p.y / 0.42) - 0.5) * 0.42)
+    far = sqrt(on.x * on.x + on.y * on.y * 1.3)
+    (0.42 + 0.58 * clamp((0.235 - far) / 0.05, 0, 1)) * (0.84 + 0.28 * luck(floor(x), row))
+
+# A small tub with two hoops.
+define in_tub(p: Vec2) -> f32:
+    wide = 0.46 - p.y * p.y * 0.28
+    clamp(min(wide - abs(p.x), 0.52 - abs(p.y)) / 0.06, 0, 1)
+
+define wood_dark() -> Vec3: vec3(0.3, 0.19, 0.12)
+
+define chalk() -> Vec3: vec3(0.93, 0.91, 0.86)
+
+# A flower with five petals.
+define in_flower(p: Vec2, paint: Vec3) -> Vec3:
+    far = magnitude2(p)
+    petal = 0.52 + 0.2 * cos(atan2(p.y, p.x) * 5 + 1.57)
+    outside = mix(vec3(0.42, 0.56, 0.34), paint, clamp((petal - far) / 0.07, 0, 1))
+    mix(outside, vec3(0.96, 0.78, 0.3), clamp((0.19 - far) / 0.06, 0, 1))
+
+# The ends of logs in a pile.
+define in_logs(p: Vec2, paint: Vec3) -> Vec3:
+    row = floor(p.y / 0.5 + 0.5)
+    x = p.x / 0.56 + row * 0.5
+    on = vec2((fraction(x) - 0.5) * 0.56, (fraction(p.y / 0.5 + 0.5) - 0.5) * 0.5)
+    far = magnitude2(on)
+    rings = 0.92 + 0.1 * sin(far * 60)
+    mix(scale(paint, 0.4), scale(vec3(0.86, 0.68, 0.44), rings), clamp((0.23 - far) / 0.05, 0, 1))
+
+# The colour of what a sample shows at `p`, -1 to 1 over it.
+define woven(p: Vec2, paint: Vec3, weave: f32) -> Vec3:
+    if weave < 0.5: return paint
+    if weave < 1.5: return scale(paint, laid_stones(p, 0.86, 0.5))
+    if weave < 2.5: return scale(paint, laid_stones(p, 0.56, 0.3))
+    if weave < 3.5: return scale(paint, laid_planks(p))
+    if weave < 4.5: return scale(paint, laid_tiles(p))
+    if weave < 5.5: return scale(paint, laid_straw(p))
+    if weave < 6.5: return mix(chalk(), paint, laid_beams(p))
+    if weave < 7.5: return mix(scale(chalk(), 0.62), paint, laid_steps(p))
+    if weave < 8.5: return mix(scale(chalk(), 0.62), paint, laid_teeth(p))
+    if weave < 9.5: return scale(paint, laid_cobbles(p))
+    if weave < 10.5: return mix(chalk(), scale(paint, 0.72 + 0.28 * clamp(abs(abs(p.y) - 0.26) * 14, 0, 1)), in_tub(p))
+    if weave < 11.5: return in_flower(p, paint)
+    if weave < 12.5: return in_logs(p, paint)
+    mix(chalk(), scale(chalk(), 0.45), clamp((0.09 - abs(p.x * 0.7 + p.y * 0.7)) / 0.05, 0, 1))
+
+# How far outside a painter's palette a spot is, with a hole for the thumb: what the hand is while it paints.
+define off_hand(p: Vec2) -> f32:
+    body = sqrt(p.x * p.x * 0.72 + p.y * p.y) - 0.74
+    hole = 0.17 - sqrt((p.x - 0.36) * (p.x - 0.36) + (p.y - 0.34) * (p.y - 0.34))
+    max(body, hole)
+
+define on_blob(p: Vec2, x: f32, y: f32) -> f32: clamp((0.15 - sqrt((p.x - x) * (p.x - x) + (p.y - y) * (p.y - y))) / 0.06, 0, 1)
+
+define hand_pixel(p: FanPixel, soft: f32) -> Vec4:
+    on = scale2(p.spot, 1 / p.size)
+    off = off_hand(on) * p.size
+    white = clamp(0.5 - off / soft, 0, 1)
+    shade = clamp(1 - (off + 1) / (dot_room * soft), 0, 1)
+    dots = max(on_blob(on, -0.5, 0.12), max(on_blob(on, -0.3, -0.34), on_blob(on, 0.16, -0.42)))
+    seen = max(white, shade * shade * 0.4)
+    c = scale(mix(vec3(1, 0.99, 0.965), p.paint, dots), white / max(0.001, seen))
+    vec4(c.x, c.y, c.z, seen * p.clear)
+
+define dot_pixel(p: FanPixel, page: FanPage) -> Vec4:
+    soft = page.unit
+    if p.weave > 98: return hand_pixel(p, soft)
+    far = magnitude2(p.spot)
+    on = scale2(p.spot, 1 / max(p.size, 0.01))
+    # Lit from above to the left, as a pebble is, and with a thin light rim, so that a dark one is seen in the dark.
+    lit = 1.04 - 0.16 * (on.x * 0.5 + on.y * 0.8) - 0.12 * clamp((far / max(p.size, 0.01) - 0.72) * 3, 0, 1)
+    c = scale(woven(on, p.paint, p.weave), lit)
+    rim = clamp((far - p.size + (1.1 + p.ring * 1.7) * soft) / soft, 0, 1)
+    face = mix(c, vec3(1, 0.985, 0.95), rim * (0.62 + 0.38 * p.ring))
+    inside = clamp((p.size - far) / soft + 0.5, 0, 1)
+    under = sqrt(p.spot.x * p.spot.x + (p.spot.y - 1.5 * soft) * (p.spot.y - 1.5 * soft))
+    shade = clamp(1 - (under - p.size) / (dot_room * 0.8 * soft), 0, 1)
+    seen = max(inside, shade * shade * 0.34)
+    lies = scale(face, inside / max(0.001, seen))
+    vec4(lies.x, lies.y, lies.z, seen * p.clear)
+
+define weave_number(w: Weave) -> f32:
+    choose w:
+        as_colour then 0
+        as_blocks then 1
+        as_bricks then 2
+        as_planks then 3
+        as_tiles then 4
+        as_straw then 5
+        as_beams then 6
+        as_steps then 7
+        as_teeth then 8
+        as_cobbles then 9
+        as_goods then 10
+        as_petals then 11
+        as_logs then 12
+        as_nothing then 13
+
+# What there is to draw: the samples, the one under the hand last so that it lies over its neighbours, and the hand.
+define dots_of(f: Fan, unit: f32) -> list of FanDot:
+    count = length(f.places)
+    if f.grown <= 0 or count is not length(f.samples) or count is not length(f.warm): return []
+    edit rest: list of FanDot = []
+    edit top: list of FanDot = []
+    loop i, p in f.places:
+        s = f.samples[i]
+        size = swell(f.grown, i, count)
+        dot = FanDot{at: p.at, size: max(0, p.wide * 0.5 * size * ((if s.on then 1.06 else 0.9) + 0.34 * f.warm[i])), ring: max(if s.on then 1 else 0, f.warm[i] * 0.6), paint: s.paint, weave: weave_number(s.weave), clear: clamp(size, 0, 1)}
+        if i is f.near: top = append(top, dot)
+        else: rest = append(rest, dot)
+    if f.is_open and not f.by_finger and f.hand.x >= 0 and f.near < 0:
+        rest = append(rest, FanDot{at: f.hand, size: 12 * unit, ring: 0, paint: worn_paint(f), weave: 99, clear: 1})
+    rest + top
+
+# The colour that is on, for the blobs on the palette in the hand.
+define worn_paint(f: Fan) -> Vec3:
+    edit c = vec3(0.86, 0.5, 0.3)
+    loop s in f.samples where s.on: c = s.paint
+    c
+
+# Draws them over what is there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_fan(edit f: Fan, s: Screen):
+    unit = max(0.25, s.scale)
+    dots = dots_of(f, unit)
+    if length(dots) is 0: return
+    if length(f.pen) is 0: f.pen = [look(shader_of(dot_corner), shader_of(dot_pixel), onto: Onto.usual)]
+    draw(f.pen[0], 6, length(dots), [one(FanPage{wide: s.width, tall: s.height, unit: unit}), data(dots)])
+
+# ----- Tests (`orbit test` runs these) -----
+
+define some_samples(count: number) -> list of Sample:
+    loop i in 0 until count: collect sample("part {i // 5}", "look {i}", vec3(0.5, 0.4, 0.3))
+
+define test_all_have_a_place_in_the_picture():
+    loop count in [1, 7, 33, 60]:
+        loop size in [vec2(1280, 720), vec2(390, 720), vec2(720, 390)]:
+            loop at in [vec2(5, 5), vec2(200, 300), vec2(size.x, size.y)]:
+                all = fan_places(some_samples(count), at, 120, size.x, size.y, 1, by_finger: size.x < 1000)
+                require length(all) is count
+                loop i, p in all:
+                    if count < 60: require p.at.x > p.wide * 0.4 and p.at.y > p.wide * 0.4 and p.at.x < size.x - p.wide * 0.4 and p.at.y < size.y - p.wide * 0.4
+                    # None lies on another.
+                    if count < 60:
+                        loop k in 0 until i: require distance2(p.at, all[k].at) > p.wide * 0.95
+
+define test_those_of_one_part_stand_together():
+    all = fan_places(some_samples(10), vec2(600, 400), 150, 1280, 800, 1)
+    require distance2(all[4].at, all[5].at) > distance2(all[3].at, all[4].at) * 1.3
+    # The first at the lower left, and the last at the right.
+    require all[0].at.x < all[9].at.x and all[0].at.y > 400
+
+define fan_screen(what: text, p: Vec2) -> Screen:
+    Screen{width: 1280, height: 720, scale: 1, time: 0, step: 1 / 60, events: if what is "" then [] else [Event{what: what, key: "mouse_left", x: p.x, y: p.y}], down: [], mouse_x: p.x, mouse_y: p.y}
+
+define test_a_sample_is_tried_and_taken():
+    l = looker(vec3(0, 4, 30), vec3(0, 0, 0), 0.8, 1280, 720)
+    edit f = new_fan()
+    open_fan(edit f, vec3(0, 0, 0), 5, some_samples(12))
+    loop _i in 0 until 30: _ = fan_turn(edit f, fan_screen("", vec2(2, 2)), l)
+    require f.grown is 1 and f.near is -1
+    there = f.places[3].at
+    left = fan_turn(edit f, fan_screen("mouse_move", there), l)
+    require f.near is 3 and length(left.events) is 1 and fan_picked(f) is none
+    require length(fan_turn(edit f, fan_screen("mouse_down", there), l).events) is 0
+    _ = fan_turn(edit f, fan_screen("mouse_up", there), l)
+    taken = choose fan_picked(f):
+        some(it) then it.look
+        none then ""
+    require taken is "look 3"
+    # Beside them a press is for others.
+    require length(fan_turn(edit f, fan_screen("mouse_down", vec2(4, 4)), l).events) is 1
+    refill_fan(edit f, loop i, s in some_samples(12): collect Sample{..s, on: i is 3})
+    require f.samples[3].on and f.grown is 1
+    close_fan(edit f)
+    require fan_near(f) is none
+    loop _i in 0 until 30: _ = fan_turn(edit f, fan_screen("", there), l)
+    require f.grown is 0 and dots_of(f, 1) is []
+
+define test_they_come_out_from_the_middle():
+    require swell(0, 5, 10) <= 0.001 and abs(swell(1, 0, 10) - 1) < 0.001 and abs(swell(1, 9, 10) - 1) < 0.001
+    require swell(0.4, 5, 10) > swell(0.4, 0, 10)
+    # A little too large on the way.
+    require swell(0.4, 5, 10) > 1
