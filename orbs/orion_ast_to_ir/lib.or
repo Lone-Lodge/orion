@@ -3819,9 +3819,9 @@ define refuse_builtin_name(name: text, type_text: text, line: number, col: numbe
         compile_error("orion: ERROR at {otir_where(line, col)} - `{name}` is a builtin; a function kept under that name could not be called - give it another name")
 
 define builtin_min_args(callee: text) -> number:
-    one = math_libm_name(callee) is not "" or callee is "length" or callee is "__own" or callee is "print_line" or callee is "print" or callee is "print_raw" or callee is "to_text" or callee is "to_whole" or callee is "to_real" or callee is "bytes_of" or callee is "text_of" or callee is "bytes_zeros" or callee is "bytes_count" or callee is "map_keys" or callee is "map_values" or callee is "slot_get" or callee is "slot_has" or callee is "slot_get_int" or callee is "slot_get_number" or callee is "slot_get_real" or callee is "text_hash" or callee is "file_read" or callee is "argv" or callee is "resume" or callee is "parse_int"
-    two = callee is "pow" or callee is "atan2" or callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "push" or callee is "append" or callee is "__push_inplace" or callee is "contains" or callee is "map_remove" or callee is "byte_at" or callee is "bytes_concat" or callee is "slot_set" or callee is "file_write" or callee is "call_ptr" or callee is "par_run" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "vec_dot"
-    three = callee is "set" or callee is "__set_inplace" or callee is "part" or callee is "get_or" or callee is "bytes_part" or callee is "vec_madd" or callee is "vec_addi"
+    one = callee is "length" or callee is "__own" or callee is "print_line" or callee is "print" or callee is "print_raw" or callee is "to_text" or callee is "to_whole" or callee is "to_real" or callee is "bytes_of" or callee is "text_of" or callee is "bytes_zeros" or callee is "bytes_count" or callee is "map_keys" or callee is "map_values" or callee is "slot_get" or callee is "slot_has" or callee is "slot_get_int" or callee is "slot_get_number" or callee is "slot_get_real" or callee is "sleep_ms" or callee is "text_hash" or callee is "file_read" or callee is "argv" or callee is "resume" or callee is "parse_int" or math_libm_name(callee) is not ""
+    two = callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "push" or callee is "append" or callee is "__push_inplace" or callee is "contains" or callee is "map_remove" or callee is "byte_at" or callee is "bytes_concat" or callee is "slot_set" or callee is "file_write" or callee is "call_ptr" or callee is "par_run" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "vec_dot" or callee is "pow" or callee is "atan2" or callee is "struct_field_int" or callee is "struct_field_text"
+    three = callee is "par_madd" or callee is "set" or callee is "__set_inplace" or callee is "part" or callee is "get_or" or callee is "bytes_part" or callee is "vec_madd" or callee is "vec_addi"
     if three:
         3
     else:
@@ -3854,7 +3854,8 @@ define operand_kinds(op: text) -> text:
     if op is "list_set_val" or op is "list_slice" or op is "bytes_slice": return "LNN"
     if op is "map_set_val": return "M"
     if op is "bytes_concat" or op is "vec_add" or op is "vec_addi" or op is "vec_sub" or op is "vec_mul" or op is "vec_dot" or op is "vec_madd": return "LL"
-    if op is "bytes_from_text" or op is "text_hash" or op is "file_read" or op is "text_len": return "T"
+    if op is "par_madd": return "LLN"
+    if op is "bytes_from_text" or op is "text_hash" or op is "file_read" or op is "text_len" or op is "slot_get" or op is "slot_set" or op is "slot_has" or op is "slot_get_int" or op is "slot_get_real": return "T"
     if op is "file_write" or op is "text_contains": return "TT"
     if op is "bytes_zeros" or op is "sitofp" or op is "fmath1" or op is "argv" or op is "sleep_ms": return "N"
     if op is "fmath2": return "NN"
@@ -3868,6 +3869,12 @@ define checked_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
     if made.id < 0:
         return made
     inst = made.function.instructions[made.id]
+    # A place in a text is counted out in letters first.
+    if inst.op is "text_slice" and is_builtin_name(callee):
+        loop id in [inst.lhs, inst.rhs]:
+            if made.function.instructions[id].op is "text_cpoff": refuse_operand(made.function, made.function.instructions[id].lhs, 78, callee, node)
+    if inst.op is "sleep_ms" and is_real_ir(get_value_type(made.function, inst.value)):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `sleep_ms` takes whole milliseconds, and this may have a fraction; round it")
     kinds = bytes_of(operand_kinds(inst.op))
     if length(kinds) is 0 or not (is_builtin_name(callee) or callee is "text_hash" or math_libm_name(callee) is not ""):
         return made
@@ -3883,6 +3890,10 @@ define refuse_operand(fn_value: IRFn, id: number, kind: number, callee: text, no
         refuse_operand(fn_value, fn_value.instructions[id].value, kind, callee, node)
         return
     t = get_value_type(fn_value, id)
+    # Where the machine is handed a number, a function is refused by clang, and so is a fraction as a key.
+    if (kind is 78 and is_fn_type(t)) or (kind is 84 and is_real_ir(t)):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` needs {if kind is 78 then "a number" else "a text"} here, and this is a `{friendly_type(t)}`")
+        return
     if t is "void" or t is "ptr" or is_fn_type(t) or is_dynamic_read(fn_value, id, true) or (t is "i64" and not is_sure_number(fn_value, id)):
         return
     fits = if kind is 78 then not is_ptr_ir_type(t) else if kind is 84 then t is "text" else if kind is 76 then is_list_type(t) else is_map_type(t)
@@ -4226,7 +4237,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 if arg_type is "f64":
                     pr = ir_fn_push(arg_r.function, ir_print_float(arg_r.id))
                     result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
-                else if has_parts(arg_type) or is_enum_type(arg_type) or arg_type is "f32":
+                else if has_parts(arg_type) or is_enum_type(arg_type) or arg_type is "f32" or is_ptr_ir_type(arg_type):
                     said = ast_cast_to_text(arg_r, node)
                     pr = ir_fn_push(said.function, ir_print_text(said.id))
                     result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
@@ -4840,21 +4851,21 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         map_node = args[0]
         key_node = args[1]
         map_r = table_to_ir(fn_value, scope, map_node, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, "i64"), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_get_map:
         map_node = args[0]
         key_node = args[1]
         map_r = table_to_ir(fn_value, scope, map_node, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, "map"), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
     if is_get_list or is_get_text_list or is_get_int_list:
         map_node = args[0]
         key_node = args[1]
         map_r = table_to_ir(fn_value, scope, map_node, callee, node)
-        key_r = ast_expr_to_ir(map_r.function, map_r.scope, key_node)
+        key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         # Precedence: the named reader says it outright; otherwise a TYPED map
         # (`table<[text]>` -> `map:list:text`) knows; otherwise the historic
         # default, a list of maps, which is what AST walking wants.
@@ -5035,6 +5046,9 @@ define ast_unary_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             sign = if op is "neg" then "-" else "~"
             operand = get_map(node, "operand")
             compile_error("orion: ERROR at {otir_where(dfv_line(operand), dfv_col(operand))} - `{sign}` needs a number, and this is a `{friendly_type(operand_type)}`")
+        if op is "bnot" and is_real_ir(operand_type):
+            operand = get_map(node, "operand")
+            compile_error("orion: ERROR at {otir_where(dfv_line(operand), dfv_col(operand))} - `~` turns the bits of a whole number, and this one may have a fraction")
     if op is "not":
         refuse_non_truth(operand_r.function, operand_r.id, "not", get_map(node, "operand"))
         pr = ir_fn_push(operand_r.function, ir_inot(operand_r.id))
@@ -6336,6 +6350,7 @@ define refuse_other_signature(fn_value: IRFn, value_id: number, want: text, name
 
 # Argument `index` as it was written; a parameter's default was not.
 define argument_at(node: table, index: number) -> table:
+    # `Crowd{all: ..}` with a default in it has none.
     written: [table] = if has(node, "args") then get_list(node, "args") else []
     if index < length(written) and has(written[index], "line") then written[index] else node
 
@@ -8121,6 +8136,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         rt_decl_ll = if is_ptr_ir_type(ret_type) then "ptr" else "i64"
         rt_body_ll = if is_ptr_ir_type(rt_body) then "ptr" else "i64"
         if (not rt_exempt) and rt_decl_ll is not rt_body_ll:
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
+        if (not ret_undeclared) and is_ptr_ir_type(ret_type) and not is_fn_type(ret_type) and is_real_ir(rt_body):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         # Sharpened guard: among POINTER shapes, catch confusing two concrete
         # kinds (text/list/struct). `map`/`fn`/generic stay wildcards (kind ""),
@@ -14973,8 +14990,10 @@ define missing_capability(module: IRModule, name: text, declared: text, seen: te
     if own is not "":
         return ""
     f = module.functions[slot_get_number(otir_k1("fnat", name))]
+    # The tools that `orbit run` lays over a program are not of its own doing.
+    has_tools = slot_has("drv:tools") and starts_with(name, "gpu__show")
     loop inst in f.instructions:
-        if names_a_function(inst.op):
+        if names_a_function(inst.op) and not (has_tools and inst.name is "devtools__devtools"):
             missing = missing_capability(module, inst.name, declared, seen)
             if missing is not "":
                 return missing
