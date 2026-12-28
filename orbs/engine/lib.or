@@ -22,7 +22,7 @@
 use bridge
 use brush (BrushGround, Painted, PaintedOn, brush_tool, marks_painted)
 use coating (coating_asks, coating_tool, show_coatings)
-use editor (Desk, Tool, Worked, WouldBe, draw_desk, edit_turn, engine_tools, flies_at, new_desk)
+use editor (Desk, Tool, Worked, WouldBe, draw_desk, edit_turn, engine_tools, flies_at, new_desk, show_editor)
 use flaws
 use glass (Glass, glass_look, glazed, solid_glass, thin_glass, window_glass)
 use gpu
@@ -66,25 +66,25 @@ public type Stage given art: art: art, speakers: Speakers, detail: text
 public type System given game, art, wish: name: text, step: function(game, Turn<wish>) -> game, over: function(game, Screen, Steering) -> list of Part<wish>, draw: function(Sight<game>, Stage<art>) -> Stage<art>
 
 # The words of the menu.
-public type MenuWords: menu: text, go_on: text, again: text, sound: text, all: text, picture: text, detail: text, details: list of text, size: text, meter: text
+public type MenuWords: menu: text, go_on: text, again: text, sound: text, all: text, picture: text, detail: text, details: list of text, size: text, meter: text, editor: text
 
 # A whole game. `fresh` is a new one, `stand` puts the scene in it, `prepare` puts what it needs on the
 # card, once. `keeps` is a name to keep it by when the player leaves, "" for a game that always begins
 # anew; menu preferences use the name passed to `start_game`, defaulting to `title`.
 public type Engine given game, parts, art, wish: title: text, settings: Settings, scene: Scene<parts>, file: text, actions: list of Action, keeps: text, theme: Theme, says: MenuWords, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, prepare: function(Screen) -> art, systems: list of System<game, art, wish>
 
-type MenuWish: open_menu, go_on, again, changed(number), more_speed
+type MenuWish: open_menu, go_on, again, to_editor, changed(number), more_speed
 
 # What is around the game while it runs.
 type Machine given wish: ui: Ui, menu: Ui, steering: Steering, mine: Settings, now: Settings, open: truth, hands: Steer, began: list of text, did: list of Did<wish>, since: f32, all_speed: truth, desk: Desk
 
 public define english() -> MenuWords:
     example english().menu is "Menu"
-    MenuWords{menu: "Menu", go_on: "Go on", again: "Begin again", sound: "Sound", all: "Everything", picture: "Picture", detail: "Detail", details: ["By itself", "Simple", "Middle", "Full"], size: "Size of words", meter: "Show the speed"}
+    MenuWords{menu: "Menu", go_on: "Go on", again: "Begin again", sound: "Sound", all: "Everything", picture: "Picture", detail: "Detail", details: ["By itself", "Simple", "Middle", "Full"], size: "Size of words", meter: "Show the speed", editor: "Editor"}
 
 public define swedish() -> MenuWords:
     example swedish().menu is "Meny"
-    MenuWords{menu: "Meny", go_on: "Fortsätt", again: "Börja om", sound: "Ljud", all: "Allt", picture: "Bild", detail: "Detaljer", details: ["Av sig själv", "Enkel", "Lagom", "Full"], size: "Storlek på ord", meter: "Visa farten"}
+    MenuWords{menu: "Meny", go_on: "Fortsätt", again: "Börja om", sound: "Ljud", all: "Allt", picture: "Bild", detail: "Detaljer", details: ["Av sig själv", "Enkel", "Lagom", "Full"], size: "Storlek på ord", meter: "Visa farten", editor: "Redigera"}
 
 details = ["by_device", "simple", "middle", "full"]
 
@@ -379,12 +379,14 @@ define changed_by(mine: Settings, name: text, did: Did<MenuWish>) -> Settings:
         heard.groups = some(groups)
     Settings{..mine, screen: some(on), picture: some(drawn), sound: some(heard)}
 
-define menu_view(title_of: text, says: MenuWords, s: Settings, is_open: truth, all_speed: truth) -> Part<MenuWish>:
+define menu_view(title_of: text, says: MenuWords, s: Settings, is_open: truth, all_speed: truth, is_worked_on: truth) -> Part<MenuWish>:
     if not is_open:
         edit corner: list of Part<MenuWish> = [small(button(says.menu, open_menu))]
         if has_meter(s): corner = append(corner, meter(all_speed, more_speed))
         return screen([pinned(top_right, row(corner))])
-    screen([menu([title(title_of), side_by_side(130, [hold_for(button(says.again, again), 0.8), button(says.go_on, go_on, main: true)]), settings_form(settings_list(says, s), (i: number) -> MenuWish: changed(i))], back: [go_on], wide: 420)])
+    # Only while the game is worked on: whoever plays it has no editor.
+    edits: list of Part<MenuWish> = if is_worked_on then [button(says.editor, to_editor)] else []
+    screen([menu([title(title_of), side_by_side(130, [hold_for(button(says.again, again), 0.8), button(says.go_on, go_on, main: true)])] + edits + [settings_form(settings_list(says, s), (i: number) -> MenuWish: changed(i))], back: [go_on], wide: 420)])
 
 # --- One picture ---
 
@@ -402,7 +404,8 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
         m.began = []
         m.did = []
     # The editor has the whole edge of the picture while it is open.
-    menu_now = if m.desk.is_open then screen([]) else menu_view(e.title, e.says, m.now, m.open, m.all_speed)
+    if m.desk.is_open: m.open = false
+    menu_now = if m.desk.is_open then screen([]) else menu_view(e.title, e.says, m.now, m.open, m.all_speed, was.live.is_on)
     loop did in ask(edit m.menu, was.left, menu_now):
         choose did.what:
             open_menu then:
@@ -410,6 +413,9 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
                 keep_now = true
             go_on then:
                 m.open = false
+            to_editor then:
+                m.open = false
+                show_editor(edit m.desk, true)
             more_speed then:
                 m.all_speed = not m.all_speed
             again then:
@@ -659,8 +665,9 @@ define hands_in(hands: Steer, i: number) -> Steer:
     if i is 0 then hands else Steer{..hands, look: vec2(0, 0)}
 
 define game_view given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, s: Screen, t: Steering) -> Part<wish>:
-    # What the game puts on a round button lies over it.
-    edit inside: list of Part<wish> = thumb_parts(t, s)
+    # What the game puts on a round button lies over it. With a tool of the editor in the hand, the fingers are for that.
+    has_tool = slot_has("engine:edited") and slot_get("engine:edited", 0) is 2
+    edit inside: list of Part<wish> = if has_tool then [] else thumb_parts(t, s)
     loop p in e.systems:
         over_it: function(game, Screen, Steering) -> list of Part<wish> = p.over
         inside = inside + over_it(g, s, t)
