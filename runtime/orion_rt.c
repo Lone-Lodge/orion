@@ -1027,7 +1027,9 @@ long long covers_wanted(void) {
 }
 /* A page tells only who puts tools/covers_page.js before it, as covers.sh does. */
 long long covers_pages(void) { return covers_wanted() && getenv("ORION_COVERS_PAGES") != NULL; }
-#ifdef __wasm__
+#if defined __wasm__ && defined PAGE_BASE /* tools/learn.sh: a program that is laid beside this one is not measured */
+static void covers_tell(const char *place) { (void)place; }
+#elif defined __wasm__
 __attribute__((import_module("env"), import_name("host_covers"))) void covers_tell(const char *place);
 #else
 static void covers_tell(const char *place) {
