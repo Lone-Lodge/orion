@@ -35,7 +35,9 @@ define main() -> number:
     if small(5) is 0 or small(5) is 1: never(1)
     0
 
-define arguments_given() -> number: length(arguments()) + 4
+define arguments_given() -> number: length(arguments()) + length(loop _i in 0 until 4: collect nowhere)
+
+nowhere = kind.one
 ORION
 
 "$ROOT/dist/orbit.exe" run prog.or > plain.txt 2>&1 || { cat plain.txt; fail "it does not run"; }
