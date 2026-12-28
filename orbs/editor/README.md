@@ -22,6 +22,7 @@ the button in the header folds it away, and what is in the hand stays there.
 - **Material**, from the orb [`coating`](../coating/README.md): fourteen ready-made surfaces, colour, roughness, metal, glow and glass, for the chosen thing.
 - **Brush**, from the orb [`brush`](../brush/README.md): moss, mud, cracks and paint, painted by hand on what stands there.
 - **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
+- **Timeline**, from the orb [`travel`](../travel/README.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
