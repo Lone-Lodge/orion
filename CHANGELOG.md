@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Scenes have colours in VS Code** - `.scene`, `.plant`, `.effects`, `.tune`, `.style`, `.rules`, `.icons` and `game.config`:
+  things, names and fields each have their own, and in a map drawn with signs so do earth, stone and air.
 - **A change in a game is seen at once** - under `orbit run` the compiler stays, makes only the changed functions again and
   links them before the rest. From saved to seen: 1 second in a small program, 2.5 in the 3D template (20 before).
 - **The games are played before anybody else plays them** - `tools/play_test.sh` presses this and that for minutes in each,
@@ -89,6 +91,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   over the program, which writes nothing itself. What is handed over never has it.
 - **`orbit run --state`** - all that the program keeps from one picture to the next is under F12 too, State, to be opened like a
   tree and changed while it goes on. It takes the compiler longer, so it is there when it is asked for.
+- **What is slow or wrong, the worst first** - F12, Worst, in every program, and `orbit worst` as text while it runs: what each look takes on the
+  card by itself, what each `measure` takes, stops, errors, memory that only grows and what flickered in the last `-- flaws`, each with the
+  file and line where to mend it (orb `blame`). `speed(true, each_look: true)` in `gpu` gives the card's part, also in a page, and a page with a
+  database tells all of it by itself.
 - **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
   handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
   cannot be written to say more plainly what to do.
