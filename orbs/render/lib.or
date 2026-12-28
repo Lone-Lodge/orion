@@ -706,7 +706,16 @@ public define sun_at(place: Vec3, facing: Vec3, air: Air, near_shade: Picture, f
     through = through_clouds(place, air, far_shade)
     p = along_the_sun(place, air)
     f = along_the_sun(facing, air)
-    level = as_soft_as(p, f, air, near_shade, finest_ring(p, f, air))
+    through * by_the_rings(p, f, as_soft_as(p, f, air, near_shade, finest_ring(p, f, air)), air, near_shade, false)
+
+# The same for a blade of grass: so thin that nobody sees how soft the edge of a shadow is on it, and there are so many
+# that they are most of the picture. It reads five places where `sun_at` reads some thirty.
+define sun_at_blade(place: Vec3, air: Air, near_shade: Picture, far_shade: Picture) -> f32:
+    p = along_the_sun(place, air)
+    f = along_the_sun(air.sun, air)
+    through_clouds(place, air, far_shade) * by_the_rings(p, f, finest_ring(p, f, air), air, near_shade, true)
+
+define by_the_rings(p: Vec3, f: Vec3, level: f32, air: Air, near_shade: Picture, thin: truth) -> f32:
     # The two rings it lies between, so that no line shows. What no ring sees is lit.
     edit sum: f32 = 0
     edit left: f32 = 1
@@ -719,10 +728,11 @@ public define sun_at(place: Vec3, facing: Vec3, air: Air, near_shade: Picture, f
         if part > 0.01:
             at = in_shade(p, f, mark, wide, air)
             if max(abs(at.x), abs(at.y)) < 0.98 and at.z > 0 and at.z < 1:
-                sum += part * shade_in(near_shade, ring_pixel(vec2(at.x, at.y), i, air), at.z, air.shade_size < 1200)
+                on = ring_pixel(vec2(at.x, at.y), i, air)
+                sum += part * (if thin then shade_in_four(near_shade, on, at.z) else shade_in(near_shade, on, at.z, air.shade_size < 1200))
                 left -= part
         wide = wide * air.ring_grows
-    through * (sum + max(left, 0))
+    sum + max(left, 0)
 
 # Where in a ring a place is, and how far from the sun. It is lifted a little off its surface, or that
 # would shade itself.
@@ -927,6 +937,15 @@ define shade_in_nine(shade: Picture, at: Vec2, deep: f32) -> f32:
             sum += lets_by(shade, column + i - 1, row + j - 1, deep) * wide * tall
     sum / 4
 
+# The four closest, even between them.
+define shade_in_four(shade: Picture, at: Vec2, deep: f32) -> f32:
+    x = at.x - 0.5
+    y = at.y - 0.5
+    column = to_whole(floor(x))
+    row = to_whole(floor(y))
+    right = x - floor(x)
+    blend(blend(lets_by(shade, column, row, deep), lets_by(shade, column + 1, row, deep), right), blend(lets_by(shade, column, row + 1, deep), lets_by(shade, column + 1, row + 1, deep), right), y - floor(y))
+
 define lets_by(shade: Picture, x: number, y: number, deep: f32) -> f32: if read_deep(pixel_at(shade, x, y)) >= deep then 1 else 0
 
 # How much a light from `way` is thrown back to `back`: the soft part and the shine.
@@ -974,6 +993,19 @@ public define lit_leaf(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list
     straight = thrown(skin, air.sun, towards_eye(skin, s, air), air.sunlight)
     sun = sun_at(s.place, air.sun, air, near_shade, far_shade)
     add(scale(add(straight, times(through, air.sunlight)), sun), lit_but_sun(skin, s, sky(thrown_back(s.place, skin.facing, air), air), air, lamps, lamp_shade, open))
+
+# As `lit_leaf`, for grass that stands so close that it covers the ground: `lit_leaf` asks a dozen questions more for
+# each pixel, and nobody sees the answers on something as thin as a blade.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define lit_blade(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
+    skin = with_marks(just(k), s, air, lamps).skin
+    sun = scale(add(scale(skin.colour, max(dot(skin.facing, air.sun), 0)), through), sun_at_blade(s.place, air, near_shade, far_shade))
+    # The light from round about is that of the ground it stands on, as it lies there in `open`.
+    u = clamp(s.across.x / s.across.z * 0.5 + 0.5, 0, 1)
+    v = clamp(0.5 - s.across.y / s.across.z * 0.5, 0, 1)
+    ground = colour_at(open, u, v)
+    comes = if open.width < 2 then around_it(s.facing, air) else vec3(ground.x, ground.y, ground.z)
+    add(times(sun, air.sunlight), add(times(skin.colour, comes), lit_by_lamps(skin, s, air, lamps, lamp_shade)))
 
 # The sun that comes round to where it does not shine, `much` of it from 0 to 1: add it to `lit` or `lit_leaf` for soft
 # shadows, as in what is painted, or in what the light goes far into.
@@ -4613,6 +4645,8 @@ define now_of(c: Copies, what: text) -> Given:
 define what_was(r: Render, c: Copies, i: number, what: text) -> maybe Given:
     if not any(r.movers[i].asks, (asked: text) -> truth: asked is what): return none
     now = now_of(c, what)
+    # Items that stay were where they are, also when others have come or gone among them.
+    if what is "items" and c.stays: return some(now)
     key = r.movers[i].name + what
     # What nobody has written since then is what it was.
     if now.id > 0 and has(r.stamps, key) and r.stamps[key] is written_stamp(now): return some(now)
@@ -6540,6 +6574,17 @@ define test_a_list_that_stays_is_still_when_something_comes():
     require r.lit_by.kept[0].stamp is not before and stands_still(r, 0)
     watch_lists(edit r, [Copies{..things, stays: false}])
     require not stands_still(r, 0)
+
+# Else a whole land is drawn anew, and flickers, each time a piece of it comes into sight.
+define test_what_stays_is_known_to_be_where_it_was_when_more_of_it_comes():
+    edit r = a_render()
+    lent = (n: number, many: number) -> Given: Given{..nothing_given(), id: 0 - n, bytes: 52, count: many}
+    r.movers = [Mover{name: "land 0 ", kin: "land", went: none, asks: ["items"], is_known: true}]
+    r.trail["land 0 items"] = lent(7, 4)
+    nothing = Model{corners: nothing_given(), faces: nothing_given(), count: 3, reach: 1, cut: none}
+    land = Copies{..copies(nothing, lent(8, 5), matte), stays: true}
+    require has_been(r, with_before(r, land, 0, false), 0)
+    require not has_been(r, with_before(r, Copies{..land, stays: false}, 0, false), 0)
 
 # The wind is one for all trees and new for each picture, and bones are one for each.
 define test_a_wood_in_the_wind_is_rooted_and_people_are_not():
