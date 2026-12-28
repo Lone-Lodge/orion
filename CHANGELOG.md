@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Which lines no test runs** - `bash tools/covers.sh` runs the tests with a compiler that tells of each line it comes to,
+  and `orbit run tools/covers_view.or` shows what is left, for the compiler, the library and every orb. Any program does the
+  same with `ORION_COVERS=<file>` when it is built and run.
 - **What a hand builds is heard** - the orb `tinker` gives a knock for each piece, a thud for what is set down, a rumble while
   land rises, a stroke for the brush and air when the camera turns. `hear_craft` hears all that a hand of `craft` does, and
   `orbs/tinker/hand.tune` is the text that says what each sounds like. `with_dial` in `sound` turns a dial before it is played.

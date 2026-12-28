@@ -1,0 +1,352 @@
+# covers_view - what the tests run of the language and the engine, and what they do not.
+#
+#   bash tools/covers.sh                          # runs the tests and writes dist/covers.txt
+#   orbit run tools/covers_view.or                # shows it in a window
+#   orbit package tools/covers_view.or web        # one page that holds all of it
+#
+# What the lines of the file mean stands in tools/covers.or.
+
+use gpu
+use math
+use ui
+use window
+
+# --- What is known ---
+
+type Gate: name: text, went: text, places: number
+type Word: says: text, builds: number, refused: number
+
+# A part of the system: an orb, a kit or the project tool. Its functions are `from` until `until`
+# in the lines, and are read when somebody opens it.
+type Orb: kind: text, name: text, places: number, ran: number, from: number, until: number, refusals: number, refused: number
+
+type Report: lines: list of text, commit: text, day: text, gates: list of Gate, words: list of Word, orbs: list of Orb
+
+type Function: name: text, public: truth, line: number, places: number, ran: number, missed: list of Missed
+type Missed: line: number, says: text, refuses: truth
+
+define words_in_line(line: text) -> list of text: split(line, " ")
+
+# What is left of a line after its first `n` words.
+define after_words(line: text, n: number) -> text:
+    example after_words("miss 31 if base is 0:", 2) is "if base is 0:"
+    edit rest = line
+    loop _i in 0 until n:
+        rest = part(rest, index_of(rest, " ") + 1, length(rest))
+    rest
+
+define report_of(source: text) -> Report:
+    lines = split(source, "\n")
+    edit r = Report{lines: lines, commit: "", day: "", gates: [], words: [], orbs: []}
+    loop i, line in lines:
+        last = length(r.orbs) - 1
+        # Nearly all lines are these, and wait until they are asked for.
+        if starts_with(line, "miss ") or starts_with(line, "fn ") or starts_with(line, "refuse ") or starts_with(line, "from "):
+            r.orbs[last].until = i + 1
+        else:
+            w = words_in_line(line)
+            if w[0] is "made":
+                r.commit = w[1]
+                r.day = w[2]
+            if w[0] is "gate": r.gates = append(r.gates, Gate{name: w[1], went: w[2], places: w[3] as number})
+            if w[0] is "word": r.words = append(r.words, Word{says: w[1], builds: w[2] as number, refused: w[3] as number})
+            if w[0] is "orb": r.orbs = append(r.orbs, Orb{kind: w[1], name: w[2], places: w[3] as number, ran: w[4] as number, from: i + 1, until: i + 1, refusals: 0, refused: 0})
+            if w[0] is "refuses":
+                r.orbs[last].refusals = w[1] as number
+                r.orbs[last].refused = w[2] as number
+    r
+
+define functions_of(r: Report, orb: Orb) -> list of Function:
+    edit out: list of Function = []
+    loop i in orb.from until orb.until:
+        line = r.lines[i]
+        if starts_with(line, "fn "):
+            w = words_in_line(line)
+            out = append(out, Function{name: w[2], public: w[1] is "public", line: w[3] as number, places: w[4] as number, ran: w[5] as number, missed: []})
+        else if not starts_with(line, "from "):
+            last = length(out) - 1
+            w = words_in_line(line)
+            out[last].missed = append(out[last].missed, Missed{line: w[1] as number, says: after_words(line, 2), refuses: w[0] is "refuse"})
+    out
+
+# The gates that came to most of an orb, the first first.
+define gates_of(r: Report, orb: Orb) -> list of Gate:
+    edit out: list of Gate = []
+    loop i in orb.from until orb.until:
+        w = words_in_line(r.lines[i])
+        if w[0] is not "from": break
+        out = append(out, Gate{name: w[1], went: "", places: w[2] as number})
+    largest_first(out, (g: Gate) -> number: g.places)
+
+define largest_first given item (items: list of item, size: function(item) -> number) -> list of item:
+    edit out = items
+    loop i in 1 until length(out):
+        one = out[i]
+        edit at = i
+        loop:
+            if at is 0 or size(out[at - 1]) >= size(one): break
+            out[at] = out[at - 1]
+            at -= 1
+        out[at] = one
+    out
+
+define is_language(orb: Orb) -> truth: orb.kind is not "engine"
+
+define sums(orbs: list of Orb) -> Orb:
+    edit all = Orb{kind: "", name: "", places: 0, ran: 0, from: 0, until: 0, refusals: 0, refused: 0}
+    loop o in orbs:
+        all.places += o.places
+        all.ran += o.ran
+        all.refusals += o.refusals
+        all.refused += o.refused
+    all
+
+# "93.1 %", and 100 only when it is all.
+define percent(some_of: number, all: number) -> text:
+    example percent(1, 3) is "33.3 %"
+    example percent(9999, 10000) is "99.9 %"
+    example percent(4, 4) is "100 %"
+    if all is 0 then "–" else "{floor(some_of * 1000 / all) / 10} %"
+
+define spaced(n: number) -> text:
+    example spaced(1234567) is "1 234 567"
+    example spaced(42) is "42"
+    edit rest = "{n}"
+    edit out = ""
+    loop:
+        size = length(rest)
+        if size <= 3: break
+        out = " {part(rest, size - 3, size)}{out}"
+        rest = part(rest, 0, size - 3)
+    "{rest}{out}"
+
+# --- What one looks at ---
+
+type Wish: to_side, home, open_orb(text), open_words, open_refusals, open_gates, turn_over(text), show_what, look_for, nothing
+
+type Page: overview, one_orb, all_words, all_refusals, all_gates
+
+type Row: function_row(Function), line_row(Missed), refusal_row(text, Missed)
+
+type View: ui: Ui, r: Report, side: number, page: Page, orb: text, shown: number, looks_for: text, turned: list of text, functions: list of Function, rows: list of Row
+
+sides = ["Language", "Engine"]
+shown_said = ["What is missing", "Never run", "All"]
+
+define fresh(source: text) -> View:
+    View{ui: new_ui(theme: tool_theme()), r: report_of(source), side: 0, page: overview, orb: "", shown: 0, looks_for: "", turned: [], functions: [], rows: []}
+
+define orbs_here(v: View) -> list of Orb: keep(v.r.orbs, (o: Orb) -> truth: is_language(o) is (v.side is 0))
+
+define orb_named(r: Report, name: text) -> Orb:
+    loop o in r.orbs:
+        if o.name is name: return o
+    sums([])
+
+# The rows of the page that is open. A function lies open when it was pressed.
+define rows_of(v: View) -> list of Row:
+    edit out: list of Row = []
+    if v.page is one_orb:
+        loop f in v.functions:
+            wanted = v.shown is 2 or (v.shown is 0 and f.ran < f.places) or (v.shown is 1 and f.ran is 0)
+            if wanted and (v.looks_for is "" or contains(f.name, v.looks_for)):
+                out = append(out, function_row(f))
+                if has(v.turned, f.name): loop m in f.missed: out = append(out, line_row(m))
+    if v.page is all_refusals:
+        loop o in v.r.orbs where o.refusals > o.refused:
+            loop f in functions_of(v.r, o):
+                loop m in f.missed where m.refuses and (v.looks_for is "" or contains(m.says, v.looks_for)): out = append(out, refusal_row(o.name, m))
+    out
+
+define to_page(edit v: View, page: Page, orb: text):
+    v.page = page
+    v.orb = orb
+    v.looks_for = ""
+    v.turned = []
+    v.shown = 0
+    v.functions = if orb is "" then [] else largest_first(functions_of(v.r, orb_named(v.r, orb)), (f: Function) -> number: f.places - f.ran)
+    v.rows = rows_of(v)
+    v.ui.scrolls["list rows"] = 0
+
+define did(edit v: View, d: Did<Wish>):
+    choose d.what:
+        to_side then:
+            v.side = d.pick
+            to_page(edit v, overview, "")
+        home then to_page(edit v, overview, "")
+        open_orb(name) then to_page(edit v, one_orb, name)
+        open_words then to_page(edit v, all_words, "")
+        open_refusals then to_page(edit v, all_refusals, "")
+        open_gates then to_page(edit v, all_gates, "")
+        turn_over(name) then:
+            v.turned = if has(v.turned, name) then keep(v.turned, (n: text) -> truth: n is not name) else append(v.turned, name)
+            v.rows = rows_of(v)
+        show_what then:
+            v.shown = d.pick
+            v.rows = rows_of(v)
+        look_for then:
+            v.looks_for = d.written
+            v.rows = rows_of(v)
+        nothing then _ = 0
+
+# --- How it looks ---
+
+define tint_of(ran: number, places: number) -> Tint:
+    if ran is places then good_tint else if ran * 10 >= places * 9 then accent_tint else if ran * 2 >= places then warning_tint else bad_tint
+
+define faint(says: text) -> Part<Wish>: small(toned(words(says), quiet_tint))
+
+# A name, a thin line for how much of it ran, and the number.
+define orb_row(o: Orb, chosen: truth, wide: f32) -> Part<Wish>:
+    inside = [grow(words(o.name), least: 60), toned(bar(o.ran / max(1, o.places), wide: 56, name: "bar {o.name}"), tint_of(o.ran, o.places)), broad(small(toned(words(percent(o.ran, o.places)), quiet_tint)), 50)]
+    starred(Part{..quiet(card([broad(row(inside, gap: 8), wide - 8)], open_orb(o.name), on: chosen)), pad: 4}, tint_of(o.ran, o.places))
+
+define group(says: text, orbs: list of Orb, chosen: text, wide: f32) -> Part<Wish>:
+    all = sums(orbs)
+    head = broad(row([grow(words(says), least: 60), broad(small(toned(words(percent(all.ran, all.places)), quiet_tint)), 50)], gap: 8), wide - 26)
+    branch(starred(Part{..quiet(card([head], home)), pad: 4}, tint_of(all.ran, all.places)), loop o in largest_first(orbs, (o: Orb) -> number: o.places - o.ran): collect orb_row(o, o.name is chosen, wide - star_room))
+
+# What the constellation takes to the left of its rows.
+star_room = 36
+
+define of_kind(v: View, kind: text) -> list of Orb: keep(v.r.orbs, (o: Orb) -> truth: o.kind is kind)
+
+define tree(v: View, wide: f32) -> list of Part<Wish>:
+    if v.side is 1: return [group("Engine", of_kind(v, "engine"), v.orb, wide)]
+    [group("Compiler", of_kind(v, "compiler"), v.orb, wide), group("Library", of_kind(v, "library"), v.orb, wide), group("Tools", of_kind(v, "tools"), v.orb, wide)]
+
+define figure(says: text, some_of: number, all: number, what: text, opens: Wish) -> Part<Wish>:
+    Part{..quiet(card([sized(toned(words(percent(some_of, all)), tint_of(some_of, all)), 26), words(says), faint("{spaced(some_of)} of {spaced(all)} {what}")], opens)), pad: 10}
+
+define figures(v: View) -> list of Part<Wish>:
+    all = sums(orbs_here(v))
+    green = length(keep(v.r.gates, (g: Gate) -> truth: g.went is "ok"))
+    lines = figure("Code", all.ran, all.places, "places ran", home)
+    gates = figure("Test groups", green, length(v.r.gates), "are green", open_gates)
+    if v.side is 1: return [lines, figure("Orbs", length(keep(orbs_here(v), (o: Orb) -> truth: o.ran * 10 >= o.places * 9)), length(orbs_here(v)), "have nine tenths or more", home), gates]
+    used = length(keep(v.r.words, (w: Word) -> truth: w.builds > 0))
+    [lines, figure("Words of the language", used, length(v.r.words), "are in a test", open_words), figure("Errors", all.refused, all.refusals, "have been provoked", open_refusals), gates]
+
+# Every part as a star: as large as it is, and in the colour of how much of it ran.
+define sky(orbs: list of Orb, wide: f32, tall: f32) -> Part<Wish>:
+    edit out: list of Part<Wish> = []
+    # The largest have their names beneath them, and all of them when they are pointed at.
+    named = if wide < 700 then 5 else 14
+    room = (o: Orb) -> number: sqrt(o.places) + 14
+    edit all = 0
+    loop o in orbs: all += room(o)
+    # Seeds in a sunflower, the largest in the middle, each with room after its size.
+    edit before = 0
+    loop i, o in largest_first(orbs, (o: Orb) -> number: o.places):
+        far = sqrt((before + room(o) / 2) / all)
+        before += room(o)
+        turn = i * 2.39996
+        star = toned(icon("=star", clamp(sqrt(o.places) * wide / 1500, 13, 60)), tint_of(o.ran, o.places))
+        out = append(out, stands(wide / 2 + cos(turn) * far * (wide / 2 - 40), tall / 2 + sin(turn) * far * (tall / 2 - 30), tip(Part{..quiet(card(if i < named then [star, faint(o.name)] else [star], open_orb(o.name))), pad: 2, gap: 0}, "{o.name}  {percent(o.ran, o.places)}")))
+    layers(wide, tall, out)
+
+define row_part(v: View, i: number, wide: f32) -> Part<Wish>:
+    choose v.rows[i]:
+        function_row(f) then:
+            name = Part{..grow(words(f.name), least: 80), grows: true}
+            left = if f.ran is f.places then "" else if f.ran is 0 then "never run" else "{f.places - f.ran} missing"
+            line = toned(bar(f.ran / f.places, wide: 56, name: "bar {f.name}"), tint_of(f.ran, f.places))
+            # On a telephone the name needs the room.
+            much = (if wide < 500 then [] else [line]) + [broad(small(toned(words(percent(f.ran, f.places)), quiet_tint)), 50)]
+            inside = [icon(if length(f.missed) is 0 then "=tick" else if has(v.turned, f.name) then "=less" else "=more", 12), name, small(toned(words(left), if f.ran is 0 then bad_tint else quiet_tint))] + much
+            Part{..quiet(card([broad(row(inside, gap: 8), wide - 16)], if length(f.missed) is 0 then nothing else turn_over(f.name))), pad: 4, wide: wide}
+        line_row(m) then code_line(m, "{m.line}", wide)
+        refusal_row(orb, m) then code_line(m, "{part(orb, 6, length(orb))} {m.line}", wide)
+
+define code_line(m: Missed, place: text, wide: f32) -> Part<Wish>:
+    lead = if length(place) > 6 then 128 else 54
+    # A letter of the small size is about seven points wide, and a row is one line.
+    room = max(8, to_whole((wide - lead - 24) / 6.4))
+    says = if length(m.says) > room then "{part(m.says, 0, room - 1)}…" else m.says
+    row([broad(faint(place), lead), small(toned(words(says), if m.refuses then warning_tint else accent_tint))], gap: 8)
+
+define gate_rows(v: View) -> list of Part<Wish>:
+    loop g in largest_first(v.r.gates, (g: Gate) -> number: (if g.went is "ok" then 0 else 10000000) + g.places):
+        collect row([broad(words(g.name), 200), broad(toned(words(if g.went is "ok" then "green" else "red"), if g.went is "ok" then good_tint else bad_tint), 60), faint("{spaced(g.places)} places")])
+
+define word_part(w: Word) -> Part<Wish>:
+    tint = if w.builds is 0 then bad_tint else if w.builds < 3 then warning_tint else accent_tint
+    column([toned(words(w.says), tint), faint(if w.builds is 0 then "in no test" else "{w.builds} build, {w.refused} refused")], gap: 0)
+
+define body(v: View, wide: f32, tall: f32) -> list of Part<Wish>:
+    high = v.ui.theme.control_high
+    from_here = tall - high * 2 - 56
+    choose v.page:
+        overview then [tiles(170, figures(v)), divider(), sky(orbs_here(v), wide, max(260, tall - (if wide < 700 then 330 else 180)))]
+        one_orb then:
+            o = orb_named(v.r, v.orb)
+            came = loop g in gates_of(v.r, o): collect g.name
+            above: list of Part<Wish> = [row([sized(words(o.name), 18), toned(words(percent(o.ran, o.places)), tint_of(o.ran, o.places)), faint("{spaced(o.places - o.ran)} of {spaced(o.places)} places are missing")], gap: 12),
+                faint(if length(came) is 0 then "No test comes here" else "Run by {join(part(came, 0, min(3, length(came))), ", ")}"),
+                row([broad(tabs(shown_said, v.shown, show_what), min(wide, 330)), grow(field("Find a function", v.looks_for, look_for))])]
+            append(above, list_of_rows(v, wide, from_here - 20))
+        all_refusals then [row([sized(words("Errors nobody has provoked"), 18), faint("{length(v.rows)} lines")], gap: 12), field("Find", v.looks_for, look_for), list_of_rows(v, wide, from_here)]
+        all_words then [sized(words("Words of the language"), 18), faint("How many small programs have each word: those that must build, and those that must be refused"), tiles(150, loop w in fewest_first(v.r.words): collect word_part(w))]
+        all_gates then append([sized(words("Test groups"), 18)], column(gate_rows(v), gap: 8))
+
+define fewest_first(all: list of Word) -> list of Word: largest_first(all, (w: Word) -> number: 0 - w.builds)
+
+define list_of_rows(v: View, wide: f32, tall: f32) -> Part<Wish>:
+    step = v.ui.theme.control_high
+    if length(v.rows) is 0 then faint("Nothing here") else long_list(v.ui, "rows", length(v.rows), (i: number) -> Part<Wish>: row_part(v, i, wide), wide: wide, tall: max(120, tall), step: step)
+
+define view_of(v: View, room: Vec2) -> Part<Wish>:
+    narrow = room.x < 820
+    high = v.ui.theme.control_high + 16
+    side = if narrow then room.x else 300
+    said = if narrow then [] else [faint("{v.r.commit}  {v.r.day}")]
+    header = Part{..region("header", 0, 0, room.x, high, [row([icon("=star", 14), words("Orion tests"), broad(tabs(sides, v.side, to_side), 200), space()] + said, gap: 10)]), pad: 6}
+    rest = room.y - high
+    ground = vec4(0.122, 0.122, 0.122, 1)
+    if narrow:
+        is_home = v.page is overview
+        inner = room.x - 24
+        back = if is_home then [] else [quiet(button("Back", home))]
+        shown = body(v, inner, rest - (if is_home then 0 else v.ui.theme.control_high + 10))
+        return screen([header, region("page {v.page} {v.orb}", 0, high, room.x, rest, back + shown + (if is_home then append([divider()], column(tree(v, inner), wide: inner)) else []))])
+    screen([header,
+        tinted(region("tree {v.side}", 0, high, side, rest, tree(v, side - 34)), ground),
+        region("page {v.page} {v.orb}", side, high, room.x - side, rest, body(v, room.x - side - 24, rest))])
+
+define frame(before: View, s: Screen) -> View:
+    edit v = before
+    v.ui.theme = Theme{..(if v.ui.hands is "touch" then for_finger(tool_theme()) else tool_theme()), corner: 0}
+    unit = max(0.25, s.scale * v.ui.size)
+    loop d in ask(edit v.ui, s, view_of(v, vec2(s.width / unit, s.height / unit))): did(edit v, d)
+    background(vec4(0.098, 0.098, 0.098, 1))
+    draw_ui(edit v.ui, s)
+    v
+
+sample = "made 1a2b3c 2026-12-28\ngate test ok 4\nword loop 12 3\nword defer 0 1\norb compiler orion_lex 6 3\nfrom test 3\nfn public self_lex 12 4 3\nmiss 14 if base is 0:\nfn private never_asked 30 2 0\nmiss 31 return 0\nrefuse 32 compile_error(why)\nrefuses 2 1\norb engine sea 2 2\nfrom test 2\nfn public wave 3 2 2"
+
+define test_what_is_missing_is_found():
+    edit v = fresh(sample)
+    require length(v.r.orbs) is 2 and v.r.orbs[0].refused is 1
+    front = read_out(view_of(v, vec2(1200, 800)))
+    require contains(front, "orion_lex") and not contains(front, "sea") and contains(front, "50 %")
+    did(edit v, Did{..did_nothing(), what: open_orb("orion_lex")})
+    # What misses most stands first when both miss, and lies open when it is pressed.
+    require length(v.rows) is 2 and not contains(read_out(view_of(v, vec2(400, 800))), "return 0")
+    did(edit v, Did{..did_nothing(), what: turn_over("never_asked")})
+    require length(v.rows) is 4 and contains(read_out(view_of(v, vec2(400, 800))), "return 0")
+    did(edit v, Did{..did_nothing(), what: show_what, pick: 1})
+    require length(v.rows) is 3
+    did(edit v, Did{..did_nothing(), what: open_refusals})
+    require contains(read_out(view_of(v, vec2(1200, 800))), "compile_error(why)")
+
+define test_the_engine_has_a_side_of_its_own():
+    edit v = fresh(sample)
+    did(edit v, Did{..did_nothing(), what: to_side, pick: 1})
+    front = read_out(view_of(v, vec2(1200, 800)))
+    require contains(front, "sea") and not contains(front, "orion_lex")
+
+define did_nothing() -> Did<Wish>: Did{what: nothing, name: "", value: 0, on: false, pick: 0, written: "", carried: [], place: vec2(0, 0)}
+
+define begin(_s: Screen) -> View: fresh(embed "../dist/covers.txt")
+
+define main(): show("Orion tests", 1280, 800, begin, frame)
