@@ -1,0 +1,146 @@
+# firm - the things of a scene are solid, for `physics` and whoever walks there.
+#
+#   Firm  new_firm  firm_up  firm_who
+#
+#   edit walk = new_adventure([], start)
+#   firm_up(edit g.firm, edit g.walk.who, edit g.walk.bodies, edit g.walk.space, g.things)
+#
+# Call it when the scene has come and in each step: when nothing was changed it costs nothing. See README.md.
+
+use engine (Has, Things, Where, has_now, is_hidden, lines_laid, new_things, path_in, place_in, stand_things)
+use mason (MasonLaid, MasonLine, MasonStands, build_with, masonry_parts, new_mason_stands, plain_masonry, stand_masonry)
+use math
+use physics (Body, Piece, Shape, Space, ball, capsule, fixed, new_space, piece, ray, simulate, standing, take_down)
+use rules
+use scene (Scene, Thing)
+use world (Column, Id, World, create, exists, ids, new_column, new_world, put, remove)
+
+# What stands there now. `seen` is the change of the things it was made after, `ids` who each is by its path, and `was` what a thing that is a form was made from.
+public type Firm: seen: u32, begun: truth, masonry: MasonStands, ids: table of Id, was: table of FirmForm
+
+type FirmForm: form: engine.Form, spot: Where
+
+public define new_firm() -> Firm:
+    example new_firm().begun is false
+    Firm{seen: 0, begun: false, masonry: new_mason_stands(), ids: {}, was: {}}
+
+# Makes what is new, does again what was changed and takes out what is gone. The rest stays as it is, and so do all other bodies.
+# no example: changes what it is given - proven by test_what_is_built_is_walked_into
+public define firm_up given own (edit f: Firm, edit who: World, edit bodies: Column<Body>, edit space: Space, t: Things<own>):
+    if f.begun and f.seen is t.changed: return
+    f.begun = true
+    f.seen = t.changed
+    edit there: table of truth = {}
+    loop id in ids(t.who) where not is_hidden(t, id):
+        choose has_now(t, id).form:
+            some(form) then:
+                path = path_in(t, id)
+                there[path] = true
+                now = FirmForm{form: form, spot: place_in(t, id)}
+                if has(f.was, path) and f.was[path] is now: continue
+                f.was[path] = now
+                put_firm(edit f, edit who, edit bodies, "form {path}", body_of(now))
+            none then _ = 0
+    edit left: table of FirmForm = {}
+    loop path in keys(f.was):
+        if has(there, path): left[path] = f.was[path]
+        else: take_firm(edit f, edit who, bodies, edit space, "form {path}")
+    f.was = left
+    loop path in stand_masonry(edit f.masonry, lines_laid(t)):
+        take_firm(edit f, edit who, bodies, edit space, "line {path}")
+        edit pieces: list of Piece = []
+        loop p in masonry_parts(f.masonry, path): pieces = pieces + pieces_of(p)
+        if length(pieces) > 0:
+            walls = standing(edit space, pieces)
+            put_firm(edit f, edit who, edit bodies, "line {path}", fixed(walls, vec3(0, 0, 0)))
+
+# Who the thing with that path is among the bodies, to know what one has met: `firm_who(g.firm, "gate")`.
+public define firm_who(f: Firm, path: text) -> maybe Id:
+    example firm_who(new_firm(), "gate") is none
+    if has(f.ids, "line {path}"): return some(f.ids["line {path}"])
+    if has(f.ids, "form {path}") then some(f.ids["form {path}"]) else none
+
+define put_firm(edit f: Firm, edit who: World, edit bodies: Column<Body>, name: text, b: Body):
+    if has(f.ids, name) and exists(who, f.ids[name]):
+        put(edit bodies, who, f.ids[name], b)
+        return
+    id = create(edit who)
+    f.ids[name] = id
+    put(edit bodies, who, id, b)
+
+# What is built of many pieces gives them back too, or a house that is pulled would be kept in every size it has had.
+define take_firm(edit f: Firm, edit who: World, bodies: Column<Body>, edit space: Space, name: text):
+    if not has(f.ids, name): return
+    id = f.ids[name]
+    if exists(who, id):
+        shape = bodies.items[id.slot].shape
+        if shape.parts > 0: take_down(edit space, shape)
+        _ = remove(edit who, id)
+    f.ids = map_remove(f.ids, name)
+
+define body_of(one: FirmForm) -> Body:
+    spot = one.spot
+    s = spot.size
+    choose one.form:
+        ball(r) then Body{..fixed(physics.ball(r * max(s.x, max(s.y, s.z))), spot.at), turned: spot.turned}
+        box(v) then Body{..fixed(physics.box(vec3(v.x * s.x, v.y * s.y, v.z * s.z)), spot.at), turned: spot.turned}
+        block(v) then Body{..fixed(physics.box(vec3(v.x * s.x, v.y * s.y, v.z * s.z)), spot.at), turned: spot.turned}
+        tube(v) then:
+            # It stands on its place, and is as an eight-sided one.
+            high = v.y * s.y
+            Body{..fixed(physics.box(vec3(v.x * 1.7 * s.x, high, v.x * 1.7 * s.z)), add(spot.at, turn(spot.turned, vec3(0, high / 2, 0)))), turned: spot.turned}
+
+# What is thinner than this in two ways is only something to see: frames, flowers, bars across a window.
+stick = 0.12
+
+define pieces_of(p: rules.Part) -> list of Piece:
+    s = p.size
+    if s.x + s.y + s.z - max(s.x, max(s.y, s.z)) - min(s.x, min(s.y, s.z)) < stick: return []
+    choose p.form:
+        block then [piece(physics.box(s), p.at, p.turned)]
+        stone then [piece(physics.box(s), p.at, p.turned)]
+        # Half as wide is as far as it goes in the middle of its height.
+        wedge then [piece(physics.box(vec3(s.x * 0.5, s.y, s.z)), p.at, p.turned)]
+        cone then [piece(physics.box(vec3(s.x * 0.5, s.y, s.z * 0.5)), p.at, p.turned)]
+        pillar then:
+            square = physics.box(vec3(s.x * 0.75, s.y, s.z * 0.75))
+            [piece(square, p.at, p.turned), piece(square, p.at, quat_times(p.turned, quat_about(vec3(0, 1, 0), 0.7854)))]
+
+# --- Tests ---
+
+type FirmTestOwn: nothing_yet: maybe f32
+
+define firm_test_scene(words: text) -> Things<FirmTestOwn>:
+    edit t: Things<FirmTestOwn> = new_things()
+    choose words as result Scene<Has<FirmTestOwn>>:
+        ok(s) then:
+            stand_things(edit t, s)
+        error(why) then:
+            require why is ""
+    t
+
+define firm_test_wall(x: f32) -> text: "thing wall:\n    at = ({x}, 0, 0)\n    line = (kind: \"wall\", points: [(-2, 0, 0), (2, 0, 0)], high: 3, wide: 1)\n"
+
+define test_what_is_built_is_walked_into():
+    # One stone as large as the wall is.
+    whole = (p: rules.Part) -> list of rules.Part: [rules.Part{..p, kind: "stone", at: vec3(p.at.x, 1.5, 0), size: vec3(4, 3, 1)}]
+    build_with(plain_masonry([], (_site: rules.Site) -> list of rules.Rule: [rules.Rule{kind: "wall", makes: whole}]))
+    edit who = new_world()
+    edit bodies: Column<Body> = new_column()
+    edit space = new_space(vec3(0, -9.81, 0))
+    edit f = new_firm()
+    floor = "thing floor:\n    at = (0, -0.5, 0)\n    form = block((40, 1, 40))\n"
+    firm_up(edit f, edit who, edit bodies, edit space, firm_test_scene(floor + firm_test_wall(0)))
+    crate = create(edit who)
+    put(edit bodies, who, crate, physics.body(physics.box(vec3(0.5, 0.5, 0.5)), vec3(0, 4, 0)))
+    loop _ in 0 until 120: simulate(edit bodies, edit space, who, 1 / 60)
+    # On top of the wall it lies, and the wall can be asked for by its path.
+    require abs(bodies.items[crate.slot].at.y - 3.25) < 0.03 and is_some(firm_who(f, "wall"))
+    # The wall is moved away, and the crate falls to the floor.
+    firm_up(edit f, edit who, edit bodies, edit space, firm_test_scene(floor + firm_test_wall(12)))
+    loop _ in 0 until 120: simulate(edit bodies, edit space, who, 1 / 60)
+    require abs(bodies.items[crate.slot].at.y - 0.25) < 0.03 and length(space.forms.stones) is 1
+    # And with no floor it falls on.
+    firm_up(edit f, edit who, edit bodies, edit space, firm_test_scene(firm_test_wall(12)))
+    loop _ in 0 until 60: simulate(edit bodies, edit space, who, 1 / 60)
+    require bodies.items[crate.slot].at.y < -2 and firm_who(f, "floor") is none
