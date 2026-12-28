@@ -6,10 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **A program knows its own types** - the orb `mirror`: `fields_of(monster)` tells the name, type and value of each field, and
-  `change_at(edit game, "monsters[3].hp", "40")` changes one, or says why not. The compiler writes the way into the types that
-  are asked about and nothing for the others. `inspect` and `language` read types with it. `all_choices(Colour)` is a list of
-  all that a choice may be.
+- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
+  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+  while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
+- **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
+  there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
+- **Photo mode has light, colours and a focus frame**, and every dial glides to where it is set.
 - **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
   maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
 - **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
@@ -27,6 +29,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is on the graphics card is given back by itself** - a list or a picture nobody has any longer is let go of before
   the next picture, as every other value is. A level begun anew left 84 MB behind each time. `forget` is only for giving
   back at once. `kept_now()` counts what the card keeps, and `tools/memory_test.sh` is red when a game goes on taking memory.
+- **A program knows its own types** - the orb `mirror`: `fields_of(monster)` tells the name, type and value of each field, and
+  `change_at(edit game, "monsters[3].hp", "40")` changes one, or says why not. The compiler writes the way into the types that
+  are asked about and nothing for the others. `inspect` and `language` read types with it. `all_choices(Colour)` is a list of
+  all that a choice may be.
 - **`xs[i].x = v`** - a part of a part is written where it lies, however deep: `m[a][b] += v`, `p.xs[i].at.x = v`,
   `grow(edit xs[i])`, in tables too, and without copying the list. A write to an item of a name that is not `edit` is refused,
   as one to a field already was.
