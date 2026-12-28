@@ -415,6 +415,9 @@ other_words = {
 # Words that take a text, and what does the same to a list.
 words_for_lists = {"add": "xs = append(xs, v)", "reverse": "reversed", "index_of": "find", "contains": "includes"}
 
+# What does to a place or a direction what the sign does to numbers.
+words_for_places = {"+": "add(a, b)", "-": "sub(a, b)", "*": "scale(a, by)", "/": "scale(a, 1 / by)"}
+
 # Same as scope_lookup_fn_ret but emits a source-located error if the function
 # isn't registered. The `node` arg is the Call AST node with optional line/col.
 define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text:
@@ -2447,7 +2450,8 @@ define embed_as_to_ir(fn_value: IRFn, scope: Scope, path: text, t: text, node: t
     source = "define embedded(p: text, shape: text, _like: number) -> number:\n    _ = __call(\"config_open\", p, shape)\n    value = __take(\"{t}\")\n    _ = __call(\"config_done\")\n    value\n"
     name = made_fn("embedded", ["text", "text", t], source, node)
     slot_set(otir_k1("maderet", name), t)
-    zero = ir_fn_push(shape.function, ir_iconst(0))
+    whole_zero = ir_fn_push(shape.function, ir_iconst(0))
+    zero = if is_real_ir(t) then as_real(whole_zero.function, whole_zero.id, t) else whole_zero
     call_made(ConvResult{function: zero.function, scope: scope, id: zero.id}, name, [bytes.id, shape.id, zero.id], t)
 
 # `text as result T`: what is wrong with the text is the program's to answer for.
@@ -2462,7 +2466,8 @@ define read_shaped(inner: ConvResult, t: text, shape_says: text, node: table) ->
     name = made_fn("read", ["text", "text", t], source, node)
     answer = made_of("Result", [t])
     slot_set(otir_k1("maderet", name), answer)
-    zero = ir_fn_push(shape.function, ir_iconst(0))
+    whole_zero = ir_fn_push(shape.function, ir_iconst(0))
+    zero = if is_real_ir(t) then as_real(whole_zero.function, whole_zero.id, t) else whole_zero
     call_made(ConvResult{function: zero.function, scope: inner.scope, id: inner.id}, name, [inner.id, shape.id, zero.id], answer)
 
 # A text inside something else stands in quotes, so that `["a, b"]` is one item.
@@ -2475,8 +2480,9 @@ define refuse_non_number(node: table, op: text, side: text, ty: text):
     if not is_number_ir(ty):
         line = if has(node, "line") then get_int(node, "line") else 0
         col = if has(node, "col") then get_int(node, "col") else 0
-        what = if ty is "text" then "a text" else "not a number"
-        compile_error("orion: ERROR at {otir_where(line, col)} - `{op}` needs numbers, and its {side} side is {what}")
+        shown = friendly_type(ty)
+        what = if ty is "text" then "a text" else if is_ptr_ir_type(ty) and shown is not "" then "a `{shown}`" else "not a number"
+        compile_error("orion: ERROR at {otir_where(line, col)} - `{op}` needs numbers, and its {side} side is {what}{if shown is "Vec3" and has(words_for_places, op) then "; for a `Vec3` it is `{words_for_places[op]}`" else ""}")
 
 # `+` joins two texts or adds two numbers. A text and a number used to become a
 # text, so `"5" + 3` was `53` and nobody had said so.
@@ -3147,6 +3153,31 @@ define consts_in_defaults(params: [table], seen: [table]) -> [table]:
     loop p in params:
         out = append(out, if has(p, "default") and length(names) > 0 then set(p, "default", subst_expr(get_map(p, "default"), names, values)) else p)
     out
+
+# A `loop:` that ends the body and has no `break` is left by `return` alone: nothing comes after it.
+define ends_going_round(body: table) -> truth:
+    if get(body, "kind") is not "Block": return false
+    stmts = get_list(body, "stmts")
+    if length(stmts) is 0: return false
+    last = stmts[length(stmts) - 1]
+    get(last, "kind") is "Loop" and not breaks_out(get_map(last, "body"))
+
+define breaks_out(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "Break": return true
+    if kind is "" or own_is_leaf(node) or kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Lambda": return false
+    loop kid in own_kids(node, "read", "read"):
+        if breaks_out(kid.n): return true
+    false
+
+# What would stand after such a loop goes nowhere.
+define after_no_end(done: ConvResult) -> ConvResult:
+    if is_block_terminated(done.function) is 1: return done
+    edit label = ""
+    loop one in done.function.instructions:
+        if one.op is "label": label = one.name
+    pr = ir_fn_push(done.function, ir_br(label))
+    ConvResult{function: pr.function, scope: done.scope, id: done.id}
 
 # Does this go round, or call something in the program that does?
 define goes_round(node: table) -> truth:
@@ -4453,7 +4484,11 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result = ConvResult{function: pr_mk.function, scope: mk_r.scope, id: pr_mk.id}
     if is_map_values:
         mv_r = table_to_ir(fn_value, scope, args[0], callee, node)
-        pr_mv = ir_fn_push(mv_r.function, ir_map_values(mv_r.id))
+        # Packed, `list of f32` lies otherwise than what is answered here.
+        mv_type = get_value_type(mv_r.function, mv_r.id)
+        mv_held = if starts_text(mv_type, "map:") then extract_map_val(mv_type) else ""
+        mv_values = ir_map_values(mv_r.id)
+        pr_mv = ir_fn_push(mv_r.function, if mv_held is "" or mv_held is "dyn" or packed_width(mv_held) is not 0 then mv_values else Inst{..mv_values, type_text: "list:{mv_held}"})
         result = ConvResult{function: pr_mv.function, scope: mv_r.scope, id: pr_mv.id}
     if is_get_or:
         go_map = ast_expr_to_ir(fn_value, scope, args[0])
@@ -8136,7 +8171,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     if get(body, "kind") is "Block" and length(get_list(body, "stmts")) is 0:
         compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` has an empty body (add a body, or check for a keyword used as a variable name)")
     # Without a `->` the ways out may end in different types.
-    body_result = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "__nothing" then marked(body, "unsaid") else body), name, ret_type, body)
+    given = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "__nothing" then marked(body, "unsaid") else body), name, ret_type, body)
+    body_result = if ends_going_round(body) then after_no_end(given) else given
     # Return-type guard: the tail expression's storage shape (i64 vs pointer)
     # must match the declared return type. Catches `define f() -> number: "hello"`
     # (returns text) instead of silently returning garbage. Only compares the
@@ -12662,7 +12698,7 @@ define num_holders(node: table) -> [table]:
     edit out: [table] = []
     loop one in num_answers(node):
         kind = get(one, "kind")
-        if not (kind is "Int" or kind is "Str" or kind is "Float" or kind is "Binary" or kind is "Unary" or kind is "Cast" or kind is "Lambda"):
+        if not (kind is "Int" or kind is "Str" or kind is "Float" or kind is "Binary" or kind is "Unary" or kind is "Cast" and not is_told(num_held_type(get_map(one, "type"))) or kind is "Lambda"):
             out = append(out, one)
     out
 
@@ -12703,6 +12739,11 @@ define num_holders_real(holders: [table], sites: [text], fn_name: text, depth: n
                 real = true
         if kind is "Question" and num_elem_real(get_map(one, "inner"), fn_name, depth + 1):
             real = true
+        # `s as result number`: what a text says may have a fraction.
+        if kind is "Cast":
+            edit held_type = get_map(one, "type")
+            loop _ in 0 to depth: held_type = num_held_type(held_type)
+            if num_is_real_name(get_or(held_type, "name", "")): real = true
         if sites[oi] is not "" and slot_has(num_k_in(sites[oi], depth)):
             real = true
     real

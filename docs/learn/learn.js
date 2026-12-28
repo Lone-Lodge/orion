@@ -3,6 +3,7 @@
 //
 //   const tab = await mount(box, shell)     tab.open('craft.craft_turn')
 //
+// `shell.went(name)` hears what was opened, for the address.
 // `shell` is the workbench it stands in, and all of it is optional: without one it is a page of its own.
 import { hasPicture, join, unpacked } from './run.js';
 
@@ -459,13 +460,17 @@ export async function mount(box, shell = {}) {
     programs[0]?.view.begin();
   }
 
+  // An address holds only letters, digits and hyphens on some hosts: `craft-craft-turn` is `craft.craft_turn`.
+  const plain = (name) => name.replace(/[._]/g, '-');
+  const known = (what) => [...pages.map((one) => one.orb), ...facts.keys()].find((name) => name === what || plain(name) === what) || what;
   // `craft`, or `craft.craft_turn`.
   function open(what) {
-    const [orb, name] = String(what || page.orb).split('.'), next = pages.find((one) => one.orb === orb);
+    const [orb, name] = known(String(what || page.orb)).split('.'), next = pages.find((one) => one.orb === orb);
     if (!next) return false;
     if (next !== page || !main.firstChild) { page = next; showPage(); }
     if (name) toggle(name, true)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     else main.scrollTop = 0;
+    shell.went?.(plain(name ? `${orb}.${name}` : orb));
     return true;
   }
   showPage();

@@ -234,6 +234,11 @@ define psr_parse_fn_type(tokens: [table], position: number) -> table:
 define psr_after_then(tokens: [table], position: number) -> number:
     if psr_peek_kind(tokens, position + 1) is "symbol" and psr_peek_value(tokens, position + 1) is ":" then position + 2 else position + 1
 
+# Does the token at `position` go on with a name before it, so that `require` is a name like others there?
+define psr_ends_arm(tokens: [table], position: number) -> truth:
+    word = psr_peek_value(tokens, position)
+    psr_peek_kind(tokens, position) is "symbol" and word is not "(" and word is not "[" and word is not "-" or word is "is" or word is "and" or word is "or"
+
 # A match/cond arm body. Inline `-> expr` stays a single expression. But when
 # a newline follows (the body starts on the next line, indented deeper than the
 # arm), parse it as a block: bind locals, then the last expression is the arm's
@@ -251,8 +256,13 @@ define psr_parse_arm_body(tokens: [table], position: number, arm_col: number) ->
     # Parse it as a one-statement block (psr_parse_body_at stops at the next
     # arm's dedent) so the arm can bind/mutate. Without this, psr_parse_expr
     # stops at the `=` and the rest mis-parses.
+    # So is `-> xs[i] = v`, `-> p.x += 1` and `-> a, b = pair`.
     if psr_peek_kind(tokens, position) is "ident" and psr_peek_kind(tokens, position + 1) is "symbol":
-        nxt = psr_peek_value(tokens, position + 1)
+        edit past = psr_target_end(tokens, position)
+        loop:
+            if not psr_is_symbol(tokens, past, ",") or psr_peek_kind(tokens, past + 1) is not "ident": break
+            past = psr_target_end(tokens, past + 1)
+        nxt = if psr_peek_kind(tokens, past) is "symbol" then psr_peek_value(tokens, past) else ""
         if nxt is "=" or nxt is "+=" or nxt is "-=" or nxt is "*=" or nxt is "/=":
             return psr_parse_body_at(tokens, position, psr_peek_col(tokens, position))
     # Inline `break` / `continue` / `return expr` / `resume(v)` / `collect expr` are STATEMENTS, not
@@ -260,7 +270,7 @@ define psr_parse_arm_body(tokens: [table], position: number, arm_col: number) ->
     # match then skips the value-store for the diverging arm).
     if psr_peek_kind(tokens, position) is "ident":
         arm_kw = psr_peek_value(tokens, position)
-        if arm_kw is "break" or arm_kw is "continue" or arm_kw is "return" or arm_kw is "resume" or arm_kw is "collect":
+        if arm_kw is "break" or arm_kw is "continue" or arm_kw is "return" or arm_kw is "resume" or arm_kw is "collect" or (arm_kw is "require" or arm_kw is "defer") and psr_peek_kind(tokens, position + 1) is not "newline" and not psr_ends_arm(tokens, position + 1):
             return psr_parse_body_at(tokens, position, psr_peek_col(tokens, position))
     psr_parse_expr(tokens, position)
 
@@ -1811,7 +1821,7 @@ define psr_parse_arg(tokens: [table], position: number) -> table:
             slot_set("psr:edits", 1)
             line = psr_peek_line(tokens, position)
             col = psr_peek_col(tokens, position)
-            taken = {"kind": "Ident", "name": "__part_{position}", "line": line, "col": col}
+            taken = {"kind": "Ident", "name": "__part_{psr_part_nr(position)}", "line": line, "col": col}
             item = {"kind": "Edit", "name": psr_peek_value(tokens, position + 1), "item": get_map(index, "node"), "taken": taken, "line": line, "col": col}
             return {"node": item, "next": close + 1}
     # Deeper in, `edit p.xs[i].at`.
@@ -1826,7 +1836,7 @@ define psr_parse_arg(tokens: [table], position: number) -> table:
     slot_set("psr:edits", 1)
     edit node = {"kind": "Edit", "name": psr_peek_value(tokens, position + 1), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
     if length(places) > 1:
-        taken = "__part_{position}"
+        taken = "__part_{psr_part_nr(position)}"
         name = {"kind": "Ident", "name": taken, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
         node = set(node, "part", psr_path_node(tokens, places))
         node = set(node, "taken", name)
@@ -2360,7 +2370,7 @@ define psr_change_field(tokens: [table], places: list of number, call: table, en
     slot_set("psr:edits", 1)
     line = psr_peek_line(tokens, places[0])
     col = psr_peek_col(tokens, places[0])
-    taken = "__part_{places[0]}"
+    taken = "__part_{psr_part_nr(places[0])}"
     edit args = get_list(call, "args")
     edit out: [table] = []
     loop i in 1 until length(args):
@@ -2426,6 +2436,36 @@ define psr_place_end(tokens: [table], position: number) -> number:
             break
     if held then at else 0 - 1
 
+# Past the name at `position` and the fields and items after it, `p.xs[i].x`.
+define psr_target_end(tokens: [table], position: number) -> number:
+    edit at = position + 1
+    loop:
+        if psr_is_symbol(tokens, at, "["):
+            close = psr_match_bracket(tokens, at)
+            if close < 0: break
+            at = close + 1
+        else if psr_is_symbol(tokens, at, ".") and psr_peek_kind(tokens, at + 1) is "ident": at += 2
+        else: break
+    at
+
+# What tells apart the names of the parts that are out: where in the tokens they stand, and past all of them for what
+# `psr_write_place` reads.
+define psr_part_nr(at: number) -> number: at + slot_get_number("psr:parts")
+
+# The statement that writes `whole.field` to the place in the tokens from `position` until `end`. It is read as if it
+# stood last in the file.
+define psr_write_place(tokens: [table], position: number, end: number, whole: text, field: text) -> table:
+    line = psr_peek_line(tokens, position)
+    col = psr_peek_col(tokens, position)
+    edit longer = tokens + part(tokens, position, end)
+    loop word in [["symbol", "="], ["ident", whole], ["symbol", "."], ["ident", field], ["newline", ""], ["eof", ""]]:
+        longer = append(longer, {"kind": word[0], "value": word[1], "line": line, "col": col})
+    was = slot_get_number("psr:parts")
+    slot_set("psr:parts", (psr_lambda_nr() + 1) * length(longer))
+    body = get_map(psr_parse_body_at(longer, length(tokens), col), "node")
+    slot_set("psr:parts", was)
+    {"kind": "ExprStmt", "expr": body, "line": line, "col": col}
+
 # The `=` or `+=` that writes to the place beginning at `position`, when there is an item
 # in it, or -1.
 define psr_place_op(tokens: [table], position: number) -> number:
@@ -2464,7 +2504,7 @@ define psr_way_in(tokens: [table], position: number, end: number, last: truth, c
             if beyond >= end and not last:
                 fields = at + 1
                 break
-            taken = "__part_{at}"
+            taken = "__part_{psr_part_nr(at)}"
             name = {"kind": "Ident", "name": taken, "line": line, "col": col}
             edit field = holder
             loop place in places:
@@ -2482,12 +2522,12 @@ define psr_way_in(tokens: [table], position: number, end: number, last: truth, c
             edit index = get_map(psr_parse_expr(tokens, at + 1), "node")
             # It is read twice, the second time when a part of `root` is out.
             if not psr_is_plain(index) or psr_names(tokens, at + 1, close, root):
-                early = append(early, {"kind": "LetOrAssign", "name": "__part_{at}_at", "value": index, "line": psr_peek_line(tokens, at + 1), "col": psr_peek_col(tokens, at + 1)})
-                index = {"kind": "Ident", "name": "__part_{at}_at", "line": psr_peek_line(tokens, at + 1), "col": psr_peek_col(tokens, at + 1)}
+                early = append(early, {"kind": "LetOrAssign", "name": "__part_{psr_part_nr(at)}_at", "value": index, "line": psr_peek_line(tokens, at + 1), "col": psr_peek_col(tokens, at + 1)})
+                index = {"kind": "Ident", "name": "__part_{psr_part_nr(at)}_at", "line": psr_peek_line(tokens, at + 1), "col": psr_peek_col(tokens, at + 1)}
             item = {"kind": "Index", "object": holder, "index": index, "line": psr_peek_line(tokens, at), "col": psr_peek_col(tokens, at)}
             if close + 1 >= end and not last:
                 return {"holder": holder, "early": early, "before": before, "after": after, "fields": fields, "index": index, "item": item}
-            taken = "__part_{at}"
+            taken = "__part_{psr_part_nr(at)}"
             name = {"kind": "Ident", "name": taken, "line": line, "col": col}
             before = append(before, {"kind": "MutLet", "name": taken, "value": set(item, "taken", 1), "line": line, "col": col})
             put = {"kind": "Call", "callee": "set", "args": [holder, index, set(name, "lend", 1)], "line": line, "col": col}
@@ -2519,12 +2559,12 @@ define psr_change_place(tokens: [table], position: number, op_at: number) -> tab
         if grows:
             edit args = get_list(value, "args")
             loop i in 1 until length(args):
-                first = append(first, {"kind": "LetOrAssign", "name": "__part_{position}_a{i}", "value": args[i], "line": line, "col": col})
-                args = set(args, i, {"kind": "Ident", "name": "__part_{position}_a{i}", "line": line, "col": col})
+                first = append(first, {"kind": "LetOrAssign", "name": "__part_{psr_part_nr(position)}_a{i}", "value": args[i], "line": line, "col": col})
+                args = set(args, i, {"kind": "Ident", "name": "__part_{psr_part_nr(position)}_a{i}", "line": line, "col": col})
             value = set(value, "args", args)
         else:
-            first = [{"kind": "LetOrAssign", "name": "__part_{position}_v", "value": value, "line": psr_peek_line(tokens, op_at + 1), "col": psr_peek_col(tokens, op_at + 1)}]
-            value = {"kind": "Ident", "name": "__part_{position}_v", "line": psr_peek_line(tokens, op_at + 1), "col": psr_peek_col(tokens, op_at + 1)}
+            first = [{"kind": "LetOrAssign", "name": "__part_{psr_part_nr(position)}_v", "value": value, "line": psr_peek_line(tokens, op_at + 1), "col": psr_peek_col(tokens, op_at + 1)}]
+            value = {"kind": "Ident", "name": "__part_{psr_part_nr(position)}_v", "line": psr_peek_line(tokens, op_at + 1), "col": psr_peek_col(tokens, op_at + 1)}
     way = psr_way_in(tokens, position, op_at, grows and not psr_is_symbol(tokens, op_at - 1, "]"), callee)
     holder = get_map(way, "holder")
     name = get(holder, "name")
@@ -2739,16 +2779,18 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         edit de_rhs_at = cursor
         # `edit a, b = expr` makes names that may be changed.
         # `(a, b) = expr` is the same, written as the pair is.
+        # So is `xs[i], p.x = expr`, where what is written to has a place in something.
         de_first = if kind_here is "ident" and value_here is "edit" then cursor + 1 else cursor
-        de_wrapped = psr_is_symbol(tokens, de_first, "(") and psr_peek_kind(tokens, de_first + 1) is "ident" and psr_is_symbol(tokens, de_first + 2, ",")
+        de_wrapped = psr_is_symbol(tokens, de_first, "(") and psr_peek_kind(tokens, de_first + 1) is "ident" and psr_is_symbol(tokens, psr_target_end(tokens, de_first + 1), ",")
+        de_placed = kind_here is "ident" and (psr_is_symbol(tokens, cursor + 1, "[") or psr_is_symbol(tokens, cursor + 1, ".")) and psr_is_symbol(tokens, psr_target_end(tokens, cursor), ",")
         de_edits = value_here is "edit" and (de_wrapped or psr_peek_kind(tokens, cursor + 1) is "ident" and psr_is_symbol(tokens, cursor + 2, ","))
-        if de_wrapped or de_edits or ((not is_let_or_assign) and kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and psr_peek_value(tokens, cursor + 1) is ","):
+        if de_wrapped or de_edits or de_placed or ((not is_let_or_assign) and kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and psr_peek_value(tokens, cursor + 1) is ","):
             edit de_ok = true
             edit de_sc = if de_wrapped then de_first + 1 else if de_edits then cursor + 1 else cursor
             loop:
                 if psr_peek_kind(tokens, de_sc) is "ident":
                     de_pos_list = append(de_pos_list, de_sc)
-                    de_sc = de_sc + 1
+                    de_sc = if de_edits then de_sc + 1 else psr_target_end(tokens, de_sc)
                 else:
                     de_ok = false
                     break
@@ -2920,6 +2962,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                 de_line = psr_peek_line(tokens, de_pos_list[de_i])
                 de_col = psr_peek_col(tokens, de_pos_list[de_i])
                 de_read = {"kind": "Field", "object": {"kind": "Ident", "name": de_temp}, "field": "_{de_i}", "line": de_line, "col": de_col}
+                if de_nm is "_": continue
+                de_ends = psr_target_end(tokens, de_pos_list[de_i])
+                if de_ends > de_pos_list[de_i] + 1:
+                    statements = append(statements, psr_write_place(tokens, de_pos_list[de_i], de_ends, de_temp, "_{de_i}"))
+                    continue
                 statements = append(statements, {"kind": if de_edits then "MutLet" else "LetOrAssign", "name": de_nm, "value": de_read, "line": de_line, "col": de_col})
             cursor = get_int(de_rhs_r, "next")
         if is_struct_destr:
