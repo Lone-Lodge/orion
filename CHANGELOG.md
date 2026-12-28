@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
+  at one of its edges, to split it; where it would go is shown while it is held, and the desk is kept to the next run.
 - **A tool has an icon by what it is for** - the new orb `icons` holds Orion's icon library, and the editor, the tools at the
   hand and F12 draw from it. `tool("Water", ...)` has the icon of its name, and `sign: "water"` says another.
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
