@@ -27,8 +27,9 @@ typedef struct { unsigned long pixel; unsigned short red, green, blue; char flag
 /* In the first `any.window` is who has the clipboard, in the second who asked. */
 typedef struct { XAnyEvent any; XID asks, selection, target, property; unsigned long time; } XSelectionRequestEvent;
 typedef struct { XAnyEvent any; XID selection, target, property; unsigned long time; } XSelectionEvent;
-typedef union { int type; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; XSelectionRequestEvent request; XSelectionEvent selection; long room[24]; } XEvent;
-enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, ConfigureNotify = 22, SelectionRequest = 30, SelectionNotify, ClientMessage = 33 };
+typedef struct { XAnyEvent any; XID name; unsigned long time; int state; } XPropertyEvent;
+typedef union { int type; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; XSelectionRequestEvent request; XSelectionEvent selection; XPropertyEvent property; long room[24]; } XEvent;
+enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, ConfigureNotify = 22, PropertyNotify = 28, SelectionRequest = 30, SelectionNotify, ClientMessage = 33 };
 
 typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step[2], shape[4], base[2], gravity; } XSizeHints;
 
@@ -54,6 +55,8 @@ typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step
     X(XID, XCreateBitmapFromData, (Display *, XID, const char *, unsigned, unsigned)) \
     X(XID, XCreatePixmapCursor, (Display *, XID, XID, XColor *, XColor *, unsigned, unsigned)) \
     X(int, XDefineCursor, (Display *, XID, XID)) \
+    X(XID, XCreateFontCursor, (Display *, unsigned)) \
+    X(int, XUngrabPointer, (Display *, unsigned long)) \
     X(int, XPending, (Display *)) \
     X(int, XNextEvent, (Display *, XEvent *)) \
     X(int, XPeekEvent, (Display *, XEvent *)) \
@@ -72,6 +75,7 @@ static XID window, delete_message;
 static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
+#define HAS_OWN_TOP
 #include "screen_events.h"
 #include "pads.h"
 static int keeps, kept_now, in_front;
@@ -86,6 +90,102 @@ i64 wnd_width(void) { return width; }
 i64 wnd_height(void) { return height; }
 double wnd_scale(void) { return scale; }
 
+/* ---- The window's own top ----
+ * The desktop is asked for no frame, and is told when somebody pulls at the top or at an edge: it
+ * does the moving itself, so a window snaps and stays inside as others do. */
+static int maximised;
+static XID named(const char *name) { return pXInternAtom(display, name, 0); }
+
+static void tell_desktop(const char *what, long a, long b, long c, long d, long e) {
+    XEvent ask = {0};
+    ask.client = (XClientEvent){.any = {.type = ClientMessage, .display = display, .window = window}, .type = named(what), .format = 32, .data = {a, b, c, d, e}};
+    pXSendEvent(display, pXDefaultRootWindow(display), 0, (1 << 19) | (1 << 20), &ask);
+    pXFlush(display);
+}
+
+static void frame_is(int there) {
+    long hints[5] = {2 /* the frame is spoken of */, 0, there, 0, 0};
+    XID name = named("_MOTIF_WM_HINTS");
+    pXChangeProperty(display, window, name, name, 32, 0, (const unsigned char *)hints, 5);
+}
+
+i64 wnd_own_top(i64 high) {
+    int was = top_high > 0;
+    top_high = (int)high;
+    top_count = 0;
+    if (display && was != (high > 0)) frame_is(high <= 0);
+    return 1;
+}
+
+i64 wnd_is_maximised(void) { return maximised; }
+
+i64 wnd_does(i64 what) {
+    if (!display) return 0;
+    if (what == DOES_MINIMISE) tell_desktop("WM_CHANGE_STATE", 3, 0, 0, 0, 0);
+    if (what == DOES_MAXIMISE) tell_desktop("_NET_WM_STATE", 2, (long)named("_NET_WM_STATE_MAXIMIZED_HORZ"), (long)named("_NET_WM_STATE_MAXIMIZED_VERT"), 1, 0);
+    if (what == DOES_CLOSE) {
+        event_add(EV_CLOSE, 0, 0, 0);
+        still_open = 0;
+    }
+    return 0;
+}
+
+static void look_at_state(void) {
+    XID kind, wanted = named("_NET_WM_STATE_MAXIMIZED_VERT");
+    int bits;
+    unsigned long n = 0, more;
+    unsigned char *all = NULL;
+    pXGetWindowProperty(display, window, named("_NET_WM_STATE"), 0, 64, 0, 4, &kind, &bits, &n, &more, &all);
+    maximised = 0;
+    for (unsigned long i = 0; all && bits == 32 && i < n; i++) maximised |= ((XID *)all)[i] == wanted;
+    if (all) pXFree(all);
+}
+
+/* Which edge that is, by the desktop's numbers from the upper left and round, or -1. */
+static int edge_at(int x, int y) {
+    static const signed char which[3][3] = {{0, 1, 2}, {7, -1, 3}, {6, 5, 4}};
+    int reach = (int)(6 * scale);
+    if (top_high <= 0 || maximised) return -1;
+    return which[y < reach ? 0 : y >= height - reach ? 2 : 1][x < reach ? 0 : x >= width - reach ? 2 : 1];
+}
+
+/* The arrow over an edge says that it can be pulled. */
+static void point_at_edge(int x, int y) {
+    static const unsigned char arrows[] = {134, 138, 136, 96, 14, 16, 12, 70};
+    static int before = -1;
+    int now = edge_at(x, y);
+    if (now != before) pXDefineCursor(display, window, now < 0 ? 0 : pXCreateFontCursor(display, arrows[now]));
+    before = now;
+}
+
+/* The press that may begin a drag. Only when the mouse has moved is the desktop told, or it would
+ * take the second of two quick presses. */
+static XInputEvent top_press;
+
+static void pull(const XInputEvent *in, int way) {
+    pXUngrabPointer(display, in->time);
+    tell_desktop("_NET_WM_MOVERESIZE", in->x_root, in->y_root, way, 1, 1);
+    top_press.time = 0;
+}
+
+/* 1 when the press is the frame's and not the game's. */
+static int pulls(const XInputEvent *in) {
+    if (in->code != 1 || top_high <= 0) return 0;
+    int way = edge_at(in->x, in->y), twice = top_press.time && in->time - top_press.time < 400;
+    if (way >= 0) return pull(in, way), 1;
+    if (top_at(in->x, in->y) != TOP_DRAGS) return 0;
+    top_press = *in;
+    if (twice) wnd_does(DOES_MAXIMISE), top_press.time = 0;
+    return 1;
+}
+
+/* 1 when the window goes with the mouse from here. */
+static int drags(const XInputEvent *in) {
+    int x = in->x_root - top_press.x_root, y = in->y_root - top_press.y_root;
+    if (!top_press.time || !(in->state & 256) || x * x + y * y < 16) return 0;
+    return pull(&top_press, 8), 1;
+}
+
 i64 wnd_open(const char *title, i64 wide, i64 high) {
     void *lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_GLOBAL);
     if (!lib) return says = "this computer has no libX11, which a window needs", 0;
@@ -99,11 +199,12 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     width = (int)((double)wide * scale);
     height = (int)((double)high * scale);
     window = pXCreateSimpleWindow(display, pXDefaultRootWindow(display), 0, 0, (unsigned)width, (unsigned)height, 0, 0, 0);
-    /* keys, buttons, moves, size, focus */
-    pXSelectInput(display, window, 1 | 2 | 4 | 8 | 64 | (1 << 17) | (1 << 21));
+    /* keys, buttons, moves, size, focus, properties */
+    pXSelectInput(display, window, 1 | 2 | 4 | 8 | 64 | (1 << 17) | (1 << 21) | (1 << 22));
     delete_message = pXInternAtom(display, "WM_DELETE_WINDOW", 0);
     pXSetWMProtocols(display, window, &delete_message, 1);
     wnd_title(title);
+    if (top_high > 0) frame_is(0);
     window_place old;
     if (!follow_takes_over(&old)) pXMapWindow(display, window);
     else {
@@ -128,7 +229,6 @@ i64 wnd_title(const char *title) {
 /* The clipboard on X is the program that copied last: others ask it for the text, and we
  * ask them. The answer to what we asked comes as an event. */
 static char *copied;
-static XID named(const char *name) { return pXInternAtom(display, name, 0); }
 
 i64 wnd_copy(const char *text) {
     if (!display) return 0;
@@ -200,12 +300,17 @@ static void read_event(XEvent *e) {
     case ButtonPress:
         if (in->code >= 4 && in->code <= 7)
             event_add(EV_WHEEL, 0, in->code == 6 ? -120 : in->code == 7 ? 120 : 0, in->code == 4 ? 120 : in->code == 5 ? -120 : 0);
-        else event_add(EV_MOUSE_DOWN, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
+        else if (!pulls(in)) event_add(EV_MOUSE_DOWN, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
         break;
     case ButtonRelease:
         if (in->code < 4 || in->code > 7) event_add(EV_MOUSE_UP, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
         break;
-    case MotionNotify: if (!kept_now) event_add(EV_MOUSE_MOVE, 0, in->x, in->y); break;
+    case MotionNotify:
+        if (kept_now || drags(in)) break;
+        if (top_high > 0) point_at_edge(in->x, in->y);
+        event_add(EV_MOUSE_MOVE, 0, in->x, in->y);
+        break;
+    case PropertyNotify: if (e->property.name == named("_NET_WM_STATE")) look_at_state(); break;
     case FocusIn: in_front = 1; event_add(EV_FOCUS, 0, 0, 0); break;
     case FocusOut: in_front = 0; event_add(EV_BLUR, 0, 0, 0); break;
     case ConfigureNotify:
@@ -235,11 +340,7 @@ i64 wnd_keep_mouse(i64 on) {
 /* The desktop does it when it is asked. */
 i64 wnd_fill(i64 on) {
     if (!display) return 0;
-    XEvent ask = {0};
-    ask.client = (XClientEvent){.any = {.type = ClientMessage, .display = display, .window = window}, .type = named("_NET_WM_STATE"), .format = 32,
-                                .data = {on != 0, (long)named("_NET_WM_STATE_FULLSCREEN"), 0, 1}};
-    pXSendEvent(display, pXDefaultRootWindow(display), 0, (1 << 19) | (1 << 20), &ask);
-    pXFlush(display);
+    tell_desktop("_NET_WM_STATE", on != 0, (long)named("_NET_WM_STATE_FULLSCREEN"), 0, 1, 0);
     return 0;
 }
 

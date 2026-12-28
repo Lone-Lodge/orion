@@ -154,6 +154,38 @@ const char *wnd_event_text(void) { return orion_text_from_c(event_now.kind == EV
 i64 wnd_field(i64 x, i64 y, i64 wide, i64 high) { (void)x, (void)y, (void)wide, (void)high; return 0; }
 i64 wnd_writes(i64 yes) { (void)yes; return 0; }
 
+/* ---- The window's own top ----
+ * A game may draw the top row itself, in place of the system's. It says for every picture how high
+ * it is and where its buttons are, and the rest of it is what the window is dragged by. All in
+ * the measure of `wnd_open`. */
+#ifdef HAS_OWN_TOP
+enum { TOP_NOT, TOP_DRAGS, TOP_BUTTON, TOP_MAXIMISES };
+enum { TOP_ROOM = 32 };
+static struct { int x, y, wide, high, what; } tops[TOP_ROOM];
+static int top_high, top_count;
+
+i64 wnd_top_button(i64 x, i64 y, i64 wide, i64 high, i64 maximises) {
+    if (top_count == TOP_ROOM) return 0;
+    tops[top_count].x = (int)x, tops[top_count].y = (int)y, tops[top_count].wide = (int)wide, tops[top_count].high = (int)high;
+    tops[top_count++].what = maximises ? TOP_MAXIMISES : TOP_BUTTON;
+    return 0;
+}
+
+/* What is at that pixel. */
+static int top_at(int x, int y) {
+    double px = x / scale, py = y / scale;
+    if (py < 0 || py >= top_high) return TOP_NOT;
+    for (int i = 0; i < top_count; i++)
+        if (px >= tops[i].x && py >= tops[i].y && px < tops[i].x + tops[i].wide && py < tops[i].y + tops[i].high) return tops[i].what;
+    return TOP_DRAGS;
+}
+#else
+i64 wnd_own_top(i64 high) { (void)high; return 0; }
+i64 wnd_top_button(i64 x, i64 y, i64 wide, i64 high, i64 maximises) { (void)x, (void)y, (void)wide, (void)high, (void)maximises; return 0; }
+i64 wnd_does(i64 what) { (void)what; return 0; }
+i64 wnd_is_maximised(void) { return 0; }
+#endif
+
 /* `turn` again and again until the window is closed. In a page the browser does the
  * asking, and this comes back at once. */
 i64 wnd_run(void *turn) {

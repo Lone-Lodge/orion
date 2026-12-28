@@ -117,6 +117,10 @@ else
     limit 60 "$work/kept" > "$work/kept.txt" 2>&1
     if grep -q "drawn 1" "$work/kept.txt" && grep -q "lent for an earlier picture" "$work/kept.txt" && ! grep -q "drawn 2" "$work/kept.txt"; then echo "  window, kept: ok   what is lent for one picture is not read in the next"
     else sed 's/^/  window, kept: FAIL /' "$work/kept.txt"; fail=1; fi
+    build own_top || exit 1
+    limit 60 "$work/own_top" > "$work/own_top.txt" 2>&1
+    judge "own top" "$work/own_top.txt" "top:"
+    case "$(uname -s)" in MINGW* | MSYS*) grep -q "its own, and maximised" "$work/own_top.txt" || { echo "  own top: FAIL Windows did not maximise it"; fail=1; };; esac
     # A card that is lost: the program begins anew.
     real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
     if [ "$(uname -s)" = Linux ] && [ -n "$real" ]; then
