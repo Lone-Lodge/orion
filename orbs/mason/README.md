@@ -34,7 +34,8 @@ Each pen has a picture of what it builds, made with the rules themselves, so a n
 **In the editor**: press Space in the picture and the pens come where the mouse is, or take one in Build, and draw. What is near answers while the hand pulls: a road through a wall
 is a gate, and a house on a house stands on it. What was drawn last is chosen, with small white arrows where it can be pulled, and
 with `Pull` anything is taken by any place on it. A window or a lamp is seen in its place before the press, and a house as the beams
-that `frames` in `Masonry` gives; R turns it. `Another` is the
+that `frames` in `Masonry` gives; R turns it. What the hand does is heard, and each piece
+that is laid, as `sounds` in `Masonry` says, and `beside` puts a ring by what belongs to a place, as the goods by a door; `engine` calls `hear_masonry`. `Another` is the
 same line with other chance in it. One pull is one change to undo.
 
 | | |
@@ -43,11 +44,12 @@ same line with other chance in it. One pull is one change to undo.
 | in the scene's file | `MasonLine` |
 | for what draws the game | `MasonLaid` `lay_masonry` `mason_box` `built_box` `MasonDrawn` `new_mason_drawn` `masonry_drawn` `masonry_lines` `masonry_ground` `show_masonry_as` |
 | to know what stands there | `MasonStands` `new_mason_stands` `stand_masonry` `masonry_parts` |
-| the tool | `mason_tool` |
+| the tool | `mason_tool` `hear_masonry` |
 | for an AI | `masonry_told`: the pens and looks there are, in words |
 
 ## Watch out for
 
+- `stand_masonry` with a number at the end builds no more lines than that: call it again until it has nothing to tell.
 - **Order is height**: of two houses in the same place the later one in the file stands on the other. The tool sees to it.
 - The ground may be shaped by lines too: say `build_on` instead, as [`acre`](../acre) does for hills and rivers.
 - It is drawn and pressed. To have it solid to walk into, use [`firm`](../firm).
