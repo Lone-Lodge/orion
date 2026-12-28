@@ -21,7 +21,7 @@ loop:
   the line.
 - **From the code to the game.** Under `orbit run`, change the game's own code and save. It is
   built beside the running game, and the new version takes over: same step, same places, same
-  moments to go back to, and the window stays where it was. That takes a second or two. While
+  moments to go back to, and the window stays where it was. The scene is only stood again when `stand` has become another. While
   there is a fault in the code the game goes on as it was; the terminal and
   `orbit ask state` say what is wrong.
 - **In a page too**, with `orbit run --page file.or`: code, files, pictures and `orbit ask`
