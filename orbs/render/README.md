@@ -84,6 +84,8 @@ define main():
 - **`only_shadow(copies)`** throws the shadow of something that is not drawn itself, as for glass.
 - **`seen_bent(copies)`** is for things whose look draws them nearer with `bent_away`, since they are seen from
   farther off than 900 metres. What is not in sight is left out of them as of all else.
+- **`steadied(copies)`** is for what has `shade: false` and still hides what is behind it: grass, clouds, the sea. All
+  else without a shadow counts as smoke and is drawn anew in each picture, so it flickers where few pixels are drawn.
 - **`leafy(copies)`** says that these are leaves or straw, with gaps between: light that bounces
   gets by in part and lights them on both sides. Without it a few leaves count as a wall.
 - **A game pays for what it wants.** `new_render(effort: simple())` is for a small and plain game: sun, sky, lamps and
@@ -171,7 +173,7 @@ the picture is made into the colours of a screen when all is drawn. For water an
 
 | | |
 |---|---|
-| for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
+| for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `steadied` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `look_through` and `eye_in_use` for a tool that sees with an eye of its own, `sharpen_at` for what is sharp in it, `at_hour`, `hour_seen` for its hour, `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `tone_with` for the colours of a tool's own, `picture_drawn` to paint with what was just drawn, `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
