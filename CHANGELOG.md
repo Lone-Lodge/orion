@@ -792,6 +792,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A word given to a program is that word** - on Linux and Mac `run_command` and the others in `os` let the shell read
+  `$HOME`, backticks and `"` in an argument, so a file name could run a command. On Windows a `"` or a last `\` broke the line.
 - **A port that is taken is taken on Windows too** - `listen` in `net` said yes to a port that another program had, and the two
   shared who came. Now it fails, as on Linux and Mac, and `app_run` finds another port.
 - **The status a web program gives is sent** - `app` made everything but 200 and 404 into 500.
