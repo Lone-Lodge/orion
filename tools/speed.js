@@ -9,15 +9,22 @@
 // node speed.js game.wasm --held [--laps 24] set_way,1 set_way,2: does the one and the other over and over, and fails when it
 // goes on taking memory. tools/memory_test.sh does that.
 //
+// node speed.js game.wasm --play [--pictures 6000] [--seed 1] [--rest 1800] [--computer]: plays it as one who presses this and that, and
+// fails when it stops, or takes more and more memory once it is left alone. tools/play_test.sh does that.
+//
 // The page's own code runs here (runtime/orion_screen.js), on a card that does nothing. So the
-// counts are the same on every computer, and they are what decides. Time is not, and only warns.
+// counts are the same on every computer, and they are what decides, also for the program's own work: its instructions are
+// counted (tools/wasm_work.js), and not its time, which is another on each computer and each run.
 // A page built with `orbit web --times` also tells what the program's time went to.
 // What the card counts itself, as how much of a list is seen, is not known here.
 const fs = require('fs'), path = require('path'), vm = require('vm');
+const { countWork } = require('./wasm_work.js');
 
 const ROOT = path.join(__dirname, '..'), SAVED = path.join(__dirname, 'speed.txt');
 // A telephone held upright: 1080 x 1988 with 2.8 pixels to each of the page's.
-const SCALE = 2.8, WIDE = 1080 / SCALE, HIGH = 1988 / SCALE;
+let SCALE = 2.8, WIDE = 1080 / SCALE, HIGH = 1988 / SCALE;
+// The other one that a game is played on. `render` gives it more to draw.
+const onComputer = () => { SCALE = 1; WIDE = 1600; HIGH = 900; };
 // Shadows, blocks of light and how fine it is drawn settle over some seconds.
 const WARM = 300, PICTURES = 60;
 // A card that keeps up, and one that is late: it is not to be given more to do for that.
@@ -28,7 +35,12 @@ const GAMES = {
   apples: [],
   apples_middle: [['set_effort', 1n]],
   apples_full: [['set_effort', 2n]],
+  // Opened with F1, which `measure` presses: every part of the editor's own look is laid out anew for each picture.
   showcase: [],
+  showcase_editor: [['key', 'F1']],
+  shaping: [],
+  bramblewick: [],
+  greenhouse: [],
   // Ten thousand things in a scene, half of them moving, the same in a list by hand, and a walk through a scene in pieces.
   things: [['set_way', 0n]],
   things_hand: [['set_way', 1n]],
@@ -53,6 +65,8 @@ const COUNTS = {
 };
 // What `engine` draws is as few drawings as a list written by hand, but for one or two.
 const ALIKE = { things: 'things_hand' };
+// What one is to add to the other, which would drown in the work of the game itself.
+const ADDS = { showcase_editor: 'showcase' };
 // Less than this more of something is never what makes a game lag.
 const SMALL = { draws: 8, triangles: 20000, runs: 8, turns: 20000, passes: 5, bytes: 20000 };
 
@@ -85,19 +99,21 @@ function fakeDevice() {
 }
 
 // A page with one canvas, whose clock goes only when it is told to.
-async function openPage(file, first) {
+async function openPage(file, first, counts) {
   const hears = {}, next = [];
   const page = { now: 0, said: '' };
-  const element = () => ({ style: {}, dataset: {}, addEventListener: nothing, append: nothing, remove: nothing, setAttribute: nothing, focus: nothing });
+  const element = () => ({ style: {}, dataset: {}, addEventListener: nothing, append: nothing, remove: nothing, setAttribute: nothing, focus: nothing, blur: nothing, select: nothing, setSelectionRange: nothing, value: '' });
   const canvas = {
     ...element(), clientWidth: WIDE, clientHeight: HIGH, width: 0, height: 0, tabIndex: 0, dataset: { meter: '' }, setPointerCapture: nothing,
     addEventListener: (name, then) => { (hears[name] ||= []).push(then); },
+    // What the page tells of a program that has stopped, and where in it that was.
+    dispatchEvent: (e) => { if (e.type === 'orionstopped') page.stopped = e.detail.report; },
     getContext: () => dull({ getCurrentTexture: () => ({ width: canvas.width, height: canvas.height }) }),
   };
   const flags = new Proxy({}, { get: () => 0 });
   class Clock extends Date { constructor(...given) { super(...(given.length ? given : [page.now])); } static now() { return Math.floor(page.now); } }
   const inside = {
-    console, WebAssembly, TextDecoder, TextEncoder, AbortController, URL, setTimeout, clearTimeout, Date: Clock,
+    console, WebAssembly, CustomEvent, TextDecoder, TextEncoder, AbortController, URL, setTimeout, clearTimeout, Date: Clock,
     performance: { now: () => page.now }, devicePixelRatio: SCALE, addEventListener: nothing, removeEventListener: nothing,
     // Everything is drawn by lot the same way each time.
     crypto: { getRandomValues: (bytes) => bytes.fill(7) },
@@ -117,7 +133,7 @@ async function openPage(file, first) {
     orionHost = (...given) => { const host = hostOf(...given); host.env.host_exact_ms = exact; return host; };
     globalThis.orionScreen = orionScreen; globalThis.orionMeter = orionMeter;`, inside, { filename: 'orion_screen.js' });
   const wrong = [];
-  const opened = inside.orionScreen(canvas, fs.readFileSync(file), (text, isError) => { page.said += text; if (isError) wrong.push(text); }, undefined, first);
+  const opened = inside.orionScreen(canvas, counts ? countWork(fs.readFileSync(file)) : fs.readFileSync(file), (text, isError) => { page.said += text; if (isError) wrong.push(text); }, undefined, first);
   // What the page waits for is there at once, so a few rounds are enough for it to ask for the next.
   const asks = async () => { for (let i = 0; i < 50 && !next.length; i++) await new Promise(setImmediate); };
   page.turn = async (ms) => {
@@ -135,6 +151,11 @@ async function openPage(file, first) {
     for (const then of hears[what] || []) then(e);
     await page.turn(1000 / 60);
   };
+  page.does = (what, given) => { for (const then of hears[what] || []) then({ preventDefault: nothing, ...given }); };
+  // Whether it is over, and what it said: nothing from one that was closed.
+  page.isOver = () => !next.length;
+  page.wrong = () => (page.stopped ? `${page.stopped.why}${page.stopped.where ? ` at ${page.stopped.where}` : ''}` : wrong.join(''));
+  page.size = (wide, high) => { canvas.clientWidth = WIDE * wide; canvas.clientHeight = HIGH * high; };
   while (!next.length) await Promise.race([opened.then(() => { if (!next.length) throw new Error(`it opened no window: ${wrong.join('') || page.said}`); }), new Promise(setImmediate)]);
   await page.turn(1000 / 60);
   const { exports } = await opened;
@@ -146,6 +167,8 @@ async function openPage(file, first) {
     const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
     return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
   };
+  // Instructions the program has carried out so far.
+  page.work = () => Number(exports.orion_work?.value || 0n);
   page.memory = () => inside.orionMeter.card.memory().most / 1e6;
   // What is taken and not given back, now: by the program, on the card, and rows in the page's list of it.
   page.held = () => ({ program: Number(exports.orion_heap_held()), card: [...onCard.keys()].reduce((sum, it) => sum + it.bytes, 0), things: onCard.size, rows: inside.orionMeter.card.memory().rows });
@@ -154,15 +177,20 @@ async function openPage(file, first) {
 }
 
 // What the page sets, before the first picture, and then the presses.
-async function startGame(file, does) {
+async function startGame(file, does, counts) {
   const page = await openPage(file, (exports) => {
     for (const [name, ...given] of does) {
-      if (name === 'press') continue;
+      if (name === 'press' || name === 'key') continue;
       if (!exports[name]) throw new Error(`the program has no public \`${name}\``);
       exports[name](...given);
     }
-  });
+  }, counts);
   for (const [name, ...given] of does) {
+    if (name === 'key') {
+      // Not before the game has begun: its first pictures are its own.
+      for (let i = 0; i < 30; i++) await page.turn(1000 / 60);
+      for (const what of ['keydown', 'keyup']) { page.does(what, { code: given[0], key: given[0] }); await page.turn(1000 / 60); }
+    }
     if (name !== 'press') continue;
     await page.touch('pointerdown', ...given);
     await page.touch('pointerup', ...given);
@@ -170,27 +198,15 @@ async function startGame(file, does) {
   return page;
 }
 
-// How long this computer takes for a fixed piece of work, to tell a slow game from a slow computer.
-function yardstick() {
-  const all = new Float64Array(1 << 16);
-  let best = Infinity;
-  for (let turn = 0; turn < 20; turn++) {
-    const from = process.hrtime.bigint();
-    for (let k = 0; k < 8; k++) for (let i = 0; i < all.length; i++) all[i] = all[(i * 7 + k) & 65535] * 0.5 + Math.sqrt(i + k);
-    best = Math.min(best, Number(process.hrtime.bigint() - from) / 1e6);
-  }
-  return best;
-}
-
-async function measure(file, does, hz, pictures = PICTURES) {
+async function measure(file, does, hz, pictures = PICTURES, counts = false) {
   sent.most = 0;
-  const page = await startGame(file, does);
+  const page = await startGame(file, does, counts);
   for (let i = 0; i < WARM; i++) await page.turn(1000 / hz);
   const tally = page.tally();
   if (!tally) throw new Error('the program draws nothing');
   tally.whole = true;
   page.text('orion_times_text');   // what came before is not to be in it
-  const sums = {}, took = [];
+  const sums = {}, took = [], before = page.work();
   for (let i = 0; i < pictures; i++) {
     took.push(await page.turn(1000 / hz));
     for (const key in COUNTS) sums[key] = (sums[key] || 0) + tally.last[key];
@@ -198,7 +214,7 @@ async function measure(file, does, hz, pictures = PICTURES) {
   const each = (it) => Object.fromEntries(Object.entries(it).map(([key, sum]) => [key, sum / pictures]));
   const rows = (map) => [...map].map(([name, it]) => [name, each(it)]);
   took.sort((a, b) => a - b);
-  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), ms: took[took.length >> 2], worst: took.at(-1), memory: page.memory(), heaviest: sent.most, times: page.text('orion_times_text') };
+  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), work: (page.work() - before) / pictures, ms: took[took.length >> 2], worst: took.at(-1), memory: page.memory(), heaviest: sent.most, times: page.text('orion_times_text') };
 }
 
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} million` : n >= 1e4 ? `${Math.round(n / 1e3)} thousand` : String(Math.round(n * 10) / 10));
@@ -218,33 +234,35 @@ function readSaved() {
 }
 
 // A tenth more, and enough to matter.
-const isWorse = (now, was, small) => now > was * 1.1 && now - was > small;
+const isWorse = (now, was, small, part = 0.1) => now > was * (1 + part) && now - was > small;
+// What the program does itself is counted in instructions, of a quick build, and comes and goes more than what it draws.
+const WORK = { part: 0.2, small: 3e5 };
 
-function judge(name, hz, found, was, stick) {
+function judge(name, hz, found, was) {
   const least = name === 'apples' ? PLAIN : SMALL;
   const where = `${name}, ${hz} pictures a second`, out = [];
-  const hold = (what, now, before, small, more) => {
+  const hold = (what, now, before, small, more, part) => {
     if (before === undefined) out.push(`FAIL ${where}: ${what} are not in tools/speed.txt`);
-    else if (isWorse(now, before, small)) out.push(`FAIL ${where}: ${short(now)} ${what} a picture, and it was ${short(before)}${more ? `\n       the most: ${more}` : ''}`);
-    else if (isWorse(before, now, small)) out.push(`better ${where}: ${short(now)} ${what} a picture, and it was ${short(before)}`);
+    else if (isWorse(now, before, small, part)) out.push(`FAIL ${where}: ${short(now)} ${what} a picture, and it was ${short(before)}${more ? `\n       the most: ${more}` : ''}`);
+    else if (isWorse(before, now, small, part)) out.push(`better ${where}: ${short(now)} ${what} a picture, and it was ${short(before)}`);
   };
   for (const key in COUNTS) hold(COUNTS[key], found.counts[key], was[key], least[key], dearest(found, key));
   if (hz === RATES[0]) hold('MB on the card at most', found.memory, was.memory, 20);
   if (found.heaviest > TOO_MUCH) out.push(`FAIL ${where}: ${short(found.heaviest)} turns of computing are sent at once, and a telephone may lose its card`);
   // The dearest on a telephone has been many small pictures, which the sum does not show.
   if (was.draws !== undefined) for (const [size, it] of found.sizes) hold(`drawings on ${size}`, it.draws, was[`on_${size}`] || 0, least.draws);
-  const slow = was.ms && found.ms / stick > was.ms * 2 && found.ms > was.ms * stick + 2;
-  if (slow) out.push(`slower? ${where}: its own work takes ${(found.ms / stick / was.ms).toFixed(1)} times as long as it did, next to a fixed piece of work. Time is uneven, so this only warns`);
+  if (found.adds !== undefined) hold('instructions more than without it', found.adds, was.adds, WORK.small, '', WORK.part);
+  hold('instructions of the program', found.work, was.work, WORK.small, `node tools/speed.js on a page built with --times tells which functions`, WORK.part);
   return out;
 }
 
 // What has to be told is told, and nothing else is.
 function provenSelf() {
-  const parts = [['rocks', { draws: 9, triangles: 5e5 }], ['sea', { draws: 1, triangles: 10 }]], was = { draws: 10, triangles: 1e5, runs: 0, turns: 0, passes: 1, bytes: 0, memory: 100, ms: 1 };
-  const found = (triangles, small = 0) => ({ counts: { ...was, triangles }, memory: 100, heaviest: 0, sizes: [['64x64', { draws: small }]], parts, ms: 1 });
-  const said = (it) => judge('test', 60, it, was, 1).join('\n');
+  const parts = [['rocks', { draws: 9, triangles: 5e5 }], ['sea', { draws: 1, triangles: 10 }]], was = { draws: 10, triangles: 1e5, runs: 0, turns: 0, passes: 1, bytes: 0, memory: 100, work: 1e6 };
+  const found = (triangles, small = 0) => ({ counts: { ...was, triangles }, memory: 100, heaviest: 0, sizes: [['64x64', { draws: small }]], parts, work: 1.1e6 });
+  const said = (it) => judge('test', 60, it, was).join('\n');
   const holds = said(found(1e5)) === '' && said(found(1.05e5)) === '' && /^FAIL .*500 thousand triangles[^]*rocks 500 thousand, sea/.test(said(found(5e5))) &&
-    /^FAIL .*pictures drawn on/.test(judge('apples', 60, { ...found(1e5), counts: { ...was, passes: 3 } }, was, 1).join('')) && /^better/.test(said(found(1e4))) && /^FAIL .*MB on the card/.test(said({ ...found(1e5), memory: 300 })) && /^FAIL .*sent at once/.test(said({ ...found(1e5), heaviest: 3e8 })) && /^FAIL .*drawings on 64x64/.test(said(found(1e5, 30))) && /^slower\?/.test(said({ ...found(1e5), ms: 9 }));
+    /^FAIL .*pictures drawn on/.test(judge('apples', 60, { ...found(1e5), counts: { ...was, passes: 3 } }, was).join('')) && /^better/.test(said(found(1e4))) && /^FAIL .*MB on the card/.test(said({ ...found(1e5), memory: 300 })) && /^FAIL .*sent at once/.test(said({ ...found(1e5), heaviest: 3e8 })) && /^FAIL .*drawings on 64x64/.test(said(found(1e5, 30))) && /^FAIL .*4.00 million instructions/.test(said({ ...found(1e5), work: 4e6 }));
   if (!holds) throw new Error('speed.js does not tell a game that got worse from one that did not');
 }
 
@@ -252,26 +270,29 @@ async function games(folder, given, writes) {
   provenSelf();
   // `apples_full` is the game `apples` as it is asked for more.
   const names = given.flatMap((game) => Object.keys(GAMES).filter((name) => name === game || name.startsWith(`${game}_`)));
-  const saved = readSaved(), stick = yardstick();
+  const saved = readSaved();
   let wrong = 0, better = 0;
-  const drawn = {};
+  const drawn = {}, worked = {};
   for (const name of names) {
     const game = name.split('_')[0];
-    // A scene is drawn as fine however late the card is.
-    for (const hz of game === 'stress' || game === 'things' ? [60] : RATES) {
-      const found = await measure(path.join(folder, game, `${game}.wasm`), GAMES[name], hz);
+    // How a late card is spared is seen in two of them; the others are drawn as fine however late it is, or cost the same to look at.
+    for (const hz of game === 'apples' || name === 'showcase' ? RATES : [60]) {
+      const found = await measure(path.join(folder, game, `${game}.wasm`), GAMES[name], hz, PICTURES, true);
       const { counts } = found;
+      if (hz === RATES[0]) worked[name] = found.work;
+      if (ADDS[name]) found.adds = found.work - worked[ADDS[name]];
       drawn[name] = counts.draws;
-      console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  memory ${short(found.memory)} MB  program ${found.ms.toFixed(1)} ms`);
+      console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  memory ${short(found.memory)} MB  instructions ${short(found.work)}${found.adds ? `, ${short(found.adds)} more than without it` : ''}`);
       if (writes) {
         const now = saved[`${name} ${hz}`] = {};
         for (const key in COUNTS) now[key] = Math.round(counts[key] * 10) / 10;
         for (const [size, it] of found.sizes.sort()) if (it.draws >= (name === 'apples' ? PLAIN : SMALL).draws) now[`on_${size}`] = Math.round(it.draws * 10) / 10;
         if (hz === RATES[0]) now.memory = Math.round(found.memory);
-        now.ms = Math.round(found.ms / stick * 100) / 100;
+        now.work = Math.round(found.work / 1e3) * 1e3;
+        if (found.adds) now.adds = Math.round(found.adds / 1e3) * 1e3;
         continue;
       }
-      for (const line of judge(name, hz, found, saved[`${name} ${hz}`] || {}, stick)) {
+      for (const line of judge(name, hz, found, saved[`${name} ${hz}`] || {})) {
         console.log(`  ${line}`);
         if (line.startsWith('FAIL')) wrong++;
         if (line.startsWith('better')) better++;
@@ -315,14 +336,119 @@ async function heldFor(file, does, laps) {
   const words = { program: 'bytes in the program', card: 'bytes on the card', things: 'lists and pictures on the card', rows: "rows in the page's list of them" }, out = [];
   for (const key in units) if (most[1][key] - most[0][key] > units[key]) out.push(`${short(most[1][key])} ${words[key]}, and it was ${short(most[0][key])}`);
   if (out.length) for (const [what, n] of kinds[1]) if (n > (kinds[0].get(what) || 0) + 1) out.push(`${n} times a ${what} bytes, and it was ${kinds[0].get(what) || 0}`);
-  return { most: most[1], out };
+  // One built with --live tells of it itself (runtime/record.c), after four minutes.
+  const told = page.said.split('\n').filter((line) => line.includes('more and more'));
+  return { most: most[1], out, told };
 }
 
 async function held(file, given) {
   const laps = given[0] === '--laps' ? Number(given.splice(0, 2)[1]) : 24;
-  const { most, out } = await heldFor(file, given.map((word) => { const [name, ...with_] = word.split(','); return [name, ...with_.map(BigInt)]; }), laps);
+  const { most, out, told } = await heldFor(file, given.map((word) => { const [name, ...with_] = word.split(','); return [name, ...with_.map(BigInt)]; }), laps);
   console.log(`  ${given.join(' ').padEnd(24)} program ${short(most.program / 1e6)} MB  card ${short(most.card / 1e6)} MB  things ${most.things}`);
+  for (const line of told) console.log(`  it says ${line.trim()}`);
   for (const line of out) console.log(`  FAIL ${given.join(' ')} goes on taking memory: ${line}`);
+  process.exitCode = out.length ? 1 : 0;
+}
+
+// Somebody who does this and that without a thought: the same for the same seed. What a hand can do is some pictures long.
+function hands(page, seed) {
+  let state = seed >>> 0 || 1;
+  const lot = () => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state / 2 ** 32; };
+  const among = (all) => all[Math.floor(lot() * all.length)];
+  const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'Tab', 'Escape', 'F1', 'F2', 'KeyE', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft', 'Delete'];
+  const letter = (code) => (code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code === 'Space' ? ' ' : code);
+  const spot = () => ({ x: lot() * WIDE, y: lot() * HIGH });
+  const pointer = (what, at, id, type) => page.does(what, { offsetX: at.x, offsetY: at.y, clientX: at.x, clientY: at.y, pointerId: id, pointerType: type, isPrimary: id === 1, button: 0, movementX: 0, movementY: 0 });
+  const said = [];
+  let doing = null;
+  const says = (text) => { said.push(text); if (said.length > 8) said.shift(); };
+  const place = ({ x, y }) => `${Math.round(x)},${Math.round(y)}`;
+  // Each answers with what it does in its picture number `i`, until that is false.
+  const begin = () => {
+    const what = lot(), long = 2 + Math.floor(lot() * 40), type = lot() < 0.7 ? 'touch' : 'mouse';
+    if (what < 0.3) {
+      const at = spot();
+      says(`${type} ${place(at)}`);
+      return (i) => (i === 0 ? (pointer('pointerdown', at, 1, type), true) : (pointer('pointerup', at, 1, type), false));
+    }
+    if (what < 0.6) {
+      const fingers = type === 'touch' && lot() < 0.3 ? [1, 2] : [1], from = fingers.map(spot), to = fingers.map(spot);
+      says(`${type} ${from.map((at, k) => `${place(at)} to ${place(to[k])}`).join(' and ')} in ${long}`);
+      return (i) => {
+        fingers.forEach((id, k) => {
+          const part = Math.min(1, i / long), at = { x: from[k].x + (to[k].x - from[k].x) * part, y: from[k].y + (to[k].y - from[k].y) * part };
+          pointer(i === 0 ? 'pointerdown' : i > long ? 'pointerup' : 'pointermove', at, id, type);
+        });
+        return i <= long;
+      };
+    }
+    if (what < 0.85) {
+      const code = among(KEYS), e = { code, key: letter(code), ctrlKey: false, metaKey: false, altKey: false };
+      says(`${code} for ${long}`);
+      return (i) => { if (i === 0) page.does('keydown', e); if (i === long) page.does('keyup', e); return i < long; };
+    }
+    if (what < 0.93) {
+      const deltaY = lot() < 0.5 ? 100 : -100;
+      says(`wheel ${deltaY}`);
+      return () => { page.does('wheel', { deltaX: 0, deltaY, deltaMode: 0 }); return false; };
+    }
+    if (what < 0.95) {
+      const wide = 0.3 + lot(), high = 0.3 + lot();
+      says(`window ${wide.toFixed(2)} x ${high.toFixed(2)}`);
+      return () => { page.size(wide, high); return false; };
+    }
+    says(`nothing for ${long}`);
+    return (i) => i < long;
+  };
+  let i = 0;
+  return {
+    said,
+    // One picture's worth, and how long the picture takes: mostly even, and now and then a stop.
+    turn() {
+      if (!doing) { doing = begin(); i = 0; }
+      if (!doing(i++)) doing = null;
+      const how = lot();
+      return how < 0.9 ? 1000 / 60 : how < 0.99 ? 1000 / 25 : 400;
+    },
+  };
+}
+
+// The game is played without a thought and then left alone, and is not to stop, nor to take more and more memory while nobody
+// does anything. One that is closed from its own menu is opened again.
+async function played(file, given) {
+  const option = (name, other) => { const at = given.indexOf(name); return at < 0 ? other : Number(given.splice(at, 2)[1]); };
+  if (given.includes('--computer')) onComputer();
+  const pictures = option('--pictures', 6000), seed = option('--seed', 1), rest = option('--rest', 1800), name = path.basename(file, '.wasm');
+  let count = 0, opened = 0, page = null, hand = null, longest = 0, alone = 0, worst = 0;
+  const stops = (why) => { throw new Error(`${name} stopped at picture ${alone} of the ${opened}. time it was opened, seed ${seed}: ${why}\n       before that: ${hand.said.join(', ')}`); };
+  const step = async (ms) => {
+    alone++;
+    try { worst = Math.max(worst, await page.turn(ms)); } catch (e) { stops(page.wrong() || e.message); }
+    if (page.wrong()) stops(page.wrong());
+    longest = Math.max(longest, alone);
+  };
+  const open = async () => { page = await openPage(file); alone = 0; hand = hands(page, seed + opened++); };
+  await open();
+  const floor = [];
+  while (count++ < pictures) {
+    await step(hand.turn());
+    if (count % 100 === 0) floor.push(page.held());
+    if (page.isOver()) await open();
+  }
+  const most = [{}, {}], units = { program: 200e3, card: 6e6, things: 10, rows: 20 }, out = [], end = page.held();
+  // What was begun is let come to its end first.
+  for (let i = 0; i < rest; i++) {
+    await step(1000 / 30);
+    if (page.isOver()) stops('it closed by itself');
+    if (i % 100 === 0) floor.push(page.held());
+    if (i < rest / 3 || i % 10) continue;
+    const now = page.held(), half = i < rest * 2 / 3 ? 0 : 1;
+    for (const key in units) most[half][key] = Math.max(most[half][key] || 0, now[key]);
+  }
+  for (const key in units) if (most[1][key] - most[0][key] > units[key]) out.push(`${key} ${short(most[1][key])}, and it was ${short(most[0][key])}`);
+  if (process.env.FLOOR) console.log(floor.map((h) => `${(h.program / 1e6).toFixed(1)}/${(h.card / 1e6).toFixed(0)}/${h.things}`).join(' '));
+  console.log(`  ${name.padEnd(14)} ${SCALE === 1 ? 'computer ' : 'telephone'} ${count - 1} pictures, ${longest} in a row, opened ${opened} times, program ${short(end.program / 1e6)} MB, card ${short(end.card / 1e6)} MB, slowest ${worst.toFixed(0)} ms`);
+  for (const line of out) console.log(`  FAIL ${name}, seed ${seed}, goes on taking memory when nobody does anything: ${line}`);
   process.exitCode = out.length ? 1 : 0;
 }
 
@@ -330,10 +456,10 @@ async function one(file, given) {
   const option = (name, other) => { const at = given.indexOf(name); return at < 0 ? other : Number(given.splice(at, 2)[1]); };
   const pictures = option('--pictures', PICTURES), hz = option('--hz', 60), does = [];
   for (let i = 0; i < given.length; i++) does.push(/^-?[\d.]/.test(given[i + 1] || '') ? [given[i], ...given[++i].split(',').map((n) => (n.endsWith('n') ? BigInt(n.slice(0, -1)) : Number(n)))] : [given[i]]);
-  const found = await measure(file, does, hz, pictures);
+  const found = await measure(file, does, hz, pictures), { work } = await measure(file, does, hz, pictures, true);
   console.log(`a picture on a telephone, ${hz} a second`);
   for (const key in COUNTS) console.log(`${short(found.counts[key]).padStart(14)}  ${COUNTS[key]}`);
-  console.log(`${`${found.ms.toFixed(1)} ms`.padStart(14)}  the program, at most ${found.worst.toFixed(1)} ms`);
+  console.log(`${`${found.ms.toFixed(1)} ms`.padStart(14)}  the program, at most ${found.worst.toFixed(1)} ms\n${short(work).padStart(14)}  instructions of the program`);
   console.log(`${short(found.memory).padStart(14)}  MB on the card at most\n${short(found.heaviest).padStart(14)}  turns of computing sent at once, at most`);
   const table = (title, rows, keys) => {
     console.log(`\n${title}`);
@@ -350,6 +476,7 @@ const [, , at, ...rest] = process.argv;
 process.exitCode = 1;
 const ends = (why) => { console.log(`  FAIL ${why.message}`); process.exit(1); };
 if (at.endsWith('.wasm') && rest[0] === '--held') held(at, rest.slice(1)).then(() => process.exit(), ends);
+else if (at.endsWith('.wasm') && rest[0] === '--play') played(at, rest.slice(1)).then(() => process.exit(), ends);
 else if (at.endsWith('.wasm')) one(at, rest).then(() => process.exit(0), ends);
 else {
   const picked = rest.filter((word) => word !== '--write');

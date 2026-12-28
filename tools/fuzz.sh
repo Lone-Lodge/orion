@@ -4,7 +4,7 @@
 # A fuzzer does not need to know what a program means. It only needs to know
 # what a healthy reaction looks like, and for a compiler there are exactly two:
 #
-#   * it compiles, and writes its output
+#   * it compiles, and what it writes is code that clang takes
 #   * it refuses, with an error naming `file:line:col`
 #
 # Anything else is a finding: a hang, a crash, an internal trap ("list index -1
@@ -13,12 +13,13 @@
 # unterminated interpolation hole that spun forever, an argument list with no
 # no-progress guard, a match arm with no value. This looks for the rest.
 #
-#   bash tools/fuzz.sh            # 200 mutations (gate-sized, ~1 min)
+#   bash tools/fuzz.sh            # 200 mutations, some ten seconds
 #   ITERS=5000 bash tools/fuzz.sh # a real hunt
 #   SEED=7 bash tools/fuzz.sh     # reproduce a run
 #
+# Every core takes a share. tools/fuzz_test.sh is the gate, always with the same seed, and
+# .github/workflows/hunt.yml looks each night with a new one.
 # Findings are kept in dist/.fuzz-findings/ with the input that caused them.
-# Exit code is the number of distinct findings.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ORION="$ROOT/dist/orion.exe"
@@ -32,8 +33,25 @@ WORK="$ROOT/dist/.fuzz"
 FIND="$ROOT/dist/.fuzz-findings"
 # Both directories: leaving old findings behind made a FIXED hang look like it
 # was still there on the next run.
-rm -rf "$WORK" "$FIND"; mkdir -p "$WORK" "$FIND"
-RANDOM=$SEED
+if [ -z "${SHARE:-}" ]; then
+    rm -rf "$WORK" "$FIND"; mkdir -p "$WORK" "$FIND"
+    # Always eight shares, so that a seed gives the same mutations however many cores there are.
+    echo "  fuzzing $ITERS mutations (seed=$SEED)"
+    export ITERS SEED
+    seq 8 | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} env SHARE={} bash "$0" > "$WORK/said"
+    grep -v '^tally ' "$WORK/said" | sort
+    awk -v want="$(( (ITERS + 7) / 8 * 8 ))" '/^tally / { all += $2; for (i = 3; i <= NF; i += 2) n[$i] += $(i + 1) }
+        END { printf "\n  %d healthy, %d hang, %d crash, %d internal, %d unlocated, %d refused by clang\n", n["ok"], n["hang"], n["crash"], n["internal"], n["unlocated"], n["broken"]
+              if (all < want) { print "  only " all " of " want " were tried"; exit 1 }
+              exit n["ok"] < all }' "$WORK/said" || { echo "  inputs kept in dist/.fuzz-findings/"; exit 1; }
+    rm -rf "$WORK" "$FIND"
+    echo "  fuzz: nothing found"
+    exit 0
+fi
+WORK="$WORK/$SHARE"; mkdir -p "$WORK"
+RANDOM=$((SEED * 8 + SHARE))
+ITERS=$(( (ITERS + 7) / 8 ))
+CLANG="${CLANG:-$(command -v clang || echo "C:/Program Files/LLVM/bin/clang.exe")}"
 
 # Characters that mean something to the lexer and parser - the ones most likely
 # to put it in a state nobody wrote code for.
@@ -80,15 +98,14 @@ mutate() {  # $1 = source, $2 = destination
     esac
 }
 
-hangs=0; crashes=0; internals=0; unlocated=0; ok=0
+hangs=0; crashes=0; internals=0; unlocated=0; broken=0; ok=0
 report() {  # $1 = kind, $2 = input, $3 = detail
     local kind="$1" input="$2" detail="$3"
-    local keep="$FIND/${kind}_$(basename "$input")"
+    local keep="$FIND/${kind}_${SHARE}_$(basename "$input")"
     cp "$input" "$keep" 2>/dev/null
     printf "  %-9s %s\n" "$kind" "$detail"
 }
 
-echo "  fuzzing $ITERS mutations of ${#seeds[@]} seed files (seed=$SEED)"
 for i in $(seq "$ITERS"); do
     seed_file="${seeds[$((RANDOM % ${#seeds[@]}))]}"
     case_file="$WORK/case_$i.or"
@@ -102,6 +119,8 @@ for i in $(seq "$ITERS"); do
         hangs=$((hangs + 1)); report HANG "$case_file" "$(basename "$seed_file") -> no answer in ${TIMEOUT}s"
         continue
     fi
+    # A signal. The compiler's own no is 255.
+    [ "$code" -le 128 ] || [ "$code" -gt 160 ] || out="$out Segmentation fault"
     case "$out" in
         *"ACCESS VIOLATION"*|*"Segmentation fault"*)
             crashes=$((crashes + 1)); report CRASH "$case_file" "$(basename "$seed_file")"; continue ;;
@@ -113,7 +132,10 @@ for i in $(seq "$ITERS"); do
         internals=$((internals + 1)); report INTERNAL "$case_file" "$(echo "$trap" | cut -c1-90)"; continue
     fi
     if [ "$code" = "0" ]; then
-        ok=$((ok + 1)); continue
+        # Only read, never run: nobody knows what such a program would do.
+        if said="$("$CLANG" -c -O0 -Wno-override-module "$WORK/out.ll" -o "$WORK/out.o" 2>&1)"; then ok=$((ok + 1))
+        else broken=$((broken + 1)); report BROKEN "$case_file" "$(basename "$seed_file") -> $(echo "$said" | grep -m1 error | sed 's/.*error: //' | cut -c1-90)"; fi
+        continue
     fi
     # Rejected: EVERY error must say where. `ERROR at <path>:<line>:<col>` is the
     # healthy shape; `line 0:0` means the node carried no position.
@@ -127,13 +149,4 @@ for i in $(seq "$ITERS"); do
     fi
 done
 
-findings=$((hangs + crashes + internals + unlocated))
-echo
-echo "  $ok healthy · $hangs hang · $crashes crash · $internals internal · $unlocated unlocated"
-if [ "$findings" = "0" ]; then
-    rm -rf "$WORK" "$FIND"
-    echo "  fuzz: nothing found"
-else
-    echo "  inputs kept in dist/.fuzz-findings/"
-fi
-exit "$findings"
+echo "tally $ITERS ok $ok hang $hangs crash $crashes internal $internals unlocated $unlocated broken $broken"

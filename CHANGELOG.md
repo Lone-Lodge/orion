@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The games are played before anybody else plays them** - `tools/play_test.sh` presses this and that for minutes in each,
+  as on a telephone and as on a computer, and tells the picture, the place and what was pressed when one stops. Each night
+  `hunt.yml` plays longer and another way, and feeds the compiler 20,000 damaged programs.
+- **A program that only grows says so** - under `orbit run`, when it has held more every ten seconds for four minutes, in the
+  program or on the graphics card.
+- **The program's own work is counted** - `tools/speed_test.sh` counts instructions and not time, so that an editor that costs
+  twice as much is a red gate on every computer.
+- **Programs with text on the screen do 5 to 17 % less work a picture** - what fonts remember lay where others held it, and
+  then the compiler could lend nothing anywhere in the program.
 - **The game goes on when the code changes** - under `orbit run` the scene was stood in the game again each time, so whoever
   walked about was back at the start. Now it is only done when `stand` or the scene has become another. What can be undone,
   the open editor and what is chosen in it are there after a change too, and in the templates one stays where one is.
