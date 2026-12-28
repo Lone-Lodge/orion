@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A tool has an icon by what it is for** - the new orb `icons` holds Orion's icon library, and the editor, the tools at the
+  hand and F12 draw from it. `tool("Water", ...)` has the icon of its name, and `sign: "water"` says another.
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
   the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
 - **Land glides after the hand** - ground that is raised, dug or undone moves in every picture (`vista`) instead of taking a
