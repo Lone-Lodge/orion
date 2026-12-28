@@ -1228,14 +1228,16 @@ const orionMeter = {
     if (this.box) return;
     this.box = document.createElement('button');
     this.box.id = 'orion_meter';
-    this.box.style.cssText = 'position:fixed;right:10px;z-index:9;min-height:44px;min-width:64px;width:auto;margin:0;padding:6px 12px;border:0;border-radius:12px;background:#000a;color:#fff;font:14px/1.45 system-ui,sans-serif;text-align:right;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation';
+    // The look of the engine's own tools: greys, thin lines, and as low as the editor's buttons where no finger is to hit it.
+    const low = matchMedia('(pointer: fine)').matches;
+    this.box.style.cssText = `position:fixed;right:10px;z-index:9;min-height:${low ? 28 : 44}px;min-width:64px;width:auto;margin:0;padding:${low ? 4 : 8}px 12px;border:1px solid #303030;border-radius:4px;background:#191919e6;color:#f0f0f0;font:${low ? 12 : 14}px/1.55 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:left;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation`;
     this.box.style.top = `${top}px`;
     this.box.style.maxHeight = `calc(100dvh - ${top + 10}px)`;
     this.box.style.overflowY = 'auto';
     this.words = document.createElement('span');
     this.words.textContent = '–';
     this.strip = document.createElement('canvas');
-    this.strip.style.cssText = 'display:none;position:static;inset:auto;background:none;width:240px;height:72px;margin:4px 0 4px auto;cursor:crosshair;touch-action:manipulation';
+    this.strip.style.cssText = 'display:none;position:static;inset:auto;background:none;width:240px;height:72px;margin:4px 0 8px;cursor:crosshair;touch-action:manipulation';
     this.strip.width = 480;
     this.strip.height = 144;
     this.strip.addEventListener('click', (e) => {
@@ -1247,14 +1249,14 @@ const orionMeter = {
       this.tell();
     });
     this.all = document.createElement('span');
-    this.all.style.cssText = 'display:none;margin:8px 0 4px;padding:9px 14px;border-radius:9px;background:#f7b731;color:#000;text-align:center;cursor:pointer';
+    this.all.style.cssText = `display:none;margin:8px 0 4px;padding:${low ? 4 : 10}px 12px;border-radius:4px;background:#f7f7f7;color:#191919;text-align:center;cursor:pointer`;
     this.all.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!this.trial) this.measure();
       else if (this.trial.done) navigator.clipboard?.writeText(this.trial.text).then(() => { this.all.textContent = '✓'; }, () => {});
     });
     this.more = document.createElement('span');
-    this.more.style.cssText = `${this.all.style.cssText};background:#fff3;color:#fff`;
+    this.more.style.cssText = `${this.all.style.cssText};background:#303030;color:#f0f0f0`;
     this.more.addEventListener('click', (e) => { e.stopPropagation(); this.measure(true); });
     this.box.append(this.strip, this.words, this.all, this.more);
     this.box.addEventListener('click', () => {
@@ -1298,7 +1300,18 @@ const orionMeter = {
     if (rest.length) orbs.push(['+', rest[0][1].map((_, i) => rest.reduce((all, [, each]) => all + each[i], 0))]);
     return { between: lines[0][1], orbs };
   },
-  colours: ['#f7b731', '#4aa8ff', '#5ad17f', '#ff7a66', '#c58bff', '#3fd6d0', '#ffa3d1', '#b8b8b8'],
+  colours: ['#d2d2d2', '#7fb0ff', '#d8b25a', '#5fd38d', '#ff7a70', '#b39ddb', '#6fc7c2', '#6a6a6a'],
+  // A name to the left, its time to the right, and a line below as long as its share of the time there is for sixty a second.
+  // One that alone takes a fourth of that is yellow.
+  row(took, ...name) {
+    const all = document.createElement('span'), said = document.createElement('span'), time = document.createElement('span'), share = Math.min(took / 16.7, 1), tint = share > 0.25 ? '#d8b25a' : '#9c9c9c';
+    all.style.cssText = `display:inline-flex;justify-content:space-between;width:100%;background:linear-gradient(${tint},${tint}) 0 100%/${share * 100}% 1px no-repeat`;
+    said.append(...name, '  ');
+    time.textContent = `${took.toFixed(1)} ms`;
+    time.style.color = tint;
+    all.append(said, time);
+    return ['\n', all];
+  },
   // The whole height is two pictures of a screen that shows sixty a second, and the line is one.
   paint({ between, orbs }) {
     const { strip } = this, to = strip.getContext('2d'), wide = strip.width / 120, high = strip.height, ms = high / 33.4, from = 120 - between.length;
@@ -1427,7 +1440,7 @@ const orionMeter = {
     }
     const { tally } = this.card, size = this.card.drawn(), { canvas } = this.card;
     const { clock } = this.card, { most, rest } = clock.top(12), ms = (x) => `${x.toFixed(1)} ms`;
-    const parts = most.length ? ['', `${sv ? 'Kortet arbetar' : 'The card works'} ${ms(clock.whole)}`, ...most.map(([name, took]) => `${name}  ${ms(took)}`), `${sv ? 'resten' : 'the rest'}  ${ms(rest)}`] : [];
+    const parts = most.length ? [`\n\n${sv ? 'Kortet arbetar' : 'The card works'} ${ms(clock.whole)}`, ...most.flatMap(([name, took]) => this.row(took, name.replaceAll('_', ' '))), ...this.row(rest, sv ? 'resten' : 'the rest')] : [];
     const seen = this.held || this.recent(), one = this.held ? this.picked : -1;
     this.paint(seen);
     const lines = [rate, this.card.name(),
@@ -1440,18 +1453,17 @@ const orionMeter = {
       ...(this.lost ? [this.lost] : []),
       ...(orionSends.db ? [sv ? 'Siffrorna skickas till den som arbetar med sidan' : 'The numbers are sent to who works on the page'] : []),
       ...(this.start ? [`Start ${tenths(this.start[0] + this.start[1] + this.start[2])} s: ${sv ? 'hämtning' : 'fetching'} ${tenths(this.start[0])}, ${sv ? 'programmet' : 'program'} ${tenths(this.start[1])}, ${sv ? 'kortet' : 'card'} ${tenths(this.start[2])}`] : []),
-      /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser'),
-      ...parts];
+      /; wv\)/.test(navigator.userAgent) ? (sv ? 'Inne i en app' : 'Inside an app') : (sv ? 'I webbläsaren' : 'In the browser')];
     const orbs = seen.orbs[0]?.[0] ? seen.orbs.map(([name, each], i) => {
       const square = document.createElement('b'), took = one < 0 ? each.reduce((a, b) => a + b, 0) / each.length : each[one];
       if (took < 0.05) return [];
       square.style.color = this.colours[i];
       square.textContent = '■ ';
-      return ['\n', square, `${name === '+' ? (sv ? 'resten' : 'the rest') : name === 'the program itself' && sv ? 'programmet självt' : name}  ${ms(took)}`];
+      return this.row(took, square, name === '+' ? (sv ? 'resten' : 'the rest') : name === 'the program itself' && sv ? 'programmet självt' : name);
     }) : [];
     const head = one < 0 ? (orbs.length ? (sv ? 'Programmet, per orb' : 'The program, by orb') : '') : `${sv ? 'Den bilden kom efter' : 'That picture came after'} ${ms(seen.between[one])}`;
     if (one >= 0 && !orbs.length) orbs.push([`\n${sv ? 'Programmet' : 'Program'} ${ms(seen.orbs[0][1][one])}`]);
-    this.words.replaceChildren(...(head ? [head, ...orbs.flat(), '\n\n'] : []), lines.join('\n'));
+    this.words.replaceChildren(...(head ? [head, ...orbs.flat(), '\n\n'] : []), lines.join('\n'), ...parts);
   },
 };
 
