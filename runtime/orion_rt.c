@@ -260,7 +260,7 @@ static void shortest_text(char *out, double v, int most, int narrow) {
             memcpy(out, buf, strlen(buf) + 1);
         }
     }
-    if (out[0] == 0) snprintf(out, 40, "%.*g", most, v);
+    if (out[0] == 0) snprintf(out, 40, v != v ? "nan" : "%.*g", most, v);
     /* A large `f32` too, by the digits that are its own. */
     if (narrow && v > -1e15 && v < 1e15 && (v <= -1e5 || v >= 1e5) && strchr(out, 'e')) snprintf(out, 40, "%lld", (long long)strtod(out, NULL));
 }
@@ -2447,11 +2447,23 @@ long long orion_par_short(void *closure, long long low, long long high) {
  * protocol the blank line is what ends the header block. (Returning "" for both
  * made the server read the end of the headers as EOF and answer nothing.) */
 const char *orion_stdin_line(void) {
-    char buf[8192];
-    if (!fgets(buf, (int)sizeof(buf), stdin)) return orion_text_empty();
-    size_t n = strlen(buf);
+    size_t room = 1024, n = 0;
+    char *buf = (char *)malloc(room);
+    while (buf && fgets(buf + n, (int)(room - n), stdin)) {
+        n += strlen(buf + n);
+        if (n && buf[n - 1] == '\n') break;
+        if (n + 1 < room) continue;
+        char *more = (char *)realloc(buf, room *= 2);
+        if (!more) break;
+        buf = more;
+    }
+    if (!n) {
+        free(buf);
+        return orion_text_empty();
+    }
     while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) n--;
     if (n == 0) {
+        free(buf);
         char *nl = orion_text_alloc(1);
         nl[0] = '\n';
         nl[1] = 0;
@@ -2460,6 +2472,7 @@ const char *orion_stdin_line(void) {
     char *out = orion_text_alloc((long long)n);
     memcpy(out, buf, n);
     out[n] = 0;
+    free(buf);
     return out;
 }
 
