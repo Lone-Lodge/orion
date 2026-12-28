@@ -76,7 +76,7 @@ define is_put(p: Pen) -> truth: p.way is PenWay.sets or p.way is PenWay.dots or 
 define pulled(w: Work, id: number, name: text, by: Vec3, a: Around) -> Work:
     edit out = w
     all: list of Handle = a.handles(w.lines, id)
-    loop h in all where h.name is name: out = changed(w, [id], (l: Line) -> Line: shaped(l, name, handled(h, by)))
+    loop h in all where h.name is name: out = changed(out, [id], (l: Line) -> Line: by_handle(l, h, by))
     out
 
 define changed(w: Work, ids: list of number, how: function(Line) -> Line) -> Work:
@@ -186,7 +186,7 @@ public define like_first(w: Work, ids: list of number) -> Work:
 public define plain_around(pens: list of Pen, built: list of Built) -> Around:
     Around{
         pens: pens, built: built, ground: (_p: Vec3) -> f32: 0, sees: level_seen,
-        puts: (_on: text, kind: text) -> maybe Fitting: some(Fitting{kind: kind, at: vec3(0, 0, 0), wide: 0}),
+        puts: (_on: text, kind: text) -> maybe Fitting: some(Fitting{kind: kind, at: vec3(0, 0, 0), wide: 0, sized: none}),
         riders: (_lines: list of Line, _id: number) -> list of number: [], handles: (_lines: list of Line, _id: number) -> list of Handle: [], runs: (_kind: text, _from: Vec3) -> list of Vec3: []
     }
 
@@ -277,8 +277,11 @@ public define grips_of(w: Work, picked: list of number, a: Around) -> list of Kn
                 if not (ring and i is length(l.points) - 1): out = append(out, knob(corner(l.id, i), put(p, 0.8), level))
             edit over = put(mid, max(l.high, 3) + 4)
             handles: list of Handle = a.handles(w.lines, l.id)
-            loop h in handles:
-                out = append(out, knob(handle(l.id, h.name), h.at, slides_along(h.way)))
+            loop i, h in handles:
+                # The second of two is the other way that the first can be pulled.
+                pair = i > 0 and handles[i - 1].name is h.name
+                if pair: out[length(out) - 1].slide = on_a_level(norm(cross(handles[i - 1].way, h.way)))
+                else: out = append(out, knob(handle(l.id, h.name), h.at, slides_along(h.way)))
                 over.y = max(over.y, h.at.y + 1.5)
             if l.high >= 1: out = append(out, knob(height(l.id), over, slides_along(vec3(0, 1, 0))))
             if not ring and l.wide >= 1.5:
@@ -315,7 +318,7 @@ public define hand_turn(edit h: Hand, s: Screen, l: Looker, a: Around) -> Screen
     edit ends: list of Vec3 = []
     snaps = choose pen:
         some(p) then p.way is PenWay.draws or p.way is PenWay.goes_round
-        none then true
+        none then not holds_handle(h.craft)
     if snaps:
         loop o in h.craft.now.lines where o.id is not held and length(o.points) > 0:
             loop p in [o.points[0], o.points[length(o.points) - 1]]: ends = append(ends, vec3(p.x, still.ground(flat(p)), p.z))
@@ -380,6 +383,15 @@ define line_of(g: Grip) -> number:
         width(id) then id
         handle(id, _name) then id
 
+# A roof or a door is as high as the hand says, and is not caught by what lies on the ground behind it.
+define holds_handle(c: Craft<Work, Grip>) -> truth:
+    choose held_mark(c):
+        some(mark) then
+            choose mark:
+                handle(_id, _name) then true
+                _ then false
+        none then false
+
 define held_line(c: Craft<Work, Grip>) -> number:
     choose held_mark(c):
         some(mark) then line_of(mark)
@@ -403,7 +415,12 @@ public define work_from(words: text) -> result Work: words as result Work
 define rounded(l: Line) -> Line:
     edit shape: table of f32 = {}
     loop name, much in l.shape: shape[name] = mm(much)
-    Line{..l, shape: shape, points: loop p in l.points: collect to_mm(p), high: mm(l.high), wide: mm(l.wide), lift: mm(l.lift), fittings: loop f in l.fittings: collect Fitting{..f, at: to_mm(f.at), wide: mm(f.wide)}}
+    Line{..l, shape: shape, points: loop p in l.points: collect to_mm(p), high: mm(l.high), wide: mm(l.wide), lift: mm(l.lift), fittings: loop f in l.fittings: collect Fitting{..f, at: to_mm(f.at), wide: mm(f.wide), sized: size_mm(f.sized)}}
+
+define size_mm(v: maybe Vec2) -> maybe Vec2:
+    choose v:
+        some(s) then some(vec2(mm(s.x), mm(s.y)))
+        none then none
 
 define mm(v: f32) -> f32: floor(v * 1000 + 0.5) / 1000
 
@@ -440,10 +457,17 @@ define test_a_pull_moves_what_it_holds():
     require pull_by(corner(2, 1), [], vec3(9, 0, 9)).lines[1].points is [vec3(8, 0, -5), vec3(9, 0, 9)]
     require pull_by(height(1), [], vec3(0, 3, 0)).lines[0].high is 5
     # What the rules let a hand pull is pulled along its own way only.
-    leafy = Around{..a, handles: (_l: list of Line, _id: number) -> list of Handle: [Handle{name: "leaves", at: vec3(0, 2, 0), way: vec3(0, 1, 0), now: 1, each: 0.5, least: 0, most: 3}]}
+    leafy = Around{..a, handles: (_l: list of Line, _id: number) -> list of Handle: [handle_on("leaves", vec3(0, 2, 0), vec3(0, 1, 0), 1, 0.5, 0, 3)]}
     grown = worked(w, tug(some(handle(2, "leaves")), [vec3(0, 0, 0), vec3(7, 2, 0)]), none, [], leafy, test_eye)
     require grown.lines[1].shape is {"leaves": 2} and grown.lines[0] is w.lines[0]
     require length(grips_of(w, [2], leafy)) is length(grips_of(w, [2], a)) + 1
+    # A corner is pulled both ways at once.
+    door = Fitting{kind: "door", at: vec3(0, 0, 0), wide: 1, sized: none}
+    put = Work{..w, lines: [Line{..hedge(1, 0), fittings: [door]}]}
+    corner_of = handle_on("put 0", vec3(0, 2, 0), vec3(1, 0, 0), 1, 2, 0, 9)
+    both_ways = Around{..a, handles: (_l: list of Line, _id: number) -> list of Handle: [Handle{..corner_of, what: "wide", fitting: 0}, Handle{..corner_of, what: "high", fitting: 0, way: vec3(0, 1, 0), each: 1}]}
+    require worked(put, tug(some(handle(1, "put 0")), [vec3(0, 0, 0), vec3(1, 2, 0)]), none, [], both_ways, test_eye).lines[0].fittings[0].sized is some(vec2(3, 3))
+    require length(grips_of(put, [1], both_ways)) is length(grips_of(put, [1], a)) + 1
     # One that another stands on takes it along.
     carries = Around{..a, riders: (_l: list of Line, id: number) -> list of number: if id is 1 then [3] else []}
     require worked(w, tug(some(whole(1)), [vec3(0, 0, 0), vec3(1, 0, 0)]), none, [], carries, test_eye).lines[2].points[0].x is 21
@@ -480,7 +504,7 @@ define test_buttons_change_all_that_is_chosen():
     require length(h.craft.now.lines) is 4
 
 define test_what_is_made_is_kept_as_text():
-    lamp = Fitting{kind: "lamp", at: vec3(1.23456, 2, 0), wide: 1}
+    lamp = Fitting{kind: "lamp", at: vec3(1.23456, 2, 0), wide: 1, sized: none}
     w = work_with([Line{..styled(hedge(1, 1 / 3), "leaves", "red"), fittings: [lamp]}, Line{..hedge(2, 8), foot: some(3)}])
     words = work_text(w)
     choose work_from(words):
