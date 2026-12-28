@@ -396,13 +396,14 @@ public define with_lines(t: Terrain, lines: list of Line) -> Terrain:
     edit out = Terrain{..t, lines: lines, courses: []}
     edit made: list of Course = []
     # What there was that is not there now, or not the same: what lies there must look again.
-    edit news: list of Course = loop c in t.courses where not has(lines, line_of(t.lines, c.id)): collect c
+    gone = loop c in t.courses: collect not has(lines, line_of(t.lines, c.id))
+    edit news: list of Course = []
     # First what lifts and lowers, then the water that finds its way over it, and last
     # what people have made. In each of them the first that was drawn comes first.
     loop does in [Deed.shore, Deed.sea, Deed.ridge, Deed.handmade, Deed.lake, Deed.river, Deed.paint, Deed.level, Deed.stand]:
         loop line in lines:
             if length(line.points) > 1 and does is work_of(t, line.kind):
-                choose kept_course(t, line, news):
+                choose kept_course(t, line, gone, news, made):
                     some(c) then:
                         made = append(made, c)
                     none then:
@@ -410,7 +411,8 @@ public define with_lines(t: Terrain, lines: list of Line) -> Terrain:
                         made = append(made, c)
                         news = append(news, c)
                 out.courses = made
-    out.squares = squares_of(out)
+    lost = loop k, c in t.courses where gone[k] or any(news, (n: Course) -> truth: n.id is c.id): collect c
+    out.squares = squares_of(out, t, lost + news)
     out
 
 # Whether a line of a kind lies in the ground, as a hill, a river or a road, and does not only stand on it, as a house or a wall.
@@ -449,7 +451,8 @@ public define changed_places(old: Terrain, new: Terrain) -> list of LandPatch:
 
 define no_squares() -> Squares: Squares{low: vec2(0, 0), wide: 1, more: 0, near: []}
 
-define squares_of(t: Terrain) -> Squares:
+# As it `was` where none of what is `changed` lies: a hand that pulls at a house changes a few squares of many.
+define squares_of(t: Terrain, was: Terrain, changed: list of Course) -> Squares:
     if length(t.courses) is 0: return no_squares()
     edit low = t.courses[0].low
     edit top = t.courses[0].top
@@ -457,13 +460,19 @@ define squares_of(t: Terrain) -> Squares:
         low = vec2(lower(low.x, c.low.x), lower(low.y, c.low.y))
         top = vec2(higher(top.x, c.top.x), higher(top.y, c.top.y))
     wide = higher(higher(top.x - low.x, top.y - low.y) / squares_a_side, 8)
+    is_alike = was.squares.more is squares_a_side and was.squares.low is low and was.squares.wide is wide and unmoved(was.courses, changed) is unmoved(t.courses, changed)
     near = loop i in 0 until squares_a_side * squares_a_side:
         corner = vec2(low.x + i % squares_a_side * wide, low.y + i // squares_a_side * wide)
         # A little over the edge, for a place that is rounded into the square beside.
-        collect near_courses(t, vec2(corner.x - 0.1, corner.y - 0.1), vec2(corner.x + wide + 0.1, corner.y + wide + 0.1))
+        from = vec2(corner.x - 0.1, corner.y - 0.1)
+        to = vec2(corner.x + wide + 0.1, corner.y + wide + 0.1)
+        collect if is_alike and not any(changed, (c: Course) -> truth: c.low.x < to.x and c.low.y < to.y and c.top.x > from.x and c.top.y > from.y) then was.squares.near[i] else near_courses(t, from, to)
     Squares{low: low, wide: wide, more: squares_a_side, near: near}
 
 squares_a_side = 16
+
+# Which lines are the same as before, in the order they are worked out.
+define unmoved(courses: list of Course, changed: list of Course) -> list of number: loop c in courses where not any(changed, (o: Course) -> truth: o.id is c.id): collect c.id
 
 # The lines that may touch a place.
 define near_here(t: Terrain, x: f32, z: f32) -> list of Course:
@@ -478,13 +487,17 @@ define line_of(lines: list of Line, id: number) -> Line:
         if l.id is id: return l
     drawn(id, "", [])
 
-define kept_course(t: Terrain, line: Line, news: list of Course) -> maybe Course:
-    loop c in t.courses:
+# A course only knows of those that were worked out before it, so a road is not drawn again for the house that is pulled beside it.
+define kept_course(t: Terrain, line: Line, gone: list of truth, news: list of Course, made: list of Course) -> maybe Course:
+    loop k, c in t.courses:
         if c.id is line.id:
-            loop n in news:
-                if n.low.x < c.top.x and n.low.y < c.top.y and n.top.x > c.low.x and n.top.y > c.low.y: return none
-            return if line_of(t.lines, c.id) is line then some(c) else none
+            if gone[k] or any(news, (n: Course) -> truth: lies_over(n, c)): return none
+            were = loop o in part(t.courses, 0, k) where lies_over(o, c): collect o.id
+            are = loop o in made where lies_over(o, c): collect o.id
+            return if were is are then some(c) else none
     none
+
+define lies_over(n: Course, c: Course) -> truth: n.low.x < c.top.x and n.low.y < c.top.y and n.top.x > c.low.x and n.top.y > c.low.y
 
 define work_of(t: Terrain, kind: text) -> Deed:
     if kind is "shore" or kind is "island": return shore
@@ -1150,7 +1163,7 @@ define near_courses(t: Terrain, low: Vec2, top: Vec2) -> list of Course:
 public define terrain_in(t: Terrain, low: Vec2, top: Vec2) -> Terrain:
     example length(terrain_in(new_terrain(1), vec2(0, 0), vec2(9, 9)).courses) is 0
     here = Terrain{..t, courses: near_courses(t, low, top)}
-    Terrain{..here, squares: squares_of(here)}
+    Terrain{..here, squares: squares_of(here, Terrain{..t, squares: no_squares()}, [])}
 
 # How far at least it is from any place in the square to a stretch, and how far at most.
 define nearest_off(s: Stretch, low: Vec2, top: Vec2) -> f32:
@@ -1766,3 +1779,17 @@ define test_what_stands_on_the_ground_is_seen_at_the_hand():
     require lines_seen(land, [house(0), river(20)], [house(5)]) is [house(5), river(20)]
     require lines_seen(land, [house(0)], [house(5), river(30)]) is [house(5)]
     require lines_seen(land, [house(0), river(20)], [river(20)]) is [river(20)]
+
+define test_a_road_is_not_laid_again_for_the_house_beside_it():
+    road = Line{..draw_land(1, "road", [vec3(-40, 0, 0), vec3(40, 0, 0)]), wide: 4}
+    house = Line{..draw_land(2, "house", [vec3(-6, 0, 3), vec3(6, 0, 3)]), wide: 6}
+    pulled = Line{..house, points: [vec3(-6, 0, 3), vec3(9, 0, 5)]}
+    bare = new_terrain(3)
+    first = with_lines(bare, [road, house])
+    require kept_course(first, road, [false, true], [], []) is not none
+    # What is worked out after another does look again, when that one goes.
+    last = with_lines(bare, [house, road])
+    require kept_course(last, road, [true, false], [], []) is none
+    # Either way it is as if it had been laid there at once.
+    loop pair in [[with_lines(first, [road, pulled]), with_lines(bare, [road, pulled])], [with_lines(last, [pulled, road]), with_lines(bare, [pulled, road])], [with_lines(first, [road]), with_lines(bare, [road])], [with_lines(first, [house, road]), with_lines(bare, [house, road])]]:
+        require pair[0].courses is pair[1].courses and pair[0].squares is pair[1].squares
