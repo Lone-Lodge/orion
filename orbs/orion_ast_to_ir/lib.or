@@ -2210,6 +2210,226 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
     source = "define packed(a, shape: text) -> text:\n    _ = __call(\"config_begin\", shape)\n    _ = __put(a)\n    __call(\"config_end\")\n"
     call_made(ConvResult{function: shape.function, scope: held.scope, id: held.id}, made_fn("packed", [t, "text"], source, node), [held.id, shape.id], "text")
 
+# --- What a value has inside ---
+# The orb `mirror` asks for these. Each type gets functions of its own, made when somebody asks
+# and only for the types that are met: `__seen` tells of one value in a `FieldInfo`, `__look`
+# goes along the steps of a path and tells of what it finds, `__told` gives the bytes of what is
+# there, and `__changed` the whole with that one part read anew from a text. A path that leads
+# nowhere is an error with the number of the step; the orb puts it in words.
+
+# The type as one writes it in a program.
+define inside_type(t: text) -> text:
+    if is_list_type(t): return "list of {inside_type(extract_list_elem(t))}"
+    if is_maybe_type(t): return "maybe {inside_type(held_types(t)[0])}"
+    if type_kind(t) is "table": return "table of {inside_type(extract_map_val(t))}"
+    spoken_names(friendly_type(t))
+
+# Where the kind of the type stands in `FieldKind` of the orb.
+define inside_kind(scope: Scope, t: text) -> number:
+    if t is "truth": return 2
+    if t is "text": return 3
+    if is_real_ir(t): return 1
+    if packed_width(t) is not 0: return 0
+    if is_list_type(t): return 4
+    if t is "map" or t is "dyn" or t is "ptr" or is_fn_type(t): return 8
+    if is_map_type(t): return 5
+    if enum_variant_csv(scope, declared_name(t)) is "" then 6 else 7
+
+# What the parts of a record are called. Those of a tuple have places, as items have.
+define inside_name(t: text, at: number, field: text) -> text:
+    if length(tuple_types(t)) > 0 then "[{at}]" else field
+
+define inside_step(t: text, at: number, field: text) -> text:
+    if length(tuple_types(t)) > 0 then "steps[i].place is {at}" else "steps[i].name is \"{field}\""
+
+define held_count(scope: Scope, t: text, variant: text) -> number:
+    length(split_csv(scope_lookup_variant_payloads(scope, declared_name(t), variant)))
+
+define choices_source(scope: Scope, t: text) -> text:
+    edit out = ""
+    loop i, variant in split_csv(enum_variant_csv(scope, declared_name(t))):
+        out = out + (if i is 0 then "" else ", ") + "\"{variant}\""
+    "[{out}]"
+
+# How many values each choice holds, beside `choices_source`.
+define holds_source(scope: Scope, t: text) -> text:
+    edit out = ""
+    loop i, variant in split_csv(enum_variant_csv(scope, declared_name(t))):
+        out = out + (if i is 0 then "" else ", ") + "{held_count(scope, t, variant)}"
+    "[{out}]"
+
+define seen_source(scope: Scope, t: text, info: text) -> text:
+    head = "define seen(a, name, blanks) -> number:\n"
+    kind = inside_kind(scope, t)
+    opening = "{info}\{..blanks[{kind}], name: name, type_name: \"{inside_type(t)}\""
+    written = if kind is 3 then "__shown(a)" else "\"\{a\}\""
+    if kind < 4: return "{head}    {opening}, value: {written}\}\n"
+    if kind is 4 or kind is 5: return "{head}    {opening}, count: length(a)\}\n"
+    if kind is 6: return "{head}    {opening}, count: {length(field_names(scope, t))}\}\n"
+    if kind is 8: return "{head}    _ = a\n    {opening}\}\n"
+    if is_maybe_type(t):
+        within = held_types(t)[0]
+        choices = if inside_kind(scope, within) is 7 and not is_maybe_type(within) then ", choices: {choices_source(scope, within)}, holds: {holds_source(scope, within)}" else ""
+        there = "{info}\{..__seen(v, name, blanks), type_name: \"{inside_type(t)}\", is_maybe: true\}"
+        return "{head}    choose a:\n        some(v) then {there}\n        none then {info}\{..blanks[{inside_kind(scope, within)}], name: name, type_name: \"{inside_type(t)}\", is_maybe: true, is_there: false, value: \"none\"{choices}\}\n"
+    edit arms = "{head}    choose a:\n"
+    loop variant in split_csv(enum_variant_csv(scope, declared_name(t))):
+        pattern = if held_count(scope, t, variant) is 0 then variant else "{variant}({unread_names(held_count(scope, t, variant))})"
+        arms = "{arms}        {pattern} then {opening}, value: \"{variant}\", count: {held_count(scope, t, variant)}, choices: {choices_source(scope, t)}, holds: {holds_source(scope, t)}\}\n"
+    arms
+
+define unread_names(count: number) -> text:
+    edit out = ""
+    loop i in 0 until count: out = out + (if i is 0 then "" else ", ") + "_a{i}"
+    out
+
+# The pattern of a choice where only the part at `at` is read.
+define pattern_for(variant: text, count: number, at: number) -> text:
+    edit out = ""
+    loop i in 0 until count: out = out + (if i is 0 then "" else ", ") + (if i is at then "a{i}" else "_a{i}")
+    "{variant}({out})"
+
+# The way down to the part a path names: `deeper` is the word that goes on from there, and
+# `more` what it is given after the steps. `at_end` is what is done with the part itself.
+define way_source(scope: Scope, t: text, head: text, at_end: text, deeper: text, more: text) -> text:
+    begun = "{head}    if i is length(steps):\n{at_end}"
+    on = "steps, i + 1{more})"
+    nowhere = "    error(\"\{i\}\")\n"
+    kind = inside_kind(scope, t)
+    if kind is 4: return "{begun}    if steps[i].place >= 0 and steps[i].place < length(a): return {deeper}(a[steps[i].place], {on}\n{nowhere}"
+    if kind is 5: return "{begun}    if steps[i].is_key and has(a, steps[i].name): return {deeper}(a[steps[i].name], {on}\n{nowhere}"
+    if kind is 6:
+        edit out = begun
+        loop at, field in field_names(scope, t):
+            out = "{out}    if {inside_step(t, at, field)}: return {deeper}(a.{field}, {on}\n"
+        return out + nowhere
+    # What is there or not is no step of its own.
+    if is_maybe_type(t): return "{begun}    choose a:\n        some(v) then {deeper}(v, steps, i{more})\n        none then error(\"\{i\}\")\n"
+    if kind is not 7: return begun + nowhere
+    edit arms = "{begun}    choose a:\n"
+    loop variant in split_csv(enum_variant_csv(scope, declared_name(t))):
+        count = held_count(scope, t, variant)
+        if count is 0: arms = "{arms}        {variant} then error(\"\{i\}\")\n"
+        else:
+            edit whole = ""
+            loop at in 0 until count: whole = "{whole}            if steps[i].place is {at}: return {deeper}(a{at}, {on}\n"
+            arms = "{arms}        {variant_pattern(scope, t, variant, "a")} then\n{whole}            error(\"\{i\}\")\n"
+    arms
+
+define look_source(scope: Scope, t: text, info: text) -> text:
+    head = "define look(a, steps, i, from, most, blanks) -> number:\n"
+    one = "        if most < 0: return ok([__seen(a, \"\", blanks)])\n"
+    empty = "__none(\"list:struct:{info}\")"
+    kind = inside_kind(scope, t)
+    edit inside = "        return ok({empty})\n"
+    if kind is 4:
+        inside = "        edit out = {empty}\n        last = if from + most < length(a) then from + most else length(a)\n        loop k in from until last: out = __push_inplace(out, __seen(a[k], \"[\{k\}]\", blanks))\n        return ok(out)\n"
+    else if kind is 5:
+        inside = "        edit out = {empty}\n        edit at = 0\n        loop k in map_keys(a):\n            if at >= from and at < from + most: out = __push_inplace(out, __seen(a[k], \"[\{__shown(k)\}]\", blanks))\n            at = at + 1\n        return ok(out)\n"
+    else if kind is 6:
+        edit lines = "        edit out = {empty}\n"
+        loop at, field in field_names(scope, t):
+            lines = "{lines}        if {at} >= from and {at} < from + most: out = __push_inplace(out, __seen(a.{field}, \"{inside_name(t, at, field)}\", blanks))\n"
+        inside = "{lines}        return ok(out)\n"
+    else if is_maybe_type(t):
+        inside = "        choose a:\n            some(v) then return __look(v, steps, i, from, most, blanks)\n            none then return ok({empty})\n"
+    else if kind is 7:
+        edit arms = "        edit out = {empty}\n        choose a:\n"
+        loop variant in split_csv(enum_variant_csv(scope, declared_name(t))):
+            count = held_count(scope, t, variant)
+            edit lines = ""
+            loop at in 0 until count:
+                lines = "{lines}                if {at} >= from and {at} < from + most: out = __push_inplace(out, __seen(a{at}, \"[{at}]\", blanks))\n"
+            arms = arms + (if count is 0 then "            {variant} then _ = 0\n" else "            {variant_pattern(scope, t, variant, "a")} then\n{lines}")
+        inside = "{arms}        return ok(out)\n"
+    way_source(scope, t, head, one + inside, "__look", ", from, most, blanks")
+
+define told_source(scope: Scope, t: text) -> text:
+    head = "define told(a, steps, i) -> number:\n"
+    at_end = if closed_part(scope, t, "") is "" then "        return ok([__packed(a), __shape(a)])\n" else "        return error(\"{inside_type(closed_part(scope, t, ""))}\")\n"
+    way_source(scope, t, head, at_end, "__told", "")
+
+define changed_source(scope: Scope, t: text) -> text:
+    head = "define changed(a, steps, i, written) -> number:\n"
+    closed = closed_part(scope, t, "")
+    at_end = if closed is "" then "        return __read(\"{t}\", written)\n" else "        return error(\"it holds a {inside_type(closed)}, which cannot be written as text\")\n"
+    begun = "{head}    if i is length(steps):\n{at_end}"
+    nowhere = "    error(\"\{i\}\")\n"
+    on = "steps, i + 1, written)"
+    kind = inside_kind(scope, t)
+    if kind is 4 or kind is 5:
+        there = if kind is 4 then "steps[i].place >= 0 and steps[i].place < length(a)" else "steps[i].is_key and has(a, steps[i].name)"
+        at = if kind is 4 then "steps[i].place" else "steps[i].name"
+        put = if kind is 4 then "out[{at}] = v" else "out = set(out, {at}, v)"
+        return "{begun}    if {there}:\n        choose __changed(a[{at}], {on}:\n            ok(v) then\n                edit out = __own(a)\n                {put}\n                return ok(out)\n            error(why) then return error(why)\n{nowhere}"
+    if kind is 6:
+        fields = field_names(scope, t)
+        edit out = begun
+        loop at, field in fields:
+            edit made = "{declared_name(t)}\{..a, {field}: v\}"
+            if length(tuple_types(t)) > 0:
+                made = ""
+                loop k, other in fields: made = made + (if k is 0 then "" else ", ") + (if k is at then "v" else "a.{other}")
+                made = "({made})"
+            out = "{out}    if {inside_step(t, at, field)}:\n        choose __changed(a.{field}, {on}:\n            ok(v) then return ok({made})\n            error(why) then return error(why)\n"
+        return out + nowhere
+    if is_maybe_type(t):
+        return "{begun}    choose a:\n        some(b) then\n            choose __changed(b, steps, i, written):\n                ok(v) then return ok(some(v))\n                error(why) then return error(why)\n        none then return error(\"\{i\}\")\n"
+    if kind is not 7: return begun + nowhere
+    name = declared_name(t)
+    edit arms = "{begun}    choose a:\n"
+    loop variant in split_csv(enum_variant_csv(scope, name)):
+        count = held_count(scope, t, variant)
+        if count is 0: arms = "{arms}        {variant} then return error(\"\{i\}\")\n"
+        else:
+            edit whole = ""
+            loop at in 0 until count:
+                edit given = ""
+                loop k in 0 until count: given = given + (if k is 0 then "" else ", ") + (if k is at then "v" else "a{k}")
+                whole = "{whole}            if steps[i].place is {at}:\n                choose __changed(a{at}, {on}:\n                    ok(v) then return ok({name}.{variant}({given}))\n                    error(why) then return error(why)\n"
+            arms = "{arms}        {variant_pattern(scope, t, variant, "a")} then\n{whole}            return error(\"\{i\}\")\n"
+    arms
+
+# `all_choices(Colour)`: a list of each value a choice may be, as they stand in its type.
+define all_choices_to_ir(fn_value: IRFn, scope: Scope, args: [table], node: table) -> ConvResult:
+    where_at = otir_where(dfv_line(node), dfv_col(node))
+    name = if length(args) is 1 and get(args[0], "kind") is "Ident" then get(args[0], "name") else ""
+    variants = split_csv(enum_variant_csv(scope, name))
+    if name is "" or enum_variant_csv(scope, name) is "":
+        compile_error("orion: ERROR at {where_at} - `all_choices` takes the name of a type that is a choice: `type Colour: red, green` and `all_choices(Colour)`")
+        return ConvResult{function: fn_value, scope: scope, id: 0 - 1}
+    edit items: [table] = []
+    loop variant in variants:
+        if held_count(scope, "struct:{name}", variant) > 0:
+            compile_error("orion: ERROR at {where_at} - `all_choices` cannot make a `{spoken_names(name)}`, for `{variant}` holds something, and nothing says what")
+            return ConvResult{function: fn_value, scope: scope, id: 0 - 1}
+        items = append(items, {"kind": "Field", "object": args[0], "field": variant, "line": dfv_line(node), "col": dfv_col(node)})
+    ast_expr_to_ir(fn_value, scope, {"kind": "ListLit", "items": items, "line": dfv_line(node), "col": dfv_col(node)})
+
+define inside_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table], node: table) -> ConvResult:
+    if callee is "__read":
+        written = ast_expr_to_ir(fn_value, scope, args[1])
+        # One value alone: the text is a line `value = ..`, and what a record packs is its fields.
+        t = get(args[0], "value")
+        return read_shaped(written, t, "struct:Written\n=struct:Written\n.value {shape_text(written.scope, t)}", node)
+    edit held = ConvResult{function: fn_value, scope: scope, id: 0}
+    edit ids = part([0], 0, 0)
+    edit types = part([""], 0, 0)
+    loop i, arg in args:
+        held = ast_expr_to_ir(held.function, held.scope, arg)
+        ids = append(ids, held.id)
+        types = append(types, if i is 0 then filled(told_type(held.function, held.id)) else get_value_type(held.function, held.id))
+    # A bare table and a function are not told, and are still something.
+    if types[0] is "_" or types[0] is "": types[0] = get_value_type(held.function, ids[0])
+    t = types[0]
+    info = strip_struct_prefix(extract_list_elem(types[length(types) - 1]))
+    what = text_after(callee, 2)
+    source = if what is "seen" then seen_source(held.scope, t, info) else if what is "look" then look_source(held.scope, t, info) else if what is "told" then told_source(held.scope, t) else changed_source(held.scope, t)
+    answer = if what is "seen" then "struct:{info}" else made_of("Result", [if what is "look" then "list:struct:{info}" else if what is "told" then "list:text" else t])
+    name = made_fn(what, types, source, node)
+    slot_set(otir_k1("maderet", name), answer)
+    call_made(held, name, ids, answer)
+
 # `number` may have a fraction where it is read from a text, as in `"1.5" as number`.
 define real_type(type_node: table) -> table:
     if get(type_node, "kind") is "List":
@@ -2242,7 +2462,10 @@ define embed_as_to_ir(fn_value: IRFn, scope: Scope, path: text, t: text, node: t
 define read_as_to_ir(inner: ConvResult, t: text, node: table) -> ConvResult:
     if refuse_no_data(inner.scope, t, node):
         return inner
-    shape = ir_fn_push(inner.function, ir_const_str(shape_text(inner.scope, t)))
+    read_shaped(inner, t, shape_text(inner.scope, t), node)
+
+define read_shaped(inner: ConvResult, t: text, shape_says: text, node: table) -> ConvResult:
+    shape = ir_fn_push(inner.function, ir_const_str(shape_says))
     source = "define read(a: text, shape: text, _like: number) -> number:\n    choose __call(\"config_packed\", a, shape):\n        ok(p) then\n            _ = __call(\"config_open\", p, shape)\n            value = __take(\"{t}\")\n            if __call(\"config_done\") is 1: ok(value)\n            else: error(\"this was packed, and does not hold what it should\")\n        error(why) then error(why)\n"
     name = made_fn("read", ["text", "text", t], source, node)
     answer = made_of("Result", [t])
@@ -3559,7 +3782,7 @@ define otir_resolve(name: text) -> text:
 # not dispatched only over-rejects loudly, the reverse crashes silently.
 define is_builtin_name(n: text) -> truth:
     a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "__own_given" or n is "__move" or n is "__back" or n is "map_keys" or n is "map_values" or n is "map_remove"
-    b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "struct_field_int" or n is "struct_field_text" or n is "__interp_join" or n is "wrapped" or n is "shader_of"
+    b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "struct_field_int" or n is "struct_field_text" or n is "__interp_join" or n is "wrapped" or n is "shader_of" or n is "all_choices"
     c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "__par_range" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
     a or b or c
 
@@ -3878,6 +4101,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `shader_of` takes the name of a function with types of its own: `shader_of(paint)`")
         shade = ir_fn_push(fn_value, Inst{..ir_const_str("{otir_where(dfv_line(node), dfv_col(node))}|{named}"), value: 1})
         return ConvResult{function: shade.function, scope: scope, id: shade.id}
+    if callee is "all_choices":
+        return all_choices_to_ir(fn_value, scope, args, node)
     if callee is "__shown":
         shown = ast_expr_to_ir(fn_value, scope, args[0])
         if get_value_type(shown.function, shown.id) is "text":
@@ -3885,6 +4110,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         return ast_cast_to_text(shown, node)
     if callee is "__take" or callee is "__none" or callee is "__real" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
         return data_word_to_ir(fn_value, scope, callee, args, node)
+    if callee is "__seen" or callee is "__look" or callee is "__told" or callee is "__changed" or callee is "__read":
+        return inside_word_to_ir(fn_value, scope, callee, args, node)
     if callee is "__joined":
         pieces = ast_expr_to_ir(fn_value, scope, args[0])
         whole = ir_fn_push(pieces.function, ir_text_join(pieces.id))

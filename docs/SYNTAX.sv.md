@@ -355,6 +355,8 @@ define work() -> text:
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
   först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
   `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
+- `all_choices(Colour)` svarar med en lista av allt en egen enum kan vara, i ordning:
+  `loop c in all_choices(Colour):`. Håller någon av dem ett värde vägras det.
 - `slot_get("mus", d)` svarar med det som lagts i sloten, eller med `d` när den är tom.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.
@@ -411,6 +413,10 @@ choose config_from("lamp.config") as result Lamp:   # läses när programmet kö
 `embed "bark.jpg"` lägger filens innehåll i programmet, som en text. `embed beside "bark.jpg"` gör det inte:
 filen läggs i mappen `beside` bredvid det som byggs, och svaret är sökvägen dit. Programmet blir litet och startar
 fort, och hämtar filen med `want` i `assets` eller genom `stream` när den behövs. Det går lika till i ett program som i en sida.
+
+Orben `mirror` läser en typ åt andra hållet: `fields_of(monster)` ger namn, typ och värde för varje fält, och
+`change_at(edit game, "monsters[3].hp", "40")` ändrar ett av dem. Kompilatorn skriver vägen in i de typer som någon
+frågar om, och inget för de andra.
 
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker
 i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben ställer dem i en
