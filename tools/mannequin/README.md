@@ -24,3 +24,9 @@ MakeHuman's own LICENSE.md. No code of MakeHuman's is used, and nothing of anybo
 `clothes.py` takes somebody of ordinary build (`PEOPLE` in `make.py`), cuts a sweatshirt, a T-shirt or a jacket and trousers
 out of that body, draws them wide, and lets Blender's cloth fall on it. Then
 the seams are sewn, and all of it gets the weights of the skin that is nearest.
+
+## Orion
+
+`orion/make.sh <folder with MakeHuman's files>` makes `orion_body()`, in about 3 minutes: `body.py` the smooth shape, `cage.py` the
+mesh of only quads that bends, with five rings at each elbow and knee, `paint.py` the lines and joints, baked into a picture,
+`bones.py` which bone holds what, and `engine.py` the two files. It also needs `scikit-image` and `pillow`.
