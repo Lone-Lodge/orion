@@ -3,7 +3,7 @@
 const { says, inPage } = require('./in_page.js');
 
 inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
-  says('there is something to see before the program', await page.evaluate(() => !!document.querySelector('.orion_loading circle') || !!globalThis.game));
+  says('there is something to see before the program', await page.evaluate(() => !!document.querySelector('.orion_loading .orion_star') || !!globalThis.game));
   const seen = await page.evaluate(() => new Promise((done) => {
     const canvas = document.querySelector('canvas'), all = [], from = performance.now();
     // Until well after the game is in sight, or for a minute.
