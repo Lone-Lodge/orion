@@ -40,6 +40,8 @@ thing hill:
 
 - **Nobody falls through.** Who stands where the land rises goes up with it. The ground to stand on is nine squares of 24 metres that go along
   with somebody and are written over, so a long walk takes no more memory than a short one.
+- **Steep ground is rock.** From some 30 degrees it sticks out of the slope by itself, as [`thrive`](../thrive) has it, and more of it the steeper it is
+  pulled. It is there to stand on, and gone when the slope is made gentle or built on.
 - **What is built moves when the ground under it is seen to**, a few pictures after the hand. What leaves the ground as it is, as a window, is seen at once.
 - **Only what is near a change is made again**, both of the land and of what stands on it.
 
