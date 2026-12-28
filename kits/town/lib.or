@@ -118,7 +118,7 @@ public define town_riders(lines: list of Line, id: number, ground: function(Vec3
     out
 
 # What of a house a hand can pull, for `handwork`: "roof" is how steep it is, and flat when it is pulled all the way
-# down, "hip" how far the ridge is drawn in from the ends, and "jut" how far the upper storeys stand out over the
+# down, "sag" how much it curves in, "hip" how far the ridge is drawn in from the ends, and "jut" how far the upper storeys stand out over the
 # lowest. One that another stands on has no roof to pull. What a hand has put in a wall is pulled by its upper corner, higher and wider, and so is the
 # height of the door that comes by itself.
 # no example: takes a page to call - proven by test_a_roof_is_pulled
@@ -135,6 +135,8 @@ public define town_handles(lines: list of Line, id: number, ground: function(Vec
         half = w.size.x * 0.5
         if length(town_riders(all, id, ground)) is 0:
             out = append(out, handle_on("roof", on(vec3((half - hip) * 0.5, top, 0)), vec3(0, 1, 0), steepness(line), 1 / w.size.z, 0, 2))
+            sag = sag_of(line)
+            if rise > 0: out = append(out, handle_on("sag", on(vec3((half - hip) * 0.5, w.size.y * 0.5 + rise * roof_at(sag, 0.5) + 0.4, w.size.z * 0.25)), vec3(0, -1, 0), sag, 4 / rise, 0, sag_most))
             if rise > 0: out = append(out, handle_on("hip", on(vec3(hip - half, top, 0)), turn(w.turned, vec3(1, 0, 0)), hip, 1, 0, half))
         if storeys(line) > 1: out = append(out, handle_on("jut", on(vec3(0, w.size.y * 0.25, w.size.z * 0.5 + 0.5)), turn(w.turned, vec3(0, 0, 1)), jut_of(line), 1, 0, 1.2))
         out = out + opening_handles(plot_of(site_of(all, n, ground), false))
@@ -186,6 +188,40 @@ public define town_smoke(built: list of Built) -> list of Vec3:
 define steepness(line: Line) -> f32:
     steep = shape_of(line, "roof", 0.6)
     if steep < 0.12 then 0 else steep
+
+# How much a roof curves in between its ridge and its walls, so that it is steep at the top and goes out flat at the
+# eaves. A little is not at all.
+sag_most = 0.7
+
+define sag_of(line: Line) -> f32:
+    sag = shape_of(line, "sag", 0)
+    if sag < 0.1 then 0 else min(sag, sag_most)
+
+# How high a roof is over the walls, 1 at the ridge, `out` from the ridge, where 1 is over the wall.
+define roof_at(sag: f32, out: f32) -> f32: (1 - out) * (1 - sag * out)
+
+# How far out from the ridge it is that high.
+define roof_out(sag: f32, high: f32) -> f32:
+    if sag is 0 then 1 - high else (1 + sag - sqrt((1 + sag) * (1 + sag) - 4 * sag * (1 - high))) / (2 * sag)
+
+# Where a roof that goes `most` out is parted into straight pieces: one, or as many as a curve takes.
+define pieces_of_roof(sag: f32, most: f32) -> list of f32:
+    if sag is 0 then [0, most] else (loop i in 0 to 6: collect most * i / 6)
+
+# What is under a curved roof: a wedge for each straight piece of it, and all of them together have its form.
+define under_roof(p: Part, sag: f32, most: f32) -> list of Part:
+    if sag is 0: return [p]
+    cuts = pieces_of_roof(sag, most)
+    edit out: list of Part = []
+    loop i in 1 until length(cuts) where cuts[i - 1] < 1:
+        from = roof_at(sag, cuts[i - 1])
+        fall = (from - roof_at(sag, cuts[i])) / (cuts[i] - cuts[i - 1])
+        high = (from + fall * cuts[i - 1]) * p.size.y
+        wide = (cuts[i - 1] + from / fall) * p.size.z
+        # Each a hair thinner, or two sides in the same place would flicker.
+        thin = 0.006 * i
+        out = append(out, numbered(cut(p, p.kind, vec3(thin, 0, (p.size.z - wide) * 0.5), vec3(p.size.x - thin * 2, high, wide)), i))
+    out
 
 define storeys(line: Line) -> number: fitted(line.high, storey_high)
 
@@ -1156,21 +1192,23 @@ define wing_rule(plot: Plot, wing: Part) -> list of Part:
     sides = sides_of(w)
     # An end inside another wing has its roof go on into that one. The first end is where x begins.
     hip = hip_of(line, w)
+    sag = sag_of(line)
     hips = loop k in [3, 1]: collect if is_shut_in(plot, sides[k]) then 0 else hip
     # A wall under the roof in each end, and nothing between them. One in steps goes up past the roof, which ends there.
     steps = look_of(line, "gables", "plain") is "steps"
     loop i, far in [0.02, w.size.x - 0.27]:
         side = sides[if i is 0 then 3 else 1]
         if hips[i] is 0:
-            out = append(out, shown(cut(w, "gable", vec3(far, high, 0.02), vec3(0.25, rise, w.size.z - 0.04)), wedge, w.paint))
+            gable = cut(w, "gable", vec3(far, high, 0.02), vec3(0.25, rise, w.size.z - 0.04))
+            loop g in under_roof(gable, sag, 1): out = append(out, shown(g, wedge, w.paint))
             if steps: out = out + stepped_gable(w, rise, if i is 0 then 0 else w.size.x - 0.32)
             # A window under the ridge, where somebody can see it and there is room.
-            if rise > 1.9 and not is_shut_in(plot, side):
+            if rise > 1.9 and roof_out(sag, 1.5 / rise) * w.size.z > 1.2 and not is_shut_in(plot, side):
                 half = side.size.x * 0.5
                 out = append(out, cut(side, "window", vec3(half - 0.35, side.size.y + 0.5, 0.17), vec3(0.7, 0.95, 0.1)))
                 out = append(out, beam(cut(side, "post", vec3(half - 0.1, side.size.y + 1.5, 0), vec3(0.2, rise - 1.6, side.size.z + 0.05))))
     over: f32 = if steps then -0.1 else 0.35
-    out + roofed(w, rise, hips, [over, over], 0.5) + dormers_on(plot, wing, w, rise, hip)
+    out + roofed(w, rise, sag, hips, [over, over], 0.5) + dormers_on(plot, wing, w, rise, sag, hip)
 
 # A floor that goes out over the storey below, on braces.
 define under_jut(low: Part, up: Part, jut: f32) -> list of Part:
@@ -1187,13 +1225,12 @@ define under_jut(low: Part, up: Part, jut: f32) -> list of Part:
     out
 
 # The roof over a box with its ridge along x. `hips` are how far the ridge is drawn in from the wall at each end, 0
-# for a gable, and `overs` how far it goes out past that. Its eaves are at most `out_by` out from the wall.
-define roofed(w: Part, rise: f32, hips: list of f32, overs: list of f32, out_by: f32) -> list of Part:
+# for a gable, `sag` how much it curves in, and `overs` how far it goes out past that. Its eaves are at most `out_by` out from the wall.
+define roofed(w: Part, rise: f32, sag: f32, hips: list of f32, overs: list of f32, out_by: f32) -> list of Part:
     half = w.size.z * 0.5
     # A steep one goes less far out, or it would hang down over the windows.
     past = min(out_by, 0.6 * half / rise)
-    run = half + past
-    fall = run * rise / half
+    most = (half + past) / half
     long = w.size.x
     # From the wall out to the eaves at each end, and in to where the ridge ends.
     eaves = loop i, hip in hips: collect if hip > 0 then past * hip / half else overs[i]
@@ -1201,27 +1238,38 @@ define roofed(w: Part, rise: f32, hips: list of f32, overs: list of f32, out_by:
     top = add(w.at, turn(w.turned, vec3(0, w.size.y * 0.5 + rise + 0.05, 0)))
     edit out: list of Part = []
     if long - inside[0] - inside[1] > 0.1: out = append(out, cut(w, "ridge", vec3(inside[0], w.size.y + rise + 0.02, half - 0.13), vec3(long - inside[0] - inside[1], 0.16, 0.26)))
-    loop k in 0 until 2:
-        way = quat_times(w.turned, part_turn(vec3(0, 1, 0), k / 2))
-        off = (eaves[1] - eaves[0]) * 0.5 * (if k is 0 then 1 else -1)
-        middle = add(top, turn(way, vec3(off, 0 - fall * 0.5, run * 0.5)))
-        slope = numbered(Part{..w, kind: "slope", at: middle, turned: quat_times(way, part_turn(vec3(1, 0, 0), atan2(rise, half) / 6.2832)), size: vec3(long + eaves[0] + eaves[1], 0.08, sqrt(run * run + fall * fall))}, k)
-        if hips[0] is 0 and hips[1] is 0: out = append(out, slope)
-        else: out = out + narrowed(slope, inside[k] + eaves[k], inside[1 - k] + eaves[1 - k])
-    loop i, hip in hips where hip > 0:
-        # The end leans in as well, and tiles lie along the edges where it meets the sides.
-        ahead: f32 = if i is 0 then -1 else 1
-        tip = add(top, turn(w.turned, vec3(ahead * (long * 0.5 - hip), 0, 0)))
-        way = quat_times(w.turned, part_turn(vec3(0, 1, 0), if i is 0 then 0.75 else 0.25))
-        deep = hip + eaves[i]
-        slope = Part{..w, kind: "slope", at: add(tip, turn(way, vec3(0, 0 - fall * 0.5, deep * 0.5))), turned: quat_times(way, part_turn(vec3(1, 0, 0), atan2(rise, hip) / 6.2832)), size: vec3(run * 2, 0.08, sqrt(deep * deep + fall * fall))}
-        out = out + narrowed(numbered(slope, 2 + i), run, run)
-        loop z in [-1, 1]:
-            down = vec3(ahead * deep, 0 - fall, z * run)
-            flat = sqrt(deep * deep + run * run)
-            edge = quat_times(quat_times(w.turned, facing(down)), part_turn(vec3(0, 0, 1), 0 - atan2(fall, flat) / 6.2832))
-            out = append(out, Part{..numbered(w, 12 + i * 2 + z), kind: "ridge", at: add(add(tip, turn(w.turned, scale(down, 0.5))), vec3(0, 0.04, 0)), turned: edge, size: vec3(magnitude(down), 0.15, 0.36)})
+    cuts = pieces_of_roof(sag, most)
+    loop j in 1 until length(cuts):
+        # From `near` to `far` out from the ridge, and so much down.
+        near = cuts[j - 1]
+        far = cuts[j]
+        from = rise * (roof_at(sag, near) - 1)
+        fall = rise * (roof_at(sag, near) - roof_at(sag, far))
+        # A slope that faces `way`, where the wall is `deep` out from the ridge. It is `wide` at the eaves and `a` and `b`
+        # less to the left and right at the ridge.
+        slope = (tip: Vec3, way: Quat, deep: f32, wide: f32, a: f32, b: f32, n: number) -> list of Part: slope_between(numbered(Part{..w, kind: "slope", at: add(tip, turn(way, vec3((a - b) * 0.5 * (1 - far / most), from - fall * 0.5, deep * (near + far) * 0.5))), turned: quat_times(way, part_turn(vec3(1, 0, 0), atan2(fall, deep * (far - near)) / 6.2832)), size: vec3(wide - (a + b) * (1 - far / most), 0.08, sqrt(deep * deep * (far - near) * (far - near) + fall * fall))}, n + j * 4 - 4), a * (far - near) / most, b * (far - near) / most)
+        loop k in 0 until 2:
+            way = quat_times(w.turned, part_turn(vec3(0, 1, 0), k / 2))
+            off = (eaves[1] - eaves[0]) * 0.5 * (if k is 0 then 1 else -1)
+            wide = long + eaves[0] + eaves[1]
+            is_hipped = hips[0] > 0 or hips[1] > 0
+            a = if is_hipped then inside[k] + eaves[k] else 0
+            b = if is_hipped then inside[1 - k] + eaves[1 - k] else 0
+            out = out + slope(add(top, turn(way, vec3(off, 0, 0))), way, half, wide, a, b, k)
+        loop i, hip in hips where hip > 0:
+            # The end leans in as well, and tiles lie along the edges where it meets the sides.
+            ahead: f32 = if i is 0 then -1 else 1
+            tip = add(top, turn(w.turned, vec3(ahead * (long * 0.5 - hip), 0, 0)))
+            way = quat_times(w.turned, part_turn(vec3(0, 1, 0), if i is 0 then 0.75 else 0.25))
+            out = out + slope(tip, way, hip, half * most * 2, half * most, half * most, 2 + i)
+            loop z in [-1, 1]:
+                down = vec3(ahead * hip * (far - near), 0 - fall, z * half * (far - near))
+                middle = vec3(ahead * hip * (far + near) * 0.5, from - fall * 0.5 + 0.04, z * half * (far + near) * 0.5)
+                edge = quat_times(quat_times(w.turned, facing(down)), part_turn(vec3(0, 0, 1), 0 - atan2(fall, sqrt(down.x * down.x + down.z * down.z)) / 6.2832))
+                out = append(out, Part{..numbered(w, 4 + j * 8 + i * 2 + z), kind: "ridge", at: add(tip, turn(w.turned, middle)), turned: edge, size: vec3(magnitude(down), 0.15, 0.36)})
     out
+
+define slope_between(p: Part, a: f32, b: f32) -> list of Part: if a is 0 and b is 0 then [p] else narrowed(p, a, b)
 
 # A slope that is less wide at its top: `a` less to the left there and `b` less to the right.
 define narrowed(p: Part, a: f32, b: f32) -> list of Part:
@@ -1244,7 +1292,7 @@ dormer_wide = 1.35
 
 # Those that a hand has put on the roof of this wing: a small house of its own out of the slope, as near to where it was
 # put as there is room.
-define dormers_on(plot: Plot, wing: Part, w: Part, rise: f32, hip: f32) -> list of Part:
+define dormers_on(plot: Plot, wing: Part, w: Part, rise: f32, sag: f32, hip: f32) -> list of Part:
     line = plot.site.line
     half = w.size.z * 0.5
     front = min(1.15, rise * 0.42)
@@ -1257,9 +1305,9 @@ define dormers_on(plot: Plot, wing: Part, w: Part, rise: f32, hip: f32) -> list 
         # A window put on the roof is one as well.
         if (f.kind is "dormer" or is_on_roof(line, plot.site.ground, place)) and is_wing_under(plot, wing, place):
             # As far out from the ridge that its own roof ends below it, and with its front inside the wall.
-            z = clamp(abs(off.z), half * (front + peak + 0.05) / rise, half - 0.15)
-            foot = rise * (1 - z / half)
-            back = half * (1 - (foot + front + peak) / rise)
+            z = clamp(abs(off.z), half * roof_out(sag, 1 - (front + peak + 0.05) / rise), half - 0.15)
+            foot = rise * roof_at(sag, z / half)
+            back = half * roof_out(sag, (foot + front + peak) / rise)
             free = w.size.x * 0.5 - dormer_wide * 0.5 - 0.3 - hip * (1 - z / half)
             if free > 0:
                 side: f32 = if off.z < 0 then -1 else 1
@@ -1299,7 +1347,7 @@ define dormer_parts(p: Part, peak: f32) -> list of Part:
         beam(cut(face, "beam", vec3(0, high - 0.12, 0.02), vec3(wide, 0.12, face.size.z + 0.02)))
     ]
     loop far in [0 as f32, wide - 0.14]: out = append(out, beam(cut(face, "post", vec3(far, 0, 0.02), vec3(0.14, high, face.size.z + 0.02))))
-    out + roofed(p, peak, [0, 0], [0, 0.25], 0.2)
+    out + roofed(p, peak, 0, [0, 0], [0, 0.25], 0.2)
 
 define stepped_gable(w: Part, rise: f32, far: f32) -> list of Part:
     edit out: list of Part = []
@@ -1703,11 +1751,13 @@ define plain_wing(plot: Plot, wing: Part) -> list of Part:
     rise = w.size.z * steepness(line)
     paint = tint(tile, wing, 0.12)
     hip = hip_of(line, w)
-    if hip is 0: return append(out, shown(cut(w, "tile", vec3(-0.35, w.size.y - 0.35, -0.35), vec3(w.size.x + 0.7, rise + 0.45, w.size.z + 0.7)), wedge, paint))
+    sag = sag_of(line)
+    if hip is 0: return out + (loop p in under_roof(cut(w, "tile", vec3(-0.35, w.size.y - 0.35, -0.35), vec3(w.size.x + 0.7, rise + 0.45, w.size.z + 0.7)), sag, 1): collect shown(p, wedge, paint))
     # Drawn in from the ends as well: in a few layers, which is enough from so far away.
     loop k in 0 until 5:
         up = (k + 0.5) / 5
-        size = vec3(w.size.x + 0.7 - (hip * 2 + 0.7) * up, rise / 5, (w.size.z + 0.7) * (1 - up))
+        far = roof_out(sag, up)
+        size = vec3(w.size.x + 0.7 - (hip * 2 + 0.7) * (1 - far), rise / 5, (w.size.z + 0.7) * far)
         out = append(out, shown(cut(w, "tile", vec3((w.size.x - size.x) * 0.5, w.size.y + rise * k / 5, (w.size.z - size.z) * 0.5), size), block, paint))
     out
 
@@ -2040,7 +2090,7 @@ define highest(b: Built, kind: text) -> f32:
 define test_a_roof_is_pulled():
     line = two_storeys()
     names = loop h in town_handles([line], 1, flat_ground): collect h.name
-    require names is ["roof", "hip", "jut", "door"]
+    require names is ["roof", "sag", "hip", "jut", "door"]
     flat = shaped(line, "roof", 0)
     require highest(roof_of(shaped(line, "roof", 1.2))[0], "ridge tile") - highest(roof_of(line)[0], "ridge tile") > 2.9
     # Flat it is a terrace, and one can pull it up again.
@@ -2049,6 +2099,28 @@ define test_a_roof_is_pulled():
     # What another stands on has no roof.
     above = draw_town(2, "house", [vec3(-2, 0, 0), vec3(2, 0, 0)])
     require (loop h in town_handles([line, above], 1, flat_ground): collect h.name) is ["jut", "door"]
+
+define test_a_roof_curves_in():
+    loop sag in [0 as f32, 0.3, 0.7]:
+        loop out in [0 as f32, 0.2, 0.6, 1]: require abs(roof_out(sag, roof_at(sag, out)) - out) < 0.001
+    line = two_storeys()
+    straight = roof_of(line)
+    curved = roof_of(shaped(line, "sag", 0.7))
+    # As high at the ridge, lower between it and the wall, with walls under it that do not come through.
+    require abs(highest(curved[0], "ridge tile") - highest(straight[0], "ridge tile")) < 0.01
+    under = (b: Built, z: f32) -> f32: roof_over(b, z)
+    require under(straight[0], 1.5) - under(curved[0], 1.5) > 0.4
+    loop hip in [0 as f32, 2.5]:
+        built = roof_of(shaped(shaped(line, "sag", 0.7), "hip", hip))
+        loop p in built[0].all.parts where p.kind is "tile" and abs(p.at.z) < 2.9:
+            require p.at.y < 5.6 + 3.2 * roof_at(0.7, abs(p.at.z) / 3) + 0.35
+    require (pulled(line, "sag", vec3(0, -0.4, 0), flat_ground).shape is line.shape) is false
+
+# The highest tile that far from the ridge.
+define roof_over(b: Built, z: f32) -> f32:
+    edit out: f32 = 0
+    loop p in b.all.parts where p.kind is "tile" and abs(abs(p.at.z) - z) < 0.3: out = max(out, p.at.y)
+    out
 
 define test_a_hipped_roof_has_no_gables():
     line = two_storeys()
