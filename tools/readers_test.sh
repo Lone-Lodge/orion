@@ -28,5 +28,5 @@ one() {
     echo "  FAIL $1 took more than two minutes"; exit 1
 }
 export -f one
-printf '%s\n' ${*:-talk quests goods minds rules props brains config film tune bones model png jpg wav ogg letter saved json squeezed pattern} | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'one {}' || exit 1
+printf '%s\n' ${*:-talk quests goods minds rules props brains config film tune bones model png jpg wav ogg letter saved json squeezed pattern zip asked} | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'one {}' || exit 1
 echo "readers: ok"
