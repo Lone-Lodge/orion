@@ -147,29 +147,28 @@ public define start_game given game, parts, art, wish (e: Engine<game, parts, ar
 
 # What a step of a game is told: what somebody wants, what was begun since the step before, and how long the step is in seconds.
 # `news` is what was told in the step before this one, and `tells` what is told now.
-public type Now given news: hands: Steer, began: list of text, seconds: f32, screen: Screen, news: list of news, tells: list of news
+public type Now given news: hands: Steer, began: list of text, seconds: f32, screen: Screen, news: list of news, tells: list of news, clock: f32
 
 # Where one is going: the scene, what comes along and the thing it is put at.
 type Going: scene: text, with: list of text, at: text
 nowhere = Going{scene: "", with: [], at: ""}
 
 # A game and the things of its scene, side by side.
-public type Playing given game, own, news: game: game, things: Things<own>, scene: text, left: table of Things<own>, news: list of news
-
-type NoWish: nothing
+public type Playing given game, own, news: game: game, things: Things<own>, scene: text, left: table of Things<own>, news: list of news, clock: f32
 
 # Runs a game that is its scene and one step. The engine stands the scene, looks from the thing that has `looks_at` and draws it all.
 # no example: opens a window - proven by templates/empty
-public define play_scene given game, own, news (title: text, name: text, settings: Settings, scenes: table of Scene<Has<own> >, first: text, fresh: function() -> game, step: function(Playing<game, own, news>, Now<news>) -> Playing<game, own, news>):
+public define play_scene given game, own, news (title: text, name: text, settings: Settings, scenes: table of Scene<Has<own> >, first: text, fresh: function() -> game, step: function(Playing<game, own, news>, Now<news>) -> Playing<game, own, news>, over: function(game, Things<own>) -> list of Part<news>, steps_a_second: number = 60):
+    steps_are(steps_a_second)
     start_game(Engine{
         title: title, settings: settings, scene: scenes[first], file: "scenes/{first}.scene", actions: [], keeps: "", theme: night(), says: english(),
         fresh: () -> Playing<game, own, news>: new_playing(fresh(), first),
         stand: stood_in,
         prepare: (_s: Screen) -> Shown: new_shown(),
-        systems: [System{..system("game", (p: Playing<game, own, news>, t: Turn<NoWish>) -> Playing<game, own, news>: over_step(step(p, Now{hands: t.hands, began: t.began, seconds: t.step, screen: t.screen, news: p.news, tells: []}), t.step, scenes)), draw: draw_playing}]}, preferences: name)
+        systems: [System{..system("game", (p: Playing<game, own, news>, t: Turn<news>) -> Playing<game, own, news>: over_step(step(p, Now{hands: t.hands, began: t.began, seconds: t.step, screen: t.screen, news: p.news + (loop d in t.did: collect d.what), tells: [], clock: p.clock}), t.step, scenes)), over: (p: Playing<game, own, news>, _s: Screen, _t: Steering) -> list of Part<news>: over(p.game, p.things), draw: draw_playing}]}, preferences: name)
 
 # no example: says its type where it is made - proven by templates/empty
-public define new_playing given game, own, news (g: game, first: text) -> Playing<game, own, news>: Playing{game: g, things: new_things(), scene: first, left: {}, news: []}
+public define new_playing given game, own, news (g: game, first: text) -> Playing<game, own, news>: Playing{game: g, things: new_things(), scene: first, left: {}, news: [], clock: 0}
 
 # Moves a thing, and all that stands under it goes along.
 # no example: changes what it is given - proven by templates/empty
@@ -203,12 +202,39 @@ public define is_near given own (t: Things<own>, one: text, other: text, within:
 # no example: needs a placed scene - proven by templates/empty
 public define own_things given own (t: Things<own>) -> table of own:
     edit out: table of own = {}
-    loop id in things_where(t, (it: Has<own>) -> truth: it.own is not none):
-        choose has_now(t, id).own:
+    loop id in with_own(t):
+        choose own_of(t, id):
             some(mine) then:
                 out[path_in(t, id)] = mine
             none then _ = 0
     out
+
+# Gives a thing something else of the game's own.
+# no example: changes what it is given - proven by templates/empty
+public define change_own given own (edit t: Things<own>, path: text, it: own):
+    choose thing_named(t, path):
+        some(id) then put_own(edit t, id, it)
+        none then _ = 0
+
+# Which thing a system is at now.
+public type Me: id: Id, name: text
+
+# Those that have something of the game's own, and what each has. For systems that are written for one thing.
+# no example: needs a placed scene - proven by templates/empty
+public define with_own given own (t: Things<own>) -> list of Id: ids_where(t.mine, t.who, (_it: own) -> truth: true)
+
+# no example: needs a placed scene - proven by templates/empty
+public define own_of given own (t: Things<own>, id: Id) -> maybe own: maybe_part(t.mine, t.who, id)
+
+# no example: needs a placed scene - proven by templates/empty
+public define has_at given own (t: Things<own>, id: Id) -> Vec3: if has_part(t.moved, t.who, id) then t.moved.items[id.slot].at else said(part_or(t.has, t.who, id, nothing_had()).at, vec3(0, 0, 0))
+
+# no example: changes what it is given - proven by templates/empty
+public define put_own given own (edit t: Things<own>, id: Id, it: own):
+    if exists(t.who, id): put(edit t.mine, t.who, id, it)
+
+# no example: needs a placed scene - proven by templates/empty
+public define me_of given own (t: Things<own>, id: Id) -> Me: Me{id: id, name: path_in(t, id)}
 
 # Goes to another scene when this step is over. The one that is left is as it was left when one comes back.
 # no example: changes what it is given - proven by templates/empty
@@ -223,12 +249,21 @@ public define tell_all given news (edit now: Now<news>, it: news): now.tells = a
 public define make_one given own (edit t: Things<own>, like: text, at: text) -> text:
     t.made += 1
     name = "{like} {t.made}"
-    put_there(edit t, picked(t, like), like, name, at)
+    put_there(edit t, picked(t, if thing_named(t, "template_{like}") is none then like else "template_{like}"), if thing_named(t, "template_{like}") is none then like else "template_{like}", name, at)
     name
+
+# Whether it is time again for what is done once in so many `seconds`.
+# no example: needs a step of a game - proven by templates/empty
+public define every given news (now: Now<news>, seconds: f32) -> truth: floor((now.clock + now.seconds) / seconds + 0.001) > floor(now.clock / seconds + 0.001)
+
+# What a thing had when the step before was over.
+# no example: needs a placed scene - proven by templates/empty
+public define own_before given own (t: Things<own>, id: Id) -> maybe own: maybe_part(t.before, t.who, id)
 
 # What has `lasts` in the scene goes away when its seconds are over. The engine does it after each step.
 # no example: changes what it is given - proven by templates/empty
 public define time_goes given own (edit t: Things<own>, seconds: f32):
+    t.before = t.mine
     loop id in count_down(edit t.left_of, t.who, seconds): remove_thing(edit t, id)
 
 # Makes something large on another core while the game goes on: `none` until it is there, and then there every time.
@@ -273,6 +308,7 @@ define put_there given own (edit t: Things<own>, all: list of Picked<own>, was: 
 define over_step given game, own, news (before: Playing<game, own, news>, seconds: f32, scenes: table of Scene<Has<own> >) -> Playing<game, own, news>:
     edit p = before
     time_goes(edit p.things, seconds)
+    p.clock += seconds
     entered(p, scenes)
 
 # The scene that was asked for stands there, and the one before is put away.
@@ -1218,7 +1254,7 @@ public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
 # taken back in time. `said` is what the scene gave those that the game has changed, `moved` where `move_thing` has put
 # those it was asked to, `stamps` is another number for each as soon as something is seen
 # of it that was not, and `changed` one for them all. `clock` is how long `things_go` has let them go, in seconds. `base` is what one stands on that has left the thing it was under.
-public type Things given own: who: World, has: Column<Has<own> >, said: Column<Has<own> >, paths: Column<text>, named: table of Id, loose: Column<truth>, moved: Column<Moved>, base: Column<Where>, stamps: Column<Mark>, changed: u32, clock: f32, land: Land<own>, enters: Going, left_of: Column<f32>, made: number
+public type Things given own: who: World, has: Column<Has<own> >, said: Column<Has<own> >, paths: Column<text>, named: table of Id, loose: Column<truth>, moved: Column<Moved>, base: Column<Where>, stamps: Column<Mark>, changed: u32, clock: f32, land: Land<own>, enters: Going, left_of: Column<f32>, made: number, mine: Column<own>, before: Column<own>
 
 # `of` is another number each time it looks different, and `spot_no` each time it is somewhere else.
 type Mark: of: u32, spot_no: u32
@@ -1228,7 +1264,7 @@ public type Where: at: Vec3, turned: Quat, size: Vec3
 
 # no example: says its type where it is made - proven by test_a_thing_stands_on_the_one_above_it
 public define new_things given own () -> Things<own>:
-    Things{who: new_world(), has: new_column(), said: new_column(), paths: new_column(), named: {}, loose: new_column(), moved: new_column(), base: new_column(), stamps: new_column(), changed: 0, clock: 0, land: Land{cut: "", fresh: false, waits: false, eye: vec3(0, 0, 0), near: {}, kept: {}, gone: {}, away: {}, of: new_column()}, enters: nowhere, left_of: new_column(), made: 0}
+    Things{who: new_world(), has: new_column(), said: new_column(), paths: new_column(), named: {}, loose: new_column(), moved: new_column(), base: new_column(), stamps: new_column(), changed: 0, clock: 0, land: Land{cut: "", fresh: false, waits: false, eye: vec3(0, 0, 0), near: {}, kept: {}, gone: {}, away: {}, of: new_column()}, enters: nowhere, left_of: new_column(), made: 0, mine: new_column(), before: new_column()}
 
 # Puts a scene there, or changes the one that stands there into it. A thing with the same path is the same one, and what the
 # game has done to things that are the same in both stays as it is.
@@ -1303,6 +1339,10 @@ define bring given own (edit t: Things<own>, it: LandThing<own>, base: maybe Whe
     put(edit t.paths, t.who, id, it.path)
     put(edit t.land.of, t.who, id, LandOf{reach: it.reach, under: it.under, made: it.said is none})
     put(edit t.has, t.who, id, it.now)
+    choose it.now.own:
+        some(own) then:
+            if not is_hidden(t, id): put(edit t.mine, t.who, id, own)
+        none then _ = 0
     # What is hidden is there to be made more of, and its time does not go.
     choose it.now.lasts:
         some(seconds) then:
