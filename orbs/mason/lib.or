@@ -23,7 +23,7 @@ use log (log_warn)
 use math
 use miniature (Miniature, Miniatures, can_draw_miniatures, miniature, new_miniatures, pen_miniature)
 use render (Copies, Copy, Material, Model, copies, model)
-use rules (Beside, Built, Fitting, Line, Pen, PenWay, Rule, Site, corners_of, drawn, form_mesh, look_of, pen, rebuild)
+use rules (Beside, Built, Fitting, Line, Pen, PenWay, Rule, Site, corners_of, drawn, form_mesh, look_of, pen, rebuild, rebuild_held, rebuild_some)
 use scaffold (Scaffold, build_up, follow_scaffold, going, is_at_rest, new_scaffold, resting)
 use scene
 use shape (Mesh)
@@ -223,10 +223,10 @@ type BuiltBox: low: Vec3, top: Vec3
 
 # What the scene has, what a hand is making of it just now, and what was built. A thing keeps its number for as long as the game runs.
 # `held_for` is how many pictures more the hand's is what is seen, for one who has let go tells nobody.
-type MasonNow: laid: list of MasonLaid, numbers: table of number, next: number, lines: list of Line, held: list of Line, held_for: number, built: list of Built, made_of: list of Line, stamp: number, boxes: table of BuiltBox
+type MasonNow: laid: list of MasonLaid, numbers: table of number, next: number, lines: list of Line, held: list of Line, held_for: number, built: list of Built, made_of: list of Line, stamp: number, owes: truth, boxes: table of BuiltBox
 
 define mason_now() -> MasonNow:
-    if not slot_has("mason:now"): return MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, boxes: {}}
+    if not slot_has("mason:now"): return MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, owes: false, boxes: {}}
     now: MasonNow = slot_get("mason:now")
     now
 
@@ -313,11 +313,13 @@ define mason_built() -> number:
     if now.held_for > 0:
         now.held_for -= 1
         slot_set("mason:now", now)
-    if lines is now.made_of and now.stamp > 0: return now.stamp
+    if lines is now.made_of and now.stamp > 0 and not now.owes: return now.stamp
+    is_pulled = now.owes or now.held_for > 0 and length(now.built) > 0
     kit = masonry_for(lines)
     ground = kit.ground
     rules_for = kit.rules
-    _ = rebuild(edit now.built, kit.stands(lines), ground, rules_for)
+    now.owes = is_pulled and rebuild_held(edit now.built, kit.stands(lines), ground, rules_for, 1, now.stamp) > 0
+    if not is_pulled: _ = rebuild(edit now.built, kit.stands(lines), ground, rules_for)
     now.made_of = lines
     now.stamp += 1
     now.boxes = {}
@@ -488,8 +490,9 @@ public define new_mason_stands() -> MasonStands:
     MasonStands{built: [], numbers: {}}
 
 # Builds what is new or changed, also what only has something new beside it, and answers with the paths of those and of what is gone.
+# With `at_most` it builds no more than so many: call it again until it has nothing to tell, so that no step of a game waits for all.
 # no example: changes what it is given - proven by test_only_what_is_another_is_told
-public define stand_masonry(edit s: MasonStands, told: list of MasonLaid) -> list of text:
+public define stand_masonry(edit s: MasonStands, told: list of MasonLaid, at_most: number = 0) -> list of text:
     if not has_masonry(): return []
     plain = plain_kit()
     laid = in_file_order(told)
@@ -512,7 +515,7 @@ public define stand_masonry(edit s: MasonStands, told: list of MasonLaid) -> lis
     before = s.built
     ground = kit.ground
     rules_for = kit.rules
-    _ = rebuild(edit s.built, kit.stands(lines), ground, rules_for)
+    _ = rebuild_some(edit s.built, kit.stands(lines), ground, rules_for, if at_most > 0 then at_most else 2 * length(lines))
     loop b in s.built:
         if not any(before, (o: Built) -> truth: o.line is b.line and o.near is b.near): out = append(out, paths[place_with(lines, b.line.id)])
     out
@@ -861,7 +864,7 @@ define mason_test_met(edit w: Worked<MasonTestGame, MasonTestHas>):
 define mason_test_begun() -> Worked<MasonTestGame, MasonTestHas>:
     build_with(mason_test_kit())
     slot_set("mason:seen", seen_as([]))
-    slot_set("mason:now", MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, boxes: {}})
+    slot_set("mason:now", MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, owes: false, boxes: {}})
     slot_set("mason:hand", MasonHand{hand: new_hand(work_with([]), around_now(mason_test_kit())), chosen: "", part_seen: "", belt: none, before: [], before_of: []})
     edit live: Bridge<MasonTestGame, MasonTestHas> = open_bridge("", 0)
     if live.is_on: give_text(edit live, "thing sun:\n    at = (0, 9, 0)\n")
@@ -1061,6 +1064,11 @@ define test_only_what_is_another_is_told():
     require length(stand_masonry(edit s, [laid("a", 0), laid("b", 100)])) is 0
     # Far from the other it says nothing of that.
     require stand_masonry(edit s, [laid("a", 0), laid("b", 140)]) is ["b"]
+    # A little at a time, and in the end nothing is left to tell.
+    edit few = new_mason_stands()
+    pair = [laid("a", 0), laid("b", 100)]
+    require length(stand_masonry(edit few, pair, 1)) is 2 and length(masonry_parts(few, "a")) is 1 and length(masonry_parts(few, "b")) is 0
+    require stand_masonry(edit few, pair, 1) is ["b"] and length(masonry_parts(few, "b")) is 1 and length(stand_masonry(edit few, pair, 1)) is 0
     require stand_masonry(edit s, [laid("b", 140)]) is ["a"] and length(masonry_parts(s, "a")) is 0
 
 define test_what_is_built_is_heard():
