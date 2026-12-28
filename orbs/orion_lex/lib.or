@@ -125,6 +125,14 @@ define slx_scan_based(bytes: [number], start: number, byte_count: number, line: 
     # see the VALUE, so no base survives past here.
     {"token": slx_make_token("int", "{value}", line, col), "next": cursor}
 
+define slx_without_gaps(digits: text) -> text:
+    if not contains(digits, "_"):
+        return digits
+    edit out = bytes_zeros(0)
+    loop i in 0 until bytes_count(digits):
+        if byte_at(digits, i) is not 95: out = append(out, byte_at(digits, i))
+    text_of(out)
+
 define slx_scan_number(bytes: [number], start: number, byte_count: number, line: number, col: number) -> table:
     based = slx_scan_based(bytes, start, byte_count, line, col)
     if get_int(based, "next") > start:
@@ -135,7 +143,8 @@ define slx_scan_number(bytes: [number], start: number, byte_count: number, line:
         if cursor >= byte_count:
             break
         current = byte_at(bytes, cursor)
-        if slx_is_digit(current):
+        # `1_000_000`: a `_` between two digits is there for the eye.
+        if slx_is_digit(current) or (current is 95 and cursor + 1 < byte_count and slx_is_digit(byte_at(bytes, cursor + 1))):
             cursor += 1
         else:
             # A single `.` followed by a digit is a decimal point - anything
@@ -167,7 +176,7 @@ define slx_scan_number(bytes: [number], start: number, byte_count: number, line:
                         cursor += 1
                     else:
                         break
-    text_value = text_of(bytes_part(bytes, start, cursor))
+    text_value = slx_without_gaps(text_of(bytes_part(bytes, start, cursor)))
     kind = if saw_dot or saw_exp then "float" else "int"
     if kind is "float":
         slot_set("lex:reals", 1)
@@ -252,10 +261,87 @@ define slx_plain_end(bytes: [number], start: number, byte_count: number) -> numb
             depth = depth - 1
     0 - 1
 
+# The bytes of `\u\{1F600\}`, whose `\` stands at `at`, and where it ends: 0 when it is no character.
+define slx_scan_unicode(bytes: [number], at: number, byte_count: number) -> table:
+    edit cursor = at + 3
+    edit code = 0
+    edit digits = 0
+    loop:
+        if cursor >= byte_count or digits > 6: break
+        d = slx_hex_digit(byte_at(bytes, cursor))
+        if d < 0: break
+        code = code * 16 + d
+        digits += 1
+        cursor += 1
+    is_whole = digits > 0 and cursor < byte_count and byte_at(bytes, cursor) is 125
+    if not is_whole or code > 1114111 or (code >= 55296 and code < 57344):
+        return {"bytes": bytes_zeros(0), "next": 0}
+    edit out = bytes_zeros(0)
+    if code < 128:
+        out = append(out, code)
+    else if code < 2048:
+        out = append(append(out, 192 | code >> 6), 128 | code & 63)
+    else if code < 65536:
+        out = append(append(append(out, 224 | code >> 12), 128 | code >> 6 & 63), 128 | code & 63)
+    else:
+        out = append(append(out, 240 | code >> 18), 128 | code >> 12 & 63)
+        out = append(append(out, 128 | code >> 6 & 63), 128 | code & 63)
+    {"bytes": out, "next": cursor + 1}
+
+define slx_is_triple(bytes: [number], at: number, byte_count: number) -> truth:
+    at + 2 < byte_count and byte_at(bytes, at) is 34 and byte_at(bytes, at + 1) is 34 and byte_at(bytes, at + 2) is 34
+
+# One past the spaces at `at`.
+define slx_past_spaces(bytes: [number], at: number, byte_count: number) -> number:
+    edit cursor = at
+    loop:
+        if cursor >= byte_count or not slx_is_space(byte_at(bytes, cursor)): break
+        cursor += 1
+    cursor
+
+# A text over several lines. It begins on the line after its `"""` and ends before the line
+# of the closing one, and what that line is indented by is taken from every other.
+define slx_scan_block(bytes: [number], start: number, byte_count: number, line: number, col: number) -> table:
+    first_end = slx_past_spaces(bytes, start + 3, byte_count)
+    if first_end >= byte_count or byte_at(bytes, first_end) is not 10:
+        return {"token": slx_make_token("error", "a text in `\"\"\"` begins on the next line; on one line write it in `\"`", line, col), "next": slx_skip_comment(bytes, start, byte_count)}
+    edit line_starts = bytes_zeros(0)
+    edit at = first_end + 1
+    edit close_at = 0 - 1
+    loop:
+        if at >= byte_count: break
+        word_at = slx_past_spaces(bytes, at, byte_count)
+        if slx_is_triple(bytes, word_at, byte_count):
+            close_at = word_at
+            break
+        line_starts = append(line_starts, at)
+        at = slx_skip_comment(bytes, at, byte_count) + 1
+    if close_at < 0:
+        return {"token": slx_make_token("error", "the text that starts here is never closed with `\"\"\"` on a line of its own", line, col), "next": byte_count}
+    indent = close_at - at
+    edit inner = bytes_zeros(0)
+    loop i, from in line_starts:
+        if i > 0: inner = append(inner, 10)
+        edit line_end = slx_skip_comment(bytes, from, byte_count)
+        if line_end > from and byte_at(bytes, line_end - 1) is 13: line_end -= 1
+        if slx_past_spaces(bytes, from, line_end) < line_end:
+            loop k in 0 until indent:
+                if byte_at(bytes, from + k) is not byte_at(bytes, at + k):
+                    return {"token": slx_make_token("error", "this line stands further out than the `\"\"\"` that closes its text", line + i + 1, 0), "next": close_at + 3}
+            loop k in from + indent until line_end: inner = append(inner, byte_at(bytes, k))
+    scanned = slx_scan_string_in(inner, 0, length(inner), line, col, true)
+    {"token": get(scanned, "token"), "next": close_at + 3}
+
 define slx_scan_string(bytes: [number], start: number, byte_count: number, line: number, col: number) -> table:
-    edit cursor = start + 1
+    if slx_is_triple(bytes, start, byte_count):
+        return slx_scan_block(bytes, start, byte_count, line, col)
+    slx_scan_string_in(bytes, start + 1, byte_count, line, col, false)
+
+# What stands from `from` to the closing `"`, or to the end in a text over several lines.
+define slx_scan_string_in(bytes: [number], from: number, byte_count: number, line: number, col: number, is_block: truth) -> table:
+    edit cursor = from
     edit buffer = bytes_zeros(0)
-    edit closed = false
+    edit closed = is_block
     # Depth of unescaped `{…}` interpolation braces. A `"` inside braces
     # belongs to an interpolated expression (e.g. a map key `m["k"]`), not
     # the string terminator - so it doesn't end the literal.
@@ -271,19 +357,26 @@ define slx_scan_string(bytes: [number], start: number, byte_count: number, line:
             buffer = append(append(buffer, 92), byte_at(bytes, cursor + 1))
             cursor += 2
             continue
-        is_close_quote = current is 34 and brace_depth is 0
+        is_close_quote = current is 34 and brace_depth is 0 and not is_block
         if is_close_quote:
             closed = true
             cursor += 1
             break
-        if current is 10:
+        if current is 10 and not is_block:
             # Unterminated - bail out of the loop, leave `closed = false`.
             break
         if current is 92 and cursor + 1 < byte_count:
             next_byte = byte_at(bytes, cursor + 1)
             resolved = slx_resolve_escape(next_byte)
             if next_byte is 92 and cursor + 2 < byte_count and byte_at(bytes, cursor + 2) is 123 and brace_depth is 0:
-                return {"token": slx_make_token("error", "`\\\\` right before a hole is not supported; join the texts with `+`", line, col), "next": slx_skip_comment(bytes, start, byte_count)}
+                return {"token": slx_make_token("error", "`\\\\` right before a hole is not supported; join the texts with `+`", line, col), "next": slx_skip_comment(bytes, from, byte_count)}
+            if next_byte is 117 and cursor + 2 < byte_count and byte_at(bytes, cursor + 2) is 123:
+                letter = slx_scan_unicode(bytes, cursor, byte_count)
+                if get_int(letter, "next") is 0:
+                    return {"token": slx_make_token("error", "`\\u\{...\}` holds the number of one character in hex, as in `\\u\{1F600\}`", line, col), "next": slx_skip_comment(bytes, from, byte_count)}
+                buffer = bytes_concat(buffer, get(letter, "bytes"))
+                cursor = get_int(letter, "next")
+                continue
             if resolved >= 0:
                 buffer = append(buffer, resolved)
                 cursor += 2
@@ -296,7 +389,7 @@ define slx_scan_string(bytes: [number], start: number, byte_count: number, line:
         else:
             # Track interpolation depth on unescaped braces (escaped `\{` is
             # handled above and never reaches here).
-            if current is 34: in_text = not in_text
+            if current is 34 and brace_depth > 0: in_text = not in_text
             if current is 123 and not in_text:
                 brace_depth = brace_depth + 1
             if current is 125 and brace_depth > 0 and not in_text:
@@ -507,13 +600,19 @@ public define self_lex_at(source: text, first_line: number) -> [table]:
             cursor += 1
         if is_comment:
             cursor = slx_skip_comment(bytes, cursor, byte_count)
-        plain_end = if is_string then slx_plain_end(bytes, cursor, byte_count) else 0 - 1
+        is_block = is_string and slx_is_triple(bytes, cursor, byte_count)
+        plain_end = if is_string and not is_block then slx_plain_end(bytes, cursor, byte_count) else 0 - 1
         if plain_end >= 0:
             tokens = append(tokens, set(slx_make_token("str", text_of(bytes_part(bytes, cursor + 1, plain_end)), line, col), "holes", 0))
             cursor = plain_end + 1
         if is_string and plain_end < 0:
             scanned = slx_scan_string(bytes, cursor, byte_count, line, col)
             tokens = append(tokens, get(scanned, "token"))
+            if is_block:
+                loop k in cursor until get_int(scanned, "next"):
+                    if slx_is_newline(byte_at(bytes, k)):
+                        line += 1
+                        line_start = k + 1
             cursor = get_int(scanned, "next")
         if is_char:
             scanned = slx_scan_char(bytes, cursor, byte_count, line, col)
