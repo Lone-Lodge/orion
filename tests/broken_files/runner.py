@@ -204,14 +204,16 @@ def text_model(kind, data):
                 return None
             if not -(2**63) <= fields["x"] < 2**63: return None
         else:
-            if set(fields) != {"id", "kind", "points", "high", "wide", "stiff"}: return None
-            if type(fields["id"]) is not int or type(fields["kind"]) is not str or type(fields["stiff"]) is not bool:
+            if set(fields) != {"id", "kind", "points", "high", "wide", "stiff", "lift", "seed", "style", "fittings"}: return None
+            if type(fields["id"]) is not int or type(fields["seed"]) is not int or type(fields["kind"]) is not str or type(fields["stiff"]) is not bool:
                 return None
             if type(fields["points"]) is not list or len(fields["points"]) < 2: return None
             if not all(type(p) is tuple and len(p) == 3 and all(type(v) in (int, float) and math.isfinite(v) for v in p)
                        for p in fields["points"]): return None
             if not all(type(fields[k]) in (int, float) and math.isfinite(fields[k]) and fields[k] > 0
                        for k in ("high", "wide")): return None
+            if type(fields["lift"]) not in (int, float) or not math.isfinite(fields["lift"]): return None
+            if type(fields["style"]) is not dict or fields["fittings"] != []: return None
         return fields
     except (ValueError, SyntaxError, UnicodeError, OverflowError, TypeError):
         return None
@@ -299,7 +301,7 @@ FIXTURES = {
     "assets": b'{"name":"Ada","day":7,"flags":[true,false]}',
     "config": b'x = 7\nlabel = "Ada"\n',
     "scene": b'thing a:\n    at = 7\n',
-    "rules": b'id = 7\nkind = "wall"\npoints = [(0, 0, 0), (1, 0, 0)]\nhigh = 3\nwide = 1\nstiff = false\n',
+    "rules": b'id = 7\nkind = "wall"\npoints = [(0, 0, 0), (1, 0, 0)]\nhigh = 3\nwide = 1\nstiff = false\nlift = 0\nseed = 7\nstyle = {}\nfittings = []\n',
 }
 
 if __name__ == "__main__":
