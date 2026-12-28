@@ -551,7 +551,7 @@ define web_ir(path: text, ll: text, folder: text) -> result truth:
     # A page has no environment to ask, so the asking is built in.
     if env("ORION_LEAKS") is not "":
         compile_args = append(compile_args, "--leaks")
-    if run_command(places.compiler, compile_args + only_used() + its_tools() + places.dirs) is not 0: return error("orbit: `{path}` does not compile for a web page")
+    if not compiled(places.compiler, compile_args + only_used() + its_tools() + places.dirs): return error("orbit: `{path}` does not compile for a web page")
     lay_beside(ll, folder)
     if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
     if list_contains(args_after(2), "--beside"): write_or_stop(ll, with_large_beside(read_file(ll), folder))
@@ -676,7 +676,9 @@ define web_link(ll: text, wasm: text, how_fast: text) -> result truth:
     # From the start of a line: a text that the program carries may have the name in it.
     if contains(read_file(ll), "\ndeclare void @orion_beside("): link_args = append(link_args, runtime + "/orion_beside.c")
     if is_timed(): link_args = link_args + [runtime + "/times.c", "-Wl,--export=orion_times_text", "-Wl,--export=orion_times_strip"]
-    said = capture_output_in(".", web_clang(), in_parts(web_clang(), if how_fast is "-O0" then in_a_hurry(link_args) else link_args))
+    args = in_parts(web_clang(), if how_fast is "-O0" then in_a_hurry(link_args) else link_args)
+    said = capture_output_in(".", web_clang(), args)
+    if how_fast is "-O0" and file_exists(wasm): note_base(web_clang(), args, ll, link_args)
     _ = remove_file("{ll}.quick.ll")
     if not file_exists(wasm):
         edit missing = []
@@ -820,10 +822,163 @@ define code_stamps(path: text) -> text:
         loop file in scan_tree(dir) where ends_with(file, ".or"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
     out
 
+# --- The compiler that stays ---
+# To compile a large game takes half a minute. So the compiler that did it does not end while
+# the game is worked on: it is asked by files what the program is now, and goes through only the
+# functions that were changed (`--stay`, orbs/orion_driver). Each has a room, `<folder>/1` and on,
+# and `<folder>/now` says which is the last one and what it was started with.
+
+define stay_folder(live: text) -> text: live + "_stay"
+
+define stay_room(folder: text) -> text: split(read_file("{folder}/now") + "\n", "\n")[0]
+
+# `args` are the source, what is to be written, and the rest. Outside of `orbit run` it only compiles.
+define compiled(compiler: text, args: list of text) -> truth:
+    if not slot_has("orbit:stays"): return run_command(compiler, args) is 0
+    folder: text = slot_get("orbit:stays")
+    made_by = sha256_hex(join([compiler, "{size_of(compiler)} {modified_at(compiler)}", args[0]] + part(args, 2, length(args)), "\n"))
+    room = stay_room(folder)
+    if room is not "" and read_file("{folder}/now") is "{room}\n{made_by}":
+        said = asked(room, args[1])
+        if starts_with(said, "ok\n"):
+            slot_set("orbit:version", "{room} {split(said, "\n")[1]}")
+            if split(said, "\n")[2] is "base": slot_set("orbit:base", "{room}/{slot_get("orbit:asked")}.base")
+            return true
+        if starts_with(said, "wrong\n"):
+            print_line(replace(part(said, 6, length(said)), "\nend\n", ""))
+            return false
+    stay_over(folder)
+    edit n = 1
+    loop:
+        if not is_dir("{folder}/{n}"): break
+        n += 1
+    mkdir_all("{folder}/{n}")
+    write_or_stop("{folder}/now", "{folder}/{n}\n{made_by}")
+    job = start_command(compiler, args + ["--stay={folder}/{n}"])
+    loop:
+        if finished_within(job, 10): return command_result(job) is 0
+        if file_exists("{folder}/{n}/ready"):
+            slot_set("orbit:version", "{folder}/{n} 0")
+            slot_set("orbit:base", "{folder}/{n}/0.base")
+            return true
+    false
+
+# What the compiler in `room` answers, or "" when nobody is there. It may be at work with what
+# it was started with, and takes no longer to answer than that took.
+define asked(room: text, ll: text) -> text:
+    begun = monotonic_ms()
+    loop:
+        if file_exists("{room}/over") or monotonic_ms() - begun > 180000: return ""
+        if ends_with(read_file("{room}/ready"), "\n"): break
+        sleep_ms(10)
+    most = 5000 + (trim(read_file("{room}/ready")) as number)
+    edit n = 1
+    loop:
+        if not file_exists("{room}/ask.{n}"): break
+        n += 1
+    slot_set("orbit:asked", "{n}")
+    write_or_stop("{room}/ask.{n}", ll + "\n")
+    from = monotonic_ms()
+    edit is_told = false
+    loop:
+        soon = if is_told then "" else read_file("{room}/soon.{n}")
+        if ends_with(soon, "\nend\n"):
+            is_told = true
+            link_changed(room, "{ll}.changed.ll", split(soon, "\n"))
+        said = read_file("{room}/said.{n}")
+        if ends_with(said, "\nend\n"): return said
+        if monotonic_ms() - from > most: return ""
+        sleep_ms(5)
+    ""
+
+# How the quick version was linked is noted beside the compiler that made it, for `link_changed`: the clang
+# and its words, when all of the program was in parts. A Mac's linker takes no function twice.
+#
+# In a version that is made quickly a large game takes long to begin. So `__base` makes the parts once more
+# from `whole`, the words for the program as `ll`, faster but so that any function can still be replaced.
+define note_base(clang: text, args: list of text, ll: text, whole: list of text):
+    if not slot_has("orbit:base") or (os_kind() is 2 and not ends_with(args[0], "wasm32")) or has_program(args): return
+    write_or_stop(slot_get("orbit:base"), join([clang] + args, "\n"))
+    _ = copy_file(ll, slot_get("orbit:stays") + "/base.ll")
+    ask_base(clang, ll, whole)
+
+define has_program(args: list of text) -> truth:
+    loop a in args: if ends_with(a, ".ll"): return true
+    false
+
+define ask_base(clang: text, ll: text, whole: list of text):
+    folder: text = slot_get("orbit:stays")
+    write_or_stop("{folder}/base.args", join([slot_get("orbit:base"), clang] + loop a in whole: if a is ll then "{folder}/base.ll" else a, "\n"))
+
+# `orbit __base <folder>`: the parts that `link_changed` links with. A program that was kept has none yet.
+define cmd_base():
+    folder = first_param()
+    said = split(read_file("{folder}/base.args"), "\n")
+    _ = remove_file("{folder}/base.args")
+    ll = "{folder}/base.{sha256_hex(said[0])}.ll"
+    _ = remove_file(ll)
+    if move_path("{folder}/base.ll", ll) is not 0: return
+    words = loop a in part(said, 2, length(said)): if a is "{folder}/base.ll" then ll else a
+    if not file_exists(said[0]): parts_to(said[0], said[1], in_a_hurry(words))
+    slot_set("orbit:loose", 1)
+    parts_to(replace(said[0], ".base", ".fast"), said[1], loop a in words: if starts_with(a, "-O") then "-O1" else a)
+    loop file in [ll, "{ll}.quick.ll"]: _ = remove_file(file)
+
+define parts_to(path: text, clang: text, args: list of text):
+    made = in_parts(clang, args)
+    if not has_program(made): write_or_stop(path, join([clang] + made, "\n"))
+
+# The quick version at once: only the functions that are other than they were are compiled, and linked
+# before the parts of the program they were changed in. The linker takes the first it finds of each.
+# When it cannot be done nothing is said, and the version comes when all of the program is written.
+define link_changed(room: text, changed: text, soon: list of text):
+    if not slot_has("orbit:beside"): return
+    stem: text = slot_get("orbit:beside")
+    is_fast = file_exists("{room}/{soon[1]}.fast")
+    base = "{room}/{soon[1]}.{if is_fast then "fast" else "base"}"
+    write_or_stop("{stem}.made", "{room} {soon[0]}")
+    if not file_exists(base): return
+    lay_beside(changed, path_parent(stem))
+    is_page = slot_has("orbit:beside page")
+    if not is_page: retarget(changed)
+    words = split(read_file(base), "\n")
+    out = if is_page then "{stem}_quick.wasm" else follow_exe(stem, "quick")
+    ll = "{stem}.part.ll"
+    object = "{stem}.part.o"
+    mine = changed_part(read_file(changed))
+    write_or_stop(ll, if is_fast then mine else replace(mine, " alwaysinline", ""))
+    edit flags: list of text = ["-c", "-Wno-override-module", ll, "-o", object]
+    loop a in part(words, 1, length(words)) where is_for_parts(a): flags = append(flags, a)
+    twice = if os_kind() is 0 and not is_page then ["-Xlinker", "/FORCE:MULTIPLE"] else ["-Wl,--allow-multiple-definition"]
+    edit args: list of text = [object] + twice
+    loop i in 1 until length(words): args = append(args, if words[i - 1] is "-o" then out else words[i])
+    said = "{stem}.part.said"
+    done = run_command(words[0], flags) is 0 and run_to_file(words[0], args, said) is 0 and file_exists(out)
+    loop file in [ll, object, said, changed]: _ = remove_file(file)
+    if not done or file_exists("{stem}.stop"): return
+    write_or_stop("{stem}.quick", out)
+    slot_set("orbit:quick is out", 1)
+
+define run_to_file(cmd: text, args: list of text, said: text) -> number:
+    job = start_command_to_file(cmd, args, said)
+    loop:
+        if finished_within(job, 1000): return command_result(job)
+    1
+
+# Somebody still wants it. It ends when it has not heard that for a while.
+define stay_wanted(folder: text):
+    room = stay_room(folder)
+    if room is not "": _ = write_file("{room}/alive", "{monotonic_ms()}")
+
+define stay_over(folder: text):
+    room = stay_room(folder)
+    if room is not "": _ = write_file("{room}/alive", "over")
+
 # `orbit __beside <stem> file.or`: what `orbit run` starts to build a version.
 define cmd_beside():
     slot_set("orbit:live", 1)
     slot_set("orbit:beside", first_param())
+    slot_set("orbit:stays", stay_folder(path_parent(first_param())))
     if cli_build(arg(3)) is "": exit_with(1)
 
 # A program of less than this clang takes at once in a few seconds.
@@ -838,7 +993,7 @@ define in_parts(clang: text, args: list of text) -> list of text:
     edit flags: list of text = ["-c", "-Wno-override-module"]
     loop a in args:
         if ends_with(a, ".ll"): program = a
-        else if (starts_with(a, "-O") or starts_with(a, "-m") or starts_with(a, "-f") or starts_with(a, "--target=")) and not starts_with(a, "-fuse-ld"): flags = append(flags, a)
+        else if is_for_parts(a): flags = append(flags, a)
     if program is "" or packaged_to() is not "" or slot_has("orbit:page packaged") or size_of(program) < LARGE: return args
     kept = path_parent(default_runtime()) + "/dist/rtcache/parts"
     mkdir_all(kept)
@@ -847,7 +1002,7 @@ define in_parts(clang: text, args: list of text) -> list of text:
     edit objects: list of text = []
     edit going: list of Making = []
     slot_set("orbit:part failed", 0)
-    loop i, one in split_program(read_file(program)):
+    loop i, one in (if slot_has("orbit:loose") then split_loosely(read_file(program)) else split_program(read_file(program))):
         object = "{kept}/{sha256_hex(how + one.ir)}.o"
         objects = append(objects, object)
         if file_exists(object): continue
@@ -864,6 +1019,9 @@ define in_parts(clang: text, args: list of text) -> list of text:
     edit out: list of text = []
     loop a in args: out = if a is program then out + objects else append(out, a)
     out
+
+define is_for_parts(a: text) -> truth:
+    (starts_with(a, "-O") or starts_with(a, "-m") or starts_with(a, "-f") or starts_with(a, "--target=")) and not starts_with(a, "-fuse-ld")
 
 type Making: job: number, source: text, made: text, object: text
 
@@ -904,19 +1062,25 @@ define in_a_hurry(args: list of text) -> list of text:
 # an exe of that name with `_quick` or `_good` in it.
 define two_versions(ll: text, link_args: list of text) -> text:
     stem: text = slot_get("orbit:beside")
-    write_or_stop("{stem}.made", sha256_hex(read_file(ll)))
-    loop kind in ["quick", "good"]:
+    is_out = slot_has("orbit:quick is out")
+    if not is_out: write_or_stop("{stem}.made", made_as(ll))
+    loop kind in (if is_out then ["good"] else ["quick", "good"]):
         # Somebody has changed the code again, or not changed it at all.
         if file_exists("{stem}.stop"): break
         exe = follow_exe(stem, kind)
         edit args: list of text = []
         loop a in link_args: args = append(args, if a is stem then exe else a)
         if kind is "quick": args = in_a_hurry(args)
-        if run_command(nb_clang(), in_parts(nb_clang(), args)) is not 0: return ""
+        args = in_parts(nb_clang(), args)
+        if run_command(nb_clang(), args) is not 0: return ""
         write_or_stop("{stem}.{kind}", exe)
+        if kind is "quick": note_base(nb_clang(), args, ll, link_args)
     _ = remove_file("{ll}.quick.ll")
     _ = remove_file(ll)
     stem
+
+# What a version is known by: the compiler that stays gives it a number.
+define made_as(ll: text) -> text: if slot_has("orbit:version") then slot_get("orbit:version") else sha256_hex(read_file(ll))
 
 # Nearly all the time of a first start is clang making the program fast. So it starts as the
 # quick one, `__finish` makes the other meanwhile, and that one is kept for the next time.
@@ -925,8 +1089,9 @@ define quick_first(folder: text, exe: text, note: text, made_from: text, link_ar
     mkdir_all(folder)
     stem = "{folder}/v0"
     quick = follow_exe(stem, "quick")
-    args = in_a_hurry(loop a in link_args: collect if a is exe then quick else a)
-    if run_command(nb_clang(), in_parts(nb_clang(), args)) is not 0: return ""
+    args = in_parts(nb_clang(), in_a_hurry(loop a in link_args: collect if a is exe then quick else a))
+    if run_command(nb_clang(), args) is not 0: return ""
+    note_base(nb_clang(), args, link_args[0], link_args)
     _ = remove_file("{link_args[0]}.quick.ll")
     # clang may live on after `__finish` is stopped. So it reads and writes files of its own,
     # and never the program that a later start may have made.
@@ -974,10 +1139,10 @@ define follow_name(path: text) -> text:
 # --- Building beside what runs ---
 # `ready` are the versions that are built and that nobody has started yet. `made` is what
 # the last one was made from, and `wrong` why the code does not build now, or "".
-type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text
+type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text, wanted_ms: number, base: number
 
 define beside(path: text, folder: text, command: text, made: text) -> Beside:
-    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: ""}
+    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: "", wanted_ms: 0, base: -1}
 
 # What it has begun to link it ends, and nothing more.
 define give_up(edit b: Beside):
@@ -991,6 +1156,13 @@ define give_up(edit b: Beside):
 define follow_say(line: text): eprint(c_dim("orbit: ") + line)
 
 define look_at_code(edit b: Beside):
+    if monotonic_ms() - b.wanted_ms > 2000:
+        b.wanted_ms = monotonic_ms()
+        stay_wanted(stay_folder(b.folder))
+    # When nothing else is built, the parts for the next change are.
+    if b.build < 0 and (b.base < 0 or finished_within(b.base, 0)) and file_exists(stay_folder(b.folder) + "/base.args"):
+        if b.base >= 0: _ = command_result(b.base)
+        b.base = start_command_to_file(program_path(), ["__base", stay_folder(b.folder)], "{b.folder}/base.said")
     # A save is often several writes, so the files are to stand still first.
     fresh = code_stamps(b.path)
     if fresh is not b.stamps:
@@ -1105,11 +1277,16 @@ type PageDesk: at: text, folder: text, stem: text, runtime: text, news: list of 
 define cmd_beside_page(for_phone: truth):
     if not for_phone: slot_set("orbit:live", 1)
     stem = first_param()
+    slot_set("orbit:stays", stay_folder(path_parent(stem)))
+    if not for_phone:
+        slot_set("orbit:beside", stem)
+        slot_set("orbit:beside page", 1)
     path = arg(3)
     _ = or_die(web_ir(path, "{stem}.ll", path_parent(path)))
-    write_or_stop("{stem}.made", sha256_hex(read_file("{stem}.ll")))
+    is_out = slot_has("orbit:quick is out")
+    if not is_out: write_or_stop("{stem}.made", made_as("{stem}.ll"))
     # What a phone shows is to run as fast as it can, so it waits for that.
-    loop kind in (if for_phone then ["good"] else ["quick", "good"]):
+    loop kind in (if for_phone or is_out then ["good"] else ["quick", "good"]):
         if file_exists("{stem}.stop"): break
         wasm = "{stem}_{kind}.wasm"
         _ = or_die(web_link("{stem}.ll", wasm, if kind is "quick" then "-O0" else "-O2"))
@@ -1119,6 +1296,8 @@ define cmd_beside_page(for_phone: truth):
 define run_page(path: text) -> number:
     if not file_exists(path): die("orbit: no such file `{path}`")
     folder = "build/live/{follow_name(path)}_page"
+    stay_over(stay_folder(folder))
+    _ = remove_tree(stay_folder(folder))
     _ = remove_tree(folder)
     mkdir_all(folder)
     edit code = beside(path, folder, "__beside_page", "")
@@ -1439,6 +1618,8 @@ define cmd_phone():
     print_line(address)
     print_line(c_dim(if is_app then "Scan it with a phone on the same wifi, and open the file to install the app. Ctrl+C ends it." else "Scan it with a phone on the same wifi. The first time it warns of a certificate it does not know: choose Advanced, and go on. Ctrl+C ends it."))
     folder = "build/live/{follow_name(path)}_phone"
+    stay_over(stay_folder(folder))
+    _ = remove_tree(stay_folder(folder))
     _ = remove_tree(folder)
     mkdir_all(folder)
     edit code = beside(path, folder, "__beside_phone", "")
@@ -2521,6 +2702,19 @@ define cli_name(path: text) -> text:
     own = replace(replace(replace(path_drop_or(path), "\\", "_"), "/", "_"), ":", "")
     "{name}_{own}_cli"
 
+define retarget(ll: text):
+    if os_kind() is 0 and not for_android(): return
+    mangle = ["w", "e", "o", "e"][target_os()]
+    triple = ["x86_64-w64-windows-gnu", "x86_64-unknown-linux-gnu", "arm64-apple-macosx", "{android_cpu()}-unknown-linux-android29"][target_os()]
+    edit txt = read_file(ll)
+    # Anchor to the header context so we never rewrite a same-looking
+    # substring inside a program string constant (that would desync the
+    # constant's LLVM [N x i8] length prefix - e.g. this file itself
+    # carries the Windows-triple literal to do exactly this retarget).
+    txt = replace(txt, "datalayout = \"e-m:w", "datalayout = \"e-m:" + mangle)
+    txt = replace(txt, "triple = \"x86_64-pc-windows-msvc19.44.35209\"", "triple = \"" + triple + "\"")
+    write_or_stop(ll, txt)
+
 define cli_built(path: text) -> text:
     # STANDALONE: one .or file, no project around it. Everything Orbit.toml
     # supplies here is derivable without it -- the name from the file, the
@@ -2591,22 +2785,11 @@ define cli_built(path: text) -> text:
     # `orbit debug` builds with the call trail (see cmd_debug).
     if slot_has("orbit:trace") and slot_get_number("orbit:trace") is 1:
         compile_args = append(compile_args, "--trace")
-    if run_command(compiler, compile_args) is not 0:
-        return ""
+    if not compiled(compiler, compile_args): return ""
     lay_beside(ll, path_parent(exe))
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
     # retarget the .ll before clang, else it won't link.
-    if os_kind() is not 0 or for_android():
-        mangle = ["w", "e", "o", "e"][target_os()]
-        triple = ["x86_64-w64-windows-gnu", "x86_64-unknown-linux-gnu", "arm64-apple-macosx", "{android_cpu()}-unknown-linux-android29"][target_os()]
-        edit txt = read_file(ll)
-        # Anchor to the header context so we never rewrite a same-looking
-        # substring inside a program string constant (that would desync the
-        # constant's LLVM [N x i8] length prefix - e.g. this file itself
-        # carries the Windows-triple literal to do exactly this retarget).
-        txt = replace(txt, "datalayout = \"e-m:w", "datalayout = \"e-m:" + mangle)
-        txt = replace(txt, "triple = \"x86_64-pc-windows-msvc19.44.35209\"", "triple = \"" + triple + "\"")
-        write_or_stop(ll, txt)
+    retarget(ll)
     if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
     # /STACK is a Windows PE linker flag; POSIX raises the stack via ulimit
     # (Linux) or a link-time flag (macOS - main-thread stack is capped there).
@@ -2677,7 +2860,7 @@ define cli_built(path: text) -> text:
     link_args = append(link_args, "-o")
     link_args = append(link_args, exe)
     said_ll = read_file(ll)
-    if contains(said_ll, "@live_on") or contains(said_ll, "@wnd_open"): slot_set("orbit:follows", sha256_hex(said_ll))
+    if contains(said_ll, "@live_on") or contains(said_ll, "@wnd_open"): slot_set("orbit:follows", made_as(ll))
     if slot_has("orbit:beside"):
         return two_versions(ll, link_args)
     made_from = nb_made_from(runtime, ll, link_args, extra_link)
@@ -2692,6 +2875,9 @@ define cli_built(path: text) -> text:
         if made_from is not "":
             mkdir_all(path_parent(note))
             write_or_stop(note, nb_note(made_from, exe))
+    if kept and slot_has("orbit:base"):
+        # It runs at once, and its parts are made meanwhile.
+        if os_kind() is not 2 and size_of(ll) >= LARGE and move_path(ll, slot_get("orbit:stays") + "/base.ll") is 0: ask_base(nb_clang(), ll, link_args)
     _ = remove_file(ll)
     # A project build gets the webview loader beside its exe, so a dev run's
     # open_app_window finds it the same way a shipped one does. Projects
@@ -2720,7 +2906,13 @@ define android_library(runtime: text, ll: text, to: text, extra_link: text) -> t
 # main stopped being true the moment you ran it through the tool. 1 stays
 # reserved for "the build itself failed".
 define __os_orbit_run(path: text, _fname: text, args: [text], is_following: truth) -> number:
+    stays = stay_folder(follow_folder(path))
+    if is_following:
+        stay_over(stays)
+        _ = remove_tree(stays)
+        slot_set("orbit:stays", stays)
     exe = cli_build(path)
+    if not wants_to_follow(): stay_over(stays)
     if exe is "":
         return 1
     source = "\n" + read_file(path)
@@ -2732,7 +2924,10 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
         eprint(c_dim("what each picture's time goes to is in {kept}, new every other second"))
     if slot_has("orbit:record"): _ = env_put("ORION_RECORD", "{path_drop_or(path)}.trace")
     if env("ORION_LAUNCHER") is not "": eprint("orbit: it runs")
-    if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
+    if not is_following or not wants_to_follow(): return run_command(exe, args)
+    code = run_and_follow(path, exe, args)
+    stay_over(stays)
+    code
 
 # `orbit test` discovers every `define test_*` in the entry file AND in
 # each path-orb's lib.or (tests live with the code they test), and runs
@@ -2980,6 +3175,8 @@ public define main():
             cmd_web()
         else if command is "debug":
             cmd_debug()
+        else if command is "__base":
+            cmd_base()
         else if command is "__beside":
             cmd_beside()
         else if command is "__finish":
