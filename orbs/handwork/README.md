@@ -21,8 +21,10 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
 - **`h.craft.now.lines` is what to build**, also while the hand is still pulling. When the hand lets go it is one step
   for `undo(edit h.craft)`.
 - **What the rules have handles for can be pulled too**, as the ridge of a roof: `handles` in `Around` answers with those of a line.
-- **What was drawn last is chosen**, so that it can be pulled at once. Show the grips with `grips_of(h.craft.now, h.picked, a)`,
-  or only those near the mouse, `h.craft.near`.
+- **What was drawn last is chosen**, so that it can be pulled at once.
+- **Anything is pulled where one takes hold of it**, chosen or not: a house by its wall, its roof by the ridge, a river
+  near its middle. Nothing lies over the picture to look for. `hand_signs(h, screen, looker, a)` are the small white arrows that
+  show what the hand can do where it is, for `draw_signs` in [`signs`](../signs).
 - **What a hand meets is what was there before it came.** A hill does not lift the hand that lifts it, and what is rubbed
   out does not open the way to what is behind it.
 - **`left` is what nobody took hold of**, for the camera.
@@ -58,5 +60,5 @@ every machine, so this is all there is to save, and somebody else, or an AI, can
 |---|---|
 | the hand | `new_hand` `hand_turn` `hand_does` |
 | what is made | `work_with` `worked` `without` `doubled` `turned_by` `raised` `dressed` `like_first` |
-| around it | `plain_around` `line_met` `grips_of` |
+| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` |
 | text | `work_text` `work_from` |

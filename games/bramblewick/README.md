@@ -12,7 +12,7 @@ What is built is kept to the next time. "Begin again" in the menu gives the firs
 - `land.or`: the crag, the shores and the mountains, as one height for each place.
 - `looks.or`: how land, rock, stone, slate, glass and cloth are painted.
 - `things.or`: cobbles, lanterns, landing, boat, flags, birds and ivy.
-- `building.or`: the lines of the castle, the hand, the tools and the lights to pull.
+- `building.or`: the lines of the castle, the hand, the tools and the arrows to pull by.
 - `bramblewick.or`: what stands where, the hand and the picture.
 
 The castle itself is the kit [`castle`](../../kits/castle).
