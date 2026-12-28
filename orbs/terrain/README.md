@@ -41,7 +41,7 @@ is a `Line` as in [`rules`](../rules), so one list holds the ground and what is 
 | `"island"` | a ring with open sea `wide` metres out from it, and the land inside left as it was |
 | `"sea"` | all inside the line is sea, so go along the coast and round out of sight |
 | a biome's name | that is what grows inside the line |
-| `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water |
+| `"road"` `"house"` `"square"` | level ground under them, and a bridge where a road meets water. A path, narrower than 1.7 m, goes over shallow water on stones |
 | `"wall"` and any other | nothing grows there |
 
 A river keeps its way when somebody draws a ridge across it: it cuts through.

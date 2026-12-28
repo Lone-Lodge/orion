@@ -502,7 +502,7 @@ define course_of(t: Terrain, line: Line, does: Deed) -> Course:
                 owns[i] = 0
             levels[i] = now
             halves[i] = line.wide * 0.5 * (0.45 + 0.55 * soft_step(i / count, 0, 0.7))
-    if line.kind is "road": bridge_over(edit levels, edit owns, grounds, s)
+    if line.kind is "road": bridge_over(edit levels, edit owns, grounds, s, line.wide)
     if line.kind is "house" or line.kind is "square":
         edit sum: f32 = 0
         loop l in levels: sum += l
@@ -565,9 +565,14 @@ define high_near(t: Terrain, p: Vec3) -> f32: ground_here(t, t.courses, p.x, p.z
 # How far over the water a bridge goes.
 over_water = 1.1
 
+# A road narrower than this is a path, and goes over shallow water on stones that stand this high out of it.
+path_wide = 1.7
+over_ford = 0.16
+ford_deep = 1.6
+
 # A road is as even as one can walk, and where there is water under it, it goes from bank
 # to bank and leaves the ground alone.
-define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: list of Ground, s: Spline):
+define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: list of Ground, s: Spline, wide: f32):
     count = length(levels)
     loop i, g in grounds:
         # A step on dry land at each end of the bridge.
@@ -583,6 +588,8 @@ define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: li
                 last += 1
             edit surface: f32 = 0
             loop k in i to last: surface = higher(surface, grounds[k].water)
+            edit deep: f32 = 0
+            loop k in i to last: deep = higher(deep, grounds[k].water - grounds[k].high)
             first = if i > 0 then i - 1 else 0
             least = surface + over_water
             a = higher(levels[first], least)
@@ -591,7 +598,7 @@ define bridge_over(edit levels: list of f32, edit owns: list of f32, grounds: li
             # A little higher in the middle.
             loop k in first to last:
                 gone = (s.far[k] - s.far[first]) / long
-                levels[k] = blend(a, b, gone) + 4 * gone * (1 - gone) * lower(long * 0.04, 0.9)
+                levels[k] = if wide < path_wide and deep < ford_deep then surface + over_ford else blend(a, b, gone) + 4 * gone * (1 - gone) * lower(long * 0.04, 0.9)
             i = last
         i += 1
     # Where it goes up to a bridge it starts in good time.
@@ -1328,6 +1335,15 @@ define bridges(t: Terrain, site: Site, p: Part, c: Course) -> list of Part:
         if b.own <= 0.5:
             q = numbered(Part{..p, bent: true}, n)
             y = b.level - 0.02
+            if site.line.wide < path_wide:
+                g = ground_at(t, at)
+                if b.level < max(g.water, g.high) + 0.5:
+                    # A stone for each step, a little to the left and then to the right, down into the bed.
+                    if n % 2 is 0:
+                        low = lower(g.high, y) - 0.4
+                        aside = (if n % 4 is 0 then 0.14 else -0.14) + (dice(q, 1) - 0.5) * 0.14
+                        out = append(out, shown(Part{..q, kind: "step stone", at: vec3(far, (y + low) * 0.5 + (dice(q, 2) - 0.5) * 0.05, aside), size: vec3(0.56 + dice(q, 3) * 0.14, y - low, 0.62 + dice(q, 4) * 0.2)}, stone, tint(rock_paint, q, 0.2)))
+                    continue
             out = append(out, shown(Part{..q, kind: "plank", at: vec3(far, y, 0), size: vec3(plank * 0.9, 0.12, wide + (dice(q, 1) - 0.5) * 0.2)}, block, tint(plank_paint, q, 0.2)))
             loop side in [-1, 1]:
                 edge = side * (wide * 0.5 - 0.1)
@@ -1502,6 +1518,23 @@ define test_a_road_goes_over_a_river():
     # The bridge is there also for somebody who has no rule for roads.
     bare = build(lines_to_build(t), ground_of(t), land_rules(t, (_site: Site) -> list of Rule: []))
     require length(keep(bare[1].all.parts, (p: Part): p.kind is "plank")) is planks
+
+define test_a_path_goes_over_on_stones():
+    river = draw_land(1, "river", [vec3(0, 0, -80), vec3(0, 0, 80)])
+    road = draw_land(2, "road", [vec3(-40, 0, 0), vec3(40, 0, 0)])
+    built = (l: Line) -> list of Part: crossing(with_lines(dry_land(3), [river, l]))
+    path = built(Line{..road, wide: 1.5})
+    require length(path) > 3 and length(built(road)) is 0
+    t = with_lines(dry_land(3), [river, Line{..road, wide: 1.5}])
+    loop p in path:
+        g = ground_at(t, p.at)
+        top = p.at.y + p.size.y * 0.5
+        # Out of the water, no higher than a foot, and down in the bed.
+        if g.water > g.high: require top > g.water and top < g.water + 0.3 and p.at.y - p.size.y * 0.5 < g.high
+
+define crossing(t: Terrain) -> list of Part:
+    built = build(lines_to_build(t), ground_of(t), land_rules(t, (_site: Site) -> list of Rule: []))
+    keep(built[1].all.parts, (p: Part): p.kind is "step stone")
 
 define test_nothing_grows_where_somebody_has_built():
     lines = [draw_land(1, "wood", [vec3(-60, 0, -60), vec3(90, 0, -60), vec3(90, 0, 90), vec3(-60, 0, 90)]), draw_land(2, "road", [vec3(0, 0, 0), vec3(64, 0, 64)])]
