@@ -23,12 +23,14 @@ draw_scene(edit render, view, country_in(seen, v) + [outside(seen, houses)] + la
 - **It lies on the country as it was painted.** `climate_style` keeps the colours of the biomes and lets grass go yellow, crowns
   turn each in their own time, and leaves, puddles, sand and snow lie on top.
 - **What lies there stays when a hill is raised.** `land_follows` works only through what is between the two places.
+  Along a whole road that is thousands of places to ask the terrain about: let another core `read_ground`, and `lay_ground` it here.
 - **Rivers and lakes freeze** from the shore and out, first clear, then white with cracks and snow. The sea, at 0, does not.
 - **A roof is all that is built higher over the ground than one can walk under.** No house has to say that it has one.
 
 | | |
 |---|---|
 | to count | `land_in` `land_follows` `roofs_over` |
+| the same on another core | `read_ground` `lay_ground` |
 | to see | `climate_style` `country_in` `waters_in` |
 
 ## What it does not do

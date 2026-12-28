@@ -13,6 +13,7 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 | | |
 |---|---|
 | make | `Sod` `turf` `regrown` `forget_turf` `blades_in` |
+| while a hand pulls | `regrow` `regrow_on` `is_regrown` |
 | draw | `growing` |
 | a look of your own | `growing_as` `stand_blade` `paint_blade` |
 
@@ -35,6 +36,15 @@ puts up a house or lifts the ground:
 ```orion
 grass = (at: Vec3) -> Sod: Sod{ground: high_at(land, at), high: if ground_at(land, at).bare > 0.5 then 0 else 0.3, paint: green}
 regrown(edit field, vec3(-10, 0, 4), vec3(12, 0, 20), grass)
+```
+
+That is done before the next line, and a road through half the land has thousands of spots to ask the ground about. While
+a hand pulls, say `regrow` for each change instead, and `regrow_on` in every picture: another core makes the grass and it is
+laid on the card when it comes, a few pictures later. Changes that lie on top of each other become one.
+
+```orion
+regrow(edit field, low, top)                                # for each change
+regrow_on(edit field, land, grass_on)                       # in every picture: grass_on(land, at) -> Sod
 ```
 
 ## Good to know
