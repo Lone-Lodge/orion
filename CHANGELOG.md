@@ -799,6 +799,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A value may stand inside a pattern** - `wolf(3) then`, `some(1 to 9) then` and `bear(_, "Bo") then`. Some of them were
+  refused, and `wolf(1 or 2) then` was taken for every wolf without a word; now it says to write `wolf(1) | wolf(2) then`.
 - **`if … return` and `else … return` may end a function** - it was refused as "its body gives no value", though no way out was
   without one.
 - **`values` gives what the table holds** - texts, lists, fractions and records came out as numbers that meant nothing (`dict`).
