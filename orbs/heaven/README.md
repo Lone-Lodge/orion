@@ -19,7 +19,7 @@ draw_scene(edit r, v, solid + [sky] + what_one_sees_through)
   `dust` makes the haze thicker and the evening redder.
 - **`Overhead` is all there is to say**: the hour, `cover` for how much of the sky has clouds,
   `heavy` for how dark they are below, where they begin and how high they reach, the wind, thin
-  ice clouds as `veil`, `dust`, and `flash` for lightning in them. Change it as often as you like.
+  ice clouds as `veil`, `dust`, `flash` for lightning in them, and `way` to turn where the sun comes from. Change it as often as you like.
 - **Everything else meets it by itself.** `show_heaven` hands the shadows of clouds and a picture
   of the whole sky to `render`, so land, water, mist and beams get them, out to eight kilometres.
   A look of your own gets them through `sun_at`, `mirrored` and `whole_sky`.
