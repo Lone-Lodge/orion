@@ -8,6 +8,7 @@ use dial
 use gpu
 use log
 use math
+use mirror
 use palette
 use save
 use ui
@@ -15,7 +16,7 @@ use window
 
 # --- What it knows ---
 
-type DevWish: shut, to_section(number), aim, take_part(number), try_number(text), try_words, put_back, see_as(number), to_side, at_picture, slowest, run_on, mark_memory, search_log, least_said, copy_place(text), search_values, turn_value(PaletteWish)
+type DevWish: shut, to_section(number), aim, take_part(number), try_number(text), try_words, put_back, see_as(number), to_side, at_picture, slowest, run_on, mark_memory, search_log, least_said, copy_place(text), search_values, turn_value(PaletteWish), look_in(number), new_value(text), write_value, write_words, turn_state, pick_state
 
 # How long a picture stood, in milliseconds. `number` is which one it is in the recording, 0 for none.
 type Pace: number: number, ms: f32
@@ -26,13 +27,20 @@ type DevKept: is_open: truth, section: number, at_side: truth, tall: f32, wide: 
 # Memory as it was: bytes of the program's own values, and how many things the card keeps.
 type Held: values: f32, card: number
 
-type DevTools: title: text, ui: Ui, marks: Ui, kept: DevKept, unsaved: f32, by_finger: truth, fingers: list of text, pulls: truth, aims: truth, seen: list of SeenPart, near: number, taken: maybe SeenPart, sees_as: number, paces: list of Pace, picked: number, moments: list of PictureStep, measured: list of Measured, since: f32, records: truth, memory: list of f32, memory_since: f32, floors: list of f32, floor_now: f32, floor_since: f32, warned: truth, marked: maybe Held, said: list of LogLine, said_count: number, wanted: text, least: number, values: text
+# What the program keeps, as the tools reach it: what lies in the value at a path, and another value for it, with what was wrong or "".
+type StateReach: look: function(text) -> list of FieldInfo, change: function(text, text) -> text
 
-sections = ["Parts", "Time", "Memory", "Log", "Values"]
+# A line of what the program keeps: a value, how many it lies in, and how many more there are after it that have no line.
+type StateRow: it: FieldInfo, deep: number, more: number
+
+type DevTools: title: text, ui: Ui, marks: Ui, kept: DevKept, unsaved: f32, by_finger: truth, fingers: list of text, pulls: truth, aims: truth, seen: list of SeenPart, near: number, taken: maybe SeenPart, sees_as: number, paces: list of Pace, picked: number, moments: list of PictureStep, measured: list of Measured, since: f32, records: truth, memory: list of f32, memory_since: f32, floors: list of f32, floor_now: f32, floor_since: f32, warned: truth, marked: maybe Held, said: list of LogLine, said_count: number, wanted: text, least: number, values: text, state: list of StateRow, opened: list of text, at_value: text, written: maybe text, changes: list of (text, text), wrong: text
+
+sections = ["Parts", "State", "Time", "Memory", "Log", "Values"]
 parts_section = 0
-time_section = 1
-log_section = 3
-values_section = 4
+state_section = 1
+time_section = 2
+log_section = 4
+values_section = 5
 
 # The program as it is, or as large as another screen, in points.
 screens = ["Whole", "Tablet", "Phone"]
@@ -41,9 +49,18 @@ levels = ["error", "warn", "info", "debug"]
 # --- To the program ---
 
 # Lays the tools over the program. Nothing is seen of them until F12, or three fingers where nothing else takes those.
-# `title` is what they are remembered by.
+# `title` is what they are remembered by, and `start` is what makes the first of what the program keeps.
 # no example: needs a window - proven by tests/screen/devtools.or
-public define devtools(title: text) uses files, console:
+public define devtools given state (title: text, _start: function(Screen) -> state) uses files, console:
+    lay_devtools(title)
+
+# The same with State in it. The compiler writes the way into all that the program keeps, which takes it longer: `orbit run --state`.
+# no example: needs a window - proven by tests/screen/devtools.or
+public define devtools_with_state given state (title: text, start: function(Screen) -> state) uses files, console:
+    slot_set("devtools:state", StateReach{look: (path: text) -> list of FieldInfo: state_inside(start, path), change: (path: text, says: text) -> text: change_state(start, path, says)})
+    lay_devtools(title)
+
+define lay_devtools(title: text) uses files, console:
     choose load_game("tools/{title} devtools", kept_at_first(), []):
         ok(k) then: slot_set("devtools:it", new_devtools(title, k))
         error(_) then: slot_set("devtools:it", new_devtools(title, kept_at_first()))
@@ -54,7 +71,7 @@ define kept_at_first() -> DevKept: DevKept{is_open: false, section: parts_sectio
 define new_devtools(title: text, kept: DevKept) -> DevTools:
     edit ui = new_ui(theme: tool_theme())
     add_icons(edit ui, Icons{across: 16, shapes: {"aim": "M3 2L13.5 7.2L8.9 8.9L7.2 13.5z"}})
-    DevTools{title: title, ui: ui, marks: new_ui(theme: tool_theme()), kept: kept, unsaved: -1, by_finger: false, fingers: [], pulls: false, aims: false, seen: [], near: -1, taken: none, sees_as: 0, paces: [], picked: 0, moments: [], measured: [], since: 9, records: false, memory: [], memory_since: 0, floors: [], floor_now: 0, floor_since: 0, warned: false, marked: none, said: [], said_count: -1, wanted: "", least: 2, values: ""}
+    DevTools{title: title, ui: ui, marks: new_ui(theme: tool_theme()), kept: kept, unsaved: -1, by_finger: false, fingers: [], pulls: false, aims: false, seen: [], near: -1, taken: none, sees_as: 0, paces: [], picked: 0, moments: [], measured: [], since: 9, records: false, memory: [], memory_since: 0, floors: [], floor_now: 0, floor_since: 0, warned: false, marked: none, said: [], said_count: -1, wanted: "", least: 2, values: "", state: [], opened: [], at_value: "", written: none, changes: [], wrong: ""}
 
 define before_program(s: Screen) -> Screen uses files, console:
     edit d: DevTools = slot_get("devtools:it")
@@ -79,6 +96,9 @@ define after_program(s: Screen) -> truth:
     if d.kept.is_open:
         measure "devtools":
             lend_screen(whole_screen())
+            if d.kept.section is state_section and slot_has("devtools:state"):
+                reach: StateReach = slot_get("devtools:state")
+                state_on(edit d, reach)
             if is_looking(d): d.seen = worth_seeing(parts_seen())
             if is_looking(d) or d.sees_as > 0:
                 _ = ask(edit d.marks, Screen{..s, events: [], down: []}, marks_view(d, s))
@@ -258,7 +278,8 @@ define place_of_name(all: list of PictureStep, name: text) -> number:
 memory_each = 0.5
 most_memory = 240
 floor_each = 10
-rising_floors = 7
+# Four minutes: a live game keeps its last three to go back to (orbs/bridge), and that grows until they are full.
+rising_floors = 24
 megabyte = 1048576
 
 # Memory goes up and down while a program runs, and that is as it should be. What tells of a fault is the least it has been in each ten seconds:
@@ -279,7 +300,7 @@ define memory_on(edit d: DevTools, now: Held, step: f32):
         if length(d.floors) > rising_floors: d.floors = part(d.floors, 1, length(d.floors))
         d.floor_now = 0
         grows = growing(d.floors)
-        if grows > 0 and not d.warned: log_warn("memory has only grown for {rising_floors * floor_each} seconds, {tenths(grows)} MB a minute: is something kept that is never let go of? F12, Memory")
+        if grows > 0 and not d.warned: log_warn("memory has only grown for {rising_floors * floor_each // 60} minutes, {tenths(grows)} MB a minute: is something kept that is never let go of? F12, Memory")
         d.warned = grows > 0
 
 # How many MB a minute it grows, 0 when it does not grow all the time.
@@ -331,6 +352,16 @@ define do_it(edit d: DevTools, did: Did<DevWish>):
             d.values = did.written
         turn_value(w) then: palette_did(Did{what: w, name: did.name, value: did.value, on: did.on, pick: did.pick, written: did.written, carried: [], place: did.place})
 
+        look_in(i) then: look_into(edit d, i)
+        new_value(_) then:
+            d.written = some(did.written)
+        write_value then: change_to(edit d, did.written)
+        write_words then: change_to(edit d, in_quotes(did.written))
+        turn_state then: change_to(edit d, "{did.on}")
+        pick_state then:
+            loop row in d.state:
+                if row.it.path is d.at_value and did.pick < length(row.it.choices): change_to(edit d, row.it.choices[did.pick])
+
 define try_on(d: DevTools, what: text, to: f32, says: text):
     choose d.taken:
         some(p) then: try_part(TriedPart{view: p.view, way: p.way, kind: p.kind, what: what, to: to, says: says})
@@ -367,9 +398,10 @@ define tools_view(d: DevTools, s: Screen) -> Part<DevWish>:
     body = vec2(r.own_wide - edge_room * 2, r.own_tall - head - edge_room * 2 - 2)
     inside = choose d.kept.section:
         0 then parts_view(d, body)
-        1 then time_view(d, body)
-        2 then memory_view(d, body)
-        3 then log_view(d, body)
+        1 then state_view(d, body)
+        2 then time_view(d, body)
+        3 then memory_view(d, body)
+        4 then log_view(d, body)
         _ then values_view(d, body)
     screen([
         Part{..region("devtools head", r.x, r.y, r.own_wide, head, [head_view(d, r)]), pad: 5},
@@ -394,7 +426,7 @@ define parts_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
     list_tall = if is_two then body.y else body.y * 0.5
     tree = long_list(d.ui, "devtools parts", length(d.seen), (i: number) -> Part<DevWish>: part_row(d.seen[i], i, i is chosen or i is d.near), wide: list_wide, tall: list_tall, step: row_high(d))
     about = if chosen < 0 then [faint_words("Press the arrow and then a part of the program, or a line here.")] else about_part(d.seen[chosen], chosen + 1 < length(d.seen) and d.seen[chosen + 1].deep > d.seen[chosen].deep)
-    if is_two then [row([tree, Part{..broad(column(about, wide: aside, tall: body.y), aside), tall: body.y}], gap: 16)] else [tree, column(about, wide: aside)]
+    if is_two then [row([Part{..broad(column([tree], wide: list_wide), list_wide), tall: body.y}, Part{..broad(column(about, wide: aside, tall: body.y), aside), tall: body.y}], gap: 16)] else [tree, column(about, wide: aside)]
 
 define part_row(p: SeenPart, i: number, on: truth) -> Part<DevWish>:
     says = if p.says is not "" then cut(p.says, 40) else if p.wish is not "" then p.wish else ""
@@ -562,8 +594,8 @@ define megabytes(bytes: f32) -> text: "{tenths(bytes / megabyte)} MB"
 define memory_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
     now = Held{values: log_memory(), card: kept_now()}
     grows = growing(d.floors)
-    verdict = if grows > 0 then toned(small(words("It has only grown for {rising_floors * floor_each} seconds, {tenths(grows)} MB a minute. Something is kept that is never let go of.")), warning_tint)
-        else if length(d.floors) < rising_floors then faint_words("Goes up and down as it should, so far. It takes {rising_floors * floor_each} seconds to be sure.")
+    verdict = if grows > 0 then toned(small(words("It has only grown for {rising_floors * floor_each // 60} minutes, {tenths(grows)} MB a minute. Something is kept that is never let go of.")), warning_tint)
+        else if length(d.floors) < rising_floors then faint_words("Goes up and down as it should, so far. It takes {rising_floors * floor_each // 60} minutes to be sure.")
         else faint_words("It goes up and down, as it should.")
     since = choose d.marked:
         some(m) then words("{more_or_less((now.values - m.values) / megabyte)} MB and {more_or_less(now.card - m.card)} on the card since the mark")
@@ -581,6 +613,119 @@ define memory_graph(all: list of f32, wide: f32) -> Part<DevWish>:
         high = max(1, v / top * (graph_high - 4))
         collect stands((i + 0.5) * each, graph_high - high / 2, toned(patch(max(1, each - 0.5), high), quiet_tint))
     layers(wide, graph_high, bars)
+
+# --- What the program keeps ---
+
+# So many of a long list have a line each.
+most_items = 200
+
+define state_inside given state (start: function(Screen) -> state, path: text) -> list of FieldInfo:
+    choose fields_at(kept_state(start), path, most: most_items):
+        ok(all) then all
+        error(_) then []
+
+define change_state given state (start: function(Screen) -> state, path: text, says: text) -> text:
+    edit now = kept_state(start)
+    choose change_at(edit now, path, says):
+        ok(_) then
+            put_state(start, now)
+            ""
+        error(why) then why
+
+# After each picture: what was asked for is changed, and what is open is read again.
+define state_on(edit d: DevTools, reach: StateReach):
+    look: function(text) -> list of FieldInfo = reach.look
+    change: function(text, text) -> text = reach.change
+    loop c in d.changes:
+        path, says = c
+        d.wrong = change(path, says)
+    d.changes = []
+    edit rows: list of StateRow = []
+    rows_in(edit rows, look, d.opened, "", 0, 0)
+    d.state = rows
+
+define rows_in(edit rows: list of StateRow, look: function(text) -> list of FieldInfo, opened: list of text, path: text, deep: number, count: number):
+    found = look(path)
+    loop i, f in found:
+        rows = append(rows, StateRow{it: f, deep: deep, more: if i is length(found) - 1 then max(0, count - length(found)) else 0})
+        if has(opened, f.path): rows_in(edit rows, look, opened, f.path, deep + 1, f.count)
+
+define look_into(edit d: DevTools, i: number):
+    if i >= length(d.state): return
+    f = d.state[i].it
+    if f.count > 0: d.opened = if has(d.opened, f.path) then keep(d.opened, (p: text) -> truth: p is not f.path) else append(d.opened, f.path)
+    d.at_value = f.path
+    d.written = none
+    d.wrong = ""
+
+define change_to(edit d: DevTools, says: text):
+    d.changes = append(d.changes, (d.at_value, says))
+    d.written = none
+
+# A text as it stands in a file.
+define in_quotes(says: text) -> text: "\"" + replace(replace(says, "\\", "\\\\"), "\"", "\\\"") + "\""
+
+define state_view(d: DevTools, body: Vec2) -> list of Part<DevWish>:
+    if not slot_has("devtools:state"): return [faint_words("To see and change what the program keeps, start it with `orbit run --state`. It then takes longer to build.")]
+    if length(d.state) is 0: return [faint_words("The program keeps nothing that has parts.")]
+    aside = min(300, body.x)
+    is_two = body.x >= aside * 2
+    list_wide = if is_two then body.x - aside - 16 else body.x
+    list_tall = if is_two then body.y else body.y * 0.5
+    tree = long_list(d.ui, "devtools state", length(d.state), (i: number) -> Part<DevWish>: state_row(d, i, list_wide), wide: list_wide, tall: list_tall, step: row_high(d))
+    chosen = keep(d.state, (r: StateRow) -> truth: r.it.path is d.at_value)
+    about = if length(chosen) is 0 then [faint_words("All that the program keeps from one picture to the next. Press a value to change it.")] else about_value(d, chosen[0].it)
+    if is_two then [row([Part{..broad(column([tree], wide: list_wide), list_wide), tall: body.y}, Part{..broad(column(about, wide: aside, tall: body.y), aside), tall: body.y}], gap: 16)] else [tree, column(about, wide: aside)]
+
+define state_row(d: DevTools, i: number, wide: f32) -> Part<DevWish>:
+    r = d.state[i]
+    is_open = has(d.opened, r.it.path)
+    indent = Part{..gap(min(r.deep, 24) * 12), tall: 1}
+    star = toned(icon("=star", if r.it.count > 0 then 11 else 7), if is_open then accent_tint else quiet_tint)
+    says = value_words(r.it) + (if r.more > 0 then "   … and {r.more} more" else "")
+    line = row([indent, star, small(words(r.it.name)), faint_words(cut(says, max(8, to_whole((wide - 160 - r.deep * 12) / 6.5))))], gap: 6)
+    Part{..quiet(card([grow(line)], look_in(i), on: r.it.path is d.at_value)), pad: 2}
+
+define value_words(f: FieldInfo) -> text:
+    if f.is_maybe and not f.is_there: return "none"
+    choose f.kind:
+        kind_list then "{f.count} in it"
+        kind_table then "{f.count} in it"
+        kind_closed then f.type_name
+        kind_record then f.type_name
+        _ then f.value
+
+define about_value(d: DevTools, f: FieldInfo) -> list of Part<DevWish>:
+    edit out: list of Part<DevWish> = [words(cut(f.path, 40)), faint_words(cut(f.type_name, 60))]
+    is_none = f.is_maybe and not f.is_there
+    now = choose d.written:
+        some(says) then says
+        none then if f.kind is kind_text and not is_none and bytes_count(f.value) >= 2 then plain_words(f.value) else value_words(f)
+    choose f.kind:
+        kind_truth then:
+            out = append(out, toggle(f.name, f.value is "true", turn_state))
+        kind_text then:
+            out = append(out, on_enter(field(f.name, now, new_value("text"), most: 400), write_words))
+        kind_choice then:
+            if any(f.holds, (n: number) -> truth: n > 0): out = append(out, on_enter(field(f.name, now, new_value("choice"), most: 200), write_value))
+            else: out = append(out, choice(f.name, f.choices, max(0, place_in(f.choices, f.value)), pick_state))
+        kind_whole then:
+            out = append(out, on_enter(field(f.name, now, new_value("number"), most: 40), write_value))
+        kind_fraction then:
+            out = append(out, on_enter(field(f.name, now, new_value("number"), most: 40), write_value))
+        _ then:
+            out = append(out, faint_words(if f.kind is kind_closed then "This cannot be changed from here." else "Press it again to shut it. What lies in it can be changed."))
+    if d.written is not none: out = append(out, faint_words("Enter changes it."))
+    if d.wrong is not "": out = append(out, toned(small(words(d.wrong)), bad_tint))
+    out
+
+define place_in(all: list of text, one: text) -> number:
+    loop i, says in all:
+        if says is one: return i
+    -1
+
+# What stands between the quotes.
+define plain_words(says: text) -> text: replace(replace(part(says, 1, length(says) - 1), "\\\"", "\""), "\\\\", "\\")
 
 # --- Log ---
 
@@ -727,16 +872,56 @@ define test_what_a_picture_did_is_summed_by_name():
 
 define test_only_what_never_goes_down_is_a_fault():
     mb = megabyte
-    require growing([mb, mb * 2, mb * 3, mb * 4, mb * 5, mb * 6]) is 0
-    require growing([mb, mb * 2, mb * 3, mb * 4, mb * 5, mb * 6, mb * 7]) is 6
-    require growing([mb, mb * 2, mb * 3, mb * 2, mb * 5, mb * 6, mb * 7]) is 0
-    require growing([mb, mb + 1, mb + 2, mb + 3, mb + 4, mb + 5, mb + 6]) is 0
+    rises = loop i in 1 to rising_floors: collect mb * i
+    require growing(rises) is 6 and growing(part(rises, 1, rising_floors)) is 0
+    edit falls = rises
+    falls[9] = mb
+    require growing(falls) is 0
+    require growing(loop i in 1 to rising_floors: collect mb + i) is 0
     # A game that fills and empties: the least of each ten seconds is what counts.
     edit d = new_devtools("test", kept_at_first())
-    loop i in 0 until 1000: memory_on(edit d, Held{values: mb * (10 + i % 40), card: 0}, 0.1)
+    loop i in 0 until 3000: memory_on(edit d, Held{values: mb * (10 + i % 40), card: 0}, 0.1)
     require length(d.floors) is rising_floors and growing(d.floors) is 0 and not d.warned
-    loop i in 0 until 1000: memory_on(edit d, Held{values: mb * (10 + i % 40 + i * 0.1), card: 0}, 0.1)
+    loop i in 0 until 3000: memory_on(edit d, Held{values: mb * (10 + i % 40 + i * 0.1), card: 0}, 0.1)
     require d.warned and growing(d.floors) > 10 and length(d.memory) <= most_memory
+
+type DevTestMood: calm, angry
+type DevTestBeast: name: text, hp: number, mood: DevTestMood, is_awake: truth
+type DevTestGame: round: number, beasts: list of DevTestBeast
+
+define test_what_the_program_keeps_is_seen_and_changed():
+    start = (_s: Screen) -> DevTestGame: DevTestGame{round: 1, beasts: [DevTestBeast{name: "Ulv \"a\"", hp: 12, mood: calm, is_awake: false}]}
+    put_state(start, start(dev_test_screen([])))
+    reach = StateReach{look: (path: text) -> list of FieldInfo: state_inside(start, path), change: (path: text, says: text) -> text: change_state(start, path, says)}
+    edit d = dev_test_open(state_section)
+    require contains(read_out(tools_view(d, dev_test_screen([]))), "--state")
+    slot_set("devtools:state", reach)
+    state_on(edit d, reach)
+    require (loop r in d.state: collect r.it.path) is ["round", "beasts"]
+    loop i in [1, 2]:
+        look_into(edit d, i)
+        state_on(edit d, reach)
+    require (loop r in d.state: collect r.it.path) is ["round", "beasts", "beasts[0]", "beasts[0].name", "beasts[0].hp", "beasts[0].mood", "beasts[0].is_awake"]
+    require contains(read_out(tools_view(d, dev_test_screen([]))), "hp")
+    # What is pressed is chosen, and what is written there is in the program at the next picture.
+    look_into(edit d, 4)
+    change_to(edit d, "40")
+    state_on(edit d, reach)
+    look_into(edit d, 3)
+    require contains(read_out(tools_view(d, dev_test_screen([]))), "Ulv \"a\"")
+    change_to(edit d, in_quotes("Bo \"b\""))
+    state_on(edit d, reach)
+    now = kept_state(start)
+    require now.beasts[0].hp is 40 and now.beasts[0].name is "Bo \"b\"" and now.beasts[0].mood is calm
+    # What does not fit is told, and nothing has changed.
+    look_into(edit d, 0)
+    change_to(edit d, "many")
+    state_on(edit d, reach)
+    require d.wrong is not "" and kept_state(start).round is 1
+    # Shut again.
+    look_into(edit d, 1)
+    state_on(edit d, reach)
+    require length(d.state) is 2
 
 define test_the_log_is_searched():
     l = LogLine{level: "warn", layer: "wolf", says: "No way home", place: "orbs/wolf/lib.or:3:4"}
