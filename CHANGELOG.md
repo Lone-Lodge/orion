@@ -788,6 +788,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`get_or` reads fractions out of a list in a table** - `get_or(begins, "x", [])` on a `table of list of number` gave whole
+  numbers of nineteen digits when the list had been given a fraction, and compared wrongly, without an error.
 - **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
   `contains` and most of what is built in.
 - **`deterministic define` keeps its promise** - it let a function read the clock, the network and whatever an `external define`

@@ -4472,7 +4472,10 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         go_dflt = ast_expr_to_ir(go_key.function, go_key.scope, args[2])
         go_held = extract_map_val(get_value_type(go_dflt.function, go_map.id))
         go_fit = if is_real_ir(go_held) then as_real(go_dflt.function, go_dflt.id, go_held) else PushResult{function: go_dflt.function, id: go_dflt.id}
-        pr_go = ir_fn_push(go_fit.function, ir_map_get_or(go_map.id, go_key.id, go_fit.id, get_value_type(go_fit.function, go_fit.id)))
+        # `[]` says nothing of what it would hold, and the table does.
+        says_nothing = is_empty_held(go_fit.function, go_fit.id) and (is_list_type(go_held) or starts_text(go_held, "map:"))
+        said = if says_nothing then go_held else get_value_type(go_fit.function, go_fit.id)
+        pr_go = ir_fn_push(go_fit.function, ir_map_get_or(go_map.id, go_key.id, go_fit.id, said))
         result = ConvResult{function: pr_go.function, scope: go_dflt.scope, id: pr_go.id}
     if is_push:
         list_node = args[0]
@@ -7455,6 +7458,9 @@ define holds_words(t: text) -> truth:
 
 define is_empty_list(fn_value: IRFn, id: number) -> truth:
     id >= 0 and fn_value.instructions[id].op is "list_lit" and length(fn_value.instructions[id].args) is 0
+
+define is_empty_held(fn_value: IRFn, id: number) -> truth:
+    is_empty_list(fn_value, id) or (id >= 0 and fn_value.instructions[id].op is "map_lit" and length(fn_value.instructions[id].args) is 0)
 
 # A name born with `[]`, or before the arms of a `choose`, holds numbers when all that
 # is stored there later does.
@@ -11907,6 +11913,10 @@ define num_levels() -> number:
 define num_is_store(callee: text) -> truth:
     callee is "append" or callee is "push" or callee is "set" or own_is_inplace(callee)
 
+# `get_or(t, key, d)` answers with one of the values `t` holds, as `t[key]` does, or with `d`.
+define num_is_read(callee: text) -> truth:
+    (callee is "get" or callee is "at" or callee is "get_or") and not slot_has(num_k_note("isfn", "", callee))
+
 # Something the pass noted about a name, or about a name inside another.
 # What is written before the first round, and is the same in every one. Who reads it has
 # nothing to be told of later, so it is not noted that it was asked for.
@@ -12519,6 +12529,8 @@ define num_elem_site(given: table, fn_name: text) -> text:
             return num_slot_site(get_list(node, "args")[0], fn_name)
         if num_is_store(callee) and length(get_list(node, "args")) > 1:
             return num_elem_site(get_list(node, "args")[0], fn_name)
+        if num_is_read(callee) and length(get_list(node, "args")) > 1:
+            return num_in_site(num_elem_site(get_list(node, "args")[0], fn_name), 1)
         if slot_has(num_k_lret(callee)):
             return num_k_eret(callee)
         if slot_has(num_k_note("fnp", fn_name, get(node, "callee"))):
@@ -12583,6 +12595,9 @@ define num_holders_real(holders: [table], sites: [text], fn_name: text, depth: n
                 real = true
             if num_is_store(get(one, "callee")) and length(args) > 1:
                 held = append(held, args[length(args) - 1])
+            if num_is_read(get(one, "callee")) and length(args) > 1:
+                if num_elem_real(args[0], fn_name, depth + 1) or (length(args) > 2 and num_elem_real(args[2], fn_name, depth)):
+                    real = true
         loop it in held:
             it_real = if depth is 0 then num_expr_real(it, fn_name) else num_elem_real(it, fn_name, depth - 1)
             if it_real:
@@ -12610,6 +12625,8 @@ define num_mark_elems(node: table, fn_name: text, depth: number):
                 num_mark_elems(get_map(inner, "arg"), fn_name, at - 1)
         if get(one, "kind") is "Question":
             num_mark_elems(get_map(one, "inner"), fn_name, depth + 1)
+        if get(one, "kind") is "Call" and get(one, "callee") is "get_or" and num_is_read("get_or") and length(get_list(one, "args")) > 2:
+            num_mark_elems(get_list(one, "args")[2], fn_name, depth)
         if depth > 0 and get(one, "kind") is "ListLit":
             loop it in get_list(one, "items"):
                 num_mark_elems(it, fn_name, depth - 1)
@@ -12632,6 +12649,12 @@ define num_agree(node: table, fn_name: text, site: text, from: number):
         if keeps_fns:
             num_keep_fns(node, fn_name, num_k_in(site, d), d + from)
         if tuples: num_join_held(holders, sites, fn_name, "{num_k_in(site, d)}:t:", d + from + 1)
+
+# The same for `stored`, one of the values `holder` holds, and what is further in.
+define num_agree_held(holder: table, stored: table, fn_name: text):
+    loop d in 1 until num_levels():
+        if num_elem_real(stored, fn_name, d - 1): num_mark_elems(holder, fn_name, d)
+        if num_elem_real(holder, fn_name, d): num_mark_elems(stored, fn_name, d - 1)
 
 define num_k_pname(fn_name: text, i: number) -> text:
     "{slot_get(\"num:run\")}pnm:{fn_name}:{i}"
@@ -12737,6 +12760,8 @@ define num_expr_real(node: table, fn_name: text) -> truth:
     if kind is "Call":
         real = slot_has(num_k_ret(num_callee(fn_name, get(node, "callee"))))
         if num_is_math(get(node, "callee")) or num_reads_real_slot(node, fn_name):
+            real = true
+        if num_is_read(get(node, "callee")) and length(get_list(node, "args")) > 1 and num_elem_real(get_list(node, "args")[0], fn_name, 0):
             real = true
         # `f(x)` where f is this function's own function-typed parameter.
         if slot_has(num_k_ftret(fn_name, get(node, "callee"))) or num_generic_real(node, fn_name, 0):
@@ -12961,11 +12986,8 @@ define num_scan_expr(given: table, fn_name: text):
                 num_mark_elems(args[0], fn_name, 0)
             loop d in 0 until (if num_keeps_tuples() then num_levels() else 0):
                 num_join_tuple(stored, fn_name, num_tuple_at(num_in_site(num_elem_site(args[0], fn_name), d)), d)
-            loop d in 1 until num_levels():
-                if num_elem_real(stored, fn_name, d - 1):
-                    num_mark_elems(args[0], fn_name, d)
-                if num_elem_real(args[0], fn_name, d):
-                    num_mark_elems(stored, fn_name, d - 1)
+            num_agree_held(args[0], stored, fn_name)
+        if callee is "get_or" and num_is_read(callee) and length(args) > 2: num_agree_held(args[0], args[2], fn_name)
     if kind is "StructCons":
         of_type = get_or(node, "of", get(node, "name"))
         loop fd in get_list(node, "fields"):
@@ -13632,6 +13654,9 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
                     a2 = num_real_value(a2, fn_name)
                 else if holder_site is not "":
                     a2 = num_real_item(a2, fn_name, holder_site)
+            # `[1]` in `get_or(t, key, [1])` is built as the lists that `t` holds.
+            if callee is "get_or" and ai is 2 and num_is_read(callee):
+                a2 = num_real_elems(a2, fn_name, num_in_site(num_elem_site(args[0], fn_name), 1))
             as2 = append(as2, a2)
         out = set(out, "args", num_build_payload(callee, as2, fn_name))
         if num_reads_real_slot(node, fn_name):
