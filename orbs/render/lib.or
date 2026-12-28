@@ -730,7 +730,7 @@ define by_the_rings(p: Vec3, f: Vec3, level: f32, air: Air, near_shade: Picture,
             at = in_shade(p, f, mark, wide, air)
             if max(abs(at.x), abs(at.y)) < 0.98 and at.z > 0 and at.z < 1:
                 on = ring_pixel(vec2(at.x, at.y), i, air)
-                sum += part * (if thin then shade_in_four(near_shade, on, at.z) else shade_in(near_shade, on, at.z, air.shade_size < 1200))
+                sum += part * (if thin then sun_past(near_shade, on.x, on.y, at.z) else shade_in(near_shade, on, at.z, air.shade_size < 1200))
                 left -= part
         wide = wide * air.ring_grows
     sum + max(left, 0)
@@ -903,51 +903,26 @@ public define whole_sky(way: Vec3, air: Air, blocks: Picture) -> Vec3:
     c = colour_at(blocks, x / blocks.width, (under + y) / blocks.height)
     vec3(c.x, c.y, c.z)
 
-# Nine soft steps between the sixteen pixels around the place, or four between nine where the rings are `small`.
+# Nine soft steps between the sixteen pixels around the place, or four between nine where the rings are `small`. The card
+# weighs four of them against each other by itself, so four questions are enough, each put where its four weigh as they should.
 define shade_in(shade: Picture, at: Vec2, deep: f32, small: truth) -> f32:
-    if small: return shade_in_nine(shade, at, deep)
-    x = at.x - 0.5
-    y = at.y - 0.5
-    column = to_whole(floor(x))
-    row = to_whole(floor(y))
-    right = x - floor(x)
-    down = y - floor(y)
-    # Mostly all sixteen say the same. The corners and two in the middle are asked first, for no
-    # straight line gets through between them, and the others only where these do not agree.
-    first = lets_by(shade, column - 1, row - 1, deep)
-    if lets_by(shade, column + 2, row + 2, deep) is first and lets_by(shade, column + 2, row - 1, deep) is first and lets_by(shade, column - 1, row + 2, deep) is first and lets_by(shade, column, row, deep) is first and lets_by(shade, column + 1, row + 1, deep) is first: return first
-    edit sum: f32 = 0
-    loop j in 0 until 4:
-        tall = if j is 0 then 1 - down else if j is 3 then down else 1
-        loop i in 0 until 4:
-            wide = if i is 0 then 1 - right else if i is 3 then right else 1
-            sum += lets_by(shade, column + i - 1, row + j - 1, deep) * wide * tall
-    sum / 9
+    lift = if small then 0 else 0.5
+    column = floor(at.x - lift)
+    row = floor(at.y - lift)
+    right = at.x - lift - column
+    down = at.y - lift - row
+    # The first two weigh `1 - right` and 1, the last two 1 and `right`; among nine the last is alone.
+    far = if small then right else 1 + right
+    low = if small then down else 1 + down
+    x1 = column - 0.5 + 1 / (2 - right)
+    x2 = column + 1.5 + (if small then 0 else right / far)
+    y1 = row - 0.5 + 1 / (2 - down)
+    y2 = row + 1.5 + (if small then 0 else down / low)
+    upper = (2 - right) * sun_past(shade, x1, y1, deep) + far * sun_past(shade, x2, y1, deep)
+    lower = (2 - right) * sun_past(shade, x1, y2, deep) + far * sun_past(shade, x2, y2, deep)
+    ((2 - down) * upper + low * lower) / (if small then 4 else 9)
 
-# Among leaves the pixels never agree, so here all are asked at once.
-define shade_in_nine(shade: Picture, at: Vec2, deep: f32) -> f32:
-    column = to_whole(floor(at.x))
-    row = to_whole(floor(at.y))
-    right = at.x - floor(at.x)
-    down = at.y - floor(at.y)
-    edit sum: f32 = 0
-    loop j in 0 until 3:
-        tall = if j is 0 then 1 - down else if j is 2 then down else 1
-        loop i in 0 until 3:
-            wide = if i is 0 then 1 - right else if i is 2 then right else 1
-            sum += lets_by(shade, column + i - 1, row + j - 1, deep) * wide * tall
-    sum / 4
-
-# The four closest, even between them.
-define shade_in_four(shade: Picture, at: Vec2, deep: f32) -> f32:
-    x = at.x - 0.5
-    y = at.y - 0.5
-    column = to_whole(floor(x))
-    row = to_whole(floor(y))
-    right = x - floor(x)
-    blend(blend(lets_by(shade, column, row, deep), lets_by(shade, column + 1, row, deep), right), blend(lets_by(shade, column, row + 1, deep), lets_by(shade, column + 1, row + 1, deep), right), y - floor(y))
-
-define lets_by(shade: Picture, x: number, y: number, deep: f32) -> f32: if read_deep(pixel_at(shade, x, y)) >= deep then 1 else 0
+define sun_past(shade: Picture, x: f32, y: f32, deep: f32) -> f32: lets_past(shade, x / shade.width, y / shade.height, deep)
 
 # How much a light from `way` is thrown back to `back`: the soft part and the shine.
 define thrown(k: Skin, way: Vec3, back: Vec3, light: Vec3) -> Vec3:
@@ -3791,7 +3766,7 @@ public define effort_named(name: text) -> Effort:
 # itself, softer and with edges that crawl. A telephone never gathers: its card smooths the edges, where that is not too slow.
 # `settles` finds what is nearest in each pixel before anything is lit: then nothing is lit
 # in vain, but all that is seen is drawn twice.
-public type Render: edges: Edges, effort: Effort, peak: number, eased: maybe Effort, wished: Effort, raised: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, to_cut: Later<Cutting>, leaner: table of Later<Look>, lean_of: table of list of text, bounce: number, turned: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, open_few: Look, even: Look, even_few: Look, spread_few: Look, spread_four: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, about: Look, round_about: Given, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, numbers: table of list of number, ordering: Work, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, smooth: truth, much: number, held_from: Mat4, shifted: number, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, rough_shade: Given, mixed_shade: Given, lay_deep: Look, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, longest: number, turns: number, pace: Pace, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, sun_age: f32, lit_by: LitBy, grains: maybe Given, goal: number
+public type Render: edges: Edges, effort: Effort, peak: number, eased: maybe Effort, wished: Effort, raised: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, to_cut: Later<Cutting>, leaner: table of Later<Look>, lean_of: table of list of text, bounce: number, turned: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, open_few: Look, even: Look, even_few: Look, spread_few: Look, spread_four: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, about: Look, round_about: Given, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, numbers: table of list of number, ordering: Work, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, smooth: truth, much: number, held_from: Mat4, shifted: number, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, rough_shade: Given, lay_deep: Look, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, longest: number, turns: number, pace: Pace, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, sun_age: f32, lit_by: LitBy, grains: maybe Given, goal: number
 
 # `all` lamps of this picture, how they lie on the card, `sent`, and the eye they were laid round. What their shadows are is in
 # `shade`, four `slots` in a row and six faces in each; `still` is the same of what stands still only,
@@ -3861,7 +3836,7 @@ public define new_render(fine: f32 = 0, effort: Effort = by_device()) -> Render:
         see_light: look(shader_of(whole), shader_of(see_light), plain: true, onto: Onto.bright), develop: look(shader_of(whole), shader_of(develop), plain: true, onto: Onto.usual),
         hold: look(shader_of(whole), shader_of(gather_over), plain: true, onto: Onto.bright), about: look(shader_of(whole), shader_of(look_about), plain: true, onto: Onto.usual), round_about: white, going: look(shader_of(whole), shader_of(going_of), plain: true, onto: Onto.bright), solid_gone: own_going(shader_of(stand_whole), ["corners", "items"]), went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: work(shader_of(put_in_order)), was_shown: [], copying: work(shader_of(copy_words)), copying_items: work(shader_of(copy_items)), copying_fours: work(shader_of(copy_fours)), held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0,
         last: look(shader_of(whole), shader_of(put_together), onto: Onto.usual), white: white, still: keep_data([MotionTold{kind: stands}]), unsaid: keep_data([MotionTold{kind: nobody_says}]), solids: white, lay_whole: look(shader_of(whole), shader_of(as_it_is), plain: true, onto: Onto.bright), nothing: picture(1, 1, [0]),
-        near_shade: white, far_shade: white, still_shade: white, rough_shade: white, mixed_shade: white, lay_deep: look(shader_of(on_a_tile), shader_of(nearest_of), plain: true, onto: Onto.usual),
+        near_shade: depth_picture(1, 1), far_shade: white, still_shade: white, rough_shade: white, lay_deep: look(shader_of(on_a_tile), shader_of(nearest_of), plain: true, onto: Onto.usual),
         made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_rows)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_rows)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather_rows)), one: work(shader_of(gather_one))}, pool: no_pool(),
         rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, longest: 0, turns: 0, pace: new_pace(), dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, goal: 60, grains: none, shades: [], sun_age: 0, lit_by: no_lamps(keep_data([no_shadow]), white)}
 
@@ -4652,6 +4627,10 @@ define put(l: Look, c: Copies, room: Sorted, there: table of Given, late: truth 
 define draw_deep(r: Render, on: Given, air: Air, all: list of Copies, goes: truth = false, to_eye: truth = false, once: truth = false):
     draw_on(on)
     background(vec4(1, 1, 1, 1), once: once)
+    draw_all_deep(r, air, all, goes, to_eye)
+
+# The same over what is there.
+define draw_all_deep(r: Render, air: Air, all: list of Copies, goes: truth = false, to_eye: truth = false):
     there = deep_there(r, air)
     loop i, c in all:
         if if to_eye then is_before_the_eye(c) else c.shade and c.items.count > 0: put_going(r, all, i, goes, there, false)
@@ -5262,11 +5241,10 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     if r.effort.shadows is 0: return
     size = if r.dense then ring_pixels_dense else ring_pixels
     if r.near_shade.width is not size * 2:
-        if r.near_shade.width > 1: loop g in [r.near_shade, r.still_shade, r.rough_shade, r.mixed_shade]: forget(g)
-        r.near_shade = picture(size * 2, size * 2, [])
-        r.still_shade = picture(size * 2, size * 2, [])
-        r.rough_shade = picture(size, size, [])
-        r.mixed_shade = picture(size, size, [])
+        if r.near_shade.width > 1: loop g in [r.near_shade, r.still_shade, r.rough_shade]: forget(g)
+        r.near_shade = depth_picture(size * 2, size * 2)
+        r.still_shade = depth_picture(size * 2, size * 2)
+        r.rough_shade = depth_picture(size, size)
         r.shades = []
     air.shade_size = size
     level = level_of(r)
@@ -5312,7 +5290,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
         if anew:
             laid = any_of(still) or not any_moves
             if laid:
-                draw_ring(edit r, air, v, now, still)
+                draw_ring(edit r, air, v, now, still, -1)
                 put_ring(i, r.rough_shade, r.still_shade)
             now = Shade{..now, still_age: 0, standing: standing, laid: laid}
         else if other:
@@ -5321,14 +5299,16 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
             continue
         # A small card draws the first and one of the others in a picture, the one that has waited longest for its time.
         if any_moves and (anew or i is 0 or now.age >= ring_lasts(level, i, g.count) and (level > 2 or i is turn)):
-            draw_ring(edit r, air, v, now, moves)
+            # What moves goes over what stands still, in its place among the rings.
             if any_of(still):
-                draw_on(r.mixed_shade)
-                draw(r.lay_deep, 6, 1, [one(Tile{x: 0, y: 0, size: size, wide: size, high: size, from_x: 0, from_y: 0, over_x: i % 2 * size, over_y: i // 2 * size}), r.rough_shade, r.still_shade])
-            put_ring(i, if any_of(still) then r.mixed_shade else r.rough_shade, r.near_shade)
+                copy_ring(i, size, r.still_shade, r.near_shade)
+                draw_ring(edit r, air, v, now, moves, i)
+            else:
+                draw_ring(edit r, air, v, now, moves, -1)
+                put_ring(i, r.rough_shade, r.near_shade)
             now = Shade{..now, age: 0, moved: true}
         else if anew or was.moved and not any_moves:
-            copy_part(r.still_shade, i % 2 * size, i // 2 * size, size, size, r.near_shade, i % 2 * size, i // 2 * size)
+            copy_ring(i, size, r.still_shade, r.near_shade)
             now = Shade{..now, moved: false}
         r.shades[i] = now
     marks = loop s in r.shades: collect mark_of(s.x, s.y)
@@ -5371,7 +5351,7 @@ define stamp_of_all(r: Render, all: list of Copies) -> number:
     sum
 
 # One ring by itself, with the depth that belongs to it.
-define draw_ring(edit r: Render, air: Air, v: View, s: Shade, all: list of Copies):
+define draw_ring(edit r: Render, air: Air, v: View, s: Shade, all: list of Copies, over: number):
     texel = s.wide / air.shade_size
     seen = seen_by_sun(air, vec2(s.x * s.wide / ring_steps, s.y * s.wide / ring_steps), s.wide)
     # A thing smaller than half a pixel would only flicker.
@@ -5379,7 +5359,17 @@ define draw_ring(edit r: Render, air: Air, v: View, s: Shade, all: list of Copie
     reached = in_sight(only_within(simple_as_from(all, seen_as_large(r, air, texel)), distance(v.eye.from, v.eye.at) + s.wide * 0.8 + sun_deep / 2), sight)
     sort_out(edit r, reached, sight, true)
     # With the sun as the eye, `deep` is how far from it a place is.
-    draw_deep(r, r.rough_shade, Air{..air, ahead: scale(air.sun, -1), far: sun_deep, eye: add(v.eye.at, scale(air.sun, air.sun_from - dot(v.eye.at, air.sun))), seen: seen}, reached, once: true)
+    size = air.shade_size
+    if over >= 0:
+        draw_on(r.near_shade)
+        draw_on_part(over % 2 * size, over // 2 * size, size, size)
+    else:
+        draw_on(r.rough_shade)
+        background(vec4(1, 1, 1, 1))
+    draw_all_deep(r, Air{..air, ahead: scale(air.sun, -1), far: sun_deep, eye: add(v.eye.at, scale(air.sun, air.sun_from - dot(v.eye.at, air.sun))), seen: seen}, reached)
+
+# The same ring in another picture of them all.
+define copy_ring(i: number, size: number, from: Given, to: Given): copy_part(from, i % 2 * size, i // 2 * size, size, size, to, i % 2 * size, i // 2 * size)
 
 # One ring goes to its place in a picture of them all.
 define put_ring(i: number, ring: Given, on: Given):
@@ -6672,7 +6662,7 @@ define no_look() -> Look: Look{id: 0, name: "", inputs: [], beside: [], asks: []
 define a_render() -> Render:
     nothing = no_look()
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{edges: new_edges, effort: full(), peak: 1, eased: none, wished: full(), raised: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, to_cut: unmade(), leaner: {}, lean_of: {}, bounce: 0, turned: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, open_few: nothing, even: nothing, even_few: nothing, spread_few: nothing, spread_four: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, about: nothing, round_about: nothing_given(), going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: none_yet, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), rough_shade: nothing_given(), mixed_shade: nothing_given(), lay_deep: nothing, sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, longest: 0, turns: 0, pace: new_pace(), dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, goal: 60, grains: none, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
+    Render{edges: new_edges, effort: full(), peak: 1, eased: none, wished: full(), raised: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, to_cut: unmade(), leaner: {}, lean_of: {}, bounce: 0, turned: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, open_few: nothing, even: nothing, even_few: nothing, spread_few: nothing, spread_four: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, about: nothing, round_about: nothing_given(), going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: none_yet, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0, last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), rough_shade: nothing_given(), lay_deep: nothing, sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, longest: 0, turns: 0, pace: new_pace(), dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, goal: 60, grains: none, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
 
 define test_lists_are_known_when_one_comes_before_them():
     edit r = a_render()

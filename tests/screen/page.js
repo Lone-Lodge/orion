@@ -37,6 +37,8 @@ server.listen(0, '127.0.0.1', async () => {
     const beforehand = GPUDevice.prototype.createRenderPipelineAsync, once = new Map();
     Object.assign(globalThis, { madeTwice: 0, looks: once });
     GPUDevice.prototype.createRenderPipelineAsync = function (plan) {
+      // One that only tells how deep it is colours nothing.
+      if (!plan.fragment?.targets.length) return beforehand.call(this, plan);
       const { module, targets: [{ format }] } = plan.fragment;
       if (once.has(module) && once.get(module) !== format) globalThis.madeTwice++;
       once.set(module, format);

@@ -21,8 +21,8 @@ enum { THING_NONE, THING_BUFFER, THING_PICTURE, THING_LOOK, THING_WORK };
 @property(strong) id<MTLBuffer> buffer;
 @property(strong) id<MTLTexture> picture, depth, many; /* `many`: every sample of a picture with smooth edges */
 /* A look, and the same on a picture of light, made out of `how_made` when it is needed. */
-@property BOOL smooth;
-@property(strong) id<MTLRenderPipelineState> look, bright_look, smooth_look, smooth_bright_look;
+@property BOOL smooth, has_holes;
+@property(strong) id<MTLRenderPipelineState> look, bright_look, smooth_look, smooth_bright_look, deep_look;
 @property(strong) MTLRenderPipelineDescriptor *how_made;
 @property(strong) id<MTLDepthStencilState> order;
 @property(strong) id<MTLComputePipelineState> work;
@@ -242,7 +242,12 @@ static void part_set(void) {
 static void pass_begin(void) {
     if (pass && pass_target == target && !clear_wanted) return;
     pass_end();
+    int alone = target.picture.pixelFormat == DEPTH;
     int first = !target.depth;
+    if (alone && first) {
+        target.depth = target.picture;   /* clean since it was made */
+        first = 0;
+    }
     if (first) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:DEPTH width:target.picture.width height:target.picture.height mipmapped:NO];
         d.usage = MTLTextureUsageRenderTarget;
@@ -258,7 +263,7 @@ static void pass_begin(void) {
         }
     }
     MTLRenderPassDescriptor *how = [MTLRenderPassDescriptor renderPassDescriptor];
-    how.colorAttachments[0].texture = target.picture;
+    if (!alone) how.colorAttachments[0].texture = target.picture;
     how.colorAttachments[0].loadAction = clear_wanted ? MTLLoadActionClear : MTLLoadActionLoad;
     how.colorAttachments[0].storeAction = MTLStoreActionStore;
     if (target.smooth) {
@@ -291,10 +296,17 @@ static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
             [copy endEncoding];
         } else {
             MTLRenderPassDescriptor *how = [MTLRenderPassDescriptor renderPassDescriptor];
-            how.colorAttachments[0].texture = t.picture;
-            how.colorAttachments[0].loadAction = MTLLoadActionClear;
-            how.colorAttachments[0].storeAction = MTLStoreActionStore;
-            how.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+            if (kind == DEPTH) {
+                how.depthAttachment.texture = t.picture;
+                how.depthAttachment.loadAction = MTLLoadActionClear;
+                how.depthAttachment.storeAction = MTLStoreActionStore;
+                how.depthAttachment.clearDepth = 1;
+            } else {
+                how.colorAttachments[0].texture = t.picture;
+                how.colorAttachments[0].loadAction = MTLLoadActionClear;
+                how.colorAttachments[0].storeAction = MTLStoreActionStore;
+                how.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+            }
             [[written() renderCommandEncoderWithDescriptor:how] endEncoding];
         }
         return keep(t);
@@ -303,6 +315,8 @@ static i64 picture_new(i64 w, i64 h, const void *pixels, MTLPixelFormat kind) {
 
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { return picture_new(w, h, pixels, COLOUR); }
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, NULL, LIGHT); }
+/* It is its own depth, and has no colours. */
+i64 gpu_depth_picture(i64 w, i64 h) { return picture_new(w, h, NULL, DEPTH); }
 i64 gpu_smooth(i64 id) {
     thing_at(id).smooth = YES;
     return 0;
@@ -419,6 +433,7 @@ i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, 
         t.look = [device newRenderPipelineStateWithDescriptor:d error:&wrong];
         if (!t.look) return fail(wrong.localizedDescription);
         t.how_made = d;
+        t.has_holes = (how & LOOK_HOLES) != 0;
         MTLDepthStencilDescriptor *order = [MTLDepthStencilDescriptor new];
         order.depthCompareFunction = how & LOOK_DEEP ? MTLCompareFunctionLessEqual : MTLCompareFunctionAlways;
         order.depthWriteEnabled = how & LOOK_DEEP ? YES : NO;
@@ -506,18 +521,26 @@ static void draw_ready(i64 look) {
         uint32_t sizes[SLOTS];
         pass_begin();
         int bright = target.picture.pixelFormat == LIGHT;
-        id<MTLRenderPipelineState> made = target.smooth ? (bright ? t.smooth_bright_look : t.smooth_look) : bright ? t.bright_look : t.look;
+        id<MTLRenderPipelineState> made = target.smooth ? (bright ? t.smooth_bright_look : t.smooth_look) : target.picture.pixelFormat == DEPTH ? t.deep_look : bright ? t.bright_look : t.look;
         if (!made) {
             NSError *wrong = nil;
-            t.how_made.colorAttachments[0].pixelFormat = bright ? LIGHT : COLOUR;
-            t.how_made.rasterSampleCount = target.smooth ? 4 : 1;
-            made = [device newRenderPipelineStateWithDescriptor:t.how_made error:&wrong];
+            MTLRenderPipelineDescriptor *how = [t.how_made copy];
+            how.colorAttachments[0].pixelFormat = bright ? LIGHT : COLOUR;
+            how.rasterSampleCount = target.smooth ? 4 : 1;
+            if (target.picture.pixelFormat == DEPTH) {
+                /* Nothing is coloured, so the pixels are asked only where some of them are not there. */
+                how.colorAttachments[0].pixelFormat = MTLPixelFormatInvalid;
+                how.colorAttachments[0].blendingEnabled = NO;
+                if (!t.has_holes) how.fragmentFunction = nil;
+            }
+            made = [device newRenderPipelineStateWithDescriptor:how error:&wrong];
             if (!made) {
                 fprintf(stderr, "orion: the graphics card would not take a shader: %s\n", wrong.localizedDescription.UTF8String);
                 exit(1);
             }
             if (target.smooth && bright) t.smooth_bright_look = made;
             else if (target.smooth) t.smooth_look = made;
+            else if (target.picture.pixelFormat == DEPTH) t.deep_look = made;
             else t.bright_look = made;
         }
         [pass setRenderPipelineState:made];
