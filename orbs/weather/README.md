@@ -23,7 +23,7 @@ loop hit in weather_on(edit g.sky, edit g.land, tree_tops, 0.6, 1 / 30):
 - **The ground remembers.** Every `Patch` has its water, its loose and trodden snow, and the
   grass that is left. Water runs to the lowest place beside it and stands in hollows. Sun and
   wind dry it. Snow melts and leaves the ground wet, and what has burnt grows again. `lush` is how green the grass is: it
-  goes yellow in a drought, first where it is dry already, and last by a lake and under a tree.
+  goes yellow in a heatwave, over 28 degrees, first where it is dry already, and last by a lake and under a tree.
 - **It may be built on while it rains.** `reshape_land(edit land, low, top, high)` raises or digs between two places, and the
   snow and the water that lie there stay and run the new way. Roofs that move are said again after `open_land`.
 - **It acts on what the game does.** `slowed_at` is how heavy the going is, `takes_fire` how
