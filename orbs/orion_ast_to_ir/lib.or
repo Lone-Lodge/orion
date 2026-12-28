@@ -3146,12 +3146,10 @@ define own_files_have(kind: text, name: text, orb: text) -> truth:
 
 # `define f(n: number = limit)`: a default is worked out where the call is, and is what
 # `limit` is here.
-define consts_in_defaults(params: [table], seen: [table]) -> [table]:
-    names = loop one in seen: collect get(one, "name") as text
-    values = loop one in seen: collect get_map(one, "value")
+define consts_in_defaults(params: [table], names: [text], values: [table]) -> [table]:
     edit out: [table] = []
     loop p in params:
-        out = append(out, if has(p, "default") and length(names) > 0 then set(p, "default", subst_expr(get_map(p, "default"), names, values)) else p)
+        out = append(out, if has(p, "default") then set(p, "default", subst_expr(get_map(p, "default"), names, values)) else p)
     out
 
 # A `loop:` that ends the body and has no `break` is left by `return` alone: nothing comes after it.
@@ -3224,25 +3222,31 @@ define kept_at_top(value: table, made: text) -> table:
     ]}
     {"kind": "Fn", "name": made, "generics": [], "params": [], "ret": ret, "body": body, "uses": "", "defers": 0, "edits": 0, "line": line, "col": col}
 
+# The orbs that have a value `name` at the top of a file.
+define const_owners(name: text) -> [text]: slot_get(otir_k1("constin", name))
+
+define const_names(seen: [table]) -> [text]: loop one in seen: collect get(one, "name") as text
+
+define const_values(seen: [table]) -> [table]: loop one in seen: collect get_map(one, "value")
+
 # The `NAME = value` that `orb` reads. A name only one orb has is seen from
 # everywhere; of several, its own comes first, then those of the orbs it uses.
 define consts_seen_by(orb: text, all: [table]) -> [table]:
     edit out: [table] = []
     loop one in all:
         name = get(one, "name")
-        owners: [text] = slot_get(otir_k1("constin", name))
-        if get(one, "orb") is orb:
+        if has(one, "seen") or get(one, "orb") is orb:
             out = append(out, one)
         else if get(one, "orb") is "" or has(apart_owners("choice", name), orb) or has(apart_owners("fn", name), orb):
             # What the program calls its own values is nothing to an orb.
             continue
         else if not is_own_file(get(one, "orb")) and (own_files_have("const", name, orb) or own_files_have("choice", name, orb) or own_files_have("fn", name, orb)):
             continue
-        else if length(owners) is 1:
+        else if length(const_owners(name)) is 1:
             out = append(out, one)
-        else if not has(owners, orb) and otir_sees(orb, get(one, "orb")):
+        else if not has(const_owners(name), orb) and otir_sees(orb, get(one, "orb")):
             edit value = get_map(one, "value")
-            loop other in owners:
+            loop other in const_owners(name):
                 if other is not get(one, "orb") and otir_sees(orb, other) and is_own_file(other) is is_own_file(get(one, "orb")):
                     value = {"kind": "Error", "why": "`{name}` is a value in both `{get(one, "orb")}` and `{other}`; let one of them give it by a function, or name your own, `{name} = ...`"}
             out = append(out, set(one, "value", value))
@@ -9469,12 +9473,9 @@ define note_bound(node: table, what: text, owner: text):
     if kind is "" or own_is_leaf(node):
         return
     if what is "bound": note_bound_twice(node, kind, owner)
-    if kind is "MutLet" or kind is "LetOrAssign":
-        slot_set(otir_k2(what, owner, get(node, "name")), 1)
-    if kind is "ForRange" or kind is "ForIn":
-        slot_set(otir_k2(what, owner, get(node, "var")), 1)
-    if kind is "ForIn" and get(node, "index_var") is not "":
-        slot_set(otir_k2(what, owner, get(node, "index_var")), 1)
+    if kind is "MutLet" or kind is "LetOrAssign": note_one_bound(what, owner, get(node, "name"))
+    if kind is "ForRange" or kind is "ForIn": note_one_bound(what, owner, get(node, "var"))
+    if kind is "ForIn" and get(node, "index_var") is not "": note_one_bound(what, owner, get(node, "index_var"))
     # The most common ones first, without a list of their parts.
     if kind is "Call":
         loop a in get_list(node, "args"): note_bound(a, what, owner)
@@ -9490,6 +9491,10 @@ define note_bound(node: table, what: text, owner: text):
     else:
         loop kid in own_kids(node, "read", "read"):
             note_bound(kid.n, what, owner)
+
+define note_one_bound(what: text, owner: text, name: text):
+    if what is "const": note_hidden(name)
+    else: slot_set(otir_k2(what, owner, name), 1)
 
 # The type a parameter says it has is no longer all that is known of a name given again.
 define note_bound_twice(node: table, kind: text, owner: text):
@@ -15333,21 +15338,32 @@ define maker_of(name: text) -> number:
     slot_get_number(key)
 
 # `d` with the values that its orb reads by name put in, but for the names it has of its own.
-define with_consts(d: table, seen: [table], id: text) -> table:
+define with_consts(d: table, names: [text], exprs: [table]) -> table:
+    if length(names) is 0: return d
     # Only substitute names the fn does NOT bind itself: a local `e` shadows the
     # num orb's const `e`, it is not overwritten by it. See note_bound.
+    slot_set("const:hidden", part([""], 0, 0))
     params = get_list(d, "params")
+    edit has_default = false
     loop p in params:
-        slot_set(otir_k2("constbound", id, get_or(p, "name", "")), 1)
-    out = set(d, "params", consts_in_defaults(params, seen))
-    note_bound(get_map(out, "body"), "constbound", id)
-    edit names: [text] = []
-    edit exprs: [table] = []
-    loop one in seen:
-        if not slot_has(otir_k2("constbound", id, get(one, "name"))):
-            names = append(names, get(one, "name"))
-            exprs = append(exprs, get_map(one, "value"))
-    if length(names) is 0 then out else set(out, "body", subst_block(get(out, "body"), names, exprs))
+        note_hidden(get_or(p, "name", ""))
+        has_default = has_default or has(p, "default")
+    out = if has_default then set(d, "params", consts_in_defaults(params, names, exprs)) else d
+    note_bound(get_map(out, "body"), "const", "")
+    hidden: [text] = slot_get("const:hidden")
+    # Most hide none, and most orbs have hundreds.
+    if length(hidden) is 0: return set(out, "body", subst_block(get(out, "body"), names, exprs))
+    edit left: [text] = []
+    edit with: [table] = []
+    loop i, name in names:
+        if not has(hidden, name):
+            left = append(left, name)
+            with = append(with, exprs[i])
+    if length(left) is 0 then out else set(out, "body", subst_block(get(out, "body"), left, with))
+
+# `name` is given in a function. Is there a value at the top of a file by that name?
+define note_hidden(name: text):
+    if slot_has(otir_k1("constin", name)): slot_set("const:hidden", append(slot_get("const:hidden") as list of text, name))
 
 # A function without its lambdas, and after it the functions they became.
 define lambdas_out(decl: table, orb: text) -> [table]:
@@ -15714,13 +15730,22 @@ public define ast_program_to_ir(program: table) -> IRModule:
     edit program_const = apart
     if length(all_consts) > 0:
         edit cn_out = part(cn_src, 0, 0)
+        # What no function or choice shares its name with, in one orb alone, is seen by all.
+        loop i, one in all_consts:
+            name = get(one, "name")
+            if get(one, "orb") is not "" and length(const_owners(name)) is 1 and length(apart_owners("choice", name)) + length(apart_owners("fn", name)) is 0: all_consts[i] = set(one, "seen", 1)
+        if slot_has("drv:stays"): slot_set("again:consts", all_consts)
         edit cn_seen = consts_seen_by("", all_consts)
+        edit cn_names = const_names(cn_seen)
+        edit cn_values = const_values(cn_seen)
         edit cn_next = 0
         loop cnj in 0 until cn_total:
             edit cnd2 = cn_src[cnj]
             cnk = get(cnd2, "kind")
             if cnk is "OrbMark":
                 cn_seen = consts_seen_by(get(cnd2, "name"), all_consts)
+                cn_names = const_names(cn_seen)
+                cn_values = const_values(cn_seen)
             if cnk is "Const":
                 if has(cn_kept[cn_next], "name"): cn_out = append(cn_out, cn_kept[cn_next])
                 cn_next += 1
@@ -15728,7 +15753,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 # (`or cnk is "System"` used to be here. The parser emits no
                 # System decl - the keyword is gone - so the test could only
                 # ever answer false.)
-                if cnk is "Fn": cnd2 = with_consts(cnd2, cn_seen, "{cnj}")
+                if cnk is "Fn": cnd2 = with_consts(cnd2, cn_names, cn_values)
                 cn_out = append(cn_out, cnd2)
         program_const = set(apart, "decls", cn_out)
 
@@ -16217,7 +16242,7 @@ public define ast_changed_to_ir(given: [table]) -> IRModule:
         slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
         apart = if is_told_apart() then apart_decl(d, orb) else d
         slot_set(otir_k1("topfn", get(apart, "name")), apart)
-        edit one = with_consts(apart, seen, id)
+        edit one = with_consts(apart, const_names(seen), const_values(seen))
         if length(edits_of(one)) > 0:
             named = set(one, "edit_type", edits_type(orb, get(one, "name")))
             slot_set(edits_key(orb, get(one, "name")), named)
