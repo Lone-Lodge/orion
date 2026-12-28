@@ -33,7 +33,97 @@ public define inline_records(functions: list of IRFn) -> list of IRFn:
         state = append(state, 0)
     loop i in 0 until length(functions):
         inline_into(edit out, edit state, i, places, ops, reads)
+    if keeps_base():
+        slot_set("base:places", places)
+        slot_set("base:inlined", out)
+        slot_set("base:state", state)
+        slot_set("base:callers", callers_of(functions, places))
     out
+
+define callers_of(functions: list of IRFn, places: table of number) -> list of list of number:
+    edit callers: list of list of number = loop _f in functions: collect []
+    loop i, f in functions:
+        loop inst in f.instructions:
+            if inst.op is not "call" or not has(places, inst.name): continue
+            to = places[inst.name]
+            its = callers[to]
+            if length(its) is 0 or its[length(its) - 1] is not i: callers[to] = append(callers[to], i)
+    callers
+
+define goes_as(a: IRFn, b: IRFn) -> truth:
+    if a.return_type is not b.return_type or length(a.params) is not length(b.params): return false
+    loop i, p in a.params:
+        if p.type_text is not b.params[i].type_text or p.name is not b.params[i].name: return false
+    true
+
+# More functions than these, and all may as well be written.
+const MOST_AGAIN = 400
+
+# The functions named in `changed` are other than they were in the program that is noted. `now` is the
+# program as it is. All functions with calls put in, the new ones last; `which` are the places of those
+# that are not what they were: the changed, and those that had one of them put in or have it now.
+public define inline_again(now: list of IRFn, changed: table of number, edit places: table of number, edit which: list of number) -> list of IRFn:
+    ops = inline_ops()
+    reads = ir_reads()
+    base: list of IRFn = slot_get("base:inlined")
+    before: list of number = slot_get("base:state")
+    callers: list of list of number = slot_get("base:callers")
+    edit here: table of number = {}
+    loop i, f in now: here[f.name] = i
+    edit mine: list of text = []
+    edit others: list of text = []
+    edit within: table of truth = {}
+    loop name, _one in changed:
+        if has(here, name) and has(places, name):
+            mine = append(mine, name)
+            within[name] = true
+            # One that takes or answers something else is a new one, and so are all who call it.
+            at = places[name]
+            if not goes_as(base[at], now[here[name]]):
+                places[name] = -1
+                loop from in callers[at]:
+                    if has(here, base[from].name): others = append(others, base[from].name)
+    loop name in others:
+        if has(within, name): continue
+        mine = append(mine, name)
+        within[name] = true
+    edit seen = 0
+    loop:
+        # What nobody called before is new here.
+        loop:
+            if seen >= length(mine): break
+            f = now[here[mine[seen]]]
+            seen += 1
+            loop inst in f.instructions:
+                if not names_a_function(inst.op) or has(within, inst.name) or has(places, inst.name) or not has(here, inst.name): continue
+                if length(now[here[inst.name]].instructions) is 0: not_by_parts("`{inst.name}` is asked for now")
+                mine = append(mine, inst.name)
+                within[inst.name] = true
+        if length(mine) > MOST_AGAIN: not_by_parts("{length(mine)} functions are other than they were")
+        if why_not_by_parts() is not "": return base
+        edit out = base
+        edit state = before
+        which = []
+        loop name in mine:
+            # A new one of the turn before has no place in this one yet.
+            if has(places, name) and places[name] >= 0 and places[name] < length(base):
+                out[places[name]] = now[here[name]]
+                state[places[name]] = 0
+            else:
+                places[name] = length(out)
+                out = append(out, now[here[name]])
+                state = append(state, 0)
+            which = append(which, places[name])
+        loop at in which: inline_into(edit out, edit state, at, places, ops, reads)
+        loop at in which:
+            if at >= length(before) or (state[at] < 3 and before[at] < 3): continue
+            loop from in callers[at]:
+                name = base[from].name
+                if has(within, name) or not has(here, name): continue
+                mine = append(mine, name)
+                within[name] = true
+        if seen is length(mine): return out
+    base
 
 # `state`: 0 not looked at, 1 being looked at, 2 done and stays where it is, 3 done
 # and goes where it is called, 4 the same but only in small loops: a small one over numbers.
