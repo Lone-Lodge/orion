@@ -43,6 +43,10 @@ A change that adds behaviour adds a test that fails without it. A gate nobody
 runs is worse than no gate: `tests/keywords` sat green for a month while the
 language moved out from under it, and nothing said a word.
 
+A program that shows what an orb is for lies in `orbs/<orb>/examples/<name>.or`: a title in its first
+comment, below it what to try, then the code. `orbit map <orb>` lists it, `bash tools/learn.sh page` lays it in
+the tab "Learn" (`dist/learn/site`), where it can be changed and run, and `tools/learn_test.sh` runs it.
+
 ## The shape of a change
 
 - **The simplest thing that works.** Fewer files, fewer concepts.

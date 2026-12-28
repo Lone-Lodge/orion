@@ -383,66 +383,47 @@ public define word_at(uri: text, line_no: number, character: number) -> text:
                     break
             text_of(bytes_part(b, lo, hi))
 
-# Line index of `NAME`'s declaration in `body`, or -1.
-define decl_line_in(body: text, name: text) -> number:
-    rows = lines(body)
-    edit found = 0 - 1
-    loop ri in 0 until length(rows):
-        if found < 0:
-            s = sym_of_line(rows[ri])
-            if get(s, "name") is name:
-                found = ri
-    found
+# Where what stands at a place is declared. A name that a body gives a value has its first
+# place there. The line is -1 when nobody declares it, as `print_line`.
+type Declared: uri: text, line: number, col: number, name: text
 
-# Search the open document, then every other open document, then each orb's
-# lib.or under the configured orbs root.
-define find_decl(uri: text, name: text) -> table:
-    here = decl_line_in(doc_get(uri), name)
-    if here >= 0:
-        {"uri": uri, "line": here}
-    else:
-        edit r_uri = ""
-        edit r_line = 0 - 1
-        loop root in lsp_orb_roots():
-            names = split(orion_dir_subdirs(root), "\n")
-            loop orb in names:
-                if r_line < 0 and orb is not "":
-                    cand = "{root}/{orb}/lib.or"
-                    src = file_read(cand)
-                    if src is not "":
-                        ln = decl_line_in(src, name)
-                        if ln >= 0:
-                            r_line = ln
-                            r_uri = path_to_uri(cand)
-        {"uri": r_uri, "line": r_line}
+define declared_at(uri: text, line_no: number, character: number) -> Declared:
+    alone = found_alone(uri, line_no, character)
+    answer = if alone.symbol.kind is "" then uses_at(uri, line_no, character, "") else alone
+    loop one in answer.uses:
+        if one.declares or answer.symbol.kind is "name":
+            return Declared{uri: address_of(one.path), line: one.line, col: one.col, name: answer.symbol.name}
+    Declared{uri: "", line: 0 - 1, col: 0, name: ""}
+
+# What this file says by itself, which is most of what is asked, without a look at every other.
+# A field is another file's when the compiler says that it was read from a type there.
+define found_alone(uri: text, line_no: number, character: number) -> name_answer:
+    here = same_path(uri_to_path(uri))
+    rows = lines(doc_get(uri))
+    col = if line_no < length(rows) then byte_of_unit(rows[line_no], character) else 0
+    own = [names_sheet(here, doc_get(uri))]
+    found = names_find(own, here, line_no, col, [], [])
+    nobody = names_find([], here, 0, 0, [], [])
+    if found.doubt is not "": return nobody
+    if found.symbol.kind is not "field": return found
+    read = facts_about(own, found.symbol.name)
+    if length(read) is 0 or has((loop f in read where f.line is line_no: collect f.of), found.symbol.of) then found else nobody
+
+# The address the editor has for a file, or one made of its path.
+define address_of(path: text) -> text:
+    if slot_has("lsp:uri:" + path) then slot_get("lsp:uri:" + path) else path_to_uri(path)
 
 public define lsp_definition_json(uri: text, line_no: number, character: number) -> text:
-    name = word_at(uri, line_no, character)
-    if name is "":
-        "null"
-    else:
-        d = find_decl(uri, name)
-        if get_int(d, "line") < 0:
-            "null"
-        else:
-            du = get(d, "uri")
-            dl = get_int(d, "line")
-            "\{\"uri\":\"{json_escape(du)}\",\"range\":\{\"start\":\{\"line\":{dl},\"character\":0\},\"end\":\{\"line\":{dl},\"character\":1\}\}\}"
+    at = declared_at(uri, line_no, character)
+    if at.line < 0: return "null"
+    "\{\"uri\":\"{json_escape(at.uri)}\",\"range\":{range_json(rows_at(at)[at.line], at.line, at.col, at.name)}\}"
 
 public define lsp_hover_json(uri: text, line_no: number, character: number) -> text:
-    name = word_at(uri, line_no, character)
-    if name is "":
-        "null"
-    else:
-        d = find_decl(uri, name)
-        dl = get_int(d, "line")
-        if dl < 0:
-            "null"
-        else:
-            src = if get(d, "uri") is uri then doc_get(uri) else file_read(uri_to_path(get(d, "uri")))
-            rows = lines(src)
-            decl = if dl < length(rows) then trim(rows[dl]) else name
-            "\{\"contents\":\{\"kind\":\"markdown\",\"value\":\"```orion\\n{json_escape(decl)}\\n```\"\}\}"
+    at = declared_at(uri, line_no, character)
+    if at.line < 0: return "null"
+    "\{\"contents\":\{\"kind\":\"markdown\",\"value\":\"```orion\\n{json_escape(trim(rows_at(at)[at.line]))}\\n```\"\}\}"
+
+define rows_at(at: Declared) -> list of text: lines_of(uri_to_path(at.uri))
 
 # ---- formatting ----
 #
@@ -541,6 +522,11 @@ define in_orb_root(path: text) -> truth:
 
 # The answer about what stands at a place, from files where `new` is written too.
 define uses_at(uri: text, line_no: number, character: number, new: text) -> name_answer:
+    alone = found_alone(uri, line_no, character)
+    if alone.symbol.kind is "name" or alone.symbol.kind is "type variable":
+        # Nobody else can see it.
+        slot_set("lsp:refused", orion_persist_text(names_refuse([names_sheet(alone.symbol.path, doc_get(uri))], alone, if new is "" then "a_new_name" else new)))
+        return alone
     word = word_at(uri, line_no, character)
     sheets = sheets_with(uri, [word, new])
     rows = lines(doc_get(uri))
@@ -563,7 +549,7 @@ define range_json(row: text, line: number, col: number, name: text) -> text:
     "\{\"start\":\{\"line\":{line},\"character\":{from}\},\"end\":\{\"line\":{line},\"character\":{from + length(name)}\}\}"
 
 define lines_of(path: text) -> list of text:
-    open_as = doc_get(path_to_uri(path))
+    open_as = doc_get(address_of(same_path(path)))
     lines(if open_as is not "" then open_as else file_read(path))
 
 public define lsp_references_json(uri: text, line_no: number, character: number, declared: truth) -> text:
@@ -824,6 +810,8 @@ define skip_message(why: text) -> number:
     orion_stderr_line("orion-lsp: message skipped, {why}")
     0
 
+ANSWERED = ["initialize", "shutdown", "textDocument/documentSymbol", "textDocument/definition", "textDocument/hover", "textDocument/references", "textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/formatting"]
+
 define handle_read(root: table) -> number:
     method = json_text(root, "method")
     # The client picks a number or a text, and wants the same one back.
@@ -859,6 +847,8 @@ define handle_read(root: table) -> number:
             doc_set(uri, json_text(params, "text"))
         lsp_diagnose(uri)
     if method is "textDocument/didClose":
+        # What was written and not saved is gone: the file counts again.
+        doc_set(uri, "")
         lsp_publish(uri, "")
     if method is "textDocument/documentSymbol":
         _ = lsp_respond(id, lsp_symbols_json(uri))
@@ -883,6 +873,9 @@ define handle_read(root: table) -> number:
         _ = lsp_respond(id, lsp_completion_json(uri, json_whole(pos3, "line"), json_whole(pos3, "character")))
     if method is "textDocument/formatting":
         _ = lsp_respond(id, lsp_formatting_json(uri))
+    # An editor waits for every question it numbers.
+    if has(["number", "text"], json_kind(root, "id")) and method is not "" and not has(ANSWERED, method):
+        _ = lsp_send("\{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":\{\"code\":-32601,\"message\":\"`{json_escape(method)}` is not answered here\"\}\}")
     done
 
 public define lsp_serve() -> number:

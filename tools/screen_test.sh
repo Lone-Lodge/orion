@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `samples`, `aside` and `soon`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `samples`, `aside` and `soon`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -22,6 +22,7 @@ mannequin 100 mannequin: drawn
 running 100 running: drawn
 ghost 300 ghost: looked for
 flaws 100 flaws: found
+rings 100 rings: whole
 hair 100 hair: grown
 flesh 100 flesh: worked
 soft 100 soft: drawn
@@ -33,6 +34,7 @@ flora 100 flora: grown
 scenery 200 scenery: shown
 heaven 100 heaven: shown
 marks 100 marks: drawn
+settings 100 settings: asked for
 sea 100 sea: rolled
 flat 100 flat: drawn
 material 100 material: worn
@@ -42,6 +44,7 @@ dazzle 100 dazzle: shown
 glass 100 glass: seen through
 ui 100 ui: drawn
 vista 200 vista: seen
+acre 200 acre: shaped
 mini 100 mini: painted
 miniature 100 miniature: drawn
 inspect 100 inspect: drawn
@@ -147,7 +150,10 @@ else
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        limit 600 node tests/screen/page.js "$work" "$name" > "$work/$name.page.txt" 2>&1
+        case "$name" in window) last=seen: ;; aside) last="aside: brought" ;; soon) last="soon: came" ;; refused) last="refused: gone on" ;;
+            *) last="$(sed -n "s/^$name [0-9]* //p" <<< "$DRAWN")" ;;
+        esac
+        limit 600 node tests/screen/page.js "$work" "$name" "$last" > "$work/$name.page.txt" 2>&1
     done
     if asked refused; then
         # Both are named, and all else goes on.

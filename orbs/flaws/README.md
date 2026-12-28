@@ -28,6 +28,8 @@ computer | 1.1 | ok
 | `mean` | the same for all squares. High when the whole picture blinks |
 | `from` | parts are left out one after another until it is less than half. The last one named is where to look |
 
+The worst of it stands in F12, Worst, the next time the game runs, with the file and line of the shader behind it.
+
 A picture of each fault, with the square in red and beside it what it came to, lies in `build/flaws`.
 
 | word | |

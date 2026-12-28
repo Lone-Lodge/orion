@@ -1,6 +1,6 @@
 # devtools
 
-F12 in every program with a window, as in a web browser: point at a part of a menu and change it, take one picture's time apart,
+F12 in every program with a window, as in a web browser: see what is worst and where to mend it, point at a part of a menu and change it, take one picture's time apart,
 change what the program keeps, see whether memory is given back, read the log, and turn what can be turned.
 
 ```sh
@@ -13,6 +13,12 @@ program that opens a window. What is handed over never has them, and neither has
 
 The tools lie below the program or beside it, and the program has the room that is left. The edge between them is pulled. What is open is
 remembered to the next run, by the title of the window.
+
+## Worst
+
+What is slow or wrong, the worst first: what each look takes on the card, what each `measure` takes in the program, stops, errors, memory that only grows and
+what flickered in the last `-- flaws`. Each line has the file and line where to mend it, and a press copies that. `Copy` takes all of it as text, and
+`orbit worst` prints the same in a terminal while the program runs. More in [`blame`](../blame/README.md).
 
 ## Parts
 
@@ -43,7 +49,7 @@ of it. `Go on` goes on.
 ## Memory
 
 What the program's own values take, and how many things the card keeps. That it goes up and down is as it should be. What tells of a
-fault is the least it has been in each ten seconds: when that has only risen for four minutes, it says so here and in the log, also when the tools are shut.
+fault is the least it has been in each ten seconds: when that has only risen for four minutes, it says so here and in Worst, and the log says it also when the tools are shut.
 `Mark` tells what is another since then: mark, open a level, leave it, and see what was left behind.
 
 ## Log and Values
@@ -54,6 +60,6 @@ The last lines of [`log`](../log/README.md), the newest first, to search in. A p
 ## Watch out for
 
 - Only what is made with `ui` has parts. What a program draws itself with `gpu` or `render` is a picture to the tools.
-- While Time is shown the program is recorded, which costs a little.
+- While Worst or Time is shown the program is recorded, which costs a little.
 - A program without a window has no F12: `orbit run --record` tells what it did.
 - It makes `orbit run` build more. A program that only has a menu takes about four times as long in the compiler.

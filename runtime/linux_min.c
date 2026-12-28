@@ -117,6 +117,54 @@ void sw_og_rect(long long x, long long y, long long w, long long h,
     }
 }
 
+void sw_og_vgrad(long long x, long long y, long long w, long long h,
+             long long r0, long long g0, long long b0,
+             long long r1, long long g1, long long b1) {
+    int x0 = (int)x, y0 = (int)y, x1 = (int)(x + w), y1 = (int)(y + h);
+    int fy0 = (int)y, fh = (int)h;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_width) x1 = g_width;
+    if (y1 > g_height) y1 = g_height;
+    if (fh < 1) fh = 1;
+    for (int py = y0; py < y1; py++) {
+        int t = ((py - fy0) * 255) / fh;   /* 0..255 down the band */
+        if (t < 0) t = 0; if (t > 255) t = 255;
+        unsigned it = 255u - (unsigned)t, st = (unsigned)t;
+        unsigned cr = ((unsigned)r0 * it + (unsigned)r1 * st) / 255u;
+        unsigned cg = ((unsigned)g0 * it + (unsigned)g1 * st) / 255u;
+        unsigned cb = ((unsigned)b0 * it + (unsigned)b1 * st) / 255u;
+        uint32_t c = (cr << 16) | (cg << 8) | cb;
+        uint32_t *row = g_fb + (size_t)py * g_width;
+        for (int px = x0; px < x1; px++) row[px] = c;
+    }
+}
+
+/* Alpha-composited rect (glass): src OVER dst per channel. a is 0-255.
+ * Opaque/empty short-circuit to the plain path / no-op. */
+void sw_og_rect_a(long long x, long long y, long long w, long long h,
+             long long r, long long g, long long b, long long a) {
+    if (a >= 255) { sw_og_rect(x, y, w, h, r, g, b); return; }
+    if (a <= 0) return;
+    int x0 = (int)x, y0 = (int)y, x1 = (int)(x + w), y1 = (int)(y + h);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_width) x1 = g_width;
+    if (y1 > g_height) y1 = g_height;
+    unsigned sa = (unsigned)a, ia = 255u - sa;
+    unsigned sr = (unsigned)r * sa, sg = (unsigned)g * sa, sb = (unsigned)b * sa;
+    for (int py = y0; py < y1; py++) {
+        uint32_t *row = g_fb + (size_t)py * g_width;
+        for (int px = x0; px < x1; px++) {
+            uint32_t d = row[px];
+            unsigned nr = (((d >> 16) & 255u) * ia + sr) / 255u;
+            unsigned ng = (((d >> 8) & 255u) * ia + sg) / 255u;
+            unsigned nb = ((d & 255u) * ia + sb) / 255u;
+            row[px] = (nr << 16) | (ng << 8) | nb;
+        }
+    }
+}
+
 long long sw_og_present(void) { present_current(); return 1; }
 long long sw_og_vsync(long long on) { (void)on; return 1; }
 long long sw_og_caps(void) { return 1; }

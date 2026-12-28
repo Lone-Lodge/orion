@@ -115,6 +115,22 @@ at() { # id method line character more
     msg "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"textDocument/$2\",\"params\":{\"textDocument\":{\"uri\":\"$USES_URI\"},\"position\":{\"line\":$3,\"character\":$4}${5:-}}}"
 }
 
+asks() { # id method line character: of the document that is written in
+    msg "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"textDocument/$2\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\"},\"position\":{\"line\":$3,\"character\":$4}}}"
+}
+LIVE="$FOLDER_URI/sk%c3%B6n.or"
+cat > "$TMP/live" <<'ORION'
+type Point: across: number, down: number
+
+define main() -> number:
+    b: Point = Point{across: 1, down: 2}
+    b.down
+    c = Point{across: 1, down: 2}
+    area(c.down, by: 2)
+    print_line("å {b.across}")
+    0
+ORION
+
 REQ_FILE="$TMP/requests"
 {
     msg "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"rootUri\":\"$FOLDER_URI\",\"initializationOptions\":{\"compiler\":\"$ORION\",\"orbs\":\"$WORBS\"}}}"
@@ -152,6 +168,24 @@ REQ_FILE="$TMP/requests"
     msg "{\"jsonrpc\":\"2.0\",\"id\":29,\"method\":\"textDocument/rename\",\"params\":{\"textDocument\":{\"uri\":\"$FOLDER_URI/orbs/nets/lib.or\"},\"position\":{\"line\":0,\"character\":14},\"newName\":\"web\"}}"
     at 27 prepareRename 14 6                    # print_line
     at 28 prepareRename 11 9
+    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\",\"text\":\"define old() -> number: 1\"}}}"
+    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\"},\"contentChanges\":[{\"text\":\"$(sed 's/\\/\\\\/g; s/"/\\"/g' "$TMP/live" | awk '{printf "%s\\n", $0}')\"}]}}"
+    # A document that is written in: the server goes by the last text, not by the file. Its address has
+    # letters in hexadecimal, small and large, as editors write them.
+    asks 40 definition 6 6                      # area, in an orb of the folder
+    asks 41 hover 6 6
+    asks 42 definition 7 6                      # print_line, which no file declares
+    asks 48 definition 6 11                     # across, a field, asked at its use
+    asks 49 definition 6 9                      # c, which the body gives a value
+    asks 43 definition 60 2                     # past the end
+    asks 44 hover 1 0                           # an empty line
+    asks 45 completion 4 6                      # after `b.`, where `b: Point = ...` says what it is
+    asks 46 completion 6 11                     # after `c.`, where `c = Point{` does
+    asks 47 signatureHelp 6 9                   # nothing here answers that
+    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didSave\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\"},\"text\":\"define kept() -> number: 1\"}}"
+    msg "{\"jsonrpc\":\"2.0\",\"id\":50,\"method\":\"textDocument/documentSymbol\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\"}}}"
+    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\"}}}"
+    asks 51 definition 0 8                      # kept, which was never on disk
     msg "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\",\"params\":{}}"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":{}}"
 } > "$REQ_FILE"
@@ -211,6 +245,18 @@ same "rename a parameter"         "$(places 22)" "lib 6:19 7:4 11:27 user 1:26"
 same "rename a field of one type" "$(places 23)" "lib 0:10 10:15 11:15 14:27 17:17"
 same "rename one of two orbs' type" "$(places 29)" "lib 0:12 both 2:23 3:22 3:34"
 same "rename inside a text"       "$(places 24)" "lib 10:4 11:9 11:35"
+same "definition in an orb of the folder" "$(places 40)" "lib 6:14"
+check "hover on it"                     'public define area(of_box: number, by = 1) -> number:'
+check "nobody declared a built-in"      '"id":42,"result":null'
+check "past the end there is nothing"   '"id":43,"result":null'
+check "nor on an empty line"            '"id":44,"result":null'
+check "after a name with its type"      '"id":45,"result":{"isIncomplete":false,"items":[{"label":"across"'
+check "after a name made of a record"   '"id":46,"result":{"isIncomplete":false,"items":[{"label":"across"'
+check "a question it does not know"     '"id":47,"error":{"code":-32601'
+check "what is saved comes with its text" '"id":50,"result":[{"name":"kept"'
+check "a closed file is the one on disk" '"id":51,"result":null'
+same "definition of a field"            "$(places 48 | sed 's/.* //')" "0:28"
+same "definition of a name in a body"   "$(places 49 | sed 's/.* //')" "5:4"
 check "a new name is one the language lacks" '"id":25,"error":{"code":-32803,"message":"`loop` is a word of the language"}'
 check "or that means something already" '`shown` already stands for something at shapes/lib.or:10'
 check "a built-in keeps its name"    '`print_line` is not declared in the files here'

@@ -124,6 +124,7 @@ external define orion_persist_text(s: text) -> text
 external define orion_os_private_kb() -> int
 external define host_rss_kb() -> int
 external define covers_wanted() -> int
+external define covers_pages() -> int
 
 # `PERF` row on demand: any argument equal to `--perf`, or ORION_PERF=1 in the
 # environment via the `perf` output-path suffix. Kept opt-in so normal builds
@@ -669,7 +670,7 @@ define drv_note_choices(tokens: [table], from: number, upto: number, owner: text
             if kind is "symbol" and (word is "(" or word is "[" or word is "<"): depth += 1
             if kind is "symbol" and (word is ")" or word is "]" or word is ">"): depth -= 1
             if depth is 0 and kind is "symbol" and (word is ":" or word is ","):
-                may_begin = word is "," or get(tokens[ti - 1], "value") is ">" or get(tokens[ti - 2], "value") is "type"
+                may_begin = word is "," or get(tokens[ti - 1], "value") is ">" or ti > 1 and get(tokens[ti - 2], "value") is "type"
             else if kind is not "newline":
                 may_begin = false
 
@@ -830,7 +831,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     # index is the only thing that survives: it is read off disk and does
     # not change.
     slot_set("drv:cnum", slot_get_number("drv:cnum") + 1)
-    slot_set("drv:covers", if slot_has("drv:web") then 0 else covers_wanted())
+    slot_set("drv:covers", if slot_has("drv:web") then covers_pages() else covers_wanted())
     drv_note_defines(entry_src, "")
     edit queue = drv_uses_of(entry_src)
     # An orb never implicitly uses ITSELF - that is a cycle, and orbs/iter is
@@ -936,13 +937,7 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     slot_set("drv:lines", line_at + drv_count_lines(entry_src))
     drv_reached(tokens, given, ends, entry_tokens)
 
-# ---- Effect inference: facts all the way down (Orion 2 / L2 v0) ----
-# `orion <input> facts` prints every function's inferred effect row
-# instead of emitting LLVM: slot/io/platform/audio/extern/mem/time,
-# or `pure`. Direct effects classify dedicated ops and extern call
-# targets; user calls close transitively. This is the substrate for
-# effect signatures, parallel compiler passes and the B9
-# determinism certificate.
+# ---- What is reached, and what differs from one time to another ----
 
 define drv_ends(t: text, suffix: text) -> truth:
     n = bytes_count(t)
@@ -963,101 +958,9 @@ define drv_inst_at(xs: [Inst], i: number) -> Inst:
 define drv_starts(t: text, p: text) -> truth:
     starts_text(t, p)
 
-define drv_flag(x: number, f: number) -> truth:
-    (x // f) - (x // (f * 2)) * 2 is 1
-
-define drv_or(a: number, b: number) -> number:
-    edit out = a
-    edit f = 1
-    loop i in 0 until 8:
-        if drv_flag(b, f) and not drv_flag(out, f):
-            out = out + f
-        f = f * 2
-    out
-
-define drv_name_idx(names: [text], name: text) -> number:
-    n = length(names)
-    loop i in 0 until n:
-        if names[i] is name:
-            return i
-    0 - 1
-
 define drv_int_at(xs: [number], i: number) -> number:
     xs[i]
 
-define drv_call_bits(callee: text, names: [text]) -> number:
-    # Effect prefixes are checked FIRST, before the "is it a user fn?"
-    # short-circuit. Externs are added to the module as body-less IRFns, so an
-    # effectful extern like `__orion_monotonic_ms` is IN `names` - and the old
-    # order returned 0 for it, making every time/platform/audio extern invisible
-    # to the effect closure (and so to the `deterministic` check). User fns are
-    # mangled `orb__name`, so they can never match these runtime prefixes; a name
-    # that matches a prefix is the C symbol, whatever the module also lists.
-    if drv_starts(callee, "orion_audio"):
-        return 8
-    if drv_starts(callee, "win_") or drv_starts(callee, "og_") or drv_starts(callee, "ogpu_"):
-        return 4
-    if drv_starts(callee, "orion_persist") or drv_starts(callee, "orion_slot"):
-        return 32
-    if drv_starts(callee, "__orion_monotonic") or drv_starts(callee, "__orion_time") or drv_starts(callee, "__orion_sleep"):
-        return 64
-    if drv_starts(callee, "orion_console") or drv_starts(callee, "orion_dir") or drv_starts(callee, "orion_file") or drv_starts(callee, "orion_embedded"):
-        return 2
-    # 128: libm transcendentals - the ONE thing about `number` arithmetic that
-    # is NOT bit-exact across platforms (different libms round the last bits
-    # differently). Basic ops, sqrt, floor/ceil/round ARE exact per IEEE-754
-    # on every target we emit for, so `number` needs no fixed-point type -
-    # determinism is guaranteed by forbidding exactly this list.
-    if callee is "sin" or callee is "cos" or callee is "tan" or callee is "exp" or callee is "log" or callee is "pow" or callee is "atan2":
-        return 128
-    # A user fn contributes its effects through the closure, not here.
-    if drv_name_idx(names, callee) >= 0:
-        return 0
-    16
-
-define drv_direct_bits(f: IRFn, names: [text]) -> number:
-    edit bits = 0
-    n = length(f.instructions)
-    loop i in 0 until n:
-        inst = drv_inst_at(f.instructions, i)
-        op = inst.op
-        if op is "slot_set" or op is "slot_get" or op is "slot_has" or op is "slot_get_int" or op is "slot_get_real":
-            bits = drv_or(bits, 1)
-        if op is "print_int" or op is "print_str" or op is "print_float" or op is "file_read" or op is "file_write":
-            bits = drv_or(bits, 2)
-        if op is "call":
-            bits = drv_or(bits, drv_call_bits(inst.name, names))
-        # Transcendentals lower to their OWN op (fmath1/fmath2), not "call" -
-        # they were invisible to this walk, so `deterministic` never saw them.
-        if op is "fmath1" or op is "fmath2":
-            bits = drv_or(bits, drv_call_bits(inst.name, names))
-    bits
-
-define drv_flags_text(bits: number) -> text:
-    if bits is 0:
-        return "pure"
-    edit out = ""
-    if drv_flag(bits, 1):
-        out = out + " slot"
-    if drv_flag(bits, 2):
-        out = out + " io"
-    if drv_flag(bits, 4):
-        out = out + " platform"
-    if drv_flag(bits, 8):
-        out = out + " audio"
-    if drv_flag(bits, 16):
-        out = out + " extern"
-    if drv_flag(bits, 32):
-        out = out + " mem"
-    if drv_flag(bits, 64):
-        out = out + " time"
-    if drv_flag(bits, 128):
-        out = out + " libm-transcendentals (sin/cos/tan/exp/ln/pow round differently across platforms; +-*/, sqrt, floor, round ARE bit-exact and stay allowed)"
-    out
-
-# The transitive effect bits per function: each fn's own effects unioned with
-# everything it (transitively) calls, to a fixpoint. Shared by `facts` and the
-# `deterministic` enforcement below - one closure, two readers.
 # Drop functions nothing can reach from `main`.
 #
 # `use text` pulls the WHOLE orb into the program, and every one of its
@@ -1116,66 +1019,50 @@ public define drv_prune(module: IRModule) -> IRModule:
             kept = append(kept, drv_fn_at(fns, i))
     IRModule{functions: kept}
 
-define drv_effect_closure(module: IRModule, names: [text]) -> [number]:
-    fns = module.functions
-    n = length(fns)
-    edit bits = []
-    loop i in 0 until n:
-        bits = append(bits, drv_direct_bits(drv_fn_at(fns, i), names))
-    edit pass = 0
-    loop:
-        if pass >= 24:
-            break
-        edit changed = 0
-        edit next = []
-        loop i in 0 until n:
-            f2 = drv_fn_at(fns, i)
-            cur = drv_int_at(bits, i)
-            edit acc = cur
-            ni = length(f2.instructions)
-            loop j in 0 until ni:
-                inst = drv_inst_at(f2.instructions, j)
-                if inst.op is "call":
-                    idx = drv_name_idx(names, inst.name)
-                    if idx >= 0:
-                        acc = drv_or(acc, drv_int_at(bits, idx))
-            if acc is not cur:
-                changed = 1
-            next = append(next, acc)
-        bits = next
-        pass = pass + 1
-        if changed is 0:
-            break
-    bits
-
-define drv_module_names(module: IRModule) -> [text]:
-    fns = module.functions
-    edit names = []
-    loop i in 0 until length(fns):
-        names = append(names, drv_fn_at(fns, i).name)
-    names
-
-# `deterministic fn` enforcement (the effect certificate). A fn declared
-# deterministic may not transitively touch a source of non-determinism:
-#   2 io | 4 platform | 8 audio | 64 time
-# slot/mem/extern are allowed - many deterministic ops use them, and a seeded
-# RNG is deterministic (wall-clock time, bit 64, is what breaks a replay). This
-# is the compile-time guarantee a deterministic simulation, and rollback
-# netcode, rests on: the compiler proves the fn is replayable.
+# `deterministic define` promises that the same input gives the same answer, to the last bit, on
+# every machine: what a simulation that is played again, or by two at once, rests on. So nothing
+# it reaches may ask the clock, read or write what is outside the program, or count with what each
+# system rounds in its own way. What a program keeps for itself is allowed.
 define drv_check_deterministic(module: IRModule):
     marked = deterministic_fn_names()
-    if length(marked) is 0:
-        return
-    names = drv_module_names(module)
-    bits = drv_effect_closure(module, names)
-    nd_mask = drv_or(drv_or(drv_or(2, 4), drv_or(8, 64)), 128)
-    loop i in 0 until length(marked):
-        idx = drv_name_idx(names, marked[i])
-        if idx >= 0:
-            eff = drv_int_at(bits, idx)
-            hit = drv_flag_and(eff, nd_mask)
-            if hit is not 0:
-                compile_error("orion: ERROR at " + slot_get("fn:at:" + marked[i]) + " - `deterministic define` " + drv_deterministic_label(marked[i]) + " is not deterministic: it (transitively) performs " + drv_flags_text(hit))
+    if length(marked) is 0: return
+    edit place: table of number = {}
+    loop i, f in module.functions:
+        if not has(place, f.name): place[f.name] = i
+    loop name in marked where has(place, name):
+        edit seen: table of truth = {}
+        why = drv_unsteady(module, place, name, edit seen)
+        if why is not "":
+            compile_error("orion: ERROR at {slot_get("fn:at:{name}")} - `deterministic define` `{drv_deterministic_label(name)}` is not deterministic: it {why}")
+
+# What in a function, or in what it calls, may differ from one time to another, or "".
+define drv_unsteady(module: IRModule, place: table of number, name: text, edit seen: table of truth) -> text:
+    seen[name] = true
+    f = module.functions[place[name]]
+    loop inst in f.instructions:
+        own = drv_differs(inst)
+        if own is not "": return own
+        if has(["call", "fn_ref", "make_closure"], inst.op) and has(place, inst.name) and not has(seen, inst.name):
+            called = "`{drv_deterministic_label(inst.name)}`"
+            if length(module.functions[place[inst.name]].instructions) is 0:
+                if not has(OUTSIDE_AND_EXACT, inst.name): return "calls {called}, and what an `external define` does is not known"
+            else:
+                why = drv_unsteady(module, place, inst.name, edit seen)
+                if why is not "": return if contains(why, ", through ") then why else "{why}, through {called}"
+    ""
+
+# These say the same everywhere. `stop_with` says nothing: there the program ends.
+OUTSIDE_AND_EXACT = ["stop_with", "text_is_number", "fmt_float", "sha256_hex", "table_note", "table_noted"]
+EXACT_MATH = ["sqrt", "floor", "ceil", "round", "trunc", "fabs", "fmin", "fmax", "abs", "min", "max"]
+
+define drv_differs(inst: Inst) -> text:
+    op = inst.op
+    if op is "time_now_ms" or op is "monotonic_ms" or op is "sleep_ms": return "goes by the clock"
+    if starts_text(op, "print_"): return "prints"
+    if op is "file_read" or op is "file_write": return "reads or writes a file"
+    if op is "argc" or op is "argv" or op is "arguments": return "asks what the program was started with"
+    if (op is "fmath1" or op is "fmath2") and not has(EXACT_MATH, inst.name): return "counts with `{inst.name}`, whose last bits differ between systems (+, -, *, /, sqrt, floor and round are exact everywhere)"
+    ""
 
 # `orb__name` -> a readable `name` for the error; leaves already-plain names be.
 define drv_deterministic_label(mangled: text) -> text:
@@ -1186,34 +1073,6 @@ define drv_deterministic_label(mangled: text) -> text:
         if bs[i] is 95 and bs[i + 1] is 95:
             cut = i + 2
     if cut < 0 then mangled else text_of(bytes_part(bs, cut, n))
-
-define drv_flag_and(a: number, b: number) -> number:
-    edit r = 0
-    edit bit = 1
-    loop i in 0 until 40:
-        av = (a // bit) - ((a // bit) // 2) * 2
-        bv = (b // bit) - ((b // bit) // 2) * 2
-        if av is 1 and bv is 1:
-            r = r + bit
-        bit = bit * 2
-    r
-
-define drv_facts(module: IRModule) -> number:
-    fns = module.functions
-    n = length(fns)
-    names = drv_module_names(module)
-    bits = drv_effect_closure(module, names)
-    edit pure_count = 0
-    loop i in 0 until n:
-        b = drv_int_at(bits, i)
-        if b is 0:
-            pure_count = pure_count + 1
-        else:
-            fl = drv_flags_text(b)
-            fname = names[i]
-            print_line("{fname}:{fl}")
-    print_line("facts: {n} function(s), {pure_count} pure")
-    0
 
 # True when the output path ends in ".wasm".
 define drv_wants_wasm(p: text) -> truth:
@@ -1573,7 +1432,7 @@ define drv_readers(files: list of File, consts: table of text, chosen: [table]) 
 
 public define driver_main() -> number:
     if argc() < 2:
-        print_line("usage: orion_self <input.or> [output.ll] [orb-root...]")
+        print_line("usage: orion <input.or> [output.ll] [orb-root...]")
         0 - 1
     else:
         in_path = argv(1)
@@ -1640,10 +1499,6 @@ public define driver_main() -> number:
             if starts_text(argv(flag_i), "--stay="):
                 slot_set("drv:stays", text_after(argv(flag_i), 7))
                 slot_set("emit:keeps", 1)
-        # `types`-laget: lowering skriver TYPEHINT rad:namn:typ for varje
-        # let utan typannotation - editorns spok-typer (code vision).
-        if out_path is "types":
-            slot_set("drv:typehints", 1)
         # `refs`-laget: lowering skriver REF plats:namn:upplost for varje
         # anrop - kompilatorbackade referenser (usages/rename-precision).
         if out_path is "refs":
@@ -1669,8 +1524,6 @@ public define driver_main() -> number:
         t2 = monotonic_ms()
         module = ast_program_to_ir(ast)
         t3 = monotonic_ms()
-        if out_path is "facts":
-            return drv_facts(module)
         # Enforce `deterministic fn` before emit: a violation is a compile
         # error, so the existing "no output on error" path below refuses to
         # write a binary that lies about being replayable.
@@ -1706,7 +1559,7 @@ public define driver_main() -> number:
             ckb = orion_os_private_kb()
             per_kloc = if src_lines > 0 then d_total * 1000 // src_lines else 0
             print_line("PERF total_ms={d_total} lex_ms={d_lex} parse_ms={d_parse} ir_ms={d_ir} emit_ms={d_emit} bytes={src_bytes} lines={src_lines} fns={n_fns} insts={n_insts} rss_kb={kb} commit_kb={ckb} ms_per_kloc={per_kloc}")
-        if out_path is "types" or out_path is "refs":
+        if out_path is "refs":
             return 0
         n_errors = compile_errors()
         if n_errors > 0:

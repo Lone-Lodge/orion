@@ -399,7 +399,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
   let numbers = 0, sends = 0, shown = 0;
   const groups = new Map();
   const tally = pictureTally();
-  const clock = passClock(device);
+  const clock = passClock(device), places = new Map();   // where the shaders are written, by name
 
   // A new shader takes the browser up to a second to make ready, and made at once it holds up
   // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits,
@@ -532,10 +532,15 @@ function screenCard(device, adapter, canvas, canWait, write) {
     pass.setViewport(x, y, w, h, 0, 1);
     pass.setScissorRect(x, y, w, h);
   };
-  const passBegin = (flat = false) => {
+  // `name` is the look that is drawn: while it is asked what each takes, it gets a pass of its own.
+  const passBegin = (flat = false, name = '') => {
     if (thing(target)?.smooth) flat = false;
-    if (pass && passTarget === target && !clear && !fresh && (flat || !passFlat)) return;
+    if (pass && passTarget === target && !clear && !fresh && (flat || !passFlat)) {
+      if (!name || !clock.parted(name)) return;
+      flat = passFlat;
+    }
     passEnd();
+    if (clock.partsLooks()) once = false;   // what the next pass goes on with is not let go of
     const it = thing(target), first = !it.depth;
     // A card in a telephone takes what a pass draws on in from the memory and out again, so a pass that
     // does not ask how deep it is there has only the colours, and what is drawn over is not taken in.
@@ -602,6 +607,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
       counting = commands().beginComputePass({ timestampWrites: clock.pass('') });
       clock.splits(it.name);
     }
+    clock.counts();
     counting.setPipeline(it.pipeline());
     counting.setBindGroup(0, given);
     counting.setBindGroup(1, firstSet, [first]);
@@ -795,6 +801,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     whenDone: (then) => { waits = then; },
     tally,
     clock,
+    places,
     canvas,
     // The looks that were drawn lately, and a picture without one of them or without a function.
     drawnLooks: () => things.filter((it) => it?.kind === 3 && it.used > shown - 60),
@@ -889,6 +896,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
       const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]), made: {}, refused: {} };
+      places.set(it.name, shaderPlace(pixels));
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
       const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
@@ -941,6 +949,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     },
     work(turns) {
       const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([[turns, GPUShaderStage.COMPUTE]]), made: {}, refused: {} };
+      places.set(it.name, shaderPlace(turns));
       // `i` is counted from the first turn of the slice.
       const code = `${turns.replace(/let i = i32\(([^;]*)\);/, 'let i = i32($1 + first_turn);')}\n@group(1) @binding(0) var<uniform> first_turn: u32;\n`;
       const plan = { label: it.name, layout: device.createPipelineLayout({ bindGroupLayouts: [it.group, firstLayout] }), compute: { module: device.createShaderModule({ code }) } };
@@ -1008,10 +1017,9 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     },
     ready(look) {
       const it = things[look];
-      passBegin(!it.deep);
+      passBegin(!it.deep, it.name);
       const on = thing(target), pipeline = on.smooth ? it.smooth(on.format) : it.pipeline(on.format, passFlat);
       if (!pipeline) return false;
-      clock.draws(it.name);
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, giftsSet(it));
       return true;
@@ -1020,6 +1028,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       if (!this.ready(look)) return;
       order.draws++;
       tally.drawn(things[look].name, thing(target), corners / 3 * items);
+      clock.draws(things[look].name, corners / 3 * items);
       things[look].used = shown;
       if (left.look !== things[look].name) pass.draw(corners, items);
     },
@@ -1027,6 +1036,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       if (!this.ready(look)) return;
       order.draws++;
       tally.drawn(things[look].name, thing(target), 0);
+      clock.draws(things[look].name, 0);
       things[counted].given = sends;
       things[look].used = shown;
       if (left.look !== things[look].name) pass.drawIndirect(things[counted].buffer, things[counted].offset || 0);
@@ -1089,6 +1099,8 @@ const shaderHeavy = (text, many) => {
   return Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, many).map(([name]) => name);
 };
 const shaderName = (text) => (text.match(/^\/\/ (\w+)/)?.[1] || '?').replaceAll('_', ' ');
+// Where it is written, as `orbs/render/lib.or:12`.
+const shaderPlace = (text) => text.match(/^\/\/ \w+ (\S.*)/)?.[1] || '';
 
 // What is asked of the card for a picture. `now` is the picture that is made, `last` the one
 // before it. `triangles` and `turns` are those the program asks for itself: how many there are
@@ -1122,17 +1134,20 @@ function pictureTally() {
 
 // What each kind of pass takes on the card, for `orionMeter` while it is open. One picture in
 // eight is measured. What is counted has a pass for each kind then, which costs next to nothing;
-// what is drawn has not, for a pass that is told by the card how much to draw costs a lot.
+// what is drawn has not, for a pass that is told by the card how much to draw costs a lot. While somebody asks
+// what each look takes (`splitting`), every second picture that is measured is drawn with a pass for each look. What
+// came of those is in `looks`, and `parts` and `whole` are of the others, as the picture is drawn when nobody asks.
 function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
   const clock = {
-    on: false, parts: new Map(), whole: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
+    able, on: false, parts: new Map(), whole: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
+    splitting: false, looks: new Map(), turn: 0,
     // The times of a pass that begins now, or nothing. It gets its name from the first that is
     // drawn in it, and `where` is what comes after that.
     pass(where) {
       if (!names || names.length === most) return undefined;
-      names.push({ name: null, where, all: new Set() });
+      names.push({ name: null, where, all: new Set(), times: 0, triangles: 0 });
       return { querySet: set, beginningOfPassWriteIndex: names.length * 2 - 2, endOfPassWriteIndex: names.length * 2 - 1 };
     },
     // Whether something else is drawn in this pass already.
@@ -1142,15 +1157,24 @@ function passClock(device) {
       now.name ??= name;
       return now.name !== name && names.length < most;
     },
-    draws(name) {
-      names?.at(-1)?.all.add(name);
+    // Whether each look has a pass of its own in this picture, and whether another is drawn in the one that is open.
+    partsLooks: () => !!names?.looks,
+    parted: (name) => !!names?.looks && names.length < most && names.length > 0 && names.at(-1).all.size > 0 && !names.at(-1).all.has(name),
+    draws(name, triangles) {
+      const now = names?.at(-1);
+      if (!now) return;
+      now.all.add(name);
+      now.times++;
+      now.triangles += triangles;
     },
+    counts() { if (names?.length) names.at(-1).times++; },
     // The picture is written down. The answer is to be called when it is sent.
     end(encoder) {
       const mine = names;
       const wanted = able && clock.on && !busy && ++shown % clock.every === 0;
       if (wanted) set ||= device.createQuerySet({ type: 'timestamp', count: most * 2 });
       names = wanted ? [] : null;
+      if (names) names.looks = clock.splitting && !clock.told && ++clock.turn % 2 === 0;
       if (!mine?.length || !encoder) return () => {};
       const size = mine.length * 16;
       sums ||= device.createBuffer({ size: most * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
@@ -1165,7 +1189,7 @@ function passClock(device) {
       }, () => {});
     },
     add(passes, times) {
-      const now = new Map();
+      const now = new Map(), done = new Map();
       let sum = 0, mixed = 0;
       for (const it of passes) if (it.all.size > 1) for (const name of it.all) clock.shared.add(name);
       // A card may say that a pass has begun while it still waits for the one before. That time is
@@ -1181,8 +1205,18 @@ function passClock(device) {
         sum += took;
         if (it.all.size > 1) mixed += took;
         now.set(name, (now.get(name) || 0) + took);
+        const one = done.get(name) || { took: 0, times: 0, triangles: 0 };
+        done.set(name, { took: one.took + took, times: one.times + it.times, triangles: one.triangles + it.triangles });
         if (to > last) last = to;
       });
+      if (passes.looks) {
+        const share = clock.looks.size ? 0.2 : 1, none = { took: 0, times: 0, triangles: 0 };
+        for (const name of new Set([...clock.looks.keys(), ...done.keys()])) {
+          const was = clock.looks.get(name) || none, is = done.get(name) || none;
+          clock.looks.set(name, Object.fromEntries(Object.keys(none).map((key) => [key, was[key] * (1 - share) + is[key] * share])));
+        }
+        return;
+      }
       clock.told?.(sum, mixed);
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       for (const [name, took] of [...now, ['', Number(last - first) / 1e6]]) clock.samples.set(name, [...(clock.samples.get(name) || []).slice(-59), took]);
@@ -1415,6 +1449,30 @@ const orionMeter = {
       this.tell();
     }
   },
+  // What is slow or wrong, the worst first, with the file and line, as text. A program that is worked on knows itself (orbs/blame), after
+  // some seconds. Any other tells what each look and each work takes on the card, and where their shaders are written.
+  async blame() {
+    const wait = (ms) => new Promise((done) => { setTimeout(done, ms); }), { exports } = orionSends, { card } = this, { clock } = card;
+    if (exports?.orion_page_worst?.()) {
+      for (let i = 0; i < 180; i++) {
+        await wait(250);
+        const said = orionSends.said('orion_page_worst_told');
+        if (said) return said;
+      }
+      return 'the program did not answer in 45 seconds: a page that is not seen shows no pictures';
+    }
+    const was = [clock.on, clock.every, clock.splitting];
+    [clock.on, clock.every, clock.splitting] = [true, 2, true];
+    clock.looks.clear();
+    // A slow card, or one that is still made ready, says nothing for a while.
+    for (let i = 0; i < 180 && (i < 16 || (clock.able && !clock.looks.size) || this.pictures === undefined); i++) await wait(250);
+    [clock.on, clock.every, clock.splitting] = was;
+    const size = card.drawn(), ms = (x) => `${Math.round(x * 100) / 100} ms`, all = [...clock.looks].filter((it) => it[1].took >= 0.05).sort((a, b) => b[1].took - a[1].took);
+    const place = (name) => card.places.get(name) || card.places.get(name.replace(/ \S+$/, '')) || '';
+    return [`${document.title}, ${card.name()}, ${size.width} x ${size.height}`,
+      `${Math.round(this.pictures)} pictures a second. Each picture: ${clock.whole ? `the card ${ms(clock.whole)}` : 'the card does not tell'}, the program ${ms(this.took)}. There are 16.67.`,
+      ...all.slice(0, 30).map(([name, it], i) => [`${i + 1}. ${ms(it.took)}`, 'card', name + (it.times < 1.5 ? '' : `, ${Math.round(it.times)} times`) + (it.triangles < 1000 ? '' : `, ${Math.round(it.triangles / 1000)} thousand triangles`), place(name)].filter(Boolean).join(' | '))].join('\n');
+  },
   send: (name, what) => orionSends.tell(name, what),
   swedish: () => document.documentElement.lang === 'sv' || navigator.language.startsWith('sv'),
   // All that is known, as text. What is measured by function begins anew each time it is asked.
@@ -1483,7 +1541,8 @@ const cardMissing = ({ userAgent: name = '', maxTouchPoints: fingers = 0, langua
 // Sends what the meter knows to whoever works on the page, so that nobody has to take a picture of
 // it. It goes to the page's own database where it has one (`db` of an artifact), which only those
 // who may change the page can write to, and nowhere else. The open meter says so.
-//   numbers/<visit>   the machine, and a row for each ten seconds; `now` has each pass of the card
+//   numbers/<visit>   the machine, and a row for each ten seconds; `now` has each pass of the card, and `worst` what is slow or
+//                     wrong, the worst first, with file and line: measured once, when half a minute has gone
 //   asks/now          { seq, list: [{ what }, ...] }, written by who wants to know more, `seq` a new one each time
 //   answers/<seq>-<visit>   what came of it, one for each in the list
 //   pictures/<seq>-<visit>-<number>   a picture that was asked for; the answer says which
@@ -1491,13 +1550,13 @@ const cardMissing = ({ userAgent: name = '', maxTouchPoints: fingers = 0, langua
 //   own/<name>-<visit>      what the page itself said with `orionMeter.send(name, what)`, and the
 //                           table of each comparison made in the program, as `compared <dial>`
 // `what` is `record` (what the program measures, counts and says for `seconds`), `watch` (a row for each second, `seconds` long), `measure` (the short round of
-// "Measure all"), `whole` (the long one), `picture` (what the canvas shows, `wide` pixels),
+// "Measure all"), `whole` (the long one), `worst` (what is slow or wrong now, with file and line), `picture` (what the canvas shows, `wide` pixels),
 // `text` (all as text, by function with --times), `dials` (what can be turned in the program), `dial`
 // (`layer`, `name`, `to`: turns one), `compare` (`layer`, `name`: measures each value of it in turns,
 // where the program has the orb `palette`), or `call` (one of the page's own functions,
 // `name` with `given`, so that two ways of drawing can be compared).
 const orionSends = {
-  db: null, visit: '', first: null, rows: [], exports: null, looks: null, shown: 0,
+  db: null, visit: '', worst: '', first: null, rows: [], exports: null, looks: null, shown: 0,
   async begin(meter, exports) {
     this.exports = exports;
     if (this.db || typeof claude === 'undefined' || !claude.use) return;
@@ -1514,7 +1573,8 @@ const orionSends = {
         while (this.busy) await this.wait(500);
         await this.row(meter);
         await this.compared();
-        await this.db.doc(`numbers/${this.visit}`).set({ ...this.first, at: Date.now(), rows: this.rows, now: { passes: meter.card.clock.spread(), text: meter.words.textContent } });
+        if (this.rows.length > 2 && !this.worst && !this.busy) this.worst = await meter.blame();
+        await this.db.doc(`numbers/${this.visit}`).set({ ...this.first, at: Date.now(), rows: this.rows, ...(this.worst ? { worst: this.worst } : {}), now: { passes: meter.card.clock.spread(), text: meter.words.textContent } });
         await this.wait(8000);
       }
     } catch (e) {
@@ -1605,6 +1665,7 @@ const orionSends = {
       return { text: this.said('orion_page_recorded') };
     }
     if (one.what === 'picture') return { picture: await new Promise((done, fail) => { this.looks = { wide: one.wide || 960, done, fail }; }) };
+    if (one.what === 'worst') return { text: await meter.blame() };
     if (one.what === 'text') return { text: meter.text() };
     if (one.what === 'dials') return { dials: this.dials() };
     if (one.what === 'dial') {
@@ -2067,15 +2128,24 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_open: (withWindow, width, height) => { if (card) card.open(withWindow, width, height); return card ? 1 : 0; },
     card_says: (at, room) => answer(says, at, room),
     card_name: (at, room) => answer(card.name(), at, room),
-    // As `gpu_told` in gpu_vulkan.c, but only the card's own time is told, and that is 0 where the browser does not
-    // say it: the rest is 0, for not known. The clock goes for as long as somebody asks.
+    // As `gpu_told` in gpu_vulkan.c, but only the card's own times are told, and those are 0 where the browser does not
+    // say them: the rest is 0, for not known. The clock goes for as long as somebody asks.
     card_told: (at, room) => {
       const { clock } = card, meter = orionMeter;
       clock.on = true;
       if (!meter.open) clock.every = 1;
       clearTimeout(card.asked);
       card.asked = setTimeout(() => { clock.on = meter.open; clock.every = 8; }, 1000);
-      return answer([0, 0, 0, 0, 0, 0, 0, clock.whole, 0, 0].map((n) => Number(n).toFixed(2)).join('\n') + '\n', at, room);
+      const n = (x) => x.toFixed(2);
+      return answer([0, 0, 0, 0, 0, 0, 0, clock.whole, 0, 0].map(n).join('\n') + '\n'
+        + [...clock.parts].map(([name, took]) => `part ${n(took)} ${name}\n`).join('')
+        + (clock.splitting ? [...clock.looks].map(([name, it]) => `look ${n(it.took)} ${n(it.times)} ${Math.round(it.triangles)} ${name}\n`).join('') : ''), at, room);
+    },
+    // For as long as somebody asks, what each look takes by itself is measured too.
+    card_split: () => {
+      card.clock.splitting = true;
+      clearTimeout(card.askedLooks);
+      card.askedLooks = setTimeout(() => { card.clock.splitting = false; card.clock.looks.clear(); }, 1000);
     },
     card_close: () => card.close(),
     card_begin: (width, height) => card.begin(width, height),
@@ -2212,6 +2282,8 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const instance = await WebAssembly.instantiate(module, { env: host.env, screen });
       exports = instance.exports;
       guarded = host.start(instance);
+      // For a page where the runtime is there first and the program is put beside it (docs/learn/run.js).
+      program.joins?.(exports);
       const wants = (name) => WebAssembly.Module.imports(module).some((i) => i.name === name);
       // A large saved game is there from the first picture.
       if (wants('host_save_size')) await host.ready;

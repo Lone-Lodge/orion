@@ -123,7 +123,7 @@ weight() {
         screen_test:*) [ "$(uname -s)" = Linux ] && echo 280 || echo 70 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 200 || echo 60 ;;
-        project_test) echo 160 ;; project_identity_test) echo 90 ;;
+        project_test) echo 160 ;; project_identity_test) echo 90 ;; learn_test) [ -n "$touched" ] && echo 30 || echo 90 ;;
         bridge_test|memory_test) echo 45 ;; first_game_test|orb_shapes|negative_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac
