@@ -799,6 +799,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A case named inside a pattern is that case** - `some(plus) then` and `some(op(minus)) then` took every operator, as
+  `plus` was a new name there. They ask now, patterns go as deep as the types do, `flag(true) then` works, and what the arms
+  take together is counted through all of it.
+- **A lambda with `choose` in it** takes along what a guard reads, and may have a pattern in a pattern.
 - **`"{x else 0}"` is refused** - what stood after `else` in a hole was passed over without a word. `"{}"`, `type Shape:
   ring(r: f32)`, `sort(xs)`, `reverse(xs)` of a list and a name that two orbs export now say what to write instead.
 - **A value may stand inside a pattern** - `wolf(3) then`, `some(1 to 9) then` and `bear(_, "Bo") then`. Some of them were
