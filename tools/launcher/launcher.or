@@ -9,6 +9,7 @@
 # Orbit.toml are what the card says; without them the name of the folder, and what the program uses.
 
 use gpu
+use icons
 use loading
 use math
 use os
@@ -19,7 +20,7 @@ use window
 external define env_put(name: text, value: text) -> int
 external define shell_open(path: text) -> int
 
-type Wish: go(Place), start(number), to_phone(number), open_folder(number), find_project, path_is, take_path, drop_folder(number), end_phone, hide_fault, begin(number), name_it, make, leave_it, seek, only(text), by_name(truth), read_page(text), size_is
+type Wish: go(Place), start(number), to_phone(number), open_folder(number), find_project, path_is, take_path, drop_folder(number), end_phone, hide_fault, begin(number), name_it, make, leave_it, seek, only(text), by_name(truth), read_page(text), learn, size_is
 
 type Place: projects, templates, engine, docs, settings
 
@@ -33,9 +34,12 @@ type Project: name: text, says: text, kind: text, folder: text, path: text, on: 
 # What a phone is shown: the code to scan once there is an address, and what has been said.
 type Phone: who: number, job: number, address: text, code: list of Given, news: text, is_ready: truth
 
+# The documentation, which `orbit learn` makes and shows: its address once it is there.
+type Lesson: job: number, address: text
+
 type News: what: text, says: text
 
-type Launcher: ui: Ui, load: Loading, orbit: text, root: text, version: text, news: list of News, projects: list of Project, folders: list of text, place: Place, query: text, kind: text, sorts_by_name: truth, drawn: number, jobs: number, is_open: truth, phone: maybe Phone, naming: text, making: number, finding: maybe text, fault: text, beat: f32, looked: f32, has_top: truth, top_held: text
+type Launcher: ui: Ui, load: Loading, orbit: text, root: text, version: text, news: list of News, projects: list of Project, folders: list of text, place: Place, query: text, kind: text, sorts_by_name: truth, drawn: number, jobs: number, is_open: truth, phone: maybe Phone, lesson: maybe Lesson, naming: text, making: number, finding: maybe text, fault: text, beat: f32, looked: f32, has_top: truth, top_held: text
 
 amber = vec4(0.957, 0.659, 0.157, 1)
 white = vec4(0.969, 0.965, 0.949, 1)
@@ -51,13 +55,15 @@ define launcher_theme() -> Theme: Theme{..tool_theme(), accent: amber, on_accent
 
 define opened() -> Launcher:
     edit ui = new_ui(size: kept_size(), theme: launcher_theme())
+    add_tool_icons(edit ui)
+    # And what is only here: Orion's own marks.
     add_icons(edit ui, embed "launcher.icons" as Icons)
     # It lies in dist/launcher, beside the `orbit` it gives its commands to.
     root = path_parent(path_parent(path_parent(replace(program_path(), "\\", "/"))))
     mkdir_all(home())
     _ = env_put("ORION_LAUNCHER", "1")
     changes = if is_file(root + "/CHANGELOG.md") then read_file(root + "/CHANGELOG.md") else ""
-    Launcher{ui: ui, load: new_loading("", orion_loading()), orbit: root + "/dist/orbit.exe", root: root, version: version_in(changes), news: news_in(changes), projects: all_projects(root), folders: own_folders(), place: projects, query: "", kind: "", sorts_by_name: false, drawn: 0, jobs: 0, is_open: false, phone: none, naming: "", making: -1, finding: none, fault: "", beat: -100, looked: 0, has_top: false, top_held: ""}
+    Launcher{ui: ui, load: new_loading("", orion_loading()), orbit: root + "/dist/orbit.exe", root: root, version: version_in(changes), news: news_in(changes), projects: all_projects(root), folders: own_folders(), place: projects, query: "", kind: "", sorts_by_name: false, drawn: 0, jobs: 0, is_open: false, phone: none, lesson: none, naming: "", making: -1, finding: none, fault: "", beat: -100, looked: 0, has_top: false, top_held: ""}
 
 # --- What there is ---
 
@@ -281,6 +287,8 @@ define code_picture(address: text) -> Given:
 
 define beat_file() -> text: home() + "/beat"
 
+define learn_beat() -> text: home() + "/learn.beat"
+
 define heed(edit g: Launcher, did: Did<Wish>, now: f32):
     choose did.what:
         go(place) then:
@@ -331,6 +339,14 @@ define heed(edit g: Launcher, did: Did<Wish>, now: f32):
             g.sorts_by_name = yes
         read_page(path) then:
             _ = shell_open(path)
+        learn then:
+            choose g.lesson:
+                some(l) then:
+                    if l.address is not "": _ = shell_open(l.address)
+                none then:
+                    _ = write_file(learn_beat(), "{now}")
+                    job = start_command_to_file_in(g.root, g.orbit, ["learn", "--while={learn_beat()}"], home() + "/learn.said")
+                    if job >= 0: g.lesson = some(Lesson{job: job, address: ""})
         size_is then:
             size = round(did.value / 5) * 5
             g.ui.size = size / 100
@@ -429,9 +445,25 @@ define with_what_was(fresh: list of Project, before: list of Project) -> list of
         loop b in before where b.folder is p.folder: it = Project{..p, sheet: b.sheet, state: b.state, job: b.job, said: b.said}
         collect it
 
+# It goes on for as long as the launcher is there.
+define look_after_lesson(edit g: Launcher, now: f32):
+    choose g.lesson:
+        none then return
+        some(l) then:
+            _ = write_file(learn_beat(), "{now}")
+            said = read_file(home() + "/learn.said")
+            edit it = l
+            loop line in split(replace(said, "\r", ""), "\n"):
+                if starts_with(line, "ready "): it.address = trim(part(line, 6, length(line)))
+            g.lesson = some(it)
+            if finished_within(it.job, 0):
+                if command_result(it.job) is not 0: g.fault = fault_in(said)
+                g.lesson = none
+
 define look_after(edit g: Launcher, now: f32):
     if now - g.looked < 0.2: return
     g.looked = now
+    look_after_lesson(edit g, now)
     loop i in 0 until length(g.projects):
         edit p = g.projects[i]
         if p.state is idle: continue
@@ -704,7 +736,14 @@ define docs_page(g: Launcher, wide: f32, tall: f32) -> Part<Wish>:
         Leaf{name: "Every function", says: "What all the orbs offer", path: "docs/reference.html"},
         Leaf{name: "The engine", says: "How a game is put together", path: "docs/ENGINE.md"}]
     lines = loop l in leaves where is_file("{g.root}/{l.path}"): collect line_of(mark("docs", 20), l.name, l.says, wide - margin * 2, read_page("{g.root}/{l.path}"))
-    layers(wide, tall, [page_name("Docs"), scrolled(lines, wide, bar_tall + 12, tall - 8)])
+    how = choose g.lesson:
+        none then "The living book: read, change and run what is in it"
+        some(l) then if l.address is "" then "Is being made. The first time takes a minute or two" else "It is open in the browser"
+    is_made = choose g.lesson:
+        none then false
+        some(l) then l.address is ""
+    first = line_of(if is_made then spinner(18) else mark("docs", 20), "Learn Orion", how, wide - margin * 2, learn)
+    layers(wide, tall, [page_name("Docs"), scrolled([first] + lines, wide, bar_tall + 12, tall - 8)])
 
 define settings_page(g: Launcher, wide: f32, tall: f32) -> Part<Wish>:
     room = min(wide - margin * 2, 620)

@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
   kind of game it is and when it was opened last, search, and pages for templates, the engine, what there is to read and settings. `title` and `kind` in
   `Orbit.toml` are what a card says.
+- **A tool has an icon by what it is for** - the new orb `icons` holds Orion's icon library, and the editor, the tools at the
+  hand and F12 draw from it. `tool("Water", ...)` has the icon of its name, and `sign: "water"` says another.
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
   the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
 - **Land glides after the hand** - ground that is raised, dug or undone moves in every picture (`vista`) instead of taking a
