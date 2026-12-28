@@ -3,7 +3,8 @@
 #   log_error  log_warn  log_info  log_debug  log_answer
 #   log_number
 #   log_level  log_layers  LogLayer
-#   log_measured  Measured  log_lines  LogLine
+#   log_measured  Measured  log_lines  LogLine  log_count
+#   log_picture  PictureStep  log_turns  log_memory
 #   log_record  log_is_recording  log_recorded  log_save  log_turn
 #
 # See README.md. The words are kept in runtime/record.c, and so is `measure "find paths":`.
@@ -21,6 +22,11 @@ external define rec_text() -> text
 external define rec_layers() -> text
 external define rec_save(path: text) -> int
 external define rec_turn()
+external define rec_turns() -> int
+external define rec_picture(number: int) -> text
+external define rec_memory() -> f64
+external define rec_said_count() -> int
+external define rec_said(most: int) -> text
 
 # --- What it says ---
 # Nobody writes where a line comes from: `place` is the file and the line of the call, and the
@@ -123,21 +129,36 @@ define measured_in(said: text) -> list of Measured:
 # file and line it stands in.
 public type LogLine: level: text, layer: text, says: text, place: text
 
-# The last forty lines, the newest last. The same said again at once is one line, with how many times.
+# The last lines, the newest last. The same said again at once is one line, with how many times.
 # no example: is of the whole program - proven by test_what_was_said_can_be_read
-public define log_lines() -> list of LogLine: said_in(log_recorded())
+public define log_lines(most: number = 40) -> list of LogLine: said_in(rec_said(most))
 
-define said_in(recorded: text) -> list of LogLine:
-    edit out: list of LogLine = []
-    edit is_there = false
-    loop line in split(recorded, "\n"):
-        if line is "said last": is_there = true
-        else if is_there and starts_with(line, "  "):
-            bits = split(trim(line), "  ")
-            n = length(bits)
-            head = split(bits[0], " ")
-            if n >= 3 and length(head) is 2: out = append(out, LogLine{level: head[0], layer: head[1], says: join(part(bits, 1, n - 1), "  "), place: bits[n - 1]})
-    out
+# How many times anything has been said, to know when there are other lines than before.
+# no example: is of the whole program - proven by test_what_was_said_can_be_read
+public define log_count() -> number: rec_said_count()
+
+define said_in(said: text) -> list of LogLine:
+    loop line in split(said, "\n") where line is not "":
+        bits = split(line, "\t")
+        collect LogLine{level: bits[0], layer: bits[1], says: if bits[2] is "1" then bits[4] else "{bits[4]} ({bits[2]} times)", place: bits[3]}
+
+# One `measure` in one picture: how many others it lies `inside`, and when it began and what it took, in milliseconds.
+public type PictureStep: name: text, inside: number, began: f32, took: f32
+
+# What picture number `number` did, in the order it was done. Nothing when it is so long ago that it is no longer kept.
+# `log_turns()` is the last one that is done. They are counted from 1 while something is recorded.
+# no example: is of the whole program - proven by test_one_picture_can_be_read
+public define log_picture(number: number) -> list of PictureStep:
+    loop line in split(rec_picture(number), "\n") where line is not "":
+        bits = split(line, "\t")
+        collect PictureStep{name: bits[3], inside: to_whole(bits[0] as number), began: bits[1] as number, took: bits[2] as number}
+
+# no example: is of the whole program - proven by test_one_picture_can_be_read
+public define log_turns() -> number: rec_turns()
+
+# How many bytes the program's own values take now. What lies on the graphics card is not among them.
+# no example: is another each time - proven by test_what_is_kept_is_counted
+public define log_memory() -> number: rec_memory()
 
 # The same as a file for ui.perfetto.dev, with everything where it happened in time.
 # no example: writes a file - proven by tools/record_test.sh
@@ -151,8 +172,36 @@ public define log_turn(): rec_turn()
 # --- Tests ---
 
 define test_what_was_said_can_be_read():
-    said = said_in("ms  each\n\nsaid last\n   warn wolf  no way home  (I looked)  orbs/wolf/lib.or:3:4\n  error den  gone (2 times)  den.or:1:1\n")
+    said = said_in("warn\twolf\t1\torbs/wolf/lib.or:3:4\tno way home  (I looked)\nerror\tden\t2\tden.or:1:1\tgone\n")
     require said is [LogLine{level: "warn", layer: "wolf", says: "no way home  (I looked)", place: "orbs/wolf/lib.or:3:4"}, LogLine{level: "error", layer: "den", says: "gone (2 times)", place: "den.or:1:1"}]
+    before = log_count()
+    log_info("log test\ttwo\nlines", place: "orbs/log_test_c/lib.or:1:2")
+    log_info("log test\ttwo\nlines", place: "orbs/log_test_c/lib.or:1:2")
+    last = log_lines(1)
+    require last is [LogLine{level: "info", layer: "log_test_c", says: "log test two lines (2 times)", place: "orbs/log_test_c/lib.or:1:2"}]
+    require log_count() is before + 2
+
+define test_one_picture_can_be_read():
+    was = log_is_recording()
+    log_record(true)
+    log_turn()
+    loop i in 0 until 3:
+        measure "log test outer":
+            if i is 1:
+                measure "log test inner": log_number("log test n", i)
+            measure "log test last": log_number("log test n", i)
+        log_turn()
+    n = log_turns()
+    middle = log_picture(n - 1)
+    require (loop m in middle: collect "{m.inside} {m.name}") is ["0 log test outer", "1 log test inner", "1 log test last"]
+    require middle[1].began >= middle[0].began and middle[2].began >= middle[1].began + middle[1].took - 0.001
+    require length(log_picture(n)) is 2 and log_picture(n + 1) is [] and log_picture(-1) is []
+    log_record(was)
+
+define test_what_is_kept_is_counted():
+    before = log_memory()
+    many = loop i in 0 until 1000000: collect i
+    require log_memory() > before + 1000000 and length(many) is 1000000
 
 define test_a_layer_can_be_raised():
     require rec_shows(2, "orbs/log_test_a/lib.or:3:4") is 1 and rec_shows(3, "orbs/log_test_a/lib.or:3:4") is 0
