@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Land glides after the hand** - ground that is raised, dug or undone moves in every picture (`vista`) instead of taking a
+  step each time new squares are made, and the trees on it no longer cost 10 ms a time. A house that is pulled does not lay the
+  road beside it again (`terrain`).
 - **Scenes have colours in VS Code** - `.scene`, `.plant`, `.effects`, `.tune`, `.style`, `.rules`, `.icons` and `game.config`:
   things, names and fields each have their own, and in a map drawn with signs so do earth, stone and air.
 - **A change in a game is seen at once** - under `orbit run` the compiler stays, makes only the changed functions again and
