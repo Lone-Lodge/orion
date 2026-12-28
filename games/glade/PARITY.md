@@ -5,7 +5,8 @@
 - [ ] Extend valleys to T joins, unmatched roofs and towers. Remove internal solids.
 - [ ] Adapt doors, windows, arches, supports and decorations to all neighbours.
 - [ ] Fences, stairs, rails, chimneys and balconies.
-- [ ] Material and style choices.
+- [x] Hall facade windows, doors and two paired roof and wall choices.
+- [ ] Styles and fittings on towers, curtain walls and stacked floors.
 - [x] Raise and lower terrain, sample slopes for construction and expose a fixed shoreline.
 - [ ] Adjustable water, continuous cliff paths and smoother retaining walls.
 - [ ] Vegetation brushes, ivy and wildlife.
@@ -17,7 +18,7 @@
 - [ ] Free camera and filters.
 - [ ] Later themes and mods.
 
-## Engine adoption at 839bf73c
+## Engine adoption at 9804c6b8
 
 - Craft samples brush strokes and handle drags. The garden journal owns undo.
 - Pile picks halls. Upper halls and path bridges are supported in limited layouts.

@@ -1,6 +1,6 @@
 # Bramblewick
 
-From this directory with Orion 839bf73c on PATH, run `orbit run`.
+From this directory with Orion 9804c6b8 on PATH, run `orbit run`.
 For Windows web play, extract the ZIP, open a terminal beside index.html and run
 `py -m http.server 8000 --bind 127.0.0.1` with Python 3 installed.
 Open http://127.0.0.1:8000 in Chrome or Edge with WebGPU and graphics acceleration.
@@ -66,3 +66,14 @@ Sea level stays at −0.4. Lower land to flood it, or raise the bed to reclaim i
 Buildings stay level on foundations. Paths and walls follow local samples.
 Steep changes can leave steps in paths. Older saves load flat. Load resets the
 camera to the wide view for saved terrain.
+
+### Hall finishes
+
+Draw a hall at least 3.6 m long. Choose Door or Window and click a long wall
+away from its corners. Town fits the nearest bay, with doors on the ground floor.
+White / Red and Brick / Slate change the walls and roof together. The first
+finish replaces the original facade with Town bays. The roof stays editable.
+Move, turn or resize with Edit. Z and Y undo and redo. Fittings follow the hall
+and are withheld when buried or too close to an end. Custom facades are separate
+from automatic collinear merging. Stacking or shortening below 3.6 m suspends
+customization until the hall is eligible again.
