@@ -27,6 +27,7 @@ It is a kit: `use town` brings it in, and it never comes by itself.
   nearest, and no window looks into a wall or another house.
 - A wall that goes into a house stops there.
 - A fence opens where a road goes through it.
+- Where a road is steep it goes up in steps of stone.
 - A square has a well in the middle, and stalls where no road goes over it.
 - Courses of stone are level however the ground slopes, and walls go down to it.
 
@@ -64,6 +65,9 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
 - **A house is shaped by pulling.** `town_handles(lines, id, ground)` are what `handwork` shows: `"roof"` is how high it is for
   each metre of width (0.6, and flat it is a terrace), `"hip"` how far the ridge is drawn in from the ends, `"jut"` how far the
   storeys above the lowest stand out on their braces. In code: `shaped(line, "jut", 0.6)`.
+- A door, a window or a gate is pulled by its upper corner, higher and wider, and the wall goes up over a gate that is
+  higher than it. A window that is wide has no shutters.
+- **Smoke** is for the game to draw: `town_smoke(built)` are the tops of the chimneys, for `smoke` in [`vfx`](../../orbs/vfx).
 - `"gone"` is a bite out of it, and a ruin is left.
 
 ## Your own on top
@@ -85,7 +89,7 @@ _ = rebuild_near(edit town, lines, ground, town_rules, plain_rules, eye, 70, 3, 
 | | |
 |---|---|
 | kinds | `"wall"` `"house"` `"road"` `"fence"` `"square"` `"keep"`, a round tower by itself, `"lantern"` |
-| | `draw_town` `town_pens` `town_puts` `town_handles` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
+| | `draw_town` `town_pens` `town_puts` `town_handles` `town_smoke` `town_parts` `town_looks` `town_fittings` `town_stands` `town_riders` `town_rules` `plain_rules` `town_minds` |
 
 [`plan`](../plan) puts them together to a town of its own accord.
 
