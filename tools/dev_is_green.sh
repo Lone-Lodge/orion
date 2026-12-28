@@ -3,20 +3,21 @@
 #
 # Every gate runs on `dev` after a merge, not before, so a fault can come in. Then nothing
 # more goes in on top of it: `quick` asks this for each pull request, and only one whose title
-# begins with "Mend dev" or "Revert" passes while it is red. Macs are not asked, there may be none.
+# begins with "Mend dev" or "Revert" passes while it is red. Macs are not asked, there may be none,
+# and a run that still goes on is read as soon as both systems have an answer, or one is red.
 # Needs `gh` and GITHUB_REPOSITORY, as on a runner.
 set -u
-runs="repos/$GITHUB_REPOSITORY/actions/workflows/green.yml/runs?branch=dev&event=push&status=completed&per_page=10"
+runs="repos/$GITHUB_REPOSITORY/actions/workflows/green.yml/runs?branch=dev&event=push&per_page=20"
 for run in $(gh api "$runs" --jq '.workflow_runs[].id'); do
-    said="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name | test("whole on (Linux|Windows)$")) | .conclusion' | sort -u | tr '\n' ' ')"
+    said="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name | test("whole on (Linux|Windows)$")) | .conclusion // "none yet"' | tr '\n' ' ')"
     case "$said" in
-        "success ") echo "dev is green: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"; exit 0 ;;
+        "success success ") echo "dev is green: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"; exit 0 ;;
         *failure*)
             echo "dev is RED: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
             case "${1:-}" in "Mend dev"*|"Revert"*) echo "this one mends it"; exit 0 ;; esac
             echo "Mend it, or take back what broke it, in a pull request whose title begins with \"Mend dev\"."
             exit 1 ;;
     esac
-    # Cut short: the one before it knows.
+    # Cut short, or not there yet: the one before it knows.
 done
 echo "no whole run of dev has ended yet"
