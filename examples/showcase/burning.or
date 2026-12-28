@@ -1,25 +1,31 @@
 # What burns, smokes, sprays and shines on the stands in the room of effects. The scene says which effect and where:
-# `own.shows = (effect: "fire", wide: 0.6, every: 0)`. `every` is 0 for one that goes on, and else how many seconds there
+# `shows = (effect: "fire", wide: 0.6, every: 0)`. `every` is 0 for one that goes on, and else how many seconds there
 # are between two times that it is set off. What an effect looks like is written in scenes/show.effects.
 
+use engine
 use gpu
 use math
-use render
-use shape
+use render (Copies, Copy, Daylight, Lamp)
+use scene
+use stands
 use vfx
-use window
+use visit
+use world
+
+component shows: Shows
+# Where the slider of its stand is.
+component much: f32
 
 public type Shows: effect: text, wide: f32, every: f32
 
 # One that is to be seen now. `much` is where the slider of its stand is.
-public type Burns: shows: Shows, at: Vec3, much: f32
+type Burns: shows: Shows, at: Vec3, much: f32
 
 # `clocks` is when each was set off last.
-public type BurningArt: fx: Vfx, clocks: table of f32, wrong: text
+type BurningArt: fx: Vfx, clocks: table of f32, wrong: text
 
 # `standing` are boxes that smoke goes round and sparks land on.
-# no example: needs a graphics card - proven by examples/showcase
-public define new_burning_art(standing: list of Copy) -> BurningArt:
+define new_burning_art(standing: list of Copy) -> BurningArt:
     edit fx = new_vfx(0.35, 64, 24)
     around(edit fx, [stands(keep_data(standing))])
     edit wrong = ""
@@ -31,8 +37,7 @@ public define new_burning_art(standing: list of Copy) -> BurningArt:
     BurningArt{fx: fx, clocks: {}, wrong: wrong}
 
 # Says what goes on in this picture, before the lamps are asked for.
-# no example: needs a graphics card - proven by examples/showcase
-public define burn(edit art: BurningArt, all: list of Burns, step: f32):
+define burn(edit art: BurningArt, all: list of Burns, step: f32):
     loop i, b in all:
         name = "{b.shows.effect} {i}"
         size = b.shows.wide * (0.45 + 1.1 * b.much)
@@ -43,3 +48,44 @@ public define burn(edit art: BurningArt, all: list of Burns, step: f32):
             if art.clocks[name] >= b.shows.every:
                 art.clocks[name] = 0
                 set_off(edit art.fx, b.shows.effect, b.at, wide: size)
+
+system much_follows(it: Follow, _shows, me, edit world): add_components(edit world, me, Entity{much: some(it.value)})
+
+# The air and all that flies in it is only worked out in the room where something burns. Its lamps are asked for first, and
+# light up the rest of the picture.
+system lamps_burn(burning: all(shows, much, at), visit: Visit, view: View) -> list of Lamp:
+    here = loop b in rows_in(burning) where room_at(b.at.z) is room_at(visit.at.z): collect Burns{shows: b.shows, at: b.at, much: b.much}
+    if length(here) is 0: return []
+    edit art = kept_here("burning", () -> BurningArt: new_burning_art(tables()))
+    burn(edit art, here, view.step)
+    keep_here("burning", art)
+    lights(art.fx, 12)
+
+system sparks_fly(burning: all(shows, much, at), visit: Visit, view: View) -> list of Copies:
+    if not any(rows_in(burning), (b: Row_sparks_fly_burning) -> truth: room_at(b.at.z) is room_at(visit.at.z)): return []
+    choose view.seen:
+        none then []
+        some(seen) then:
+            edit art = kept_here("burning", () -> BurningArt: new_burning_art(tables()))
+            out = stir(edit art.fx, seen)
+            keep_here("burning", art)
+            out
+
+# The floor and the tables that sparks bounce on and smoke goes round, as the scene has them.
+define tables() -> list of Copy:
+    boxes_of(embed "scenes/effects.scene" as Scene<Has<Own> >) + boxes_of(embed "scenes/water.scene" as Scene<Has<Own> >)
+
+define boxes_of(scene: Scene<Has<Own> >) -> list of Copy:
+    edit t: Things<Own> = new_things()
+    stand_things(edit t, scene)
+    loop id in things_where(t, (it: Has<Own>) -> truth: it.form is not none):
+        choose has_now(t, id).form:
+            some(f) then:
+                spot = place_in(t, id)
+                size = choose f:
+                    box(b) then b
+                    block(b) then b
+                    _ then vec3(0, 0, 0)
+                # Panes of glass are too thin to be met, and would only stand in the way.
+                if size.x > 0.3 and has_now(t, id).glass is none: collect Copy{at: spot.at, turned: spot.turned, size: size, paint: vec3(1, 1, 1)}
+            none then _ = 0

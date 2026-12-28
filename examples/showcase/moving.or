@@ -1,324 +1,35 @@
-# What moves by itself on the stands in the rooms of physics and water: balls that bounce, a tower that falls, a chain, a wall
-# that breaks, cloth, jelly and water that runs. The scene says what and how much of it: `own.plays = (what: bounces, many: 7, size: 0.2, high: 2.2)`,
-# and the slider of the stand how it goes.
-#
-# Each stand is a small world of its own, counted in the metres of the room. It begins again by itself after a while.
+# What moves by itself in the rooms of physics and water: `plays = (what: bounces, many: 7, size: 0.2, high: 2.2)` on a stand in the
+# scene, and the slider how it goes. What happens is in yards.or.
 
-use cloth
-use fracture
-use gpu
+use engine
 use math
-use physics
-use render
-use shape (Mesh, Corner, box_mesh, lathe)
-use soft
-use water
+use render (Copies)
+use stands
+use visit
 use world
+use yards
 
-# Where a stand is, and how it is turned.
-public type Spot: at: Vec3, turned: Quat
-public type Plot: bounces, falls, hangs, breaks, blows, wobbles, runs, floats, bursts
-public type Plays: what: Plot, many: number, size: f32, high: f32
+component plays: Plays
+component moves: Moves
+# As it was before the last step and after it. The two are the same where it rests.
+public type Moves: was: Yard, now: Yard
 
-# What is drawn of one body: a ball, or a box when `is_box`, so large and in that colour.
-type Seen: id: Id, is_box: truth, size: Vec3, paint: Vec3
+system moves_begin(plays, at, turned, slides, maybe moves, me, visit: Visit, edit world) every 0.1 seconds:
+    if not is_in_sight(visit, table_of(at)): return
+    is_there = choose moves:
+        some(m) then m.now.plays is plays
+        none then false
+    if not is_there:
+        fresh = new_yard(plays, Spot{at: table_of(at), turned: facing(turned)}, slides)
+        add_components(edit world, me, Entity{moves: some(Moves{was: fresh, now: fresh})})
 
-# `begun` counts how many times it has begun, and `steps` those since.
-public type Yard: plays: Plays, spot: Spot, begun: number, steps: number, who: World, bodies: Column<Body>, space: Space, ruins: Ruins, bricks: list of Brick, cloths: Column<Cloth>, softs: Column<Soft>, seen: list of Seen, lead: Id, water: maybe Water
-type Brick: size: Vec3, paint: Vec3
+system moves_go(edit moves, at, slides, visit: Visit):
+    was = moves.now
+    moves = Moves{was: was, now: if distance(table_of(at), visit.at) < 11 then go_on(was, slides) else was}
 
-# One thing as it is to be drawn.
-type Item: is_box: truth, at: Vec3, turned: Quat, size: Vec3, paint: Vec3
-
-coral = Vec3{x: 0.93, y: 0.33, z: 0.22}
-navy = Vec3{x: 0.1, y: 0.14, z: 0.24}
-blue = Vec3{x: 0.16, y: 0.36, z: 0.85}
-sand = Vec3{x: 0.86, y: 0.72, z: 0.5}
-steel = Vec3{x: 0.7, y: 0.72, z: 0.76}
-tick = 1 / 60
-public table_high = 0.4
-
-define in_room(y: Yard, p: Vec3) -> Vec3: add(y.spot.at, turn(y.spot.turned, p))
-
-define add_seen(edit y: Yard, b: Body, is_box: truth, size: Vec3, paint: Vec3) -> Id:
-    id = create(edit y.who)
-    put(edit y.bodies, y.who, id, b)
-    y.seen = append(y.seen, Seen{id: id, is_box: is_box, size: size, paint: paint})
-    id
-
-define add_ball(edit y: Yard, at: Vec3, r: f32, mass: f32, paint: Vec3) -> Id:
-    add_seen(edit y, Body{..body(ball(r), in_room(y, at)), mass: mass}, false, vec3(r, r, r), paint)
-
-define add_box(edit y: Yard, at: Vec3, size: Vec3, mass: f32, paint: Vec3) -> Id:
-    add_seen(edit y, Body{..body(box(size), in_room(y, at)), turned: y.spot.turned, mass: mass}, true, size, paint)
-
-define add_unseen(edit y: Yard, b: Body) -> Id:
-    id = create(edit y.who)
-    put(edit y.bodies, y.who, id, b)
-    id
-
-define change_body(edit y: Yard, slot: u32, b: Body):
-    y.bodies.items[slot] = b
-
-# It hangs in the air until step number `free`, awake, and falls `pull` times as hard as on the earth from then on.
-define held_until(y: Yard, b: Body, free: number, pull: f32) -> Body:
-    if y.steps < free then Body{..b, pull: 0, still: 0} else Body{..b, pull: pull}
-
-# How many steps it goes on before it begins again.
-define lasts(what: Plot) -> number:
-    choose what:
-        bounces then 420
-        falls then 660
-        hangs then 0
-        breaks then 600
-        blows then 0
-        wobbles then 540
-        runs then 0
-        floats then 600
-        bursts then 540
-
-# no example: a world with bodies in it - proven by `showcase.or -- check`
-public define new_yard(plays: Plays, spot: Spot, value: f32, begun: number = 0) -> Yard:
-    edit y = Yard{plays: plays, spot: spot, begun: begun, steps: 0, who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0)), ruins: Ruins{..light_ruins(), splits: 0}, bricks: [], cloths: new_column(), softs: new_column(), seen: [], lead: Id{slot: 0, turn: 0}, water: none}
-    # The floor, the low table things stand on, and the wall of the room behind the stand.
-    _ = add_unseen(edit y, Body{..fixed(box(vec3(4.8, table_high, 1.5)), vec3(spot.at.x, 0, spot.at.z)), at: in_room(y, vec3(0, table_high / -2, -0.75)), turned: spot.turned})
-    _ = add_unseen(edit y, fixed(box(vec3(30, 2, 30)), vec3(spot.at.x, -1, spot.at.z)))
-    side = if spot.at.x < 0 then -1 else 1
-    _ = add_unseen(edit y, fixed(box(vec3(2, 6, 30)), vec3(side * 9.38, 3, spot.at.z)))
-    choose plays.what:
-        bounces then:
-            loop i in 0 until plays.many:
-                part = i / max(plays.many - 1, 1)
-                id = add_ball(edit y, vec3((part - 0.5) * 3.8, plays.high, -0.6), plays.size, 2, mix(navy, coral, part))
-                y.bodies.items[id.slot] = Body{..y.bodies.items[id.slot], bounce: part * 0.94, drag: 0, turns: false}
-        falls then:
-            loop i in 0 until plays.many:
-                layer = i // 3
-                across = (i % 3 - 1) * plays.size * 1.02
-                wide = plays.size * 3.06
-                at = if layer % 2 is 0 then vec3(1, 0, across - 0.7) else vec3(1 + across, 0, -0.7)
-                size = if layer % 2 is 0 then vec3(wide, 0.15, plays.size) else vec3(plays.size, 0.15, wide)
-                _ = add_box(edit y, vec3(at.x, 0.075 + layer * 0.15, at.z), size, size.x * size.y * size.z * 600, if i % 3 is 1 then sand else scale(sand, 0.8))
-            hook = add_unseen(edit y, fixed(ball(0.02), in_room(y, vec3(0.4, plays.high, -0.7))))
-            y.lead = add_ball(edit y, vec3(-1.75, 1.9, -0.7), 0.24, 4 + value * value * 1400, coral)
-            made = create(edit y.who)
-            put(edit y.space.joints, y.who, made, rod(y.bodies, hook, y.lead, y.bodies.items[hook.slot].at, y.bodies.items[y.lead.slot].at))
-            y.seen = append(y.seen, Seen{id: hook, is_box: true, size: vec3(0.025, 1, 0.025), paint: navy})
-        hangs then:
-            y.lead = add_seen(edit y, fixed(box(vec3(0.3, 0.12, 0.2)), in_room(y, vec3(0, plays.high, -0.6))), true, vec3(0.3, 0.12, 0.2), coral)
-            change_body(edit y, y.lead.slot, Body{..y.bodies.items[y.lead.slot], turned: spot.turned})
-            edit last = y.lead
-            loop i in 0 until plays.many:
-                top = plays.high - i * plays.size
-                end = i is plays.many - 1
-                next = if end then add_ball(edit y, vec3(0, top - 0.22, -0.6), 0.22, 14, blue) else add_ball(edit y, vec3(0, top - plays.size / 2, -0.6), 0.055, 1.5, steel)
-                made = create(edit y.who)
-                put(edit y.space.joints, y.who, made, pin(y.bodies, last, next, in_room(y, vec3(0, top, -0.6))))
-                last = next
-            loop row in 0 until 4:
-                loop k in 0 until 4 - row:
-                    _ = add_box(edit y, vec3(1.35 + (k - (3 - row) / 2) * 0.25, 0.12 + row * 0.24, -0.6), vec3(0.23, 0.24, 0.23), 1, if (row + k) % 2 is 0 then coral else sand)
-        breaks then:
-            edit blocks: list of Block = []
-            wide = 0.42
-            loop row in 0 until to_whole(plays.high / 0.2):
-                loop k in 0 until plays.many:
-                    odd = row % 2 is 1
-                    # Every other row begins and ends with half a brick.
-                    first = odd and k is 0
-                    low = k * wide - (if odd and k > 0 then wide / 2 else 0)
-                    long = if first then wide / 2 else wide
-                    blocks = with_brick(edit y, blocks, low, long, row)
-                if row % 2 is 1: blocks = with_brick(edit y, blocks, plays.many * wide - wide / 2, wide / 2, row)
-            _ = put_up(edit y.ruins, edit y.bodies, edit y.space, edit y.who, blocks, on_table)
-            get_ready(edit y.ruins, y.space)
-            y.lead = add_ball(edit y, vec3(0.1, 1.15, 1), plays.size, 120, navy)
-        blows then:
-            loop i in 0 until plays.many:
-                left = -2.1 + i * 1.5
-                top = plays.high
-                down = plays.size
-                corner = (x: f32, h: f32) -> Vec3: vec3(x, h, -0.7)
-                look = if i % 3 is 0 then dye(coral, vec3(1, 1, 1), stripes, 5) else if i % 3 is 1 then dye(blue, vec3(1, 0.85, 0.3), cross_on) else dye(vec3(0.95, 0.95, 0.92), navy, checks, 6)
-                edit flag = cloth(in_room(y, corner(left, top)), in_room(y, corner(left + 1.2, top)), in_room(y, corner(left, top - down)), in_room(y, corner(left + 1.2, top - down)), 0.1, if i % 3 is 1 then silk else linen, look)
-                loop p in 0 until length(flag.points):
-                    if flag.on[p].x is 0: hold(edit flag, p, flag.points[p].at)
-                made = create(edit y.who)
-                put(edit y.cloths, y.who, made, flag)
-        wobbles then:
-            r = plays.size
-            many = 6
-            all = [soft_of(cushion_mesh(vec3(r * 2, r * 2, r * 2), 0.1, many), in_room(y, vec3(-1.5, r + 0.3, -0.6)), r / 2, jelly, glassy(vec3(0.95, 0.2, 0.15))),
-                soft_of(round_mesh(r, many), in_room(y, vec3(0, r + 0.6, -0.6)), r / 2, rubber, coat(blue, 0.5)),
-                soft_of(drum_mesh(r * 0.8, r * 2), in_room(y, vec3(1.5, r + 0.1, -0.6)), r / 2.5, tin, metal_coat(vec3(0.95, 0.72, 0.3)))]
-            loop s in all:
-                made = create(edit y.who)
-                put(edit y.softs, y.who, made, s)
-            loop i in 0 until 3: _ = add_ball(edit y, vec3((i - 1) * 1.5, plays.high, -0.6), 0.2, 6 + value * 70, steel)
-        runs then:
-            y.water = some(Water{..basin(y, stream_bed), springs: [spring_at(in_room(y, vec3(-2, 0, -0.75)), 0.05, 0.5)]})
-        floats then:
-            edit w = Water{..basin(y, pool_bed), edge_open: false}
-            fill_to(edit w, in_room(y, vec3(0, 0, -0.75)), table_high + 0.42)
-            y.water = some(w)
-            # Kilos for each litre: cork, wood, ice, plastic that hardly floats, stone and iron.
-            weights = [0.2, 0.55, 0.92, 0.99, 2.4, 7.8]
-            paints = [vec3(0.8, 0.6, 0.38), vec3(0.5, 0.3, 0.15), vec3(0.8, 0.92, 1), coral, vec3(0.5, 0.5, 0.48), steel]
-            loop i in 0 until min(plays.many, length(weights)):
-                at = vec3((i - (min(plays.many, 6) - 1) / 2) * 0.72, 0.6 + value * plays.high, -0.75)
-                wide = plays.size
-                id = if i % 2 is 0 then add_box(edit y, at, vec3(wide, wide, wide), wide * wide * wide * 1000 * weights[i], paints[i]) else add_ball(edit y, at, wide * 0.6, 4.19 * pow(wide * 0.6, 3) * 1000 * weights[i], paints[i])
-                y.bodies.items[id.slot] = Body{..y.bodies.items[id.slot], bounce: 0.1}
-        bursts then:
-            edit w = Water{..basin(y, pool_bed), edge_open: false}
-            # It stands as a wall at the left end, and is let go.
-            loop i in 0 until 9:
-                loop k in 0 until 11:
-                    pour(edit w, in_room(y, vec3(-2.2 + i * w.step, 0, -0.2 - k * w.step)), w.step * w.step * (0.3 + value * plays.high), 0.01)
-            y.water = some(w)
-            loop i in 0 until plays.many:
-                row = i // 4
-                _ = add_box(edit y, vec3(0.5 + (i % 4) * plays.size * 1.3, plays.size / 2 + row * plays.size, -0.75), vec3(plays.size, plays.size, plays.size), plays.size * plays.size * plays.size * 260, if (i + row) % 2 is 0 then coral else sand)
-    y
-
-# Water over the table of a stand. `bed` says how high the ground is above the table, `x` along it and `z` in from its front.
-define basin(y: Yard, bed: function(f32, f32) -> f32) -> Water:
-    step = 0.12
-    back = quat_back(y.spot.turned)
-    # A stand is turned a fourth of a turn, so the length of the table lies along z.
-    new_water(sub(vec3(y.spot.at.x, 0, y.spot.at.z), vec3(if y.spot.at.x < 0 then 1.5 else 0, 0, 2.4)), 12, 40, step, (p: Vec3) -> f32: ground_in(y, back, bed, p))
-
-define ground_in(y: Yard, back: Quat, bed: function(f32, f32) -> f32, p: Vec3) -> f32:
-    own = turn(back, sub(vec3(p.x, y.spot.at.y, p.z), y.spot.at))
-    table_high + bed(own.x, 0 - own.z)
-
-# Five steps down from the left, with banks on both sides.
-define stream_bed(x: f32, z: f32) -> f32:
-    if z < 0.18 or z > 1.32 then 1.2 else step_high(x)
-
-public define step_high(x: f32) -> f32:
-    example step_high(-2) is 0.75 and step_high(2.3) is 0
-    max(0, 0.75 - 0.15 * floor((x + 2.4) / 0.8))
-
-define pool_bed(_x: f32, _z: f32) -> f32: 0
-
-define flat_floor(_p: Vec3) -> f32: 0
-define on_table(_p: Vec3) -> f32: table_high
-
-define with_brick(edit y: Yard, before: list of Block, low: f32, long: f32, row: number) -> list of Block:
-    size = vec3(long, 0.2, 0.2)
-    at = vec3(low + long / 2 - y.plays.many * 0.21, 0.1 + row * 0.2, -1.1)
-    paint = scale(vec3(0.72, 0.26, 0.17), 0.8 + 0.4 * luck(row * 7 + length(before)))
-    y.bricks = append(y.bricks, Brick{size: scale(size, 0.985), paint: paint})
-    append(before, block_of(box(size), in_room(y, at), y.spot.turned, tough: 500))
-
-# A step for one stand, with its slider at `value`.
-# no example: a world with bodies in it - proven by `showcase.or -- check`
-public define go_on(before: Yard, value: f32) -> Yard:
-    edit y = before
-    long = lasts(y.plays.what)
-    if long > 0 and y.steps >= long: return new_yard(y.plays, y.spot, value, y.begun + 1)
-    y.steps += 1
-    choose y.plays.what:
-        bounces then:
-            loop s in y.seen: change_body(edit y, s.id.slot, held_until(y, y.bodies.items[s.id.slot], 40, 0.16 + value * 2.3))
-        falls then:
-            change_body(edit y, y.lead.slot, held_until(y, y.bodies.items[y.lead.slot], 90, 1))
-        hangs then:
-            to = in_room(y, vec3((value - 0.5) * 3.4 + 0.35 * sin(y.steps * 0.03), y.plays.high, -0.6))
-            way = sub(to, y.bodies.items[y.lead.slot].at)
-            far = magnitude(way)
-            change_body(edit y, y.lead.slot, Body{..y.bodies.items[y.lead.slot], speed: scale(way, min(far * 6, 3.5) / max(far, 0.001))})
-            # The boxes are put back on each other now and then.
-            if y.steps % 900 is 0:
-                fresh = new_yard(y.plays, y.spot, value)
-                loop i in y.plays.many + 1 until length(y.seen):
-                    y.bodies.items[y.seen[i].id.slot] = fresh.bodies.items[fresh.seen[i].id.slot]
-        breaks then:
-            change_body(edit y, y.lead.slot, held_until(y, y.bodies.items[y.lead.slot], 75, 1))
-            if y.steps is 75: change_body(edit y, y.lead.slot, Body{..y.bodies.items[y.lead.slot], speed: turn(y.spot.turned, vec3(0, 0.8, -5 - value * 30))})
-        blows then _ = 0
-        runs then _ = 0
-        floats then _ = 0
-        bursts then _ = 0
-        wobbles then:
-            loop s in y.seen: change_body(edit y, s.id.slot, held_until(y, y.bodies.items[s.id.slot], 170, 1))
-    if y.plays.what is blows:
-        time = (y.begun * 1000 + y.steps) / 60
-        wind = turn(y.spot.turned, scale(vec3(1, 0, 0.18), 0.3 + value * 13))
-        move_cloths(edit y.cloths, y.who, (p: Vec3) -> Vec3: breeze(p, time, wind), flat_floor, [], tick)
-        return y
-    choose y.water:
-        some(before_it) then:
-            edit w = before_it
-            if y.plays.what is runs: w.springs = [Spring{..w.springs[0], gives: 0.004 + value * 0.11}]
-            wash(edit w, edit y.ruins, edit y.bodies, y.who, tick)
-            y.water = some(w)
-        none then _ = 0
-    if y.plays.what is wobbles: move_softs(edit y.softs, edit y.bodies, y.space, y.who, flat_floor, tick)
-    if y.plays.what is breaks: crumble(edit y.ruins, edit y.bodies, edit y.space, edit y.who, tick)
-    else: simulate(edit y.bodies, edit y.space, y.who, tick)
-    y
-
-# --- What one sees ---
-
-public type MovingArt: round: Model, square: Model, cloth: Look, soft: Paints, sheets: table of WaterView
-
-# no example: needs a graphics card - proven by examples/showcase
-public define new_moving_art() -> MovingArt:
-    globe = lathe(loop k in 0 to 20: collect vec2(sin(k / 20 * 3.14159265), 0 - cos(k / 20 * 3.14159265)), 32)
-    MovingArt{round: model(Mesh{..globe, corners: loop c in globe.corners: collect Corner{..c, facing: norm(c.at)}}), square: model(box_mesh(vec3(1, 1, 1))), cloth: cloth_look(), soft: soft_paints(), sheets: {}}
-
-define items_of(y: Yard) -> list of Item:
-    edit out: list of Item = []
-    loop s in y.seen:
-        b = y.bodies.items[s.id.slot]
-        if y.plays.what is falls and b.mass is 0:
-            # The rope that the ball hangs in.
-            low = y.bodies.items[y.lead.slot].at
-            way = sub(b.at, low)
-            out = append(out, Item{is_box: true, at: mix(b.at, low, 0.5), turned: upright_to(norm(way)), size: vec3(s.size.x, magnitude(way), s.size.z), paint: s.paint})
-        else: out = append(out, Item{is_box: s.is_box, at: b.at, turned: b.turned, size: s.size, paint: s.paint})
-    loop i, b in y.bricks:
-        w = where_is(y.ruins, y.bodies, y.who, 0, i)
-        out = append(out, Item{is_box: true, at: w.at, turned: w.turned, size: if w.there then b.size else vec3(0.001, 0.001, 0.001), paint: b.paint})
+system moves_seen(moves, stand, at, maybe hidden, visit: Visit, now) -> list of Copies:
+    if hidden is some(true) or not is_in_sight(visit, table_of(at)): return []
+    edit art = kept_here("moving", () -> MovingArt: new_moving_art())
+    out = drawn_yard(edit art, stand.number, moves.was, moves.now, now.part)
+    keep_here("moving", art)
     out
-
-# Turns what stands up so that it goes along `way`.
-define upright_to(way: Vec3) -> Quat:
-    axis = cross(vec3(0, 1, 0), way)
-    long = magnitude(axis)
-    if long < 0.0001: return quat_none()
-    quat_about(scale(axis, 1 / long), atan2(long, way.y))
-
-# All that moves on one stand, a part of the way from the step before to this one. `name` is the stand's own.
-# no example: needs a graphics card - proven by examples/showcase
-public define drawn_yard(edit art: MovingArt, name: text, was: Yard, now: Yard, part: f32) -> list of Copies:
-    before = items_of(was)
-    after = items_of(now)
-    goes = was.begun is now.begun and length(before) is length(after)
-    edit rounds: list of Copy = []
-    edit squares: list of Copy = []
-    loop i, it in after:
-        at = if goes then mix(before[i].at, it.at, part) else it.at
-        turned = if goes then quat_mix(before[i].turned, it.turned, part) else it.turned
-        c = Copy{at: at, turned: turned, size: it.size, paint: it.paint}
-        if it.is_box: squares = append(squares, c)
-        else: rounds = append(rounds, c)
-    edit out: list of Copies = []
-    if length(squares) > 0: out = append(out, copies(art.square, data(squares), Material{rough: 0.7, metal: 0, glow: 0, grain: 0.15, fine: 20}))
-    if length(rounds) > 0: out = append(out, copies(art.round, data(rounds), Material{rough: 0.28, metal: 0, glow: 0, grain: 0, fine: 6}))
-    out = named("moves {name}", out + drawn_cloths(now.cloths, now.who, art.cloth) + drawn_softs(now.softs, now.who, art.soft))
-    choose now.water:
-        some(w) then:
-            if not has(art.sheets, name): art.sheets[name] = new_water_view(w)
-            edit sheet = art.sheets[name]
-            seen = draw_water(edit sheet, w, 0.8)
-            art.sheets[name] = sheet
-            append(out, seen)
-        none then out
-
-# Something between 0 and 1 that looks like chance, and is the same for the same number.
-define luck(n: number) -> f32:
-    x = sin(n * 12.9898) * 43758.547
-    x - floor(x)

@@ -1,0 +1,85 @@
+# The words at the bottom: which stand one is at, the list of rooms, and the text of the stand, which one can write in.
+
+use engine
+use math
+use measuring
+use stands
+use ui (Part, button, field, gap, grow, pane, panel, pinned, row, small, toned, words)
+use visit
+use world
+
+# The rooms in their order, each a file in `scenes`.
+public room_files = ["materials", "light", "physics", "effects", "water", "figures", "worlds", "sound", "games"]
+
+public define room_text(room: text) -> text:
+    choose room:
+        "materials" then embed "scenes/materials.scene"
+        "light" then embed "scenes/light.scene"
+        "physics" then embed "scenes/physics.scene"
+        "effects" then embed "scenes/effects.scene"
+        "water" then embed "scenes/water.scene"
+        "figures" then embed "scenes/figures.scene"
+        "worlds" then embed "scenes/worlds.scene"
+        "sound" then embed "scenes/sound.scene"
+        _ then embed "scenes/games.scene"
+
+# The lines of each room as they are now.
+singleton Texts: rooms: table of list of text = texts_now()
+define texts_now() -> table of list of text:
+    edit all: table of list of text = {}
+    loop name in room_files: all[name] = split(room_text(name), "\n")
+    all
+
+event LineWritten: room: text, nth: number, written: text = ""
+
+system line_written(it: LineWritten, edit texts: Texts, edit world):
+    was = texts.rooms[it.room]
+    edit lines = was
+    lines[it.nth] = "{indent_of(was[it.nth])}{it.written}"
+    texts.rooms[it.room] = lines
+    # What the room takes from another file goes before it.
+    own = keep(lines, (l: text) -> truth: not starts_with(l, "use "))
+    send(edit world, ReadScene{scene: it.room, text: "{embed "scenes/stand.scene"}\n{join(own, "\n")}"})
+
+define indent_of(line: text) -> text: part(line, 0, length(line) - length(trim(line)))
+
+system words_over(visit: Visit, view: View, trial: Trial, texts: Texts, place: Place, stands: all(stand, look), rooms: all(room, at)) -> list of Part:
+    narrow = view.wide < 700
+    if visit.chooses:
+        here = room_at(visit.at.z)
+        in_turn = sort_by(rows_in(rooms), (a: Row_words_over_rooms, b: Row_words_over_rooms) -> truth: a.at.z > b.at.z)
+        listed = loop i, r in in_turn: collect button("{i + 1}  {r.room.name}", send(ToRoom{nth: i}), main: i is here)
+        return [pane("Rum", listed, back: [send(Rooms{})], wide: 280, tall: min(view.high * 0.8, 90 + length(listed) * 52), edge: if narrow then bottom else left)]
+    all_stands = sort_by(rows_in(stands), (a: Row_words_over_stands, b: Row_words_over_stands) -> truth: numbered(a.stand.number) < numbered(b.stand.number))
+    count = length(all_stands)
+    if count is 0: return []
+    loop i, s in all_stands where s.stand.number is visit.near:
+        name = "{s.stand.number}  {s.stand.name}"
+        if visit.reads: return [pane(name, lines_shown(texts, place, s.look), back: [send(Shut{})], wide: if narrow then view.wide - 24 else 520, tall: view.high * (if narrow then 0.45 else 0.7), edge: if narrow then bottom else right)]
+        steps = [button("<", send(ToStand{number: all_stands[(i + count - 1) % count].stand.number})), words(name), button(">", send(ToStand{number: all_stands[(i + 1) % count].stand.number}))]
+        more = [small(button("Rum", send(Rooms{}))), small(button("Visa texten", send(Read{}))), small(button(cost_said(trial, visit.near), send(Measure{})))]
+        return [pinned(bottom, panel(if narrow then [row(steps), row(more)] else [row(steps + more)]), 8)]
+    [pinned(bottom, panel([row([words("Gå fram till en monter, eller börja här."), button("Första montern", send(ToStand{number: all_stands[0].stand.number}), main: true), button("Rum", send(Rooms{}))])]))]
+
+define cost_said(trial: Trial, stand: text) -> text:
+    cost = get_or(trial.costs, stand, -1)
+    if trial.stand is not "" then "Mäter ..." else if cost is -1 then "Mät kostnad" else if cost < 0 then "Kortet säger inte sin tid" else "{hundredths(cost)} ms på ditt kort"
+
+define hundredths(x: number) -> text:
+    n = to_whole(round(x * 100))
+    "{n // 100},{(n // 10) % 10}{n % 10}"
+
+# The lines of the stand in its scene, each to be written in. `path` is where it stands, as "light.light.shadows".
+define lines_shown(texts: Texts, place: Place, path: text) -> list of Part<Event>:
+    names = split(path, ".")
+    room = names[0]
+    edit out: list of Part<Event> = [small(words("Så här ser montern ut i sin .scene. Ändra en rad, så ändras rummet."))]
+    # Which line it is counts the stand's as well, and the one that was changed is known.
+    why = place.fault
+    if why is not "": out = append(out, toned(words(if contains(why, " - ") then part(why, index_of(why, " - ") + 3, length(why)) else why), bad_tint))
+    edit inside = false
+    loop i, l in texts.rooms[room]:
+        if l is "    stand {names[length(names) - 1]}:": inside = true
+        else if inside and l is not "" and length(indent_of(l)) <= 4: inside = false
+        if inside and trim(l) is not "": out = append(out, row([gap((length(indent_of(l)) - 4) * 4 + 1), grow(field("", trim(l), send(LineWritten{room: room, nth: i}), most: 160))], gap: 0))
+    out

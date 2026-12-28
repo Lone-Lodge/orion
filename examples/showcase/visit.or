@@ -1,0 +1,175 @@
+# The one who walks from stand to stand: goes, looks, is led to a stand, and pulls its slider.
+
+use engine
+use math
+use stands
+use world
+
+component visits: truth
+# A floor one can walk on, so wide and so deep.
+component walk: Vec2
+component room: Room
+public type Room: name: text
+
+# `goal` is the number of the stand one is led to, `near` the one that is nearest, and `pulls` the one whose slider is held. `reads`
+# is while the text of a stand is open, and `chooses` while the list of rooms is.
+singleton Visit: at: Vec3 = Vec3{x: 0, y: 1.6, z: 12.4}, turned: f32 = 0, tilt: f32 = -0.02, goal: text = "first", near: text = "", pulls: text = "", was_down: truth = false, reads: truth = false, chooses: truth = false
+
+event ToStand: number: text
+event ToRoom: nth: number
+event Rooms
+event Read
+event Shut
+
+eye_high = 1.6
+
+system to_stand(it: ToStand, edit visit: Visit):
+    visit.goal = it.number
+    visit.reads = false
+
+system to_room(it: ToRoom, edit visit: Visit, edit at, _visits):
+    at = inside(it.nth)
+    visit.at = at
+    visit.turned = 0
+    visit.tilt = -0.02
+    visit.goal = ""
+    visit.reads = false
+    visit.chooses = false
+
+system rooms_open(_it: Rooms, edit visit: Visit):
+    visit.chooses = not visit.chooses
+    visit.reads = false
+system text_opens(_it: Read, edit visit: Visit): visit.reads = true
+system text_shuts(_it: Shut, edit visit: Visit): visit.reads = false
+
+# A slider is held from where one presses until one lets go, wherever that is.
+system pulls(_visits, hands, edit visit: Visit, stands: all(stand, at, turned), edit world):
+    if not hands.is_down: visit.pulls = ""
+    if hands.is_down and not visit.was_down:
+        loop s in rows_in(stands) where distance(s.at, visit.at) < 11:
+            if along_slider(s.at, s.turned, hands.from, hands.ahead, 0.16) is not none: visit.pulls = s.stand.number
+    visit.was_down = hands.is_down
+    loop s in rows_in(stands) where s.stand.number is visit.pulls:
+        choose along_slider(s.at, s.turned, hands.from, hands.ahead, 3):
+            some(x) then send(edit world, Slid{number: visit.pulls, value: x})
+            none then _ = 0
+
+system walks(edit at, _visits, hands, edit visit: Visit, view: View, stands: all(stand, at, turned), floors: all(walk, at), now):
+    all_stands = sort_by(rows_in(stands), (a: Row_walks_stands, b: Row_walks_stands) -> truth: numbered(a.stand.number) < numbered(b.stand.number))
+    loop i, s in all_stands: if presses(hands, "stand {i}"): visit.goal = s.stand.number
+    # No stand is in sight from the door on a telephone that is held upright, so there one is led to the first.
+    if visit.goal is "first": visit.goal = if view.wide < 700 and length(all_stands) > 0 then all_stands[0].stand.number else ""
+    if visit.pulls is "":
+        visit.turned += hands.look.x
+        visit.tilt = clamp(visit.tilt + hands.look.y, -1.2, 1.2)
+        go = hands.go
+        if magnitude2(go) > 0.05:
+            visit.goal = ""
+            speed = (if hands.fast then 5.5 else 3) * now.seconds
+            ground = loop f in rows_in(floors): collect Floor{at: f.at, half: vec2(f.walk.x / 2, f.walk.y / 2)}
+            at = walked(ground, at, add(at, vec3((go.x * cos(visit.turned) + go.y * sin(visit.turned)) * speed, 0, (go.x * sin(visit.turned) - go.y * cos(visit.turned)) * speed)))
+        else if magnitude2(hands.look) > 0.002: visit.goal = ""
+    loop s in all_stands where s.stand.number is visit.goal: led_to(edit at, edit visit, s.at, s.turned, view.wide / max(view.high, 1), now.seconds)
+    at = vec3(at.x, eye_high, at.z)
+    visit.at = at
+    visit.near = ""
+    edit best: f32 = 7.5
+    loop s in all_stands:
+        # The one that one looks at counts as nearer.
+        way = sub(s.at, at)
+        far = magnitude(way) - 2.5 * dot(norm(way), vec3(sin(visit.turned), 0, 0 - cos(visit.turned)))
+        if far < best:
+            best = far
+            visit.near = s.stand.number
+
+# A step on the way to a stand, to where one sees it in a picture of that `shape`.
+define led_to(edit at: Vec3, edit visit: Visit, stand: Vec3, turned: f32, shape: f32, seconds: f32):
+    there = add(stand, turn(facing(turned), vec3(0, eye_high, clamp(4.9 * max(1.5 / shape, 1), 4.9, 7.4))))
+    to = next_on_way(at, there)
+    left = distance(to, at)
+    # Slower only where one stays.
+    at = mix(at, to, min(1, (if to is there then min(left * 3, 7) else 7) * seconds / max(left, 0.001)))
+    look = sub(if to is there then add(stand, vec3(0, 1.12, 0)) else vec3(to.x, eye_high, to.z), at)
+    if left > 0.05:
+        part = 1 - pow(0.03, seconds)
+        visit.turned += nearest_turn(atan2(look.x, 0 - look.z) - visit.turned) * part
+        visit.tilt += (atan2(look.y, sqrt(look.x * look.x + look.z * look.z)) - visit.tilt) * part
+
+define nearest_turn(x: f32) -> f32: x - floor(x / 6.2831853 + 0.5) * 6.2831853
+
+system sees(visit: Visit, edit view: View):
+    shape = view.wide / max(view.high, 1)
+    narrow = view.wide < 700
+    # The text that is open lies to the right, or below on a telephone, and the stand is seen beside it.
+    turned = visit.turned + (if visit.reads and not narrow then 0.2 else 0)
+    tilt = visit.tilt - (if visit.reads and narrow then 0.3 else 0)
+    ahead = vec3(sin(turned) * cos(tilt), sin(tilt), 0 - cos(turned) * cos(tilt))
+    view.eye = some(eye_at(visit.at, add(visit.at, scale(ahead, 4)), if shape < 1 then 1.15 else 0.8))
+    view.bright = day_there(visit.at.z)
+
+# The day is weaker in under the roofs, of the second room and the fourth, and goes over from one to the other on the way through the doors.
+define day_there(z: f32) -> f32: 1 - 0.7 * within(z, -19, -43.5) - 0.7 * within(z, -76, -97)
+
+# 1 between two places on the way in through the rooms, and going down to 0 in the 5.5 metres outside of them.
+define within(z: f32, from: f32, to: f32) -> f32: clamp((from + 5.5 - z) / 5.5, 0, 1) * clamp((z - to + 5.5) / 5.5, 0, 1)
+
+# --- To walk ---
+
+type Floor: at: Vec3, half: Vec2
+
+# The nearest place to `to` that one can walk to from `from`: along a wall when one goes at it aslant.
+define walked(floors: list of Floor, from: Vec3, to: Vec3) -> Vec3:
+    if on_floor(floors, to): return to
+    if on_floor(floors, vec3(to.x, to.y, from.z)): return vec3(to.x, to.y, from.z)
+    if on_floor(floors, vec3(from.x, to.y, to.z)): return vec3(from.x, to.y, to.z)
+    # Somebody who was led to a stand may be beside the floor, and gets back onto it.
+    if on_floor(floors, from) then from else to
+
+define on_floor(floors: list of Floor, p: Vec3) -> truth: any(floors, (f: Floor) -> truth: abs(p.x - f.at.x) <= f.half.x and abs(p.z - f.at.z) <= f.half.y)
+
+define test_one_slides_along_a_wall():
+    floor = [Floor{at: vec3(0, 0, 0), half: vec2(1, 1)}]
+    require walked(floor, vec3(0.9, 0, 0), vec3(1.2, 0, 0.3)) is vec3(0.9, 0, 0.3)
+    require walked(floor, vec3(0.9, 0, 0.9), vec3(1.2, 0, 1.2)) is vec3(0.9, 0, 0.9)
+
+# --- From room to room ---
+
+# The doors lie on a line, `z` for each, and room number `i` ends at door `i`.
+doors = [-18.6, -45.2, -72.2, -99.2, -126.2, -153.2, -180.2, -207.2]
+
+# In which room a place is, counted from 0.
+public define room_at(z: f32) -> number:
+    example room_at(0) is 0 and room_at(-30) is 1 and room_at(-60) is 2
+    count(doors, (d: f32) -> truth: z < d)
+
+# Whether what stands there can be seen by the one who walks: it is in the same room, or just through the door.
+public define is_in_sight(visit: Visit, at: Vec3) -> truth: room_at(at.z) is room_at(visit.at.z) or distance(at, visit.at) < 14
+
+# Just inside the door of room number `n`.
+define inside(n: number) -> Vec3: vec3(0, eye_high, if n <= 0 then 12.4 else doors[n - 1] - 1.2)
+
+# Only the room one is in and those beside it are there to be seen.
+system far_rooms_rest(_room, at, maybe hidden, me, visit: Visit, edit world) every 0.1 seconds:
+    far = abs(room_at(at.z) - room_at(visit.at.z)) > 1
+    if (hidden is some(true)) is not far: add_components(edit world, me, Entity{hidden: some(far)})
+
+# Where to go next on the way to `to`: straight there in the same room, and else through the next door on the way. In the
+# first room the door lies behind the wall with the stars.
+define next_on_way(from: Vec3, to: Vec3) -> Vec3:
+    here = room_at(from.z)
+    there = room_at(to.z)
+    side = if (if there > 0 then from.x else to.x) < 0 then -7.2 else 7.2
+    if here is 0 and there > 0:
+        if from.z > -13 and abs(from.x) < 6.8: return past(side, -12.4)
+        if from.z > -15.8: return past(side, -16.3)
+    if here is 0 and there is 0:
+        if from.z > -14.5: return to
+        if from.z < -17.4: return past(0, -16.3)
+        return if abs(from.x) < 6.8 then past(side, -16.3) else past(side, -12.3)
+    if here is there: return to
+    door = if there > here then doors[here] else doors[here - 1]
+    on = if there > here then -1 else 1
+    # Up to the door first, and then through it.
+    if abs(from.x) > 0.5 then past(0, door - on * 2.2) else past(0, door + on)
+
+define past(x: f32, z: f32) -> Vec3: vec3(x, eye_high, z)
