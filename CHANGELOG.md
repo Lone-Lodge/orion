@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The game goes on when the code changes** - under `orbit run` the scene was stood in the game again each time, so whoever
+  walked about was back at the start. Now it is only done when `stand` or the scene has become another. What can be undone,
+  the open editor and what is chosen in it are there after a change too, and in the templates one stays where one is.
+- **No saved game is written over because it did not open** - the first `save_game` sets the old one aside, as
+  `Island/evening (not opened 1)`. `start_game(.., changes: [..])` says what a game kept by an older version does not know of,
+  and a text that is opened as a game is refused instead of giving a new one.
 - **What a hand builds is heard** - the orb `tinker` gives a knock for each piece, a thud for what is set down, a rumble while
   land rises, a stroke for the brush and air when the camera turns. `hear_craft` hears all that a hand of `craft` does, and
   `orbs/tinker/hand.tune` is the text that says what each sounds like. `with_dial` in `sound` turns a dial before it is played.
