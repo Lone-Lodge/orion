@@ -269,7 +269,7 @@ static void row_free(i64 id) {
 static struct { char recorded_as[72], name[64]; int is_look; double now, ms, times_now, times, corners_now, corners; } parts[PARTS];
 extern i64 rec_is_on(void), rec_number(const char *name, double value);
 static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown, looks_wanted, looks_turn;
-static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
+static double card_ms, card_last, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
 static int second_turns, draws, runs, told_draws, told_runs;
 static uint32_t drawn_width, drawn_height, told_width, told_height, drawn_most, pictures_drawn;
@@ -357,6 +357,7 @@ static void clock_read(moment *m) {
     if (m->by_look) return;
     double all = (double)(at[n - 1] - at[0]) * unit;
     card_ms += (all - card_ms) * by;
+    card_last = all;
     if (!rec_is_on()) return;
     rec_number("card, ms in all", all);
     for (int i = 0; i < part_count; i++) if (parts[i].now > 0) rec_number(parts[i].recorded_as, parts[i].now);
@@ -410,6 +411,13 @@ const char *gpu_told(i64 closely) {
         else if (closely > 1) n += snprintf(all + n, sizeof all - (size_t)n, "look %.2f %.2f %.0f %s\n", parts[i].ms, parts[i].times, parts[i].corners / 3, parts[i].name);
     }
     return orion_text_from_c(all);
+}
+
+/* How long the card worked on the last picture that was measured, in thousandths of a millisecond, or 0 where nobody knows.
+ * For the program itself, which draws fewer pixels where that is too long: so it is evened out by nobody. */
+i64 gpu_took(void) {
+    if (clock_wanted < 60) clock_wanted = 60;
+    return (i64)(card_last * 1000);
 }
 
 /* The first line of what a shader is told by is `// <its name>`. */

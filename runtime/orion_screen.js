@@ -1141,7 +1141,7 @@ function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
   const clock = {
-    able, on: false, parts: new Map(), whole: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
+    able, on: false, parts: new Map(), whole: 0, last: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
     splitting: false, looks: new Map(), turn: 0,
     // The times of a pass that begins now, or nothing. It gets its name from the first that is
     // drawn in it, and `where` is what comes after that.
@@ -1218,6 +1218,7 @@ function passClock(device) {
         return;
       }
       clock.told?.(sum, mixed);
+      clock.last = sum;
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       for (const [name, took] of [...now, ['', Number(last - first) / 1e6]]) clock.samples.set(name, [...(clock.samples.get(name) || []).slice(-59), took]);
       const part = clock.parts.size ? 0.2 : 1;
@@ -2024,7 +2025,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
       const device = await adapter.requestDevice({
         requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
-        requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined || asked.has('card_told') ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
+        requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined || asked.has('card_told') || asked.has('card_took') ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
       });
       card = screenCard(device, adapter, canvas, canWait, write);
       device.onuncapturederror = (e) => {
@@ -2140,6 +2141,11 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       return answer([0, 0, 0, 0, 0, 0, 0, clock.whole, 0, 0].map(n).join('\n') + '\n'
         + [...clock.parts].map(([name, took]) => `part ${n(took)} ${name}\n`).join('')
         + (clock.splitting ? [...clock.looks].map(([name, it]) => `look ${n(it.took)} ${n(it.times)} ${Math.round(it.triangles)} ${name}\n`).join('') : ''), at, room);
+    },
+    // How long the card worked on the last picture that was measured, one in eight, in thousandths of a millisecond.
+    card_took: () => {
+      card.clock.on = true;
+      return Math.round(card.clock.last * 1000);
     },
     // For as long as somebody asks, what each look takes by itself is measured too.
     card_split: () => {
