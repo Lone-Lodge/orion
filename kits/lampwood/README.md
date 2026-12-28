@@ -32,3 +32,8 @@ draw_flat(edit f, eye, screen, time, far_layers(far, night_at(21.5)) + [
 | `new_flies`, `fly_on` | fireflies that the card moves, each of them a lamp |
 | `in_view` | only the sprites the eye may see |
 | `luck_of`, `cloudy` | the same chance each time, for a number and for a place |
+
+## In a game of components
+
+`use lampwood` in a game without `main` is a whole wood to run in. In the scene, `rows` is the ground, `runs = true` with `player = 1` the
+one with the lamp, `lamp = true` a lamp on a post, `crate = true` a crate, and `hour` the time of day. It is in [`systems.or`](systems.or).
