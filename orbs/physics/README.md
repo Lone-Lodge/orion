@@ -43,7 +43,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | shapes in the plane | `circle` `pill` `rect` `polygon` |
 | one shape of several | `piece` `made_of` |
 | one that stands and loses pieces | `standing` `pull_out` `take_down` `is_out` `beside` `beside_some` |
-| ground | `land` `hills` |
+| ground | `land` `hills` `hills_again` |
 | bodies | `body` `fixed` `place_of` `pushed` `is_resting` `can_be` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
 | a step of time | `new_space` `simulate` `next_step` |
@@ -77,7 +77,7 @@ lets such walls break.
 `hills` takes rows of heights, `land` corners and three numbers for each triangle, against
 the clock seen from above. Ground is for `fixed` bodies in space, not in the plane. It is
 hollow: what comes from above stays there. Nobody trips on an edge where the ground goes on
-flat or turns up, and one of 131,000 triangles takes a second and a half to make.
+flat or turns up, and one of 131,000 triangles takes a second and a half to make. `hills_again` gives one other heights in the same place in `space`.
 
 ## Joints
 
