@@ -20,6 +20,8 @@ __attribute__((export_name("room_size"))) size_t page_room_size(void) { return l
 
 /* It waits only for a program that is being worked on, which a page has not. */
 void __orion_sleep_ms(long long ms) { (void)ms; }
+/* Nor does a page count which lines a test came to. */
+long long covers_drawn(const char *place) { (void)place; return 0; }
 
 const char *orion_dir_subdirs(const char *dir) {
     const char *orbs = "orbs/", *said = names;
