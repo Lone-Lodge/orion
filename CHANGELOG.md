@@ -799,6 +799,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`xs.push(v)` on a line of its own** was built and did nothing. It says `xs = append(xs, v)` now, as `append` does, and so
+  does `xs.add(v)`.
+- **A pair is taken apart in parentheses too**: `(a, b) = ends(xs)`, `edit (a, b) = ...`, and in a lambda, `((name, n)): n * 2`.
+  `p.0` says how it is written.
+- **One fraction in a literal makes the rest fractions** also as rows, `[[1, 0], [0, 1.5]]` where `list of list of f32` is
+  asked for, and when the fraction is an `f32` that comes after a whole number, `[0, x]` and `{"a": 0, "b": x}`.
+- **`xs[add(edit xs)]`** works out the place first and then reads the list as it has become; it read the old one and stopped.
+- **`Stack<text>{}`** says what an empty one of a type of one's own holds, as `Stack{} as Stack<text>` does.
+- **A table may be written with whole numbers as keys** - `{1: "x"}`; and `t[1]` of a table written `{"1": "x"}` is no
+  longer refused as a key that is not there. A key without quotes, a forgotten `:` and an `else` after a one-line `if`
+  say what to write.
+- **A case named inside a pattern is that case** - `some(plus) then` and `some(op(minus)) then` took every operator, as
+  `plus` was a new name there. They ask now, patterns go as deep as the types do, `flag(true) then` works, and what the arms
+  take together is counted through all of it.
+- **A lambda with `choose` in it** takes along what a guard reads, and may have a pattern in a pattern.
 - **`"{x else 0}"` is refused** - what stood after `else` in a hole was passed over without a word. `"{}"`, `type Shape:
   ring(r: f32)`, `sort(xs)`, `reverse(xs)` of a list and a name that two orbs export now say what to write instead.
 - **A value may stand inside a pattern** - `wolf(3) then`, `some(1 to 9) then` and `bear(_, "Bo") then`. Some of them were
