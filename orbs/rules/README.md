@@ -41,7 +41,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 - **`styled(line, "roof", "slate")`** gives a part of it a look of its own, and `look_of(line, "roof", "red")` reads it.
   `in_style_of(line, other)` copies all of them from another line.
 - **`shaped(line, "roof", 1.2)`** says how much there is of something, and `shape_of(line, "roof", 0.6)` reads it. A `Handle`
-  is a sign for a hand to pull that with: where it is, which way it goes, and how much a metre gives (`handled`).
+  is a sign for a hand to pull that with: where it is, which way it goes, and how much a metre gives (`by_handle`).
 - **`fit(line, "window", at, wide, ground)`** puts something on it by hand, and `unfit` takes away what is there. It is kept
   where it was put when the line is pulled or moved: `fitting_place` says where that is now.
 - **A fitting of the kind `"gone"` is a bite.** What was built there is left out, whatever the rules are, and so is what
@@ -55,12 +55,12 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 | | |
 |---|---|
 | lines | `drawn` `tidy_draw` `pull` `carry` `carried` `copied` `line_near` |
-| one line's own | `styled` `look_of` `shaped` `shape_of` `Handle` `handled` `in_style_of` `fit` `unfit` `fitting_place` |
+| one line's own | `styled` `look_of` `shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
 | build | `build` `rebuild` `rebuild_some` `rebuild_near` `pieces` `form_mesh` `why` |
 | rules | `with_rule` `grow` |
 | pens | `Pen` `PenWay` `pen` `pen_on` `line_with` |
 | for a rule | `new_part` `cut` `bays` `floors` `shown` `dice` `tint` `numbered` `fitted` `bend` |
-| what a `Site` knows | `level_at` `corners_of` `spline_of` `bounds_of` |
+| what a `Site` knows | `site_of` `level_at` `corners_of` `spline_of` `bounds_of` |
 
 - **Only the lines are worth saving.** The same lines give the same stones, bit for bit,
   on every machine and in a page. Keep the lists of lines there have been, and time can

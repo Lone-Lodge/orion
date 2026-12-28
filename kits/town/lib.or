@@ -7,6 +7,7 @@
 #   town_stands  a house drawn on another stands on it
 #   town_riders  the houses that stand on one, to be moved along with it
 #   town_handles   what of a house can be pulled: how steep and how hipped its roof is, how far it juts out
+#   town_smoke   where smoke comes out of the chimneys
 #   town_parts   what of a kind of line can have a look of its own, and town_looks what looks there are
 #   town_fittings  what can be put on it by hand
 #   plain_rules  the same from far away, for `rebuild_near`, with `town_minds`
@@ -25,8 +26,12 @@ external define stop_with(why: text) -> int
 # `rooms` the same storey by storey, where the upper ones jut out over the lowest.
 type Plot: site: Site, gaps: list of Gap, towers: list of Vec3, houses: list of Part, bulks: list of Bulk, rooms: list of Bulk, doors: list of Vec3, stairs: list of Stair, placed: list of InBay
 
-# What a hand has put in the bay of a house whose middle is `at`.
-type InBay: at: Vec3, kind: text
+# What a hand has put in the bay of a house whose middle is `at`: number `nth` of what is on the line.
+type InBay: at: Vec3, kind: text, nth: number
+
+# What there is a hole for in a bay, `side` from its left end and `low` from its floor. "" is a wall without one. `nth` is
+# what a hand has put there, or -1, and `balcony` says that one steps out on one.
+type Opening: kind: text, side: f32, wide: f32, low: f32, high: f32, nth: number, balcony: truth
 
 # A stair down from a terrace, outside the wall `side` of wing number `wing`: from a landing whose middle is `far` along
 # the wall, and then the way `ahead` along it, 1 or -1, with `steps` where the foot goes.
@@ -72,7 +77,7 @@ public define town_puts(on: text, kind: text) -> maybe Fitting:
     example town_puts("road", "door") is none
     as_kind = if on is "wall" and kind is "door" then "gate" else kind
     if not has(town_fittings(on), as_kind): return none
-    some(Fitting{kind: as_kind, at: vec3(0, 0, 0), wide: if as_kind is "gone" then 2.2 else if as_kind is "gate" then 2 else if as_kind is "window" then (if on is "wall" then 2.4 else 1) else 0.8})
+    some(Fitting{kind: as_kind, at: vec3(0, 0, 0), wide: if as_kind is "gone" then 2.2 else if as_kind is "gate" then 2 else if as_kind is "window" then (if on is "wall" then 2.4 else 1) else 0.8, sized: none})
 
 # For `rebuild_near`: a house without doors and windows does not care who its neighbours are.
 public define town_minds(line: Line, other: Line) -> truth:
@@ -114,21 +119,67 @@ public define town_riders(lines: list of Line, id: number, ground: function(Vec3
 
 # What of a house a hand can pull, for `handwork`: "roof" is how steep it is, and flat when it is pulled all the way
 # down, "hip" how far the ridge is drawn in from the ends, and "jut" how far the upper storeys stand out over the
-# lowest. One that another stands on has no roof to pull.
+# lowest. One that another stands on has no roof to pull. What a hand has put in a wall is pulled by its upper corner, higher and wider, and so is the
+# height of the door that comes by itself.
 # no example: takes a page to call - proven by test_a_roof_is_pulled
 public define town_handles(lines: list of Line, id: number, ground: function(Vec3) -> f32) -> list of Handle:
     edit out: list of Handle = []
-    loop line in town_stands(lines, ground) where line.id is id and line.kind is "house" and length(line.points) > 0:
+    all = town_stands(lines, ground)
+    loop n, line in all where line.id is id and line.kind is "wall" and length(line.points) > 1: out = gate_handles(site_of(all, n, ground))
+    loop n, line in all where line.id is id and line.kind is "house" and length(line.points) > 0:
         w = full_size(line, wings_of(line, ground)[0])
         on = (p: Vec3) -> Vec3: add(w.at, turn(w.turned, p))
         rise = w.size.z * steepness(line)
         hip = hip_of(line, w)
         top = w.size.y * 0.5 + rise + 0.6
         half = w.size.x * 0.5
-        if length(town_riders(town_stands(lines, ground), id, ground)) is 0:
-            out = append(out, Handle{name: "roof", at: on(vec3((half - hip) * 0.5, top, 0)), way: vec3(0, 1, 0), now: steepness(line), each: 1 / w.size.z, least: 0, most: 2})
-            if rise > 0: out = append(out, Handle{name: "hip", at: on(vec3(hip - half, top, 0)), way: turn(w.turned, vec3(1, 0, 0)), now: hip, each: 1, least: 0, most: half})
-        if storeys(line) > 1: out = append(out, Handle{name: "jut", at: on(vec3(0, w.size.y * 0.25, w.size.z * 0.5 + 0.5)), way: turn(w.turned, vec3(0, 0, 1)), now: jut_of(line), each: 1, least: 0, most: 1.2})
+        if length(town_riders(all, id, ground)) is 0:
+            out = append(out, handle_on("roof", on(vec3((half - hip) * 0.5, top, 0)), vec3(0, 1, 0), steepness(line), 1 / w.size.z, 0, 2))
+            if rise > 0: out = append(out, handle_on("hip", on(vec3(hip - half, top, 0)), turn(w.turned, vec3(1, 0, 0)), hip, 1, 0, half))
+        if storeys(line) > 1: out = append(out, handle_on("jut", on(vec3(0, w.size.y * 0.25, w.size.z * 0.5 + 0.5)), turn(w.turned, vec3(0, 0, 1)), jut_of(line), 1, 0, 1.2))
+        out = out + opening_handles(plot_of(site_of(all, n, ground), false))
+    out
+
+# The upper right corner of what is in the walls of a house.
+define opening_handles(plot: Plot) -> list of Handle:
+    edit out: list of Handle = []
+    loop b in bays_of(plot.site.line, plot.site.ground):
+        o = opening_in(plot, b)
+        if o.nth >= 0 or has(["door", "balcony door"], o.kind):
+            over = cut(b, "", vec3(o.side + o.wide, o.low + o.high, b.size.z + 0.12), vec3(0, 0, 0)).at
+            if o.nth < 0: out = append(out, handle_on("door", over, vec3(0, 1, 0), o.high, 1, 1.8, 2.5))
+            else:
+                name = "put {o.nth}"
+                is_door = o.kind is "door" or o.kind is "balcony door"
+                out = append(out, Handle{name: name, what: "wide", fitting: o.nth, at: over, way: turn(b.turned, vec3(1, 0, 0)), now: o.wide, each: 2, least: if is_door then 0.8 else 0.5, most: 1.7})
+                out = append(out, Handle{name: name, what: "high", fitting: o.nth, at: over, way: vec3(0, 1, 0), now: o.high, each: 1, least: if is_door then 1.8 else 0.5, most: 2.5})
+    out
+
+# The upper corner of the gates and windows of a wall.
+define gate_handles(site: Site) -> list of Handle:
+    edit out: list of Handle = []
+    loop i, f in site.line.fittings where f.kind is "gate" or f.kind is "window":
+        g = gap_by_hand(site, f)
+        foot = if f.kind is "gate" then level_at(site, g.far) else g.low
+        on = spline_at(site.spline, g.far)
+        at = add(vec3(on.at.x, g.top, on.at.z), scale(on.ahead, g.half))
+        most: f32 = if f.kind is "gate" then 5 else 3
+        out = append(out, Handle{name: "put {i}", what: "wide", fitting: i, at: at, way: on.ahead, now: g.half * 2, each: 2, least: 0.8, most: most})
+        out = append(out, Handle{name: "put {i}", what: "high", fitting: i, at: at, way: vec3(0, 1, 0), now: g.top - foot, each: 1, least: 0.8, most: 9})
+    out
+
+# How wide and high something put on by hand is, `otherwise` where nobody has pulled it.
+define size_of(f: Fitting, otherwise: Vec2) -> Vec2:
+    choose f.sized:
+        some(v) then vec2(if v.x > 0 then v.x else otherwise.x, if v.y > 0 then v.y else otherwise.y)
+        none then otherwise
+
+# Where smoke comes out: the tops of all chimneys that are built finely, for `vfx` or whatever else a game has.
+# no example: needs what is built - proven by test_smoke_comes_out_of_every_chimney
+public define town_smoke(built: list of Built) -> list of Vec3:
+    edit out: list of Vec3 = []
+    loop b in built:
+        loop i, p in b.all.parts where p.kind is "chimney top": out = append(out, add(p.at, vec3(0, p.size.y * 0.5, 0)))
     out
 
 # How high the roof is for each length of what it covers.
@@ -259,7 +310,7 @@ define colour_in(name: text) -> maybe Vec3:
 
 # Which part of a building a finished piece belongs to, or "".
 define part_of_town(kind: text) -> text:
-    if has(["plaster", "gable"], kind) then "walls" else if has(["tile", "ridge tile"], kind) then "roof" else if has(["shutter", "plank", "banner"], kind) then "paint" else if has(["stone", "slab", "tooth", "arch stone", "filling", "chimney top", "step", "stair step", "cobble", "corner stone"], kind) then "stone" else if has(["beam", "post", "frame", "sill", "box", "boards", "floor", "tower floor", "hand rail", "foot rail", "bar", "brace", "lamp post", "lamp hat", "lamp arm", "banner pole"], kind) then "wood" else ""
+    if has(["plaster", "gable"], kind) then "walls" else if has(["tile", "ridge tile"], kind) then "roof" else if has(["shutter", "plank", "banner"], kind) then "paint" else if has(["stone", "slab", "tooth", "arch stone", "filling", "chimney top", "step", "road step", "stair step", "cobble", "corner stone"], kind) then "stone" else if has(["beam", "post", "frame", "sill", "box", "boards", "floor", "tower floor", "hand rail", "foot rail", "bar", "brace", "lamp post", "lamp hat", "lamp arm", "banner pole"], kind) then "wood" else ""
 
 define brightness(c: Vec3) -> f32: c.x * 0.3 + c.y * 0.6 + c.z * 0.1
 
@@ -301,29 +352,36 @@ define in_look(p: Part, what: text, look: TownLook, plain: truth) -> list of Par
 define placed_in(plot: Plot) -> list of InBay:
     line = plot.site.line
     edit out: list of InBay = []
-    loop f in line.fittings:
+    if length(line.fittings) is 0: return out
+    all = bays_of(line, plot.site.ground)
+    loop i, f in line.fittings:
         place = fitting_place(line, f, plot.site.ground)
         if (f.kind is "window" or f.kind is "door" or f.kind is "blank") and not is_on_roof(line, plot.site.ground, place):
             edit least: f32 = 3
             edit found: list of InBay = []
-            loop w in wings_of(line, plot.site.ground):
-                loop side in outside_of(line, w):
-                    loop storey in floors(side, "storey", storey_high):
-                        loop b in bays(storey, "bay", bay_wide):
-                            off = distance(b.at, place)
-                            if off < least and not is_shut_in(plot, b):
-                                least = off
-                                # A window down by the floor is a door.
-                                by_floor = place.y - (b.at.y - b.size.y * 0.5) < 0.6
-                                found = [InBay{at: b.at, kind: if f.kind is "window" and by_floor then "door" else f.kind}]
+            loop b in all:
+                off = distance(b.at, place)
+                if off < least and not is_shut_in(plot, b):
+                    least = off
+                    # A window down by the floor is a door.
+                    by_floor = place.y - (b.at.y - b.size.y * 0.5) < 0.6
+                    found = [InBay{at: b.at, kind: if f.kind is "window" and by_floor then "door" else f.kind, nth: i}]
             # The last one put in a bay is the one that is there.
             loop it in found: out = append(keep(out, (o): distance(o.at, it.at) > 0.1), it)
     out
 
-define in_bay(plot: Plot, at: Vec3) -> text:
+define in_bay(plot: Plot, at: Vec3) -> InBay:
     loop b in plot.placed:
-        if distance(b.at, at) < 0.1: return b.kind
-    ""
+        if distance(b.at, at) < 0.1: return b
+    InBay{at: at, kind: "", nth: -1}
+
+# Every bay in the walls of a house.
+define bays_of(line: Line, ground: function(Vec3) -> f32) -> list of Part:
+    edit out: list of Part = []
+    loop w in wings_of(line, ground):
+        loop side in outside_of(line, w):
+            loop storey in floors(side, "storey", storey_high): out = out + bays(storey, "bay", bay_wide)
+    out
 
 # Lamps on an arm and banners, out from the wall where they were put.
 define hung_on(site: Site) -> list of Part:
@@ -476,14 +534,8 @@ define gaps_of(plot: Plot, towers: list of Vec3) -> list of Gap:
                 if not is_close(towers, c.at): out = append(out, Gap{far: c.far, half: half, low: -1000, top: level_at(plot.site, c.far) + 1.7, arch: true})
     loop f in plot.site.line.fittings:
         if f.kind is "gate" or f.kind is "window":
-            far = spline_near(s, vec3(f.at.x, 0, f.at.z))
-            if not is_close(towers, spline_at(s, far).at):
-                foot = level_at(plot.site, far)
-                if f.kind is "gate": out = append(out, Gap{far: far, half: clamp(f.wide, 1.4, 5) * 0.5, low: -1000, top: foot + 1.7, arch: true})
-                else:
-                    half = clamp(f.wide, 0.8, 1.6) * 0.5
-                    sill = foot + max(0.6, f.at.y - 1)
-                    out = append(out, Gap{far: far, half: half, low: sill, top: sill + 1.2, arch: true})
+            g = gap_by_hand(plot.site, f)
+            if not is_close(towers, spline_at(s, g.far).at): out = append(out, g)
     loop p in towers:
         out = append(out, Gap{far: spline_near(s, p), half: tower_wide * 0.5 - 0.35, low: -1000, top: 1000, arch: false})
     # The stretches that are inside a house, up to its eaves.
@@ -497,6 +549,15 @@ define gaps_of(plot: Plot, towers: list of Vec3) -> list of Gap:
                 out = append(out, Gap{far: (from + to) * 0.5, half: (to - from) * 0.5, low: -1000, top: h.at.y + h.size.y * 0.5, arch: false})
                 from = -1
     out
+
+# The gap for a gate or a window that a hand has put in a wall, as wide and high as it has been pulled.
+define gap_by_hand(site: Site, f: Fitting) -> Gap:
+    far = spline_near(site.spline, vec3(f.at.x, 0, f.at.z))
+    foot = level_at(site, far)
+    size = size_of(f, if f.kind is "gate" then vec2(clamp(f.wide, 1.4, 5), 1.7) else vec2(clamp(f.wide, 0.8, 1.6), 1.2))
+    if f.kind is "gate": return Gap{far: far, half: clamp(size.x, 0.8, 5) * 0.5, low: -1000, top: foot + clamp(size.y, 0.8, 9), arch: true}
+    sill = foot + max(0.6, f.at.y - 1)
+    Gap{far: far, half: clamp(size.x, 0.8, 3) * 0.5, low: sill, top: sill + clamp(size.y, 0.8, 9), arch: true}
 
 # How far to each side of its middle the gap goes at this height.
 define gap_at(g: Gap, y: f32) -> f32:
@@ -708,7 +769,8 @@ define road_rule(plot: Plot, p: Part) -> list of Part:
     # The ground is trodden bare by whoever paints it: `terrain` does.
     if look_of(plot.site.line, "paving", "cobbles") is "dirt": return []
     ground = plot.site.ground
-    edit out: list of Part = []
+    climbs = climbs_of(plot.site, p.size.x)
+    edit out = steps_of(plot, p, climbs)
     across = fitted(p.size.z, 0.55)
     wide = p.size.z / across
     loop k in 0 until fitted(p.size.x, 0.5):
@@ -717,12 +779,63 @@ define road_rule(plot: Plot, p: Part) -> list of Part:
             far = (k + 0.5 + (if n % 2 is 0 then 0 else 0.5) + (dice(q, 1) - 0.5) * 0.3) * 0.5
             # The edge of a road is where stones go missing.
             edge = n is 0 or n is across - 1
-            if far < p.size.x and not (edge and dice(q, 2) < 0.25):
+            if far < p.size.x and not (edge and dice(q, 2) < 0.25) and not is_climbing(climbs, far):
                 size = vec3(0.44 + dice(q, 3) * 0.1, 0.24, wide * (0.86 + dice(q, 4) * 0.16))
                 laid = bend(plot.site, Part{..q, kind: "cobble", at: vec3(far, 0, (n + 0.5) * wide - p.size.z * 0.5), size: size})
                 if not in_house(plot.houses, laid.at, 0.1):
                     y = ground(laid.at) - 0.07 + dice(q, 5) * 0.03
                     out = append(out, shown(Part{..laid, at: vec3(laid.at.x, y, laid.at.z)}, stone, tint(vec3(0.6, 0.55, 0.47), q, 0.15)))
+    out
+
+# Where a road is so steep that one goes up in steps: x is how far along it that begins, and y where it ends.
+define climbs_of(site: Site, long: f32) -> list of Vec2:
+    edit out: list of Vec2 = []
+    edit from: f32 = -1
+    edit was: f32 = 0
+    count = to_whole(floor(long / 0.25))
+    loop k in 0 until count + 1:
+        far = k * 0.25
+        steep = (ground_on(site, min(far + 0.75, long)) - ground_on(site, max(far - 0.75, 0))) / 1.5
+        way: f32 = if k is count or abs(steep) < 0.34 then 0 else if steep > 0 then 1 else -1
+        if way is not was:
+            if was is not 0 and abs(ground_on(site, far) - ground_on(site, from)) > 0.4: out = append(out, vec2(from, far))
+            from = far
+            was = way
+    out
+
+# As the road finds it there: a straight line has its levels at the ends only.
+define ground_on(site: Site, far: f32) -> f32: level_of(site, spline_at(site.spline, far).at)
+
+define is_climbing(climbs: list of Vec2, far: f32) -> truth:
+    loop c in climbs:
+        if far > c.x - 0.15 and far < c.y + 0.15: return true
+    false
+
+step_high = 0.17
+
+# Long flat stones, each as high above the last as a foot likes, and as deep as the slope there makes them.
+define steps_of(plot: Plot, p: Part, climbs: list of Vec2) -> list of Part:
+    site = plot.site
+    edit out: list of Part = []
+    loop nth, c in climbs:
+        first = ground_on(site, c.x)
+        rise = ground_on(site, c.y) - first
+        count = fitted(abs(rise), step_high)
+        edit from = c.x
+        loop i in 0 until count:
+            # Out to where the ground has come one step further, up or down.
+            goal = first + rise * (i + 1) / count
+            edit to = from
+            loop:
+                if to >= c.y or i < count - 1 and (ground_on(site, to) - goal) * rise >= 0: break
+                to = min(to + 0.05, c.y)
+            top = max(goal, goal - rise / count) + 0.03
+            row = numbered(numbered(p, 9000 + nth), i)
+            loop k, b in bays(Part{..row, at: vec3(0, 0, 0), turned: quat_none(), size: vec3(p.size.z + 0.2, 1, 1)}, "road step", if i % 2 is 0 then 1.1 else 0.85):
+                q = numbered(b, k)
+                laid = bend(site, Part{..q, bent: true, at: vec3((from + to) * 0.5, 0, b.at.x), size: vec3(to - from + 0.08, 0.4, b.size.x)})
+                if not in_house(plot.houses, laid.at, 0.1): out = append(out, shown(Part{..laid, at: vec3(laid.at.x, top - 0.2 + dice(q, 1) * 0.02, laid.at.z)}, stone, tint(vec3(0.64, 0.59, 0.51), q, 0.12)))
+            from = to
     out
 
 # --- Houses ---
@@ -1277,22 +1390,31 @@ define beam(p: Part) -> Part:
     shown(p, block, tint(timber, p, 0.1))
 
 define bay_rule(plot: Plot, p: Part) -> list of Part:
-    by_hand = in_bay(plot, p.at)
-    if by_hand is "blank": return [shown(Part{..p, kind: "plaster"}, block, p.paint)]
-    if by_hand is "window": return window_by_hand(plot, p)
-    if by_hand is "door":
-        if is_on_terrace(plot, p) or plot.site.line.foot is none and is_lowest(plot, p): return with_hole(p, "door", 1.1, 0, 2.05)
-        # High up it needs somewhere to stand, and is a window where there is no room for that.
-        return if has_room_outside(plot, p) then with_balcony(p) else window_by_hand(plot, p)
-    loop d in plot.doors:
-        if distance(door_place(p), d) < 0.1:
-            if plot.site.line.foot is none or is_on_terrace(plot, p): return with_hole(p, "door", 1.1, 0, 2.05)
-            return with_balcony(p)
-    if dice(p, 1) < 0.12 or is_shut_in(plot, p) or is_by_stair(plot, p): return [shown(Part{..p, kind: "plaster"}, block, p.paint)]
-    with_hole(p, "window", 0.85, 0.85, 1.15)
+    o = opening_in(plot, p)
+    if o.kind is "": return [shown(Part{..p, kind: "plaster"}, block, p.paint)]
+    out = hole_from(p, o.kind, o.side, o.wide, o.low, o.high)
+    if o.balcony then append(out, cut(p, "balcony", vec3(0, -0.12, p.size.z), vec3(p.size.x, 1.1, balcony_deep))) else out
 
-define with_balcony(p: Part) -> list of Part:
-    append(with_hole(p, "balcony door", 1.1, 0, 2.05), cut(p, "balcony", vec3(0, -0.12, p.size.z), vec3(p.size.x, 1.1, balcony_deep)))
+define opening_in(plot: Plot, p: Part) -> Opening:
+    put = in_bay(plot, p.at)
+    line = plot.site.line
+    if put.kind is "blank": return no_opening()
+    if put.kind is "window": return window_by_hand(plot, p, put)
+    if put.kind is "door":
+        size = size_of(line.fittings[put.nth], vec2(1.1, 2.05))
+        if is_on_terrace(plot, p) or line.foot is none and is_lowest(plot, p): return door_in(p, "door", size, put.nth)
+        # High up it needs somewhere to stand, and is a window where there is no room for that.
+        return if has_room_outside(plot, p) then door_in(p, "balcony door", size, put.nth) else window_by_hand(plot, p, put)
+    loop d in plot.doors:
+        if distance(door_place(p), d) < 0.1: return door_in(p, if line.foot is none or is_on_terrace(plot, p) then "door" else "balcony door", vec2(1.1, shape_of(line, "door", 2.05)), -1)
+    if dice(p, 1) < 0.12 or is_shut_in(plot, p) or is_by_stair(plot, p): return no_opening()
+    Opening{kind: "window", side: (p.size.x - 0.85) * 0.5, wide: 0.85, low: 0.85, high: 1.15, nth: -1, balcony: false}
+
+define no_opening() -> Opening: Opening{kind: "", side: 0, wide: 0, low: 0, high: 0, nth: -1, balcony: false}
+
+define door_in(p: Part, kind: text, size: Vec2, nth: number) -> Opening:
+    wide = clamp(size.x, 0.8, p.size.x - 0.2)
+    Opening{kind: kind, side: (p.size.x - wide) * 0.5, wide: wide, low: 0, high: clamp(size.y, 1.8, p.size.y - 0.25), nth: nth, balcony: kind is "balcony door"}
 
 define is_lowest(plot: Plot, bay: Part) -> truth:
     loop w in wings_of(plot.site.line, plot.site.ground):
@@ -1300,12 +1422,20 @@ define is_lowest(plot: Plot, bay: Part) -> truth:
     false
 
 # Windows that a hand has put side by side are one, as wide as all of them.
-define window_by_hand(plot: Plot, p: Part) -> list of Part:
-    side = (p.size.x - 0.95) * 0.5
-    left = if in_bay(plot, add(p.at, turn(p.turned, vec3(0 - p.size.x, 0, 0)))) is "window" then 0 else side
-    right = if in_bay(plot, add(p.at, turn(p.turned, vec3(p.size.x, 0, 0)))) is "window" then 0 else side
-    if left > 0 and right > 0: return with_hole(p, "window", 0.95, 0.8, 1.3)
-    hole_from(p, "wide window", left, p.size.x - left - right, 0.6, 1.6)
+define window_by_hand(plot: Plot, p: Part, put: InBay) -> Opening:
+    size = size_of(plot.site.line.fittings[put.nth], vec2(0, 0))
+    is_window = (by: f32) -> truth: in_bay(plot, add(p.at, turn(p.turned, vec3(by, 0, 0)))).kind is "window"
+    on_left = is_window(0 - p.size.x)
+    on_right = is_window(p.size.x)
+    is_alone = not on_left and not on_right
+    wide = if size.x > 0 then clamp(size.x, 0.5, p.size.x - 0.2) else 0.95
+    side = (p.size.x - wide) * 0.5
+    high = clamp(if size.y > 0 then size.y else if is_alone then 1.3 else 1.6, 0.5, p.size.y - 0.35)
+    # One that is high goes down towards the floor as well.
+    low = clamp(p.size.y - 0.35 - high, 0.1, if is_alone then 0.8 else 0.6)
+    left = if on_left then 0 else side
+    right = if on_right then 0 else side
+    Opening{kind: if is_alone and wide < 1.2 then "window" else "wide window", side: left, wide: p.size.x - left - right, low: low, high: high, nth: put.nth, balcony: false}
 
 define wide_window_rule(p: Part) -> list of Part:
     wide = p.size.x
@@ -1321,10 +1451,7 @@ define wide_window_rule(p: Part) -> list of Part:
         out = append(out, beam(cut(b, "frame", vec3(0, 0, 0.05), vec3(0.05, high, 0.1))))
     append(out, beam(cut(p, "frame", vec3(wide - 0.05, 0, 0.05), vec3(0.05, high, 0.1))))
 
-# Plaster around a hole in the middle, `low` from the floor, and what goes in the hole.
-define with_hole(p: Part, kind: text, wide: f32, low: f32, high: f32) -> list of Part:
-    hole_from(p, kind, (p.size.x - wide) * 0.5, wide, low, high)
-
+# Plaster around a hole `side` from the left end and `low` from the floor, and what goes in the hole.
 define hole_from(p: Part, kind: text, side: f32, wide: f32, low: f32, high: f32) -> list of Part:
     deep = p.size.z
     over = p.size.y - low - high
@@ -1358,7 +1485,8 @@ define window_rule(p: Part) -> list of Part:
         beam(cut(p, "frame", vec3(0, high * 0.6, 0.05), vec3(wide, 0.05, 0.09))),
         beam(cut(p, "sill", vec3(-0.06, -0.08, 0), vec3(wide + 0.12, 0.08, deep + 0.14)))
     ]
-    if dice(p, 3) < 0.6:
+    # The shutters of a wide one would hang in front of the next bay.
+    if dice(p, 3) < 0.6 and wide < 1.1:
         paint = shutter_paint(p)
         out = append(out, shown(cut(p, "shutter", vec3(-0.4, 0, deep), vec3(0.38, high, 0.05)), block, paint))
         out = append(out, shown(cut(p, "shutter", vec3(wide + 0.02, 0, deep), vec3(0.38, high, 0.05)), block, paint))
@@ -1912,15 +2040,15 @@ define highest(b: Built, kind: text) -> f32:
 define test_a_roof_is_pulled():
     line = two_storeys()
     names = loop h in town_handles([line], 1, flat_ground): collect h.name
-    require names is ["roof", "hip", "jut"]
+    require names is ["roof", "hip", "jut", "door"]
     flat = shaped(line, "roof", 0)
     require highest(roof_of(shaped(line, "roof", 1.2))[0], "ridge tile") - highest(roof_of(line)[0], "ridge tile") > 2.9
     # Flat it is a terrace, and one can pull it up again.
     require count_kind(roof_of(flat), "tile") is 0 and count_kind(roof_of(flat), "hand rail") > 3
-    require (loop h in town_handles([flat], 1, flat_ground): collect h.name) is ["roof", "jut"]
+    require (loop h in town_handles([flat], 1, flat_ground): collect h.name) is ["roof", "jut", "door"]
     # What another stands on has no roof.
     above = draw_town(2, "house", [vec3(-2, 0, 0), vec3(2, 0, 0)])
-    require (loop h in town_handles([line, above], 1, flat_ground): collect h.name) is ["jut"]
+    require (loop h in town_handles([line, above], 1, flat_ground): collect h.name) is ["jut", "door"]
 
 define test_a_hipped_roof_has_no_gables():
     line = two_storeys()
@@ -1960,6 +2088,50 @@ define test_a_dormer_stands_in_the_roof():
     # Put outside the end it comes in to where there is room, and a flat roof has none.
     loop p in put(5.4, 2)[0].all.parts where p.kind is "gable" and p.at.z > 1: require p.at.x < 4.2
     require count_kind(roof_of(shaped(fit(line, "dormer", vec3(1, 7, 2), 1.6, flat_ground), "roof", 0)), "gable") is 0
+
+define pulled(line: Line, name: text, by: Vec3, ground: function(Vec3) -> f32) -> Line:
+    edit out = line
+    loop h in town_handles([line], 1, ground) where h.name is name: out = by_handle(out, h, by)
+    out
+
+define largest(b: Built, kind: text) -> Vec3:
+    edit out = vec3(0, 0, 0)
+    loop p in b.all.parts where p.kind is kind: out = vec3(max(out.x, p.size.x), max(out.y, p.size.y), max(out.z, p.size.z))
+    out
+
+define test_what_is_in_a_wall_is_pulled():
+    house = draw_town(1, "house", [vec3(-5, 0, 0), vec3(5, 0, 0)])
+    # The door that comes by itself, only higher.
+    require abs(largest(roof_of(pulled(house, "door", vec3(0, 0.4, 0), flat_ground))[0], "door").y - 2.45) < 0.01
+    # One put there goes up and to the side in one pull, and not through the storey above.
+    door = fit(house, "door", vec3(1, 1, 2.5), 0.8, flat_ground)
+    size = largest(roof_of(pulled(door, "put 0", vec3(0.2, 0.3, 0), flat_ground))[0], "door")
+    require abs(size.x - 1.5) < 0.01 and abs(size.y - 2.35) < 0.01
+    require largest(roof_of(pulled(door, "put 0", vec3(0, 9, 0), flat_ground))[0], "door").y < 3
+    window = fit(house, "window", vec3(1, 1.5, 2.5), 1, flat_ground)
+    require count_kind(roof_of(pulled(window, "put 0", vec3(0.3, 0.5, 0), flat_ground)), "wide window") is 1
+    # And a gate, with a wall that goes up over it.
+    wall = fit(wall_from(1, vec3(-9, 0, 0), vec3(9, 0, 0)), "gate", vec3(0, 1, 0), 2, flat_ground)
+    high = roof_of(pulled(wall, "put 0", vec3(0.5, 2, 0), flat_ground))
+    require highest(high[0], "arch stone") - highest(roof_of(wall)[0], "arch stone") > 2.3
+
+define test_a_steep_road_has_steps():
+    hill = (p: Vec3) -> f32: clamp(p.x * 0.5, 0, 4)
+    road = draw_town(1, "road", [vec3(-6, 0, 0), vec3(16, 0, 0)])
+    built = build([road], hill, town_rules)
+    require count_kind(roof_of(road), "road step") is 0
+    require count_kind(built, "road step") > 40 and count_kind(built, "cobble") > 40
+    loop p in built[0].all.parts:
+        if p.kind is "road step":
+            # Over the ground, and never more than a step over it.
+            up = p.at.y + p.size.y * 0.5 - hill(p.at)
+            require up > -0.1 and up < 0.3
+        else if p.kind is "cobble": require p.at.x < 0.8 or p.at.x > 7.2
+
+define test_smoke_comes_out_of_every_chimney():
+    house = two_storeys()
+    require length(town_smoke(roof_of(house))) is 1 and town_smoke(roof_of(house))[0].y > 9
+    require town_smoke(roof_of(wall_from(1, vec3(0, 0, 0), vec3(9, 0, 0)))) is []
 
 define test_every_pen_is_of_the_town():
     loop p in town_pens():
