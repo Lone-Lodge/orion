@@ -97,8 +97,12 @@ long long net_listen(long long port) {
     net_init();
     net_sock s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == NET_BAD) return -1;
+#ifndef _WIN32
+    /* On Windows this lets two programs listen on one port, and neither knows. There a port
+     * that was just let go can be taken again without it. */
     int yes = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof yes);
+#endif
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;

@@ -1,0 +1,85 @@
+# A land that somebody shapes while the game goes on, as the orb `acre` draws it: a ridge comes up where it is
+# drawn, rock sticks out of it where it is steep, a lake is seen, and all is as before when the lines are gone.
+# tools/screen_test.sh runs it.
+
+use acre
+use engine (Has, Things, new_things, stand_things)
+use gpu
+use mason (Masonry, lay_masonry, plain_masonry)
+use engine (lines_laid)
+use math
+use render
+use rules
+use scene
+use terrain
+
+wide = 96
+high = 64
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+# How much two pictures differ, 0 to 255, between two rows.
+define apart(a: list of u32, b: list of u32, top: number, bottom: number) -> number:
+    edit sum = 0
+    loop i in top * wide until bottom * wide:
+        p = a[i] as number
+        q = b[i] as number
+        sum += abs(p % 256 - q % 256) + abs(p // 256 % 256 - q // 256 % 256) + abs(p // 65536 % 256 - q // 65536 % 256)
+    sum // ((bottom - top) * wide * 3)
+
+type Own: nothing_yet: maybe f32
+
+define stood(words: text) -> Things<Own>:
+    edit t: Things<Own> = new_things()
+    choose words as result Scene<Has<Own>>:
+        ok(s) then stand_things(edit t, s)
+        error(why) then print_line("FAIL the scene: {why}")
+    t
+
+type Stage: r: Render, d: AcreDrawn, eye: Eye
+
+# The land as it is seen when all of it has been made.
+define seen(edit s: Stage, words: text) -> list of u32:
+    t = stood(words)
+    lay_masonry(lines_laid(t))
+    v = View{width: wide, height: high, dense: 1, time: 0, step: 0, eye: s.eye, light: Daylight{..day(15), clouds: 0, haze: 0}, lamps: []}
+    edit all: list of Copies = []
+    # What other cores make of it comes when it does, to a page while it waits for the card.
+    loop i in 0 until 4000:
+        all = acre_drawn(edit s.d, t, s.eye, 0.2) + acre_waters(s.d)
+        _ = screen_pixels()
+        if i > 9 and s.d.due is [] and s.d.rock.todo is [] and s.d.rock.sent is []: break
+    loop _i in 0 until 3: draw_scene(edit s.r, v, all)
+    screen_pixels()
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(_name) then _ = 0
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    edit wrong = 0
+    build_on_land(new_terrain(3, Nature{..usual_nature(), high: 0}), (_land: Terrain) -> Masonry: plain_masonry([], (_site: Site) -> list of Rule: []))
+    ground = acre_high(vec3(0, 0, 0))
+    edit s = Stage{r: new_render(1, effort: simple()), d: new_acre_drawn(300), eye: eye_at(vec3(0, ground + 12, 60), vec3(0, ground + 6, 0), 0.8)}
+    plain = seen(edit s, "")
+    ridge = "thing ridge:\n    line = (kind: \"ridge\", points: [(-40, 0, -10), (40, 0, -10)], high: 40, wide: 60)\n"
+    hill = seen(edit s, ridge)
+    wrong += tell("a ridge comes up where it is drawn", acre_high(vec3(0, 0, -10)) > ground + 15 and apart(plain, hill, 0, 30) > 15, "{acre_high(vec3(0, 0, -10)) - ground} {apart(plain, hill, 0, 30)}")
+    wrong += tell("rock sticks out of it", length(s.d.rock.rows) is 1, "{length(s.d.rock.rows)}, {length(s.d.rock.todo)} and {length(s.d.rock.sent)} to go, {length(s.d.due)} due")
+    # Somebody walks on: the rock near them is there, and what was there already is not looked for again.
+    s.eye = eye_at(vec3(30, ground + 12, 60), vec3(30, ground + 6, 0), 0.8)
+    _ = seen(edit s, ridge)
+    wrong += tell("it follows whoever walks", length(s.d.rock.rows) is 1 and s.d.rock.mid.i > 0, "{s.d.rock.mid}")
+    s.eye = eye_at(vec3(0, ground + 12, 60), vec3(0, ground + 6, 0), 0.8)
+
+    lake = seen(edit s, "thing lake:\n    line = (kind: \"lake\", points: [(-25, 0, 0), (25, 0, 0), (25, 0, 45), (-25, 0, 45), (-25, 0, 0)], high: 3, wide: 6)\n")
+    wrong += tell("a lake has water", length(acre_waters(s.d)) is 1 and acre_water(vec3(0, 0, 20)) > acre_high(vec3(0, 0, 20)) and apart(plain, lake, 34, 64) > 8, "{length(acre_waters(s.d))} {apart(plain, lake, 34, 64)}")
+
+    again = seen(edit s, "")
+    wrong += tell("and all is as before when the lines are gone", apart(plain, again, 0, 64) < 4 and s.d.rock.rows is [], "{apart(plain, again, 0, 64)} {length(s.d.rock.rows)}")
+    card_stop()
+    print_line("acre: shaped")
+    if wrong > 0 then 1 else 0

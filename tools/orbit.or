@@ -433,22 +433,19 @@ define cmd_new():
 # doesn't exist we append one.
 define insert_orb_line(existing: text, orb_name: text) -> text:
     new_line = orb_name + " = \"stdlib\"\n"
-    if contains(existing, "[orbs]"):
-        # Append after the [orbs] marker - simple text manipulation, no
-        # full TOML round-trip needed for this case.
-        existing + new_line
-    else:
-        existing + "\n[orbs]\n" + new_line
+    # First in the section, since another may follow it.
+    parts = split(existing, "[orbs]\n")
+    if length(parts) is 2: parts[0] + "[orbs]\n" + new_line + parts[1]
+    else: existing + "\n[orbs]\n" + new_line
 
 define cmd_add():
     orb_name = first_param()
     if orb_name is "":
         die("usage: orbit add <orb>")
-    known = __os_orbit_stdlib_orbs()
-    if not list_contains(known, orb_name):
-        die("orbit: unknown orb `" + orb_name + "`")
     if not file_exists("Orbit.toml"):
         die("orbit: no Orbit.toml in this directory - run `orbit new` first")
+    if not list_contains(__os_orbit_stdlib_orbs(), orb_name):
+        die("orbit: unknown orb `" + orb_name + "`")
     existing = read_file("Orbit.toml")
     # Crude "already there" check - looks for `<name> =` after a newline.
     needle = "\n" + orb_name + " ="
@@ -2167,6 +2164,8 @@ define pack_archive(p: Package, folder: text) -> text:
 
 define cmd_test():
     slot_set("orbit:whole", 1)
+    # As `orbit run`: what is only there while a program is worked on is there to be tested.
+    slot_set("orbit:live", 1)
     path = resolve_path()
     failures = __os_orbit_test_keeping(path, first_param() is "--keep")
     if failures > 0:
@@ -2344,6 +2343,14 @@ define lock_commit(name: text) -> text:
 define pkg_head(dir: text) -> text:
     trim(capture_stdout("git", ["-C", dir, "rev-parse", "HEAD"]))
 
+# A package's name is the name of a folder in orbs_pkg, which `orbit update` removes: one called `..` would take the
+# whole project with it, and it may come from a package's own Orbit.toml.
+define check_package(name: text, url: text):
+    edit rest = lower(name)
+    loop c in split("a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 _ -", " "): rest = replace(rest, c, "")
+    if name is "" or rest is not "": die("orbit: a package cannot be called `{name}` - letters, digits, `_` and `-` only")
+    if starts_with(url, "-"): die("orbit: `{url}` is no address of a package")
+
 # Fetch one package. An existing dir is left EXACTLY as it is (get never
 # moves code under you - that is update's job). A locked commit gets a full
 # clone + checkout (the commit may be far behind the ref); an unlocked ref
@@ -2397,6 +2404,7 @@ define cmd_get():
         ref = parts[2]
         if not list_contains(seen, name):
             seen = append(seen, name)
+            check_package(name, url)
             commit = pkg_fetch(name, url, ref)
             if commit is "":
                 eprint(c_red("orbit: could not fetch `" + name + "` from " + url))
@@ -2427,6 +2435,7 @@ define cmd_update():
         parts = split(rows[i], " ")
         name = parts[0]
         if target is "" or name is target:
+            check_package(name, "")
             _ = remove_tree("orbs_pkg/" + name)
         else:
             kept = append(kept, rows[i])
@@ -2907,6 +2916,9 @@ define android_library(runtime: text, ll: text, to: text, extra_link: text) -> t
 # main stopped being true the moment you ran it through the tool. 1 stays
 # reserved for "the build itself failed".
 define __os_orbit_run(path: text, _fname: text, args: [text], is_following: truth) -> number:
+    source = "\n" + (if is_file(path) then read_file(path) else "")
+    if is_file(path) and not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(")):
+        die("orbit: `" + path + "` has no `main`, so there is nothing to run")
     stays = stay_folder(follow_folder(path))
     if is_following:
         stay_over(stays)
@@ -2916,9 +2928,6 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
     if not wants_to_follow(): stay_over(stays)
     if exe is "":
         return 1
-    source = "\n" + read_file(path)
-    if not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(")):
-        die("orbit: `" + path + "` has no `main`, so there is nothing to run")
     if is_timed():
         kept = "{path_drop_or(path)}.times.txt"
         _ = env_put("ORION_TIMES", kept)
@@ -2937,9 +2946,7 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
 # calling each test appended. A project with no test functions anywhere
 # falls back to the old behavior (the program itself is the test).
 # Zero-arg tests only - a test that needs input is a program, not a test.
-define __os_orbit_test(path: text) -> number:
-    __os_orbit_test_keeping(path, false)
-
+#
 # `orbit test --keep` leaves each generated driver on disk. The wasm
 # gate compiles ONE of them as its second platform, and it used to read
 # whatever stale copy an older run had left behind - a green light for a
@@ -3100,21 +3107,11 @@ define ot_driver(src: text, names: [text]) -> text:
         out = out + "    print_line(\"ok\")\n"
     out + "    print_line(\"{length(names)} test(s) passed\")\n"
 
-# The stdlib orb names - every orb under the project's declared orb dirs.
-# Used only by `orbit add` to validate `<orb>`.
+# The orbs that a project can name: each is a folder in one of the places orbs are found.
 define __os_orbit_stdlib_orbs() -> [text]:
-    edit out = []
-    if file_exists("Orbit.toml"):
-        lines = nb_lines(read_file("Orbit.toml"))
-        dirs = with_kits(nb_orb_dirs(lines))
-        dir_total = length(dirs)
-        loop i in 0 until dir_total:
-            entries = list_dir(dirs[i])
-            ent_total = length(entries)
-            loop j in 0 until ent_total:
-                nm = entries[j]
-                if nm is not "":
-                    out = append(out, nm)
+    edit out: [text] = []
+    loop dir in with_kits(nb_orb_dirs(nb_lines(read_file("Orbit.toml")))) where is_dir(dir):
+        loop name in list_dirs(dir) where is_file("{dir}/{name}/lib.or"): out = append(out, name)
     out
 
 define cmd_native():

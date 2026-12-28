@@ -393,7 +393,7 @@ static long long *slot_word(long long at) {
  * slot held before, or 0. */
 #define SLOT_HELD 4
 static long long slot_write(const char *key, long long word, long long kind, int held) {
-    if (!orion_slots) orion_slots = orion_table_new(16);
+    if (!orion_slots) orion_hold((long long)(uintptr_t)(orion_slots = orion_table_new(16)));
     long long was = 0, at = orion_table_find(orion_slots, key);
     if (at >= 0) {
         if (slot_kinds[at] & SLOT_HELD) was = *slot_word(at);
@@ -419,7 +419,6 @@ static void slots_let_go(void) {
         if (slot_kinds[i] & SLOT_HELD) orion_drop(*slot_word(i));
         *slot_word(i) = 0;
     }
-    orion_hold((long long)(uintptr_t)orion_slots);
     orion_drop((long long)(uintptr_t)orion_slots);
     orion_slots = NULL;
 }
@@ -1018,28 +1017,24 @@ static void orion_dbg_pause(const char *where) {
  * <file>. Many programs do so at a time and one after another, so what is
  * there already is known by a mark in <file>.marks, at the place's hash: a
  * sparse file, one byte a mark. The byte says a little more of the hash, so
- * that two places are not taken for one. tools/covers.or reads <file>. */
+ * that two places are not taken for one. A place in a shader ends in `~`, told
+ * by the compiler that wrote it. tools/covers.or reads <file>. */
 #define ORION_MARKS (1u << 26)
 #define ORION_RAN_N (1u << 17)
 long long covers_wanted(void) {
     const char *p = getenv("ORION_COVERS");
     return p && p[0];
 }
+/* A page tells only who puts tools/covers_page.js before it, as covers.sh does. */
+long long covers_pages(void) { return covers_wanted() && getenv("ORION_COVERS_PAGES") != NULL; }
 #ifdef __wasm__
-long long covers_ran(const char *place) { (void)place; return 0; }
+__attribute__((import_module("env"), import_name("host_covers"))) void covers_tell(const char *place);
 #else
-static const char *volatile orion_ran_here[ORION_RAN_N]; /* asked by address: the text is a constant */
-long long covers_ran(const char *place) {
+static void covers_tell(const char *place) {
     static FILE *marks = NULL, *said = NULL;
     static volatile int state = 0; /* 0 not opened, 1 open, 2 nobody asks */
     static volatile int held = 0;
-    if (state == 2) return 0;
-    size_t at = (((size_t)place) * 0x9E3779B97F4A7C15ull) >> 47;
-    for (size_t i = 0; i < 64; i++) {
-        const char *there = orion_ran_here[(at + i) % ORION_RAN_N];
-        if (there == place) return 0;
-        if (!there) break;
-    }
+    if (state == 2) return;
     while (__sync_lock_test_and_set(&held, 1)) {}
     if (state == 0) {
         const char *path = getenv("ORION_COVERS");
@@ -1065,12 +1060,30 @@ long long covers_ran(const char *place) {
             fprintf(said, "%s\n", place);
             fflush(said);
         }
-        for (size_t i = 0; i < 64; i++) {
-            size_t k = (at + i) % ORION_RAN_N;
-            if (!orion_ran_here[k]) { orion_ran_here[k] = place; break; }
-        }
     }
     __sync_lock_release(&held);
+}
+#endif
+static const char *volatile orion_ran_here[ORION_RAN_N]; /* asked by address: the text is a constant */
+long long covers_ran(const char *place) {
+    size_t at = (((size_t)place) * 0x9E3779B97F4A7C15ull) >> 47;
+    for (size_t i = 0; i < 64; i++) {
+        const char *there = orion_ran_here[(at + i) % ORION_RAN_N];
+        if (there == place) return 0;
+        if (!there) break;
+    }
+    covers_tell(place);
+    for (size_t i = 0; i < 64; i++) {
+        const char *volatile *free_one = &orion_ran_here[(at + i) % ORION_RAN_N];
+        if (__sync_bool_compare_and_swap(free_one, NULL, place)) break;
+    }
+    return 0;
+}
+#ifndef __wasm__
+/* The compiler wrote this place into a shader. A card cannot tell whether it came there. */
+long long covers_drawn(const char *place) {
+    char told[1024];
+    if (snprintf(told, sizeof told, "%s~", place) < (int)sizeof told) covers_tell(told);
     return 0;
 }
 #endif
@@ -3940,8 +3953,12 @@ static long long tcp_listen_at(long long port, unsigned long from) {
     orion_net_init();
     orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
     if (s == ORION_BADSOCK) return -1;
+#ifndef _WIN32
+    /* On Windows this lets two programs listen on one port, and neither knows. There a port
+     * that was just let go can be taken again without it. */
     int yes = 1;
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof(yes));
+#endif
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
     a.sin_family = AF_INET;

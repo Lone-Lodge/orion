@@ -165,6 +165,7 @@ define lay(edit t: Telling, i: number, begins: f32, top: truth) -> f32:
 define lay_on(edit t: Telling):
     t.waits = -1
     edit still = 0
+    edit entered = 0
     loop:
         if t.scene < 0: break
         i = next_in(t.film, t.scene, t.thing)
@@ -182,9 +183,10 @@ define lay_on(edit t: Telling):
                 t.next = max(t.next, whole)
             if m.goes is not none:
                 enter(edit t, text_or(m.goes, ""))
-                # Scenes that go round and take no time would never be done.
+                # Scenes that go round would never be done: those that take no time, and those where nobody chooses.
                 still += 1
-                if still > 100: break
+                entered += 1
+                if still > 100 or entered > 1000: break
     t.ended = t.next
 
 define enter(edit t: Telling, name: text):
@@ -975,6 +977,84 @@ define test_the_camera_cuts_with_the_film():
         none then
             require false
 
+type FilmTestShot: says: text, shot: Shot
+
+# Two who stand four metres from each other, and one shot after the other.
+define test_each_shot_is_the_camera_s_own():
+    who = [Actor{at: vec3(0, 0, 0), face: vec3(1, 0, 0), high: 1.6, speed: vec3(0, 0, 0)}, Actor{at: vec3(4, 0, 0), face: vec3(-1, 0, 0), high: 1.6, speed: vec3(0, 0, 0)}]
+    free = (_a: Vec3, _b: Vec3, far: f32) -> f32: far
+    loop pair in [
+        FilmTestShot{says: "still((0, 2, 9), (0, 1, 0))", shot: shot_still(vec3(0, 2, 9), vec3(0, 1, 0))},
+        FilmTestShot{says: "corner((3, 3, 3), \"elias\")", shot: shot_from(vec3(3, 3, 3), 1)},
+        FilmTestShot{says: "rail([(0, 2, 5), (4, 2, 5)], \"mara\")", shot: shot_rail([vec3(0, 2, 5), vec3(4, 2, 5)], 0)},
+        FilmTestShot{says: "close(\"elias\")", shot: shot_close(1)},
+        FilmTestShot{says: "shoulder(\"mara\", \"elias\")", shot: shot_over(0, 1)},
+        FilmTestShot{says: "two(\"mara\", \"elias\")", shot: shot_two(0, 1)},
+        FilmTestShot{says: "around(\"elias\", 3)", shot: shot_round(1, 3)}
+    ]:
+        f = film_of("thing a:\n    thing one:\n        shot = {pair.says}\n        lens = (far: 2, fov: 0.7, frame: (0.2, 0.1))\n        lasts = 2\n")
+        require length(f.things) is 2
+        edit t = tell_film(f)
+        tell_on(edit t, 0.1)
+        edit c = new_camera()
+        edit own_eye = new_camera()
+        wants = Shot{..pair.shot, far: 2, frame: vec2(0.2, 0.1), fov: min(0.7 * clamp(1.3 / max(own_eye.wide, 0.1), 1, 1.5), 1.4)}
+        there = filmed(edit own_eye, wants, who, free, 0.1)
+        choose film_eye(edit c, t, ["mara", "elias"], who, free, 0.1):
+            some(e) then
+                require e is there
+            none then
+                require false
+        require contains(film_script(t), "a.one  [")
+
+define test_people_look_and_do_what_they_are_told():
+    f = film_of("thing a:\n    thing one:\n        lasts = 4\n"
+        + "        thing walks:\n            who = \"mara\"\n            stands = (0, 0, 0)\n            walks = [(4, 0, 0)]\n            speed = 1\n"
+        + "        thing sees:\n            who = \"mara\"\n            after = 1\n            lasts = 1\n            looks = spot((1, 0, 50))\n            does = \"wave\"\n"
+        + "        thing on:\n            who = \"mara\"\n            after = 3\n            looks = ahead\n")
+    require length(f.things) is 5
+    edit t = tell_film(f)
+    tell_on(edit t, 0.8)
+    require about(place_in(t, "mara").ahead.x, 1) and place_in(t, "mara").does is ""
+    tell_on(edit t, 0.7)
+    turned = place_in(t, "mara")
+    require turned.ahead.z > 0.99 and turned.does is "wave" and about(turned.since, 0.5) and about(turned.share, 1)
+    # What one did is let go softly, and is over when its time is.
+    tell_on(edit t, 0.25)
+    require place_in(t, "mara").share < 0.6
+    tell_on(edit t, 0.6)
+    require place_in(t, "mara").does is "" and place_in(t, "mara").ahead.z > 0.99
+    tell_on(edit t, 0.8)
+    require about(place_in(t, "mara").ahead.x, 1)
+
+define test_the_eye_glides_from_one_shot_to_the_next():
+    f = film_of("thing a:\n    thing one:\n        shot = still((0, 2, 9), (0, 1, 0))\n        lasts = 1\n    thing two:\n        shot = still((8, 2, 9), (0, 1, 0))\n        glides = 1\n        lasts = 3\n")
+    edit t = tell_film(f)
+    edit c = new_camera()
+    free = (_a: Vec3, _b: Vec3, far: f32) -> f32: far
+    edit was: f32 = 0
+    loop _i in 0 until 30:
+        tell_on(edit t, 0.1)
+        choose film_eye(edit c, t, [], [], free, 0.1):
+            some(e) then
+                require e.from.x >= was - 0.001 and e.from.x - was < 2.5
+                was = e.from.x
+            none then
+                require false
+    require about(was, 8)
+
+define test_a_film_that_is_wrongly_written_says_where():
+    faults = (source: text) -> text: join(film_faults(film_of(source)), "|")
+    require contains(faults("thing a:\n    thing one:\n        looks = ahead\n"), "a.one: it does not say who")
+    require contains(faults("thing a:\n    thing one:\n        silent = \"a\"\n"), "there is no `lasts`")
+    require contains(faults("thing a:\n    lasts = 3\n    thing one:\n        lasts = 1\n"), "a scene has only moments in it")
+    require contains(faults("thing a:\n    thing one:\n        lasts = 1\n        thing deep:\n            goes = \"a\"\n"), "belong to a moment")
+    loop shot in ["corner((1, 1, 1), \"x\")", "rail([(1, 1, 1)], \"x\")", "shoulder(\"x\", \"x\")", "two(\"x\", \"x\")", "around(\"x\", 2)"]:
+        require contains(faults("thing a:\n    thing one:\n        shot = {shot}\n"), "nothing says where `x` stands")
+    require contains(faults("thing a:\n    thing one:\n        who = \"x\"\n        looks = somebody(\"y\")\n"), "nothing says where `y` stands")
+    # A choice where every way asks for what nobody has.
+    require contains(faults("thing a:\n    thing one:\n        ways = [(says: \"go\", goes: \"a\", needs: \{\"key\": 1\})]\n"), "there is no way on")
+
 define test_sounds_come_when_they_should():
     f = film_of("thing a:\n    thing wind:\n        sound = \"wind\"\n        lasts = 100\n        goes_on = true\n    thing one:\n        lasts = 2\n    thing knock:\n        sound = \"knock\"\n        lasts = 2\n    thing calm:\n        hush = \"wind\"\n        lasts = 2\n")
     heard_in = (name: text) -> Sound: if name is "wind" then tone(90) else shaped(tone(300), swell(0.01, 0.1))
@@ -1005,6 +1085,19 @@ define test_a_mouth_follows_the_letters():
     tell_on(edit t, 1.4)
     require about(mouth_of(t, "mara"), 0)
 
+# The film as it is read by who writes it or by an AI: when, which moment, who says, walks and does what.
+define test_a_film_is_read_as_a_script():
+    edit t = tell_film(road())
+    rows = split(film_script(t), "\n")
+    row_of = (path: text) -> text: join(keep(rows, (r: text) -> truth: contains(r, "  road.{path}")), "|")
+    require starts_with(rows[0], "0.0  road.begins  [")
+    require contains(row_of("begins.mara"), "(mara walks 4.0 m)")
+    require contains(row_of("calls"), "mara: Mamma?") and contains(row_of("calls"), "<knock>")
+    require contains(row_of("asks"), "/ Hide") and contains(row_of("asks"), "/ Run")
+    tell_on(edit t, 5)
+    take_way(edit t, 0)
+    require contains(film_script(t), "hides.plays_it") and contains(film_script(t), "PLAY: hold still")
+
 define test_every_end_is_found():
     ends = every_end(road())
     require length(ends) is 4
@@ -1020,6 +1113,9 @@ define test_faults_are_told():
 define test_scenes_that_go_round_do_not_hang():
     f = film_of("thing a:\n    thing one:\n        goes = \"b\"\nthing b:\n    thing two:\n        goes = \"a\"\n")
     require is_told(tell_film(f))
+    # One that goes back to itself and takes its time, with nothing in it to choose.
+    waiting = tell_film(film_of("thing a:\n    thing one:\n        lasts = 2\n        goes = \"a\"\n"))
+    require not is_told(waiting) and waiting.ended > 1000
 
 define test_a_film_changes_language_while_it_is_told():
     choose "thing a:\n    thing one:\n        who = \"mara\"\n        says = \"hears\"\n    thing two:\n        lasts = 5\n        ways = [(says: \"open\", goes: \"a\")]\n" as result Film:

@@ -96,6 +96,17 @@ export ROOT ORION CLANG WORK LIBM
     && "$CLANG" -c "$ROOT/runtime/orion_rt.c" -o "$WORK/rt.o" 2>/dev/null \
     || { echo "  runtime failed to compile"; exit 1; }
 
+# Who says "proven by" something names a test or a file that is there.
+grep -hoE '(define |^)test_[A-Za-z0-9_]+' "$ROOT"/orbs/*/lib.or "$ROOT"/kits/*/lib.or "$ROOT"/tests/*/*.or | sed 's/define //' > "$WORK/tests_there"
+(cd "$ROOT/tests/suite/tests" && ls | sed 's/\.or$//') >> "$WORK/tests_there"
+unproven=$(grep -oE 'proven by [A-Za-z0-9_./]+' "$ROOT"/orbs/*/lib.or "$ROOT"/kits/*/lib.or | sed "s|^$ROOT/||; s|:proven by |: |; s|\.$||" | sort -u | while read -r where what; do
+    case "$what" in
+        test_*) grep -qx "${what%.or}" "$WORK/tests_there" || echo "  $where there is no $what" ;;
+        */*) [ -e "$ROOT/$what" ] || echo "  $where there is no $what" ;;
+    esac
+done)
+[ -z "$unproven" ] || { echo "$unproven"; echo "  examples: what is said to prove these is not there"; exit 1; }
+
 fail=0; count=0; nodoc=0; excused=0
 for orbdir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
     orb=$(basename "$orbdir")

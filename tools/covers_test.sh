@@ -35,7 +35,9 @@ define main() -> number:
     if small(5) is 0 or small(5) is 1: never(1)
     0
 
-define arguments_given() -> number: length(arguments()) + 4
+define arguments_given() -> number: length(arguments()) + length(loop _i in 0 until 4: collect nowhere)
+
+nowhere = kind.one
 ORION
 
 "$ROOT/dist/orbit.exe" run prog.or > plain.txt 2>&1 || { cat plain.txt; fail "it does not run"; }
@@ -49,6 +51,30 @@ tr -d '\r' < ran | sort > ran.txt
 missing="$(comm -23 all.txt ran.txt | sed 's/prog.or://' | tr '\n' ' ')"
 [ "$missing" = "$(printf '%s\n' $MISSED | sort | tr '\n' ' ')" ] || fail "never run should be: $MISSED, and it says: $missing"
 echo "  a program: $(comm -12 all.txt ran.txt | wc -l | tr -d ' ') of $(wc -l < all.txt | tr -d ' ') places ran, and the others are the right ones"
+
+# A page tells the same to who plays it in node.
+if command -v node > /dev/null && command -v wasm-ld > /dev/null; then
+    ORION_COVERS="$WORK/page.build" ORION_COVERS_PAGES=1 "$ROOT/dist/orbit.exe" web prog.or --quick > page.txt 2>&1 || { cat page.txt; fail "it does not build for a page"; }
+    page="$WORK/page"
+    [ "$(uname -s)" = Linux ] || [ "$(uname -s)" = Darwin ] || page="$(cygpath -m "$page")"
+    ORION_COVERS="$page" node --require "$ROOT/tools/covers_page.js" "$ROOT/tools/wasm_run.js" prog.wasm > page.txt 2>&1 || { cat page.txt; fail "the page does not run"; }
+    grep '^prog.or:' page | sort > page.txt
+    grep '^prog.or:' ran.txt | cmp -s - page.txt || fail "a page tells something else than the program"
+fi
+
+# What only a shader comes to is told of by who writes the shader.
+cat > drawn.or <<'ORION'
+use shader
+
+define tint(p: Vec4) -> Vec4:
+    if p.x > 1: return p
+    vec4(0, 0, 0, 1)
+
+define main() -> number: if length(shader_of(tint)) > 0 then 0 else 1
+ORION
+ORION_COVERS="$WORK/card" "$ROOT/dist/orbit.exe" run drawn.or > drawn.txt 2>&1 || { cat drawn.txt; fail "a shader does not build when it is asked what ran"; }
+said="$(tr -d '\r' < card | sed -n 's/^drawn.or://p' | sort | tr '\n' ' ')"
+[ "$said" = "4:16~ 4:4~ 5:4~ 7:25 " ] || fail "in a shader: $said"
 
 # The copy that `orbit test` builds is the orb itself.
 said="$(echo "/a/../orbs/sea/__tests_sea.or:3:4=" | bash "$ROOT/tools/covers.sh" --names)"

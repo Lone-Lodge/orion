@@ -916,6 +916,14 @@ static void *value_new(long long size, long long room, long long kind) {
 }
 void *orion_new(long long size, long long kind) { return value_new(size, size, kind); }
 
+/* Room that belongs to something else, as a table's entries: that holds it from the start. Else a number that equals
+ * its address would give it back, once whoever held the number lets go of it. */
+static void *owned_new(long long size, long long kind) {
+    heap_head *own = (heap_head *)orion_new(size, kind);
+    own[-1].count = 1;
+    return own;
+}
+
 /* A value that stands for `what`, a number for something outside the heap, as a list on the graphics
  * card. When nobody holds it any longer `orion_ended` tells so. `on` is a value it cannot do without, or 0. */
 void *orion_stand_for(long long what, long long on) {
@@ -950,7 +958,7 @@ long long orion_ended(long long but) {
 
 #if defined(__wasm__)
 /* C's own memory in a web page comes from the same blocks. */
-void *malloc(size_t n) { return orion_new((long long)n, KIND_C); }
+void *malloc(size_t n) { return owned_new((long long)n, KIND_C); }
 void free(void *p) { if (p) cell_free((heap_head *)p - 1); }
 static void *calloc(size_t count, size_t size) { return memset(malloc(count * size), 0, count * size); }
 void *realloc(void *p, size_t n) {
@@ -1096,7 +1104,7 @@ void orion_keep(void *list, long long word) {
 
 /* A list of words with room for `room` of those `list` holds apart. */
 static long long *apart_new(const long long *list, long long room) {
-    long long *held = (long long *)orion_new(room * 8, KIND_PLAIN);
+    long long *held = (long long *)owned_new(room * 8, KIND_PLAIN);
     long long had = 0;
     if (__atomic_load_n(&head_of(list)->holds, __ATOMIC_ACQUIRE) == HOLDS_APART) {
         had = list[0] < room ? list[0] : room;
@@ -1389,7 +1397,7 @@ static long long *table_entries(const long long *table) { return (long long *)(u
 
 static long long *entries_new(long long room) {
     size_t bits = (size_t)((room * 2 + 63) / 64) * 8;
-    long long *entries = (long long *)orion_new(room * 16 + (long long)bits, KIND_PLAIN);
+    long long *entries = (long long *)owned_new(room * 16 + (long long)bits, KIND_PLAIN);
     memset(entries + room * 2, 0, bits);
     return entries;
 }
@@ -1419,7 +1427,7 @@ static void table_index_place(long long *table, long long key, long long place) 
 static void table_index(long long *table) {
     long long size = 16;
     while (size < table[2] * 2) size *= 2;
-    void *index = orion_new(size * 8, KIND_PLAIN);
+    void *index = owned_new(size * 8, KIND_PLAIN);
     memset(index, 0, (size_t)size * 8);
     plain_free(table[3]);
     table[3] = (long long)(uintptr_t)index;
