@@ -27,6 +27,8 @@ use rules (Built, Fitting, Line, Pen, PenWay, Rule, Site, corners_of, drawn, for
 use scaffold (Scaffold, build_up, follow_scaffold, going, is_at_rest, new_scaffold, resting)
 use scene
 use shape (Mesh)
+use text
+use toolbelt (ToolKind, ToolSign, Toolbelt, belt_shown, belt_turn, building_sign, has_sign, new_toolbelt)
 use ui
 use window (Event, Screen)
 
@@ -446,10 +448,10 @@ public define masonry_parts(s: MasonStands, path: text) -> list of rules.Part:
 type MasonWish: take_pen(number), pull_only, twice, another, away, see_part(text), take_look(text)
 
 # The hand between two pictures. `chosen` is the thing it knew as the editor's own.
-type MasonHand: hand: Hand, chosen: text, part_seen: text
+type MasonHand: hand: Hand, chosen: text, part_seen: text, belt: maybe Toolbelt
 
 define mason_hand() -> MasonHand:
-    if not slot_has("mason:hand"): return MasonHand{hand: new_hand(work_with([]), around_now(masonry_now())), chosen: "", part_seen: ""}
+    if not slot_has("mason:hand"): return MasonHand{hand: new_hand(work_with([]), around_now(masonry_now())), chosen: "", part_seen: "", belt: none}
     h: MasonHand = slot_get("mason:hand")
     h
 
@@ -468,7 +470,27 @@ define around_now(kit: Masonry) -> handwork.Around:
 public define mason_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
     # no example: needs a running game - proven by test_a_wall_is_drawn_and_is_a_thing_of_the_scene
     made: Tool<game, parts> = tool("Build", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<MasonWish>: mason_shown(w.desk.inside.chosen, w.desk.hand is "Build", w.desk.inside.said_wrong, room.x), (w: Worked<game, parts>, did: Did<MasonWish>) -> Worked<game, parts>: mason_did(w, did))
-    Tool{..made, hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: built_by(w, s))}
+    Tool{..made, hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: built_by(w, s)),
+        over: some((_w: Worked<game, parts>, s: Screen) -> list of Part<text>: belt_seen(s)), wakes: "space"}
+
+# All pens as the tools at the hand, a kind for each of their groups, and first the hand itself.
+define belt_of(kit: Masonry) -> Toolbelt:
+    edit kinds = [ToolKind{name: "Hand", sign: building_sign("pull"), paint: vec3(0.87, 0.83, 0.73), tools: [ToolSign{name: "Pull", sign: building_sign("pull")}]}]
+    paints = [vec3(0.84, 0.5, 0.36), vec3(0.88, 0.69, 0.38), vec3(0.62, 0.66, 0.47), vec3(0.47, 0.66, 0.7), vec3(0.8, 0.62, 0.7)]
+    loop p in kit.pens:
+        if any(kinds, (k: ToolKind) -> truth: k.name is p.group): continue
+        those = loop o in kit.pens where o.group is p.group: collect ToolSign{name: o.name, sign: sign_of(o.name)}
+        kinds = append(kinds, ToolKind{name: p.group, sign: those[0].sign, paint: paints[(length(kinds) - 1) % length(paints)], tools: those})
+    new_toolbelt(kinds, "Pull")
+
+define sign_of(name: text) -> text:
+    called = lower(name)
+    building_sign(if called is "erase" then "eraser" else if called is "wood" then "tree" else if has_sign(called) then called else "block")
+
+define belt_seen(s: Screen) -> list of Part<text>:
+    choose mason_hand().belt:
+        none then []
+        some(b) then belt_shown(b, s)
 
 define id_of(now: MasonNow, path: text) -> number:
     if path is not "" and any(now.laid, (l: MasonLaid) -> truth: l.path is path) then get_or(now.numbers, path, 0) else 0
@@ -574,9 +596,21 @@ define part_now(kind: text, seen: text) -> text:
 pictures_held = 2
 
 # One picture with the hand at work.
-define built_by given game, parts (before: Worked<game, parts>, s: Screen) -> Worked<game, parts>:
+define built_by given game, parts (before: Worked<game, parts>, all: Screen) -> Worked<game, parts>:
     edit w = before
     edit m = mason_hand()
+    kit = masonry_now()
+    edit belt = choose m.belt:
+        some(b) then b
+        none then belt_of(kit)
+    s = Screen{..belt_turn(edit belt, Screen{..all, scale: max(0.25, all.scale * w.desk.inside.ui.size)}, not is_crafting(m.hand.craft) and m.hand.pen < 0), scale: all.scale}
+    choose belt.chose:
+        some(name) then:
+            m.hand.pen = -1
+            loop i, p in kit.pens where p.name is name: m.hand.pen = i
+        none then _ = 0
+    belt.now = if m.hand.pen >= 0 and m.hand.pen < length(kit.pens) then kit.pens[m.hand.pen].name else "Pull"
+    m.belt = some(belt)
     edit now = mason_now()
     told = w.desk.told
     around = around_now(masonry_now())
@@ -714,7 +748,7 @@ define mason_test_begun() -> Worked<MasonTestGame, MasonTestHas>:
     build_with(mason_test_kit())
     slot_set("mason:seen", seen_as([]))
     slot_set("mason:now", MasonNow{laid: [], numbers: {}, next: 1, lines: [], held: [], held_for: 0, built: [], made_of: [], stamp: 0, boxes: {}})
-    slot_set("mason:hand", MasonHand{hand: new_hand(work_with([]), around_now(mason_test_kit())), chosen: "", part_seen: ""})
+    slot_set("mason:hand", MasonHand{hand: new_hand(work_with([]), around_now(mason_test_kit())), chosen: "", part_seen: "", belt: none})
     edit live: Bridge<MasonTestGame, MasonTestHas> = open_bridge("", 0)
     if live.is_on: give_text(edit live, "thing sun:\n    at = (0, 9, 0)\n")
     edit desk = new_desk("nobody has this title")
@@ -731,6 +765,18 @@ define mason_test_press(edit w: Worked<MasonTestGame, MasonTestHas>, what: Mason
 define mason_test_hand(edit w: Worked<MasonTestGame, MasonTestHas>, what: text, x: f32, y: f32):
     e = Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: x, y: y}
     w = built_by(w, Screen{width: 200, height: 200, scale: 1, time: 0, step: 0, events: [e], down: [], mouse_x: x, mouse_y: y})
+
+define test_space_brings_the_pens_to_the_hand():
+    edit w = mason_test_begun()
+    w.desk.hand = "Build"
+    key = (what: text) -> Screen: Screen{width: 1000, height: 800, scale: 1, time: 0, step: 0.02, events: [Event{what: what, key: "space", x: 0, y: 0}], down: [], mouse_x: 500, mouse_y: 400}
+    w = built_by(w, key("key_down"))
+    require length(belt_seen(key(""))) > 0 and mason_hand().hand.pen < 0
+    # Esc shuts it, and nothing was drawn.
+    w = built_by(w, Screen{..key(""), events: [Event{what: "key_down", key: "escape", x: 0, y: 0}]})
+    require length(belt_seen(key(""))) is 0 and length(mason_now().lines) is 0
+    kinds = belt_of(mason_test_kit()).kinds
+    require length(kinds) is 2 and kinds[1].name is "Build" and length(kinds[1].tools) is 2
 
 define test_a_wall_is_drawn_and_is_a_thing_of_the_scene():
     edit w = mason_test_begun()

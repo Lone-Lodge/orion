@@ -103,6 +103,8 @@ draw with `show_things`; in others the part itself goes with the mouse.
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`,
 and `entered: some(sent)` says what Return does in a field of it: `sent(w, word)`, where `word` is the field's own as text.
+`over: some(shows)` is what a tool shows over the picture while it has the hand, made with `over` of `ui`, and `wakes: "space"`
+the key that gives it the hand when nobody else has it.
 
 In a loop of your own, call `edit_turn` once a picture before the steps, and give the game `desk.left`; call `draw_desk` when all
 else is drawn.
