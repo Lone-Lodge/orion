@@ -14,8 +14,8 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page, find) => {
   says('another program on the card does not hide what a pass takes', JSON.stringify(spread['paint 64x64']) === '[2,3,5]', JSON.stringify(spread));
   await page.evaluate(() => orionMeter.send('mark', { times: [1, 2] }));
   says('a page can add what it found', JSON.parse((await find('own/mark-')).text).times[1] === 2);
-  await page.evaluate(() => write('asks/now', { seq: 7, list: [{ what: 'watch', seconds: 2 }, { what: 'picture', wide: 160 }, { what: 'dance' }, { what: 'record', seconds: 4 }] }));
-  const answer = await find('answers/7-', 'done'), [watched, seen, odd, recorded] = JSON.parse(answer.text);
+  await page.evaluate(() => write('asks/now', { seq: 7, list: [{ what: 'watch', seconds: 2 }, { what: 'picture', wide: 160 }, { what: 'dance' }, { what: 'record', seconds: 4 }, { what: 'worst' }] }));
+  const answer = await find('answers/7-', 'done'), [watched, seen, odd, recorded, worst] = JSON.parse(answer.text);
   says('an ask is answered', watched.rows.length === 1 && watched.rows[0].pictures > 0, answer.text.slice(0, 300));
   const lit = await page.evaluate(async (from) => {
     const image = new Image();
@@ -29,5 +29,7 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page, find) => {
   says('a picture of the canvas comes with something on it', lit.wide === 160 && lit.kinds > 20, JSON.stringify(lit));
   says('an ask nobody knows is said to be so', /dance/.test(odd.fault), JSON.stringify(odd));
   says('what the program measures can be asked for', / seconds, \d+ pictures/.test(recorded.text), JSON.stringify(recorded));
+  // This one is not built to be worked on, so the page itself tells what each look takes on the card.
+  says('what is worst is told, with where it is written', /\n1\. [\d.]+ ms \| card \| .* \| orbs\/\w+\/lib\.or:\d+/.test(worst.text), JSON.stringify(worst));
   if (process.env.KEEP) require('fs').writeFileSync(process.env.KEEP, JSON.stringify({ told, answer }));
 }).catch((e) => says('it goes on to the end', false, e.message));

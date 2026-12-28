@@ -89,7 +89,7 @@ static i64 lent_now; /* how many lists these commands have been lent */
 
 /* What a list of commands needs until the card is done with it. */
 #define RING_BYTES (4u << 20)
-#define STAMPS 1024
+#define STAMPS 4096
 typedef struct { VkBuffer buffer; VkDeviceMemory memory; unsigned char *at; VkDeviceSize used, room; } ring;
 typedef struct {
     VkCommandPool pool;
@@ -104,6 +104,7 @@ typedef struct {
     int dead_count;
     VkQueryPool clock;   /* when each pass began and ended, in pictures that are measured */
     int stamps, stamped[STAMPS / 2];
+    int by_look;         /* every look has times of its own in it, and not every pass */
     VkQueryPool stamp_clock; /* with `--times`: when each pass began, and the last ended */
     int passes_now;
     char (*passes)[48];
@@ -262,10 +263,12 @@ static void row_free(i64 id) {
 /* What `gpu_told` tells of. The card's own times are taken for one picture in eight, and only
  * while somebody asks, or what the program measures is recorded. `clock_wanted` is for how many
  * pictures more. */
-#define PARTS 96
-static struct { char recorded_as[72], name[64]; double now, ms; } parts[PARTS];
+#define PARTS 256
+/* `is_look` is what one look or one work takes by itself, asked for with `gpu_told(2)`: every second picture that is
+ * measured is for those. `times` is how many drawings or runs, and `corners` three for each triangle. */
+static struct { char recorded_as[72], name[64]; int is_look; double now, ms, times_now, times, corners_now, corners; } parts[PARTS];
 extern i64 rec_is_on(void), rec_number(const char *name, double value);
-static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown;
+static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown, looks_wanted, looks_turn;
 static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
 static int second_turns, draws, runs, told_draws, told_runs;
@@ -297,14 +300,24 @@ static VkResult wait_said;
 
 static int part_of(const char *name) {
     int i = 0;
-    while (i < part_count && strcmp(parts[i].name, name)) i++;
+    int is_look = moments[moment_now].by_look;
+    while (i < part_count && (parts[i].is_look != is_look || strcmp(parts[i].name, name))) i++;
     if (i == PARTS) return PARTS - 1;
     if (i == part_count) {
         snprintf(parts[i].name, sizeof parts->name, "%s", name);
         snprintf(parts[i].recorded_as, sizeof parts->recorded_as, "card: %s", parts[i].name);
+        parts[i].is_look = is_look;
         part_count++;
     }
     return i;
+}
+
+static void part_drawn(double corners) {
+    moment *m = &moments[moment_now];
+    if (!clock_open || !m->by_look) return;
+    int i = m->stamped[m->stamps / 2];
+    parts[i].times_now++;
+    parts[i].corners_now += corners;
 }
 
 static VkCommandBuffer commands(void);
@@ -331,7 +344,17 @@ static void clock_read(moment *m) {
     double unit = card.limits.timestampPeriod / 1e6, by = card_ms > 0 ? 0.2 : 1;
     for (int i = 0; i < part_count; i++) parts[i].now = 0;
     for (int i = 0; i + 1 < n; i += 2) if (at[i + 1] > at[i]) parts[m->stamped[i / 2]].now += (double)(at[i + 1] - at[i]) * unit;
-    for (int i = 0; i < part_count; i++) parts[i].ms += (parts[i].now - parts[i].ms) * by;
+    if (m->by_look) {
+        by = 1;
+        for (int i = 0; i < part_count; i++) if (parts[i].is_look && parts[i].ms > 0) by = 0.2;
+    }
+    for (int i = 0; i < part_count; i++) if (parts[i].is_look == m->by_look) {
+        parts[i].ms += (parts[i].now - parts[i].ms) * by;
+        parts[i].times += (parts[i].times_now - parts[i].times) * by;
+        parts[i].corners += (parts[i].corners_now - parts[i].corners) * by;
+        parts[i].times_now = parts[i].corners_now = 0;
+    }
+    if (m->by_look) return;
     double all = (double)(at[n - 1] - at[0]) * unit;
     card_ms += (all - card_ms) * by;
     if (!rec_is_on()) return;
@@ -366,6 +389,7 @@ static void turn_done(void) {
         second_took = second_worst = second_orders = second_handing = second_turns = 0;
     }
     if (clock_wanted) clock_wanted--;
+    if (looks_wanted) looks_wanted--;
     turn_at = now;
     waited = orders = handing = 0;
     draws = runs = 0;
@@ -375,12 +399,16 @@ static void turn_done(void) {
 
 /* How the last second went, a line for each: pictures, program, worst, draws, runs, wide, high,
  * card, orders, handing over, and then a line `part <ms> <name>` for each pass. The card's own are measured when
- * `closely` is not 0. */
+ * `closely` is not 0. With 2 there is also a line `look <ms> <drawings> <triangles> <name>` for each look and each work. */
 const char *gpu_told(i64 closely) {
-    static char all[PARTS * 90 + 400];
+    static char all[PARTS * 130 + 400];
     if (closely) clock_wanted = 60;
+    if (closely > 1) looks_wanted = 60;
     int n = snprintf(all, sizeof all, "%.1f\n%.2f\n%.2f\n%d\n%d\n%u\n%u\n%.2f\n%.2f\n%.2f\n", told_rate, told_program, told_worst, told_draws, told_runs, told_width, told_height, card_ms, told_orders, told_handing);
-    for (int i = 0; closely && i < part_count; i++) n += snprintf(all + n, sizeof all - (size_t)n, "part %.2f %s\n", parts[i].ms, parts[i].name);
+    for (int i = 0; closely && i < part_count; i++) {
+        if (!parts[i].is_look) n += snprintf(all + n, sizeof all - (size_t)n, "part %.2f %s\n", parts[i].ms, parts[i].name);
+        else if (closely > 1) n += snprintf(all + n, sizeof all - (size_t)n, "look %.2f %.2f %.0f %s\n", parts[i].ms, parts[i].times, parts[i].corners / 3, parts[i].name);
+    }
     return orion_text_from_c(all);
 }
 
@@ -421,7 +449,7 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
 #define PASS_STAMPS 2048
 extern i64 orion_times_on(void);
 extern void orion_time_in(const char *name), orion_time_out(void), orion_time_pass(const char *name, double ms), orion_time_card(double ms);
-extern i64 orion_measure_in(const char *name), orion_measure_out(void);
+extern i64 orion_measure_in(const char *name, const char *place), orion_measure_out(void);
 static VkCommandBuffer commands(void);
 
 /* What the card does from here on is called `name`, and is on a picture `on`. */
@@ -522,7 +550,8 @@ static void commands_begin(moment *m) {
     recording = 1;
     unordered = 1;
     if (m->stamps) clock_read(m);
-    clock_on = (clock_wanted || rec_is_on()) && card.limits.timestampComputeAndGraphics && shown % 8 == 0;
+    clock_on = (clock_wanted || rec_is_on()) && card.limits.timestampComputeAndGraphics && shown % (looks_wanted ? 4 : 8) == 0;
+    if (clock_on) m->by_look = looks_wanted && ++looks_turn % 2;
     if (clock_on && !m->clock) {
         VkQueryPoolCreateInfo times = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, STAMPS, 0};
         must(pvkCreateQueryPool(device, &times, NULL, &m->clock), "tell the time");
@@ -964,7 +993,7 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, loose};
     VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, NULL, 0, 2, stages, &nothing_in, &threes, NULL, &view, &raster, &once, &depth,
                                          &blend, &dynamic, t->layout, (kind & 4 ? smooth_pass_for : pass_for)[kind & 1][COLOUR_NEW][kind & 2 ? FLAT : DEEP_NEW], 0, VK_NULL_HANDLE, 0};
-    orion_measure_in("make a look ready");
+    orion_measure_in("make a look ready", NULL);
     VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
     orion_measure_out();
     return said;
@@ -973,7 +1002,7 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
 static VkResult work_made(const thing *t, VkPipeline *made) {
     VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
-    orion_measure_in("make a look ready");
+    orion_measure_in("make a look ready", NULL);
     VkResult said = pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
     orion_measure_out();
     return said;
@@ -1283,19 +1312,24 @@ static void drawn_on(thing *t) {
     if (++t->drawn_times > drawn_most) drawn_most = t->drawn_times, drawn_width = t->width, drawn_height = t->height;
 }
 
-static void draw_ready(i64 look) {
+static void draw_ready(i64 look, double corners) {
     thing *t = thing_at(look);
     /* A pass is called what is first drawn in it. */
     if (pass_begin(!(t->how & LOOK_DEEP)) || unnamed) stamp(t->name, thing_at(target));
     unnamed = 0;
     draws++;
     drawn_on(thing_at(target));
-    if (clock_open && !clock_named) {
-        moment *m = &moments[moment_now];
+    moment *m = &moments[moment_now];
+    if (clock_open && (!clock_named || m->by_look)) {
         char name[64];
         snprintf(name, sizeof name, "%s %ux%u", t->name, thing_at(target)->width, thing_at(target)->height);
-        m->stamped[m->stamps / 2] = part_of(name);
+        /* What was drawn before in this pass is done when this one begins. */
+        if (clock_named && strcmp(parts[m->stamped[m->stamps / 2]].name, name)) {
+            clock_end();
+            clock_begin(name);
+        } else if (!clock_named) m->stamped[m->stamps / 2] = part_of(name);
         clock_named = 1;
+        part_drawn(corners);
     }
     VkDescriptorSet set = gifts_set(t);
     int kind = thing_at(target)->bright + (thing_at(target)->smooth ? 4 : pass_flat ? 2 : 0);
@@ -1305,12 +1339,12 @@ static void draw_ready(i64 look) {
 }
 
 i64 gpu_draw(i64 look, i64 corners, i64 items) {
-    TIMED(orders, draw_ready(look); pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0));
+    TIMED(orders, draw_ready(look, (double)corners * (double)items); pvkCmdDraw(commands(), (uint32_t)corners, (uint32_t)items, 0, 0));
     return 0;
 }
 
 i64 gpu_draw_counted(i64 look, i64 counted) {
-    TIMED(orders, draw_ready(look); pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, thing_at(counted)->from, 1, 16));
+    TIMED(orders, draw_ready(look, 0); pvkCmdDrawIndirect(commands(), thing_at(counted)->buffer, thing_at(counted)->from, 1, 16));
     return 0;
 }
 
@@ -1321,6 +1355,7 @@ static void run_ready(i64 work) {
     stamp(t->name, NULL);
     runs++;
     clock_begin(t->name);
+    part_drawn(0);
     VkDescriptorSet set = gifts_set(t);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_of(t->pipelines[0]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_COMPUTE, t->layout, 0, 1, &set, 0, NULL);
