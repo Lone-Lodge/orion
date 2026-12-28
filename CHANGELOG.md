@@ -759,6 +759,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`app` keeps what is sent whole** - what came after a blank line in the body of a request was lost.
+- **`squeeze` keeps every byte** - in a large text with letters that were very uneven in number, the rarest came back wrong.
+- `<<`, `&` and the like on a number with a fraction said "not supported for f64 operands". It says now what to do.
+- A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
 - **`-x as T` is the minus of x made a T** - `-2147483648 as i32` came out positive, and `-1 as u8` was still -1; it is 255 now.
   `-(x as T)` takes the minus afterwards.
 - A table took a pair, a type of one's own or a fraction as a key and lost it, or ran out of memory. Any value but a function is
