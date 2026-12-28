@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
+  kind of game it is and when it was opened last, search, and pages for templates, the engine, what there is to read and settings. `title` and `kind` in
+  `Orbit.toml` are what a card says.
+- **A tool has an icon by what it is for** - the new orb `icons` holds Orion's icon library, and the editor, the tools at the
+  hand and F12 draw from it. `tool("Water", ...)` has the icon of its name, and `sign: "water"` says another.
 - **`orbit test` tests what is there while one works** - tests are built as `orbit run` builds, with the bridge, the inspector and
   the editor in them. Fifty tests of those had said ok for as long as they had been there, without doing anything.
 - **Land glides after the hand** - ground that is raised, dug or undone moves in every picture (`vista`) instead of taking a
@@ -42,11 +47,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   them, `1_000_000` is a number, and `edit a, b = pair` takes a pair apart in names that change.
 - **`sorted(xs)`, `sort_by`, `max_by` and `min_by` take a list of anything**, and `remove_at` and `insert_at` are in `list`.
   `read_line()` in `os` answers the next line somebody writes.
-- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, the stars of Orion that are lit as
+- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, Orion's mark, whose way is lit as
   things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
-  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
+  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the mark is
   there while the program is fetched, for every program with a window.
-  It goes on being made behind the stars also on a screen with more than 60 pictures a second.
+  It goes on being made behind it also on a screen with more than 60 pictures a second.
 - **What is written as in another language is told the way it is written here** - `elif`, `&&`, `||`, `!`, `**`, `x in xs`,
   `while` on its own.
 - **`ui` has all one expects** - fields of many lines with undo, words and marking, secret and locked ones, and ones that say what
@@ -799,6 +804,29 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`text as result T` reads one value alone**: `"4" as result number`, `"[1, 2]" as result list of number`, a table or a word
+  of a choice. Every such text was called wrong before, and `-> result number` did not agree with it.
+- **After `then` in a `choose` a line may write to a place**, `1 then p.x = 5`, take a pair apart, `require` and `defer`.
+- **`_` may stand in more than one pair** that is taken apart in a function.
+- **Two places change places on one line**: `xs[0], xs[2] = xs[2], xs[0]`, `p.x, p.y = p.y, p.x`, `t["k"], n = f()`. What
+  stands to the right is worked out whole before anything is written.
+- **A function may end with `loop:`** when it is left by `return` alone. It "gave no value" before.
+- `a + b` with two `Vec3` names the type and says `add(a, b)`.
+- **`xs.push(v)` on a line of its own** was built and did nothing. It says `xs = append(xs, v)` now, as `append` does, and so
+  does `xs.add(v)`.
+- **A pair is taken apart in parentheses too**: `(a, b) = ends(xs)`, `edit (a, b) = ...`, and in a lambda, `((name, n)): n * 2`.
+  `p.0` says how it is written.
+- **One fraction in a literal makes the rest fractions** also as rows, `[[1, 0], [0, 1.5]]` where `list of list of f32` is
+  asked for, and when the fraction is an `f32` that comes after a whole number, `[0, x]` and `{"a": 0, "b": x}`.
+- **`xs[add(edit xs)]`** works out the place first and then reads the list as it has become; it read the old one and stopped.
+- **`Stack<text>{}`** says what an empty one of a type of one's own holds, as `Stack{} as Stack<text>` does.
+- **A table may be written with whole numbers as keys** - `{1: "x"}`; and `t[1]` of a table written `{"1": "x"}` is no
+  longer refused as a key that is not there. A key without quotes, a forgotten `:` and an `else` after a one-line `if`
+  say what to write.
+- **A case named inside a pattern is that case** - `some(plus) then` and `some(op(minus)) then` took every operator, as
+  `plus` was a new name there. They ask now, patterns go as deep as the types do, `flag(true) then` works, and what the arms
+  take together is counted through all of it.
+- **A lambda with `choose` in it** takes along what a guard reads, and may have a pattern in a pattern.
 - **`"{x else 0}"` is refused** - what stood after `else` in a hole was passed over without a word. `"{}"`, `type Shape:
   ring(r: f32)`, `sort(xs)`, `reverse(xs)` of a list and a name that two orbs export now say what to write instead.
 - **A value may stand inside a pattern** - `wolf(3) then`, `some(1 to 9) then` and `bear(_, "Bo") then`. Some of them were

@@ -356,6 +356,7 @@ define usage():
     eprint("  run --page [file.or]        " + c_dim("the same in a web page: code, files and `orbit ask` work as for a window"))
     eprint("  phone [file.or]             " + c_dim("on a phone on the same wifi: scan the code it shows. The page follows the code; --app hands over the Android app"))
     eprint("  launch [folder...]          " + c_dim("the launcher: your projects as cards, to start here or on the phone"))
+    eprint("  learn [orb.name]            " + c_dim("the documentation of this Orion, in the browser and without a network"))
     eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
@@ -1625,18 +1626,8 @@ define cmd_phone():
     edit calls: list of PhoneCall = []
     edit own = phone_sources(desk)
     edit looked_ms = 0.0
-    # The launcher writes this file now and then, for as long as somebody wants the page.
-    beat = join(loop a in args_after(2) where starts_with(a, "--while="): collect part(a, 8, length(a)), "")
-    edit beaten = ""
-    edit beat_ms = monotonic_ms()
-    loop:
-        if beat is not "":
-            if not is_file(beat): return
-            now_beat = read_file(beat)
-            if now_beat is not beaten:
-                beaten = now_beat
-                beat_ms = monotonic_ms()
-            if monotonic_ms() - beat_ms > 15000: return
+    edit beat = Beat{path: beat_path(), said: "", heard_ms: monotonic_ms()}
+    loop while still_wanted(edit beat):
         if not is_app and monotonic_ms() - looked_ms > 200:
             looked_ms = monotonic_ms()
             look_at_code(edit code)
@@ -1762,9 +1753,90 @@ define cmd_launch():
         follow_say("the launcher is built, once")
         slot_set("orbit:launcher", 1)
         slot_set("orbit:package", exe)
+        if target_os() is 0:
+            write_or_stop(exe + ".res", windows_resource(read_file(path_parent(path) + "/icon.png"), ""))
+            slot_set("orbit:res", exe + ".res")
         if cli_build(path) is "": exit_with(1)
         write_or_stop(noted, made_from)
     exit_with(run_command(exe, loop f in args_after(2): collect f))
+
+# `orbit learn [orb or orb.name]`: the documentation of this Orion in the browser, from this computer
+# and without a network. It is made out of the code (tools/learn.sh): an installed Orion has it with it,
+# and here where Orion itself is worked on it is made again when the code is newer.
+define cmd_learn():
+    root = path_parent(default_runtime())
+    site = "{root}/dist/learn/site"
+    if is_file("{root}/tools/learn.sh"): learn_made(root, site)
+    if not is_file("{site}/index.html"): die("orbit: the documentation did not come with this Orion: `{site}`")
+    edit port = 4460
+    edit door = -1
+    loop:
+        door = page_port(port)
+        if door >= 0 or port >= 4480: break
+        port += 1
+    if door < 0: die("orbit: ports 4460 to 4480 are taken")
+    words = loop a in args_after(2) where not starts_with(a, "--"): collect a
+    what = if length(words) is 0 then "" else "#" + replace(replace(words[0], ".", "-"), "_", "-")
+    at = "127.0.0.1:{port}"
+    print_line("ready http://{at}/{what}")
+    if not has(args_after(2), "--quiet"): _ = shell_open("http://{at}/{what}")
+    print_line(c_dim("Ctrl+C ends it."))
+    edit beat = Beat{path: beat_path(), said: "", heard_ms: monotonic_ms()}
+    edit calls: list of number = []
+    loop while still_wanted(edit beat):
+        call = accept_within(door, 10)
+        if call >= 0:
+            _ = set_timeout(call, 2000)
+            calls = append(calls, call)
+        edit left: list of number = []
+        loop c in calls:
+            if readable_within(c, 0): learn_call(site, at, c)
+            else: left = append(left, c)
+        calls = left
+
+# Made again only when something it is made of is new.
+define learn_made(root: text, site: text):
+    edit stamps = ""
+    loop dir in [root + "/orbs", root + "/runtime", root + "/docs/learn"]:
+        loop file in scan_tree(dir): stamps = "{stamps}{modified_at(file)} {file}\n"
+    noted = "{root}/dist/learn/made_from"
+    made_from = sha256_hex(stamps)
+    if is_file("{site}/index.html") and is_file(noted) and read_file(noted) is made_from: return
+    follow_say("the documentation is made, which takes a minute or two")
+    if run_command("bash", ["{root}/tools/learn.sh", "page"]) is not 0: die("orbit: the documentation could not be made")
+    write_or_stop(noted, made_from)
+
+define learn_call(site: text, at: text, call: number):
+    edit got = ""
+    loop:
+        chunk = recv(call, 65536)
+        got = got + chunk
+        if chunk is "" or head_end(got) >= 0 or bytes_count(got) > 65536: break
+    head = split(text_of(bytes_part(got, 0, max(head_end(got), 0))), "\r\n")
+    asks = split(head[0], " ")
+    # A page elsewhere that has given itself this address says its own name here.
+    host = header_of(head, "host")
+    if length(asks) < 2 or asks[0] is not "GET" or (host is not at and host is not replace(at, "127.0.0.1", "localhost")):
+        page_answer(call, "403 Forbidden", "text/plain", "")
+        return
+    said = part(percent_decode(split(asks[1], "?")[0]), 1, length(asks[1]))
+    name = if said is "" then "index.html" else said
+    path = "{site}/{name}"
+    if is_under(name) and is_file(path) then page_answer(call, "200 OK", mime_of(path), read_file(path)) else page_answer(call, "404 Not Found", "text/plain", "")
+
+# Whoever starts a command with `--while=file` writes that file now and then, for as long as it is wanted.
+type Beat: path: text, said: text, heard_ms: f64
+
+define beat_path() -> text: join(loop a in args_after(2) where starts_with(a, "--while="): collect part(a, 8, length(a)), "")
+
+define still_wanted(edit beat: Beat) -> truth:
+    if beat.path is "": return true
+    if not is_file(beat.path): return false
+    now = read_file(beat.path)
+    if now is not beat.said:
+        beat.said = now
+        beat.heard_ms = monotonic_ms()
+    monotonic_ms() - beat.heard_ms <= 15000
 
 # ---------- package ----------
 # `orbit package` - what you hand to someone else, for every system that can be made here:
@@ -3187,6 +3259,8 @@ public define main():
             cmd_phone()
         else if command is "launch":
             cmd_launch()
+        else if command is "learn":
+            cmd_learn()
         else if command is "worst":
             cmd_worst()
         else if command is "ask":

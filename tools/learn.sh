@@ -38,11 +38,15 @@ compiler() {
     rm -f "$OUT/compiler.ll"
 }
 
+# Is it there, and newer than all that it is made of?
+is_new() { local it="$OUT/$1"; shift; [ -f "$it" ] && [ -z "$(cd "$ROOT" && find "$@" -type f -newer "$it" | head -1)" ]; }
+
 page() {
     # Six to begin with; more as they get programs in `examples/`.
     local orbs="${ORBS:-ui craft vfx physics save text}"
-    [ -f "$OUT/base.wasm" ] || base
-    [ -f "$OUT/compiler.wasm" ] || compiler
+    is_new base.wasm "$ROOT/runtime" "$ROOT/docs/learn/page_base.c" || base
+    # shellcheck disable=SC2046
+    is_new compiler.wasm "$ROOT/runtime" "$ROOT/docs/learn/page_compiler.c" "$ROOT/tools/orion_driver.or" $(cd "$ROOT" && dist/orion.exe tools/orion_driver.or orbs orbs | tr -d '\r' | sed -n 's#^ORB \(.*\)#orbs/\1#p') || compiler
     # shellcheck disable=SC2086
     (cd "$ROOT" && dist/orbit.exe run tools/learn.or main "$OUT/learn.json" $orbs > "$OUT/learn.log" 2>&1) || { cat "$OUT/learn.log"; exit 1; }
     node "$ROOT/tools/learn_make.mjs"

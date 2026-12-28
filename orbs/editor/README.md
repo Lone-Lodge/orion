@@ -101,6 +101,8 @@ While it is still held a tool can say what would come of it, and the game shows 
 which answers `would_add(written, place)` with a thing as a scene by itself, `would_wear(path, material)`, or `would_change(path, values)`. It is seen in games that
 draw with `show_things`; in others the part itself goes with the mouse.
 
+Its icon is the one the orb `icons` has for its name; `tool(..., sign: "character")` says another.
+
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`,
 and `entered: some(sent)` says what Return does in a field of it: `sent(w, word)`, where `word` is the field's own as text.
 `over: some(shows)` is what a tool shows over the picture while it has the hand, made with `over` of `ui`, and `wakes: "space"`
