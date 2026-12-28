@@ -1,0 +1,280 @@
+# loading - what is seen while a game is made ready, and when it is ready. The stars of Orion are lit one after the other,
+# or a game shows a picture or a drawing of its own.
+#
+#   LoadingScreen  orion_loading
+#   Loading  new_loading  load_again  loading_turn  is_loading  covers  draw_loading
+#
+# `engine` has it round every game: nothing needs to be said. See README.md.
+
+use gpu
+use jpg (read_jpg)
+use log (log_warn)
+use math
+use pending
+use shader
+use ui
+use window (Screen)
+
+# What it looks like. `picture` is a .jpg from `embed` that fills the window, or "". `ground` and `ink` are the colours, and
+# `tips` some lines to read, of which one is shown at a time. `draw` draws all of it instead and answers true.
+public type LoadingScreen: picture: text, ground: Vec3, ink: Vec3, tips: list of text, stars: truth, draw: function(Loading, Screen) -> truth
+
+# How far it has come. `share` goes from 0 to 1, `open` from 0 to 1 as the game comes into sight. `time` is how long it has
+# taken, in seconds, and `title` the name of the game.
+public type Loading: share: f32, open: f32, time: f32, title: text, screen: LoadingScreen, is_on: truth, is_quiet: truth, seen: number, most: number, last: number, still: number, still_for: f32, same_for: f32, ui: Ui, looks: list of Look, given: list of Given
+
+# Orion's own.
+public define orion_loading() -> LoadingScreen:
+    example orion_loading().stars
+    LoadingScreen{picture: "", ground: vec3(0.098, 0.098, 0.098), ink: vec3(0.97, 0.97, 0.97), tips: [], stars: true, draw: (_l: Loading, _s: Screen) -> truth: false}
+
+public define new_loading(title: text, screen: LoadingScreen) -> Loading:
+    example new_loading("Glade", orion_loading()).is_on
+    Loading{share: 0, open: 0, time: 0, title: title, screen: screen, is_on: true, is_quiet: false, seen: 0, most: 0, last: 0, still: 0, still_for: 0, same_for: 0, ui: new_ui(theme: loading_theme(screen)), looks: [], given: []}
+
+define loading_theme(screen: LoadingScreen) -> Theme:
+    ink = screen.ink
+    clear = vec4(0, 0, 0, 0)
+    Theme{..tool_theme(), panel: clear, panel_low: clear, edge: clear, ink: vec4(ink.x, ink.y, ink.z, 1), faint: vec4(ink.x, ink.y, ink.z, 0.62), shadow: 0, arrival: Arrival.appears}
+
+# So many pictures, or seconds of a slow machine, after the last thing came: light and edges are gathered over some thirty.
+settled_after = 40
+settled_seconds = 2.5
+# What never comes does not keep anybody out: so long with nothing new, or so long in all, in seconds.
+stuck_after = 20
+longest = 90
+opens_in = 0.35
+
+# For a game that goes to another place in itself: the screen comes back if there is anything to wait for there.
+# no example: is heard by `loading_turn` - proven by test_another_place_is_waited_for
+public define load_again(): slot_set("loading:again", true)
+
+# Once a picture, before anything of it is made: takes what was told of the picture before. The answer is whether the game
+# stands still.
+public define loading_turn(edit l: Loading, given_step: f32) -> truth:
+    # no example: changes what it is given - proven by test_it_waits_until_all_is_there
+    left = pending_now()
+    pending_from()
+    if slot_get("loading:again", false):
+        slot_set("loading:again", false)
+        l = Loading{..l, share: 0, open: 0, time: 0, is_on: true, is_quiet: left is 0, seen: 0, most: left, last: left, still: 0, still_for: 0, same_for: 0}
+        return true
+    if not l.is_on: return false
+    if l.open > 0:
+        l.open = l.open + min(given_step, 0.1) / opens_in
+        if l.open >= 1:
+            l.open = 1
+            l.is_on = false
+        return false
+    # The first one is as long as all that was made before it.
+    step = min(given_step, 0.25)
+    l.seen += 1
+    l.time += step
+    # In a page some of the stars were lit while the program was fetched.
+    if l.seen is 1 and in_page(): l.share = 0.7
+    if left > 0:
+        l.is_quiet = false
+        l.still = 0
+        l.still_for = 0
+    else:
+        l.still += 1
+        l.still_for += step
+        # In another place all was there.
+        if l.is_quiet and l.still >= 2:
+            l.is_on = false
+            return false
+    l.same_for = if left is l.last then l.same_for + step else 0
+    l.last = left
+    l.most = max(l.most, left)
+    # More may be asked for when something has come, but it never goes backwards.
+    come = if l.most is 0 then min(1, l.still / settled_after) else 1 - left / l.most * 0.85
+    goal = if left > 0 then min(come, 0.9) else max(0.9, come)
+    l.share = max(l.share, l.share + (goal - l.share) * min(1, step * 5))
+    is_settled = l.still >= settled_after or (l.still_for >= settled_seconds and l.still >= 24)
+    is_stuck = left > 0 and (l.same_for > stuck_after or l.time > longest)
+    if is_stuck: log_warn("the game begins though {left} things have not come")
+    if is_settled or is_stuck:
+        l.share = 1
+        l.open = 0.01
+        return false
+    true
+
+# Whether the game is not in sight yet.
+public define is_loading(l: Loading) -> truth:
+    example is_loading(new_loading("", orion_loading()))
+    l.is_on and l.open <= 0
+
+# Whether anything of the screen lies over the game.
+public define covers(l: Loading) -> truth:
+    example covers(new_loading("", orion_loading()))
+    l.is_on and not l.is_quiet
+
+# ----- What is seen -----
+
+# `kind` is 0 for the ground, 1 for a line and 2 for a star. `from` and `to` are places in the window's pixels, and `lit` how much it shines.
+type StarMark: kind: f32, from: Vec2, to: Vec2, half: f32, lit: f32
+type StarPage: wide: f32, tall: f32, much: f32, picture_wide: f32, picture_tall: f32, ground: Vec3, ink: Vec3
+type StarPixel: at: Vec4, spot: Vec2, long: f32, half: f32, lit: f32, kind: f32
+
+# Orion as it stands in the sky, in degrees from its middle, and how bright: Betelgeuse, Bellatrix, Meissa, the belt from the
+# left, Saiph, Rigel and the sword. runtime/orion_screen.js has the same, for the time before the program is there.
+sky_stars = [vec3(-4.79, -8.41, 1), vec3(2.72, -7.35, 0.75), vec3(0.22, -10.93, 0.45), vec3(-1.19, 0.94, 0.7), vec3(-0.06, 0.2, 0.75), vec3(1, -0.7, 0.65), vec3(-2.94, 8.67, 0.65), vec3(5.37, 7.2, 1), vec3(0.15, 4.91, 0.4)]
+# In the order they are lit, from Rigel and round.
+sky_lines = [[7, 5], [5, 4], [4, 3], [3, 6], [6, 7], [4, 8], [3, 0], [5, 1], [0, 1], [0, 2], [2, 1]]
+
+define star_corner(corner: number, item: number, marks: list of StarMark, page: StarPage) -> StarPixel:
+    m = marks[item]
+    c = square_corner(corner)
+    if m.kind < 0.5: return StarPixel{at: vec4(c.x, c.y, 0, 1), spot: vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5), long: 0, half: 0, lit: 1, kind: 0}
+    dx = m.to.x - m.from.x
+    dy = m.to.y - m.from.y
+    long = sqrt(dx * dx + dy * dy)
+    # Room round it for what shines.
+    wide = m.half * (if m.kind > 1.5 then 7.0 else 1.0) + 1.5
+    # A star has no way of its own.
+    ax = if long > 0.01 then dx / long else 1.0
+    ay = if long > 0.01 then dy / long else 0.0
+    along = (c.x * 0.5 + 0.5) * (long + 2 * wide) - wide
+    beside = c.y * wide
+    x = m.from.x + ax * along - ay * beside
+    y = m.from.y + ay * along + ax * beside
+    StarPixel{at: vec4(x / page.wide * 2 - 1, 1 - y / page.tall * 2, 0, 1), spot: vec2(along, beside), long: long, half: m.half, lit: m.lit, kind: m.kind}
+
+define star_pixel(p: StarPixel, page: StarPage, picture: Picture) -> Vec4:
+    if p.kind < 0.5:
+        if page.picture_wide < 2: return vec4(page.ground.x, page.ground.y, page.ground.z, page.much)
+        # It fills the window and keeps its form.
+        grown = max(page.wide / page.picture_wide, page.tall / page.picture_tall)
+        u = 0.5 + (p.spot.x - 0.5) * page.wide / (page.picture_wide * grown)
+        v = 0.5 + (p.spot.y - 0.5) * page.tall / (page.picture_tall * grown)
+        c = colour_at(picture, u, v)
+        # Darker at the foot, where the words are.
+        dark = 1 - 0.55 * clamp((p.spot.y - 0.55) / 0.45, 0, 1)
+        return vec4(c.x * dark, c.y * dark, c.z * dark, page.much)
+    past = max(max(0 - p.spot.x, p.spot.x - p.long), 0)
+    off = sqrt(past * past + p.spot.y * p.spot.y)
+    edge = clamp(p.half + 0.5 - off, 0, 1)
+    glow = if p.kind > 1.5 then exp(0 - off / (p.half * 1.7)) * 0.42 else 0.0
+    vec4(page.ink.x, page.ink.y, page.ink.z, clamp(max(edge, glow) * p.lit, 0, 1) * page.much)
+
+define star_marks(l: Loading, s: Screen) -> list of StarMark:
+    zero = vec2(0, 0)
+    edit out = [StarMark{kind: 0, from: zero, to: zero, half: 0, lit: 1}]
+    if not l.screen.stars: return out
+    unit = max(s.scale, 0.1)
+    # With a picture they stand small in a corner.
+    has_picture = l.screen.picture is not ""
+    size = if has_picture then 3.2 * unit else min(s.width, s.height) * 0.02
+    mx: f32 = if has_picture then s.width - 44 * unit else s.width * 0.5
+    my: f32 = if has_picture then s.height - 56 * unit else s.height * 0.42
+    place = (i: number) -> Vec2: vec2(mx + sky_stars[i].x * size, my + sky_stars[i].y * size)
+    done = l.share * length(sky_lines)
+    edit reached: table of truth = {}
+    loop i, ends in sky_lines:
+        a = ends[0]
+        b = ends[1]
+        come = clamp(done - i, 0, 1)
+        from = place(a)
+        to = place(b)
+        way = vec2(to.x - from.x, to.y - from.y)
+        far = max(sqrt(way.x * way.x + way.y * way.y), 0.001)
+        # A line stops short of the stars it goes between.
+        room = min(size * 0.75, far * 0.25)
+        p = vec2(from.x + way.x / far * room, from.y + way.y / far * room)
+        q = vec2(to.x - way.x / far * room, to.y - way.y / far * room)
+        out = append(out, StarMark{kind: 1, from: p, to: q, half: 0.5 * unit, lit: 0.1})
+        if come > 0: out = append(out, StarMark{kind: 1, from: p, to: vec2(p.x + (q.x - p.x) * come, p.y + (q.y - p.y) * come), half: 0.5 * unit, lit: 0.55})
+        if come > 0: reached["{a}"] = true
+        if come >= 1: reached["{b}"] = true
+    loop i, star in sky_stars:
+        lit = if has(reached, "{i}") then 0.86 + 0.14 * sin(l.time * 2.1 + i * 1.9) else 0.32 + 0.08 * sin(l.time * 1.6 + i * 2.3)
+        at = place(i)
+        out = append(out, StarMark{kind: 2, from: at, to: at, half: max(size * (0.13 + 0.1 * star.z), unit), lit: lit})
+    out
+
+define loading_words(l: Loading, s: Screen) -> Part<number>:
+    ink = l.screen.ink
+    much = 1 - l.open
+    in_ink = (part: Part<number>, a: f32) -> Part<number>: tinted(centred(part), vec4(ink.x, ink.y, ink.z, a * much))
+    edit rows: list of Part<number> = []
+    if l.title is not "": rows = append(rows, in_ink(sized(words(l.title), 17), 0.92))
+    if length(l.screen.tips) > 0: rows = append(rows, in_ink(sized(words(l.screen.tips[to_whole(l.time / 6) % length(l.screen.tips)]), 13), 0.6))
+    wide = min(420, s.width / max(s.scale, 0.1) - 40)
+    below = s.height * (if l.screen.picture is "" then 0.14 else 0.05) / max(s.scale, 0.1)
+    screen([pinned(Edge.bottom, column(rows, wide: wide), margin: below)])
+
+# The screen over all that is drawn. Call it last in a picture, while `covers` says so.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_loading(edit l: Loading, s: Screen):
+    own_draw: function(Loading, Screen) -> truth = l.screen.draw
+    if own_draw(l, s): return
+    if length(l.looks) is 0:
+        l.looks = [look(shader_of(star_corner), shader_of(star_pixel), onto: Onto.usual)]
+        l.given = [picture(1, 1, [4278190080])]
+        if l.screen.picture is not "":
+            choose read_jpg(l.screen.picture):
+                ok(it) then:
+                    l.given = [picture(it.width, it.height, it.pixels)]
+                error(why) then log_warn("the picture of the loading screen cannot be read: {why}")
+    marks = star_marks(l, s)
+    under = l.given[0]
+    draw(l.looks[0], 6, length(marks), [data(marks), one(StarPage{wide: s.width, tall: s.height, much: 1 - l.open, picture_wide: under.width, picture_tall: under.height, ground: l.screen.ground, ink: l.screen.ink}), under])
+    _ = ask(edit l.ui, Screen{..s, events: [], down: []}, loading_words(l, s))
+    draw_ui(edit l.ui, s)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_it_waits_until_all_is_there():
+    pending_from()
+    edit l = new_loading("Glade", orion_loading())
+    edit was: f32 = 0
+    loop i in 0 until 40:
+        note_pending(40 - i)
+        require loading_turn(edit l, 1 / 60) and l.share >= was and l.share < 1
+        was = l.share
+    # The last has come, and the light is gathered yet.
+    edit pictures = 0
+    loop:
+        if not loading_turn(edit l, 1 / 60): break
+        pictures += 1
+    require pictures is settled_after - 1 and l.share is 1 and covers(l) and not is_loading(l)
+    # The game goes on under what is left of it, and new things do not bring it back.
+    loop _i in 0 until 40:
+        note_pending()
+        require not loading_turn(edit l, 1 / 60)
+    require not covers(l)
+    pending_from()
+
+define test_what_never_comes_keeps_nobody_out():
+    pending_from()
+    edit l = new_loading("", orion_loading())
+    edit seconds: f32 = 0
+    loop:
+        note_pending()
+        if not loading_turn(edit l, 0.25): break
+        seconds += 0.25
+        require seconds < 30
+    require seconds >= stuck_after
+    pending_from()
+
+define test_another_place_is_waited_for():
+    pending_from()
+    edit l = Loading{..new_loading("", orion_loading()), is_on: false}
+    # All is there already: nothing is seen of it.
+    load_again()
+    loop _i in 0 until 5:
+        _ = loading_turn(edit l, 1 / 60)
+        require not covers(l)
+    require not l.is_on
+    load_again()
+    require loading_turn(edit l, 1 / 60) and not covers(l)
+    note_pending()
+    require loading_turn(edit l, 1 / 60) and covers(l)
+    pending_from()
+
+define test_the_stars_are_lit_as_it_comes():
+    s = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    l = new_loading("", orion_loading())
+    lit = (share: f32) -> number: length(star_marks(Loading{..l, share: share}, s))
+    require lit(0) is 1 + length(sky_lines) + length(sky_stars)
+    require lit(0.5) > lit(0) and lit(1) is lit(0) + length(sky_lines)

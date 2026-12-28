@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A game comes into sight when it is ready** - every game on `engine` has a loading screen, the stars of Orion that are lit as
+  things come, and nothing pops in afterwards. `loading:` in `start_game` gives it a picture, lines to read or a drawing of its
+  own (orb `loading`), and `note_pending` in `pending` is how anything says that it is not there yet. In a page the stars are
+  there while the program is fetched, for every program with a window.
 - **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
   picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
   while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
