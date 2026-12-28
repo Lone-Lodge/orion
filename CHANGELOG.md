@@ -12,6 +12,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **No saved game is written over because it did not open** - the first `save_game` sets the old one aside, as
   `Island/evening (not opened 1)`. `start_game(.., changes: [..])` says what a game kept by an older version does not know of,
   and a text that is opened as a game is refused instead of giving a new one.
+- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
+  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+  while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
+- **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
+  there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
+- **Photo mode has light, colours and a focus frame**, and every dial glides to where it is set.
 - **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
   maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
 - **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
