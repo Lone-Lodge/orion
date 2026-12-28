@@ -6,9 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
-  time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
-  over the program, which writes nothing itself. What is handed over never has it.
+- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
+  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+  while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
+- **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
+  there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
+- **Photo mode has light, colours and a focus frame**, and every dial glides to where it is set.
 - **A window may draw its own top** - `window_own_top` takes away the system's title row, and the window is still dragged,
   maximised, snapped and pulled at its edges. `top_button_at` and `window_does` are for the buttons. The launcher has one.
 - **`orbit launch`** - a launcher: your projects and the examples as large cards, to start on this computer or on a
@@ -37,6 +40,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
+- **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
+  time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
+  over the program, which writes nothing itself. What is handed over never has it.
 - **A misspelled name is told the nearest one** - "`playr` is not declared here; did you mean `player`?" - and a function
   handed on without a `use` is told which orb has it. Errors of two types, of what is left over on a line and of what
   cannot be written to say more plainly what to do.
