@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `miniature`, `flaws`, `aside` and `soon`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `samples`, `aside` and `soon`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -45,12 +45,13 @@ vista 200 vista: seen
 mini 100 mini: painted
 miniature 100 miniature: drawn
 inspect 100 inspect: drawn
-editor 100 editor: drawn"
+editor 100 editor: drawn
+overture 100 overture: painted"
 ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window aside soon refused"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
-        case "$word" in gpu|shader) echo card ;; tests/screen/*.or) word="${word##*/}"; word="${word%.or}" ;; esac
+        case "$word" in gpu|shader) echo card ;; samples) echo overture ;; tests/screen/*.or) word="${word##*/}"; word="${word%.or}" ;; esac
         for name in $ALL; do [ "$name" != "$word" ] || echo "$name"; done
     done | sort -u
     exit 0
@@ -117,6 +118,10 @@ else
     limit 60 "$work/kept" > "$work/kept.txt" 2>&1
     if grep -q "drawn 1" "$work/kept.txt" && grep -q "lent for an earlier picture" "$work/kept.txt" && ! grep -q "drawn 2" "$work/kept.txt"; then echo "  window, kept: ok   what is lent for one picture is not read in the next"
     else sed 's/^/  window, kept: FAIL /' "$work/kept.txt"; fail=1; fi
+    build own_top || exit 1
+    limit 60 "$work/own_top" > "$work/own_top.txt" 2>&1
+    judge "own top" "$work/own_top.txt" "top:"
+    case "$(uname -s)" in MINGW* | MSYS*) grep -q "its own, and maximised" "$work/own_top.txt" || { echo "  own top: FAIL Windows did not maximise it"; fail=1; };; esac
     # A card that is lost: the program begins anew.
     real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
     if [ "$(uname -s)" = Linux ] && [ -n "$real" ]; then

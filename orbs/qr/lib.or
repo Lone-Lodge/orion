@@ -1,0 +1,107 @@
+# qr - an address as a square that a phone's camera reads.
+#
+#   print_line(qr_lines(qr_of("https://192.168.1.20:4430/")))    in a terminal
+#   code = qr_of(address); code[y * qr_across + x]               to draw it oneself
+#
+# One size only, for at most 53 bytes: version 3 with the least mending (ISO 18004).
+
+public qr_across = 29
+
+data_bytes = 55
+mend_bytes = 15
+
+# Row by row, true where it is dark. Leave four squares of light around it.
+public define qr_of(says: text) -> list of truth:
+    example length(qr_of("orion")) is 841
+    require bytes_count(says) <= data_bytes - 2
+    size = qr_across
+    edit dark = loop _i in 0 until size * size: collect false
+    edit fixed = loop _i in 0 until size * size: collect false
+    # The three corners, with light around them and room for what tells the mask.
+    loop y in 0 until 9:
+        loop x in 0 until 9:
+            is_in = x < 7 and y < 7 and (x is 0 or x is 6 or y is 0 or y is 6 or (x >= 2 and x <= 4 and y >= 2 and y <= 4))
+            lay(edit dark, edit fixed, x, y, is_in)
+            if x < 8: lay(edit dark, edit fixed, size - 1 - x, y, is_in)
+            if y < 8: lay(edit dark, edit fixed, x, size - 1 - y, is_in)
+    loop i in 8 until size - 8:
+        lay(edit dark, edit fixed, i, 6, i % 2 is 0)
+        lay(edit dark, edit fixed, 6, i, i % 2 is 0)
+    loop y in 0 until 5:
+        loop x in 0 until 5: lay(edit dark, edit fixed, 20 + x, 20 + y, x is 0 or x is 4 or y is 0 or y is 4 or (x is 2 and y is 2))
+    told = "111011111000100"
+    loop i in 0 until 15:
+        is_one = part(told, i, i + 1) is "1"
+        if i < 8: lay(edit dark, edit fixed, if i < 6 then i else i + 1, 8, is_one)
+        else: lay(edit dark, edit fixed, 8, if i is 8 then 7 else 14 - i, is_one)
+        if i < 7: lay(edit dark, edit fixed, 8, size - 1 - i, is_one)
+        else: lay(edit dark, edit fixed, size - 15 + i, 8, is_one)
+    lay(edit dark, edit fixed, 8, size - 8, true)
+    # The bits go up and down in pairs of columns from the right, past the sixth.
+    bytes = all_bytes(says)
+    edit bit = 0
+    loop pair in 0 until 14:
+        right = if pair < 11 then size - 1 - pair * 2 else size - 2 - pair * 2
+        loop step in 0 until size:
+            y = if pair % 2 is 0 then size - 1 - step else step
+            loop x in [right, right - 1]:
+                if not fixed[y * size + x]:
+                    is_one = bit < length(bytes) * 8 and (bytes[bit // 8] >> 7 - bit % 8 & 1) is 1
+                    dark[y * size + x] = is_one is not ((x + y) % 2 is 0)
+                    bit += 1
+    dark
+
+define lay(edit dark: list of truth, edit fixed: list of truth, x: number, y: number, is_dark: truth):
+    dark[y * qr_across + x] = is_dark
+    fixed[y * qr_across + x] = true
+
+# What it says, filled out, and what mends it when some of it is not seen.
+define all_bytes(says: text) -> [number]:
+    body = bytes_of(says)
+    # Four bits that say "bytes", eight with how many, and so all else lies half a byte off.
+    halves = [4, length(body) >> 4, length(body) & 15] + (loop i in 0 until length(body) * 2: collect if i % 2 is 0 then body[i // 2] >> 4 else body[i // 2] & 15) + [0]
+    edit out = loop i in 0 until length(halves) // 2: collect halves[i * 2] * 16 + halves[i * 2 + 1]
+    edit is_first = true
+    loop:
+        if length(out) >= data_bytes: break
+        out = append(out, if is_first then 236 else 17)
+        is_first = not is_first
+    out + mending(out)
+
+define times_in_field(a: number, b: number) -> number:
+    edit out = 0
+    edit x = a
+    loop i in 0 until 8:
+        if (b >> i & 1) is 1: out = out ^ x
+        x = if x >= 128 then x << 1 ^ 285 else x << 1
+    out
+
+# What is left of the bytes by Reed and Solomon's polynomial.
+define mending(bytes: [number]) -> [number]:
+    edit by = [1]
+    edit root = 1
+    loop _i in 0 until mend_bytes:
+        longer = append(by, 0)
+        by = loop k in 0 until length(longer): collect longer[k] ^ (if k > 0 then times_in_field(by[k - 1], root) else 0)
+        root = times_in_field(root, 2)
+    edit rest = bytes + (loop _i in 0 until mend_bytes: collect 0)
+    loop i in 0 until length(bytes):
+        lead = rest[i]
+        loop k in 0 until length(by): rest[i + k] = rest[i + k] ^ times_in_field(by[k], lead)
+    part(rest, length(bytes), length(rest))
+
+# For a terminal, two rows in each line, light on dark.
+public define qr_lines(code: list of truth) -> text:
+    example length(split(qr_lines(qr_of("orion")), "\n")) is 17
+    edit out: list of text = []
+    loop row in 0 until 17:
+        out = append(out, join(loop column in 0 until qr_across + 4: collect half_of(code, column - 2, row * 2 - 2), ""))
+    join(out, "\n")
+
+define half_of(code: list of truth, x: number, y: number) -> text:
+    above = is_light(code, x, y)
+    below = is_light(code, x, y + 1)
+    if above and below then "█" else if above then "▀" else if below then "▄" else " "
+
+define is_light(code: list of truth, x: number, y: number) -> truth:
+    if x < 0 or y < 0 or x >= qr_across or y >= qr_across then true else not code[y * qr_across + x]
