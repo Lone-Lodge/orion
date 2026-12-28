@@ -63,6 +63,10 @@ told() {
 run_gate() {
     local t=$SECONDS word=ok
     rm -f "$HOME_OF/ran/$1" "$HOME_OF/ran/$1.marks"
+    # A page tells of nothing, so the pictures are drawn in a window only.
+    [ "$1" != screen_test ] || printf '#!/bin/sh\nexit 1\n' > "$HOME_OF/bin/node"
+    [ "$1" = screen_test ] || rm -f "$HOME_OF/bin/node"
+    [ ! -f "$HOME_OF/bin/node" ] || chmod +x "$HOME_OF/bin/node"
     (cd "$TREE" && unset CLANG && PATH="$HOME_OF/bin:$PATH" ORION_COVERS="$HOME_OF/ran/$1" timeout 900 bash "tools/$1.sh") > "$HOME_OF/log/$1.log" 2>&1 || word=RED
     rm -f "$HOME_OF/ran/$1.marks"
     echo "$word" > "$HOME_OF/log/$1.word"
