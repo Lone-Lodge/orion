@@ -10,7 +10,8 @@ use town
 ground = (_p: Vec3) -> f32: 0
 stands = (lines: list of Line) -> list of Line: town_stands(lines, ground)
 along = (lines: list of Line, id: number) -> list of number: town_riders(stands(lines), id, ground)
-build_with(Masonry{..plain_masonry(town_pens(), town_rules), ground: ground, stands: stands, along: along, puts: town_puts, parts: town_parts, looks: town_looks})
+handles = (lines: list of Line, id: number) -> list of Handle: town_handles(lines, id, ground)
+build_with(Masonry{..plain_masonry(town_pens(), town_rules), ground: ground, stands: stands, along: along, handles: handles, puts: town_puts, parts: town_parts, looks: town_looks})
 start_game(my_game())
 ```
 
@@ -23,7 +24,8 @@ thing wall:
 ```
 
 `points` are from the place of the thing, so it is moved, turned, copied and taken away as any other. What is not said is
-as the pen of its kind has it. `style` is how its parts look, `{"roof": "slate"}`, and `fittings` what is put on it by hand.
+as the pen of its kind has it. `style` is how its parts look, `{"roof": "slate"}`, `shape` how far its handles
+are pulled, `{"jut": 0.6}`, and `fittings` what is put on it by hand.
 The same words give the same stones on every machine.
 
 **In the editor**: take a pen, and draw in the picture. What is near answers while the hand pulls: a road through a wall

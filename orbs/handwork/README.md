@@ -11,7 +11,7 @@ pens = town_pens() + land_pens()
 edit h = new_hand(work_with([]), plain_around(pens, []))
 
 # In each step: `built` is what the lines have become, `sees` where a look meets the ground.
-a = Around{pens: pens, built: built, ground: ground, sees: sees, puts: town_puts, riders: riders, runs: runs}
+a = Around{pens: pens, built: built, ground: ground, sees: sees, puts: town_puts, riders: riders, handles: town_handles, runs: runs}
 left = hand_turn(edit h, screen, looker(eye.from, eye.at, eye.fov, screen.width, screen.height), a)
 _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rules)
 ```
@@ -20,6 +20,7 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
   of buttons is made from the list, and a new kit is in it as soon as its pens are.
 - **`h.craft.now.lines` is what to build**, also while the hand is still pulling. When the hand lets go it is one step
   for `undo(edit h.craft)`.
+- **What the rules have handles for can be pulled too**, as the ridge of a roof: `handles` in `Around` answers with those of a line.
 - **What was drawn last is chosen**, so that it can be pulled at once. Show the grips with `grips_of(h.craft.now, h.picked, a)`,
   or only those near the mouse, `h.craft.near`.
 - **What a hand meets is what was there before it came.** A hill does not lift the hand that lifts it, and what is rubbed

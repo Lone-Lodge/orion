@@ -17,21 +17,22 @@ roofs_over(edit land, built)
 
 # In each picture, where `seen` is the `Scenery` of `scenery`:
 weather = show_weather(edit seen, edit fx, sky, land, hits, view)
-draw_scene(edit render, view, country_in(seen, v) + [outside(seen, houses)] + lawn(seen, blades) + waters(v) + weather)
+draw_scene(edit render, view, country_in(seen, v) + [outside(seen, houses)] + lawn(seen, blades) + waters_in(seen, v) + weather)
 ```
 
 - **It lies on the country as it was painted.** `climate_style` keeps the colours of the biomes and lets grass go yellow, crowns
   turn each in their own time, and leaves, puddles, sand and snow lie on top.
 - **What lies there stays when a hill is raised.** `land_follows` works only through what is between the two places.
+- **Rivers and lakes freeze** from the shore and out, first clear, then white with cracks and snow. The sea, at 0, does not.
 - **A roof is all that is built higher over the ground than one can walk under.** No house has to say that it has one.
 
 | | |
 |---|---|
 | to count | `land_in` `land_follows` `roofs_over` |
-| to see | `climate_style` `country_in` |
+| to see | `climate_style` `country_in` `waters_in` |
 
 ## What it does not do
 
 - The ground is remembered only near the middle of the world, `across * step` metres wide. Outside of that it is as at the edge.
-- Rivers and lakes of the terrain do not freeze.
+- Nobody is told that the ice holds: ask `ice_over` and `ice_holds` in `seasons`.
 - Crowns stay on the trees in winter, brown and with snow on them.
