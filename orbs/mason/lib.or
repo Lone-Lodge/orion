@@ -21,6 +21,7 @@ use inspect (Sights, ground_met, signs_in_picture)
 use iter
 use log (log_warn)
 use math
+use miniature (Miniature, Miniatures, can_draw_miniatures, miniature, new_miniatures, pen_miniature)
 use render (Copies, Copy, Material, Model, copies, model)
 use rules (Built, Fitting, Line, Pen, PenWay, Rule, Site, corners_of, drawn, form_mesh, look_of, pen, pieces, rebuild)
 use scene
@@ -32,7 +33,8 @@ use window (Event, Screen)
 
 # The pens and what is made with them, most often from a kit. `stands` puts lines on one another, `puts` says what a thing for a kind of line is there,
 # `along` which lines go along when one is moved, `handles` what else of one can be pulled, as the ridge of a roof, and `parts` and `looks` what can be given another look.
-public type Masonry: pens: list of Pen, rules: function(Site) -> list of Rule, ground: function(Vec3) -> f32, stands: function(list of Line) -> list of Line, puts: function(text, text) -> maybe Fitting, along: function(list of Line, number) -> list of number, handles: function(list of Line, number) -> list of Handle, parts: function(text) -> list of text, looks: function(text) -> list of text
+# `shows` is what the picture of a pen is of, for one that the rules build nothing of, as a hill.
+public type Masonry: pens: list of Pen, rules: function(Site) -> list of Rule, ground: function(Vec3) -> f32, stands: function(list of Line) -> list of Line, puts: function(text, text) -> maybe Fitting, along: function(list of Line, number) -> list of number, handles: function(list of Line, number) -> list of Handle, parts: function(text) -> list of text, looks: function(text) -> list of text, shows: function(Pen) -> list of Miniature
 
 # On flat ground, where nothing stands on anything else: change what is another.
 # no example: holds functions - proven by test_a_wall_is_drawn_and_is_a_thing_of_the_scene
@@ -40,7 +42,8 @@ public define plain_masonry(pens: list of Pen, rules: function(Site) -> list of 
     Masonry{
         pens: pens, rules: rules, ground: (_p: Vec3) -> f32: 0, stands: (lines: list of Line) -> list of Line: lines,
         puts: (_on: text, kind: text) -> maybe Fitting: some(Fitting{kind: kind, at: vec3(0, 0, 0), wide: 0, sized: none}),
-        along: (_lines: list of Line, _id: number) -> list of number: [], handles: (_lines: list of Line, _id: number) -> list of Handle: [], parts: (_kind: text) -> list of text: [], looks: (_part: text) -> list of text: []
+        along: (_lines: list of Line, _id: number) -> list of number: [], handles: (_lines: list of Line, _id: number) -> list of Handle: [], parts: (_kind: text) -> list of text: [], looks: (_part: text) -> list of text: [],
+        shows: (_p: Pen) -> list of Miniature: []
     }
 
 # Say it once, before `start_game`. Then things may have a `line`, and the editor has the tool Build.
@@ -310,6 +313,7 @@ public define new_mason_drawn() -> MasonDrawn:
 # no example: needs a graphics card - proven by examples/showcase
 public define masonry_drawn(edit d: MasonDrawn):
     if not has_masonry(): return
+    draw_a_pen()
     stamp = mason_built()
     if stamp is d.stamp: return
     d.stamp = stamp
@@ -320,6 +324,33 @@ public define masonry_drawn(edit d: MasonDrawn):
     loop i, f in forms:
         some_of = pieces(built, f)
         if length(some_of) > 0: d.rows = append(d.rows, copies(d.forms[i], keep_data(loop p in some_of: collect Copy{at: p.at, turned: p.turned, size: p.size, paint: p.paint}), mason_stuff))
+
+# --- The pictures of the pens ---
+
+type PenPicture: name: text, picture: maybe Given
+type PenPictures: with: Miniatures, pens: list of PenPicture
+
+# One more pen gets its picture, if somebody has looked at the tool since the last time. A game without it on its desk makes none.
+define draw_a_pen():
+    if not slot_has("mason:asks") or slot_get("mason:asks", 0) is 0: return
+    slot_set("mason:asks", 0)
+    kit = plain_kit()
+    if not slot_has("mason:pictures"): slot_set("mason:pictures", PenPictures{with: new_miniatures(), pens: []})
+    edit all: PenPictures = slot_get("mason:pictures")
+    count = length(all.pens)
+    if count >= length(kit.pens) or not can_draw_miniatures(all.with): return
+    p = kit.pens[count]
+    shows = kit.shows
+    its_own: list of Miniature = shows(p)
+    of_it = if length(its_own) > 0 then its_own else pen_miniature(p, kit.pens, kit.rules, kit.stands, kit.puts)
+    all.pens = append(all.pens, PenPicture{name: p.name, picture: if length(of_it) > 0 then some(miniature(all.with, of_it)) else none})
+    slot_set("mason:pictures", all)
+
+define picture_of_pen(name: text) -> maybe Given:
+    if not slot_has("mason:pictures"): return none
+    all: PenPictures = slot_get("mason:pictures")
+    loop p in all.pens where p.name is name: return p.picture
+    none
 
 # --- For a game that has to know what stands there ---
 
@@ -414,7 +445,9 @@ define mason_shown(chosen: text, is_held: truth, wrong: text, wide: f32) -> list
     kit = masonry_now()
     h = mason_hand()
     now = mason_now()
+    slot_set("mason:asks", 1)
     across = max(2, to_whole(floor(wide / 84)))
+    in_row = max(3, to_whole(floor(wide / pen_wide)))
     edit groups: list of text = []
     loop p in kit.pens:
         if not has(groups, p.group): groups = append(groups, p.group)
@@ -423,7 +456,7 @@ define mason_shown(chosen: text, is_held: truth, wrong: text, wide: f32) -> list
     edit out: list of Part<MasonWish> = if is_held then [] else about
     loop group in groups:
         out = append(out, small(toned(words(group), quiet_tint)))
-        out = append(out, grid(across, loop i, p in kit.pens where p.group is group: collect name_card(p.name, take_pen(i), is_held and h.hand.pen is i), gap: 2))
+        out = append(out, grid(in_row, loop i, p in kit.pens where p.group is group: collect pen_card(p.name, floor(wide / in_row) - 10, take_pen(i), is_held and h.hand.pen is i), gap: 0))
     out = append(out, grid(across, [name_card("Pull", pull_only, is_held and h.hand.pen < 0)], gap: 2))
     pen_now = if h.hand.pen >= 0 and h.hand.pen < length(kit.pens) then some(kit.pens[h.hand.pen]) else none
     says = if not is_held then "Take one, and draw in the picture." else choose pen_now:
@@ -443,6 +476,17 @@ define about_chosen(kit: Masonry, now: MasonNow, id: number, part_seen: text, ac
         out = append(out, grid(across, loop name in its_parts: collect name_card(name, see_part(name), name is seen), gap: 2))
         out = append(out, grid(across, loop look in kit.looks(seen): collect name_card(look, take_look(look), look_of(l, seen, "") is look), gap: 2))
     out
+
+pen_wide = 66
+most_pen_side = 56
+
+# What it builds, over its name.
+define pen_card(says: text, wide: f32, does: MasonWish, on: truth) -> Part<MasonWish>:
+    side = min(wide, most_pen_side)
+    seen: Part<MasonWish> = choose picture_of_pen(says):
+        some(p) then image(p, side, side)
+        none then gap(side)
+    Part{..quiet(card([broad(row([space(), seen, space()], gap: 0), wide), broad(row([space(), small(words(says)), space()], gap: 0), wide)], does, on: on)), pad: 4, gap: 2}
 
 define name_card(says: text, does: MasonWish, on: truth) -> Part<MasonWish>: Part{..quiet(card([words(says)], does, on: on)), pad: 6}
 
