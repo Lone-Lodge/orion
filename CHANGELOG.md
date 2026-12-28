@@ -799,6 +799,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`"{x else 0}"` is refused** - what stood after `else` in a hole was passed over without a word. `"{}"`, `type Shape:
+  ring(r: f32)`, `sort(xs)`, `reverse(xs)` of a list and a name that two orbs export now say what to write instead.
+- **A value may stand inside a pattern** - `wolf(3) then`, `some(1 to 9) then` and `bear(_, "Bo") then`. Some of them were
+  refused, and `wolf(1 or 2) then` was taken for every wolf without a word; now it says to write `wolf(1) | wolf(2) then`.
+- **`if … return` and `else … return` may end a function** - it was refused as "its body gives no value", though no way out was
+  without one.
+- **`values` gives what the table holds** - texts, lists, fractions and records came out as numbers that meant nothing (`dict`).
+- **A table with `some(3)` in one place and `none` in another knows what it holds** - it could not be written out.
+- **A function of one's own is that function** - one kept in a name inside another function, or taken as a parameter, brought in
+  whatever orb had something by the same name, and then other names could be "exported by more than one orb".
+- **A model made before there is a window says so** - it was a program that fell without a word. Now it says to make it in
+  `start` of `show`, or after `card_start` (`gpu`).
 - **A function that came in is given what its type says** - `f(3)` where `f: function(text) -> text` is a parameter or a field
   went through, and the program read the number as a text and fell. Now it does not compile.
 - **A number that equals an address gives nothing back** - in a page the runtime's own memory lies among the program's values. A

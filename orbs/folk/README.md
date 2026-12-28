@@ -4,7 +4,7 @@ Whole people: a head of [`face`](../face) on a body of [`mannequin`](../mannequi
 
 ```orion
 # once
-body = mannes_on_card(embla_body())
+body = mannes_on_card(orion_body())
 head = folk_head(made_up(15), bob_cut)
 look = face_look()
 edit f = new_face(15)

@@ -8,7 +8,7 @@ the language already does, put where somebody looking for them will find them.
 keys(m)            # ["a", "b"]   map keys are text
 length(m)          # 2
 has_key(m, "a")    # 1
-values(m)          # [1, 2]       int-valued maps
+values(m)          # [1, 2]       whatever the table holds
 ```
 
 `has(m, k)` and `get_or(m, k, default)` are already built in and are not

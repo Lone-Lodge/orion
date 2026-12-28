@@ -573,9 +573,36 @@ define drv_holes(tokens: [table], from: number, upto: number) -> text:
                 i = i + 1
     text_of(out)
 
-# The orbs that the tokens `from`..<`upto` reach for, added to `found0`.
-define drv_auto_uses(toks: [table], from: number, upto: number, owner: text, found0: [text]) -> [text]:
+# The functions that what begins at `from` and ends before `upto` has names of its own for: `size = (p: Part) -> f32: ...`,
+# and a parameter `size: function(Part) -> f32`. Whatever an orb has by that name, it is not what is called there.
+define drv_own_functions(toks: [table], from: number, upto: number) -> [text]:
+    edit own: [text] = []
+    loop ti in from until upto - 2:
+        if get(toks[ti], "kind") is "ident":
+            after = get(toks[ti + 1], "value")
+            begins = get(toks[ti + 2], "value")
+            if after is ":" and begins is "function": own = append(own, get(toks[ti], "value"))
+            if after is "=" and begins is "(" and get(toks[ti + 2], "kind") is "symbol" and drv_is_lambda(toks, ti + 2, upto): own = append(own, get(toks[ti], "value"))
+    own
+
+# Does the `(` at `at` begin a function, and not only a sum?
+define drv_is_lambda(toks: [table], at: number, upto: number) -> truth:
+    edit depth = 0
+    loop ti in at until upto - 1:
+        if get(toks[ti], "kind") is "symbol":
+            word = get(toks[ti], "value")
+            if word is "(": depth += 1
+            if word is ")":
+                depth -= 1
+                if depth is 0:
+                    after = get(toks[ti + 1], "value")
+                    return after is ":" or after is "->"
+    false
+
+# The orbs that the tokens `from`..<`upto` reach for, added to `found0`. `own` is what `drv_own_functions` found there.
+define drv_auto_uses(toks: [table], from: number, upto: number, owner: text, found0: [text], own: [text]) -> [text]:
     edit found = part(found0, 0, length(found0))
+    has_own = length(own) > 0
     # Only a name in CALL position - an ident with a `(` right after it. A
     # bare ident is usually a local: `first = xs[0]` pulled in the `list` orb
     # for the word `first`, and one test dragged five orbs in that way. What
@@ -587,7 +614,8 @@ define drv_auto_uses(toks: [table], from: number, upto: number, owner: text, fou
         pv = get(prv, "value")
         # `d.act(2)` is the function that the field `act` holds, when this file has a field like that.
         is_held = pv is "." and slot_has("drvheld:{slot_get_number("drv:cnum")}:{owner}:{get(tok, "value")}")
-        is_call = not is_held and ti + 1 < upto and get(nxt, "kind") is "symbol" and get(nxt, "value") is "("
+        is_own = has_own and drv_list_has(own, get(tok, "value"))
+        is_call = not is_held and not is_own and ti + 1 < upto and get(nxt, "kind") is "symbol" and get(nxt, "value") is "("
         # A TYPE is never called, so it gets its own trigger: the ident sits
         # right after `:`, `->`, `of`, `[`, `maybe` or `result`, or alone in `<..>`.
         # Those are where a type name can stand and a local cannot. It reads the TYPE index, so a
@@ -680,8 +708,34 @@ define drv_note_choices(tokens: [table], from: number, upto: number, owner: text
 define drv_reaches(tokens: [table], from: number, upto: number, owner: text) -> [text]:
     drv_note_held(tokens, from, upto, owner)
     drv_note_choices(tokens, from, upto, owner)
+    # One function at a time where it has functions of its own, and all that lies between those together.
+    edit found: [text] = []
+    edit since = from
+    edit at = from
+    loop:
+        if at >= upto:
+            break
+        stop = drv_next_top(tokens, at, upto)
+        own = drv_own_functions(tokens, at, stop)
+        if length(own) > 0:
+            found = drv_reach_in(tokens, since, at, owner, found, [])
+            found = drv_reach_in(tokens, at, stop, owner, found, own)
+            since = stop
+        at = stop
+    drv_reach_in(tokens, since, upto, owner, found, [])
+
+define drv_reach_in(tokens: [table], from: number, upto: number, owner: text, found: [text], own: [text]) -> [text]:
+    if from >= upto:
+        return found
     holes = self_lex(drv_holes(tokens, from, upto))
-    drv_auto_uses(holes, 0, length(holes), owner, drv_auto_uses(tokens, from, upto, owner, []))
+    drv_auto_uses(holes, 0, length(holes), owner, drv_auto_uses(tokens, from, upto, owner, found, own), own)
+
+# Where the next thing begins that a file declares, after the one at `from`.
+define drv_next_top(tokens: [table], from: number, upto: number) -> number:
+    loop ti in from + 1 until upto:
+        if get(tokens[ti - 1], "kind") is "newline" and get(tokens[ti], "kind") is not "newline" and get_int(tokens[ti], "col") is 0:
+            return ti
+    upto
 
 # Queue what orb `owner` reaches for and nobody loaded. Loading the source is
 # only half of it - a name still has to be VISIBLE, and visibility comes from a
