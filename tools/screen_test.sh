@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `miniature`, `flaws`, `aside` and `soon`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `samples`, `aside` and `soon`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -45,12 +45,13 @@ vista 200 vista: seen
 mini 100 mini: painted
 miniature 100 miniature: drawn
 inspect 100 inspect: drawn
-editor 100 editor: drawn"
+editor 100 editor: drawn
+overture 100 overture: painted"
 ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window aside soon refused"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
-        case "$word" in gpu|shader) echo card ;; tests/screen/*.or) word="${word##*/}"; word="${word%.or}" ;; esac
+        case "$word" in gpu|shader) echo card ;; samples) echo overture ;; tests/screen/*.or) word="${word##*/}"; word="${word%.or}" ;; esac
         for name in $ALL; do [ "$name" != "$word" ] || echo "$name"; done
     done | sort -u
     exit 0
