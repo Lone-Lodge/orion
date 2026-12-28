@@ -1,0 +1,180 @@
+# photo - a photo mode for any game: the world stands still, and one goes about in it with an eye of one's own, chooses
+# what is sharp, how near it is, how the picture leans and the hour of the day.
+#
+#   a photo   Photo  new_photo  begin_photo  end_photo
+#   by hand   photo_turn  photo_eye
+#   the panel  photo_view  photo_did  PhotoWish  PhotoWords  photo_words
+#
+# `engine` has it in the menu of every game. In a program of one's own:
+#
+#   begin_photo(edit p, the game's eye)
+#   loop did in ask(edit ui, s, photo_view(p, photo_words())): photo_did(edit p, did)
+#   photo_turn(edit p, rest_of(ui, s))
+#
+# While it is on, all that `view` in `render` draws is seen through it. See README.md.
+
+use math
+use render (Eye, at_hour, day, eye_in_use, hour_seen, look_through, sharpen_at, view)
+use steer
+use ui
+use window
+
+# `spot` is what is sharp, 0 to 1 from the left and the top of the picture, and `hour` is the game's own, `said`, as long as
+# it is `none`. `dial` is which of the four a hand has now, and `pressed` where it went down.
+public type Photo: is_on: truth, from: Vec3, turned: f32, tilted: f32, lean: f32, fov: f32, blur: f32, spot: Vec2, hour: maybe f32, said: f32, dial: number, pressed: maybe Vec2, hands: Steering
+
+public type PhotoWish: take_photo, leave_photo, dial_chosen, dialled
+
+public type PhotoWords: take: text, done: text, dials: list of text, how: text
+
+public define photo_words() -> PhotoWords:
+    example length(photo_words().dials) is 4
+    PhotoWords{take: "Take it", done: "Done", dials: ["Zoom", "Blur", "Lean", "Hour"], how: "Press on what is to be sharp"}
+
+public define new_photo() -> Photo:
+    example new_photo().is_on is false
+    Photo{is_on: false, from: vec3(0, 0, 0), turned: 0, tilted: 0, lean: 0, fov: 0.8, blur: 0.4, spot: vec2(0.5, 0.5), hour: none, said: 12, dial: 0, pressed: none, hands: new_steering([action("rise", ["e"]), action("sink", ["q"])])}
+
+# Begins where the game's eye is.
+# no example: changes what every `view` is - proven by test_a_photo_begins_where_the_game_is
+public define begin_photo(edit p: Photo, eye: Eye):
+    way = norm(sub(eye.at, eye.from))
+    p = Photo{..new_photo(), is_on: true, from: eye.from, turned: atan2(way.x, 0 - way.z), tilted: atan2(way.y, magnitude(vec3(way.x, 0, way.z))), lean: eye.lean, fov: clamp(eye.fov, narrowest, widest), said: hour_seen()}
+    show_through(p)
+
+# The game sees with its own eye again.
+# no example: changes what every `view` is - proven by test_a_photo_begins_where_the_game_is
+public define end_photo(edit p: Photo):
+    p.is_on = false
+    look_through(none)
+    sharpen_at(none)
+    at_hour(none)
+
+define show_through(p: Photo):
+    look_through(some(photo_eye(p)))
+    sharpen_at(some(p.spot))
+    at_hour(p.hour)
+
+narrowest = 0.12
+widest = 1.5
+# Metres in a second, and when one hurries.
+walks = 4
+hurries = 20
+# A press that has gone farther than this, in points, is a pull.
+still_within = 8
+
+define ahead(p: Photo) -> Vec3: vec3(sin(p.turned) * cos(p.tilted), sin(p.tilted), 0 - cos(p.turned) * cos(p.tilted))
+
+public define photo_eye(p: Photo) -> Eye:
+    example photo_eye(new_photo()).at is vec3(0, 0, -10)
+    Eye{from: p.from, at: add(p.from, scale(ahead(p), 10)), fov: p.fov, lean: p.lean, sharp_at: 10, blur: p.blur, near: 0.1}
+
+# What was done outside of the panel, which is what `rest_of` in `ui` leaves. A pull turns the eye, keys or the left thumb
+# move it, the wheel or two fingers zoom, and a press says what is to be sharp.
+# no example: changes what every `view` is - proven by test_a_press_is_what_is_sharp
+public define photo_turn(edit p: Photo, s: Screen):
+    st = steered(edit p.hands, s)
+    # Through a long lens a small turn goes a long way.
+    slow = p.fov / 0.8
+    p.turned += st.look.x * slow
+    p.tilted = clamp(p.tilted + st.look.y * slow, -1.5, 1.5)
+    up = (if wants(st, "rise") then 1.0 else 0.0) - (if wants(st, "sink") then 1.0 else 0.0)
+    way = add(add(scale(ahead(p), st.go.y), scale(vec3(cos(p.turned), 0, sin(p.turned)), st.go.x)), vec3(0, up, 0))
+    p.from = add(p.from, scale(way, min(s.step, 0.1) * (if st.fast then hurries else walks)))
+    loop e in s.events:
+        if e.what is "wheel": p.fov = clamp(p.fov * (1 - clamp(e.y, -3, 3) * 0.06), narrowest, widest)
+        if e.what is "mouse_down" and e.key is "mouse_left": p.pressed = some(vec2(e.x, e.y))
+        if e.what is "mouse_up" and e.key is "mouse_left":
+            choose p.pressed:
+                some(from) then:
+                    if distance2(from, vec2(e.x, e.y)) < still_within * max(s.scale, 0.1) and s.width > 0 and s.height > 0: p.spot = vec2(from.x / s.width, from.y / s.height)
+                none then _ = 0
+            p.pressed = none
+    show_through(p)
+
+# --- The panel ---
+
+public define photo_view(p: Photo, says: PhotoWords) -> Part<PhotoWish>:
+    # no example: a view is not told apart from another - proven by test_a_dial_changes_what_it_says
+    low, high, now = dial_of(p)
+    hours = if p.dial is 3 then shows(slider(says.dials[3], now, dialled, low: low, high: high), clock(now)) else slider(says.dials[p.dial], now, dialled, low: low, high: high)
+    screen([
+        pinned(top, small(words(says.how))),
+        pinned(bottom, panel([tabs(says.dials, p.dial, dial_chosen), hours, side_by_side(120, [keyed(button(says.done, leave_photo), "escape", "east"), button(says.take, take_photo, main: true)])], wide: 360))
+    ])
+
+# From, to and what it is now.
+define dial_of(p: Photo) -> (f32, f32, f32):
+    if p.dial is 0: return (0, 1, log2(widest / p.fov) / log2(widest / narrowest))
+    if p.dial is 1: return (0, 1, p.blur)
+    if p.dial is 2: return (-0.6, 0.6, p.lean)
+    choose p.hour:
+        some(h) then (0, 24, h)
+        none then (0, 24, p.said)
+
+define clock(hour: f32) -> text:
+    minutes = to_whole(hour * 60) % 1440
+    "{minutes // 600}{minutes // 60 % 10}:{minutes % 60 // 10}{minutes % 60 % 10}"
+
+# What was done with the panel. `take_photo` is for the program: it draws a picture without the panel and keeps it.
+# no example: needs what `ask` answers - proven by test_a_dial_changes_what_it_says
+public define photo_did(edit p: Photo, did: Did<PhotoWish>):
+    choose did.what:
+        take_photo then _ = 0
+        leave_photo then end_photo(edit p)
+        dial_chosen then:
+            p.dial = did.pick
+        dialled then turn_dial(edit p, did.value)
+    if p.is_on: show_through(p)
+
+define turn_dial(edit p: Photo, to: f32):
+    if p.dial is 0: p.fov = clamp(widest * pow(narrowest / widest, to), narrowest, widest)
+    if p.dial is 1: p.blur = to
+    if p.dial is 2: p.lean = to
+    if p.dial is 3: p.hour = some(to)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define pressed_at(x: f32, y: f32, then_x: f32) -> list of Screen:
+    s = Screen{width: 200, height: 100, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: x, mouse_y: y}
+    [Screen{..s, events: [Event{what: "mouse_down", key: "mouse_left", x: x, y: y}], down: ["mouse_left"]}, Screen{..s, mouse_x: then_x, down: ["mouse_left"]}, Screen{..s, mouse_x: then_x, events: [Event{what: "mouse_up", key: "mouse_left", x: then_x, y: y}]}]
+
+define test_a_photo_begins_where_the_game_is():
+    edit p = new_photo()
+    begin_photo(edit p, Eye{from: vec3(1, 2, 3), at: vec3(4, 3, -3), fov: 0.9, lean: 0, sharp_at: 0, blur: 0, near: 0.1})
+    seen = photo_eye(p)
+    require p.is_on and seen.from is vec3(1, 2, 3) and distance(norm(sub(seen.at, seen.from)), norm(vec3(3, 1, -6))) < 0.001
+    require eye_in_use(photo_eye(new_photo())).from is vec3(1, 2, 3)
+    end_photo(edit p)
+    require not p.is_on and eye_in_use(photo_eye(new_photo())).from is vec3(0, 0, 0)
+
+define test_the_dial_begins_at_the_hour_of_the_game():
+    here = Eye{from: vec3(1, 2, 3), at: vec3(4, 3, -3), fov: 0.9, lean: 0, sharp_at: 0, blur: 0, near: 0.1}
+    slot_set("render:eye", here)
+    loop s in pressed_at(50, 80, 52): _ = view(s, here, day(17))
+    edit p = new_photo()
+    begin_photo(edit p, here)
+    p.dial = 3
+    _low, _high, now = dial_of(p)
+    require abs(now - 17) < 0.01 and p.hour is none
+    end_photo(edit p)
+
+define test_a_press_is_what_is_sharp():
+    edit p = new_photo()
+    loop s in pressed_at(50, 80, 52): photo_turn(edit p, s)
+    require p.spot is vec2(0.25, 0.8)
+    was = p.turned
+    # A pull turns, and what is sharp stays.
+    loop s in pressed_at(150, 20, 90): photo_turn(edit p, s)
+    require p.spot is vec2(0.25, 0.8) and p.turned is not was
+    end_photo(edit p)
+
+define test_a_dial_changes_what_it_says():
+    edit p = new_photo()
+    loop i in 0 until 4:
+        p.dial = i
+        turn_dial(edit p, 0.25)
+        _low, _high, now = dial_of(p)
+        require abs(now - 0.25) < 0.001
+    require clock(6.5) is "06:30" and clock(23.99) is "23:59" and clock(24) is "00:00"
+    require length(words_in(photo_view(p, photo_words()))) > 3
