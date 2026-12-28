@@ -11,6 +11,7 @@ static HWND window;
 static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
+#define HAS_OWN_TOP
 #include "screen_events.h"
 #include "pads.h"
 
@@ -130,11 +131,93 @@ static int finger(UINT message, UINT32 id, int x, int y) {
     return 1;
 }
 
+/* ---- The window's own top ----
+ * Windows keeps the frame, and with it the shadow, the round corners, the edges to pull at and the
+ * places a window snaps to. Only the title row is given to the game, and Windows is told what is
+ * where in it. */
+static int edge, top_pressed;
+static int own_top(HWND w) { return top_high > 0 && (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) == WS_CAPTION; }
+
+i64 wnd_own_top(i64 high) {
+    int was = top_high > 0;
+    top_high = (int)high;
+    top_count = 0;
+    if (window && was != (high > 0)) SetWindowPos(window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    return 1;
+}
+
+i64 wnd_is_maximised(void) { return window && IsZoomed(window); }
+
+i64 wnd_does(i64 what) {
+    if (!window) return 0;
+    if (what == DOES_CLOSE) PostMessageW(window, WM_CLOSE, 0, 0);
+    else PostMessageW(window, WM_SYSCOMMAND, what == DOES_MINIMISE ? SC_MINIMIZE : IsZoomed(window) ? SC_RESTORE : SC_MAXIMIZE, 0);
+    return 0;
+}
+
+/* The room inside takes in the title row. A maximised window lies its edge outside the screen. */
+static LRESULT frame_size(HWND w, WPARAM wp, LPARAM l) {
+    RECT *r = &((NCCALCSIZE_PARAMS *)l)->rgrc[0], all = *r;
+    LRESULT answer = DefWindowProcW(w, WM_NCCALCSIZE, wp, l);
+    edge = r->left - all.left;
+    r->top = all.top + (IsZoomed(w) ? edge : 0);
+    return answer;
+}
+
+static LRESULT frame_at(HWND w, WPARAM wp, LPARAM l) {
+    LRESULT is = DefWindowProcW(w, WM_NCHITTEST, wp, l);
+    if (is != HTCLIENT) return is;
+    POINT at = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    ScreenToClient(w, &at);
+    if (at.y < edge && !IsZoomed(w)) return at.x < edge ? HTTOPLEFT : at.x >= width - edge ? HTTOPRIGHT : HTTOP;
+    int top = top_at(at.x, at.y);
+    /* By this name Windows knows where to show the places to snap to. */
+    return top == TOP_MAXIMISES ? HTMAXBUTTON : top == TOP_DRAGS ? HTCAPTION : HTCLIENT;
+}
+
+/* The mouse over what Windows takes for its own is told as any other. 1 when that is all. */
+static int over_frame(HWND w, UINT message, WPARAM hit, LPARAM l) {
+    POINT at = {GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    if (message == WM_NCMOUSELEAVE) {
+        GetCursorPos(&at);
+        if (WindowFromPoint(at) == w) return 0;
+        event_add(EV_MOUSE_MOVE, 0, -1, -1);
+        if (top_pressed) event_add(EV_MOUSE_UP, 1, -1, -1);
+        top_pressed = 0;
+        return 0;
+    }
+    ScreenToClient(w, &at);
+    if (!kept_now) event_add(EV_MOUSE_MOVE, 0, at.x, at.y);
+    if (message == WM_NCMOUSEMOVE) {
+        TRACKMOUSEEVENT leave = {.cbSize = sizeof leave, .dwFlags = TME_LEAVE | TME_NONCLIENT, .hwndTrack = w};
+        TrackMouseEvent(&leave);
+    }
+    if (message == WM_NCLBUTTONUP && top_pressed) {
+        top_pressed = 0;
+        event_add(EV_MOUSE_UP, 1, at.x, at.y);
+    }
+    if (hit != HTMAXBUTTON) return 0;
+    if (message == WM_NCLBUTTONDOWN || message == WM_NCLBUTTONDBLCLK) {
+        top_pressed = 1;
+        event_add(EV_MOUSE_DOWN, 1, at.x, at.y);
+    }
+    return 1;
+}
+
 static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
     static int buttons;
     static unsigned high;
     switch (message) {
+    case WM_NCCALCSIZE:
+        if (wp && own_top(w)) return frame_size(w, wp, l);
+        break;
+    case WM_NCHITTEST:
+        if (own_top(w)) return frame_at(w, wp, l);
+        break;
+    case WM_NCMOUSEMOVE: case WM_NCMOUSELEAVE: case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK: case WM_NCLBUTTONUP:
+        if (own_top(w) && over_frame(w, message, wp, l)) return 0;
+        break;
     case WM_CLOSE:
         event_add(EV_CLOSE, 0, 0, 0);
         still_open = 0;
@@ -244,7 +327,8 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     /* The size asked for is that of the inside. */
     RECT inside = {0, 0, (LONG)((double)wide * scale), (LONG)((double)high * scale)}, outside = inside;
     AdjustWindowRect(&outside, WS_OVERLAPPEDWINDOW, FALSE);
-    SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER);
+    if (top_high > 0) outside.top = 0;
+    SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
     window_place old;
     if (follow_takes_over(&old)) SetWindowPos(window, NULL, old.x, old.y, old.wide, old.high, SWP_NOZORDER | SWP_NOACTIVATE);
     else ShowWindow(window, SW_SHOW);

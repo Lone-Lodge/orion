@@ -37,6 +37,20 @@ A, C or X come as `command`, with `key` "all", "copy" or "cut".
 **The whole screen**: `window_fills_screen(true)` takes it, without a frame, and `false` goes back.
 In a page it happens when somebody presses the next time, for a browser allows it only then.
 
+**A top of its own**: a program can draw the window's top row in place of the system's.
+
+```orion
+if window_own_top(76):                       # before the window opens, and for every picture
+    top_button_at(x, 0, 46, 32)              # what is pressed there; the rest drags the window
+    top_button_at(x + 46, 0, 46, 32, maximises: true)
+...
+window_does("maximise")                      # "minimise" "maximise" "close"
+```
+
+It is dragged, maximised by two quick presses, snapped and pulled at its edges as any window, and Windows
+shows its places to snap to beside the button that `maximises`. On Windows and Linux. Elsewhere it answers
+false and the frame stays. `window_is_maximised()` says which picture the button should have.
+
 **A telephone's keyboard** comes up when a finger touches a place that was named with
 `text_field_at(x, y, width, height)` for this picture, and what is written comes as `text`.
 `text_is_written(false)` takes it away. The orb `ui` does both for its fields.
