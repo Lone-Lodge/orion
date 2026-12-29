@@ -61,7 +61,7 @@ gives one with only a step.
   before the game. Its settings have the loudness of each group of sounds that `game.config` names, how much detail, the whole screen, how large
   words are and how fast it goes, and beside them all that the game and its orbs bring, see "What the one who plays may
   choose" in [docs/ENGINE.md](../../docs/ENGINE.md). A game that calls `start_game` itself gives them as `brings: (g) -> list of Setting` and
-  `settles: (g, name, written) -> game`. `others` in `MenuWords` has their words in another language.
+  `settles: some((g, name, written) -> game)`. `others` in `MenuWords` has their words in another language.
 - **Ways to begin** are given to `start_game`, and "New" is then a list of them, where the one pointed at is seen behind the
   list. With `keeps`, a new game does not write over the old one: "Open" has them all.
 
