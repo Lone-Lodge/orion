@@ -14,7 +14,8 @@ choose acting.pose:
     none then ...
 ```
 
-The Orion figure has `idle`, `walk`, `run`, `jump`, `fall`, `land`, `crouch`, `dash`, `interact`, `hit` and `celebrate`.
+The Orion figure has `idle`, `walk`, `run`, `jump`, `fall`, `land`, `crouch`, `dash`, `interact`, `hit` and `celebrate`, and for a runner that
+can more `flip`, `kick`, `wall`, `dart`, `slide`, `duck`, `sneak`, `hang`, `climb` and `roll`. `flip` and `roll` are only drawn together: turn them round with `lean`.
 
 ## A figure of one's own
 
