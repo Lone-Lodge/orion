@@ -190,10 +190,11 @@ stays() { # "what was done" "a text that is in the program now"
         echo "$at $_i" > asks/alive
         case "$(cat "asks/said.$at" 2>/dev/null)" in
             (ok*end) grep -qF "$2" "out$at.ll" || wrong "$1: the program is the old one"; return ;;
-            (no*end) again=yes; return ;;
+            (no*end) wrong "$1: it wants the whole compiled anew"; return ;;
             (wrong*end) case "$(cat "asks/said.$at")" in *"$2"*) ;; *) wrong "$1: $(cat "asks/said.$at")" ;; esac; return ;;
         esac
-        kill -0 "$stayed" 2>/dev/null || { wrong "$1: it ended"; cat log.txt; return; }
+        # It may have answered and ended since the line above looked.
+        kill -0 "$stayed" 2>/dev/null || [ -f "asks/said.$at" ] || { wrong "$1: it ended"; cat log.txt; return; }
         sleep 0.1
     done
     wrong "$1: no answer"
