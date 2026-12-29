@@ -33,6 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   going over in the next. `use tiles` in a game without `main` brings ground, a runner and crates for any look.
 - **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
   the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
+- **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is
+  called what it is in the code, and its shaders show the lines of Orion. A game built as usual has none of it.
 - **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
 - **A steered figure falls only when the game says so** - `Figure.firm`, and `Hero.falls` for a game where a hard hit or a fall from high up throws it over.
   A step round a corner of a wall it climbed, or a landing on the ridge of a roof, could count as a hit, and it lay down for no reason.
