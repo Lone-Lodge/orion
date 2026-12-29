@@ -173,6 +173,8 @@ define is_live() -> truth: slot_has("orbit:live")
 # A program that is worked on has F12, the orb `devtools`. One that is measured is let be as it is.
 define its_tools() -> [text]:
     if is_named(): return ["--shader-lines"]
+    # Whoever steps through a program wants to meet the program, and not F12.
+    if is_debugged(): return []
     if is_live() and not is_timed() and not slot_has("orbit:record") then (if env("ORION_SEES_STATE") is "" then ["--tools"] else ["--tools", "--state"]) else []
 
 define live_if_said():
@@ -196,6 +198,7 @@ define reaching_out(source: text) -> [text]:
 #
 # The compiler knows nothing of it, and a program without `--times` has none of it.
 define is_timed() -> truth: slot_has("orbit:times")
+define is_debugged() -> truth: slot_has("orbit:debug")
 
 define times_if_said():
     if list_contains(args_after(2), "--times"): slot_set("orbit:times", 1)
@@ -1024,7 +1027,11 @@ define in_parts(clang: text, args: list of text) -> list of text:
     loop a in args:
         if ends_with(a, ".ll"): program = a
         else if is_for_parts(a): flags = append(flags, a)
-    if program is "" or packaged_to() is not "" or slot_has("orbit:page packaged") or size_of(program) < LARGE: return args
+    if program is "": return args
+    told = if is_debugged() then types_told(read_file(program)) else {}
+    if packaged_to() is not "" or slot_has("orbit:page packaged") or size_of(program) < LARGE:
+        if is_debugged(): write_or_stop(program, with_debug(read_file(program), told, cwd(), os_kind() is 0))
+        return args
     kept = path_parent(default_runtime()) + "/dist/rtcache/parts"
     mkdir_all(kept)
     forget_old(kept)
@@ -1033,12 +1040,12 @@ define in_parts(clang: text, args: list of text) -> list of text:
     edit going: list of Making = []
     slot_set("orbit:part failed", 0)
     loop i, one in (if slot_has("orbit:loose") then split_loosely(read_file(program)) else split_program(read_file(program))):
-        object = "{kept}/{sha256_hex(how + one.ir)}.o"
+        object = "{kept}/{sha256_hex(if is_debugged() then "{how}{cwd()}{types_of(one.ir, told)}{one.ir}" else how + one.ir)}.o"
         objects = append(objects, object)
         if file_exists(object): continue
         # Another build may make the same one meanwhile, so each writes its own and puts it in place whole.
         source = "{program}.{i}.part.ll"
-        write_or_stop(source, one.ir)
+        write_or_stop(source, if is_debugged() then with_debug(one.ir, told, cwd(), os_kind() is 0) else one.ir)
         # Begun when a core is free.
         going = made_until(going, cpu_count() - 1)
         if slot_get_number("orbit:part failed") is 1: break
@@ -1049,6 +1056,10 @@ define in_parts(clang: text, args: list of text) -> list of text:
     edit out: list of text = []
     loop a in args: out = if a is program then out + objects else append(out, a)
     out
+
+# What a part knows of types is in it as names only, and a type that is changed changes what is made of the part.
+define types_of(ir: text, told: table of text) -> text:
+    join(loop key in map_keys(told) where contains(ir, key): told[key], "\n")
 
 define is_for_parts(a: text) -> truth:
     (starts_with(a, "-O") or starts_with(a, "-m") or starts_with(a, "-f") or starts_with(a, "--target=")) and not starts_with(a, "-fuse-ld")
@@ -1802,14 +1813,75 @@ define with_phone(page: text, version: number) -> text:
 define phone_waits(name: text) -> text:
     "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>{name}</title><style>body\{margin:0;height:100vh;display:grid;place-content:center;text-align:center;background:#0b0c10;color:#eef;font:18px system-ui}i\{display:block;width:44px;height:44px;margin:0 auto 22px;border-radius:50%;border:3px solid #ffffff1c;border-top-color:#7fb4ff;animation:t 1s linear infinite}@keyframes t\{to\{transform:rotate(1turn)}}p\{margin:.3em;color:#99a}</style><div><i></i>{name}<p>is being built</p></div>"
 
-# `orbit debug [file.or] [fn] [args...]` - exactly `orbit run`, but the build
-# carries the call trail: every define's entry is recorded (last 64 kept), and
-# a crash, a require/index trap, or a breakpoint() in the source prints them
-# newest-first. `breakpoint()` also pauses on a terminal (Enter continues,
-# q quits); piped it reports and continues, so gates never hang.
+# `orbit debug [file.or] [args...]`: made so that a debugger knows each line and each name of it
+# (orbs/orion_debug), and run in lldb, which `runtime/orion_lldb.py` teaches how Orion's values look.
+# Somebody at the keys gets lldb itself. Where nobody is, and with `--at`, what stood where it stopped is
+# written out as text and the program goes on, so a tool or an AI reads it with one command.
+type Debugging: path: text = "", args: list of text = [], at: list of text = [], show: list of text = [], when: text = "", times: number = 1, only_build: truth = false, deep: truth = false
+
+define debugging_asked() -> Debugging:
+    edit d = Debugging{}
+    words = args_after(2)
+    edit i = 0
+    loop:
+        if i >= length(words): break
+        w = words[i]
+        next = if i + 1 < length(words) then words[i + 1] else ""
+        i += 1
+        if d.path is not "": d.args = append(d.args, w)
+        else if ends_with(w, ".or"): d.path = w
+        else if w is "--build": d.only_build = true
+        else if w is "--deep": d.deep = true
+        else if w is "--at" or w is "--show" or w is "--if" or w is "--times":
+            if next is "": die("orbit: `{w}` takes a word after it: `orbit debug --at game.or:12 --if \"hp < 0\" --show wolf.hp --times 3 game.or`")
+            if w is "--at": d.at = append(d.at, next)
+            if w is "--show": d.show = append(d.show, next)
+            if w is "--if": d.when = next
+            if w is "--times": d.times = int_from_text(next)
+            i += 1
+        else if starts_with(w, "--"): die("orbit: `orbit debug` knows --at, --if, --show, --times, --deep and --build, and not `{w}`")
+        else: d.args = append(d.args, w)
+    if d.path is "": d.path = main_file()
+    d
+
+external define orion_console_color() -> int
+
+define json_texts(all: list of text) -> text: "[" + join(loop one in all: collect "\"{json_escaped(one)}\"", ", ") + "]"
+define json_escaped(said: text) -> text: replace(replace(said, "\\", "\\\\"), "\"", "\\\"")
+
 define cmd_debug():
-    slot_set("orbit:trace", 1)
-    cmd_run()
+    d = debugging_asked()
+    slot_set("orbit:debug", 1)
+    if d.deep: slot_set("orbit:deep", 1)
+    slot_set("orbit:live", 1)
+    exe = cli_build(d.path)
+    if exe is "": exit_with(1)
+    if d.only_build:
+        print_line(exe)
+        return
+    lldb = lldb_here()
+    if lldb is "":
+        eprint("orbit: no lldb here, so the program runs without a debugger. It comes with LLVM, as clang does. Any other debugger can open {exe}")
+        exit_with(run_command(exe, d.args))
+    begin = ["--no-use-colors", "-o", "command script import \"{replace(default_runtime(), "\\", "/")}/orion_lldb.py\""]
+    if length(d.at) is 0 and orion_console_color() is 1:
+        eprint(c_dim("b file.or:12 stops there, `run` begins, `n` and `s` go a line on, `orion` tells where it stands and what all names are"))
+        exit_with(run_command(lldb, part(begin, 1, 3) + ["-o", "b orion_trail_note_trap", "--", exe] + d.args))
+    told = exe + ".code"
+    _ = remove_file(told)
+    _ = env_put("ORION_DEBUG", "\{\"at\": {json_texts(d.at)}, \"show\": {json_texts(d.show)}, \"if\": \"{json_escaped(d.when)}\", \"times\": {if length(d.at) is 0 then 1000000 else d.times}, \"args\": {json_texts(d.args)}, \"code\": \"{json_escaped(told)}\", \"exe\": \"{json_escaped(exe)}\"\}")
+    said = run_to_file(lldb, ["-b", "-Q"] + begin + ["-o", "script orion_lldb.drive(lldb.debugger)"], "")
+    code = if file_exists(told) then int_from_text(read_file(told)) else if said is 0 then 1 else said
+    _ = remove_file(told)
+    exit_with(code)
+
+# lldb of the LLVM that clang came with.
+define lldb_here() -> text:
+    if env("ORION_LLDB") is not "": return env("ORION_LLDB")
+    clang = nb_clang()
+    beside = replace(clang, "clang", "lldb")
+    if contains(clang, "/") or contains(clang, "\\"): return if file_exists(beside) then beside else ""
+    if capture_stdout("lldb", ["--version"]) is "" then "" else "lldb"
 
 # `orbit launch [folder...]`: tools/launcher, which starts the same commands as one writes. It is
 # built when something it is made of is new, and can also be opened by itself, by a double click.
@@ -2960,6 +3032,8 @@ define cli_built(path: text) -> text:
         beside: text = slot_get("orbit:beside")
         ll = "{beside}.ll"
         exe = beside
+    # Beside the usual one, which then need not be made again.
+    if is_debugged() and not packaged: exe = (if ends_with(exe, ".exe") then part(exe, 0, length(exe) - 4) else exe) + "_debug" + (if ends_with(exe, ".exe") then ".exe" else "")
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
     prepare_identity(path)
@@ -2971,9 +3045,7 @@ define cli_built(path: text) -> text:
     # how its compilation went. Diagnostics and failures still print.
     if standalone:
         compile_args = append(compile_args, "--quiet")
-    # `orbit debug` builds with the call trail (see cmd_debug).
-    if slot_has("orbit:trace") and slot_get_number("orbit:trace") is 1:
-        compile_args = append(compile_args, "--trace")
+    if is_debugged(): compile_args = compile_args + (if slot_has("orbit:deep") then ["--debug", "--deep"] else ["--debug"])
     if not compiled(compiler, compile_args): return ""
     lay_beside(ll, path_parent(exe))
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
@@ -3000,6 +3072,7 @@ define cli_built(path: text) -> text:
         times = nb_object(runtime, "times.c")
         link_args = append(link_args, if times is "" then runtime + "/times.c" else times)
     if is_named(): link_args = append(link_args, runtime + "/names.c")
+    if is_debugged(): link_args = append(link_args, "-g")
     loop rt_flag in ["-O2", "-Wno-override-module", "-ffunction-sections", "-fdata-sections"]:
         link_args = append(link_args, rt_flag)
     # libm is a library of its own on Linux - pow, fmod, sin and cos are not

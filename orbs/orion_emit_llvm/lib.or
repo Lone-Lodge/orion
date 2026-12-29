@@ -345,6 +345,9 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
     is_logical = op is "iand" or op is "ior"
     edit result = ""
 
+    if op is "debug_at": return "    ;at {inst.name}"
+    if op is "debug_name": return "    store {llvm_type_of(split_bytes(inst.name, 124)[0])} {value_ref(inst.value)}, ptr %v{my_id}.d"
+
     if op is "iconst":
         result = "    {value_ref(my_id)} = add i64 0, {inst.value}"
 
@@ -1296,10 +1299,6 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             else:
                 result = "    ret {ret_ty} {value_ref(inst.value)}"
 
-    # --trace: exit-hook fore VARJE ret - djupraknaren bakom stega
-    # over/ut. Speglar trace_enter som ast_to_ir lagger i prologen.
-    if op is "return" and slot_get_number("drv:trace") is 1:
-        result = "    call i64 @orion_trace_exit()\n{result}"
 
     # An op no branch above handled must not become a wrong program: count it as
     # a compile error so drivers refuse to ship the module.
@@ -1690,6 +1689,18 @@ define emit_page_function(fn_value: IRFn, emit_name: text) -> text:
     params = emit_param_list(fn_value.params)
     "define i64 @page.answer.{emit_name}({params}){emit_export_name(fn_value.name)} \{\n    %answer = call i64 @{emit_name}({params})\n    call void @orion_page_answer(i64 %answer)\n    ret i64 %answer\n\}\n"
 
+# The functions somebody debugs are left as they are written; the orbs stay fast, or a game could not be played.
+define debugged_as(name: text) -> text:
+    if slot_has("drv:deep") or name is "main" or starts_text(name, "prog__") or not contains(name, "__") then " noinline optnone" else ""
+
+# "`hurt` at place" was noted for whoever calls itself too deep.
+define friendly_said(name: text) -> text: split_bytes(slot_get("fn:said:{name}"), 96)[1]
+
+# `declared=pack|2|1`, as orion_ast_to_ir noted it.
+define told_of_variable(inst: Inst, id: number, is_small: truth) -> text:
+    parts = split_bytes(inst.name, 61)
+    if length(parts) < 2 then "" else "    ;is {value_ref(id)}|{if is_small then "f32 " else inst.type_text}|{parts[1]}\n"
+
 # Is so much handed over that it costs more than the call saves? Then it is put where it is
 # called, but for one that calls itself.
 define goes_with_many(fn_value: IRFn) -> truth:
@@ -1706,7 +1717,7 @@ define many_given() -> number: 48
 # it cannot turn such a call into a loop either.
 define copies_within(fn_value: IRFn) -> number:
     size = length(fn_value.instructions)
-    if fn_value.name is "main" or size > 100 or slot_get_number("drv:trace") is 1:
+    if fn_value.name is "main" or size > 100 or debugs():
         return 0
     edit calls = 0
     loop inst in fn_value.instructions:
@@ -1747,7 +1758,8 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
         is_public = slot_has("web:export:{name}")
         # A counted answer goes out through emit_page_function.
         export = if is_public and facts.answers[place] then emit_export_name(name) else ""
-        chunks = append(chunks, "define {if is_user_main or is_public then "" else "internal "}{ret_type} @{emit_name}({param_list}){export}{if goes_with_many(fn_value) then " alwaysinline" else ""} \{\nentry:\n")
+        chunks = append(chunks, "define {if is_user_main or is_public then "" else "internal "}{ret_type} @{emit_name}({param_list}){export}{if debugs() then debugged_as(name) else if goes_with_many(fn_value) then " alwaysinline" else ""} \{\nentry:\n")
+        if debugs(): chunks = append(chunks, "    ;fn {slot_get("fn:at:{name}")}|{friendly_said(name)}\n")
         total = length(fn_value.instructions)
         # HOIST allocas to the entry block. `alloca` reserves a stack slot for
         # the whole function ONLY when it sits in the entry block - LLVM reuses
@@ -1763,9 +1775,14 @@ public define emit_fn(fn_value: IRFn, module: IRModule, place: number, facts: Co
         edit vars: list of number = []  # what holds values until the return
         loop hi in 0 until total:
             h_inst = fn_value.instructions[hi]
+            if h_inst.op is "debug_name":
+                seen_as = llvm_type_of(split_bytes(h_inst.name, 124)[0])
+                body = append(body, "    %v{hi}.d = alloca {seen_as}, align 8\n    store {seen_as} {if seen_as is "ptr" then "null" else if seen_as is "double" or seen_as is "float" then "0.0" else "0"}, ptr %v{hi}.d\n    ;is %v{hi}.d|{h_inst.name}\n")
+            if h_inst.op is "alloca" and debugs(): body = append(body, told_of_variable(h_inst, hi, small[hi]))
             if h_inst.op is "alloca":
                 body = append(body, if small[hi] then "    {value_ref(hi)} = alloca float, align 4" else emit_instruction(h_inst, hi, fn_value, module, plan))
                 body = append(body, "\n")
+                if debugs() and plan.plain[hi]: body = append(body, "    store i64 0, ptr {value_ref(hi)}\n")
                 if not plan.plain[hi]:
                     vars = append(vars, hi)
                     empty = if llvm_type_of(h_inst.type_text) is "ptr" then "ptr null" else "i64 0"
@@ -3303,7 +3320,7 @@ public define emit_changed(lowered: IRModule, changed: table of number) -> text:
 
 public define emit_module(lowered: IRModule) -> text:
     begin_shapes()
-    made = IRModule{functions: join_numbers(taken_out(short_loops(lane_loops(pack_records(hand_over_parts(inline_records(lowered.functions)))))))}
+    made = IRModule{functions: if debugs() then taken_out(pack_records(lowered.functions)) else join_numbers(taken_out(short_loops(lane_loops(pack_records(hand_over_parts(inline_records(lowered.functions)))))))}
     strings = collect_strings(made)
     module = IRModule{functions: lists_kept(made.functions, made.functions)}
     note_functions(module)
@@ -3311,6 +3328,9 @@ public define emit_module(lowered: IRModule) -> text:
     # the growing megabyte module text once per appended piece.
     edit chunks = []
     chunks = append(chunks, "; orion_emit_llvm output\n")
+    if debugs() and slot_has("debug:types"):
+        types: list of text = slot_get("debug:types")
+        loop t in types: chunks = append(chunks, ";type {t}\n")
     chunks = append(chunks, emit_runtime())
     chunks = append(chunks, emit_shaped_lists(narrow_lists(module)))
     if emit_uses_print_raw(module):

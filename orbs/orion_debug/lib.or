@@ -1,0 +1,249 @@
+# orion_debug - what a debugger reads, made from the notes the compiler left.
+#
+#   orion_emit_llvm --debug -> orion_split -> orion_debug -> clang
+#
+# With `--debug` the compiler writes what a debugger wants to know as notes, which clang skips:
+#
+#   ;type struct:Wolf	Wolf	fields	name|text	hp|i64        once for each type, first in the program
+#   ;fn wolves.or:4:0|hurt                                    a function, where it begins and what it is called
+#   ;is %v3.d|i64|before|1|0|                                 a name: its place, type, block and the block round that
+#   ;at wolves.or:5:4|1|0                                     from here on, this line in this block
+#
+# LLVM numbers what it is told through the whole file, so one line more in a game would change every part
+# of it, and no part could be kept from one build to the next. So it is numbered here, for each part alone.
+# On Windows clang turns the same into a .pdb, which Visual Studio reads, and elsewhere into DWARF, for
+# lldb and gdb.
+
+use text
+
+type Made: types: table of number, files: table of number, lines: table of number, out: list of text, count: number, folder: text, unit: number, wide: number
+
+define put(edit m: Made, said: text) -> number:
+    m.count += 1
+    m.out = append(m.out, "!{m.count} = {said}")
+    m.count
+
+# Put in place later, for a type that holds itself.
+define begun(edit m: Made) -> number:
+    m.count += 1
+    m.out = append(m.out, "")
+    m.count
+
+define quoted(said: text) -> text: "\"{replace(replace(said, "\\", "\\5C"), "\"", "\\22")}\""
+
+define file_number(edit m: Made, path: text) -> number:
+    if has(m.files, path): return m.files[path]
+    # Compiled from the project's folder, and read from anywhere.
+    whole = starts_with(path, "/") or contains(path, ":")
+    m.files[path] = put(edit m, "!DIFile(filename: {quoted(path)}, directory: {quoted(if whole then "" else m.folder)})")
+    m.files[path]
+
+# `path/to.or:12:4` in its three parts. On Windows the path has a colon of its own.
+define place_of(where: text) -> (text, number, number):
+    bits = split(where, ":")
+    n = length(bits)
+    if n < 3: return ("", 0, 0)
+    (join(part(bits, 0, n - 2), ":"), int_from_text(bits[n - 2]), int_from_text(bits[n - 1]))
+
+# What is between `<` and the `>` that ends it, at each `;` that stands in no bracket.
+define after(t: text, n: number) -> text: text_of(bytes_part(bytes_of(t), n, bytes_count(t)))
+
+define shown_type(t: text, told: table of text) -> text:
+    if t is "i64" or t is "_": return "number"
+    if t is "f64": return "real"
+    if t is "f32 ": return "f32"
+    if starts_with(t, "list:"): return "list of {shown_type(after(t, 5), told)}"
+    if starts_with(t, "map:"): return "table of {shown_type(after(t, 4), told)}"
+    if has(told, t): return split(told[t], "\t")[1]
+    t
+
+define member(edit m: Made, name: text, base: number, at: number, bits: number) -> number:
+    put(edit m, "!DIDerivedType(tag: DW_TAG_member, name: {quoted(name)}, baseType: !{base}, size: {bits}, offset: {at})")
+
+define record_made(edit m: Made, at: number, name: text, bits: number, members: list of number):
+    edit all = ""
+    loop i, x in members: all = all + (if i is 0 then "" else ", ") + "!{x}"
+    held = put(edit m, "!\{{all}\}")
+    m.out[at - 1] = "!{at} = distinct !DICompositeType(tag: DW_TAG_structure_type, name: {quoted(name)}, size: {bits}, elements: !{held})"
+
+define type_number(edit m: Made, t: text, told: table of text) -> number:
+    if has(m.types, t): return m.types[t]
+    edit made = 0
+    if t is "f64" or t is "f32": made = put(edit m, "!DIBasicType(name: \"{if t is "f32" then t else "real"}\", size: 64, encoding: DW_ATE_float)")
+    # A name of `f32` alone has four bytes; everywhere else it fills a word.
+    else if t is "f32 ": made = put(edit m, "!DIBasicType(name: \"f32\", size: 32, encoding: DW_ATE_float)")
+    # As a choice of two every debugger writes it out, which a truth of eight bytes is not.
+    else if t is "truth":
+        word = type_number(edit m, "i64", told)
+        no = put(edit m, "!DIEnumerator(name: \"false\", value: 0)")
+        yes = put(edit m, "!DIEnumerator(name: \"true\", value: 1)")
+        both = put(edit m, "!\{!{no}, !{yes}\}")
+        made = put(edit m, "!DICompositeType(tag: DW_TAG_enumeration_type, name: \"truth\", baseType: !{word}, size: 64, elements: !{both})")
+    else if t is "text":
+        letter = put(edit m, "!DIBasicType(name: \"char\", size: 8, encoding: DW_ATE_signed_char)")
+        made = put(edit m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{letter}, size: {m.wide})")
+    else if starts_with(t, "list:") or starts_with(t, "map:"):
+        held = begun(edit m)
+        made = put(edit m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{held}, size: {m.wide})")
+        m.types[t] = made
+        word = type_number(edit m, "i64", told)
+        item = type_number(edit m, after(t, if starts_with(t, "list:") then 5 else 4), told)
+        # orion_heap.c: [room, length, items], and [entries, room, count, ...].
+        if starts_with(t, "list:"): 
+            one = put(edit m, "!DISubrange(count: 1)")
+            some_items = put(edit m, "!\{!{one}\}")
+            items = put(edit m, "!DICompositeType(tag: DW_TAG_array_type, baseType: !{item}, size: 64, elements: !{some_items})")
+            members = [member(edit m, "room", word, 0, 64), member(edit m, "length", word, 64, 64), member(edit m, "items", items, 128, 64)]
+            record_made(edit m, held, shown_type(t, told), 192, members)
+        else:
+            entry = begun(edit m)
+            key = type_number(edit m, "text", told)
+            pair = [member(edit m, "key", key, 0, m.wide), member(edit m, "value", item, 64, 64)]
+            record_made(edit m, entry, "entry of {shown_type(after(t, 4), told)}", 128, pair)
+            entries = put(edit m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{entry}, size: {m.wide})")
+            members = [member(edit m, "entries", entries, 0, m.wide), member(edit m, "length", word, 128, 64), member(edit m, "by_number", word, 448, 64)]
+            record_made(edit m, held, shown_type(t, told), 512, members)
+    else if has(told, t):
+        bits = split(told[t], "\t")
+        inside = part(bits, 3, length(bits))
+        if bits[2] is "fields":
+            held = begun(edit m)
+            made = put(edit m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{held}, size: {m.wide})")
+            m.types[t] = made
+            edit members: list of number = []
+            loop i, one in inside:
+                field = split(one, "|")
+                members = append(members, member(edit m, field[0], type_number(edit m, field[1], told), i * 64, 64))
+            record_made(edit m, held, bits[1], length(inside) * 64, members)
+        else:
+            edit names = ""
+            loop i, one in inside: names = names + (if i is 0 then "" else ", ") + "!{put(edit m, "!DIEnumerator(name: {quoted(split(one, "|")[0])}, value: {i})")}"
+            ways = put(edit m, "!\{{names}\}")
+            word = type_number(edit m, "i64", told)
+            which = put(edit m, "!DICompositeType(tag: DW_TAG_enumeration_type, name: {quoted(bits[1])}, baseType: !{word}, size: 64, elements: !{ways})")
+            if starts_with(t, "enum:"): made = which
+            else:
+                held = begun(edit m)
+                made = put(edit m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{held}, size: {m.wide})")
+                m.types[t] = made
+                edit members: list of number = [member(edit m, "is", which, 0, 64)]
+                edit most = 0
+                # What each way has lies at the same place, and `is` says which it was.
+                loop one in inside:
+                    way = split(one, "|")
+                    loop k in 1 until length(way):
+                        members = append(members, member(edit m, "{way[0]}_{k}", type_number(edit m, way[k], told), k * 64, 64))
+                        if k > most: most = k
+                record_made(edit m, held, bits[1], (most + 1) * 64, members)
+    else if t is "i64" or t is "_" or starts_with(t, "u") or starts_with(t, "i"): made = put(edit m, "!DIBasicType(name: \"number\", size: 64, encoding: DW_ATE_signed)")
+    # A function, or something nothing is known of.
+    else: made = put(edit m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: null, size: {m.wide})")
+    m.types[t] = made
+    made
+
+# The types that `program` tells of, by the word the compiler has for each.
+public define types_told(program: text) -> table of text:
+    edit told: table of text = {}
+    loop line in split(program, "\n"):
+        if starts_with(line, "define "): break
+        if starts_with(line, ";type "): told[after(split(line, "\t")[0], 6)] = after(line, 6)
+    told
+
+# `program`, or one part of it, with its notes as debuggers read them. `folder` is where the compiler ran.
+public define with_debug(program: text, told: table of text, folder: text, for_windows: truth) -> text:
+    lines = split(program, "\n")
+    edit m = Made{types: {}, files: {}, lines: {}, out: [], count: 0, folder: folder, unit: 0, wide: if contains(program, "wasm32") then 32 else 64}
+    m.unit = begun(edit m)
+    nothing = put(edit m, "!\{\}")
+    shape_list = put(edit m, "!\{null\}")
+    shape = put(edit m, "!DISubroutineType(types: !{shape_list})")
+    edit out: list of text = []
+    edit here = 0         # the function we are in, or 0
+    edit now = 0          # and the place in it
+    edit file = 0
+    edit line_of = 0
+    edit rooms: table of number = {}
+    edit slots: table of number = {}
+    loop i, line in lines:
+        first = if line is "" then 0 else byte_at(line, 0)
+        if first is ';' and starts_with(line, ";type "): continue
+        if first is 'd' and starts_with(line, "define ") and i + 2 < length(lines) and starts_with(lines[i + 2], "    ;fn "):
+            bits = split(after(lines[i + 2], 8), "|")
+            path, at, _col = place_of(bits[0])
+            # The compiler made it, and it stands nowhere.
+            if path is "" or at < 1:
+                out = append(out, line)
+                continue
+            file = file_number(edit m, path)
+            line_of = at
+            here = put(edit m, "distinct !DISubprogram(name: {quoted(bits[1])}, scope: !{file}, file: !{file}, line: {at}, type: !{shape}, scopeLine: {at}, spFlags: DISPFlagDefinition, unit: !{m.unit}, retainedNodes: !{nothing})")
+            # What comes before its first line is getting ready, and whoever stops in it stops after that.
+            now = put(edit m, "!DILocation(line: 0, scope: !{here})")
+            rooms = {"1st": here}
+            slots = {}
+            out = append(out, "{part(line, 0, length(line) - 2)} !dbg !{here} \{")
+            continue
+        if here is 0 or first is not ' ':
+            if first is '}': here = 0
+            out = append(out, line)
+            continue
+        if not starts_with(line, "    ;"):
+            out = append(out, "{line}, !dbg !{now}")
+            continue
+        if starts_with(line, "    ;at "):
+            bits = split(after(line, 8), "|")
+            path, at, col = place_of(bits[0])
+            # A function made by the compiler has lines of its own, that stand in no file.
+            if path is not "" and file_number(edit m, path) is file:
+                room = room_number(edit m, edit rooms, bits[1], bits[2], here, file, at)
+                key = "{room}:{at}:{col}"
+                if not has(m.lines, key): m.lines[key] = put(edit m, "!DILocation(line: {at}, column: {col + 1}, scope: !{room})")
+                now = m.lines[key]
+        else if starts_with(line, "    ;is "):
+            bits = split(after(line, 8), "|")
+            room = room_number(edit m, edit rooms, bits[3], bits[4], here, file, line_of)
+            given = if bits[5] is "arg" then "arg: {length(slots) + 1}, " else ""
+            if bits[5] is "arg": slots[bits[0]] = 1
+            it = put(edit m, "!DILocalVariable(name: {quoted(bits[2])}, {given}scope: !{room}, file: !{file}, line: {line_of}, type: !{type_number(edit m, bits[1], told)})")
+            stands = put(edit m, "!DILocation(line: {line_of}, scope: !{room})")
+            out = append(out, "    call void @llvm.dbg.declare(metadata ptr {bits[0]}, metadata !{it}, metadata !DIExpression()), !dbg !{stands}")
+    if length(m.files) is 0: return program
+    main_file = m.files[map_keys(m.files)[0]]
+    m.out[m.unit - 1] = "!{m.unit} = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !{main_file}, producer: \"orion\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)"
+    kind = put(edit m, if for_windows then "!\{i32 2, !\"CodeView\", i32 1\}" else "!\{i32 7, !\"Dwarf Version\", i32 4\}")
+    version = put(edit m, "!\{i32 2, !\"Debug Info Version\", i32 3\}")
+    out = append(out, "declare void @llvm.dbg.declare(metadata, metadata, metadata)")
+    out = append(out, "!llvm.dbg.cu = !\{!{m.unit}\}\n!llvm.module.flags = !\{!{kind}, !{version}\}")
+    join(out + m.out, "\n") + "\n"
+
+# A block in a function. The outermost is the function itself.
+define room_number(edit m: Made, edit rooms: table of number, room: text, outer: text, here: number, file: number, line: number) -> number:
+    if outer is "0": 
+        rooms[room] = here
+        return here
+    if has(rooms, room): return rooms[room]
+    # A block nobody told of the outer of, for no line of it was met: that is the function too.
+    around = if has(rooms, outer) then rooms[outer] else here
+    rooms[room] = put(edit m, "distinct !DILexicalBlock(scope: !{around}, file: !{file}, line: {line}, column: 1)")
+    rooms[room]
+
+# ---- tests ----
+
+define noted() -> text:
+    ";type struct:Wolf\tWolf\tfields\tname|text\tfriends|list:struct:Wolf\n;type struct:Mood\tMood\tways\tcalm\tangry|i64\ndeclare i64 @puts(ptr)\ndefine internal i64 @prog__hurt(i64 %p0) \{\nentry:\n    ;fn wolves.or:4:0|hurt\n    %v1.d = alloca ptr, align 8\n    ;is %v1.d|struct:Wolf|w|1|0|arg\n    ;is %v2.d|struct:Mood|mood|2|1|\n    store ptr null, ptr %v1.d\n    ;at wolves.or:5:4|1|0\n    %v3 = add i64 0, 0\n    ;at wolves.or:6:8|2|1\n    ret i64 %v3\n\}\n"
+
+define test_each_line_says_where_it_stands():
+    made = with_debug(noted(), types_told(noted()), "/home/me", false)
+    require contains(made, "name: \"hurt\"") and contains(made, "filename: \"wolves.or\", directory: \"/home/me\"")
+    require contains(made, "!DILocation(line: 5, column: 5, scope: ") and contains(made, "ret i64 %v3, !dbg !")
+    require not contains(made, ";at ") and not contains(made, ";type")  # nothing is left of the notes
+    require contains(made, "declare i64 @puts(ptr)\n")  # and what was not noted is as it was
+
+define test_a_type_that_holds_itself():
+    made = with_debug(noted(), types_told(noted()), "", false)
+    require length(split(made, "name: \"Wolf\"")) is 2  # once
+    require contains(made, "name: \"list of Wolf\"") and contains(made, "!DIEnumerator(name: \"angry\", value: 1)")
+
+define test_windows_gets_what_windows_reads():
+    require contains(with_debug(noted(), types_told(noted()), "", true), "CodeView")
+    require with_debug("define i64 @main() \{\n  ret i64 0\n\}\n", {}, "", false) is "define i64 @main() \{\n  ret i64 0\n\}\n"
