@@ -139,7 +139,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 
 | | what it brings |
 |---|---|
-| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, and `solid`, what is firm under them |
+| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, and `solid`, what is firm under them; `lets_through` and `layer` say who goes through what |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
