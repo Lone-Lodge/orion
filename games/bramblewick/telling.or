@@ -1,0 +1,200 @@
+# What happens with the things of the castle when somebody walks there: the rules of `story`, chosen in the ring round a thing and kept
+# in the garden by the number of its line. While one is there the story goes on in a `Tale`, and it begins anew each time.
+use math
+use rules (Form, Line, Part, Rule, Site, dice, drawn, look_of, numbered, styled)
+use shape (spline_at, spline_near, straight)
+use story
+use toolbelt (ToolKind, ToolSign)
+use icons (tool_sign)
+
+# What is said on the line with that number.
+public type Told: id: number, tells: StoryOf
+
+# The story while it goes on. `opens` are the things that stand open, `by` the one that the key is for, and `says` what is read just now.
+public type Tale: book: StoryBook, now: Story, by: text, says: text, left: f32
+
+# What can be written of a thing by hand, with the words over the field.
+written_of = {"called": "Its name", "speaks": "What one reads"}
+
+public define tells_of(all: list of Told, id: number) -> StoryOf:
+    example tells_nothing(tells_of([], 4))
+    loop t in all where t.id is id: return t.tells
+    nothing_told()
+
+# With that said on it, or without it when it says nothing.
+public define told_with(all: list of Told, id: number, tells: StoryOf) -> list of Told:
+    example length(told_with([], 4, nothing_told())) is 0
+    others = loop t in all where t.id is not id: collect t
+    if tells_nothing(tells) then others else append(others, Told{id: id, tells: tells})
+
+# A thing by the name it has in the story.
+public define path_of(l: Line) -> text: "{l.kind}_{l.id}"
+
+public define able_of(kind: text) -> StoryAble: StoryAble{opens: has(["gatehouse", "house", "chest"], kind), talks: false}
+
+# Rules on a thing that is gone are gone with it.
+public define tale_book(lines: list of Line, all: list of Told) -> StoryBook:
+    example length(tale_book([], []).entries) is 0
+    story_book(loop l in lines where any(all, (t: Told) -> truth: t.id is l.id): collect StoryThing{path: path_of(l), tells: tells_of(all, l.id)})
+
+# --- Chosen in the ring ---
+
+public define rule_kinds(lines: list of Line, all: list of Told, l: Line) -> list of ToolKind:
+    example length(rule_kinds([], [], draw_chest(1, vec3(0, 0, 0), vec3(0, 0, 1)))) > 2
+    edit out: list of ToolKind = []
+    paints = {"Locked": vec3(0.88, 0.69, 0.38), "Gives": vec3(0.93, 0.8, 0.45), "Goal": vec3(0.62, 0.72, 0.5), "No rules": vec3(0.8, 0.56, 0.5)}
+    signs = {"Locked": "lock", "Gives": "add", "Goal": "pin", "No rules": "close"}
+    choices = story_choices(tale_book(lines, all), tells_of(all, l.id), able_of(l.kind))
+    loop kind in ["Locked", "Gives", "Goal", "No rules"]:
+        tools = loop c in choices where c.kind is kind: collect ToolSign{name: c.says, sign: tool_sign(if c.on then "keep" else c.sign)}
+        if length(tools) > 0: out = append(out, ToolKind{name: kind, sign: tool_sign(signs[kind]), paint: paints[kind], tools: tools})
+    append(out, ToolKind{name: "Words", sign: tool_sign("text"), paint: vec3(0.58, 0.67, 0.78), tools: [ToolSign{name: "Words", sign: tool_sign("text")}]})
+
+# What the thing says when that was chosen, or as before when it is nothing of ours.
+public define rule_chosen(lines: list of Line, all: list of Told, l: Line, says: text) -> list of Told:
+    # no example: needs a castle - proven by test_a_gate_opens_with_the_key_from_a_chest
+    told_with(all, l.id, story_chosen(tale_book(lines, all), tells_of(all, l.id), able_of(l.kind), says))
+
+# --- While one is there ---
+
+public define new_tale(lines: list of Line, all: list of Told) -> Tale:
+    example new_tale([], []).by is ""
+    book = tale_book(lines, all)
+    Tale{book: book, now: new_story(book), by: "", says: "", left: 0}
+
+# What can be opened with a rule stands shut from the beginning.
+public define shut_first(lines: list of Line, all: list of Told) -> list of Line:
+    example length(shut_first([], [])) is 0
+    loop l in lines: collect if any(rules_of(tells_of(all, l.id)), (r: StoryRule) -> truth: has(r.does, StoryDoes.opens)) then styled(l, "way in", "shut") else l
+
+# How far it is to the nearest of a line, along the ground.
+define far_to(l: Line, p: Vec3) -> f32:
+    long = straight(loop q in l.points: collect vec3(q.x, 0, q.z))
+    here = vec3(p.x, 0, p.z)
+    distance(spline_at(long, spline_near(long, here)).at, here) - l.wide * 0.5
+
+# A step: what one is beside, what comes of being there, and what comes of the key. The lines come back with what has opened or shut.
+# no example: changes what it is given - proven by test_a_gate_opens_with_the_key_from_a_chest
+public define tale_on(edit t: Tale, lines: list of Line, who: Vec3, uses: truth, step: f32) -> list of Line:
+    book = t.book
+    edit s = t.now
+    edit news = story_step(edit s, book, step)
+    t.by = ""
+    edit least: f32 = 2
+    edit places: list of StoryPlace = []
+    loop l in lines where has(book.index, path_of(l)) and length(l.points) > 0:
+        far = max(0, far_to(l, who))
+        # How near one has come is counted to the wall, and not to the middle of a tower.
+        places = append(places, StoryPlace{path: path_of(l), at: add(who, vec3(far, 0, 0))})
+        if far < least and story_offers(s, book, path_of(l)) is not none:
+            least = far
+            t.by = path_of(l)
+    came = story_near(edit s, book, places, who)
+    news = news + came
+    if uses and t.by is not "":
+        done = story_uses(edit s, book, t.by)
+        news = news + done
+    t.now = s
+    t.left = max(0, t.left - step)
+    edit out = lines
+    edit says: list of text = []
+    loop n in news:
+        choose n.what:
+            it_opens then out = with_way(out, n.path, "open")
+            it_shuts then out = with_way(out, n.path, "shut")
+            goods_come then says = append(says, "You have {lower(n.says)}{if n.count > 1 then " x {n.count}" else ""}.")
+            goods_go then says = append(says, "You gave {lower(n.says)}.")
+            goal_is_met then says = append(says, if n.name is "" then "You have found {n.says}." else "{n.says}: done.")
+            _ then if n.says is not "": says = append(says, n.says)
+    if length(says) > 0:
+        t.says = join(says, " ")
+        t.left = 2.5 + length(t.says) * 0.06
+    out
+
+public define name_of(book: StoryBook, path: text) -> text: if has(book.index, path) then book.entries[book.index[path]].name else story_words(path)
+
+define with_way(lines: list of Line, path: text, way: text) -> list of Line: loop l in lines: collect if path_of(l) is path then styled(l, "way in", way) else l
+
+# What the key does where one stands, in a few words, or "" when it does nothing.
+public define offer_says(t: Tale) -> text:
+    example offer_says(new_tale([], [])) is ""
+    choose story_offers(t.now, t.book, t.by):
+        none then ""
+        some(o) then
+            choose o.what:
+                to_open then if o.may then "Open {o.name}" else "Try {o.name}"
+                to_shut then "Shut {o.name}"
+                to_talk then "Talk with {o.name}"
+                to_take then "Look in {o.name}"
+                to_use then "Use {o.name}"
+
+# --- A chest ---
+
+chest_wood = vec3(0.42, 0.27, 0.15)
+chest_iron = vec3(0.32, 0.31, 0.3)
+
+# Its front is turned the way of `looks`.
+public define draw_chest(id: number, at: Vec3, looks: Vec3) -> Line:
+    example draw_chest(1, vec3(2, 0, 0), vec3(0, 0, 1)).kind is "chest"
+    ahead = norm(vec3(looks.x, 0, looks.z))
+    Line{..drawn(id, "chest", [vec3(at.x, 0, at.z), add(vec3(at.x, 0, at.z), scale(ahead, 0.3))]), high: 0.75, wide: 1.1, stiff: true}
+
+public define chest_rules(site: Site) -> list of Rule: [Rule{kind: "chest", makes: (p: Part) -> list of Part: chest(site, p)}]
+
+define chest(site: Site, p: Part) -> list of Part:
+    a = site.line.points[0]
+    ahead = sub(site.line.points[1], a)
+    turned = quat_about(vec3(0, 1, 0), atan2(ahead.x, ahead.z))
+    foot = vec3(a.x, site.ground(a), a.z)
+    put = (n: number, at: Vec3, size: Vec3, paint: Vec3, lean: Quat) -> Part: Part{..numbered(p, n), kind: "chest side", at: add(foot, turn(turned, at)), turned: quat_times(turned, lean), size: size, form: Form.block, paint: scale(paint, 0.92 + 0.16 * dice(numbered(p, n), 1)), bent: false}
+    flat = quat_none()
+    edit out = [put(1, vec3(0, 0.05, 0), vec3(1.04, 0.1, 0.64), chest_wood, flat)]
+    loop k in 0 until 2:
+        y = 0.18 + k * 0.17
+        out = out + [
+            put(2 + k * 4, vec3(0, y, 0.31), vec3(1.08, 0.16, 0.06), chest_wood, flat), put(3 + k * 4, vec3(0, y, -0.31), vec3(1.08, 0.16, 0.06), chest_wood, flat),
+            put(4 + k * 4, vec3(0.51, y, 0), vec3(0.06, 0.16, 0.58), chest_wood, flat), put(5 + k * 4, vec3(-0.51, y, 0), vec3(0.06, 0.16, 0.58), chest_wood, flat)]
+    loop x in [-0.36, 0.36]: out = append(out, put(20 + to_whole(x * 10), vec3(x, 0.24, 0.345), vec3(0.08, 0.42, 0.03), chest_iron, flat))
+    # The lid goes about its hinge at the back.
+    lean = quat_about(vec3(1, 0, 0), if look_of(site.line, "way in", "shut") is "open" then -1.75 else 0)
+    hinge = vec3(0, 0.45, -0.33)
+    on_lid = (n: number, at: Vec3, size: Vec3, paint: Vec3) -> Part: put(n, add(hinge, turn(lean, at)), size, paint, lean)
+    out = out + [on_lid(30, vec3(0, 0.05, 0.33), vec3(1.12, 0.1, 0.7), chest_wood), on_lid(31, vec3(0, 0.13, 0.33), vec3(1.12, 0.08, 0.5), chest_wood), on_lid(32, vec3(0, 0.2, 0.33), vec3(1.12, 0.06, 0.26), chest_wood)]
+    loop x in [-0.36, 0.36]: out = append(out, on_lid(40 + to_whole(x * 10), vec3(x, 0.12, 0.33), vec3(0.08, 0.24, 0.72), chest_iron))
+    append(out, on_lid(50, vec3(0, 0, 0.7), vec3(0.14, 0.18, 0.05), vec3(0.8, 0.62, 0.28)))
+
+# --- Tests ---
+
+define test_a_gate_opens_with_the_key_from_a_chest():
+    gate = Line{..drawn(7, "gatehouse", [vec3(0, 0, 0), vec3(0, 0, -1)]), wide: 6}
+    lines = [gate, draw_chest(8, vec3(20, 0, 0), vec3(0, 0, 1))]
+    edit all = rule_chosen(lines, [], gate, "Opens with brass key")
+    require length(all) is 1 and all[0].id is 7
+    all = rule_chosen(lines, all, lines[1], "Gives brass key")
+    edit t = new_tale(lines, all)
+    require length(t.book.faults) is 0
+    edit now = shut_first(lines, all)
+    require now[0].style["way in"] is "shut" and not has(now[1].style, "way in")
+    # The gate says no, the chest gives the key, and then the gate opens.
+    now = tale_on(edit t, now, vec3(0, 0, 2), true, 0.1)
+    require now[0].style["way in"] is "shut" and t.says is "It is locked." and starts_with(offer_says(t), "Try")
+    now = tale_on(edit t, now, vec3(20, 0, 1), true, 0.1)
+    require t.says is "You have brass key."
+    now = tale_on(edit t, now, vec3(0, 0, 2), true, 0.1)
+    require now[0].style["way in"] is "open" and starts_with(offer_says(t), "Shut")
+    now = tale_on(edit t, now, vec3(0, 0, 2), true, 0.1)
+    require now[0].style["way in"] is "shut"
+    # Nobody is by it.
+    now = tale_on(edit t, now, vec3(0, 0, 40), true, 0.1)
+    require t.by is "" and offer_says(t) is ""
+
+define test_a_place_is_reached_by_going_there():
+    lines = [Line{..drawn(3, "spire", [vec3(-2, 0, 0), vec3(2, 0, 0)]), wide: 4}]
+    all = rule_chosen(lines, [], lines[0], "A place to reach")
+    edit t = new_tale(lines, all)
+    _ = tale_on(edit t, lines, vec3(0, 0, 30), false, 0.1)
+    require t.says is ""
+    _ = tale_on(edit t, lines, vec3(0, 0, 4), false, 0.1)
+    require t.says is "You have found Spire 3."
+    # Chosen once more it is no longer so.
+    require length(rule_chosen(lines, all, lines[0], "A place to reach")) is 0
