@@ -31,5 +31,5 @@ belt_shown(belt, s)
 | what there is to choose | `ToolKind` `ToolSign`, and `picture_sign(name, sheet)` for a sign that is a picture |
 | a sign by itself | `sign_part` |
 | each step | `Toolbelt` `new_toolbelt` `belt_turn` `open_ring` |
-| each picture | `belt_shown`, with `shows: true` while the picture shows what is pointed at |
+| each picture | `belt_shown`, with `shows: true` while the picture shows what is pointed at; `belt_place` says where it is |
 | what a key does just now | `key_hint("Ctrl", "Draw over")` |

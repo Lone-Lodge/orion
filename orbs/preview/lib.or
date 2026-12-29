@@ -1,0 +1,164 @@
+# preview - a window in a tool where something is seen by itself, while the game goes on.
+#
+#   Showing  still_picture  showing    what is seen in it
+#   preview                            the window as a part of `ui`, for a tool's view
+#   preview_did                        a pull turns it and the wheel brings it nearer
+#   PreviewHand  preview_hand          where the hand is in it, for a tool that pulls in what is seen
+#   draw_previews                      for what draws the game: before its own picture
+#
+# Only what is on the desk is drawn. `in_studio` of the orb `studio` shows things of `render`. See README.md.
+
+use gpu
+use math
+use ui
+
+# What is seen: `draw` makes the picture anew each time the window is, or answers none as long as there is nothing to see.
+# The eye goes round `at`, and is `far` from it at first.
+public type Showing: draw: function(PreviewRoom) -> maybe Given, at: Vec3, far: f32
+
+# What it is drawn for: pixels, the eye with `fov` in radians from the lowest to the highest seen, and the time in seconds.
+public type PreviewRoom: name: text, width: number, height: number, from: Vec3, at: Vec3, fov: f32, time: f32, step: f32
+
+# Where the hand is in it: `place` from 0 to 1 from its upper left corner, and `out` the way from the eye through there. It `began`
+# when it was just pressed, and `wheel` is how far that was turned.
+public type PreviewHand: began: truth, place: Vec2, out: Vec3, wheel: f32, room: PreviewRoom
+
+type PreviewKept: shows: Showing, wide: f32, tall: f32, turned: f32, tilt: f32, nearer: f32, was: Vec2, asked: truth, unseen: f32, seen: maybe Given, spins: f32
+
+preview_fov = 0.6
+
+# As it is first seen: a bit from the side and from above.
+first_turned = 0.6
+first_tilt = 0.28
+
+# How long one that is not seen any more is remembered, in seconds, and with it how it was turned.
+remembered = 3
+
+define rooms_now() -> table of PreviewKept:
+    none_yet: table of PreviewKept = {}
+    slot_get("preview:rooms", none_yet)
+
+# What `draw` makes, with the eye round `at`.
+public define showing(draw: function(PreviewRoom) -> maybe Given, at: Vec3 = vec3(0, 0, 0), far: f32 = 3) -> Showing:
+    # no example: takes a function to call - proven by test_a_pull_turns_it_and_the_wheel_brings_it_nearer
+    require far > 0
+    Showing{draw: draw, at: at, far: far}
+
+# A picture that is there already.
+# no example: needs a graphics card - proven by tests/screen/preview.or
+public define still_picture(sheet: Given) -> Showing: showing((_r: PreviewRoom) -> maybe Given: some(sheet))
+
+# The window, in the designer's pixels. Each has a `name` of its own, and how it is turned is remembered by it. `does` is the word
+# that comes back when it is pressed, pulled or wheeled: hand that to `preview_did`. One that `spins` goes round by itself, so many radians a second.
+public define preview given wish (name: text, shows: Showing, wide: f32, tall: f32, does: wish, spins: f32 = 0) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_pull_turns_it_and_the_wheel_brings_it_nearer
+    require wide > 0 and tall > 0
+    edit rooms = rooms_now()
+    was = get_or(rooms, name, PreviewKept{shows: shows, wide: wide, tall: tall, turned: first_turned, tilt: first_tilt, nearer: 1, was: vec2(0.5, 0.5), asked: true, unseen: 0, seen: none, spins: spins})
+    rooms[name] = PreviewKept{..was, shows: shows, wide: wide, tall: tall, asked: true, unseen: 0, spins: spins}
+    slot_set("preview:rooms", rooms)
+    ground: Part<wish> = tinted(patch(wide, tall, 4), vec4(0.05, 0.05, 0.055, 1))
+    choose was.seen:
+        some(sheet) then pointed(image(sheet, wide, tall), does, turns: true)
+        none then pointed(ground, does, turns: true)
+
+# What was done in the window `name`: a pull turns what is seen, and the wheel brings it nearer.
+# no example: needs a window that is there - proven by test_a_pull_turns_it_and_the_wheel_brings_it_nearer
+public define preview_did given wish (name: text, did: Did<wish>):
+    edit rooms = rooms_now()
+    if not has(rooms, name): return
+    edit k = rooms[name]
+    if did.value is not 0: k.nearer = clamp(k.nearer * pow(0.88, did.value), 0.15, 4)
+    else if not did.on:
+        k.turned -= (did.place.x - k.was.x) * k.wide * 0.012
+        k.tilt = clamp(k.tilt + (did.place.y - k.was.y) * k.tall * 0.012, -0.3, 1.5)
+    k.was = did.place
+    rooms[name] = k
+    slot_set("preview:rooms", rooms)
+
+# Where the hand is in the window `name`, or none when that is not there. Ask it before `preview_did`, and leave that out as long as the
+# hand holds something of what is seen.
+# no example: needs a window that is there - proven by test_the_hand_points_into_it
+public define preview_hand given wish (name: text, did: Did<wish>) -> maybe PreviewHand:
+    rooms = rooms_now()
+    if not has(rooms, name): return none
+    room = room_of(name, rooms[name], 1, 0, 0)
+    some(PreviewHand{began: did.on, place: did.place, out: way_out(room, did.place), wheel: did.value, room: room})
+
+define room_of(name: text, k: PreviewKept, scale: f32, time: f32, step: f32) -> PreviewRoom:
+    far = k.shows.far * k.nearer
+    level = cos(k.tilt) * far
+    from = add(k.shows.at, vec3(sin(k.turned) * level, sin(k.tilt) * far, cos(k.turned) * level))
+    PreviewRoom{name: name, width: max(1, to_whole(k.wide * scale)), height: max(1, to_whole(k.tall * scale)), from: from, at: k.shows.at, fov: preview_fov, time: time, step: step}
+
+define way_out(r: PreviewRoom, place: Vec2) -> Vec3:
+    ahead = norm(sub(r.at, r.from))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    up = cross(right, ahead)
+    half = tan(r.fov / 2)
+    norm(add(ahead, add(scale(right, (place.x * 2 - 1) * half * r.width / r.height), scale(up, (1 - place.y * 2) * half))))
+
+# Draws those that are on the desk now. `dense` is how many pixels there are for each of the designer's, as `scale` of the
+# `Screen`. Call it before the game's own picture is begun.
+# no example: needs a graphics card - proven by tests/screen/preview.or
+public define draw_previews(time: f32, step: f32, dense: f32 = 1):
+    if not slot_has("preview:rooms"): return
+    were = rooms_now()
+    if length(keys(were)) is 0: return
+    edit rooms: table of PreviewKept = {}
+    loop name, was in were:
+        edit k = was
+        k.unseen += step
+        if k.asked:
+            k.turned += k.spins * step
+            # It is made while others may be asked for, so it says itself what it is drawn for.
+            draws: function(PreviewRoom) -> maybe Given = k.shows.draw
+            choose draws(room_of(name, k, max(0.25, dense), time, step)):
+                some(sheet) then k.seen = some(sheet)
+                none then _ = 0
+        k.asked = false
+        # What it held on the card goes with it.
+        if k.unseen < remembered: rooms[name] = k
+    slot_set("preview:rooms", rooms)
+
+# --- Tests ---
+
+type PreviewTest: look_round
+
+define preview_test_did(x: f32, y: f32, began: truth, wheel: f32) -> Did<PreviewTest>:
+    Did{what: look_round, name: "", value: wheel, on: began, pick: 0, written: "", carried: [], place: vec2(x, y)}
+
+define test_a_pull_turns_it_and_the_wheel_brings_it_nearer():
+    slot_set("preview:test", 0)
+    shows = showing((r: PreviewRoom) -> maybe Given:
+        slot_set("preview:test", r.width)
+        none, at: vec3(0, 1, 0), far: 4)
+    shown: Part<PreviewTest> = preview("figure", shows, 200, 100, look_round)
+    require shown.does is [look_round]
+    before = room_of("figure", rooms_now()["figure"], 1, 0, 0)
+    require abs(distance(before.from, vec3(0, 1, 0)) - 4) < 0.001
+    preview_did("figure", preview_test_did(0.5, 0.5, true, 0))
+    require room_of("figure", rooms_now()["figure"], 1, 0, 0).from is before.from
+    preview_did("figure", preview_test_did(0.7, 0.5, false, 0))
+    turned = room_of("figure", rooms_now()["figure"], 1, 0, 0)
+    require distance(turned.from, before.from) > 0.5 and abs(turned.from.y - before.from.y) < 0.001
+    preview_did("figure", preview_test_did(0.7, 0.5, false, 2))
+    require distance(room_of("figure", rooms_now()["figure"], 1, 0, 0).from, vec3(0, 1, 0)) < 3.2
+    # Drawn when it is on the desk, twice as fine on a screen that is, and not when it is gone from there.
+    draw_previews(0, 0.1, 2)
+    require slot_get("preview:test", 0) is 400
+    slot_set("preview:test", 0)
+    draw_previews(0.1, 0.1, 2)
+    require slot_get("preview:test", 0) is 0 and has(rooms_now(), "figure")
+    draw_previews(4, 4, 2)
+    require not has(rooms_now(), "figure")
+
+define test_the_hand_points_into_it():
+    require preview_hand("hand", preview_test_did(0.5, 0.5, true, 0)) is none
+    _ = preview("hand", showing((_r: PreviewRoom) -> maybe Given: none), 100, 100, look_round)
+    choose preview_hand("hand", preview_test_did(0.5, 0.5, true, 0)):
+        some(h) then require h.began and distance(h.out, norm(sub(h.room.at, h.room.from))) < 0.001
+        none then require false
+    choose preview_hand("hand", preview_test_did(0.5, 0, true, 0)):
+        some(h) then require h.out.y > norm(sub(h.room.at, h.room.from)).y
+        none then require false

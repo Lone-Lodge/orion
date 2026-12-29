@@ -114,6 +114,10 @@ All but `deed_there` take `fits: (w, path) -> truth` for which things they are f
 `picture_sign("oak", sheet)` from [`toolbelt`](../toolbelt/README.md). Make the picture in `deeds(w)` of `with_deeds`, once: there is no graphics card yet when
 the tools are listed.
 
+**A window beside the ring** shows by itself what the deed gives while it is pointed at, on a ball, on a floor, as it moves:
+`with_preview(deed_values("Oak", ..), (w, on) -> Showing: in_studio(..))`, see [`preview`](../preview/README.md). The same window stands among the
+parts of a panel with `preview(name, shows, wide, tall, word)`, where a pull turns it.
+
 **A value is pulled** to the side: press in the ring, pull, and let go where it is right. A press without a pull lets it follow the hand until the next press. Esc or the right button has it as it was.
 
 `quick(name, deeds)` is a tool with no panel and no place on the desk. One that has a panel gets them with `with_deeds(tool, deeds)`, where `deeds(w)` is asked while a ring is opened, so that they may be others at other times.
@@ -161,7 +165,7 @@ its `systems.or`, as [`nursery`](../nursery/README.md) does.
 | | |
 |---|---|
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
-| what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
+| what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_preview` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
 | several scenes | `SceneTab` `SceneDo` `DeskSeat` `desk_seat` `take_seat`, for the orb `tabs` |
