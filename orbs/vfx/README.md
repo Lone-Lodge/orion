@@ -82,7 +82,7 @@ define frame(it: State, s: Screen) -> State:
 | in one | `alive` `air_at` `carried` `stopped` `chance` |
 
 There from the beginning, one metre wide each: `fire`, `smoke`, `dust`, `sparks`, `spray`, `splash`,
-`foam`, `slosh`, `steam` and `burst`. They are written in [basic.effects](basic.effects) in the same
+`foam`, `slosh`, `steam`, `burst`, `torch`, `embers`, `magic` and `muzzle`. They are written in [basic.effects](basic.effects) in the same
 words, and `learn` changes them as any other.
 
 ## The words
@@ -113,16 +113,22 @@ An effect has parts, blows and lamps. Each `part` is one kind of mote.
 
 | how they look | | unless said |
 |---|---|---|
-| `look` | `puff` `flame` `streak` `speck` `hoop` `glint`, `band`, or `model("name")` from `add_model` | `speck` |
+| `look` | `puff` `flame` `streak` `speck` `hoop` `glint` `haze` `ripple` `drop`, `band`, or `model("name")` from `add_model` | `speck` |
 | `size` `size_spread` `sizes` | metres, how much that differs, and times that over the life | 0.1, 0.3 |
 | `colours` `fades` `glows` | over the life: colour, how much is seen, and how much it shines | |
 | `covers` `lit` | 0 only adds light, 1 hides what is behind; how much the light of the world counts | 0.8 for `puff`, else 0 |
 | `shines` | the colour a `puff` glows with | fire |
+| `bends` | how many metres a `haze` or `ripple` moves what is seen through it | |
 | `long` `spin` `soft` | seconds of its way a `streak` shows, turns, and how soft it meets walls | |
 | `flickers` `varies` `front` | 0 to 1, colours that differ, and metres nearer when it is decided what is in front | 0 |
 
 `pulls`, `sizes`, `fades`, `glows` and `colours` take one to four values that are spread over the
 life. A `band` goes through those that one mote leaves behind it, so it needs `from` and `when = flies`.
+
+A `puff` is a cloud that has been worked out once on the card, in three dimensions and at four ages, with how much light
+comes through it from six sides: it has shadow in its folds whichever way the light falls. A `flame` stands up along
+its way, is drawn out and lets go. A `haze` is hot air that makes what is behind it dance, a `ripple` a ring that bends
+it as a blast goes out, and a `drop` is water with the sky and the sun in it. Smoke in the air shades the ground.
 
 Forms and models are added before the text that names them is learnt.
 
