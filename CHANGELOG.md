@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Mods may hold code, in a locked box** - the orb `lockbox` runs rules that a stranger has written, in a small Orion that is read as text. They reach
+  only what the game lends them by name, never files or the net, and always come to an end: each run has so many steps, and long texts and lists
+  cost by their length. What goes wrong has not been, and the line is told.
 - **Mods are looked for and chosen inside the game** - every place that mods come from can be searched by the same calls, and what the
   player chooses comes in at once. The orb `curseforge` is a third such place, beside `modio` and `workshop`.
 - **mod.io, for mods in a game sold anywhere** - the orb `modio` signs the player in with a letter and a code, lays what they subscribe
@@ -939,6 +942,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`try` in a function with an `edit` parameter** - it may again send on the error of a `result` that holds something else than the function's own.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
   one in its middle took that one's colour whole: a dot on every roof edge, elsewhere in each picture. `gather_over` in `render` now asks more of
   what lies around, and believes one drawn pixel less the fewer there are.
