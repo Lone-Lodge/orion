@@ -37,6 +37,7 @@ It is a kit: `use castle` brings it in, and it never comes by itself.
 Gatehouse and Bridge are drawn, Gate opens a wall where it is pressed, and Ruin lets fall what it is rubbed over.
 `games/bramblewick` is a whole game's use of them.
 `castle_frame` is a line as beams, and `castle_foot` where it stands: what is shown before the press.
+`castle_solid` is what a hand and an ivy meet of a part: round where the tower is round, and as far out as its stones.
 
 ## What else it knows
 
