@@ -48,6 +48,27 @@ refused bare "there is no \`4d\` to begin from" new thing 4d
 refused bare "\`hi.or\` already exists" new hi.or
 refused bare "a name cannot have" new 'a"b'
 
+does bare "created" new fresh windowless
+holds "$work/bare/fresh/.gitignore" "/build/"
+
+# ----- What has not changed is not built again, and what has is -----
+does bare/fresh "compiled" build
+said="$(cd "$work/bare/fresh" && "$ORBIT" build 2>&1)"
+case "$said" in *compiled*) echo "  FAIL orbit build: built again what had not changed"; bad=1 ;; esac
+mkdir "$work/bare/fresh/words"; echo one > "$work/bare/fresh/words/a.txt"
+printf 'define main():\n    print_line(embed "words/a.txt")\n' > "$work/bare/fresh/fresh.or"
+does bare/fresh "one" run
+echo two > "$work/bare/fresh/words/a.txt"
+does bare/fresh "two" run
+does bare/fresh "two" run
+printf 'define helped() -> text: "three"\n' > "$work/bare/fresh/help.or"
+printf 'use help\n\ndefine main(): print_line(helped())\n' > "$work/bare/fresh/fresh.or"
+sed -i.old 's/^define/public define/' "$work/bare/fresh/help.or"
+does bare/fresh "three" run
+sed -i.old 's/three/fours/' "$work/bare/fresh/help.or"
+does bare/fresh "fours" run
+rm -rf "$work/bare/fresh"
+
 # ----- Libraries -----
 refused bare "usage: orbit add <orb>" add
 refused bare "no Orbit.toml in this directory" add json
@@ -101,8 +122,8 @@ packs "no such asset \`gone\`" 'assets = ["gone"]'
 
 # ----- What is made for the card before there is one -----
 printf 'use gpu\n\ndefine main() -> number:\n    print_line("{keep_data([1, 2]).count}")\n    0\n' > "$work/game/src/early.or"
-# Once before, for what is built is left there.
-(cd "$work/game" && "$ORBIT" run src/early.or) > /dev/null 2>&1
+# Twice before: what is built is left there, and the second time it is not built.
+(cd "$work/game" && "$ORBIT" run src/early.or; "$ORBIT" run src/early.or) > /dev/null 2>&1
 refused game "no graphics card to put this on yet" run src/early.or
 
 # ----- The tests of a game that has no `main`, and those in a file beside it -----

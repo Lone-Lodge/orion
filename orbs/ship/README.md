@@ -24,7 +24,8 @@ game of one file, and none of it has to:
 title   = "The boat"
 version = "1.0"
 icon    = "icon.png"        # 256 x 256; an icon.png beside the program is found by itself
-assets  = "levels music"    # files and folders that the game reads
+assets  = "levels music"    # files and folders that the game reads; the .glb in models and the .wav and .ogg in sounds go along by themselves
+publisher = "Bo & Co"       # who made it, as Windows shows it
 held    = "wide"            # or "tall", for a game that a phone does not turn
 ```
 
@@ -53,7 +54,7 @@ On Ubuntu: `apt install clang lld gcc-mingw-w64-x86-64`.
 | | |
 |---|---|
 | zip | `zip_of` `read_zip`, which refuses one that is broken, too large or leads out of its folder; `leads_out(path)` |
-| Windows | `windows_resource` |
+| Windows | `windows_resource` `windows_facts` |
 | Mac | `mac_icon` `mac_facts` |
 | Android | `android_facts` `android_icons` `apk_of` `apk_to_sign` `apk_signed` |
 | pages | `one_page` `page_facts` `quoted` |

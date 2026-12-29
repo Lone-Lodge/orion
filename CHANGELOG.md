@@ -916,6 +916,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
   instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
   where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.
+- **What has not changed is not built** - `orbit build` and `orbit run` see by the files that nothing is new. The 3D template opens in 0.06 s, not in
+  24 s, and the compiler gets ready for the first change meanwhile.
+- **A finished game in a fifth of the time** - `orbit package` compiles once for all systems and gives clang the parts that a build has made already:
+  Linux, Windows and the web in 2 minutes and not in 9, and the game is as fast.
+- **What a finished game takes along** - the sounds in `sounds` as well as the models, and never what they were made from. A `model` in a scene that is
+  nowhere is told with file and line, and Windows shows the game's name, version and maker.
+- **A new project is ready for git** - `orbit new` writes a `.gitignore` and a `.gitattributes`.
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
   and the type `order_of` is gone. `max_by` and `min_by` of an empty list stop the program, as `max_of` does.
 - **`sound_dial`** - a value turned in a sound was called `dial`, which is now what is turned in a program.
@@ -1009,6 +1016,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
+- **A new project gives a setup exe on Windows** - only one with its program in `src/` did, which is not how `orbit new` makes them.
+- **`orbit test` in a game without tests** says so at once. It built the game and opened its window.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
   one in its middle took that one's colour whole: a dot on every roof edge, elsewhere in each picture. `gather_over` in `render` now asks more of
   what lies around, and believes one drawn pixel less the fewer there are.

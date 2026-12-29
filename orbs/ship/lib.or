@@ -2,6 +2,7 @@
 #
 #   zip_of  read_zip            a .zip
 #   windows_resource            the icon and the manifest of a Windows program
+#   windows_facts               its name, version and maker, as Windows shows them
 #   mac_icon  mac_facts         the icon and the Info.plist of a Mac app
 #   android_facts  android_icons  apk_of  apk_to_sign  apk_signed   an app for Android
 #   one_page  page_facts        a program in a page, and what lets a phone keep it
@@ -135,8 +136,8 @@ public define plain_icon(name: text) -> text:
 # --- Windows ---
 
 # The .res file that the linker puts in a program. `icon` is a .ico, or a PNG of 256 x 256.
-# A manifest of "" is left out.
-public define windows_resource(icon: text, manifest: text) -> text:
+# A manifest of "" is left out, and so is `facts`, which `windows_facts` makes.
+public define windows_resource(icon: text, manifest: text, facts: text = "") -> text:
     example bytes_count(windows_resource("", "")) is 32
     edit out = resource(0, 0, "")
     if icon is not "":
@@ -157,7 +158,45 @@ public define windows_resource(icon: text, manifest: text) -> text:
             out = "{out}{resource(3, i + 1, pictures[i])}"
             group = "{group}{about[i]}{low(bytes_count(pictures[i]), 4)}{low(i + 1, 2)}"
         out = "{out}{resource(14, 1, group)}"
+    if facts is not "": out = "{out}{resource(16, 1, facts)}"
     if manifest is not "": out = "{out}{resource(24, 1, manifest)}"
+    out
+
+# What Windows shows under Properties, in its list of what runs, and when it asks whether a program may be started.
+public define windows_facts(name: text, title: text, version: text, publisher: text) -> text:
+    example bytes_count(windows_facts("a", "A", "1", "")) is 464
+    parts = split(version, ".")
+    numbers = loop i in 0 until 4: if i < length(parts) and is_number(parts[i]) then to_whole(clamp(parts[i] as number, 0, 65535)) else 0
+    both = "{low(numbers[1], 2)}{low(numbers[0], 2)}{low(numbers[3], 2)}{low(numbers[2], 2)}"
+    # The signature and its version, the numbers twice, and that it is a program for Windows.
+    fixed = "{low(4277077181, 4)}{low(65536, 4)}{both}{both}{low(63, 4)}{low(0, 4)}{low(262148, 4)}{low(1, 4)}{low(0, 12)}"
+    said = loop pair in [["CompanyName", publisher], ["FileDescription", title], ["FileVersion", version], ["InternalName", name], ["OriginalFilename", "{name}.exe"], ["ProductName", title], ["ProductVersion", version]] where pair[1] is not "":
+        info_block(pair[0], wide(pair[1]) + low(0, 2), true, [])
+    # English, in Unicode.
+    strings = info_block("StringFileInfo", "", true, [info_block("040904B0", "", true, said)])
+    language = info_block("VarFileInfo", "", true, [info_block("Translation", "{low(1033, 2)}{low(1200, 2)}", false, [])])
+    info_block("VS_VERSION_INFO", fixed, false, [strings, language])
+
+# Its size, that of its value (in letters when it is words), its key, the value and what is in it, each from an even place.
+define info_block(key: text, value: text, is_words: truth, inside: list of text) -> text:
+    edit out = even("{low(if is_words then bytes_count(value) // 2 else bytes_count(value), 2)}{low(if is_words then 1 else 0, 2)}{wide(key)}{low(0, 2)}", 2) + value
+    loop one in inside: out = even(out, 2) + one
+    "{low(bytes_count(out) + 2, 2)}{out}"
+
+# With zeros after it until its end, counted from `before` bytes earlier, is a whole four.
+define even(t: text, before: number) -> text: t + low(0, (4 - (bytes_count(t) + before) % 4) % 4)
+
+# Letters as Windows has them, two bytes each, and four for those beyond the first 65,536.
+define wide(t: text) -> text:
+    edit out = ""
+    edit i = 0
+    loop while i < bytes_count(t):
+        c = to_whole(byte_at(t, i) as number)
+        many = if c >= 240 then 4 else if c >= 224 then 3 else if c >= 192 then 2 else 1
+        edit letter = if many is 1 then c else c & (255 >> many + 1)
+        loop k in 1 until many: letter = letter << 6 | to_whole(byte_at(t, i + k) as number) & 63
+        out = if letter < 65536 then "{out}{low(letter, 2)}" else "{out}{low(55296 + (letter - 65536 >> 10), 2)}{low(56320 + (letter - 65536 & 1023), 2)}"
+        i += many
     out
 
 define low_number(t: text, at: number, count: number) -> number:
@@ -455,6 +494,10 @@ define test_an_icon_file_is_taken_apart():
     res = windows_resource(ico, "")
     require bytes_count(res) is 32 + 36 + 40 + 32 + 36
     require cut(res, 64, 67) is "abc" and cut(res, 100, 105) is "defgh"
+
+define test_words_for_windows():
+    require wide("å") is text_of([229, 0]) and bytes_count(wide("😀")) is 4
+    require contains(windows_facts("boat", "Båt", "1.2", "Bo"), wide("Båt"))
 
 define test_what_android_calls_an_app():
     require android_name("Bo-3") is "bo_3" and android_name("3d") is "a3d"

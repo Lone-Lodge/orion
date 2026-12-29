@@ -22,6 +22,8 @@ opened() {
 mkdir -p "$WORK/src" "$WORK/levels/deep"
 cd "$WORK"
 echo "the first level" > levels/deep/one.txt
+# What a game reads goes along without being said, and not what it was made from.
+mkdir models sounds; for f in models/hut.glb models/hut.blend sounds/step.wav; do echo x > $f; done
 cat > Orbit.toml <<'END'
 name = "boat"
 title = "Bo & the boat"
@@ -63,7 +65,10 @@ else
     zip=dist/boat-2.0-win.zip
     opened $zip opened || fail "the zip is broken"
     [ "$(cat opened/boat/levels/deep/one.txt)" = "the first level" ] || fail "the zip lacks the level"
+    [ -f opened/boat/models/hut.glb ] && [ -f opened/boat/sounds/step.wav ] || fail "the zip lacks the model or the sound"
+    [ -f opened/boat/models/hut.blend ] && fail "the zip has what the model was made from"
     cp opened/boat/boat.exe boat.exe
+    LC_ALL=C grep -qaP 'F\0i\0l\0e\0V\0e\0r\0s\0i\0o\0n\0\0\0\0?\0?2\0\.\0000\0' boat.exe || fail "Windows is not told which version it is"
     [ "$(head -c 2 boat.exe)" = MZ ] || fail "the zip has no Windows program"
     # 2 at this place is a program with a window, 3 one with a console.
     pe=$(od -An -tu4 -j60 -N4 boat.exe | tr -d ' ')
@@ -114,6 +119,11 @@ else
         "$newest/zipalign" -c 4 $app || fail "what is in the app does not lie even"
     fi
 fi
+
+# A project as `orbit new` makes it, where the program lies beside Orbit.toml, and which has a scene with a misspelled model.
+(cd "$WORK" && "$ORBIT" new hut windowless > /dev/null && cd hut && mkdir scenes && printf 'thing a:\n    model = "hutt"\n' > scenes/start.scene && "$ORBIT" package $([ $tag = win ] && echo windows || { [ $tag = macos ] && echo mac || echo linux; }) > ../said.txt 2>&1) || { cat said.txt; fail "a new project cannot be packaged"; }
+grep -q "start.scene:2 has the model .hutt." said.txt || { cat said.txt; fail "a misspelled model is not told"; }
+[ $tag != win ] || [ -n "$(ls hut/dist/*-setup.exe 2>/dev/null)" ] || { cat said.txt; fail "no setup exe for a new project"; }
 
 # An icon that would look wrong is refused, and so is a system there is no way to.
 printf 'icon = "levels/deep/one.txt"\n' >> Orbit.toml
