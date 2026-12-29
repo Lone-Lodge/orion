@@ -1,7 +1,9 @@
 # mods - what somebody else adds to a game: a folder or a .zip beside it.
 #
 #   mods_of  take_given  bring_mod                find them, and take what is dropped on a page
-#   take_folders  ModFolder                       those that lie somewhere else, as Steam's do
+#   ModSource  ModFolder  ModShare  ModNews       where others share theirs: Steam, mod.io and more, each an orb of its own
+#   hear_source  take_folders  share_mod  shared_number   the same for all of them
+#   ModRules  ModOpen  open_file  open_folder  rule_mods  what the game opens for mods, and in which version of it
 #   mod_text  mod_file  mod_files                 the game's own files with the mods on them
 #   mod_order  switch_mod  move_mod  remove_mod   what the player decides
 #   mod_title  mod_about                          what a mod says of itself
@@ -19,22 +21,55 @@ use option (unwrap_or)
 
 # What `mod.config` says. All of it can be left out. `titles` and `abouts` are for other
 # languages, by their tag: "sv".
-public type ModFacts: name: maybe text, title: maybe text, about: maybe text, by: maybe text, version: maybe text, after: maybe list of text, needs: maybe list of text, titles: maybe table of text, abouts: maybe table of text
+public type ModFacts: name: maybe text, title: maybe text, about: maybe text, by: maybe text, version: maybe text, made_for: maybe number, after: maybe list of text, needs: maybe list of text, titles: maybe table of text, abouts: maybe table of text
 
 # `why` says what is wrong with one that cannot be used. `folder` is "" for one that was given,
 # and then `files` has the bytes. For a folder it has the path as it is written there. `item` is its number where it was
-# got, as in Steam's workshop, and 0 for one that is the player's own.
-public type Mod: name: text, facts: ModFacts, on: truth, why: text, folder: text, files: table of text, item: number = 0
+# got and `from` what that place is called: 0 and "" for one that is the player's own.
+public type Mod: name: text, facts: ModFacts, on: truth, why: text, folder: text, files: table of text, item: number = 0, from: text = ""
 
 # `clash`: two mods say the same thing differently, and `mod` is the one that holds.
-public type ModFault: broken, clash, missing, unkept
+public type ModFault: broken, clash, missing, unkept, unread
 public type ModNote: fault: ModFault, mod: text, other: text, file: text, where: text, why: text
 
 # `chosen` is what the player has decided, also of mods that are not here now.
-public type Mods: game: text, all: list of Mod, order: list of number, about_order: list of ModNote, about_files: list of ModNote, chosen: ModChoices
+public type Mods: game: text, all: list of Mod, order: list of number, about_order: list of ModNote, about_files: list of ModNote, chosen: ModChoices, rules: maybe ModRules = none
 
 # A mod that lies in a folder of its own somewhere on the disk, with the number it has there.
 public type ModFolder: item: number, folder: text
+
+# What a game lets mods change. `version` goes up when something that mods could rely on is another than before, and
+# `oldest` is the oldest that still holds: what was made for one before it, or for a newer game, is not used, and that is told.
+public type ModRules: version: number, oldest: number, opens: list of ModOpen
+
+# One file, "magic.rules", or all in a folder, "castles/". `says` tells the one who makes a mod what it is for.
+# `faults` gets what the file holds and tells what is wrong with it, or "".
+public type ModOpen: path: text, says: text, faults: function(text) -> text
+
+# Something to share. `item` is 0 for what is new. `folder` is where it lies, and `picture` a .png file beside it, or "".
+public type ModShare: item: number, facts: ModFacts, folder: text, picture: text, tags: list of text, note: text
+
+# What a place tells: that there is something else than before for this player, or how it went to share something.
+# `shared(item, says)` where `says` is what its maker has to do before others see it, or "".
+public type ModNews: came | shared(number, text) | not_shared(number, text)
+
+# A place where players share what they make. Each is an orb of its own that gives one of these, and only a game that uses
+# the orb has it inside. All but the names are asked again and again, and none of them may wait for the net.
+#   why      "" when it can be used, and else what is missing
+#   news     what has happened since the last time: once a picture
+#   folders  what this player subscribes to and has on the disk
+#   share    begins to share, and says "" or what is wrong
+#   part     how much of it has gone, from 0 to 1
+#   see      opens the page of one, or with 0 of all there is for the game
+public type ModSource:
+    name: text
+    terms: text
+    why: function() -> text
+    news: function() -> list of ModNews
+    folders: function() -> list of ModFolder
+    share: function(ModShare) -> text
+    part: function() -> f32
+    see: function(number) -> truth
 
 public type ModChoices: order: list of text, off: list of text
 
@@ -44,7 +79,7 @@ largest_mod = 256000000
 largest_text = 4000000
 most_away = 500
 
-no_facts = ModFacts{name: none, title: none, about: none, by: none, version: none, after: none, needs: none, titles: none, abouts: none}
+no_facts = ModFacts{name: none, title: none, about: none, by: none, version: none, made_for: none, after: none, needs: none, titles: none, abouts: none}
 
 # --- To find them ---
 
@@ -93,19 +128,118 @@ define put_choices(edit mods: Mods, chosen: ModChoices):
 
 # --- Those that lie somewhere else ---
 
-# The mods in these folders, in place of those that came this way before. Such a one goes by its number when another
+# The mods in these folders, in place of those that came from there before. Such a one goes by its number when another
 # has its name already: two strangers may well call theirs the same. After it the game reads its files again.
 # no example: looks on the disk - proven by test_what_lies_somewhere_else
-public define take_folders(edit mods: Mods, folders: list of ModFolder) uses files:
-    mods.all = loop m in mods.all where m.item is 0: collect m
+public define take_folders(edit mods: Mods, from: text, folders: list of ModFolder) uses files:
+    mods.all = loop m in mods.all where m.from is not from: collect m
     loop f in folders where f.folder is not "" and f.item is not 0:
         edit files: table of text = {}
         loop path in files_in(f.folder): files[lower(path)] = path
         edit m = mod_from("{f.item}", f.folder, files)
         m.item = f.item
+        m.from = from
         if place_named(mods, m.name) >= 0: m.name = "{f.item}"
+        if place_named(mods, m.name) >= 0: m.name = "{f.item} {lower(from)}"
         put_mod(edit mods, m)
     put_choices(edit mods, mods.chosen)
+
+# --- Where others share theirs ---
+
+# Hears what a place has to tell, once a picture. True when there are other mods than before, and the game should read its
+# files again. `told` is for the one who shares: what is said of how it went.
+# no example: needs such a place - proven by test_a_place_that_others_share_in
+public define hear_source(edit mods: Mods, source: ModSource, edit told: list of ModNews) -> truth uses files:
+    edit is_new = false
+    loop it in source.news():
+        choose it:
+            came then:
+                take_folders(edit mods, source.name, source.folders())
+                is_new = true
+            shared(item, _says) then:
+                keep_number(mods.game, source.name, item)
+                told = append(told, it)
+            # It may have a number though nothing came along, and the next time it is that one which is changed.
+            not_shared(item, _why) then:
+                if item is not 0: keep_number(mods.game, source.name, item)
+                told = append(told, it)
+    is_new
+
+# What has been shared from here in one place: the number of each by the name it has here, and which was the last.
+type SharedNumbers: numbers: table of number, last: text
+
+define numbers_place(game: text, from: text) -> text: "{game} shared/{replace(from, ".", "")}"
+
+define numbers_of(game: text, from: text) -> SharedNumbers:
+    none_yet = SharedNumbers{numbers: {}, last: ""}
+    choose load_game(numbers_place(game, from), none_yet, []):
+        ok(all) then all
+        error(_why) then none_yet
+
+define keep_number(game: text, from: text, item: number):
+    edit all = numbers_of(game, from)
+    if all.last is not "":
+        all.numbers[all.last] = item
+        _ = save_game(numbers_place(game, from), all)
+    return
+
+# The number that what was shared under this name has in that place, or 0.
+public define shared_number(game: text, from: text, name: text) -> number uses files:
+    example shared_number("Orion example", "Nowhere", "castle") is 0
+    get_or(numbers_of(game, from).numbers, name, 0)
+
+# Shares what the player has made in the game. `files` are by their paths in the mod, and `picture` a .png of less than 1 MB, or
+# "". What was shared from here under the same `name` is changed, and all who have it get the new one. "" when it is on its way.
+# no example: needs such a place - proven by test_a_place_that_others_share_in
+public define share_mod(mods: Mods, source: ModSource, name: text, facts: ModFacts, files: table of text, picture: text = "", tags: list of text = [], note: text = "") -> text uses files:
+    why = source.why()
+    if why is not "": return why
+    if bytes_count(picture) >= 1000000: return "the picture is larger than 1 MB"
+    made_for = choose mods.rules:
+        some(r) then some(r.version)
+        none then facts.made_for
+    folder = choose lay_mod(mods.game, name, ModFacts{..facts, made_for: made_for}, files):
+        ok(there) then there
+        error(why_not) then return why_not
+    # Beside the folder: what is in that is what the others get.
+    seen_as = if picture is "" then "" else "{folder}.png"
+    if seen_as is not "" and write_file(seen_as, picture) is not 1: return "the picture could not be written"
+    edit all = numbers_of(mods.game, source.name)
+    all.last = name
+    _ = save_game(numbers_place(mods.game, source.name), all)
+    source.share(ModShare{item: get_or(all.numbers, name, 0), facts: facts, folder: folder, picture: seen_as, tags: tags, note: note})
+
+# --- What the game opens for them ---
+
+# One file that a mod may lay something over, or put another in the place of.
+public define open_file(path: text, says: text, faults: function(text) -> text) -> ModOpen:
+    example open_file("magic.rules", "What each spell does", (_t: text) -> text: "").path is "magic.rules"
+    ModOpen{path: lower(path), says: says, faults: faults}
+
+# A folder where a mod may have as many as it likes: levels, songs, castles.
+public define open_folder(path: text, says: text, faults: function(text) -> text) -> ModOpen:
+    example open_folder("castles", "A castle in each file", (_t: text) -> text: "").path is "castles/"
+    ModOpen{path: if ends_with(path, "/") then lower(path) else "{lower(path)}/", says: says, faults: faults}
+
+# Says what mods may change, once at the start. From then on a mod made for another version than those that hold is not used,
+# and a file that the game never reads is told, so that who made it knows.
+# no example: changes what it is given - proven by test_what_a_game_opens
+public define rule_mods(edit mods: Mods, rules: ModRules) uses files:
+    mods.rules = some(rules)
+    settle(edit mods)
+
+# What is wrong between a mod and the version of the game, or "". One that does not say was made for the first.
+define wrong_version(mods: Mods, m: Mod) -> text:
+    choose mods.rules:
+        some(r) then:
+            made = unwrap_or(m.facts.made_for, 1)
+            if made > r.version then "it is made for a newer version of the game" else if made < r.oldest then "it is made for an older version of the game, and has to be made anew by who made it" else ""
+        none then ""
+
+define is_opened(r: ModRules, path: text) -> truth: any(r.opens, (o: ModOpen) -> truth: path is o.path or ends_with(o.path, "/") and starts_with(path, o.path))
+
+# What belongs to a mod and not to the game.
+define is_beside(path: text) -> truth: path is "mod.config" or path is "picture.png" or starts_with(path, "readme") or starts_with(path, "license")
 
 # --- One mod ---
 
@@ -244,7 +378,7 @@ public define move_mod(edit mods: Mods, name: text, steps: number) uses files:
 public define remove_mod(edit mods: Mods, name: text) uses files:
     i = place_named(mods, name)
     if i < 0: return
-    if mods.all[i].folder is not "" or mods.all[i].item is not 0: return
+    if mods.all[i].folder is not "" or mods.all[i].from is not "": return
     mods.all = part(mods.all, 0, i) + part(mods.all, i + 1, length(mods.all))
     remove_saved_game("{given_place(mods.game)}/{name}")
     settle(edit mods)
@@ -262,11 +396,11 @@ define keep_choices(edit mods: Mods):
 
 # What it is called, in the language with that tag if it has it, and in one line what it does.
 public define mod_title(m: Mod, language: text = "") -> text:
-    example mod_title(Mod{name: "snow", facts: ModFacts{name: none, title: some("Snow"), about: none, by: none, version: none, after: none, needs: none, titles: some({"sv": "Snö"}), abouts: none}, on: true, why: "", folder: "", files: {}}, "sv") is "Snö"
+    example mod_title(Mod{name: "snow", facts: ModFacts{name: none, title: some("Snow"), about: none, by: none, version: none, made_for: none, after: none, needs: none, titles: some({"sv": "Snö"}), abouts: none}, on: true, why: "", folder: "", files: {}}, "sv") is "Snö"
     in_language(m.facts.titles, language, unwrap_or(m.facts.title, m.name))
 
 public define mod_about(m: Mod, language: text = "") -> text:
-    example mod_about(Mod{name: "snow", facts: ModFacts{name: none, title: none, about: none, by: none, version: none, after: none, needs: none, titles: none, abouts: none}, on: true, why: "", folder: "", files: {}}) is ""
+    example mod_about(Mod{name: "snow", facts: ModFacts{name: none, title: none, about: none, by: none, version: none, made_for: none, after: none, needs: none, titles: none, abouts: none}, on: true, why: "", folder: "", files: {}}) is ""
     in_language(m.facts.abouts, language, unwrap_or(m.facts.about, ""))
 
 define in_language(said: maybe table of text, language: text, usual: text) -> text:
@@ -284,8 +418,14 @@ define names_in(said: maybe list of text) -> list of text:
 # Who is in use and in which order: as the player has them, but each one after those it asks for.
 define settle(edit mods: Mods):
     mods.about_order = []
-    edit used = loop m in mods.all: collect m.on and m.why is ""
-    loop m in mods.all where m.why is not "": mods.about_order = append(mods.about_order, note(ModFault.broken, m.name, "", "", "", m.why))
+    whys = loop m in mods.all: collect if m.why is not "" then m.why else wrong_version(mods, m)
+    edit used = loop i, m in mods.all: collect m.on and whys[i] is ""
+    loop i, m in mods.all where whys[i] is not "": mods.about_order = append(mods.about_order, note(ModFault.broken, m.name, "", "", "", whys[i]))
+    choose mods.rules:
+        some(r) then:
+            loop i, m in mods.all where used[i]:
+                loop path in sorted(map_keys(m.files)) where not is_opened(r, path) and not is_beside(path): mods.about_order = append(mods.about_order, note(ModFault.unread, m.name, "", path, "", "the game does not read it"))
+        none then _ = 0
     loop:
         edit is_calm = true
         loop i, m in mods.all where used[i]:
@@ -293,7 +433,7 @@ define settle(edit mods: Mods):
                 at = place_named(mods, name)
                 if at >= 0:
                     if used[at]: continue
-                if used[i]: mods.about_order = append(mods.about_order, note(ModFault.missing, m.name, name, "", "", if at < 0 then "it is not here" else if mods.all[at].why is "" then "it is not in use" else "it is broken"))
+                if used[i]: mods.about_order = append(mods.about_order, note(ModFault.missing, m.name, name, "", "", if at < 0 then "it is not here" else if whys[at] is "" then "it is not in use" else "it is broken"))
                 used[i] = false
                 is_calm = false
         if is_calm: break
@@ -422,6 +562,7 @@ public define mod_notes(mods: Mods) -> list of ModNote:
 public define spoken_note(n: ModNote) -> text:
     example spoken_note(ModNote{fault: ModFault.missing, mod: "snow", other: "winter", file: "", where: "", why: "it is not here"}) is "snow is not used: it needs `winter`, and it is not here"
     if n.fault is ModFault.broken: return if n.file is "" then "{n.mod} is not used: {n.why}" else "{n.file} from {n.mod} is left out: {n.why}"
+    if n.fault is ModFault.unread: return "{n.file} in {n.mod} does nothing: {n.why}"
     if n.fault is ModFault.missing: return "{n.mod} is not used: it needs `{n.other}`, and {n.why}"
     if n.fault is ModFault.unkept: return "{if n.mod is "" then "the choice of mods" else n.mod} is gone the next time: {n.why}"
     if n.other is "": return "{n.mod}: {n.why}"
@@ -430,7 +571,7 @@ public define spoken_note(n: ModNote) -> text:
 # --- To make one ---
 
 # What `mod.config` is to say of a mod that a player has made in the game.
-public define facts_of(title: text, about: text = "", by: text = "", version: text = "1") -> ModFacts:
+public define facts_of(title: text, about: text = "", by: text = "", version: text = "") -> ModFacts:
     example facts_of("Snow").title is some("Snow")
     said = (t: text) -> maybe text: if t is "" then none else some(t)
     ModFacts{..no_facts, title: said(title), about: said(about), by: said(by), version: said(version)}
@@ -565,7 +706,7 @@ define test_what_lies_somewhere_else():
         mkdir_all("mods_test_7/{n}")
         require write_file("mods_test_7/{n}/mod.config", "name = \"castle\"\ntitle = \"Castle {n}\"") is 1 and write_file("mods_test_7/{n}/x", n) is 1
     both = [ModFolder{item: 101, folder: "mods_test_7/1"}, ModFolder{item: 102, folder: "mods_test_7/2"}, ModFolder{item: 103, folder: ""}]
-    take_folders(edit mods, both)
+    take_folders(edit mods, "Here", both)
     require mod_order(mods) is ["castle", "101", "102"] and spoken_notes(mods) is []
     switch_mod(edit mods, "101", false)
     move_mod(edit mods, "102", -5)
@@ -573,13 +714,17 @@ define test_what_lies_somewhere_else():
     edit later = mods_of("Orion mods test 7")
     require mod_order(later) is ["castle"]
     switch_mod(edit later, "castle", false)
-    take_folders(edit later, both)
+    take_folders(edit later, "Here", both)
     require mod_order(later) is ["102"] and length(later.all) is 3
     require mod_file(edit later, "x", "", (_b: text) -> text: "") is "2"
     # Not here to be removed: the player leaves it where it was got.
     remove_mod(edit later, "102")
     require length(later.all) is 3
-    take_folders(edit later, [])
+    # Another place has numbers of its own, and says nothing of these.
+    take_folders(edit later, "Elsewhere", [ModFolder{item: 102, folder: "mods_test_7/1"}])
+    require (loop m in later.all where m.from is "Elsewhere": collect m.name) is ["102 elsewhere"] and length(later.all) is 4
+    take_folders(edit later, "Elsewhere", [])
+    take_folders(edit later, "Here", [])
     require length(later.all) is 1
     _ = no_mods("Orion mods test 7")
     require remove_tree("mods_test_7") is 0
@@ -599,9 +744,68 @@ define test_one_that_is_made():
     no_files: table of text = {}
     require laid_in(lay_mod("Orion mods test 8", "..", facts, no_files)) is "" and laid_in(lay_mod("Orion mods test 8", "keep", facts, {"../x": ""})) is ""
     edit mods = no_mods("Orion mods test 8")
-    take_folders(edit mods, [ModFolder{item: 5, folder: folder}])
+    take_folders(edit mods, "Here", [ModFolder{item: 5, folder: folder}])
     require mod_title(mods.all[0]) is "My \"castle\"" and mods.all[0].facts.by is some("Åsa")
     choose read_zip(pack_mod(facts, {"a/b": "c"}), 100000):
         ok(files) then require files["a/b"] is "c" and files["mod.config"] is file_read("{folder}/mod.config")
         error(why) then require why is ""
     require remove_tree("{saves_folder()}/Orion mods test 8") is 0
+
+# A place that is only in memory: what is shared there comes at once.
+define pretended() -> ModSource:
+    slot_set("mods test:news", [came])
+    slot_set("mods test:there", nothing_there())
+    ModSource{
+        name: "mod.test", terms: "", why: () -> text: "", part: () -> f32: 1, see: (_i: number) -> truth: true,
+        news: () -> list of ModNews: told_there(),
+        folders: () -> list of ModFolder: slot_get("mods test:there", nothing_there()),
+        share: (it: ModShare) -> text: shared_there(it)}
+
+define nothing_there() -> list of ModFolder: []
+
+define told_there() -> list of ModNews:
+    no_news: list of ModNews = []
+    news = slot_get("mods test:news", no_news)
+    slot_set("mods test:news", no_news)
+    news
+
+define shared_there(it: ModShare) -> text:
+    if it.note is "lost":
+        slot_set("mods test:news", [not_shared(it.item, "the net is gone")])
+        return ""
+    item = if it.item is 0 then 40 else it.item
+    slot_set("mods test:there", [ModFolder{item: item, folder: it.folder}])
+    slot_set("mods test:news", [came, shared(item, "say yes")])
+    ""
+
+define test_a_place_that_others_share_in():
+    edit mods = no_mods("Orion mods test 9")
+    remove_saved_game("Orion mods test 9 shared/modtest")
+    rule_mods(edit mods, ModRules{version: 3, oldest: 2, opens: [open_folder("castles", "", (_t: text) -> text: "")]})
+    place = pretended()
+    edit told: list of ModNews = []
+    require hear_source(edit mods, place, edit told) and length(mods.all) is 0 and told is []
+    require not hear_source(edit mods, place, edit told)
+    require share_mod(mods, place, "keep", facts_of("Keep"), {"castles/a": "one"}, note: "lost") is ""
+    require not hear_source(edit mods, place, edit told) and told is [not_shared(0, "the net is gone")] and shared_number("Orion mods test 9", "mod.test", "keep") is 0
+    loop words in ["one", "two"]:
+        told = []
+        require share_mod(mods, place, "keep", facts_of("Keep"), {"castles/a": words}, picture: "png") is ""
+        require hear_source(edit mods, place, edit told) and told is [shared(40, "say yes")]
+        require mods.all[0].facts.made_for is some(3) and mods.all[0].from is "mod.test" and mod_files(mods, "castles")[0].bytes is words
+    require shared_number("Orion mods test 9", "mod.test", "keep") is 40
+    require remove_tree("{saves_folder()}/Orion mods test 9") is 0
+
+define test_what_a_game_opens():
+    edit mods = no_mods("Orion mods test 10")
+    bring_mod(edit mods, "old", {"mod.config": "", "show.config": "speed = 2"})
+    bring_mod(edit mods, "right", {"mod.config": "made_for = 2", "Show.config": "speed = 3", "castles/a": "a", "README.md": "", "other/b": "b"})
+    bring_mod(edit mods, "new", {"mod.config": "made_for = 9"})
+    bring_mod(edit mods, "leans", {"mod.config": "made_for = 2\nneeds = [\"old\"]"})
+    require mod_order(mods) is ["old", "right", "new", "leans"]
+    rule_mods(edit mods, ModRules{version: 3, oldest: 2, opens: [open_file("Show.config", "", show_faults), open_folder("castles", "", (_t: text) -> text: "")]})
+    require mod_order(mods) is ["right"]
+    told = spoken_notes(mods)
+    require length(told) is 4 and has(told, "other/b in right does nothing: the game does not read it") and has(told, "new is not used: it is made for a newer version of the game")
+    require starts_with(told[0], "old is not used: it is made for an older version") and has(told, "leans is not used: it needs `old`, and it is broken")
+    _ = no_mods("Orion mods test 10")

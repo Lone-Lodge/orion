@@ -39,13 +39,40 @@ Every mod has one. It may be empty.
 | `name = "winter"` | what other mods call it. Else it is the name of the folder or the .zip |
 | `after = ["storm"]` | comes after that one if it is there, and knows that it changes the same things |
 | `needs = ["storm"]` | is not used without it |
+| `made_for = 3` | the version of `ModRules` it is made for. Else 1 |
+
+## What a game opens
+
+```orion
+rule_mods(edit mods, ModRules{version: 3, oldest: 2, opens: [
+    open_file("magic.rules", "What each spell does", (t: text) -> text: err_msg(read_book(t))),
+    open_folder("castles", "A castle in each file", castle_faults)]})
+```
+
+A mod made for a newer version than `version`, or an older one than `oldest`, is not used, and is told. So is a file that the game never
+reads. Raise `version` when something that mods could rely on is another than before, and `oldest` when the old ones no longer hold.
+
+## Places where players share
+
+A `ModSource` is a place such as Steam's [`workshop`](../workshop): an orb of its own, and only in the games that use it. The game does the same
+for all of them:
+
+```orion
+loop place in places: if hear_source(edit mods, place, edit told): read_files_again()     # once a picture
+why = share_mod(mods, place, "my castle", facts_of("My castle", by: "Åsa"), {"castles/mine": castle}, picture: png)
+```
+
+- What comes from there is a mod like any other, with its number in `item` and the place in `from`. It is the player's to leave where it was got.
+- `place.terms` is to be read beside the button that shares. `told` says how it went: `shared(item, says)` or `not_shared(item, why)`.
+- What is shared again under the same name is the same one there, and all who have it get the new one.
 
 ## What there is
 
 | | |
 |---|---|
 | find | `mods_of` `take_given` (once a picture, for what is dropped on a page) `bring_mod` (from files the game has) |
-| from elsewhere | `take_folders`: those that lie in folders of their own, as what [`workshop`](../workshop) brings. Each has a number, `item`, and is the player's to leave where it was got |
+| open | `rule_mods` `ModRules` `open_file` `open_folder`: what the game lets them change, and in which version of it |
+| share | `ModSource` `hear_source` `share_mod` `shared_number` `take_folders`: places where others share theirs |
 | read | `mod_text` `mod_file` `mod_files` (all in a folder: more levels, songs, languages) |
 | choose | `switch_mod` `move_mod` `remove_mod` `mod_order` |
 | tell | `mod_notes` `spoken_note` `mod_title` `mod_about` |
