@@ -23,6 +23,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   and banners stand where a hand puts them. The castle that is there from the beginning is built the same way: each of its windows can be
   taken away or changed, its stone, roofs and doors have other colours, and a road that goes through its wall opens it. `bare` in `rules` does it for any kit.
   Its yard is level and has room, no rock lies in a gate or on a road, and one walks all the way from the water.
+  Ivy climbs on it from the beginning, and the right button on a thing shows all that it can be pulled in.
 - **What comes is seen before the press** - in Bramblewick every tool shows what it makes: a tower, a hall, a wall or a stair as beams, moss and flowers
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
