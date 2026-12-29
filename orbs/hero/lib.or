@@ -58,9 +58,11 @@ public type Doing: on_ground, in_air, on_wall, over_edge, in_water, sliding
 # and the rest is how it is now. `rising` is its speed upwards, `wall` points out of what it
 # climbs, `grips` is where its hands and feet are there, `pressed` is the way to a wall it has its shoulder to, and
 # `load` is what it carries.
-public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, falls: truth, hurts_at: f32, swims: f32, water: f32, rides: truth, doing: Doing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32, stroke: f32, laid: f32, gathers: f32, peeks: f32, peek_to: f32, idle: f32, hold_left: Hold, hold_right: Hold, leans: f32, lean_on: Vec3, low: f32, pushes: f32, pressed: Vec3, walls: list of Hold = [], slides: f32 = 0, slope: Vec3 = up3, ducks: f32 = 0, climbs_up: f32 = 0
+public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, falls: truth, hurts_at: f32, swims: f32, water: f32, rides: truth, doing: Doing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32, stroke: f32, laid: f32, gathers: f32, peeks: f32, peek_to: f32, idle: f32, hold_left: Hold, hold_right: Hold, leans: f32, lean_on: Vec3, low: f32, pushes: f32, pressed: Vec3, walls: list of Hold = [], slides: f32 = 0, slope: Vec3 = up3, ducks: f32 = 0, climbs_up: f32 = 0, posed_before: Pose = rest_pose(zero3), posed_at: Vec3 = nowhere, posed_at_before: Vec3 = nowhere, passing: Passing = no_passing(), recorded: truth = false
 
 zero3 = Vec3{x: 0, y: 0, z: 0}
+# Where nobody has been yet.
+nowhere = Vec3{x: 0, y: -1000000, z: 0}
 up3 = Vec3{x: 0, y: 1, z: 0}
 no_one = Id{slot: 0, turn: 0}
 no_hold = Hold{at: zero3, out: up3, share: 0}
@@ -251,6 +253,22 @@ public define held_as(h: Hero, p: Pose) -> Hero:
     example held_as(new_hero(), rest_pose(vec3(1, 2, 3))).posed.at is vec3(1, 2, 3)
     Hero{..h, posed: p}
 
+# The hero held as `p` is, but softly: when that comes from something else than a step ago its limbs go on as they went and
+# come over to it. `was` is the hero before this step, and `recorded` whether `p` is from `mimic` and not by the rules here.
+# no example: wants a step before it - proven by test_who_jumps_is_not_jerked
+public define held_softly(h: Hero, was: Hero, f: Figure, p: Pose, recorded: truth, dt: f32) -> Hero:
+    edit w = was.passing
+    # Who was just begun, or was put somewhere else, has nothing to go on from.
+    near = distance(was.posed_at, f.at) < 0.8 * f.build.high
+    turns = near and (was.recorded is not recorded or not recorded and h.blend > was.blend)
+    if turns: w = passing_over(was.posed, was.posed_before, was.posed_at, was.posed_at_before, p, f.at, f.ahead, dt)
+    else if not near: w = no_passing()
+    q = passed_on(edit w, p, was.posed, was.posed_at, f.at, f.ahead, dt, first: turns)
+    now = Hero{..h, posed_before: was.posed, posed_at: f.at, posed_at_before: was.posed_at, passing: w, recorded: recorded}
+    if recorded and length(w.offs) is 0: return Hero{..now, posed: p}
+    held = on_top(clear_of(q, f, h.walls), now, f)
+    Hero{..now, posed: held}
+
 # How fast the place is that one stands on: a lift, a cart, a turning table.
 define speed_there(b: Body, at: Vec3) -> Vec3:
     if b.still > 0.5 then zero3 else add(b.speed, cross(b.spin, sub(at, b.at)))
@@ -401,8 +419,8 @@ define one_moves(was: Hero, id: Id, edit crowd: Crowd, edit bodies: Column<Body>
 
     h = with_load(h, g, edit bodies, edit world, dt)
     h = feels_about(h, g, bodies, space, world, dt)
-    pose = posed_as(h, g, now.feet, bodies, world)
-    h.posed = pose
+    h = held_softly(h, was, g, posed_as(h, g, now.feet, bodies, world), false, dt)
+    pose = h.posed
     h.before = h.hands
     wants = if h.doing is in_water then g.rise + g.build.high * 0.1 else g.at.y + eyes_high(g) * (1 - 0.14 * landed(h, g)) * (0.5 + 0.5 * gently(g.up))
     h.eyes = clamp(h.eyes + (wants - h.eyes) * least_of(1, 14 * dt), wants - 0.45, wants + 0.45)
@@ -1175,10 +1193,7 @@ define posed_as(h: Hero, f: Figure, feet: Feet, bodies: Column<Body>, world: Wor
     edit p = if h.doing is on_ground then among_things(h, f, standing_pose(h, Figure{..f, low: 0}, feet)) else if h.doing is in_air then flying_pose(h, f) else if h.doing is in_water then swimming_pose(h, f) else if h.doing is sliding then sliding_pose(h, f) else if h.doing is over_edge and f.build.legs is 2 then over_pose(h, f) else climbing_pose(h, f)
     if h.load is not no_one and has_part(bodies, world, h.load): p = arms_round(p, h, f, bodies.items[h.load.slot])
     else if h.thrown < 0.6: p = arms_after(p, h, f)
-    if h.blend <= 0: return on_top(clear_of(p, f, h.walls), h, f)
-    # What it was goes along with it for the while that it fades.
-    was = Pose{..h.posed, at: add(h.posed.at, scale(sub(p.at, h.posed.at), 1 - h.blend * 0.85))}
-    on_top(clear_of(mix_pose(was, p, 1 - gently(h.blend) * 0.9), f, h.walls), h, f)
+    p
 
 # Deeper in the knees where the roof is lower than its head.
 define under_roof(p: Pose, h: Hero, f: Figure) -> Pose:
@@ -1186,7 +1201,7 @@ define under_roof(p: Pose, h: Hero, f: Figure) -> Pose:
 
 # As it slides, and rises from that, its feet stay on the ground.
 define on_top(p: Pose, h: Hero, f: Figure) -> Pose:
-    if h.doing is sliding or h.doing is on_ground and h.slides > 0 then over_ground(p, f, h.slope) else p
+    if h.doing is sliding or h.doing is on_ground and (h.slides > 0 or length(h.passing.offs) > 0 and not h.passing.young and not h.recorded) then over_ground(p, f, h.slope) else p
 
 # Its feet no deeper than the ground that it goes along.
 define over_ground(p: Pose, f: Figure, out: Vec3) -> Pose:
