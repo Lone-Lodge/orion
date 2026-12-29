@@ -34,6 +34,9 @@ All that a runner of [`tiles`](../../orbs/tiles) `can` has its move here, with d
 `crate = true` is a crate to push. `hero.runs.says = "celebrate"` with `for_long` in seconds makes who runs do one of the moves of
 [`cutout`](../../orbs/cutout).
 
+**In the editor**, F1: Space, *Parts* has every part to put out, and the ring on one has *Large*, *Mirror* and *Far behind*. All of it is seen in
+the game while it is pointed at.
+
 ## By hand
 
 | | |

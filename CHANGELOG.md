@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor in 2D games** - F1 in a game in the plane takes hold of what stands in the picture: press it, pull it, turn it, size it, copy it and take it back, with the same
+  ring as in 3D. The 2D template puts out trees, arches and stones from the ring on Space, and they are seen in the game before they are let go. What
+  lies far behind stays under the hand though it goes by slower.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an

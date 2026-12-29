@@ -93,3 +93,7 @@ scene is drawn. `singleton View` is what one sees: `view.at` and `view.high`. A 
 | `edit pace: Pace` | `pace.speed = 0.3` is slow motion and 0 stands still; `pace.holds = 0.05` stops the game for a moment, as when a blow lands |
 | `view.shaken = 0.3` | the picture shakes by so many metres, and calms down by itself |
 | `stops()` | places for `orbit run -- still 1280 720 out_` and `orbit run -- flaws`, as in `engine` |
+
+**The editor**, F1, takes hold of all that has a place in the scene: press it, pull it, turn it, size it, copy it, and put out new things from the ring on Space.
+What is pulled is seen in the game at once and written in the scene's file. A thing in another goes with it. `editor_tools()` is a game's own tools,
+`kit_tools()` those of a kit, and a kit whose things are not seen as `at` and `size` say defines `orion_room`, the room a thing takes in the picture.
