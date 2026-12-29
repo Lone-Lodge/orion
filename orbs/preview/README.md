@@ -20,7 +20,8 @@ look_round then preview_did("fire", did)
 - **To pull in what is seen**, a hand or a foot, ask `preview_hand(name, did)` first. It says where the hand is, the eye and the way out from
   it into the world, and whether it was just pressed. Leave `preview_did` out as long as the hand holds something, and the eye stands still.
 - **Beside the ring**: `with_preview(deed, (w, on) -> Showing: ..)` of the orb [`editor`](../editor/README.md) shows a window while the deed is
-  pointed at.
+  pointed at. It shrinks to as little as half its size where the picture has little room, so what is drawn asks `PreviewRoom` for its width
+  and height each time.
 - The engine calls `draw_previews` before the game's own picture. A program without the engine does it itself.
 
 | | |
