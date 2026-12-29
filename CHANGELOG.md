@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Fire, smoke and surfaces from the ring** - press a thing in the editor while the game runs, and point: the ball is gold, the fire is violet, and a
   press writes it in the scene. `effect = (name: "fire", high: 1.4, tint: (0.1, 0.35, 1))` puts any effect of `vfx` in a scene (`use effects`), its height, glow, colour and
-  each part of it changed while it burns. A window beside the ring shows the surface on a ball and the effect burning by itself. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template.
+  each part of it changed while it burns. A window beside the ring shows the surface on a ball and the effect burning by itself. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template. The castle's walls, roofs and banners each have a ring of surfaces, and wear what one points at before it is pressed.
   In Bramblewick the walls, roofs and banners of the castle take gold, polished stone or light as well.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
