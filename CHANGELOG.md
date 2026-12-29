@@ -959,6 +959,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Tables with numbers for keys** - a table that began as `{0: 0}` had its keys as texts, and wrote out a number for every read and write. Its keys
   are numbers now, `{-1: "a"}` is allowed, and the key asked for last is remembered as it is for texts: counting three million numbers
   goes from 0.52 to 0.11 s.
+- **Loops over lists of records and rows** - a loop that reads and writes the same place each turn (`bodies[i].x`), or a row (`rows[y][x]`), asks once before
+  it begins and not at each turn: planets that pull at each other go four times as fast, a grid and a product of matrices 1.4 to 1.7 times.
 - **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
   the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
 - **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
