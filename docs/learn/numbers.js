@@ -35,13 +35,14 @@ export function withNumber(source, which, to) {
 // The same program with every number as a dial that a page can turn while it runs, but for those in
 // `not`, by their lines. What it is counted by, divided by or ended by is left as it is.
 export const standsFor = (which) => `number ${which}`;
-export function tunable(source, not = []) {
+// An orb that wants whole numbers says so in itself, and not by a line here: `noWhole` leaves them be.
+export function tunable(source, not = [], noWhole = false) {
   const rows = source.split('\n'), numbers = numbersOf(source), live = [], main = source.search(/^define main\(/m);
   let out = '', from = 0;
   numbers.forEach((it, which) => {
     if (it.dial) { live.push(which); return; }
     const row = source.slice(0, it.at).split('\n').length, text = rows[row - 1], before = source.slice(0, it.at);
-    if (it.isEnd || /^0x/i.test(it.word) || not.includes(row) || (main >= 0 && it.at > main) || /^\s*(type|example|public type|require)\b|loop while/.test(text) || /[/%] *$|\b(until|to) $/.test(before) || /^ (until|to)\b/.test(source.slice(it.at + it.word.length))) return;
+    if (it.isEnd || (noWhole && it.isWhole) || /^0x/i.test(it.word) || not.includes(row) || (main >= 0 && it.at > main) || /^\s*(type|example|public type|require)\b|loop while/.test(text) || /[/%] *$|\b(until|to) $/.test(before) || /^ (until|to)\b/.test(source.slice(it.at + it.word.length))) return;
     out += `${source.slice(from, it.at)}dial("${standsFor(which)}", ${it.word}, ${it.signed ? '-1000000000' : '0'}, 1000000000)`;
     from = it.at + it.word.length;
     live.push(which);
@@ -78,9 +79,10 @@ export function seenAt([x, y, z], [ax, ay, az, turned, tilt, far], wide, fov = 0
 }
 
 // What is wrong with the file that says what a picture shows, or nothing.
-export function wrongPoints(source, { eye, points }) {
+export function wrongPoints(source, { eye, points = [], lines = [] }) {
   const wrong = [], dials = numbersOf(source).map((it) => it.dial).filter(Boolean), once = (part) => source.split('\n').filter((row) => row.includes(part) && !/^\s*#/.test(row)).length === 1;
-  if (!once(eye) || numbersIn(source, eye)?.length !== 6) wrong.push(`no line with six numbers has: ${eye}`);
+  if (eye && (!once(eye) || numbersIn(source, eye)?.length !== 6)) wrong.push(`no line with six numbers has: ${eye}`);
+  for (const part of lines) if (!once(part)) wrong.push(`not in one line: ${part}`);
   for (const it of points) {
     if (!once(it.row)) wrong.push(`${it.name}: not in one line: ${it.row}`);
     if (it.dial && !dials.includes(it.dial)) wrong.push(`${it.name}: no dial ${it.dial}`);
