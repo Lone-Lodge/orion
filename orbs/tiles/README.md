@@ -42,6 +42,12 @@ The numbers in it are in metres and seconds and may be changed at any time.
 
 For a game seen from above set the speed of a body yourself: there is nothing to stand on.
 
+## In a game of components
+
+`use tiles` in a game without `main` brings the ground and who runs: `rows` in the scene is the ground (`.` air, `#` and `%` two kinds), `runs = true`
+with `player = 1` goes with the keys, and `crate = true` is a crate to push. The eye goes along. How it looks is for a kit that draws
+it, such as [`arches`](../../kits/arches) or [`lampwood`](../../kits/lampwood). It is in [`systems.or`](systems.or).
+
 | | |
 |---|---|
 | maps | `new_tiles` `tiles_from` `tiles_as_text` `tile_there` `set_tile` `tile_under` `tile_middle` |
