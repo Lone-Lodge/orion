@@ -13,7 +13,7 @@ A game on [`engine`](../engine/README.md) has it by itself: nothing is written i
 | in `sound_zone` | |
 |---|---|
 | `size` | the box in metres. It stands on the thing's `at`, and is moved, turned and grown with it |
-| `bed` | what is heard in there, and from its edge by who stands outside: `wind` `rain` `drips` `brook` `shore` `fire` `crickets` `birds` `hum`, or one of the game's own |
+| `bed` | what is heard in there, and from its edge by who stands outside: `wind` `rain` `drips` `brook` `shore` `fire` `crickets` `birds` (or one of them: `robin` `finch` `thrush`) `hum`, or one of the game's own |
 | `loud` | 1 when nothing is said |
 | `group` | which group of the [`mixer`](../mixer/README.md) it is in: `places` when nothing is said |
 | `room` | how many seconds it rings in there, for all that is heard, and `wet` is how much of it |
