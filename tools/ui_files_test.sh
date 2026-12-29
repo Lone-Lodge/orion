@@ -162,7 +162,7 @@ tells = {'value': 'Louder', 'on': 'Turned', 'pick': 'Picked', 'written': 'Wrote'
 common = re.search(r'^ui_common = "(.*)"', source, re.M)[1].split()
 have = source[source.index('define ui_can_have'):source.index('\nui_edges')]
 some = {name: re.findall(r'"(\w+)"', fields) for names, fields in re.findall(r'has\(\[(.*?)\], kind.name\) then \[(.*?)\]', have) for name in re.findall(r'"(\w+)"', names)}
-said.update({'drops': 'PutIn{slot: 1}'})
+said.update({'drops': 'PutIn{slot: 1}', 'takes': 'mouse'})
 for i, (name, takes, rest) in enumerate(re.findall(r'\b(?:kind|holder)\("(\w+)", "([^"]*)"(?:, "(\w*)")?\)', source)):
     fields = takes.replace('!', '').split()
     print(f'{name} every{i}:')
@@ -237,6 +237,8 @@ bad 1 'a `list` has a name and one part in it, that says `each`: `list crew:`' <
 bad 2 'what is in a `list` is one for each' <<< $'list bag:\n    words:\n        says = "a"'
 bad 2 'there is no picture `ui/sheild.png`' <<< $'image bag:\n    picture = "sheild.png"'
 bad 4 '`drops` tells what was dragged there, and `Again` has no place for it; write `event Again: dragged: text = ""`' <<< $'button bag:\n    says = "a"\n    sends = Again\n    drops = Again'
+bad 3 '`takes` is `mouse`, and the keys still go to the game, or `all`; this says `keys`' <<< $'panel bag:\n    at = centre\n    takes = keys\n    words:\n        says = "a"'
+bad 4 'only what stands outermost in the file takes the mouse' <<< $'panel bag:\n    title:\n        says = "a"\n        takes = all'
 one() {
     cd "$WORK/bad/$1" || exit 1
     "$ORION" shown.or out.ll "--lib=$ROOT/orbs" "$ROOT/orbs" --quiet 2>&1 | tr -d '\r' > said

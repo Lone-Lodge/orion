@@ -84,6 +84,19 @@ title fallen:
 - **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
 - **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
   What one can do is said once: `actions = [action("jump", ["space", "south"], "Jump")]`.
+- **What the mouse is for** follows from what is there. `mouse = locked` hides it and lets it turn the view, `mouse = free` is to point
+  with. A part in `ui` that says `takes = mouse` has it free for as long as it is there, and with `takes = all` the keys do not go to the
+  game either. The menu, F12, the editor, another window in front and a held Alt let it go too, and it is taken back by itself.
+- **What one does for a while**, as driving or building, is a mode with actions and a mouse of its own. The same key may do another thing
+  in each, and only those of the mode one is in are heard, beside `actions`, which always are:
+
+  ```orion
+  modes = [mode("on_foot", locked, [action("get_in", ["e"], "In")]), mode("driving", locked, [action("get_out", ["e"], "Out")])]
+
+  system gets_in(hands, _walks, edit doing: Doing): if presses(hands, "get_in"): doing.now = "driving"
+  ```
+
+  The game begins in the first. The key that changed the mode does nothing in the new one until it is pressed again.
 - **To another scene**: `send(edit world, Enter{scene: "cave", with: [me], at: "door"})`. The one that is left waits as it was.
 - **A scene in a scene**: a thing with `scene = "cave"` has all of `scenes/cave.scene` under it.
 
@@ -137,6 +150,8 @@ steered: a rule that one could cheat with belongs to the game. An orb brings its
 | | |
 |---|---|
 | `actions = [...]` | what one can do, and with which keys |
+| `mouse = locked` | the mouse turns the view; without it, it is `free` to point with |
+| `modes = [...]` | what one does for a while, each with actions and a mouse of its own |
 | `kept_as = "Coins"` | the game is kept by that name when one leaves it, and goes on the next time |
 | `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu |
 | `steps_a_second = 60` | how often the systems run |
