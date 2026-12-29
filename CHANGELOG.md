@@ -139,6 +139,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   time, comparisons, for its last five runs. Nobody has to be there or take a picture of the screen.
 - **The engine measures itself** - physics, sound, files that are read, looks that are made, each system of a game, the
   program's memory and every pass on the card are in the recording.
+- **The meter is a few letters and no box** - `60 fps`, small, at the top right, right on the picture, in windows and pages alike, and never
+  over the loading screen. Whoever plays shows or hides it in the menu, Settings, **Show the speed**, now in a page too; its numbers are sent
+  just the same. `data-meter="hidden"` begins without it. `over_picture` in `ui` gives any text that thin dark rim.
 - **A page tells how fast it goes by itself** - an artifact that has a database gets the meter's numbers there, answers what is
   asked in it, also with a picture, and keeps what the page adds with `orionMeter.send`. Nothing is sent anywhere else.
 - **`orbit run game.or -- flaws` finds what is wrong in the picture** - it stands still, walks, turns and moves things, as on a
