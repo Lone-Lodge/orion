@@ -2582,7 +2582,11 @@ long long stretch_held(void *turns, void *now, long long from, long long until) 
     long long end = mine[1] < all[1] ? mine[1] : all[1];
     if (end > until) end = until;
     if (from >= end) return 0;
-    if (list_shape(mine) != SHAPE_U32 || list_shape(all) != SHAPE_U32) return 1;
+    if (list_shape(mine) != SHAPE_U32 || list_shape(all) != SHAPE_U32) { /* written out by hand, not packed */
+        long long held = 0;
+        for (long long i = from; i < end; i++) held += orion_list_item(mine, i) == orion_list_item(all, i);
+        return held == 0 ? 0 : held == until - from ? 2 : 1;
+    }
     const unsigned int *a = (const unsigned int *)(mine + 2) + from, *b = (const unsigned int *)(all + 2) + from;
     long long n = end - from;
     if (a[0] == b[0] && end == until && memcmp(a, b, (size_t)n * sizeof *a) == 0) return 2;
