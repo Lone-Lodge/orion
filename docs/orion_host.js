@@ -482,13 +482,16 @@ function orionOutside(speakers) {
     say: (i, bytes) => { const socket = lines[i]?.socket; if (socket?.readyState === 1) socket.send(new TextDecoder().decode(bytes)); },
     shut: (i) => { if (lines[i]) { lines[i].socket.onmessage = null; lines[i].socket.close(); lines[i] = null; } },
     // `keepalive` lets a small one arrive although the page is closed.
-    post: (url, heads, body) => {
+    ask: (method, url, heads, body, longest) => {
       const job = { status: -1, answer: new Uint8Array(0) };
       const headers = heads.split('\n').filter(Boolean).map((head) => [head.slice(0, head.indexOf(':')), head.slice(head.indexOf(':') + 1).trim()]);
       const done = (status, answer) => { job.status = status; job.answer = answer; };
       (async () => {
-        const answer = await fetch(url, body.length ? { method: 'POST', headers, body, keepalive: body.length < 60000 } : { headers });
-        done(answer.status, new Uint8Array(await answer.arrayBuffer()));
+        const answer = await fetch(url, method === 'GET' ? { headers } : { method, headers, body, keepalive: body.length < 60000 });
+        if (Number(answer.headers.get('content-length')) > longest) throw new Error('the answer is too large');
+        const came = new Uint8Array(await answer.arrayBuffer());
+        if (came.length > longest) throw new Error('the answer is too large');
+        done(answer.status, came);
       })().catch((why) => done(0, new TextEncoder().encode(String(why.message || why))));
       return at(jobs, job);
     },
@@ -643,7 +646,7 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
     host_out_take: (i, to) => { const came = outside.take(i); bytes(to, came.length).set(came); },
     host_out_say: (i, at, n) => outside.say(i, bytes(at, n)),
     host_out_shut: outside.shut,
-    host_out_post: (url, un, heads, hn, body, bn) => outside.post(word(url, un), word(heads, hn), bytes(body, bn).slice()),
+    host_out_ask: (way, wn, url, un, heads, hn, body, bn, most) => outside.ask(word(way, wn), word(url, un), word(heads, hn), bytes(body, bn).slice(), most),
     host_out_share: (name, nn, kind, kn, words, wn, at, n) => outside.share(word(name, nn), word(kind, kn), word(words, wn), bytes(at, n).slice()),
     host_out_shared: outside.shared,
     host_out_clip: outside.clip,

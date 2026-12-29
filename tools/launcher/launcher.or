@@ -20,13 +20,19 @@ use window
 external define env_put(name: text, value: text) -> int
 external define shell_open(path: text) -> int
 
-type Wish: go(Place), start(number), to_phone(number), open_folder(number), find_project, path_is, take_path, drop_folder(number), end_phone, hide_fault, begin(number), name_it, make, leave_it, seek, only(text), by_name(truth), read_page(text), learn, size_is
+type Wish: go(Place), start(number), to_phone(number), open_folder(number), find_project, path_is, take_path, drop_folder(number), end_phone, hide_fault, begin(number), name_it, make, leave_it, seek, only(text), by_name(truth), read_page(text), learn, size_is, orbs_of(number), seek_orb, turn_orb(number), make_and_choose
 
-type Place: projects, templates, engine, docs, settings
+type Place: projects, templates, engine, docs, settings, orbs
 
 type State: idle, building, running
 
 type Shelf: own, template, example_one
+
+# An orb a project may be made with: whether it is, and whether it is on this computer.
+type Orb: name: text, says: text, is_used: truth, is_here: truth
+
+# The orbs of project `who`, and the command that puts one in or takes one out.
+type Choice: who: number = -1, all: list of Orb = [], query: text = "", job: number = -1, turned: text = ""
 
 # `folder` is where its commands are given, and `path` its program from there. `opened` is in seconds since 1970, 0 for never.
 type Project: name: text, says: text, kind: text, folder: text, path: text, on: Shelf, sheet: list of Given, state: State, job: number, said: text, opened: number
@@ -39,7 +45,7 @@ type Lesson: job: number, address: text
 
 type News: what: text, says: text
 
-type Launcher: ui: Ui, load: Loading, orbit: text, root: text, version: text, news: list of News, projects: list of Project, folders: list of text, place: Place, query: text, kind: text, sorts_by_name: truth, drawn: number, jobs: number, is_open: truth, phone: maybe Phone, lesson: maybe Lesson, naming: text, making: number, finding: maybe text, fault: text, beat: f32, looked: f32, has_top: truth, top_held: text
+type Launcher: ui: Ui, load: Loading, orbit: text, root: text, version: text, news: list of News, projects: list of Project, folders: list of text, place: Place, query: text, kind: text, sorts_by_name: truth, drawn: number, jobs: number, is_open: truth, phone: maybe Phone, lesson: maybe Lesson, naming: text, making: number, finding: maybe text, fault: text, beat: f32, looked: f32, has_top: truth, top_held: text, choice: Choice
 
 amber = vec4(0.957, 0.659, 0.157, 1)
 white = vec4(0.969, 0.965, 0.949, 1)
@@ -63,7 +69,7 @@ define opened() -> Launcher:
     mkdir_all(home())
     _ = env_put("ORION_LAUNCHER", "1")
     changes = if is_file(root + "/CHANGELOG.md") then read_file(root + "/CHANGELOG.md") else ""
-    Launcher{ui: ui, load: new_loading("", orion_loading()), orbit: root + "/dist/orbit.exe", root: root, version: version_in(changes), news: news_in(changes), projects: all_projects(root), folders: own_folders(), place: projects, query: "", kind: "", sorts_by_name: false, drawn: 0, jobs: 0, is_open: false, phone: none, lesson: none, naming: "", making: -1, finding: none, fault: "", beat: -100, looked: 0, has_top: false, top_held: ""}
+    Launcher{ui: ui, load: new_loading("", orion_loading()), orbit: root + "/dist/orbit.exe", root: root, version: version_in(changes), news: news_in(changes), projects: all_projects(root), folders: own_folders(), place: projects, query: "", kind: "", sorts_by_name: false, drawn: 0, jobs: 0, is_open: false, phone: none, lesson: none, naming: "", making: -1, finding: none, fault: "", beat: -100, looked: 0, has_top: false, top_held: "", choice: Choice{}}
 
 # --- What there is ---
 
@@ -331,7 +337,14 @@ define heed(edit g: Launcher, did: Did<Wish>, now: f32):
         leave_it then:
             g.making = -1
             g.finding = none
-        make then make_new(edit g)
+        make then _ = make_new(edit g)
+        make_and_choose then:
+            folder = make_new(edit g)
+            loop i, p in g.projects where p.folder is folder: open_orbs(edit g, i)
+        orbs_of(i) then open_orbs(edit g, i)
+        seek_orb then:
+            g.choice.query = did.written
+        turn_orb(i) then turn(edit g, g.choice.all[i])
         seek then:
             g.query = did.written
         only(kind) then:
@@ -401,14 +414,15 @@ define folder_for_new() -> text:
         if is_dir(folder) and is_none(project_in(folder, own, {})): return folder
     "{path_parent(path_parent(home()))}/Orion"
 
-define make_new(edit g: Launcher):
+# The folder of what was made, or "".
+define make_new(edit g: Launcher) -> text:
     name = trim(g.naming)
-    if g.making < 0 or not is_a_name(name): return
+    if g.making < 0 or not is_a_name(name): return ""
     kind = g.projects[g.making].path
     into = folder_for_new()
     mkdir_all(into)
     remember(into)
-    _ = finished_within(start_command_to_file_in(into, g.orbit, ["new", name] + (if kind is "empty" then [] else [kind]), home() + "/new.said"), 10000)
+    _ = finished_within(start_command_to_file_in(into, g.orbit, ["new", name] + (if kind is "empty" then [] else [kind]), home() + "/new.said"), 120000)
     if not is_dir("{into}/{name}"): g.fault = fault_in(read_file(home() + "/new.said"))
     else:
         # Until it has a picture of its own.
@@ -420,6 +434,45 @@ define make_new(edit g: Launcher):
         g.kind = ""
     g.making = -1
     read_again(edit g)
+    if is_dir("{into}/{name}") then "{into}/{name}" else ""
+
+# --- The orbs of a project ---
+
+define open_orbs(edit g: Launcher, i: number):
+    g.choice = Choice{who: i}
+    g.place = orbs
+    read_orbs(edit g)
+
+# `orbit orbs --plain` says them all, those the project uses first.
+define read_orbs(edit g: Launcher):
+    said = home() + "/orbs.said"
+    done = finished_within(start_command_to_file_in(g.projects[g.choice.who].folder, g.orbit, ["orbs", "--plain"], said), 5000)
+    all = if done then orbs_in(read_file(said)) else []
+    g.choice.all = (loop o in all where o.is_used: collect o) + (loop o in all where not o.is_used: collect o)
+
+define orbs_in(said: text) -> list of Orb:
+    example orbs_in("json\t1\t0\tReads json\nnothing") is [Orb{name: "json", says: "Reads json", is_used: true, is_here: false}]
+    loop line in split(replace(said, "\r", ""), "\n"):
+        parts = split(line, "\t")
+        if length(parts) is 4: collect Orb{name: parts[0], says: parts[3], is_used: parts[1] is "1", is_here: parts[2] is "1"}
+
+define turn(edit g: Launcher, o: Orb):
+    if g.choice.job >= 0: return
+    g.choice.turned = o.name
+    g.choice.job = start_command_to_file_in(g.projects[g.choice.who].folder, g.orbit, [if o.is_used then "remove" else "add", o.name], home() + "/orb.said")
+
+define look_after_orb(edit g: Launcher):
+    if g.choice.job < 0 or not finished_within(g.choice.job, 0): return
+    if command_result(g.choice.job) is not 0: g.fault = fault_in(read_file(home() + "/orb.said"))
+    g.choice.job = -1
+    # It stays where it stands in the list, so that a second press takes it back.
+    before = g.choice.all
+    read_orbs(edit g)
+    now = g.choice.all
+    g.choice.all = loop o in before:
+        edit it = o
+        loop n in now where n.name is o.name: it = n
+        collect it
 
 # A name that is a folder on every system, and nothing a terminal would act on.
 define is_a_name(name: text) -> truth:
@@ -465,6 +518,7 @@ define look_after(edit g: Launcher, now: f32):
     if now - g.looked < 0.2: return
     g.looked = now
     look_after_lesson(edit g, now)
+    look_after_orb(edit g)
     loop i in 0 until length(g.projects):
         edit p = g.projects[i]
         if p.state is idle: continue
@@ -560,6 +614,7 @@ define seen(g: Launcher, s: Screen) -> Part<Wish>:
         engine then engine_page(g, room, tall)
         docs then docs_page(g, room, tall)
         settings then settings_page(g, room, tall)
+        orbs then orbs_page(g, room, tall)
     edit all = [pinned(top_left, layers(wide, tall, [
         put(0, 0, wide, tall, tinted(patch(wide, tall), g.ui.theme.panel)),
         put(0, 0, side_wide, tall, side(g, tall)),
@@ -680,7 +735,8 @@ define project_tile(g: Launcher, i: number, wide: f32) -> Part<Wish>:
         say(x, 48, inner, faintly(words(opened))),
         put(x, 62, 84, row_tall, start_button(p, i)),
         put(x + 90, 62, 26, row_tall, sign("phone", "Open on a phone", to_phone(i))),
-        put(x + 118, 62, 26, row_tall, sign("folder", "Show the folder", open_folder(i)))])
+        put(x + 118, 62, 26, row_tall, sign("folder", "Show the folder", open_folder(i)))]
+        + (if p.on is own then [put(x + 146, 62, 26, row_tall, sign("orb", "Choose its orbs", orbs_of(i)))] else []))
 
 define day_of(seconds: number, now: number) -> text:
     example day_of(1740398400, 1800000000) is "Feb 24, 2025"
@@ -707,6 +763,24 @@ define scrolled(rows: list of Part<Wish>, wide: f32, top: f32, foot: f32) -> Par
 # A line in a list: a picture, a name, what it is, and what it does. The lines are told apart by the light under the mouse.
 define line_of(picture: Part<Wish>, name: text, says: text, room: f32, does: Wish) -> Part<Wish>:
     row([quiet(plate(room, 44, [stands(16, 22, picture), say(42, 14, room - 54, words(name)), say(42, 31, room - 54, faintly(words(says)))], does))])
+
+define orbs_page(g: Launcher, wide: f32, tall: f32) -> Part<Wish>:
+    c = g.choice
+    room = wide - margin * 2
+    asked = split(lower(trim(c.query)), " ")
+    found_in = loop i, o in c.all where all(asked, (w: text) -> truth: contains(lower("{o.name} {o.says}"), w)): collect i
+    # One whose name is asked for stands before those that only tell of it.
+    is_named = (i: number) -> truth: all(asked, (w: text) -> truth: contains(c.all[i].name, w))
+    which = keep(found_in, is_named) + keep(found_in, (i: number) -> truth: not is_named(i))
+    rows = loop i in which:
+        o = c.all[i]
+        is_turning = c.job >= 0 and c.turned is o.name
+        picture = if is_turning then spinner(15) else if o.is_used then tinted(icon("success", 15), amber) else toned(icon("add", 14), quiet_tint)
+        collect line_of(picture, if o.is_here then o.name else "{o.name}  -  is fetched when it is added", o.says, room, turn_orb(i))
+    long = search_wide(g, wide + side_wide)
+    layers(wide, tall, [say(margin, bar_tall / 2, 110, bold(g.projects[c.who].name, 14)),
+        if length(rows) > 0 then scrolled(rows, wide, bar_tall + 12, tall - 8) else stands(wide / 2, tall / 2, faintly(words("There is no orb by that name"))),
+        put(search_at - side_wide, 8, long, row_tall, broad(hinted(field("", c.query, seek_orb, most: 60), "Search orbs"), long))])
 
 define templates_page(g: Launcher, wide: f32, tall: f32) -> Part<Wish>:
     room = wide - margin * 2
@@ -766,7 +840,7 @@ define new_project(g: Launcher) -> Part<Wish>:
     menu([heading("New project"), gap(2), row(picks, gap: 6), gap(2),
         on_enter(hinted(field("", g.naming, name_it, most: 40), "Name"), make),
         faintly(words("Letters, digits, - and _. It is put in {folder_for_new()}")), gap(2),
-        off(button("Create", make, main: true), when: is_bad)], back: [leave_it], wide: 420, dim: 0.6)
+        off(button("Create", make, main: true), when: is_bad), off(button("Create and choose orbs", make_and_choose), when: is_bad)], back: [leave_it], wide: 420, dim: 0.6)
 
 # Which of the window's buttons the mouse is over, "" for none.
 define top_under(g: Launcher, s: Screen) -> text:
@@ -794,7 +868,7 @@ define keep_top(edit g: Launcher, s: Screen):
     if not g.has_top or not g.is_open: return
     top_button_at(new_at(g, wide) * size, 8 * size, new_wide * size, row_tall * size)
     top_button_at(open_at(g, wide) * size, 8 * size, open_wide * size, row_tall * size)
-    if g.place is projects: top_button_at(search_at * size, 8 * size, (search_wide(g, wide) + 30) * size, row_tall * size)
+    if g.place is projects or g.place is orbs: top_button_at(search_at * size, 8 * size, (search_wide(g, wide) + 30) * size, row_tall * size)
     loop i in 0 until 3: top_button_at((wide - top_room + i * top_wide) * size, 0, top_wide * size, bar_tall * size, maximises: top_buttons[i] is "maximise")
     over = top_under(g, s)
     if pressed(s, "mouse_left"): g.top_held = over

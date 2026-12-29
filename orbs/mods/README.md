@@ -39,18 +39,51 @@ Every mod has one. It may be empty.
 | `name = "winter"` | what other mods call it. Else it is the name of the folder or the .zip |
 | `after = ["storm"]` | comes after that one if it is there, and knows that it changes the same things |
 | `needs = ["storm"]` | is not used without it |
+| `made_for = 3` | the version of `ModRules` it is made for. Else 1 |
+
+## What a game opens
+
+```orion
+rule_mods(edit mods, ModRules{version: 3, oldest: 2, opens: [
+    open_file("magic.rules", "What each spell does", (t: text) -> text: err_msg(read_book(t))),
+    open_folder("castles", "A castle in each file", castle_faults)]})
+```
+
+A mod made for a newer version than `version`, or an older one than `oldest`, is not used, and is told. So is a file that the game never
+reads. Raise `version` when something that mods could rely on is another than before, and `oldest` when the old ones no longer hold.
+
+## Places where players share
+
+A `ModSource` is a place such as [`modio`](../modio), [`curseforge`](../curseforge) or Steam's [`workshop`](../workshop): an orb of its own, and only in the games that use it. The game does the same
+for all of them:
+
+```orion
+loop place in places: if hear_source(edit mods, place, edit told): read_files_again()     # once a picture
+why = share_mod(mods, place, "my castle", facts_of("My castle", by: "Åsa"), {"castles/mine": castle}, picture: png)
+```
+
+- What comes from there is a mod like any other, with its number in `item` and the place in `from`. It is the player's to leave where it was got.
+- `place.asks()` gives what the player has to answer first, such as an e-mail address to sign in with, and `none` when there is nothing. Show
+  all of `says` and `links`, and hand what is written to `place.answer`. A page that does this works for every place.
+- `place.look_for(words)` looks for more, `place.found()` has them after a while, and `place.want(item, true)` has one come. Where `place.shares`
+  is false something new is put up on the place's own page, `place.see(0)`.
+- `place.terms` is to be read beside the button that shares. `told` says how it went: `shared(item, says)` or `not_shared(item, why)`.
+- What is shared again under the same name is the same one there, and all who have it get the new one.
 
 ## What there is
 
 | | |
 |---|---|
 | find | `mods_of` `take_given` (once a picture, for what is dropped on a page) `bring_mod` (from files the game has) |
+| open | `rule_mods` `ModRules` `open_file` `open_folder`: what the game lets them change, and in which version of it |
+| share | `ModSource` `hear_source` `share_mod` `shared_number` `take_folders` `ModAsk` `ModsFound` `open_mod_page`: places where others share theirs |
 | read | `mod_text` `mod_file` `mod_files` (all in a folder: more levels, songs, languages) |
 | choose | `switch_mod` `move_mod` `remove_mod` `mod_order` |
 | tell | `mod_notes` `spoken_note` `mod_title` `mod_about` |
+| make | `facts_of` for `mod.config`, and then `pack_mod` for a .zip or `lay_mod` `unpack_mod` for a folder among the saved games |
 
 What the player chose, and what was dropped on the page, is kept with `save` and is there the next time.
-After a change the game asks for its files again. `Mods.all` is the list to show, with `on` and `why`.
+What was decided of a mod that is away for a while holds when it is back. After a change the game asks for its files again. `Mods.all` is the list to show, with `on` and `why`.
 
 ## What the game has to see to
 
