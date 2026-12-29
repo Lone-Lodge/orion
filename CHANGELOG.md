@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   lies far behind stays under the hand though it goes by slower.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
+- **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
+  locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
@@ -59,6 +61,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Several scenes open at once** - as tabs in the editor, each with its own changes to undo and its own view. The ones that are not seen rest or go on, and what
   is copied in one is pasted in another (`tabs`).
 - **The open editor takes half as much of a picture** - rows and boxes are worked out anew only for what has changed.
+- **See it by itself** - a tool can show a thing in a window of its own while the game goes on, turned with the hand and brought nearer with the
+  wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
+- **The Library in games that draw by themselves** - Bramblewick has towers, halls, walls and houses to drag in, and the Material panel has its
+  pictures there too. Undo in the editor goes on with the game's own steps when it has none left (`editor_undoes`), and says nothing in red.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and

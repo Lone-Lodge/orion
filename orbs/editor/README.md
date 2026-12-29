@@ -110,7 +110,13 @@ beside those there are.
 | `deed_pull(name, kind, least, most, now, would)` | the same with a value: `now(w, path)` is what it is, and `would(w, path, value)` what comes of another |
 | `deed_done(name, kind, does)` | what is not written in the scene and not seen before: `does(w, on)` gives the changed `w`. To take a pen in the hand, or to stop a figure. With `needs: false` it does not need a thing, and with `pull: some(DeedPull{..})` it is done for each value while the hand pulls |
 
-All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own.
+All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own. A colour as `"#a05a3c"` is a sign too, and so is a picture:
+`picture_sign("oak", sheet)` from [`toolbelt`](../toolbelt/README.md). Make the picture in `deeds(w)` of `with_deeds`, once: there is no graphics card yet when
+the tools are listed.
+
+**A window beside the ring** shows by itself what the deed gives while it is pointed at, on a ball, on a floor, as it moves:
+`with_preview(deed_values("Oak", ..), (w, on) -> Showing: in_studio(..))`, see [`preview`](../preview/README.md). The same window stands among the
+parts of a panel with `preview(name, shows, wide, tall, word)`, where a pull turns it.
 
 **A value is pulled** to the side: press in the ring, pull, and let go where it is right. A press without a pull lets it follow the hand until the next press. Esc or the right button has it as it was.
 
@@ -159,7 +165,7 @@ its `systems.or`, as [`nursery`](../nursery/README.md) does.
 | | |
 |---|---|
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
-| what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
+| what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_preview` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
 | several scenes | `SceneTab` `SceneDo` `DeskSeat` `desk_seat` `take_seat`, for the orb `tabs` |
