@@ -23,7 +23,7 @@ bash tools/gates.sh [word...]    # every gate, or the matching ones; GitHub does
 - The binaries are named `.exe` on every platform. On Windows, run the scripts in Git Bash.
 - Everything under `dist/` is generated. So are `docs/reference.html` (not committed),
   `docs/samples.json`, `docs/syntax.sv.html`, `docs/first_game.sv.html`,
-  `lyktorna.or` and `scenes/start.scene` in `examples/first` and `tools/shapes/`: a red gate
+  `lyktorna.or`, `scenes/start.scene` and `ui/lanterns.ui` in `examples/first` and `tools/shapes/`: a red gate
   names the script that rewrites them.
 - Orion looks like Python and is not. Use the `write-orion` skill before writing
   any `.or`, and `change-compiler` before touching `orbs/orion_*` or `runtime/`.
