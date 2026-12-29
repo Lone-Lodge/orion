@@ -3027,7 +3027,7 @@ define find_variant_enum(scope: Scope, callee: text) -> text:
         loop en_name in scope.en_names where not contains_dollar(en_name) and slot_get(otir_k1("enumorb", en_name)) is "":
             if scope_lookup_enum_variant(scope, en_name, callee) >= 0: found_enum = en_name
     if second_enum is not "":
-        compile_error("orion: ERROR at {otir_here()} - ambiguous bare enum variant `{callee}` (defined in both `{found_enum}` and `{second_enum}`) - rename one variant or qualify the use")
+        compile_error("orion: ERROR at {otir_here()} - ambiguous bare enum variant `{callee}` (defined in both `{found_enum}` and `{second_enum}`); say which, `{spoken_names(found_enum)}.{callee}` or `{spoken_names(second_enum)}.{callee}`")
     found_enum
 
 # ---- Orb visibility: a private function is ORB-LOCAL ----
@@ -3429,6 +3429,11 @@ define apart_either(name: text, orb: text) -> text:
     holder: text = slot_get(otir_k2("apartholder", name, from[0]))
     if length(apart_owners("type", holder)) < 2 then holder else apart_name(holder, from[0])
 
+# Is `name` a choice of two types that `orb` sees? What is wanted there says which (`meant`).
+define apart_many(name: text, orb: text) -> truth:
+    from = apart_from("choice", name, orb)
+    length(from) > 1 or length(from) is 1 and slot_has(otir_k3("aparttwice", name, from[0], ""))
+
 # Does `name(..)` with that many values call a function here, though a type has a
 # choice of that name? The orb's own function does, and one it asks for by name,
 # `use physics (box)`, where the choice is another's. So does a builtin, or a function
@@ -3446,7 +3451,7 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
         return false
     loop one in kinds:
         seen = one is orb or (slot_has(otir_k3("apartgives", "choice", name, one)) and otir_sees(orb, one))
-        if seen and count > 0 and slot_get_number(otir_k2("aparttakes", name, one)) is count:
+        if seen and count > 0 and slot_has(otir_k3("aparttakes", name, one, "{count}")):
             return false
     true
 
@@ -3590,6 +3595,9 @@ define apart_in(node: table, hidden: [text]) -> table:
         if holder is not "":
             return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": holder}, "method": name, "args": [], "line": dfv_line(node), "col": dfv_col(node)}
         called = apart_fn(name, orb)
+        if called is name and apart_many(name, orb):
+            slot_set("either:any", 1)
+            return set(node, "many", 1)
         return set(node, "name", if called is name then apart_type(name, orb, node) else called)
     if kind is "Call":
         name = get(node, "callee")
@@ -3601,6 +3609,9 @@ define apart_in(node: table, hidden: [text]) -> table:
         holder = apart_choice(name, orb)
         if holder is not "":
             return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": holder}, "method": name, "args": get_list(out, "args"), "line": dfv_line(node), "col": dfv_col(node)}
+        if apart_many(name, orb):
+            slot_set("either:any", 1)
+            return set(out, "many", 1)
         return set(out, "callee", apart_fn(name, orb))
     if kind is "MethodCall":
         from = get_map(node, "receiver")
@@ -3755,11 +3766,15 @@ define apart_pass(program: table) -> table:
             if kind is "Enum":
                 loop v in get_list(d, "variants"):
                     choice = get(v, "name")
-                    if slot_has(otir_k2("apartholder", choice, orb)): slot_set(otir_k3("aparttwice", choice, orb, ""), 1)
+                    if slot_has(otir_k2("apartholder", choice, orb)):
+                        slot_set(otir_k3("aparttwice", choice, orb, ""), 1)
+                        slot_set(otir_k1("apartany", ""), 1)
                     apart_note("choice", choice, orb)
                     if length(apart_owners("const", choice)) + length(apart_owners("fn", choice)) > 0: slot_set(otir_k1("apartany", ""), 1)
                     slot_set(otir_k2("apartholder", choice, orb), name)
-                    slot_set(otir_k2("aparttakes", choice, orb), if has(v, "payload") then length(get_list(v, "payload")) else 0)
+                    takes = if has(v, "payload") then length(get_list(v, "payload")) else 0
+                    slot_set(otir_k2("aparttakes", choice, orb), takes)
+                    slot_set(otir_k3("aparttakes", choice, orb, "{takes}"), 1)
                     if get_int(d, "pub") is 1: slot_set(otir_k3("apartgives", "choice", choice, orb), 1)
                     if apart_is_ours(choice): slot_set(otir_k1("apartany", ""), 1)
         if (kind is "Fn" or kind is "Const") and length(apart_owners("choice", name)) > 0: slot_set(otir_k1("apartany", ""), 1)
@@ -14658,6 +14673,15 @@ define meant(node: table, want: table) -> table:
         name = if slot_has(from) then slot_get(from) else get_or(want, "name", "")
         return if get(want, "kind") is "Named" and get(get_map(choice, "receiver"), "name") is name then choice else node
     kind = get_or(node, "kind", "")
+    if has(node, "many") and get(want, "kind") is "Named":
+        name = get(node, if kind is "Call" then "callee" else "name")
+        from = otir_k1("tyaliassrc", get(want, "name"))
+        holder = declared_as("choices", if slot_has(from) then slot_get(from) else get(want, "name"))
+        loop v in (if get(holder, "kind") is "Enum" then get_list(holder, "variants") else []):
+            if get(v, "name") is name:
+                args: [table] = if kind is "Call" then meant_all(get_list(node, "args"), get_list(v, "payload")) else []
+                return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": get(holder, "name")}, "method": name, "args": args, "line": dfv_line(node), "col": dfv_col(node)}
+        return node
     if kind is "If" or kind is "IfBlock": return set(set(node, "then", meant(get_map(node, "then"), want)), "else", meant(get_map(node, "else"), want))
     if kind is "ExprStmt": return set(node, "expr", meant(get_map(node, "expr"), want))
     if kind is "Block":
