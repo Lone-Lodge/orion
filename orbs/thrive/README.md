@@ -50,7 +50,7 @@ define far_off(all: list of Dab) -> f32:
 |---|---|
 | what a place is like | `Nook` `nook_at` `usual_suns` |
 | what likes it | `Taste` `thrives` `moss_taste` `ivy_taste` `sun_taste` `stone_taste` |
-| what comes there | `come_up` `stones_of` `blooms_of` |
+| what comes there | `come_up` `stones_of` `blooms_of` `edge_of` |
 
 ## What it costs
 
