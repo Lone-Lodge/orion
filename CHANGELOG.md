@@ -10,6 +10,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   press writes it in the scene. `effect = (name: "fire", high: 1.4, tint: (0.1, 0.35, 1))` puts any effect of `vfx` in a scene (`use effects`), its height, glow, colour and
   each part of it changed while it burns. A window beside the ring shows the surface on a ball and the effect burning by itself. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template. The castle's walls, roofs and banners each have a ring of surfaces, and wear what one points at before it is pressed.
   In Bramblewick the walls, roofs and banners of the castle take gold, polished stone or light as well.
+- **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
+  what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
+- **Places that sound** - Sound places in the editor: pull a box over the ground, and choose what is heard in there (wind, rain, drips, a brook, a shore, fire, crickets, birds, a hum, or a
+  sound of the game's own), how long it rings and which mood of the mixer there is. It is `sound_zone` in the scene, and needs no code.
+- **Above and behind in headphones** - the row Headphones in the settings of every game, `set_headphones` in `sound`: what has a place is heard from in front, behind, above and below. The measurements are of KEMAR, by Bill
+  Gardner and Keith Martin at the MIT Media Lab.
+- **A mixer for the sound** - a thing in the scene with `mix` says how loud a group of sounds is and what it goes through: filters, a compressor, an echo and a
+  reverb of its own. `mix_mood` makes one that is there for a while, as combat, the menu or under water, and one glides into the other. The tool Mixer in the
+  editor has a line and a meter for each group. `PlaySound` and `playing` take a `group`.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
@@ -19,7 +28,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   finished because the key lies behind its own door.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
-  made ready once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
+  made ready once for all looks that have them, and what `render` needs for light that bounces and for
+  mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
+  the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
