@@ -285,7 +285,8 @@ static void picture_starts(void) {
     picture_id++;
     upscaled_in_this = motion_told = scene_copied = 0;
     if (!sl_library || !(able_to & (BY_DLSS | PROMPT))) return;
-    if (sl_token(&sl_picture, NULL)) sl_picture = NULL;
+    uint32_t number = (uint32_t)picture_id;
+    if (sl_token(&sl_picture, &number)) sl_picture = NULL;
     static int told = -1;
     if (able_to & PROMPT && sl_picture) {
         if (told != prompt_wanted) {
@@ -309,12 +310,43 @@ static PFN_vkGetInstanceProcAddr upscale_driver(PFN_vkGetInstanceProcAddr plain)
     return through ? through : plain;
 }
 
+/* Reflex asks which picture each piece of work and each shown one belongs to. */
+static VkPhysicalDevicePresentIdFeaturesKHR numbered = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR, NULL, VK_TRUE};
+static int is_numbered;
+static void number_device(VkDeviceCreateInfo *want) {
+    static const char *extensions[24];
+    static VkExtensionProperties has[512];
+    uint32_t there = 512, n = want->enabledExtensionCount;
+    is_numbered = 0;
+    if (!sl_library || !surface || n > 22) return;
+    pvkEnumerateDeviceExtensionProperties(physical, NULL, &there, has);
+    for (uint32_t i = 0; i < there; i++) is_numbered |= !strcmp(has[i].extensionName, VK_KHR_PRESENT_ID_EXTENSION_NAME);
+    if (!is_numbered) return;
+    memcpy(extensions, want->ppEnabledExtensionNames, n * sizeof *extensions);
+    extensions[n++] = VK_KHR_PRESENT_ID_EXTENSION_NAME;
+    want->ppEnabledExtensionNames = extensions;
+    want->enabledExtensionCount = n;
+    numbered.pNext = (void *)want->pNext;
+    want->pNext = &numbered;
+}
+static void sent_as(VkSubmitInfo *info) {
+    static VkLatencySubmissionPresentIdNV as = {VK_STRUCTURE_TYPE_LATENCY_SUBMISSION_PRESENT_ID_NV};
+    if (!is_numbered || !(able_to & PROMPT) || between_on) return;
+    as.presentID = picture_id;
+    info->pNext = &as;
+}
+static void shown_as(VkPresentInfoKHR *info) {
+    static VkPresentIdKHR as = {VK_STRUCTURE_TYPE_PRESENT_ID_KHR, NULL, 1, &picture_id};
+    if (is_numbered && able_to & PROMPT && !between_on) info->pNext = &as;
+}
+
 /* What AMD's shaders ask of the card, and the queues that pictures in between are shown on: the first
  * of the program's own family, or of another that reaches the window. */
 static void upscale_device(PFN_vkGetInstanceProcAddr find, VkDeviceCreateInfo *want, VkPhysicalDeviceFeatures *features) {
     static const char *extensions[24];
     static VkDeviceQueueCreateInfo lines[8];
     static const float firsts[4] = {1, 1, 1, 1};
+    number_device(want);
     if (!ffx_library || card.apiVersion < VK_API_VERSION_1_2) { ffx_library = NULL; return; }
     PFN_vkGetPhysicalDeviceFeatures2 ask = (PFN_vkGetPhysicalDeviceFeatures2)find(instance, "vkGetPhysicalDeviceFeatures2");
     if (!ask) { ffx_library = NULL; return; }
@@ -343,6 +375,7 @@ static void upscale_device(PFN_vkGetInstanceProcAddr find, VkDeviceCreateInfo *w
     features->shaderStorageImageExtendedFormats = all.features.shaderStorageImageExtendedFormats;
     features->shaderInt16 = all.features.shaderInt16;
     want->pNext = &newer;
+    if (is_numbered) numbered.pNext = &newer, want->pNext = &numbered;
     want->ppEnabledExtensionNames = extensions;
     want->enabledExtensionCount = n;
     able_to |= BY_FSR;
@@ -459,6 +492,10 @@ static int by_dlss(i64 colour, i64 motion, i64 depth, i64 clear, i64 to, const f
         sl_dlss o = {SL_HEAD(3, 0x6ac826e4, 0x4c61, 0x4101, 0xa9, 0x2d, 0x63, 0x8d, 0x42, 0x10, 0x57, 0xb8)};
         o.mode = mode, o.width = t->width, o.height = t->height;
         o.exposed = o.exposure_scale = 1;
+        /* The models NVIDIA takes for the two fastest ways are made for RTX 40 and newer: before that they take twice as long as the one for the rest (K). */
+        const char *name = card.deviceName;
+        if (!strstr(name, " Ada") && (strstr(name, "RTX 20") || strstr(name, "RTX 30") || strstr(name, "RTX A") || strstr(name, "Quadro") || strstr(name, "TITAN")))
+            for (int i = 0; i < 5; i++) o.presets[i] = 11;
         r = sl_dlss_options(&sl_eye, &o);
         mode_told = mode, wide_told = t->width, high_told = t->height;
     }
@@ -675,7 +712,8 @@ static void upscale_close(void) {
     scene_picture = 0;
 }
 static void upscale_closed(void) {
-    if (sl_library) sl_shutdown();
+    /* It crashes when nothing was ever shown in a window, and then the program ends in any case. */
+    if (sl_library && surface) sl_shutdown();
     sl_library = NULL;
     sl_picture = NULL;
     able_to = helped = 0;
@@ -683,6 +721,7 @@ static void upscale_closed(void) {
 #else
 enum { helped, between_on };
 #define marked(what) ((void)0)
+#define shown_as(info) ((void)0)
 #define picture_starts() ((void)0)
 #define upscale_driver(plain) (plain)
 #define upscale_device(find, want, features) ((void)0)

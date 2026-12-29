@@ -617,6 +617,11 @@ static void pass_end(void) {
  * lost. A sixteenth of it takes 7 ms. So work goes in slices of `SLICE` groups of 64 turns, and
  * small work together until it is `HEAVY` turns. All that was lent is there until the last is done, and the
  * fence of the last is for all of them. */
+#ifdef _WIN32
+static void sent_as(VkSubmitInfo *info); /* gpu_upscale.h: which picture it is for */
+#else
+#define sent_as(info) ((void)0)
+#endif
 #define SLICE 4096
 #define HEAVY (4 << 20)
 static i64 heavy;
@@ -624,6 +629,7 @@ static void send_part(void) {
     moment *m = &moments[moment_now];
     must(pvkEndCommandBuffer(m->commands), "take commands");
     VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &m->commands, 0, NULL};
+    sent_as(&info);
     must(pvkQueueSubmit(queue, 1, &info, VK_NULL_HANDLE), "do its work");
     heavy = 0;
     m->part++;
@@ -638,6 +644,7 @@ static void send(VkSemaphore first, VkSemaphore then, int wait) {
     must(pvkEndCommandBuffer(commands()), "take commands");
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, first ? 1 : 0, &first, &stage, 1, &m->commands, then ? 1 : 0, &then};
+    sent_as(&info);
     must(pvkQueueSubmit(queue, 1, &info, m->fence), "do its work");
     m->waiting = 1;
     recording = 0;
@@ -1667,6 +1674,7 @@ static void show_picture(void) {
     marked(MARK_DRAWN);
     marked(MARK_SHOWS);
     VkPresentInfoKHR show = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_done[which], 1, &swapchain, &which, NULL};
+    shown_as(&show);
     r = WAIT(pvkQueuePresentKHR(queue, &show));
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
     else must(r, "show pictures in the window");
