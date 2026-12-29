@@ -14,6 +14,8 @@ A game on [`engine`](../engine/README.md) has it by itself while it is worked on
 out with the hand, and *All of it* for the sliders beside the thing). The thing has each of them while it is only pointed at, and a press writes it.
 
 - **Material brush** takes the surface of the thing in the hand: press on others, or pull over them, and they have it too. Esc puts it down.
+- **The large ball** over the sliders wears the surface of the chosen thing, or the one that is pointed at in the ring. It is drawn again only when
+  that changes, and is not there for a material of the game's own.
 - **Keep material** writes the surface as a template in the scene, `my_material`: a ball that wears it. It is under *Own* in the ring of every
   thing from then on, among *Things* in the ring that Space opens, and in the library. Any template that says how a surface is stands there.
 

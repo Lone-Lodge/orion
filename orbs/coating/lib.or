@@ -56,6 +56,7 @@ type CoatingBall: place: Vec4, on: Vec2
 type CoatingSeen: paint: Vec3, rough: f32, metal: f32, glow: f32, clear: f32
 
 ball_side = 128
+large_side = 320
 
 # Whether the tool was looked at and has pictures left to make. What draws the game asks, and then calls `show_coatings`.
 public define coating_asks() -> truth:
@@ -63,7 +64,14 @@ public define coating_asks() -> truth:
     if not slot_has("coating:asks"): return false
     asks: truth = slot_get("coating:asks")
     if asks: slot_set("coating:asks", false)
-    asks and length(balls_now()) < length(readymades())
+    asks and (length(balls_now()) < length(readymades()) or slot_has("coating:wanted") and wanted_now() is not some(shown_now().as))
+
+# The large ball: the surface that is to be on it, and the picture with the one that is.
+type CoatingShown: as: CoatingSeen, on: maybe Given
+
+define wanted_now() -> maybe CoatingSeen: slot_get("coating:wanted", no_ball())
+define no_ball() -> maybe CoatingSeen: none
+define shown_now() -> CoatingShown: slot_get("coating:shown", CoatingShown{as: CoatingSeen{paint: vec3(0, 0, 0), rough: -1, metal: 0, glow: 0, clear: 0}, on: none})
 
 define balls_now() -> list of Given:
     if not slot_has("coating:balls"): return []
@@ -77,6 +85,21 @@ public define show_coatings():
     pen: Look = slot_get("coating:pen")
     # In a page a look is made while the game goes on.
     if not is_made(pen): return
+    # What one changes or points at comes first.
+    choose wanted_now():
+        some(as) then:
+            was = shown_now()
+            if as is not was.as:
+                on = choose was.on:
+                    some(there) then there
+                    none then picture(large_side, large_side, [])
+                draw_on(on)
+                background(coating_ground, once: true)
+                draw(pen, 3, 1, [one(as)])
+                draw_on_screen()
+                slot_set("coating:shown", CoatingShown{as: as, on: some(on)})
+                return
+        none then _ = 0
     balls = balls_now()
     all = readymades()
     if length(balls) >= length(all): return
@@ -123,7 +146,7 @@ type CoatingHue: hue: f32, strength: f32, light: f32, gave: text
 public define coating_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
     # no example: needs a running game - proven by test_a_thing_becomes_gold_and_is_changed
     made: Tool<game, parts> = tool("Material", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<CoatingWish>: coating_shown(w.desk.inside.chosen, coating_values(w), w.desk.inside.said_wrong, room.x), (w: Worked<game, parts>, did: Did<CoatingWish>) -> Worked<game, parts>: coating_did(w, did))
-    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: if w.desk.aside is "Material" then as_text(coating_beside(coating_values(w), w.desk.aside_at, s)) else []
+    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: if w.desk.aside is "Material" then as_text(coating_beside(w.desk.inside.chosen, coating_values(w), w.desk.aside_at, s)) else []
     full = Tool{..made, would: (w: Worked<game, parts>, held: text) -> maybe WouldBe: coating_would(w.desk.inside.chosen, thing_let_go(w.desk), held), over: some(beside),
         did: (w: Worked<game, parts>, _room: Vec2, dids: list of Did<text>) -> Worked<game, parts>: coating_heard(w, dids), hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: coated_by(w, s))}
     with_deeds(full, (w: Worked<game, parts>) -> list of Deed<game, parts>: coating_deeds(w))
@@ -144,10 +167,10 @@ define coating_heard given game, parts (before: Worked<game, parts>, dids: list 
 # How wide it is beside a thing, in the designer's pixels.
 beside_wide = 270
 
-define coating_beside(values: list of BridgeValue, at: Vec2, s: Screen) -> list of Part<CoatingWish>:
+define coating_beside(chosen: text, values: list of BridgeValue, at: Vec2, s: Screen) -> list of Part<CoatingWish>:
     unit = max(0.25, s.scale)
     half = (beside_wide / 2 + 8) * unit
-    inside = coating_sliders(values, beside_wide - 20)
+    inside = large_ball(values_seen(values, chosen, pointed_at()), beside_wide - 20) + coating_sliders(values, beside_wide - 20)
     [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y + 60 * unit, 60 * unit, max(60 * unit, s.height - 20 * unit)), Part{..panel(inside, wide: beside_wide), pad: 10, gap: 6})]
 
 # --- In the rings ---
@@ -313,7 +336,39 @@ define coating_shown(chosen: text, values: list of BridgeValue, wrong: text, wid
     if not is_small: out = append(out, small(toned(words("Choose a thing, or drag one of these onto it"), quiet_tint)))
     if wrong is not "" and is_small: out = append(out, small(toned(words(wrong), bad_tint)))
     out = append(out, grid(across, tiles, gap: 0))
-    if is_small then out + coating_sliders(values, wide) else out
+    if is_small then large_ball(values_seen(values, chosen, pointed_at()), wide) + out + coating_sliders(values, wide) else out
+
+# How the surface with these values looks on a ball. A material of the game has a surface of its own, and is not seen so.
+define seen_as_ball(values: list of BridgeValue) -> maybe CoatingSeen:
+    if has_any(values, "wears"): return none
+    rough = if has_any(values, "glass") then number_as(values, "glass.rough", 0) else number_as(values, "coat.rough", 0.85)
+    some(CoatingSeen{paint: paint_in(values), rough: rough, metal: number_as(values, "coat.metal", 0), glow: number_as(values, "coat.glow", 0), clear: if not has_any(values, "glass") then 0 else if rough > 0.1 then 0.5 else 1})
+
+# What the hand is over in a ring now, as the engine keeps it.
+define pointed_at() -> maybe WouldBe: slot_get("engine:would", nothing_pointed_at())
+define nothing_pointed_at() -> maybe WouldBe: none
+
+# With what one points at in the ring laid over it.
+define values_seen(values: list of BridgeValue, path: text, would: maybe WouldBe) -> list of BridgeValue:
+    choose would:
+        some(would_change(to, new)) then:
+            if to is not path: return values
+            edit out = values
+            loop v in new:
+                out = keep(out, (o: BridgeValue) -> truth: o.field is not v.field and not starts_with(o.field, v.field + "."))
+                if v.value is not "none": out = append(out, v)
+            out
+        _ then values
+
+define large_ball(values: list of BridgeValue, wide: f32) -> list of Part<CoatingWish>:
+    as = seen_as_ball(values)
+    slot_set("coating:asks", true)
+    slot_set("coating:wanted", as)
+    if as is none: return []
+    side = min(wide, 150)
+    choose shown_now().on:
+        some(on) then [centred(image(on, side, side))]
+        none then [gap(side)]
 
 define coating_sliders(values: list of BridgeValue, _wide: f32) -> list of Part<CoatingWish>:
     paint = paint_in(values)
@@ -481,5 +536,18 @@ define test_a_colour_is_the_same_after_its_sliders():
     require hue_now(colour_of_hue(grey)).hue is 0.6
 
 define test_there_is_a_tile_for_each():
-    require length(coating_shown("", [], "", 300)) is 2 and length(coating_shown("cup", [], "", 300)) is 9
+    require length(coating_shown("", [], "", 300)) is 2 and length(coating_shown("cup", [], "", 300)) is 10
     require coating_asks() and not coating_asks()
+
+define test_the_large_ball_is_what_one_points_at():
+    gold = [BridgeValue{field: "coat.metal", value: "1"}, BridgeValue{field: "coat.rough", value: "0.2"}]
+    glass = some(would_change("cup", [BridgeValue{field: "coat", value: "none"}, BridgeValue{field: "glass.rough", value: "0"}]))
+    choose seen_as_ball(values_seen(gold, "cup", none)):
+        some(as) then: require as.metal is 1 and as.clear is 0
+        none then require false
+    choose seen_as_ball(values_seen(gold, "cup", glass)):
+        some(as) then: require as.metal is 0 and as.clear is 1
+        none then require false
+    require seen_as_ball(values_seen(gold, "table", glass)) is seen_as_ball(gold)
+    # With a surface of the game's own there is no ball, and nothing left to draw for it.
+    require length(large_ball([BridgeValue{field: "wears", value: "\"oak\""}], 300)) is 0
