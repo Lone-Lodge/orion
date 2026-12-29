@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
   reaches the first time it is needed, once for all projects, and takes no package but the one that belongs to that Orion.
-  `tools/orb_packages.sh` makes the packages. None are published yet, and the installer still holds every orb.
+  `tools/orb_packages.sh` makes the packages. None are published yet, and the installer needs them to be: it holds the outlines and not the orbs.
 - **Orbs to choose in the launcher** - every project has a button for its orbs: search, press one to have it, press again to be without it. New project has
   **Create and choose orbs**.
 - **Orbs from the terminal** - `orbit orbs door key` finds one by what it is, `orbit add story` writes `use story` in the program and `orbit remove story`
