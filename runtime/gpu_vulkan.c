@@ -74,14 +74,14 @@ typedef struct {
     VkFramebuffer frame, flat;   /* with how deep it is, and with its colours alone */
     int deep_gone;               /* 1 when how deep it is is to be cleared yet, 2 when it was not kept */
     uint32_t width, height;
-    making *pipelines[6]; /* on colours, the same look on light, both where nothing is kept of how deep it is, and both on smooth edges */
-    VkShaderModule vertex, pixel;
-    int how, bright;            /* LOOK_..., and whether a picture holds light */
+    making *pipelines[7]; /* on colours, the same look on light, both where nothing is kept of how deep it is, both on smooth edges, and on a picture of depth */
+    VkShaderModule vertex, pixel, holes; /* `holes` is `pixel` that only says where nothing is */
+    int how, bright;            /* LOOK_..., and what a picture holds: 0 colours, 1 light and `DEEP_ALONE` how deep it is */
     uint32_t drawn_in, drawn_times; /* the picture it was last drawn on in, and how often */
     VkPipelineLayout layout;
     VkDescriptorSetLayout set;
     int slots;
-    char shapes[32]; /* 'b' for a list, 'p' for a picture, 'l' for layers of them */
+    char shapes[32]; /* 'b' for a list, 'p' for a picture, 'l' for layers of them, 'd' for one of how deep something is */
     char name[48];   /* of the function a shader was made of */
 } thing;
 
@@ -134,6 +134,10 @@ static uint32_t swap_count, swap_width, swap_height;
  * the second is how deep it is: 0 not at all, 1 cleared, 2 taken in, 3 cleared and not kept. */
 enum { FLAT, DEEP_NEW, DEEP_ON, DEEP_ONCE };
 enum { COLOUR_NEW, COLOUR_ON, COLOUR_ANY };
+#define DEEP_ALONE 2
+#define ON_DEPTH 6 /* its place among the pipelines */
+static VkRenderPass deep_pass[2]; /* on a picture of depth: a clean one, and going on */
+static VkSampler past;           /* tells how much of the four around a place is no nearer than what is asked about */
 static VkRenderPass pass_for[2][3][4], smooth_pass_for[2][3][4]; /* the second for smooth edges, never flat */
 #define SAMPLES VK_SAMPLE_COUNT_4_BIT /* what every card has */
 static VkSampler smooth, round_and_round; /* the second goes on for ever, for `layers` */
@@ -269,7 +273,7 @@ static void row_free(i64 id) {
 static struct { char recorded_as[72], name[64]; int is_look; double now, ms, times_now, times, corners_now, corners; } parts[PARTS];
 extern i64 rec_is_on(void), rec_number(const char *name, double value);
 static int part_count, clock_on, clock_wanted, clock_open, clock_named, shown, looks_wanted, looks_turn;
-static double card_ms, turn_at, waited, told_program, told_worst, told_rate;
+static double card_ms, card_last, turn_at, waited, told_program, told_worst, told_rate;
 static double second_at, second_took, second_worst;
 static int second_turns, draws, runs, told_draws, told_runs;
 static uint32_t drawn_width, drawn_height, told_width, told_height, drawn_most, pictures_drawn;
@@ -357,6 +361,7 @@ static void clock_read(moment *m) {
     if (m->by_look) return;
     double all = (double)(at[n - 1] - at[0]) * unit;
     card_ms += (all - card_ms) * by;
+    card_last = all;
     if (!rec_is_on()) return;
     rec_number("card, ms in all", all);
     for (int i = 0; i < part_count; i++) if (parts[i].now > 0) rec_number(parts[i].recorded_as, parts[i].now);
@@ -410,6 +415,13 @@ const char *gpu_told(i64 closely) {
         else if (closely > 1) n += snprintf(all + n, sizeof all - (size_t)n, "look %.2f %.2f %.0f %s\n", parts[i].ms, parts[i].times, parts[i].corners / 3, parts[i].name);
     }
     return orion_text_from_c(all);
+}
+
+/* How long the card worked on the last picture that was measured, in thousandths of a millisecond, or 0 where nobody knows.
+ * For the program itself, which draws fewer pixels where that is too long: so it is evened out by nobody. */
+i64 gpu_took(void) {
+    if (clock_wanted < 60) clock_wanted = 60;
+    return (i64)(card_last * 1000);
 }
 
 /* The first line of what a shader is told by is `// <its name>`. */
@@ -498,9 +510,10 @@ static void thing_end(thing *t) {
     if (t->buffer) pvkDestroyBuffer(device, t->buffer, NULL);
     if (t->memory) pvkFreeMemory(device, t->memory, NULL);
     if (t->depth_memory) pvkFreeMemory(device, t->depth_memory, NULL);
-    for (int i = 0; i < 6; i++) pipeline_end(t->pipelines[i]);
+    for (int i = 0; i < 7; i++) pipeline_end(t->pipelines[i]);
     if (t->vertex) pvkDestroyShaderModule(device, t->vertex, NULL);
     if (t->pixel) pvkDestroyShaderModule(device, t->pixel, NULL);
+    if (t->holes) pvkDestroyShaderModule(device, t->holes, NULL);
     if (t->layout) pvkDestroyPipelineLayout(device, t->layout, NULL);
     if (t->set) pvkDestroyDescriptorSetLayout(device, t->set, NULL);
     memset(t, 0, sizeof *t);
@@ -822,6 +835,12 @@ static void picture_make(thing *t, uint32_t w, uint32_t h, int bright) {
     t->bright = bright;
     t->width = w;
     t->height = h;
+    if (bright == DEEP_ALONE) {
+        image_make(&t->image, &t->view, &t->memory, w, h, 0, 1, VK_SAMPLE_COUNT_1_BIT, DEPTH_FORMAT,
+                   VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+        image_to(t->image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+        return;
+    }
     image_make(&t->image, &t->view, &t->memory, w, h, 0, 1, VK_SAMPLE_COUNT_1_BIT, colour_formats[bright],
                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     /* One layout for all uses: which one it is in is then never a question. */
@@ -830,6 +849,12 @@ static void picture_make(thing *t, uint32_t w, uint32_t h, int bright) {
 
 /* What a picture needs to be drawn on, made the first time it is. */
 static void picture_as_target(thing *t, int flat) {
+    if (t->bright == DEEP_ALONE) {
+        if (t->frame) return;
+        VkFramebufferCreateInfo info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, deep_pass[0], 1, &t->view, t->width, t->height, 1};
+        must(pvkCreateFramebuffer(device, &info, NULL, &t->frame), "draw on a picture");
+        return;
+    }
     if (flat) {
         if (t->flat) return;
         VkFramebufferCreateInfo info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, NULL, 0, pass_for[t->bright][COLOUR_NEW][FLAT], 1, &t->view, t->width, t->height, 1};
@@ -865,13 +890,16 @@ static i64 picture_new(i64 w, i64 h, int bright) {
     thing *t = thing_at(id);
     picture_make(t, (uint32_t)w, (uint32_t)h, bright);
     VkClearColorValue nothing = {{0, 0, 0, 0}};
-    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    pvkCmdClearColorImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &all);
+    VkClearDepthStencilValue farthest = {1, 0};
+    VkImageSubresourceRange all = {bright == DEEP_ALONE ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (bright == DEEP_ALONE) pvkCmdClearDepthStencilImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &farthest, 1, &all);
+    else pvkCmdClearColorImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, &nothing, 1, &all);
     written();
     return id;
 }
 
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, 1); }
+i64 gpu_depth_picture(i64 w, i64 h) { return picture_new(w, h, DEEP_ALONE); }
 
 /* What is drawn on it from here on has several samples for each pixel. */
 i64 gpu_smooth(i64 id) {
@@ -948,10 +976,35 @@ void *gpu_pixels(i64 id) {
 }
 
 /* ---- Looks and works ---- */
-static VkShaderModule module_of(const void *words) {
-    VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)list_length(words) * 4, list_items(words)};
+static VkShaderModule module_from(const uint32_t *words, size_t count) {
+    VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, count * 4, words};
     VkShaderModule module;
     must(pvkCreateShaderModule(device, &info, NULL, &module), "take a shader");
+    return module;
+}
+
+static VkShaderModule module_of(const void *words) { return module_from(list_items(words), (size_t)list_length(words)); }
+
+/* The same pixels without their colour, for a picture that has none: their way out is neither written to nor told of. */
+static VkShaderModule module_colourless(const void *list) {
+    enum { AN_ENTRY = 15, A_VARIABLE = 59, A_STORE = 62, GOES_OUT = 3 };
+    size_t count = (size_t)list_length(list), size, kept = 5;
+    const uint32_t *words = list_items(list);
+    uint32_t *less = malloc(count * 4), out = 0;
+    for (size_t i = 5; i < count && (size = words[i] >> 16); i += size)
+        if ((words[i] & 65535) == A_VARIABLE && words[i + 3] == GOES_OUT) out = words[i + 2];
+    memcpy(less, words, 5 * 4);
+    for (size_t i = 5; i < count && (size = words[i] >> 16); i += size) {
+        uint32_t what = words[i] & 65535;
+        if (what == A_STORE && words[i + 1] == out) continue;
+        size_t at = kept;
+        /* The name of an entry is "main", in two words, and then come its ways in and out. */
+        for (size_t k = 0; k < size; k++)
+            if (what != AN_ENTRY || k < 5 || words[i + k] != out) less[kept++] = words[i + k];
+        less[at] = (uint32_t)(kept - at) << 16 | what;
+    }
+    VkShaderModule module = module_from(less, kept);
+    free(less);
     return module;
 }
 
@@ -980,7 +1033,7 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     VkPipelineRasterizationStateCreateInfo raster = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.lineWidth = 1;
     VkPipelineMultisampleStateCreateInfo once = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    once.rasterizationSamples = kind & 4 ? SAMPLES : VK_SAMPLE_COUNT_1_BIT;
+    once.rasterizationSamples = kind != ON_DEPTH && kind & 4 ? SAMPLES : VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo depth = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     depth.depthTestEnable = depth.depthWriteEnable = t->how & LOOK_DEEP ? VK_TRUE : VK_FALSE;
     depth.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
@@ -992,7 +1045,14 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     VkDynamicState loose[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
     VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, 2, loose};
     VkGraphicsPipelineCreateInfo info = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, NULL, 0, 2, stages, &nothing_in, &threes, NULL, &view, &raster, &once, &depth,
-                                         &blend, &dynamic, t->layout, (kind & 4 ? smooth_pass_for : pass_for)[kind & 1][COLOUR_NEW][kind & 2 ? FLAT : DEEP_NEW], 0, VK_NULL_HANDLE, 0};
+                                         &blend, &dynamic, t->layout, kind == ON_DEPTH ? deep_pass[0] : (kind & 4 ? smooth_pass_for : pass_for)[kind & 1][COLOUR_NEW][kind & 2 ? FLAT : DEEP_NEW], 0, VK_NULL_HANDLE, 0};
+    if (kind == ON_DEPTH) {
+        /* Nothing is coloured, so the pixels are asked only where some of them are not there. */
+        info.stageCount = t->how & LOOK_HOLES ? 2 : 1;
+        stages[1].module = t->holes;
+        blend.attachmentCount = 0;
+        info.renderPass = deep_pass[0];
+    }
     orion_measure_in("make a look ready", NULL);
     VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
     orion_measure_out();
@@ -1151,11 +1211,13 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
     layout_make(t, shapes);
     t->vertex = module_of(corners);
     t->pixel = module_of(pixels);
+    if (how & LOOK_HOLES) t->holes = module_colourless(pixels);
     t->how = (int)how;
     snprintf(t->name, sizeof t->name, "%s", pixels_text);
     /* What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there. */
     for (int i = 0; i < 4; i++)
         if (how & LOOK_DEEP ? i < 2 : i > 1 || !(how & LOOK_PLAIN)) t->pipelines[i] = pipeline_begin(t, i);
+    if (how & LOOK_DEEP && how & LOOK_PLAIN && !(how & (LOOK_ON_LIGHT | LOOK_ON_USUAL))) t->pipelines[ON_DEPTH] = pipeline_begin(t, ON_DEPTH);
     return id;
 }
 
@@ -1199,7 +1261,7 @@ static VkDescriptorSet gifts_set(thing *t) {
     for (int i = 0; i < t->slots; i++) {
         int picture = t->shapes[i] != 'b';
         buffers[i] = (VkDescriptorBufferInfo){gifts[i].buffer, gifts[i].from, gifts[i].bytes};
-        images[i] = (VkDescriptorImageInfo){t->shapes[i] == 'l' ? round_and_round : smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
+        images[i] = (VkDescriptorImageInfo){t->shapes[i] == 'l' ? round_and_round : t->shapes[i] == 'd' ? past : smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
         writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, (uint32_t)i, 0, 1,
                                            picture ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, picture ? &images[i] : NULL,
                                            picture ? NULL : &buffers[i], NULL};
@@ -1221,7 +1283,8 @@ static void part_set(void) {
 /* Draws go to the target from here on, on a clean one when that was asked for. `flat` when what is
  * drawn does not ask how deep it is there. */
 static int pass_begin(int flat) {
-    if (thing_at(target)->smooth) flat = 0;
+    int alone = thing_at(target)->bright == DEEP_ALONE;
+    if (thing_at(target)->smooth || alone) flat = 0;
     if (passing && pass_target == target && !clear_wanted && !fresh_wanted && (flat || !pass_flat)) return 0;
     pass_end();
     commands();
@@ -1235,9 +1298,16 @@ static int pass_begin(int flat) {
     clears[1].depthStencil = (VkClearDepthStencilValue){1, 0};
     int colour = clear_wanted ? COLOUR_NEW : fresh_wanted ? COLOUR_ANY : COLOUR_ON;
     int deep = flat ? FLAT : clear_wanted && once_wanted ? DEEP_ONCE : clear_wanted || t->deep_gone ? DEEP_NEW : DEEP_ON;
-    if (deep == DEEP_NEW && !clear_wanted && t->deep_gone == 2) must((VkResult)-3, "draw more on a picture that was to be drawn on once");
+    if (!alone && deep == DEEP_NEW && !clear_wanted && t->deep_gone == 2) must((VkResult)-3, "draw more on a picture that was to be drawn on once");
     t->deep_gone = deep == DEEP_ONCE ? 2 : !flat ? 0 : clear_wanted ? 1 : t->deep_gone;
-    VkRenderPassBeginInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, (t->smooth ? smooth_pass_for : pass_for)[t->bright][colour][deep], flat ? t->flat : t->frame, {{0, 0}, {t->width, t->height}}, flat ? 1 : 2, clears};
+    VkRenderPassBeginInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, NULL, alone ? VK_NULL_HANDLE : (t->smooth ? smooth_pass_for : pass_for)[t->bright][colour][deep], flat ? t->flat : t->frame, {{0, 0}, {t->width, t->height}}, flat ? 1 : 2, clears};
+    if (alone) {
+        /* What is over all of it anew needs nothing of what was there, and a card clears depth faster than it takes it in. */
+        info.renderPass = deep_pass[!clear_wanted && !fresh_wanted];
+        info.framebuffer = t->frame;
+        info.clearValueCount = 1;
+        info.pClearValues = &clears[1];
+    }
     pvkCmdBeginRenderPass(commands(), &info, VK_SUBPASS_CONTENTS_INLINE);
     clear_wanted = fresh_wanted = once_wanted = 0;
     pass_flat = flat;
@@ -1259,7 +1329,7 @@ i64 gpu_clear(double r, double g, double b, double a, i64 once) {
 i64 gpu_made(i64 id) {
     int all = 1;
     MAKING_LOCK();
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
         making *it = thing_at(id)->pipelines[i];
         if (it && !it->done) all = 0;
     }
@@ -1295,7 +1365,7 @@ i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64
     if (clear_wanted) unnamed = pass_begin(0);
     pass_end();
     in_order();
-    VkImageSubresourceLayers all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    VkImageSubresourceLayers all = {thing_at(from)->bright == DEEP_ALONE ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     VkImageCopy part = {all, {(int32_t)from_x, (int32_t)from_y, 0}, all, {(int32_t)x, (int32_t)y, 0}, {(uint32_t)w, (uint32_t)h, 1}};
     pvkCmdCopyImage(commands(), thing_at(from)->image, VK_IMAGE_LAYOUT_GENERAL, thing_at(to)->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
     written();
@@ -1307,7 +1377,7 @@ i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64
    drawn on once in each. */
 static void drawn_on(thing *t) {
     const thing *full = thing_at(screen_picture);
-    if (!t->bright || llabs((i64)t->width * full->height - (i64)t->height * full->width) >= 2 * (i64)(full->width > full->height ? full->width : full->height)) return;
+    if (t->bright != 1 || llabs((i64)t->width * full->height - (i64)t->height * full->width) >= 2 * (i64)(full->width > full->height ? full->width : full->height)) return;
     if (t->drawn_in != pictures_drawn) t->drawn_in = pictures_drawn, t->drawn_times = 0;
     if (++t->drawn_times > drawn_most) drawn_most = t->drawn_times, drawn_width = t->width, drawn_height = t->height;
 }
@@ -1332,7 +1402,9 @@ static void draw_ready(i64 look, double corners) {
         part_drawn(corners);
     }
     VkDescriptorSet set = gifts_set(t);
-    int kind = thing_at(target)->bright + (thing_at(target)->smooth ? 4 : pass_flat ? 2 : 0);
+    int alone = thing_at(target)->bright == DEEP_ALONE;
+    if (alone && !(t->how & LOOK_DEEP)) must((VkResult)-3, "draw on a picture of depth with a look that is not `deep`");
+    int kind = alone ? ON_DEPTH : thing_at(target)->bright + (thing_at(target)->smooth ? 4 : pass_flat ? 2 : 0);
     if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_of(t->pipelines[kind]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->layout, 0, 1, &set, 0, NULL);
@@ -1595,6 +1667,20 @@ static VkRenderPass pass_make(int bright, int colours, int deep, int smooth) {
     return pass;
 }
 
+/* On how deep something is and nothing else. */
+static VkRenderPass deep_pass_make(int goes_on) {
+    VkAttachmentDescription one = {0, DEPTH_FORMAT, VK_SAMPLE_COUNT_1_BIT, goes_on ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE,
+                                   VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
+    VkAttachmentReference depth = {0, VK_IMAGE_LAYOUT_GENERAL};
+    VkSubpassDescription only = {0};
+    only.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+    only.pDepthStencilAttachment = &depth;
+    VkRenderPassCreateInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, NULL, 0, 1, &one, 1, &only, 0, NULL};
+    VkRenderPass pass;
+    must(pvkCreateRenderPass(device, &info, NULL, &pass), "draw");
+    return pass;
+}
+
 /* The best card there is that can draw, count and reach the window. */
 static int card_choose(void) {
     VkPhysicalDevice all[16];
@@ -1695,6 +1781,11 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     sampler.magFilter = sampler.minFilter = VK_FILTER_LINEAR;
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     must(pvkCreateSampler(device, &sampler, NULL, &smooth), "start");
+    sampler.compareEnable = VK_TRUE;
+    sampler.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    must(pvkCreateSampler(device, &sampler, NULL, &past), "start");
+    sampler.compareEnable = VK_FALSE;
+    for (int i = 0; i < 2; i++) deep_pass[i] = deep_pass_make(i);
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     sampler.maxLod = VK_LOD_CLAMP_NONE;
@@ -1744,6 +1835,8 @@ i64 gpu_close(void) {
     if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
     pvkDestroySampler(device, smooth, NULL);
     pvkDestroySampler(device, round_and_round, NULL);
+    pvkDestroySampler(device, past, NULL);
+    for (int i = 0; i < 2; i++) pvkDestroyRenderPass(device, deep_pass[i], NULL);
     for (int i = 0; i < 24; i++) {
         pvkDestroyRenderPass(device, pass_for[i / 12][i / 4 % 3][i % 4], NULL);
         if (i % 4 != FLAT) pvkDestroyRenderPass(device, smooth_pass_for[i / 12][i / 4 % 3][i % 4], NULL);
