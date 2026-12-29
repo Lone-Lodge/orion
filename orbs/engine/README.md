@@ -177,7 +177,7 @@ worked on the file is in the editor's Library within a second, and one that is s
 the game while the editor is open is put in the folder: in a window on Windows, and in a page, where it is there until the page is closed.
 
 - With `wears`, `coat` or `glass` it is only its form, and looks as they say.
-- A finished game reads the same folder: say `assets = "models"` in `Orbit.toml`, and it is packaged with it.
+- A finished game has the same folder: `orbit package` takes it along by itself.
 - A name with no file is said once in the console, and the game goes on without it.
 
 ## Watch out for

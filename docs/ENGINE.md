@@ -85,9 +85,24 @@ thing wolf:
 - **To another scene**: `send(edit world, Enter{scene: "cave", with: [me], at: "door"})`. The one that is left waits as it was.
 - **A scene in a scene**: a thing with `scene = "cave"` has all of `scenes/cave.scene` under it.
 
-**What the game says itself** goes before what `start.or` says: `materials()` is what the things of the scene can be made of,
-`before_start()` is done once before there is a window, and `stops()` are the places that `orbit run -- still 1280 720 out_` makes pictures of
-and `orbit run -- flaws` looks for flicker at. [`examples/showcase`](../examples/showcase) has all three.
+**What the game says itself** goes before what `start.or` says. All of it can be left out:
+
+| | |
+|---|---|
+| `actions = [...]` | what one can do, and with which keys |
+| `kept_as = "Coins"` | the game is kept by that name when one leaves it, and goes on the next time |
+| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu |
+| `steps_a_second = 60` | how often the systems run |
+| `materials()` | what the things of the scene can be made of |
+| `before_start()` | done once, before there is a window |
+| `ways_to_begin()` | what is under "New" in the menu: `[WayToBegin{name: "Winter", sends: [send(Season{at: 2})]}]` |
+| `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/loading/README.md) |
+| `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
+| `kept_changes()` | what a game kept by an older version does not know of |
+| `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
+
+[`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
+`materials`, `editor_tools` and `stops` are the same.
 
 `orbit test` runs the tests in all files of the game, in the game as it is.
 
@@ -96,8 +111,16 @@ steps: `edit g = new_game()`, `spawn_now(edit g, Entity{life: some(10)})`, `step
 a file's systems, `component gold: number only owner` is left out of what `known_to` gives others, `only server` of all it gives,
 and `on server` after a system keeps it there.
 
-An orb or a kit can bring components and systems of its own, in a `systems.or` beside its `lib.or`:
-[`adventure`](../orbs/adventure) has `walks` and `solid`, and [`lampwood`](../kits/lampwood) a wood at night with `runs`, `lamp` and `crate`.
+An orb or a kit can bring components and systems of its own, in a `systems.or` beside its `lib.or`. A line of `use` is all:
+
+| | what it brings |
+|---|---|
+| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, and `solid`, what is firm under them |
+| [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
+| [`garden`](../orbs/garden) | `plant` in the scene grows |
+| [`nursery`](../orbs/nursery) | the tool Plants in the editor |
+| [`lampwood`](../kits/lampwood) | a wood at night in the plane, with `runs`, `lamp` and `crate` |
+
 How a game begins is in the `start.or` of [`engine`](../orbs/engine/start.or), and of [`flat`](../orbs/flat/start.or) for the plane. What the game says
 itself goes before what stands there.
 
@@ -123,7 +146,8 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
 | `heroes.rules` | numbers and abilities as text, beside the code they belong to |
 | `scenes/` | places, as `.scene` |
-| `models/` `sounds/` | `.glb`, `.wav` and pictures, when the game has its own |
+| `models/` | `.glb` out of Blender: `model = "lantern"` in a scene looks like `models/lantern.glb` |
+| `sounds/` | `.wav`, when the game has its own |
 | `game.config` | the window, the sound and other settings the game begins with |
 | `Orbit.toml` | the name and version, which orbs it needs, how a phone holds it |
 
@@ -145,48 +169,9 @@ What comes of the game being one value:
 
 - **Saving, going back in time and playing over a net** are the same thing: the value is kept, or sent.
 - **New code goes into a game that runs**, since the code owns nothing.
-- **A test plays a whole match without a window**: `run_systems` in a loop.
-- **What is shown lies between two steps.** `Sight` has the game as it `was`, as it is `now`, and how
-  big a `part` of the way this picture is. So a screen with 120 pictures a second shows 120
+- **A test plays a whole match without a window**: `goes_on(e, first_stood(e), 30)` is thirty seconds of it, where `e` is `orion_engine()`.
+- **What is shown lies between two steps.** `now.part` is how big a part of the way this picture is. So a screen with 120 pictures a second shows 120
   different ones, though there are sixty steps.
-
-## A game with a drawing of its own
-
-```orion
-use engine
-
-define systems() -> list of System<Match, Art, Wish>:
-    [system("waves", waves), system("moving", moving), System{..system("eye", following), draw: picture_of}]
-```
-
-All that changes while one plays is in one value of the game's own type, `Match` above. A
-system is a name and up to three functions:
-
-| | |
-|---|---|
-| `step(game, Turn) -> game` | a sixtieth of a second, always as long |
-| `over(game, Screen, Steering)` | the words and buttons that lie over the picture |
-| `draw(Sight, Stage) -> Stage` | pictures and sound |
-
-`start_game` does the rest: steering with keys, pad and fingers, a menu that stops the game, settings the
-player changes and that are kept, sound, and the game itself kept when the player leaves.
-[`orbs/engine`](../orbs/engine/README.md) has every part of it.
-
-They go in the order of the list, and nowhere else is it said what comes first. A system is
-taken out by taking out its line.
-
-## Moving a game over from `play`
-
-| in `play(...)` | in `start_game(Engine{...})` |
-|---|---|
-| `title` `scene` `file` `settings` `fresh` `stand` `prepare` | the same |
-| `step: step` | `systems: [system("all", step)]`, where `step` takes a `Turn` for a `Screen`: the screen is `t.screen` |
-| `draw: picture_of` | `System{..system("all", step), draw: ...}`, that takes `see.now` first and `mix(see.was.at, see.now.at, see.part)` when it is to be smooth |
-| its own `Steering` and `steered` | `actions`, and `t.hands`, `began(t, "jump")` |
-| its own `Ui`, `ask` and `draw_ui` | `over`, and what was pressed is in `t.did` |
-| its own menu, settings and `save_game` | taken away |
-
-It can be done a piece at a time: first one system with everything in it, then one for each thing.
 
 ## Not there yet
 

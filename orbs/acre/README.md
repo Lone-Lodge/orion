@@ -9,7 +9,7 @@ use acre
 use engine
 use terrain
 
-# Before `start_game`: the land it begins with, and what one builds with on it. `my_kit` gives a `Masonry` of `mason`.
+# In `before_start()`: the land it begins with, and what one builds with on it. `my_kit` gives a `Masonry` of `mason`.
 build_on_land(new_terrain(11), (land: Terrain) -> Masonry: my_kit(land))
 
 # In what the game has: `acre: Acre`, with `new_acre()`. In its step, before `firm_up` and `go_by`:
