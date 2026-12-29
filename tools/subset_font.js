@@ -65,6 +65,7 @@ const RANGES = [
   [0x2018, 0x201D],  // the curly quotes
   [0x2022, 0x2022],  // bullet
   [0x2026, 0x2026],  // ellipsis
+  [0x2122, 0x2122],  // trade mark, which the makers of cards want beside their names
 ];
 const keep = new Set([0]);
 const cpToGid = {};
