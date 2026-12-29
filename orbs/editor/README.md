@@ -50,6 +50,9 @@ Press with **Shift**, in the picture or in the tree, to choose several. For a fi
 have for just that thing, as another style for a wall. **Ask AI** in it is a field right there, where "this" is the thing. The ring is in nobody's way: a pull in the middle takes the thing
 along, and it goes when the hand does. The right button without a pull opens it for all that are chosen.
 
+**Space** opens a ring with all there is to take, round the mouse and in every game: the empty hand, the pens of what the game builds with, the brush, things to put right there, and the
+editor's own. What is taken is in the hand whether its tool is on the desk or not, and Esc puts it down.
+
 **Tab** puts everything away but the picture, and brings it back. The rings, the keys and F2 work as before.
 
 The **right button** on a thing in the tree brings up what can be done with it: look at it, rename, duplicate, copy, hide, lock, group
@@ -139,8 +142,8 @@ and `entered: some(sent)` says what Return does in a field of it: `sent(w, word)
 name of one of them what stands in the ring that opens within, `[]` for none. One called as the editor's own, as `Copy`, is there instead of it. `does: (w, name) -> ...` does what was pressed. A tool that sets `desk.aside` to its own
 name there shows its `over` beside the thing, at `desk.aside_at`.
 
-`over: some(shows)` is what a tool shows over the picture while it has the hand, made with `over` of `ui`, and `wakes: "space"`
-the key that gives it the hand when nobody else has it.
+`over: some(shows)` is what a tool shows over the picture while it has the hand, made with `over` of `ui`. `offers: (w) -> ...` is what a tool has in the ring that Space opens, as
+`ToolKind`s, and `takes: (w, name) -> ...` takes what was pressed there in the hand. Two tools that call a kind the same share it.
 
 In a loop of your own, call `edit_turn` once a picture before the steps, and give the game `desk.left`; call `draw_desk` when all
 else is drawn.
