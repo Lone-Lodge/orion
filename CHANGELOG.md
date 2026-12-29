@@ -30,6 +30,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
   second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
+- **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
+  reaches the first time it is needed, once for all projects, and takes no package but the one that belongs to that Orion.
+  `tools/orb_packages.sh` makes the packages. None are published yet, and the installer needs them to be: it holds the outlines and not the orbs.
+- **Orbs to choose in the launcher** - every project has a button for its orbs: search, press one to have it, press again to be without it. New project has
+  **Create and choose orbs**.
+- **Orbs from the terminal** - `orbit orbs door key` finds one by what it is, `orbit add story` writes `use story` in the program and `orbit remove story`
+  takes it out. `orbit add https://github.com/x/weblib@v1.2` takes somebody else's, held at its commit.
 - **Every room in Showcase is a place** - rooms 2 to 9 were one corridor in eight colours. They are now gates of neon over a floor that mirrors, a hall
   of brick and steel under a cradle of Newton's, a cave with lava, a pool with falls, a museum, a greenhouse, a concert hall whose end wall
   dances to what is heard, and an arcade with invaders.
@@ -982,6 +989,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   something thin that this picture missed, and kept it for some pictures.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
+- **Games load fewer orbs** - a function a program has from C is its own name, and no longer brings an orb that has one like it. Every game had
+  `folk`, `face`, `hair`, `cloth` and `voice` with it, 9 MB of source, for the word `live_on`.
 - **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm
   ran, or the program fell. It was refused for numbers, texts, lists and tables already.
 - **A page with large files beside it goes on where it is laid** (`--beside`) - a place that marks pictures made them longer, and the page stopped when
