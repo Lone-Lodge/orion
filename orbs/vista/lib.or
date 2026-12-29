@@ -1028,7 +1028,7 @@ define washed(k: Skin, s: Surface, away: f32, grain: f32, sea: SeaNow, air: Air)
     high = 0 - s.on.x
     level = s.own.y + s.on.x
     tall = beach_tall(level, sea)
-    w = beach_wash(s.own.x, s.own.z, s.on.x, level, away, sea, air)
+    w = beach_wash(s.own.x, s.own.z, s.on.x, steep_of(s.facing), level, away, sea, air)
     seen = 1 - softly(160, 280, away)
     # Sand stays damp up to where the highest waves reach, and well under water it is as it was painted.
     damp = (1 - softly(tall * 0.6, tall * 1.05, high + (grain - 0.5) * 0.06)) * softly(-0.55, -0.05, high) * seen
@@ -1178,8 +1178,8 @@ define stand_water(corner: number, item: number, faces: list of Face, items: lis
     place = vec3(it.turned.y + (n % across) * step, s.water, it.turned.z + (n // across) * step)
     high = s.high + (s.later - s.high) * coarser_part(place.x, place.z, step, seat)
     moved = wave_there(place.x, place.z, step, s.water - high, s.water, seat, swells, sea)
-    beach = beach_wash(place.x + seat.off.x, place.z + seat.off.z, s.water - high, s.water, distance(place, seat.eye), sea, air)
-    lift = vec3(moved.x, moved.y + beach.high, moved.z)
+    beach = beach_wash(place.x + seat.off.x, place.z + seat.off.z, s.water - high, steep_of(vec3(s.lean_x, 0, s.lean_z)), s.water, distance(place, seat.eye), sea, air)
+    lift = vec3(moved.x, moved.y + beach.high + lapping(place.x + seat.off.x, place.z + seat.off.z, s.water - high, distance(place, seat.eye), air), moved.z)
     # Which way the bottom falls is what a wave on its way in leans along.
     surface_of(add(place, lift), vec3(0, 1, 0), vec3(s.lean_x, 0, s.lean_z), vec2(s.water - high, 0), add(place, seat.off), seat, air)
 
@@ -1188,9 +1188,20 @@ public define beach_tall(level: f32, sea: SeaNow) -> f32:
     example beach_tall(40, new_sea(vec3(0, 0, 0)).now) < beach_tall(0, new_sea(vec3(0, 0, 0)).now)
     (0.24 + 0.22 * sea.surf) * (if abs(level - sea.level) < 1 then 1 else 0.3)
 
-# The edge of the water as it is now, `away` metres from the eye: too far off to be seen it lies still.
-define beach_wash(x: f32, z: f32, deep: f32, level: f32, away: f32, sea: SeaNow, air: Air) -> Wash:
-    wash_at(x, z, deep, air.time, beach_tall(level, sea) * (1 - softly(160, 280, away)))
+# How the water rises and sinks out where it is deep, so that it is never still against a rock, a cliff or a pier.
+define lapping(x: f32, z: f32, deep: f32, away: f32, air: Air) -> f32:
+    part = softly(0.2, 1.4, deep) * (1 - softly(60, 140, away))
+    if part <= 0: return 0
+    t = air.time
+    ((noise(vec3(x * 0.31 - t * 0.35, t * 0.32, z * 0.31)) - 0.5) * 0.2 + (noise(vec3(x * 0.8, t * 0.6, z * 0.8 + t * 0.3)) - 0.5) * 0.08) * part
+
+# How much of a wall the bottom is there, from 0 for a beach to 1, by which way it faces.
+define steep_of(facing: Vec3) -> f32: softly(0.5, 0.8, sqrt(facing.x * facing.x + facing.z * facing.z))
+
+# The edge of the water as it is now, `away` metres from the eye: too far off to be seen it lies still. No wave
+# rolls up a wall.
+define beach_wash(x: f32, z: f32, deep: f32, steep: f32, level: f32, away: f32, sea: SeaNow, air: Air) -> Wash:
+    wash_at(x, z, deep, air.time, beach_tall(level, sea) * (1 - softly(160, 280, away)) * (1 - steep))
 
 # Water that one sees down through, for a `Style` of your own that lays something on it: `s.on.x` is how deep it is.
 # no example: runs on the card - proven by tools/screen_test.sh
@@ -1211,11 +1222,15 @@ public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade:
 define near_water(s: Surface, away: f32, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture, sea: SeaNow) -> Vec3:
     p = s.place
     # What washes up on the beach makes it deeper there for a while.
-    deep = s.on.x + p.y - s.own.y
+    whole = s.on.x + p.y - s.own.y
     t = air.time * 0.35
+    # The edge on land runs out in tongues, and no two are alike.
+    ragged = if whole < 0.3 and away < 60 then noise(vec3(s.own.x * 1.9, t * 0.9, s.own.z * 1.9)) * 0.045 * (1 - softly(25, 60, away)) * (1 - softly(0.1, 0.3, whole)) else 0
+    deep = whole - ragged
     slope = lake_slope(s, away, t)
     way = scale(sub(p, air.eye), 1 / max(away, 0.001))
-    beach = beach_wash(s.own.x, s.own.z, s.on.x, s.own.y, away, sea, air)
+    steep = steep_of(s.paint)
+    beach = beach_wash(s.own.x, s.own.z, s.on.x, steep, s.own.y, away, sea, air)
     # Far off a wave on its way in is a line, and what it mirrors would glimmer.
     leans = beach.steep * (1 - softly(10, 40, away))
     facing = norm(vec3(slope.x * -0.1 - s.paint.x * leans, 1, slope.z * -0.1 - s.paint.z * leans))
@@ -1224,20 +1239,31 @@ define near_water(s: Surface, away: f32, air: Air, near_shade: Picture, far_shad
     # Foam: the edge itself, and what the waves leave.
     # The edge is as wide as some pixels are, or it would come and go.
     pixel = away * 0.0016
-    much = max(beach.white, (1 - softly(0.01 + pixel, 0.045 + pixel, deep)) * (1 - 0.45 * softly(15, 60, away)))
+    edit much = max(beach.white, (1 - softly(0.01 + pixel, 0.045 + pixel, deep)) * (1 - 0.45 * softly(15, 60, away)) * (1 - steep))
+    from_below_it = sea.dive > 0 and p.y > air.eye.y
+    # What stands in the water has foam round it that comes and goes, whatever it is: how near it is one sees behind the surface.
+    straight = behind_at(p, air, depths, behind)
+    if away < 110 and straight.w >= 0 and straight.w < 2.2 and not from_below_it:
+        # What rises over the water a bit farther on is a wall that the water beats against. What does not lies under it, and only breaks it a little.
+        beaten = 1 - softly(-0.5, 0, behind_at(add(p, vec3(way.x * 2.2, 0, way.z * 2.2)), air, depths, behind).w)
+        laps = noise(vec3(s.own.x * 0.7, t * 2.2, s.own.z * 0.7))
+        reach = 0.1 + 0.4 * laps + (0.15 + 1.6 * laps * laps) * beaten
+        # White right against dark rock would glimmer: the last bit, as wide as a pixel is long there, is softer.
+        close = softly(0, pixel * 2 / max(abs(way.y), 0.05), straight.w)
+        much = max(much, (1 - softly(0, reach + pixel, straight.w)) * close * (0.4 + 0.45 * beaten) * (1 - softly(50, 110, away)) * softly(0.05, 0.4, deep))
     if much > 0.02 and away < 280:
         # What is smaller than a pixel would glimmer: from far away foam is an even white.
         web = if away < 80 then threads(s.own.x * 1.5, s.own.z * 1.5, t * 0.6) else 0.72
         small = if away < 30 then noise(vec3(s.own.x * 9, t, s.own.z * 9)) else 0.5
         white = foam_seen(much, web + (0.72 - web) * softly(18, 80, away), small + (0.5 - small) * softly(8, 30, away)) * softly(0, 0.012 + pixel, deep)
-    if sea.dive > 0 and p.y > air.eye.y:
+    if from_below_it:
         # One sees more of how it leans from under it.
         up = from_below(way, norm(vec3(slope.x * -0.22 + facing.x, 1, slope.z * -0.22 + facing.z)), away, white, sun, air, blocks, sea)
         return vec3(up.x, up.y, up.z)
     mirror = (0.03 + 0.97 * pow(1 - max(0 - dot(way, facing), 0), 5)) * softly(0, 0.05 + pixel, deep)
     light = add(scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
     edit under = behind_at(add(p, scale(slope, 0.25 * clamp(deep, 0, 1))), air, depths, behind)
-    if under.w < 0: under = behind_at(p, air, depths, behind)
+    if under.w < 0: under = straight
     through = max(under.w, 0) + softly(1.5, 5, deep) * 30
     left = vec3(exp(0 - through * 0.6), exp(0 - through * 0.2), exp(0 - through * 0.16))
     own = times(water_colour(deep), light)

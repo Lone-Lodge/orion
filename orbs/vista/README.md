@@ -26,6 +26,7 @@ draw_scene(edit render, view, scenery(v) + houses + waters(v))
   outermost. It costs no pieces, and only the pixels that show a road.
 - **Waves wash up on the shore** and draw back, with foam, and the sand is dark and shiny after them. All of it is reckoned from place and time (`wash_at` in
   [`sea`](../sea)), so a program knows it too. `let_blow(edit v.sea, wind, rolls)` makes them higher (`beach_tall`), and lakes and rivers high up only lap.
+  Against what is steep or stands in the water (rocks, cliffs, piers) no wave rolls up: the surface rises and sinks there, and foam comes and goes.
 - **With the eye under the surface** `waters` brings the colour of the water, light that plays on the bottom and the sky in a window overhead. Give clouds before it in the list.
 - **Too steep for grass is rock**, split along flat sides.
 - **Twelve kilometres in 900 metres.** `render` sees 900 metres. What is farther away than

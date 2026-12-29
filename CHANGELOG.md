@@ -30,7 +30,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
   second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
-- **Waves on the shore, and water from below** - the lakes and seas of `vista` wash up on the beach and draw back, with foam, and leave the sand dark and shiny. With the
+- **Waves on the shore, and water from below** - the lakes and seas of `vista` wash up on the beach and draw back, with foam, and leave the sand dark and shiny. Against rocks, cliffs and piers they rise, sink and foam. With the
   eye under the surface there is water all round, light that plays on the bottom, and the sky in a window overhead. `wash_at` in `sea` tells a program the same.
   In deep water the button one crouches with dives (`adventure`).
 - **Every room in Showcase is a place** - rooms 2 to 9 were one corridor in eight colours. They are now gates of neon over a floor that mirrors, a hall
