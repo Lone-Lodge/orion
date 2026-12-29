@@ -1,0 +1,83 @@
+# A sharp picture out of few pixels, by the engine itself and by the libraries of those who make cards, where there are
+# any (ORION_UPSCALERS). tools/screen_test.sh runs it; without a library it sees that asking for one changes nothing.
+# With ORION_SHOTS every picture it judges is written there.
+
+use gpu
+use math
+use png
+use render
+use shape
+
+wide = 640
+high = 360
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+define keep(name: text, pixels: list of u32):
+    folder = env("ORION_SHOTS")
+    if folder is not "": write_file("{folder}/{name}.png", png_of(wide, high, pixels))
+
+# How far two pictures are from each other on average, of 255.
+define apart(a: list of u32, b: list of u32) -> f32:
+    edit sum = 0
+    loop i, c in a:
+        d = b[i] as number
+        p = c as number
+        sum += abs(p % 256 - d % 256) + abs(p // 256 % 256 - d // 256 % 256) + abs(p // 65536 % 256 - d // 65536 % 256)
+    sum / length(a) / 3
+
+# Thin rails and a chequered floor, that few pixels cannot hold.
+define rails(m: Model) -> list of Copies:
+    white = vec3(0.85, 0.85, 0.8)
+    red = vec3(0.7, 0.2, 0.1)
+    bars = loop i in 0 until 24: collect copy(vec3(i * 0.35 - 4, 0.6, 0 - i % 3), vec3(0.04, 1.2, 0.04), if i % 2 is 0 then white else red)
+    tiles = loop i in 0 until 144 if (i + i // 12) % 2 is 0: collect copy(vec3(i % 12 - 6, 0, i // 12 - 8), vec3(1, 0.02, 1), red)
+    [copies(m, keep_data(bars), Material{..matte, grain: 0}), copies(m, keep_data(append(tiles, copy(vec3(0, -0.06, 0), vec3(30, 0.1, 30), white))), Material{..matte, grain: 0})]
+
+define seen_at(i: number, moves: truth) -> View:
+    x = if moves then i * 0.03 else 0.3
+    View{width: wide, height: high, dense: 1, time: i / 60, step: 1 / 60, eye: eye_at(vec3(x, 1.7, 6), vec3(x * 0.6, 0.6, 0), 0.8), light: Daylight{..day(11), clouds: 0, haze: 0}, lamps: []}
+
+define drawn_by(by: text, detail: text, things: list of Copies, moves: truth) -> list of u32:
+    use_upscaler(by, detail)
+    edit r = new_render(fine: if by is "own" then 0.5 else 0, effort: Effort{..simple(), eases: false})
+    loop i in 0 until 40: draw_scene(edit r, seen_at(i, moves), things)
+    screen_pixels()
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(_name) then _ = 0
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    edit wrong = 0
+    things = rails(model(box_mesh(vec3(1, 1, 1))))
+    print_line("there is: {join(upscalers(), ", ")}")
+    loop moves in [false, true]:
+        how = if moves then "going" else "still"
+        use_upscaler("own")
+        edit whole = new_render(fine: 2, effort: Effort{..simple(), eases: false})
+        draw_scene(edit whole, seen_at(39, moves), things)
+        right = screen_pixels()
+        keep("{how}-right", right)
+        mine = drawn_by("own", "performance", things, moves)
+        keep("{how}-own", mine)
+        far = apart(mine, right)
+        wrong += tell("the engine's own way is close, {how}", far < 12, "{far} of 255")
+        loop by in ["dlss", "fsr"]:
+            if not has(upscalers(), by):
+                if not moves:
+                    same = drawn_by(by, "auto", things, moves)
+                    wrong += tell("without {by} the engine does it", apart(same, right) < 12, "{apart(same, right)} of 255")
+            else:
+                loop detail in ["performance", "quality", "native"]:
+                    made = drawn_by(by, detail, things, moves)
+                    keep("{how}-{by}-{detail}", made)
+                    off = apart(made, right)
+                    print_line("     {by} {detail}, {how}: {off} of 255, the engine {far}")
+                    wrong += tell("{by} is close, {detail}, {how}", off < 12 and has(upscalers(), by), "{off} of 255")
+    card_stop()
+    print_line("upscale: made sharp")
+    if wrong > 0 then 1 else 0

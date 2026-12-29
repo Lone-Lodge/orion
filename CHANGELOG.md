@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
+  as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
+  made ready once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
@@ -27,6 +30,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
   darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
   handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
+- **DLSS, FSR, pictures in between and Reflex** - on Windows NVIDIA's DLSS (and DLAA) or AMD's FSR 3.1 makes the sharp picture out of few pixels, FSR shows pictures between those
+  that are drawn on every card, and NVIDIA's Reflex shortens the way from the hand to the screen. A game says it under `picture` in `game.config` (`upscaler`, `detail`, `between`,
+  `reflex`). Their libraries lie beside the game (`ORION_UPSCALERS`, see `gpu`), and their marks are shown by themselves. Without them all is as before.
 - **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool

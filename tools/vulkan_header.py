@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vendor/vulkan_min.h: the part of Khronos' Vulkan headers that runtime/gpu_vulkan.c uses.
+"""vendor/vulkan_min.h: the part of Khronos' Vulkan headers that runtime/gpu_vulkan.c and gpu_upscale.h use.
 
 The whole of them is a megabyte, and nobody should have to install them to build a
 game. Run this when gpu_vulkan.c begins to use something new:
@@ -12,7 +12,7 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
 headers = Path(sys.argv[1])
-used = (root / "runtime/gpu_vulkan.c").read_text()
+used = "".join((root / "runtime" / name).read_text() for name in ("gpu_vulkan.c", "gpu_upscale.h"))
 
 platform = (headers / "vk_platform.h").read_text()
 core = "\n".join((headers / name).read_text() for name in ("vulkan_core.h", "vulkan_win32.h", "vulkan_xlib.h", "vulkan_android.h"))
