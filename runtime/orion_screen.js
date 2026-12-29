@@ -1037,7 +1037,8 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
           const make = async () => { const one = await device.createRenderPipelineAsync(plan(format, flat)); it.left--; return one; };
           it.left++;
           // Nobody waits for a look that has another in its place.
-          if (how & 64) make().then((one) => { it.made[`${format} ${flat}`] = one; }, () => {});
+          if (how & 128 && canWait) (it.held ||= []).push([`${format} ${flat}`, make]);
+          else if (how & 64) make().then((one) => { it.made[`${format} ${flat}`] = one; }, () => {});
           else begin(it, `${format} ${flat}`, make);
         }
       return keep(it);
@@ -1052,6 +1053,17 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       begin(it, 'work', () => device.createComputePipelineAsync(plan));
       return keep(it);
     },
+    // Begins what a look held back until somebody asks for it.
+    unheld(it) { for (const [kind, make] of it.held?.splice(0) || []) begin(it, kind, make); },
+    // Whether one thing is made ready, or else when it is. What is not used yet goes on being made beside it.
+    readyFor(id) {
+      const it = things[id];
+      this.unheld(it);
+      const mine = making.filter((one) => one.it === it);
+      if (!mine.length) return null;
+      making = making.filter((one) => one.it !== it);
+      return Promise.all(mine.map(({ done }) => done)).then(async (all) => { for (const refused of all) if (refused) await tryAgain(refused); });
+    },
     async shadersReady() {
       const all = making;
       making = [];
@@ -1060,6 +1072,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       for (const refused of await Promise.all(waited.map(({ done }) => done))) if (refused) await tryAgain(refused);
     },
     // Does what `run` left, and waits for each part of it.
+    resting: () => cutting,
     async rest() {
       while (cutting) {
         for (let i = 0; i < 8 && cutting; i++) slice();
@@ -1097,6 +1110,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     made(id) {
       const it = things[id];
       if (it.stands) return it.left === 0 ? 1 : 0;
+      this.unheld(it);
       it.isAsked = turning;
       if (it.isAsked && !it.coming && it.deep && !it.usual) for (const format of smoothOn) it.smooth(format);
       return it.isAsked && it.coming ? 0 : 1;
@@ -2343,12 +2357,13 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     },
     card_layers_fill: (...what) => card.layersFill(...what),
     card_picture_part: (to, x, y, from, fromX, fromY, width, height) => card.picturePart(to, x, y, from, fromX, fromY, width, height),
-    // Only the first picture waits half way. After it the page may call into the program, and what
+    // Only the first picture waits half way, and only for what it is about to use. After it the page may call into the program, and what
     // is new is waited for between two pictures. No promise, and the program is not stopped.
-    card_ready: canWait ? new WebAssembly.Suspending(() => {
+    card_ready: canWait ? new WebAssembly.Suspending((id) => {
       if (hasPicture) return undefined;
-      const since = performance.now();
-      return card.shadersReady().then(card.rest).then(() => { waited += performance.now() - since; });
+      const since = performance.now(), one = card.readyFor(id);
+      if (!one && !card.resting()) return undefined;
+      return Promise.resolve(one).then(card.rest).then(() => { waited += performance.now() - since; });
     }) : () => {},
     card_picture_size: (id) => card.pictureSize(id),
     card_look: (a, n, b, m, how) => card.look(text(a, n), text(b, m), how),

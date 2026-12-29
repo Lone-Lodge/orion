@@ -4,6 +4,7 @@
 #   go_on, once for each picture; go_by, for a game that reads what is held itself
 #   figure_models, once, and figure_copies, `eye` and `copy_of_body`, to draw it
 #   add_body  add_walls  ground_under  walk_on  water_at  begin_again  lift_all  who_goes
+#   move_now  firm_there                              # for what puts right how it is held
 #   act_begins  act_begins_at  act_ends  acting                    # kneel, sit, greet and more
 #
 #   edit a = new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))], vec3(0, 0, 0))
@@ -21,6 +22,7 @@ use math
 use mimic
 use motion
 use physics
+use posture (MoveMoment, stride_share)
 use render
 use steer
 use window
@@ -383,11 +385,44 @@ public define figure_copies(a: Adventure, models: Mannes) -> list of Copies:
     drawn_mannes(models, stands_of_all(a))
 
 # The same with Orion's own body, put on the card the first time it is asked for, a `part` of the way from the step before to this one.
+# `held` is asked how each of them is to stand, last of all: for what is put right in a figure's moves, as `held_so` in `posture` does.
 # no example: needs a graphics card - proven by templates/3d
-public define figures_seen(was: Adventure, a: Adventure, part: f32 = 1) -> list of Copies:
+public define figures_seen(was: Adventure, a: Adventure, part: f32 = 1, held: function(Stand) -> Stand = as_it_stands) -> list of Copies:
     if not slot_has("adventure:models"): slot_set("adventure:models", [figure_models()])
     models: list of Mannes = slot_get("adventure:models")
-    drawn_mannes(models[0], figures_between(was, a, part))
+    drawn_mannes(models[0], loop s in figures_between(was, a, part): collect held(s))
+
+define as_it_stands(s: Stand) -> Stand: s
+
+# Which move the one who is steered is in, and how far on, as `posture` counts it.
+public define move_now(a: Adventure) -> MoveMoment:
+    example move_now(new_adventure([], vec3(0, 0, 0))).move is "stand"
+    if not has_part(a.crowd.figures, a.who, a.id): return MoveMoment{move: "stand", share: 0}
+    f = a.crowd.figures.items[a.id.slot]
+    h = a.heroes.items[a.id.slot]
+    if acting(a) is not "": return MoveMoment{move: acting(a), share: 0}
+    choose h.doing:
+        on_wall then MoveMoment{move: "climb", share: climbed_so_far(h.grips)}
+        sliding then MoveMoment{move: "slide", share: clamp(h.since, 0, 1)}
+        over_edge then MoveMoment{move: "climb over", share: clamp(h.since / 0.7, 0, 1)}
+        in_water then if h.laid > 0.5 then MoveMoment{move: "swim", share: h.stroke - floor(h.stroke)} else MoveMoment{move: "float", share: h.since / 3.3 - floor(h.since / 3.3)}
+        in_air then MoveMoment{move: "jump", share: clamp(0.5 - h.rising / 12, 0, 1)}
+        on_ground then on_foot_now(h, f, stride_share(f.build, h.posed, f.ahead))
+
+# The left hand and then the right, half of it each.
+define climbed_so_far(g: Feet) -> f32:
+    if g.hand_left.gone < 1 then g.hand_left.gone * 0.5 else if g.hand_right.gone < 1 then 0.5 + g.hand_right.gone * 0.5 else if g.hand_left.at.y > g.hand_right.at.y then 0.5 else 0
+
+define on_foot_now(h: Hero, f: Figure, stride: f32) -> MoveMoment:
+    fast = magnitude(f.speed)
+    if h.load is not no_one: return MoveMoment{move: "carry", share: stride}
+    if h.dips > 0.05 and h.since < 0.5: return MoveMoment{move: "land", share: h.since * 2}
+    if fast < 0.2: return MoveMoment{move: if f.low > 0.5 then "crouch" else "stand", share: 0}
+    MoveMoment{move: if f.low > 0.5 then "sneak" else if fast < 2.3 then "walk" else if fast < 6 then "run" else "sprint", share: stride}
+
+# What a look meets of what the figure can stand on or touch, the figure itself left out: where, and which way it faces there.
+# no example: needs a step of `physics` - proven by test_a_look_meets_the_floor_and_not_the_figure
+public define firm_there(a: Adventure, from: Vec3, way: Vec3) -> maybe Struck: ray(a.bodies, a.space, a.who, from, way, 100, past: some(a.id))
 
 define figures_between(was: Adventure, a: Adventure, part: f32) -> list of Stand:
     now = stands_of_all(a)
@@ -411,6 +446,17 @@ define is_at_its_face(a: Adventure) -> truth:
 
 define on_floor(things: list of Body) -> Adventure:
     new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))] + things, vec3(0, 0, 0))
+
+define test_a_look_meets_the_floor_and_not_the_figure():
+    edit a = on_floor([])
+    held_for(edit a, ["w"], 40)
+    require move_now(a).move is "walk"
+    at = place_of(a)
+    choose firm_there(a, add(at, vec3(0, 5, 0)), vec3(0, -1, 0)):
+        some(hit) then:
+            require abs(hit.at.y) < 0.01 and hit.normal.y > 0.99
+        none then:
+            require false
 
 # So many pictures of a sixtieth of a second with these keys held.
 define held_for(edit a: Adventure, keys: list of text, pictures: number):
