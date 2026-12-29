@@ -1,8 +1,7 @@
 # lampwood
 
 A painted wood in the plane, with no picture file: trees, grass, ferns, glowing mushrooms, crystals, earth
-and stone, a wanderer with a lamp, fireflies, and the light of every hour. It is the wood
-that `orbit new <name> 2d` begins with.
+and stone, a wanderer with a lamp, fireflies, and the light of every hour.
 [`flat`](../../orbs/flat) draws it, [`shine`](../../orbs/shine) lights it and [`tiles`](../../orbs/tiles) is the ground.
 
 ```orion
@@ -35,5 +34,5 @@ draw_flat(edit f, eye, screen, time, far_layers(far, night_at(21.5)) + [
 
 ## In a game of components
 
-`use lampwood` in a game without `main` is a whole wood to run in. In the scene, `rows` is the ground, `runs = true` with `player = 1` the
-one with the lamp, `lamp = true` a lamp on a post, `crate = true` a crate, and `hour` the time of day. It is in [`systems.or`](systems.or).
+`use tiles` and `use lampwood` in a game without `main` are a whole wood to run in. In the scene, `rows` is the ground, `runs = true` with `player = 1` the
+one with the lamp, `crate = true` a crate, `lamp = true` a lamp on a post and `hour` the time of day. It is in [`systems.or`](systems.or).

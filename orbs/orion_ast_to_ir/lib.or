@@ -5554,6 +5554,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             fa_r = ast_expr_to_ir(probe_fn, probe_scope, get(first_arm, "body"))
             if fa_r.id >= 0:
                 result_type = get_value_type(fa_r.function, fa_r.id)
+    if has(node, "answers"): result_type = get(node, "answers")
     # Drop the probe's leaked instructions: rebuild the fn with its spine sliced
     # back to the pre-probe baseline. `slice` allocates a fresh list, so the
     # subsequent in-place pushes for the real arm bodies start clean and their
@@ -5562,6 +5563,8 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr_alloca = ir_fn_push(clean_fn, ir_alloca(result_type))
     result_ptr_id = pr_alloca.id
     edit told_result = "_"
+    edit gives_whole = false
+    edit gives_real = ""
     edit current_fn = pr_alloca.function
     edit current_scope = scrut_r.scope
 
@@ -5803,7 +5806,14 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 pr_void = ir_fn_push(current_fn, ir_iconst(0))
                 current_fn = pr_void.function
                 arm_value_id = pr_void.id
-            else if not (has(node, "unsaid") and types_clash(told_result, true, told_type(current_fn, arm_value_id), true)):
+            else if (get_value_type(current_fn, arm_value_id) is "i64" or is_sized_int_name(get_value_type(current_fn, arm_value_id))) and not is_dynamic_read(current_fn, arm_value_id, true):
+                gives_whole = true
+                if has(node, "answers"):
+                    pr_real = as_real(current_fn, arm_value_id, get(node, "answers"))
+                    current_fn = pr_real.function
+                    arm_value_id = pr_real.id
+            else if is_real_ir(get_value_type(current_fn, arm_value_id)) and gives_real is not "f64": gives_real = get_value_type(current_fn, arm_value_id)
+            if body_r.id >= 0 and not is_unread and not (has(node, "unsaid") and types_clash(told_result, true, told_type(current_fn, arm_value_id), true)):
                 told_result = met_told(told_result, told_type(current_fn, arm_value_id), node)
             pr_store = ir_fn_push(current_fn, ir_store(result_ptr_id, arm_value_id))
             current_fn = pr_store.function
@@ -5824,6 +5834,11 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         pr_store0 = ir_fn_push(pr_zero.function, ir_store(result_ptr_id, pr_zero.id))
         pr_br_end = ir_fn_push(pr_store0.function, ir_br(end_lbl))
         current_fn = pr_br_end.function
+
+    # One arm has a fraction and another is a whole number: all are written anew, now that it is known what they are to be.
+    if gives_whole and gives_real is not "" and not has(node, "answers"):
+        clean = IRFn{..fn_value, instructions: part(current_fn.instructions, 0, n)}
+        return ast_match_to_ir(clean, scope, set(node, "answers", gives_real))
 
     # End block: load result.
     pr_end_lbl = ir_fn_push(current_fn, ir_label(end_lbl))

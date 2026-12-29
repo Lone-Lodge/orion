@@ -29,6 +29,7 @@ define frame(it: Game, s: Screen) -> Game:
 - **Light belongs to things, not to a list of lamps.** `glow` says how much light a metre of a
   sprite gives off, `solid` how much it stops. All of them light, shade and bounce, at no
   cost for each: see [`shine`](../shine).
+- **`lit: 0` shows a layer as it was drawn**, in its very colours. Where every layer has it, no light is worked out at all.
 - **The card does the moving.** Which drawing is next, grass in the wind and mist are worked out on the
   card. A list that is kept there, `sprites(kept)`, can be moved by a `work` of your own, and
   then a hundred thousand fireflies cost the program nothing.
