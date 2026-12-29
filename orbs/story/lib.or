@@ -5,6 +5,7 @@
 #   StoryBook  StoryThing  StoryFault  StoryWords  story_book
 #   Story  new_story  story_uses  story_near  story_step  StoryPlace  StoryNews  StoryWhat
 #   story_said  story_on  story_answer  story_leaves
+#   story_choices  StoryChoice  StoryAble  story_chosen  story_written  story_rewritten
 #   story_offers  StoryOffer  story_goals  StoryGoals  story_fact  is_open_now
 #
 #   thing gate:
@@ -616,6 +617,190 @@ public define story_goals(s: Story, book: StoryBook) -> list of StoryGoals:
             none then _ = 0
         collect StoryGoals{name: name, about: about, goals: goals_now(s.quests, book.quests, key, (n: text) -> number: story_fact(s, n))}
 
+# --- Made by hand ---
+
+# What a thing can do in the game: `opens` if it has something that can open, and `talks` if it is somebody.
+public type StoryAble: opens: truth, talks: truth
+
+# One thing to choose for a thing, in a ring round it: `says` is what stands there, `sign` an icon of `icons`, and `on` whether it is so already.
+public type StoryChoice: kind: text, says: text, sign: text, on: truth
+
+# What is given when nothing else is said.
+usual_goods = ["brass_key", "coin", "shell", "lamp_oil"]
+
+# All that can be chosen for a thing just now. What is asked for and not to be had anywhere comes first among what can be given.
+public define story_choices(book: StoryBook, tells: StoryOf, able: StoryAble) -> list of StoryChoice:
+    example length(story_choices(story_book([]), nothing_told(), StoryAble{opens: true, talks: false})) > 4
+    goods = loop g in book.goods.goods: collect g.name
+    edit names = wanted_in(book)
+    loop name in goods + usual_goods:
+        if not has(names, name): names = append(names, name)
+    names = part(names, 0, min(5, length(names)))
+    edit out: list of StoryChoice = []
+    if able.opens:
+        loop name in names where is_key(name): out = append(out, StoryChoice{kind: "Locked", says: "Opens with {name_said(name)}", sign: "lock", on: needs_to_open(tells, name)})
+        out = append(out, StoryChoice{kind: "Locked", says: "Opens freely", sign: "door", on: length(rules_of(tells)) > 0 and any(rules_of(tells), (r: StoryRule) -> truth: does_open(r) and length(keys(numbers_or(r.needs))) is 0)})
+        loop e in book.entries where e.tells.errand is not none and not (e.tells is tells): out = append(out, StoryChoice{kind: "Locked", says: "Opens when {e.name} is helped", sign: "character", on: needs_to_open(tells, "{e.key}.done")})
+    if able.talks:
+        loop name in names: out = append(out, StoryChoice{kind: "Errand", says: "Wants {name_said(name)}", sign: "character", on: errand_of(tells) is name})
+        loop e in book.entries where has(facts_from(e), "{e.key}.reached"): out = append(out, StoryChoice{kind: "Errand", says: "Sends one to {e.name}", sign: "pin", on: errand_of(tells) is "{e.key}.reached"})
+    loop name in names: out = append(out, StoryChoice{kind: if able.talks then "Thanks" else "Gives", says: if able.talks then "Thanks with {name_said(name)}" else "Gives {name_said(name)}", sign: "orb", on: if able.talks then thanks_with(tells, name) else does_give(tells, name)})
+    if not able.talks: out = append(out, StoryChoice{kind: "Goal", says: "A place to reach", sign: "pin", on: any(rules_of(tells), (r: StoryRule) -> truth: is_reaching(r))})
+    if not tells_nothing(tells): out = append(out, StoryChoice{kind: "No rules", says: "No rules", sign: "eraser", on: false})
+    out
+
+define name_said(name: text) -> text: lower(story_words(name))
+
+# A key is what has the word in its name.
+define is_key(name: text) -> truth: has(split(name, "_"), "key") or has(split(name, "_"), "coin")
+
+# Goods that somebody asks for and nobody gives.
+define wanted_in(book: StoryBook) -> list of text:
+    edit out: list of text = []
+    loop e in book.entries:
+        edit asked: list of text = []
+        loop t in rules_of(e.tells): asked = asked + asked_by(t)
+        choose e.tells.errand:
+            some(it) then:
+                asked = append(asked, it.of)
+            none then _ = 0
+        loop name in asked:
+            if is_a_name(name) and not contains(name, ".") and not has(book.goods.index, name) and not has(out, name): out = append(out, name)
+    out
+
+define needs_to_open(t: StoryOf, name: text) -> truth: any(rules_of(t), (r: StoryRule) -> truth: does_open(r) and has(numbers_or(r.needs), name))
+
+define does_give(t: StoryOf, name: text) -> truth: any(rules_of(t), (r: StoryRule) -> truth: gives_this(r, name))
+
+define gives_this(r: StoryRule, name: text) -> truth:
+    loop d in r.does:
+        choose d:
+            gives(what, _n) then if what is name: return true
+            _ then continue
+    false
+
+define is_reaching(r: StoryRule) -> truth: any(r.does, (d: StoryDoes) -> truth: d is is_goal)
+
+define errand_of(t: StoryOf) -> text:
+    choose t.errand:
+        some(it) then it.of
+        none then ""
+
+define thanks_with(t: StoryOf, name: text) -> truth: has(numbers_or(numbers_of_errand(t)), name)
+
+# The thing with that chosen, or without it when it was so already. `says` is as in `story_choices`. What somebody says is there to be written over.
+public define story_chosen(book: StoryBook, tells: StoryOf, able: StoryAble, says: text) -> StoryOf:
+    # no example: needs a book - proven by test_rules_are_made_by_hand
+    edit was_on = false
+    edit kind = ""
+    loop c in story_choices(book, tells, able) where c.says is says:
+        was_on = c.on
+        kind = c.kind
+    if kind is "": return tells
+    if kind is "No rules": return nothing_told()
+    edit out = tells
+    rule = (does: list of StoryDoes) -> StoryRule: StoryRule{on: none, needs: none, lacks: none, does: does, once: none, otherwise: none}
+    if kind is "Locked":
+        out.rules = without(rules_of(tells), (r: StoryRule) -> truth: does_open(r))
+        if not was_on:
+            edit lock = rule([opens])
+            edit needs: table of number = {}
+            if starts_with(says, "Opens with "):
+                needs[story_name(part(says, 11, length(says)))] = 1
+                lock.otherwise = some("It is locked.")
+            loop e in book.entries:
+                if says is "Opens when {e.name} is helped":
+                    needs["{e.key}.done"] = 1
+                    lock.otherwise = some("{e.name} has not said that you may.")
+            if length(keys(needs)) > 0: lock.needs = some(needs)
+            out.rules = some(append(rules_of(out), lock))
+    if kind is "Gives":
+        name = story_name(part(says, 6, length(says)))
+        if was_on: out.rules = without(rules_of(tells), (r: StoryRule) -> truth: gives_this(r, name))
+        else: out.rules = some(append(rules_of(tells), StoryRule{..rule([gives(name, 1)]), once: some(true)}))
+    if kind is "Goal":
+        out.rules = if was_on then without(rules_of(tells), (r: StoryRule) -> truth: is_reaching(r)) else some(append(rules_of(tells), StoryRule{..rule([is_goal]), on: some(comes_near(4))}))
+    if kind is "Errand":
+        out.errand = none
+        if not was_on:
+            edit of = story_name(part(says, 6, length(says)))
+            edit asks = "Can you bring me {if is_vowel(part(of, 0, 1)) then "an" else "a"} {name_said(of)}?"
+            loop e in book.entries:
+                if says is "Sends one to {e.name}":
+                    of = "{e.key}.reached"
+                    asks = "Go to {e.name}, and tell me what you see."
+            out.errand = some(StoryErrand{asks: asks, of: of, count: none, adds: numbers_of_errand(tells), thanks: none})
+    if kind is "Thanks":
+        choose tells.errand:
+            none then return tells
+            some(it) then:
+                name = story_name(part(says, 12, length(says)))
+                edit adds: table of number = {}
+                loop k, n in numbers_or(it.adds) where k is not name: adds[k] = n
+                if not was_on: adds[name] = 1
+                out.errand = some(StoryErrand{..it, adds: if length(keys(adds)) is 0 then none else some(adds)})
+    out
+
+define is_vowel(c: text) -> truth: has(["a", "e", "i", "o", "u"], c)
+
+define without(all: list of StoryRule, gone: function(StoryRule) -> truth) -> maybe list of StoryRule:
+    left = keep(all, (r: StoryRule) -> truth: not gone(r))
+    if length(left) is 0 then none else some(left)
+
+# What of a thing is written by hand, by what it is called for whoever writes: its name, and for somebody what they say.
+public define story_written(tells: StoryOf, field: text) -> text:
+    example story_written(StoryOf{..nothing_told(), called: some("Rut")}, "called") is "Rut"
+    edit out = ""
+    if field is "called": out = said_or(tells.called, "")
+    if field is "says" and length(speeches_of(tells)) > 0: out = speeches_of(tells)[0].says
+    if field is "speaks":
+        loop r in rules_of(tells):
+            loop d in r.does:
+                choose d:
+                    speaks(words) then:
+                        out = words
+                    _ then continue
+    choose tells.errand:
+        some(it) then:
+            if field is "asks": out = it.asks
+            if field is "thanks": out = said_or(it.thanks, "")
+        none then _ = 0
+    out
+
+# The thing with other words in that place.
+public define story_rewritten(tells: StoryOf, field: text, words: text) -> StoryOf:
+    example story_rewritten(nothing_told(), "called", "Rut").called is some("Rut")
+    edit out = tells
+    if field is "called": out.called = if words is "" then none else some(words)
+    if field is "says":
+        rest = part(speeches_of(tells), min(1, length(speeches_of(tells))), length(speeches_of(tells)))
+        first = if length(speeches_of(tells)) > 0 then speeches_of(tells)[0] else StoryLine{says: "", needs: none, lacks: none, once: none}
+        all = if words is "" then rest else [StoryLine{..first, says: words}] + rest
+        out.says = if length(all) is 0 then none else some(all)
+    if field is "speaks":
+        # It is said by the first rule there is for the key, or by one of its own.
+        edit rules = loop r in rules_of(tells): collect StoryRule{..r, does: keep(r.does, (d: StoryDoes) -> truth: not is_speaking(d))}
+        rules = keep(rules, (r: StoryRule) -> truth: length(r.does) > 0)
+        if words is not "":
+            edit is_said = false
+            loop i in 0 until length(rules):
+                if not is_said and is_by_hand(rules[i]):
+                    rules[i] = StoryRule{..rules[i], does: append(rules[i].does, speaks(words))}
+                    is_said = true
+            if not is_said: rules = append(rules, StoryRule{on: none, needs: none, lacks: none, does: [speaks(words)], once: none, otherwise: none})
+        out.rules = if length(rules) is 0 then none else some(rules)
+    choose tells.errand:
+        some(it) then:
+            if field is "asks" and words is not "": out.errand = some(StoryErrand{..it, asks: words})
+            if field is "thanks": out.errand = some(StoryErrand{..it, thanks: if words is "" then none else some(words)})
+        none then _ = 0
+    out
+
+define is_speaking(d: StoryDoes) -> truth:
+    choose d:
+        speaks(_words) then true
+        _ then false
+
 # --- Tests ---
 
 story_test_scene = "thing gate:\n    story = (rules: [(needs: \{\"brass_key\": 1\}, does: [opens], otherwise: \"It is locked.\")])\nthing chest:\n    story = (rules: [(does: [gives(\"brass_key\", 1), speaks(\"Under the lid lies a key.\")], once: true)])\nthing tower:\n    story = (rules: [(on: comes_near(3), does: [is_goal])])\nthing rut:\n    story = (called: \"Rut\", says: [(says: \"Good day.\"), (says: \"You have been up there!\", needs: \{\"tower.reached\": 1\}, once: true)], errand: (asks: \"Bring me two shells.\", of: \"shell\", count: 2, adds: \{\"coin\": 5\}, thanks: \"How they shine.\"))\nthing beach:\n    story = (rules: [(does: [gives(\"shell\", 1)])])\n"
@@ -727,3 +912,34 @@ define test_it_is_written_as_it_was_read():
         require contains(story_test_scene, "    story = {words}\n")
         back = story_test_things("thing it:\n    story = {words}\n")
         require story_text(back[0].tells) is words
+
+define chosen_all(edit things: list of StoryThing, path: text, able: StoryAble, says: text):
+    book = story_book(things)
+    loop i, t in things where t.path is path: things[i] = StoryThing{path: path, tells: story_chosen(book, t.tells, able, says)}
+
+define test_rules_are_made_by_hand():
+    door = StoryAble{opens: true, talks: false}
+    rut = StoryAble{opens: false, talks: true}
+    thing = StoryAble{opens: false, talks: false}
+    edit all = loop path in ["gate", "chest", "rut", "tower"]: collect StoryThing{path: path, tells: nothing_told()}
+    chosen_all(edit all, "gate", door, "Opens with brass key")
+    # What is asked for and not to be had is the first that a chest is offered.
+    require story_book(all).faults[0].why is "nothing gives `brass_key`"
+    chosen_all(edit all, "chest", thing, "Gives brass key")
+    require length(story_book(all).faults) is 0
+    require story_text(all[0].tells) is "(rules: [(needs: \{\"brass_key\": 1\}, does: [opens], otherwise: \"It is locked.\")])"
+    chosen_all(edit all, "tower", thing, "A place to reach")
+    chosen_all(edit all, "rut", rut, "Sends one to Tower")
+    chosen_all(edit all, "rut", rut, "Thanks with coin")
+    all[2].tells = story_rewritten(story_rewritten(all[2].tells, "thanks", "So high!"), "says", "Good day.")
+    require story_text(all[2].tells) is "(says: [(says: \"Good day.\")], errand: (asks: \"Go to Tower, and tell me what you see.\", of: \"tower.reached\", adds: \{\"coin\": 1\}, thanks: \"So high!\"))"
+    require length(story_book(all).faults) is 0 and story_written(all[2].tells, "says") is "Good day."
+    chosen_all(edit all, "gate", door, "Opens when Rut is helped")
+    require length(rules_of(all[0].tells)) is 1 and length(story_book(all).faults) is 0
+    # The same once more takes it away.
+    chosen_all(edit all, "gate", door, "Opens when Rut is helped")
+    require tells_nothing(all[0].tells)
+    all[1].tells = story_rewritten(all[1].tells, "speaks", "It creaks.")
+    require story_written(all[1].tells, "speaks") is "It creaks." and length(rules_of(all[1].tells)) is 1
+    chosen_all(edit all, "chest", thing, "No rules")
+    require tells_nothing(all[1].tells)
