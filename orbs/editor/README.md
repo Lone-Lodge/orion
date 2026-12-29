@@ -37,7 +37,7 @@ it, and the square goes back to how the game was when Play was pressed. What was
 down, shift for faster, drag to look, the wheel for nearer, and F goes to the chosen thing. The game hears nothing of it.
 Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye 0 2 8 0 1 0`, `eye game`.
 
-**The magnet** in the header lets what is pulled go in steps: so many centimetres, so many degrees, each set beside it. What stands on
+**The magnet** in the header lets what is pulled go in steps: so many centimetres, so many degrees, each set beside it. So does what is let go from the Library, and what is pasted. What stands on
 something also lies close to the side of what it comes near, as a chest to a wall. **Ctrl** has it the other way while one pulls.
 
 Press with **Shift**, in the picture or in the tree, to choose several. For a finger there is a tick under the tree: while it is lit each press takes one more.
