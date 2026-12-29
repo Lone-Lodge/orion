@@ -790,8 +790,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
   game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
   `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
+- `orbit run` says why a program with a window went away: the time, which version, what it ended with, and whether its
+  window was asked to close. On Windows a new version no longer comes in front of the program one is in.
 
 ### Changed
+- **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
+  is thinner than a pixel, and so are most of its shadows.
 - **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
   carried up to 200 MB of moments to go back to over to the new version. Now it reads them once, and carries 16 MB, spread over the same time.
   A changed `.ui` file is seen by itself, and on Windows the new window stands between the same others as the old one did.
@@ -886,6 +890,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
+  one in its middle took that one's colour whole: a dot on every roof edge, elsewhere in each picture. `gather_over` in `render` now asks more of
+  what lies around, and believes one drawn pixel less the fewer there are.
 - **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
   something thin that this picture missed, and kept it for some pictures.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the

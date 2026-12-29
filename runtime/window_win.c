@@ -341,7 +341,8 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     RECT inside = {0, 0, (LONG)((double)wide * scale), (LONG)((double)high * scale)}, outside = inside;
     AdjustWindowRect(&outside, WS_OVERLAPPEDWINDOW, FALSE);
     if (top_high > 0) outside.top = 0;
-    SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    /* Without SWP_NOACTIVATE even a hidden window takes the keys from the program that somebody is in. */
+    SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     window_place old;
     if (follow_takes_over(&old)) SetWindowPos(window, NULL, old.x, old.y, old.wide, old.high, SWP_NOZORDER | SWP_NOACTIVATE);
     else ShowWindow(window, SW_SHOW);
