@@ -194,6 +194,7 @@ the game while the editor is open is put in the folder: in a window on Windows, 
   "Attack"})`, and then it goes on with what it did.
 - **In the editor** the movements are in the ring round the thing, each as a small picture of itself. What is pointed at is seen on the thing at once, and a press writes it.
 - A finished game has the same folder: `orbit package` takes it along by itself.
+- An orb whose figures wear a model takes it with `model_there(name)` and says each picture how it is held: `hold_model(path, some(actor))`.
 - A name with no file is said once in the console, and the game goes on without it.
 
 ## Watch out for

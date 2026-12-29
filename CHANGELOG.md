@@ -67,6 +67,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Models from Blender move in the game** - every action in a `.glb` is a movement by its name: `moves = "Walk"` on the thing in the scene, `"Attack, Idle"` for one that is
   done once before the other, and `Does{to: wolf, move: "Attack"}` in a system. From one to another it goes softly. In the editor they are in the ring round the thing, each a
   small picture of itself, and the thing does what is pointed at. A ring with more than it has room for has them in rows.
+- **One's own figure from Blender is the one that is steered** - `model = "knight"` on the one who walks, and it stands, runs, jumps, climbs and slides by all the moves of the
+  engine, on arms and legs of its own length and with its fingers over the edge. No skeleton of a certain kind and nothing to set up (`build_of` in `puppet`).
 - **A window where a figure plays its moves** - Animate in the editor shows the figure by itself, with all its moves to press, the line of time, and hands and feet to
   pull. A game with nobody who walks, as Bramblewick, has the engine's own figure there.
 - **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is

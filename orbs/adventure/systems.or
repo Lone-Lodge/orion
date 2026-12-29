@@ -5,11 +5,14 @@ use animate (FigureMet, animate_tool, animated)
 use camera (Behind, on_foot)
 use math
 use editor (Tool, Worked)
+use engine (hold_model, model_there)
+use glb (GlbNode)
 use log
 use mannequin (Stand)
-use motion (tall)
+use motion (Build, person, tall)
 use physics (Body, BodyLayers, Piece, all_but, box, climbed_layer, figures_layer, fixed, layers_of, new_body_layers, things_layer)
 use posture (Posture, PostureWorn, no_posture, not_worn, worn_on)
+use puppet (Rig, build_of, puppet, rig_of)
 use render (Copies)
 use steer (Steer)
 use widgets (Held, Setting)
@@ -36,8 +39,32 @@ component posture: Posture
 # Which thing of the scene walks, what is put right in its moves, and where in them it is.
 singleton WalkPosture: path: text = "", how: Posture = no_posture, worn: PostureWorn = not_worn
 
-# The figure and all that is solid about it. `stood` is what it was made of, and `at` where the figure was after its last step.
-singleton Walk: adventure: maybe Adventure = none, before: maybe Adventure = none, stood: list of Body = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
+# A body of one's own, out of a file in `models`: how it is held is worked out once, and again when the file is saved.
+type WornBody: name: text, nodes: list of GlbNode, rig: maybe Rig
+
+define no_bodies() -> list of WornBody: []
+
+# `size = (1.2, 1.2, 1.2)` in the scene is somebody a fifth taller than in Blender.
+define sized(rig: Rig, size: f32) -> Build:
+    as_made = build_of(rig)
+    if size is 1 then as_made else build_of(rig, as_made.high * size)
+
+define body_worn(name: text) -> maybe Rig:
+    if name is "": return none
+    choose model_there(name):
+        none then none
+        some(g) then:
+            loop kept in slot_get("adventure:worn", no_bodies()) where kept.name is name and kept.nodes is g.nodes: return kept.rig
+            found = choose rig_of(g):
+                ok(rig) then some(rig)
+                error(why) then:
+                    log_warn("`{name}` cannot walk: {why}. The figure is drawn as it is without a model")
+                    none
+            slot_set("adventure:worn", append(keep(slot_get("adventure:worn", no_bodies()), (b: WornBody) -> truth: b.name is not name), WornBody{name: name, nodes: g.nodes, rig: found}))
+            found
+
+# The figure and all that is solid about it. `wears` is the model it is, and `build` how that is built. `stood` is what it was made of, and `at` where the figure was after its last step.
+singleton Walk: adventure: maybe Adventure = none, wears: text = "", build: Build = person(1.75), before: maybe Adventure = none, stood: list of Body = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
 
 # How the one who plays wants to see it: how much is seen at once, in degrees from top to bottom, and whether the view turns along behind the figure.
 singleton WalkView: degrees: f32 = 54, follows: truth = true
@@ -52,12 +79,23 @@ system walk_settings(it: WalkView) -> list of Setting:
         Setting{name: "walkview.follows", says: "Turns along by itself", hint: "The view swings in behind the one who walks when nobody turns it.", group: "Camera/On foot", also: "Accessibility", held: a_switch(it.follows)}
     ]
 
-system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), walkers: all(at, walks), layered: all(layer), open: all(lets_through), rocks: all(climbable)) every 0.25 seconds:
+system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), walkers: all(at, walks), layered: all(layer), looks: all(model), sizes: all(size), open: all(lets_through), rocks: all(climbable)) every 0.25 seconds:
     edit layers = walk.layers
     edit own = figures_layer
     loop walker in rows_in(walkers):
         own = figures_layer
         loop it in rows_in(layered) where it.id is walker.id: own = layers_of(edit layers, it.layer)
+    edit wears = ""
+    edit build = person(1.75)
+    loop walker in rows_in(walkers):
+        loop it in rows_in(looks) where it.id is walker.id:
+            edit tall_of: f32 = 1
+            loop other in rows_in(sizes) where other.id is walker.id: tall_of = other.size.y
+            choose body_worn(it.model):
+                some(rig) then:
+                    wears = it.model
+                    build = sized(rig, tall_of)
+                none then _ = 0
     known = length(layers.names)
     stood = loop it in rows_in(solids) where it.solid:
         edit lets: u32 = 0
@@ -69,9 +107,9 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
     if length(layers.names) > max(known, length(walk.layers.names)):
         loop name in part(layers.names, known, length(layers.names)): log_warn("lets_through = \"{name}\", but nobody has layer = \"{name}\"")
     walk.layers = layers
-    if stood is not walk.stood or own is not walk.own or firm.pieces is not walk.walls or walk.adventure is none:
+    if stood is not walk.stood or own is not walk.own or firm.pieces is not walk.walls or walk.adventure is none or build is not walk.build:
         loop walker in rows_in(walkers):
-            edit a = new_adventure(stood, walker.at, looks: vec3(0, 0, -1))
+            edit a = new_adventure(stood, walker.at, looks: vec3(0, 0, -1), build: build)
             if length(firm.pieces) > 0: _ = add_walls(edit a, firm.pieces)
             choose walk.adventure:
                 some(before) then:
@@ -85,6 +123,8 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
             walk.own = own
             walk.walls = firm.pieces
             walk.at = some(walker.at)
+    walk.wears = wears
+    walk.build = build
 
 system walk_about(edit at, _walks, hands, edit walk: Walk, edit view: View, wants: WalkView, now) after ground_is_felt:
     choose walk.adventure:
@@ -122,7 +162,14 @@ system walkers_seen(walk: Walk, held: WalkPosture, view: View, now) -> list of C
             was = choose walk.before:
                 some(b) then b
                 none then a
-            figures_seen(was, a, now.part, (s: Stand) -> Stand: walker_held(a, held, view.step, s))
+            choose body_worn(walk.wears):
+                none then figures_seen(was, a, now.part, (s: Stand) -> Stand: walker_held(a, held, view.step, s))
+                some(rig) then:
+                    seen = choose walker_seen(was, a, now.part):
+                        some(s) then some(puppet(rig, s.build, walker_held(a, held, view.step, s).pose))
+                        none then none
+                    hold_model(held.path, seen)
+                    figures_seen(was, a, now.part, without: some(to_whole(a.id.slot)))
         none then []
 
 define walker_held(a: Adventure, held: WalkPosture, step: f32, s: Stand) -> Stand:

@@ -33,7 +33,7 @@ use editor (Deed, Desk, Tool, Worked, WouldBe, deed_values, draw_desk, edit_turn
 use flaws
 use glass (Glass, glass_look, glazed, solid_glass, thin_glass, window_glass)
 use fault (remember)
-use glb (Acting, Actor, Glb, GlbModel, actors_of, acts, at_rest, box_of, copies_of, idles_in, movement_drawn, movement_names, moves_said, not_acting, on_card, read_glb, whole_mesh)
+use glb (Acting, Actor, Glb, GlbModel, Stance, actors_of, acts, at_rest, box_of, copies_of, idles_in, movement_drawn, movement_names, moves_said, not_acting, on_card, read_glb, whole_mesh)
 use gpu
 use helper (helper_tool, helper_turn)
 use grip (button_called, key_just_used, pad_held)
@@ -3186,7 +3186,7 @@ define take_model(edit w: Shown, name: text, bytes: text) -> truth:
         ok(g) then:
             w.models[name] = whole_mesh(g, at_rest(g))
             w.from_files[name] = on_card(g)
-            if length(g.movements) > 0:
+            if length(g.movements) + length(g.grips) > 0:
                 edit all = movers_there()
                 all[name] = g
                 slot_set("engine:movers", all)
@@ -3603,11 +3603,32 @@ define lowest_in(mesh: Mesh) -> f32:
     loop c in mesh.corners: low = min(low, c.at.y)
     low
 
+# How somebody else holds a thing that is a model of a file, in this picture: an orb whose figures wear it.
+type HeldModel: path: text, held: maybe Actor
+define none_held() -> list of HeldModel: []
+
+# In the picture that is drawn next the thing at `path` in the scene, a model of a file, is held as `held` says and stands there, or is not
+# seen when it is none. Say it for each picture: then it is drawn as any other thing, and its `moves` are left alone.
+# no example: is seen in the next picture - proven by test_a_model_is_held_by_somebody_else
+public define hold_model(path: text, held: maybe Actor):
+    slot_set("engine:held models", append(keep(slot_get("engine:held models", none_held()), (h: HeldModel) -> truth: h.path is not path), HeldModel{path: path, held: held}))
+
+define model_held(path: text) -> maybe HeldModel:
+    loop h in slot_get("engine:held models", none_held()) where h.path is path: return some(h)
+    none
+
+# The model of the file `name` in `models` when it has come, for one who is to hold it.
+public define model_there(name: text) -> maybe Glb:
+    example model_there("nothing of that name") is none
+    all = movers_there()
+    if has(all, name) then some(all[name]) else none
+
 # Those of a model from a file that move as it says, each as far into its movement as it is. Empty when nobody of them moves, and then they are drawn as
 # what stands still, which costs less.
 define in_movement given own (edit w: Shown, t: Things<own>, name: text, l: DrawnList) -> list of Actor:
     model = w.from_files[name].glb
-    if length(model.movements) is 0: return []
+    is_held = length(slot_get("engine:held models", none_held())) > 0
+    if length(model.movements) is 0 and not is_held: return []
     by_itself = idles_in(model)
     edit any_moves = false
     edit out: list of Actor = []
@@ -3615,6 +3636,15 @@ define in_movement given own (edit w: Shown, t: Things<own>, name: text, l: Draw
         loop i, whose in rows.whose where whose > 0:
             slot = (whose - 1) // 4096 % 1048576
             turn = get_or(t.who.turns, slot, 0)
+            if is_held:
+                choose model_held(path_in(t, Id{slot: slot, turn: turn})):
+                    some(h) then:
+                        any_moves = true
+                        choose h.held:
+                            some(who) then out = append(out, who)
+                            none then _ = 0
+                        continue
+                    none then _ = 0
             says = said(t.has.items[slot].moves, by_itself)
             if length(moves_said(says)) > 0: any_moves = true
             loop while length(w.acting) <= slot: w.acting = append(w.acting, ActingSlot{turn: 0, model: "", now: not_acting()})
@@ -3627,6 +3657,8 @@ define in_movement given own (edit w: Shown, t: Things<own>, name: text, l: Draw
             w.acting[slot] = ActingSlot{..its, now: doing}
             it = rows.items[i]
             out = append(out, Actor{at: it.at, turned: it.turned, size: max(it.size.x, max(it.size.y, it.size.z)), stance: stance, paint: it.paint})
+    # One who is held and not seen still keeps the others from being drawn as what stands still.
+    if any_moves and length(out) is 0: return [Actor{at: nobody.at, turned: nobody.turned, size: 0.0001, stance: at_rest(model), paint: nobody.paint}]
     if any_moves then out else []
 
 # The time that movements go by. It goes on with the picture, and never farther than the game has come: so they are even on a fast screen, and stand still when it does.
@@ -3702,6 +3734,7 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, g
                     loop nth, rows in [l.still, l.loose]:
                         if rows.left < length(rows.items): solid = solid + (loop c in copies_of(w.from_files[name], rows.there): collect Copies{..c, numbers: rows.whose, stays: nth is 0})
             _ then _ = 0
+    if slot_has("engine:held models"): slot_set("engine:held models", none_held())
     edit masonry = w.masonry
     masonry_drawn(edit masonry)
     w.masonry = masonry
@@ -3733,6 +3766,14 @@ define test_movements_go_even_and_stand_still_with_the_game():
     # Between two steps it goes on a little, and it waits when the game does.
     require abs(clock_shown(1, 0.004, some(1.01)) - 1.004) < 0.0001 and clock_shown(1, 0.004, some(1)) is 1
     require clock_shown(1, 0.1, some(5)) > 4.9 and clock_shown(9, 0.1, some(5)) is 5
+
+define test_a_model_is_held_by_somebody_else():
+    hold_model("hero", none)
+    hold_model("hero", some(Actor{at: vec3(1, 2, 3), turned: quat_none(), size: 1, stance: Stance{places: [], shapes: []}, paint: vec3(1, 1, 1)}))
+    require length(slot_get("engine:held models", none_held())) is 1 and model_held("wolf") is none
+    choose model_held("hero"):
+        some(h) then: require is_some(h.held)
+        none then require false
 
 define test_a_press_on_a_button_is_not_for_the_ground():
     s = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.016, events: [], down: [], mouse_x: 0, mouse_y: 0}
