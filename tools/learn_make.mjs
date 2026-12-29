@@ -86,7 +86,7 @@ for (const page of pages) {
     if (fs.existsSync(path.join(ROOT, path.dirname(it.path), shown))) it.beside[shown] = read(path.join(path.dirname(it.path), shown));
     if (fs.existsSync(path.join(ROOT, `${stem}.json`))) {
       it.shows = JSON.parse(read(`${stem}.json`));
-      const wrong = wrongPoints(it.source, it.shows);
+      const wrong = wrongPoints(it.source, it.shows, it.beside);
       if (wrong.length) throw new Error(`${stem}.json: ${wrong.join('; ')}`);
     }
     // What is there before the first picture is drawn, and where none can be.
