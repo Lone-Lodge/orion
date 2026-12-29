@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **The editor in a game with a way of its own** - a game that builds with its own hand can be changed in the engine's editor too: `told` in `start_game` says its
   things as a scene, and what is done by hand is one change to undo. Its own pens lie in the ring that Space opens (`to_game` in `Tool`).
+- **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
+  the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
+- **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
+- **A steered figure falls only when the game says so** - `Figure.firm`, and `Hero.falls` for a game where a hard hit or a fall from high up throws it over.
+  A step round a corner of a wall it climbed, or a landing on the ridge of a roof, could count as a hit, and it lay down for no reason.
 - **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
   darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
   handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
@@ -796,7 +801,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
   `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
 - `orbit run` says why a program with a window went away: the time, which version, what it ended with, and whether its
-  window was asked to close. On Windows a new version no longer comes in front of the program one is in.
+  window was asked to close. On Windows a new version no longer comes in front of the program one is in,
+  also when its window is maximised.
 
 ### Changed
 - **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
