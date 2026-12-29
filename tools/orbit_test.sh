@@ -56,11 +56,12 @@ refused bare "no Orbit.toml in this directory" update
 refused game "unknown orb \`nobody_made_it\`" add nobody_made_it
 does game "added \`json\`" add json
 does game "added \`png\`" add png
-holds "$work/game/Orbit.toml" 'json = "stdlib"'
-holds "$work/game/Orbit.toml" 'png = "stdlib"'
-[ "$(sed -n '/^\[orbs\]/,/^\[other\]/p' "$work/game/Orbit.toml" | grep -c stdlib)" = 2 ] || { echo "  FAIL orbit add: not under [orbs]"; bad=1; }
+holds "$work/game/src/main.or" 'use json  # '
+holds "$work/game/src/main.or" 'use png  # '
 does game "already an orb" add png
-[ "$(grep -c '^png' "$work/game/Orbit.toml")" = 1 ] || { echo "  FAIL orbit add: the same orb twice"; bad=1; }
+[ "$(grep -c '^use png' "$work/game/src/main.or")" = 1 ] || { echo "  FAIL orbit add: the same orb twice"; bad=1; }
+does game "removed \`png\`" remove png
+refused game "there is no \`use png\`" remove png
 
 # ----- Files that are not there, or are no programs -----
 for command in run build check web debug phone package; do refused bare "no such file" "$command" gone.or; done
