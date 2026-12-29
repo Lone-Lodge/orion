@@ -15,6 +15,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A mixer for the sound** - a thing in the scene with `mix` says how loud a group of sounds is and what it goes through: filters, a compressor, an echo and a
   reverb of its own. `mix_mood` makes one that is there for a while, as combat, the menu or under water, and one glides into the other. The tool Mixer in the
   editor has a line and a meter for each group. `PlaySound` and `playing` take a `group`.
+- **Two who build the same scene** - git joins `.scene` and `.ui` files thing by thing in a project that `orbit new` made: one moves a house, another paints it,
+  both put in new ones, and all of it is there. Only what both gave another value is left to choose. It is the orb `merge`.
+- **A project says which Orion it is for** - `orion = "..."` in `Orbit.toml`, and another one says so when it builds it. `orbit version` tells which this is.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest

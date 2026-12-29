@@ -69,6 +69,18 @@ sed -i.old 's/three/fours/' "$work/bare/fresh/help.or"
 does bare/fresh "fours" run
 rm -rf "$work/bare/fresh"
 
+# ----- Two who changed the same scene -----
+if command -v git > /dev/null; then
+    does bare "created" new both windowless
+    (cd "$work/bare/both" && mkdir scenes && printf 'thing a:\n    at = 1\n' > scenes/s.scene && git init -q && git config user.name x && git config user.email x && git add -A && git commit -qm a) || bad=1
+    does bare/both "git joins changes" build
+    (cd "$work/bare/both" && printf 'thing b:\n    at = 1\n' >> scenes/s.scene && git commit -qam b && git checkout -qb other HEAD~1 && printf 'thing c:\n    at = 1\n' >> scenes/s.scene && git commit -qam c && git merge -q --no-edit - ) > /dev/null 2>&1 ||
+        { echo "  FAIL git: two new things in a scene clash"; bad=1; }
+    holds "$work/bare/both/scenes/s.scene" "thing b:"; holds "$work/bare/both/scenes/s.scene" "thing c:"
+    rm -rf "$work/bare/both"
+fi
+does bare "Orion" version
+
 # ----- Libraries -----
 refused bare "usage: orbit add <orb>" add
 refused bare "no Orbit.toml in this directory" add json

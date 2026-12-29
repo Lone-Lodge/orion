@@ -226,13 +226,17 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `models/` | `.glb` out of Blender: `model = "lantern"` in a scene looks like `models/lantern.glb` |
 | `sounds/` | `.wav`, when the game has its own |
 | `game.config` | the window, the sound and other settings the game begins with |
-| `Orbit.toml` | the name and version, which orbs it needs, how a phone holds it |
+| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it |
 
 With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same folder:
 
 - What another file is to use is marked `public`. The rest is the file's own.
 - What the game calls something goes before what an orb calls the same.
 - A file may not be called what an orb is called. The compiler says so.
+
+Several people work on it with `git`: a new project has a `.gitignore`, and changes to the same scene are joined
+[thing by thing](../orbs/merge/README.md). On a computer without a screen `orbit test` and `orbit package` do the same as elsewhere, so a server
+can test each change and make the finished game.
 
 ## What others do, and what we do
 
