@@ -17,7 +17,7 @@
 #   play_over  set_loud  loud_of  make_way  Zone  Rings  Mix  zone_at  hear_zones  much_inside  group_now
 #   Strip  Mood  Mixer  no_strip  no_mixer  set_mixer  mixer_now  set_moods  mood_now  listen_only  watch_levels  level_of  group_names
 #   Met  Wall  met_wall
-#   heard  samples_of  write_sound
+#   heard  samples_of  write_sound  Loudness  loudness_of
 #
 # A Sound is a value: a list of small steps that says how it is made, and one of them may
 # be a recording. Speakers are a value too. The same sounds and the same calls give the
@@ -3497,6 +3497,76 @@ public define sound_outputs() -> list of text: keep(split(spk_outputs(), "\n"), 
 public define hear_through(name: text):
     spk_use(name)
 
+# --- How loud it is ---
+
+# How loud something is to a person, as ITU-R BS.1770 and EBU R 128 reckon it. `lufs` is all of it, with what is
+# silent left out: a game for a television is about -24 and one for a phone -18, and -70 is nothing. `range` is how
+# many decibels there are between the quiet and the loud in it, and `peak` the highest it goes, between the samples
+# too, where 0 is the most there is.
+public type Loudness: lufs: f32, range: f32, peak: f32
+
+# Of what `heard` gives, for two ears. Five seconds and more to be told much by.
+public define loudness_of(out: list of f32) -> Loudness:
+    example loudness_of([]).lufs is -70
+    count = length(out) // 2
+    # What is heard in each tenth of a second, both ears together.
+    edit tenths: list of number = loop _i in 0 until count // 4800: collect 0.0
+    edit peak: f32 = 0
+    loop side in 0 until 2:
+        # The head lifts the high pitches, and the ear hears little of the deep ones.
+        edit a1: number = 0.0
+        edit a2: number = 0.0
+        edit b1: number = 0.0
+        edit b2: number = 0.0
+        loop t in 0 until length(tenths):
+            edit all: number = 0.0
+            loop i in t * 4800 until (t + 1) * 4800:
+                x: number = out[i * 2 + side]
+                w = x + 1.69065929318241 * a1 - 0.73248077421585 * a2
+                y = 1.53512485958697 * w - 2.69169618940638 * a1 + 1.19839281085285 * a2
+                a2 = a1
+                a1 = w
+                v = y + 1.99004745483398 * b1 - 0.99007225036621 * b2
+                z = v - 2.0 * b1 + b2
+                b2 = b1
+                b1 = v
+                all += z * z
+            tenths[t] += all / 4800
+        loop i in 4 until count - 4:
+            x = out[i * 2 + side]
+            next = out[i * 2 + 2 + side]
+            peak = max(peak, abs(x))
+            if abs(x) + abs(next) > peak: peak = max(peak, abs(0.61005 * (x + next) - 0.14493 * (out[i * 2 - 2 + side] + out[i * 2 + 4 + side]) + 0.04007 * (out[i * 2 - 4 + side] + out[i * 2 + 6 + side]) - 0.00519 * (out[i * 2 - 6 + side] + out[i * 2 + 8 + side])))
+    # Moments of four tenths, one each tenth, and for how it goes up and down of three seconds.
+    lufs = as_lufs(gated_all(moments(tenths, 4), 10))
+    long = sorted(gated_all(moments(tenths, 30), 20))
+    range = if length(long) < 2 then 0.0 else as_lufs([long[length(long) * 95 // 100]]) - as_lufs([long[length(long) // 10]])
+    Loudness{lufs: lufs, range: range, peak: if peak > 0 then log2(peak) * 6.0206 else -120}
+
+define moments(tenths: list of number, long: number) -> list of number:
+    edit out: list of number = []
+    loop i in 0 to length(tenths) - long:
+        edit all: number = 0.0
+        loop j in 0 until long: all += tenths[i + j]
+        out = append(out, all / long)
+    out
+
+# What is not so quiet that it is only between the sounds: over -70, and over `under` decibels below the rest.
+define gated_all(all: list of number, under: number) -> list of number:
+    heard_at_all = keep(all, (x: number) -> truth: x > 0.00000011724653)
+    if length(heard_at_all) is 0: return []
+    least = mean_of(heard_at_all) * pow(10, 0 - under / 10)
+    keep(heard_at_all, (x: number) -> truth: x > least)
+
+define mean_of(all: list of number) -> number:
+    edit sum: number = 0.0
+    loop x in all: sum += x
+    sum / length(all)
+
+define as_lufs(all: list of number) -> f32:
+    if length(all) is 0: return -70
+    max(-0.691 + log2(max(mean_of(all), 0.00000000001)) * 3.01029996, -70)
+
 # --- A sound on its own ---
 
 # The first `seconds` of a sound, for one ear.
@@ -4080,6 +4150,18 @@ define test_a_file_tells_its_keys():
     told = keys_told("OggS....C\0\0\0KEYS=440:1:0:900:300,220.5:0.5:900:1800:0,x:1:0:900:0,5:1:0:90000:0more", 2000)
     require length(told) is 2 and told[0].again is 300 and told[1].pitch is 220.5
     require length(keys_told("OggS", 2000)) is 0
+
+define test_how_loud_it_is():
+    # The measure of the standard itself: a tone of 997 swings in one ear at full strength is -3.01.
+    edit s = new_speakers()
+    both = loop i in 0 until 96000 * 5: collect (if i % 2 is 0 then sin(i // 2 * 997 / 48000 * 6.2831853) * 0.5 else 0.0) as f32
+    told = loudness_of(both)
+    require near_to(told.lufs, -9.03, 0.1) and near_to(told.peak, -6.02, 0.1) and told.range < 0.1
+    # Silence around it is not reckoned in.
+    around = loudness_of(both + quiet_for(96000 * 5))
+    require near_to(around.lufs, told.lufs, 0.3)
+    _ = play(edit s, tone(440), 9)
+    require loudness_of(heard(edit s, 96000)).peak < -0.9
 
 define test_a_note_that_comes_at_times():
     some_of = Notes{notes: [Note{at: 0, long: 1, pitch: 220, hard: 1, often: 0.5}], beats: 1, seed: 3}
