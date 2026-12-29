@@ -29,7 +29,7 @@ with some `wide`, and `(_a: Vec3, _b: Vec3, far: f32) -> f32: far` where nothing
 
 ## To play
 
-- **`from_behind` is never inside a wall.** It comes nearer at once and goes back slowly.
+- **`from_behind` is never inside a wall.** It comes nearer at once and goes back slowly, and with a wall right behind it, it goes up. `clear` must not be stopped by `who`: ask `physics` for a `ray` in `camera_layer`.
 - **From one camera to another**: `glide(edit c, 0.8)`, and the next one comes softly.
 - **It is as fast with 30 pictures a second as with 240.**
 - **`from_above`** is for a game of many. A small `fov` far away looks as if nothing got

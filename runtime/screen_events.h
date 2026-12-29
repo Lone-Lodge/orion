@@ -4,8 +4,9 @@ i64 wnd_title(const char *title);
 i64 wnd_pump(void);
 i64 wnd_close(void);
 
-/* Where a window stands, and whether it is the one that is typed in. */
-typedef struct { int x, y, wide, high, filled, typed_in; } window_place;
+/* Where a window stands, whether it is the one that is typed in, and on Windows which it is, so that
+ * the next one can stand between the same others. */
+typedef struct { int x, y, wide, high, filled, typed_in, which; } window_place;
 static void window_where(window_place *p);
 static void window_appear(const window_place *p);
 
@@ -28,9 +29,9 @@ static int follow_takes_over(window_place *p) {
     if (!bar || atoi(bar + 1) < 2) return 0;
     FILE *f = follow_file("place", 0, "r");
     if (!f) return 0;
-    int got = fscanf(f, "%d %d %d %d %d %d", &p->x, &p->y, &p->wide, &p->high, &p->filled, &p->typed_in);
+    int got = fscanf(f, "%d %d %d %d %d %d %d", &p->x, &p->y, &p->wide, &p->high, &p->filled, &p->typed_in, &p->which);
     fclose(f);
-    return got == 6 && p->wide > 0 && p->high > 0;
+    return got == 7 && p->wide > 0 && p->high > 0;
 }
 
 /* After each picture: the first one is what the old version waits for. */
@@ -55,7 +56,7 @@ static void follow_turn(void) {
     if (memcmp(&now, &before, sizeof now) == 0) return;
     before = now;
     if (!(f = follow_file("place", 0, "w"))) return;
-    fprintf(f, "%d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in);
+    fprintf(f, "%d %d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in, now.which);
     fclose(f);
 }
 

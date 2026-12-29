@@ -44,6 +44,8 @@ way. E takes and lets go, F throws. C crouches, and stands up again; Q, held, le
 - **`lift_all(edit a, by)`** takes everybody up with a ground that rises under them, as with [`acre`](../acre).
 - **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
   thing that costs no more than one body.
+- **`near = ground_under(edit a, near, ground)`**, before `go_on`, makes a land firm however large it is: `ground` says how
+  high it is in a place, a few squares go along with the figure, and who is under the land is put on it. `none` the first time.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
   [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
@@ -65,6 +67,8 @@ if wants(go_on(edit a, s), "pause"): ...
   `act_begins_at(edit a, "sit 1", seat, ahead)` sits down on that very seat. `act_ends(edit a)` lets it rise, and so does
   who steers it away. `acting(a)` is the name of what it does now, or "".
 - **On a horse** it sits by [`ride`](../ride), see "On a horse of another kind" there.
+- **The camera is not stopped by who it follows**, nor by other figures. With a wall right behind it, it goes up and looks down
+  over the head, and where there is no room at all the figure is not drawn.
 - **Under a low roof** the camera comes down behind the figure by itself, and up again when there is room.
 - **`a.inside = true`** looks through its eyes, and `a.how = over_shoulder()` past its shoulder.
 
@@ -86,3 +90,24 @@ a good place to begin from.
 
 `use adventure` in a game without `main` is enough. In the scene, `walks = true` with `player = 1` is the figure one steers, and `solid = true` is
 something to stand on and go round, as large as its `form`. The camera follows by itself. It is in [`systems.or`](systems.or).
+
+A land that is no thing in the scene, but a mesh of your own, is told of in `before_start()`: `walk_on(high_at)`, with a function that says how high
+it is in a place. Without that it is only seen, and one walks through it.
+
+`lets_through` says what goes through a thing that is `solid`, one name or several:
+
+```
+thing fence:
+    solid = true
+    lets_through = "camera"         # it stops who walks, and the camera sees past it
+thing blue_door:
+    solid = true
+    lets_through = "blue camera"    # only for who has `layer = "blue"`
+thing hero:
+    walks = true
+    layer = "blue"
+```
+
+`camera` and `figures` are there from the start, and the rest are names of your own. A name that nobody has is said in the log.
+The camera never stops at a figure, whether it stands or has fallen. In code it is the same with `group` and `meets` of a `Body`,
+see "Layers" in [`physics`](../physics).
