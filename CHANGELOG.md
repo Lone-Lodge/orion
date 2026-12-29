@@ -928,6 +928,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **What is the same in a whole picture is read as fast as a number in the shader** - what a shader is given as one thing and not as a list, such as the
+  `Air` of `render`, now lies where a card keeps such things (a uniform buffer, on Windows, Linux, Macs and in a page). Counted for an RTX 3050 with Mesa's compiler
+  the pixels of a house take 22 % less by night and 31 % less by day.
 - **More pixels at a time in houses and ground** - the light of `render` keeps fewer numbers for each pixel while it works, so a card has room for more of
   them at once: a quarter less at night and a sixth less by day, as Mesa counts it. The light is the same.
 - **Lit windows cost less at night** - lamps that lie together get a square of cells of their own, wherever the eye is, and what a place asks
