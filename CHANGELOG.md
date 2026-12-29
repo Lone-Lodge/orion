@@ -72,6 +72,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The settings of a PC game, in every game** - brightness and contrast with squares to set them by, shadows, bouncing light, reflections, haze and glow one by one,
   every group of sounds the game has, one sound for both ears, quiet while another window is used, less shaking and fewer flashes, run by one press, and the language of the menu.
   A row is only there when it does something: the orb `gentle` tells that a game shakes or flashes. `Stage.effort` takes the place of `Stage.detail`.
+- **The window, the card and the loudspeakers in the settings** - the window's size, which screen, V-sync, how many pixels are drawn, how much of the
+  card's memory the game has, and where it is heard. A new size or screen goes back by itself after 12 seconds unless one says that it is well.
+  New are `window_displays`, `window_to_display`, `window_resizes`, `show_in_step`, `card_memory`, `sound_outputs` and `hear_through`.
+  A game that began in the whole screen while it was loading was stretched, and the mouse pointed beside: it now asks the window for its size.
 - **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
   a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
   found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
