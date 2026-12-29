@@ -12,6 +12,7 @@ screen:
     fills = false                  # true takes the whole screen
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
+    bright = 1.1                   # and contrast: 1 is as the game was made
     most = 60                      # pictures a second at most; left out, as many as the screen shows
 picture:
     level = "middle"               # simple, middle, full or by_device
@@ -23,11 +24,15 @@ picture:
 sound:
     loud = 0.8                     # everything
     groups = {"music": 0.5, "steps": 0.9}
+    mono = false                   # both ears get all there is
+    away = false                   # quiet while another window is used
 steering:
     keys = {"jump": ["space", "south"], "ahead": ["w", "up"]}
     mouse = 1.5                    # turns the view half as fast again
     up_is_down = false
+    stays = true                   # "fast" is pressed once, and not held
     thumbs = false                 # nobody goes anywhere: no thumb stick on a phone
+own = {"eased shake": "0.5"}       # how much of shake, flash and pad, from 0 to 1
 language = "sv"
 ```
 
@@ -73,8 +78,8 @@ often as one likes: each begins from what the engine has.
 |---|---|
 | types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` |
 | put together | `no_settings` `settings_over` |
-| read | `screen_of` `picture_said` `effort_of` `sound_of` `steering_of` |
-| put to use | `show_by` `set_screen` `render_by` `set_render` `set_speakers` `set_steering` |
+| read | `much_wanted` `screen_of` `picture_said` `effort_of` `sound_of` `steering_of` |
+| put to use | `show_by` `set_screen` `render_by` `set_render` `set_speakers` `set_steering` `set_comfort` |
 | is it right | `wrong_in` |
 
 `engine` does this for its games. `own` is what they have changed of what the game and its orbs bring themselves, by name: `{"comfort.shake": "0.5"}`.
