@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   goes on, and shares what they have made from inside it. `mods` knows any such place by the same few calls (`ModSource`).
 - **What a game opens for mods has a version** - `rule_mods` says which files mods may change. One made for another version, or with a file
   that the game never reads, is told instead of failing in silence.
+- **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
+  slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
   locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
@@ -35,6 +37,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What one draws is bare** - in Bramblewick a house, a wall, a tower or a hall begins as walls and roof, and windows, doors, dormers, chimneys, lamps
   and banners stand where a hand puts them. The castle that is there from the beginning is built the same way: each of its windows can be
   taken away or changed, its stone, roofs and doors have other colours, and a road that goes through its wall opens it. `bare` in `rules` does it for any kit.
+  Its yard is level and has room, no rock lies in a gate or on a road, and one walks all the way from the water.
 - **What comes is seen before the press** - in Bramblewick every tool shows what it makes: a tower, a hall, a wall or a stair as beams, moss and flowers
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
@@ -969,6 +972,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`try` in a function with an `edit` parameter** - it may again send on the error of a `result` that holds something else than the function's own.
 - **`remove_tree` can no longer take a whole disk** - on Windows an empty path went through the root of the drive and deleted what lay there. A path
   that names no folder of its own (`""`, `/`, `C:\`, `..`) now deletes nothing, everywhere, and a folder that is a link goes without what it leads to.
+- **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
