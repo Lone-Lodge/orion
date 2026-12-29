@@ -54,6 +54,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Several scenes open at once** - as tabs in the editor, each with its own changes to undo and its own view. The ones that are not seen rest or go on, and what
   is copied in one is pasted in another (`tabs`).
 - **The open editor takes half as much of a picture** - rows and boxes are worked out anew only for what has changed.
+- **See it by itself** - a tool can show a thing in a window of its own while the game goes on, turned with the hand and brought nearer with the
+  wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
+- **The Library in games that draw by themselves** - Bramblewick has towers, halls, walls and houses to drag in, and the Material panel has its
+  pictures there too. Undo in the editor goes on with the game's own steps when it has none left (`editor_undoes`), and says nothing in red.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
