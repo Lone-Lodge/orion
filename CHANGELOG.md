@@ -6,11 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Orion Showcase is components and systems** - its fifty stands stand in their scenes with what they do, as `plays = tower`, and each
-  part of it is a line of `use` that can be taken away. The program does a third of the work it did for a picture.
-- **A scene can stand in a scene** - `scene = "cave"` on a thing, and lamps, sounds, colours and the eye come from systems.
-- **Pictures without a window** - `orbit run -- still 1280 720 out_`, from the places a game names in `stops()`.
-- **`orbit test` runs a game that has no `main`** - with the tests in all of its files.
+- **The editor's search opens the documentation** - `learn`, or `learn` and a name, under `orbit run`. `orbit learn` with the same
+  `--while` shows it from the one that is there already.
 - **Moss on one house no longer costs on every hill** - what is left on things with `Render.marks` is looked for only where
   some lies (`Copies.balls`, `are_marked`), snow, ice, puddles, leaves and ash only where the ground has any, and water far
   away only as it looks from there. By one card's own count the ground without them is a quarter of the work.
@@ -726,6 +723,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   same with `ORION_COVERS=<file>` when it is built and run. What only a shader comes to is counted by itself.
 - **What reads a file is given it broken** - `tools/readers_test.sh` hurts talks, quests, rules, films, tunes, models, pictures and
   sounds in a thousand ways each, and nothing may stop the program or go on for ever.
+- **Orion Showcase is components and systems** - its fifty stands stand in their scenes with what they do, as `plays = tower`, and each
+  part of it is a line of `use` that can be taken away. The program does a third of the work it did for a picture.
+- **A scene can stand in a scene** - `scene = "cave"` on a thing, and lamps, sounds, colours and the eye come from systems.
+- **Pictures without a window** - `orbit run -- still 1280 720 out_`, from the places a game names in `stops()`.
+- **`orbit test` runs a game that has no `main`** - with the tests in all of its files.
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
