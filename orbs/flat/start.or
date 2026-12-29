@@ -1,8 +1,8 @@
 # --- How a game in the plane begins that has no `main` of its own ---
 # The compiler puts this last in a program that uses `flat`, or a kit that stands on it, and has no `main`. What the program or
 # the kit says itself is left out here, so all of this is what holds where they say nothing.
-use bridge (with_values)
-use editor (Tool, WouldBe)
+use bridge (BridgeValue, with_values)
+use editor (Deed, DeedAt, Tool, Worked, WouldBe, deed_number, deed_there, deed_values, quick, value_there)
 use engine (Beginning, Engine, Hands, Motion, Playing, Stage, System, Turn, english, find_flaws, first_stood, goes_on, holds, no_actions, no_hands, no_modes, play_in_plane, play_there, playing, plays_in_plane, presses, sights_in_plane, start_game, system, take_stills, view_in_plane, wheel_of)
 use inspect (Sights, ThingBox, thing_box)
 use loading (LoadingScreen, orion_loading)
@@ -11,6 +11,7 @@ use math
 use play (Sight, steps_are)
 use scene
 use settings
+use shine (Air)
 use soon (wait_always)
 use sound (Sound)
 use steer (Action, Mouse, Steering)
@@ -71,6 +72,15 @@ component size: Vec2
 component glow: f32
 component tint: Vec4
 
+# Light from a thing, without a picture of its own: `light = (colour: (1, 0.8, 0.5), strong: 60, wide: 0.3)`. The wider it is the softer the shadows.
+type Glows: colour: Vec3, strong: f32, wide: maybe f32
+component light: Glows
+# A thing that stops light throws a shadow, as large as it is seen or as its `size` says: 3 for each metre is a bush and 30 is stone.
+component casts: f32
+# What shines in from outside. What is not said is as the game or its kit has it.
+type Sky: up: maybe Vec3, side: maybe Vec3, down: maybe Vec3, sun: maybe Vec3, sun_at: maybe Vec2, sun_wide: maybe f32
+component air: Sky
+
 # Sounds once, from a place or from nowhere.
 event PlaySound: sound: Sound, at: maybe Vec2 = none, loud: f32 = 1
 
@@ -118,6 +128,81 @@ define orion_art() -> OrionArt: OrionArt{flat: new_flat(keep_sheet(new_sheet()))
 
 # One picture, from the back to the front, where `things` are those that have a `picture`.
 define orion_layers(edit _art: OrionArt, _g: Game, _s: Screen, things: list of Sprite) -> list of Layer: [backdrop(), sprites(data(things))]
+
+# The lamps and the shades of the scene, and the air laid over the kit's own.
+define orion_lamps(g: Game) -> list of PlaneLamp:
+    loop slot in 0 until length(g.light.items) where g.light.turns[slot] is not 0:
+        id = Id{slot: slot, turn: g.light.turns[slot]}
+        if not has_part(g.light, g.who, id) or not has_part(g.at, g.who, id): continue
+        it = g.light.items[slot]
+        wide = choose it.wide:
+            some(w) then w
+            none then 0.3
+        collect PlaneLamp{at: g.at.items[slot], wide: wide, strong: it.strong, colour: it.colour}
+
+define orion_shades(g: Game) -> list of PlaneShade:
+    loop slot in 0 until length(g.casts.items) where g.casts.turns[slot] is not 0:
+        id = Id{slot: slot, turn: g.casts.turns[slot]}
+        if not has_part(g.casts, g.who, id) or not has_part(g.at, g.who, id) or g.casts.items[slot] <= 0: continue
+        e = entity_now(g, id)
+        room = orion_room(g, e, g.at.items[slot], e.size)
+        turns = choose e.turned:
+            some(t) then t
+            none then 0
+        collect PlaneShade{at: room.at, size: room.size, turned: turns * 6.2831855, much: g.casts.items[slot]}
+
+define orion_air(g: Game, before: Air) -> Air:
+    edit out = before
+    loop slot in 0 until length(g.air.items) where has_part(g.air, g.who, Id{slot: slot, turn: g.air.turns[slot]}):
+        it = g.air.items[slot]
+        out = Air{up: said_or(it.up, out.up), side: said_or(it.side, out.side), down: said_or(it.down, out.down), sun: said_or(it.sun, out.sun), sun_at: said_or(it.sun_at, out.sun_at), sun_wide: said_or(it.sun_wide, out.sun_wide)}
+    out
+
+define said_or given item (said: maybe item, other: item) -> item:
+    choose said:
+        some(it) then it
+        none then other
+
+define has_air(g: Game) -> truth:
+    loop slot in 0 until length(g.air.items): if has_part(g.air, g.who, Id{slot: slot, turn: g.air.turns[slot]}): return true
+    false
+
+# A kit whose pictures are shown in their very colours lets the light at them when the scene says something of it.
+define orion_is_lit(g: Game) -> truth: has_air(g) or length(orion_lamps(g)) > 0
+
+# Light in the rings of the editor: lamps and shades to put out, how strong they are, and the time of the day.
+define light_tools() -> list of Tool<OrionGame, OrionThing>:
+    is_lamp = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "light.strong") is not ""
+    is_dark = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "light.strong") is "" and value_there(w, path, "rows") is ""
+    casts = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "casts") is not ""
+    casts_none = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "casts") is "" and value_there(w, path, "rows") is ""
+    colours = {"Warm": "(1, 0.72, 0.4)", "White": "(1, 1, 1)", "Cold": "(0.5, 0.72, 1)", "Red": "(1, 0.25, 0.15)", "Green": "(0.45, 1, 0.5)"}
+    tinted: list of Deed<OrionGame, OrionThing> = loop name, colour in colours: collect deed_values(name, "Light", {"light.colour": colour}, sign: "palette", fits: is_lamp)
+    of_lamp: list of Deed<OrionGame, OrionThing> = [
+        deed_number("Strength", "Light", "light.strong", 2, 200, sign: "sun", fits: is_lamp), deed_number("Width", "Light", "light.wide", 0.05, 3, sign: "scale", fits: is_lamp),
+        deed_values("Put it out", "Light", {"light": "none"}, sign: "hide", fits: is_lamp)]
+    of_dark: list of Deed<OrionGame, OrionThing> = [
+        deed_values("Let it shine", "Light", {"light": "(colour: (1, 0.72, 0.4), strong: 60, wide: 0.3)"}, sign: "lamp", fits: is_dark),
+        deed_values("Casts a shadow", "Light", {"casts": "30"}, sign: "moon", fits: casts_none),
+        deed_number("Shadow", "Light", "casts", 0.5, 30, sign: "moon", fits: casts), deed_values("No shadow", "Light", {"casts": "none"}, sign: "sun", fits: casts)]
+    to_put: list of Deed<OrionGame, OrionThing> = [
+        deed_there("Lamp", "Light", "light = (colour: (1, 0.72, 0.4), strong: 60, wide: 0.3)", sign: "lamp"),
+        deed_there("Shade", "Light", "size = (1, 1)\ncasts = 30", sign: "moon")]
+    hours: list of Deed<OrionGame, OrionThing> = [
+        hour("Day", "none", "sun"), hour("Morning", "(up: (0.6, 0.64, 0.8), side: (0.95, 0.78, 0.68), down: (0.2, 0.18, 0.18), sun: (0.7, 0.5, 0.32), sun_at: (0.9, 0.45), sun_wide: 0.15)", "sun"),
+        hour("Evening", "(up: (0.34, 0.31, 0.5), side: (0.62, 0.42, 0.38), down: (0.16, 0.12, 0.14), sun: (0.9, 0.5, 0.26), sun_at: (-0.95, 0.35), sun_wide: 0.2)", "clouds"),
+        hour("Night", "(up: (0.07, 0.09, 0.19), side: (0.09, 0.12, 0.23), down: (0.03, 0.04, 0.07), sun: (0.14, 0.2, 0.36), sun_at: (0.45, 0.9), sun_wide: 0.1)", "moon")]
+    [quick("Light", of_lamp + tinted + of_dark + to_put + hours)]
+
+# The time of the day is said by one thing in the scene, wherever it stands.
+define hour(name: text, air: text, sign: text) -> Deed<OrionGame, OrionThing>:
+    would = (w: Worked<OrionGame, OrionThing>, on: DeedAt) -> maybe WouldBe: hour_would(w, on, air)
+    made: Deed<OrionGame, OrionThing> = deed_values(name, "Hour", {}, sign: sign)
+    Deed{..made, needs: false, would: would}
+
+define hour_would(w: Worked<OrionGame, OrionThing>, on: DeedAt, air: text) -> maybe WouldBe:
+    loop t in w.live.scene.things: if value_there(w, t.path, "air.up") is not "": return some(would_change(t.path, [BridgeValue{field: "air", value: air}]))
+    if air is "none" then none else some(would_add("thing hour:\n    air = {air}\n", on.at))
 
 # Where one sees a thing, for the hand that is to take it in the editor: its middle, how large it is, and how far it goes in the picture for each metre
 # it is moved, less than 1 for what lies far behind. A kit or a game that draws its things in a way of its own has an `orion_room` of its own.
@@ -316,6 +401,15 @@ define orion_held(s: OrionScene, seen: Game) -> Game:
                 would_wear(_path, _name) then _ = 0
     g
 
+# The layers of the kit, and the light of the scene over them.
+define orion_lit(edit art: OrionArt, g: Game, layers: list of Layer) -> list of Layer:
+    if not slot_has("flat:air"): slot_set("flat:air", art.flat.air)
+    before: Air = slot_get("flat:air")
+    art.flat.air = orion_air(g, before)
+    lamps = orion_lamps(g)
+    shades = orion_shades(g)
+    if length(lamps) + length(shades) is 0 then layers else append(layers, lamps_and_shades(art.flat, lamps, shades))
+
 define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<OrionArt>:
     edit stage = before
     edit g = orion_held(see.now.now, orion_between(see))
@@ -324,7 +418,7 @@ define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<Orion
     edit art = stage.art
     g.view = orion_viewed(g.view)
     layers = orion_layers(edit art, g, see.screen, every_sprite(g))
-    draw_flat(edit art.flat, Scope{..scope(g.view.at, g.view.high), shaken: g.view.shaken}, see.screen, g.now.clock, layers)
+    draw_flat(edit art.flat, Scope{..scope(g.view.at, g.view.high), shaken: g.view.shaken}, see.screen, g.now.clock, orion_lit(edit art, g, layers))
     stage.art = art
     stage
 
@@ -355,7 +449,7 @@ define orion_looked_at(e: Engine<OrionGame, OrionThing, OrionArt, Event>):
 define main():
     steps_are(steps_a_second)
     if length(arguments) > 1 and (arguments[1] is "still" or arguments[1] is "flaws"): orion_looked_at(orion_engine())
-    else: start_game(orion_engine(), tools: editor_tools() + kit_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
+    else: start_game(orion_engine(), tools: editor_tools() + kit_tools() + light_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
 
 define orion_settled(before: OrionGame, name: text, written: text) -> OrionGame:
     edit g = before

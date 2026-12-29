@@ -97,3 +97,20 @@ scene is drawn. `singleton View` is what one sees: `view.at` and `view.high`. A 
 **The editor**, F1, takes hold of all that has a place in the scene: press it, pull it, turn it, size it, copy it, and put out new things from the ring on Space.
 What is pulled is seen in the game at once and written in the scene's file. A thing in another goes with it. `editor_tools()` is a game's own tools,
 `kit_tools()` those of a kit, and a kit whose things are not seen as `at` and `size` say defines `orion_room`, the room a thing takes in the picture.
+
+**Light by hand.** Three more components, and *Light* and *Hour* in the rings of the editor write them:
+
+```
+thing lamp:
+    at = (6, 4.5)
+    light = (colour: (1, 0.72, 0.4), strong: 60, wide: 0.3)     # needs no picture. The wider, the softer its shadows
+thing shade:
+    at = (7, 3.4)
+    size = (2, 0.3)
+    casts = 30                                                   # stops light, seen or not: 3 is a bush, 30 is stone
+thing hour:
+    air = (up: (0.07, 0.09, 0.19), side: (0.09, 0.12, 0.23), sun: (0.14, 0.2, 0.36), sun_at: (0.45, 0.9))
+```
+
+What `air` does not say is as the game or its kit has it. A kit that draws its pictures in their very colours asks `orion_is_lit(g)`, and lets the light at them when the scene
+says something of it, as `arches` does. In a loop of your own it is `lamps_and_shades(f, lamps, shades)`, a layer that is only light.
