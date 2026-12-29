@@ -1305,10 +1305,11 @@ function passClock(device) {
 // how long each took to come, and in colour what the program worked of it, a colour for each orb
 // where the page is built with `orbit web --times`. A press on a picture there tells of that one.
 // `orionMeter.text()` is all of it as text, also by function.
-// The number in `data-meter` is how far down it is, below what the page itself has at the top.
+// The number in `data-meter` is how far down it is, below what the page itself has at the top. With `data-meter="hidden"` it is not
+// seen, and `orionMeter.see(true)` brings it. What it knows is sent all the same.
 const orionMeter = {
   // `lost` is where it was when the card was lost, if it was.
-  card: null, box: null, open: false, start: null, lost: '', since: 0, turns: 0, own: 0, worst: 0,
+  card: null, box: null, open: false, seen: true, covered: 0, start: null, lost: '', since: 0, turns: 0, own: 0, worst: 0,
   // The last pictures: how long since the one before, and what the program worked, in ms.
   past: [], ended: 0, ask: null, held: null, picked: -1, trial: null,
   // `ask` answers with a text of runtime/times.c, or nothing where that is not built in.
@@ -1320,7 +1321,7 @@ const orionMeter = {
     this.box.id = 'orion_meter';
     // The look of the engine's own tools: greys, thin lines, and as low as the editor's buttons where no finger is to hit it.
     const low = globalThis.matchMedia?.('(pointer: fine)').matches;
-    this.box.style.cssText = `position:fixed;right:10px;z-index:9;min-height:${low ? 28 : 44}px;min-width:64px;width:auto;margin:0;padding:${low ? 4 : 8}px 12px;border:1px solid #303030;border-radius:4px;background:#191919e6;color:#f0f0f0;font:${low ? 12 : 14}px/1.55 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-align:left;white-space:pre-wrap;max-width:calc(100vw - 20px);touch-action:manipulation`;
+    this.box.style.cssText = `position:fixed;right:4px;z-index:9;min-height:${low ? 24 : 44}px;width:auto;margin:0;padding:4px 6px;border:0;background:none;color:#f7f7f7;font:500 ${low ? 12 : 13}px/1.5 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;text-shadow:0 0 2px #000,0 0 3px #000c,0 1px 2px #000c;text-align:left;white-space:pre-wrap;max-width:calc(100vw - 8px);touch-action:manipulation`;
     this.box.style.top = `${top}px`;
     this.box.style.maxHeight = `calc(100dvh - ${top + 10}px)`;
     this.box.style.overflowY = 'auto';
@@ -1339,7 +1340,7 @@ const orionMeter = {
       this.tell();
     });
     this.all = document.createElement('span');
-    this.all.style.cssText = `display:none;margin:8px 0 4px;padding:${low ? 4 : 10}px 12px;border-radius:4px;background:#f7f7f7;color:#191919;text-align:center;cursor:pointer`;
+    this.all.style.cssText = `display:none;margin:8px 0 4px;padding:${low ? 4 : 10}px 12px;border-radius:4px;background:#f7f7f7;color:#191919;text-shadow:none;text-align:center;cursor:pointer`;
     this.all.addEventListener('click', (e) => {
       e.stopPropagation();
       if (!this.trial) this.measure();
@@ -1357,11 +1358,31 @@ const orionMeter = {
       if (this.card) this.card.clock.on = this.open;
       this.tell();
     });
+    this.seen = card?.canvas.dataset.meter !== 'hidden';
+    this.shade();
     document.body.append(this.box);
+  },
+  // Whoever plays may choose, in the menu of a game on `engine` or here.
+  see(on) {
+    this.seen = on;
+    if (!on && this.open) {
+      this.open = false;
+      if (this.card) this.card.clock.on = false;
+    }
+    this.tell();
+    this.shade();
+  },
+  // Nothing lies over the loading screen, neither the page's own nor the one that a game draws, which says so in each picture.
+  shade() {
+    if (this.box) this.box.style.display = this.seen && !this.covered && !orionCovers.has(this.card?.canvas) ? '' : 'none';
   },
   // The program has worked for so many milliseconds on a picture.
   turn(took) {
     if (!this.box) return;
+    if (this.covered) {
+      this.covered--;
+      this.shade();
+    }
     this.turns++;
     this.own += took;
     this.worst = Math.max(this.worst, took);
@@ -1394,7 +1415,7 @@ const orionMeter = {
   // A name to the left, its time to the right, and a line below as long as its share of the time there is for sixty a second.
   // One that alone takes a fourth of that is yellow.
   row(took, ...name) {
-    const all = document.createElement('span'), said = document.createElement('span'), time = document.createElement('span'), share = Math.min(took / 16.7, 1), tint = share > 0.25 ? '#d8b25a' : '#9c9c9c';
+    const all = document.createElement('span'), said = document.createElement('span'), time = document.createElement('span'), share = Math.min(took / 16.7, 1), tint = share > 0.25 ? '#ffd277' : '#d2d2d2';
     all.style.cssText = `display:inline-flex;justify-content:space-between;width:100%;background:linear-gradient(${tint},${tint}) 0 100%/${share * 100}% 1px no-repeat`;
     said.append(...name, '  ');
     time.textContent = `${took.toFixed(1)} ms`;
@@ -1537,11 +1558,12 @@ const orionMeter = {
     return [this.words?.textContent || '', this.ask?.('orion_times_text') || '', ...most.map(([name, took]) => `${name}  ${took.toFixed(2)} ms`)].join('\n');
   },
   tell() {
+    this.shade();
     if (this.pictures === undefined) return;
     this.strip.style.display = this.open ? 'block' : 'none';
     const sv = this.swedish(), n = (x) => Math.round(x), tenths = (x) => x.toFixed(1);
-    // Which build it is, for who sees only a picture of the page: `data-built` on the canvas.
-    const built = this.card?.canvas.dataset.built, rate = `${n(this.pictures)} ${sv ? 'bilder/s' : 'pictures/s'}${built ? ` · ${built}` : ''}`;
+    // Which build it is, in the open one: `data-built` on the canvas.
+    const built = this.card?.canvas.dataset.built, rate = `${n(this.pictures)} fps`;
     this.all.style.display = this.open && this.card && (!this.trial || this.trial.done) ? 'block' : 'none';
     this.more.style.display = this.open && this.card && this.trial?.done ? 'block' : 'none';
     this.more.textContent = sv ? 'Mät noggrant, en minut' : 'Measure with care, a minute';
@@ -1557,7 +1579,7 @@ const orionMeter = {
     const parts = most.length ? [`\n\n${sv ? 'Kortet arbetar' : 'The card works'} ${ms(clock.whole)}`, ...most.flatMap(([name, took]) => this.row(took, name.replaceAll('_', ' '))), ...this.row(rest, sv ? 'resten' : 'the rest')] : [];
     const seen = this.held || this.recent(), one = this.held ? this.picked : -1;
     this.paint(seen);
-    const lines = [rate, this.card.name(),
+    const lines = [rate, ...(built ? [built] : []), this.card.name(),
       `${sv ? 'Programmet' : 'Program'} ${this.took.toFixed(1)} ms (${sv ? 'som mest' : 'at most'} ${n(this.longest)})`,
       `${sv ? 'Från skickad till ritad' : 'From sent to drawn'} ${n(tally.took)} ms`,
       `${sv ? 'Skärm' : 'Screen'} ${canvas.width} × ${canvas.height}, ${sv ? 'ritar' : 'draws'} ${size.width} × ${size.height}`,
@@ -2072,7 +2094,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   // with it later. Not every browser can yet.
   const hasBeside = WebAssembly.Module.imports(module).some((i) => i.name === 'host_beside');
   const waits = asked.has('card_read') || asked.has('card_ready') || hasBeside, canWait = 'Suspending' in WebAssembly;
-  let hasPicture = false, waited = 0, pictured = null, says = cardMissing(), card = null, exports = null, guarded = null, open = false, left = false, failed = null;
+  let hasPicture = false, waited = 0, pictured = null, says = cardMissing(), card = null, exports = null, guarded = null, open = false, left = false, failed = null, meterAsks = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -2203,6 +2225,17 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_took: () => {
       card.clock.on = true;
       return Math.round(card.clock.last * 1000);
+    },
+    // Shows the meter (1) or hides it (0), lets a picture be without it (2), and says whether it is seen. A page without one gets it below the button of a menu.
+    card_meter: (wanted) => {
+      if (wanted === 1 && !orionMeter.box) orionMeter.show(card, 64, meterAsks);
+      if (wanted === 2) {
+        orionMeter.covered = 2;
+        orionMeter.shade();
+        return 0;
+      }
+      if (wanted >= 0 && orionMeter.box) orionMeter.see(wanted > 0);
+      return orionMeter.box && orionMeter.seen ? 1 : 0;
     },
     // For as long as somebody asks, what each look takes by itself is measured too.
     card_split: () => {
@@ -2368,13 +2401,12 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
         }, { signal: hears.signal });
       }
       if (live) live.begun(program);
-      if (canvas.dataset.meter !== undefined) {
-        orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10, (name) => {
-          if (!exports[name]) return '';
-          const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
-          return new TextDecoder().decode(all.subarray(from, all.indexOf(0, from)));
-        });
-      }
+      meterAsks = (name) => {
+        if (!exports[name]) return '';
+        const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
+        return new TextDecoder().decode(all.subarray(from, all.indexOf(0, from)));
+      };
+      if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10, meterAsks);
       const code = await call('main');
       if (open && first) first(guarded, host.give);
       if (open) await firstPicture;

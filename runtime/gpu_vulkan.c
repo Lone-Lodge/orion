@@ -417,6 +417,9 @@ const char *gpu_told(i64 closely) {
     return orion_text_from_c(all);
 }
 
+/* Only a page has a meter of its own to show or hide. */
+i64 gpu_meter(i64 wanted) { (void)wanted; return 0; }
+
 /* How long the card worked on the last picture that was measured, in thousandths of a millisecond, or 0 where nobody knows.
  * For the program itself, which draws fewer pixels where that is too long: so it is evened out by nobody. */
 i64 gpu_took(void) {
