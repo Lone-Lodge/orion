@@ -6,9 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
-  a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
-  found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
+- **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
+  the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
+- **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
+- **A steered figure falls only when the game says so** - `Figure.firm`, and `Hero.falls` for a game where a hard hit or a fall from high up throws it over.
+  A step round a corner of a wall it climbed, or a landing on the ridge of a roof, could count as a hit, and it lay down for no reason.
 - **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
   darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
   handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
@@ -16,6 +18,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
   has its own there with `offers` and `takes`, which take the place of `wakes`.
+- **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
+  a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
+  found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
@@ -26,6 +31,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Mountains without stripes** - split rock in `vista` shows its small sides close by and only great ones far away, and each leans by a chance of its own.
 - **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
   Rain, wind and thunder are played in the group `weather` (`thunder`).
+- **Bramblewick is the castle one builds on** - `games/bramblewick` is the page with that name, and `tests/speed/shaping` is gone into it. The older
+  game there is gone. It is where new parts of the engine are tried. `page.py` beside it makes the page for claude.ai.
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.

@@ -38,7 +38,6 @@ const GAMES = {
   // Opened with F1, which `measure` presses: every part of the editor's own look is laid out anew for each picture.
   showcase: [],
   showcase_editor: [['key', 'F1']],
-  shaping: [],
   bramblewick: [],
   greenhouse: [],
   // Ten thousand things in a scene, half of them moving, the same in a list by hand, and a walk through a scene in pieces.

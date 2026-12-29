@@ -1,25 +1,26 @@
 # Bramblewick
 
-A castle on a crag in a lake, to look at from all sides and at every hour, and to build on by hand: press Build, choose what to
-draw and pull it out in the picture. A wall over the way opens a gate, grass and flowers make room, and ivy comes up.
-What is built is kept to the next time. "Begin again" in the menu gives the first castle back.
+A castle on a crag in a misty lake, to build on by hand. It is also where new parts of the engine are tried: what they
+do is seen here, in a whole game, and not on a page of its own.
+
+Space opens the tools in a ring round the hand. A press on a thing opens a ring with what can be done with it.
 
 ```sh
 ../../dist/orbit.exe run bramblewick.or
-../../dist/orbit.exe package bramblewick.or web
 ```
 
-- `land.or`: the crag, the shores and the mountains, as one height for each place.
-- `looks.or`: how land, rock, stone, slate, glass and cloth are painted.
-- `things.or`: cobbles, lanterns, landing, boat, flags, birds and ivy.
-- `building.or`: the lines of the castle, the hand, the tools and the arrows to pull by.
-- `bramblewick.or`: what stands where, the hand and the picture.
+Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`.
+`bramblewick count` says how long a pull takes.
 
-The castle itself is the kit [`castle`](../../kits/castle).
+The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by
+hand goes through [`handwork`](../../orbs/handwork) and [`toolbelt`](../../orbs/toolbelt).
 
-Pictures without a window, one for each six words after the size (hour, turned, tilt, far, place, detail):
-`bramblewick still 1280 720 view 16.3 0.55 0.13 108 0 full` writes `view.png`.
+## The page
 
-`bramblewick hands 960 540 simple` lets a hand build a tower, a wall, a hall and a ruin, and leaves a picture after each.
+```sh
+../../dist/orbit.exe package bramblewick.or web
+python3 page.py
+```
 
-With `full`, take one picture each run: a software card runs out of room for more.
+writes `dist/page.html`, one file with the title, the search text and the two hooks that a page on claude.ai needs: the
+picture that is saved, and `data-meter`, by which it sends its numbers.

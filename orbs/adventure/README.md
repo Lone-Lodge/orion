@@ -29,7 +29,7 @@ define frame(before: Game, s: Screen) -> Game:
 define main(): show("A walk", 1280, 800, begin, frame)
 ```
 
-W A S D or the left stick walk, shift runs, space jumps, and climbs when a wall is in the
+W A S D or the left stick walk, shift runs, space jumps, and climbs when a rock is in the
 way. E takes and lets go, F throws. C crouches, and stands up again; Q, held, leans out past a corner, and the camera goes along. The mouse turns the view while it is pressed.
 
 - **`new_adventure(things, at, actions)`**: `things` is a list of `Body`, `at` where its feet
@@ -107,6 +107,9 @@ thing hero:
     walks = true
     layer = "blue"
 ```
+
+A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:
+a rock, a ladder, ivy. Hands and feet take hold of whatever stands out from it, if that is climbable too.
 
 `camera` and `figures` are there from the start, and the rest are names of your own. A name that nobody has is said in the log.
 The camera never stops at a figure, whether it stands or has fallen. In code it is the same with `group` and `meets` of a `Body`,
