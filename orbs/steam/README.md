@@ -46,7 +46,7 @@ it first. If whoever opened the room leaves, the game is over for the others.
    its folder. `orbit package` then lays the library beside the game, as Valve's terms allow.
 2. **Steam running**, signed in.
 3. **A number for the game.** 480 is Valve's own example, for trying. A number of one's own comes
-   with the fee for putting a game on Steam. Achievements, counts and the cloud are set up under it
+   with the fee for putting a game on Steam. Achievements, counts, the cloud and the workshop are set up under it
    on Valve's pages; until then Steam knows none of them.
 
 | | |
@@ -57,6 +57,7 @@ it first. If whoever opened the room leaves, the game is over for the others.
 | play | `carry_by_steam` `take_steam_letters` `send_steam_letter` |
 | earned | `earn_on_steam` `earned_on_steam` `unearn_on_steam` `steam_count` `count_on_steam` |
 | leaderboards | `score_on_steam` `read_steam_board` |
+| workshop | `steam_mods` `want_on_steam` `fetch_on_steam` `see_on_steam` `share_on_steam` `sharing_part`: with mods it is [`workshop`](../workshop) that does it |
 | cloud | `keep_on_steam` `kept_on_steam` `is_on_steam` `drop_from_steam` |
 
 ## Watch out for
