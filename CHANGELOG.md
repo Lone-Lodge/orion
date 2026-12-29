@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **mod.io, for mods in a game sold anywhere** - the orb `modio` signs the player in with a letter and a code, lays what they subscribe
+  to among the `mods` of the game while it goes on, and shares what they have made. It is another place behind the same calls as
+  Steam's workshop, and a place can now ask the player something first. `outside` sends forms with files in them and fetches large files.
 - **What players make, shared through Steam's workshop** - the orb `workshop` lays what the player subscribes to among the `mods` of the game while it
   goes on, and shares what they have made from inside it. `mods` knows any such place by the same few calls (`ModSource`).
 - **What a game opens for mods has a version** - `rule_mods` says which files mods may change. One made for another version, or with a file

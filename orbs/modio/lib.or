@@ -1,0 +1,455 @@
+# modio - mod.io as a place where `mods` come from and are shared, for a game sold anywhere.
+#
+#   modio    the place, for a game with this number and key at mod.io
+#
+#   place = modio(1234, "the key of the game", "https://mod.io/g/glade")
+#   if hear_source(edit mods, place, edit told): read the game's files again      once a picture
+#   choose place.asks():                                                           until the player is signed in
+#       some(q) then show q, and place.answer(what was written) when `q.yes` is pressed
+#       none then ...
+#
+# Nothing is sent to mod.io before the player has said yes to the first question. See README.md.
+
+use mods
+use outside
+use json
+use aside
+use save
+use ship (ShipFile, zip_of)
+use option (unwrap_or)
+
+# What is kept between two times the game is played.
+type ModioKept: token: text, laid: list of ModioLaid
+type ModioLaid: item: number, file: number, folder: text, page: text
+
+# One to fetch: the mod, which of its files, and where that lies.
+type ModioWant: item: number, file: number, url: text, page: text
+
+type ModioDoor: shut, reading, terms, asked, code, tried
+
+# `sharing` is what is on its way: `packing`, then what is said of it, then its files.
+type ModioStage: idle, packing, saying, sending
+
+type Modio:
+    game: number
+    key: text
+    page: text
+    at: text
+    kept: ModioKept
+    news: list of ModNews
+    door: ModioDoor = ModioDoor.shut
+    ask: ModAsk
+    letter: Sending
+    lister: Sending
+    listed: list of ModioWant
+    again_ms: number = 0
+    eager_ms: number = 0
+    fetcher: Sending
+    wants: list of ModioWant
+    failed: list of number
+    opening: maybe Job<text> = none
+    stage: ModioStage = ModioStage.idle
+    sharing: ModShare
+    packed: maybe Job<text> = none
+    pack: text = ""
+    item: number = 0
+    says: text = ""
+    upper: Sending
+
+largest_pack = 256000000
+between_ms = 60000
+eager_between_ms = 5000
+eager_for_ms = 300000
+most_mods = 1000
+
+# mod.io, for the game with this number and key there, and `page` is the address of the game. It can be asked for again and again
+# and is one and the same. `at` is another address of the service, such as mod.io's own for trying things: "https://api.test.mod.io/v1".
+# no example: reaches out - proven by tools/modio_test.sh
+public define modio(game: number, key: text, page: text, at: text = "") -> ModSource uses files, net, clock, random, console:
+    if not slot_has("modio:place"): slot_set("modio:place", begun(game, key, page, if at is "" then "https://g-{game}.modapi.io/v1" else at))
+    ModSource{
+        name: "mod.io",
+        terms: "By sharing this on mod.io you agree to its terms of use: https://mod.io/terms",
+        why: () -> text: why_not(its_modio()),
+        news: news_there,
+        folders: () -> list of ModFolder: loop m in its_modio().kept.laid: collect ModFolder{item: m.item, folder: m.folder},
+        share: share_there,
+        part: part_there,
+        see: seen_there,
+        asks: asked_there,
+        answer: answer_there,
+        leave: leave_there}
+
+no_letter = Sending{job: -1, is_done: true}
+
+define first_ask() -> ModAsk: ModAsk{says: "Mods for this game are shared on mod.io, a service of its own. Sign in to get those you subscribe to and to share your own.", links: [ModLink{title: "mod.io", to: "https://mod.io"}], field: "", yes: "Sign in to mod.io", no: "Not now"}
+
+define begun(game: number, key: text, page: text, at: text) -> Modio:
+    nobody = ModioKept{token: "", laid: []}
+    kept = choose load_game(kept_place(game), nobody, []):
+        ok(k) then k
+        error(_why) then nobody
+    # Asks what is new at once, and what lies on the disk is there from the beginning.
+    Modio{game, key, page, at, kept, news: [came], ask: first_ask(), letter: no_letter, lister: no_letter, listed: [], fetcher: no_letter, wants: [], failed: [], sharing: ModShare{item: 0, facts: facts_of(""), folder: "", picture: "", tags: [], note: ""}, upper: no_letter}
+
+define kept_place(game: number) -> text: "modio/{game}"
+
+define keep_it(m: Modio):
+    _ = save_game(kept_place(m.game), m.kept)
+    return
+
+define its_modio() -> Modio: slot_get("modio:place", begun(0, "", "", ""))
+
+define keep_modio(m: Modio): slot_set("modio:place", m)
+
+define why_not(m: Modio) -> text:
+    if in_page() or saves_folder() is "": "mods from mod.io need the game on a computer, not in a page"
+    else if m.key is "" or m.game is 0: "the game has no key at mod.io"
+    else if m.kept.token is "": "you are not signed in to mod.io"
+    else: ""
+
+# --- To sign in ---
+
+define asked_there() -> maybe ModAsk:
+    m = its_modio()
+    if m.kept.token is not "" or in_page() or m.key is "": return none
+    some(ModAsk{..m.ask, waits: has([ModioDoor.reading, ModioDoor.asked, ModioDoor.tried], m.door)})
+
+define answer_there(said: text):
+    edit m = its_modio()
+    m.ask.wrong = ""
+    choose m.door:
+        shut then:
+            m.letter = ask_out("{m.at}/authenticate/terms?api_key={m.key}")
+            m.door = reading
+        terms then:
+            if not contains(said, "@"): m.ask.wrong = "that is no e-mail address"
+            else:
+                m.letter = form_out(m, "oauth/emailrequest", [("api_key", m.key), ("email", trim(said))])
+                m.door = asked
+        code then:
+            if trim(said) is "": m.ask.wrong = "write the code from the letter"
+            else:
+                m.letter = form_out(m, "oauth/emailexchange", [("api_key", m.key), ("security_code", upper(trim(said)))])
+                m.door = tried
+        _ then return
+    keep_modio(m)
+
+define leave_there():
+    edit m = its_modio()
+    if m.kept.token is not "": _ = form_out(m, "oauth/logout", [])
+    loop l in m.kept.laid: _ = remove_tree(l.folder)
+    if m.stage is not idle: share_failed(edit m, "you signed out")
+    m = Modio{..m, kept: ModioKept{token: "", laid: []}, door: ModioDoor.shut, ask: first_ask(), letter: no_letter, lister: no_letter, fetcher: no_letter, wants: [], listed: [], failed: [], again_ms: 0}
+    m.news = append(m.news, came)
+    keep_it(m)
+    keep_modio(m)
+
+define form_out(m: Modio, path: text, fields: list of (text, text), way: text = "POST") -> Sending:
+    body = join((loop (name, value) in fields: collect "{name}={escaped(value)}"), "&")
+    send_out("{m.at}/{path}", body, "application/x-www-form-urlencoded", if m.kept.token is "" then [] else [signed(m)], way)
+
+define signed(m: Modio) -> text: "Authorization: Bearer {m.kept.token}"
+
+define escaped(value: text) -> text:
+    signs = "0123456789ABCDEF"
+    edit out: list of number = []
+    loop i in 0 until bytes_count(value):
+        b: number = byte_at(value, i)
+        if (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57) or b is 45 or b is 95 or b is 46: out = append(out, b)
+        else: out = out + [37, byte_at(signs, b // 16), byte_at(signs, b % 16)]
+    text_of(out)
+
+define read_of(answer: SentAnswer) -> Json:
+    choose json_tree(answer.words):
+        ok(j) then j
+        error(_why) then jnull()
+
+define whole_in(j: Json, key: text) -> number: to_whole(json_real(json_in(j, key), 0))
+
+define said_in(j: Json, key: text) -> text: json_words(json_in(j, key), "")
+
+# Why it did not go well, in mod.io's own words when it has any.
+define said_wrong(answer: SentAnswer) -> text:
+    wrong = json_in(read_of(answer), "error")
+    edit words = said_in(wrong, "message")
+    # What is wrong with each thing that was sent.
+    about = json_in(wrong, "errors")
+    loop name in json_names(about): words = "{words} {json_words(json_in(about, name), "")}"
+    if words is not "": return trim(words)
+    if answer.status is 0: "mod.io does not answer: {answer.words}"
+    else if answer.status is 429: "mod.io asks to wait a while"
+    else: "mod.io answers {answer.status}"
+
+define hear_door(edit m: Modio):
+    choose answer_from(edit m.letter):
+        none then return
+        some(answer) then:
+            j = read_of(answer)
+            if m.door is reading:
+                if went_well(answer) and said_in(j, "plaintext") is not "":
+                    m.ask = terms_of(j)
+                    m.door = terms
+                else:
+                    m.ask.wrong = said_wrong(answer)
+                    m.door = shut
+            else if m.door is asked:
+                if went_well(answer):
+                    m.ask = ModAsk{says: "mod.io has sent you a letter with a code. It holds for 15 minutes.", links: [], field: "The code", yes: "Sign in", no: "Not now"}
+                    m.door = code
+                else:
+                    m.ask.wrong = said_wrong(answer)
+                    m.door = terms
+            else if m.door is tried:
+                token = said_in(j, "access_token")
+                # It is put in a line of its own in every request.
+                if went_well(answer) and token is not "" and not contains(token, "\n"):
+                    m.kept.token = token
+                    m.door = shut
+                    m.ask = first_ask()
+                    m.again_ms = 0
+                    keep_it(m)
+                else:
+                    m.ask.wrong = if went_well(answer) then "mod.io gave no key" else said_wrong(answer)
+                    m.door = code
+
+# mod.io's own words, buttons and links, which it asks a game to show before anybody signs in.
+define terms_of(j: Json) -> ModAsk:
+    links = json_in(j, "links")
+    buttons = json_in(j, "buttons")
+    edit shown: list of ModLink = []
+    loop name in json_names(links):
+        link = json_in(links, name)
+        if said_in(link, "url") is not "": shown = append(shown, ModLink{title: said_in(link, "text"), to: said_in(link, "url")})
+    ModAsk{says: said_in(j, "plaintext"), links: shown, field: "Your e-mail address", yes: json_words(json_in(json_in(buttons, "agree"), "text"), "I agree"), no: json_words(json_in(json_in(buttons, "disagree"), "text"), "No, thanks")}
+
+# --- What the player subscribes to ---
+
+define news_there() -> list of ModNews:
+    edit m = its_modio()
+    if not in_page() and m.key is not "":
+        hear_door(edit m)
+        hear_list(edit m)
+        hear_files(edit m)
+        hear_share(edit m)
+    news = m.news
+    m.news = []
+    keep_modio(m)
+    news
+
+define ask_list(edit m: Modio): m.lister = ask_out("{m.at}/me/subscribed?game_id={m.game}&_limit=100&_offset={length(m.listed)}", [signed(m)])
+
+define hear_list(edit m: Modio):
+    if m.kept.token is "": return
+    now_ms = to_whole(monotonic_ms())
+    if m.lister.is_done and now_ms >= m.again_ms and length(m.wants) is 0:
+        m.again_ms = now_ms + (if now_ms < m.eager_ms then eager_between_ms else between_ms)
+        m.listed = []
+        ask_list(edit m)
+    choose answer_from(edit m.lister):
+        none then return
+        some(answer) then:
+            j = read_of(answer)
+            if answer.status is 401:
+                signed_out(edit m)
+                return
+            # Without the net the game goes on with what lies here.
+            if not went_well(answer) or json_kind_is_no_list(j):
+                m.again_ms = now_ms + 2 * between_ms
+                return
+            page = json_items(json_in(j, "data"))
+            m.listed = m.listed + (loop it in page: collect want_of(it))
+            if length(page) > 0 and length(m.listed) < min(most_mods, whole_in(j, "result_total")): ask_list(edit m)
+            else: take_list(edit m)
+
+define json_kind_is_no_list(j: Json) -> truth: length(json_names(j)) is 0 or not has(json_names(j), "data")
+
+# The key does not hold any more. What has come stays, and the player has to sign in to get what is new.
+define signed_out(edit m: Modio):
+    m.kept.token = ""
+    m.ask = first_ask()
+    m.door = shut
+    keep_it(m)
+
+# `url` is "" for one that cannot be had: one that mod.io has not looked through for harm, or has found some in.
+define want_of(it: Json) -> ModioWant:
+    file = json_in(it, "modfile")
+    is_clean = whole_in(file, "virus_status") is 1 and whole_in(file, "virus_positive") is 0
+    fits = whole_in(file, "filesize") <= largest_pack
+    ModioWant{item: whole_in(it, "id"), file: whole_in(file, "id"), url: if is_clean and fits then said_in(json_in(file, "download"), "binary_url") else "", page: said_in(it, "profile_url")}
+
+define take_list(edit m: Modio):
+    here = m.listed
+    gone = loop l in m.kept.laid where not any(here, (w: ModioWant) -> truth: w.item is l.item): collect l
+    loop l in gone: _ = remove_tree(l.folder)
+    if length(gone) > 0:
+        m.kept.laid = loop l in m.kept.laid where any(here, (w: ModioWant) -> truth: w.item is l.item): collect l
+        keep_it(m)
+        m.news = append(m.news, came)
+    m.wants = loop w in here where w.item > 0 and w.url is not "" and not has(m.failed, w.file) and not any(m.kept.laid, (l: ModioLaid) -> truth: l.item is w.item and l.file is w.file): collect w
+
+# One at a time: fetched, then opened on another core.
+define hear_files(edit m: Modio):
+    if length(m.wants) is 0: return
+    w = m.wants[0]
+    folder = "{saves_folder()}/modio/{m.game} {w.item} {w.file}"
+    choose m.opening:
+        some(job) then:
+            choose brought(job):
+                none then return
+                some(why) then:
+                    m.opening = none
+                    m.wants = part(m.wants, 1, length(m.wants))
+                    if why is not "":
+                        log_warn("mod.io: {w.page} was not taken in: {why}")
+                        m.failed = append(m.failed, w.file)
+                        return
+                    loop l in m.kept.laid where l.item is w.item: _ = remove_tree(l.folder)
+                    m.kept.laid = append((loop l in m.kept.laid where l.item is not w.item: collect l), ModioLaid{item: w.item, file: w.file, folder: folder, page: w.page})
+                    keep_it(m)
+                    m.news = append(m.news, came)
+        none then:
+            if m.fetcher.is_done: m.fetcher = ask_out(w.url, [], largest_pack)
+            choose answer_from(edit m.fetcher):
+                none then return
+                some(answer) then:
+                    if went_well(answer): m.opening = some(aside((it: ModioPack) -> text: unpack_mod(it.bytes, it.folder), ModioPack{bytes: answer.words, folder: folder}))
+                    # The address holds for a while only: the next list has a new one.
+                    else: m.wants = part(m.wants, 1, length(m.wants))
+
+type ModioPack: bytes: text, folder: text
+
+# --- To share ---
+
+define share_there(it: ModShare) -> text:
+    edit m = its_modio()
+    if m.stage is not idle: return "something is being shared already"
+    name = unwrap_or(it.facts.title, "")
+    if name is "": return "it needs a name"
+    if length(name) > 50: return "the name is longer than 50 letters"
+    if it.item is 0:
+        wide, high = size_of(if it.picture is "" then "" else file_read(it.picture))
+        if wide < 512 or high < 288: return "mod.io needs a picture of at least 512 x 288"
+    m.sharing = it
+    m.item = it.item
+    m.says = ""
+    m.stage = packing
+    m.packed = some(aside(packed_folder, it.folder))
+    keep_modio(m)
+    ""
+
+define packed_folder(folder: text) -> text: zip_of(loop path in files_in(folder): collect ShipFile{path: path, body: file_read("{folder}/{path}"), runs: false})
+
+# How wide and high a .png is, and 0 for what is none.
+define size_of(png: text) -> (number, number):
+    if bytes_count(png) < 24 or part(png, 1, 4) is not "PNG": return (0, 0)
+    (high_number(png, 16), high_number(png, 20))
+
+define high_number(t: text, at: number) -> number:
+    edit out = 0
+    loop i in 0 until 4: out = out * 256 + byte_at(t, at + i)
+    out
+
+# The first line in at most so many letters: more is refused there.
+define in_short(words: text, most: number) -> text: if length(words) <= most then words else "{part(words, 0, most - 3)}..."
+
+define hear_share(edit m: Modio):
+    if m.stage is packing:
+        choose m.packed:
+            none then return
+            some(job) then:
+                choose brought(job):
+                    none then return
+                    some(bytes) then
+                        m.pack = bytes
+        m.packed = none
+        if bytes_count(m.pack) > largest_pack:
+            share_failed(edit m, "it is larger than {largest_pack // 1000000} MB")
+            return
+        m.upper = said_of(m)
+        m.stage = saying
+        return
+    if m.stage is idle: return
+    choose answer_from(edit m.upper):
+        none then return
+        some(answer) then:
+            if not went_well(answer):
+                if answer.status is 401: signed_out(edit m)
+                # What somebody has taken away there is new the next time.
+                if answer.status is 404: m.item = 0
+                share_failed(edit m, said_wrong(answer))
+                return
+            if m.stage is saying:
+                j = read_of(answer)
+                if m.item is 0: m.item = whole_in(j, "id")
+                if m.item is 0:
+                    share_failed(edit m, "mod.io gave it no number")
+                    return
+                if whole_in(j, "status") is 0: m.says = "Nobody else sees it until mod.io has let it in"
+                version = unwrap_or(m.sharing.facts.version, "")
+                edit fields = [FormField{name: "filedata", value: m.pack, file: "mod.zip", kind: "application/zip"}, FormField{name: "active", value: "true"}]
+                if version is not "": fields = append(fields, FormField{name: "version", value: version})
+                if m.sharing.note is not "": fields = append(fields, FormField{name: "changelog", value: m.sharing.note})
+                m.upper = send_form("{m.at}/games/{m.game}/mods/{m.item}/files", fields, [signed(m)])
+                m.pack = ""
+                m.stage = sending
+            else:
+                m.stage = idle
+                m.news = append(m.news, shared(m.item, m.says))
+
+# A new one with its picture, or what is said of one that is there: only what the player has written.
+define said_of(m: Modio) -> Sending:
+    facts = m.sharing.facts
+    name = unwrap_or(facts.title, "")
+    about = unwrap_or(facts.about, "")
+    if m.item is not 0: return form_out(m, "games/{m.game}/mods/{m.item}", [("name", name)] + (if about is "" then [] else [("summary", in_short(about, 250))]), "PUT")
+    fields = [FormField{name: "name", value: name}, FormField{name: "summary", value: in_short(if about is "" then name else about, 250)}, FormField{name: "logo", value: file_read(m.sharing.picture), file: "logo.png", kind: "image/png"}]
+    send_form("{m.at}/games/{m.game}/mods", fields + (loop tag in m.sharing.tags: collect FormField{name: "tags[]", value: tag}), [signed(m)])
+
+# It keeps its number, so that the next try does not make another one.
+define share_failed(edit m: Modio, why: text):
+    m.stage = idle
+    m.pack = ""
+    m.news = append(m.news, not_shared(m.item, why))
+
+define part_there() -> f32:
+    m = its_modio()
+    if m.stage is packing then 0.1 else if m.stage is saying then 0.3 else if m.stage is sending then 0.6 else 0
+
+# Whoever opens a page is likely to subscribe to something there, so it is asked for more often for a while.
+define seen_there(item: number) -> truth:
+    edit m = its_modio()
+    now_ms = to_whole(monotonic_ms())
+    m.eager_ms = now_ms + eager_for_ms
+    m.again_ms = min(m.again_ms, now_ms + eager_between_ms)
+    keep_modio(m)
+    edit page = if item is 0 then m.page else ""
+    loop l in m.kept.laid: if l.item is item and item is not 0: page = l.page
+    open_mod_page(if page is "" then m.page else page)
+
+# --- Tests ---
+
+define test_what_is_asked_first():
+    m = begun(7, "", "", "")
+    require why_not(m) is not "" and m.news is [came] and m.ask.field is ""
+
+define test_a_form_is_written_right():
+    require escaped("a b&c=å@x.se") is "a%20b%26c%3D%C3%A5%40x.se"
+    require in_short("abcdefgh", 6) is "abc..." and in_short("abc", 6) is "abc"
+
+define tree(words: text) -> Json: read_of(SentAnswer{status: 200, words: words})
+
+define test_what_is_wrong_is_told():
+    words = "\{\"error\":\{\"code\":422,\"message\":\"Validation Failed.\",\"errors\":\{\"summary\":\"It is too long.\"}}}"
+    require said_wrong(SentAnswer{status: 422, words: words}) is "Validation Failed. It is too long."
+    require said_wrong(SentAnswer{status: 502, words: "<html>"}) is "mod.io answers 502"
+
+define file_said(virus: number, harm: number, size: number) -> ModioWant:
+    want_of(tree("\{\"id\":5,\"profile_url\":\"p\",\"modfile\":\{\"id\":9,\"filesize\":{size},\"virus_status\":{virus},\"virus_positive\":{harm},\"download\":\{\"binary_url\":\"u\"}}}"))
+
+define test_only_what_has_been_looked_through():
+    require file_said(1, 0, 10) is ModioWant{item: 5, file: 9, url: "u", page: "p"}
+    require file_said(1, 1, 10).url is "" and file_said(0, 0, 10).url is "" and file_said(3, 0, 10).url is "" and file_said(1, 0, 999999999).url is ""
+
+define test_the_size_of_a_picture():
+    require size_of("no picture") is (0, 0) and size_of("") is (0, 0)
