@@ -23,9 +23,13 @@ type State: going, won
 singleton Round: state: State = State.won
 event Again
 event Louder: value: f32 = 0
+event Turned: on: truth = false
+event Picked: pick: number = 0
+event Wrote: written: text = ""
 event Bought: what: text, many: number = 1
 
 public define many_said(n: number) -> text: "{n} coins"
+public define more_of(purse: Purse) -> list of Part<Event>: [words("{purse.coins}")]
 define half_of(n: number) -> number: n / 2
 most = 10
 
@@ -41,6 +45,9 @@ define main():
     g.view.wide = 500
     enable(edit g, "all", false)
     seen(g)
+    edit u = new_ui()
+    window = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    print_line("{length(run_ui_every(g))} kinds, {length(ask(edit u, window, screen(run_ui_every(g))))} pressed")
 P
 cat > ui/purse.ui <<'P'
 # Nothing is seen of it before the first one.
@@ -68,6 +75,7 @@ panel all:
             sends = Again{}
             tone = good
             tip = "From the start"
+            also_sends = Again
         buys two:
             says = "Two"
             sends = Bought{what: "two", many: 2}
@@ -92,12 +100,30 @@ P
 # What is seen of a feature that is not used is not there either, whatever it speaks of.
 printf 'singleton Cold: at: number = 0\n' > cold.or
 printf 'title cold:\n    says = cold.at\n' > ui/cold.ui
+# Each kind with each thing it can have, and what every part can have: all of it has to be known to `ui` as well.
+python - "$ROOT/orbs/orion_systems/lib.or" > ui/every.ui <<'P'
+import re, sys
+source = open(sys.argv[1], encoding='utf-8').read()
+said = {'says': '"a"', 'written': '"a"', 'tip': '"a"', 'badge': '"1"', 'shows': '"a"', 'hint': '"a"', 'picture': '"=star"', 'key': '"k"', 'pad': '"west"',
+    'on': 'true', 'main': 'true', 'open': 'true', 'resizes': 'true', 'small': 'true', 'centred': 'true', 'bold': 'true', 'grow': 'true', 'off': 'false', 'arrives': 'true', 'hidden': 'false',
+    'options': '["a", "b"]', 'back': 'Again', 'also_sends': 'Again', 'from': 'more_of(purse)', 'at': 'top', 'align': 'right', 'tone': 'good', 'colour': 'vec4(1, 0, 0, 1)', 'each': 'n in 0 until 1', 'high': '2'}
+tells = {'value': 'Louder', 'on': 'Turned', 'pick': 'Picked', 'written': 'Wrote', '': 'Again'}
+common = re.search(r'^ui_common = "(.*)"', source, re.M)[1].split()
+have = source[source.index('define ui_can_have'):source.index('\nui_edges')]
+some = {name: re.findall(r'"(\w+)"', fields) for names, fields in re.findall(r'has\(\[(.*?)\], kind.name\) then \[(.*?)\]', have) for name in re.findall(r'"(\w+)"', names)}
+for i, (name, takes, rest) in enumerate(re.findall(r'\b(?:kind|holder)\("(\w+)", "([^"]*)"(?:, "(\w*)")?\)', source)):
+    fields = takes.replace('!', '').split()
+    print(f'{name} every{i}:')
+    of_all = [f for f in common if f != 'tip' or rest != 'written'] + some.get(name, [])
+    for field in fields + [f for f in of_all if f not in fields]:
+        print(f'    {field} = {tells[rest] if field == "sends" else said.get(field, "1")}')
+P
 "$ORION" shown.or shown.ll "--lib=$ROOT/orbs" "$ROOT/orbs" > log.txt 2>&1 || { cat log.txt; exit 1; }
 "$ROOT/dist/orbit.exe" run shown.or 2>&1 | tr -d '\r' | grep -v '^  ' > said.txt
 cat > want.txt <<'P'
 0 coins, # 3 lie there
 slider Sound: 50 %
-button Again. From the start
+button Again. From the start. Also it_again(Again{nothing: false})
 button Two
 worth 3
 worth 6
@@ -105,6 +131,7 @@ Won
 slot 0
 slot 1
 4
+38 kinds, 0 pressed
 P
 diff want.txt said.txt || wrong "the parts are not those that are said"
 
@@ -124,6 +151,8 @@ bad 4 'a `slider` tells `value`, and `Again` has no place for it; write `event A
 bad 3 'this stands further in than what it belongs to' <<< $'title bag:\n    says = "a"\n        at = top'
 bad 4 'say `at` before the parts that are in this one' <<< $'panel bag:\n    title:\n        says = "a"\n    at = top'
 bad 2 '`at` is one of top_left, top,' <<< $'title bag:\n    at = middle\n    says = "a"'
+bad 4 'only what stands outermost in the file has a place' <<< $'panel bag:\n    title:\n        says = "a"\n        at = top'
+bad 3 'a `title` has no `key`' <<< $'title bag:\n    says = "a"\n    key = "k"'
 bad 3 '`says` is said twice' <<< $'title bag:\n    says = "a"\n    says = "b"'
 bad 2 '`says =` says nothing' <<< $'title bag:\n    says ='
 bad 1 'write a part as `panel purse:`' <<< $'title'
