@@ -38,6 +38,7 @@ parts it becomes. A part whose kind has no rule is finished and is seen.
 
 Two lines of the same kind need not look the same. Each `Line` carries what somebody has chosen for it, and a rule asks:
 
+- **`bare(line)`** is only walls and roof: its rules leave windows, doors and chimneys to `fit`. A rule asks `is_bare(line)`.
 - **`styled(line, "roof", "slate")`** gives a part of it a look of its own, and `look_of(line, "roof", "red")` reads it.
   `in_style_of(line, other)` copies all of them from another line.
 - **`shaped(line, "roof", 1.2)`** says how much there is of something, and `shape_of(line, "roof", 0.6)` reads it. A `Handle`
@@ -55,7 +56,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 | | |
 |---|---|
 | lines | `drawn` `tidy_draw` `pull` `carry` `carried` `copied` `line_near` |
-| one line's own | `styled` `look_of` `shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
+| one line's own | `styled` `look_of` `bare` `is_bare` `shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
 | build | `build` `rebuild` `rebuild_held` `rebuild_some` `rebuild_near` `pieces` `swung` `form_mesh` `why` |
 | build on another core | `to_rebuild` `built_of` `with_built` |
 | rules | `with_rule` `grow` |

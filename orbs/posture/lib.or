@@ -23,8 +23,9 @@ public type Posture: touches: list of PostureTouch = [], mixes: list of MoveMix 
 # One thing put right. `move` is one of `move_names`, or "every". `part` is one of `parts_of_body`.
 #   by      how far it is moved, for somebody 1.75 metres tall: x to its left, y up and z ahead
 #   turned  how it is turned, about the axes of the part itself, in parts of a whole turn
+#   bent    how closed the fingers of a hand are: 0 for straight, 0.5 for over an edge and 1 for a fist
 #   when    where in the move, 0 to 1, and a little before and after. Without it, all through the move
-public type PostureTouch: move: text, part: text, by: maybe Vec3 = none, turned: maybe Vec3 = none, when: maybe f32 = none
+public type PostureTouch: move: text, part: text, by: maybe Vec3 = none, turned: maybe Vec3 = none, bent: maybe f32 = none, when: maybe f32 = none
 
 # In `move` there is as `much` of the move `with`, 0 to 1. With `arms` only the arms have it.
 public type MoveMix: move: text, with: text, much: f32 = 0.5, arms: truth = false
@@ -40,7 +41,7 @@ public not_worn = PostureWorn{now: MoveMoment{move: "stand", share: 0}, was: Mov
 
 public parts_of_body = ["left hand", "right hand", "left foot", "right foot", "left elbow", "right elbow", "left knee", "right knee", "head", "chest", "hips"]
 
-public move_names = ["stand", "crouch", "walk", "run", "sprint", "sneak", "jump", "land", "climb", "climb over", "swim", "float", "carry"]
+public move_names = ["stand", "crouch", "walk", "run", "sprint", "sneak", "jump", "land", "climb", "climb over", "slide", "swim", "float", "carry"]
 
 # In these the hands have hold of something, and stay there when the body is moved.
 hands_hold = ["climb", "climb over", "carry"]
@@ -74,7 +75,7 @@ define is_same_touch(t: PostureTouch, move: text, part: text, when: maybe f32) -
 public define with_touch(how: Posture, new: PostureTouch) -> Posture:
     example length(with_touch(no_posture, PostureTouch{move: "walk", part: "head", by: some(vec3(0, 1, 0))}).touches) is 1
     rest = loop t in how.touches where not is_same_touch(t, new.move, new.part, new.when): collect t
-    Posture{..how, touches: if is_nothing(new.by) and is_nothing(new.turned) then rest else append(rest, new)}
+    Posture{..how, touches: if is_nothing(new.by) and is_nothing(new.turned) and new.bent is none then rest else append(rest, new)}
 
 define is_nothing(v: maybe Vec3) -> truth: magnitude(or_none(v)) < 0.0005
 define or_none(v: maybe Vec3) -> Vec3:
@@ -105,18 +106,36 @@ define much_at(t: PostureTouch, m: MoveMoment) -> f32:
 
 # --- On a pose ---
 
-type Moved: by: Vec3, turned: Vec3
+# `bends` is how much `bent` counts for beside how the fingers were.
+type Moved: by: Vec3, turned: Vec3, bent: f32, bends: f32
 
 define moved_at(how: Posture, w: PostureWorn, part: text) -> Moved:
     edit by = vec3(0, 0, 0)
     edit turned = vec3(0, 0, 0)
+    edit bent: f32 = 0
+    edit bends: f32 = 0
     new = soft_step(w.since / fades_for)
     loop t in how.touches where t.part is part:
         much = much_at(t, w.now) * new + (if new < 1 then much_at(t, w.was) * (1 - new) else 0)
         if much > 0:
             by = add(by, scale(or_none(t.by), much))
             turned = add(turned, scale(or_none(t.turned), much))
-    Moved{by: by, turned: turned}
+            choose t.bent:
+                some(it) then:
+                    bent += clamp(it, 0, 1) * much
+                    bends += much
+                none then _ = 0
+    Moved{by: by, turned: turned, bent: if bends > 0 then bent / bends else 0, bends: min(1, bends)}
+
+# The two joints of the fingers: first the knuckles go over the edge, then all of it closes.
+define fingers_so(l: Limb, hand: Moved) -> Limb:
+    if hand.bends <= 0: return l
+    over = min(1, hand.bent * 2)
+    shut = max(0, hand.bent * 2 - 1)
+    Limb{..l, knuckles: mix_of_two(l.knuckles, over * 1.05 + shut * 0.35, hand.bends), fingers: mix_of_two(l.fingers, over * 0.15 + shut * 1.35, hand.bends)}
+
+define mix_of_two(a: f32, b: f32, share: f32) -> f32: a + (b - a) * share
+
 
 define soft_step(x: f32) -> f32:
     t = clamp(x, 0, 1)
@@ -176,17 +195,18 @@ public define held_so(p: Pose, f: Figure, how: Posture, w: PostureWorn) -> Pose:
         leg_left: legs(k.leg_left, j.knee_left, j.ankle_left, mixed.leg_left, moved_at(how, w, "left foot"), moved_at(how, w, "left knee")),
         leg_right: legs(k.leg_right, j.knee_right, j.ankle_right, mixed.leg_right, moved_at(how, w, "right foot"), moved_at(how, w, "right knee"))}
 
-define limb_with(q: Quat, l: Limb) -> Limb: Limb{upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
+define limb_with(q: Quat, l: Limb) -> Limb: Limb{..l, upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
 
 # A limb whose end is moved, and its elbow or knee pulled another way. `anew` is for one whose root has gone somewhere else.
 define limb_so(root: Vec3, middle: Vec3, end: Vec3, was: Limb, tip: Moved, bend: Moved, upper: f32, lower: f32, is_leg: truth, anew: truth, world: function(Vec3) -> Vec3) -> Limb:
     turned = quat_times(was.tip, turn_told(tip.turned))
-    if not anew and magnitude(tip.by) + magnitude(bend.by) < 0.00001: return Limb{..was, tip: turned}
+    if not anew and magnitude(tip.by) + magnitude(bend.by) < 0.00001: return fingers_so(Limb{..was, tip: turned}, tip)
     to = add(end, world(tip.by))
     # Which way it bends now, and for a straight one the way it would.
     bends = sub(middle, mix(root, end, 0.5))
     lies = turn(was.upper, vec3(0, 0, if is_leg then 1 else -1))
-    limb_to(root, to, add(add(bends, scale(lies, 0.02)), world(bend.by)), upper, lower, turned, knee: is_leg)
+    goes = limb_to(root, to, add(add(bends, scale(lies, 0.02)), world(bend.by)), upper, lower, turned, knee: is_leg)
+    fingers_so(Limb{..goes, knuckles: was.knuckles, fingers: was.fingers}, tip)
 
 define with_mixes(p: Pose, f: Figure, how: Posture, w: PostureWorn) -> Pose:
     edit out = p
@@ -365,3 +385,16 @@ define test_arms_of_another_move_are_mixed_in():
 define test_the_turn_is_told_and_read_back():
     v = vec3(0.1, -0.2, 0.15)
     require distance(turn_as_told(turn_told(v)), v) < 0.0001
+
+define test_fingers_close_and_are_kept():
+    p = rest_pose(vec3(0, 1, 0))
+    f = figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1))
+    climbs = PostureWorn{..not_worn, now: MoveMoment{move: "climb", share: 0.4}}
+    held = Pose{..p, arm_left: Limb{..p.arm_left, knuckles: 0.8, fingers: 0.2}}
+    # A hand that is moved holds on as it did, also when the back is turned.
+    moved = held_so(held, f, Posture{..no_posture, touches: [PostureTouch{move: "climb", part: "left hand", by: some(vec3(0, 0.1, 0))}, PostureTouch{move: "climb", part: "chest", turned: some(vec3(0, 0.1, 0))}]}, climbs)
+    require moved.arm_left.knuckles is held.arm_left.knuckles and moved.arm_left.fingers is held.arm_left.fingers
+    over = held_so(held, f, Posture{..no_posture, touches: [PostureTouch{move: "climb", part: "left hand", bent: some(0.5)}]}, climbs)
+    require abs(over.arm_left.knuckles - 1.05) < 0.001 and abs(over.arm_left.fingers - 0.15) < 0.001 and over.arm_right.knuckles is 0
+    fist = held_so(held, f, Posture{..no_posture, touches: [PostureTouch{move: "climb", part: "left hand", bent: some(1)}]}, climbs)
+    require fist.arm_left.fingers > 1.4
