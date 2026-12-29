@@ -37,6 +37,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   has its own there with `offers` and `takes`, which take the place of `wakes`.
 - **The editor in a game with a way of its own** - a game that builds with its own hand can be changed in the engine's editor too: `told` in `start_game` says its
   things as a scene, and what is done by hand is one change to undo. Its own pens lie in the ring that Space opens (`to_game` in `Tool`).
+- **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
+  a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
+  found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
@@ -142,8 +145,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
   and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
   text to copy. The new orb `controls` has tables that sort, trees, pages, dialogs and notes. `tests/page/parts.or` shows it all.
-- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
-  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+- **The menu lies over the game** - every game on `engine` starts where one was, and behind its menu the picture goes soft and
+  dark with a few faint stars, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
   while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
 - **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
   there; `town_samples` in kit `town` has them for walls, houses, roads and fences.
