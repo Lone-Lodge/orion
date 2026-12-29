@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Moss on one house no longer costs on every hill** - what is left on things with `Render.marks` is looked for only where
   some lies (`Copies.balls`, `are_marked`), snow, ice, puddles, leaves and ash only where the ground has any, and water far
   away only as it looks from there. By one card's own count the ground without them is a quarter of the work.
+- **Things are pulled in steps** - a magnet in the editor's header, or Ctrl while one pulls, moves, turns and sizes by even
+  steps, and puts what stands on something close to the side of what it comes near.
 - **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
   at one of its edges, to split it; where it would go is shown while it is held, and the desk is kept to the next run.
 - **The launcher has a look of its own** - it wears what the editor wears: a menu at the side, each project with its picture, what
@@ -721,6 +723,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   sounds in a thousand ways each, and nothing may stop the program or go on for ever.
 
 ### Changed
+- **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
+  instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
+  where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
   and the type `order_of` is gone. `max_by` and `min_by` of an empty list stop the program, as `max_of` does.
 - **`sound_dial`** - a value turned in a sound was called `dial`, which is now what is turned in a program.
