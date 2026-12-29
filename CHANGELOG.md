@@ -1018,6 +1018,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   of metres a second. `physics` now lets go of what a joint was held with as far as the joint is unsure. Beams sag no more than before, at the same speed.
 - **A save that is hurt costs one save, not the game** - the one before the last is kept beside it, `load_game` opens that when the last cannot be read,
   and `opened_older` says so. `save_soon` leaves the wait for the disk to another thread: 0 ms in place of 61 on a slow disk.
+- **Quit stands in the menu** - last on its front page in every game, but not in a page. The game is saved first.
+- **Saving by itself does not hold up the picture** - `engine` saves with `save_soon`, also when the window is closed or somebody goes to another program.
+  When it cannot be saved the menu says so.
+- **A slow computer shows more pictures** - a game whose steps take longer than the time they cover takes fewer of them for each picture: 17 pictures
+  a second in place of 7 with steps of 25 ms, and the game goes as fast as before.
+- **What goes its way is even after hours** - lifts and platforms lost whole seconds in a long game, and went in jerks. The clock in `Things` is a `number`.
+- **A thing beyond all bounds does not stop a game** - a slip in a scene, as `1e24` for a place, did.
+- **Large scene files are read almost twice as fast** - ten thousand things in 150 ms in place of 270, and `config_lines` in 80 in place of 1,800.
 - **A photo does not end the game** - in a browser that hides what is painted the picture comes out empty, and the game goes on.
 - **A window that is closed gives the program one picture more** - it hears `close` while it still runs, and can save.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
