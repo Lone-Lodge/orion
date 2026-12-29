@@ -272,7 +272,8 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     case WM_DPICHANGED: {
         RECT *to = (RECT *)l;
         scale = LOWORD(wp) / 96.0;
-        SetWindowPos(w, NULL, to->left, to->top, to->right - to->left, to->bottom - to->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        /* One that fills its screen has the size of that already. */
+        if (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) SetWindowPos(w, NULL, to->left, to->top, to->right - to->left, to->bottom - to->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
@@ -387,24 +388,104 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     return 1;
 }
 
+/* ---- Which screen, and how large on it ---- */
+
+typedef struct { RECT whole, free; } one_screen;
+static one_screen screens[16];
+static int screen_count;
+
+static BOOL CALLBACK screen_seen(HMONITOR which, HDC nothing, LPRECT part, LPARAM first) {
+    (void)nothing, (void)part;
+    MONITORINFO on = {.cbSize = sizeof on};
+    if (screen_count == 16 || !GetMonitorInfoW(which, &on) || ((on.dwFlags & MONITORINFOF_PRIMARY) != 0) != (first != 0)) return TRUE;
+    screens[screen_count++] = (one_screen){on.rcMonitor, on.rcWork};
+    return TRUE;
+}
+
+/* The one with the taskbar comes first, and the others as Windows has them. They are looked for again at most once a
+ * second, since a menu asks for every picture. */
+i64 wnd_screens(void) {
+    static ULONGLONG looked;
+    ULONGLONG now = GetTickCount64();
+    if (!window) return 0;
+    if (screen_count && now - looked < 1000) return screen_count;
+    looked = now;
+    screen_count = 0;
+    EnumDisplayMonitors(NULL, NULL, screen_seen, 1);
+    EnumDisplayMonitors(NULL, NULL, screen_seen, 0);
+    return screen_count;
+}
+i64 wnd_screen_width(i64 i) { return i >= 0 && i < wnd_screens() ? screens[i].whole.right - screens[i].whole.left : 0; }
+i64 wnd_screen_height(i64 i) { return i >= 0 && i < wnd_screens() ? screens[i].whole.bottom - screens[i].whole.top : 0; }
+
+/* The one the window stands on. */
+i64 wnd_screen(void) {
+    MONITORINFO on = {.cbSize = sizeof on};
+    if (!window || !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &on)) return 0;
+    for (int i = 0; i < wnd_screens(); i++)
+        if (EqualRect(&screens[i].whole, &on.rcMonitor)) return i;
+    return 0;
+}
+
+static int fills_now(void) { return window && !(GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION); }
+
+/* In the middle of what the taskbar leaves of a screen, and never so far up that its title cannot be reached. */
+static void stand_on(const one_screen *on, int wide, int high) {
+    int x = on->free.left + (on->free.right - on->free.left - wide) / 2, y = on->free.top + (on->free.bottom - on->free.top - high) / 2;
+    if (y < on->free.top) y = on->free.top;
+    SetWindowPos(window, NULL, x, y, wide, high, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+i64 wnd_to_screen(i64 i) {
+    if (!window || i < 0 || i >= wnd_screens() || i == wnd_screen()) return 0;
+    if (fills_now()) {
+        RECT r = screens[i].whole;
+        SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER);
+        return 0;
+    }
+    int is_large = IsZoomed(window);
+    if (is_large) ShowWindow(window, SW_RESTORE);
+    RECT r;
+    GetWindowRect(window, &r);
+    stand_on(&screens[i], r.right - r.left, r.bottom - r.top);
+    if (is_large) ShowWindow(window, SW_MAXIMIZE);
+    return 0;
+}
+
+/* The inside gets this size, in pixels. One that fills the screen stays as it is. */
+i64 wnd_size(i64 wide, i64 high) {
+    if (!window || wide < 1 || high < 1 || fills_now() || (wide == width && high == height)) return 0;
+    if (IsZoomed(window)) ShowWindow(window, SW_RESTORE);
+    RECT outside, inside;
+    GetWindowRect(window, &outside);
+    GetClientRect(window, &inside);
+    stand_on(&screens[wnd_screen()], (int)wide + (outside.right - outside.left) - inside.right, (int)high + (outside.bottom - outside.top) - inside.bottom);
+    return 0;
+}
+
 /* The frame is taken away and the window laid over all of the screen it stands on. */
 i64 wnd_fill(i64 on) {
     static WINDOWPLACEMENT before;
+    static i64 stood_on;
     if (!window) return 0;
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
-    int fills = !(style & WS_CAPTION);
+    int fills = fills_now();
     if (fills == (on != 0)) return 0;
     if (on) {
         MONITORINFO screen = {.cbSize = sizeof screen};
         before.length = sizeof before;
         GetWindowPlacement(window, &before);
+        stood_on = wnd_screen();
         GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &screen);
         RECT r = screen.rcMonitor;
         SetWindowLongPtrW(window, GWL_STYLE, style & ~(LONG_PTR)WS_OVERLAPPEDWINDOW);
         SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
     } else {
+        i64 stands_on = wnd_screen();
         SetWindowLongPtrW(window, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
         SetWindowPlacement(window, &before);
+        /* It was moved to another screen meanwhile, and stays there. */
+        if (stands_on != stood_on) wnd_to_screen(stands_on);
         SetWindowPos(window, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
     }
     return 0;

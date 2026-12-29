@@ -420,6 +420,9 @@ long long wire_home(void) { return -1; }
 /* ---- speakers, for orbs/sound ---- */
 int IMPORT(host_speakers_want)(void);
 void IMPORT(host_speakers_play)(const void *samples, int frames);
+/* The browser chooses where it is heard. */
+const char *spk_outputs(void) { return orion_text_empty(); }
+i64 spk_use(const char *name) { (void)name; return 0; }
 i64 spk_wanted(void) { return host_speakers_want(); }
 i64 spk_give(const void *list) { host_speakers_play(list_items(list), (int)(list_length(list) / 2)); return 0; }
 
