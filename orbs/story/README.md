@@ -52,7 +52,7 @@ define main() -> number:
 | `gives("shell", 1)`, `takes_away("shell", 1)` | goods come and go. Goods are there by being given somewhere |
 | `speaks("It creaks.")` | a line to read |
 | `talks` | begins what the one has to say. Without it, a press on somebody who has something to say does so |
-| `is_goal` | the place is reached |
+| `is_goal` | the place is reached, told as `goal_is_met` with the name of the place in `says` |
 | `notes("bell", 1)` | a number of your own is remembered |
 
 `errand` is one thing that somebody wants: what they say when they ask (`asks`), what it is `of` and how many (`count`), what one gets for it (`adds`) and
