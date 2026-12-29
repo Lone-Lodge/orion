@@ -122,6 +122,31 @@ It reads singletons by their names in small letters, `now`, `view` and `all(life
 toggle, a choice or a field says is in it: `event Louder: value: f32 = 0`, and in the same way `on`, `pick` and `written`, and `dragged` for what is dropped somewhere. All the parts,
 and what they can have, are in [`ui`](../orbs/ui/README.md).
 
+**What the one who plays may choose** is said by a system too, `-> list of Setting`. It is in the menu under Settings, is kept on that
+computer, and holds in every game that is begun or opened. This is a whole one, in `comfort.or`, in the game with `use comfort`:
+
+```orion
+use engine
+use widgets
+use world
+
+singleton Comfort: shake: f32 = 1, blood: truth = true
+
+system comfort_settings(it: Comfort) -> list of Setting:
+    [
+        Setting{name: "comfort.shake", says: "Camera shake", group: "Camera/Comfort", held: a_level(it.shake, 0, 1, 0.1),
+            also: "Accessibility", hint: "None at all helps against feeling sick."},
+        Setting{name: "comfort.blood", says: "Blood", group: "Gameplay", held: a_switch(it.blood)}
+    ]
+```
+
+`name` is the field that is changed, so a name that leads nowhere does not build. `group` is the category, and after a `/` a heading
+in it: one that is not there comes by being said. `also` shows the same one in a second place, and `rests: true` one that means nothing just now. Besides `a_level` and `a_switch` there is
+`one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
+steered: a rule that one could cheat with belongs to the game. An orb brings its own in `systems.or`, as `adventure` has them for the mouse and the camera.
+
+What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
+
 **What the game says itself** goes before what `start.or` says. All of it can be left out:
 
 | | |

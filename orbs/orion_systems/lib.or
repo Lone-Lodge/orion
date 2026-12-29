@@ -293,6 +293,7 @@ public define without_systems(given: list of Source, pictures: list of text = []
     files = ui_as_systems(given, pictures, follows)
     known = sys_gathered(files)
     order = sys_order(known, files)
+    loop s in known.systems where s.gives is "Setting": sys_settings_are(known, files, s)
     edit out: list of Source = []
     loop f, from in files:
         edit lines = loop i, line in split(from.src, "\n"): collect sys_line(known, f, i + 1, line)
@@ -300,6 +301,34 @@ public define without_systems(given: list of Source, pictures: list of text = []
         if f is length(files) - 1: lines = lines + sys_game(known, files, order)
         out = append(out, Source{..from, src: join(lines, "\n") + "\n"})
     out
+
+# A setting is called what it changes, `comfort.shake`: a singleton that its system asks for, and something that has.
+define sys_settings_are(known: SysAll, files: list of Source, s: Sys):
+    asked = loop p in s.params where p.kind is "singleton": collect p.type_text
+    lines = split(files[s.file].src, "\n")
+    edit i = s.line
+    loop while i <= length(lines):
+        line = lines[i - 1]
+        if i > s.line and trim(line) is not "" and not starts_with(line, " "): return
+        loop said in part(split(line, "name: \""), 1, 100):
+            words = split(split(said, "\"")[0], ".")
+            if length(words) < 2: continue
+            owner = keep(asked, (one: text) -> truth: lower(one) is words[0])
+            if length(owner) is 0:
+                sys_wrong(files[s.file], i, "the setting `{join(words, ".")}` changes a singleton called `{words[0]}`, and `{s.name}` asks for none such" + (if any(known.singletons, (one: text) -> truth: lower(one) is words[0]) then "; put it between its brackets" else ""))
+                continue
+            has_these = sys_has(files, owner[0])
+            near = sys_nearest(words[1], has_these)
+            if length(has_these) > 0 and not has(has_these, words[1]): sys_wrong(files[s.file], i, "`{owner[0]}` has no `{words[1]}` for the setting to change" + (if near is "" then " (there is {join(has_these, ", ")})" else "; did you mean `{near}`?"))
+        i += 1
+
+# What a singleton has, by name.
+define sys_has(files: list of Source, name: text) -> list of text:
+    loop from in files:
+        loop line in split(from.src, "\n") where starts_with(line, "singleton {name}:"):
+            said = split(part(line, 11 + bytes_count(name), bytes_count(line)), " # ")[0]
+            return loop field in sys_apart(said): collect sys_name_at(trim(field), 0)
+    []
 
 define sys_line(known: SysAll, f: number, at: number, line: text) -> text:
     word = sys_word(line)
@@ -316,7 +345,7 @@ define sys_line(known: SysAll, f: number, at: number, line: text) -> text:
 
 # A `Part` says what happens when it is pressed: one of the events.
 define sys_answer(s: Sys) -> text: if s.gives is "" then "" else " -> list of {sys_given_type(s.gives)}"
-define sys_given_type(gives: text) -> text: if gives is "Part" then "Part<Event>" else gives
+define sys_given_type(gives: text) -> text: if gives is "Part" then "Part<Event>" else if gives is "Setting" then "widgets.Setting" else gives
 
 # What a system is called as a function. Not by its name alone: how a program without `main` begins is written in its own
 # file, and a system named `put` would be meant where that calls `put` of an orb.
@@ -476,7 +505,20 @@ define sys_for_engine(known: SysAll) -> list of text:
         out = out + ["public define every_{lower(kind)}(g: Game) -> list of {sys_given_type(kind)}:", "    edit out: list of {sys_given_type(kind)} = []"]
         loop s in known.systems where s.gives is kind: out = append(out, "    out = out + run_{s.name}(g)")
         out = append(out, "    out")
-    out
+    out + sys_settled(known)
+
+# Gives a setting its value: "comfort.shake" is `shake` of the singleton `Comfort`, and only those that a system with settings asks for.
+define sys_settled(known: SysAll) -> list of text:
+    edit owners: list of text = []
+    loop s in known.systems where s.gives is "Setting" and not starts_with(s.name, "orion_"):
+        loop p in s.params where p.kind is "singleton" and not has(owners, lower(p.type_text)): owners = append(owners, lower(p.type_text))
+    # Only a game that starts by itself has such systems at all.
+    if not any(known.systems, (s: Sys) -> truth: s.gives is "Setting"): return []
+    if length(owners) is 0: return ["public define settled(g: Game, _name: text, _written: text) -> Game: g"]
+    edit out = ["public define settled(before: Game, name: text, written: text) -> Game:", "    edit g = before"]
+    loop one in owners:
+        out = out + ["    if starts_with(name, \"{one}.\"):", "        choose change_at(edit g.{one}, part(name, {length(one) + 1}, length(name)), written):", "            ok(_yes) then return g", "            error(why) then:", "                log_warn(\"the setting `\{name\}`: \{why\}\")", "                return g"]
+    out + ["    log_warn(\"the setting `\{name\}` belongs to no singleton that a system with settings asks for\")", "    g"]
 
 # One system in a step: what it asks for is taken out of the game, and what it sent and spawned is seen to before the next.
 define sys_run(known: SysAll, s: Sys) -> list of text:
