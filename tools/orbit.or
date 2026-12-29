@@ -283,7 +283,7 @@ define default_orbs() -> text:
 # What the program does not reach in the orbs that came with orbit is left out before it
 # is compiled. `check` and `test` go through it all.
 define only_used() -> [text]:
-    if slot_has("orbit:whole") then [] else ["--lib={default_orbs()}"]
+    if slot_get("orbit:whole", 0) is 1 then [] else ["--lib={default_orbs()}"]
 
 # `dir/hello.or` -> `dir/hello`. Keeps the directory, so building a file that
 # is not in the working directory puts the exe beside its source rather than
@@ -1905,7 +1905,7 @@ type Package: is_project: truth, path: text, name: text, title: text, version: t
 define uses_identity(path: text) -> truth:
     # Look for the reserved paths, independent of spacing around embed.
     source = read_file(path)
-    contains(source, "build/orbit.title") or contains(source, "build/orbit.name") or contains(source, "build/orbit.game.config") or begins_by_itself(source)
+    contains(source, "build/orbit.title") or contains(source, "build/orbit.name") or contains(source, "build/orbit.game.config") or begins_by_itself(source) or contains(path, "__tests_all_")
 
 # New templates embed just the two public values and their optional defaults.
 # Keep other projects and standalone programs free of generated inputs.
@@ -3045,14 +3045,19 @@ define __os_orbit_test_keeping(path: text, keep: truth) -> number:
     orb_files = ot_orb_libs()
     loop i in 0 until length(orb_files):
         targets = append(targets, orb_files[i])
-    loop f in ot_own_files(path): targets = append(targets, f)
+    # A program without `main` is one with its files: the tests of them all run in it.
+    is_whole = file_exists(path) and begins_by_itself(read_file(path))
+    own = ot_own_files(path)
+    if not is_whole: targets = targets + own
     edit total = 0
     edit failed = 0
     loop i in 0 until length(targets):
         f = targets[i]
         if file_exists(f):
             src = read_file(f)
-            names = ot_test_names(src)
+            is_all = is_whole and f is path
+            tested = if is_all then join([src] + loop o in own: collect read_file(o), "\n") else src
+            names = ot_test_names(tested)
             if length(names) > 0:
                 total = total + length(names)
                 mkdir_all("build")
@@ -3060,9 +3065,11 @@ define __os_orbit_test_keeping(path: text, keep: truth) -> number:
                 # paths are relative to the file they are written in, so
                 # the copy must sit where the original sits. Deleted
                 # after the run either way.
-                driver = ot_dirname(f) + "__tests_" + ot_target_tag(f) + ".or"
-                write_or_stop(driver, ot_driver(src, names))
+                driver = ot_dirname(f) + (if is_all then "__tests_all_" else "__tests_") + ot_target_tag(f) + ".or"
+                write_or_stop(driver, ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested)))
                 print_line(c_dim(f))
+                # The orbs of a whole game have been tested where they are made.
+                slot_set("orbit:whole", if is_all then 0 else 1)
                 exe = cli_build(driver)
                 if exe is "" or run_command(exe, []) is not 0:
                     failed = failed + 1
@@ -3174,7 +3181,14 @@ define ot_call(lines: [text], name: text) -> text:
             return (if contains(line, "-> truth") then "require " else "_ = ") + name + "()"
     name + "()"
 
-define ot_driver(src: text, names: [text]) -> text:
+# The program with a `use` for those of its files that it does not name itself.
+define ot_with_files(src: text, own: [text]) -> text:
+    named = loop line in nb_lines(src) where starts_with(line, "use "): collect split(line, " ")[1]
+    join([src] + loop f in own where not list_contains(named, ot_file_stem(f)): collect "use {ot_file_stem(f)}", "\n")
+
+define ot_file_stem(f: text) -> text: replace(replace(f, ot_dirname(f), ""), ".or", "")
+
+define ot_driver(src: text, names: [text], tested: [text]) -> text:
     lines = nb_lines(src)
     edit out = ""
     loop i in 0 until length(lines):
@@ -3191,7 +3205,7 @@ define ot_driver(src: text, names: [text]) -> text:
         # so a failed `require` aborts mid-line and the line itself
         # says which test died: `test_x ... orion: requirement failed`.
         out = out + "    print(\"" + nm + " ... \")\n"
-        out = out + "    " + ot_call(lines, nm) + "\n"
+        out = out + "    " + ot_call(tested, nm) + "\n"
         out = out + "    print_line(\"ok\")\n"
     out + "    print_line(\"{length(names)} test(s) passed\")\n"
 
