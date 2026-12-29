@@ -46,7 +46,12 @@ define frame(it: Game, s: Screen) -> Game:
 
 They go on a `Sheet` with `add_drawing`, or `add_moves` for several that follow one another, and all are one
 picture on the card. `round` in a `Drawing` makes it bulge, so that light falls on it as on a cushion, with
-no other picture to paint. `glow` says which of its pixels glow: the glass of a lamp, not its iron.
+no other picture to paint. `glow` says which of its pixels glow: the glass of a lamp, not its iron. `drawing_leaning(image, lean)`
+takes a second picture made with the first, in Blender for instance, that says how each pixel leans and glows.
+
+**A picture with many in it** goes on as one, and is cut up there: `add_strip(edit s, "all", d, across, down)` for even squares,
+`add_pieces(edit s, "all", d, pieces)` for pieces of any size with their empty edges cut off. Then
+`add_moves_of(edit s, "runs", "all", from, count, 12)` is a move out of it, and with `once: true` it stops at its last picture. `Sprite.since` says when it began.
 
 ## Maps
 
@@ -80,3 +85,11 @@ looks at what it draws, natively and in a page.
 
 A game without `main` that uses `flat` is in the plane: `at` is two numbers, and what has `picture`, `size` and maybe `glow` and `tint` in the
 scene is drawn. `singleton View` is what one sees: `view.at` and `view.high`. A system `-> list of Sprite` draws more. It is in [`start.or`](start.or).
+
+| | |
+|---|---|
+| `send(edit world, PlaySound{sound: chime(), at: some(at), loud: 0.7})` | sounds once, from where it is in the picture. Without `at` it comes from everywhere |
+| `system music(..) -> list of Playing` | what sounds all the time, `playing("music", ..)` |
+| `edit pace: Pace` | `pace.speed = 0.3` is slow motion and 0 stands still; `pace.holds = 0.05` stops the game for a moment, as when a blow lands |
+| `view.shaken = 0.3` | the picture shakes by so many metres, and calms down by itself |
+| `stops()` | places for `orbit run -- still 1280 720 out_` and `orbit run -- flaws`, as in `engine` |
