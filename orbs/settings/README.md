@@ -77,6 +77,8 @@ often as one likes: each begins from what the engine has.
 | put to use | `show_by` `set_screen` `render_by` `set_render` `set_speakers` `set_steering` |
 | is it right | `wrong_in` |
 
+`engine` does this for its games. `own` is what they have changed of what the game and its orbs bring themselves, by name: `{"comfort.shake": "0.5"}`.
+
 ## Good to know
 
 - `ahead`, `back`, `left`, `right` and `fast` are the keys that go; all other names are the

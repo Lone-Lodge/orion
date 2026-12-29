@@ -143,7 +143,7 @@ name of one of them what stands in the ring that opens within, `[]` for none. On
 name there shows its `over` beside the thing, at `desk.aside_at`.
 
 `over: some(shows)` is what a tool shows over the picture while it has the hand, made with `over` of `ui`. `offers: (w) -> ...` is what a tool has in the ring that Space opens, as
-`ToolKind`s, and `takes: (w, name) -> ...` takes what was pressed there in the hand. Two tools that call a kind the same share it.
+`ToolKind`s, and `takes: (w, name) -> ...` takes what was pressed there in the hand. Two tools that call a kind the same share it. With `to_game` it is a pen of the game's own: the game gets all that is done in the picture while it is in the hand.
 
 In a loop of your own, call `edit_turn` once a picture before the steps, and give the game `desk.left`; call `draw_desk` when all
 else is drawn.

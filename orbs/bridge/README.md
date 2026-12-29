@@ -99,7 +99,7 @@ can ask, and web pages that try are hung up on.
 | an AI let in by the program | `ask_for_helper` `helper_answers` `as_one_change` |
 | pictures | `picture_asked` `give_picture` |
 | how it is | `bridge_step` `bridge_why` |
-| no file, as in a page | `has_file` `give_scene` `give_text` `bridge_text` |
+| no file, as in a page | `has_file` `give_scene` `write_scene` `give_text` `bridge_text` |
 
 ## Watch out for
 
