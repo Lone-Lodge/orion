@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A game rests when nothing happens** - `screen: most` in `game.config`, and in the menu, is how many pictures a second there may be. A menu goes at 60, and at 30
+  when it is let be. A window behind the one that is used goes at about 60, and one that is minimised or covered takes 15 turns a second and draws nothing, while time,
+  sound and play over a net go on (`window_at_most`, `window_eases_to`, `window_rests`, `window_is_seen` in `window`, `no_picture` in `gpu`, `nobody_looks` in `play`). `ORION_AWAKE=1` turns it off for measuring.
 - **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
