@@ -367,7 +367,8 @@ define usage():
     eprint("  map <name>                  " + c_dim("what a name is, who uses it and what it uses; an orb: what it offers; other words: a search"))
     eprint("  new <name> [3d | 2d | windowless]  " + c_dim("begin a game: an empty one, one with ground and somebody to steer, or a program without a window"))
     eprint("  test                        " + c_dim("run the project's tests"))
-    eprint("  add <orb>                   " + c_dim("add an orb to Orbit.toml: one of Orion's by its name, or anybody's by its git address, with `@v1.2` for one version"))
+    eprint("  add <orb>                   " + c_dim("add an orb to the program: one of Orion's by its name, or anybody's by its git address, with `@v1.2` for one version"))
+    eprint("  orbs [words]                " + c_dim("the orbs there are, with + on those the program uses"))
     eprint("  remove <orb>                " + c_dim("take it out again"))
     eprint("  get                         " + c_dim("fetch [deps] git packages into orbs_pkg/, pinned by Orbit.lock"))
     eprint("  update [name]               " + c_dim("refetch package(s) at their ref's newest commit, move the lock"))
@@ -475,6 +476,60 @@ define manifest_here() -> text:
     if not file_exists("Orbit.toml"): die("orbit: no Orbit.toml in this directory - run `orbit new` first")
     read_file("Orbit.toml")
 
+# The program of the project here, which says what it is made with in lines of `use`.
+define program_here() -> text:
+    _ = manifest_here()
+    path = main_file()
+    if not file_exists(path): die("orbit: there is no program here, {path}")
+    path
+
+define orb_of_use(line: text) -> text:
+    example orb_of_use("use stars  # the stars") is "stars"
+    example orb_of_use("use render (Eye)") is "render"
+    example orb_of_use("used = 1") is ""
+    if starts_with(line, "use ") then split(split(split(trim(part(line, 4, length(line))), "#")[0], "(")[0], " ")[0] else ""
+
+define used_in(source: text) -> list of text:
+    loop line in split(replace(source, "\r", ""), "\n") where orb_of_use(line) is not "": collect orb_of_use(line)
+
+# `source` with a line of `use` after those it has, or else before the first line that is no comment.
+define with_use(source: text, name: text, says: text) -> text:
+    example with_use("# a\nuse engine\nx = 1\n", "story", "") is "# a\nuse engine\nuse story\nx = 1\n"
+    example with_use("# a\n\ndefine main(): 0\n", "json", "Reads json") is "# a\n\nuse json  # Reads json\n\ndefine main(): 0\n"
+    lines = split(source, "\n")
+    edit last = -1
+    edit first = length(lines)
+    loop i, line in lines:
+        if orb_of_use(line) is not "": last = i
+        if first is length(lines) and trim(line) is not "" and not starts_with(line, "#"): first = i
+    new_line = "use {name}{if says is "" then "" else "  # {says}"}"
+    if last >= 0 then join(part(lines, 0, last + 1) + [new_line] + part(lines, last + 1, length(lines)), "\n")
+    else join(part(lines, 0, first) + [new_line, ""] + part(lines, first, length(lines)), "\n")
+
+define without_use(source: text, name: text) -> text:
+    example without_use("use engine\nuse story  # doors\nx = 1", "story") is "use engine\nx = 1"
+    join(keep(split(source, "\n"), (line: text) -> truth: orb_of_use(line) is not name), "\n")
+
+# What an orb is, in a line of its own: from its Orb.toml or how its lib.or begins, or from its outline when it is not here.
+define orb_says(name: text) -> text:
+    here = orb_below(path_parent(default_orbs()), name)
+    at = if here is "" then orb_below(outlines(), name) else here
+    said = if file_exists(at + "/Orb.toml") then nb_setting(nb_lines(read_file(at + "/Orb.toml")), "description", "") else ""
+    if said is "" then first_sentence(read_file(at + "/lib.or"), name) else said
+
+# Of `# json - reads and writes. More.` what stands after the name, to the first full stop.
+define first_sentence(source: text, name: text) -> text:
+    example first_sentence("# json - reads json\n# and writes it. More.\nuse a", "json") is "Reads json and writes it"
+    example first_sentence("# Water that runs", "water") is "Water that runs"
+    example first_sentence("use a\n# late", "a") is ""
+    edit whole = ""
+    loop line in split(replace(source, "\r", ""), "\n"):
+        if not starts_with(line, "#") or trim(line) is "#": break
+        whole = trim("{whole} {trim(part(line, 1, length(line)))}")
+    first = split(split(replace(whole, "{name} - ", ""), ". ")[0], " (")[0]
+    said = if ends_with(first, ".") then part(first, 0, length(first) - 1) else first
+    "{upper(part(said, 0, 1))}{part(said, 1, length(said))}"
+
 # `physics` is one of Orion's own, `https://github.com/x/weblib` or `...weblib@v1.2` somebody else's.
 define cmd_add():
     said = first_param()
@@ -482,31 +537,56 @@ define cmd_add():
     manifest = manifest_here()
     is_far = contains(said, "/")
     name = if is_far then replace(last_part(spec_split_ref(said)[0]), ".git", "") else said
-    if list_contains(named_in(manifest, "[orbs]") + named_in(manifest, "[deps]"), name):
+    if not is_far and not list_contains(__os_orbit_stdlib_orbs(), name): die("orbit: unknown orb `{name}`")
+    path = program_here()
+    source = read_file(path)
+    if list_contains(used_in(source), name) and (not is_far or list_contains(named_in(manifest, "[deps]"), name)):
         print_line(name + ": already an orb")
         return
     if is_far:
         check_package(name, said)
-        write_or_stop("Orbit.toml", with_line(manifest, "[deps]", "{name} = \"git:{said}\""))
+        if not list_contains(named_in(manifest, "[deps]"), name): write_or_stop("Orbit.toml", with_line(manifest, "[deps]", "{name} = \"git:{said}\""))
         cmd_get()
-    else:
-        if not list_contains(__os_orbit_stdlib_orbs(), name): die("orbit: unknown orb `{name}`")
-        if is_dir(outlines()) and not fetch_orbs(made_with(name)): exit_with(1)
-        write_or_stop("Orbit.toml", with_line(manifest, "[orbs]", "{name} = \"stdlib\""))
-    print_line("added `{name}` to Orbit.toml")
+    else if is_dir(outlines()) and not fetch_orbs(made_with(name)): exit_with(1)
+    if not list_contains(used_in(source), name): write_or_stop(path, with_use(source, name, if is_far then "" else split(orb_says(name), ":")[0]))
+    print_line("added `{name}`: `use {name}` in {path}")
 
 define cmd_remove():
     name = first_param()
     if name is "": die("usage: orbit remove <orb>")
     manifest = manifest_here()
+    path = program_here()
+    source = read_file(path)
     is_far = list_contains(named_in(manifest, "[deps]"), name)
-    if not is_far and not list_contains(named_in(manifest, "[orbs]"), name): die("orbit: `{name}` is not in Orbit.toml")
-    write_or_stop("Orbit.toml", without_orb(manifest, name))
+    if not is_far and not list_contains(used_in(source), name): die("orbit: there is no `use {name}` in {path}")
+    write_or_stop(path, without_use(source, name))
     if is_far:
         check_package(name, "")
+        write_or_stop("Orbit.toml", without_orb(manifest, name))
         _ = remove_tree("orbs_pkg/" + name)
         if file_exists("Orbit.lock"): write_or_stop("Orbit.lock", join(keep(split(read_file("Orbit.lock"), "\n"), (row: text) -> truth: not starts_with(row, name + " ")), "\n"))
-    print_line("removed `{name}` from Orbit.toml")
+    print_line("removed `{name}`")
+
+# The orbs there are to add, those whose name or description has all the words. `--plain` is for the launcher:
+# name, whether the project here has it, whether it is on this computer, and what it is, with tabs between.
+define cmd_orbs():
+    is_plain = first_param() is "--plain"
+    words = if is_plain then [] else loop w in args_after(2): lower(w)
+    has_project = file_exists("Orbit.toml") and file_exists(main_file())
+    used = if has_project then used_in(read_file(main_file())) else []
+    theirs = if has_project then named_in(read_file("Orbit.toml"), "[deps]") else []
+    root = path_parent(default_orbs())
+    edit ours: list of text = []
+    loop from in [root, outlines()]:
+        loop dir in with_kits([from + "/orbs"]) where is_dir(dir):
+            loop name in list_dirs(dir) where is_file("{dir}/{name}/lib.or") and not starts_with(name, "orion_") and not list_contains(ours, name): ours = append(ours, name)
+    loop name in theirs + sort_by(ours, (a: text, b: text) -> truth: a < b):
+        is_theirs = list_contains(theirs, name)
+        says = if is_theirs then "somebody else's, from its address in Orbit.toml" else orb_says(name)
+        is_used = list_contains(used, name)
+        if is_plain: print_line("{name}\t{if is_used then 1 else 0}\t{if is_theirs or orb_below(root, name) is not "" then 1 else 0}\t{says}")
+        else if all(words, (w: text) -> truth: contains(lower("{name} {says}"), w)):
+            print_line("{if is_used then c_green("+") else " "} {c_bold(name)}{part("              ", 0, max(1, 14 - length(name)))}{says}")
 
 # ---------- build / run / test ----------
 
@@ -3457,6 +3537,8 @@ public define main():
     else:
         if command is "add":
             cmd_add()
+        else if command is "orbs":
+            cmd_orbs()
         else if command is "remove":
             cmd_remove()
         else if command is "get":

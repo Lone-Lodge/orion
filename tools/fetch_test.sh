@@ -54,23 +54,26 @@ mv "$work/packages/kept" "$work/packages/json.tar.gz"
 
 runs add physics || fail "orbit add"
 has physics || fail "orbit add did not fetch"
-grep -q '^physics = ' Orbit.toml || fail "orbit add did not write it down"
+grep -q '^use physics' hello.or || fail "orbit add did not write it down"
+runs run || fail "a program with an orb that was added"
+runs orbs fall stack; grep -q '^+ physics' "$work/said" || fail "orbit orbs does not find it by what it is"
+runs orbs water; grep -q '^  water .*Water that runs' "$work/said" || fail "orbit orbs does not say what one is that is not here"
 runs add nonsense && fail "orbit add took an orb that there is not"
 runs remove physics || fail "orbit remove"
-grep -q '^physics' Orbit.toml && fail "orbit remove left it"
+grep -q '^use physics' hello.or && fail "orbit remove left it"
 runs remove physics && fail "orbit remove of what is not there"
 
 # Somebody else's, by its address.
 mkdir -p "$work/theirs"; printf 'public define theirs() -> text: "from afar"\n' > "$work/theirs/lib.or"
 git -C "$work/theirs" init -q -b main; git -C "$work/theirs" add -A; git -C "$work/theirs" -c user.email=t@t -c user.name=t commit -qm one
-printf 'use theirs\ndefine main(): print_line(theirs())\n' > hello.or
+printf 'define main(): print_line(theirs())\n' > hello.or
 runs add "$(np "$work/theirs")" || fail "orbit add of an address"
 runs run || fail "a program with somebody else's orb"
 grep -q 'from afar' "$work/said" || fail "it is not theirs that answers"
 grep -q '^theirs ' Orbit.lock || fail "it is not held at a version"
 runs remove theirs || fail "orbit remove of somebody else's"
 [ -e orbs_pkg/theirs ] && fail "orbit remove left its folder"
-grep -q '^theirs' Orbit.lock Orbit.toml && fail "orbit remove left its lines"
+grep -q '^theirs\|^use theirs' Orbit.lock Orbit.toml hello.or && fail "orbit remove left its lines"
 
 # Over http, as it is for everybody. Not where there is no python to serve with.
 if command -v python3 >/dev/null && [ "$(uname -s)" = Linux ]; then

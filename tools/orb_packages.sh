@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 version="${1:-$(date +%Y.%m.%d)}"
 to="${2:-dist/packages/$version}"
 ORION="$PWD/dist/orion.exe"
-[ -x "$ORION" ] || { echo "build first: bash tools/bootstrap.sh"; exit 1; }
+[ -x "$ORION" ] && [ -x dist/orbit.exe ] || { echo "build first: bash tools/bootstrap.sh"; exit 1; }
 rm -rf "$to"; mkdir -p "$to/outlines"
 to="$(cd "$to" && pwd)"
 export ORION to
@@ -29,13 +29,16 @@ one() { # orbs/physics
     said="$("$ORION" "$1/lib.or" orbs orbs kits | tr -d '\r' | sed -n 's/^ORB //p' | sort)"
     [ -n "$said" ] || [ "$name" = core ] || { echo "orb_packages: the compiler says nothing of $1" >&2; exit 1; }
     {
+        awk -F'\t' -v name="$name" '$1 == name {print "# " $4 "."}' "$to/says"
         for orb in $said; do [ "$orb" = "$name" ] || echo "use $orb"; done
         sed -nE 's/^public define ([A-Za-z_0-9]+).*/public define \1()/p; s/^public type ([A-Za-z_0-9]+).*/public type \1: a: number/p' "$1/lib.or" | sort -u
     } > "$out/lib.or"
     for more in start.or systems.or; do [ ! -f "$1/$more" ] || cp "$1/$more" "$out/"; done
 }
 export -f one
+dist/orbit.exe orbs --plain | tr -d '\r' > "$to/says"
 ls -d orbs/*/ kits/*/ | sed 's|/$||' | xargs -P "$(nproc)" -I{} bash -euc 'one {}'
+rm "$to/says"
 (cd "$to" && sha256sum -- *.tar.gz | sed 's/ [ *]/ /; s/\.tar\.gz$//' > outlines/sums)
 echo "https://github.com/Lone-Lodge/orion/releases/download/v$version" > "$to/outlines/from"
 echo "$(wc -l < "$to/outlines/sums") packages in $to, $(du -ch "$to"/*.tar.gz | tail -1 | cut -f1)"
