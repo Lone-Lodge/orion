@@ -2501,6 +2501,7 @@ long long gpu_kept(void);
 __attribute__((weak)) long long gpu_kept(void) { return 0; }
 #endif
 __attribute__((weak)) const char *live_follow(void) { return orion_text_from_c(""); }
+__attribute__((weak)) const char *live_folder(void) { return orion_text_from_c(""); }
 __attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
 __attribute__((weak)) long long live_shut(void) { return 0; }
 __attribute__((weak)) long long live_hand(const char *path, const char *bytes) { (void)path; (void)bytes; return 0; }

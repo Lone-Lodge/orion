@@ -79,6 +79,7 @@ long long live_answer(long long who, const char *said) {
 }
 long long live_hand(const char *path, const char *bytes) { return orion_file_write(path, bytes); }
 long long live_wait(void) { return 0; }
+const char *live_folder(void) { return orion_text_from_c(""); }
 /* The page takes over between two turns, so this one is taken to its end. */
 long long live_leave(void) { return 0; }
 
@@ -97,6 +98,9 @@ long long live_hand(const char *path, const char *bytes) {
     return orion_file_write(part, bytes) && rename(part, path) == 0;
 }
 long long live_wait(void) { __orion_sleep_ms(2); return 1; }
+/* The folder that the program runs in, for whoever asks from another one. */
+const char *fs_cwd(void);
+const char *live_folder(void) { return fs_cwd(); }
 long long live_leave(void) { fflush(stdout); exit(0); }
 
 char *orion_text_alloc(long long len);
