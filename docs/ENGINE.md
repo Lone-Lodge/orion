@@ -68,6 +68,7 @@ title fallen:
 | `score: Score` | a singleton, `edit score: Score` to change it |
 | `it: Fell` | an event: the system runs when it is sent, and not in every step |
 | `foes: all(at, life)` | all that have these. `rows_in(foes)` goes through them, `near(foes, at, 12)` those within twelve metres |
+| `places: column(at)`, `who: World` | one component of all things and the world itself, to read: for an orb that steps all of them in one go |
 | `edit world` | `send`, `spawn`, `destroy` and `add_components` |
 
 - **A system changes its own thing and nothing else.** What is to happen to another is an event to it. So two systems are never
@@ -76,6 +77,8 @@ title fallen:
 - **The order** is as it is written in a file. Between files the one that changes a component goes before the one that reads it,
   and after that they go in the order of `use`. `after fell` says it where that is not enough.
 - **Not everything is done in every step**: `every 0.5 seconds` spreads the things over the steps, and `when life changes` waits for it.
+- **Facts** are numbers by name that all parts of a game share: `send(edit world, Note{name: "bell rung"})` adds one, and `fact(facts, "bell rung")` with `facts: Facts`
+  reads it. Rules, quests, talks and bags go by the same ones, so they need not know of each other.
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
@@ -183,6 +186,12 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | | what it brings |
 |---|---|
 | [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own; `lets_through` and `layer` say who goes through what |
+| [`ability`](../orbs/ability) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program |
+| [`mind`](../orbs/mind) | `mind`: figures that see, remember, choose and act, by the `.minds`; takes in `ability` and `path` |
+| [`path`](../orbs/path) | `walk_speed`, and `GoTo` finds the way round what is `solid` |
+| [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
+| [`quest`](../orbs/quest) | quests by the `.quests`, that follow the facts of the game |
+| [`dialogue`](../orbs/dialogue) | `talks`: somebody to talk with, by the `.talks` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
@@ -217,7 +226,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 |---|---|
 | `game.or` | a line of `use` for each part of the game; called what the game is called |
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
-| `heroes.rules` | numbers and abilities as text, beside the code they belong to |
+| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use mind`; `.goods`, `.quests` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
 | `scenes/` | places, as `.scene` |
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `.glb` out of Blender: `model = "lantern"` in a scene looks like `models/lantern.glb` |
