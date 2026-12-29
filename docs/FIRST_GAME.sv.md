@@ -138,7 +138,6 @@ template lantern:
 `lantern` och `lit` finns inte än. De är spelets egna komponenter, så dem hittar vi på själva i `lyktorna.or`:
 
 ```orion
-use glb    # ritar modellerna i `models`
 use world
 
 component lantern: f32

@@ -4640,7 +4640,41 @@ static const char *folder_beside_live(const char *name) {
     return folder_is_there(name) ? orion_text_from_c(name) : orion_text_empty();
 }
 const char *folder_beside(const char *name) { return orion_fx_text("fb", folder_beside_live, name); }
-const char *given_next(void) { return orion_text_empty(); }
+/* What was let go of over the window, as the window tells it (window_win.c), told as a page tells it. */
+typedef struct given_file { struct given_file *next; char path[]; } given_file;
+static given_file *given_first, *given_last;
+void orion_given(const char *path) {
+    given_file *one = (given_file *)malloc(sizeof *one + strlen(path) + 1);
+    if (!one) return;
+    one->next = NULL;
+    strcpy(one->path, path);
+    if (given_last) given_last->next = one; else given_first = one;
+    given_last = one;
+}
+const char *given_next(void) {
+    while (given_first) {
+        given_file *one = given_first;
+        given_first = one->next;
+        if (!given_first) given_last = NULL;
+        const char *name = one->path;
+        for (const char *c = name; *c; c++) if (*c == '/' || *c == '\\') name = c + 1;
+        long long size = 0;
+        /* A folder cannot be read, and is passed over. */
+        char *bytes = load_read(one->path, &size), *out = NULL;
+        if (bytes) {
+            size_t n = strlen(name);
+            out = orion_text_alloc((long long)n + 1 + size);
+            memcpy(out, name, n);
+            out[n] = '\n';
+            memcpy(out + n + 1, bytes, (size_t)size);
+            out[n + 1 + (size_t)size] = 0;
+            free(bytes);
+        }
+        free(one);
+        if (out) return out;
+    }
+    return orion_text_empty();
+}
 #endif
 
 /* Numbers and bytes at a place in a text, for a value that is moved from one shape to

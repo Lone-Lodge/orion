@@ -456,7 +456,7 @@ Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `after o
 det som bara visar något. Efter en komponents typ kan det stå `only owner` eller `only server`.
 
 Programmet får typen `Game`, ett vanligt värde med allt i, och `new_game()`, `step(edit g)`, `spawn_now(edit g, Entity{...})`,
-`taken(g, id)` och `enable(edit g, "poison", false)`. Ett spel med `use engine` har inget `main` och behöver inget av det.
+`entity_now(g, id)` och `enable(edit g, "poison", false)`. Ett spel med `use engine` har inget `main` och behöver inget av det.
 Ordningen och resten står i [ENGINE.md](ENGINE.md).
 
 ## Moduler

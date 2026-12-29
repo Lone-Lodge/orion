@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A model from Blender is a file in a folder** - `models/fox.glb` beside the scene is `model = "fox"` in it, with its own colours and
+  pictures, and stands in the editor's Library at once. Saved again, it changes in the running game (`engine`). Let go over the window on
+  Windows, or over a page, it is put there by itself.
 - **The editor's search opens the documentation** - `learn`, or `learn` and a name, under `orbit run`. `orbit learn` with the same
   `--while` shows it from the one that is there already.
 - **Moss on one house no longer costs on every hill** - what is left on things with `Render.marks` is looked for only where
@@ -729,7 +732,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Pictures without a window** - `orbit run -- still 1280 720 out_`, from the places a game names in `stops()`.
 - **`orbit test` runs a game that has no `main`** - with the tests in all of its files.
 - **The guide's game is forty lines** - `docs/FIRST_GAME.sv.md` has things, components and systems, and no `main`. Ten coins and the Greenhouse are made so too.
-- **What a scene says is there by a line of `use`** - `glb` draws the files in `models`, `town` builds the lines and makes them firm to walk against,
+- **What a scene says is there by a line of `use`** - `town` builds the lines and makes them firm to walk against,
   `nursery` puts its tool in the editor. `kept_as`, `ways_to_begin`, `loading_screen`, `editor_tools` and `kept_changes` say the rest, and systems change `sky` and `plant`.
 - **A list in a `use` may name a value**, as `use flora (plant_names)`.
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its

@@ -116,7 +116,6 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | | what it brings |
 |---|---|
 | [`adventure`](../orbs/adventure) | `walks`, somebody one steers, and `solid`, what is firm under them |
-| [`glb`](../orbs/glb) | `model = "lantern"` in the scene looks like `models/lantern.glb` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
@@ -147,7 +146,8 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
 | `heroes.rules` | numbers and abilities as text, beside the code they belong to |
 | `scenes/` | places, as `.scene` |
-| `models/` `sounds/` | `.glb`, `.wav` and pictures, when the game has its own |
+| `models/` | `.glb` out of Blender: `model = "lantern"` in a scene looks like `models/lantern.glb` |
+| `sounds/` | `.wav`, when the game has its own |
 | `game.config` | the window, the sound and other settings the game begins with |
 | `Orbit.toml` | the name and version, which orbs it needs, how a phone holds it |
 
