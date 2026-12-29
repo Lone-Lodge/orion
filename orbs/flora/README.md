@@ -44,7 +44,7 @@ thing stem:
 ```
 
 `embed "poppy.plant" as Plant` makes it part of the program, and `config_from(path) as result Plant` reads it while the
-program runs. What each word means stands at `Shoot` in `lib.or`, and `plants/` has thirty-four to begin from.
+program runs. What each word means stands at `Shoot` in `lib.or`, and `plants/` has thirty-five to begin from.
 The orb [`nursery`](../nursery/README.md) shapes one with sliders.
 
 ## Good to know
