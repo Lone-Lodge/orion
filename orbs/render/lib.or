@@ -91,39 +91,40 @@ matte = Material{rough: 0.85, metal: 0, glow: 0, grain: 0.25, fine: 6}
 public define model(m: Mesh) -> Model:
     edit reach: f32 = 0
     loop c in m.corners: reach = max(reach, magnitude(c.at))
-    Model{corners: keep_data(m.corners), faces: keep_data(m.faces), count: length(m.faces) * 3, reach: reach, cut: none}
+    Model{corners: keep_data(packed_corners(m.corners)), faces: keep_data(m.faces), count: length(m.faces) * 3, reach: reach, cut: none}
 
 # A model with any number of triangles, from `in_pieces` in the orb `detail`. Of each one the
 # card draws the pieces that are fine enough where it stands, so a thousand of them far away
 # cost little and one close by is as fine as it was made.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define fine_model(whole: Detail) -> Model:
-    model_of(in_bundles(whole))
+    d = in_bundles(whole)
+    model_of(d, packed_corners(d.corners))
 
-define model_of(d: Detail) -> Model:
+define model_of(d: Detail, corners: list of PackedCorner) -> Model:
     edit reach: f32 = 0
     loop c in d.corners: reach = max(reach, magnitude(c.at))
-    Model{corners: keep_data(with_slides(d)), faces: keep_data(d.faces), count: in_a_piece * 3, reach: reach, cut: some(CutUp{..cut_up(d.pieces), slides: length(d.slides) > 0})}
+    Model{corners: keep_data(with_slides(d, corners)), faces: keep_data(d.faces), count: in_a_piece * 3, reach: reach, cut: some(CutUp{..cut_up(d.pieces), slides: length(d.slides) > 0})}
 
 # The same model twice: whole, and with only the pieces that are ever drawn where it is fine to be `off` from what it
 # should be, so that the card has fewer to choose from. Both have the same corners and triangles on the card, so give
-# them back once.
+# them back once. `corners` are those of `whole` when they say something of their own (`with_bits`).
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define fine_and_coarse(whole: Detail, off: f32) -> list of Model:
+public define fine_and_coarse(whole: Detail, off: f32, corners: list of PackedCorner = []) -> list of Model:
     d = in_bundles(whole, off)
-    all = model_of(d)
+    all = model_of(d, if length(corners) is 0 then packed_corners(d.corners) else corners)
     few: list of Piece = loop p in part(d.pieces, 0, enough_for(d, off)): collect Piece{..p, made_off: if p.made_off <= off then 0 else p.made_off}
     [all, Model{..all, cut: some(CutUp{..cut_up(few), slides: length(d.slides) > 0})}]
 
 # The corners, and after them where they go, two in each: a card has room for eight lists in one look and no more.
-define with_slides(d: Detail) -> list of Corner:
-    if length(d.slides) is 0: return d.corners
-    edit out = d.corners
+define with_slides(d: Detail, corners: list of PackedCorner) -> list of PackedCorner:
+    if length(d.slides) is 0: return corners
+    edit out = corners
     if length(out) % 2 is 1: out = append(out, out[0])
     count = length(out)
     loop k in 0 until count // 2:
         i = k * 2
-        out = append(out, Corner{at: slid(d, i), facing: slid(d, i + 1), on: vec2(0, 0)})
+        out = append(out, packed_pair(slid(d, i), slid(d, i + 1)))
     out
 
 define slid(d: Detail, i: number) -> Vec3: if i < length(d.slides) then d.slides[i] else if i < length(d.corners) then d.corners[i].at else vec3(0, 0, 0)
@@ -156,7 +157,7 @@ public define mixed_over(was: Mixed, all: list of Mesh, each: number) -> Mixed:
     laid = laid_out(all, each)
     edit reach: f32 = 0
     loop c in laid.mesh.corners: reach = max(reach, magnitude(c.at))
-    m = Model{..was.model, corners: replace_data(was.model.corners, laid.mesh.corners), faces: replace_data(was.model.faces, laid.mesh.faces), count: each * 3, reach: reach}
+    m = Model{..was.model, corners: replace_data(was.model.corners, packed_corners(laid.mesh.corners)), faces: replace_data(was.model.faces, laid.mesh.faces), count: each * 3, reach: reach}
     Mixed{model: m, starts: laid.starts, reaches: reaches_of(laid.mesh, each)}
 
 type Laid: mesh: Mesh, starts: list of number
@@ -486,7 +487,7 @@ public type Skin: colour: Vec3, facing: Vec3, rough: f32, metal: f32, glow: f32
 
 # Where the corners of a thing stand, for a corner function of your own to begin with.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define stand_whole(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
+public define stand_whole(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
     stand_by(corner % 3, faces[first_face(items[item]) + corner // 3], items[item], corners, air)
 
 # One piece of one thing, and how much of the way it has `gone` to the form that comes instead of it, from 0 to 1.
@@ -495,21 +496,21 @@ public type Cutout: item: u32, piece: u32, gone: f32
 # Where the corners of a model that is cut in pieces stand. A corner function of your own
 # that begins with this one also knows which piece it is.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define stand_cut(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air) -> Surface:
+public define stand_cut(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air) -> Surface:
     part = parts[item]
     face = faces[to_whole(part.piece) * in_a_piece + corner // 3]
     n = to_whole(if corner % 3 is 0 then face.a else if corner % 3 is 1 then face.b else face.c)
-    edit c = corners[n]
+    edit c = unpacked_corner(corners[n])
     if part.gone > 0:
         # Two thirds are the corners, and the rest where they go.
         to = corners[length(corners) // 3 * 2 + n // 2]
-        c = Corner{..c, at: mix(c.at, if n % 2 is 0 then to.at else to.facing, part.gone)}
+        c = Corner{..c, at: mix(c.at, if n % 2 is 0 then unpacked_place(to.a, to.b) else unpacked_place(to.c, to.d), part.gone)}
     stand_at(c, face, items[to_whole(part.item)], corners, air)
 
-define stand_by(which: number, face: Face, it: Copy, corners: list of Corner, air: Air) -> Surface:
-    stand_at(corners[if which is 0 then face.a else if which is 1 then face.b else face.c], face, it, corners, air)
+define stand_by(which: number, face: Face, it: Copy, corners: list of PackedCorner, air: Air) -> Surface:
+    stand_at(unpacked_corner(corners[if which is 0 then face.a else if which is 1 then face.b else face.c]), face, it, corners, air)
 
-define stand_at(c: Corner, face: Face, it: Copy, corners: list of Corner, air: Air) -> Surface:
+define stand_at(c: Corner, face: Face, it: Copy, corners: list of PackedCorner, air: Air) -> Surface:
     own = times(c.at, it.size)
     place = add(it.at, turn(it.turned, own))
     facing = turn(it.turned, vec3(c.facing.x / it.size.x, c.facing.y / it.size.y, c.facing.z / it.size.z))
@@ -521,12 +522,12 @@ define stand_at(c: Corner, face: Face, it: Copy, corners: list of Corner, air: A
 # at all, so it is tilted to be as wide as a block where it goes through the layer. `air.far`
 # is the middle of the layer, and `air.lean` which side is drawn: 1 what faces right, up or towards more z, and
 # -1 the rest. So both sides of a thin wall are known, and a roof from below.
-define in_a_layer(place: Vec3, face: Face, corners: list of Corner, it: Copy, air: Air) -> Vec3:
-    a = times(corners[face.a].at, it.size)
-    n = turn(it.turned, cross(sub(times(corners[face.b].at, it.size), a), sub(times(corners[face.c].at, it.size), a)))
+define in_a_layer(place: Vec3, face: Face, corners: list of PackedCorner, it: Copy, air: Air) -> Vec3:
+    a = times(unpacked_corner(corners[face.a]).at, it.size)
+    n = turn(it.turned, cross(sub(times(unpacked_corner(corners[face.b]).at, it.size), a), sub(times(unpacked_corner(corners[face.c]).at, it.size), a)))
     up = place.y - air.far
     # Which way it faces along the axis it faces the most, by its first corner: a model may be turned inside out.
-    front = if dot(n, turn(it.turned, vec3(corners[face.a].facing.x / it.size.x, corners[face.a].facing.y / it.size.y, corners[face.a].facing.z / it.size.z))) < 0 then -1 else 1
+    front = if dot(n, turn(it.turned, vec3(unpacked_corner(corners[face.a]).facing.x / it.size.x, unpacked_corner(corners[face.a]).facing.y / it.size.y, unpacked_corner(corners[face.a]).facing.z / it.size.z))) < 0 then -1 else 1
     most = if abs(n.y) >= max(abs(n.x), abs(n.z)) then n.y else if abs(n.x) > abs(n.z) then n.x else n.z
     # The other side of the blocks takes it, so here all three corners go to the same place and nothing is drawn.
     if most * front * air.lean < 0: return vec3(0, 0 - far_away * 100, 0)
@@ -1824,10 +1825,10 @@ public define grass(items: Given) -> Copies:
     # The wind may bend it as far as it is high.
     steadied(Copies{..copies(Model{..tuft, reach: tuft.reach * 2}, items, matte), look: some(look(shader_of(stand_in_wind), shader_of(paint_blade), deep: true, onto: Onto.bright)), shade: false, until: 65})
 
-define stand_in_wind(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
+define stand_in_wind(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
     face = faces[corner // 3]
     which = corner % 3
-    c = corners[if which is 0 then face.a else if which is 1 then face.b else face.c]
+    c = unpacked_corner(corners[if which is 0 then face.a else if which is 1 then face.b else face.c])
     it = items[item]
     left = 1 - soft_step(40, 65, distance(it.at, air.eye))
     own = times(c.at, vec3(it.size.x, it.size.y * left, it.size.z))
@@ -7000,7 +7001,7 @@ define test_what_lies_under_a_floor_does_not_light_it():
     require abs(c.x - 1) < 0.05
 
 define test_the_grain_goes_with_the_thing():
-    corners = [Corner{at: vec3(0.5, 0.5, 0.5), facing: vec3(0, 1, 0), on: vec2(0, 0)}]
+    corners = packed_corners([Corner{at: vec3(0.5, 0.5, 0.5), facing: vec3(0, 1, 0), on: vec2(0, 0)}])
     face = Face{a: 0, b: 0, c: 0}
     own = loop x in [0.0, 1.7]: collect stand_by(0, face, copy(vec3(x, 0, 0), vec3(1, 2, 1), vec3(1, 1, 1)), corners, air_of(morning())).own
     require own[0] is own[1]

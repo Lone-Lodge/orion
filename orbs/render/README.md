@@ -183,6 +183,9 @@ the picture is made into the colours of a screen when all is drawn. For water an
 - `uneven(facing, slope, much)` with the slope of `noise_slope` makes a surface rough to the
   light without more corners.
 
+A corner function of your own gets the corners packed, 16 bytes each: `corners: list of PackedCorner`, and
+`unpacked_corner(corners[n])` is a `Corner`. Who fills in a `Model` by hand gives it `keep_data(packed_corners(mesh.corners))`.
+
 | | |
 |---|---|
 | for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `steadied` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
