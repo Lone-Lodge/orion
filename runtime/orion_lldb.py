@@ -105,7 +105,7 @@ def word_words(memory, kind, word, deep):
 
 
 def inside_words(memory, kind, at, deep):
-    name = kind.GetName() or ""
+    name = re.sub(r"^(list|table)<(.*)>$", r"\1 of \2", kind.GetName() or "")
     if name == "char":
         return text_words(memory, at)
     if name == "void":
@@ -273,7 +273,7 @@ def follow(frame, path):
         inside = kind.GetPointeeType()
         if isinstance(step, int):
             count, room = memory.word(word + 8), memory.word(word)
-            if not inside.GetName().startswith("list of ") or not 0 <= step < count:
+            if not inside.GetName().startswith(("list of ", "list<")) or not 0 <= step < count:
                 raise Missing(path)
             kind = inside.GetFieldAtIndex(2).GetType().GetArrayElementType()
             shape = -room >> 40 if room < 0 else 8
@@ -370,6 +370,10 @@ def drive(debugger):
         thread = next((t for t in process if t.GetStopReason() not in (lldb.eStopReasonNone, lldb.eStopReasonInvalid)), process.GetSelectedThread())
         which = thread.GetStopReasonDataAtIndex(0) if thread.GetStopReason() == lldb.eStopReasonBreakpoint else 0
         frame = next((f for f in frames_of(thread) if is_ours(f)), thread.GetFrameAtIndex(0))
+        if which == pause and ours:  # it is not what was asked for
+            thread.ReturnFromFrame(thread.GetFrameAtIndex(0), lldb.SBValue())
+            process.Continue()
+            continue
         if which in ours or which == pause:
             if which in ours and asked["if"] and not holds(frame, asked["if"]):
                 process.Continue()
@@ -387,8 +391,8 @@ def drive(debugger):
                 thread.ReturnFromFrame(thread.GetFrameAtIndex(0), lldb.SBValue())
             left -= 1
             if left <= 0:
-                process.Kill()
-                return finish(asked, 0)
+                finish(asked, 0)
+                return process.Kill()
         elif which == trap:
             if not fallen:
                 out.write("\nit stopped here\n")
@@ -399,8 +403,8 @@ def drive(debugger):
             tell(thread, out)
             # The program may have words of its own for it, and then it ends by itself.
             if fallen:
-                process.Kill()
-                return finish(asked, 70)
+                finish(asked, 70)
+                return process.Kill()
             fallen = True
         out.flush()
         process.Continue()
@@ -411,3 +415,6 @@ def finish(asked, code):
     sys.stdout.flush()
     with open(asked["code"], "w") as f:
         f.write(str(code))
+    # lldb has a word to say of a program that was ended, after everything else.
+    for number in (1, 2):
+        os.dup2(os.open(os.devnull, os.O_WRONLY), number)

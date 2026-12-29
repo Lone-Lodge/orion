@@ -18,6 +18,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
   mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
   the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
+- **A real debugger** - `orbit debug game.or` stops at a line, steps, and shows every name with what it is, as Orion writes it: `Wolf{name: "grey", hp: 5}`,
+  lists, tables, `maybe` and choices, the whole way up to `main`. F5 and breakpoints in the margin work in VS Code (`tools/vscode`), and on Windows Visual Studio gets a `.pdb`.
+  Without anybody at the keys it is one command with an answer in text: `orbit debug --at game.or:12 --if "hp < 0" --show wolf.hp --times 3 game.or`.
+  Your own functions are left as they are written and the orbs are fast, so a game can be played meanwhile; `--deep` opens the orbs too.
+  It takes the place of the call trail, and of `ORION_TRACE_LOG`, `ORION_BREAK_AT` and `ORION_REPLAY`.
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.

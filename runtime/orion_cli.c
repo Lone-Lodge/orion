@@ -29,7 +29,6 @@
  * returned `const char*` isn't a real Text and `==` against a literal fails. */
 extern const char *orion_text_from_c(const char *s);
 /* effektinspelningen (orion_rt.c): spela in/av programnivans effekter */
-extern long long orion_fx_i64(const char *tag, long long live);
 /* textens EGEN langd (orion_rt.c), inte strlen: binart innehall bar NUL */
 extern long long orion_tlen_c(const char *p);
 
@@ -157,21 +156,21 @@ long long file_readonly(const char *path, long long on) {
 
 long long file_exists(const char *path) {
     DWORD a = GetFileAttributesA(path);
-    return orion_fx_i64("fe", (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0);
+    return (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
 }
 long long is_dir(const char *path) {
     DWORD a = GetFileAttributesA(path);
-    return orion_fx_i64("fd", (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0);
+    return (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
 }
 long long is_file(const char *path) { return file_exists(path); }
 
 /* Milliseconds since boot - the test runner times compiles with now()/elapsed. */
-long long now(void) { return orion_fx_i64("now", (long long)GetTickCount64()); }
+long long now(void) { return (long long)GetTickCount64(); }
 
 long long file_size(const char *path) {
     WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return orion_fx_i64("fs", -1);
-    return orion_fx_i64("fs", ((long long)d.nFileSizeHigh << 32) | (long long)d.nFileSizeLow);
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return -1;
+    return ((long long)d.nFileSizeHigh << 32) | (long long)d.nFileSizeLow;
 }
 
 /* Delete a directory and everything under it. Returns 0 when the directory
@@ -204,10 +203,10 @@ long long fs_remove_tree(const char *path) {
  * file cannot be read - a watcher treats that as "changed". */
 long long file_mtime(const char *path) {
     WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return orion_fx_i64("fm", -1);
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return -1;
     long long t = ((long long)d.ftLastWriteTime.dwHighDateTime << 32) |
                   (long long)d.ftLastWriteTime.dwLowDateTime;
-    return orion_fx_i64("fm", t / 10000); /* 100ns ticks -> ms */
+    return t / 10000; /* 100ns ticks -> ms */
 }
 
 /* Run a command and capture its output as one string (static buffer;
@@ -305,39 +304,39 @@ long long file_readonly(const char *path, long long on) {
 }
 long long file_exists(const char *path) {
     struct stat st;
-    return orion_fx_i64("fe", (stat(path, &st) == 0 && S_ISREG(st.st_mode)) ? 1 : 0);
+    return (stat(path, &st) == 0 && S_ISREG(st.st_mode)) ? 1 : 0;
 }
 long long is_dir(const char *path) {
     struct stat st;
-    return orion_fx_i64("fd", (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0);
+    return (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
 }
 long long is_file(const char *path) { return file_exists(path); }
 
 long long now(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    return orion_fx_i64("now", (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
 long long file_size(const char *path) {
     struct stat st;
-    return orion_fx_i64("fs", stat(path, &st) == 0 ? (long long)st.st_size : -1);
+    return stat(path, &st) == 0 ? (long long)st.st_size : -1;
 }
 
 /* Last-write time in milliseconds. Only comparisons and deltas are
  * meaningful (the epoch differs from Windows). -1 if unreadable. */
 long long file_mtime(const char *path) {
     struct stat st;
-    if (stat(path, &st) != 0) return orion_fx_i64("fm", -1);
+    if (stat(path, &st) != 0) return -1;
     /* st_mtime is SECONDS. This function promises milliseconds, and a
      * caller that asks "has the file changed since I looked" gets a whole
      * second of blindness from it: rune's stat cache missed an edit made in
      * the same second that kept the same size, and only Linux showed it.
      * st_mtim carries the nanoseconds; macOS spells it st_mtimespec. */
 #if defined(__APPLE__)
-    return orion_fx_i64("fm", (long long)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000);
+    return (long long)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
 #else
-    return orion_fx_i64("fm", (long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000);
+    return (long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
 #endif
 }
 
@@ -441,7 +440,7 @@ long long *entropy_bytes(long long n) {
 
 /* Unix time in seconds, and strftime-formatting of one - the floor a date
  * orb builds on. `local` 1 = the machine's timezone, 0 = UTC. */
-long long unix_now(void) { return orion_fx_i64("unow", (long long)time(NULL)); }
+long long unix_now(void) { return (long long)time(NULL); }
 
 /* Calendar parts (UTC) -> unix seconds. -1 on an impossible date. */
 long long time_from_parts(long long y, long long mo, long long d,

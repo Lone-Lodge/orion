@@ -16,7 +16,7 @@
 
 use text
 
-type Made: types: table of number, files: table of number, lines: table of number, out: list of text, count: number, folder: text, unit: number, wide: number
+type Made: types: table of number, files: table of number, lines: table of number, ends: table of number, out: list of text, count: number, folder: text, unit: number, wide: number, windows: truth
 
 define put(edit m: Made, said: text) -> number:
     m.count += 1
@@ -45,7 +45,14 @@ define place_of(where: text) -> (text, number, number):
     if n < 3: return ("", 0, 0)
     (join(part(bits, 0, n - 2), ":"), int_from_text(bits[n - 2]), int_from_text(bits[n - 1]))
 
-# What is between `<` and the `>` that ends it, at each `;` that stands in no bracket.
+# Does somebody find the line in the file? What the compiler writes to a program by itself comes after it.
+define is_written(edit m: Made, path: text, line: number) -> truth:
+    if path is "" or line < 1: return false
+    if not has(m.ends, path):
+        whole = if starts_with(path, "/") or contains(path, ":") then path else "{m.folder}/{path}"
+        m.ends[path] = if file_exists(whole) then length(split(read_file(whole), "\n")) else 1000000000
+    line <= m.ends[path]
+
 define after(t: text, n: number) -> text: text_of(bytes_part(bytes_of(t), n, bytes_count(t)))
 
 define shown_type(t: text, told: table of text) -> text:
@@ -56,6 +63,10 @@ define shown_type(t: text, told: table of text) -> text:
     if starts_with(t, "map:"): return "table of {shown_type(after(t, 4), told)}"
     if has(told, t): return split(told[t], "\t")[1]
     t
+
+# Visual Studio finds how a type is shown by its name, and that has to read as C++ (runtime/orion.natvis).
+define held_in(m: Made, what: text, inner: text, told: table of text) -> text:
+    if m.windows then "{what}<{replace(shown_type(inner, told), " ", "_")}>" else "{what} of {shown_type(inner, told)}"
 
 define member(edit m: Made, name: text, base: number, at: number, bits: number) -> number:
     put(edit m, "!DIDerivedType(tag: DW_TAG_member, name: {quoted(name)}, baseType: !{base}, size: {bits}, offset: {at})")
@@ -94,15 +105,15 @@ define type_number(edit m: Made, t: text, told: table of text) -> number:
             some_items = put(edit m, "!\{!{one}\}")
             items = put(edit m, "!DICompositeType(tag: DW_TAG_array_type, baseType: !{item}, size: 64, elements: !{some_items})")
             members = [member(edit m, "room", word, 0, 64), member(edit m, "length", word, 64, 64), member(edit m, "items", items, 128, 64)]
-            record_made(edit m, held, shown_type(t, told), 192, members)
+            record_made(edit m, held, held_in(m, "list", after(t, 5), told), 192, members)
         else:
             entry = begun(edit m)
             key = type_number(edit m, "text", told)
             pair = [member(edit m, "key", key, 0, m.wide), member(edit m, "value", item, 64, 64)]
-            record_made(edit m, entry, "entry of {shown_type(after(t, 4), told)}", 128, pair)
+            record_made(edit m, entry, held_in(m, "entry", after(t, 4), told), 128, pair)
             entries = put(edit m, "!DIDerivedType(tag: DW_TAG_pointer_type, baseType: !{entry}, size: {m.wide})")
             members = [member(edit m, "entries", entries, 0, m.wide), member(edit m, "length", word, 128, 64), member(edit m, "by_number", word, 448, 64)]
-            record_made(edit m, held, shown_type(t, told), 512, members)
+            record_made(edit m, held, held_in(m, "table", after(t, 4), told), 512, members)
     else if has(told, t):
         bits = split(told[t], "\t")
         inside = part(bits, 3, length(bits))
@@ -152,7 +163,7 @@ public define types_told(program: text) -> table of text:
 # `program`, or one part of it, with its notes as debuggers read them. `folder` is where the compiler ran.
 public define with_debug(program: text, told: table of text, folder: text, for_windows: truth) -> text:
     lines = split(program, "\n")
-    edit m = Made{types: {}, files: {}, lines: {}, out: [], count: 0, folder: folder, unit: 0, wide: if contains(program, "wasm32") then 32 else 64}
+    edit m = Made{types: {}, files: {}, lines: {}, ends: {}, out: [], count: 0, folder: folder, unit: 0, wide: if contains(program, "wasm32") then 32 else 64, windows: for_windows}
     m.unit = begun(edit m)
     nothing = put(edit m, "!\{\}")
     shape_list = put(edit m, "!\{null\}")
@@ -171,7 +182,7 @@ public define with_debug(program: text, told: table of text, folder: text, for_w
             bits = split(after(lines[i + 2], 8), "|")
             path, at, _col = place_of(bits[0])
             # The compiler made it, and it stands nowhere.
-            if path is "" or at < 1:
+            if not is_written(edit m, path, at):
                 out = append(out, line)
                 continue
             file = file_number(edit m, path)
@@ -194,7 +205,7 @@ public define with_debug(program: text, told: table of text, folder: text, for_w
             bits = split(after(line, 8), "|")
             path, at, col = place_of(bits[0])
             # A function made by the compiler has lines of its own, that stand in no file.
-            if path is not "" and file_number(edit m, path) is file:
+            if is_written(edit m, path, at) and file_number(edit m, path) is file:
                 room = room_number(edit m, edit rooms, bits[1], bits[2], here, file, at)
                 key = "{room}:{at}:{col}"
                 if not has(m.lines, key): m.lines[key] = put(edit m, "!DILocation(line: {at}, column: {col + 1}, scope: !{room})")
@@ -245,5 +256,6 @@ define test_a_type_that_holds_itself():
     require contains(made, "name: \"list of Wolf\"") and contains(made, "!DIEnumerator(name: \"angry\", value: 1)")
 
 define test_windows_gets_what_windows_reads():
-    require contains(with_debug(noted(), types_told(noted()), "", true), "CodeView")
+    made = with_debug(noted(), types_told(noted()), "", true)
+    require contains(made, "CodeView") and contains(made, "name: \"list<Wolf>\"")
     require with_debug("define i64 @main() \{\n  ret i64 0\n\}\n", {}, "", false) is "define i64 @main() \{\n  ret i64 0\n\}\n"

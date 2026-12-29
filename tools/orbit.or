@@ -369,7 +369,7 @@ define usage():
     eprint("  phone [file.or]             " + c_dim("on a phone on the same wifi: scan the code it shows. The page follows the code; --app hands over the Android app"))
     eprint("  launch [folder...]          " + c_dim("the launcher: your projects as cards, to start here or on the phone"))
     eprint("  learn [orb.name]            " + c_dim("the documentation of this Orion, in the browser and without a network"))
-    eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
+    eprint("  debug [file.or] [args...]   " + c_dim("stop at a line, step, and see what every name is; --at file.or:12 --show x answers in text"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
@@ -1856,10 +1856,11 @@ define cmd_debug():
     slot_set("orbit:live", 1)
     exe = cli_build(d.path)
     if exe is "": exit_with(1)
-    if d.only_build:
-        print_line(exe)
-        return
     lldb = lldb_here()
+    # Read by tools/vscode/debug.js.
+    if d.only_build:
+        print_line("\{\"exe\": \"{json_escaped(exe)}\", \"words\": \"{json_escaped(default_runtime())}/orion_lldb.py\", \"adapter\": \"{json_escaped(adapter_of(lldb))}\"\}")
+        return
     if lldb is "":
         eprint("orbit: no lldb here, so the program runs without a debugger. It comes with LLVM, as clang does. Any other debugger can open {exe}")
         exit_with(run_command(exe, d.args))
@@ -1875,12 +1876,30 @@ define cmd_debug():
     _ = remove_file(told)
     exit_with(code)
 
-# lldb of the LLVM that clang came with.
+# What an editor talks with to use lldb. It was called something else before LLVM 18, and Linux has a number after it.
+define adapter_of(lldb: text) -> text:
+    if lldb is "": return ""
+    if ends_with(lldb, "lldb") or ends_with(lldb, "lldb.exe"):
+        head = part(lldb, 0, index_of(lldb, "lldb"))
+        tail = if ends_with(lldb, ".exe") then ".exe" else ""
+        if head is not "": 
+            loop name in ["lldb-dap", "lldb-vscode"]:
+                if file_exists("{head}{name}{tail}"): return "{head}{name}{tail}"
+    if os_kind() is 0: return ""
+    loop version in ["", "-20", "-19", "-18"]:
+        found = trim(capture_stdout("sh", ["-c", "command -v lldb-dap{version} || command -v lldb-vscode{version}"]))
+        if found is not "": return found
+    loop version in 22 to 14 by -1:
+        loop name in ["lldb-dap", "lldb-vscode"]:
+            if file_exists("/usr/lib/llvm-{version}/bin/{name}"): return "/usr/lib/llvm-{version}/bin/{name}"
+    ""
+
+# lldb of the LLVM that clang came with. On Windows it is there and does not start without the Python it was made for.
 define lldb_here() -> text:
     if env("ORION_LLDB") is not "": return env("ORION_LLDB")
     clang = nb_clang()
     beside = replace(clang, "clang", "lldb")
-    if contains(clang, "/") or contains(clang, "\\"): return if file_exists(beside) then beside else ""
+    if contains(clang, "/") or contains(clang, "\\"): return if file_exists(beside) and capture_stdout(beside, ["--version"]) is not "" then beside else ""
     if capture_stdout("lldb", ["--version"]) is "" then "" else "lldb"
 
 # `orbit launch [folder...]`: tools/launcher, which starts the same commands as one writes. It is
@@ -3072,7 +3091,7 @@ define cli_built(path: text) -> text:
         times = nb_object(runtime, "times.c")
         link_args = append(link_args, if times is "" then runtime + "/times.c" else times)
     if is_named(): link_args = append(link_args, runtime + "/names.c")
-    if is_debugged(): link_args = append(link_args, "-g")
+    if is_debugged(): link_args = link_args + (if os_kind() is 0 then ["-g", "-Xlinker", "/NATVIS:{runtime}/orion.natvis"] else ["-g"])
     loop rt_flag in ["-O2", "-Wno-override-module", "-ffunction-sections", "-fdata-sections"]:
         link_args = append(link_args, rt_flag)
     # libm is a library of its own on Linux - pow, fmod, sin and cos are not

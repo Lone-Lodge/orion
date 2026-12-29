@@ -631,7 +631,7 @@ static int aside_threads(void) {
         if (want < 1) want = 1;
         if (want > ASIDE_MOST) want = ASIDE_MOST;
         heap_parts = 1;
-        while (!orion_trail_seq && aside_helpers < want && thread_start(aside_entry)) aside_helpers++;
+        while (aside_helpers < want && thread_start(aside_entry)) aside_helpers++;
     }
     return aside_helpers;
 }
