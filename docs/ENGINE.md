@@ -191,8 +191,8 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
 | [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
 
-What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says what
-room each thing takes, and then it can be picked, framed and pulled: `takes_room("terrace", [MadeRoom{path: .., middle: .., size: ..}])`.
+What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says while
+`in_editor()` what room each thing takes, and then it can be picked, framed and pulled: `takes_room(it.look, middle, size, turned)`.
 
 How a game begins is in the `start.or` of [`engine`](../orbs/engine/start.or), and of [`flat`](../orbs/flat/start.or) for the plane. What the game says
 itself goes before what stands there.
