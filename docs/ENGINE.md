@@ -106,7 +106,7 @@ panel lost:
 ```
 
 It reads singletons by their names in small letters, `now`, `view` and `all(life, at)`. A system hears the event, and what a slider, a
-toggle, a choice or a field says is in it: `event Louder: value: f32 = 0`, and in the same way `on`, `pick` and `written`. All the parts,
+toggle, a choice or a field says is in it: `event Louder: value: f32 = 0`, and in the same way `on`, `pick` and `written`, and `dragged` for what is dropped somewhere. All the parts,
 and what they can have, are in [`ui`](../orbs/ui/README.md).
 
 **What the game says itself** goes before what `start.or` says. All of it can be left out:

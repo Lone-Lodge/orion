@@ -1,6 +1,6 @@
 # toolbelt
 
-The tools come where the mouse is when Space is pressed, and are gone again when one is chosen. Nothing lies over the
+The tools come in a ring round the mouse when Space is pressed, and are gone again when one is chosen. Nothing lies over the
 picture while one builds.
 
 ```orion
@@ -16,17 +16,19 @@ choose belt.chose:
 belt_shown(belt, s)
 ```
 
-- **Kinds stand in a row, the tools of one of them above it.** The kind one had last lies nearest the hand. A kind with a
-  single tool is chosen at once.
+- **Kinds stand in a ring round the hand, and the tools of the one that is pointed at in a ring outside it.** It is the way from
+  the middle that points, so nothing has to be hit, and each stands in the same place every time. A kind with a single tool is chosen at once.
 - **Press Space, point, press.** Or hold Space, point and let go. Space again, Escape or a press beside it shuts it.
-- **A finger that rests is Space**, when the hand holds nothing: `may_rest`. Then the row stands above the finger and is
+- **A finger that rests is Space**, when the hand holds nothing: `may_rest`. Then the ring is
   larger.
 - **The game gets nothing of the mouse while it is open**: `belt_turn` answers with what is left of the window.
+- **What can be done with a thing** is a ring too: a `Toolbelt` of its own with `open_ring(edit ring, at, time)` where the thing was
+  pressed. It leaves the game all of the mouse but a press on one of its own, and shuts when the hand goes away.
 - `tool_sign` of the orb `icons` has a picture for each word a tool is called by. Any outline goes, as `icon` in `ui` takes it: `"24 M2,2H22V22H2Z"`.
 
 | | |
 |---|---|
 | what there is to choose | `ToolKind` `ToolSign` |
-| each step | `Toolbelt` `new_toolbelt` `belt_turn` |
+| each step | `Toolbelt` `new_toolbelt` `belt_turn` `open_ring` |
 | each picture | `belt_shown` |
 | what a key does just now | `key_hint("Ctrl", "Draw over")` |

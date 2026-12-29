@@ -19,7 +19,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 ```
 
 - **It is told by its hands.** `Hands` is where to go, where to look, where to throw, and
-  which of four buttons are down. It does not matter whether a person, a recording, another
+  which of six buttons are down. It does not matter whether a person, a recording, another
   computer or a program fills them in, and the same hands give the same steps.
 - **It knows no camera.** `way` is a direction in the world, so turn the stick by your camera
   first. With `face` it looks one way and goes another, as in a game seen through its eyes;
@@ -28,6 +28,12 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   need nothing said about them. The `ground` that `lead` takes is for all the others.
 - **It does not walk into a wall.** Steered at one it slows, stands there and looks at it; at a slant
   it goes along it.
+- **`crouch`** takes it down to two thirds of its height, at a slower walk, and under something low it stays
+  down until it is out again.
+- **`peek`** by a corner leans it out on the side that is open, for as long as it is held. `eyes_of` goes along,
+  and `leans_out` says how far.
+- **It touches what is near.** It has a hand on the wall it walks along, both on one it stands before, rests them on
+  a crate, and leans with its shoulder or its back against a wall when it has stood by it for two seconds.
 - **`jump`** is higher the longer it is held, and works a moment after an edge and a moment
   before the ground. In the air, against a wall, it comes up over an edge it can reach and else
   holds on: then `way` climbs, `jump` leaps upwards or away, and `grab` lets go.
@@ -52,7 +58,8 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | what it wants | `no_hands` `hands_to` |
 | water where it is | `water_over` |
 | a step of time, before `lead` | `move_heroes` |
-| how it is | `carried_by` `is_climbing` `is_airborne` `is_swimming` `eyes_of` |
+| how it is | `carried_by` `is_climbing` `is_airborne` `is_swimming` `is_low` `leans_out` `eyes_of` |
+| held by recordings, among what is near | `among_things` |
 | what a camera behind it sees past | `clear_past` |
 
 [`steer`](../steer) makes `Hands` out of keys, pads and fingers easy. A step in a
@@ -60,6 +67,6 @@ ruin with all of this takes about 0.2 ms on one core.
 
 ## What it does not do
 
-- Run out of breath, carry anything as it swims, crouch, hang by its hands from an edge, or climb what leans out far.
+- Run out of breath, carry anything as it swims, hang by its hands from an edge, or climb what leans out far.
 - Animals can be steered too, but not climb.
 - Carry somebody, or carry with two.
