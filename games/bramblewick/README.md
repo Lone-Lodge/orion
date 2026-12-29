@@ -11,6 +11,9 @@ Space opens the tools in a ring round the hand. A press on a thing opens a ring 
 place to reach. "Words" writes what one reads there. Beside the thing stands what holds for it, and what cannot be meant, as a key that nobody gives. On foot, E uses what one stands beside.
 It is the orb [`story`](../../orbs/story), and `telling.or` is what the castle adds to it.
 
+**Castles are given away and got** on the page "Mods" in the menu, the orb [`modmenu`](../../orbs/modmenu): the castle as it stands becomes a .zip for a friend, and
+those of others are under "New". A castle is `castles/<name>.castle` in the mod. `castle_faults` and `sharing.or` say no to all that could not be built, whoever has made it.
+
 F1 opens the engine's editor in it. Every tower, wall, house and piece of land is a thing there (`edited.or` goes both ways), to be moved, sized,
 copied and removed, and the castle's own tools lie in the editor's ring on Space. What is done in either is undone in either. The blocks are not things yet:
 those are pulled by hand.
