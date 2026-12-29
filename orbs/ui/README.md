@@ -132,6 +132,9 @@ panel goal:
 **On a large screen** a game's words are larger by themselves, so that they look alike on 1600x900 and on 4K (`fit_of`). The player's own
 "Size of words" comes on top of it.
 
+**Sounds** come by themselves in a game of the engine: pointing, pressing, sliding, opening and shutting, from the orb [`buttons`](../buttons/README.md).
+What a game does in its own way it says with `hear_in_ui("press")`, and `heard_in_ui()` is what there is to be heard since the last time.
+
 **What one presses** is said by the name of the action, and not by a key: `[jump]` in the text of `words` is the key that jumps, drawn as
 it looks on the keyboard, the mouse or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways,
 `[sideways]` left and right. With fingers there is none. `action = "jump"` on a `button`, `card` or `slot` has it pressed with that key too:
