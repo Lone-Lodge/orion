@@ -7,6 +7,7 @@
 #   castle_feet   where its walls stand, `off_walls` how far a place is from them, `along_walls` places at their foot
 #   castle_kit    what they become, for `build` and `rebuild` in `rules`
 #   castle_met    what a look meets, for ivy that climbs it
+#   castle_frame  the beams of a tower or a hall before it is there, and `castle_foot` where its walls would stand
 #   tips_of       where the roofs of towers end, for flags
 #   is_slate      which finished parts lie on a roof, and `is_pane` which are windows
 #
@@ -56,6 +57,60 @@ define tower_at(l: Line) -> (Vec3, f32):
     (vec3((a.x + b.x) / 2, 0, (a.z + b.z) / 2), clamp(distance(vec3(a.x, 0, a.z), vec3(b.x, 0, b.z)) / 2, 1, 9))
 
 # --- By hand ---
+
+# The beams of a tower or a hall, as a sign of what comes there before anybody has said yes: posts, a ring for each storey
+# and the roof. Nothing for the other kinds.
+# no example: takes a function to call - proven by test_a_frame_is_as_large_as_what_it_tells_of
+public define castle_frame(line: Line, ground: function(Vec3) -> f32) -> list of Part:
+    edit out: list of Part = []
+    foot = castle_foot(line, ground)
+    if length(foot) is 0: return out
+    count = length(foot)
+    low = foot[0].y
+    is_round = line.kind is not "hall"
+    level = (p: Vec3, y: f32) -> Vec3: vec3(p.x, low + y, p.z)
+    storeys = max(1, to_whole(round(line.high / 4.5)))
+    loop i, p in foot:
+        next = foot[(i + 1) % count]
+        out = append(out, strut(p, level(p, line.high)))
+        loop n in 1 to storeys: out = append(out, strut(level(p, line.high * n / storeys), level(next, line.high * n / storeys)))
+    if is_round:
+        at, r = tower_at(line)
+        if line.kind is "spire":
+            loop p in foot: out = append(out, strut(level(p, line.high), vec3(at.x, low + line.high + hat_high(r), at.z)))
+        return out
+    top = line.high + line.wide * 0.92
+    ends = [level(mix(foot[0], foot[3], 0.5), top), level(mix(foot[1], foot[2], 0.5), top)]
+    out = append(out, strut(ends[0], ends[1]))
+    loop i, p in foot: out = append(out, strut(level(p, line.high), ends[if i is 0 or i is 3 then 0 else 1]))
+    out
+
+# Where the walls of a tower or a hall would stand, corner by corner and all on the level of its lowest ground.
+# no example: takes a function to call - proven by test_a_frame_is_as_large_as_what_it_tells_of
+public define castle_foot(line: Line, ground: function(Vec3) -> f32) -> list of Vec3:
+    if length(line.points) is 0: return []
+    edit corners: list of Vec3 = []
+    if line.kind is "spire" or line.kind is "drum":
+        at, r = tower_at(line)
+        loop k in 0 until 10:
+            on = round_at(k / 10)
+            corners = append(corners, vec3(at.x + on.x * r, 0, at.z + on.y * r))
+    else if line.kind is "hall" and length(line.points) > 1:
+        a = line.points[0]
+        b = line.points[length(line.points) - 1]
+        side = scale(norm(vec3(a.z - b.z, 0, b.x - a.x)), line.wide / 2)
+        corners = loop c in [sub(a, side), sub(b, side), add(b, side), add(a, side)]: collect vec3(c.x, 0, c.z)
+    if length(corners) is 0: return []
+    edit low = ground(corners[0])
+    loop c in corners: low = min(low, ground(c))
+    loop c in corners: collect vec3(c.x, low, c.z)
+
+# A beam from one place to another.
+define strut(a: Vec3, b: Vec3) -> Part:
+    way = sub(b, a)
+    lies = quat_about(vec3(0, 1, 0), atan2(way.x, way.z))
+    climbs = quat_about(vec3(1, 0, 0), 0 - atan2(way.y, sqrt(way.x * way.x + way.z * way.z)))
+    Part{..new_part("frame", mix(a, b, 0.5), vec3(0.2, 0.2, magnitude(way) + 0.2)), turned: quat_times(lies, climbs), paint: timber}
 
 # What a hand can draw a castle with, and put on it, for `handwork`.
 # no example: a list to choose from - proven by test_every_pen_builds
@@ -977,3 +1032,17 @@ define test_a_window_is_open():
     h = Hole{far: 5, sill: 1, half: 0.5, spring: 1, pointed: true}
     require length(left_of([h], 0, 10, 1.5)) is 2 and length(left_of([h], 0, 10, 0.5)) is 1 and length(left_of([h], 0, 10, 4)) is 1
     require half_at(h, 1.5) is 0.5 and half_at(h, 2.8) < 0.11
+
+define test_a_frame_is_as_large_as_what_it_tells_of():
+    flat_ground = (_p: Vec3) -> f32: 2
+    tower = draw_tower(1, "spire", vec3(5, 0, 5), vec3(0, 0, 1), 12, 6)
+    frame = castle_frame(tower, flat_ground)
+    require length(castle_foot(tower, flat_ground)) is 10
+    # It stands on the ground, and its roof has a point over the eaves.
+    loop p in frame: require p.at.y >= 2 and distance(vec3(p.at.x, 0, p.at.z), vec3(5, 0, 5)) < 3.1
+    require any(frame, (p: Part) -> truth: p.at.y > 14.5)
+    hall = draw_castle(2, "hall", [vec3(0, 0, 0), vec3(12, 0, 0)])
+    foot = castle_foot(hall, flat_ground)
+    require length(foot) is 4 and distance(foot[0], foot[1]) is 12 and distance(foot[1], foot[2]) is 8
+    require any(castle_frame(hall, flat_ground), (p: Part) -> truth: p.at.y > 2 + hall.high + 7 and p.size.z > 12)
+    require castle_frame(draw_castle(3, "rampart", hall.points), flat_ground) is []
