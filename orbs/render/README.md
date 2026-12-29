@@ -142,7 +142,7 @@ define main():
   cold = Mood{..new_mood(), darks: vec3(0.8, 1, 1.2), contrast: 1.1}
   r.mood = some(mood_at(new_mood(), [MoodPlace{at: cave, within: 10, fades: 15, mood: cold}], eye.from))
   ```
-- **What one sees through comes last** in the list, with `shade: false`.
+- **What one sees through comes last** in the list, with `shade: false`. What has no look of its own is solid all the same.
 
 ## A look of your own
 
