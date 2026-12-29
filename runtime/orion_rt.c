@@ -679,6 +679,9 @@ __attribute__((weak)) void orion_time_out(void) {}
 __attribute__((weak)) void orion_time_pass(const char *name, double ms) { (void)name; (void)ms; }
 __attribute__((weak)) void orion_time_card(double ms) { (void)ms; }
 
+/* Without `--nsight` no tool is told what the graphics card is given: see names.c. */
+__attribute__((weak)) long long orion_names_on(void) { return 0; }
+
 /* Mic null backend: a device that is always there and always silent.
  * open() succeeds so the whole listen path RUNS on a build machine with
  * no sound card; level() is 0 forever, so anything gated on "someone is
