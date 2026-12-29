@@ -57,7 +57,8 @@ system runners_seen(at, _runs, look, maybe moves, maybe mixes, hero: Hero, groun
         none then []
 
 # What stands in the scene in the plane itself. What lies behind it is drawn before, in `orion_layers`.
-system stood_seen(at, stands, maybe large, maybe far, maybe turned) -> list of Sprite:
+system stood_seen(at, stands, maybe large, maybe far, maybe turned, maybe bends, me) -> list of Sprite:
+    if bends is not none: return [bends_here(me)]
     is_near = choose far:
         some(f) then f <= 0
         none then true
@@ -66,6 +67,20 @@ system stood_seen(at, stands, maybe large, maybe far, maybe turned) -> list of S
         some(l) then l
         none then 1
     [leant(stand(arches_art(), stands, at, much), at, turned)]
+
+# What bends is one of the parts too, if it does not lie far behind.
+define orion_sprite(_g: Game, e: Entity, at: Vec2) -> maybe Sprite:
+    choose (e.stands, e.picture, e.size):
+        (some(name), _, _) then:
+            if not has_drawing(arches_art(), name) or said_of(e.far, 0) > 0: return none
+            some(leant(stand(arches_art(), name, at, said_of(e.large, 1)), at, e.turned))
+        (none, some(name), some(size)) then some(picture_of(name, at, size, e.turned, e.glow, e.tint))
+        _ then none
+
+define orion_grip(g: Game, id: Id, at: Vec2, bone: text) -> OrionGrip:
+    if not has_part(g.runs, g.who, id): return OrionGrip{at: at, turned: 0, faces: 1}
+    (held, turned) = who_holds(g.hero.runs, arches_art(), at, bone)
+    OrionGrip{at: held, turned: turned, faces: if g.hero.runs.faces < 0 then -1 else 1}
 
 # Turned about where it stands.
 define leant(s: Sprite, foot: Vec2, turned: maybe f32) -> Sprite:
@@ -103,6 +118,10 @@ define solid_as_seen(w: Worked<OrionGame, OrionThing>, path: text) -> maybe Woul
             fine = (x: f32) -> f32: round(x * 100) / 100
             some(would_change(path, [BridgeValue{field: "solid", value: write_value(Block{size: vec2(fine(room.size.x), fine(room.size.y)), middle: some(vec2(fine(room.at.x - at.x), fine(room.at.y - at.y)))})}]))
 
+define scarf_there(w: Worked<OrionGame, OrionThing>, on: DeedAt) -> maybe WouldBe:
+    loop t in w.live.scene.things: if value_there(w, t.path, "runs") is "true": return some(would_add("thing scarf:\n    stands = \"scarf\"\n    bends = (held: at_right, light: 0.4)\n    hangs = (on: \"{t.path}\", bone: \"head\", by: (0, 0.06))\n", on.at))
+    none
+
 define kit_tools() -> list of Tool<OrionGame, OrionThing>:
     is_part = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "own.stands") is not ""
     number_of = (w: Worked<OrionGame, OrionThing>, path: text, field: text, other: f32) -> f32:
@@ -119,8 +138,11 @@ define kit_tools() -> list of Tool<OrionGame, OrionThing>:
         deed_number("Far behind", "Part", "far", 0, 0.9, sign: "world", fits: is_part)]
     signs = {"tree": "tree", "bush": "hedge", "agave": "plants", "flowers": "flower", "sprout": "moss", "house": "house", "arch": "bridge", "column": "tower", "ruins": "cracks", "plinth": "build"}
     parts = loop name, sign in signs: collect deed_there("{upper(part(name, 0, 1))}{part(name, 1, length(name))}", if has(["tree", "bush", "agave", "flowers", "sprout"], name) then "Plants" else "Stone", "stands = \"{name}\"\nturned = 0", sign: sign)
+    cloths: list of Deed<OrionGame, OrionThing> = [
+        deed_there("Banner", "Cloth", "stands = \"banner\"\nbends = (held: at_top)", sign: "banner"),
+        Deed{..deed_there("Scarf on who runs", "Cloth", "", sign: "bunting"), would: (w: Worked<OrionGame, OrionThing>, on: DeedAt) -> maybe WouldBe: scarf_there(w, on)}]
     no_work: maybe Worked<OrionGame, OrionThing> = none
-    [poser_tool(no_work), tile_brush_tool(no_work, TILE, [TilePaint{name: "Moss and stone", sign: "#", icon: "moss"}, TilePaint{name: "Bare stone", sign: "%", icon: "wall"}]), quick("Parts", sizes + parts)]
+    [poser_tool(no_work), tile_brush_tool(no_work, TILE, [TilePaint{name: "Moss and stone", sign: "#", icon: "moss"}, TilePaint{name: "Bare stone", sign: "%", icon: "wall"}]), quick("Parts", sizes + parts + cloths)]
 
 type OrionArt: flat: Flat, land: maybe FarLand, cells: Given, behind: list of Sprite, before: list of Sprite, front: list of Sprite, rows: list of text, map: maybe Tiles
 
@@ -173,10 +195,11 @@ define orion_layers(edit art: OrionArt, g: Game, s: Screen, things: list of Spri
                 out = append(out, Layer{..still([leant(stand(drawn, g.stands.items[slot], scale2(at, 1 - f), much), scale2(at, 1 - f), if has_part(g.turned, g.who, id) then some(g.turned.items[slot]) else none)], far: f), tint: vec4(1, 1, 1, 1)})
             ground = Layer{..tile_map(art.cells, Grid{at: vec2(0, 0 - TILE), size: TILE, across: map.across, down: map.down + 1}, arches_kinds(drawn)), lit: 0, in_light: false}
             much = orion_lit_by(g)
-            if much is 0: return out + [still(art.behind), ground, still(art.before), still(things), still(art.front, far: nearest)]
+            stands = loop l in orion_woven(g, things): collect Layer{..l, lit: much, in_light: much is not 0}
+            if much is 0: return out + [still(art.behind), ground, still(art.before)] + stands + [still(art.front, far: nearest)]
             # When the scene says something of light, what stands here takes it and throws shadows, and what is far behind is as bright as the sky.
             air = orion_air(g, arches_air())
             behind = loop i, l in out: collect if i is 0 then l else with_mean_air(l, air, arches_air())
             stone = Layer{..ground, lit: much, in_light: true, kinds: loop k in ground.kinds: collect TileKind{..k, solid: 1.6}}
-            behind + [in_light(still(art.behind), much, false), stone, in_light(still(art.before), much, false), in_light(still(things), much, true), with_mean_air(still(art.front, far: nearest), air, arches_air())]
+            behind + [in_light(still(art.behind), much, false), stone, in_light(still(art.before), much, false)] + stands + [with_mean_air(still(art.front, far: nearest), air, arches_air())]
         none then [backdrop()]

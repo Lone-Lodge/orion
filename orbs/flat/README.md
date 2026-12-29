@@ -114,6 +114,11 @@ thing hour:
 
 A thing goes by itself with `goes = (over: 6, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])`, which *Draw its way* in the ring round it writes, see [`travel`](../travel/README.md).
 
+A picture bends with `bends = (held: at_top)`: cloth and hair are held `at_top`, a flag `at_left`, and a tree or a tuft of grass `at_bottom`. `stiff` is 0 for cloth and 1 for a
+board, `heavy` how much of the weight it feels and `light` how much of the wind. `hangs = (on: "hero", bone: "head", by: (0, 0.1))` lets it go with another thing, and with a bone
+of it where the kit has an `orion_grip`. *Bend* in the ring round the thing sets all of it, and [`swing`](../swing/README.md) moves it. In a loop of your own it is `bent_along(sprite, points,
+held)` in a layer of `bent_sprites`.
+
 What `air` does not say is as the game or its kit has it. A kit that draws its pictures in their very colours gives its layers
 `lit: orion_lit_by(g)`, as `arches` does: 0 when the scene says nothing of light, 1 when it has an `air`, and -1 when it has lamps but no `air`, which is by day. Then a lamp
 makes what is near it brighter and nothing becomes darker. In a loop of your own it is `lamps_and_shades(f, lamps, shades)`, a layer that is only light.
