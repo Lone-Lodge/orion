@@ -7,9 +7,13 @@ comes into sight when all that its first picture asked for is there, so nothing 
 Every game on [`engine`](../engine/README.md) has it, and nothing needs to be said. To have another:
 
 ```orion
-start_game(Engine{...}, loading: LoadingScreen{..orion_loading(),
-    picture: embed "castle.jpg",                       # fills the window, and the mark stands small in a corner
-    tips: ["Hold the wall to pull it higher."]})       # one at a time, six seconds each
+use engine
+use loading
+
+define loading_screen() -> LoadingScreen:
+    LoadingScreen{..orion_loading(),
+        picture: embed "castle.jpg",                     # fills the window, and the mark stands small in a corner
+        tips: ["Hold the wall to pull it higher."]}      # one at a time, six seconds each
 ```
 
 | `LoadingScreen` | |

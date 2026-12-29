@@ -15,6 +15,7 @@ DRAWN="card 100 can grow
 render 400 render: drawn
 vfx 200 vfx: flown
 glb 100 glb: drawn
+models 100 models: come
 extras 100 extras: drawn
 cloth 100 cloth: hung
 adventure 100 adventure: drawn
@@ -146,7 +147,7 @@ fi
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
     for name in $ALL; do
-        case "$name" in ghost|flaws) continue ;; esac
+        case "$name" in ghost|flaws|models) continue ;; esac
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
@@ -162,7 +163,7 @@ else
         judge "page, refused" "$work/refused_after.txt" "refused: gone on"
     fi
     while read -r name _ last; do
-        ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || judge "page, $name" "$work/$name.page.txt" "$last"
+        ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || [ "$name" = models ] || judge "page, $name" "$work/$name.page.txt" "$last"
     done <<< "$DRAWN"
     ! asked aside || judge "page, aside" "$work/aside.page.txt" "aside: brought"
     ! asked soon || judge "page, soon" "$work/soon.page.txt" "soon: came"
