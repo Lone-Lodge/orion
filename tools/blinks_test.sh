@@ -13,6 +13,8 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 orbit="$ROOT/dist/orbit.exe"
 work="$ROOT/dist/.blinks_test"
+# GitHub's Windows has no graphics card at all, so four games are not built there to find that out.
+case "$(uname -s)" in MINGW*|MSYS*) [ -z "${GITHUB_ACTIONS:-}" ] || { echo "  SKIP no graphics card here"; exit 0; } ;; esac
 rm -rf "$work"
 mkdir -p "$work"
 want="${1:-}"
