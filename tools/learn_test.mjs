@@ -85,6 +85,9 @@ if (!quick) {
   if (out !== 'hi\n') wrong.push(`the compiler in a page: ${good.said || out}`);
   const bad = whole.compile('define main():\n    print_line(nobody)\n');
   if (!/page\.or:2.*nobody/s.test(bad.said)) wrong.push(`the compiler in a page says of a fault: ${bad.said}`);
+  // What is on the screen lies in `ui/` beside the program, and is found there.
+  const shown = whole.compile('event Bought\nsingleton Purse: coins: number = 0\n\ndefine main():\n    print_line("hi")\n', { 'ui/shop.ui': new TextEncoder().encode('title shop:\n    sais = purse.coins\n') });
+  if (!/ui\/shop\.ui:2.*sais/s.test(shown.said)) wrong.push(`the compiler in a page did not read ui/shop.ui: ${shown.said}`);
 }
 fs.rmSync(work, { recursive: true });
 for (const it of wrong) console.log(`  FAIL ${it}`);

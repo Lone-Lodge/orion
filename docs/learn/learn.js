@@ -328,7 +328,7 @@ export async function mount(box, shell = {}) {
 
   function program(it) {
     const first = it.path.split('/').pop(), files = { [first]: it.source, ...it.beside }, was = { ...files }, shows = it.shows;
-    let shown = first, made = null, asked = 0, clock = 0, ran = null, layer = '', lit = null, busy = 0;
+    let shown = shows?.opens || first, made = null, asked = 0, clock = 0, ran = null, layer = '', lit = null, busy = 0;
     const said = el('span', { className: 'learn-said', role: 'status' }), wrongs = el('pre', { className: 'learn-wrong', hidden: true });
     const again = el('button', { className: 'learn-plain', 'aria-label': 'As it was', title: 'As it was', hidden: true, onclick: () => { Object.assign(files, was); write(); changed(); } }, sign('revert'));
     const under = el('pre'), area = el('textarea', { spellcheck: false, autocapitalize: 'off', autocomplete: 'off', 'aria-label': `The code of ${it.title}` });
@@ -474,7 +474,7 @@ export async function mount(box, shell = {}) {
     const tabs = el('div', { className: 'learn-files' });
     const showTabs = () => tabs.replaceChildren(...Object.keys(files).map((name) => el('button', { className: 'learn-mono', textContent: name, 'aria-current': String(name === shown), onclick: () => { shown = name; write(); showTabs(); } })));
 
-    const wrong = (text) => { wrongs.hidden = !text; wrongs.textContent = text.replace(/^orion: compilation FAILED.*$/m, '').replaceAll('orion: ERROR at page.or:', 'line ').trim(); };
+    const wrong = (text) => { wrongs.hidden = !text; wrongs.textContent = text.replace(/^orion: compilation FAILED.*$/m, '').replaceAll('orion: ERROR at page.or:', 'line ').replace(/^orion: ERROR at (ui\/.*?):/gm, '$1, line ').trim(); };
     async function go() {
       clearTimeout(clock);
       const mine = ++asked;
@@ -491,7 +491,7 @@ export async function mount(box, shell = {}) {
         // What an older text is still doing is of no use to anybody.
         if (busy && busy !== mine) work.drop('');
         busy = mine;
-        const answer = await work.run(own ? { made: own } : { source: files[first], beside: files }, (part) => { if (mine === asked && part.out) out.textContent = part.out; });
+        const answer = await work.run(own ? { made: own } : { source: files[first], beside: Object.fromEntries(Object.entries(files).filter(([name]) => name !== first)) }, (part) => { if (mine === asked && part.out) out.textContent = part.out; });
         if (busy === mine) busy = 0;
         if (mine !== asked) return;
         if (answer.said !== undefined) { wrong(answer.said); said.textContent = ''; return; }
