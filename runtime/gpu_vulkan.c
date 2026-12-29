@@ -987,20 +987,20 @@ static VkShaderModule module_of(const void *words) { return module_from(list_ite
 
 /* The same pixels without their colour, for a picture that has none: their way out is neither written to nor told of. */
 static VkShaderModule module_colourless(const void *list) {
-    enum { ENTRY = 15, VARIABLE = 59, STORE = 62, OUT = 3 };
+    enum { AN_ENTRY = 15, A_VARIABLE = 59, A_STORE = 62, GOES_OUT = 3 };
     size_t count = (size_t)list_length(list), size, kept = 5;
     const uint32_t *words = list_items(list);
     uint32_t *less = malloc(count * 4), out = 0;
     for (size_t i = 5; i < count && (size = words[i] >> 16); i += size)
-        if ((words[i] & 65535) == VARIABLE && words[i + 3] == OUT) out = words[i + 2];
+        if ((words[i] & 65535) == A_VARIABLE && words[i + 3] == GOES_OUT) out = words[i + 2];
     memcpy(less, words, 5 * 4);
     for (size_t i = 5; i < count && (size = words[i] >> 16); i += size) {
         uint32_t what = words[i] & 65535;
-        if (what == STORE && words[i + 1] == out) continue;
+        if (what == A_STORE && words[i + 1] == out) continue;
         size_t at = kept;
         /* The name of an entry is "main", in two words, and then come its ways in and out. */
         for (size_t k = 0; k < size; k++)
-            if (what != ENTRY || k < 5 || words[i + k] != out) less[kept++] = words[i + k];
+            if (what != AN_ENTRY || k < 5 || words[i + k] != out) less[kept++] = words[i + k];
         less[at] = (uint32_t)(kept - at) << 16 | what;
     }
     VkShaderModule module = module_from(less, kept);
