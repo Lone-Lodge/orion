@@ -1502,7 +1502,8 @@ define tell_sights given own (edit w: Shown, t: Things<own>, eye: Eye):
     slot_set("engine:goers", goers_of(t, chosen))
     if w.told is not t.changed:
         w.told = t.changed
-        w.boxes = boxes_of(t, w.rooms)
+        keep_boxes(edit w.boxed, t, w.rooms)
+        w.boxes = w.boxed.boxes
     if wanted is 2 and w.told_bodies is not t.changed:
         w.told_bodies = t.changed
         w.bodies = bodies_of(t)
@@ -1512,36 +1513,66 @@ define tell_sights given own (edit w: Shown, t: Things<own>, eye: Eye):
 
 # `rooms` is what each model takes up.
 define boxes_of given own (t: Things<own>, rooms: table of ModelRoom = {}) -> list of ThingBox:
+    edit kept = no_boxes
+    keep_boxes(edit kept, t, rooms)
+    kept.boxes
+
+# The box of each thing by its place, and the number it had when that was worked out: only what has got another is looked at again.
+type BoxesKept: rooms: number, turns: list of u32, marks: list of u32, there: list of maybe ThingBox, boxes: list of ThingBox
+
+no_boxes = BoxesKept{rooms: 0, turns: [], marks: [], there: [], boxes: []}
+
+define keep_boxes given own (edit kept: BoxesKept, t: Things<own>, rooms: table of ModelRoom):
+    # A model that has come in is as large as it is, and not as was guessed.
+    if kept.rooms is not length(rooms): kept = BoxesKept{..no_boxes, rooms: length(rooms)}
+    edit turns = kept.turns
+    edit marks = kept.marks
+    edit there = kept.there
     edit out: list of ThingBox = []
-    loop id in ids(t.who):
-        it = has_now(t, id)
-        if it.at is none and it.form is none or is_hidden(t, id): continue
-        spot = place_in(t, id)
-        # What has no form of its own, as a lamp, is still to be found with a hand.
-        edit size = vec3(0.3, 0.3, 0.3)
-        edit up: f32 = 0
-        if it.model is not none and has(rooms, said(it.model, "")):
-            room = rooms[said(it.model, "")]
-            out = append(out, ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, times(room.middle, spot.size))), times(room.size, spot.size)), turned: spot.turned})
-            continue
-        choose it.form:
-            some(f) then:
-                made = form_of(f)
-                size = times(times(made.size, made.fills), spot.size)
-                if made.name is "tube": up = size.y / 2
-            none then:
-                # A plant is taken by its stem.
-                if it.plant is not none:
-                    size = times(vec3(0.6, 1.2, 0.6), spot.size)
-                    up = size.y / 2
-        choose it.line:
-            some(l) then:
-                middle, whole = built_box(path_in(t, id), l)
-                out = append(out, ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, middle)), whole), turned: spot.turned})
-                continue
+    loop slot, turn in t.who.turns:
+        if slot >= length(turns):
+            turns = append(turns, 0 as u32)
+            marks = append(marks, 0 as u32)
+            there = append(there, none)
+        # An even turn is a place where nobody is.
+        if turn % 2 is 0: continue
+        id = Id{slot: slot, turn: turn}
+        mark = change_no(t, id)
+        if turns[slot] is not turn or marks[slot] is not mark:
+            turns[slot] = turn
+            marks[slot] = mark
+            there[slot] = box_there(t, id, rooms)
+        choose there[slot]:
+            some(b) then out = append(out, b)
             none then _ = 0
-        out = append(out, ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, vec3(0, up, 0))), size), turned: spot.turned})
-    out
+    kept = BoxesKept{rooms: kept.rooms, turns: turns, marks: marks, there: there, boxes: out}
+
+define box_there given own (t: Things<own>, id: Id, rooms: table of ModelRoom) -> maybe ThingBox:
+    it = has_now(t, id)
+    if it.at is none and it.form is none or is_hidden(t, id): return none
+    spot = place_in(t, id)
+    # What has no form of its own, as a lamp, is still to be found with a hand.
+    edit size = vec3(0.3, 0.3, 0.3)
+    edit up: f32 = 0
+    if it.model is not none and has(rooms, said(it.model, "")):
+        room = rooms[said(it.model, "")]
+        return some(ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, times(room.middle, spot.size))), times(room.size, spot.size)), turned: spot.turned})
+    choose it.form:
+        some(f) then:
+            made = form_of(f)
+            size = times(times(made.size, made.fills), spot.size)
+            if made.name is "tube": up = size.y / 2
+        none then:
+            # A plant is taken by its stem.
+            if it.plant is not none:
+                size = times(vec3(0.6, 1.2, 0.6), spot.size)
+                up = size.y / 2
+    choose it.line:
+        some(l) then:
+            middle, whole = built_box(path_in(t, id), l)
+            return some(ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, middle)), whole), turned: spot.turned})
+        none then _ = 0
+    some(ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, vec3(0, up, 0))), size), turned: spot.turned})
 
 # What stands there, for a line from the eye to meet.
 type Body: path: text, spot: Where, form: maybe Form, model: text
@@ -2561,7 +2592,7 @@ type How: in_coat, in_material, in_skin(Material), in_glass(Glass), in_file(text
 
 # What the things of a scene need on the card. One for each game, made in `prepare`. `render` is the game's to set, as
 # its mist and mood.
-public type Shown: render: Render, materials: Materials, models: table of Mesh, letters: Font, carved: Font, look: Look, skin: Look, glass: Look, kinds: table of number, meshes: list of Mesh, meshes_until: number, model: maybe Mixed, lists: list of DrawnList, free: list of truth, cooks: truth, coats: list of Coated, coats_there: Given, drawn: list of Drawn, round: list of Round, asked_from: Vec3, slots: list of SlotDrawn, seen: u32, lamps: list of Lamp, beams: list of Beam, light: Daylight, told: number, boxes: list of ThingBox, told_bodies: number, bodies: list of Body, reaches: table of f32, painted: list of SurfaceMark, masonry: MasonDrawn, files: Assets, rooms: table of ModelRoom, from_files: table of GlbModel, looked_at: f32
+public type Shown: render: Render, materials: Materials, models: table of Mesh, letters: Font, carved: Font, look: Look, skin: Look, glass: Look, kinds: table of number, meshes: list of Mesh, meshes_until: number, model: maybe Mixed, lists: list of DrawnList, free: list of truth, cooks: truth, coats: list of Coated, coats_there: Given, drawn: list of Drawn, round: list of Round, asked_from: Vec3, slots: list of SlotDrawn, seen: u32, lamps: list of Lamp, beams: list of Beam, light: Daylight, told: number, boxes: list of ThingBox, boxed: BoxesKept, told_bodies: number, bodies: list of Body, reaches: table of f32, painted: list of SurfaceMark, masonry: MasonDrawn, files: Assets, rooms: table of ModelRoom, from_files: table of GlbModel, looked_at: f32
 
 nobody = Copy{at: Vec3{x: 0, y: -1000, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0.001, y: 0.001, z: 0.001}, paint: Vec3{x: 0, y: 0, z: 0}}
 in_a_kind = 48
@@ -2572,7 +2603,7 @@ no_coat = Material{rough: 0.85, metal: 0, glow: 0, grain: 0, fine: 6}
 public define new_shown(materials: list of Source = [], models: table of Mesh = {}, side: number = 1024, effort: Effort = by_device()) -> Shown:
     all = new_materials(side, append(materials, plain_white()))
     lists = [new_list("coat", in_coat), new_list("material", in_material)]
-    Shown{render: new_render(effort: effort), materials: all, models: models, letters: font_body(), carved: font_title(), look: own_look(shader_of(paint_coated)), skin: skin_look(), glass: glass_look(), kinds: {}, meshes: [], meshes_until: many_meshes, model: none, lists: lists, free: [], cooks: true, coats: [], coats_there: keep_data([coat_of(none)]), drawn: [], round: [], asked_from: vec3(0, 0, 0), slots: [], seen: 0, lamps: [], beams: [], light: day(12), told: -1, boxes: [], told_bodies: -1, bodies: [], reaches: {}, painted: [], masonry: new_mason_drawn(), files: new_assets(), rooms: rooms_of(models), from_files: {}, looked_at: 0}
+    Shown{render: new_render(effort: effort), materials: all, models: models, letters: font_body(), carved: font_title(), look: own_look(shader_of(paint_coated)), skin: skin_look(), glass: glass_look(), kinds: {}, meshes: [], meshes_until: many_meshes, model: none, lists: lists, free: [], cooks: true, coats: [], coats_there: keep_data([coat_of(none)]), drawn: [], round: [], asked_from: vec3(0, 0, 0), slots: [], seen: 0, lamps: [], beams: [], light: day(12), told: -1, boxes: [], boxed: no_boxes, told_bodies: -1, bodies: [], reaches: {}, painted: [], masonry: new_mason_drawn(), files: new_assets(), rooms: rooms_of(models), from_files: {}, looked_at: 0}
 
 define plain_white() -> Source: plain("white", vec3(1, 1, 1), 0.8)
 
@@ -3440,6 +3471,30 @@ define test_the_editor_is_told_where_things_are():
     require (loop b in all: collect b.path) is ["table", "table.cup"]
     require distance(all[0].at, vec3(1, 3, 0)) < 0.001 and distance(all[0].size, vec3(2, 2, 2)) < 0.001
     require distance(all[1].at, vec3(3, 2, 0)) < 0.001 and distance(all[1].size, vec3(0.4, 0.4, 0.4)) < 0.001
+
+define test_only_the_box_of_what_has_changed_is_worked_out():
+    read = "thing table:\n    at = (1, 2, 0)\n    form = box((1, 1, 1))\n    thing cup:\n        at = (1, 0, 0)\n        form = ball(0.1)\nthing tree:\n    at = (5, 0, 0)\n    form = tube((0.5, 1))\n" as result Scene<Has<EngineTestOwn> >
+    edit t: Things<EngineTestOwn> = new_things()
+    choose read:
+        ok(scene) then stand_things(edit t, scene)
+        error(why) then:
+            require why is ""
+    edit kept = no_boxes
+    keep_boxes(edit kept, t, {})
+    require length(kept.boxes) is 3
+    # Not one of these is true, so it is seen which are worked out.
+    kept.there = loop _b in kept.there: collect some(thing_box("old", vec3(0, 0, 0), vec3(1, 1, 1)))
+    table_id = t.named["table"]
+    move_thing(edit t, table_id, vec3(2, 2, 0), none)
+    keep_boxes(edit kept, t, {})
+    # The cup stands on the table and goes with it.
+    require (loop b in kept.boxes: collect b.path) is ["table", "table.cup", "old"] and distance(kept.boxes[1].at, vec3(3, 2, 0)) < 0.001
+    change_thing(edit t, table_id, Has{..has_now(t, table_id), hidden: some(true)})
+    keep_boxes(edit kept, t, {})
+    require (loop b in kept.boxes: collect b.path) is ["old"]
+    remove_thing(edit t, t.named["tree"])
+    keep_boxes(edit kept, t, {})
+    require kept.boxes is boxes_of(t) and length(kept.boxes) is 0
 
 define test_the_editor_sees_only_what_has_come():
     town = engine_test_scene(engine_test_town())
