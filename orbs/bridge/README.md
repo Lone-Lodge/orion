@@ -45,13 +45,15 @@ harbour.mole: wall.height = 5
 
 | | |
 |---|---|
-| look | `state` `things [path]` `see <path>` `help` |
+| look | `state` `folder` `things [path]` `see <path>` `help` |
 | change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` `undo` `redo` |
 | go through what has changed | `changes` `agree [path [field]]` `put_back <path> [field]` `before on` |
 | see it | `picture [name]` |
 | turn and compare | `dials` `dial <name> <value>` `compare <name>` `compared`, see [`dial`](../dial/README.md) |
 | what takes time | `record on` `recorded` `level <layer> <level>`, see [`log`](../log/README.md) |
 | time | `pause` `go` `play` `rewind` `step [n]` `back [n]` |
+
+`orbit mcp` hands the same to Claude and other AI tools as tools of their own, see [`mcp`](../mcp/README.md).
 
 - **Nothing wrong gets in.** A change is checked against the types before it is written. If
   it does not read, the answer says why, and the file is as it was.
@@ -108,6 +110,7 @@ can ask, and web pages that try are hung up on.
 - **Moments take room.** The last 120 steps are kept, and one in 60 of those before. With
   100,000 objects that is about half a millisecond a step and 350 MB; set
   `live.most_kept` lower, or to 0 for none.
+  When the code changes at most 16 MB of them go along, spread out over the same time.
 - `none` cannot be written over a value that stands as a block in the file; take the
   lines out by hand.
 - Two games at once need a port each: `orbit ask 4178 state`.

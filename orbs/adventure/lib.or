@@ -3,7 +3,7 @@
 #   Adventure  new_adventure  figure_actions
 #   go_on, once for each picture; go_by, for a game that reads what is held itself
 #   figure_models, once, and figure_copies, `eye` and `copy_of_body`, to draw it
-#   add_body  add_walls  water_at  begin_again  lift_all  who_goes
+#   add_body  add_walls  ground_under  walk_on  water_at  begin_again  lift_all  who_goes
 #   act_begins  act_begins_at  act_ends  acting                    # kneel, sit, greet and more
 #
 #   edit a = new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))], vec3(0, 0, 0))
@@ -107,6 +107,45 @@ public define add_body(edit a: Adventure, b: Body) -> Id:
 public define add_walls(edit a: Adventure, stones: list of Piece) -> Id:
     walls = standing(edit a.space, stones)
     add_body(edit a, fixed(walls, vec3(0, 0, 0)))
+
+# The land about the figure, which goes along with it: a few squares are firm, however large the land is.
+public type GroundNear: id: Id, shape: Shape, at: Vec3
+
+# So many corners each way, a metre apart, and laid anew when the figure is so far from the middle.
+ground_across = 41
+ground_reach = 10
+
+# Makes the land firm where the figure is, as high as `ground` says, and lifts it up if it is under it. Call it before
+# each `go_on` with what it answered the last time, `none` the first.
+# no example: changes what it is given - proven by test_a_land_is_firm_wherever_one_goes
+public define ground_under(edit a: Adventure, before: maybe GroundNear, ground: function(Vec3) -> f32) -> maybe GroundNear:
+    if not has_part(a.crowd.figures, a.who, a.id): return before
+    at = a.crowd.figures.items[a.id.slot].at
+    if at.y < ground(at) - 0.6: begin_again(edit a, vec3(at.x, ground(at), at.z), looks: a.crowd.figures.items[a.id.slot].ahead)
+    middle = vec3(floor(at.x + 0.5), 0, floor(at.z + 0.5))
+    high = (): loop n in 0 until ground_across * ground_across: collect ground(vec3(middle.x + n % ground_across - ground_across // 2, 0, middle.z + n // ground_across - ground_across // 2))
+    choose before:
+        some(b) then
+            if abs(at.x - b.at.x) < ground_reach and abs(at.z - b.at.z) < ground_reach: return before
+            shape = hills_again(edit a.space, b.shape, high(), ground_across, 1)
+            put(edit a.bodies, a.who, b.id, fixed(shape, middle))
+            some(GroundNear{id: b.id, shape: shape, at: middle})
+        none then
+            shape = hills(edit a.space, high(), ground_across, 1)
+            some(GroundNear{id: add_body(edit a, fixed(shape, middle)), shape: shape, at: middle})
+
+type LandTold: ground: function(Vec3) -> f32
+
+# In a game of components: say it once, in `before_start()`, and the land that `ground` tells the height of is firm.
+# no example: changes what the program walks on - proven by tools/whole_test.sh
+public define walk_on(ground: function(Vec3) -> f32): slot_set("adventure:land", LandTold{ground: ground})
+
+# The same as `ground_under`, for the land that `walk_on` told of, if any.
+# no example: changes what it is given - proven by tools/whole_test.sh
+public define ground_told(edit a: Adventure, before: maybe GroundNear) -> maybe GroundNear:
+    if not slot_has("adventure:land"): return before
+    told: LandTold = slot_get("adventure:land")
+    ground_under(edit a, before, told.ground)
 
 # How high the water stands where the figure is, for a sea or a lake: call it before `go_on`. It wades
 # and swims by itself, and in deep water the button for jumping is up and the one for taking is down.
@@ -527,6 +566,22 @@ define test_walls_of_many_pieces_stand():
     _ = add_walls(edit a, loop i in 0 until 12: collect piece(box(vec3(1, 0.8, 1)), vec3(i % 4 - 1.5, 0.4 + (i // 4) * 0.8, 3)))
     held_for(edit a, ["w"], 200)
     require place_of(a).z < 2.4 and place_of(a).z > 1.5
+
+# It walks further than the squares reach, up a slope and over their edge.
+define test_a_land_is_firm_wherever_one_goes():
+    slope = (p: Vec3) -> f32: max(0, 0 - p.z) * 0.2
+    edit a = new_adventure([], vec3(0, 0, 0), looks: vec3(0, 0, -1))
+    edit near: maybe GroundNear = none
+    loop _i in 0 until 900:
+        near = ground_under(edit a, near, slope)
+        held_for(edit a, ["w"], 1)
+    at = place_of(a)
+    require at.z < -25 and abs(at.y - slope(at)) < 0.3
+    require length(a.bodies.items) < 4
+    # One that has got under it stands on it again.
+    begin_again(edit a, vec3(3, -5, -40))
+    _ = ground_under(edit a, near, slope)
+    require abs(place_of(a).y - 8) < 0.1
 
 # In `play` each call is one step, and what was pressed comes to the first only.
 define test_a_call_a_step_is_a_step():
