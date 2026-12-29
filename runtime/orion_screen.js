@@ -604,6 +604,8 @@ struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apar
     deepCopy = { name: 'copy', group, plan, made: {}, refused: {} };
     begin(deepCopy, 'copy', () => device.createRenderPipelineAsync(plan));
   };
+  // What is made ready before something is used. How deep something is, is copied by a look of the page's own.
+  const shaderOf = (id) => (things[id].format === DEPTH ? deepCopy : things[id]);
   const copyDeep = (to, x, y, from, fromX, fromY, width, height) => {
     copyDeepReady();
     const whole = !x && !y && width === to.width && height === to.height;
@@ -1098,8 +1100,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     },
     // Whether it is still being made ready. What went wrong gets its one more try now, for somebody waits.
     coming(id) {
-      // How deep something is, is copied by a look of the page's own.
-      const it = things[id].format === DEPTH ? deepCopy : things[id];
+      const it = shaderOf(id);
       wanted(it);
       this.unheld(it);
       if (it.coming > 0 && !it.isWaited) {
@@ -1111,7 +1112,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     // Begins what a look held back until somebody asks for it.
     unheld(it) { for (const [kind, make] of it.held?.splice(0) || []) begin(it, kind, make); },
     // Whether one thing is made ready, or else when it is. What is not used yet goes on being made beside it.
-    readyFor(id, it = things[id]) {
+    readyFor(id, it = shaderOf(id)) {
       wanted(it);
       this.unheld(it);
       const mine = making.filter((one) => one.it === it);
