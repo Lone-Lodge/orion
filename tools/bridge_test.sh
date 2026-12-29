@@ -124,8 +124,11 @@ until_said "harbour.scene" state
 echo "# only a remark" >> harbour.or
 sleep 4
 [ ! -f build/live/harbour/took.7 ] || wrong "a remark started the game again"
+# As one that has shown its window: when it goes away, the log is to say why.
+: > build/live/harbour/up.6
 [ "$(ask stop)" = "all boats are home" ] || wrong "the new code does not run"
 wait "$game" || wrong "orbit run did not end well"
+grep -q "version 6 ended with 0: the program ended by itself" out.txt || wrong "nothing says why the program ended"
 # What is changed while it is built for the first time comes into the game too.
 rm -rf build/live
 sed -i.old 's/"all boats are home"/"the boats sleep"/' harbour.or
