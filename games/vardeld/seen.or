@@ -1,0 +1,299 @@
+# How it is drawn: every picture on one sheet, what stands sorted from the back to the front, and the light from what burns.
+
+use flat
+use gpu
+use jpg (read_jpg)
+use log (log_error)
+use math
+use png
+use text (ends_with, lines, split)
+use window (Screen)
+use world
+
+# A figure's move or a thing: the first of its rows on the sheet, one for each side it is seen from, how large a whole picture is, and
+# how far above the feet its middle is.
+public type Shape: first: number, rows: number, count: number, size: Vec2, over: f32
+
+type Looks: sheet: Sheet, shapes: table of Shape, turf: number, earth: number, edges: number
+
+# How many pictures a second a move has, and whether it is done once.
+define pace_of(name: text, count: number) -> (f32, truth):
+    once = (long: f32): (count / long, true)
+    if name is "watch_one" or name is "watch_two": return once(0.25)
+    if name is "watch_three": return once(0.4)
+    if name is "watch_falls": return once(0.8)
+    if name is "watch_dash": return once(0.2)
+    if name is "watch_run": return (14.5, false)
+    if name is "imp_hits": return once(0.73)
+    if name is "hound_hits": return once(0.87)
+    if name is "ghast_hits": return once(1.3)
+    if name is "troll_hits": return once(1.45)
+    if name is "mare_hits": return once(1.75)
+    if name is "mare_calls": return once(0.95)
+    if name is "bow": return once(0.17)
+    if name is "imp_walks": return (13, false)
+    if name is "hound_walks": return (13, false)
+    if name is "flame": return (15, false)
+    (7, false)
+
+define image_in(bytes: text, name: text) -> Image:
+    choose if ends_with(name, ".jpg") then read_jpg(bytes) else read_png(bytes):
+        ok(it) then it
+        error(why) then:
+            log_error("{name}: {why}")
+            Image{width: 1, height: 1, pixels: [4294902015 as u32]}
+
+define read_looks() -> Looks:
+    edit s = new_sheet()
+    edit colours = image_in(embed "art/all.jpg", "all.jpg")
+    clear = image_in(embed "art/all_seen.png", "all_seen.png")
+    loop i in 0 until length(colours.pixels): colours.pixels[i] = (colours.pixels[i] & 16777215) | ((clear.pixels[i] & 255) << 24)
+    all = drawing_leaning(colours, image_in(embed "art/all_lean.jpg", "all_lean.jpg"))
+    edit pieces: list of Piece = []
+    edit moves: list of (text, number, number) = []
+    edit shapes: table of Shape = {}
+    loop line in lines(embed "art/all.cuts"):
+        w = split(line, " ")
+        if length(w) < 9: continue
+        n = (i: number) -> number: w[i] as number
+        count = n(1)
+        rows = n(2)
+        shapes[w[0]] = Shape{first: 0, rows: rows, count: count, size: vec2(n(5), n(6)), over: n(7)}
+        moves = append(moves, (w[0], length(pieces), count))
+        loop i in 0 until count * rows: pieces = append(pieces, Piece{x: n(8 + i * 6), y: n(9 + i * 6), wide: n(10 + i * 6), high: n(11 + i * 6), left: n(12 + i * 6), top: n(13 + i * 6), of_wide: n(3), of_high: n(4)})
+    add_pieces(edit s, "all", all, pieces)
+    loop (name, from, count) in moves:
+        fast, once = pace_of(name, count)
+        # Smoke is not a move but four kinds of it.
+        if name is "smoke":
+            loop k in 0 until count: _ = add_moves_of(edit s, "smoke {k}", "all", from + k, 1, 0)
+            continue
+        edit first = 0
+        loop r in 0 until shapes[name].rows:
+            at = add_moves_of(edit s, if r is 0 then name else "{name} {r}", "all", from + r * count, count, fast, once: once)
+            if r is 0: first = at
+        shapes[name].first = first
+    fill = (name: text, a: text, b: text) -> Drawing: Drawing{..drawing_leaning(image_in(a, name), image_in(b, name)), wraps: true}
+    turf = add_drawing(edit s, "turf", fill("turf.jpg", embed "art/turf.jpg", embed "art/turf_lean.jpg"))
+    earth = add_drawing(edit s, "earth", fill("earth.jpg", embed "art/earth.jpg", embed "art/earth_lean.jpg"))
+    add_strip(edit s, "edges", drawing_of(image_in(embed "art/edges.png", "edges.png")), 16, 1)
+    edit edges = 0
+    loop k in 0 until 16:
+        at = add_moves_of(edit s, "edge {k}", "edges", k, 1, 0)
+        if k is 0: edges = at
+    Looks{sheet: s, shapes: shapes, turf: turf, earth: earth, edges: edges}
+
+tile = 1.5
+tiles_across = 60
+tiles_down = 46
+
+define land_cells() -> list of u32:
+    edit out: list of u32 = []
+    loop y in 0 until tiles_down:
+        loop x in 0 until tiles_across:
+            at = vec2((x + 0.5 - tiles_across / 2) * tile, (y + 0.5 - tiles_down / 2) * tile)
+            bare = path_near(at) < 1.15 or magnitude2(at) < 3.4 or sin(at.x * 0.45 + 2 * sin(at.y * 0.31)) * sin(at.y * 0.52 + at.x * 0.13) > 0.8
+            out = append(out, if bare then 1 else 2)
+    out
+
+public type OrionArt: flat: Flat, shapes: table of Shape, cells: Given, turf: number, earth: number, edges: number, low: maybe Given, soft: number, disc: number
+
+public define night_art() -> OrionArt:
+    looks = read_looks()
+    OrionArt{flat: new_flat(keep_sheet(looks.sheet)), shapes: looks.shapes, cells: keep_data(land_cells()), turf: looks.turf, earth: looks.earth, edges: looks.edges, low: none, soft: looks.sheet.names["soft"], disc: looks.sheet.names["disc"]}
+
+# --- What stands ---
+
+# Something that stands at `foot`, to be drawn after all that is behind it.
+type Stands: foot: f32, seen: Sprite
+
+define standing(shape: Shape, at: Vec2, large: f32 = 1) -> Sprite:
+    Sprite{..sprite(shape.first, vec2(at.x, at.y + shape.over * abs(large)), vec2(shape.size.x * large, shape.size.y * abs(large)))}
+
+# A figure that looks the way `faces`: five sides are drawn, and the other three are those turned about.
+define turned_to(shape: Shape, at: Vec2, faces: Vec2, since: f32, large: f32 = 1) -> Sprite:
+    turn = atan2(faces.x, 0 - faces.y) / 0.7853982
+    row = min(to_whole(abs(turn) + 0.5), shape.rows - 1)
+    s = standing(shape, at, if turn < 0 then 0 - large else large)
+    Sprite{..s, look: (shape.first + row) as u32, since: since}
+
+define foe_seen(art: OrionArt, f: Foe, at: Vec2, clock: f32, mare: Mare) -> Sprite:
+    strikes = f.act is Act.winds or f.act is Act.hits
+    shape = choose f.brood:
+        imp then art.shapes[if strikes then "imp_hits" else "imp_walks"]
+        hound then art.shapes[if strikes then "hound_hits" else "hound_walks"]
+        ghast then art.shapes[if strikes then "ghast_hits" else "ghast_walks"]
+        troll then art.shapes[if strikes then "troll_hits" else "troll_walks"]
+        mare then art.shapes[if mare.plan is "hand" then "mare_hits" else if mare.plan is "rings" then "mare_calls" else "mare_walks"]
+    s = turned_to(shape, at, f.faces, if strikes or f.brood is Brood.mare and mare.plan is not "" then f.since else 0 - f.seed * 9, large: if f.brood is Brood.mare then 1.12 else 0.94 + 0.12 * f.seed)
+    lit = clamp(1 - (clock - f.flash) / 0.13, 0, 1)
+    # Its eyes shine by themselves, and all of it is white for a moment when it is struck.
+    burns: f32 = if f.burns > 0 then 0.6 + 0.25 * sin(clock * 20 + f.seed * 9) else 0
+    Sprite{..s, glow: 1.7, tint: vec4(1 + 2.6 * lit + burns, 1 + 2.2 * lit + burns * 0.35, 1 + 1.6 * lit, 1)}
+
+# One sees him through the Mare when she stands before him.
+define behind_her(s: Sprite, f: Foe, way: Vec2) -> Sprite:
+    if f.brood is not Brood.mare or way.y < 0 or way.y > 4 or abs(way.x) > 1.8 then s else Sprite{..s, tint: vec4(s.tint.x, s.tint.y, s.tint.z, 0.55)}
+
+define flames_at(art: OrionArt, at: Vec2, large: f32, tint: Vec4, seed: f32) -> list of Sprite:
+    flame = art.shapes["flame"].first
+    loop k in 0 until 3:
+        x = (k - 1) * 0.26 * large
+        high = large * (if k is 1 then 1.75 else 1.15)
+        colour = if k is 1 then vec4(tint.x * 1.3 + 0.2, tint.y * 1.3 + 0.12, tint.z * 1.3 + 0.05, 0.95) else vec4(tint.x, tint.y, tint.z, 0.85)
+        collect Sprite{..sprite(flame, vec2(at.x + x, at.y + high * 0.42), vec2(large * 0.78, high)), since: 0 - k * 0.37 - seed, tint: colour}
+
+# A lamp for `shine`: nobody sees it, only what it lights. `much` is how strong it is.
+define lamp(art: OrionArt, at: Vec2, size: f32, much: f32, tint: Vec4) -> Sprite: Sprite{..sprite(art.soft, at, vec2(size, size)), glow: much, tint: tint}
+
+# What throws a shadow is the foot of a thing and not its picture, which goes up over what stands behind it.
+define foot(art: OrionArt, at: Vec2, wide: f32, solid: f32) -> Sprite: Sprite{..sprite(art.disc, at, vec2(wide, wide * 0.7)), solid: solid}
+
+define shade(art: OrionArt, at: Vec2, wide: f32, dark: f32 = 0.55) -> Sprite: Sprite{..sprite(art.soft, at, vec2(wide, wide * 0.55)), tint: vec4(0, 0, 0, dark)}
+
+define as_drawn(xs: list of Sprite) -> Layer: Layer{..sprites(data(xs)), lit: 0, in_light: false}
+
+public define night_layers(edit art: OrionArt, g: Game, s: Screen) -> list of Layer:
+    clock = g.now.clock
+    view = g.view
+    half = vec2(view.high * 0.5 * s.width / max(s.height, 1) + 2.6, view.high * 0.5 + 1.2)
+    is_seen = (at: Vec2) -> truth: abs(at.x - view.at.x) < half.x and at.y - view.at.y < half.y and at.y - view.at.y > 0 - half.y - 4
+    dawn = dawn_at(g.night)
+    art.flat.air = air_at(g.night)
+    art.flat.bounce = 0.35
+    art.flat.cells = 210
+    art.flat.exposure = 1.05
+    if art.low is none and length(g.heath.props) > 0:
+        low = loop p in g.heath.props where p.wide < 0: collect Sprite{..standing(art.shapes[p.look], p.at, p.large), bend: 0.10}
+        art.low = some(keep_data(low))
+    edit stands: list of Stands = []
+    edit shades: list of Sprite = []
+    edit lamps: list of Sprite = []
+    edit marks: list of Sprite = []
+    edit air: list of Sprite = []
+    loop p in g.heath.props:
+        if p.wide < 0 or not is_seen(p.at): continue
+        stands = append(stands, Stands{foot: p.at.y, seen: standing(art.shapes[p.look], p.at, p.large)})
+        wide = if p.wide > 0 then p.wide * 2 else 0.8
+        shades = append(shades, shade(art, p.at, wide * 1.7, dark: 0.6))
+        if p.wide > 0: lamps = append(lamps, foot(art, p.at, wide * (if p.wide > 0.6 then 0.5 else 0.8), 6))
+    # The beacons, cold or burning.
+    loop slot in 0 until length(g.beacon.items):
+        if not exists(g.who, Id{slot: slot, turn: g.beacon.turns[slot]}): continue
+        b = g.beacon.items[slot]
+        at = g.at.items[slot]
+        if not is_seen(at): continue
+        tint = fire_of(b.which)
+        shades = append(shades, shade(art, at, 3.2))
+        burns = b.level > 0 or g.night.hour is waits
+        dims: f32 = if burns then 0.4 + 0.4 * dawn else 0.85
+        stands = append(stands, Stands{foot: at.y, seen: Sprite{..standing(art.shapes["beacon"], at), tint: vec4(dims, dims, dims, 1)}})
+        top = add2(at, vec2(0, 1.32))
+        if burns:
+            large = 1.35 + 0.25 * b.level
+            loop f in flames_at(art, top, large, tint, slot): stands = append(stands, Stands{foot: at.y - 0.01, seen: Sprite{..f, glow: 2.2}})
+            lamps = append(lamps, lamp(art, add2(at, vec2(0, 0.2)), 2.4, (13 + 4 * b.level) * (1 + 0.05 * sin(clock * 11 + slot) + 0.04 * sin(clock * 23.7)), tint))
+        else:
+            # A cold one has a spark left, so that one sees whose it is.
+            lamps = append(lamps, lamp(art, add2(at, vec2(0, 0.2)), 0.9, 1.5 + 0.5 * sin(clock * 2 + slot), tint))
+            stands = append(stands, Stands{foot: at.y - 0.01, seen: Sprite{..sprite(art.soft, top, vec2(0.7, 0.35)), glow: 1.2, tint: vec4(tint.x, tint.y, tint.z, 0.6)}})
+        if g.choice.beside is b.which and b.level < 3 and g.night.hour is goes: marks = append(marks, Sprite{..sprite(picture_named("ring"), at, vec2(5.3, 4.2)), tint: vec4(tint.x, tint.y, tint.z, 0.35)})
+    # Coals on the ground, and all else that is a place in the world.
+    loop slot in 0 until length(g.coal.items):
+        if not exists(g.who, Id{slot: slot, turn: g.coal.turns[slot]}) or not has_part(g.coal, g.who, Id{slot: slot, turn: g.coal.turns[slot]}): continue
+        at = g.at.items[slot]
+        if not is_seen(at): continue
+        c = g.coal.items[slot]
+        dies = clamp(c.left / 3, 0.25, 1)
+        beats = 1 + 0.15 * sin(clock * 7 + slot * 1.7)
+        air = append(air, Sprite{..sprite(art.soft, at, vec2(0.5 * beats, 0.5 * beats)), tint: vec4(1, 0.42, 0.12, 0.55 * dies)})
+        air = append(air, Sprite{..sprite(art.soft, at, vec2(0.23, 0.23)), tint: vec4(1, 0.86, 0.55, dies)})
+        lamps = append(lamps, lamp(art, at, 0.3, 14 * dies, ember()))
+    loop id in ids(g.who):
+        if has_part(g.foe, g.who, id):
+            at = g.at.items[id.slot]
+            if not is_seen(at): continue
+            f = g.foe.items[id.slot]
+            girth = girth_of(f.brood)
+            stands = append(stands, Stands{foot: at.y, seen: behind_her(foe_seen(art, f, at, clock, g.mare), f, sub2(g.keeper.at, at))})
+            shades = append(shades, shade(art, at, girth * 3.1))
+            lamps = append(lamps, foot(art, at, girth * 1.15, 0.7))
+            if f.burns > 0: lamps = append(lamps, lamp(art, at, 0.5, 3.5, ember()))
+            # Where a heavy one is about to strike.
+            if f.brood is Brood.troll and f.act is Act.winds: marks = marks + warning(art, add2(at, scale2(f.faces, 1.5)), 1.75, clamp((clock - f.since) / 0.95, 0, 1))
+            if f.brood is Brood.mare:
+                fast: f32 = if f.life < f.most * 0.5 then 1.3 else 1
+                age = (clock - g.mare.began) * fast
+                if g.mare.plan is "hand" and age < 1: marks = marks + warning(art, g.mare.mark, 2.3, age)
+                if g.mare.plan is "rides" and age < 0.75: marks = append(marks, Sprite{..sprite(art.disc, add2(at, scale2(g.mare.way, 8)), vec2(16, 2.9)), turned: atan2(g.mare.way.y, g.mare.way.x), tint: vec4(0.95, 0.2, 0.22, 0.12 + 0.25 * age)})
+                lamps = append(lamps, lamp(art, add2(at, vec2(0, 0.5)), 1.2, 1.6, vec4(0.6, 0.4, 1, 1)))
+        if has_part(g.bolt, g.who, id):
+            at = g.at.items[id.slot]
+            if not is_seen(at): continue
+            b = g.bolt.items[id.slot]
+            tint = tint_of(b)
+            turn = atan2(b.go.y, b.go.x)
+            if b.sort is "wave":
+                size = b.wide * 2.1
+                air = append(air, Sprite{..sprite(picture_named("bow"), sub2(at, scale2(norm2(b.go), 0.8)), vec2(size, size)), turned: turn, since: clock - 0.075, tint: tint})
+                lamps = append(lamps, lamp(art, at, 1.6, 6, tint))
+            else:
+                air = append(air, Sprite{..sprite(picture_named("bolt"), at, vec2(b.wide * 2.6, b.wide * 1.5)), turned: turn, tint: tint})
+                air = append(air, Sprite{..sprite(art.soft, at, vec2(b.wide * 0.9, b.wide * 0.9)), tint: vec4(1, 1, 1, 0.9)})
+                lamps = append(lamps, lamp(art, at, 0.5, 7, tint))
+        if has_part(g.flame, g.who, id):
+            at = g.at.items[id.slot]
+            if not is_seen(at): continue
+            large = 0.62 * clamp(g.flame.items[id.slot] / 0.6, 0.2, 1)
+            loop f in flames_at(art, at, large, ember(), id.slot * 0.17): stands = append(stands, Stands{foot: at.y, seen: Sprite{..f, glow: 2}})
+            lamps = append(lamps, lamp(art, at, 0.6, 5, ember()))
+        if has_part(g.star, g.who, id):
+            at = g.at.items[id.slot]
+            up = g.star.items[id.slot] * 15
+            tint = fire_of(2)
+            marks = append(marks, Sprite{..sprite(picture_named("ring"), at, vec2(4.2, 3.4)), tint: vec4(tint.x, tint.y, tint.z, 0.5)})
+            air = append(air, Sprite{..sprite(picture_named("bolt"), add2(at, vec2(up * 0.35, up)), vec2(1.9, 0.6)), turned: -1.907, tint: vec4(0.9, 0.8, 1, 1)})
+            lamps = append(lamps, lamp(art, at, 0.7, 5, tint))
+    # The watchman and his fire.
+    loop id in ids(g.who):
+        if not has_part(g.watchman, g.who, id): continue
+        at = g.at.items[id.slot]
+        h = g.keeper
+        fire = g.fire
+        shape = art.shapes[h.look]
+        shades = append(shades, shade(art, at, 1.25))
+        blinks: f32 = if clock - h.hurt < 0.8 and sin(clock * 45) > 0.2 then 0.35 else 1
+        hit = clamp(1 - (clock - h.hurt) / 0.15, 0, 1)
+        # He stands in the middle of his own lamp, and would be burnt white by it.
+        dims = 0.42 + 0.38 * dawn
+        stands = append(stands, Stands{foot: at.y, seen: Sprite{..turned_to(shape, at, if h.look is "watch_falls" then vec2(1, -1) else h.aim, h.since), glow: 2.4 * strength_of(fire), tint: vec4(dims + 2 * hit, dims, dims, blinks)}})
+        # He is seen a little through those who stand before him.
+        if h.look is not "watch_falls": air = append(air, Sprite{..turned_to(shape, at, h.aim, h.since), glow: 0, tint: vec4(1, 0.62, 0.36, 0.28 * (1 - dawn))})
+        flutter = 1 + 0.05 * sin(clock * 13) + 0.04 * sin(clock * 29.3)
+        much = if g.night.hour is lost then max(0, 9 - g.night.after * 9) else if fire.low > 0 then 9 + 3 * sin(clock * 9) else 26 + fire.coals * 0.9
+        heart = add2(at, vec2(0, 0.45))
+        lamps = append(lamps, lamp(art, heart, 2.1, 0.62 * much * flutter * (1 - 0.5 * dawn), vec4(1, 0.66, 0.36, 1)))
+        loop star in circling(g.gifts, at, clock):
+            air = append(air, Sprite{..sprite(art.soft, star, vec2(0.95, 0.95)), tint: vec4(0.75, 0.5, 1, 0.65)})
+            air = append(air, Sprite{..sprite(picture_named("hit"), star, vec2(0.75, 0.75)), turned: clock * 4, tint: vec4(1, 0.95, 1, 1)})
+            lamps = append(lamps, lamp(art, star, 0.5, 6, fire_of(2)))
+    loop p in g.sparks.all:
+        if not is_seen(p.at): continue
+        gone = 1 - p.left / p.long
+        # Between two steps it is on its way.
+        at = sub2(p.at, scale2(p.go, (1 - g.now.part) * g.now.seconds))
+        size = scale2(p.size, max(0.05, 1 + p.grows * gone))
+        air = append(air, Sprite{..sprite(picture_named(p.look), at, size), turned: p.turned, since: p.since, tint: vec4(p.tint.x, p.tint.y, p.tint.z, p.tint.w * min(1, (1 - gone) * 2.2))})
+        if p.lights > 0: lamps = append(lamps, lamp(art, at, max(0.25, min(p.size.x, 2.2) * 0.45), p.lights * (1 - gone) * min(1, p.tint.w * 1.5), p.tint))
+    stands = sort_by(stands, (a: Stands, b: Stands) -> truth: a.foot > b.foot)
+    seen = loop it in stands: collect it.seen
+    earth = TileKind{shape: art.edges as u32, sorts: 1, fill: art.earth as u32, over: 4.7, glow: 0, solid: 0, tint: vec4(1, 1, 1, 1)}
+    land = Layer{..tile_map(art.cells, Grid{at: vec2(0 - tiles_across * tile / 2, 0 - tiles_down * tile / 2), size: tile, across: tiles_across, down: tiles_down}, [earth, TileKind{..earth, fill: art.turf as u32}]), in_light: false}
+    grass = choose art.low:
+        some(kept) then [Layer{..sprites(kept), in_light: false}]
+        none then []
+    [land] + grass + [Layer{..sprites(data(shades)), in_light: false}, as_drawn(marks), Layer{..sprites(data(seen)), in_light: false}, Layer{..sprites(data(lamps)), tint: vec4(1, 1, 1, 0)}, as_drawn(air), haze(0.07 + 0.05 * dawn, tint: vec3(0.9, 0.92, 1), drifts: 0.6)]
+
+define warning(art: OrionArt, at: Vec2, wide: f32, done: f32) -> list of Sprite:
+    red = vec4(1, 0.25, 0.2, 0.75)
+    [Sprite{..sprite(art.disc, at, vec2(wide * 2 * done, wide * 1.7 * done)), tint: vec4(0.95, 0.2, 0.18, 0.32)}, Sprite{..sprite(picture_named("ring"), at, vec2(wide * 2.2, wide * 1.87)), tint: red}]

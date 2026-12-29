@@ -48,5 +48,5 @@ far away in a large world comes as one walks there, as always.
 | | |
 |---|---|
 | what it looks like | `LoadingScreen` `orion_loading` |
-| for who has no `engine` | `Loading` `new_loading` `loading_turn` `is_loading` `covers` `draw_loading` |
+| for who has no `engine` | `Loading` `new_loading` `loading_turn` `is_loading` `covers` `draw_loading` `loading_look` |
 | going elsewhere | `load_again` |
