@@ -63,6 +63,26 @@ for k in $(grep '^marks' guest.txt | grep -o '[0-9]*:[0-9]*'); do
 done
 [ $both -ge 1 ] || wrong "they were not in the same world: $(grep marks host.txt guest.txt)"
 
+# One shares a castle, changes it, and another gets it.
+rm -f state
+export HOME="$work" XDG_DATA_HOME="$work/data" APPDATA="$work/data"
+STAND_IN=1 "$exe" maker > maker.txt 2>&1 || wrong "the maker stopped"
+has maker.txt "refused it has no title"
+has maker.txt "on its way||something is being shared already"
+has maker.txt "sent The keep [Castle;Small;] seen 0: first"
+has maker.txt "again||true"
+has maker.txt "sent The keep [Castle;Small;] seen -1: a gate"
+has maker.txt "page steam://url/SteamWorkshopPage/480"
+has maker.txt 'news not_shared(5, "it is not there any more")'
+item=$(tr -d '\r' < maker.txt | sed -n 's/^number //p')
+[ "$(grep -c "^news shared($item, " maker.txt)" = 2 ] || wrong "the second time it was not the same that was changed"
+has maker.txt "page steam://url/CommunityFilePage/$item"
+STAND_IN=2 "$exe" taker "$item" > taker.txt 2>&1 || wrong "the taker stopped"
+has taker.txt "mods [\"$item\"]"
+has taker.txt "got The keep|true|three"
+has taker.txt "mods []"
+[ "$(grep -c '^news' taker.txt)" = 2 ] || wrong "news of another game came through"
+
 # In a page it builds, and says that there is none.
 cat > page.or <<'OR'
 use steam
@@ -78,5 +98,5 @@ if [ "$(uname -s)" = Linux ]; then
     "$ORBIT" package play.or linux > package.txt 2>&1 || { cat package.txt; wrong "it cannot be packaged"; }
     [ -f dist/play/$lib ] || wrong "the library is not beside the packaged game"
 fi
-[ $fail = 0 ] && echo "steam: two players met in a room and played, against a stand-in"
+[ $fail = 0 ] && echo "steam: two players met in a room and played, and one got the castle of the other, against a stand-in"
 exit $fail

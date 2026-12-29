@@ -32,6 +32,10 @@ typedef struct { u64 board; uint8_t found; } Found;
 typedef struct { u64 board, rows; int count; } Rows;
 typedef struct { uint8_t ok; u64 board; int score; uint8_t better; int rank, before; } Scored;
 typedef struct { u64 who; int rank, score, details; u64 file; } Row;
+typedef struct { int result; u64 item; bool must_agree; } Made;
+typedef struct { int result; bool must_agree; u64 item; } Sent;
+typedef struct { uint32_t app; u64 item, old, manifest; } Installed;
+typedef struct { uint32_t app; u64 item; int result; } Fetched;
 #pragma pack(pop)
 typedef struct { int kind; u64 who; uint8_t rest[120]; } Identity; /* 136 bytes */
 typedef struct { void *bytes; int size; uint32_t line; Identity from; } Message;
@@ -40,7 +44,8 @@ typedef struct { void *bytes; int size; uint32_t line; Identity from; } Message;
 typedef struct { u64 id, owner; int kind, most, shut, count; u64 who[8]; int words; char key[8][32], value[8][64]; } Room;
 typedef struct { u64 to; int turn, kind, size; uint8_t bytes[64]; } Note;
 typedef struct { u64 to, from; int turn, size; uint8_t bytes[4096]; } Mail;
-typedef struct { int busy, turn; Room rooms[8]; Note notes[128]; Mail mails[256]; } State;
+typedef struct { u64 id; int wanted[10], seen; char title[128], folder[512], tags[64]; } Item;
+typedef struct { int busy, turn; Item items[8]; Room rooms[8]; Note notes[128]; Mail mails[256]; } State;
 static State *all;
 static u64 me;
 
@@ -137,7 +142,7 @@ API bool SteamAPI_ManualDispatch_GetAPICallResult(int32_t pipe, u64 call, void *
 static int object;
 #define OBJECT(name) API void *SteamAPI_##name(void) { return &object; }
 OBJECT(SteamUser_v023) OBJECT(SteamFriends_v018) OBJECT(SteamUserStats_v013) OBJECT(SteamMatchmaking_v009)
-OBJECT(SteamRemoteStorage_v016) OBJECT(SteamNetworkingUtils_SteamAPI_v004) OBJECT(SteamNetworkingMessages_SteamAPI_v002)
+OBJECT(SteamRemoteStorage_v016) OBJECT(SteamNetworkingUtils_SteamAPI_v004) OBJECT(SteamNetworkingMessages_SteamAPI_v002) OBJECT(SteamUGC_v021)
 typedef void *S;
 typedef const char *T;
 
@@ -335,3 +340,85 @@ API int SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel(S s, int chan
     return first != 0;
 }
 API void SteamAPI_SteamNetworkingMessage_t_Release(void *m) { free(m); }
+
+/* --- The workshop --- */
+static Item *item_at(u64 id) { for (int i = 0; i < 8; i++) if (id && all->items[i].id == id) return &all->items[i]; return 0; }
+API void SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage(S s, T url, int how) { (void)s; (void)how; fprintf(stderr, "page %s\n", url); }
+API u64 SteamAPI_ISteamUGC_CreateItem(S s, uint32_t app, int kind) {
+    (void)s;
+    if (app != 480 || kind) return 0;
+    hold();
+    Made it = {25, 0, false};
+    for (int i = 0; i < 8 && it.result != 1; i++) if (!all->items[i].id) {
+        all->items[i].id = 3400000000ULL + (u64)++all->turn;
+        it = (Made){1, all->items[i].id, true};
+    }
+    u64 call = answer(3403, &it, sizeof it);
+    let();
+    return call;
+}
+static Item change;
+API u64 SteamAPI_ISteamUGC_StartItemUpdate(S s, uint32_t app, u64 id) { (void)s; if (app != 480) return ~0ULL; memset(&change, 0, sizeof change); change.id = id; change.seen = -1; return 77; }
+API bool SteamAPI_ISteamUGC_SetItemTitle(S s, u64 h, T t) { (void)s; strncpy(change.title, t, 127); return h == 77; }
+API bool SteamAPI_ISteamUGC_SetItemDescription(S s, u64 h, T t) { (void)s; (void)t; return h == 77; }
+API bool SteamAPI_ISteamUGC_SetItemVisibility(S s, u64 h, int seen) { (void)s; change.seen = seen; return h == 77; }
+API bool SteamAPI_ISteamUGC_SetItemTags(S s, u64 h, const void *tags, bool admin) {
+    (void)s; (void)admin;
+    struct { const char **words; int32_t count; } it;
+    memcpy(&it, tags, sizeof it);
+    for (int i = 0; i < it.count; i++) { strcat(change.tags, it.words[i]); strcat(change.tags, ";"); }
+    return h == 77;
+}
+API bool SteamAPI_ISteamUGC_SetItemContent(S s, u64 h, T t) { (void)s; strncpy(change.folder, t, 511); return h == 77; }
+API bool SteamAPI_ISteamUGC_SetItemPreview(S s, u64 h, T t) { (void)s; FILE *f = fopen(t, "rb"); if (f) fclose(f); return h == 77 && f; }
+API int SteamAPI_ISteamUGC_GetItemUpdateProgress(S s, u64 h, u64 *done, u64 *whole) { (void)s; if (h != 77) return 0; *done = 1; *whole = 2; return 3; }
+/* The item of this game that has come, and one of another game, which is none of ours. */
+static void tell_came(u64 who, u64 item) {
+    Installed other = {99, 1, 0, 0}, it = {480, item, 0, 0};
+    uint32_t app = 480;
+    note(who, 3405, &other, sizeof other);
+    note(who, 3405, &it, sizeof it);
+    note(who, 3418, &app, sizeof app);
+}
+API u64 SteamAPI_ISteamUGC_SubmitItemUpdate(S s, u64 h, T what) {
+    (void)s;
+    if (h != 77) return 0;
+    hold();
+    Item *it = item_at(change.id);
+    Sent sent = {it ? 1 : 9, it != 0, change.id};
+    if (it) {
+        memcpy(change.wanted, it->wanted, sizeof change.wanted);
+        *it = change;
+        for (int i = 0; i < 10; i++) if (it->wanted[i]) tell_came(FIRST + (u64)i, it->id);
+        fprintf(stderr, "sent %s [%s] seen %d: %s\n", it->title, it->tags, it->seen, what);
+    }
+    u64 call = answer(3404, &sent, sizeof sent);
+    let();
+    return call;
+}
+static u64 want(u64 id, int yes) {
+    hold();
+    Item *it = item_at(id);
+    uint32_t app = 480;
+    if (it) { it->wanted[me - FIRST] = yes; if (yes) tell_came(me, id); else note(me, 3418, &app, sizeof app); }
+    let();
+    return 1;
+}
+API u64 SteamAPI_ISteamUGC_SubscribeItem(S s, u64 id) { (void)s; return want(id, 1); }
+API u64 SteamAPI_ISteamUGC_UnsubscribeItem(S s, u64 id) { (void)s; return want(id, 0); }
+API uint32_t SteamAPI_ISteamUGC_GetSubscribedItems(S s, u64 *out, uint32_t most, bool rested) {
+    (void)s; (void)rested;
+    uint32_t n = 0;
+    for (int i = 0; i < 8 && n < most; i++) if (all->items[i].id && all->items[i].wanted[me - FIRST]) out[n++] = all->items[i].id;
+    return n;
+}
+API uint32_t SteamAPI_ISteamUGC_GetItemState(S s, u64 id) { (void)s; Item *it = item_at(id); return it && it->wanted[me - FIRST] ? 5 : 0; }
+API bool SteamAPI_ISteamUGC_GetItemInstallInfo(S s, u64 id, u64 *size, char *folder, uint32_t most, uint32_t *when) {
+    (void)s;
+    Item *it = item_at(id);
+    if (!it || !it->folder[0] || strlen(it->folder) >= most) return false;
+    *size = 1; *when = 1;
+    strcpy(folder, it->folder);
+    return true;
+}
+API bool SteamAPI_ISteamUGC_DownloadItem(S s, u64 id, bool now) { (void)s; (void)now; Fetched it = {480, id, 1}; hold(); note(me, 3406, &it, sizeof it); let(); return true; }
