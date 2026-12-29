@@ -25,9 +25,10 @@ as a house of walls and a roof.
   removed together, as one change to undo, and a value that is changed is changed in them all.
 - **Pull** a thing along the ground right away, without choosing it first: a thin box shows which one the mouse
   would take. What fills the picture stays, and one looks round it. A finger chooses first.
-- **Pull** the arrows of what is chosen, which are there while the mouse is near it. That needs a part called `at`, a
-  `Vec3` that counts from what the thing is under.
-- **Turn** it by its rings and **size** it by the squares past the arrows, the white one all ways at once. That needs the parts
+- **Pull** the arrows of what is chosen, which are there while the mouse is near it, or the white round in its middle along
+  the ground. That needs a part called `at`, a `Vec3` that counts from what the thing is under. An arrow that points at the
+  eye fades out, and while one handle is pulled the others are gone.
+- **Turn** it by its rings, which show how far as a piece of a cake, and **size** it by the small boxes past the arrows, the white one all ways at once. That needs the parts
   `turned` and `tilted`, a part of a whole turn about the way up and the way to its right, and `size`, a `Vec3`.
 - **Values** go by their type: numbers are dragged sideways or written, a colour is seen, and
   one of several is chosen among them. A part whose name has `colour` or `paint` in it is a colour.
