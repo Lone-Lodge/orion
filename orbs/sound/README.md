@@ -34,7 +34,7 @@ speak(edit s)                       # once a turn of the game
 | put together | `blend` `shaped` `louder` `within` `moved` `fade` `smooth` `driven` `ring` `string_by` `echo` `echo_by` `later` `later_by` `sides` |
 | what things sound like | `struck` `knocked` `rubble` `footstep` `dragged` `rolling` `hear_rubs` of `material_of` `stone` `wood` `metal` `glass` `earth` `wetted` |
 | the speakers | `new_speakers` `speak` `play` `play_at` `play_over` `is_playing` `hush` |
-| while it is heard | `set_dial` `tell` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `how_loud` |
+| while it is heard | `set_dial` `tell` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `set_headphones` `has_headphones` `how_loud` |
 | groups and zones | `set_loud` `loud_of` `make_way` `group_now` `zone_at` `hear_zones` `much_inside` |
 | the mixer | `Mixer` `Strip` `no_strip` `Mood` `set_mixer` `mixer_now` `no_mixer` `set_moods` `mood_now` `listen_only` `watch_levels` `level_of` `group_names` |
 | walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
@@ -136,7 +136,7 @@ the room. At most 64 are heard at once; the faintest gives way. Everything is tu
 together rather than crackle.
 
 What rushes past is higher as it comes and lower as it goes: call `move_sound` once a turn, and
-`listen_from` for ears that move. A leap of more than 8 metres in a turn is a cut and changes no pitch.
+`listen_from` for ears that move. A third way, `up`, is where the top of the head points when it is not straight up. A leap of more than 8 metres in a turn is a cut and changes no pitch.
 
 `play_over` is what is heard from all of a place and not from a point, as a sea or a crowd: around you when you
 are in it, and from its nearest edge when you are not.
@@ -152,6 +152,15 @@ make_way(edit s, "music", "speech", 0.3)           # down to 0.3 while anybody s
 A group is a name given when a sound is played. One that makes way goes down by how loud the other is heard,
 quickly down and slowly back, and `group_now` says where it is. What is at 0
 is not made at all, so it takes no time. A [`settings`](../settings/README.md) file says it for each group.
+
+## In headphones
+
+`set_headphones(edit s, true)`: what has a place is heard from in front, behind, above and below, and not only from one side to the other. Each ear hears it a little
+later or sooner, and coloured as a head and an ear do it. It is for headphones only: with loudspeakers one's own ears do the same, and twice is wrong. It costs about 0.2 % of a
+core for each sound that has a place. What has none, as music, is as it was.
+
+The measurements are of the dummy head KEMAR, by **Bill Gardner and Keith Martin at the MIT Media Lab**, 1994, free for any use when they are named. `tools/ears.py` makes
+`assets/ears.bin` of them.
 
 ## The mixer
 

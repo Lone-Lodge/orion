@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Places that sound** - Sound places in the editor: pull a box over the ground, and choose what is heard in there (wind, rain, drips, a brook, fire, crickets, birds, a hum, or a
+  sound of the game's own), how long it rings and which mood of the mixer there is. It is `sound_zone` in the scene, and needs no code.
+- **Above and behind in headphones** - `set_headphones` in `sound`: what has a place is heard from in front, behind, above and below. The measurements are of KEMAR, by Bill
+  Gardner and Keith Martin at the MIT Media Lab.
 - **A mixer for the sound** - a thing in the scene with `mix` says how loud a group of sounds is and what it goes through: filters, a compressor, an echo and a
   reverb of its own. `mix_mood` makes one that is there for a while, as combat, the menu or under water, and one glides into the other. The tool Mixer in the
   editor has a line and a meter for each group. `PlaySound` and `playing` take a `group`.
