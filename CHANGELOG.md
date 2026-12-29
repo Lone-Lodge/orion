@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Orion Showcase is components and systems** - its fifty stands stand in their scenes with what they do, as `plays = tower`, and each
+  part of it is a line of `use` that can be taken away. The program does a third of the work it did for a picture.
+- **A scene can stand in a scene** - `scene = "cave"` on a thing, and lamps, sounds, colours and the eye come from systems.
+- **Pictures without a window** - `orbit run -- still 1280 720 out_`, from the places a game names in `stops()`.
+- **`orbit test` runs a game that has no `main`** - with the tests in all of its files.
 - **Things are pulled in steps** - a magnet in the editor's header, or Ctrl while one pulls, moves, turns and sizes by even
   steps, and puts what stands on something close to the side of what it comes near.
 - **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
@@ -814,6 +819,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- Many pictures drawn without a window no longer pile up until the graphics card stops.
+- What stands still in a scene is not worked out anew in every step.
 - **`text as result T` reads one value alone**: `"4" as result number`, `"[1, 2]" as result list of number`, a table or a word
   of a choice. Every such text was called wrong before, and `-> result number` did not agree with it.
 - **After `then` in a `choose` a line may write to a place**, `1 then p.x = 5`, take a pair apart, `require` and `defer`.
