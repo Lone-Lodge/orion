@@ -1349,6 +1349,108 @@ void *orion_list_slice(const void *from, long long lo, long long hi) {
     return list;
 }
 
+/* ---- In order ----
+ * What `sorted` does with numbers and texts. Each item is given a key, a number
+ * that orders as the item does. */
+typedef struct { unsigned long long key; const char *text; } sort_item;
+
+/* Equal keys leave texts whose first eight letters are the same: the rest tells. */
+static inline int sort_before(const sort_item *a, const sort_item *b) {
+    if (a->key != b->key) return a->key < b->key;
+    return (a->key & 255) && strcmp(a->text + 8, b->text + 8) < 0;
+}
+
+/* Merges `n` items, and answers which of the two places they ended up in. */
+static sort_item *sort_texts(sort_item *from, sort_item *to, long long n) {
+    for (long long width = 1; width < n; width *= 2) {
+        for (long long lo = 0; lo < n; lo += width * 2) {
+            long long mid = lo + width < n ? lo + width : n, hi = mid + width < n ? mid + width : n;
+            long long i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                int right = sort_before(&from[j], &from[i]);
+                to[k++] = right ? from[j] : from[i];
+                j += right;
+                i += !right;
+            }
+            memcpy(to + k, from + i, (size_t)(mid - i) * sizeof *to);
+            memcpy(to + k + (mid - i), from + j, (size_t)(hi - j) * sizeof *to);
+        }
+        sort_item *other = from;
+        from = to;
+        to = other;
+    }
+    return from;
+}
+
+/* Byte by byte from the last, and none where they all are the same. */
+static unsigned long long *sort_keys(unsigned long long *from, unsigned long long *to, long long n) {
+    if (n < 64) {
+        for (long long i = 1; i < n; i++) {
+            unsigned long long key = from[i];
+            long long at = i;
+            for (; at > 0 && from[at - 1] > key; at--) from[at] = from[at - 1];
+            from[at] = key;
+        }
+        return from;
+    }
+    unsigned long long any = 0, all = ~0ULL;
+    for (long long i = 0; i < n; i++) any |= from[i], all &= from[i];
+    for (int shift = 0; shift < 64; shift += 8) {
+        if (!((any ^ all) >> shift & 255)) continue;
+        long long place[256] = {0}, sum = 0;
+        for (long long i = 0; i < n; i++) place[from[i] >> shift & 255]++;
+        for (int b = 0; b < 256; b++) {
+            long long many = place[b];
+            place[b] = sum;
+            sum += many;
+        }
+        for (long long i = 0; i < n; i++) to[place[from[i] >> shift & 255]++] = from[i];
+        unsigned long long *other = from;
+        from = to;
+        to = other;
+    }
+    return from;
+}
+
+/* The items of `from` in order: whole numbers, fractions (1) or texts (2). */
+void *orion_list_sorted(const void *from, long long kind) {
+    const long long *old = (const long long *)from;
+    long long n = old[1], shape = list_shape(old);
+    if (n < 2) return orion_list_slice(from, 0, n);
+    long long *list = (long long *)orion_list_make_shaped(n, shape);
+    const unsigned long long top = 1ULL << 63;
+    if (kind == 2) {
+        sort_item *items = (sort_item *)owned_new(n * 2 * (long long)sizeof(sort_item), KIND_PLAIN);
+        for (long long i = 0; i < n; i++) {
+            const unsigned char *text = (const unsigned char *)(uintptr_t)old[i + 2];
+            unsigned long long key = 0;
+            int at = 0;
+            while (at < 8 && text[at]) key = key << 8 | text[at++];
+            items[i] = (sort_item){at ? key << (8 - at) * 8 : 0, (const char *)text};
+        }
+        const sort_item *done = sort_texts(items, items + n, n);
+        for (long long i = 0; i < n; i++) list[i + 2] = (long long)(uintptr_t)done[i].text;
+        plain_free((long long)(uintptr_t)items);
+        orion_keep_items(list, from);
+        return list;
+    }
+    unsigned long long *keys = (unsigned long long *)owned_new(n * 16, KIND_PLAIN);
+    for (long long i = 0; i < n; i++) {
+        unsigned long long word = (unsigned long long)(shape == SHAPE_WORD ? old[i + 2] : shape_read(shape, list_place(old, i)));
+        /* A fraction below nothing counts backwards. */
+        keys[i] = kind && word & top ? ~word : word ^ top;
+    }
+    const unsigned long long *done = sort_keys(keys, keys + n, n);
+    for (long long i = 0; i < n; i++) {
+        unsigned long long word = kind && !(done[i] & top) ? ~done[i] : done[i] ^ top;
+        if (shape == SHAPE_WORD) list[i + 2] = (long long)word;
+        else list_write(list, i, (long long)word);
+    }
+    plain_free((long long)(uintptr_t)keys);
+    orion_keep_items(list, from);
+    return list;
+}
+
 /* A copy with room to grow. */
 void *orion_list_wider(const void *from) {
     const long long *old = (const long long *)from;
