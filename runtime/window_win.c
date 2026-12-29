@@ -397,7 +397,19 @@ static void window_where(window_place *p) {
 
 static void window_appear(const window_place *p) {
     /* Somebody types in another program: right behind the old one, which is about to leave. */
-    if (!p->typed_in && !p->filled && SetWindowPos(window, (HWND)(intptr_t)p->which, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)) return;
+    HWND leaves = (HWND)(intptr_t)p->which;
+    UINT quietly = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    if (!p->typed_in && !p->filled && SetWindowPos(window, leaves, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | quietly)) return;
+    /* Windows has no way to maximise a window without going to it, so it is made one, as large as the old one. */
+    RECT r;
+    if (!p->typed_in && p->filled && IsZoomed(leaves) && GetWindowRect(leaves, &r)) {
+        WINDOWPLACEMENT back = {.length = sizeof back};
+        GetWindowPlacement(window, &back);
+        back.showCmd = SW_HIDE;
+        SetWindowPlacement(window, &back);
+        SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE) | WS_MAXIMIZE);
+        if (SetWindowPos(window, leaves, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | quietly)) return;
+    }
     if (p->filled) ShowWindow(window, SW_SHOWMAXIMIZED);
     else ShowWindow(window, p->typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);
     if (p->typed_in) SetForegroundWindow(window);
