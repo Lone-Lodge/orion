@@ -67,7 +67,7 @@ public type Material: rough: f32, metal: f32, glow: f32, grain: f32, fine: f32
 # `idle` are the functions of a look of your own that would find nothing to do now, by their names, as the one that paints
 # ice in summer. A card makes room for all that a look may come to do, so what is never reached is paid for too: the
 # look is made once more without them, and that one is drawn with while they are idle.
-public type Copies: model: Model, items: Given, material: Material, sheet: maybe Given, look: maybe Look, more: table of Given, shade: truth, depth: maybe Look, went: maybe Look, from: f32, until: f32, within: Vec4, who: text, numbers: list of number, stays: truth, balls: list of Vec4, idle: list of text, mirrors: list of Look
+public type Copies: model: Model, items: Given, material: Material, sheet: maybe Given, look: maybe Look, more: table of Given, shade: truth, depth: maybe Look, went: maybe Look, from: f32, until: f32, within: Vec4, who: text, numbers: list of number, stays: truth, balls: list of Vec4, idle: list of text, mirrors: list of Look, in_blocks: maybe Model
 
 # Who looks: from where, at what, and how wide, as the angle from the bottom of the
 # picture to its top. Shadows are sharpest around what it looks at. `lean` turns the head
@@ -215,7 +215,7 @@ public define copy(at: Vec3, size: Vec3, paint: Vec3) -> Copy:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define copies(m: Model, items: Given, material: Material) -> Copies:
     more: table of Given = {}
-    Copies{model: m, items: items, material: material, sheet: none, look: none, more: more, shade: true, depth: none, went: none, from: 0, until: far_away, within: vec4(0, 0, 0, 0), who: "", numbers: [], stays: false, balls: [], idle: [], mirrors: []}
+    Copies{model: m, items: items, material: material, sheet: none, look: none, more: more, shade: true, depth: none, went: none, from: 0, until: far_away, within: vec4(0, 0, 0, 0), who: "", numbers: [], stays: false, balls: [], idle: [], mirrors: [], in_blocks: none}
 
 # The lists of one thing, by a name that it keeps from picture to picture. Lists of the same model are told apart by their
 # order, and when there is one more or one less of them nobody knows which is which: how they move is then not said for one
@@ -6482,6 +6482,7 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
     edit w = choose r.round:
         some(there) then there
         none then new_round(r.heaven is not none)
+    edit is_busy = true
     see_if_light_changed(edit w, v)
     cell = block_size(distance(v.eye.from, v.eye.at), w.slabs[0].cell)
     all = in_blocks_of(everything, r, air, cell)
@@ -6506,13 +6507,16 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
     else if is_elsewhere(low, cell, w.middle): make_elsewhere(edit r, edit w, air, all, low, cell)
     else:
         w.coming.done = -1
+        is_busy = false
         # In a hurry a card that is not late makes twice as many.
         loop _i in 0 until (if w.hurry > 0 and level_of(r) >= 2 then 2 else 1):
             many = layers_now(edit r, v, w.next, w.bounced, w.hurry > 0)
-            if many > 0: draw_layers(edit r, edit w, air, all, low, cell, many, true)
+            if many > 0:
+                draw_layers(edit r, edit w, air, all, low, cell, many, true)
+                is_busy = true
             w.bounced = min(w.bounced + many, soon)
         w.middle = middle_of(low, cell, r)
-    keep_wide(edit r, edit w, v, air, everything, cell)
+    keep_wide(edit r, edit w, v, air, everything, cell, is_busy)
     keep_points(edit r, edit w, v, air)
     # Until light has gone from wall to wall as many times as anybody sees, a game that begins is not ready.
     if w.bounced < soon or w.coming.done >= 0 or w.wide.made < grid_layers * 2 or w.come < 1: note_pending()
@@ -6595,15 +6599,16 @@ define carry_wide(w: Round, to: Given):
     draw_over(to)
     draw(w.carry, 6, 1, [one(LayerOf{layer: 0, down: part_rows, rows: to.height}), w.blocks])
 
-# The large blocks: what light goes on to where the small ones end. They are made anew a fourth as often.
-define keep_wide(edit r: Render, edit w: Round, v: View, air: Air, everything: list of Copies, small: f32):
+# The large blocks: what light goes on to where the small ones end. They are made anew a fourth as often, and in a picture
+# where no small ones are, if there is one before the next is due: two layers in some pictures and none in others is felt.
+define keep_wide(edit r: Render, edit w: Round, v: View, air: Air, everything: list of Copies, small: f32, is_busy: truth):
     cell = small * far_times
     low = low_round(air, v, cell)
     if is_elsewhere(low, cell, w.wide.begun): w.wide = Wide{slabs: loop _i in 0 until grid_layers: collect no_slab, middle: no_slab, begun: middle_of(low, cell, r), next: 0, made: 0, owed: 0}
     at_once = v.step is 0 and w.wide.made is 0
-    w.wide.owed = min(w.wide.owed + v.step * grid_layers / (if w.hurry > 0 then block_hurries else block_lasts[level_of(r)]) / far_times, 1)
-    if w.wide.owed < 1 and v.step > 0 and w.wide.made >= grid_layers: return
-    w.wide.owed = 0
+    w.wide.owed = min(w.wide.owed + v.step * grid_layers / (if w.hurry > 0 then block_hurries else block_lasts[level_of(r)]) / far_times, 2)
+    if v.step > 0 and w.wide.made >= grid_layers and not is_due(w.wide.owed, is_busy): return
+    w.wide.owed = max(w.wide.owed - 1, 0)
     all = in_blocks_of(everything, r, air, cell)
     edit mine = Round{..w, slabs: w.wide.slabs, next: w.wide.next}
     loop _i in 0 until (if at_once then grid_layers else 1):
@@ -6614,6 +6619,11 @@ define keep_wide(edit r: Render, edit w: Round, v: View, air: Air, everything: l
     if w.wide.made >= grid_layers:
         w.wide.middle = middle_of(low, cell, r)
         w.wide.begun = w.wide.middle
+
+define is_due(owed: f32, is_busy: truth) -> truth: owed >= (if is_busy then 1.9 else 1)
+
+define test_a_wide_layer_waits_for_a_picture_with_nothing_else_to_do():
+    require is_due(1, false) and not is_due(1.2, true) and is_due(2, true) and not is_due(0.9, false)
 
 # The lowest corner, in blocks, of those that lie round the eye and most of them before it.
 define middle_ahead(air: Air, v: View, cell: f32) -> Vec3:
@@ -6626,7 +6636,14 @@ define low_round(air: Air, v: View, cell: f32) -> Vec3:
 # What is only drawn far away has nothing in them, not even when it is three times as large.
 # Nor has what has items of its own kind, as strands of hair: the looks here read `Copy`.
 define in_blocks_of(everything: list of Copies, r: Render, air: Air, cell: f32) -> list of Copies:
-    loop c in only_within(simple_as_from(everything, seen_as_large(r, air, cell)), cell * grid_across * 1.5): collect if c.items.bytes is 52 and not has(c.more, "not_in_blocks") then c else nothing_of(c)
+    loop c in only_within(simple_as_from(everything, seen_as_large(r, air, cell)), cell * grid_across * 1.5): collect if c.items.bytes is 52 and not has(c.more, "not_in_blocks") then blocky(c) else nothing_of(c)
+
+# A layer of blocks is only 64 pixels wide, and is drawn four times in a picture: a country with thousands of trees
+# is far too fine for it. So what has a coarser model for that is drawn with it.
+define blocky(c: Copies) -> Copies:
+    choose c.in_blocks:
+        some(m) then Copies{..c, model: m}
+        none then c
 
 # All of them without light that bounces, and then with it when the card has time for that.
 define layers_to_make(r: Render) -> number: if level_of(r) < 2 then grid_layers else grid_layers * 2
