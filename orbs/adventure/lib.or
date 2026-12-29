@@ -285,8 +285,11 @@ define step_on(edit a: Adventure, st: Steer, ground: function(Vec3) -> f32):
     way = way_on_ground(edit a.camera, st.go.x, st.go.y)
     # From behind one looks down on it, and it throws upwards from there.
     aim = norm(add(norm(ahead), vec3(0, if a.inside then 0.2 else 0.55, 0)))
+    # Who runs rises, but the press that begins a slide holds for as long as that lasts.
+    slides = has_part(a.heroes, a.who, a.id) and is_sliding(a.heroes.items[a.id.slot])
     if has(a.asked, "crouch") and not has(a.held, "crouch"): a.crouches = not a.crouches
-    if st.fast or has(a.asked, "jump"): a.crouches = false
+    else if st.fast and not slides: a.crouches = false
+    if has(a.asked, "jump"): a.crouches = false
     a.held = a.asked
     pressed_now = Hands{
         way: way, face: if a.inside then level else vec3(0, 0, 0), aim: aim, run: st.fast,
@@ -736,3 +739,51 @@ define test_figures_go_evenly_between_steps():
     to = stands_of_all(a)[0].pose.at
     seen = figures_between(before, a, 0.5)[0].pose.at
     require distance(from, to) > 0.005 and distance(seen, mix(from, to, 0.5)) < 0.001
+
+# Where a corner of the body is as it is drawn.
+define corner_at(p: mannequin.MannePelt, i: number, bones: list of mannequin.Pull) -> Vec3:
+    edit at = vec3(0, 0, 0)
+    c = p.mesh.corners[i].at
+    loop k in 0 until 4:
+        b = bones[(p.pulls[i].bones >> (k * 8)) & 255]
+        share: f32 = ((p.pulls[i].much >> (k * 8)) & 255) / 255
+        if share > 0: at = add(at, scale(add(b.at, turn(b.turned, add(scale(c, b.wide), scale(b.along, b.more * dot(b.along, c))))), share))
+    at
+
+# How far into any of the blocks some part of the body comes at the most, in metres, while it is steered `way`.
+define deepest(blocks: list of Body, at: Vec3, way: Vec2, fast: truth, steps: number) -> f32:
+    m = orion_body()
+    nothing_down: list of text = []
+    edit a = new_adventure([fixed(box(vec3(400, 2, 400)), vec3(0, -1, 0))] + blocks, at)
+    edit worst: f32 = 0
+    loop i in 0 until steps:
+        go_by(edit a, Steer{go: way, look: vec2(0, 0), fast: fast, down: nothing_down}, 1 / 60)
+        if i % 4 is 0:
+            slot = to_whole(a.id.slot)
+            bones = mannequin.manne_bones(m, manne_stand(mannequin.manne_build(m, a.crowd.figures.items[slot].build.high), a.crowd.held.items[slot]))
+            loop k in 0 until length(m.pelts[1].mesh.corners) by 2:
+                p = corner_at(m.pelts[1], k, bones)
+                loop b in blocks: worst = max(worst, min(b.shape.wide.x - abs(p.x - b.at.x), min(b.shape.wide.y - abs(p.y - b.at.y), b.shape.wide.z - abs(p.z - b.at.z))))
+    worst
+
+define test_no_part_of_the_body_goes_into_a_wall():
+    wall = fixed(box(vec3(8, 3, 1)), vec3(0, 1.5, 1.5))
+    beside = fixed(box(vec3(1, 3, 12)), vec3(0.85, 1.5, 4))
+    # It was 20 centimetres for who ran into one, 14 along one and 14 in a corner.
+    require deepest([wall], vec3(0, 0, -4), vec2(0, 1), true, 160) < 0.035
+    require deepest([beside], vec3(0.1, 0, -1), vec2(0, 1), false, 120) < 0.03
+    require deepest([beside], vec3(0.1, 0, -1), vec2(0, 1), true, 80) < 0.03
+    require deepest([wall, fixed(box(vec3(1, 3, 8)), vec3(1.5, 1.5, -2.8))], vec3(0, 0, 0), vec2(-0.7, 0.7), false, 110) < 0.06
+
+define test_the_press_that_begins_a_slide_holds_while_it_runs():
+    edit a = new_adventure([fixed(box(vec3(400, 2, 400)), vec3(0, -1, 0))], vec3(0, 0, 0))
+    down: list of text = ["crouch"]
+    nothing_down: list of text = []
+    runs = Steer{go: vec2(0, 1), look: vec2(0, 0), fast: true, down: nothing_down}
+    loop _i in 0 until 80: go_by(edit a, runs, 1 / 60)
+    loop _i in 0 until 5: go_by(edit a, Steer{..runs, down: down}, 1 / 60)
+    loop _i in 0 until 20: go_by(edit a, runs, 1 / 60)
+    require is_sliding(a.heroes.items[a.id.slot])
+    # And when that is over it runs on.
+    loop _i in 0 until 150: go_by(edit a, runs, 1 / 60)
+    require not is_sliding(a.heroes.items[a.id.slot]) and not a.crouches
