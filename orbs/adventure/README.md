@@ -46,6 +46,10 @@ way. E takes and lets go, F throws. C crouches, and stands up again, and at a ru
   thing that costs no more than one body.
 - **`near = ground_under(edit a, near, ground)`**, before `go_on`, makes a land firm however large it is: `ground` says how
   high it is in a place, a few squares go along with the figure, and who is under the land is put on it. `none` the first time.
+- **`those = things_under(edit a, those, things)`** is the same for what stands about in a large land, as trees: `things` says which bodies
+  there are near a place, and only those near the figure are in the world.
+- **`leaves_tracks(edit t, edit soles, a, ground)`**, in each picture, lets everybody leave tracks in the grass, the snow and the sand of
+  [`tracks`](../tracks). `soles` is what `new_soles()` began.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
   [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.

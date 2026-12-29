@@ -3,7 +3,7 @@
 #   Adventure  new_adventure  figure_actions
 #   go_on, once for each picture; go_by, for a game that reads what is held itself
 #   figure_models, once, and figure_copies, `eye` and `copy_of_body`, to draw it
-#   add_body  add_walls  ground_under  walk_on  water_at  begin_again  lift_all  who_goes
+#   add_body  add_walls  ground_under  things_under  leaves_tracks  new_soles  walk_on  water_at  begin_again  lift_all  who_goes
 #   act_begins  act_begins_at  act_ends  acting                    # kneel, sit, greet and more
 #
 #   edit a = new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))], vec3(0, 0, 0))
@@ -23,6 +23,7 @@ use motion
 use physics
 use render
 use steer
+use tracks
 use window
 use world
 
@@ -133,6 +134,58 @@ public define ground_under(edit a: Adventure, before: maybe GroundNear, ground: 
         none then
             shape = hills(edit a.space, high(), ground_across, 1)
             some(GroundNear{id: add_body(edit a, fixed(shape, middle)), shape: shape, at: middle})
+
+# Where each foot was the last time, the left one and the right one of each figure, and where it left its latest print.
+public type Soles: was: list of Vec3, left: list of Vec3
+
+public define new_soles() -> Soles:
+    example length(new_soles().was) is 0
+    Soles{was: [], left: []}
+
+# Everybody in `crowd` leaves tracks for this picture: grass and leaves give way to them, and each foot that stands leaves a print. `ground` is how high
+# the land is, for who is in the air or up on a roof treads on nothing that grows. `soles` is what `new_soles` began.
+# no example: changes what it is given - proven by test_who_walks_leaves_tracks
+public define leaves_tracks(edit t: Tracks, edit soles: Soles, a: Adventure, ground: function(Vec3) -> f32):
+    all = skeletons(a.crowd, a.bodies, a.who)
+    loop:
+        if length(soles.was) >= length(all.joints) * 2: break
+        soles.was = append(soles.was, vec3(0, -10000, 0))
+        soles.left = append(soles.left, vec3(0, -10000, 0))
+    loop slot, f in a.crowd.figures.items:
+        if slot >= length(a.who.turns) or a.crowd.figures.turns[slot] is not a.who.turns[slot] or abs(f.at.y - ground(f.at)) > 0.5: continue
+        goes_by(edit t, slot, f.at, 0.17 * f.build.high * f.build.stout, f.build.high)
+        long = f.build.high * 0.165
+        quick = sqrt(f.speed.x * f.speed.x + f.speed.z * f.speed.z)
+        ankles = [all.joints[slot].ankle_left, all.joints[slot].ankle_right]
+        both = soles.was[slot * 2] is ankles[0] and soles.was[slot * 2 + 1] is ankles[1]
+        # Nobody has moved since the last picture, and which foot stands is not seen.
+        if both and quick > 0.1: continue
+        loop side, ankle in ankles:
+            n = slot * 2 + side
+            went = distance(ankle, soles.was[n])
+            soles.was[n] = ankle
+            # The one that stands is low and still, while the rest of the body goes on.
+            if ankle.y - ground(ankle) - f.build.sole < f.build.high * 0.035 and went < 0.002 + quick * 0.005 and distance(ankle, soles.left[n]) > long * 0.7:
+                soles.left[n] = ankle
+                steps_on(edit t, vec3(ankle.x, ankle.y - f.build.sole, ankle.z), f.ahead, long, clamp(0.7 + quick * 0.07, 0.7, 1))
+
+# Who stands firm about the figure now, and where that was asked.
+public type ThingsNear: ids: list of Id, at: Vec3
+
+# Makes what stands about the figure firm, however much there is in the whole land: trees, posts, stones. `things` says which bodies there are near a
+# place, and is asked again when the figure has gone `goes` metres. Call it before `go_on`, with what it answered the last time: `none` the first time.
+# no example: changes what it is given - proven by test_a_tree_is_firm_wherever_one_goes
+public define things_under(edit a: Adventure, before: maybe ThingsNear, things: function(Vec3) -> list of Body, goes: f32 = 5) -> maybe ThingsNear:
+    if not has_part(a.crowd.figures, a.who, a.id): return before
+    at = a.crowd.figures.items[a.id.slot].at
+    choose before:
+        some(b) then
+            if distance(flat_place(b.at), flat_place(at)) < goes: return before
+            loop id in b.ids: _ = remove(edit a.who, id)
+        none then _ = 0
+    some(ThingsNear{ids: loop b in things(at): collect add_body(edit a, b), at: at})
+
+define flat_place(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
 
 type LandTold: ground: function(Vec3) -> f32
 
@@ -618,6 +671,33 @@ define test_a_land_is_firm_wherever_one_goes():
     begin_again(edit a, vec3(3, -5, -40))
     _ = ground_under(edit a, near, slope)
     require abs(place_of(a).y - 8) < 0.1
+
+define test_a_tree_is_firm_wherever_one_goes():
+    trees = (at: Vec3) -> list of Body: loop k in 0 until 8 where abs(k * -6 - 6 - at.z) < 10: collect fixed(capsule(0.4, 4), vec3(0, 2, k * -6 - 6))
+    edit a = on_floor([])
+    a.looks = vec3(0, 0, -1)
+    begin_again(edit a, vec3(0, 0, 0), vec3(0, 0, -1))
+    edit near: maybe ThingsNear = none
+    loop _i in 0 until 300:
+        near = things_under(edit a, near, trees)
+        held_for(edit a, ["w"], 1)
+    # It has stopped at the first, and only those near it are in the world.
+    require place_of(a).z > -6 and length(a.bodies.items) < 6
+
+define test_who_walks_leaves_tracks():
+    edit a = on_floor([])
+    edit t = new_tracks()
+    edit feet = new_soles()
+    from = place_of(a)
+    loop _i in 0 until 180:
+        held_for(edit a, ["w"], 1)
+        leaves_tracks(edit t, edit feet, a, flat_ground)
+        tracks_on(edit t, 1 / 60)
+    to = place_of(a)
+    require distance(from, to) > 2 and lain_at(t, mix(from, to, 0.6)) > 0.6 and lain_at(t, add(mix(from, to, 0.6), vec3(2, 0, 0))) is 0
+    # A foot for each step, and not one for each picture.
+    require length(t.latest) > 3 and length(t.latest) < 20
+    require sunk_at(t, t.latest[1].at) > 0.6
 
 # In `play` each call is one step, and what was pressed comes to the first only.
 define test_a_call_a_step_is_a_step():
