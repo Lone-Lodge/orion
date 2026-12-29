@@ -930,6 +930,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Tuples and functions that are handed over** - `list of (f32, f32)` can be read without a crash. `(x): (x + 0.5, 2)` may be handed to what wants a
+  tuple back, `(1.5, [])` may lie in a list of `(number, list of text)`, and `xs + [[2.5, 3]]` tells that `xs` holds fractions, as `append` does.
+- **What stood beside no longer decides** - a choice that two types have is the one wanted there, and where nothing tells, the error says what to write.
+  In a large program the answer of a function kept in a parameter or a field was taken for a number, and `seed: none` made other whole numbers fractions.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
   one in its middle took that one's colour whole: a dot on every roof edge, elsewhere in each picture. `gather_over` in `render` now asks more of
   what lies around, and believes one drawn pixel less the fewer there are.
