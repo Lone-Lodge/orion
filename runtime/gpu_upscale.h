@@ -20,6 +20,7 @@ enum { SAID_JITTER, SAID_NEAR = 2, SAID_FOV, SAID_STEP, SAID_ANEW, SAID_ASPECT, 
 static int able_to;               /* which of them there are for this card */
 static int helped;                /* whether a library was there when the card was opened */
 static int between_wanted, between_on, prompt_wanted = 1;
+static int prompt_told = -1; /* the driver keeps it with the swapchain, so each new one is told */
 static uint64_t picture_id = 1;
 static int upscaled_in_this, motion_told, scene_copied;
 static i64 scene_picture;         /* the picture before menus are laid on it */
@@ -285,6 +286,23 @@ static void marked(uint32_t what) {
     if (sl_mark && sl_picture) sl_mark(what, sl_picture);
 }
 
+/* Reflex waits by the clock of Windows. That goes in steps of 15.6 ms, 64 pictures a second, until a program asks for finer ones, and
+ * Windows 11 gives them to a window that is not in front only when it is told not to spare the power. */
+static void clock_fine(int on) {
+    static UINT(WINAPI *begins)(UINT), (WINAPI *ends)(UINT);
+    static int is_fine;
+    HMODULE winmm = begins ? NULL : LoadLibraryExA("winmm.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (winmm) {
+        *(void **)&begins = (void *)GetProcAddress(winmm, "timeBeginPeriod");
+        *(void **)&ends = (void *)GetProcAddress(winmm, "timeEndPeriod");
+    }
+    if (!begins || !ends || on == is_fine) return;
+    PROCESS_POWER_THROTTLING_STATE spare = {PROCESS_POWER_THROTTLING_CURRENT_VERSION, on ? PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION : 0, 0};
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &spare, sizeof spare);
+    (on ? begins : ends)(1);
+    is_fine = on;
+}
+
 /* A new picture begins: what was pressed is asked for after this, so here it waits when the card is behind. */
 static void picture_starts(void) {
     picture_id++;
@@ -292,13 +310,13 @@ static void picture_starts(void) {
     if (!sl_library || !(able_to & (BY_DLSS | PROMPT))) return;
     uint32_t number = (uint32_t)picture_id;
     if (sl_token(&sl_picture, &number)) sl_picture = NULL;
-    static int told = -1;
     if (able_to & PROMPT && sl_picture) {
-        if (told != prompt_wanted) {
+        if (swapchain && prompt_told != prompt_wanted) {
             sl_reflex o = {SL_HEAD(1, 0xf03af81a, 0x6d0b, 0x4902, 0xa6, 0x51, 0xc4, 0x96, 0x5e, 0x21, 0x54, 0x34)};
             o.mode = (uint32_t)prompt_wanted;
             upscale_says("Reflex set", sl_reflex_options(&o));
-            told = prompt_wanted;
+            prompt_told = prompt_wanted;
+            clock_fine(prompt_wanted > 0);
         }
         WAIT((sl_sleep(sl_picture), VK_SUCCESS));
         marked(MARK_BEGINS);
@@ -579,6 +597,7 @@ static void between_forget(void) {
 
 /* Shows the picture itself again, and nothing in between. */
 static void between_end(void) {
+    prompt_told = -1;
     if (!between_on) return;
     card_rests();
     FFX_TOLD(ffx_between_now, off, 0x20002);
@@ -716,8 +735,7 @@ static void upscale_close(void) {
     scene_picture = 0;
 }
 static void upscale_closed(void) {
-    /* It crashes when nothing was ever shown in a window, and then the program ends in any case. */
-    if (sl_library && surface) sl_shutdown();
+    if (sl_library) sl_shutdown(); /* without it the program crashes as it ends */
     sl_library = NULL;
     sl_picture = NULL;
     able_to = helped = 0;
