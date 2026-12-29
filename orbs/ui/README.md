@@ -33,7 +33,8 @@ panel shop:
 ```
 
 That is all of it. No system shows it, no code asks what was pressed, and the file is named nowhere: it is in the game by lying
-there. Save it while the game runs, and it is seen some seconds later.
+there. Save it while the game runs under `orbit run`: another text, size, edge, tone or colour is seen at once,
+and all else some seconds later, with the game where it was.
 
 - **What it can read** is every `singleton` by its name in small letters (`singleton Purse` is `purse`), `now`, `view` (`view.wide`), and the
   things of the world: `all(coin, at)` are those that have both. Functions and values of the game too, a function when it is `public`.

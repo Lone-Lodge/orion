@@ -287,9 +287,10 @@ define sys_goes_after(before: list of list of number, a: number, b: number) -> t
 # --- What they become ---
 
 # The files as plain Orion, in the same order. The last is the program itself.
-# `pictures` are the names of those that lie in `ui/`.
-public define without_systems(given: list of Source, pictures: list of text = []) -> list of Source:
-    files = ui_as_systems(given, pictures)
+# `pictures` are the names of those that lie in `ui/`. With `follows` the program looks at its `.ui` files while it runs, and takes what
+# is plainly written in them, as `margin = 12`, at once.
+public define without_systems(given: list of Source, pictures: list of text = [], follows = false) -> list of Source:
+    files = ui_as_systems(given, pictures, follows)
     known = sys_gathered(files)
     order = sys_order(known, files)
     edit out: list of Source = []
@@ -526,10 +527,10 @@ define sys_rows(known: SysAll, s: Sys, p: SysParam) -> list of text:
 # becomes `system ui_purse(purse: Purse) -> list of Part`, one expression with each value on the line it was written on,
 # so that what is wrong in it is told with the right file and line.
 
-type UiField: name: text, value: text, line: number
+type UiField: name: text, value: text, line: number, file: text
 type UiNode: kind: text, name: text, line: number, last: number, fields: list of UiField, inside: list of UiNode
 type UiKind: name: text, takes: list of text, needs: list of text, told: text, holds: truth
-type UiKnown: pictures: list of text, kept: table of text, singletons: list of text, events: list of SysEvent, components: list of text, templates: table of UiNode
+type UiKnown: pictures: list of text, follows: truth, kept: table of text, singletons: list of text, events: list of SysEvent, components: list of text, templates: table of UiNode
 type UiMade: lines: list of text, rows: list of text, uses: list of text
 
 # `told` is what it says to its event. What has a `!` after it has to be said.
@@ -560,7 +561,7 @@ define ui_is(from: Source) -> truth: ends_with(from.path, ".ui")
 
 define ui_known(files: list of Source) -> UiKnown:
     is_public = (all_of: list of Source, name: text) -> truth: any(all_of, (f: Source) -> truth: contains(f.src, "\npublic define {name}("))
-    edit known = UiKnown{pictures: [], kept: {}, singletons: [], events: [], components: [], templates: {}}
+    edit known = UiKnown{pictures: [], follows: false, kept: {}, singletons: [], events: [], components: [], templates: {}}
     loop from in files where not ui_is(from):
         loop line in split(from.src, "\n"):
             word = sys_word(line)
@@ -572,9 +573,9 @@ define ui_known(files: list of Source) -> UiKnown:
     known
 
 # All `.ui` files as Orion. The templates of one are for all of them.
-define ui_as_systems(files: list of Source, pictures: list of text) -> list of Source:
+define ui_as_systems(files: list of Source, pictures: list of text, follows: truth) -> list of Source:
     if not any(files, ui_is): return files
-    edit known = UiKnown{..ui_known(files), pictures: pictures}
+    edit known = UiKnown{..ui_known(files), pictures: pictures, follows: follows}
     edit trees: table of UiNode = {}
     loop from in files where ui_is(from):
         tree = ui_tree(from)
@@ -639,7 +640,7 @@ define ui_inside(from: Source, lines: list of text, from_line: number, deep: num
             if deep is 0: sys_wrong(from, i + 1, "`{name}` has to stand in a part, as in `panel purse:`")
             else if length(all_of.inside) > 0: sys_wrong(from, i + 1, "say `{name}` before the parts that are in this one")
             else if any(all_of.fields, (f: UiField) -> truth: f.name is name): sys_wrong(from, i + 1, "`{name}` is said twice")
-            else: all_of.fields = append(all_of.fields, UiField{name: name, value: trim(part(after, 1, bytes_count(after))), line: i + 1})
+            else: all_of.fields = append(all_of.fields, UiField{name: name, value: trim(part(after, 1, bytes_count(after))), line: i + 1, file: from.path})
             i += 1
             continue
         words = sys_words(if ends_with(text_now, ":") then part(text_now, 0, bytes_count(text_now) - 1) else text_now)
@@ -666,9 +667,12 @@ define ui_system(known: UiKnown, from: Source, tree: UiNode) -> text:
     loop i, node in tree.inside: made = ui_put(known, from, made, node, 0, if i is 0 then "" else ", ", [])
     params = (loop one in made.uses: collect if one is "now" then "now" else "{lower(one)}: {one}") + (loop i, one in made.rows: collect "ui_things_{i}: all({one})")
     name = part(from.name, 0, bytes_count(from.name) - 3)
-    made.lines[0] = "system ui_{name}({join(params, ", ")}) -> list of Part: parts_together([" + made.lines[0]
-    made.lines[length(made.lines) - 1] = "    ])"
+    made.lines[0] = "system ui_{name}({join(params, ", ")}) -> list of Part: {if known.follows then "ui_followed(\"{from.path}\", \"{ui_as_text(from.src)}\", " else ""}parts_together([" + made.lines[0]
+    made.lines[length(made.lines) - 1] = if known.follows then "    ]))" else "    ])"
     join(made.lines, "\n")
+
+# As it is written between the quotes of a text.
+define ui_as_text(src: text) -> text: replace(replace(replace(replace(replace(src, "\r", ""), "\\", "\\\\"), "\"", "\\\""), "\{", "\\\{"), "\n", "\\n")
 
 define ui_add(before: UiMade, line: number, said: text) -> UiMade:
     edit made = before
@@ -750,7 +754,7 @@ define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: n
     if is_list and (node.name is "" or length(node.inside) + length(in_template) is not 1): sys_wrong(from, given.line, "a `list` has a name and one part in it, that says `each`: `list crew:`")
     tall = ui_field(node, "tall")
     row_tall = ui_field(node, "row_tall")
-    rows_told = if is_list then "\"{node.name}\", {if length(tall) > 0 then ui_rows(known, made, tall[0].value) else "400"}, {if length(row_tall) > 0 then ui_rows(known, made, row_tall[0].value) else "48"}" else ""
+    rows_told = if is_list then "\"{node.name}\", {if length(tall) > 0 then ui_plain(known, tall[0], ui_rows(known, made, tall[0].value)) else "400"}, {if length(row_tall) > 0 then ui_plain(known, row_tall[0], ui_rows(known, made, row_tall[0].value)) else "48"}" else ""
     loop one in node.inside where length(ui_field(one, "at")) > 0: sys_wrong(from, ui_field(one, "at")[0].line, "only what stands outermost in the file has a place on the screen; what is in a `{kind.name}` stands in its order there")
     if length(node.inside) + length(in_template) > 0:
         made = ui_add(made, if at > 0 then at else line_of_last_field(node, own_from, line), ", inside: parts_together([")
@@ -802,6 +806,8 @@ define ui_value(known: UiKnown, from: Source, kind: UiKind, f: UiField, line: nu
             sys_wrong(from, line, "there is no picture `ui/{named}`" + (if near is "" then "; put a .png or a .jpg beside this file" else "; did you mean `{near}`?"))
             return "[]"
         return "{value}, sheet: ui_picture({value})"
+    plain = ui_plain(known, f, value)
+    if plain is not value: return plain
     if f.name is "at" or f.name is "align":
         if has(sys_words(ui_edges), value): return "[Edge.{value}]"
         # Which edge can hang on something, as `if narrow(view) then bottom else right`.
@@ -812,6 +818,20 @@ define ui_value(known: UiKnown, from: Source, kind: UiKind, f: UiField, line: nu
     if f.name is "colour": return "[{value}]"
     if has(sys_words(ui_texts), f.name) and not starts_with(value, "\""): return "({value}) as text"
     value
+
+# What is plainly written in a file that is followed is asked for by its place there: `ui_live` knows if it is another by now.
+define ui_plain(known: UiKnown, f: UiField, value: text) -> text:
+    if not known.follows: return value
+    sort = plain_sort(f.name, f.value)
+    place = "\"{f.file}\", {f.line}"
+    choose sort:
+        "text" then "ui_text_now({place}, {value})"
+        "size" then "ui_size_now({place}, {value})"
+        "truth" then "ui_truth_now({place}, {value})"
+        "edge" then "[edge_called(ui_text_now({place}, \"{value}\"))]"
+        "tone" then "[tint_called(ui_text_now({place}, \"{value}\"))]"
+        "colour" then "[colour_called(ui_text_now({place}, \"{value}\"))]"
+        _ then value
 
 # Each name in a value and in the braces of its texts, with where it stands: not what comes after a point, before a colon, or is called.
 define ui_names(value: text) -> list of Row_ui_name:

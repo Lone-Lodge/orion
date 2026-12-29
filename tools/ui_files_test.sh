@@ -246,6 +246,33 @@ one() {
 export -f one
 seq "$n" | xargs -P 2 -I {} bash -c 'one {}' || fail=1
 
+# What is plainly written is seen in the game that runs, long before a new version of it is built.
+mkdir -p "$WORK/lives/ui"; cd "$WORK/lives" || exit 1
+printf '[package]\nname = "lives"\n' > Orbit.toml
+printf 'panel bag:\n    at = top_left\n    margin = 12\n    title:\n        says = "Shop"   # its name\n    words:\n        says = "{purse.coins} coins"\n' > ui/bag.ui
+cat > lives.or <<'P'
+use os
+use ui
+use world
+
+external define live_on() -> int
+external define sleep_ms(ms: int)
+singleton Purse: coins: number = 3
+event Again
+
+define main():
+    g = new_game()
+    _ = run_ui_bag(g)
+    _ = write_file("ui/bag.ui", replace(replace(replace(read_file("ui/bag.ui"), "Shop", "Store"), "margin = 12", "margin = 31"), "top_left", "bottom"))
+    sleep_ms(150)
+    _ = run_ui_bag(g)
+    seen = run_ui_bag(g)
+    print_line("{live_on()} {read_out(screen(seen))} {seen is [pinned(bottom, panel([title("Store"), words("3 coins")]), margin: 31)]}")
+P
+"$ROOT/dist/orbit.exe" run lives.or 2>&1 | tr -d '\r' | grep -v '^  ' > said.txt
+printf '1 Store\n3 coins true\n' | diff - said.txt || wrong "what is changed in the file is not seen in the game that runs"
+
+cd "$WORK/shown" || exit 1
 # The compiler that stays, as `orbit run` has it.
 mkdir "$WORK/stay"; cp -R Orbit.toml *.or ui "$WORK/stay"; cd "$WORK/stay" || exit 1
 mkdir asks
