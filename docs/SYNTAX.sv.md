@@ -423,6 +423,42 @@ frågar om, och inget för de andra.
 i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben ställer dem i en
 `world` och ändrar dem medan spelet går. Formen står i `orbs/config/README.md`.
 
+## Komponenter, händelser och system
+
+Fyra ord i kanten av en fil, för spel och allt annat som är många saker som gör något samtidigt:
+
+```orion
+use world
+
+component life: f32                         # något en sak kan ha
+event Hurt: to: Id, much: f32               # något som händer. Med `to` hörs det bara av den saken
+singleton Score: fallen: number = 0         # något det finns ett av, med startvärden
+
+system hurt(it: Hurt, edit life, me, edit score: Score, edit world):
+    life -= it.much
+    if life <= 0:
+        score.fallen += 1
+        destroy(edit world, me)
+```
+
+Ett system körs för varje sak som har det som står inom parentesen, och ser bara det:
+
+| | |
+|---|---|
+| `life` `edit life` `maybe life` `_life` | läser, ändrar, finns kanske, måste finnas men läses inte |
+| `me` `now` | vilken sak det är, och tiden: `now.seconds` `now.clock` `now.step` |
+| `score: Score` | en `singleton`, med `edit` för att ändra |
+| `it: Hurt` | händelsen: systemet körs när den skickas |
+| `foes: all(at, life)` | alla som har dessa: `rows_in(foes)`, `near(foes, at, 12)` |
+| `edit world` | `send(edit world, Hurt{...})` `spawn(edit world, Entity{...})` `destroy(edit world, me)` `add_components(edit world, me, Entity{...})` |
+
+Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `after other`, `on server`, eller `-> list of Part` för
+det som bara visar något. Efter en komponents typ kan det stå `only owner` eller `only server`.
+
+Programmet får typen `Game`, ett vanligt värde med allt i, och `new_game()`, `step(edit g)`, `spawn_now(edit g, Entity{...})`,
+`taken(g, id)` och `enable(edit g, "poison", false)`. Ett spel med `use engine` har inget `main` och behöver inget av det.
+Ordningen och resten står i [ENGINE.md](ENGINE.md).
+
 ## Moduler
 
 `orb` = modul. En ensam `.or` kör utan projektfil.
