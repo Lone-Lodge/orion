@@ -32,6 +32,9 @@ has first.txt "ask mod.io has sent you a letter with a code. It holds for 15 min
 has first.txt "ask mod.io has sent you a letter with a code. It holds for 15 minutes.|The code|Sign in|0|The code is wrong."
 has first.txt "why "
 has first.txt "castles castles/snow.castle white"
+has first.txt 'found ModsFound{all: [ModFound{item: 5, title: "A & B", about: "All of A & B", by: "Bo", wanted: false}], waits: false, why: ""}'
+has first.txt "wanted true"
+has first.txt "castles castles/snow.castle whiter, castles/both b"
 has first.txt "castles castles/snow.castle whiter"
 grep -q "/m/4 was not taken in: .*leads out of the folder" first.txt || wrong "it was not told what was wrong with a mod"
 has first.txt "sharing mod.io needs a picture of at least 512 x 288|false"
@@ -45,7 +48,7 @@ has asked.txt 'POST /v1/games/7/mods signed {"name":"The keep","summary":"A keep
 has asked.txt "POST /v1/games/7/mods/$item/files signed {\"filedata\":\"mod.zip true\",\"active\":\"true\",\"version\":\"1\",\"changelog\":\"first\"}"
 has asked.txt "PUT /v1/games/7/mods/$item signed {\"name\":\"The keep\"}"
 # Those with harm in them, or not looked through yet, are never fetched, and the key goes to nobody but the service.
-[ "$(grep -c '^GET /file/' asked.txt)" -ge 6 ] && ! grep -q '^GET /file/10[23]' asked.txt && ! grep -q '^GET /file/.* signed' asked.txt || wrong "the wrong files were fetched"
+[ "$(grep -c '^GET /file/' asked.txt)" -ge 6 ] && ! grep -q '^GET /file/10[23] ' asked.txt && ! grep -q '^GET /file/.* signed' asked.txt || wrong "the wrong files were fetched"
 [ ! -e saves/out.txt ] && [ -z "$(find "$work" -name out.txt)" ] || wrong "a mod wrote outside its folder"
 
 kill $served; wait $served 2>/dev/null

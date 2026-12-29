@@ -24,6 +24,7 @@ why = share_mod(mods, place, "my castle", facts_of("My castle", "By the sea"), {
 - **Only what mod.io has looked through** and found no harm in is fetched. One that cannot be opened, or that leads out of its folder, is left
   out and told in the log.
 - **Without the net** the game has what came before.
+- **Looking for more** (`place.look_for`, `place.found`) works before signing in. `place.want` subscribes.
 - **It asks what is new** once a minute, and every five seconds for a while after `place.see`, which opens mod.io's page.
 - **A new one needs a picture** of at least 512 x 288, and a name of at most 50 letters.
 - `place.leave()` signs out, and takes away what came from there.
