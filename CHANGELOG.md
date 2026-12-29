@@ -23,6 +23,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
+- **Rules, minds, bags, quests and talks with a line of `use`** - `use ability`, `mind`, `path`, `inventory`, `quest` and `dialogue` in a game of components: `states = ["wolf"]`, `mind = "wolf"`, `walk_speed`,
+  `carries`, `pickup`, `holds_goods` and `talks` in the scene, and `.rules`, `.minds`, `.goods`, `.quests` and `.talks` beside the program, in space and in the plane. They know of each other by the facts of the game (`Note`, `fact`), and
+  are read again when they are saved while the game runs. F3 under `orbit run` shows what a figure is, wants and has just been through, and F4 the next.
+- **Abilities can more** - `cast_time`, `charges` and `look` of an ability, what is cast can be broken off, and the rules can `spawn`, `destroy` and `note`. A `lower` in a want goes by where a number began when it has no `most`.
+- **Hundreds who think cost less** - in a throng a mind looks at the eight nearest and at the others by turns: 300 who see, choose and walk among 600 take 2.5 ms a step in the cloud, a third less than before.
+- **All of a component in a system** - `places: column(at)` and `who: World`, for an orb that steps all things in one go.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces and for

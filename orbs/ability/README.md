@@ -30,7 +30,7 @@ system cries(it: Happened, at, edit world): if it.sort is altered and it.what is
 | hear | `Happened{to, by, sort, what, amount, at, way, serial}`, all that the rules did, and `Refused{to, ability, why}` |
 | ask | `amount(rules, me, "speed")` `share(rules, me, "health")` `is_state(rules, me, "wet")`, with `rules: Rules` among the parameters |
 
-`do = [destroy]` takes away the thing, `spawn("coin")` puts the thing `coin` of the scene where it was, and `note("wolf slain")` is a fact that quests
+`do = [destroy]` takes away the thing, `spawn("coin")` puts the thing `coin` of the scene where it was, and `note("wolf slain", 1)` is a fact that quests
 and talks go by. What flies looks like the thing that `look` names.
 
 ## Try it without a window
