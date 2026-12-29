@@ -80,6 +80,9 @@ title fallen:
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
   `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while.
+- **What is heard once** is an event, `PlaySound{sound: chime(), at: some(at), group: "steps"}`. How a group is mixed is said in the scene, and
+  `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
+- A place with a sound of its own, as a cave or a brook, is `sound_zone = (size: (8, 3, 8), bed: "drips", room: 2.4)` on a thing: [`ambience`](../orbs/ambience/README.md).
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
 - **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
 - **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
@@ -169,7 +172,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
 
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
-`materials`, `editor_tools` and `stops` are the same.
+`materials` and `editor_tools` are the same.
 
 `orbit test` runs the tests in all files of the game, in the game as it is.
 
@@ -190,6 +193,9 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
 | [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
+
+What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says while
+`in_editor()` what room each thing takes, and then it can be picked, framed and pulled: `takes_room(it.look, middle, size, turned)`.
 
 How a game begins is in the `start.or` of [`engine`](../orbs/engine/start.or), and of [`flat`](../orbs/flat/start.or) for the plane. What the game says
 itself goes before what stands there.

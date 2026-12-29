@@ -1,0 +1,186 @@
+# tabs - several scenes of a game open at once in the editor.
+#
+#   scenes_turn   once a picture, after the editor: opens, shuts and changes between them
+#   Opens         how a scene of this game is made and goes
+#   in_another_scene   whether what is seen is another than the one the game begins with
+#
+# Each has a game of its own, a bridge of its own to its file, and with that its own changes to undo, and its own place on the desk.
+# Only the one that is seen is drawn. The others rest, but for those that are told to go on. `engine` has it by itself. See README.md.
+
+use bridge (Bridge, bridge_text, change_thing, give_scene, give_text, has_file, is_to_leave, open_beside, open_bridge, undo_change)
+use assets (files_in)
+use editor (Desk, DeskSeat, SceneDo, SceneTab, desk_seat, new_desk, take_seat)
+use log (log_warn)
+use math
+use os (write_file)
+use scene (Scene, Thing)
+
+# `file` is the scene that the game begins with, as "scenes/start.scene", and `scenes` those that are in the program, by name. `fresh` is a new game, `stand` puts a scene in it, and
+# `step` lets it go a step on when nobody steers.
+public type Opens given game, parts: file: text, scenes: table of Scene<parts>, fresh: function () -> game, stand: function(game, Scene<parts>) -> game, step: function(game) -> game
+
+# One that is open or has been, and is not seen now.
+type Resting given game, parts: name: text, game: game, live: Bridge<game, parts>, seat: DeskSeat
+
+public define in_another_scene() -> truth:
+    example in_another_scene() is false
+    slot_get("tabs:away", false)
+
+define name_of(path: text) -> text:
+    parts = split(path, "/")
+    replace(parts[length(parts) - 1], ".scene", "")
+
+define folder_of(path: text) -> text: part(path, 0, length(path) - length(name_of(path)) - length(".scene"))
+
+# What it does with the scenes that the desk has asked for in `desk.scene_does`. `steps` is how many steps the game took in the last picture, and those that go on take
+# as many. True when `g` and `live` are those of another scene than before.
+# no example: changes what it is given - proven by test_each_scene_has_its_own
+public define scenes_turn given game, parts (edit g: game, edit live: Bridge<game, parts>, edit desk: Desk, made: Opens<game, parts>, steps: number) -> truth:
+    if not live.is_on or not ends_with(made.file, ".scene"): return false
+    first = name_of(made.file)
+    if desk.scene is "":
+        desk.scene = first
+        desk.tabs = [SceneTab{name: first, goes_on: false}]
+    if not desk.is_open: desk.scenes = []
+    else if length(desk.scenes) is 0: desk.scenes = names_there(made, has_file(live))
+    edit does = desk.scene_does
+    desk.scene_does = none
+    # The next version of the code goes on with the scene that the program begins with.
+    if desk.scene is not first and is_to_leave(live): does = some(scene_open(first))
+    if any(desk.tabs, (t: SceneTab) -> truth: t.goes_on and t.name is not desk.scene): others_go_on(desk, made, steps)
+    choose does:
+        none then false
+        some(what) then
+            choose what:
+                scene_goes_on(name) then
+                    desk.tabs = loop t in desk.tabs: collect if t.name is name then SceneTab{..t, goes_on: not t.goes_on} else t
+                    false
+                scene_shut(name) then
+                    left = keep(desk.tabs, (t: SceneTab) -> truth: t.name is not name)
+                    if length(left) is 0: return false
+                    edit is_other = false
+                    if name is desk.scene: is_other = go_to(edit g, edit live, edit desk, made, left[length(left) - 1].name)
+                    desk.tabs = left
+                    is_other
+                scene_new then
+                    name = begin_scene(edit desk, made, has_file(live))
+                    if name is "" then false else go_to(edit g, edit live, edit desk, made, name)
+                scene_open(name) then go_to(edit g, edit live, edit desk, made, name)
+
+# Those in the program, and those that have come since in the folder.
+define names_there given game, parts (made: Opens<game, parts>, in_files: truth) -> list of text:
+    first = name_of(made.file)
+    edit out = [first]
+    loop name, _scene in made.scenes: if not has(out, name): out = append(out, name)
+    if in_files:
+        loop path in files_in(folder_of(made.file)) where ends_with(path, ".scene"):
+            if not has(out, name_of(path)): out = append(out, name_of(path))
+    out
+
+define resting_now given game, parts (_made: Opens<game, parts>) -> list of Resting<game, parts>:
+    if not slot_has("tabs:resting"): return []
+    all: list of Resting<game, parts> = slot_get("tabs:resting")
+    all
+
+define others_go_on given game, parts (desk: Desk, made: Opens<game, parts>, steps: number):
+    edit all = resting_now(made)
+    step: function(game) -> game = made.step
+    loop i, r in all where r.name is not desk.scene and any(desk.tabs, (t: SceneTab) -> truth: t.goes_on and t.name is r.name):
+        edit now = r
+        loop _n in 0 until steps: now.game = step(now.game)
+        all[i] = now
+    slot_set("tabs:resting", all)
+
+# The one that is seen is put to rest as it is, and the other goes on from where it was left.
+define go_to given game, parts (edit g: game, edit live: Bridge<game, parts>, edit desk: Desk, made: Opens<game, parts>, name: text) -> truth:
+    if name is desk.scene: return false
+    edit rests = append(keep(resting_now(made), (r: Resting<game, parts>) -> truth: r.name is not desk.scene), Resting{name: desk.scene, game: g, live: live, seat: desk_seat(desk)})
+    edit is_there = false
+    loop r in rests where r.name is name:
+        is_there = true
+        g = r.game
+        live = r.live
+        take_seat(edit desk, r.seat)
+    if not is_there:
+        fresh: function() -> game = made.fresh
+        stand: function(game, Scene<parts>) -> game = made.stand
+        scene = get_or(made.scenes, name, Scene{things: []})
+        edit other: Bridge<game, parts> = open_beside("{folder_of(made.file)}{name}.scene")
+        other.patience = live.patience
+        if not has_file(other):
+            if has(made.scenes, name): give_scene(edit other, scene)
+            else: give_text(edit other, new_scene)
+        g = stand(fresh(), scene)
+        live = other
+        take_seat(edit desk, DeskSeat{chosen: "", also: [], flies: new_desk("").flies})
+    # What is seen is not at rest as well: that would hold two of all it has.
+    slot_set("tabs:resting", keep(rests, (r: Resting<game, parts>) -> truth: r.name is not name))
+    slot_set("tabs:away", name is not name_of(made.file))
+    desk.scene = name
+    if not any(desk.tabs, (t: SceneTab) -> truth: t.name is name): desk.tabs = append(desk.tabs, SceneTab{name: name, goes_on: false})
+    true
+
+# A new one has a sky, an eye and a floor to stand on, so that there is something to see. Its name, or "" when it could not be written.
+define begin_scene given game, parts (edit desk: Desk, made: Opens<game, parts>, in_files: truth) -> text:
+    edit n = 1
+    loop while has(desk.scenes, "scene_{n}"): n += 1
+    name = "scene_{n}"
+    if in_files and write_file("{folder_of(made.file)}{name}.scene", new_scene) is 0:
+        log_warn("the new scene could not be written in `{folder_of(made.file)}`")
+        return ""
+    desk.scenes = append(desk.scenes, name)
+    name
+
+new_scene = "# What there is in this scene. Save this file while the game runs, and it is so at once.\n\nthing sky:\n    sky.hour = 10\n\nthing eye:\n    at = (0, 2, 8)\n    looks_at = (0, 0, 0)\n\nthing floor:\n    at = (0, -0.1, 0)\n    form = box((30, 0.2, 30))\n    paint = (0.35, 0.36, 0.38)\n"
+
+# --- Tests ---
+
+type TabsTestHas: at: maybe Vec3, form: maybe text
+type TabsTestGame: things: number, steps: number
+
+# Without files, as in a page.
+define tabs_test_made() -> Opens<TabsTestGame, TabsTestHas>:
+    one = (name: text) -> Scene<TabsTestHas>: Scene{things: [Thing{path: name, under: -1, has: TabsTestHas{at: none, form: none}}]}
+    Opens{file: "no such folder/start.scene", scenes: {"start": one("tree"), "cellar": Scene{things: one("barrel").things + one("lamp").things}}, fresh: () -> TabsTestGame: TabsTestGame{things: 0, steps: 0},
+        stand: (g: TabsTestGame, scene: Scene<TabsTestHas>) -> TabsTestGame: TabsTestGame{..g, things: length(scene.things)}, step: (g: TabsTestGame) -> TabsTestGame: TabsTestGame{..g, steps: g.steps + 1}}
+
+define test_each_scene_has_its_own():
+    made = tabs_test_made()
+    edit g = TabsTestGame{things: 1, steps: 7}
+    edit live: Bridge<TabsTestGame, TabsTestHas> = Bridge{..open_bridge("", 0), is_on: true}
+    give_scene(edit live, made.scenes["start"])
+    edit desk = Desk{..new_desk("nobody has this title"), is_open: true}
+    require not scenes_turn(edit g, edit live, edit desk, made, 1)
+    require desk.scene is "start" and desk.scenes is ["start", "cellar"] and length(desk.tabs) is 1
+    desk.inside.chosen = "tree"
+    _ = change_thing(edit live, "tree", "at", "(1, 2, 3)")
+    was = bridge_text(live)
+    # The other has its own game and its own text, and nothing is chosen there.
+    desk.scene_does = some(scene_open("cellar"))
+    require scenes_turn(edit g, edit live, edit desk, made, 1) and in_another_scene()
+    require g is TabsTestGame{things: 2, steps: 0} and desk.inside.chosen is "" and contains(bridge_text(live), "barrel") and length(desk.tabs) is 2
+    require undo_change(edit live) is not ok("")
+    # The one that was left rests, until it is told to go on.
+    _ = scenes_turn(edit g, edit live, edit desk, made, 3)
+    desk.scene_does = some(scene_goes_on("start"))
+    _ = scenes_turn(edit g, edit live, edit desk, made, 1)
+    _ = scenes_turn(edit g, edit live, edit desk, made, 3)
+    require g.steps is 0
+    desk.scene_does = some(scene_open("start"))
+    require scenes_turn(edit g, edit live, edit desk, made, 1) and not in_another_scene()
+    require g.things is 1 and g.steps is 11 and bridge_text(live) is was and desk.inside.chosen is "tree"
+    # What was changed there is undone there.
+    require undo_change(edit live) is not error("") and bridge_text(live) is not was
+    # One that is shut is gone from the row, and the last one stays.
+    desk.scene_does = some(scene_shut("start"))
+    require scenes_turn(edit g, edit live, edit desk, made, 1) and desk.scene is "cellar" and length(desk.tabs) is 1
+    desk.scene_does = some(scene_shut("cellar"))
+    require not scenes_turn(edit g, edit live, edit desk, made, 1) and desk.scene is "cellar"
+
+define test_a_new_scene_has_something_in_it():
+    made = tabs_test_made()
+    edit g = TabsTestGame{things: 1, steps: 0}
+    edit live: Bridge<TabsTestGame, TabsTestHas> = Bridge{..open_bridge("", 0), is_on: true}
+    edit desk = Desk{..new_desk("nobody has this title"), is_open: true, scene_does: some(scene_new)}
+    require scenes_turn(edit g, edit live, edit desk, made, 1)
+    require desk.scene is "scene_1" and has(desk.scenes, "scene_1") and contains(bridge_text(live), "looks_at")
