@@ -762,12 +762,14 @@ define all_of_them(fx: Effects, book: Book, id: Id, marks: list of number) -> tr
 # What is this near is felt, whichever way one looks.
 felt = 2.5
 
-define in_sight(sort: MindSort, facing: Vec3, from: Vec3, to: Vec3, far: f32, clear: function(Vec3, Vec3) -> truth) -> truth:
+define in_sight(sort: MindSort, facing: Vec3, from: Vec3, to: Vec3, far: f32, clear: function(Vec3, Vec3) -> truth) -> truth: is_before(sort, facing, from, to, far) and clear(from, to)
+
+# Near enough, and the way it looks.
+define is_before(sort: MindSort, facing: Vec3, from: Vec3, to: Vec3, far: f32) -> truth:
     way = sub(to, from)
     away = magnitude(way)
     if away > max(sort.sees, far): return false
-    if away > felt and dot(facing, facing) > 0.0001 and dot(way, facing) < sort.cone * away * magnitude(facing): return false
-    clear(from, to)
+    not (away > felt and dot(facing, facing) > 0.0001 and dot(way, facing) < sort.cone * away * magnitude(facing))
 
 # The first happening behind another, as far back as is remembered.
 define root_of(fx: Effects, serial: number) -> Happening:
@@ -811,18 +813,32 @@ define look(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World, 
         if s.side is not Side.foes: of_friends = of_friends | (1 << i)
         if s.side is not Side.friends: of_foes = of_foes | (1 << i)
     own_side = fx.sides[id.slot]
+    edit there_are: list of Glanced = []
     loop slot in shown:
         bits = signs[slot] & (if fx.sides[slot] is own_side then of_friends else of_foes)
-        if bits is not 0 and slot is not id.slot:
-            them = Id{slot: slot, turn: fx.turns[slot]}
-            if has_part(at, world, them) and distance(at.items[slot], here) <= farthest:
-                near_by = in_sight(sort, mind.facing, here, at.items[slot], 0, clear)
-                loop i, s in mb.signs:
-                    if bits & (1 << i) is not 0:
-                        if near_by or s.far > sort.sees and in_sight(sort, mind.facing, here, at.items[slot], s.far, clear):
-                            # What is near is made out sooner.
-                            sure = if s.takes <= 0 then 1 else gone_by / (s.takes * clamp(distance(at.items[slot], here) / max(sort.sees, 0.1), 0.1, 1))
-                            learn_seen(edit m, mb, fx, book, id, them, i, here, at.items[slot], sure)
+        if bits is not 0 and slot is not id.slot and has_part(at, world, Id{slot: slot, turn: fx.turns[slot]}):
+            far = distance(at.items[slot], here)
+            if far <= farthest and is_before(sort, mind.facing, here, at.items[slot], farthest): there_are = append(there_are, Glanced{slot: slot, far: far, bits: bits})
+    # In a throng the nearest are looked at each time, and the others a few at a time by turns.
+    edit left_out: list of number = []
+    if length(there_are) > glances * 2:
+        there_are = sort_by(there_are, (a: Glanced, b: Glanced) -> truth: a.far < b.far or a.far is b.far and a.slot < b.slot)
+        others = length(there_are) - glances
+        turn_now = (m.steps // look_every * glances) % others
+        edit now: list of Glanced = part(there_are, 0, glances)
+        loop i in 0 until others:
+            it = there_are[glances + i]
+            if (i - turn_now + others) % others < glances: now = append(now, it)
+            else: left_out = append(left_out, it.slot)
+        there_are = now
+    loop it in there_are:
+        if not clear(here, at.items[it.slot]): continue
+        them = Id{slot: it.slot, turn: fx.turns[it.slot]}
+        loop i, s in mb.signs:
+            if it.bits & (1 << i) is not 0 and it.far <= max(sort.sees, s.far):
+                # What is near is made out sooner.
+                sure = if s.takes <= 0 then 1 else gone_by / (s.takes * clamp(it.far / max(sort.sees, 0.1), 0.1, 1))
+                learn_seen(edit m, mb, fx, book, id, them, i, here, at.items[it.slot], sure)
     # What it knew of and does not see where it should be is no longer so.
     loop i in id.slot * facts_each until (id.slot + 1) * facts_each:
         f = m.facts[i]
@@ -834,7 +850,7 @@ define look(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World, 
         else if f.sign >= 0 and f.holds and mb.signs[f.sign].loud > 0:
             # One has to go there to find out what a sound was, or see who made it.
             if distance(here, f.at) <= sound_found and clear(here, f.at) or f.about.turn is not 0 and sees_now(m, id.slot, f.about): m.facts[i] = Fact{..f, holds: false, got: m.clock}
-        else if f.sign >= 0 and f.holds and f.seen < m.clock:
+        else if f.sign >= 0 and f.holds and f.seen < m.clock and not has(left_out, f.about.slot as number):
             there = has_part(at, world, f.about) and taking_part(fx, world, f.about)
             now = if there then at.items[f.about.slot] else f.at
             still = there and signs[f.about.slot] & (1 << f.sign) is not 0
@@ -846,6 +862,11 @@ define look(edit m: Minds, mb: MindBook, fx: Effects, book: Book, world: World, 
     loop i in id.slot * deeds_each until (id.slot + 1) * deeds_each:
         d = m.deeds[i]
         if d.sign >= 0 and has_part(at, world, d.who) and in_sight(sort, mind.facing, here, at.items[d.who.slot], 0, clear): m.deeds[i] = Deed_known{..d, at: at.items[d.who.slot]}
+
+# One that may be seen, if nothing is in the way.
+type Glanced: slot: number, far: f32, bits: number
+# How many are looked at each time for being near, and as many again of the others.
+glances = 8
 
 # As near as one has to come to where a sound was.
 sound_found = 3
@@ -2667,3 +2688,28 @@ define test_minds_of_two_files():
             require why is ""
             no_minds()
     require minds_there(made) is ["wolf"]
+
+# A throng is not looked at all at once, but each of them is seen before long.
+define test_in_a_throng_all_are_seen_by_turns():
+    rules = choose read_book("number health\nstate prey\nability bite:\n    do = [alter(\"health\", -5)]"):
+        ok(book) then book
+        error(_why) then no_book()
+    minds = choose read_minds("notice prey\nwant eat:\n    about = marked(\"prey\")\n    make = lower(\"health\")\nmind wolf:\n    sees = 90\n    around = 360\n    wants = \{\"eat\": 5\}", rules):
+        ok(made) then made
+        error(_why) then no_minds()
+    edit who = new_world()
+    edit at: Column<Vec3> = new_column()
+    edit fx = new_effects()
+    edit m = new_minds()
+    edit wolf = Id{slot: 0, turn: 0}
+    loop i in 0 until 28:
+        id = create(edit who)
+        put(edit at, who, id, vec3(i, 0, 0))
+        take_part(edit fx, rules, who, id, i, if i is 0 then [] else ["prey"])
+        if i is 0: wolf = id
+    require length(minds.sorts) is 1
+    give_mind(edit m, minds, who, wolf, "wolf")
+    loop _i in 0 until 60:
+        run_effects(edit fx, rules, who, at, 1 / 60)
+        think(edit m, minds, edit fx, rules, who, at, (_a: Vec3, _b: Vec3) -> truth: true, 1 / 60)
+    require length(keep(facts_of(m, minds, wolf), (f: Fact) -> truth: f.holds and not f.lost)) is 27
