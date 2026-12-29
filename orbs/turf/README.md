@@ -20,13 +20,15 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 ## How it works
 
 - There is an item for each patch of 4 by 4 metres where something grows. `growing` finds those
-  near the eye, anew when it has gone 4 metres, and the card leaves out what is not seen. A patch has 2,048 blades, 128 on a square metre.
-- Six metres off the card begins to leave blades out, one at a time: twice as far away there
+  near the eye, anew when it has gone 4 metres, and the card leaves out what is not seen. A patch has 4,096 blades, 256 on a square metre.
+- Three and a half metres off the card begins to leave blades out, one at a time: twice as far away there
   are less than half as many, and each is twice as wide. So the ground is as covered as
-  before, and nobody sees a blade go. A patch has four lists, with a fourth of the blades in
+  before, and nobody sees a blade go. A patch has five lists, with a fourth of the blades in
   each after the first, and goes over to the next when no more than that are left.
 - Where a blade stands comes from its number, so that the first 16 of a patch lie as evenly
-  on it as all 2,048 do.
+  on it as all 4,096 do.
+- A blade is a part of a circle, as long as it is however it bends. Those beside each other lean nearly the same way, in tufts,
+  and a few are dry.
 
 ## When something changes
 
@@ -49,6 +51,8 @@ regrow_on(edit field, land, grass_on)                       # in every picture: 
 
 ## Good to know
 
+- `growing(edit field, eye, trodden: some(seen.tracks))` lies down where somebody has gone: `seen` is the `Scenery` that
+  `follow_tracks` was told of, or give it `tracks_given(edit t)` of [`tracks`](../tracks) yourself.
 - `growing(edit field, eye, much: 0.6)` is fewer and wider blades, for a phone. `wind: 0` is still.
 - The last of the grass is gone at `far` metres, 300 to begin with: give the ground the
   colour of the grass.

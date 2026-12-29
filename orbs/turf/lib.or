@@ -10,7 +10,7 @@
 #   field = turf(sods, 257, 1, vec2(-128, -128))
 #   draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 #
-# There are 128 blades on a square metre. Far away the card draws fewer of them and makes those
+# There are 256 blades on a square metre. Far away the card draws fewer of them and makes those
 # that are left wider, one blade at a time, so that nobody sees them go. See README.md.
 
 use aside
@@ -18,6 +18,7 @@ use gpu
 use math
 use render
 use shader
+use tracks
 
 # One spot of the ground: how high it is there, how high the grass is on it, 0 where there
 # is none, and the colour of the ends of the blades.
@@ -26,7 +27,7 @@ public type Sod: ground: f32, high: f32, paint: Vec3
 # `patches` is where grass grows, and `which` for each square of the ground which of them it has, or
 # -1. `free` are the places in `patches` that nobody has now. `sods` is what each blade asks when it is made. `lists` are those of the patches that are near
 # enough for each level, sorted out anew when `eye` has moved some way.
-public type Turf: sods: Given, patches: list of Copy, which: list of i32, free: list of number, wide: number, lists: list of Given, eye: Vec3, full: f32, until: f32, model: Model, look: Look, bed: Bed, due: list of SodRoom, sent: maybe SodsSent
+public type Turf: sods: Given, patches: list of Copy, which: list of i32, free: list of number, wide: number, lists: list of Given, eye: Vec3, full: f32, until: f32, model: Model, look: Look, bed: Bed, due: list of SodRoom, sent: maybe SodsSent, alone: table of Given
 
 # Between which places the ground is another, and what another core works out of it: it was told of `room`.
 type SodRoom: low: Vec3, top: Vec3
@@ -39,8 +40,8 @@ public type Bed: low: Vec2, step: f32, across: f32, down: f32, blades: f32, full
 
 # A patch is so many metres wide, with room for so many blades.
 patch = 4
-most_blades = 2048
-levels = 4
+most_blades = 4096
+levels = 5
 
 # `sods` lie row by row, `across` of them in each, `step` metres apart, the first at `low` (x and z).
 # When the ground is another in some place, `regrown` mends it there.
@@ -53,14 +54,14 @@ public define turf(sods: list of Sod, across: number, step: f32, low: Vec2) -> T
     edit which: list of i32 = loop _i in 0 until wide * squares_in(down, step): collect -1 as i32
     loop i, p in patches: which[square_at(p.at.x - low.x) + square_at(p.at.z - low.y) * wide] = i as i32
     nothing = keep_data(packed_corners([Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}]))
-    bed = Bed{low: low, step: step, across: across, down: down, blades: most_blades, full: 6, far: 300, wind: 1}
+    bed = Bed{low: low, step: step, across: across, down: down, blades: most_blades, full: 3.4, far: 300, wind: 1}
     # The card asks for nothing of the model but how many corners it has.
     Turf{sods: keep_data(sods), patches: patches, which: which, free: [], wide: wide, lists: [], eye: vec3(0, 0, 0), full: 0, until: 0,
-        model: Model{corners: nothing, faces: keep_data([Face{a: 0, b: 0, c: 0}]), count: 3, reach: 1, cut: none}, look: own_form(shader_of(stand_blade), shader_of(paint_blade), clear: true), bed: bed, due: [], sent: none}
+        model: Model{corners: nothing, faces: keep_data([Face{a: 0, b: 0, c: 0}]), count: 3, reach: 1, cut: none}, look: own_form(shader_of(stand_blade), shader_of(paint_blade), clear: true), bed: bed, due: [], sent: none, alone: untrodden()}
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget_turf(edit t: Turf):
-    loop g in [t.sods, t.model.corners, t.model.faces]: forget(g)
+    loop g in [t.sods, t.model.corners, t.model.faces, t.alone["lies"], t.alone["trodden"], t.alone["nudges"]]: forget(g)
     loop g in t.lists where g.count > 0: forget(g)
     t.lists = []
     t.due = []
@@ -260,15 +261,15 @@ define patches_round(t: Turf, eye: Vec3, from: f32, until: f32) -> list of Copy:
 
 # The grass of a picture seen from `eye`, for `draw_scene`. `much` below 1 is fewer and wider
 # blades, for a card that has much to do, `far` how many metres off the last of it is, and `wind`
-# how much it bends: 0 is still and 1 a summer day.
+# how much it bends: 0 is still and 1 a summer day. `trodden` is what `tracks_given` in `tracks` says, for grass that lies down where somebody goes.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define growing(edit t: Turf, eye: Vec3, much: f32 = 1, far: f32 = 300, wind: f32 = 1) -> list of Copies:
+public define growing(edit t: Turf, eye: Vec3, much: f32 = 1, far: f32 = 300, wind: f32 = 1, trodden: maybe table of Given = none) -> list of Copies:
     grass = t.look
-    growing_as(edit t, grass, eye, much, far, wind)
+    growing_as(edit t, grass, eye, much, far, wind, trodden)
 
 # The same with a look of your own, made once of `own_form(shader_of(stand_blade), ..)`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define growing_as(edit t: Turf, own: Look, eye: Vec3, much: f32 = 1, far: f32 = 300, wind: f32 = 1) -> list of Copies:
+public define growing_as(edit t: Turf, own: Look, eye: Vec3, much: f32 = 1, far: f32 = 300, wind: f32 = 1, trodden: maybe table of Given = none) -> list of Copies:
     require much > 0 and far > 0
     full = t.bed.full * much
     starts = loop level in 0 until levels: collect if level is 0 then 0 else ends_at(level - 1, full, far)
@@ -280,9 +281,12 @@ public define growing_as(edit t: Turf, own: Look, eye: Vec3, much: f32 = 1, far:
         t.eye = eye
         t.full = full
         t.until = far
+    under = choose trodden:
+        some(told) then told
+        none then t.alone
     loop level, items in t.lists where items.count > 0:
         blades = most_blades // (1 << (level * 2))
-        more: table of Given = {"sods": t.sods, "bed": one(Bed{..t.bed, blades: blades, full: full, far: far, wind: wind})}
+        more: table of Given = {"sods": t.sods, "bed": one(Bed{..t.bed, blades: blades, full: full, far: far, wind: wind}), "lies": under["lies"], "trodden": under["trodden"]}
         count = blades * (if level is 0 then 9 else 3)
         collect steadied(Copies{..copies(Model{..t.model, count: count}, items, matte), look: some(own), more: more, shade: false, from: starts[level], until: ends_at(level, full, far)})
 
@@ -312,7 +316,7 @@ define spot_of(k: f32, chance: Vec2) -> Vec2:
 
 # The corners of a blade. `on.x` is which of them it is and `on.y` how far up, 0 to 1.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define stand_blade(corner: number, item: number, items: list of Copy, sods: list of Sod, bed: Bed, air: Air) -> Surface:
+public define stand_blade(corner: number, item: number, items: list of Copy, sods: list of Sod, bed: Bed, air: Air, lies: list of TrackCell, trodden: TracksNow) -> Surface:
     it = items[item]
     fine = bed.blades >= most_blades
     each = if fine then 9 else 3
@@ -335,29 +339,55 @@ public define stand_blade(corner: number, item: number, items: list of Copy, sod
     own = part_of(k * 0.6180340 + chance.x * 7)
     other = part_of(k * 0.4142136 + chance.y * 5)
     # It grows in tufts, half a step wide, each a little higher and of another green than the one beside it.
-    tuft = noise(vec3(x * 1.3, 3, z * 1.3))
-    high = sod.high * (0.55 + 0.3 * other + 0.45 * tuft) * grown
+    tuft = noise(vec3(x * 1.7, 3, z * 1.7))
+    broad = noise(vec3(x * 0.31, 9, z * 0.31))
+    # So long as it is, however it bends.
+    # Where it grows low it is thin, and not a stubble of dots.
+    stands = if sod.high > 0.04 and own * 0.2 < sod.high then max(sod.high, 0.08) else 0
+    long = stands * (0.75 + 0.5 * other + 0.7 * tuft) * grown
     # So wide that as much of the ground is covered as if they were all there.
-    wide = 0.0125 * max(away / bed.full, 1) * (1 - up * 0.45) * grown
-    way = own * 6.2831853
-    ahead = vec2(cos(way), sin(way))
-    side = if end then 0 else if right then wide else 0 - wide
-    lean = up * up * high * (0.25 + 0.35 * other)
+    wide = 0.0075 * max(away / bed.full, 1) * (1 - up * 0.3) * grown
+    # Those beside each other lean nearly the same way, as if somebody had combed them, and here and there another way.
+    way = broad * 11 + tuft * 2.6 + (own - 0.5) * 2.4
+    droops = 0.35 + 0.85 * other
     # Gusts are some ten metres wide, and each blade trembles by itself.
     still = clamp((90 - away) / 40, 0, 1)
     gust = if still > 0 then noise(vec3(x * 0.12 - air.time * 0.9, air.time * 0.2, z * 0.12)) - 0.3 else 0.2
-    bent = (gust * 0.7 + sin(air.time * 5 + own * 40) * 0.05 * still) * bed.wind * up * up * high
-    place = vec3(x + ahead.x * lean - ahead.y * side + bent, sod.ground + up * high - min(abs(bent) * 0.3, high * 0.6), z + ahead.y * lean + ahead.x * side + bent * 0.35)
-    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, if high > 0.001 then 1 else 0))
-    tone = 0.9 + 0.06 * own + 0.16 * tuft
-    paint = vec3(pow(sod.paint.x * tone, 2.2), pow(sod.paint.y * tone, 2.2), pow(sod.paint.z * tone, 2.2))
+    bent = (gust * 1.5 + sin(air.time * 5 + own * 40) * 0.09 * still) * bed.wind
+    edit lean = vec2(cos(way) * droops + bent, sin(way) * droops + bent * 0.35)
+    # Where somebody goes it lies down from its foot, and that way.
+    edit flat: f32 = 0
+    if away < 70:
+        pressed = trodden_grass(vec3(x, 0, z), lies, trodden)
+        # Here and there a blade gets by.
+        flat = min(pressed.y * 1.25, 1) * (0.8 + 0.2 * own) * clamp((70 - away) / 20, 0, 1)
+        lean = vec2(lean.x * (1 - flat) + pressed.x * 1.2, lean.y * (1 - flat) + pressed.z * 1.2)
+    much = max(sqrt(lean.x * lean.x + lean.y * lean.y), 0.001)
+    ahead = vec2(lean.x / much, lean.y / much)
+    # It rises aslant from its foot, and is bent as a part of a circle from there.
+    first = flat * 1.36
+    turns = clamp(much, 0.05, 1.54 - first)
+    out = long * (cos(first) - cos(first + turns * up)) / turns
+    rises = long * (sin(first + turns * up) - sin(first)) / turns
+    # Which side it shows is its own affair, or a whole tuft would be thin as threads from one side.
+    face = own * 6.2831853
+    side = if end then 0 else if right then wide else 0 - wide
+    place = vec3(x + ahead.x * out - sin(face) * side, sod.ground + rises, z + ahead.y * out + cos(face) * side)
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, if long > 0.001 then 1 else 0))
+    # Tufts that lean towards the sun are lighter than those that lean from it, as in fur, and a few blades are dry. What lies down
+    # is in the shade of what stands round it.
+    sheen = (ahead.x * air.sun.x + ahead.y * air.sun.z) * 0.1 * min(much, 1)
+    dry = if other * 7 - floor(other * 7) > 0.93 then 1 else 0
+    tone = 0.86 + 0.08 * own + 0.2 * tuft + 0.12 * (broad - 0.5) - sheen * (1 + flat) - 0.22 * flat
+    warm = 0.95 + 0.1 * broad + 0.2 * dry
+    paint = vec3(pow(sod.paint.x * tone * warm, 2.2), pow(sod.paint.y * tone, 2.2), pow(sod.paint.z * tone * (1.08 - 0.2 * broad), 2.2))
     # It faces mostly up, so that it takes the light as the ground under it does.
-    facing = norm(vec3(ahead.x * 0.3, 1.6, ahead.y * 0.3))
+    facing = norm(vec3(0 - ahead.x * 0.35, 1.5, 0 - ahead.y * 0.35))
     Surface{at: at, place: place, facing: facing, paint: paint, on: vec2(k, up), own: vec3(0, 0, 0), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define paint_blade(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
-    colour = scale(s.paint, 0.7 + 0.34 * s.on.y)
+    colour = scale(s.paint, 0.4 + 0.72 * s.on.y)
     k = Skin{colour: colour, facing: norm(s.facing), rough: 0.7, metal: 0, glow: 0}
     # Against the light the sun shines through it.
     toward = max(dot(norm(sub(s.place, air.eye)), air.sun), 0)
@@ -366,8 +396,8 @@ public define paint_blade(s: Surface, air: Air, lamps: list of Lamp, near_shade:
 
 define test_no_blade_is_missed_when_the_list_changes():
     loop much in [0.4, 1, 1.5]:
-        full = 6 * much
-        loop level in 0 until levels - 1:
+        full = 3.4 * much
+        loop level in 0 until levels - 1 where ends_at(level, full, 300) < 300:
             # The nearest blade of a patch that has just gone over.
             nearest = ends_at(level, full, 300) - patch / sqrt(2)
             require blades_at(nearest, full) <= most_blades // (1 << ((level + 1) * 2))
