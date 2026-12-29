@@ -183,6 +183,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
+| [`effects`](../orbs/effects) | `effect` in the scene burns, smokes or sprays |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
 | [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |

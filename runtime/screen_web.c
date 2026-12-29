@@ -242,6 +242,14 @@ i64 gpu_buffer_get(i64 id, void *list) { page_card_read(row_of(id), (void *)list
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { gone_forget(); return made(page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0)); }
 i64 gpu_light_picture(i64 w, i64 h) { gone_forget(); return made(page_card_light_picture((int)w, (int)h)); }
 i64 gpu_depth_picture(i64 w, i64 h) { gone_forget(); return made(page_card_depth_picture((int)w, (int)h)); }
+/* What makes a picture sharp out of few pixels, or shows pictures in between, is for Windows alone. */
+i64 gpu_upscaled_picture(i64 w, i64 h) { return gpu_light_picture(w, h); }
+i64 gpu_upscalers(void) { return 0; }
+i64 gpu_upscale(i64 maker, i64 colour, i64 motion, i64 depth, i64 clear, i64 to, const void *list) { return 0; }
+i64 gpu_moves(i64 motion, i64 depth, const void *list) { return 0; }
+i64 gpu_scene_done(void) { return 0; }
+i64 gpu_between(i64 on) { return 0; }
+i64 gpu_prompt(i64 how) { return 0; }
 i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }
