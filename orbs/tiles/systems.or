@@ -1,0 +1,78 @@
+# --- Ground of tiles, and somebody who runs and jumps on it, for a game of components ---
+# `rows` in the scene is the ground, what has `runs = true` goes with the keys, and `crate = true` is a crate one can push.
+# How it all looks is for the kit or the game that draws it. The compiler puts this in a program that uses `tiles` and has no `main`.
+use math
+use physics
+use steer (action)
+use world
+
+actions = [action("jump", ["space", "w", "up", "south"], "Jump")]
+
+component runs: truth
+component crate: truth
+# The ground, half a metre for each sign: . is air, # and % are ground of the first and the second kind.
+component rows: list of text
+
+const TILE = 0.5
+
+# The ground as bodies of `physics`. `loose` says which thing of the game a body is, `hero` is who runs, and `feet` where.
+type Loose: who: Id, body: Id
+type TileLand: who: World, bodies: Column<Body>, space: Space, hero: Runner, map: Tiles, rows: list of text, loose: list of Loose, began: Vec2, feet: Vec2
+singleton Ground: land: maybe TileLand = none
+
+define hero_body(w: TileLand) -> Body: w.bodies.items[w.hero.id.slot]
+
+system ground_is_laid(edit ground: Ground, edit view: View, lands: all(rows), runners: all(at, runs), crates: all(at, crate)):
+    loop land in rows_in(lands):
+        loose = loop it in rows_in(crates): collect it.id
+        is_same = choose ground.land:
+            some(before) then before.rows is land.rows and (loop it in before.loose: collect it.who) is loose
+            none then false
+        if is_same: return
+        edit new = TileLand{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -24, 0)), hero: Runner{..new_runner(), high: 1.25, wide: 0.6}, map: tiles_from(land.rows, ".#%"), rows: land.rows, loose: [], began: vec2(0, 0), feet: vec2(0, 0)}
+        loop it in rows_in(crates):
+            id = create(edit new.who)
+            put(edit new.bodies, new.who, id, Body{..body(rect(0.9, 0.9), vec3(it.at.x, it.at.y, 0)), mass: 12, grip: 0.6})
+            new.loose = append(new.loose, Loose{who: it.id, body: id})
+        edit rock = new_bedrock(vec2(0, 0), TILE, [false, true, true])
+        _ = lay_bedrock(edit rock, new.map, edit new.bodies, edit new.who)
+        loop runner in rows_in(runners):
+            new.began = choose ground.land:
+                some(before) then before.began
+                none then runner.at
+            new.feet = runner.at
+            put_runner(edit new.hero, edit new.bodies, edit new.who, runner.at)
+            if ground.land is none: view.at = runner.at
+        ground.land = some(new)
+
+system run_about(edit at, _runs, hands, edit ground: Ground, edit view: View, now) after ground_is_laid:
+    choose ground.land:
+        some(before) then:
+            edit w = before
+            # Something else in the game has moved it.
+            if at is not w.feet: put_runner(edit w.hero, edit w.bodies, edit w.who, at)
+            run_and_jump(edit w.hero, edit w.bodies, w.space, w.who, hands.go.x, holds(hands, "jump"), now.seconds)
+            simulate(edit w.bodies, edit w.space, w.who, now.seconds)
+            # Who falls out of the world begins again.
+            if feet_of(w.hero, w.bodies).y < -5: put_runner(edit w.hero, edit w.bodies, edit w.who, w.began)
+            w.feet = feet_of(w.hero, w.bodies)
+            at = w.feet
+            wide: f32 = w.map.across
+            view.at = add2(view.at, scale2(sub2(add2(at, vec2(0, view.high * 0.28)), view.at), min(1, 4 * now.seconds)))
+            view.at = vec2(clamp(view.at.x, 5, max(5, wide * TILE - 5)), max(view.at.y, view.high * 0.5))
+            ground.land = some(w)
+        none then _ = 0
+
+# A crate can lean, whether the scene says so or not.
+system crates_can_turn(_crate, maybe turned, me, edit world) after ground_is_laid:
+    if not is_some(turned): add_components(edit world, me, Entity{turned: some(0)})
+
+system crates_follow(edit at, edit turned, _crate, me, ground: Ground) after run_about:
+    choose ground.land:
+        some(w) then:
+            loop it in w.loose:
+                if it.who is me:
+                    b = w.bodies.items[it.body.slot]
+                    at = vec2(b.at.x, b.at.y)
+                    turned = 2 * atan2(b.turned.z, b.turned.w) / 6.2831855
+        none then _ = 0
