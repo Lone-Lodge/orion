@@ -10,6 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   does. A part in `ui` that says `takes = mouse` or `takes = all` gets it, and gives it back when it is gone. `modes` are what one does for a while,
   on foot, driving or building, each with actions of its own (`doing.now = "driving"`). Escape, F12, the editor, another window and a held Alt let the
   mouse go. On Windows it is read as its own counts (`WM_INPUT`).
+- **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
+  tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
+- **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors at half the
   size (`Copies.mirrors`), and water at the height of the sea carries no ice.
@@ -774,8 +777,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
+- **`see` tells what a thing has now** - `orbit ask see hero`, and `see` in `orbit mcp`, give the place where the game has put it and its
+  components as they are, in a game without `main`. Before they only told what the scene says.
+- **A land of your own is firm** - `walk_on(high_at)` in `adventure`, where `high_at` says how high the land is in a place, and one walks on it
+  however large it is. Who has got under it is put on it again.
+- **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
+  game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
+  `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
 
 ### Changed
+- **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
+  carried up to 200 MB of moments to go back to over to the new version. Now it reads them once, and carries 16 MB, spread over the same time.
+  A changed `.ui` file is seen by itself, and on Windows the new window stands between the same others as the old one did.
 - **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
   instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
   where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.

@@ -419,9 +419,14 @@ static void window_where(window_place *p) {
     p->wide = r.right - r.left;
     p->high = r.bottom - r.top;
     p->typed_in = GetForegroundWindow() == window;
+    p->which = (int)(intptr_t)window;
+    /* Windows lets nobody but the one that is typed in say who is next, and that is asked for here. */
+    if (p->typed_in) AllowSetForegroundWindow(ASFW_ANY);
 }
 
 static void window_appear(const window_place *p) {
+    /* Somebody types in another program: right behind the old one, which is about to leave. */
+    if (!p->typed_in && !p->filled && SetWindowPos(window, (HWND)(intptr_t)p->which, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)) return;
     if (p->filled) ShowWindow(window, SW_SHOWMAXIMIZED);
     else ShowWindow(window, p->typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);
     if (p->typed_in) SetForegroundWindow(window);
