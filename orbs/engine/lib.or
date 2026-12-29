@@ -476,6 +476,9 @@ warm = 110
 film_from = 8
 film_long = 14
 settles = 40
+usual_moves = ["still", "walks", "turns", "creeps"]
+# To see what blinks the light need not have come wholly to rest.
+warm_enough = 50
 # More than this is seen: light that goes up and down on something even, and what is left behind, and thin things that
 # never come to rest, which are thinner than they will be in these small pictures.
 flicker_seen = 0.6
@@ -490,12 +493,13 @@ type Looked given game: went: list of list of f32, after: list of list of f32, l
 # Goes to each place, on a computer and on a telephone, without a window. There it stands still, walks, turns and lets what
 # `moves` say move, and prints what flickers and trails, where in the picture, and which part of the drawing it comes
 # from: that without which it is gone. `asked` are words from the command line: "computer" or "telephone" for only that one, "all" to print
-# what is right too, "measure" to print it all and not look for where it comes from, "film" to keep every picture in `build/flaws`, and else the names of the places to go to.
+# what is right too, "measure" to print it all and not look for where it comes from, "film" to keep every picture in `build/flaws`, "blinks" to only count what leaps when it stands still and creeps, in half the time, and else the names of the places to go to.
 # no example: needs a graphics card - proven by tools/flaws_test.sh
 public define find_flaws given game, parts, art, wish (e: Engine<game, parts, art, wish>, places: list of Place<game>, asked: list of text):
-    loop like in ["computer", "telephone"]:
-        other = if like is "computer" then "telephone" else "computer"
-        if has(asked, other) and not has(asked, like): continue
+    likes = ["computer", "late", "telephone"]
+    loop like in likes:
+        # A computer whose card is late is only looked at when it is asked for.
+        if not has(asked, like) and (like is "late" or any(likes, (o: text) -> truth: has(asked, o))): continue
         phone = like is "telephone"
         wide = if phone then 180 else 320
         high = if phone then 320 else 180
@@ -506,12 +510,13 @@ public define find_flaws given game, parts, art, wish (e: Engine<game, parts, ar
                 return
         s = Screen{width: wide, height: high, scale: if phone then 2.8 else 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
         edit film: Film<art> = Film{stage: first_stage(e, s), screen: s, count: 0, card: 0, keeps: "", last: []}
-        names = keep(asked, (w: text) -> truth: not has(["computer", "telephone", "all", "film", "measure"], w))
+        words = likes + ["all", "film", "measure", "blinks"] + usual_moves
+        names = keep(asked, (w: text) -> truth: not has(words, w) and not any(places, (p: Place<game>) -> truth: any(p.moves, (m: Motion<game>) -> truth: m.name is w)))
         loop p in places:
             film.keeps = if has(asked, "film") then "build/flaws/{like}_{p.name}" else ""
-            if length(names) is 0 or has(names, p.name): look_at(e, edit film, p, like, has(asked, "all") or has(asked, "measure"), has(asked, "measure"))
+            if length(names) is 0 or has(names, p.name): look_at(e, edit film, p, like, asked)
         card_stop()
-    if not has(asked, "measure"): keep_flaws("{saves_folder()}/tools", e.title, slot_get("engine:flaws", no_flaws()))
+    if not has(asked, "measure") and not has(asked, "blinks"): keep_flaws("{saves_folder()}/tools", e.title, slot_get("engine:flaws", no_flaws()))
 
 # The game after some seconds in which nobody does anything.
 # no example: needs a whole game - proven by tools/flaws_test.sh
@@ -550,31 +555,40 @@ define hands_of(x: f32, turned: f32) -> Steer: Steer{go: vec2(x, 0), look: vec2(
 define with_hands given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, hands: Steer, s: Screen) -> game:
     run_systems(e.systems, g, Turn{hands: hands, began: [], did: [], step: 1 / 60, screen: s})
 
-define look_at given game, parts, art, wish (e: Engine<game, parts, art, wish>, edit film: Film<art>, p: Place<game>, like: text, all: truth, only_measure: truth):
+define look_at given game, parts, art, wish (e: Engine<game, parts, art, wish>, edit film: Film<art>, p: Place<game>, like: text, asked: list of text):
+    only_blinks = has(asked, "blinks")
+    all = has(asked, "all") or has(asked, "measure") or only_blinks
     s = film.screen
     _ = mkdir_all("build/flaws")
     own: list of Motion<game> = p.moves
-    moves = [Motion{name: "still", step: (g: game) -> game: g}, Motion{name: "walks", step: (g: game) -> game: with_hands(e, g, hands_of(1, 0), s)}, Motion{name: "turns", step: (g: game) -> game: with_hands(e, g, hands_of(0, 0.008), s)}] + own
+    by_hand = (name: text, x: f32, turned: f32) -> Motion<game>: Motion{name: name, step: (g: game) -> game: with_hands(e, g, hands_of(x, turned), s)}
+    creeps = if any(own, (m: Motion<game>) -> truth: m.name is "creeps") then [] else [by_hand("creeps", 0, 0.0006)]
+    moves = [Motion{name: "still", step: (g: game) -> game: g}, by_hand("walks", 1, 0), by_hand("turns", 0, 0.008)] + creeps + own
+    chosen = if only_blinks then ["still", "creeps"] else asked
+    only = keep(moves, (m: Motion<game>) -> truth: has(chosen, m.name))
     try_as(Trial{like: like, without: [], anew: true})
     edit now: game = p.start
-    loop _i in 0 until warm: show(e, edit film, now, now)
+    loop _i in 0 until (if only_blinks then warm_enough else warm): show(e, edit film, now, now)
     edit faults: list of Fault<game> = []
-    loop m in moves:
+    loop m in (if length(only) is 0 then moves else only):
         before: game = now
         stands = m.name is "still"
-        seen = look_while(e, edit film, before, m, not stands)
+        seen = look_while(e, edit film, before, m, not stands and not only_blinks)
         now = seen.ends
         found = judge(seen.went, seen.after, s.width)
+        if only_blinks:
+            log_answer("{like} | {p.name} | {m.name} | blinks {to_whole(round(found.blinks))}")
+            continue
         bad = if stands then found.shimmer.much > shimmer_seen else found.trail.much > trail_seen
         flickers = found.flicker.much > flicker_seen
-        if all or flickers or bad: log_answer("{like} | {p.name} | {m.name} | flicker {hundredths(found.flicker.much)} {where_is(found.flicker)} mean {hundredths(found.even_flicker)} | {if stands then "shimmer {hundredths(found.shimmer.much)} {where_is(found.shimmer)}" else "trail {hundredths(found.trail.much)} {where_is(found.trail)}"}")
+        if all or flickers or bad: log_answer("{like} | {p.name} | {m.name} | flicker {hundredths(found.flicker.much)} {where_is(found.flicker)} mean {hundredths(found.even_flicker)} | {if stands then "shimmer {hundredths(found.shimmer.much)} {where_is(found.shimmer)}" else "trail {hundredths(found.trail.much)} {where_is(found.trail)}"} | blinks {to_whole(round(found.blinks))}")
         if flickers: faults = worse(faults, Fault{kind: "flicker", much: found.flicker.much, card: film.card, from: before, move: m})
         if bad: faults = worse(faults, Fault{kind: if stands then "shimmer" else "trail", much: if stands then found.shimmer.much else found.trail.much, card: film.card, from: before, move: m})
         if flickers or bad:
             spot = if flickers then found.flicker else if stands then found.shimmer else found.trail
             _ = write_file("build/flaws/{like}_{p.name}_{m.name}.png", png_of(s.width * 2, s.height, beside(marked(seen.last, s.width, spot), seen.still, s.width)))
     film.keeps = ""
-    if only_measure: return
+    if has(asked, "measure") or only_blinks: return
     loop f in faults:
         from = comes_from(e, edit film, f, like)
         log_answer("{like} | {p.name} | {f.move.name} | {f.kind} from {from}")
