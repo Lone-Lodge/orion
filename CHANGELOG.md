@@ -1248,6 +1248,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   tuple back, `(1.5, [])` may lie in a list of `(number, list of text)`, and `xs + [[2.5, 3]]` tells that `xs` holds fractions, as `append` does.
 - **What stood beside no longer decides** - a choice that two types have is the one wanted there, and where nothing tells, the error says what to write.
   In a large program the answer of a function kept in a parameter or a field was taken for a number, and `seed: none` made other whole numbers fractions.
+- **A generic function takes its types from where its answer lands** - also when it makes a function in its body, and when it is handed on, collected or spread
+  into a record. The function inside took what it was given for plain numbers, without a word. Where nothing tells, the call is refused and says what to write.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide
