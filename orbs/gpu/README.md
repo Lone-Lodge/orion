@@ -102,7 +102,7 @@ In a page `read_data` and the other two need a browser that can wait (Chrome and
 
 **In NVIDIA Nsight Graphics** (free, from NVIDIA; RTX 20 and later) start what `orbit build --nsight game.or` made. Each pass stands there
 by the picture it draws on, each look and work by its function, a picture or a list by what the first shader that
-was given it calls it (`before in gather_over`), and the shader profiler shows Orion's own lines with what each costs. `ORION_GPU_NAMES=1`
+was given it calls it (`before in gather_over`), and a shader shows Orion's own lines. `ORION_GPU_NAMES=1`
 writes the same names out as text, without Nsight. A program built as usual has none of this, nor its own code in it.
 
 The C is `runtime/gpu_vulkan.c`, `gpu_metal.m`, and `orion_screen.js` for pages.
