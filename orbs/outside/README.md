@@ -2,7 +2,7 @@
 
 How a game talks with other programs and services while it goes on: a line that stays open, and
 requests over HTTPS. [`viewers`](../viewers), [`discord`](../discord), [`share`](../share),
-[`tally`](../tally), [`fault`](../fault) and [`modio`](../modio) stand on it. A program that uses none of them has nothing
+[`tally`](../tally), [`fault`](../fault) and [`modstore`](../modstore) stand on it. A program that uses none of them has nothing
 of it inside.
 
 ```orion
@@ -31,7 +31,7 @@ loop it in news_from(edit line):
 | | |
 |---|---|
 | a line | `line_to` `no_line` `news_from` `tell_line` `hang_up` |
-| a request | `send_out` `ask_out` `send_form` `answer_from` `went_well` `finish_sending` |
+| a request | `send_out` `ask_out` `send_form` `answer_from` `went_well` `finish_sending` `in_address` |
 | where am I | `in_page` |
 
 ## Watch out for
