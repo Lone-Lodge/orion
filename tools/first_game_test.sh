@@ -18,17 +18,19 @@ case "$(uname -s)" in
 esac
 
 fail=0
-for step in "$WORK"/*/; do
-    cp -R examples/first/models examples/first/chime.wav "$step"
-    # Compiled, not linked: what clang does with a program is for other gates.
-    if (cd "$step" && "$ROOT/dist/orion.exe" lyktorna.or out.ll "$ROOT/orbs" > build.log 2>&1); then
-        echo "  step $(basename "$step"): ok"
+# Compiled, not linked: what clang does with a program is for other gates. Two at a time, as each takes a gigabyte or so.
+try_step() {
+    cp -R examples/first/models examples/first/chime.wav "$1"
+    if (cd "$1" && "$ROOT/dist/orion.exe" lyktorna.or out.ll "$ROOT/orbs" > build.log 2>&1); then
+        echo "  step $(basename "$1"): ok"
     else
-        echo "  step $(basename "$step"): FAIL"; tail -8 "$step/build.log"; fail=1
+        echo "  step $(basename "$1"): FAIL"; tail -8 "$1/build.log"; return 1
     fi
-done
+}
+export -f try_step; export ROOT
+printf '%s\n' "$WORK"/*/ | xargs -P 2 -I {} bash -c 'try_step "$1"' _ {} || fail=1
 # The small game beside it: one round is won and one lost, without a window.
-mkdir -p "$WORK/ten_coins" && cp examples/ten_coins/ten_coins.* "$WORK/ten_coins"
-if (cd "$WORK/ten_coins" && "$ROOT/dist/orbit.exe" run ten_coins.or -- test) 2>&1 | tee "$WORK/ten_coins.log" | grep -q "ten coins: won and lost"; then echo "  ten_coins: ok"
+mkdir -p "$WORK/ten_coins" && cp -R examples/ten_coins/ten_coins.or examples/ten_coins/Orbit.toml examples/ten_coins/scenes "$WORK/ten_coins"
+if (cd "$WORK/ten_coins" && "$ROOT/dist/orbit.exe" test ten_coins.or) > "$WORK/ten_coins.log" 2>&1; then echo "  ten_coins: ok"
 else echo "  ten_coins: FAIL"; tail -8 "$WORK/ten_coins.log"; fail=1; fi
 exit "$fail"
