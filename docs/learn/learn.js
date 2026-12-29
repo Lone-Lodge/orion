@@ -74,13 +74,13 @@ function box_of(code, name, link) {
 function inline(text, link) {
   const out = document.createDocumentFragment();
   let at = 0;
-  for (const m of text.matchAll(/`([^`]+)`|\*\*(.+?)\*\*|\[((?:[^\]`]|`[^`]*`)+)\]\(([^)\s]+)\)/g)) {
+  for (const m of text.matchAll(/`([^`]+)`|\*\*(.+?)\*\*|\[((?:[^\]`]|`[^`]*`)+)\]\(([^)\s]+)\)|(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])/g)) {
     out.append(text.slice(at, m.index));
     at = m.index + m[0].length;
     if (m[1] !== undefined) {
       const to = link(m[1]);
       out.append(el('code', { className: to ? 'learn-link' : '', textContent: m[1], ...(to && { onclick: to }) }));
-    } else if (m[2] !== undefined) { const it = el('b'); it.append(inline(m[2], link)); out.append(it); } else {
+    } else if (m[2] !== undefined) { const it = el('b'); it.append(inline(m[2], link)); out.append(it); } else if (m[5] !== undefined) out.append(el('i', { textContent: m[5] })); else {
       const to = link(m[4], true), it = el('a', to ? { onclick: to } : /^https:/.test(m[4]) ? { href: m[4], target: '_blank', rel: 'noopener' } : {});
       it.append(inline(m[3], (word) => null));
       out.append(it.onclick || it.href || to ? it : inline(m[3], link));
@@ -116,6 +116,10 @@ function guide(text, link) {
         list.append(put('li', said));
       }
       out.append(list);
+    } else if (/^!\[/.test(row)) {
+      const [, says, from] = /^!\[([^\]]*)\]\(([^)]+)\)/.exec(row);
+      out.append(el('img', { src: here(from).href, alt: says, loading: 'lazy' }));
+      i++;
     } else if (!row.trim()) i++;
     else {
       const quote = row.startsWith('>');
@@ -244,7 +248,7 @@ export async function mount(box, shell = {}) {
   const sentence = (note) => note.split('no example:')[0].replace(/\s+/g, ' ').trim().split(/(?<=\.) /)[0];
   const told = (note) => note.split(/^no example:/m)[0].trim();
   const linkIn = (orb) => (word, isPath) => {
-    if (isPath) { const to = /(?:^|\/)orbs?\/([a-z_0-9]+)|^\.\.\/([a-z_0-9]+)/.exec(word), name = to && (to[1] || to[2]); return pages.some((one) => one.orb === name) ? () => open(name) : null; }
+    if (isPath) { const name = (/(?:^|\/)orbs?\/([a-z_0-9]+)/.exec(word) || /^\.\.\/([a-z_0-9]+)/.exec(word))?.[1]; return pages.some((one) => one.orb === name) ? () => open(name) : null; }
     const key = word.includes('.') ? word : `${orb}.${word}`;
     return facts.has(key) ? () => open(key) : null;
   };
@@ -263,6 +267,8 @@ export async function mount(box, shell = {}) {
   const parts = PARTS.map((part) => ({ ...part, groups: part.groups.map(([name, its, all]) => [name, its, all.filter(has)]).filter(([, , all]) => all.length) })).filter((part) => part.groups.length);
   const placed = new Set(parts.flatMap((part) => part.groups.flatMap(([, , all]) => all))), rest = pages.map((one) => one.orb).filter((orb) => !placed.has(orb));
   if (rest.length) parts.push({ name: 'More', says: 'The other libraries', groups: [['Libraries', 'orb', rest]] });
+  // A guide has a title of its own.
+  const nameOf = (orb) => pages.find((one) => one.orb === orb)?.title || orb;
   const partOf = (orb) => parts.find((part) => part.groups.some(([, , all]) => all.includes(orb)));
   // The groups that somebody has opened, beside the one that the page is in.
   const unfolded = new Set();
@@ -282,7 +288,7 @@ export async function mount(box, shell = {}) {
       el('div', { className: 'learn-names' }, ...part.groups.map(([name, its, all]) => {
         const isOpen = part.groups.length < 3 || unfolded.has(name);
         return el('section', {}, el('button', { 'aria-expanded': String(isOpen), onclick: () => { if (isOpen) unfolded.delete(name); else unfolded.add(name); showSide(); } }, sign(its), name, sign('chevron-right', 14)),
-          isOpen ? el('div', {}, ...all.map((orb) => el('button', { 'aria-current': String(orb === page.orb), onclick: () => open(orb) }, orb))) : null);
+          isOpen ? el('div', {}, ...all.map((orb) => el('button', { 'aria-current': String(orb === page.orb), onclick: () => open(orb) }, nameOf(orb)))) : null);
       })),
       el('footer', {}, el('a', { href: here('llms.txt').href, target: '_blank', rel: 'noopener', textContent: 'For an AI', title: 'llms.txt: every library as Markdown' }), el('span', {}, swap('light'), swap('dark'))));
     side.querySelector('.learn-names').scrollTop = was;
@@ -291,7 +297,7 @@ export async function mount(box, shell = {}) {
   // --- Search over everything ---
 
   const finds = pages.flatMap((one) => [
-    { name: one.orb, kind: signOf(one.orb), says: one.guide.replace(/^# .*\n+/, '').split('\n\n')[0].replaceAll('\n', ' '), to: one.orb, is: 3 },
+    { name: nameOf(one.orb), kind: signOf(one.orb), says: one.guide.replace(/^# .*\n+/, '').split('\n\n')[0].replaceAll('\n', ' '), to: one.orb, is: 3 },
     ...one.examples.map((it) => ({ name: it.title, kind: 'play', says: it.about.replaceAll('\n', ' '), orb: one.orb, to: one.orb, is: 2 })),
     ...[...one.guide.replace(/^```[\s\S]*?^```/gm, '').matchAll(/^##+ (.+)$/gm)].map(([, name]) => ({ name, kind: 'text', says: '', orb: one.orb, to: one.orb, part: name, is: 1 })),
     ...one.facts.map((fact) => ({ name: fact.name, kind: 'code', says: sentence(fact.note), more: `${fact.head} ${fact.note}`, orb: one.orb, to: `${one.orb}.${fact.name}`, is: 1 })),
@@ -309,7 +315,7 @@ export async function mount(box, shell = {}) {
       const score = (it) => { let sum = it.is / 10; for (const word of words) { if (it.low === word) sum += 12; else if (it.low.startsWith(word)) sum += 7; else if (it.low.includes(word)) sum += 4; else if (it.all.includes(word)) sum += 1; else return 0; } return sum; };
       hits = (words.length ? finds.map((it) => [score(it), it]).filter(([n]) => n).sort((a, b) => b[0] - a[0]).map(([, it]) => it) : finds.filter((it) => it.is === 3)).slice(0, 40);
       at = 0;
-      list.replaceChildren(...(hits.length ? hits.map((it) => el('button', { role: 'option', tabIndex: -1, onclick: () => go(it) }, sign(it.kind), el('span', {}, el('b', { className: it.kind === 'code' ? 'learn-mono' : '', textContent: it.name }), it.says ? el('small', { textContent: it.says.replaceAll('`', '') }) : null), it.orb ? el('i', { textContent: it.orb }) : null)) : [el('p', { textContent: `Nothing is named or described by “${input.value}”.` })]));
+      list.replaceChildren(...(hits.length ? hits.map((it) => el('button', { role: 'option', tabIndex: -1, onclick: () => go(it) }, sign(it.kind), el('span', {}, el('b', { className: it.kind === 'code' ? 'learn-mono' : '', textContent: it.name }), it.says ? el('small', { textContent: it.says.replaceAll('`', '') }) : null), it.orb ? el('i', { textContent: nameOf(it.orb) }) : null)) : [el('p', { textContent: `Nothing is named or described by “${input.value}”.` })]));
       if (hits.length) mark();
     };
     input.addEventListener('input', show);
@@ -700,15 +706,15 @@ export async function mount(box, shell = {}) {
     const md = el('button', { onclick: async () => { try { await navigator.clipboard.writeText(await got(`${page.orb}.md`, 'text')); md.lastChild.textContent = 'Copied'; } catch { globalThis.open(here(`${page.orb}.md`), '_blank'); } setTimeout(() => { md.lastChild.textContent = 'Copy as Markdown'; }, 1400); } }, sign('copy', 14), el('span', { textContent: 'Copy as Markdown' }));
     const article = el('article', { className: 'learn-page' },
       el('div', { className: 'learn-path' }, part.name, sign('chevron-right', 12), group[0]),
-      el('div', { className: 'learn-title' }, el('h1', { textContent: page.orb }), md), first,
+      el('div', { className: 'learn-title' }, el('h1', { textContent: nameOf(page.orb) }), md), first,
       ...programs.flatMap(({ it, view }) => { const about = el('p'); about.append(inline(it.about, link)); return [view, about]; }),
       guide(text.slice(lead.length), link),
       ...listed('Functions', page.facts.filter((fact) => fact.kind !== 'type')), ...listed('Types', page.facts.filter((fact) => fact.kind === 'type')),
-      el('div', { className: 'learn-next' }, names[at - 1] ? el('button', { onclick: () => open(names[at - 1]) }, el('small', { textContent: 'Before' }), names[at - 1]) : el('span'), names[at + 1] ? el('button', { onclick: () => open(names[at + 1]) }, el('small', { textContent: 'Next' }), names[at + 1]) : el('span')));
+      el('div', { className: 'learn-next' }, names[at - 1] ? el('button', { onclick: () => open(names[at - 1]) }, el('small', { textContent: 'Before' }), nameOf(names[at - 1])) : el('span'), names[at + 1] ? el('button', { onclick: () => open(names[at + 1]) }, el('small', { textContent: 'Next' }), nameOf(names[at + 1])) : el('span')));
     const heads = [...article.querySelectorAll('h2')];
     for (const head of heads) head.id = idOf(head.textContent);
     const toc = el('aside', { className: 'learn-toc', 'aria-label': 'On this page' }, el('b', { textContent: 'On this page' }), ...heads.map((head) => el('button', { textContent: head.textContent, onclick: () => to_part(head.textContent) })));
-    const top = el('div', { className: 'learn-top' }, el('button', { className: 'learn-plain', 'aria-label': 'Show the menu', title: 'Show the menu', onclick: () => { whole.classList.remove('is-alone'); whole.classList.toggle('is-open'); } }, sign('panel-left', 18)), el('b', { textContent: page.orb }), el('button', { className: 'learn-plain', 'aria-label': 'Search', title: 'Search', onclick: find }, sign('search', 18)));
+    const top = el('div', { className: 'learn-top' }, el('button', { className: 'learn-plain', 'aria-label': 'Show the menu', title: 'Show the menu', onclick: () => { whole.classList.remove('is-alone'); whole.classList.toggle('is-open'); } }, sign('panel-left', 18)), el('b', { textContent: nameOf(page.orb) }), el('button', { className: 'learn-plain', 'aria-label': 'Search', title: 'Search', onclick: find }, sign('search', 18)));
     main.replaceChildren(top, el('div', { className: 'learn-middle' }, article, toc));
     const where = () => { const edge = main.getBoundingClientRect().top + 120, now = heads.findLast((head) => head.getBoundingClientRect().top < edge); heads.forEach((head, i) => toc.children[i + 1].setAttribute('aria-current', String(head === now))); };
     unfolded.clear();
@@ -741,6 +747,6 @@ export async function mount(box, shell = {}) {
   return {
     open,
     focus: find,
-    commands: () => pages.map((one) => ({ id: `learn.${one.orb}`, name: `Learn: ${one.orb}`, run: () => open(one.orb) })),
+    commands: () => pages.map((one) => ({ id: `learn.${one.orb}`, name: `Learn: ${nameOf(one.orb)}`, run: () => open(one.orb) })),
   };
 }
