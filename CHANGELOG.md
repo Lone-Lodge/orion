@@ -419,6 +419,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   itself, unless something bends in another way in its shadow than where it is seen.
 - **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
   they are put together sooner, and far away a tree keeps its whole trunk.
+- **Stone that is taken hold of** - in the editor a press on a terrace, a ramp or an arch picks it, with its size and door as values, and pulling at it
+  makes only that one anew. Kits say with `takes_room` where the things they draw are.
 - **`turf` orb** - grass by the million blades. Only the ground lies in memory: the graphics card makes each blade where it
   is drawn, and far away fewer and wider ones. `examples/meadow` is a square kilometre with more than sixty million.
 - **`near_and_far` in `render`** - a list for what is close by and a simpler one for what is far. The light between things
