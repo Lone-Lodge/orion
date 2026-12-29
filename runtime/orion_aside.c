@@ -244,13 +244,59 @@ long long aside_slots_take(const void *list) {
     return 0;
 }
 
-/* The items of a list as they lie, as whole numbers of 32 bits: what the card is given. */
-void *aside_words(const void *list) {
+/* What a helper made for the card is a crate: the bytes as the card is to have them, by the number that stands for it. The program
+ * never looks in one, so it is no value and in no letter: a tree is 90 MB, and to read that would hold up a picture. In a page the
+ * crates of a worker are sent beside its letter and stay with the page, outside of the program's memory. */
+typedef struct crate { struct crate *next; long long number, bytes; } crate;
+static crate *crates = NULL;
+#if defined(__wasm__)
+__attribute__((import_module("env"), import_name("host_crate_gone"))) void host_crate_gone(double number);
+#define crates_take() ((void)0)
+#define crates_give() ((void)0)
+#else
+static thread_lock crates_lock = THREAD_LOCK_NEW;
+#define crates_take() lock_take(&crates_lock)
+#define crates_give() lock_give(&crates_lock)
+#endif
+
+/* The items of a list in a crate, and how many bytes it has: whole numbers of 32 bits. */
+long long aside_crate(long long number, const void *list) {
     const long long *from = (const long long *)list;
-    long long bytes = from[1] * shape_bytes(list_shape(from));
-    long long *out = (long long *)orion_list_make_shaped((bytes + 3) / 4, SHAPE_U32);
-    memcpy(out + 2, from + 2, (size_t)bytes);
-    return out;
+    long long bytes = from[1] * shape_bytes(list_shape(from)), room = (bytes + 3) / 4 * 4;
+    if (!room) return 0;
+    crate *one = (crate *)malloc(sizeof *one + (size_t)room);
+    if (!one) heap_out_of_memory();
+    memset((char *)(one + 1) + room - 4, 0, 4);
+    memcpy(one + 1, from + 2, (size_t)bytes);
+    one->number = number;
+    one->bytes = room;
+    crates_take();
+    one->next = crates;
+    crates = one;
+    crates_give();
+    return room;
+}
+/* Where the bytes of a crate lie, or NULL when they are not in this memory. */
+const void *aside_crate_at(long long number) {
+    crates_take();
+    const crate *one = crates;
+    while (one && one->number != number) one = one->next;
+    crates_give();
+    return one ? one + 1 : NULL;
+}
+/* It lies on the card, or nobody wants it there any more. */
+long long aside_crate_gone(long long number) {
+    crates_take();
+    crate **at = &crates;
+    while (*at && (*at)->number != number) at = &(*at)->next;
+    crate *one = *at;
+    if (one) *at = one->next;
+    crates_give();
+#if defined(__wasm__)
+    if (!one) host_crate_gone((double)number);
+#endif
+    free(one);
+    return 0;
 }
 
 /* The values that are in the letter so far, and by address which number each has. */
@@ -761,19 +807,33 @@ long long *aside_work(long long *asked) {
     return answer.words;
 }
 void aside_free(void *words) { free(words); }
+/* In a worker: the number of the next crate that goes with the letter, how many bytes and where, or NULL. The one before is let go of. */
+const long long *aside_crate_next(void) {
+    static long long told[3];
+    static crate *sent = NULL;
+    free(sent);
+    sent = crates;
+    if (!sent) return NULL;
+    crates = sent->next;
+    told[0] = sent->number;
+    told[1] = sent->bytes;
+    told[2] = (long long)(uintptr_t)(sent + 1);
+    return told;
+}
 /* The worker did not manage it: it is done here, when somebody asks. */
 void aside_lost(int at, int turn) {
     if (at < jobs_room && jobs[at].state == JOB_BEGUN && jobs[at].turn == turn) jobs[at].state = JOB_ASKED;
 }
-void aside_came(int at, int turn, long long *words, int count) {
+int aside_came(int at, int turn, long long *words, int count) {
     /* It may have been done here meanwhile. */
     if (at >= jobs_room || jobs[at].state != JOB_BEGUN || jobs[at].turn != turn) {
         free(words);
-        return;
+        return 0;
     }
     free(jobs[at].asked.words);
     jobs[at].answer = (letter){words, count, count};
     jobs[at].state = JOB_DONE;
+    return 1;
 }
 #else
 /* The program is over: what the helpers hold is let go of, and jobs nobody asked about too. */

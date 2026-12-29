@@ -26,6 +26,9 @@ extern i64 list_item_bytes(const void *list);
 extern void *orion_list_make_shaped(i64 n, i64 shape);
 extern i64 orion_call_turn(void *closure, i64 arg);
 extern void orion_hold(i64 word);
+/* orion_aside.c */
+extern const void *aside_crate_at(i64 number);
+extern i64 aside_crate_gone(i64 number);
 #define SHAPE_U32 7
 
 static inline i64 list_length(const void *list) { return ((const i64 *)list)[1]; }
@@ -70,7 +73,9 @@ static inline void aside_is(i64 number, i64 real) {
 }
 /* The card's own number for `id`, which nothing is found by any longer. */
 static inline i64 aside_gone(i64 id) {
-    if (id < MADE_ASIDE || !asides_room) return id < MADE_ASIDE ? id : 0;
+    if (id < MADE_ASIDE) return id;
+    aside_crate_gone(id);
+    if (!asides_room) return 0;
     made_aside *place = aside_place(id);
     i64 real = place->real, at = place - asides;
     if (!place->number) return 0;

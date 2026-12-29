@@ -2219,6 +2219,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_share: (whole, from, bytes) => card.share(whole, from, bytes),
     card_buffer_set: (id, at, n) => card.bufferSet(id, bytes(at, n)),
     card_buffer_part: (id, from, at, n) => card.bufferPart(id, from, bytes(at, n)),
+    card_crate: (id, number, from, n) => card.bufferPart(id, from, host.crates.get(number).subarray(from, from + n)),
     card_read: canWait ? new WebAssembly.Suspending(read) : (id, at, n) => {
       const items = card.readNow(id, n);
       if (items) return bytes(at, items.length).set(items);
