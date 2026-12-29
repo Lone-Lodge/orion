@@ -130,7 +130,7 @@ define sys_read(known: SysAll, files: list of Source, f: number, at: number, lin
     name = sys_name_at(line, 7)
     opens = 7 + bytes_count(name)
     closes = if part(line, opens, opens + 1) is "(" then sys_closes(line, opens) else -1
-    edit made = Sys{name: name, file: f, feature: from.name, line: at, params: [], every: "", when: "", after: "", rest: "", gives: "", on_server: false, changes: [], reads: []}
+    edit made = Sys{name: name, file: f, feature: if ui_is(from) then part(from.name, 0, bytes_count(from.name) - 3) else from.name, line: at, params: [], every: "", when: "", after: "", rest: "", gives: "", on_server: false, changes: [], reads: []}
     if closes < 0:
         sys_wrong(from, at, "a system says what it is for on one line, `system {name}(edit life, now):`")
         return made
@@ -281,7 +281,8 @@ define sys_goes_after(before: list of list of number, a: number, b: number) -> t
 # --- What they become ---
 
 # The files as plain Orion, in the same order. The last is the program itself.
-public define without_systems(files: list of Source) -> list of Source:
+public define without_systems(given: list of Source) -> list of Source:
+    files = ui_as_systems(given)
     known = sys_gathered(files)
     order = sys_order(known, files)
     edit out: list of Source = []
@@ -502,3 +503,306 @@ define sys_rows(known: SysAll, s: Sys, p: SysParam) -> list of text:
     if where is "Vec3": out = append(out, "            spots = append(spots, g.at.items[slot])")
     if where is "Vec2": out = append(out, "            spots = append(spots, vec3(g.at.items[slot].x, 0, g.at.items[slot].y))")
     append(out, "    new_rows(rows, {if is_placed then "spots" else "[]"})")
+
+# --- What is on the screen, as a file of its own ---
+#
+#     panel purse:                        ui/purse.ui: a kind of part and its name, as a thing in a `.scene`
+#         at = top_left
+#         hidden = purse.coins is 0       any expression, of singletons, `all(coin, at)` and functions that are `public`
+#         words:
+#             says = "{purse.coins} coins"
+#
+# becomes `system ui_purse(purse: Purse) -> list of Part`, one expression with each value on the line it was written on,
+# so that what is wrong in it is told with the right file and line.
+
+type UiField: name: text, value: text, line: number
+type UiNode: kind: text, name: text, line: number, last: number, fields: list of UiField, inside: list of UiNode
+type UiKind: name: text, takes: list of text, needs: list of text, told: text, holds: truth
+type UiKnown: singletons: list of text, events: list of SysEvent, components: list of text, templates: table of UiNode
+type UiMade: lines: list of text, rows: list of text, uses: list of text
+
+# `told` is what it says to its event. What has a `!` after it has to be said.
+define ui_kinds() -> list of UiKind:
+    kind = (name: text, takes: text, told: text) -> UiKind: UiKind{name: name, takes: sys_words(replace(takes, "!", "")), needs: loop w in sys_words(takes) where ends_with(w, "!"): collect replace(w, "!", ""), told: told, holds: false}
+    holder = (name: text, takes: text) -> UiKind: UiKind{name: name, takes: sys_words(replace(takes, "!", "")), needs: loop w in sys_words(takes) where ends_with(w, "!"): collect replace(w, "!", ""), told: "", holds: true}
+    [kind("title", "says!", ""), kind("words", "says!", ""), kind("spelled", "says! speed", ""), kind("icon", "picture!", ""),
+        kind("button", "says sends! main", ""), kind("toggle", "says on! sends!", "on"), kind("tick_box", "says on! sends!", "on"),
+        kind("slider", "says value! sends! low high step shows", "value"), kind("amount", "says value! sends! low high step", "value"), kind("stepper", "says value! sends! low high step", "value"),
+        kind("choice", "says options! pick! sends!", "pick"), kind("dropdown", "says options! pick! sends!", "pick"), kind("radio", "options! pick! sends!", "pick"), kind("tabs", "options! pick! sends!", "pick"),
+        kind("field", "says written! sends! most hint", "written"), kind("long_field", "says written! sends! most rows hint", "written"),
+        kind("bar", "value! says", ""), kind("ring", "value! says", ""), kind("spinner", "", ""), kind("patch", "tall", ""), kind("divider", "", ""), kind("space", "", ""), kind("gap", "", ""), kind("parts", "from!", ""),
+        holder("panel", ""), holder("column", "tall gap"), holder("row", "gap"), holder("grid", "across gap"), holder("tiles", "least gap"), holder("side_by_side", "least gap"),
+        holder("card", "sends! on"), holder("foldout", "says! open"), holder("pane", "says! back tall resizes"), holder("menu", "back dim"), holder("popup", "back!"), holder("region", "x y tall!")]
+
+# What every part can have.
+ui_common = "at margin hidden each tip key pad hold tone colour small centred bold grow off rank badge left arrives align size wide"
+ui_edges = "top_left top top_right left centre right bottom_left bottom bottom_right"
+ui_texts = "says written tip badge shows picture"
+
+define ui_is(from: Source) -> truth: ends_with(from.path, ".ui")
+
+define ui_known(files: list of Source) -> UiKnown:
+    edit known = UiKnown{singletons: [], events: [], components: [], templates: {}}
+    loop from in files where not ui_is(from):
+        loop line in split(from.src, "\n"):
+            word = sys_word(line)
+            name = sys_name_at(line, bytes_count(word))
+            if word is "singleton ": known.singletons = append(known.singletons, name)
+            if word is "component ": known.components = append(known.components, name)
+            if word is "event ": known.events = append(known.events, SysEvent{name: name, has_to: false, told: sys_told(split(part(line, 7 + bytes_count(name), bytes_count(line)), " # ")[0])})
+    known
+
+# All `.ui` files as Orion. The templates of one are for all of them.
+define ui_as_systems(files: list of Source) -> list of Source:
+    if not any(files, ui_is): return files
+    edit known = ui_known(files)
+    edit trees: table of UiNode = {}
+    loop from in files where ui_is(from):
+        tree = ui_tree(from)
+        edit stays: list of UiNode = []
+        loop node in tree.inside:
+            if not starts_with(node.kind, "template "): stays = append(stays, node)
+            else if has(known.templates, node.name) or any(ui_kinds(), (k: UiKind) -> truth: k.name is node.name): sys_wrong(from, node.line, "there is a `{node.name}` already; give this template another name")
+            else: known.templates[node.name] = UiNode{..node, kind: part(node.kind, 9, bytes_count(node.kind))}
+        trees[from.name] = UiNode{..tree, inside: stays}
+    loop from in files: collect if ui_is(from) then Source{..from, src: ui_system(known, from, trees[from.name])} else from
+
+# A line without the comment after it.
+define ui_said(line: text) -> text:
+    edit in_text = false
+    edit i = 0
+    loop while i < bytes_count(line):
+        one = part(line, i, i + 1)
+        if one is "\\": i += 1
+        else if one is "\"": in_text = not in_text
+        else if one is "#" and not in_text: return part(line, 0, i)
+        i += 1
+    line
+
+define ui_indent(line: text) -> number:
+    edit i = 0
+    loop while i < bytes_count(line) and part(line, i, i + 1) is " ": i += 1
+    i
+
+define ui_tree(from: Source) -> UiNode:
+    lines = split(replace(from.src, "\r", ""), "\n")
+    made = ui_inside(from, lines, 0, 0)
+    UiNode{kind: "", name: from.name, line: 0, last: length(lines), fields: [], inside: made.inside}
+
+# The things that begin at line `from_line` and stand `deep` in, until one that stands further out. `last` is the line they end before.
+define ui_inside(from: Source, lines: list of text, from_line: number, deep: number) -> UiNode:
+    edit all_of = UiNode{kind: "", name: "", line: from_line, last: from_line, fields: [], inside: []}
+    edit i = from_line
+    loop while i < length(lines):
+        said = ui_said(lines[i])
+        if trim(said) is "":
+            i += 1
+            continue
+        stands = ui_indent(said)
+        if stands < deep: break
+        text_now = trim(said)
+        if stands > deep:
+            sys_wrong(from, i + 1, "this stands further in than what it belongs to; what a part has stands four spaces in under it")
+            return UiNode{..all_of, last: length(lines)}
+        name = sys_name_at(text_now, 0)
+        after = trim(part(text_now, bytes_count(name), bytes_count(text_now)))
+        if starts_with(after, "="):
+            if deep is 0: sys_wrong(from, i + 1, "`{name}` has to stand in a part, as in `panel purse:`")
+            else if length(all_of.inside) > 0: sys_wrong(from, i + 1, "say `{name}` before the parts that are in this one")
+            else if any(all_of.fields, (f: UiField) -> truth: f.name is name): sys_wrong(from, i + 1, "`{name}` is said twice")
+            else: all_of.fields = append(all_of.fields, UiField{name: name, value: trim(part(after, 1, bytes_count(after))), line: i + 1})
+            i += 1
+            continue
+        words = sys_words(if ends_with(text_now, ":") then part(text_now, 0, bytes_count(text_now) - 1) else text_now)
+        is_template = words[0] is "template"
+        if not ends_with(text_now, ":") or any(words, (w: text) -> truth: sys_name_at(w, 0) is not w) or not is_template and length(words) > 2:
+            sys_wrong(from, i + 1, "write a part as `panel purse:`, and what it has as `says = \"Hello\"`")
+            return UiNode{..all_of, last: length(lines)}
+        if is_template and (deep > 0 or length(words) is not 4 or words[2] is not "like"):
+            sys_wrong(from, i + 1, "write a template furthest out in the file, as `template buys like button:`")
+            return UiNode{..all_of, last: length(lines)}
+        edit further = i + 1
+        loop while further < length(lines) and trim(ui_said(lines[further])) is "": further += 1
+        stands_in = if further < length(lines) then ui_indent(lines[further]) else 0
+        node = if stands_in > deep then ui_inside(from, lines, i + 1, stands_in) else UiNode{..all_of, fields: [], inside: [], last: i + 1}
+        # It is closed on the last line that says something.
+        edit last = node.last
+        loop while last > i + 1 and trim(ui_said(lines[last - 1])) is "": last -= 1
+        all_of.inside = append(all_of.inside, UiNode{kind: if is_template then "template " + words[3] else words[0], name: if is_template then words[1] else if length(words) > 1 then words[1] else "", line: i + 1, last: last, fields: node.fields, inside: node.inside})
+        i = node.last
+    UiNode{..all_of, last: i}
+
+define ui_system(known: UiKnown, from: Source, tree: UiNode) -> text:
+    edit made = UiMade{lines: loop _i in 0 to length(split(from.src, "\n")): collect "", rows: [], uses: []}
+    loop i, node in tree.inside: made = ui_put(known, from, made, node, 0, if i is 0 then "" else ", ", [])
+    params = (loop one in made.uses: collect if one is "now" then "now" else "{lower(one)}: {one}") + (loop i, one in made.rows: collect "ui_things_{i}: all({one})")
+    name = part(from.name, 0, bytes_count(from.name) - 3)
+    made.lines[0] = "system ui_{name}({join(params, ", ")}) -> list of Part: parts_together([" + made.lines[0]
+    made.lines[length(made.lines) - 1] = "    ])"
+    join(made.lines, "\n")
+
+define ui_add(before: UiMade, line: number, said: text) -> UiMade:
+    edit made = before
+    made.lines[line - 1] = (if made.lines[line - 1] is "" and line > 1 then "    " else made.lines[line - 1]) + said
+    made
+
+define ui_field(node: UiNode, name: text) -> list of UiField: keep(node.fields, (f: UiField) -> truth: f.name is name)
+
+# A part and all that is in it. `at` is the line that all of it is told to stand on, for what comes out of a template, or 0.
+define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: number, lead: text, names: list of text) -> UiMade:
+    edit made = before
+    line = if at > 0 then at else given.line
+    # What it is made of, from the template furthest away: what is said nearer goes before.
+    edit node = given
+    edit own_from = 0
+    edit in_template: list of UiNode = []
+    edit steps = 0
+    loop while has(known.templates, node.kind):
+        t = known.templates[node.kind]
+        steps += 1
+        if steps > 20:
+            sys_wrong(from, given.line, "the template `{node.kind}` is made of itself")
+            return made
+        more = keep(t.fields, (f: UiField) -> truth: length(ui_field(node, f.name)) is 0)
+        in_template = t.inside + in_template
+        node = UiNode{..node, kind: t.kind, fields: more + node.fields}
+        own_from += length(more)
+    kinds = keep(ui_kinds(), (k: UiKind) -> truth: k.name is node.kind)
+    if length(kinds) is 0:
+        near = sys_nearest(node.kind, loop k in ui_kinds(): collect k.name)
+        sys_wrong(from, given.line, "there is no part called `{node.kind}`" + (if near is "" then ": there is {join(loop k in ui_kinds(): collect k.name, ", ")}, and the templates in `ui/`" else "; did you mean `{near}`?"))
+        return made
+    kind = kinds[0]
+    if length(node.inside) + length(in_template) > 0 and not kind.holds: sys_wrong(from, given.line, "a `{kind.name}` has no parts in it; put them in a `panel`, a `column` or a `row`")
+    each = ui_field(node, "each")
+    hidden = ui_field(node, "hidden")
+    edit seen = names
+    edit opens = lead + "["
+    edit closes = "]"
+    if length(each) > 0:
+        pieces = split(each[0].value, " in ")
+        if length(pieces) < 2:
+            sys_wrong(from, each[0].line, "write what it is called and where it is from, as `each = item in bag.items`")
+            return made
+        loop name in sys_apart(pieces[0]): seen = append(seen, name)
+        loop name in sys_apart(pieces[0]) where any(known.singletons, (one: text) -> truth: lower(one) is name) or name is "now": sys_wrong(from, each[0].line, "`{name}` is what a singleton is called; give each one another name")
+        made = ui_uses(known, made, each[0].value, seen)
+        opens = "{lead}(loop {ui_rows(known, made, each[0].value)}"
+        closes = ")"
+    if length(hidden) > 0:
+        made = ui_uses(known, made, hidden[0].value, seen)
+        when = ui_rows(known, made, hidden[0].value)
+        opens = if length(each) is 0 then "{lead}(if {when} then [] else [" else "{opens} {if contains(each[0].value, " where ") then "and" else "where"} not ({when})"
+        closes = if length(each) is 0 then "])" else ")"
+    if length(each) > 0: opens = "{opens}: collect "
+    made = ui_add(made, line, "{opens}part_told(\"{kind.name}\", \"{node.name}\"")
+    loop need in kind.needs where length(ui_field(node, need)) is 0: sys_wrong(from, given.line, "a `{kind.name}` needs `{need}`" + (if need is "sends" then ", the event that is sent when it is used" else ""))
+    if length(ui_field(node, "arrives")) > 0 and node.name is "": sys_wrong(from, given.line, "what `arrives` needs a name, as in `panel news:`")
+    loop i, f in node.fields:
+        if f.name is "each" or f.name is "hidden": continue
+        own_line = if at > 0 or i < own_from then line else f.line
+        if not has(kind.takes, f.name) and not has(sys_words(ui_common), f.name):
+            there = kind.takes + sys_words(ui_common)
+            near = sys_nearest(f.name, there)
+            sys_wrong(from, own_line, "a `{kind.name}` has no `{f.name}`" + (if near is "" then " (there is {join(loop one in there: collect "`{one}`", ", ")})" else "; did you mean `{near}`?"))
+            continue
+        made = ui_uses(known, made, f.value, seen)
+        made = ui_add(made, own_line, ", {f.name}: {ui_value(known, from, kind, f, own_line, ui_rows(known, made, f.value))}")
+    if length(node.inside) + length(in_template) > 0:
+        made = ui_add(made, if at > 0 then at else line_of_last_field(node, own_from, line), ", inside: parts_together([")
+        loop i, one in in_template: made = ui_put(known, from, made, one, if at > 0 then at else line_of_last_field(node, own_from, line), if i is 0 then "" else ", ", seen)
+        loop i, one in node.inside: made = ui_put(known, from, made, one, at, if i is 0 and length(in_template) is 0 then "" else ", ", seen)
+        made = ui_add(made, if at > 0 then at else given.last, "])")
+    ui_add(made, if at > 0 then at else given.last, "){closes}")
+
+# Where the parts of a template go: after the last thing that is said of the one that is made of it.
+define line_of_last_field(node: UiNode, own_from: number, line: number) -> number: if length(node.fields) > own_from then max(line, node.fields[length(node.fields) - 1].line) else line
+
+# The value as it is handed to `part_told`.
+define ui_value(known: UiKnown, from: Source, kind: UiKind, f: UiField, line: number, value: text) -> text:
+    if value is "":
+        sys_wrong(from, line, "`{f.name} =` says nothing")
+        return "0"
+    if f.name is "sends" or f.name is "back":
+        name = sys_name_at(value, 0)
+        found = keep(known.events, (e: SysEvent) -> truth: e.name is name)
+        if length(found) is 0:
+            near = sys_nearest(name, loop e in known.events: collect e.name)
+            sys_wrong(from, line, "`{f.name}` says an event, as `{f.name} = Began` or `{f.name} = Bought\{what: 3\}`, and nothing says `event {name}`" + (if near is "" then "" else "; did you mean `{near}`?"))
+            return "[]"
+        if f.name is "sends" and kind.told is not "" and not has(found[0].told, kind.told):
+            tells = keep(sys_tellers, (one: text) -> truth: split(one, ":")[0] is kind.told)[0]
+            sys_wrong(from, line, "a `{kind.name}` tells `{kind.told}`, and `{name}` has no place for it; write `event {name}: {tells} = {if kind.told is "written" then "\"\"" else if kind.told is "on" then "false" else "0"}`")
+        return "[send({value}{if value is name then "\{\}" else ""})]"
+    if f.name is "at" or f.name is "align":
+        if has(sys_words(ui_edges), value): return "[Edge.{value}]"
+        # Which edge can hang on something, as `if narrow(view) then bottom else right`.
+        if contains(value, " ") or contains(value, "("): return "[{value}]"
+        sys_wrong(from, line, "`{f.name}` is one of {join(sys_words(ui_edges), ", ")}, and this says `{value}`")
+        return "[]"
+    if f.name is "tone": return if has(["quiet", "accent", "good", "bad", "warning"], value) then "[{value}_tint]" else "[{value}]"
+    if f.name is "colour": return "[{value}]"
+    if has(sys_words(ui_texts), f.name) and not starts_with(value, "\""): return "({value}) as text"
+    value
+
+# Each name in a value and in the braces of its texts, with where it stands: not what comes after a point, before a colon, or is called.
+define ui_names(value: text) -> list of Row_ui_name:
+    edit out: list of Row_ui_name = []
+    # In a text, and how many braces deep in each: a text can have a value with a text in it.
+    edit deep: list of number = [1]
+    edit i = 0
+    loop while i < bytes_count(value):
+        one = part(value, i, i + 1)
+        in_text = deep[length(deep) - 1] is 0
+        if in_text:
+            if one is "\\": i += 1
+            else if one is "\"": deep = part(deep, 0, length(deep) - 1)
+            else if one is "\{": deep = append(deep, 1)
+            i += 1
+            continue
+        if one is "\"": deep = append(deep, 0)
+        else if one is "\{": deep[length(deep) - 1] += 1
+        else if one is "}":
+            deep[length(deep) - 1] -= 1
+            if deep[length(deep) - 1] is 0 and length(deep) > 1: deep = part(deep, 0, length(deep) - 1)
+        name = sys_name_at(value, i)
+        if name is "":
+            i += 1
+            continue
+        upto = i + bytes_count(name)
+        next = part(value, upto, upto + 1)
+        if (i is 0 or part(value, i - 1, i) is not ".") and next is not ":": out = append(out, Row_ui_name{name: name, from: i, calls: next is "(", points: next is "."})
+        i = upto
+    out
+type Row_ui_name: name: text, from: number, calls: truth, points: truth
+
+# The singletons and the things that a value asks for become what the system asks for.
+define ui_uses(known: UiKnown, before: UiMade, value: text, names: list of text) -> UiMade:
+    edit made = before
+    loop one in ui_names(value):
+        if one.calls and one.name is "all":
+            asked = ui_asked(known, value, one.from)
+            if asked is not "" and not has(made.rows, asked): made.rows = append(made.rows, asked)
+            continue
+        if one.calls or has(names, one.name): continue
+        if one.name is "now" and not has(made.uses, "now"): made.uses = append(made.uses, "now")
+        loop single in known.singletons where lower(single) is one.name and not has(made.uses, single): made.uses = append(made.uses, single)
+    made
+
+# What stands in `all(coin, at)`, when it is components; there is a function `all` too.
+define ui_asked(known: UiKnown, value: text, from: number) -> text:
+    closes = sys_closes(value, from + 3)
+    if closes < 0: return ""
+    fields = sys_apart(part(value, from + 4, closes))
+    if length(fields) is 0 or any(fields, (f: text) -> truth: not has(known.components, f)): return ""
+    join(fields, ", ")
+
+define ui_rows(known: UiKnown, made: UiMade, value: text) -> text:
+    edit out = ""
+    edit from = 0
+    loop one in ui_names(value) where one.calls and one.name is "all":
+        asked = ui_asked(known, value, one.from)
+        if asked is "": continue
+        out = out + part(value, from, one.from) + "rows_in(ui_things_{find_index(made.rows, (r: text) -> truth: r is asked)})"
+        from = sys_closes(value, one.from + 3) + 1
+    out + part(value, from, bytes_count(value))
