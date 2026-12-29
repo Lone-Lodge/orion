@@ -452,8 +452,24 @@ Ett system körs för varje sak som har det som står inom parentesen, och ser b
 | `foes: all(at, life)` | alla som har dessa: `rows_in(foes)`, `near(foes, at, 12)` |
 | `edit world` | `send(edit world, Hurt{...})` `spawn(edit world, Entity{...})` `destroy(edit world, me)` `add_components(edit world, me, Entity{...})` |
 
-Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `after other`, `on server`, eller `-> list of Part` för
+Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `after other`, `on server`, eller `-> list of Copies` och liknande för
 det som bara visar något. Efter en komponents typ kan det stå `only owner` eller `only server`.
+
+Det som står på skärmen skrivs i egna filer, som `ui/score.ui` bredvid spelet. De är med för att de ligger där:
+
+```
+panel score:
+    at = top_left
+    words:
+        says = "Fällda: {score.fallen}"
+    button:
+        says = "Igen"
+        sends = Began           # händelsen `event Began`
+        hidden = score.fallen < 10
+```
+
+Där läses alla `singleton` med liten bokstav, `now`, `view` och `all(life, at)`. `each = item in bag.items` ger en för varje, och
+`template buys like button:` är en del att använda igen. Alla delar står i [`orbs/ui/README.md`](../orbs/ui/README.md).
 
 Programmet får typen `Game`, ett vanligt värde med allt i, och `new_game()`, `step(edit g)`, `spawn_now(edit g, Entity{...})`,
 `entity_now(g, id)` och `enable(edit g, "poison", false)`. Ett spel med `use engine` har inget `main` och behöver inget av det.

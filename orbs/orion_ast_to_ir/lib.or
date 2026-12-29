@@ -2962,6 +2962,10 @@ define find_variant_enum(scope: Scope, callee: text) -> text:
                         second_enum = en_name
     if found_enum is "" and second_enum is "":
         found_enum = variant_enum_where(scope, callee, true)
+    # A file of the project's own means one of the program's, when nobody nearer has it.
+    if found_enum is "" and is_own_file(here):
+        loop en_name in scope.en_names where not contains_dollar(en_name) and slot_get(otir_k1("enumorb", en_name)) is "":
+            if scope_lookup_enum_variant(scope, en_name, callee) >= 0: found_enum = en_name
     if second_enum is not "":
         compile_error("orion: ERROR at {otir_here()} - ambiguous bare enum variant `{callee}` (defined in both `{found_enum}` and `{second_enum}`) - rename one variant or qualify the use")
     found_enum
@@ -3228,8 +3232,8 @@ define consts_seen_by(orb: text, all: [table]) -> [table]:
         name = get(one, "name")
         if has(one, "seen") or get(one, "orb") is orb:
             out = append(out, one)
-        else if get(one, "orb") is "" or has(apart_owners("choice", name), orb) or has(apart_owners("fn", name), orb):
-            # What the program calls its own values is nothing to an orb.
+        else if get(one, "orb") is "" and not is_own_file(orb) or has(apart_owners("choice", name), orb) or has(apart_owners("fn", name), orb):
+            # What the program calls its own values is nothing to an orb, but its own files read them.
             continue
         else if not is_own_file(get(one, "orb")) and (own_files_have("const", name, orb) or own_files_have("choice", name, orb) or own_files_have("fn", name, orb)):
             continue
@@ -6401,10 +6405,18 @@ define refuse_other_signature(fn_value: IRFn, value_id: number, want: text, name
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{name}` is given a function whose numbers may have fractions where its type says otherwise; leave the type out")
 
 # Argument `index` as it was written; a parameter's default was not.
-define argument_at(node: table, index: number) -> table:
+define argument_at(node: table, index: number, callee: text = "") -> table:
     # `Crowd{all: ..}` with a default in it has none.
     written: [table] = if has(node, "args") then get_list(node, "args") else []
+    loop one in written where is_named_for(one, callee, index): return one
     if index < length(written) and has(written[index], "line") then written[index] else node
+
+define is_named_for(arg: table, callee: text, index: number) -> truth: get(arg, "kind") is "NamedArg" and slot_get_number("otir:param:{callee}:{get(arg, "name")}", -1) is index
+
+# What an argument is called in an error: by its name where it was written with one. What a `.ui` file says goes to `part_told`,
+# which its writer never sees.
+define argument_said(arg: table, index: number, spoken: text) -> text:
+    if get(arg, "kind") is not "NamedArg" then "argument {index + 1} to `{spoken}`" else if spoken is "part_told" then "`{get(arg, "name")}`" else "`{get(arg, "name")}` of `{spoken}`"
 
 # Call-arg pointer-subtype guard (direct calls only - a closure
 # callee has no registered param types). Same rule as the return and
@@ -6429,8 +6441,8 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
     # Without a type a parameter is a number, and the address of anything else is one.
     given_kind = concrete_ptr_kind(got)
     if want is "i64" and given_kind is not "" and slot_get("otir:psrc:" + callee_g + ":{index}", "") is "_" and not is_unreliable_ptr(fn_value, value_id):
-        at = argument_at(node, index)
-        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {index + 1} to `{spoken}` is a `{friendly_type(got)}`, and a parameter without a type is a `number`; write its type, `: {friendly_type(got)}`")
+        at = argument_at(node, index, callee_g)
+        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} is a `{friendly_type(got)}`, and a parameter without a type is a `number`; write its type, `: {friendly_type(got)}`")
     if want is "map" and value_id >= 0:
         refuse_operand(fn_value, value_id, 77, spoken, node)
     if value_id >= 0:
@@ -6440,16 +6452,16 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
     if is_real_ir(want) and is_number_ir(got):
         return as_real(fn_value, value_id, want)
     if is_real_ir(got) and want is "i64" and param_type_known(callee_g, index):
-        refuse_fraction("argument {index + 1} to `{spoken}`", node)
+        refuse_fraction(argument_said(argument_at(node, index, callee_g), index, spoken), node)
     if is_real_ir(got) and is_whole_ir(want):
         return ir_fn_push(fn_value, ir_fptosi(value_id))
     if wants_reals(fn_value, value_id, want):
         return list_as_real(fn_value, value_id, want, node)
     if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)):
-        arg_node = argument_at(node, index)
+        arg_node = argument_at(node, index, callee_g)
         line = if has(arg_node, "line") then get_int(arg_node, "line") else (if has(node, "line") then get_int(node, "line") else 0)
         col = if has(arg_node, "col") then get_int(arg_node, "col") else 0
-        compile_error("orion: ERROR at {otir_where(line, col)} - argument {index + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`{if index is 0 and type_kind(got) is "list" and has(words_for_lists, spoken) then "; for a list it is `{words_for_lists[spoken]}`" else ""}")
+        compile_error("orion: ERROR at {otir_where(line, col)} - {argument_said(arg_node, index, spoken)} is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`{if index is 0 and type_kind(got) is "list" and has(words_for_lists, spoken) then "; for a list it is `{words_for_lists[spoken]}`" else ""}")
     # NB an i64-arg -> ptr-param check was TRIED here and REVERTED:
     # erasure means a real list value can carry the type "i64" (a
     # list that lost its element type through a dynamic getter or

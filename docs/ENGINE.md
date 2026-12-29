@@ -16,7 +16,6 @@ file, and a whole part of a game: it is in it with a line of `use poison`, and g
 
 ```orion
 use engine
-use ui
 use world
 
 component life: f32
@@ -34,9 +33,9 @@ system poisoned(edit life, edit poison, me, now, edit world) every 0.5 seconds:
 system fell(_it: Fell, _life, me, edit score: Score, edit world):
     score.fallen += 1
     destroy(edit world, me)
-
-system show_score(score: Score) -> list of Part: [pinned(Edge.top, title("{score.fallen}"))]
 ```
+
+The world is in `scenes/start.scene`, and what is on the screen in `ui/score.ui`:
 
 ```
 thing wolf:
@@ -44,6 +43,12 @@ thing wolf:
     form = box((1, 1, 2))
     life = 10
     poison = 3
+```
+
+```
+title fallen:
+    at = top
+    says = score.fallen
 ```
 
 | | |
@@ -73,17 +78,36 @@ thing wolf:
 - **Not everything is done in every step**: `every 0.5 seconds` spreads the things over the steps, and `when life changes` waits for it.
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
-- **What is seen** is a system too. `-> list of Part` gives words and buttons, where a button sends an event with
-  `button("Again", send(Began{}))`, and `-> list of Copies`, or `-> list of Sprite` in the plane, things to draw.
-  `-> list of Lamp` gives lamps that are in no scene, and `-> list of Playing` what is heard all the while.
-- **What a slider or a field says** comes along in its event: `event Louder: value: f32 = 0` has it in `it.value` from
-  `slider(...)`, and in the same way `on`, `pick` and `written`.
+- **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
+  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while.
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
 - **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
 - **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
   What one can do is said once: `actions = [action("jump", ["space", "south"], "Jump")]`.
 - **To another scene**: `send(edit world, Enter{scene: "cave", with: [me], at: "door"})`. The one that is left waits as it was.
 - **A scene in a scene**: a thing with `scene = "cave"` has all of `scenes/cave.scene` under it.
+
+**What is on the screen** is in the files of `ui/`, that are in the game by lying there. Each part says what it shows and which event it
+sends, and is laid out and painted anew only when that has changed:
+
+```
+panel lost:
+    at = centre
+    hidden = score.fallen < 10
+    words:
+        says = "All are gone."
+    button:
+        says = "Again"
+        sends = Began
+    slider:
+        says = "Sound"
+        value = sound.loud
+        sends = Louder
+```
+
+It reads singletons by their names in small letters, `now`, `view` and `all(life, at)`. A system hears the event, and what a slider, a
+toggle, a choice or a field says is in it: `event Louder: value: f32 = 0`, and in the same way `on`, `pick` and `written`. All the parts,
+and what they can have, are in [`ui`](../orbs/ui/README.md).
 
 **What the game says itself** goes before what `start.or` says. All of it can be left out:
 
@@ -134,7 +158,7 @@ orbit new mygame windowless   # a program without a window, with a `main`
 cd mygame && orbit run  # or: orbit run --page
 ```
 
-Each is a scene and a file of code for each part of the game, from [`templates`](../templates).
+Each is a scene, what is on the screen, and a file of code for each part of the game, from [`templates`](../templates).
 
 ## The folder of a game
 
@@ -146,6 +170,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
 | `heroes.rules` | numbers and abilities as text, beside the code they belong to |
 | `scenes/` | places, as `.scene` |
+| `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `.glb` out of Blender: `model = "lantern"` in a scene looks like `models/lantern.glb` |
 | `sounds/` | `.wav`, when the game has its own |
 | `game.config` | the window, the sound and other settings the game begins with |
