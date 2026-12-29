@@ -41,6 +41,8 @@ In a page it happens when somebody presses the next time, for a browser allows i
 
 **How often there is a turn**: as often as the screen shows a picture, and
 
+- `window_displays()` are the screens on the desk, `window_display()` the one it stands on, and `window_to_display(1)` takes it to
+  the second. `window_resizes(1920, 1080)` gives it another size, in the screen's pixels. A page and a telephone have none of these.
 - `window_at_most(60)` no more than that, for what the player has chosen. 0 is as the screen again.
 - `window_eases_to(30)` about so many while little happens, as in a menu. Each picture is there for as long as the one before it.
 - Behind the window that is used it eases to 60 by itself. It is still smooth to look at, and the game that is played has the card.
