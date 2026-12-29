@@ -69,7 +69,7 @@ title fallen:
 | `it: Fell` | an event: the system runs when it is sent, and not in every step |
 | `foes: all(at, life)` | all that have these. `rows_in(foes)` goes through them, `near(foes, at, 12)` those within twelve metres |
 | `places: column(at)`, `who: World` | one component of all things and the world itself, to read: for an orb that steps all of them in one go |
-| `edit world` | `send`, `spawn`, `destroy` and `add_components` |
+| `edit world` | `send`, `spawn`, `destroy`, `add_components` and `remove_component(edit world, me, poison)` |
 
 - **A system changes its own thing and nothing else.** What is to happen to another is an event to it. So two systems are never
   in each other's way, and it is seen in the first line what each of them can change.
@@ -259,7 +259,16 @@ What comes of the game being one value:
 - **What is shown lies between two steps.** `now.part` is how big a part of the way this picture is. So a screen with 120 pictures a second shows 120
   different ones, though there are sixty steps.
 
+## How fast it goes
+
+- **A system goes on all cores by itself** when it changes only the components of its own thing. What it sends, spawns, adds, removes and
+  destroys is laid together in the order of the things, so the answer is the same on one core, on all of them and on the web. One that
+  changes a singleton goes from thing to thing, and so does one that says something to the rest of the program: `log`, a slot, a file.
+  So count with an event, or let a system of its own count, where there are thousands.
+- **What few have costs little**: places in the world where nobody has all that a system asks for are passed by 256 at a time.
+- **`all(..)` is gathered once** and given to every system that asks for the same components, until something in it has changed. Ask for no more than is read.
+- **Events of one kind are heard together**, and so are many that are spawned at once.
+
 ## Not there yet
 
-- Systems go one after another. Which of them could go at the same time can be seen from what
-  they read and change, and the compiler is to do that itself.
+- Two systems do not go at the same time as each other: each of them goes on all cores instead.

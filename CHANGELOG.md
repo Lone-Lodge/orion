@@ -259,6 +259,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`fs[i](x)`, `adder(1)(x)`** - what an item, a table or a call answers is called where it stands.
 - **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
+- **Systems on all cores** - a `system` that changes only its own thing goes on every core by itself, with the same answer as on one. Events of a
+  kind are heard together, `all(..)` is gathered once for all that ask for it, new things come a component at a time, and what few things have
+  is passed by. With 100,000 things: a heavy system 46 to 12 ms, 100,000 events 24 to 4, a hundred events that each look round 407 to 5, and
+  100,000 born 126 to 44. `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
+  A turn of a `loop parallel` may walk a stretch of its own, `loop i in turn * k until (turn + 1) * k`.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
 - **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
   time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
