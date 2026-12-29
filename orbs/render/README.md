@@ -66,6 +66,9 @@ define main():
   of ground for instance. What is left on things with `Render.marks` is then looked for only where some lies, which can
   cost as much as all the light on it. `are_marked(balls)` tells in which some lies, for who wants to make two lists of
   one: `vista` does so with its ground.
+- **`idle`** in `Copies` names the functions of a look of your own that have nothing to do now, as the one that paints ice
+  in summer: `idle: ["paint_ice"]`. A card makes room for all that a look may come to do, also for what it never
+  reaches. The look is made once more without them beside the game, and is whole again in the picture they are not named.
 - **`mixed(meshes, 44)`** makes one model of many, so that trees, stones and houses can lie in
   one list. The card goes through each list several times for every picture, so on a phone it
   is the number of lists that costs, not how much there is in them. `as_kind(mixed, n, copy)`
