@@ -39,6 +39,17 @@ A, C or X come as `command`, with `key` "all", "copy" or "cut".
 **The whole screen**: `window_fills_screen(true)` takes it, without a frame, and `false` goes back.
 In a page it happens when somebody presses the next time, for a browser allows it only then.
 
+**How often there is a turn**: as often as the screen shows a picture, and
+
+- `window_at_most(60)` no more than that, for what the player has chosen. 0 is as the screen again.
+- `window_eases_to(30)` about so many while little happens, as in a menu. Each picture is there for as long as the one before it.
+- Behind the window that is used it eases to 60 by itself. It is still smooth to look at, and the game that is played has the card.
+- Minimised, or wholly covered by another window, it goes down to 15 within half a second. Time, sound and play over a net go on.
+  `window_is_seen()` is false then, and what is only to be looked at need not be drawn: `no_picture()` in `gpu` leaves the window as it was.
+
+`window_rests()` is true in the last three, and then how long a picture takes says nothing of the card. A page has no turns at all
+while it is not seen. Measure with `ORION_AWAKE=1` where the window may lie behind others: then only `window_at_most` holds.
+
 **A top of its own**: a program can draw the window's top row in place of the system's.
 
 ```orion

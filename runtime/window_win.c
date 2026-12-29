@@ -427,7 +427,19 @@ static void window_where(window_place *p) {
 
 static void window_appear(const window_place *p) {
     /* Somebody types in another program: right behind the old one, which is about to leave. */
-    if (!p->typed_in && !p->filled && SetWindowPos(window, (HWND)(intptr_t)p->which, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW)) return;
+    HWND leaves = (HWND)(intptr_t)p->which;
+    UINT quietly = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    if (!p->typed_in && !p->filled && SetWindowPos(window, leaves, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | quietly)) return;
+    /* Windows has no way to maximise a window without going to it, so it is made one, as large as the old one. */
+    RECT r;
+    if (!p->typed_in && p->filled && IsZoomed(leaves) && GetWindowRect(leaves, &r)) {
+        WINDOWPLACEMENT back = {.length = sizeof back};
+        GetWindowPlacement(window, &back);
+        back.showCmd = SW_HIDE;
+        SetWindowPlacement(window, &back);
+        SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE) | WS_MAXIMIZE);
+        if (SetWindowPos(window, leaves, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | quietly)) return;
+    }
     if (p->filled) ShowWindow(window, SW_SHOWMAXIMIZED);
     else ShowWindow(window, p->typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);
     if (p->typed_in) SetForegroundWindow(window);
@@ -716,6 +728,63 @@ static void look_with_mouse(int front) {
     if (keep) return;
     ClipCursor(NULL);
     event_add(EV_MOUSE_MOVE, 0, width / 2, height / 2);
+}
+
+static RECT inside_of(HWND w) {
+    RECT r;
+    GetClientRect(w, &r);
+    MapWindowPoints(w, NULL, (POINT *)&r, 2);
+    return r;
+}
+
+/* Whether one window hides all of ours. Windows does not say so itself. Only the inside of the other counts, for its edges may
+ * be shadow, and none that one may see through. */
+static int is_covered(void) {
+    static HRESULT(WINAPI *ask)(HWND, DWORD, void *, DWORD);
+    static int asked;
+    if (!asked++) {
+        HMODULE dwm = LoadLibraryA("dwmapi.dll");
+        if (dwm) ask = (HRESULT(WINAPI *)(HWND, DWORD, void *, DWORD))(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+    }
+    RECT mine = inside_of(window);
+    int steps = 0;
+    for (HWND w = GetWindow(window, GW_HWNDPREV); w && steps < 500; w = GetWindow(w, GW_HWNDPREV), steps++) {
+        if (!IsWindowVisible(w) || IsIconic(w)) continue;
+        if (GetWindowLongPtrW(w, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT | 0x00200000 /* WS_EX_NOREDIRECTIONBITMAP */)) continue;
+        /* One on another desktop, or an app that sleeps, is only said to be there. */
+        DWORD cloaked = 0;
+        if (ask && ask(w, 14 /* DWMWA_CLOAKED */, &cloaked, sizeof cloaked) == S_OK && cloaked) continue;
+        RECT its = inside_of(w);
+        if (its.left <= mine.left && its.top <= mine.top && its.right >= mine.right && its.bottom >= mine.bottom) return 1;
+    }
+    return 0;
+}
+
+static int wnd_seen(void) {
+    static ULONGLONG looked;
+    static int covered;
+    if (!window) return SEEN_FRONT;
+    if (IsIconic(window)) return SEEN_NOT;
+    if (GetForegroundWindow() == window) { looked = 0; return SEEN_FRONT; }
+    ULONGLONG now = GetTickCount64();
+    if (now - looked > 250) looked = now, covered = is_covered();
+    return covered ? SEEN_NOT : SEEN_BESIDE;
+}
+
+/* That of the screen it stands on: a window may be moved, and a screen set to another. */
+static double wnd_hertz(void) {
+    static ULONGLONG looked;
+    static double hertz;
+    ULONGLONG now = GetTickCount64();
+    if (looked && now - looked < 1000) return hertz;
+    looked = now;
+    hertz = 0;
+    MONITORINFOEXW on;
+    DEVMODEW mode = {.dmSize = sizeof mode};
+    on.cbSize = sizeof on;
+    if (window && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&on) && EnumDisplaySettingsW(on.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+        hertz = mode.dmDisplayFrequency;
+    return hertz;
 }
 
 i64 wnd_pump(void) {

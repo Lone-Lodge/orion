@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside` and `soon`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -52,7 +52,7 @@ inspect 100 inspect: drawn
 editor 100 editor: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
-ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window aside soon refused"
+ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
@@ -89,7 +89,7 @@ judge() {
 live() { case "$1" in inspect|editor) echo --live ;; esac; }
 
 build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1")) > "$work/$1.log" 2>&1 || { cat "$work/$1.log"; return 1; }; }
-export -f live build
+export -f live build limit
 export ROOT work
 
 for name in $ALL; do
@@ -99,6 +99,9 @@ done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 # Vulkan checks every call when its layer is there.
 layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 [ -n "$layers" ] && export ORION_GPU_CHECK=1
+
+# What lies behind other windows is to be done with its test all the same.
+export ORION_AWAKE=1
 
 while read -r name most last; do
     asked "$name" || continue
@@ -139,6 +142,16 @@ else
     fi
 fi
 
+# A window goes as fast as it is told, and nearly not at all while another covers it. Without a desktop both open in the same corner.
+if [ "$(uname -s)" = Linux ] && [ -n "$x" ] && asked rest && ! grep -q SKIP "$work/card.txt"; then
+    env -u ORION_AWAKE bash -c 'limit 60 "$work/rest"' > "$work/rest.txt" 2>&1 &
+    rested=$!
+    for _ in $(seq 150); do grep -q "cover me" "$work/rest.txt" && break; sleep 0.1; done
+    limit 30 "$work/rest" cover > "$work/cover.txt" 2>&1
+    wait "$rested"
+    judge rest "$work/rest.txt" "rest: rested"
+fi
+
 if ! asked soon || grep -q SKIP "$work/card.txt" || { [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; }; then :
 else
     limit 60 "$work/soon" > "$work/soon.txt" 2>&1
@@ -152,7 +165,7 @@ else
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
-        case "$name" in window) last=seen: ;; aside) last="aside: brought" ;; soon) last="soon: came" ;; refused) last="refused: gone on" ;;
+        case "$name" in window) last=seen: ;; aside) last="aside: brought" ;; soon) last="soon: came" ;; refused) last="refused: gone on" ;; rest) last="rest: rested" ;;
             *) last="$(sed -n "s/^$name [0-9]* //p" <<< "$DRAWN")" ;;
         esac
         limit 600 node tests/screen/page.js "$work" "$name" "$last" > "$work/$name.page.txt" 2>&1
@@ -167,6 +180,7 @@ else
         ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || [ "$name" = models ] || judge "page, $name" "$work/$name.page.txt" "$last"
     done <<< "$DRAWN"
     ! asked aside || judge "page, aside" "$work/aside.page.txt" "aside: brought"
+    ! asked rest || judge "page, rest" "$work/rest.page.txt" "rest: rested"
     ! asked soon || judge "page, soon" "$work/soon.page.txt" "soon: came"
     if asked window; then
         judge "page, window" "$work/window.page.txt" "seen: .*, mouse_down mouse_left, mouse_up mouse_left, key_down a, text a, key_up a, wheel, key_down control, key_down v, paste Öl på ön, key_up v, key_up control, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, text å, key_down backspace, key_up backspace, finger_down 1, mouse_down mouse_left, finger_up 1, mouse_up mouse_left, key_down z, text z, key_up z"
