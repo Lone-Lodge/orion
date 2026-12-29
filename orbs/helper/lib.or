@@ -7,9 +7,13 @@
 
 use bridge
 use editor (Tool, ToolSide, Worked, new_desk, sign_button, tool)
+use icons (tool_sign)
 use inspect (all_chosen)
+use math
 use outside (LineNews, OpenLine, hang_up, in_page, line_to, news_from, no_line, tell_line)
+use toolbelt (ToolKind, ToolSign)
 use ui
+use window (Screen)
 
 # `waits` until somebody has taken the wish, and then it `works`.
 type HelperStage: rests, waits, works
@@ -149,7 +153,11 @@ type HelperWish: writes, sends, stops, puts_back
 # no example: needs a running game - proven by test_a_wish_is_carried_out
 public define helper_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
     made = tool("Ask AI", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<HelperWish>: helper_shown(asked_for(), bridge_text(w.live), join(all_chosen(w.desk.inside), " and "), room.x - 14), (w: Worked<game, parts>, did: Did<HelperWish>) -> Worked<game, parts>: helper_did(w, did))
-    Tool{..made, entered: some((w: Worked<game, parts>, _word: text) -> Worked<game, parts>: wished(w))}
+    # Beside the thing it is the same as in its place on the desk, which may be put away.
+    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: as_text(helper_beside(asked_for(), bridge_text(w.live), join(all_chosen(w.desk.inside), " and "), w.desk.aside_at, s))
+    Tool{..made, over: some(beside), did: (w: Worked<game, parts>, _room: Vec2, dids: list of Did<text>) -> Worked<game, parts>: helper_heard(w, dids),
+        about: (_w: Worked<game, parts>, within: text) -> list of ToolKind: if within is "" then [ToolKind{name: "Ask AI", sign: tool_sign("ask ai"), paint: vec3(0.72, 0.66, 0.86), tools: [ToolSign{name: "Ask AI", sign: tool_sign("ask ai")}]}] else [],
+        does: (w: Worked<game, parts>, _name: text) -> Worked<game, parts>: helper_comes(w), entered: some((w: Worked<game, parts>, _word: text) -> Worked<game, parts>: wished(w))}
 
 # Claude is asked for first when somebody has seen the tool.
 define asked_for() -> HelperNow:
@@ -159,6 +167,33 @@ define asked_for() -> HelperNow:
         if in_page(): now.line = line_to("claude:")
         slot_set("helper:now", now)
     now
+
+define as_text(all: list of Part<HelperWish>) -> list of Part<text>: loop p in all: collect heard_as(p, (one: HelperWish) -> text: "{one}")
+
+# The field comes where the ring was, ready to be written in, without what an older wish left there.
+define helper_comes given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
+    edit w = before
+    now = asked_for()
+    if now.stage is rests: slot_set("helper:now", HelperNow{..now, wish: "", says: "", why: "", did: [], after: ""})
+    w.desk.aside = "Ask AI"
+    w.desk.aside_field = "{writes}"
+    w
+
+define helper_heard given game, parts (before: Worked<game, parts>, dids: list of Did<text>) -> Worked<game, parts>:
+    edit w = before
+    loop d in dids: loop one in [writes, sends, stops, puts_back] where "{one}" is d.what:
+        w = helper_did(w, Did{what: one, name: d.name, value: d.value, on: d.on, pick: d.pick, written: d.written, carried: [], place: d.place})
+    w
+
+# How wide it is beside a thing, in the designer's pixels.
+beside_wide = 320
+
+# Under where the thing was pressed, and all of it in the picture.
+define helper_beside(now: HelperNow, scene: text, chosen: text, at: Vec2, s: Screen) -> list of Part<HelperWish>:
+    unit = max(0.25, s.scale)
+    half = (beside_wide / 2 + 8) * unit
+    inside = helper_shown(now, scene, chosen, beside_wide - 24)
+    [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y + 60 * unit, 60 * unit, max(60 * unit, s.height - 20 * unit)), Part{..panel(inside, wide: beside_wide), pad: 10, gap: 6})]
 
 define helper_did given game, parts (w: Worked<game, parts>, did: Did<HelperWish>) -> Worked<game, parts>:
     edit now = helper_now()
@@ -286,6 +321,20 @@ define test_it_is_told_where_it_is():
     said = told_all(now, "thing house:\n", "It is a yard.")
     require contains(said, "It is a yard.") and contains(said, "THE SCENE NOW\nthing house:") and contains(said, "`house`") and contains(said, "The person: a barn\nYou: There it is.")
     require length(told_all(now, repeat("a", 90000), "")) < most_scene + 4000
+
+define test_it_is_asked_beside_the_thing():
+    edit w = helper_test_begun()
+    require w.live.is_on
+    asks = helper_tool(w.live)
+    does: function(Worked<HelperTestGame, HelperTestHas>, text) -> Worked<HelperTestGame, HelperTestHas> = asks.does
+    slot_set("helper:now", HelperNow{..helper_now(), wish: "old", says: "done"})
+    w = does(w, "Ask AI")
+    require w.desk.aside is asks.name and w.desk.aside_field is "{writes}" and helper_now().wish is ""
+    w = helper_heard(w, [Did{what: "{writes}", name: "", value: 0, on: false, pick: 0, written: "a barn", carried: [], place: vec2(0, 0)}, Did{what: "{sends}", name: "", value: 0, on: false, pick: 0, written: "", carried: [], place: vec2(0, 0)}])
+    require helper_now().wish is "a barn" and helper_now().stage is waits
+    # At the edge it stands inside the picture.
+    s = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    require helper_beside(helper_now(), "", "barn", vec2(2, 2), s)[0].low > beside_wide / 2 and helper_beside(helper_now(), "", "barn", vec2(799, 599), s)[0].high < 600
 
 define test_what_is_shown_follows_the_wish():
     read = (now: HelperNow, scene: text) -> text: read_out(screen(helper_shown(now, scene, "barn", 300)))
