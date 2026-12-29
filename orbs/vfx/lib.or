@@ -776,20 +776,33 @@ define far_behind(across: Vec3, depths: Picture, air: Air) -> f32:
 define soft_end(deep: f32, across: Vec3, over: f32, depths: Picture, air: Air) -> f32:
     clamp((far_behind(across, depths, air) - deep) / over, 0, 1) * clamp((deep - 0.4) / 1.2, 0, 1)
 
-# One of the sixteen pictures of a cloud, turned and between it and the next as it ages.
-define puff_there(on: Vec2, angle: f32, which: f32, puffs: Picture) -> Vec4:
+# What a cloud shows of itself at a place in its square: how thick it is there, how much light gets to it from each of six sides, and how
+# much of its glow is seen between its lumps.
+type Puffed: thick: f32, right: f32, up: f32, front: f32, left: f32, down: f32, back: f32, glow: f32
+
+define mix_puff(a: Vec4, b: Vec4, c: Vec4, d: Vec4, part: f32) -> Puffed:
+    one = add4(scale4(a, 1 - part), scale4(b, part))
+    two = add4(scale4(c, 1 - part), scale4(d, part))
+    Puffed{thick: one.w, right: one.x, up: one.y, front: one.z, left: two.x, down: two.y, back: two.z, glow: two.w}
+
+# One of four clouds, turned, and between a moment of it and the next as it ages: `old` 0 is all lumps, 1 is torn.
+define puff_there(on: Vec2, angle: f32, cloud: number, old: f32, puffs: Picture, backs: Picture) -> Puffed:
     q = rot2(on, angle)
-    a = to_whole(floor(which)) % 16
-    b = (a + 1) % 16
-    u = clamp(q.x * 0.5 + 0.5, 0.01, 0.99)
-    w = clamp(q.y * 0.5 + 0.5, 0.01, 0.99)
-    one_there = colour_at(puffs, (a % 4 + u) / 4, (a // 4 + w) / 4)
-    next_there = colour_at(puffs, (b % 4 + u) / 4, (b // 4 + w) / 4)
-    part = which - floor(which)
-    c = add4(scale4(one_there, 1 - part), scale4(next_there, part))
-    # The way the surface faces is turned back.
-    facing = rot2(vec2(c.y * 2 - 1, c.z * 2 - 1), 0 - angle)
-    vec4(c.x, facing.x, facing.y, 1)
+    t = clamp(old, 0, 1) * 2.999
+    a = to_whole(floor(t))
+    b = min(a + 1, 3)
+    # A pixel of the sheet inside its own square.
+    u = clamp(q.x * 0.5 + 0.5, 0.004, 0.996)
+    w = clamp(0.5 - q.y * 0.5, 0.004, 0.996)
+    row = (cloud % 4 + w) / 4
+    mix_puff(colour_at(puffs, (a + u) / 4, row), colour_at(puffs, (b + u) / 4, row), colour_at(backs, (a + u) / 4, row), colour_at(backs, (b + u) / 4, row), t - a)
+
+# How much of a light from `way` (right, up, towards the eye) such a cloud shows.
+define lit_puff(c: Puffed, way: Vec3) -> f32:
+    x = way.x * way.x * (if way.x > 0 then c.right else c.left)
+    y = way.y * way.y * (if way.y > 0 then c.up else c.down)
+    z = way.z * way.z * (if way.z > 0 then c.front else c.back)
+    x + y + z
 
 define flame_at(on: Vec2, seed: f32, old: f32, flames: Picture) -> f32:
     which = seed * 16 + old * (7 + seed * 5)
@@ -820,23 +833,29 @@ define laid(covering: Vec3, covers: f32, shining: Vec3) -> Vec4:
     much = clamp(covers, 0.002, 1)
     vec4((covering.x * covers + shining.x) / much, (covering.y * covers + shining.y) / much, (covering.z * covers + shining.z) / much, much)
 
-define mote_paint(s: Sprite, looks: list of Worn, puffs: Picture, flames: Picture, depths: Picture, air: Air) -> Vec4:
+define mote_paint(s: Sprite, looks: list of Worn, puffs: Picture, backs: Picture, flames: Picture, depths: Picture, air: Air) -> Vec4:
     nothing = vec4(0, 0, 0, 0)
     w = looks[to_whole(floor(s.kind + 0.5))]
     old = s.mote.x
     seed = s.mote.z
     if w.shown is 0:
         angle = (seed - 0.5) * (5 + old * 1.5) + old * w.spin
-        c = puff_there(s.on, angle, seed * 16 + old * 3, puffs)
-        # It is eaten from its edges as it gets thinner.
-        thick = soft(0.02 + old * 0.25, 0.95 + old * 0.2, c.x) * s.mote.y
+        c = puff_there(s.on, angle, to_whole(floor(seed * 4)), old * 0.8 + seed * 0.2, puffs, backs)
+        # It is eaten from its thin places as it gets old.
+        thick = c.thick * soft(old * 0.42 - 0.2, old * 0.42 + 0.42, c.thick) * s.mote.y
         if thick < 0.004: return nothing
-        front = sqrt(max(1 - c.y * c.y - c.z * c.z, 0.05))
-        lit_side = clamp((c.y * s.toward.x + c.z * s.toward.y + front * s.toward.z) * 0.6 + 0.45, 0.08, 1)
-        body = times(times(s.paint, colour_then(w, old)), add(scale(s.sun, lit_side), scale(s.around, 0.75 + 0.25 * c.x)))
-        # What was fire a moment ago glows from within, longest where it is thickest.
-        hot = clamp(s.mote.w - (1 - c.x) * 0.75, 0, 1)
-        shine = mix(times(w.shines, scale(w.shines, 0.7)), w.shines, hot)
+        # The light turns with the picture. What is light in colour throws it on inside, so that its shadows are never black.
+        to_sun = rot2(vec2(s.toward.x, s.toward.y), angle)
+        paint = times(s.paint, colour_then(w, old))
+        bleeds = 0.06 + 0.2 * strength_of(paint)
+        keeps = 0.9 - 0.35 * strength_of(paint)
+        lit_side = lit_puff(c, vec3(to_sun.x, to_sun.y, s.toward.z))
+        overhead = rot2(vec2(0, 1), angle)
+        open = lit_puff(c, vec3(overhead.x, overhead.y, 0)) * 0.55 + (c.right + c.left + c.front) * 0.15
+        body = times(paint, add(scale(s.sun, (lit_side + (1 - lit_side) * bleeds * 0.4) * keeps), scale(s.around, (open + (1 - open) * bleeds) * keeps)))
+        # What was fire a moment ago glows from within, longest where it is thickest, and is seen between lumps of soot.
+        hot = clamp(s.mote.w * (0.35 + c.glow * 1.5) - (1 - c.thick) * 0.55, 0, 1.4)
+        shine = mix(times(w.shines, scale(w.shines, 0.7)), w.shines, min(hot, 1))
         light = add(body, scale(shine, hot * hot * 3.2 / air.bright))
         out = finished(light, s.place, air)
         left = thick * soft_end(s.deep, s.across, w.soft + s.size * 0.5, depths, air) * w.covers
@@ -877,35 +896,140 @@ define dress(i: number, edit items: list of Copy, motes: list of Mote, looks: li
     turned = Quat{x: axis.x * sin(half), y: axis.y * sin(half), z: axis.z * sin(half), w: cos(half)}
     items[i] = Copy{at: m.at, turned: turned, size: vec3(size, size, size), paint: times(colour_then(w, old), m.paint)}
 
-# The sixteen pictures: how thick, and which way it faces to the right and up. They are
-# drawn once.
+# --- The pictures of clouds ---
+
+# Four clouds, each in four moments from lumps to rags, are made once as blocks of cells. How much light gets to each cell from six sides is
+# worked out there, and then each is looked through into its square of two sheets: thus a mote that is a flat square takes light from any
+# side as the cloud would, with shadow in its folds.
+cloud_wide = 64
+
+# One cell of such a cloud: how thick it is, how hot, and how much light gets there from each side.
+type Lump: thick: f32, hot: f32, right: f32, left: f32, up: f32, down: f32, front: f32, back: f32
+
+type Baking: cloud: i32, moment: i32, spare: i32, other: i32
+
+# Rounded lumps, a little uneven, with sharp folds between them, 0 to 1: how near the nearest of points strewn one to a cube is.
+define lumpy(p: Vec3) -> f32:
+    home = vec3(floor(p.x), floor(p.y), floor(p.z))
+    edit nearest: f32 = 1
+    loop n in 0 until 27:
+        i = add(home, vec3(n % 3 - 1, n // 3 % 3 - 1, n // 9 - 1))
+        spot = add(i, vec3(0.1 + 0.8 * strewn(i.x, i.y, i.z), 0.1 + 0.8 * strewn(i.x + 57, i.y, i.z + 13), 0.1 + 0.8 * strewn(i.x, i.y + 91, i.z + 27)))
+        away = sub(spot, p)
+        nearest = min(nearest, dot(away, away))
+    1 - nearest
+
+define strewn(x: f32, y: f32, z: f32) -> f32:
+    a = part_of(x * 0.1031)
+    b = part_of(y * 0.1031)
+    c = part_of(z * 0.1031)
+    more = a * (c + 31.32) + b * (b + 31.32) + c * (a + 31.32)
+    part_of((a + b + more * 2) * (c + more))
+
+# How thick cloud number `cloud` is at `p`, -1 to 1 each way, when it is `old`, 0 to 1. No cloud is a ball: it is six of them, large and
+# small, that have run together, with lumps on them that are drawn out to rags as it gets old.
+define cloud_there(p: Vec3, cloud: number, old: f32) -> f32:
+    if magnitude(p) > 0.98: return 0
+    # Each moment is the one before, a little on, so that one goes over in the next.
+    home = add(p, vec3(cloud * 17.3 + 5, cloud * 9.1 + 3 - old * 0.25, cloud * 5.7 + 40))
+    slow = scale(home, 1.6)
+    sway = vec3(noise(slow) - 0.5, noise(add(slow, vec3(31, 0, 0))) - 0.5, noise(add(slow, vec3(0, 57, 0))) - 0.5)
+    q = add(home, scale(sway, 0.3 + old * 0.8))
+    edit inside: f32 = -1
+    loop k in 0 until 6:
+        a = cloud * 13 + k * 3 + 1
+        up = part_of(sin(a * 12.9898) * 437.585) * 2 - 1
+        angle = part_of(sin(a * 78.233) * 437.585) * 6.2832
+        out = sqrt(max(1 - up * up, 0))
+        size = 0.5 - k * 0.045
+        middle = scale(vec3(cos(angle) * out, up, sin(angle) * out), 0.6 - size * 0.75)
+        here = size - magnitude(sub(add(p, scale(sway, 0.35)), middle))
+        near = max(0.3 - abs(inside - here), 0)
+        inside = max(inside, here) + near * near / 1.2
+    lumps = lumpy(scale(q, 2.6)) * 0.6 + lumpy(scale(q, 5.6)) * 0.27 + lumpy(scale(q, 12)) * 0.13
+    grain = noise(scale(q, 3.3)) * 0.45 + noise(scale(q, 7.1)) * 0.3 + noise(scale(q, 15)) * 0.25
+    rags = abs(noise(scale(q, 2.7)) * 2 - 1) * 0.6 + abs(noise(scale(q, 6)) * 2 - 1) * 0.4
+    thick = inside + (lumps - 0.72) * (0.95 - 0.5 * old) + (grain - 0.5) * (0.2 + 0.5 * old) - rags * old * 0.45 + 0.04
+    clamp(thick * (9 - 6.5 * old), 0, 1) * clamp((0.98 - magnitude(p)) * 5, 0, 1)
+
+define cloud_place(i: number) -> Vec3:
+    x = i % cloud_wide
+    y = i // cloud_wide % cloud_wide
+    z = i // (cloud_wide * cloud_wide)
+    vec3((x + 0.5) / cloud_wide * 2 - 1, (y + 0.5) / cloud_wide * 2 - 1, (z + 0.5) / cloud_wide * 2 - 1)
+
+define fill_cloud(i: number, edit lumps: list of Lump, baking: Baking):
+    p = cloud_place(i)
+    thick = cloud_there(p, baking.cloud, baking.moment / 3)
+    # What burns is hottest in the middle, in strings.
+    hot = clamp(1.5 - magnitude(p) * 0.9 - lumpy(add(scale(p, 2.6), vec3(baking.cloud * 7 + 60, 9, 4))) * 1.1, 0, 1)
+    lumps[i] = Lump{thick: thick, hot: hot, right: 1, left: 1, up: 1, down: 1, front: 1, back: 1}
+
+# How much light is left that came to a cell along `x`, `y`, `z`.
+define reaches(i: number, x: number, y: number, z: number, lumps: list of Lump) -> f32:
+    a = i % cloud_wide
+    b = i // cloud_wide % cloud_wide
+    c = i // (cloud_wide * cloud_wide)
+    edit thick: f32 = 0
+    loop k in 1 until 11:
+        far = k * 2 - 1
+        u = a + x * far
+        v = b + y * far
+        w = c + z * far
+        if u >= 0 and v >= 0 and w >= 0 and u < cloud_wide and v < cloud_wide and w < cloud_wide: thick += lumps[(w * cloud_wide + v) * cloud_wide + u].thick
+    # Some of the light goes on forward, so that it gets deeper in than what is only shut out.
+    0.75 * exp(0 - thick * 0.62) + 0.25 * exp(0 - thick * 0.16)
+
+define light_cloud(i: number, edit lit: list of Lump, lumps: list of Lump):
+    l = lumps[i]
+    lit[i] = Lump{thick: l.thick, hot: l.hot, right: reaches(i, 1, 0, 0, lumps), left: reaches(i, -1, 0, 0, lumps), up: reaches(i, 0, 1, 0, lumps), down: reaches(i, 0, -1, 0, lumps), front: reaches(i, 0, 0, 1, lumps), back: reaches(i, 0, 0, -1, lumps)}
+
+type Tile: at: Vec4, on: Vec2
+
+# Its square of the sheet: the clouds are rows and the moments columns.
+define tile_corner(corner: number, _item: number, baking: Baking) -> Tile:
+    c = square_corner(corner)
+    x = (baking.moment + c.x * 0.5 + 0.5) / 4 * 2 - 1
+    y = 1 - (baking.cloud + 0.5 - c.y * 0.5) / 4 * 2
+    Tile{at: vec4(x, y, 0, 1), on: vec2(c.x, c.y)}
+
+define mix_lump(a: Lump, b: Lump, part: f32) -> Lump:
+    Lump{thick: blend(a.thick, b.thick, part), hot: blend(a.hot, b.hot, part), right: blend(a.right, b.right, part), left: blend(a.left, b.left, part), up: blend(a.up, b.up, part), down: blend(a.down, b.down, part), front: blend(a.front, b.front, part), back: blend(a.back, b.back, part)}
+
+# Through the cloud from the front, a layer at a time: what is seen is what is not hidden by what lies before it.
+define look_through(on: Vec2, lit: list of Lump) -> Lump:
+    x = clamp((on.x * 0.5 + 0.5) * cloud_wide - 0.5, 0, cloud_wide - 1.001)
+    y = clamp((on.y * 0.5 + 0.5) * cloud_wide - 0.5, 0, cloud_wide - 1.001)
+    i = to_whole(floor(y)) * cloud_wide + to_whole(floor(x))
+    a = x - floor(x)
+    b = y - floor(y)
+    edit left: f32 = 1
+    edit sum = Lump{thick: 0, hot: 0, right: 0, left: 0, up: 0, down: 0, front: 0, back: 0}
+    loop n in 0 until cloud_wide:
+        k = i + (cloud_wide - 1 - n) * cloud_wide * cloud_wide
+        l = mix_lump(mix_lump(lit[k], lit[k + 1], a), mix_lump(lit[k + cloud_wide], lit[k + cloud_wide + 1], a), b)
+        hides = 1 - exp(0 - l.thick * 0.2)
+        part = left * hides
+        sum = Lump{thick: 0, hot: sum.hot + l.hot * part, right: sum.right + l.right * part, left: sum.left + l.left * part, up: sum.up + l.up * part, down: sum.down + l.down * part, front: sum.front + l.front * part, back: sum.back + l.back * part}
+        left = left * (1 - hides)
+    seen = 1 - left
+    much = max(seen, 0.001)
+    Lump{thick: seen, hot: sum.hot / much, right: sum.right / much, left: sum.left / much, up: sum.up / much, down: sum.down / much, front: sum.front / much, back: sum.back / much}
+
+define puff_paint(t: Tile, lit: list of Lump) -> Vec4:
+    l = look_through(t.on, lit)
+    vec4(l.right, l.up, l.front, l.thick)
+
+define back_paint(t: Tile, lit: list of Lump) -> Vec4:
+    l = look_through(t.on, lit)
+    vec4(l.left, l.down, l.back, l.hot)
+
+# The sixteen pictures of a flame are drawn once.
 type Sheet: at: Vec4, on: Vec2
 
 define sheet_corner(corner: number, _item: number) -> Sheet:
     c = square_corner(corner)
     Sheet{at: vec4(c.x, c.y, 0, 1), on: vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5)}
-
-define lumps(p: Vec3) -> f32:
-    noise(p) * 0.52 + noise(scale(p, 2.1)) * 0.27 + noise(scale(p, 4.3)) * 0.14 + noise(scale(p, 8.9)) * 0.07
-
-# How high a cloud stands out of the paper at a place in picture `which`.
-define cloud_there(x: f32, y: f32, which: number) -> f32:
-    round_part = 1 - (x * x + y * y)
-    grain = lumps(vec3(x * 2.1 + which * 7.3, y * 2.1 + which * 3.1, which * 5.7 + 40))
-    clamp(round_part * 1.15 + (grain - 0.52) * 2.6 * (0.35 + 0.65 * clamp(1 - round_part, 0, 1)), 0, 1) * clamp(round_part * 5, 0, 1)
-
-define puff_paint(s: Sheet) -> Vec4:
-    column = to_whole(floor(s.on.x * 4))
-    row = to_whole(floor(s.on.y * 4))
-    x = (s.on.x * 4 - column) * 2 - 1
-    y = (s.on.y * 4 - row) * 2 - 1
-    which = row * 4 + column
-    here = cloud_there(x, y, which)
-    side = 0.05
-    dx = cloud_there(x - side, y, which) - cloud_there(x + side, y, which)
-    dy = cloud_there(x, y - side, which) - cloud_there(x, y + side, which)
-    n = norm(vec3(dx * 1.6 + x * 0.35, dy * 1.6 + y * 0.35, 0.45))
-    vec4(here, n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, 1)
 
 # Flames, sixteen moments of a tongue of fire that come round again.
 define flame_there(x: f32, y: f32, moment: f32) -> f32:
@@ -1216,13 +1340,13 @@ type Form: name: text, points: list of Vec3
 
 type Body: name: text, model: Model, material: Material
 
-type Works: flow: Work, pile_up: Work, even_press: Work, release: Work, move_on: Work, run_into: Work, set_out: Work, be_born: Work, note_far: Work, join_up: Work, dress: Work, take_over: Work, fill: Look, ground: Look, motes: Look
+type Works: flow: Work, pile_up: Work, even_press: Work, release: Work, move_on: Work, run_into: Work, set_out: Work, be_born: Work, note_far: Work, join_up: Work, dress: Work, take_over: Work, fill_cloud: Work, light_cloud: Work, fill: Look, ground: Look, motes: Look
 
 # All there is of it, kept from one picture to the next. `wind` is how the air goes when
 # nothing is done to it, in metres a second, and may be changed at any time. So may `turns`,
 # how often the pressure is evened out in each picture at most (more is truer and takes longer), and
 # `share`, how many are born of what the effects ask for, 0 to 1: fewer are drawn a little larger.
-public type Vfx: wind: Vec3, turns: number, share: f32, room: Room, recipes: list of Recipe, rows: list of Part, forms: list of Form, points: Given, bodies: list of Body, dressed: list of Given, lots: list of Lot, motes: list of Given, orders: list of Given, kinds: Given, looks: Given, changed: truth, going: list of Going, eye: Vec3, crowded: truth, flying: number, pools: list of Pool, pushes: list of Push, standing: list of Stands, heights: Given, fresh: truth, solids: Given, cells: list of Given, presses: list of Given, puffs: Given, flames: Given, sheets: list of Look, works: Works, quad: Model, seed: number, until: number, blast: f32, blown: Look, misty: truth
+public type Vfx: wind: Vec3, turns: number, share: f32, room: Room, recipes: list of Recipe, rows: list of Part, forms: list of Form, points: Given, bodies: list of Body, dressed: list of Given, lots: list of Lot, motes: list of Given, orders: list of Given, kinds: Given, looks: Given, changed: truth, going: list of Going, eye: Vec3, crowded: truth, flying: number, pools: list of Pool, pushes: list of Push, standing: list of Stands, heights: Given, fresh: truth, solids: Given, cells: list of Given, presses: list of Given, puffs: Given, backs: Given, flames: Given, sheets: list of Look, works: Works, quad: Model, seed: number, until: number, blast: f32, blown: Look, misty: truth
 
 no_mote = Mote{at: Vec3{x: 0, y: 0, z: 0}, age: 0, go: Vec3{x: 0, y: 0, z: 0}, life: 0, paint: Vec3{x: 0, y: 0, z: 0}, size: 0, home: Vec3{x: 0, y: 0, z: 0}, event: 0, heat: 0, weight: 0, seed: 0, kind: 0}
 no_birth = Birth{at: Vec3{x: 0, y: 0, z: 0}, wide: 0, go: Vec3{x: 0, y: 0, z: 0}, spread: 0, paint: Vec3{x: 1, y: 1, z: 1}, size: 0.1, life: 1, heat: 0, weight: 0, kind: 0, count: 0, first: 0, pool: 1, seed: 0}
@@ -1254,11 +1378,11 @@ public define new_vfx(cell: f32 = 0.5, across = 64, high = 32, plain = false) ->
         lots: [], motes: [keep_data(many(first_places, no_mote)), keep_data(many(first_places, no_mote))], orders: new_orders(first_places), kinds: keep_data(no_kinds), looks: keep_data(no_looks), changed: false, going: [], eye: vec3(0, 0, 0), crowded: false, flying: 0,
         pools: [], pushes: [], standing: [], heights: keep_data(flat), fresh: true,
         solids: picture(across * 8, (high + 7) // 8 * across, []), cells: [keep_data(still_air), keep_data(still_air)], presses: [keep_data(calm), keep_data(calm)],
-        puffs: picture(1024, 1024, []), flames: picture(512, 512, []),
-        sheets: [look(shader_of(sheet_corner), shader_of(puff_paint), onto: Onto.usual), look(shader_of(sheet_corner), shader_of(flame_sheet), onto: Onto.usual)],
+        puffs: picture(1024, 1024, []), backs: picture(1024, 1024, []), flames: picture(512, 512, []),
+        sheets: [look(shader_of(tile_corner), shader_of(puff_paint), onto: Onto.usual, plain: true), look(shader_of(tile_corner), shader_of(back_paint), onto: Onto.usual, plain: true), look(shader_of(sheet_corner), shader_of(flame_sheet), onto: Onto.usual)],
         works: Works{flow: work(shader_of(flow)), pile_up: work(shader_of(pile_up)), even_press: work(shader_of(even_press)), release: work(shader_of(release)),
             move_on: work(shader_of(move_on)), run_into: work(shader_of(run_into)), set_out: work(shader_of(set_out)), be_born: work(shader_of(be_born)),
-            note_far: work(shader_of(note_far)), join_up: work(shader_of(join_up)), dress: work(shader_of(dress)), take_over: work(shader_of(take_over)),
+            note_far: work(shader_of(note_far)), join_up: work(shader_of(join_up)), dress: work(shader_of(dress)), take_over: work(shader_of(take_over)), fill_cloud: work(shader_of(fill_cloud)), light_cloud: work(shader_of(light_cloud)),
             fill: look(shader_of(fill_corner), shader_of(fill_paint), onto: Onto.usual), ground: look(shader_of(ground_corner), shader_of(ground_paint), onto: Onto.usual), motes: look(shader_of(mote_corner), shader_of(mote_paint), onto: Onto.bright)},
         quad: Model{corners: keep_data(nothing), faces: keep_data(no_faces), count: 6, reach: 0, cut: none}, seed: 1, until: 0, blast: 0,
         blown: own_mist(shader_of(blown_mist)), misty: false}
@@ -1286,19 +1410,36 @@ define draw_sheet(sheet: Given, l: Look):
     draw(l, 6, 1, [])
     draw_on_screen()
 
+define bake_clouds(fx: Vfx):
+    nothing = [Lump{thick: 0, hot: 0, right: 0, left: 0, up: 0, down: 0, front: 0, back: 0}]
+    count = cloud_wide * cloud_wide * cloud_wide
+    lumps = keep_room(nothing, count)
+    lit = keep_room(nothing, count)
+    loop n in 0 until 16:
+        baking = one(Baking{cloud: (n // 4) as i32, moment: (n % 4) as i32, spare: 0, other: 0})
+        compute(fx.works.fill_cloud, [lumps, baking])
+        compute(fx.works.light_cloud, [lit, lumps])
+        loop i, sheet in [fx.puffs, fx.backs]:
+            draw_on(sheet)
+            if n is 0: background(vec4(0, 0, 0, 0))
+            draw(fx.sheets[i], 6, 1, [baking, lit])
+            draw_on_screen()
+    forget(lumps)
+    forget(lit)
+
 # Whether the card has made all it works with. In a game that goes on nothing burns until then, and nobody waits.
 define can_stir(edit fx: Vfx) -> truth:
     if length(fx.sheets) is 0: return true
     if goes_on_without():
         w = fx.works
         edit all = true
-        loop one in [w.flow, w.pile_up, w.even_press, w.release, w.move_on, w.run_into, w.set_out, w.be_born, w.note_far, w.join_up, w.dress, w.take_over]:
+        loop one in [w.flow, w.pile_up, w.even_press, w.release, w.move_on, w.run_into, w.set_out, w.be_born, w.note_far, w.join_up, w.dress, w.take_over, w.fill_cloud, w.light_cloud]:
             if not is_work_made(one): all = false
         loop l in [w.fill, w.ground] + fx.sheets:
             if not is_made(l): all = false
         if not all: return false
-    draw_sheet(fx.puffs, fx.sheets[0])
-    draw_sheet(fx.flames, fx.sheets[1])
+    bake_clouds(fx)
+    draw_sheet(fx.flames, fx.sheets[2])
     fx.sheets = []
     true
 
@@ -2109,7 +2250,7 @@ define seen_now(edit fx: Vfx, eye: Eye) -> list of Copies:
     fx.flying = count_in(covering) + count_in(shining)
     out = models_now(edit fx, worn)
     seer = one(Seer{from: eye.from, far: 0, ahead: norm(sub(eye.at, eye.from)), spare: 0})
-    edit more = {"motes": fx.motes[0], "looks": fx.looks, "cells": fx.cells[0], "room": room, "puffs": fx.puffs, "flames": fx.flames}
+    edit more = {"motes": fx.motes[0], "looks": fx.looks, "cells": fx.cells[0], "room": room, "puffs": fx.puffs, "backs": fx.backs, "flames": fx.flames}
     loop which, runs in [covering, shining]:
         if length(runs) > 0:
             line_up(edit fx, runs, seer, which, which is 0)
@@ -2117,7 +2258,7 @@ define seen_now(edit fx: Vfx, eye: Eye) -> list of Copies:
             out = append(out, Copies{..copies(fx.quad, Given{..fx.orders[which], count: count_in(runs)}, matte), look: some(fx.works.motes), more: more, shade: false, until: 1000})
     loop p in fx.pools:
         if p.until > fx.room.time:
-            own = {"motes": p.motes, "cells": fx.cells[0], "room": room, "puffs": fx.puffs, "flames": fx.flames}
+            own = {"motes": p.motes, "cells": fx.cells[0], "room": room, "puffs": fx.puffs, "backs": fx.backs, "flames": fx.flames}
             out = append(out, Copies{..copies(fx.quad, p.motes, matte), look: some(p.effect.look), more: own, shade: false, until: 1000})
     out
 
