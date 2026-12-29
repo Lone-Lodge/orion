@@ -7,6 +7,7 @@
 #   Given  data  one  keep_data  keep_room  picture  light_picture  depth_picture  smooth_edges  copy_part  replace_data  write_data
 #   new_layers  takes_pixels  row_bytes  level_count  fill_layer
 #   read_data  read_pixels  times_written  forget  kept_now
+#   upscalers  Seen  upscaled_picture  upscale  use_frame_gen  tell_motion  scene_is_drawn  use_reflex  makers  usual_upscaler
 #   Noted  note_from  all_noted  is_shader  lay
 #
 #   define place(corner: number, item: number, dots: list of Dot) -> Spot: ...
@@ -42,6 +43,13 @@ external define gpu_buffer_get(id: int, items: list)
 external define gpu_picture(width: int, height: int, pixels: list of u32) -> int
 external define gpu_light_picture(width: int, height: int) -> int
 external define gpu_depth_picture(width: int, height: int) -> int
+external define gpu_upscaled_picture(width: int, height: int) -> int
+external define gpu_upscalers() -> int
+external define gpu_upscale(maker: int, colour: int, motion: int, depth: int, clear: int, to: int, said: list of f32) -> int
+external define gpu_moves(motion: int, depth: int, said: list of f32) -> int
+external define gpu_scene_done()
+external define gpu_between(on: int) -> int
+external define gpu_prompt(how: int) -> int
 external define gpu_smooth(id: int)
 external define gpu_takes(format: int) -> int
 external define gpu_peak() -> int
@@ -267,6 +275,12 @@ define speed_of(told: text, places: table of text) -> Speed:
         else if line is not "": seen = append(seen, line as number)
     if length(seen) < 10: return Speed{rate: 0, program: 0, worst: 0, draws: 0, runs: 0, width: 0, height: 0, card: 0, orders: 0, handing: 0, parts: parts, looks: looks}
     Speed{rate: seen[0], program: seen[1], worst: seen[2], draws: seen[3], runs: seen[4], width: seen[5], height: seen[6], card: seen[7], orders: seen[8], handing: seen[9], parts: sort_by(parts, (a: PassTime, b: PassTime) -> truth: a.took > b.took), looks: sort_by(looks, (a: LookTime, b: LookTime) -> truth: a.took > b.took)}
+
+define test_dlss_is_taken_by_itself_where_it_is_cheap():
+    require usual_of(0) is "" and usual_of(1 + 2 + 16) is "dlss" and usual_of(1 + 2 + 64) is "" and usual_of(2) is ""
+
+define test_the_makers_are_named():
+    require named(0) is [] and named(15) is [] and length(named(16 + 1)) is 1 and starts_with(named(16)[0], "NVIDIA RTX") and length(named(48)) is 2
 
 define test_what_the_card_told_is_read():
     s = speed_of("60.0\n4.50\n9.00\n12\n3\n540\n994\n7.25\n2.50\n0.50\npart 1.00 mark seen\npart 5.00 paint land 64x64\nlook 1.00 2.00 0 mark_seen\nlook 4.50 3.00 1200 paint land 64x64\n", {"paint land": "orbs/render/lib.or:7"})
@@ -550,6 +564,93 @@ public define smooth_edges(g: Given) -> Given:
     if g.shape is "depth picture": _ = stop_with("a `depth_picture` has no colours to smooth")
     gpu_smooth(g.id)
     g
+
+# --- What the makers of cards give away ---
+#
+# On Windows their own libraries make a sharp picture out of few pixels, and pictures between those that are drawn. They
+# lie beside the game (`orbit package` puts them there), or in the folder that ORION_UPSCALERS names. Without them, and
+# everywhere else, `upscalers` is empty and the rest does nothing.
+
+# Which there are for this card: "dlss", NVIDIA's, and "fsr", AMD's, which goes on every card. "frame gen" is `use_frame_gen`
+# and "reflex" is `use_reflex`.
+# no example: needs a graphics card - proven by tests/screen/upscale.or
+public define upscalers() -> list of text:
+    there = gpu_upscalers()
+    names = ["dlss", "fsr", "frame gen", "reflex"]
+    loop i in 0 until 4 if there // [1, 2, 4, 8][i] % 2 is 1: collect names[i]
+
+# Which of them to take when nobody has chosen: "dlss" where the card is made for it, and "" for the engine's own way everywhere else. Before
+# RTX 40 DLSS takes several times as long as that one, so there it is a choice.
+# no example: needs a graphics card - proven by test_dlss_is_taken_by_itself_where_it_is_cheap
+public define usual_upscaler() -> text: usual_of(gpu_upscalers())
+
+define usual_of(there: number) -> text: if there % 2 is 1 and there // 64 % 2 is 0 then "dlss" else ""
+
+# Whose libraries lie beside the program, as they want to be named where a game is loaded and in its menu: "NVIDIA RTX™" and
+# "AMD FSR™". NVIDIA's licence asks for theirs. `loading` and `overture` show them, so a game with another loading screen or menu
+# has to do it itself.
+# no example: needs a graphics card - proven by test_the_makers_are_named
+public define makers() -> list of text: named(gpu_upscalers())
+
+define named(there: number) -> list of text:
+    (if there // 16 % 2 is 1 then ["NVIDIA RTX™"] else []) + (if there // 32 % 2 is 1 then ["AMD FSR™"] else [])
+
+# How a picture was seen: how many pixels all of it is moved to the right and down, how near and how high the eye sees,
+# how many seconds since the one before, whether it has nothing to do with that one, how much wider than high it is, how much
+# sharper it is to be from 0 to 1, and where the eye stands and looks.
+public type Seen: shift: Vec2, near: f32, fov: f32, step: f32, anew: truth, aspect: f32, sharp: f32, eye: Vec3, right: Vec3, up: Vec3, ahead: Vec3
+
+define said_of(s: Seen) -> list of f32:
+    [s.shift.x, s.shift.y, s.near, s.fov, max(s.step * 1000, 1), if s.anew then 1 else 0, s.aspect, s.sharp, s.eye.x, s.eye.y, s.eye.z, s.right.x, s.right.y, s.right.z, s.up.x, s.up.y, s.up.z, s.ahead.x, s.ahead.y, s.ahead.z]
+
+# A `light_picture` for `upscale` to write on, as large as what is seen.
+# no example: needs a graphics card - proven by tests/screen/upscale.or
+public define upscaled_picture(width: number, height: number) -> Given:
+    require width > 0 and height > 0
+    not_aside("makes a picture to draw on")
+    id = gpu_upscaled_picture(width, height)
+    if id is 0: _ = stop_with(gpu_says())
+    Given{id: id, shape: "picture", bytes: 8, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
+
+# Makes `to` of `colour`, which has fewer pixels and is moved a part of one each time, `by` one of `upscalers`. `motion` is how far
+# away each pixel was in the picture before, in parts of the picture to the right and down, and `depth` is `near` divided by how far ahead it
+# is; both are light pictures as large as `colour`. `clear` is how much is seen through, from 0 to 1, or none. Once in a picture.
+# False when it could not be, and then `to` is as it was.
+# no example: needs a graphics card - proven by tests/screen/upscale.or
+public define upscale(by: text, colour: Given, motion: Given, depth: Given, clear: maybe Given, to: Given, seen: Seen) -> truth:
+    maker = if by is "dlss" then 1 else if by is "fsr" then 2 else 0
+    if maker is 0: return false
+    through = choose clear:
+        some(g) then g.id
+        none then 0
+    gpu_upscale(maker, colour.id, motion.id, depth.id, through, to.id, said_of(seen)) > 0
+
+# Whether pictures between those that are drawn are shown too, twice as many in all. They cost the hand a little: what is
+# pressed is seen later than without. It wants 60 drawn a second. The window's pictures are made anew when it changes.
+# no example: needs a graphics card - proven by tests/screen/upscale.or
+public define use_frame_gen(on: truth):
+    gpu_between(if on then 1 else 0)
+
+# How everything moved, for the picture in between: the same `motion` and `depth` as for `upscale`. Only for what fills the screen. Whether
+# there will be one.
+# no example: needs a graphics card - proven by tests/screen/upscale.or
+public define tell_motion(motion: Given, depth: Given, seen: Seen) -> truth:
+    if slot_has("gpu:room"):
+        r: ScreenRoom = slot_get("gpu:room")
+        if r.width > 0: return false
+    gpu_moves(motion.id, depth.id, said_of(seen)) > 0
+
+# The world is on the screen now, and what is drawn after it lies still over it: menus are not bent in what is shown in between.
+# no example: needs a graphics card - proven by tests/screen/upscale.or
+public define scene_is_drawn():
+    gpu_scene_done()
+
+# NVIDIA's Reflex: the program waits for the card before it asks what is pressed, and not after. "off", "on", or "boost", where the
+# card is kept at its fastest too.
+# no example: needs a graphics card - proven by tests/screen/upscale.or
+public define use_reflex(how: text):
+    require how is "off" or how is "on" or how is "boost"
+    _ = gpu_prompt(if how is "off" then 0 else if how is "on" then 1 else 2)
 
 # How the pixels of `new_layers` may lie. The first two are whole pixels, 0xAABBGGRR, which every
 # card takes; the rest are squares of four by four packed in 16 bytes, a quarter as much, and a
