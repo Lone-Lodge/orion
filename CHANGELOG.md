@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
+  as many words, with small functions laid in where they are called, which Chrome on Windows makes ready four times as fast. The same pixels are made ready
+  once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
 - **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
