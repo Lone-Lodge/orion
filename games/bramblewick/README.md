@@ -13,6 +13,9 @@ those are pulled by hand.
 ../../dist/orbit.exe run bramblewick.or
 ```
 
+What is heard of the land comes by itself (`heard.or`): water laps in a lake and runs in a river, birds sing in the woods by day and crickets play there on summer evenings,
+and it rings among the houses. How it is mixed stands in `sound.scene`. Mixer and Sound places in the editor change it and add to it, and that is kept with the castle.
+
 Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`.
 `bramblewick count` says how long a pull takes.
 
