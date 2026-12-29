@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   **Create and choose orbs**.
 - **Orbs from the terminal** - `orbit orbs door key` finds one by what it is, `orbit add story` writes `use story` in the program and `orbit remove story`
   takes it out. `orbit add https://github.com/x/weblib@v1.2` takes somebody else's, held at its commit.
+- **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
+  slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
   locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
@@ -28,6 +30,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   and banners stand where a hand puts them. The castle that is there from the beginning is built the same way: each of its windows can be
   taken away or changed, its stone, roofs and doors have other colours, and a road that goes through its wall opens it. `bare` in `rules` does it for any kit.
   Its yard is level and has room, no rock lies in a gate or on a road, and one walks all the way from the water.
+  Ivy climbs on it from the beginning, and the right button on a thing shows all that it can be pulled in.
 - **What comes is seen before the press** - in Bramblewick every tool shows what it makes: a tower, a hall, a wall or a stair as beams, moss and flowers
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
@@ -961,6 +964,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **Games load fewer orbs** - a function a program has from C is its own name, and no longer brings an orb that has one like it. Every game had
   `folk`, `face`, `hair`, `cloth` and `voice` with it, 9 MB of source, for the word `live_on`.
+- **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
@@ -1246,6 +1250,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - An answer in a `.talk` that says nothing stopped the game that read it. It is told with its place, as other faults are.
 - A film with a scene that goes back to itself, with nothing to choose in it, hung the program.
 - A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
+- **Equal lists are equal wherever they lie** - `m is ok([3])`, `found() is some([3])` and `[[1.0]] is [[1]]` said no when one side held whole numbers and
+  the other fractions, though `[1.0] is [1]` said yes.
+- **An `else` goes with the `if` it stands under** - after a `choose` whose last arm held an `if` on one line, `else:` was taken by that `if`, and the program
+  did the wrong thing without a word. Straight below an arm, `else` is what `choose` does with the rest.
+- **Tuples and functions that are handed over** - `list of (f32, f32)` can be read without a crash. `(x): (x + 0.5, 2)` may be handed to what wants a
+  tuple back, `(1.5, [])` may lie in a list of `(number, list of text)`, and `xs + [[2.5, 3]]` tells that `xs` holds fractions, as `append` does.
+- **What stood beside no longer decides** - a choice that two types have is the one wanted there, and where nothing tells, the error says what to write.
+  In a large program the answer of a function kept in a parameter or a field was taken for a number, and `seed: none` made other whole numbers fractions.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide
