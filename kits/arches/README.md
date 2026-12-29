@@ -37,6 +37,9 @@ All that a runner of [`tiles`](../../orbs/tiles) `can` has its move here, with d
 **In the editor**, F1: Space, *Parts* has every part to put out, and the ring on one has *Large*, *Mirror* and *Far behind*. All of it is seen in
 the game while it is pointed at.
 
+**The figure is posed in the game**: *Pose* in the ring round it. Pull a hand and the arm follows, and there is a key in the move. `moves` and `mixes` on
+its thing in the scene hold what was done, see [`poser`](../../orbs/poser/README.md).
+
 ## By hand
 
 | | |
