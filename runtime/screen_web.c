@@ -49,6 +49,7 @@ int PAGE(card_room)(int bytes);
 int PAGE(card_share)(int whole, int from, int bytes);
 void PAGE(card_buffer_set)(int id, const void *items, int bytes);
 void PAGE(card_buffer_part)(int id, int at, const void *items, int bytes);
+void PAGE(card_crate)(int id, double number, int from, int bytes);
 void PAGE(card_ready)(void);
 void PAGE(card_read)(int id, void *items, int bytes);
 int PAGE(card_picture)(int width, int height, const void *pixels);
@@ -218,6 +219,13 @@ i64 gpu_room(i64 bytes) { gone_forget(); return made(page_card_room((int)bytes))
 i64 gpu_share(i64 whole, i64 from, i64 bytes) { gone_forget(); return made(page_card_share(row_of(whole), (int)from, (int)bytes)); }
 i64 gpu_buffer_set(i64 id, const void *list) { page_card_buffer_set(row_of(id), list_items(list), items_bytes(list)); return 0; }
 i64 gpu_buffer_part(i64 id, i64 at, const void *list) { page_card_buffer_part(row_of(id), (int)at, list_items(list), items_bytes(list)); return 0; }
+/* A piece of a crate, from where it lies: in the program's memory or in the page's. */
+i64 gpu_crate_part(i64 number, i64 from, i64 bytes) {
+    const char *at = aside_crate_at(number);
+    if (at) page_card_buffer_part(row_of(number), (int)from, at + from, (int)bytes);
+    else page_card_crate(row_of(number), (double)number, (int)from, (int)bytes);
+    return 0;
+}
 i64 gpu_buffer_get(i64 id, void *list) { page_card_read(row_of(id), (void *)list_items(list), items_bytes(list)); return 0; }
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { gone_forget(); return made(page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0)); }
 i64 gpu_light_picture(i64 w, i64 h) { gone_forget(); return made(page_card_light_picture((int)w, (int)h)); }
