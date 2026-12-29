@@ -9,6 +9,7 @@ Space opens the tools in a ring round the hand. A press on a thing opens a ring 
 
 **What happens with a thing is chosen in its own ring**: a gatehouse, a house or a chest opens with a key, freely, or when somebody has been helped, anything gives something, and a tower is a
 place to reach. "Words" writes what one reads there. Beside the thing stands what holds for it, and what cannot be meant, as a key that nobody gives. On foot, E uses what one stands beside.
+A **Person** is put out with a press, and a way that is drawn is the round they go. They can want something, thank for it and say something, in the ring and under "Words".
 It is the orb [`story`](../../orbs/story), and `telling.or` is what the castle adds to it.
 
 F1 opens the engine's editor in it. Every tower, wall, house and piece of land is a thing there (`edited.or` goes both ways), to be moved, sized,
@@ -20,7 +21,8 @@ those are pulled by hand.
 ```
 
 Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`, `still walk`,
-`still rules` (a locked gate and its key).
+`still rules` (a locked gate and its key),
+`still folk` (somebody with an errand).
 `bramblewick count` says how long a pull takes.
 
 The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by
