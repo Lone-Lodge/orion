@@ -1,0 +1,245 @@
+# cutout - figures in the plane, cut out in pieces that turn at their joints.
+#
+#   Cutout   cutout_from  add_cutout  orion_figure
+#   CutoutPose  pose_in  mixed_poses  sole_under
+#   Acting   new_acting  act_on
+#   cutout_sprites
+#
+# A figure is a text that says its bones and its moves, and a drawing for each piece. It goes from one move to another
+# without a jump, at any number of pictures a second. See README.md.
+
+use flat
+use log
+use math
+use svg
+
+# --- A figure as its file says it ---
+
+public type CutoutBone: name: text, on: text, art: text, at: Vec2, shade: f32
+public type CutoutSole: bone: text, at: Vec2
+public type CutoutKeys: lasts: f32, again: truth, planted: truth, keys: list of table of f32
+public type CutoutFile: high: f32, hip: f32, sharp: f32, bones: list of CutoutBone, soles: list of CutoutSole, moves: table of CutoutKeys
+
+# How a figure stands: how high its root is lifted, and how each bone is turned, in degrees and in the order they are drawn.
+public type CutoutPose: up: f32, turns: list of f32
+
+type CutoutMove: lasts: f32, again: truth, planted: truth, keys: list of CutoutPose
+
+# A piece on the sheet: where its middle is from its joint, and how large it is.
+type CutoutPiece: look: number, middle: Vec2, size: Vec2
+
+type CutoutSpot: bone: number, at: Vec2
+
+# A figure to show. `order` has each bone after the one it hangs on, and `on` which that is, -1 for the root.
+public type Cutout: high: f32, hip: f32, bones: list of CutoutBone, on: list of number, order: list of number, soles: list of CutoutSpot, moves: table of CutoutMove, art: table of Svg, pieces: list of CutoutPiece
+
+# `art` has the text of a .svg file for each `art` that a bone names.
+public define cutout_from(file: CutoutFile, art: table of text) -> result Cutout:
+    # no example: needs a file and its drawings - proven by test_the_orion_figure_is_whole
+    names = loop b in file.bones: collect b.name
+    edit on: list of number = []
+    loop b in file.bones:
+        if b.on is not "" and not has(names, b.on): return error("`{b.name}` hangs on `{b.on}`, and there is no such bone")
+        on = append(on, if b.on is "" then -1 else place_of(names, b.on))
+    edit order: list of number = []
+    loop _turn in names:
+        loop i in 0 until length(names):
+            if not has(order, i) and (on[i] < 0 or has(order, on[i])): order = append(order, i)
+    if length(order) < length(names): return error("some of the bones hang on each other in a ring")
+    edit soles: list of CutoutSpot = []
+    loop s in file.soles:
+        if not has(names, s.bone): return error("there is no bone `{s.bone}` to stand on")
+        soles = append(soles, CutoutSpot{bone: place_of(names, s.bone), at: s.at})
+    edit moves: table of CutoutMove = {}
+    loop name, m in file.moves:
+        if length(m.keys) is 0 or m.lasts <= 0: return error("`{name}` has no keys or no time")
+        loop key in m.keys:
+            loop bone, _turn in key: if bone is not "up" and not has(names, bone): return error("`{name}` turns `{bone}`, and there is no such bone")
+        moves[name] = CutoutMove{lasts: m.lasts, again: m.again, planted: m.planted, keys: loop key in m.keys: collect CutoutPose{up: get_or(key, "up", 0), turns: loop n in names: collect get_or(key, n, 0)}}
+    edit drawn: table of Svg = {}
+    loop b in file.bones:
+        if has(drawn, b.art): continue
+        if not has(art, b.art): return error("there is no drawing `{b.art}`")
+        choose read_svg(art[b.art], file.sharp):
+            ok(it) then:
+                drawn[b.art] = it
+            error(why) then return error("{b.art}: {why}")
+    ok(Cutout{high: file.high, hip: file.hip, bones: file.bones, on: on, order: order, soles: soles, moves: moves, art: drawn, pieces: []})
+
+define place_of(names: list of text, name: text) -> number:
+    loop i, n in names: if n is name: return i
+    -1
+
+# The Orion figure: idle, walk, run, jump, fall, land, crouch, dash, interact, hit and celebrate.
+public define orion_figure() -> Cutout:
+    example orion_figure().high is 105
+    art = {"head": embed "orion/head.svg", "body": embed "orion/body.svg", "pelvis": embed "orion/pelvis.svg", "upper_arm": embed "orion/upper_arm.svg", "forearm": embed "orion/forearm.svg", "hand": embed "orion/hand.svg", "thigh": embed "orion/thigh.svg", "shin": embed "orion/shin.svg", "foot": embed "orion/foot.svg"}
+    choose cutout_from(embed "orion/orion.cutout" as CutoutFile, art):
+        ok(figure) then figure
+        error(why) then:
+            log_error(why)
+            Cutout{high: 1, hip: 0, bones: [], on: [], order: [], soles: [], moves: {}, art: {}, pieces: []}
+
+# Puts its pieces on the sheet that the game draws from: once, before `new_flat`. `name` goes before the names of its pieces.
+public define add_cutout(edit sheet: Sheet, edit figure: Cutout, name: text):
+    # no example: changes what it is given - proven by test_the_orion_figure_is_whole
+    edit looks: table of number = {}
+    loop art, it in figure.art: looks[art] = add_drawing(edit sheet, "{name}:{art}", drawing_of(it.image))
+    figure.pieces = loop b in figure.bones:
+        it = figure.art[b.art]
+        collect CutoutPiece{look: looks[b.art], middle: vec2(it.left + it.wide / 2, it.top + it.high / 2), size: vec2(it.wide, it.high)}
+
+# --- Poses ---
+
+# How it stands `time` seconds into a move. Between the keys it goes in a bow through them, so no limb stops at a key.
+public define pose_in(figure: Cutout, move: text, time: f32) -> CutoutPose:
+    example pose_in(orion_figure(), "idle", 0).up is 0
+    require has(figure.moves, move)
+    m = figure.moves[move]
+    count = length(m.keys)
+    along = if m.again then (time / m.lasts - floor(time / m.lasts)) * count else clamp(time / m.lasts, 0, 1) * (count - 1)
+    first = min(to_whole(floor(along)), count - 1)
+    t = along - first
+    key = (i: number) -> CutoutPose: m.keys[if m.again then (i + count) % count else clamp(i, 0, count - 1)]
+    a = key(first - 1)
+    b = key(first)
+    c = key(first + 1)
+    d = key(first + 2)
+    CutoutPose{up: bowed(a.up, b.up, c.up, d.up, t), turns: loop i in 0 until length(b.turns): collect bowed(a.turns[i], b.turns[i], c.turns[i], d.turns[i], t)}
+
+define bowed(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32:
+    b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+
+# What lies between two poses: 0 is the first of them.
+public define mixed_poses(a: CutoutPose, b: CutoutPose, share: f32) -> CutoutPose:
+    example mixed_poses(CutoutPose{up: 0, turns: [10]}, CutoutPose{up: 2, turns: [20]}, 0.5) is CutoutPose{up: 1, turns: [15]}
+    require length(a.turns) is length(b.turns)
+    CutoutPose{up: a.up + (b.up - a.up) * share, turns: loop i in 0 until length(a.turns): collect a.turns[i] + (b.turns[i] - a.turns[i]) * share}
+
+type CutoutJoint: at: Vec2, turn: f32
+
+# Where each joint is from the root, and how it is turned, in radians. y goes down.
+define joints_of(figure: Cutout, pose: CutoutPose) -> list of CutoutJoint:
+    edit out = loop b in figure.bones: collect CutoutJoint{at: b.at, turn: 0}
+    loop i in figure.order:
+        own = pose.turns[i] * 3.14159265 / 180
+        if figure.on[i] < 0: out[i] = CutoutJoint{at: figure.bones[i].at, turn: own}
+        else:
+            from = out[figure.on[i]]
+            out[i] = CutoutJoint{at: add2(from.at, rot2(figure.bones[i].at, from.turn)), turn: from.turn + own}
+    out
+
+# How far over the ground its lowest sole is, in the numbers of the drawings: below 0 it stands in the ground.
+public define sole_under(figure: Cutout, pose: CutoutPose) -> f32:
+    example abs(sole_under(orion_figure(), pose_in(orion_figure(), "idle", 0))) < 1
+    joints = joints_of(figure, pose)
+    edit lowest: f32 = 0 - figure.high
+    loop s in figure.soles: lowest = max(lowest, joints[s.bone].at.y + rot2(s.at, joints[s.bone].turn).y)
+    figure.hip + pose.up - lowest
+
+# --- Going from one move to another ---
+
+# What a figure is doing: which move, for how long, and the pose it came from.
+public type Acting: move: text, time: f32, from: maybe CutoutPose, since: f32, pose: maybe CutoutPose
+
+public define new_acting() -> Acting:
+    example new_acting().move is ""
+    Acting{move: "", time: 0, from: none, since: 0, pose: none}
+
+# One step of `move`. `pace` is how fast it goes, 1 as the file says, and `blends` how many seconds it takes to come over
+# into another. The same move again goes on; `anew` begins it from the start.
+public define act_on(edit a: Acting, figure: Cutout, move: text, step: f32, pace: f32 = 1, blends: f32 = 0.1, anew = false):
+    # no example: changes what it is given - proven by test_it_goes_from_move_to_move_without_a_jump
+    if move is not a.move or anew:
+        # Walk and run are the same steps, so the feet keep their turn.
+        goes_on = not anew and has(figure.moves, a.move) and has(["walk", "run"], a.move) and has(["walk", "run"], move)
+        a.time = if goes_on then a.time / figure.moves[a.move].lasts * figure.moves[move].lasts else 0
+        a.move = move
+        a.from = a.pose
+        a.since = 0
+    else: a.time += step * pace
+    a.since += step
+    edit pose = pose_in(figure, move, a.time)
+    low = sole_under(figure, pose)
+    if figure.moves[move].planted or low < 0: pose.up -= low
+    share = if blends > 0 then clamp(a.since / blends, 0, 1) else 1
+    a.pose = choose a.from:
+        some(before) then some(mixed_poses(before, pose, share * share * (3 - 2 * share)))
+        none then some(pose)
+
+# --- Showing it ---
+
+# Its pieces, from the back to the front: `feet` is where it stands, `tall` how many metres it is, and `faces` 1 to the right
+# and -1 to the left. `lean` turns all of it about its feet, in radians.
+public define cutout_sprites(figure: Cutout, pose: CutoutPose, feet: Vec2, tall: f32, faces: f32 = 1, lean: f32 = 0) -> list of Sprite:
+    # no example: needs its pieces on a sheet - proven by test_the_other_way_round_is_a_mirror
+    require length(figure.pieces) is length(figure.bones)
+    size = tall / figure.high
+    side: f32 = if faces < 0 then -1 else 1
+    joints = joints_of(figure, pose)
+    loop i, piece in figure.pieces:
+        j = joints[i]
+        middle = add2(j.at, rot2(piece.middle, j.turn))
+        from_feet = rot2(vec2(middle.x * size * side, (figure.hip + pose.up - middle.y) * size), lean)
+        shade = 1 - figure.bones[i].shade
+        collect Sprite{..sprite(piece.look, add2(feet, from_feet), vec2(piece.size.x * size * side, piece.size.y * size)), turned: lean - j.turn * side, solid: 3, tint: vec4(shade, shade, shade, 1)}
+
+# --- Tests ---
+
+define test_the_orion_figure_is_whole():
+    edit figure = orion_figure()
+    require length(figure.bones) is 15 and length(figure.order) is 15
+    loop name in ["idle", "walk", "run", "jump", "fall", "land", "crouch", "dash", "interact", "hit", "celebrate"]: require has(figure.moves, name)
+    edit sheet = new_sheet()
+    add_cutout(edit sheet, edit figure, "orion")
+    # Two hands are two pieces and one drawing.
+    require length(figure.pieces) is 15 and length(sheet.drawings) is 9
+    parts = cutout_sprites(figure, pose_in(figure, "idle", 0), vec2(3, 2), 1.5)
+    edit low: f32 = 9
+    edit high: f32 = 0
+    loop p in parts:
+        low = min(low, p.at.y - p.size.y / 2)
+        high = max(high, p.at.y + p.size.y / 2)
+    require abs(low - 2) < 0.05 and abs(high - 3.5) < 0.05
+
+define test_a_foot_never_goes_into_the_ground():
+    figure = orion_figure()
+    loop name, m in figure.moves:
+        edit a = new_acting()
+        loop _i in 0 until 60:
+            act_on(edit a, figure, name, 0.02)
+            choose a.pose:
+                some(pose) then:
+                    low = sole_under(figure, pose)
+                    require low > -0.01 and (not m.planted or low < 0.01)
+                none then require false
+
+define test_it_goes_from_move_to_move_without_a_jump():
+    figure = orion_figure()
+    edit a = new_acting()
+    edit before: maybe CutoutPose = none
+    loop i in 0 until 240:
+        act_on(edit a, figure, if i < 60 then "idle" else if i < 120 then "walk" else if i < 180 then "run" else "jump", 1 / 120)
+        choose (before, a.pose):
+            (some(was), some(now)) then:
+                loop k in 0 until length(was.turns): require abs(was.turns[k] - now.turns[k]) < 26
+            _ then _ = 0
+        before = a.pose
+
+define test_the_other_way_round_is_a_mirror():
+    edit figure = orion_figure()
+    edit sheet = new_sheet()
+    add_cutout(edit sheet, edit figure, "orion")
+    pose = pose_in(figure, "run", 0.1)
+    right = cutout_sprites(figure, pose, vec2(5, 0), 1.5)
+    left = cutout_sprites(figure, pose, vec2(5, 0), 1.5, faces: -1)
+    loop i in 0 until 15:
+        require abs(right[i].at.x + left[i].at.x - 10) < 0.001 and abs(right[i].at.y - left[i].at.y) < 0.001
+        require abs(right[i].turned + left[i].turned) < 0.001 and right[i].size.x is 0 - left[i].size.x
+
+define test_what_is_wrong_in_a_figure_is_told():
+    bone = CutoutBone{name: "a", on: "b", art: "a", at: vec2(0, 0), shade: 0}
+    file = CutoutFile{high: 1, hip: 0, sharp: 1, bones: [bone], soles: [], moves: {}}
+    require not is_ok(cutout_from(file, {}))
+    require not is_ok(cutout_from(CutoutFile{..file, bones: [bone, CutoutBone{..bone, name: "b", on: "a"}]}, {}))
+    require not is_ok(cutout_from(CutoutFile{..file, bones: [CutoutBone{..bone, on: ""}]}, {}))

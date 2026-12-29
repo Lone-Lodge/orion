@@ -9,11 +9,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export ROOT WORK="$ROOT/dist/.whole_test"
 rm -rf "$WORK"; mkdir -p "$WORK"
-games="tests/whole/yard tests/whole/hill examples/ten_coins examples/greenhouse examples/showcase"
+games="tests/whole/yard tests/whole/hill tests/whole/course tests/whole/wood examples/ten_coins examples/greenhouse examples/showcase"
 
 try() {
     local name="$(basename "$1")"
     cp -R "$1" "$WORK/$name" && cd "$WORK/$name" && rm -rf build
+    # The template's own files, but for the one that it begins with.
+    if [ "$name" = course ]; then cp -R "$ROOT/templates/2d/." . && mv start.or began.or.txt && rm -f Orbit.toml && cp "$ROOT/$1/Orbit.toml" .; fi
     if "$ROOT/dist/orbit.exe" test "$name.or" > "$WORK/$name.log" 2>&1; then echo "  $name: ok, $(grep -c '\.\.\. ok' "$WORK/$name.log") tests"
     else echo "  $name: FAIL"; tail -12 "$WORK/$name.log"; return 1; fi
 }
