@@ -30,6 +30,7 @@ choose change_at(edit game, "monsters[3].hp", "40"):
 | look | `fields_of` `fields_at` `field_at` `written_at` |
 | change | `change_at` |
 | what is told | `FieldInfo` `FieldKind` |
+| from a stranger | `outside_bounds` `Bounds`: the first number, list or text inside that is larger than the program will have |
 
 All that a choice may be is in the language itself: `loop c in all_choices(Colour):`.
 

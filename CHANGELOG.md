@@ -6,13 +6,25 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
+  what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
+- **Places that sound** - Sound places in the editor: pull a box over the ground, and choose what is heard in there (wind, rain, drips, a brook, a shore, fire, crickets, birds, a hum, or a
+  sound of the game's own), how long it rings and which mood of the mixer there is. It is `sound_zone` in the scene, and needs no code.
+- **Above and behind in headphones** - the row Headphones in the settings of every game, `set_headphones` in `sound`: what has a place is heard from in front, behind, above and below. The measurements are of KEMAR, by Bill
+  Gardner and Keith Martin at the MIT Media Lab.
+- **A mixer for the sound** - a thing in the scene with `mix` says how loud a group of sounds is and what it goes through: filters, a compressor, an echo and a
+  reverb of its own. `mix_mood` makes one that is there for a while, as combat, the menu or under water, and one glides into the other. The tool Mixer in the
+  editor has a line and a meter for each group. `PlaySound` and `playing` take a `group`.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
   locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
+  A person is put out with a press, or goes round by a way that is drawn, and wants something, thanks for it and has something to say.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
+- **Text that knows its keys** - `says = "Press [jump] to leap"` in a `ui/*.ui` draws the key that jumps now: a key of the keyboard, a button of the mouse
+  or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
@@ -30,6 +42,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
   second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
+- **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
+  reaches the first time it is needed, once for all projects, and takes no package but the one that belongs to that Orion.
+  `tools/orb_packages.sh` makes the packages. None are published yet, and the installer needs them to be: it holds the outlines and not the orbs.
+- **Orbs to choose in the launcher** - every project has a button for its orbs: search, press one to have it, press again to be without it. New project has
+  **Create and choose orbs**.
+- **Orbs from the terminal** - `orbit orbs door key` finds one by what it is, `orbit add story` writes `use story` in the program and `orbit remove story`
+  takes it out. `orbit add https://github.com/x/weblib@v1.2` takes somebody else's, held at its commit.
 - **Every room in Showcase is a place** - rooms 2 to 9 were one corridor in eight colours. They are now gates of neon over a floor that mirrors, a hall
   of brick and steel under a cradle of Newton's, a cave with lava, a pool with falls, a museum, a greenhouse, a concert hall whose end wall
   dances to what is heard, and an arcade with invaders.
@@ -87,6 +106,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
   a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
   found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
+- **What one can do with a thing is one line** - `deed_values("Embers", "Effects", {"coat.glow": "3"})` in a game or an orb is in the ring round a thing, in
+  the ring that Space opens and in the search. It is seen in the game while one points at it, and numbers are pulled out of the ring with the hand. F2 opens all of the editor.
+- **Several scenes open at once** - as tabs in the editor, each with its own changes to undo and its own view. The ones that are not seen rest or go on, and what
+  is copied in one is pasted in another (`tabs`).
+- **The open editor takes half as much of a picture** - rows and boxes are worked out anew only for what has changed.
+- **See it by itself** - a tool can show a thing in a window of its own while the game goes on, turned with the hand and brought nearer with the
+  wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
+- **The Library in games that draw by themselves** - Bramblewick has towers, halls, walls and houses to drag in, and the Material panel has its
+  pictures there too. Undo in the editor goes on with the game's own steps when it has none left (`editor_undoes`), and says nothing in red.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
@@ -111,6 +139,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is on the screen is said in files, as the world is** - `ui/purse.ui` beside the game has a `panel` with `words`, `button` and
   `slider` in it, what each `says` and which event it `sends`. It is in the game by lying there, reads the game's singletons by name, and is changed
   while the game runs. A mistake is told with its file and line. The templates, the guide and the examples are written so.
+- **Mods are looked for and chosen inside the game** - every place that mods come from can be searched by the same calls, and what the
+  player chooses comes in at once. The orb `curseforge` is a third such place, beside `modio` and `workshop`.
+- **mod.io, for mods in a game sold anywhere** - the orb `modio` signs the player in with a letter and a code, lays what they subscribe
+  to among the `mods` of the game while it goes on, and shares what they have made. It is another place behind the same calls as
+  Steam's workshop, and a place can now ask the player something first. `outside` sends forms with files in them and fetches large files.
+- **What players make, shared through Steam's workshop** - the orb `workshop` lays what the player subscribes to among the `mods` of the game while it
+  goes on, and shares what they have made from inside it. `mods` knows any such place by the same few calls (`ModSource`).
+- **What a game opens for mods has a version** - `rule_mods` says which files mods may change. One made for another version, or with a file
+  that the game never reads, is told instead of failing in silence.
 - **The mouse and the keys follow what is on the screen** - `mouse = locked` in a game hides the mouse and lets it turn the view, as the 3D template
   does. A part in `ui` that says `takes = mouse` or `takes = all` gets it, and gives it back when it is gone. `modes` are what one does for a while,
   on foot, driving or building, each with actions of its own (`doing.now = "driving"`). Escape, F12, the editor, another window and a held Alt let the
@@ -987,6 +1024,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   something thin that this picture missed, and kept it for some pictures.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
+- **Games load fewer orbs** - a function a program has from C is its own name, and no longer brings an orb that has one like it. Every game had
+  `folk`, `face`, `hair`, `cloth` and `voice` with it, 9 MB of source, for the word `live_on`.
 - **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm
   ran, or the program fell. It was refused for numbers, texts, lists and tables already.
 - **A page with large files beside it goes on where it is laid** (`--beside`) - a place that marks pictures made them longer, and the page stopped when
@@ -1048,6 +1087,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   numbers of nineteen digits when the list had been given a fraction, and compared wrongly, without an error.
 - **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
   `contains` and most of what is built in.
+- **`remove_tree` can no longer take a whole disk** - on Windows an empty path went through the root of the drive and deleted what lay there. A path
+  that names no folder of its own (`""`, `/`, `C:\`, `..`) now deletes nothing, everywhere, and a folder that is a link goes without what it leads to.
 - **`deterministic define` keeps its promise** - it let a function read the clock, the network and whatever an `external define`
   brings in, since it knew them by names they no longer had. The error now says what differs and through which function.
 - **"Go to definition" finds what the project's own orbs declare** - it knew only the orbs that came with Orion, and went to

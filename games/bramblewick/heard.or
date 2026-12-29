@@ -1,0 +1,134 @@
+# What is heard of the castle's land, with nothing drawn for it: water laps where there is a lake, runs where there is a river, the wind goes through each wood, birds
+# sing there by day, each from its own tree, crickets play on warm evenings, and among the houses it rings. Each is heard from where it is. The mix stands in sound.scene.
+use ambience (SoundZone, ZonePlace)
+use engine
+use math
+use mixer (MixThing)
+use config (write_config)
+use rules (Line, drawn)
+use scene (Scene, Thing)
+
+# What stands in the castle's scene and is no line: how the sounds are mixed, and the places that somebody has drawn for them in the editor.
+public define first_loose() -> Scene<Has<Vec3> >:
+    example length(first_loose().things) > 3
+    embed "sound.scene" as Scene<Has<Vec3> >
+
+public define loose_in(scene: Scene<Has<Vec3> >) -> Scene<Has<Vec3> >:
+    edit out: list of Thing<Has<Vec3> > = []
+    edit went: list of number = []
+    loop t in scene.things:
+        under = if t.under < 0 then -1 else went[t.under]
+        if t.has.line is not none or under is -2: went = append(went, -2)
+        else:
+            went = append(went, length(out))
+            out = append(out, Thing{path: t.path, under: under, has: t.has})
+    Scene{things: out}
+
+# As text, so that a castle from an older version opens in a newer one, and the first one where it does not read.
+public define loose_said(scene: Scene<Has<Vec3> >) -> text: write_config(scene)
+public define loose_read(said: text) -> Scene<Has<Vec3> >:
+    choose said as result Scene<Has<Vec3> >:
+        ok(scene) then scene
+        error(_) then first_loose()
+
+public type HeardScene: of: Scene<Has<Vec3> >, mixes: list of MixThing, places: list of ZonePlace
+
+public define heard_scene(loose: Scene<Has<Vec3> >) -> HeardScene:
+    example length(heard_scene(first_loose()).mixes) > 3
+    edit things: Things<Vec3> = new_things()
+    stand_things(edit things, loose)
+    HeardScene{of: loose, mixes: mixes_in(things), places: places_in(things)}
+
+# What there is to know of a line for one who only listens: the box round it.
+define box_of(l: Line, high: f32, up: f32) -> (Vec3, Vec3):
+    edit low = l.points[0]
+    edit top = l.points[0]
+    loop p in l.points:
+        low = vec3(min(low.x, p.x), 0, min(low.z, p.z))
+        top = vec3(max(top.x, p.x), 0, max(top.z, p.z))
+    more = if l.kind is "sea" then 0 else l.wide
+    (vec3((low.x + top.x) / 2, up, (low.z + top.z) / 2), vec3(top.x - low.x + more, high, top.z - low.z + more))
+
+define placed(path: text, at: Vec3, turned: Quat, zone: SoundZone) -> ZonePlace:
+    ZonePlace{path: path, at: at, turned: turned, scaled: vec3(1, 1, 1), zone: zone, said: at, under: quat_none(), under_scaled: vec3(1, 1, 1)}
+
+define heard_in(size: Vec3, bed: text, loud: f32, group: text) -> SoundZone:
+    SoundZone{size: size, soft: none, bed: if bed is "" then none else some(bed), loud: some(loud), group: some(group), room: none, wet: none, mood: none}
+
+# In a wood, by the hour and the part of the year: spring begins at 0, and nobody sings in the snow.
+public define wood_sings(hour: f32, part: f32) -> text:
+    example wood_sings(9, 0.3) is "birds"
+    example wood_sings(21, 0.3) is "crickets"
+    example wood_sings(12, 0.9) is ""
+    if part > 0.72: return ""
+    if hour > 4.5 and hour < 18.5: return "birds"
+    if part > 0.22 and part < 0.6 then "crickets" else ""
+
+# `far` is from the eye to what it looks at. One who looks at it all from the air still hears it, as over a model on a table.
+public define castle_places(lines: list of Line, hour: f32, part: f32, far: f32) -> list of ZonePlace:
+    example length(castle_places([], 12, 0.3, 10)) is 0
+    lean = max(1, far / 5)
+    frozen = part > 0.8 and part < 0.97
+    sings = wood_sings(hour, part)
+    edit out: list of ZonePlace = []
+    # The ring of the castle is where its halls and walls are.
+    edit yard: list of Vec3 = []
+    loop l in lines where length(l.points) > 0:
+        choose l.kind:
+            "sea" | "lake" then:
+                at, size = box_of(l, 1, -1)
+                if not frozen: out = append(out, placed("water_{l.id}", at, quat_none(), heard_in(size, "shore", 1.6 * lean, "water")))
+            "river" then:
+                if not frozen:
+                    # A piece for each bend, and no more than a few of them.
+                    step = (length(l.points) + 5) // 6
+                    loop i in 0 until length(l.points) - 1 by step:
+                        a = l.points[i]
+                        b = l.points[min(i + step, length(l.points) - 1)]
+                        along = sub(b, a)
+                        turned = quat_about(vec3(0, 1, 0), 0 - atan2(along.z, along.x))
+                        out = append(out, placed("river_{l.id}_{i}", vec3((a.x + b.x) / 2, -1, (a.z + b.z) / 2), turned, heard_in(vec3(magnitude(along) + 1, 2, max(1, l.wide * 0.6)), "brook", 1.3 * lean, "water")))
+            "wood" | "pine wood" then:
+                at, size = box_of(l, 14, 0)
+                full: f32 = if l.kind is "wood" then 1 else 0.5
+                out = append(out, placed("leaves_{l.id}", at, quat_none(), heard_in(size, "wind", (if part > 0.72 then 0.35 else 0.7) * lean, "nature")))
+                if sings is "crickets": out = append(out, placed("wood_{l.id}", at, quat_none(), heard_in(size, sings, 1.6 * full * lean, "nature")))
+                if sings is "birds":
+                    # Each bird sits in a tree of its own.
+                    loop i, name in ["robin", "finch", "thrush"]:
+                        there = vec3(at.x + size.x * [-0.3, 0.05, 0.36][i], 6, at.z + size.z * [0.25, -0.32, 0.12][i])
+                        out = append(out, placed("bird_{l.id}_{i}", there, quat_none(), heard_in(vec3(1, 1, 1), name, 1.6 * full * lean, "nature")))
+            "hall" | "rampart" | "gatehouse" | "house" then yard = yard + l.points
+            _ then _ = 0
+    if length(yard) > 5:
+        at, size = box_of(Line{..drawn(0, "yard", yard), wide: 4}, 60, -5)
+        out = append(out, placed("yard", at, quat_none(), SoundZone{..heard_in(size, "", 1, "nature"), soft: some(6), room: some(1.1), wet: some(0.12)}))
+    out
+
+# --- Tests ---
+
+define test_a_castle_is_heard():
+    lake = Line{..drawn(1, "lake", [vec3(-10, 0, -10), vec3(10, 0, 10)]), wide: 4}
+    wood = Line{..drawn(2, "wood", [vec3(30, 0, 0), vec3(50, 0, 0)]), wide: 10}
+    river = drawn(3, "river", [vec3(0, 0, 0), vec3(0, 0, 9), vec3(5, 0, 20)])
+    all = castle_places([lake, wood, river], 10, 0.3, 5)
+    require (loop p in all: collect p.path) is ["water_1", "leaves_2", "bird_2_0", "bird_2_1", "bird_2_2", "river_3_0", "river_3_1"] and all[2].zone.bed is some("robin")
+    require all[0].zone.size is vec3(24, 1, 24) and all[1].at is vec3(40, 0, 0)
+    require distance(all[2].at, all[3].at) > 5
+    # In the winter the water is ice, and only the wind is left in the wood.
+    require (loop p in castle_places([lake, wood, river], 10, 0.9, 5): collect p.path) is ["leaves_2"]
+    houses = loop x in [0.0, 6, 12, 18]: collect drawn(10, "house", [vec3(x, 0, 0), vec3(x, 0, 8)])
+    require castle_places(houses, 10, 0.3, 5)[0].zone.room is some(1.1)
+
+define test_what_is_no_line_is_kept_with_the_castle():
+    first = first_loose()
+    require any(heard_scene(first).mixes, (m: MixThing) -> truth: m.path is "sound.building" and m.mix is not none)
+    # A line of the castle, as the editor has it among the rest.
+    hall = loose_read("thing hall_1:\n    line = (kind: \"hall\", points: [(0, 0, 0)])\n").things[0]
+    zone = Thing{path: "place", under: -1, has: Has<Vec3>{..nothing_had(), at: some(vec3(1, 2, 3)), sound_zone: some(heard_in(vec3(4, 3, 4), "fire", 1, "nature"))}}
+    count = length(first.things)
+    all = Scene{things: [hall] + (loop t in first.things: collect Thing{..t, under: if t.under < 0 then -1 else t.under + 1}) + [zone]}
+    kept = loose_in(all)
+    require length(kept.things) is count + 1 and kept.things[1].under is 0 and loose_in(kept) is kept
+    back = loose_read(loose_said(kept))
+    require back is kept and heard_scene(back).places[0].at is vec3(1, 2, 3) and loose_read("not a scene (") is first
