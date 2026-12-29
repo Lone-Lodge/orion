@@ -1240,6 +1240,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - An answer in a `.talk` that says nothing stopped the game that read it. It is told with its place, as other faults are.
 - A film with a scene that goes back to itself, with nothing to choose in it, hung the program.
 - A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
+- **Equal lists are equal wherever they lie** - `m is ok([3])`, `found() is some([3])` and `[[1.0]] is [[1]]` said no when one side held whole numbers and
+  the other fractions, though `[1.0] is [1]` said yes.
+- **An `else` goes with the `if` it stands under** - after a `choose` whose last arm held an `if` on one line, `else:` was taken by that `if`, and the program
+  did the wrong thing without a word. Straight below an arm, `else` is what `choose` does with the rest.
+- **Tuples and functions that are handed over** - `list of (f32, f32)` can be read without a crash. `(x): (x + 0.5, 2)` may be handed to what wants a
+  tuple back, `(1.5, [])` may lie in a list of `(number, list of text)`, and `xs + [[2.5, 3]]` tells that `xs` holds fractions, as `append` does.
+- **What stood beside no longer decides** - a choice that two types have is the one wanted there, and where nothing tells, the error says what to write.
+  In a large program the answer of a function kept in a parameter or a field was taken for a number, and `seed: none` made other whole numbers fractions.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide
