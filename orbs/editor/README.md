@@ -35,7 +35,11 @@ the button in the header folds it away. What is in the hand stays there.
 it, and the square goes back to how the game was when Play was pressed. What was changed in the scene meanwhile stays.
 **The camera** beside them flies about freely while the game stays as it is, also when time stands still: W A S D, E up and Q
 down, shift for faster, drag to look, the wheel for nearer, and F goes to the chosen thing. The game hears nothing of it.
-Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye 0 2 8 0 1 0`, `eye game`.
+The arrow beside it looks straight from above, from the front or from the side, at what is chosen or else at what one saw: nearly without perspective,
+and what stands in front is left out. There the hand moves along the picture and the wheel goes nearer. **Keep this place** keeps where the
+eye is to the next run.
+
+Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye above`, `eye front`, `eye side`, `eye 0 2 8 0 1 0`, `eye game`.
 
 **The magnet** in the header lets what is pulled go in steps: so many centimetres, so many degrees, each set beside it. So does what is let go from the Library, and what is pasted. What stands on
 something also lies close to the side of what it comes near, as a chest to a wall. **Ctrl** has it the other way while one pulls.
@@ -104,7 +108,7 @@ its functions, and every game that names it in `tools` has it.
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
-| in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` `show_editor`, `Flying` `flies_at` for the free camera in `desk.flies` |
+| in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` `show_editor`, `Flying` `flies_at` `flies_fov` `flies_near` for the free camera in `desk.flies` |
 
 A part of a tool that is made with `drag` can be let go over the game. The tool hears of it as of a press, with what it was in
 `did.carried`, and `place_let_go(w.desk, up)` and `thing_let_go(w.desk)` say where in the world that was. `with_new_thing` puts
