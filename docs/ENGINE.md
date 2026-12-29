@@ -141,6 +141,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 |---|---|
 | [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own; `lets_through` and `layer` say who goes through what |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
+| [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
 | [`lampwood`](../kits/lampwood) | a wood at night in the plane, with `runs`, `lamp` and `crate` |
@@ -152,7 +153,7 @@ itself goes before what stands there.
 
 ```sh
 orbit new mygame        # empty: a window, a camera and a scene with nothing in it
-orbit new mygame 3d     # ground, sky, sun, and somebody who walks, runs and jumps
+orbit new mygame 3d     # a course over the hills, with stars to take and somebody who runs and jumps
 orbit new mygame 2d     # a wood at night in the plane, and somebody who runs and jumps
 orbit new mygame windowless   # a program without a window, with a `main`
 cd mygame && orbit run  # or: orbit run --page
