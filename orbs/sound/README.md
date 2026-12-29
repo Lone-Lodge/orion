@@ -20,6 +20,8 @@ speak(edit s)                       # once a turn of the game
   a kept `Speakers` can be played again from there.
 - **It is made as it is heard**, about 45 ms ahead and more if the turns of the game are
   uneven. So a dial can be turned while the sound goes on.
+- **Where it is heard**: `sound_outputs()` are the names of what is plugged in, and `hear_through("Headphones")` takes one of them.
+  "" is the system's own, which also takes over when the chosen one is pulled out.
 - **`orbit` links in what it needs**, and a machine without speakers plays on in silence.
   A browser is silent until somebody has touched the page.
 

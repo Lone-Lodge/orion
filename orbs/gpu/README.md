@@ -110,6 +110,7 @@ The C is `runtime/gpu_vulkan.c`, `gpu_metal.m`, and `orion_screen.js` for pages.
 
 What the makers of cards give away, on Windows: `upscalers()` says which there are for this card, `upscale` makes a sharp picture out of few pixels with one of
 them, `use_frame_gen(true)` shows pictures in between and `use_reflex("on")` shortens the way from the hand to the screen on NVIDIA's cards.
+`show_in_step(false)` shows each picture at once and not in step with the screen, and `card_memory()` tells how much of the card the program has.
 [`render`](../render/README.md) and [`settings`](../settings/README.md) do all of this for a game. The libraries are not in this repo:
 
 1. Lay these in a folder of your own: from AMD's [FidelityFX SDK 1.1.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v1.1.4) `amd_fidelityfx_vk.dll`,

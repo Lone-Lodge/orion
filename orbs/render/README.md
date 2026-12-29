@@ -62,6 +62,9 @@ define main():
 - **`within`** in `Copies` is a ball that all of a list is in. The card does not sort lists of fewer
   than 64 items, so a large piece of ground is drawn in every picture and every shadow, unless it says where it
   is: `Copies{..copies(ground, one, matte), within: ball_round(mesh)}`.
+- **`in_blocks`** in `Copies` is a model with few corners, for the light that bounces. The things round the eye are drawn in layers of
+  64 x 64 pixels for that, a layer or two in each picture, and thousands of trees or a wide ground are far too fine for it.
+  `flora` and `vista` have such models. The castle Bramblewick had 850,000 triangles in one layer without, and has 125,000.
 - **`balls`** in `Copies` is for a list that one ball does not fit: several that all of it is in, one for each piece
   of ground for instance. What is left on things with `Render.marks` is then looked for only where some lies, which can
   cost as much as all the light on it. `are_marked(balls)` tells in which some lies, for who wants to make two lists of
