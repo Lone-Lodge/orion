@@ -863,6 +863,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
+  something thin that this picture missed, and kept it for some pictures.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm
