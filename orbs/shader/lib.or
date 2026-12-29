@@ -416,6 +416,9 @@ define asked_from(op: text) -> number:
 
 define asked_until(words: list of text) -> number: if words[3] is "field" then 5 else length(words)
 
+# `let 3 T2 with 1 0 2` is value 1 with value 2 in its first field.
+define is_which_field(words: list of text, i: number) -> truth: i is 5 and words[0] is "let" and words[3] is "with"
+
 define is_constant(op: text) -> truth: op is "number" or op is "int" or op is "yes" or op is "no"
 
 # What costs nothing to say.
@@ -479,7 +482,7 @@ define laid_in(s: Shader, lines: list of list of text, small: table of Small) ->
 define renamed(it: Laid, words: list of text, from: number, until: number) -> list of text:
     edit out = words
     loop i in from until until:
-        if has(it.same, words[i]): out[i] = it.same[words[i]]
+        if has(it.same, words[i]) and not is_which_field(words, i): out[i] = it.same[words[i]]
     out
 
 # The lines of a small function where it is called. Its names begin with the name of the answer.
@@ -493,7 +496,8 @@ define lay(edit it: Laid, s: Shader, call: list of text, small: Small):
         else:
             edit mine = words
             mine[1] = name
-            loop i in asked_from(words[3]) until asked_until(words): mine[i] = named_now(it, "{call[1]}_{words[i]}")
+            loop i in asked_from(words[3]) until asked_until(words):
+                if not is_which_field(words, i): mine[i] = named_now(it, "{call[1]}_{words[i]}")
             put_let(edit it, s, mine)
     it.same[call[1]] = named_now(it, "{call[1]}_{small.answer}")
 
@@ -1641,3 +1645,27 @@ define test_reals_as_a_card_stores_them():
     require real_bits(1.0) is 1065353216
     require real_bits(-0.5) is 3204448256
     require real_bits(0.0) is 0
+
+define said_in_wgsl(code: text) -> text:
+    s = read_shader("orion shader 1\nstage pixel 9 paint\ntype 0 real real\n{code}")
+    functions_text(s, [], false)
+
+define test_a_small_function_is_laid_in_where_it_is_called():
+    twice = "function 0 real real\nlet 0 real given 0\nlet 1 real fadd 0 0\nreturn 1\ndone twice\n"
+    require said_in_wgsl("{twice}function 9 real real\nlet 0 real given 0\nlet 1 real call 0 0\nlet 2 real call 0 1\nreturn 2\ndone paint") is "fn o9(g0: f32) -> f32 \{\nlet v1_1: f32 = g0 + g0;\nreturn (v1_1 + v1_1);\n\} // paint"
+
+define test_a_record_with_another_field_is_taken_apart():
+    # In the small function `1` is both a name and which field is meant.
+    moved = "function 0 T0 T0 real\nlet 0 T0 given 0\nlet 1 real given 1\nlet 2 T0 with 0 1 1\nreturn 2\ndone moved\n"
+    require said_in_wgsl("{moved}function 9 real T0 real\nlet 0 T0 given 0\nlet 1 real given 1\nlet 2 T0 call 0 0 1\nlet 3 real field 2 0\nlet 4 real field 2 1\nlet 5 real fsub 3 4\nreturn 5\ndone paint") is "fn o9(g0: T0, g1: f32) -> f32 \{\nreturn (g0.f0 - g1);\n\} // paint"
+
+define test_a_choice_between_two_numbers_is_one_line():
+    require said_in_wgsl("function 9 real real real\nvar 2 real\nlet 0 real given 0\nlet 1 real given 1\nlet 3 truth fmore 0 1\nif 3\nset 2 0\nelse\nset 2 1\nend\nreturn 2\ndone paint") is "fn o9(g0: f32, g1: f32) -> f32 \{\nreturn select(g1, g0, (g0 > g1));\n\} // paint"
+
+define test_what_is_known_beforehand_is_not_divided_by_the_page():
+    said = said_in_wgsl("function 9 real\nlet 0 real number 1.0\nlet 1 real number 0.0\nlet 2 real fdiv 0 1\nreturn 2\ndone paint")
+    require said is "fn o9() -> f32 \{\nlet k2 = f32(1.0);\nreturn (k2 / f32(0.0));\n\} // paint"
+
+define test_what_is_dear_stays_outside_a_loop():
+    said = said_in_wgsl("function 9 real real\nvar 5 real\nlet 0 real given 0\nlet 1 real sqrt 0\nloop\nlet 2 real same 5\nlet 3 truth fless 2 1\nif 3\nlet 4 real number 1.0\nlet 6 real fadd 2 4\nset 5 6\nelse\nbreak\nend\nagain\nend\nreturn 5\ndone paint")
+    require contains(said, "let v1: f32 = sqrt(g0);\nloop \{") and contains(said, "let v2: f32 = v5;\nif ((v2 < v1)) \{\nv5 = (v2 + f32(1.0));")
