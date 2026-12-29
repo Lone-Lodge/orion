@@ -5,6 +5,7 @@
 #   bash tools/gates.sh negative lsp    # only gates whose name contains a word
 #   JOBS=2 bash tools/gates.sh          # fewer at a time
 #   PART=2/4 bash tools/gates.sh        # the second of four shares, as CI does it
+#   GATE_LIMIT=60 bash tools/gates.sh stay   # a minute for each, and then it is cut off and named (0: no limit)
 #   bash tools/gates.sh --touched       # what the changes since origin/dev touch and reach
 #
 # --touched is for the work itself and for a pull request: every small gate, the claims and
@@ -99,16 +100,24 @@ case " $slow " in *" test "*) first=test ;; *) [ -n "$touched" ] && first="" || 
 GATES="${slow/ test / }"
 case "$GATES" in "test "*) GATES="${GATES#test }" ;; esac
 
+# One that hangs is cut off and named, before the machine it is on is taken away and its log with
+# it. The slowest takes 11 minutes on GitHub. A Mac has no `timeout`, and no limit then.
+[ -n "$touched" ] && export GATE_LIMIT="${GATE_LIMIT:-600}" || export GATE_LIMIT="${GATE_LIMIT:-1200}"
+cut_off=""; command -v timeout > /dev/null && timeout --version 2>/dev/null | grep -q GNU && cut_off="timeout -k 10 $GATE_LIMIT"
+export cut_off
+
 # A gate, or a slice of one: wasm_conformance:2of3.
 run_gate() {
     local gate="$1" arg="" t=$SECONDS rc
     [ "$gate" = orb_shapes ] && arg=--check
     case "$gate" in *:*) export SLICE="${gate#*:}"; SLICE="${SLICE/of//}" ;; esac
     gate="${gate/:/_}"
-    bash "tools/${1%%:*}.sh" $arg > "$LOGS/$gate.log" 2>&1; rc=$?
+    $cut_off bash "tools/${1%%:*}.sh" $arg > "$LOGS/$gate.log" 2>&1; rc=$?
     if [ "$rc" = 0 ]; then
         printf '  ok    %-22s %4ds%s\n' "$gate" $((SECONDS - t)) "$(sed -n -e 's/^.*\(SKIP.*\)/  \1/p' -e 's/^skip  /  skip /p' "$LOGS/$gate.log" | head -1)"
     else
+        # 124, or 137 when it had to be killed.
+        [ -z "$cut_off" ] || [ "$GATE_LIMIT" = 0 ] || [ $((SECONDS - t)) -lt "$GATE_LIMIT" ] || echo "HANGS: cut off after $GATE_LIMIT s. The lines above are the last it said." >> "$LOGS/$gate.log"
         printf '  FAIL  %-22s %4ds\n%s\n' "$gate" $((SECONDS - t)) "$(tail -15 "$LOGS/$gate.log" | sed 's/^/        /')"
         return 1
     fi
