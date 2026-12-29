@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
   reaches the first time it is needed, once for all projects, and takes no package but the one that belongs to that Orion.
   `tools/orb_packages.sh` makes the packages. None are published yet, and the installer still holds every orb.
+- **Orbs to choose in the launcher** - every project has a button for its orbs: search, press one to have it, press again to be without it. New project has
+  **Create and choose orbs**.
 - **Orbs from the terminal** - `orbit orbs door key` finds one by what it is, `orbit add story` writes `use story` in the program and `orbit remove story`
   takes it out. `orbit add https://github.com/x/weblib@v1.2` takes somebody else's, held at its commit.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
