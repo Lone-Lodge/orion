@@ -264,7 +264,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   100,000 born 126 to 44. `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
   A turn of a `loop parallel` may walk a stretch of its own, `loop i in turn * k until (turn + 1) * k`.
 - **`when life is added`, `when life is removed`** - a system that runs once for each thing that gets a component, or that had one, with what it
-  had. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
+  had. Each system is measured under its own name in F12. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
 - **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
   time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it

@@ -76,6 +76,7 @@ title fallen:
 - **The order** is as it is written in a file. Between files the one that changes a component goes before the one that reads it,
   and after that they go in the order of `use`. `after fell` says it where that is not enough.
 - **Not everything is done in every step**: `every 0.5 seconds` spreads the things over the steps, and `when life changes` waits for it.
+- **Each system is measured** under its own name, `system burn`: F12 and `orbit worst` say which of them takes the time.
 - **What comes and goes is heard**: `when life is added` runs once for each thing that gets a life, born with it or given it later, and
   `when life is removed` once for each that had one, with what it had, also when the thing itself is gone. That one reads `life` and no other component.
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
