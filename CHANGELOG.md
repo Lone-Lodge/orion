@@ -6,8 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
-  Rain, wind and thunder are played in the group `weather` (`thunder`).
+- **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
+  tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
+- **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors at half the
   size (`Copies.mirrors`), and water at the height of the sea carries no ice.
@@ -15,6 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).
 - **Mountains without stripes** - split rock in `vista` shows its small sides close by and only great ones far away, and each leans by a chance of its own.
+- **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
+  Rain, wind and thunder are played in the group `weather` (`thunder`).
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.

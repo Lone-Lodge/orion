@@ -46,6 +46,12 @@ something also lies close to the side of what it comes near, as a chest to a wal
 
 Press with **Shift**, in the picture or in the tree, to choose several. For a finger there is a tick under the tree: while it is lit each press takes one more.
 
+**A press on a thing in the picture** opens a ring round the hand with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the tools
+have for just that thing, as another style for a wall. **Ask AI** in it is a field right there, where "this" is the thing. The ring is in nobody's way: a pull in the middle takes the thing
+along, and it goes when the hand does. The right button without a pull opens it for all that are chosen.
+
+**Tab** puts everything away but the picture, and brings it back. The rings, the keys and F2 work as before.
+
 The **right button** on a thing in the tree brings up what can be done with it: look at it, rename, duplicate, copy, hide, lock, group
 (**Ctrl G**), move out one step and delete. What is locked is not met by the hand in the picture, and is neither moved nor taken out: a ground, a wall behind
 everything. What is hidden has a shut eye in the tree, to press on. Pull a row to put it before or after another, where the line shows, or on another to have it in that one: it stands where it stood in the world.
@@ -129,6 +135,10 @@ Its icon is the one the orb `icons` has for its name; `tool(..., sign: "characte
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`,
 and `entered: some(sent)` says what Return does in a field of it: `sent(w, word)`, where `word` is the field's own as text.
+`about: (w, within) -> ...` is what a tool can do with the thing that is chosen, as `ToolKind`s of [`toolbelt`](../toolbelt/README.md) for the ring round it: with `""` those of the first ring, and with the
+name of one of them what stands in the ring that opens within, `[]` for none. One called as the editor's own, as `Copy`, is there instead of it. `does: (w, name) -> ...` does what was pressed. A tool that sets `desk.aside` to its own
+name there shows its `over` beside the thing, at `desk.aside_at`.
+
 `over: some(shows)` is what a tool shows over the picture while it has the hand, made with `over` of `ui`, and `wakes: "space"`
 the key that gives it the hand when nobody else has it.
 
