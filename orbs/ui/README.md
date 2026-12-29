@@ -267,7 +267,7 @@ makes only the rows that are seen, so ten thousand cost as much as ten. `show_ro
 **Numbers without ends**: `amount("x", at.x, move_x, step: 0.1)` is dragged sideways, or pressed
 and written in; `did.value` either way.
 
-**Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place`, and
+**Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place` and `did.on` when the press began, with `turns: true` the wheel in `did.value` too, and
 `layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`.
 
 **A rectangle over the game**: `screen([...], sweeps: true)`, and `swept(ui)` tells from where to
