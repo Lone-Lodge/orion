@@ -110,7 +110,9 @@ beside those there are.
 | `deed_pull(name, kind, least, most, now, would)` | the same with a value: `now(w, path)` is what it is, and `would(w, path, value)` what comes of another |
 | `deed_done(name, kind, does)` | what is not written in the scene and not seen before: `does(w, on)` gives the changed `w`. To take a pen in the hand, or to stop a figure. With `needs: false` it does not need a thing, and with `pull: some(DeedPull{..})` it is done for each value while the hand pulls |
 
-All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own.
+All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own. A colour as `"#a05a3c"` is a sign too, and so is a picture:
+`picture_sign("oak", sheet)` from [`toolbelt`](../toolbelt/README.md). Make the picture in `deeds(w)` of `with_deeds`, once: there is no graphics card yet when
+the tools are listed.
 
 **A value is pulled** to the side: press in the ring, pull, and let go where it is right. A press without a pull lets it follow the hand until the next press. Esc or the right button has it as it was.
 
