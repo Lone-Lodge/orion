@@ -8,6 +8,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
   what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
+- **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
+  holds only those it asks for.
+- **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
+- **A thousand sounds at once** - the 64 loudest where one stands are made, and the rest wait at next to no cost. Before, what was started after the 64th was never heard, however near it was.
+- **How loud a game is** - `loudness_of` in `sound` says it in LUFS, as television and consoles reckon it.
+- **The 3D and 2D templates have music and sounds** - `sounds.or` and `sounds/course.tune` in each.
 - **Real instruments** - the orb `orchestra` has a violin, strings, a cello, a harp, a flute, a horn, a piano and timpani, recorded note by note (VSCO 2 Community Edition, CC0). `keys(violin, 0.35)` in
   a tune plays the notes of its part on one, and any .ogg with a comment `KEYS` is an instrument too.
 - **Places that sound** - Sound places in the editor: pull a box over the ground, and choose what is heard in there (wind, rain, drips, a brook, a shore, fire, crickets, birds, a hum, or a
@@ -910,6 +916,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **A room rings as a room** - an echo in `sound` is a rush after a twentieth of a second and not a row of claps, and does not ring in one tone.
+- **Nothing goes over the top** - the most that is heard is a decibel under what the speakers can do, between the samples too.
+- **Rain and wind are quieter** - 14 decibels in every game with weather: a storm one can talk in. Bramblewick has recorded nature and music, and Vardeld's music is played by instruments.
 - **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
   is thinner than a pixel, and so are most of its shadows.
 - **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
