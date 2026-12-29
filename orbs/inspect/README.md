@@ -44,7 +44,7 @@ It works in a window, in a page and on a telephone, where it takes the lower par
 |---|---|
 | a whole game | `play_open` |
 | what the game tells | `Sights` `ThingBox` `thing_box` `thing_box_round` |
-| in a loop of your own | `Inspector` `new_inspector` `look_inside` `draw_inspector` |
+| in a loop of your own | `Inspector` `new_inspector` `Snaps` `no_snaps` `next_step` `next_turn` `place_in_steps` `look_inside` `draw_inspector` |
 
 The engine's [`editor`](../editor/README.md) is made of the same pieces, `look_at_things`, `tree_part`, `values_part`,
 `do_inside` and `pull_in_picture`, and a game on [`engine`](../engine/README.md) has that and needs none of this.

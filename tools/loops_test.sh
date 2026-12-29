@@ -27,4 +27,10 @@ rc=0; body "$test" turn | grep -q 'orion_list_slice' && rc=1
 say "$rc" turn "a list that is taken out is copied each time"
 rc=0; body "$test" count_on | sed -n '/^fin_.*_end:/,$p' | sed '/orion_own_held/,$d' | grep -q 'store i64 0, ptr %v.*\.o$' || rc=1
 say "$rc" count_on "the list of the loop is held to the end of the function"
+
+# The compiler goes through each function for its fractions first and last, and in between only
+# those that something new was told to (`num_pass`): 2.6 times each in this game, 3.9 before.
+rc=0; dist/orion.exe examples/ten_coins/ten_coins.or "$work/coins.ll" orbs --lib=orbs --reals |
+    awk '/^round /{n = $3; all += n; if (!first) first = n; if (n == first) whole++} END {print "  " all " of " first; exit !(first && all < 3 * first && whole == 2)}' || rc=1
+say "$rc" num_pass "functions are gone through again for nothing"
 exit $fail
