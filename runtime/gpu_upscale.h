@@ -8,7 +8,7 @@
  * What they are handed is written after AMD's FidelityFX SDK 1.1.4 (MIT, Copyright 2024 Advanced Micro
  * Devices, Inc.) and the headers of NVIDIA's Streamline 2.14 (MIT, Copyright 2022 NVIDIA CORPORATION).
  */
-enum { BY_DLSS = 1, BY_FSR = 2, BETWEEN = 4, PROMPT = 8, NVIDIAS_LIES = 16, AMDS_LIES = 32 };
+enum { BY_DLSS = 1, BY_FSR = 2, BETWEEN = 4, PROMPT = 8, NVIDIAS_LIES = 16, AMDS_LIES = 32, DLSS_IS_DEAR = 64 };
 /* What orbs/gpu tells of a picture, in this order. */
 enum { SAID_JITTER, SAID_NEAR = 2, SAID_FOV, SAID_STEP, SAID_ANEW, SAID_ASPECT, SAID_SHARP, SAID_EYE, SAID_RIGHT = 11, SAID_UP = 14, SAID_AHEAD = 17, SAID_COUNT = 20 };
 
@@ -268,7 +268,12 @@ static void sl_ask(void) {
     sl_card on = {SL_HEAD(1, 0x677315f, 0xa746, 0x4492, 0x9f, 0x42, 0xcb, 0x61, 0x42, 0xc9, 0xc3, 0xd4)};
     on.physical = physical;
     uint32_t r = sl_supported(SL_DLSS, &on);
-    if (!r && !sl_function(SL_DLSS, "slDLSSSetOptions", (void **)&sl_dlss_options)) able_to |= BY_DLSS;
+    if (!r && !sl_function(SL_DLSS, "slDLSSSetOptions", (void **)&sl_dlss_options)) {
+        able_to |= BY_DLSS;
+        /* Before RTX 40 it takes longer than the engine's own way: 3.5 ms against 0.8 at 3440 x 1280 on an RTX 3050. */
+        const char *name = card.deviceName;
+        if (!strstr(name, " Ada") && (strstr(name, "RTX 20") || strstr(name, "RTX 30") || strstr(name, "RTX A") || strstr(name, "Quadro") || strstr(name, "TITAN"))) able_to |= DLSS_IS_DEAR;
+    }
     else upscale_says("DLSS is not for this card or driver", r);
     if (!sl_supported(SL_PCL, &on)) sl_function(SL_PCL, "slPCLSetMarker", (void **)&sl_mark);
     r = sl_supported(SL_REFLEX, &on);
@@ -492,9 +497,8 @@ static int by_dlss(i64 colour, i64 motion, i64 depth, i64 clear, i64 to, const f
         sl_dlss o = {SL_HEAD(3, 0x6ac826e4, 0x4c61, 0x4101, 0xa9, 0x2d, 0x63, 0x8d, 0x42, 0x10, 0x57, 0xb8)};
         o.mode = mode, o.width = t->width, o.height = t->height;
         o.exposed = o.exposure_scale = 1;
-        /* The models NVIDIA takes for the two fastest ways are made for RTX 40 and newer: before that they take twice as long as the one for the rest (K). */
-        const char *name = card.deviceName;
-        if (!strstr(name, " Ada") && (strstr(name, "RTX 20") || strstr(name, "RTX 30") || strstr(name, "RTX A") || strstr(name, "Quadro") || strstr(name, "TITAN")))
+        /* The models NVIDIA takes for the two fastest ways take twice as long there as the one for the rest (K). */
+        if (able_to & DLSS_IS_DEAR)
             for (int i = 0; i < 5; i++) o.presets[i] = 11;
         r = sl_dlss_options(&sl_eye, &o);
         mode_told = mode, wide_told = t->width, high_told = t->height;
