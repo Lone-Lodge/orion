@@ -13,6 +13,9 @@ double PAGE(window_scale)(void);
 void PAGE(window_run)(void);
 void PAGE(window_keep_mouse)(int on);
 void PAGE(window_fill)(int on);
+void PAGE(window_most)(double a_second);
+void PAGE(window_ease)(double a_second);
+int PAGE(window_rests)(void);
 void PAGE(window_close)(void);
 int PAGE(event_next)(void);
 int PAGE(event_key)(void);
@@ -93,6 +96,9 @@ const char *wnd_says(void) { return orion_text_from_c("this page has no canvas t
 i64 wnd_title(const char *title) { page_window_title(title, text_bytes(title)); return 0; }
 i64 wnd_keep_mouse(i64 on) { page_window_keep_mouse(on != 0); return 0; }
 i64 wnd_fill(i64 on) { page_window_fill(on != 0); return 0; }
+i64 wnd_most(double a_second) { page_window_most(a_second); return 0; }
+i64 wnd_ease(double a_second) { page_window_ease(a_second); return 0; }
+i64 wnd_rests(void) { return page_window_rests(); }
 /* The browser has the frame. */
 i64 wnd_own_top(i64 high) { (void)high; return 0; }
 i64 wnd_top_button(i64 x, i64 y, i64 wide, i64 high, i64 maximises) { (void)x, (void)y, (void)wide, (void)high, (void)maximises; return 0; }
@@ -211,6 +217,8 @@ const char *gpu_told(i64 closely) {
     all[page_card_told(all, (int)sizeof all - 1)] = 0;
     return orion_text_from_c(all);
 }
+/* A page that is not seen has no turns at all. */
+i64 gpu_let_be(void) { return 0; }
 i64 gpu_took(void) { return page_card_took(); }
 i64 gpu_meter(i64 wanted) { return page_card_meter((int)wanted); }
 i64 gpu_begin(i64 w, i64 h) { target = 0; gone_forget(); page_card_begin((int)w, (int)h); return 0; }

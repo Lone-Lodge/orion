@@ -673,6 +673,63 @@ static void look_with_mouse(int front) {
     kept_now = keep;
 }
 
+static RECT inside_of(HWND w) {
+    RECT r;
+    GetClientRect(w, &r);
+    MapWindowPoints(w, NULL, (POINT *)&r, 2);
+    return r;
+}
+
+/* Whether one window hides all of ours. Windows does not say so itself. Only the inside of the other counts, for its edges may
+ * be shadow, and none that one may see through. */
+static int is_covered(void) {
+    static HRESULT(WINAPI *ask)(HWND, DWORD, void *, DWORD);
+    static int asked;
+    if (!asked++) {
+        HMODULE dwm = LoadLibraryA("dwmapi.dll");
+        if (dwm) ask = (HRESULT(WINAPI *)(HWND, DWORD, void *, DWORD))(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+    }
+    RECT mine = inside_of(window);
+    int steps = 0;
+    for (HWND w = GetWindow(window, GW_HWNDPREV); w && steps < 500; w = GetWindow(w, GW_HWNDPREV), steps++) {
+        if (!IsWindowVisible(w) || IsIconic(w)) continue;
+        if (GetWindowLongPtrW(w, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT | 0x00200000 /* WS_EX_NOREDIRECTIONBITMAP */)) continue;
+        /* One on another desktop, or an app that sleeps, is only said to be there. */
+        DWORD cloaked = 0;
+        if (ask && ask(w, 14 /* DWMWA_CLOAKED */, &cloaked, sizeof cloaked) == S_OK && cloaked) continue;
+        RECT its = inside_of(w);
+        if (its.left <= mine.left && its.top <= mine.top && its.right >= mine.right && its.bottom >= mine.bottom) return 1;
+    }
+    return 0;
+}
+
+static int wnd_seen(void) {
+    static ULONGLONG looked;
+    static int covered;
+    if (!window) return SEEN_FRONT;
+    if (IsIconic(window)) return SEEN_NOT;
+    if (GetForegroundWindow() == window) { looked = 0; return SEEN_FRONT; }
+    ULONGLONG now = GetTickCount64();
+    if (now - looked > 250) looked = now, covered = is_covered();
+    return covered ? SEEN_NOT : SEEN_BESIDE;
+}
+
+/* That of the screen it stands on: a window may be moved, and a screen set to another. */
+static double wnd_hertz(void) {
+    static ULONGLONG looked;
+    static double hertz;
+    ULONGLONG now = GetTickCount64();
+    if (looked && now - looked < 1000) return hertz;
+    looked = now;
+    hertz = 0;
+    MONITORINFOEXW on;
+    DEVMODEW mode = {.dmSize = sizeof mode};
+    on.cbSize = sizeof on;
+    if (window && GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&on) && EnumDisplaySettingsW(on.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+        hertz = mode.dmDisplayFrequency;
+    return hertz;
+}
+
 i64 wnd_pump(void) {
     begun = 1;
     MSG m;

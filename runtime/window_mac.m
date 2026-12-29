@@ -14,6 +14,15 @@ static const char *says = "";
 #include "screen_events.h"
 #include "pads.h"
 
+static int wnd_seen(void) {
+    if (window.isKeyWindow && NSApp.isActive) return SEEN_FRONT;
+    return window.occlusionState & NSWindowOcclusionStateVisible ? SEEN_BESIDE : SEEN_NOT;
+}
+static double wnd_hertz(void) {
+    if (@available(macOS 12.0, *)) return (double)window.screen.maximumFramesPerSecond;
+    return 0;
+}
+
 const char *wnd_says(void) { return orion_text_from_c(says); }
 void *wnd_handle(int which) { return which ? (__bridge void *)window : (__bridge void *)layer; }
 i64 wnd_width(void) { return width; }
