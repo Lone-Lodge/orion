@@ -2216,6 +2216,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     window_width: () => canvas.width,
     window_height: () => canvas.height,
     window_scale: page.scale,
+    window_most: (a_second) => { most = a_second; },
+    window_ease: (a_second) => { eased = a_second; },
+    window_rests: () => (eased > 0 && (most <= 0 || eased < most) ? 1 : 0),
     window_run: () => { card?.turns(); soon(turn); },
     window_close: () => { open = false; left = true; page.close(); },
     event_next: () => page.next(),
@@ -2368,6 +2371,8 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       done();
     };
   });
+  // Turns a second at most, as the player chose and while little happens, or 0, and when the next is due.
+  let most = 0, eased = 0, next = 0;
   const turn = async () => {
     if (!open || failed) {
       pictured();
@@ -2382,9 +2387,15 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       card.whenDone(once);
       return soon(once);
     }
+    const since = performance.now();
+    const each = 1000 / Math.min(most || Infinity, eased || Infinity);
+    if (each > 0) {
+      // A screen's next picture comes at its own time, so one that is all but due is taken.
+      if (since < next - 2) return soon(turn);
+      next = Math.max(next, since - each) + each;
+    }
     page.fit();
     page.begin();
-    const since = performance.now();
     try {
       await call('orion_screen_turn');
       orionMeter.turn(performance.now() - since);

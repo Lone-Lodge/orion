@@ -53,6 +53,11 @@ orbit run --page bay.or      # in a web page, at http://127.0.0.1:4180
 
 None of this is in a game that is built to be handed over.
 
+## When nobody looks
+
+A window that is minimised or covered has fifteen turns a second. The steps go on as before, and `nobody_looks()` is true: leave out
+what is only to be looked at, and say `no_picture()` from `gpu`. `orbit ask picture` wakes it, and gets its picture when ten are drawn.
+
 ## Watch out for
 
 - **All that changes is in `Game`, and only data.** It is kept for going back in time, and

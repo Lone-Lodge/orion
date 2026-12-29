@@ -34,6 +34,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   Rain, wind and thunder are played in the group `weather` (`thunder`).
 - **Bramblewick is the castle one builds on** - `games/bramblewick` is the page with that name, and `tests/speed/shaping` is gone into it. The older
   game there is gone. It is where new parts of the engine are tried. `page.py` beside it makes the page for claude.ai.
+- **A game rests when nothing happens** - `screen: most` in `game.config`, and in the menu, is how many pictures a second there may be. A menu goes at 60, and at 30
+  when it is let be. A window behind the one that is used goes at about 60, and one that is minimised or covered takes 15 turns a second and draws nothing, while time,
+  sound and play over a net go on (`window_at_most`, `window_eases_to`, `window_rests`, `window_is_seen` in `window`, `no_picture` in `gpu`, `nobody_looks` in `play`). `ORION_AWAKE=1` turns it off for measuring.
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
