@@ -1853,11 +1853,11 @@ define cmd_phone():
     if is_app:
         if android_clang() is "": die("orbit: an app for Android takes Android's own tools, the NDK, with ANDROID_NDK_HOME set to where they are: https://developer.android.com/ndk/downloads")
         p = package_of(path)
-        mkdir_all(p.out + "/.work")
+        mkdir_all(p.work)
         slot_set("orbit:for", 3)
         package_app(p)
         slot_set("orbit:for", os_kind())
-        _ = remove_tree(p.out + "/.work")
+        _ = remove_tree(p.work)
         desk.app = "{p.out}/{p.name}-{p.version}.apk"
     openssl = openssl_here()
     certificate = if is_app then "" else phone_certificate(openssl)
@@ -2156,7 +2156,7 @@ define webview_project() -> truth:
     found
 
 # `is_project` when what is made is the project here, and not a file that happens to lie in it.
-type Package: is_project: truth, path: text, name: text, title: text, version: text, publisher: text, out: text, icon: text, png: text, assets: list of text, held: text
+type Package: is_project: truth, path: text, name: text, title: text, version: text, publisher: text, out: text, icon: text, png: text, assets: list of text, held: text, work: text
 
 define uses_identity(path: text) -> truth:
     # Look for the reserved paths, independent of spacing around embed.
@@ -2174,10 +2174,11 @@ define prepare_identity(path: text):
     name = nb_setting(lines, "name", last_part(path_drop_or(path)))
     folder = beside + "/build"
     mkdir_all(folder)
-    write_or_stop(folder + "/orbit.name", name)
-    write_or_stop(folder + "/orbit.title", nb_setting(lines, "title", name))
     config = beside + "/game.config"
-    write_or_stop(folder + "/orbit.game.config", if file_exists(config) then read_file(config) else "# No game defaults")
+    # Another build may be reading them, so what is right already is let be.
+    loop made in [["name", name], ["title", nb_setting(lines, "title", name)], ["game.config", if file_exists(config) then read_file(config) else "# No game defaults"]]:
+        at = "{folder}/orbit.{made[0]}"
+        if not file_exists(at) or read_file(at) is not made[1]: write_or_stop(at, made[1])
 
 define package_of(path: text) -> Package:
     is_project = file_exists("Orbit.toml") and replace(path, "\\", "/") is main_file()
@@ -2202,7 +2203,9 @@ define package_of(path: text) -> Package:
         is_project: is_project, path: path, name: name, title: nb_setting(lines, "title", if uses_identity(path) then name else page_title(beside, name)),
         version: nb_setting(lines, "version", if is_project then "0.0.0" else "1.0"),
         publisher: nb_setting(lines, "publisher", ""), out: if is_project then "dist" else beside + "/dist",
-        icon: icon, png: if is_png then icon else drawn, assets: assets, held: held
+        icon: icon, png: if is_png then icon else drawn, assets: assets, held: held,
+        # The page is made beside the programs, in a room of its own.
+        work: (if is_project then "dist" else beside + "/dist") + (if list_contains(args_after(2), "web") then "/.work-web" else "/.work")
     }
 
 # The files of a folder that a game reads while it runs. What they were made from, as a .blend, stays at home.
@@ -2244,7 +2247,7 @@ define path_drop_end(file: text) -> text: part(file, 0, length(file) - 4)
 define cmd_package():
     said = args_after(2)
     paths = loop a in said where ends_with(a, ".or"): a
-    systems = loop a in said where not ends_with(a, ".or") and not has(["--beside", "--live", "--state"], a): a
+    systems = loop a in said where not ends_with(a, ".or") and not has(["--beside", "--live", "--state", "--if-any", "--told"], a): a
     loop a in systems:
         if not has(["windows", "linux", "mac", "web", "android"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web] [android] [--beside] [--live]")
     # A page may be handed to somebody to try the editor in. A program would answer whoever asks it.
@@ -2253,15 +2256,19 @@ define cmd_package():
     path = if length(paths) > 0 then paths[0] else main_file()
     if not file_exists(path): die("orbit: no such file `{path}`")
     p = package_of(path)
-    say_missing_models(path)
-    _ = remove_tree(p.out + "/.work")
-    mkdir_all(p.out + "/.work")
+    if not has(said, "--told"): say_missing_models(path)
+    _ = remove_tree(p.work)
+    mkdir_all(p.work)
     here = ["windows", "linux", "mac"][os_kind()]
     # Without being asked it makes all it can, and says what it could not.
     all = length(systems) is 0
     loop system in ["windows", "linux", "mac"]:
         if has(systems, system) and system is not here and system is not "windows":
             die("orbit: a program for {system} is made on {system}")
+    # The page is another program for the compiler, and has nothing to wait for.
+    prepare_identity(path)
+    page_too = all or (has(systems, "web") and length(systems) > 1)
+    page = if page_too then start_command_to_file(program_path(), ["package", path, "web", "--told"] + (loop a in said where a is "--beside": a) + (if all then ["--if-any"] else []), p.out + "/.page.said") else -1
     if all or has(systems, here): package_program(p)
     if here is not "windows" and (all or has(systems, "windows")):
         if has_mingw():
@@ -2270,13 +2277,20 @@ define cmd_package():
             slot_set("orbit:for", os_kind())
         else if all: print_line(c_dim("(not for Windows: that takes mingw-w64 and lld here, or a Windows machine)"))
         else: die("orbit: making a Windows program here takes mingw-w64 and lld")
-    if all or has(systems, "web"): package_page(p, not all)
+    if not page_too and has(systems, "web"): package_page(p, not has(said, "--if-any"))
     if has(systems, "android"):
         if android_clang() is "": die("orbit: an app for Android takes Android's own tools, the NDK, with ANDROID_NDK_HOME set to where they are: https://developer.android.com/ndk/downloads")
         slot_set("orbit:for", 3)
         package_app(p)
         slot_set("orbit:for", os_kind())
-    _ = remove_tree(p.out + "/.work")
+    _ = remove_tree(p.work)
+    if page_too:
+        loop:
+            if finished_within(page, 1000): break
+        told = trim(read_file(p.out + "/.page.said"))
+        _ = remove_file(p.out + "/.page.said")
+        if told is not "": print_line(told)
+        if command_result(page) is not 0: exit_with(1)
 
 # Its C library is all that clang lacks.
 define has_mingw() -> truth: run_command_quiet("x86_64-w64-mingw32-gcc", ["--version"]) is 0 and run_command_quiet("ld.lld", ["--version"]) is 0
@@ -2285,10 +2299,10 @@ define package_program(p: Package):
     system = target_os()
     folder = "{p.out}/{p.name}{if crossing() then "-win" else ""}"
     _ = remove_tree(folder)
-    built = "{p.out}/.work/{p.name}{if system is 0 then ".exe" else ""}"
+    built = "{p.work}/{p.name}{if system is 0 then ".exe" else ""}"
     if system is 0:
-        write_or_stop(p.out + "/.work/icon.res", windows_resource(p.icon, if crossing() then read_file(default_runtime() + "/orion.manifest") else "", windows_facts(p.name, p.title, p.version, p.publisher)))
-        slot_set("orbit:res", p.out + "/.work/icon.res")
+        write_or_stop(p.work + "/icon.res", windows_resource(p.icon, if crossing() then read_file(default_runtime() + "/orion.manifest") else "", windows_facts(p.name, p.title, p.version, p.publisher)))
+        slot_set("orbit:res", p.work + "/icon.res")
     slot_set("orbit:package", built)
     if cli_build(p.path) is "": exit_with(1)
     app = "{folder}/{p.title}.app"
@@ -2302,7 +2316,7 @@ define package_program(p: Package):
     beside = if system is 2 then contents + "/Resources" else folder
     mkdir_all(beside)
     loop a in p.assets: copy_asset(a, beside)
-    if is_dir(p.out + "/.work/beside"): copy_tree(p.out + "/.work/beside", beside + "/beside")
+    if is_dir(p.work + "/beside"): copy_tree(p.work + "/beside", beside + "/beside")
     if system is 2:
         write_or_stop(contents + "/Info.plist", mac_facts(p.name, p.title, p.version))
         write_or_stop(beside + "/icon.icns", mac_icon(p.png))
@@ -2354,7 +2368,7 @@ define lay_upscalers(from: text, folder: text):
 
 # An app for Android, in one .apk that a phone installs when it is opened there.
 define package_app(p: Package):
-    built = "{p.out}/.work/lib{p.name}.so"
+    built = "{p.work}/lib{p.name}.so"
     slot_set("orbit:package", built)
     if cli_build(p.path) is "": exit_with(1)
     slot_set("orbit:package", "")
@@ -2364,7 +2378,7 @@ define package_app(p: Package):
         ShipFile{path: "lib/{if android_cpu() is "aarch64" then "arm64-v8a" else android_cpu()}/lib{p.name}.so", body: read_file(built), runs: false}]
     edit read: list of ShipFile = []
     loop a in p.assets: read = read + files_in(a, a, "")
-    if is_dir(p.out + "/.work/beside"): read = read + files_in(p.out + "/.work/beside", "beside", "")
+    if is_dir(p.work + "/beside"): read = read + files_in(p.work + "/beside", "beside", "")
     if length(read) > 0:
         edit told = ""
         edit sums = ""
@@ -2391,7 +2405,7 @@ define signed_app(p: Package, apk: text) -> text:
         _ = run_command_quiet(openssl_here(), ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "20000", "-subj", "/CN=Orion", "-keyout", key, "-out", folder + "/certificate.pem"])
         if os_kind() is not 0: _ = run_command_quiet("chmod", ["600", key])
         print_line(c_dim("(a new key to sign apps with: {key}. Keep it: a phone takes a new version only from the same one)"))
-    work = p.out + "/.work"
+    work = p.work
     openssl(["x509", "-in", folder + "/certificate.pem", "-outform", "DER", "-out", work + "/certificate"])
     openssl(["pkey", "-in", key, "-pubout", "-outform", "DER", "-out", work + "/public"])
     signed = apk_to_sign(apk, read_file(work + "/certificate"))
@@ -2416,7 +2430,7 @@ define package_page(p: Package, asked: truth):
     beside = path_parent(p.path)
     own = beside + "/index.html"
     name = last_part(path_drop_or(p.path))
-    wasm = "{p.out}/.work/{name}.wasm"
+    wasm = "{p.work}/{name}.wasm"
     slot_set("orbit:page packaged", 1)
     choose build_web(p.path, wasm):
         error(why) then:
@@ -2433,7 +2447,7 @@ define package_page(p: Package, asked: truth):
             _ = remove_tree(folder)
             mkdir_all(folder)
             # What is to come later is not in the page, or it would have to come first.
-            if is_dir(p.out + "/.work/beside"): copy_tree(p.out + "/.work/beside", folder + "/beside")
+            if is_dir(p.work + "/beside"): copy_tree(p.work + "/beside", folder + "/beside")
             write_or_stop(folder + "/index.html", one_page(page, read_file(runtime + "/orion_kept.js"), scripts_of(page, beside, runtime), files, p.title))
             write_or_stop(folder + "/page.webmanifest", page_facts(p.title, held: p.held))
             write_or_stop(folder + "/keeper.js", "const NAME = {quoted("orion " + p.name)};\n{read_file(runtime + "/orion_keeper.js")}")
