@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
   Rain, wind and thunder are played in the group `weather` (`thunder`).
+- **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
+  shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors at half the
+  size (`Copies.mirrors`), and water at the height of the sea carries no ice.
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).
