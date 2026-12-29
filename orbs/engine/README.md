@@ -37,7 +37,7 @@ define main():
 | `title` `settings` `scene` `file` `fresh` `stand` `prepare` | as in [`play`](../play/README.md) |
 | `actions` | what one can do, for keys, pad and fingers, from [`steer`](../steer/README.md) |
 | `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew. The next time one is in it at once, where one was. What a game kept by an older version does not know of is said with `start_game(.., changes: ["Monster.hunger = 0.5"])`, as in [`save`](../save/README.md) |
-| `keeping` | for a game that is much more than what somebody has made in it, as a castle of 29,000 stones: `some(Keeping{said: .., opened: ..})` says what of it to keep, with `saved_bytes`, and makes the game of that again, with `from_saved`. It is then kept within a second of each change |
+| `said` `opened` | for a game that is much more than what somebody has made in it, as a castle of 29,000 stones: `said` tells what of it to keep, with `saved_bytes`, and `opened` makes the game of that again, with `from_saved`. It is then kept within a second of each change |
 | `theme` | how menus look, from [`widgets`](../widgets/README.md) |
 | `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
 | `systems` | what the game does, in order |
@@ -91,6 +91,10 @@ start_game(Engine{...}, tools: [wolves_tool()])
 ```
 
 `tools` are the game's own, beside the engine's. In a finished game there is none of it.
+
+A game that keeps its things in a way of its own, and changes them by its own hand, says them with `told`. It gets the scene as it is written and
+answers what it is to be, or `none` when nothing is new, and what was done by hand is then one change to undo. `nothing_had()` is a thing to
+begin from, and `in_editor()` and `editor_holds()` tell the game when its own arrows and hints are to rest.
 
 ## One name, two uses
 
