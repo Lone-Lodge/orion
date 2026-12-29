@@ -97,6 +97,14 @@ const char *wnd_says(void) { return orion_text_from_c("this page has no canvas t
 i64 wnd_title(const char *title) { page_window_title(title, text_bytes(title)); return 0; }
 i64 wnd_keep_mouse(i64 on) { page_window_keep_mouse(on != 0); return 0; }
 i64 wnd_mouse_is_kept(void) { return page_window_mouse_is_kept(); }
+/* The system decides how large a window is and where it stands. */
+i64 wnd_screens(void) { return 0; }
+i64 wnd_screen_width(i64 i) { (void)i; return 0; }
+i64 wnd_screen_height(i64 i) { (void)i; return 0; }
+i64 wnd_screen(void) { return 0; }
+i64 wnd_to_screen(i64 i) { (void)i; return 0; }
+i64 wnd_size(i64 wide, i64 high) { (void)wide, (void)high; return 0; }
+
 i64 wnd_fill(i64 on) { page_window_fill(on != 0); return 0; }
 i64 wnd_most(double a_second) { page_window_most(a_second); return 0; }
 i64 wnd_ease(double a_second) { page_window_ease(a_second); return 0; }
@@ -250,6 +258,9 @@ i64 gpu_moves(i64 motion, i64 depth, const void *list) { return 0; }
 i64 gpu_scene_done(void) { return 0; }
 i64 gpu_between(i64 on) { return 0; }
 i64 gpu_prompt(i64 how) { return 0; }
+/* The browser shows them in step. */
+i64 gpu_in_step(i64 on) { return 0; }
+i64 gpu_memory(i64 all) { return 0; }
 i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }

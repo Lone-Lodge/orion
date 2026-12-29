@@ -134,6 +134,14 @@ static void look_with_mouse(int front) {
     else [NSCursor unhide];
 }
 
+/* Not told here yet: a menu shows no choice for them. */
+i64 wnd_screens(void) { return 0; }
+i64 wnd_screen_width(i64 i) { (void)i; return 0; }
+i64 wnd_screen_height(i64 i) { (void)i; return 0; }
+i64 wnd_screen(void) { return 0; }
+i64 wnd_to_screen(i64 i) { (void)i; return 0; }
+i64 wnd_size(i64 wide, i64 high) { (void)wide, (void)high; return 0; }
+
 i64 wnd_fill(i64 on) {
     if (window && ((window.styleMask & NSWindowStyleMaskFullScreen) != 0) != (on != 0)) [window toggleFullScreen:nil];
     return 0;
