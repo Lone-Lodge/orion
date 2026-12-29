@@ -991,6 +991,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   of metres a second. `physics` now lets go of what a joint was held with as far as the joint is unsure. Beams sag no more than before, at the same speed.
 - **A save that is hurt costs one save, not the game** - the one before the last is kept beside it, `load_game` opens that when the last cannot be read,
   and `opened_older` says so. `save_soon` leaves the wait for the disk to another thread: 0 ms in place of 61 on a slow disk.
+- **A photo does not end the game** - in a browser that hides what is painted the picture comes out empty, and the game goes on.
 - **A window that is closed gives the program one picture more** - it hears `close` while it still runs, and can save.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.

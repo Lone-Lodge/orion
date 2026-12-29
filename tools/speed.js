@@ -120,6 +120,7 @@ async function openPage(file, first, counts) {
     navigator: { language: 'en', userAgent: '', gpu: { requestAdapter: async () => dull({ limits: {}, features: new Set(), info: {}, requestDevice: async () => fakeDevice() }) } },
     document: { ...element(), body: element(), documentElement: { lang: 'en' }, createElement: element, hasFocus: () => true, activeElement: canvas },
     requestAnimationFrame: (then) => next.push(then),
+    File, Blob,
     GPUBufferUsage: flags, GPUTextureUsage: flags, GPUShaderStage: flags, GPUMapMode: flags,
   };
   inside.globalThis = inside;
