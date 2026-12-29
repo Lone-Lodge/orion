@@ -78,6 +78,17 @@ loop n in story_step(edit g.story, book, s.step): ...        # once a step, for 
 `StoryNews` is what came of it: `it_opens` and `it_shuts` are for the game to show, and the rest is to be read. `story_offers` is what the key does just now, `story_said` who talks and what
 can be answered, `story_goals` what one has set out to do, and `is_open_now` whether a door stands open.
 
+## Chosen by hand
+
+```orion
+loop c in story_choices(book, tells, able): ...              # what a ring round the thing can hold: "Opens with brass key", "Gives coin"
+tells = story_chosen(book, tells, able, "Gives coin")         # with it, or without it when it was so already
+tells = story_rewritten(tells, "asks", "Have you seen my hat?")   # what somebody says, written over
+```
+
+`able` is what the thing can do at all: `StoryAble{opens: true, talks: false}` for a door. What somebody asks for and nobody gives comes first among what can be given,
+so a missing key is one press away.
+
 `Story` is a value: `save` keeps it, and one goes back to it with the rest of the game. `story_text` writes it all as above.
 
 It is made of [`inventory`](../inventory/README.md), [`quest`](../quest/README.md) and [`dialogue`](../dialogue/README.md). For talks with many ways to go, and errands with many goals, use those.
