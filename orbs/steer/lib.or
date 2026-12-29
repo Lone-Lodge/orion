@@ -4,6 +4,7 @@
 #   steered  Steer  wants
 #   thumb_parts, to draw what the fingers press, and thumb_spot, where a button is
 #   key_for  give_key  keys_chosen, to let the player choose
+#   Mode  mode  Mouse  all_actions  go_to_mode  press_anew, for what is done on foot, in a car, when building
 #
 #   steering = new_steering([action("jump", ["space", "south"], "Jump"), action("throw", ["mouse_left", "r2"], "Throw")])
 #
@@ -21,8 +22,14 @@ use window
 
 # Something one can do: its `name` in the program, the keys and buttons for it as `window`
 # names them, and what its round button says when there are only fingers. Nothing `shown`
-# is no button.
-public type Action: name: text, keys: list of text, shown: text
+# is no button. `mode` is the only mode it is heard in, "" for all of them.
+public type Action: name: text, keys: list of text, shown: text, mode: text = ""
+
+# The mouse: `free` to point with, or `locked`, hidden and turning the view.
+public type Mouse: free, locked
+
+# What one does for a while, as driving or building: its own actions, heard only then, and what the mouse is for.
+public type Mode: name: text, mouse: Mouse, actions: list of Action
 
 # What is wanted now.
 #   go      x to the right and y ahead, at most 1 long
@@ -38,13 +45,13 @@ type Finger: key: text, does: number, from: Vec2, at: Vec2
 #   actions      what one can do
 #   mouse_turns  radians for each of the designer's pixels, and `stick_turns` radians a second
 #   up_is_down   the view is tilted the other way about
-#   needs_press  the mouse only turns the view while a button is down. False with
-#                `window_keep_mouse(true)`, where every move comes as `look`
+#   needs_press  a mouse that is free only turns the view while a button is down. One that is locked always does
 #   thumbs       a finger on the left goes, and the thumb stick is drawn. False where nobody goes
 #                anywhere: a finger is then for the view, or for the game's own
 #   ways         the keys for "ahead", "back", "left", "right" and "fast"
+#   mode         the one it is in: `go_to_mode` changes it
 # and `by` is what was used last: "keys", "pad" or "fingers". It says which hints to show.
-public type Steering: actions: list of Action, ways: list of Action, mouse_turns: f32, stick_turns: f32, up_is_down: truth, needs_press: truth, thumbs: truth, by: text, left: Vec2, right: Vec2, fingers: list of Finger, mouse: Vec2, drags: truth
+public type Steering: actions: list of Action, ways: list of Action, mouse_turns: f32, stick_turns: f32, up_is_down: truth, needs_press: truth, thumbs: truth, by: text, left: Vec2, right: Vec2, fingers: list of Finger, mouse: Vec2, drags: truth, mode: text = "", waits: list of text = []
 
 the_stick = -1
 the_view = -2
@@ -53,6 +60,44 @@ nothing_at_all = -3
 public define action(name: text, keys: list of text, shown: text = "") -> Action:
     example action("jump", ["space"]).shown is ""
     Action{name: name, keys: keys, shown: shown}
+
+# A mode of the game: `mode("building", free, [action("place", ["mouse_left"])])`.
+public define mode(name: text, mouse: Mouse, actions: list of Action) -> Mode:
+    example mode("building", Mouse.free, []).name is "building"
+    require name is not ""
+    Mode{name: name, mouse: mouse, actions: actions}
+
+# The actions that are always heard and those of all modes, for `new_steering`.
+public define all_actions(always: list of Action, modes: list of Mode) -> list of Action:
+    example all_actions([], [mode("driving", locked, [action("brake", ["space"])])])[0].mode is "driving"
+    edit out = always
+    loop m in modes: out = out + (loop a in m.actions: collect Action{..a, mode: m.name})
+    out
+
+# From now on the actions of that mode are heard, and no other's. What is down when it changes has to be pressed again: the key that
+# one got into the car with does not get one out of it.
+# no example: changes what it is given - proven by test_a_mode_has_its_own_actions
+public define go_to_mode(edit t: Steering, name: text, s: Screen):
+    if t.mode is name: return
+    t.mode = name
+    press_anew(edit t, s)
+
+# What is held now does nothing until it is pressed again. Ways go on. For when a menu has gone, that a key was pressed in.
+# no example: changes what it is given - proven by test_what_is_let_go_has_to_be_pressed_again
+public define press_anew(edit t: Steering, s: Screen):
+    t.waits = keep(s.down, (k: text) -> truth: not pressed(s, k))
+    t.fingers = loop f in t.fingers: collect if f.does >= 0 then Finger{..f, does: nothing_at_all} else f
+
+define is_heard(t: Steering, a: Action) -> truth: a.mode is "" or a.mode is t.mode
+
+# The keys of an action now: a mode has the first word about its keys.
+define keys_heard(t: Steering, a: Action) -> list of text:
+    if not is_heard(t, a): return []
+    if a.mode is not "" or t.mode is "": return a.keys
+    keep(a.keys, (k: text) -> truth: not any(t.actions, (other: Action) -> truth: other.mode is t.mode and has(other.keys, k)))
+
+# Can both be wanted at once, so that they may not have the same key?
+define meets(t: Steering, name: text, a: Action) -> truth: any(t.actions + t.ways, (b: Action) -> truth: b.name is name and (a.mode is "" or b.mode is "" or a.mode is b.mode))
 
 # The buttons of a pad, as `window` names them. All others are keys or the mouse.
 pad_names = ["south", "east", "west", "north", "l1", "r1", "l2", "r2", "back", "start", "l3", "r3", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "stick_up", "stick_down", "stick_left", "stick_right", "touch_pad"]
@@ -76,11 +121,12 @@ public define give_key(edit t: Steering, name: text, key: text) -> text:
     if key is "" or not any(t.actions + t.ways, (a: Action) -> truth: a.name is name): return ""
     edit loser = ""
     loop a in t.actions + t.ways:
-        if a.name is not name and has(a.keys, key):
+        if a.name is not name and has(a.keys, key) and meets(t, name, a):
             # No key of this kind to trade. Keep the last binding intact.
             if old is "" and not any(a.keys, (k: text) -> truth: k is not key): return ""
             loser = a.name
-    t.actions = loop a in t.actions: collect rekeyed(a, name, key, old)
+    before = t
+    t.actions = loop a in t.actions: collect if meets(before, name, a) then rekeyed(a, name, key, old) else a
     t.ways = loop a in t.ways: collect rekeyed(a, name, key, old)
     loser
 
@@ -121,6 +167,9 @@ public define wants(st: Steer, name: text) -> truth:
 thumb_goes = 52.0
 button_wide = 72.0
 
+# How much of `mouse_turns` a locked mouse has: it turns the view all the while, and is moved much farther than one drags.
+locked_turns = 0.5
+
 # How much the view turns for each turn of the hand.
 turn_counts = 2.0
 
@@ -137,7 +186,7 @@ define button_at(k: number, s: Screen) -> Vec2:
 
 # The actions that have a button, by their places in `actions`.
 define buttons_of(t: Steering) -> list of number:
-    loop i, a in t.actions where a.shown is not "":
+    loop i, a in t.actions where a.shown is not "" and is_heard(t, a):
         collect i
 
 # What somebody wants, out of what was done since the last picture. Ask once for each.
@@ -147,13 +196,14 @@ public define steered(edit t: Steering, s: Screen) -> Steer:
     edit aims = vec2(0, 0)
     edit touched = false
     edit quick: list of text = []
+    t.waits = keep(t.waits, (k: text) -> truth: held(s, k) and not pressed(s, k))
     loop e in s.events:
         if e.what is "stick":
             if e.key is "left": t.left = vec2(e.x, e.y)
             else: t.right = vec2(e.x, e.y)
             if abs(e.x) + abs(e.y) > 0.3: t.by = "pad"
         if e.what is "look":
-            turns = add2(turns, vec2(e.x, 0 - e.y))
+            turns = add2(turns, vec2(e.x * locked_turns, 0 - e.y * locked_turns))
             t.by = "keys"
         # Aiming by turning the pad or the telephone, when the game has asked for it.
         if e.what is "turn": aims = add2(aims, vec2(e.x * turn_counts, e.y * turn_counts))
@@ -212,14 +262,14 @@ public define steered(edit t: Steering, s: Screen) -> Steer:
     pushed = magnitude2(go)
     fast = goes(t, s, "fast") or t.by is not "keys" and pushed > 0.94
 
-    down = loop i, a in t.actions where any(a.keys, (k: text) -> truth: is_down(s, quick, k, t)) or has(quick, "finger {i}") or any(t.fingers, (f: Finger) -> truth: f.does is i):
+    down = loop i, a in t.actions where any(keys_heard(t, a), (k: text) -> truth: is_down(s, quick, k, t)) or has(quick, "finger {i}") or any(t.fingers, (f: Finger) -> truth: f.does is i):
         collect a.name
     Steer{go: at_most_one(go), look: look, fast: fast, down: down}
 
 # A key that was down for less than a picture counts too. A finger is not the mouse.
 define is_down(s: Screen, quick: list of text, key: text, t: Steering) -> truth:
     if starts_with(key, "mouse") and t.by is "fingers": return false
-    held(s, key) or has(quick, key)
+    held(s, key) and not has(t.waits, key) or has(quick, key)
 
 define is_on_pad(key: text) -> truth:
     has(["south", "east", "west", "north", "l1", "r1", "l2", "r2", "l3", "r3", "back", "start", "touch_pad"], key) or starts_with(key, "dpad") or starts_with(key, "stick")
@@ -314,7 +364,7 @@ define test_the_mouse_turns_the_view_while_it_is_pressed():
     require near2(steered(edit t, s).look, vec2(0, 0))
     s = told(s, "mouse_move", "", 200, 90)
     require near2(steered(edit t, s).look, vec2(0.45, 0.045))
-    require near2(steered(edit t, told(blank(), "look", "", 100, 0)).look, vec2(0.45, 0))
+    require near2(steered(edit t, told(blank(), "look", "", 100, 0)).look, vec2(0.225, 0))
 
 define test_two_thumbs_and_a_button():
     edit t = new_steering([action("run", ["r1"]), action("jump", ["space", "mouse_left"], "Jump")])
@@ -375,3 +425,33 @@ define test_a_shared_default_key_requests_both_actions():
     edit t = new_steering([action("jump", ["f"]), action("throw", ["f"])])
     st = steered(edit t, told(blank(), "key_down", "f", 0, 0))
     require wants(st, "jump") and wants(st, "throw")
+
+define test_a_mode_has_its_own_actions():
+    edit t = new_steering(all_actions([action("jump", ["space"], "Jump"), action("map", ["m"])], [mode("on_foot", locked, [action("get_in", ["e"], "In")]), mode("driving", locked, [action("get_out", ["e"], "Out"), action("brake", ["space"])])]))
+    go_to_mode(edit t, "on_foot", blank())
+    edit s = told(blank(), "key_down", "e", 0, 0)
+    require steered(edit t, s).down is ["get_in"]
+    # The same press does not get one out again.
+    s = told(s, "resize", "", 800, 400)
+    go_to_mode(edit t, "driving", s)
+    require steered(edit t, s).down is []
+    s = told(s, "key_up", "e", 0, 0)
+    require steered(edit t, s).down is []
+    s = told(s, "key_down", "e", 0, 0)
+    require steered(edit t, s).down is ["get_out"]
+    # A key of the mode is not that of what is always heard, and what has no other's key still is.
+    s = told(told(blank(), "key_down", "space", 0, 0), "key_down", "m", 0, 0)
+    require steered(edit t, s).down is ["map", "brake"]
+    require length(buttons_of(t)) is 2
+    # A key may do one thing in each mode, but only one in the same.
+    require give_key(edit t, "get_in", "space") is "jump" and give_key(edit t, "get_out", "b") is "" and give_key(edit t, "brake", "b") is "get_out"
+
+define test_what_is_let_go_has_to_be_pressed_again():
+    edit t = new_steering([action("jump", ["space"])])
+    edit s = told(told(blank(), "key_down", "space", 0, 0), "key_down", "w", 0, 0)
+    s = told(s, "resize", "", 800, 400)
+    press_anew(edit t, s)
+    still = steered(edit t, s)
+    require not wants(still, "jump") and near2(still.go, vec2(0, 1))
+    s = told(told(s, "key_up", "space", 0, 0), "key_down", "space", 0, 0)
+    require wants(steered(edit t, s), "jump")
