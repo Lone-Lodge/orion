@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor's search opens the documentation** - `learn`, or `learn` and a name, under `orbit run`. `orbit learn` with the same
+  `--while` shows it from the one that is there already.
 - **Things are pulled in steps** - a magnet in the editor's header, or Ctrl while one pulls, moves, turns and sizes by even
   steps, and puts what stands on something close to the side of what it comes near.
 - **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
