@@ -19,11 +19,15 @@ use world
 component coin: number
 singleton Purse: coins: number = 0
 singleton View: wide: f32 = 800
+type State: going, won
+singleton Round: state: State = State.won
 event Again
 event Louder: value: f32 = 0
 event Bought: what: text, many: number = 1
 
 public define many_said(n: number) -> text: "{n} coins"
+define half_of(n: number) -> number: n / 2
+most = 10
 
 define send(e: Event) -> Event: e
 
@@ -71,6 +75,13 @@ panel all:
         each = c in all(coin)
         hidden = c.coin > 6
         says = "worth {c.coin}"
+    title:
+        hidden = round.state is not won
+        margin = most
+        says = "Won"
+    title:
+        hidden = round.state is won and most is 10
+        says = "Lost of {most}"
     row slots:
         each = i in 0 until 2
 
@@ -78,6 +89,9 @@ panel all:
             says = "slot {i}"
 
 P
+# What is seen of a feature that is not used is not there either, whatever it speaks of.
+printf 'singleton Cold: at: number = 0\n' > cold.or
+printf 'title cold:\n    says = cold.at\n' > ui/cold.ui
 "$ORION" shown.or shown.ll "--lib=$ROOT/orbs" "$ROOT/orbs" > log.txt 2>&1 || { cat log.txt; exit 1; }
 "$ROOT/dist/orbit.exe" run shown.or 2>&1 | tr -d '\r' | grep -v '^  ' > said.txt
 cat > want.txt <<'P'
@@ -87,6 +101,7 @@ button Again. From the start
 button Two
 worth 3
 worth 6
+Won
 slot 0
 slot 1
 4
@@ -123,6 +138,7 @@ bad 1 'the template `odd` is made of itself' <<< $'odd bag:\n    says = "a"\ntem
 bad 2 '`margin`' <<< $'title bag:\n    margin = "wide"\n    says = "a"'
 bad 2 'has no field `many`' <<< $'title bag:\n    says = purse.many'
 bad 2 'there is no function of that name' <<< $'title bag:\n    says = how_many(1)'
+bad 2 '`half_of` is for shown.or alone; write `public` before it there' <<< $'title bag:\n    says = half_of(1)'
 one() {
     cd "$WORK/bad/$1" || exit 1
     "$ORION" shown.or out.ll "--lib=$ROOT/orbs" "$ROOT/orbs" --quiet 2>&1 | tr -d '\r' > said
@@ -133,7 +149,7 @@ export -f one
 seq "$n" | xargs -P 2 -I {} bash -c 'one {}' || fail=1
 
 # The compiler that stays, as `orbit run` has it.
-mkdir "$WORK/stay"; cp -R Orbit.toml shown.or ui "$WORK/stay"; cd "$WORK/stay" || exit 1
+mkdir "$WORK/stay"; cp -R Orbit.toml *.or ui "$WORK/stay"; cd "$WORK/stay" || exit 1
 mkdir asks
 "$ORION" shown.or first.ll "--lib=$ROOT/orbs" "$ROOT/orbs" --stay=asks > log.txt 2>&1 & stayed=$!
 trap 'kill "$stayed" 2>/dev/null' EXIT

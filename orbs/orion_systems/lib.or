@@ -518,7 +518,7 @@ define sys_rows(known: SysAll, s: Sys, p: SysParam) -> list of text:
 type UiField: name: text, value: text, line: number
 type UiNode: kind: text, name: text, line: number, last: number, fields: list of UiField, inside: list of UiNode
 type UiKind: name: text, takes: list of text, needs: list of text, told: text, holds: truth
-type UiKnown: singletons: list of text, events: list of SysEvent, components: list of text, templates: table of UiNode
+type UiKnown: kept: table of text, singletons: list of text, events: list of SysEvent, components: list of text, templates: table of UiNode
 type UiMade: lines: list of text, rows: list of text, uses: list of text
 
 # `told` is what it says to its event. What has a `!` after it has to be said.
@@ -542,11 +542,13 @@ ui_texts = "says written tip badge shows picture"
 define ui_is(from: Source) -> truth: ends_with(from.path, ".ui")
 
 define ui_known(files: list of Source) -> UiKnown:
-    edit known = UiKnown{singletons: [], events: [], components: [], templates: {}}
+    is_public = (all_of: list of Source, name: text) -> truth: any(all_of, (f: Source) -> truth: contains(f.src, "\npublic define {name}("))
+    edit known = UiKnown{kept: {}, singletons: [], events: [], components: [], templates: {}}
     loop from in files where not ui_is(from):
         loop line in split(from.src, "\n"):
             word = sys_word(line)
             name = sys_name_at(line, bytes_count(word))
+            if starts_with(line, "define ") and not is_public(files, sys_name_at(line, 7)): known.kept[sys_name_at(line, 7)] = from.path
             if word is "singleton ": known.singletons = append(known.singletons, name)
             if word is "component ": known.components = append(known.components, name)
             if word is "event ": known.events = append(known.events, SysEvent{name: name, has_to: false, told: sys_told(split(part(line, 7 + bytes_count(name), bytes_count(line)), " # ")[0])})
@@ -686,11 +688,11 @@ define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: n
             return made
         loop name in sys_apart(pieces[0]): seen = append(seen, name)
         loop name in sys_apart(pieces[0]) where any(known.singletons, (one: text) -> truth: lower(one) is name) or name is "now": sys_wrong(from, each[0].line, "`{name}` is what a singleton is called; give each one another name")
-        made = ui_uses(known, made, each[0].value, seen)
+        made = ui_uses(known, from, each[0].line, made, each[0].value, seen)
         opens = "{lead}(loop {ui_rows(known, made, each[0].value)}"
         closes = ")"
     if length(hidden) > 0:
-        made = ui_uses(known, made, hidden[0].value, seen)
+        made = ui_uses(known, from, if at > 0 then at else hidden[0].line, made, hidden[0].value, seen)
         when = ui_rows(known, made, hidden[0].value)
         opens = if length(each) is 0 then "{lead}(if {when} then [] else [" else "{opens} {if contains(each[0].value, " where ") then "and" else "where"} not ({when})"
         closes = if length(each) is 0 then "])" else ")"
@@ -706,7 +708,7 @@ define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: n
             near = sys_nearest(f.name, there)
             sys_wrong(from, own_line, "a `{kind.name}` has no `{f.name}`" + (if near is "" then " (there is {join(loop one in there: collect "`{one}`", ", ")})" else "; did you mean `{near}`?"))
             continue
-        made = ui_uses(known, made, f.value, seen)
+        made = ui_uses(known, from, own_line, made, f.value, seen)
         made = ui_add(made, own_line, ", {f.name}: {ui_value(known, from, kind, f, own_line, ui_rows(known, made, f.value))}")
     if length(node.inside) + length(in_template) > 0:
         made = ui_add(made, if at > 0 then at else line_of_last_field(node, own_from, line), ", inside: parts_together([")
@@ -777,9 +779,10 @@ define ui_names(value: text) -> list of Row_ui_name:
 type Row_ui_name: name: text, from: number, calls: truth, points: truth
 
 # The singletons and the things that a value asks for become what the system asks for.
-define ui_uses(known: UiKnown, before: UiMade, value: text, names: list of text) -> UiMade:
+define ui_uses(known: UiKnown, from: Source, line: number, before: UiMade, value: text, names: list of text) -> UiMade:
     edit made = before
     loop one in ui_names(value):
+        if has(known.kept, one.name) and not has(names, one.name): sys_wrong(from, line, "`{one.name}` is for {known.kept[one.name]} alone; write `public` before it there")
         if one.calls and one.name is "all":
             asked = ui_asked(known, value, one.from)
             if asked is not "" and not has(made.rows, asked): made.rows = append(made.rows, asked)
