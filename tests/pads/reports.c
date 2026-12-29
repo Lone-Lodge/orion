@@ -12,6 +12,7 @@ long long live_on(void) { return 0; }
 i64 wnd_pump(void) { return 0; }
 i64 wnd_close(void) { return 0; }
 static void window_where(window_place *p) { (void)p; }
+static void window_put(const window_place *p) { (void)p; }
 static void window_appear(const window_place *p) { (void)p; }
 
 static double clock_now = 1000, phone_force;
