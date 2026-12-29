@@ -53,6 +53,7 @@ i64 wnd_keep_mouse(i64 on) { (void)on; return 0; }
 /* It always has the whole screen. */
 i64 wnd_fill(i64 on) { (void)on; return 0; }
 static void window_where(window_place *p) { (void)p; }
+static void window_put(const window_place *p) { (void)p; }
 static void window_appear(const window_place *p) { (void)p; }
 
 /* The size may change without a word, when the telephone is turned. */

@@ -8,6 +8,7 @@ i64 wnd_close(void);
  * the next one can stand between the same others. */
 typedef struct { int x, y, wide, high, filled, typed_in, which; } window_place;
 static void window_where(window_place *p);
+static void window_put(const window_place *p);
 static void window_appear(const window_place *p);
 
 /* While a game is worked on, `orbit run` starts a new version of it beside the old one.
@@ -24,9 +25,13 @@ static FILE *follow_file(const char *name, int number, const char *how) {
     return fopen(path, how);
 }
 
-static int follow_takes_over(window_place *p) {
+static int follow_is_next(void) {
     const char *said = live_on() ? getenv("ORION_FOLLOW") : NULL, *bar = said ? strrchr(said, '|') : NULL;
-    if (!bar || atoi(bar + 1) < 2) return 0;
+    return bar && atoi(bar + 1) > 1;
+}
+
+static int follow_takes_over(window_place *p) {
+    if (!follow_is_next()) return 0;
     FILE *f = follow_file("place", 0, "r");
     if (!f) return 0;
     int got = fscanf(f, "%d %d %d %d %d %d %d", &p->x, &p->y, &p->wide, &p->high, &p->filled, &p->typed_in, &p->which);
@@ -44,7 +49,15 @@ static void follow_turn(void) {
     window_place now = {0};
     if (!is_up) {
         is_up = 1;
-        if (follow_takes_over(&now)) window_appear(&now);
+        if (follow_is_next()) {
+            /* The old one may have moved since, or got its first picture only now. One that never got any left no place. */
+            if (follow_takes_over(&now)) window_put(&now);
+            else {
+                window_where(&now);
+                now.typed_in = 1;
+            }
+            window_appear(&now);
+        }
         if ((f = follow_file("up", 1, "w"))) fclose(f);
     }
     if ((f = follow_file("leave", 1, "r"))) {

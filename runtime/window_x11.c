@@ -206,11 +206,11 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     wnd_title(title);
     if (top_high > 0) frame_is(0);
     window_place old;
-    if (!follow_takes_over(&old)) pXMapWindow(display, window);
-    else {
+    if (!follow_is_next()) pXMapWindow(display, window);
+    else if (follow_takes_over(&old)) {
         width = old.wide;
         height = old.high;
-        pXMoveResizeWindow(display, window, old.x, old.y, (unsigned)width, (unsigned)height);
+        window_put(&old);
     }
     pXFlush(display);
     pads_begin();
@@ -372,6 +372,10 @@ static void window_where(window_place *p) {
     p->high = height;
     pXGetInputFocus(display, &other, &how);
     p->typed_in = other == window;
+}
+
+static void window_put(const window_place *p) {
+    pXMoveResizeWindow(display, window, p->x, p->y, (unsigned)p->wide, (unsigned)p->high);
 }
 
 static void window_appear(const window_place *p) {

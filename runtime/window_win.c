@@ -344,8 +344,8 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     /* Without SWP_NOACTIVATE even a hidden window takes the keys from the program that somebody is in. */
     SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     window_place old;
-    if (follow_takes_over(&old)) SetWindowPos(window, NULL, old.x, old.y, old.wide, old.high, SWP_NOZORDER | SWP_NOACTIVATE);
-    else ShowWindow(window, SW_SHOW);
+    if (follow_takes_over(&old)) window_put(&old);
+    else if (!follow_is_next()) ShowWindow(window, SW_SHOW);
     GetClientRect(window, &inside);
     width = inside.right;
     height = inside.bottom;
@@ -393,6 +393,10 @@ static void window_where(window_place *p) {
     p->which = (int)(intptr_t)window;
     /* Windows lets nobody but the one that is typed in say who is next, and that is asked for here. */
     if (p->typed_in) AllowSetForegroundWindow(ASFW_ANY);
+}
+
+static void window_put(const window_place *p) {
+    SetWindowPos(window, NULL, p->x, p->y, p->wide, p->high, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 static void window_appear(const window_place *p) {
