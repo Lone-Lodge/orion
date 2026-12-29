@@ -1,0 +1,255 @@
+# movebook - the movements a game has in files, for any body on two legs.
+#
+#   take_moves   a .glb or .bvh becomes known by the name of its file
+#   moves_there  what they are called: "wave", or "sword/Slash" where a file has several
+#   has_move  move_lasts  move_found
+#   move_held    how a figure of `motion` is held some seconds into one of them
+#   stood_at     the same where a figure stands
+#   lend_move    gives it to a model, on arms and legs of its own length, as one of the model's own
+#   acts_on      somebody who does one of them over what they do otherwise, and `over_it`, how that is held
+#
+#   why = take_moves("wave", bytes)
+#   choose move_held("wave", 0.5, person(1.8)): ...
+#
+# They are kept for the whole program, beside the game and not in it. See README.md.
+
+use bvh
+use glb
+use math
+use motion
+use puppet
+
+# One file: all that is in it, and where its bones are.
+type MoveFile: glb: Glb, rig: Rig
+
+define no_files() -> table of MoveFile: {}
+define files_known() -> table of MoveFile: slot_get("movebook:files", no_files())
+
+# Makes the movements of a file known, or known anew. `file` is its name without its end. The answer is why it cannot be used, or "".
+public define take_moves(file: text, bytes: text) -> text:
+    example take_moves("cube", "solid cube") is "this is not a .bvh file"
+    is_glb = bytes_count(bytes) > 4 and part(bytes, 0, 4) is "glTF"
+    choose if is_glb then read_glb(bytes) else read_bvh(file, bytes):
+        error(why) then why
+        ok(g) then take_model_moves(file, g)
+
+# The same for a model that is read already.
+public define take_model_moves(file: text, g: Glb) -> text:
+    example take_model_moves("cube", Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}) is "there is no movement in it"
+    if length(g.movements) is 0: return "there is no movement in it"
+    choose rig_of(g):
+        error(why) then why
+        ok(rig) then:
+            edit all = files_known()
+            # Only the bones and how they move: its form and its pictures are not kept for this.
+            all[file] = MoveFile{glb: Glb{..g, parts: [], images: [], grips: []}, rig: rig}
+            slot_set("movebook:files", all)
+            slot_set("movebook:changed", slot_get("movebook:changed", 0) + 1)
+            ""
+
+# Another number each time a file has been read.
+public define moves_changed() -> number:
+    example moves_changed() >= 0
+    slot_get("movebook:changed", 0)
+
+# What each is called: as its file when that has one movement, and else the file and the movement, "sword/Slash".
+public define moves_there() -> list of text:
+    example length(moves_there()) >= 0
+    edit out: list of text = []
+    loop file, it in files_known(): out = out + (if length(it.glb.movements) is 1 then [file] else loop name in movement_names(it.glb): collect "{file}/{name}")
+    out
+
+# The file that a movement is in, by what it is called.
+public define file_of_move(called: text) -> text:
+    example file_of_move("sword/Slash") is "sword"
+    split(called, "/")[0]
+
+# A movement in a file: the bones and how they go, where in them a body is, and what the movement is called there.
+public type MoveFound: glb: Glb, rig: Rig, name: text
+
+public define move_found(called: text) -> maybe MoveFound:
+    example move_found("nothing") is none
+    all = files_known()
+    file = file_of_move(called)
+    if not has(all, file): return none
+    it = all[file]
+    if file is called: return some(MoveFound{glb: it.glb, rig: it.rig, name: it.glb.movements[0].name})
+    name = part(called, length(file) + 1, length(called))
+    if has_movement(it.glb, name) then some(MoveFound{glb: it.glb, rig: it.rig, name: name}) else none
+
+public define has_move(called: text) -> truth:
+    example has_move("nothing") is false
+    is_some(move_found(called))
+
+public define move_lasts(called: text) -> f32:
+    example move_lasts("nothing") is 0
+    choose move_found(called):
+        some(it) then movement_length(it.glb, it.name)
+        none then 0
+
+# How somebody built like `b` is held `seconds` into it, at 0 and looking along z. It begins anew when it is over, or stays as it ended when it is played `once`.
+# With `in_place` it does not go anywhere: what the hips travel from the first moment to the last is taken away.
+# no example: wants a file - proven by test_a_movement_goes_to_another_body
+public define move_held(called: text, seconds: f32, b: Build, once: truth = false, in_place: truth = false) -> maybe Pose:
+    choose move_found(called):
+        none then none
+        some(it) then some(model_move_held(it.glb, it.rig, it.name, seconds, b, once, in_place))
+
+# The same for a movement in a model of one's own, that `rig_of` has found the bones of.
+# no example: wants a file - proven by test_a_movement_goes_to_another_body
+public define model_move_held(g: Glb, rig: Rig, name: text, seconds: f32, b: Build, once: truth = false, in_place: truth = false) -> Pose:
+    p = pose_from(rig, stance(g, name, seconds, once: once), b)
+    long = movement_length(g, name)
+    if not in_place or long <= 0: return p
+    into = if once then clamp(seconds, 0, long) else seconds - floor(seconds / long) * long
+    goes = scale(sub(pose_from(rig, stance(g, name, long, once: true), b).at, pose_from(rig, stance(g, name, 0), b).at), into / long)
+    Pose{..p, at: vec3(p.at.x - goes.x, p.at.y, p.at.z - goes.z)}
+
+# A pose made at 0 and looking along z, for a figure where it is.
+public define stood_at(p: Pose, f: Figure) -> Pose:
+    example stood_at(rest_pose(vec3(0, 1, 0)), figure(person(1.8), vec3(5, 2, 0), vec3(0, 0, 1))).at is vec3(5, 3, 0)
+    way = quat_about(vec3(0, 1, 0), atan2(f.ahead.x, f.ahead.z))
+    q = (l: Limb) -> Limb: Limb{..l, upper: quat_times(way, l.upper), lower: quat_times(way, l.lower), tip: quat_times(way, l.tip)}
+    Pose{..p, at: add(f.at, turn(way, p.at)), hips: quat_times(way, p.hips), chest: quat_times(way, p.chest), head: quat_times(way, p.head), arm_left: q(p.arm_left), arm_right: q(p.arm_right), leg_left: q(p.leg_left), leg_right: q(p.leg_right)}
+
+# As often as a movement that is lent is written down, each second.
+lent_often = 30
+
+# Gives a model on two legs a movement out of a file, as one of its own with that name. The answer is false when there is none, or it has it.
+# no example: wants a file - proven by test_a_movement_goes_to_another_body
+public define lend_move(edit g: Glb, called: text) -> truth:
+    if has_movement(g, called) or not has_move(called): return false
+    choose rig_of(g):
+        error(_why) then false
+        ok(rig) then:
+            b = build_of(rig)
+            many = max(to_whole(round(move_lasts(called) * lent_often)), 1)
+            often = many / max(move_lasts(called), 0.0001)
+            held = loop i in 0 to many: collect in_the_model(g, rig, b, unwrap_or(move_held(called, i / often, b, once: true), rest_pose(vec3(0, leg_length(b), 0))))
+            add_movement(edit g, called, held, often)
+            true
+
+# As a stance of the model alone: where `puppet` would put the whole of it is in its first nodes instead.
+define in_the_model(g: Glb, rig: Rig, b: Build, p: Pose) -> Stance:
+    a = puppet(rig, b, p)
+    back = quat_back(a.turned)
+    off = turn(back, scale(a.at, 1 / a.size))
+    Stance{..a.stance, places: loop i, n in g.nodes: collect if n.under < 0 then NodePlace{..a.stance.places[i], at: add(a.stance.places[i].at, off)} else a.stance.places[i]}
+
+# --- Over what one does otherwise ---
+
+# Somebody who does something over what they do otherwise. `much` is how much of it is seen.
+public type ActsNow: says: text, since: f32, name: text, into: f32, much: f32, once: truth
+
+public define acts_nothing() -> ActsNow:
+    example acts_nothing().much is 0
+    ActsNow{says: "", since: 0, name: "", into: 0, much: 0, once: true}
+
+# So long it takes to come and to go.
+comes_in = 0.18
+
+# Goes on `step` seconds. `says` is as `moves` in a scene: "wave, idle" does it once and "dance" all the time, and when it comes to `idle`, or to nothing, one goes on
+# as before. `lasts` tells how long a movement takes, 0 for one that is not there.
+public define acts_on(before: ActsNow, says: text, step: f32, lasts: function(text) -> f32 = move_lasts) -> ActsNow:
+    example acts_on(acts_nothing(), "wave, idle", 0.1, (_n: text) -> f32: 1).name is "wave"
+    edit a = before
+    if says is not a.says:
+        a.says = says
+        a.since = 0
+    else: a.since += step
+    names = keep(moves_said(says), (name: text) -> truth: name is "stay" or name is "idle" or lasts(name) > 0)
+    edit left = a.since
+    edit now = ""
+    loop i, name in names:
+        if name is "idle" or name is "stay": break
+        long = lasts(name)
+        stays = i + 1 < length(names) and names[i + 1] is "stay"
+        is_last = i is length(names) - 1
+        if is_last or stays or left < long:
+            now = name
+            a.name = name
+            a.into = left
+            a.once = not is_last
+            break
+        left -= long
+    # While it goes away it is held as it ended.
+    if now is "" and a.once is false: a.into += step
+    a.much = clamp(a.much + (if now is "" then 0 - step else step) / comes_in, 0, 1)
+    if a.much <= 0 and now is "": a.name = ""
+    a
+
+# One pose over another: `p` is what the figure does and `other` what it does over that, at the same place in the world. As `legs` is 0 to 1 the legs and the hips do it too,
+# and else only what is above them, so that one can walk on meanwhile.
+public define over_it(p: Pose, other: Pose, much: f32, legs: f32) -> Pose:
+    example over_it(rest_pose(vec3(0, 1, 0)), rest_pose(vec3(0, 2, 0)), 1, 0).at.y is 1
+    soft = much * much * (3 - 2 * much)
+    if soft <= 0: return p
+    whole = mix_pose(p, other, soft)
+    # The chest goes along with the hips that it stands on.
+    lead = quat_times(p.hips, quat_back(other.hips))
+    led = (l: Limb) -> Limb: Limb{..l, upper: quat_times(lead, l.upper), lower: quat_times(lead, l.lower), tip: quat_times(lead, l.tip)}
+    above = mix_pose(p, Pose{..p, chest: quat_times(lead, other.chest), head: quat_times(lead, other.head), arm_left: led(other.arm_left), arm_right: led(other.arm_right)}, soft)
+    if legs <= 0 then above else if legs >= 1 then whole else mix_pose(above, whole, legs)
+
+# --- Tests ---
+
+# Somebody with arms straight out and names as in Mixamo, `high` times as large as a metre to the hips.
+define test_body(high: f32, legs_only: f32 = 1) -> Glb:
+    edit nodes: list of GlbNode = []
+    loop row in [
+        ["Hips", "-1", "0 1 0"], ["Chest", "0", "0 0.3 0"], ["Head", "1", "0 0.3 0"],
+        ["LeftArm", "1", "0.2 0.1 0"], ["LeftForeArm", "3", "0.3 0 0"], ["LeftHand", "4", "0.3 0 0"], ["RightArm", "1", "-0.2 0.1 0"], ["RightForeArm", "6", "-0.3 0 0"], ["RightHand", "7", "-0.3 0 0"],
+        ["LeftUpLeg", "0", "0.1 0 0"], ["LeftLeg", "9", "0 -0.45 0"], ["LeftFoot", "10", "0 -0.45 0"], ["RightUpLeg", "0", "-0.1 0 0"], ["RightLeg", "12", "0 -0.45 0"], ["RightFoot", "13", "0 -0.45 0"]]:
+        n = split(row[2], " ")
+        is_leg = contains(row[0], "Foot") or row[0] is "LeftLeg" or row[0] is "RightLeg"
+        much = if is_leg then high * legs_only else high
+        nodes = append(nodes, GlbNode{name: "mixamorig:{row[0]}", under: to_whole(row[1] as number), rest: NodePlace{at: scale(vec3(n[0] as number, n[1] as number, n[2] as number), much), turned: quat_none(), size: vec3(1, 1, 1)}})
+    Glb{parts: [], nodes: nodes, grips: [], shapes: [], movements: [], images: []}
+
+# It lifts its left forearm straight up while its hips go a metre ahead.
+define test_waving() -> Glb:
+    edit g = test_body(1)
+    up = (part: f32) -> Stance:
+        edit s = at_rest(g)
+        s.places[0].at = vec3(0, 1, part)
+        s.places[4].turned = quat_about(vec3(0, 0, 1), 1.5707963 * part)
+        s
+    add_movement(edit g, "Wave", [up(0), up(0.5), up(1)], 2)
+    g
+
+define test_spot(g: Glb, name: text, seconds: f32, node: text) -> Vec3: mat_point(held_at(g, stance(g, name, seconds, once: true), "mixamorig:{node}"), vec3(0, 0, 0))
+
+define test_a_movement_goes_to_another_body():
+    require take_model_moves("wave", test_waving()) is "" and has(moves_there(), "wave") and move_lasts("wave") is 1
+    edit tall_one = test_body(2)
+    require lend_move(edit tall_one, "wave") and not lend_move(edit tall_one, "wave") and not lend_move(edit tall_one, "nothing")
+    # Its hand is over its elbow, as far as its own arm is long, and it has gone as far as its longer legs take it.
+    hand = test_spot(tall_one, "wave", 1, "LeftHand")
+    elbow = test_spot(tall_one, "wave", 1, "LeftForeArm")
+    require abs(hand.y - elbow.y - 0.6) < 0.02 and abs(hand.x - elbow.x) < 0.02
+    require abs(test_spot(tall_one, "wave", 1, "Hips").z - 2) < 0.02 and abs(test_spot(tall_one, "wave", 0, "Hips").y - 2) < 0.02
+    choose move_held("wave", 1, person(1.8), once: true, in_place: true):
+        some(p) then: require abs(p.at.z) < 0.001 and joints_of(person(1.8), p).wrist_left.y > joints_of(person(1.8), p).elbow_left.y + 0.2
+        none then require false
+
+define test_something_is_done_once_over_the_rest():
+    lasts = (name: text) -> f32: if name is "wave" then 1 else 0
+    edit a = acts_nothing()
+    loop _i in 0 until 20: a = acts_on(a, "wave, idle", 0.05, lasts)
+    require a.much is 1 and a.name is "wave" and a.into > 0.9
+    loop _i in 0 until 8: a = acts_on(a, "wave, idle", 0.05, lasts)
+    require a.much is 0 and a.name is ""
+    # What is not known is nothing, and what is said alone goes on.
+    a = acts_on(a, "fly", 0.05, lasts)
+    require a.much is 0
+    loop _i in 0 until 60: a = acts_on(a, "wave", 0.05, lasts)
+    require a.much is 1 and a.into > 2
+
+define test_who_walks_does_it_with_the_arms_only():
+    p = rest_pose(vec3(1, 1, 1))
+    bent = quat_about(vec3(1, 0, 0), 1)
+    other = Pose{..rest_pose(vec3(0, 0.5, 0)), arm_left: Limb{upper: bent, lower: bent, tip: bent}, leg_left: Limb{upper: bent, lower: bent, tip: bent}}
+    walks = over_it(p, other, 1, 0)
+    require walks.at.y is 1 and abs(walks.leg_left.upper.x) < 0.001 and abs(walks.arm_left.upper.x - bent.x) < 0.001
+    stands = over_it(p, other, 1, 1)
+    require stands.at.y is 0.5 and abs(stands.leg_left.upper.x - bent.x) < 0.001
