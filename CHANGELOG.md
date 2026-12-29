@@ -58,6 +58,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
 - **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
   the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
+- **A figure's moves are mended in the picture** - press a figure in the editor of a game with `adventure` and take Pose. Time stands still, also at what was seen before the
+  editor was opened, and hands, feet, elbows, knees, hips and head are pulled right. A hand by a ledge takes hold of its edge, or lies flat on a wall. Something of one
+  move is mixed in another. It is `posture` on the thing in the scene, and one change to undo (`animate`, and `posture` for a game with figures of its own).
 - **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is
   called what it is in the code, and its shaders show the lines of Orion. A game built as usual has none of it.
 - **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
@@ -78,6 +81,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The settings of a PC game, in every game** - brightness and contrast with squares to set them by, shadows, bouncing light, reflections, haze and glow one by one,
   every group of sounds the game has, one sound for both ears, quiet while another window is used, less shaking and fewer flashes, run by one press, and the language of the menu.
   A row is only there when it does something: the orb `gentle` tells that a game shakes or flashes. `Stage.effort` takes the place of `Stage.detail`.
+- **The window, the card and the loudspeakers in the settings** - the window's size, which screen, V-sync, how many pixels are drawn, how much of the
+  card's memory the game has, and where it is heard. A new size or screen goes back by itself after 12 seconds unless one says that it is well.
+  New are `window_displays`, `window_to_display`, `window_resizes`, `show_in_step`, `card_memory`, `sound_outputs` and `hear_through`.
+  A game that began in the whole screen while it was loading was stretched, and the mouse pointed beside: it now asks the window for its size.
 - **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
   a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
   found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
@@ -877,6 +884,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   window was asked to close. On Windows a new version no longer comes in front of the program one is in,
   also when its window is maximised. One that takes over while the first still loads waits hidden for its first picture,
   and gets the port that `orbit ask` and `orbit mcp` knock at as soon as it is free.
+  When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
 - **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
@@ -975,6 +983,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
+  five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
@@ -993,6 +1003,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - What stands still in a scene is not worked out anew in every step.
 - **`text as result T` reads one value alone**: `"4" as result number`, `"[1, 2]" as result list of number`, a table or a word
   of a choice. Every such text was called wrong before, and `-> result number` did not agree with it.
+- **What walks stays where it is when it is changed** - a value written on a thing in the scene while the game ran put it back to where the scene has it.
 - **After `then` in a `choose` a line may write to a place**, `1 then p.x = 5`, take a pair apart, `require` and `defer`.
 - **`_` may stand in more than one pair** that is taken apart in a function.
 - **Two places change places on one line**: `xs[0], xs[2] = xs[2], xs[0]`, `p.x, p.y = p.y, p.x`, `t["k"], n = f()`. What
@@ -1269,6 +1280,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   tuple back, `(1.5, [])` may lie in a list of `(number, list of text)`, and `xs + [[2.5, 3]]` tells that `xs` holds fractions, as `append` does.
 - **What stood beside no longer decides** - a choice that two types have is the one wanted there, and where nothing tells, the error says what to write.
   In a large program the answer of a function kept in a parameter or a field was taken for a number, and `seed: none` made other whole numbers fractions.
+- **A generic function takes its types from where its answer lands** - also when it makes a function in its body, and when it is handed on, collected or spread
+  into a record. The function inside took what it was given for plain numbers, without a word. Where nothing tells, the call is refused and says what to write.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide
