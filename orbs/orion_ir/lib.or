@@ -107,12 +107,113 @@ define names_in(msg: text) -> [text]:
             from = i + 1
     names
 
+# One place gets one error: what comes of the first says nothing new.
 public define compile_error(msg: text):
+    keeps = slot_has("err:kept")
+    before: text = if keeps then slot_get("err:kept") else if slot_has("err:said") then slot_get("err:said") else ""
+    ends = index_of(msg, " - ")
+    if ends > 0 and contains(before, "{part(msg, 0, ends)} - "): return
+    # A name nobody knows is of no type, so what the rest of its line says of types is a guess.
+    is_unknown = contains(msg, "is not declared here") or contains(msg, "no function of that name")
+    line = line_said(msg, ends)
+    if not is_unknown and line is not ":" and slot_has("err:unsure") and contains(slot_get("err:unsure"), line): return
+    if is_unknown and line is not ":": slot_set("err:unsure", "{if slot_has("err:unsure") then slot_get("err:unsure") else ""}{line}\n")
     said = told_apart(msg)
     # A compiler that stays tells it to whoever asked.
-    if slot_has("err:kept"): slot_set("err:kept", "{slot_get("err:kept")}{said}\n")
-    else: print_line(said)
+    slot_set(if keeps then "err:kept" else "err:said", "{before}{said}\n")
+    if not keeps: print_line("{said}{shown_line(msg, ends)}")
     orion_err_bump()
+
+# `orion: ERROR at C:/a.or:7:19` without the last number.
+define line_said(msg: text, ends: number) -> text:
+    parts = split(if ends > 0 then part(msg, 0, ends) else "", ":")
+    join(part(parts, 0, length(parts) - 1), ":") + ":"
+
+# What is worth a word only in a program where nothing else is wrong: a name nobody reads is
+# often one that is misspelled where it is read.
+public define compile_error_last(msg: text):
+    slot_set("err:last", "{if slot_has("err:last") then slot_get("err:last") else ""}{msg}\n")
+
+public define tell_last_errors(is_right: truth):
+    held: text = if slot_has("err:last") then slot_get("err:last") else ""
+    slot_set("err:last", "")
+    if is_right:
+        loop one in split(held, "\n"):
+            if one is not "": compile_error(one)
+    slot_set("err:said", "")
+    slot_set("err:unsure", "")
+
+# The line of the program that the error is about, with a mark below the place.
+define shown_line(msg: text, ends: number) -> text:
+    starts = index_of(msg, " ERROR at ")
+    if starts < 0 or ends < starts: return ""
+    where = split(part(msg, starts + 10, ends), ":")
+    n = length(where)
+    if n < 3: return ""
+    path = join(part(where, 0, n - 2), ":")
+    line = where[n - 2] as number
+    col = where[n - 1] as number
+    lines = split(file_read(path), "\n")
+    if line < 1 or line > length(lines) or col < 0: return ""
+    shown = lines[line - 1]
+    size = bytes_count(shown)
+    if size > 200 or col >= size: return ""
+    edit until_at = col
+    loop:
+        if until_at >= size or not is_name_byte(byte_at(shown, until_at)): break
+        until_at += 1
+    edit marks = ""
+    loop i in 0 until max(until_at, col + 1):
+        b = byte_at(shown, i)
+        # A letter of several bytes takes one place.
+        if b < 128 or b >= 192: marks = marks + (if i >= col then "^" else if b is 9 then "\t" else " ")
+    "\n{pad_left("{line}", 6)} | {shown}\n       | {marks}"
+
+define pad_left(t: text, wide: number) -> text:
+    edit out = t
+    loop i in length(t) until wide: out = " " + out
+    out
+
+# --- A name that is nearly right ---
+
+# How many letters are wrong, one too many, missing or in each other's place.
+define letters_apart(a: text, b: text) -> number:
+    x = bytes_of(a)
+    y = bytes_of(b)
+    n = length(y)
+    edit two_back: list of number = []
+    edit back: list of number = loop j in 0 until n + 1: collect j
+    loop i in 1 until length(x) + 1:
+        edit row: list of number = [i]
+        loop j in 1 until n + 1:
+            same = x[i - 1] is y[j - 1]
+            edit least = min(min(back[j], row[j - 1]) + 1, back[j - 1] + (if same then 0 else 1))
+            if i > 1 and j > 1 and x[i - 1] is y[j - 2] and x[i - 2] is y[j - 1]: least = min(least, two_back[j - 2] + 1)
+            row = append(row, least)
+        two_back = back
+        back = row
+    back[n]
+
+# The one of `names` that was meant by `name`, or "" where none or several are as near.
+public define near_name(name: text, names: [text]) -> text:
+    size = bytes_count(name)
+    edit found = ""
+    # Of names this short any two are alike.
+    if size < 3: return ""
+    edit least = if size < 6 then 2 else 3
+    loop other in names:
+        n = bytes_count(other)
+        if n < 3 or other is name or starts_text(other, "__") or n > size + 2 or n < size - 2: continue
+        away = letters_apart(name, other)
+        if away < least:
+            least = away
+            found = other
+        else if away is least and found is not other: found = ""
+    found
+
+public define did_you_mean(name: text, names: [text]) -> text:
+    found = near_name(name, names)
+    if found is "" then "" else "; did you mean `{found}`?"
 
 # --- A program written once more (`--stay`) ---
 # While `emit:keeps` is there a pass notes what it knew of the whole program, as `base:..`. Then it can

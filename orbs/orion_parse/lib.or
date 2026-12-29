@@ -2644,6 +2644,16 @@ define psr_change_place(tokens: [table], position: number, op_at: number) -> tab
     stmts = set(stmts, length(stmts) - 1, set(stmts[length(stmts) - 1], "wrote", 1))
     {"stmts": stmts, "next": end}
 
+define psr_bar_on_line(tokens: [table], position: number) -> truth:
+    any(part(tokens, position, psr_skip_line(tokens, position)), (t: table) -> truth: get(t, "value") is "|" and get(t, "kind") is "symbol")
+
+define psr_with_commas(tokens: [table], position: number) -> [table]:
+    edit out = tokens
+    out = set(out, position, set(out[position], "value", ":"))
+    loop i in position until psr_skip_line(tokens, position):
+        if psr_is_symbol(out, i, "|"): out = set(out, i, set(out[i], "value", ","))
+    out
+
 # Is there more on the line the last statement ended on?
 define psr_line_goes_on(tokens: [table], position: number) -> truth:
     kind = psr_peek_kind(tokens, position)
@@ -2664,9 +2674,38 @@ define psr_said_otherwise(tokens: [table], position: number) -> text:
     if psr_peek_kind(tokens, position) is "ident":
         if found is "in" then "is it there? is asked with `has(xs, value)`" else if before is "while" then "write `loop while` and the question" else if before is "elif" then "write `else if`" else if found is "else" then "`else` belongs to an `if`; what a `maybe` holds, or 0, is `option.unwrap_or(x, 0)`" else if (found is "until" or found is "to") then "a piece of a list or a text is `part(xs, from, until)`; `{found}` belongs in `loop i in 0 {found} n:` and in a pattern" else ""
     else if psr_peek_kind(tokens, position) is "symbol":
-        if found is "*" and before is "*" then "`pow(a, b)` raises a number" else if found is "!" then "write `not`" else if found is "&" and before is "&" then "write `and`" else if found is "|" and before is "|" then "write `or`" else if before is "while" then "write `loop while` and the question" else ""
+        if before is "?" or found is "?" then "a choice between two values is `if a then b else c`" else if found is "*" and before is "*" then "`pow(a, b)` raises a number" else if found is "!" then "write `not`" else if found is ";" then "a line ends where it ends; take the `;` away" else if (found is "+" and before is "+") or (found is "-" and before is "-") then "write `x {found}= 1`" else if found is "&" and before is "&" then "write `and`" else if found is "|" and before is "|" then "write `or`" else if before is "while" then "write `loop while` and the question" else ""
+    else if before is "?": "a choice between two values is `if a then b else c`"
     else if before is "while" or before is "elif": if before is "while" then "write `loop while` and the question" else "write `else if`"
     else: ""
+
+# How a line that begins as in another language is written here, or "". The lines under it go with it.
+define psr_foreign_line(tokens: [table], position: number) -> text:
+    word = psr_peek_value(tokens, position)
+    if psr_peek_kind(tokens, position) is not "ident": return ""
+    then_word = psr_peek_kind(tokens, position + 1) is "ident" and psr_peek_line(tokens, position + 1) is psr_peek_line(tokens, position)
+    if not then_word: return ""
+    after = psr_peek_value(tokens, position + 1)
+    if after is "is" or after is "and" or after is "or" or after is "as" or after is "in" or after is "if" or after is "then" or after is "else": return ""
+    if word is "for": return "a loop begins with `loop`: `loop {after} in xs:`, `loop {after} in 0 until n:`"
+    if word is "let" or word is "var" or word is "const" or word is "val" or word is "mut":
+        name = if after is "mut" then psr_peek_value(tokens, position + 2) else after
+        return "a name is born by its value alone, `{name} = ..`, or `edit {name} = ..` when it is to change"
+    if word is "match" or word is "switch" or word is "case": return "to choose between cases is written `choose {after}:`, and each case `one then ..`"
+    if word is "elif" or word is "elsif": return "write `else if`"
+    if word is "throw" or word is "raise": return "a function that can fail answers with `error(\"why\")`"
+    ""
+
+# The same for what stands outside every function.
+define psr_foreign_decl(tokens: [table], position: number) -> text:
+    word = psr_peek_value(tokens, position)
+    after = psr_peek_value(tokens, position + 1)
+    if psr_peek_kind(tokens, position + 1) is not "ident" and after is not "\{": return ""
+    if word is "def" or word is "func" or word is "fun" or word is "function" or word is "proc" or word is "sub": return "a function is written `define {after}(..)`"
+    if word is "class" or word is "struct" or word is "record" or word is "interface": return "a type with fields is written `type {after}:`, and its fields under it, `name: text`"
+    if word is "import" or word is "from" or word is "include" or word is "using" or word is "require": return "another orb is fetched with `use {after}`"
+    if word is "let" or word is "var" or word is "val" or word is "static": return "a value for the whole file is written `{after} = ..`"
+    ""
 
 define psr_leftover_error(tokens: [table], position: number) -> table:
     found = psr_peek_value(tokens, position)
@@ -2769,6 +2808,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         empty_stmt = {"kind": "ExprStmt", "expr": {"kind": "Error", "why": "this block is empty: indent what belongs to it", "line": psr_peek_line(tokens, header), "col": psr_line_col(tokens, header)}}
         return {"node": {"kind": "Block", "stmts": append([], empty_stmt)}, "next": cursor}
     edit statements = []
+    edit first_col = 0 - 1
     loop:
         # Statement-level no-progress guard. There was one INSIDE the plain-
         # expression branch, which left every other statement form free to
@@ -2780,6 +2820,12 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         kind_here = psr_peek_kind(tokens, cursor)
         value_here = psr_peek_value(tokens, cursor)
         col_here = if cursor >= length(tokens) then 0 else get_int(tokens[cursor], "col")
+        begins_line = cursor > 0 and psr_peek_kind(tokens, cursor - 1) is "newline"
+        if begins_line and first_col >= 0 and col_here > first_col and kind_here is not "eof":
+            statements = append(statements, {"kind": "ExprStmt", "expr": psr_key_error(tokens, cursor, "this line stands further in than the one above it, and nothing there opens a block")})
+            cursor = psr_skip_effect(tokens, cursor)
+            continue
+        if begins_line and length(statements) is 0: first_col = col_here
         is_eof = kind_here is "eof"
         # `function(` is a lambda EXPRESSION (e.g. a bare `function(n): n+1` as a fn body),
         # not a new declaration - only `fn NAME(` starts a decl. Without this,
@@ -2806,6 +2852,12 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             why = "this `else` has no `if` before it; on one line it is `if x then a else b`, and else each goes on a line of its own"
             statements = append(statements, {"kind": "ExprStmt", "expr": psr_key_error(tokens, cursor, why)})
             cursor = psr_skip_line(tokens, cursor)
+            continue
+        foreign = psr_foreign_line(tokens, cursor)
+        if foreign is not "":
+            statements = append(statements, {"kind": "ExprStmt", "expr": psr_key_error(tokens, cursor, foreign)})
+            # `let x = 3` is read on as `x = 3`, so that `x` is known further down.
+            cursor = if starts_with(foreign, "a name is born") then cursor + (if psr_peek_value(tokens, cursor + 1) is "mut" then 2 else 1) else psr_skip_effect(tokens, cursor)
             continue
         # `edit name = expr` - declare-and-mark-mutable.
         is_mut_decl = kind_here is "ident" and value_here is "edit" and psr_peek_kind(tokens, cursor + 1) is "ident" and psr_peek_kind(tokens, cursor + 2) is "symbol" and psr_peek_value(tokens, cursor + 2) is "="
@@ -3959,6 +4011,8 @@ define psr_parse_use(tokens: [table], position: number) -> table:
             if psr_peek_kind(tokens, cursor) is "ident":
                 only = append(only, psr_peek_value(tokens, cursor))
             cursor = cursor + 1
+    else if psr_peek_kind(tokens, cursor) is not "newline" and psr_peek_kind(tokens, cursor) is not "eof":
+        return {"node": set(psr_key_error(tokens, cursor, "what is fetched from an orb stands in brackets: `use {name} (one, two)`"), "kind", "Stray"), "next": psr_skip_use(tokens, position)}
     slot_set("psr:used:{name}", 1)
     {"node": {"kind": "UseDecl", "name": name, "only": only, "line": psr_peek_line(tokens, position + 1), "col": psr_peek_col(tokens, position + 1)}, "next": psr_skip_use(tokens, position)}
 
@@ -4186,7 +4240,15 @@ public define self_parse(all_tokens: [table]) -> table:
             # Inline sum: `: Variant ...` where the first body ident is NOT
             # followed by `:` (a `:` there would be a product field `f: T`).
             td_is_inline_sum = td_colon and (not td_is_sum) and psr_peek_kind(tokens, td_after + 1) is "ident" and not (psr_peek_kind(tokens, td_after + 2) is "symbol" and psr_peek_value(tokens, td_after + 2) is ":")
-            if td_is_alias:
+            # `type Door = open | shut`: read as it was meant, so that nothing else is said of it.
+            td_bars = td_is_alias and psr_bar_on_line(tokens, td_after)
+            if td_bars:
+                name = psr_peek_value(tokens, cursor + 1)
+                decls = append(decls, set(psr_key_error(tokens, td_after, "the cases of a type stand after a colon with commas between: `type {name}: {psr_peek_value(tokens, td_after + 1)}, ..`"), "kind", "Stray"))
+                decl_result = psr_parse_enum_inline(psr_with_commas(tokens, td_after), cursor)
+                decls = append(decls, set(get_map(decl_result, "node"), "pub", if is_pub then 1 else 0))
+                cursor = get_int(decl_result, "next")
+            else if td_is_alias:
                 ta_type = psr_parse_type(tokens, td_after + 1)
                 decls = append(decls, {"kind": "TypeAlias", "name": psr_peek_value(tokens, cursor + 1), "target": get_map(ta_type, "node"), "pub": if is_pub then 1 else 0})
                 cursor = get_int(ta_type, "next")
@@ -4222,8 +4284,14 @@ public define self_parse(all_tokens: [table]) -> table:
             cursor = get_int(handle_result, "next")
         not_recognized = not (is_fn or is_fn_retired or is_data or is_enum or is_unsupported_decl or is_extern or is_use or is_orbmark or is_type_decl or is_const or is_top_const or is_effect or is_handle)
         if not_recognized:
-            decls = append(decls, {"kind": "Stray", "why": if kind_here is "error" then value_here else "`{value_here}` starts no declaration; a file holds `define`, `type`, `use`, `effect`, `handle` and `NAME = value`", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
-            cursor = psr_skip_effect(tokens, cursor)
+            as_define = starts_with(psr_foreign_decl(tokens, cursor), "a function is") and psr_is_symbol(tokens, cursor + 2, "(")
+            decls = append(decls, {"kind": "Stray", "why": if kind_here is "error" then value_here else if psr_foreign_decl(tokens, cursor) is not "" then psr_foreign_decl(tokens, cursor) else "`{value_here}` starts no declaration; a file holds `define`, `type`, `use`, `effect`, `handle` and `NAME = value`", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
+            # Read as it was meant, so that nothing is said of those who call it.
+            if as_define:
+                meant = psr_parse_fn(set(tokens, cursor, set(tokens[cursor], "value", "define")), cursor)
+                decls = append(decls, get_map(meant, "node"))
+                cursor = get_int(meant, "next")
+            else: cursor = psr_skip_effect(tokens, cursor)
         if cursor is not decl_start and psr_line_goes_on(tokens, cursor):
             decls = append(decls, set(psr_leftover_error(tokens, cursor), "kind", "Stray"))
             cursor = psr_skip_effect(tokens, cursor)

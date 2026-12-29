@@ -398,6 +398,11 @@ other_words = {
     "bytes_to_text": "text_of", "bytes_length": "bytes_count", "bytes_slice": "bytes_part", "map": "each", "filter": "keep",
     "reduce": "combine", "sort": "sorted", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
 
+other_values = {
+    "null": "write `none`, in a `maybe`", "nil": "write `none`, in a `maybe`", "None": "write `none`", "undefined": "write `none`, in a `maybe`",
+    "True": "write `true`", "False": "write `false`", "self": "a function is given what it works on, `define heal(edit hero: Hero)`",
+    "this": "a function is given what it works on, `define heal(edit hero: Hero)`"}
+
 # Words that take a text, and what does the same to a list.
 words_for_lists = {"add": "xs = append(xs, v)", "reverse": "reversed", "index_of": "find", "contains": "includes"}
 
@@ -429,7 +434,7 @@ define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text
             first_orb = part(amb, 0, index_of(amb, " "))
             compile_error("orion: ERROR at {otir_where(line, col)} - more than one orb exports `{fn_name}` ({amb}). Say which: `{first_orb}.{fn_name}(..)`, or `use {first_orb} ({fn_name})` above")
         else:
-            compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` is called here, and there is no function of that name{ufn_hint}")
+            compile_error("orion: ERROR at {otir_where(line, col)} - `{fn_name}` is called here, and there is no function of that name{if ufn_hint is "" then did_you_mean(fn_name, functions_here(scope)) else ufn_hint}")
         result = "i64"
     result
 
@@ -916,7 +921,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if nm_hit is not 0 and (writes_item or not has(stmt, "ia")) and not slot_has(par_note(stmt)):
                         rbl = if has(stmt, "line") then get_int(stmt, "line") else 0
                         rbc = if has(stmt, "col") then get_int(stmt, "col") else 0
-                        compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{subst_spoken_name(name)}` cannot change (bound stable); `edit {subst_spoken_name(name)} = ...` where it is born, or a new name here")
+                        compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{subst_spoken_name(name)}` cannot change; write `edit {subst_spoken_name(name)} = ...` where it is born, or give the new value a name of its own")
                     # `x: T = e` - the ANNOTATION decides the type. It used to be
                     # parsed and dropped here, so `ys: [text] = get_list(m, k)`
                     # looked like it fixed the element type and did nothing (the
@@ -1310,46 +1315,23 @@ define ast_float_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr = ir_fn_push(fn_value, ir_fconst(value_text))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
-# Only offer a typo hint when one name actually bound here is one edit away.
-define one_name_edit(a: text, b: text) -> truth:
-    a_n = length(a)
-    b_n = length(b)
-    # Of names this short any two are alike.
-    if a_n < 3 or b_n < 3 or starts_with(b, "__"): return false
-    if a is b or a_n > b_n + 1 or b_n > a_n + 1: return false
-    if a_n is b_n:
-        edit differs = 0
-        loop i in 0 until a_n:
-            if part(a, i, i + 1) is not part(b, i, i + 1): differs += 1
-            if differs > 1: return false
-        return differs is 1
-    longer = if a_n > b_n then a else b
-    shorter = if a_n > b_n then b else a
-    long_n = max(a_n, b_n)
-    short_n = min(a_n, b_n)
-    edit i = 0
-    edit j = 0
-    edit skipped = false
-    loop:
-        if i >= long_n or j >= short_n: break
-        if part(longer, i, i + 1) is part(shorter, j, j + 1):
-            i += 1
-            j += 1
-        else:
-            if skipped: return false
-            skipped = true
-            i += 1
-    true
-
 define near_scope_name(scope: Scope, name: text) -> text:
-    edit found = ""
-    loop candidate in scope.names:
-        if one_name_edit(name, candidate):
-            if found is "":
-                found = candidate
-            else if found is not candidate:
-                return ""
-    found
+    local = near_name(name, scope.names)
+    if local is not "" then local else near_name(name, functions_here(scope))
+
+# What the orb that is being read calls its functions, and what is there without a `use`.
+define functions_here(scope: Scope) -> [text]:
+    edit out = split("length append part contains print_line print has join split each keep combine sorted sort_by find any all min max abs round floor ceil sqrt trim replace file_read file_write map_keys map_values", " ")
+    loop prefix in [otir_mangle(if slot_has("otir:curorb") then slot_get("otir:curorb") else "", "x")]:
+        size = bytes_count(prefix) - 1
+        head = bytes_part_text(prefix, size)
+        loop name in scope.fn_sig_names:
+            if starts_text(name, head) and not contains(name, "$"): out = append(out, text_after(name, size))
+    out
+
+define bytes_part_text(t: text, size: number) -> text: text_of(bytes_part(bytes_of(t), 0, size))
+
+define names_of_fields(parts: [text]) -> [text]: loop one in parts: collect split(one, ":")[0]
 
 define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     name = get(node, "name")
@@ -1403,7 +1385,7 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # `for` no longer starts a loop, so it reaches here as a bare name.
             # Say what happened instead of "unknown identifier `for`".
             if name is "for":
-                compile_error("orion: ERROR at {otir_where(line, col)} - `for` was retired; the loop keyword is `loop` (`loop x in xs:`, `loop:`, `loop parallel x in xs:`)")
+                compile_error("orion: ERROR at {otir_where(line, col)} - a loop begins with `loop`: `loop x in xs:`, `loop i in 0 until n:`")
             if name is "where":
                 compile_error("orion: ERROR at {otir_where(line, col)} - `where` filters a loop and belongs after its iterable (`loop x in xs where cond:`); it is not a value")
             # The v1 spellings are RETIRED (corpus migrated 2026-08-02). Each
@@ -1424,7 +1406,8 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 close = near_scope_name(scope, name)
                 # A function that is handed on is not fetched from its orb, as one that is called.
                 orbs: text = if close is "" then slot_get("expby:{name}", "") else ""
-                hint = if close is not "" then "is not declared here; did you mean `{close}`?" else if orbs is "" then "is not declared here" else "is not declared here; there is a function of that name in `{split(orbs, " ")[0]}`: write `use {split(orbs, " ")[0]} ({name})`"
+                meant = if has(other_values, name) then other_values[name] else ""
+                hint = if meant is not "" then "is not a word here; {meant}" else if scope_has_enum(scope, name) then "is a type; a case of it is written by its name alone, `{split_csv(enum_variant_csv(scope, name))[0]}`" else if close is not "" then "is not declared here; did you mean `{close}`?" else if orbs is "" then "is not declared here" else "is not declared here; there is a function of that name in `{split(orbs, " ")[0]}`: write `use {split(orbs, " ")[0]} ({name})`"
                 compile_error("orion: ERROR at {otir_where(line, col)} - `{name}` {hint}")
             pr = ir_fn_push(fn_value, ir_iconst(0))
             result = ConvResult{function: pr.function, scope: scope, id: pr.id}
@@ -5400,15 +5383,29 @@ define rows_take_all(scope: Scope, rows: [[text]], types: [text]) -> truth:
 define otir_covered_variants(scope: Scope, arms: [table], en: text, in_type: text) -> number:
     edit covered = 0
     loop variant in split_csv(enum_variant_csv(scope, en)):
-        types = payload_types_in(scope, en, variant, in_type)
-        edit rows: [[text]] = []
-        loop arm in arms:
-            if get(arm, "pat_kind") is "ident" and get(arm, "pattern") is variant and not has(arm, "guard"):
-                binds = if has(arm, "bindings") then get_text_list(arm, "bindings") else part([""], 0, 0)
-                # A wrong count is refused where the arm is read.
-                rows = append(rows, if length(binds) is length(types) then binds else (loop _ in types: collect "_"))
-        if rows_take_all(scope, rows, types): covered += 1
+        covered += otir_covered_variants_of(scope, arms, variant, payload_types_in(scope, en, variant, in_type))
     covered
+
+# 1 when the arms take all that `variant` may hold.
+define otir_covered_variants_of(scope: Scope, arms: [table], variant: text, types: [text]) -> number:
+    edit rows: [[text]] = []
+    loop arm in arms:
+        if get(arm, "pat_kind") is "ident" and get(arm, "pattern") is variant and not has(arm, "guard"):
+            binds = if has(arm, "bindings") then get_text_list(arm, "bindings") else part([""], 0, 0)
+            # A wrong count is refused where the arm is read.
+            rows = append(rows, if length(binds) is length(types) then binds else (loop _ in types: collect "_"))
+    if rows_take_all(scope, rows, types) then 1 else 0
+
+# What a value may be that no arm says anything of, as "`shut` or `locked`".
+define variants_left(scope: Scope, arms: [table], en: text, in_type: text) -> text:
+    edit left = part([""], 0, 0)
+    loop variant in split_csv(enum_variant_csv(scope, en)):
+        types = payload_types_in(scope, en, variant, in_type)
+        its = loop arm in arms where get(arm, "pattern") is variant: collect arm
+        if otir_covered_variants_of(scope, its, variant, types) is 0:
+            left = append(left, if length(its) > 0 then "every `{variant}`" else "`{variant}`")
+    last = length(left) - 1
+    if last < 1 then join(left, "") else "{join(part(left, 0, last), ", ")} or {left[last]}"
 
 # Numbers, texts, truths and pairs: is something left that no arm takes?
 define refuse_what_is_left(scope: Scope, arms: [table], scrutinee: text, node: table):
@@ -5548,7 +5545,7 @@ define refuse_unknown_variants(scope: Scope, arms: [table], scrutinee: text, nod
             if not known and (of_enum is not "" or binds or (first >= 65 and first <= 90)):
                 at = if has(arm, "line") then arm else node
                 owner = if of_enum is "" then "nothing here" else "`{of_enum}`"
-                compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {owner} has no variant `{pattern}`; write `_` for everything else")
+                compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {owner} has no variant `{pattern}`{if of_enum is "" then "" else did_you_mean(pattern, split_csv(enum_variant_csv(scope, of_enum)))}; write `_` for everything else")
 
 define is_plain_enum(decl: table) -> truth:
     loop v in get_list(decl, "variants"):
@@ -5732,8 +5729,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if covered_variants < total_variants:
             mline = if has(node, "line") then get_int(node, "line") else 0
             mcol = if has(node, "col") then get_int(node, "col") else 0
-            missing = total_variants - covered_variants
-            compile_error("orion: ERROR at {otir_where(mline, mcol)} - non-exhaustive match on enum `{matched_enum}` ({missing} variant(s) not covered, no wildcard arm)")
+            compile_error("orion: ERROR at {otir_where(mline, mcol)} - no arm takes {variants_left(scope, arms, matched_enum, scrut_type)}; write one, or `_ then` for everything else")
 
     if not has_wildcard and matched_enum is "" and not has(node, "known"): refuse_what_is_left(scope, arms, scrut_type, node)
 
@@ -6022,7 +6018,7 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
     loop fld in fields:
         fld_name = get(fld, "name")
         if find_field_index(parts, fld_name) < 0:
-            compile_error("orion: ERROR at {otir_where(dfv_line(fld), dfv_col(fld))} - `{struct_name}` has no field `{fld_name}`")
+            compile_error("orion: ERROR at {otir_where(dfv_line(fld), dfv_col(fld))} - `{struct_name}` has no field `{fld_name}`{did_you_mean(fld_name, names_of_fields(parts))}")
         if text_list_has(given, fld_name):
             compile_error("orion: ERROR at {otir_where(dfv_line(fld), dfv_col(fld))} - `{fld_name}` is given twice")
         given = append(given, fld_name)
@@ -6219,6 +6215,10 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if obj_kind is "Ident":
         obj_name = get(obj_node, "name")
         var_idx = scope_lookup_enum_variant(scope, obj_name, field_name)
+        if var_idx < 0 and scope_has_enum(scope, obj_name) and scope_lookup(scope, obj_name) < 0:
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{obj_name}` has no variant `{field_name}`{did_you_mean(field_name, split_csv(enum_variant_csv(scope, obj_name)))}")
+            nothing = ir_fn_push(fn_value, ir_iconst(0))
+            return ConvResult{function: nothing.function, scope: scope, id: nothing.id}
         if var_idx >= 0:
             handled_enum = true
             if enum_has_payloads(scope, obj_name):
@@ -6263,7 +6263,7 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if field_idx < 0:
             line = if has(node, "line") then get_int(node, "line") else 0
             col = if has(node, "col") then get_int(node, "col") else 0
-            who = if starts_with(field_name, "_") and length(parts) is 0 then "this is one value, a `{friendly_type(obj_type)}`, and there are several names to fill" else "`{friendly_type(obj_type)}` has no field `{field_name}`"
+            who = if starts_with(field_name, "_") and length(parts) is 0 then "this is one value, a `{friendly_type(obj_type)}`, and there are several names to fill" else "`{friendly_type(obj_type)}` has no field `{field_name}`{did_you_mean(field_name, names_of_fields(parts))}"
             of = get_map(node, "object")
             # Names are told apart as `a.2` where two are called the same.
             of_name = if get(of, "kind") is "Ident" then split(get(of, "name"), ".")[0] else ""
@@ -6547,6 +6547,12 @@ define is_named_for(arg: table, callee: text, index: number) -> truth: get(arg, 
 define argument_said(arg: table, index: number, spoken: text) -> text:
     if get(arg, "kind") is not "NamedArg" then "argument {index + 1} to `{spoken}`" else if spoken is "part_told" then "`{get(arg, "name")}`" else "`{get(arg, "name")}` of `{spoken}`"
 
+define is_of_a_type_variable(callee: text, index: number) -> truth:
+    base: text = slot_get(otir_k1("instcallee", callee), callee)
+    says: text = slot_get("otir:psrc:" + base + ":{index}", "")
+    names: text = slot_get(otir_k1("gen", base), "")
+    says is not "" and has(split_csv(names), says)
+
 # Call-arg pointer-subtype guard (direct calls only - a closure
 # callee has no registered param types). Same rule as the return and
 # rebind guards: a reliably-shaped arg of one concrete pointer kind
@@ -6586,7 +6592,8 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
         return ir_fn_push(fn_value, ir_fptosi(value_id))
     if wants_reals(fn_value, value_id, want):
         return list_as_real(fn_value, value_id, want, node)
-    if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)):
+    # What a type variable got from the arguments together is told where the answer gets its type.
+    if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)) and not is_of_a_type_variable(callee_g, index):
         arg_node = argument_at(node, index, callee_g)
         line = if has(arg_node, "line") then get_int(arg_node, "line") else (if has(node, "line") then get_int(node, "line") else 0)
         col = if has(arg_node, "col") then get_int(arg_node, "col") else 0
@@ -8180,6 +8187,10 @@ define ast_type_to_ir(type_node: table) -> text:
                         refuse_unknown_type(type_node, name)
                         if slot_has(otir_k1("typename", name)) then written_type(name, type_node) else "i64"
 
+define type_names() -> [text]:
+    decls: [table] = slot_get("otir:typedecls")
+    ["number", "text", "truth", "list", "table", "maybe", "result"] + loop d in decls where get(d, "kind") is "Data" or get(d, "kind") is "Enum" or get(d, "kind") is "TypeAlias": collect get(d, "name")
+
 # A misspelled type used to be a number. `int` is what the number pass writes
 # for a whole one.
 define refuse_unknown_type(type_node: table, name: text):
@@ -8189,7 +8200,7 @@ define refuse_unknown_type(type_node: table, name: text):
         said = otir_k2("badtype", "{get_int(type_node, \"line\")}", "{get_int(type_node, \"col\")}")
         if not slot_has(said):
             slot_set(said, 1)
-            why = if ends_with(name, ":") then "a case holds types without names, `(f32)` and not `({name} f32)`; for named values give it a type with fields" else "there is no type `{name}`"
+            why = if ends_with(name, ":") then "a case holds types without names, `(f32)` and not `({name} f32)`; for named values give it a type with fields" else "there is no type `{name}`{did_you_mean(name, type_names())}"
             compile_error("orion: ERROR at {otir_where(get_int(type_node, \"line\"), get_int(type_node, \"col\"))} - {why}")
 
 # Same as ast_type_to_ir but knows about data structs declared in scope.
@@ -11685,7 +11696,7 @@ define loose_ends(node: table) -> [table]:
         []
 
 define loose_refuse(node: table, why: text):
-    compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
+    compile_error_last("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {why}")
 
 # A statement nobody looks at the answer of.
 define loose_drop(node: table, own: text):
@@ -15604,6 +15615,7 @@ define keep_promises(module: IRModule) -> IRModule:
     IRModule{..module, functions: functions}
 
 define note_types(decls: [table]):
+    slot_set("otir:typedecls", decls)
     loop pd in decls:
         pk = get(pd, "kind")
         if pk is "TypeAlias" or pk is "Data" or pk is "Enum" or pk is "ExternFn":
@@ -15890,6 +15902,12 @@ define touch_shaders(before: IRModule, after: IRModule):
     slot_set("again:shaders", held)
 
 public define ast_program_to_ir(program: table) -> IRModule:
+    before = compile_errors()
+    out = program_to_ir(program)
+    tell_last_errors(compile_errors() is before)
+    out
+
+define program_to_ir(program: table) -> IRModule:
     # New EPOCH for the private-name registry. A host can compile many programs
     # in one process (the test runner does 118 in a row), and compiler slots
     # outlive a single compile - so without this, one program's private `double`
