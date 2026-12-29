@@ -35,3 +35,7 @@ done
 - **Refused here**, with the place of `shader_of` and the name of the function: what the
   text has no word for. The tests are `tests/suite/negative/shader_*.or`.
 - `require` is left out: a card cannot stop.
+
+With `--shader-lines` (`orbit build --nsight`) each function also says where it is written, for a tool that shows it: after `function`
+comes `from 12 0 10 orbs/render/lib.or`, its line, its column, the line of the first `said` and the file, then its own
+lines after `said `, and `at 14` stands before what line 14 becomes. `shader_spirv` hands it on as NonSemantic.Shader.DebugInfo.100.

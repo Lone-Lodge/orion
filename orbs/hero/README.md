@@ -38,8 +38,10 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   a crate, and leans with its shoulder or its back against a wall when it has stood by it for two seconds.
 - **`jump`** is higher the longer it is held, and works a moment after an edge and a moment
   before the ground. In the air, against a wall, it comes up over an edge it can reach.
+- **`crouch` at a run is a slide** on its behind: it slows by itself, `way` steers it, and it ends crouched, or at a run if `run` is held.
+  Down a slope steeper than 17 degrees it gains speed, and there a walk is enough to begin. `jump` or letting go of `crouch` ends it.
 - **It climbs what the game says may be climbed**, and no other wall: a body that is in `climbed_layer` of
-  [`physics`](../physics) too. Hands and feet take hold of the edges that stand out from it. `way` climbs, `jump` leaps
+  [`physics`](../physics) too. Hands and feet take hold of the edges that stand out from it and that the arms reach, with the fingers over them. `way` climbs, `jump` leaps
   upwards or away, and `grab` lets go.
 - **It swims** where the water is too deep to stand in. `water_over` says how high the water is
   where it is, in each step where there are waves: [`sea`](../sea) answers that with `sea_high`.
@@ -63,7 +65,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | what it wants | `no_hands` `hands_to` |
 | water where it is | `water_over` |
 | a step of time, before `lead` | `move_heroes` |
-| how it is | `carried_by` `is_climbing` `is_airborne` `is_swimming` `is_low` `leans_out` `eyes_of` |
+| how it is | `carried_by` `is_climbing` `is_airborne` `is_swimming` `is_low` `is_sliding` `leans_out` `eyes_of` |
 | held by recordings, among what is near | `among_things` |
 | what a camera behind it sees past | `clear_past` |
 
