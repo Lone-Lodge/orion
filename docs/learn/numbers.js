@@ -78,8 +78,17 @@ export function seenAt([x, y, z], [ax, ay, az, turned, tilt, far], wide, fov = 0
   return [0.5 + right * k / wide, 0.5 - up * k];
 }
 
+// Something to try is done when its number is `least` or more, or `most` or less: that of a dial in
+// the program, or the first on a line of one of its files.
+export function isDone(one, files, first) {
+  const text = files[one.file || first], word = one.dial ? numbersOf(text).find((it) => it.dial === one.dial)?.word : numbersIn(text, one.row)?.[0]?.word;
+  if (word === undefined) return false;
+  const value = Number(word.replaceAll('_', ''));
+  return value >= (one.least ?? -Infinity) && value <= (one.most ?? Infinity);
+}
+
 // What is wrong with the file that says what a picture shows, or nothing.
-export function wrongPoints(source, { eye, points = [], lines = [] }) {
+export function wrongPoints(source, { eye, points = [], lines = [], tries = [] }, beside = {}) {
   const wrong = [], dials = numbersOf(source).map((it) => it.dial).filter(Boolean), once = (part) => source.split('\n').filter((row) => row.includes(part) && !/^\s*#/.test(row)).length === 1;
   if (eye && (!once(eye) || numbersIn(source, eye)?.length !== 6)) wrong.push(`no line with six numbers has: ${eye}`);
   for (const part of lines) if (!once(part)) wrong.push(`not in one line: ${part}`);
@@ -87,6 +96,11 @@ export function wrongPoints(source, { eye, points = [], lines = [] }) {
     if (!once(it.row)) wrong.push(`${it.name}: not in one line: ${it.row}`);
     if (it.dial && !dials.includes(it.dial)) wrong.push(`${it.name}: no dial ${it.dial}`);
     if (it.press && !source.includes(`dial_press("${it.press}")`)) wrong.push(`${it.name}: no dial_press ${it.press}`);
+  }
+  for (const one of tries) {
+    const files = { ...beside, '': source }, { file = '', dial, row } = one;
+    if (files[file] === undefined || (dial ? !dials.includes(dial) : !numbersIn(files[file], row)?.length)) wrong.push(`${one.does}: no such number`);
+    else if (isDone(one, files, '')) wrong.push(`${one.does}: it is done from the beginning`);
   }
   return wrong;
 }
