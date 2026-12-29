@@ -83,6 +83,7 @@ for _i in $(seq 100); do at=$(number); [ "${at:-0}" -ge 10 ] && break; sleep 0.1
 sed -i.old 's/speed = 30/speed = 12/' drift.scene
 until_said "speed = 12" see gull || wrong "the scene's file is not followed"
 ask change gull speed 24 > /dev/null || wrong "change"
+[ "$(ask folder)" != "" ] || wrong "where the files of the page are"
 grep -q "speed = 24" drift.scene || wrong "the change is not in the file"
 
 # New code goes on from where the game is, with the key still down.
