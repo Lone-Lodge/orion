@@ -6,6 +6,7 @@
 #   Mesh     new_mesh  box_mesh  wedge_mesh  stone_mesh  rock_mesh  flag_mesh  lathe  raise  sweep
 #            place_mesh  join_mesh  mesh_met  SurfaceHit
 #   turns    round_at  part_turn  facing
+#   card     packed_corners  packed_corner  unpacked_corner  packed_pair  unpacked_place  with_bits  bits_low
 #
 # A line is a list of places, and is a ring when it ends where it began. Up is y, and
 # "from above" leaves y out. The answers are the same on every machine: nothing here
@@ -20,9 +21,11 @@ public type Spot: at: Vec3, ahead: Vec3
 # Where two splines cross, seen from above, and how far along each of them it is.
 public type Crossing: at: Vec3, far: f32, other: f32
 
-# A corner as a graphics card reads it, 32 bytes. `on` is the place in a picture laid
-# over the surface, in the lengths of the world.
+# `on` is the place in a picture laid over the surface, in the lengths of the world.
 public type Corner: at: Vec3, facing: Vec3, on: Vec2
+
+# A corner as it lies on a graphics card, 16 bytes: `packed_corner` makes it and `unpacked_corner` reads it, also in a shader.
+public type PackedCorner: a: u32, b: u32, c: u32, d: u32
 
 # Three corners, counter-clockwise for the one who looks at the front.
 public type Face: a: u32, b: u32, c: u32
@@ -35,6 +38,110 @@ public type SurfaceHit: at: Vec3, facing: Vec3, far: f32, path: text
 
 # Two places closer than this are the same place.
 same = 0.001
+
+# --- Corners on a graphics card ---
+
+# There are millions of corners, so each takes half the room there. A place has 20 bits each way, and they stretch as far as its
+# own farthest: right to 1/500 of a millimetre within a metre of the middle and to 1/8 within 100. The same place becomes the same
+# bits in every mesh, so what met before still meets. The facing is right to a seventeenth of a degree, and always one long. Each
+# number in `on` keeps 15 bits: whole ones are exact to 32,768, and a place on a picture is right to 1/32,768 of it.
+
+public define packed_corners(all: list of Corner) -> list of PackedCorner:
+    example packed_corners([]) is []
+    loop c in all: collect packed_corner(c)
+
+public define packed_corner(c: Corner) -> PackedCorner:
+    example unpacked_corner(packed_corner(Corner{at: vec3(0.5, -3, 70), facing: vec3(0, 0, -2), on: vec2(0.25, -1000)})) is Corner{at: vec3(0.5, -3, 70), facing: vec3(0, 0, -1), on: vec2(0.25, -1000)}
+    e = stretch_of(c.at)
+    x = packed_length(c.at.x, e)
+    y = packed_length(c.at.y, e)
+    z = packed_length(c.at.z, e)
+    u = short_float(c.on.x)
+    v = short_float(c.on.y)
+    PackedCorner{a: (x | (y & 4095) << 20) as u32, b: (y >> 12 | z << 8 | e << 28) as u32, c: (packed_facing(c.facing) | (v & 255) << 24) as u32, d: (u | (v >> 8) << 20) as u32}
+
+public define unpacked_corner(p: PackedCorner) -> Corner:
+    example unpacked_corner(packed_corner(Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(1, 0)})).on is vec2(1, 0)
+    Corner{at: unpacked_place(p.a, p.b), facing: unpacked_facing(p.c), on: vec2(long_float(p.d & 1048575), long_float(p.d >> 20 << 8 | p.c >> 24))}
+
+# Two places in the room of a corner, for what needs no facing: `unpacked_place(p.a, p.b)` and `unpacked_place(p.c, p.d)` read them.
+public define packed_pair(one_place: Vec3, other: Vec3) -> PackedCorner:
+    example unpacked_place(packed_pair(vec3(0, 0, 0), vec3(1, 2, 3)).c, packed_pair(vec3(0, 0, 0), vec3(1, 2, 3)).d) is vec3(1, 2, 3)
+    p = packed_corner(Corner{at: one_place, facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    q = packed_corner(Corner{at: other, facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    PackedCorner{a: p.a, b: p.b, c: q.a, d: q.b}
+
+public define unpacked_place(a: u32, b: u32) -> Vec3:
+    example unpacked_place(packed_pair(vec3(9, 0, 0.5), vec3(0, 0, 0)).a, packed_pair(vec3(9, 0, 0.5), vec3(0, 0, 0)).b) is vec3(9, 0, 0.5)
+    e = b >> 28
+    step = ((1 as u32) << reach_bits(e)) as f32 * 0.0000019073486328125
+    vec3(((a & 1048575) as f32 - 524288) * step, ((a >> 20 | (b & 255) << 12) as f32 - 524288) * step, ((b >> 8 & 1048575) as f32 - 524288) * step)
+
+# The same corner with 40 bits of your own in place of `on`, for a look that has more to say with them: `low` is under 256, and
+# lies in `bits_low(p)`, and `d` is `high`.
+public define with_bits(p: PackedCorner, low: number, high: number) -> PackedCorner:
+    example bits_low(with_bits(packed_pair(vec3(0, 0, 0), vec3(0, 0, 0)), 200, 7)) is 200
+    PackedCorner{..p, c: (p.c & 16777215 | low << 24) as u32, d: high as u32}
+
+public define bits_low(p: PackedCorner) -> u32:
+    example bits_low(packed_corner(Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)})) is 0
+    p.c >> 24
+
+# How far a place needs its bits to reach, as a number from 0 to 15.
+define stretch_of(p: Vec3) -> number:
+    far = max(abs(p.x), max(abs(p.y), abs(p.z)))
+    edit e = 0
+    loop while e < 15 and far >= (1 << reach_bits(e as u32)): e += 1
+    e
+
+# Twice as far for each up to 4 kilometres. What is in other lengths than metres may reach much farther.
+define reach_bits(e: u32) -> u32: if e < 13 then e else if e is 13 then 14 else if e is 14 then 17 else 24
+
+define packed_length(x: f32, e: number) -> number:
+    # What is no number is 0.
+    if not (x is x): return 524288
+    to_whole(clamp(floor(x / (1 << reach_bits(e as u32)) * 524288 + 0.5), -524288, 524287)) + 524288
+
+# A way as a place on a square: the half that faces z in the middle, and the other half folded out to its corners.
+define packed_facing(n: Vec3) -> number:
+    long = abs(n.x) + abs(n.y) + abs(n.z)
+    # One that faces nowhere faces up.
+    if not (long > 0 and long < 1.0e30): return 2047 | 4094 << 12
+    x = n.x / long
+    y = n.y / long
+    u = if n.z >= 0 then x else (1 - abs(y)) * (if x < 0 then -1 else 1)
+    v = if n.z >= 0 then y else (1 - abs(x)) * (if y < 0 then -1 else 1)
+    to_whole(floor(u * 2047 + 0.5)) + 2047 | to_whole(floor(v * 2047 + 0.5)) + 2047 << 12
+
+define unpacked_facing(c: u32) -> Vec3:
+    u: f32 = ((c & 4095) as f32 - 2047) / 2047
+    v: f32 = ((c >> 12 & 4095) as f32 - 2047) / 2047
+    z = 1 - abs(u) - abs(v)
+    x = if z >= 0 then u else (1 - abs(v)) * (if u < 0 then -1 else 1)
+    y = if z >= 0 then v else (1 - abs(u)) * (if v < 0 then -1 else 1)
+    norm(vec3(x, y, z))
+
+# A number in 20 bits: its sign, 5 for how large it is, and 14 for the rest.
+define short_float(x: f32) -> number:
+    if not (x is x): return 0
+    below = if x < 0 then 1 << 19 else 0
+    far: f32 = min(abs(x), 131000)
+    edit e = 15
+    edit whole: f32 = 1
+    loop while far >= whole * 2:
+        whole = whole * 2
+        e += 1
+    loop while e > 1 and far < whole:
+        whole = whole / 2
+        e -= 1
+    # What is rounded up to the next size carries over by itself.
+    below | to_whole(floor(far / whole * 16384 + 0.5)) + (e - 1) * 16384
+
+define long_float(n: u32) -> f32:
+    e = n >> 14 & 31
+    most = if e > 0 then e else 1 as u32
+    far = ((n & 16383) + (if e > 0 then 16384 else 0)) as f32 * (((1 as u32) << most) as f32 * 0.0000000018626451492309570)
+    if n >> 19 > 0 then 0 - far else far
 
 # --- Turns without a sine ---
 
@@ -711,3 +818,26 @@ define test_a_rock_is_whole_and_faces_outward():
             require dot(out, m.corners[f.a].at) > -0.00001
             sum = add(sum, out)
         require magnitude(sum) < 0.001
+
+define test_a_packed_corner_is_where_it_was():
+    loop k in 0 until 2000:
+        r = round_at(k * 0.6180339)
+        t = round_at(k * 0.7548777)
+        far: f32 = (1 << k % 24) / 64 * (0.5 + abs(r.y))
+        facing = norm(vec3(r.x * t.x, t.y, r.y * t.x))
+        c = Corner{at: vec3(t.x * far, r.x * far, facing.z * far), facing: facing, on: vec2(r.x * 7, t.y * far)}
+        d = unpacked_corner(packed_corner(c))
+        if far < 4000: require distance(c.at, d.at) <= max(far, 1) * 0.0000034
+        require distance(c.facing, d.facing) < 0.0011
+        require abs(c.on.x - d.on.x) <= 0.00013
+        if far < 100000: require abs(c.on.y - d.on.y) <= abs(c.on.y) / 32000 + 0.00000001
+        # And a second time changes nothing.
+        require unpacked_corner(packed_corner(d)).at is d.at and unpacked_corner(packed_corner(d)).on is d.on
+
+define test_a_packed_corner_keeps_what_is_exact():
+    loop n in [0, 1, 7, 255, 1000, 17383, 32767]:
+        c = Corner{at: vec3(n, 0 - n, n / 2), facing: vec3(0, -1, 0), on: vec2(n, 0 - n)}
+        require unpacked_corner(packed_corner(c)) is c
+    none: f32 = 0
+    lost = unpacked_corner(packed_corner(Corner{at: vec3(none / none, 1, 1.0e30), facing: vec3(0, 0, 0), on: vec2(none / none, 1.0e30)}))
+    require lost.at.x is 0 and lost.at.z > 16000000 and lost.facing is vec3(0, 1, 0) and lost.on.x is 0
