@@ -763,6 +763,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
 
 ### Changed
+- **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
+  carried up to 200 MB of moments to go back to over to the new version. Now it reads them once, and carries 16 MB, spread over the same time.
+  A changed `.ui` file is seen by itself, and on Windows the new window stands between the same others as the old one did.
 - **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
   instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
   where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.
