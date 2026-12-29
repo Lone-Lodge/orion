@@ -3,7 +3,7 @@
 # the kit says itself is left out here, so all of this is what holds where they say nothing.
 use bridge (with_values)
 use editor (Tool, WouldBe)
-use engine (Beginning, Engine, Hands, Stage, System, Turn, english, holds, no_actions, no_modes, no_hands, plays_in_plane, presses, sights_in_plane, start_game, system, view_in_plane, wheel_of)
+use engine (Beginning, Engine, Hands, Motion, Playing, Stage, System, Turn, english, find_flaws, first_stood, goes_on, holds, no_actions, no_hands, no_modes, play_in_plane, play_there, playing, plays_in_plane, presses, sights_in_plane, start_game, system, take_stills, view_in_plane, wheel_of)
 use inspect (Sights, ThingBox, thing_box)
 use loading (LoadingScreen, orion_loading)
 use log (log_warn)
@@ -11,6 +11,8 @@ use math
 use play (Sight, steps_are)
 use scene
 use settings
+use soon (wait_always)
+use sound (Sound)
 use steer (Action, Mouse, Steering)
 use ui (Part, night)
 use widgets (Setting)
@@ -40,6 +42,10 @@ define editor_tools() -> list of Tool<OrionGame, OrionThing>: []
 # And those that a kit brings.
 define kit_tools() -> list of Tool<OrionGame, OrionThing>: []
 
+# Where `orbit run -- still 1280 720 build/seen_` makes pictures and `orbit run -- flaws` looks for what flickers, as in `engine`.
+type Stop: name: text, sends: list of Event, seconds: f32, moves: list of Event
+define stops() -> list of Stop: []
+
 define loading_screen() -> LoadingScreen: orion_loading()
 define kept_changes() -> list of text: []
 
@@ -65,19 +71,31 @@ component size: Vec2
 component glow: f32
 component tint: Vec4
 
+# Sounds once, from a place or from nowhere.
+event PlaySound: sound: Sound, at: maybe Vec2 = none, loud: f32 = 1
+
 event Enter: scene: text, with: list of Id = [], at: text = ""
 
-# What is seen: `high` metres from top to bottom around `at`.
-singleton View: at: Vec2 = Vec2{x: 0, y: 0}, high: f32 = 10
+# What is seen: `high` metres from top to bottom around `at`, shaken by so many metres until it has calmed down.
+singleton View: at: Vec2 = Vec2{x: 0, y: 0}, high: f32 = 10, shaken: f32 = 0
 # The one of `modes` that the game is in, "" for the first.
 singleton Doing: now: text = ""
 singleton Place: scene: text = "start", going: maybe Enter = none
+# How fast time goes for all of the game: 1 is as usual, 0.3 slow, 0 not at all, and for `holds` seconds hardly at all, as when a blow lands.
+singleton Pace: speed: f32 = 1, holds: f32 = 0
+# The last sounds that were asked for, and how many there have been in all.
+singleton Sounds: once: list of PlaySound = [], count: number = 0
 
 system orion_ends(edit lasts, me, now, edit world):
     lasts -= now.seconds
     if lasts <= 0: destroy(edit world, me)
 
 system orion_goes(it: Enter, edit place: Place): place.going = some(it)
+
+system orion_sounds(it: PlaySound, edit sounds: Sounds):
+    sounds.once = append(part(sounds.once, max(0, length(sounds.once) - 15), length(sounds.once)), it)
+    sounds.count += 1
+system orion_no_sounds(_place: Place) -> list of Playing: []
 
 system orion_no_words(_place: Place) -> list of Part: []
 system orion_no_settings(_place: Place) -> list of Setting: []
@@ -186,7 +204,10 @@ define orion_follow(edit s: OrionScene, from: list of u32):
 
 define orion_step(before: OrionGame, t: Turn<Event>, scenes: table of Scene<OrionThing>) -> OrionGame:
     edit g = before
-    g.now.game.now.seconds = t.step
+    pace = g.now.game.pace
+    g.now.game.now.seconds = t.step * (if pace.holds > 0 then min(pace.speed, 0.04) else pace.speed)
+    g.now.game.pace.holds = max(0, pace.holds - t.step)
+    g.now.game.view.shaken *= exp(-7 * t.step)
     from = g.now.game.look.turns
     view = g.now.game.view
     point = under(scope(view.at, view.high), t.screen, t.screen.mouse_x, t.screen.mouse_y)
@@ -229,6 +250,9 @@ define orion_between(see: Sight<OrionGame>) -> Game:
     if was.place.scene is not g.place.scene: return g
     loop slot in 0 until min(length(g.at.items), length(was.at.items)):
         if g.at.turns[slot] is was.at.turns[slot] and distance2(g.at.items[slot], was.at.items[slot]) < 1: g.at.items[slot] = mix2(was.at.items[slot], g.at.items[slot], see.part)
+    # What the card moves by itself goes by the clock of the game, so it stands still when the game does.
+    g.now.part = see.part
+    g.now.clock = was.now.clock + (g.now.clock - was.now.clock) * see.part
     if distance2(g.view.at, was.view.at) < 2: g.view.at = mix2(was.view.at, g.view.at, see.part)
     g
 
@@ -292,19 +316,45 @@ define orion_held(s: OrionScene, seen: Game) -> Game:
     g
 
 define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<OrionArt>:
-    if before.unseen: return before
     edit stage = before
-    edit art = stage.art
     edit g = orion_held(see.now.now, orion_between(see))
+    orion_hear(edit stage, g)
+    if before.unseen: return stage
+    edit art = stage.art
     g.view = orion_viewed(g.view)
     layers = orion_layers(edit art, g, see.screen, every_sprite(g))
-    draw_flat(edit art.flat, scope(g.view.at, g.view.high), see.screen, see.screen.time, layers)
+    draw_flat(edit art.flat, Scope{..scope(g.view.at, g.view.high), shaken: g.view.shaken}, see.screen, g.now.clock, layers)
     stage.art = art
     stage
 
+# One hears from a little before the plane, so that what is to the right in the picture is heard there.
+define orion_hear(edit stage: Stage<OrionArt>, g: Game):
+    play_in_plane(edit stage.speakers, every_playing(g), vec3(g.view.at.x, g.view.at.y, g.view.high * 0.5))
+    count = g.sounds.count
+    new = clamp(count - slot_get("engine:sounded", count), 0, length(g.sounds.once))
+    slot_set("engine:sounded", count)
+    loop it in part(g.sounds.once, length(g.sounds.once) - new, length(g.sounds.once)):
+        at = choose it.at:
+            some(p) then some(vec3(p.x, p.y, 0))
+            none then none
+        _ = play_there(edit stage.speakers, it.sound, at, it.loud)
+
+# Goes to the places of `stops`, for pictures of them or to look for what flickers.
+define orion_looked_at(e: Engine<OrionGame, OrionThing, OrionArt, Event>):
+    wait_always()
+    asked = part(arguments, 2, length(arguments))
+    named = keep(stops(), (it: Stop) -> truth: has(asked, it.name))
+    edit places = loop it in if length(named) is 0 then stops() else named:
+        moves = loop one in it.moves: collect Motion{name: "moves", step: (g: OrionGame) -> OrionGame: orion_sent(g, [one])}
+        collect engine.Place{name: it.name, start: goes_on(e, orion_sent(first_stood(e), it.sends), it.seconds), moves: moves}
+    if length(places) is 0: places = [engine.Place{name: "start", start: goes_on(e, first_stood(e), 1), moves: []}]
+    if arguments[1] is "flaws": find_flaws(e, places, asked)
+    else: take_stills(e, places, asked)
+
 define main():
     steps_are(steps_a_second)
-    start_game(orion_engine(), tools: editor_tools() + kit_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
+    if length(arguments) > 1 and (arguments[1] is "still" or arguments[1] is "flaws"): orion_looked_at(orion_engine())
+    else: start_game(orion_engine(), tools: editor_tools() + kit_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
 
 define orion_settled(before: OrionGame, name: text, written: text) -> OrionGame:
     edit g = before
