@@ -11,10 +11,11 @@ thing hero:
 
 | in `touches` | |
 |---|---|
-| `move` | one of `move_names`: stand, crouch, walk, run, sprint, sneak, jump, land, climb, climb over, swim, float, carry. `"every"` is all of them |
+| `move` | one of `move_names`: stand, crouch, walk, run, sprint, sneak, jump, land, climb, climb over, slide, swim, float, carry. `"every"` is all of them |
 | `part` | one of `parts_of_body`: hands, feet, elbows and knees, each `left` or `right`, and head, chest, hips |
 | `by` | how far it is moved, for somebody 1.75 metres tall: x to its left, y up, z ahead |
 | `turned` | how it is turned: the axis in the part itself, as long as the turn is in parts of a whole one |
+| `bent` | how closed the fingers of a hand are: 0 is straight, 0.5 over an edge, 1 a fist |
 | `when` | where in the move, 0 to 1, and softly on each side of it. Without it, all through the move |
 
 | in `mixes` | |

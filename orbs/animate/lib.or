@@ -361,7 +361,7 @@ define kept_so given game, parts (before: Worked<game, parts>, path: text, how: 
 define posture_as_text(how: Posture) -> text:
     if length(how.touches) + length(how.mixes) is 0: return "none"
     exact = Posture{..how, touches: loop t in how.touches: collect PostureTouch{..t, by: rounded(t.by), turned: rounded(t.turned), when: when_rounded(t.when)}}
-    replace(replace(replace(write_value(exact), ", by: none", ""), ", turned: none", ""), ", when: none", "")
+    replace(replace(replace(replace(write_value(exact), ", by: none", ""), ", turned: none", ""), ", when: none", ""), ", bent: none", "")
 
 define rounded(v: maybe Vec3) -> maybe Vec3:
     choose v:
@@ -458,6 +458,7 @@ define pulled_so(one: FigureNow, g: FigureGrab, l: Looker, p: Vec2, now: Animate
     is_foot = ends_with(g.part, "foot")
     edit turned = g.turned
     edit at = g.at
+    edit bent = was.bent
     if turns or turns_only(g.part):
         # As a ball that is rolled under the hand: half the picture is half a turn.
         by = scale2(pulled, pi / l.half.y)
@@ -482,9 +483,17 @@ define pulled_so(one: FigureNow, g: FigureGrab, l: Looker, p: Vec2, now: Animate
                         # The palm or the sole lies on it, and points as it did.
                         inside = if is_foot then vec3(0, -1, 0) else if g.part is "left hand" then vec3(-1, 0, 0) else vec3(1, 0, 0)
                         turned = quat_times(turn_between(turn(g.turned, inside), scale(hit.normal, -1)), g.turned)
-                        # Over an edge the fingers point in on it, however they pointed.
-                        if edge is not none: turned = quat_times(turn_round(hit.normal, turn(turned, vec3(0, -1, 0)), scale(first.normal, -1)), turned)
+                        if is_hand: bent = some(0)
                         at = add(hit.at, scale(hit.normal, if is_foot then b.sole else b.hand * 0.16))
+                        # Over an edge the palm is before it, the knuckles over it and the fingers in on it, as `hero` holds a hand that climbs.
+                        if edge is not none:
+                            out = norm(vec3(first.normal.x, 0, first.normal.z))
+                            fingers = add(vec3(0, 0.866, 0), scale(out, -0.5))
+                            up_so = quat_times(turn_between(turn(g.turned, vec3(0, -1, 0)), fingers), g.turned)
+                            turned = quat_times(turn_round(fingers, turn(up_so, inside), sub(scale(out, -0.866), vec3(0, 0.5, 0))), up_so)
+                            knuckles = add(add(hit.at, scale(out, inward_by + 0.11 * b.hand)), vec3(0, 0.09 * b.hand, 0))
+                            at = add(knuckles, scale(fingers, 0.04 * b.hand))
+                            bent = some(0.5)
                 none then _ = 0
     # A hand is held in its middle, and moved from the wrist.
     grows = if is_hand then vec3(0, 0 - b.hand * 0.5, 0) else vec3(0, 0, 0)
@@ -492,18 +501,20 @@ define pulled_so(one: FigureNow, g: FigureGrab, l: Looker, p: Vec2, now: Animate
     total = turn_at(g.how, one.worn, g.part)
     bare = quat_times(g.turned, quat_back(turn_told(total)))
     turns_to = if turned is g.turned then vec3(0, 0, 0) else sub(turn_as_told(quat_times(quat_back(bare), turned)), total)
-    new = PostureTouch{..was, by: if turns_only(g.part) then none else some(add(said_or_not(was.by), off)), turned: if is_hand or is_foot or turns_only(g.part) or g.part is "hips" and turns then some(add(said_or_not(was.turned), turns_to)) else none}
+    new = PostureTouch{..was, by: if turns_only(g.part) then none else some(add(said_or_not(was.by), off)), turned: if is_hand or is_foot or turns_only(g.part) or g.part is "hips" and turns then some(add(said_or_not(was.turned), turns_to)) else none, bent: if is_hand then bent else none}
     how = with_touch(g.how, new)
     if now.both and g.part is not "head" and g.part is not "chest" and g.part is not "hips" then with_touch(how, other_side_of(new)) else how
 
 # How far up or down to an edge a hand takes hold of it, in metres.
 edge_within = 0.12
+# How far in on the ledge its top is looked for.
+inward_by = 0.03
 
 # The top of what `hit` is the front of, where that is near: a hand by the edge of a ledge takes hold of it and does not lie against its front. It is
 # where the edge is nearest to `hand`, for who looks along a ledge points far in on it.
 define edge_by(meets: function(Vec3, Vec3) -> maybe FigureMet, hit: FigureMet, hand: Vec3) -> maybe FigureMet:
     if abs(hit.normal.y) > 0.5: return none
-    inward = scale(norm(vec3(hit.normal.x, 0, hit.normal.z)), -0.03)
+    inward = scale(norm(vec3(hit.normal.x, 0, hit.normal.z)), 0 - inward_by)
     from = add(add(hit.at, inward), vec3(0, edge_within, 0))
     # There has to be room for the hand over it.
     choose meets(sub(from, scale(inward, 3)), norm(inward)):
@@ -620,6 +631,17 @@ define test_a_hand_by_an_edge_takes_hold_of_it():
     round_up = turn(turn_round(vec3(0, 1, 0), vec3(1, 0, 0), vec3(0, 0, 1)), vec3(1, 0, 0))
     require distance(round_up, vec3(0, 0, 1)) < 0.001
     require distance(turn(turn_round(vec3(0, 1, 0), vec3(1, 0, 0), vec3(-1, 0, 0)), vec3(1, 0, 0)), vec3(-1, 0, 0)) < 0.001
+    # A hand pulled there has its palm before the ledge, and its fingers bent in over it.
+    f = test_man()
+    p = rest_pose(vec3(0, 0.95, 0))
+    one = FigureNow{path: "hero", figure: f, pose: p, how: no_posture, worn: test_climb(), meets: shelf}
+    from = vec3(0.2, 1.36, -3)
+    l = looker(from, vec3(0.2, 1.36, 0), 0.9, 800, 600)
+    g = FigureGrab{part: "left hand", at: vec3(0.2, 1.36, 0.25), turned: part_turned(p, "left hand"), pressed: vec2(400, 300), how: no_posture}
+    how = pulled_so(one, g, l, vec2(400, 296), fresh_animate, false, false, (_p: Vec2) -> Vec3: vec3(0, 0, 1))
+    require length(how.touches) is 1 and how.touches[0].bent is some(0.5 as f32) and contains(posture_as_text(how), "bent: 0.5")
+    grips = turn_told(said_or_not(how.touches[0].turned))
+    require distance(turn(grips, vec3(0, -1, 0)), vec3(0, 0.866, 0.5)) < 0.002 and distance(turn(grips, vec3(-1, 0, 0)), vec3(0, -0.5, 0.866)) < 0.002
     # Not from far below it, nor where there is no edge.
     require edge_by(shelf, FigureMet{at: vec3(0.2, 1.2, 0.3), normal: vec3(0, 0, -1)}, vec3(0, 0, 0)) is none
     require edge_by(test_wall(0.3), FigureMet{at: vec3(0.2, 1.34, 0.3), normal: vec3(0, 0, -1)}, vec3(0, 0, 0)) is none

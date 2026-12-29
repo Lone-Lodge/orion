@@ -4,7 +4,7 @@
 #   move_heroes, before `lead` in `motion`
 #   put_hero, to begin somewhere
 #   water_over, where there is a sea or a lake
-#   clear_past  eyes_of  carried_by  is_climbing  is_airborne  is_swimming  is_low  leans_out
+#   clear_past  eyes_of  carried_by  is_climbing  is_airborne  is_swimming  is_low  is_sliding  leans_out
 #   among_things, for who holds the figure by recordings
 #
 #   id = create(edit g.who)
@@ -33,7 +33,7 @@ use world
 #   face    where to look and turn; zero is the way it goes. For who sees with its eyes
 #   aim     where to throw; zero is ahead and a little up
 #   run jump grab throws   whether that button is down. All but `run` happen when it goes down
-#   crouch  to be low for as long as it is true
+#   crouch  to be low for as long as it is true; who runs when it goes down slides, and so does who goes down a slope
 #   peek    to lean out past the corner it stands by, for as long as it is true
 # In water `jump` is up and `grab` is down for as long as they are held, and `way` may point there too.
 public type Hands: way: Vec3, face: Vec3, aim: Vec3, run: truth, jump: truth, grab: truth, throws: truth, crouch: truth, peek: truth
@@ -41,7 +41,7 @@ public type Hands: way: Vec3, face: Vec3, aim: Vec3, run: truth, jump: truth, gr
 # A hand on something: where, which way is out from it, and how much of the way there the hand is.
 public type Hold: at: Vec3, out: Vec3, share: f32
 
-public type Doing: on_ground, in_air, on_wall, over_edge, in_water
+public type Doing: on_ground, in_air, on_wall, over_edge, in_water, sliding
 
 # One that is steered: a part of the same object as its `Figure`. Yours to change:
 #   hands      what it is asked to do
@@ -58,7 +58,7 @@ public type Doing: on_ground, in_air, on_wall, over_edge, in_water
 # and the rest is how it is now. `rising` is its speed upwards, `wall` points out of what it
 # climbs, `grips` is where its hands and feet are there, `pressed` is the way to a wall it has its shoulder to, and
 # `load` is what it carries.
-public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, falls: truth, hurts_at: f32, swims: f32, water: f32, rides: truth, doing: Doing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32, stroke: f32, laid: f32, gathers: f32, peeks: f32, peek_to: f32, idle: f32, hold_left: Hold, hold_right: Hold, leans: f32, lean_on: Vec3, low: f32, pushes: f32, pressed: Vec3
+public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, falls: truth, hurts_at: f32, swims: f32, water: f32, rides: truth, doing: Doing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32, stroke: f32, laid: f32, gathers: f32, peeks: f32, peek_to: f32, idle: f32, hold_left: Hold, hold_right: Hold, leans: f32, lean_on: Vec3, low: f32, pushes: f32, pressed: Vec3, walls: list of Hold = [], slides: f32 = 0, slope: Vec3 = up3
 
 zero3 = Vec3{x: 0, y: 0, z: 0}
 up3 = Vec3{x: 0, y: 1, z: 0}
@@ -144,7 +144,12 @@ public define is_airborne(h: Hero) -> truth:
 # Is it crouched? It may be so after it was let go, where it is too low to rise.
 public define is_low(h: Hero) -> truth:
     example not is_low(new_hero())
-    h.doing is on_ground and h.low > 0.5
+    h.low > 0.5 and (h.doing is on_ground or h.doing is sliding)
+
+# Does it slide along the ground on its behind? It does from a run, and down a slope, until it is slow or let go.
+public define is_sliding(h: Hero) -> truth:
+    example not is_sliding(new_hero())
+    h.doing is sliding
 
 # How far it leans out past a corner: -1 all the way to its left, 1 to its right, and 0 not at all.
 public define leans_out(h: Hero) -> f32:
@@ -334,6 +339,8 @@ define one_moves(was: Hero, id: Id, edit crowd: Crowd, edit bodies: Column<Body>
     choose h.doing:
         on_ground then:
             now = on_foot(h, f, crowd.feet.items[slot], bodies, space, world, dt)
+        sliding then:
+            now = slid(h, f, bodies, space, world, dt)
         in_air then:
             now = flying(h, f, bodies, space, world, dt)
         on_wall then:
@@ -398,6 +405,11 @@ define waded(h: Hero, f: Figure) -> f32: 1 - 0.66 * gently((h.water - f.at.y) / 
 define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Moved:
     edit h = was
     picking = h.load is not no_one and h.lifted < 1
+    if h.hands.crouch and not h.before.crouch and h.load is no_one and h.gathers is 0 and f.up >= 1 and f.build.legs is 2:
+        n = slope_at(f, bodies, space, world, f.at)
+        if magnitude(f.speed) > h.walks + 0.35 * (h.runs - h.walks) or magnitude(f.speed) > 0.5 * h.walks and dot(flat(n), norm(f.speed)) > 0.35:
+            quick = scale(norm(flat(f.speed)), most_of(3, magnitude(f.speed) * 1.08))
+            return slid(Hero{..goes_to(h, sliding, f), slides: 0, slope: n, pressed: zero3, pushes: 0}, Figure{..f, speed: quick}, bodies, space, world, dt)
     # Under something low it stays down until it is out again.
     under = f.low > 0.02 and not room_above(f, bodies, space, world)
     low = eased(f.low, if h.hands.crouch and h.gathers is 0 or under then 1 else 0, 3.4 * dt)
@@ -492,6 +504,53 @@ define eased(from: f32, to: f32, most: f32) -> f32: from + clamp(to - from, 0 - 
 define room_above(f: Figure, bodies: Column<Body>, space: Space, world: World) -> truth:
     wide = body_width(f) - 0.05
     is_none(felt(f, bodies, space, world, raised(f.at, tall(f) - wide - 0.05), up3, f.build.high - tall(f) + 0.05, wide))
+
+# Which way the ground faces there.
+define slope_at(f: Figure, bodies: Column<Body>, space: Space, world: World, p: Vec3) -> Vec3:
+    choose below_at(f, bodies, space, world, p, f.at.y, 0.5, 0):
+        some(hit) then if hit.normal.y > 0.5 then hit.normal else up3
+        none then up3
+
+# On its behind along the ground: slower on the flat, faster down a slope, and up again when it is slow or let go.
+define slid(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Moved:
+    edit h = was
+    n = h.slope
+    pull = pull_on(space)
+    way = way_asked(h)
+    edit v = add(flat(f.speed), scale(flat(n), n.y * pull * dt))
+    before = if magnitude(v) > 0.05 then norm(v) else f.ahead
+    fast = magnitude(v)
+    brakes = pull * n.y * slide_drags + 0.008 * fast * fast + 4 * most_of(0, 0 - dot(way, before))
+    v = scale(before, most_of(0, fast - brakes * dt))
+    # It steers by leaning, which takes nothing from how fast it goes.
+    side = left_side(before)
+    leaned_to = add(v, scale(side, dot(way, side) * 5 * dt))
+    if magnitude(v) > 0.5: v = scale(norm(leaned_to), magnitude(v))
+    v = kept_out(bodies, space, world, Figure{..f, low: 1}, v, 0, dt)
+
+    leaps = h.asked_jump < kindly
+    ends = leaps or magnitude(v) < (if h.hands.run then 0.55 * h.runs else 1.5) or not h.hands.crouch and h.since > 0.3
+    h.slides = eased(h.slides, if ends then 0 else 1, (if ends then 3.4 else 5) * dt)
+    goes = if magnitude(v) > 0.3 then norm(v) else f.ahead
+    edit g = Figure{..f, up: 1, goes: false, age: if f.age > 960 then dt else f.age + dt, speed: v, ahead: eased_to(f.ahead, goes, 9 * dt), look: goes, lean: zero3, swings: zero3, low: eased(f.low, 1, 5 * dt)}
+    g.at = Vec3{x: f.at.x + v.x * dt, y: f.at.y, z: f.at.z + v.z * dt}
+    choose below_at(f, bodies, space, world, g.at, f.at.y, 0.35, 0):
+        some(hit) then:
+            g.at = add(Vec3{x: g.at.x, y: hit.at.y, z: g.at.z}, scale(speed_there(bodies.items[hit.id.slot], g.at), dt))
+            g.rise = g.at.y
+            if hit.normal.y > 0.5: h.slope = norm(mix(n, hit.normal, least_of(1, 12 * dt)))
+        none then:
+            # Off an edge it goes on the way it went, downwards too.
+            h = goes_to(h, in_air, g)
+            h.rising = 0 - dot(flat(n), v) / n.y
+            return Moved{h: h, f: g, feet: hanging(g)}
+    if h.slides > 0 and not leaps: return Moved{h: h, f: g, feet: hanging(g)}
+    kept = h.asked_jump
+    h = Hero{..goes_to(h, on_ground, g), asked_jump: kept, slides: 0.4}
+    Moved{h: h, f: g, feet: feet_of(g)}
+
+# How much of its weight it is slowed by as it slides: down what is steeper than this it gains speed.
+slide_drags = 0.3
 
 define carried_on(o: Foot, by: Vec3) -> Foot: Foot{..o, at: add(o.at, by), left: add(o.left, by)}
 
@@ -716,14 +775,26 @@ define catches(h: Hero, f: Figure, way: Vec3, bodies: Column<Body>, space: Space
 
 # Hands and feet on a wall, where they belong when it hangs still. No hand is over `edge`.
 define grips_on(f: Figure, out: Vec3, on: Vec3, edge: f32) -> Feet:
-    Feet{foot_left: gripped(grip_home(f, out, on, 0, edge)), foot_right: gripped(grip_home(f, out, on, 1, edge)), hand_left: gripped(grip_home(f, out, on, 2, edge)), hand_right: gripped(grip_home(f, out, on, 3, edge))}
+    Feet{foot_left: gripped(Grab{at: grip_home(f, out, on, 0, edge), up: out}), foot_right: gripped(Grab{at: grip_home(f, out, on, 1, edge), up: out}), hand_left: gripped(Grab{at: grip_home(f, out, on, 2, edge), up: up3}), hand_right: gripped(Grab{at: grip_home(f, out, on, 3, edge), up: up3})}
+
+# What a hand or a foot has hold of: the front of an edge with `up` straight up, or a place on the wall with `up` out from it.
+type Grab: at: Vec3, up: Vec3
 
 # The same, each on what there is to hold on to near there.
 define grips_found(f: Figure, out: Vec3, on: Vec3, bodies: Column<Body>, space: Space, world: World) -> Feet:
-    holds = loop limb in 0 until 4: collect gripped(hold_near(f, out, grip_home(f, out, on, limb, 9999), bodies, space, world))
+    holds = loop limb in 0 until 4: collect gripped(hold_near(f, out, grip_home(f, out, on, limb, 9999), limb, 0, bodies, space, world))
     Feet{foot_left: holds[0], foot_right: holds[1], hand_left: holds[2], hand_right: holds[3]}
 
-define gripped(at: Vec3) -> Foot: Foot{at: at, left: at, ahead: Vec3{x: 0, y: 0, z: 1}, up: up3, gone: 1}
+# How high the shoulders are of who climbs, as a share of its height.
+shoulder_high = 0.76
+
+# How far over the shoulder an edge may be that a hand takes hold of, when it is that far off.
+define arm_up(b: Build, off: f32) -> f32:
+    long = (b.arm + b.forearm) * 0.985
+    away = most_of(0, off - 0.28 * b.hand)
+    sqrt(most_of(0.01, long * long - away * away)) + 0.25 * b.hand
+
+define gripped(g: Grab) -> Foot: Foot{at: g.at, left: g.at, ahead: g.at, up: g.up, gone: 1}
 
 # The left foot, the right foot, the left hand and the right hand: `on` is a place in the wall.
 define grip_home(f: Figure, out: Vec3, on: Vec3, limb: number, edge: f32) -> Vec3:
@@ -829,12 +900,22 @@ define climbing(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
             h.wall = norm(mix(h.wall, on.normal, least_of(1, 10 * dt)))
             goes = speed_there(bodies.items[on.id.slot], on.at)
             turned = norm(flat(h.wall))
-            place = add(on.at, scale(turned, off_wall(f)))
+            # Edges that stand out keep it as far off as they go.
+            place = add(on.at, scale(turned, off_wall(f) + edges_out(h.grips, on.at, turned)))
             there = Vec3{x: place.x, y: at.y, z: place.z}
-            g = Figure{..f, at: add(mix(at, there, least_of(1, 12 * dt)), scale(goes, dt)), ahead: eased_to(f.ahead, scale(turned, -1), 10 * dt), look: norm(add(scale(turned, -1), scale(way, 0.6))), speed: zero3, goes: false, lean: zero3, swings: zero3, age: if f.age > 960 then dt else f.age + dt}
+            g = Figure{..f, at: add(mix(at, there, least_of(1, 8 * dt)), scale(goes, dt)), ahead: eased_to(f.ahead, scale(turned, -1), 10 * dt), look: norm(add(scale(turned, -1), scale(way, 0.6))), speed: zero3, goes: false, lean: zero3, swings: zero3, age: if f.age > 960 then dt else f.age + dt}
             moves = sub(g.at, f.at)
             h.grips = grips_moved(h.grips, Figure{..g, rise: g.at.y}, turned, on.at, scale(moves, 1 / dt), scale(goes, dt), bodies, space, world, dt)
             Moved{h: h, f: Figure{..g, rise: g.at.y}, feet: hanging(g)}
+
+# How far out from the wall at `on` the farthest edge is that it has hold of, less what it can be nearer to one.
+define edges_out(o: Feet, on: Vec3, out: Vec3) -> f32:
+    edit far: f32 = 0
+    loop g in [o.foot_left, o.foot_right, o.hand_left, o.hand_right]:
+        if g.up.y > 0.5: far = most_of(far, dot(sub(g.ahead, on), out) - 0.04)
+    far
+
+define on_edges(o: Feet) -> truth: most_of(most_of(o.foot_left.up.y, o.foot_right.up.y), most_of(o.hand_left.up.y, o.hand_right.up.y)) > 0.5
 
 # One hand and the foot across from it at a time. On a wall `ahead` in a `Foot` is the place it is on its way to.
 define grips_moved(o: Feet, f: Figure, out: Vec3, on: Vec3, speed: Vec3, with_it: Vec3, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Feet:
@@ -858,30 +939,43 @@ define grips_moved(o: Feet, f: Figure, out: Vec3, on: Vec3, speed: Vec3, with_it
 
 define grip_off(o: Foot, f: Figure, out: Vec3, on: Vec3, limb: number, bodies: Column<Body>, space: Space, world: World) -> f32:
     # From the hold it would take now, so that it never lets go only to take the same one again.
-    off = sub(hold_near(f, out, grip_home(f, out, on, limb, 9999), bodies, space, world), o.at)
+    off = sub(hold_near(f, out, grip_home(f, out, on, limb, 9999), limb, 0, bodies, space, world).at, o.at)
     magnitude(sub(off, scale(out, dot(off, out))))
 
 # Where a hand or a foot takes hold near `home`: on the nearest edge that stands out from the wall, a little over it or
-# under it, and else on the wall as it is there.
-define hold_near(f: Figure, out: Vec3, home: Vec3, bodies: Column<Body>, space: Space, world: World) -> Vec3:
+# under it, and else on the wall as it is there. The wall is felt from above and down, and an edge is where it comes
+# nearer; one with something farther out just under it is no hold, since the arm would go through that.
+define hold_near(f: Figure, out: Vec3, wants: Vec3, limb: number, rises: f32, bodies: Column<Body>, space: Space, world: World) -> Grab:
     into = scale(out, -1)
     reaches = f.build.high * 0.14
-    from = raised(home, reaches)
-    choose held_on(f, bodies, space, world, add(from, scale(out, 0.3)), into, 0.7, 0):
-        some(face) then:
-            # The second time a little farther in: what it met may have been the front of an edge.
-            loop off in [0.035, -0.07]:
-                choose held_on(f, bodies, space, world, add(face.at, scale(out, off)), Vec3{x: 0, y: -1, z: 0}, reaches * 2, 0):
-                    some(edge) then if edge.normal.y > 0.6: return edge.at
-                    none then _ = 0
+    # No higher than its arm is long, from where the shoulder is when it gets there: more so for an edge that stands out.
+    shoulder = f.at.y + rises + shoulder_high * f.build.high
+    top = (at: Vec3) -> f32: if limb < 2 then 9999.0 else shoulder + arm_up(f.build, dot(sub(f.at, at), out))
+    home = Vec3{x: wants.x, y: least_of(wants.y, top(add(wants, scale(out, 0.15)))), z: wants.z}
+    apart = reaches / 5
+    from = add(home, scale(out, 0.45))
+    far = loop i in 0 until 20: collect choose held_on(f, bodies, space, world, raised(from, reaches - i * apart), into, 0.9, 0):
+        some(hit) then hit.far
+        none then 0.9
+    edit best = Grab{at: home, up: zero3}
+    edit nearest: f32 = 9
+    loop i in 1 until 17:
+        if far[i] < far[i - 1] - 0.03 and far[i] < least_of(far[i + 1], least_of(far[i + 2], far[i + 3])) + 0.03:
+            front = add(from, scale(into, far[i]))
+            above = raised(add(front, scale(into, 0.015)), reaches - (i - 1) * apart)
+            choose held_on(f, bodies, space, world, above, Vec3{x: 0, y: -1, z: 0}, apart + 0.02, 0):
+                some(edge) then:
+                    if edge.normal.y > 0.6 and edge.at.y <= top(front) and abs(edge.at.y - home.y) < nearest:
+                        nearest = abs(edge.at.y - home.y)
+                        best = Grab{at: Vec3{x: front.x, y: edge.at.y, z: front.z}, up: up3}
+                none then nearest = nearest
+    if best.up.y > 0.5: return best
+    choose held_on(f, bodies, space, world, Vec3{x: from.x, y: least_of(from.y, top(wants)), z: from.z}, into, 0.9, 0):
+        some(hit) then Grab{at: hit.at, up: out}
         # Over the top it holds on to that.
-        none then:
-            choose held_on(f, bodies, space, world, add(raised(home, reaches), scale(out, -0.12)), Vec3{x: 0, y: -1, z: 0}, 1.5, 0):
-                some(top) then return Vec3{x: home.x, y: least_of(home.y, top.at.y), z: home.z}
-                none then _ = 0
-    choose held_on(f, bodies, space, world, add(home, scale(out, 0.3)), into, 0.7, 0):
-        some(hit) then hit.at
-        none then home
+        none then choose held_on(f, bodies, space, world, add(raised(home, reaches), scale(out, -0.12)), Vec3{x: 0, y: -1, z: 0}, 1.5, 0):
+            some(top) then if top.at.y < home.y then Grab{at: Vec3{x: home.x, y: top.at.y, z: home.z}, up: up3} else Grab{at: home, up: out}
+            none then Grab{at: home, up: out}
 
 # As `felt`, but for a hand: it takes no hold of itself, nor of anybody else.
 define held_on(f: Figure, bodies: Column<Body>, space: Space, world: World, from: Vec3, way: Vec3, far: f32, wide: f32) -> maybe Struck:
@@ -894,9 +988,12 @@ define grip_moved(was: Foot, f: Figure, out: Vec3, on: Vec3, limb: number, lifts
     gone = least_of(1, (if o.gone >= 1 then 0 else o.gone) + rate)
     home = add(grip_home(f, out, on, limb, 9999), lead_by)
     # What it has taken aim at it holds on to: a hand that is on its way does not change its mind.
-    to = if o.gone >= 1 then hold_near(f, out, home, bodies, space, world) else o.ahead
-    share = gently(gone)
-    Foot{..o, at: add(mix(left, to, share), scale(out, gone * (1 - gone) * 0.45)), left: left, ahead: to, gone: gone}
+    to = if o.gone >= 1 then hold_near(f, out, home, limb, lead_by.y, bodies, space, world) else Grab{at: o.ahead, up: o.up}
+    # The other of the two went, and this one has already the best hold there is.
+    if o.gone >= 1 and distance(to.at, o.at) < 0.04: return o
+    # Out from the wall first, then along it, and in at the end.
+    middle = (2 * gone - 1) * (2 * gone - 1)
+    Foot{at: add(mix(left, to.at, gently(gone)), scale(out, (if limb < 2 then 0.22 else 0.15) * (1 - middle * middle))), left: left, ahead: to.at, up: to.up, gone: gone}
 
 # Up first and then in over the edge.
 define pulled_up(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Moved:
@@ -957,7 +1054,10 @@ define nearest_quarter(q: Quat) -> Quat:
     x = square_way(turn(q, Vec3{x: 1, y: 0, z: 0}), zero3)
     y = square_way(turn(q, up3), x)
     z = cross(x, y)
-    # The turn with these for its axes, whichever part of it is the largest.
+    turned_so(x, y, z)
+
+# The turn with these for its axes, whichever part of it is the largest.
+define turned_so(x: Vec3, y: Vec3, z: Vec3) -> Quat:
     w = x.x + y.y + z.z
     if w > 0: return quat_norm(Quat{x: y.z - z.y, y: z.x - x.z, z: x.y - y.x, w: 1 + w})
     if x.x >= y.y and x.x >= z.z: return quat_norm(Quat{x: 1 + x.x - y.y - z.z, y: x.y + y.x, z: z.x + x.z, w: y.z - z.y})
@@ -1028,13 +1128,31 @@ define with_load(was: Hero, f: Figure, edit bodies: Column<Body>, edit world: Wo
 # --- How the skeleton is held ---
 
 define posed_as(h: Hero, f: Figure, feet: Feet, bodies: Column<Body>, world: World) -> Pose:
-    edit p = if h.doing is on_ground then among_things(h, f, standing_pose(h, Figure{..f, low: 0}, feet)) else if h.doing is in_air then flying_pose(h, f) else if h.doing is in_water then swimming_pose(h, f) else if h.doing is over_edge and f.build.legs is 2 then over_pose(h, f) else climbing_pose(h, f)
+    edit p = if h.doing is on_ground then among_things(h, f, standing_pose(h, Figure{..f, low: 0}, feet)) else if h.doing is in_air then flying_pose(h, f) else if h.doing is in_water then swimming_pose(h, f) else if h.doing is sliding then sliding_pose(h, f) else if h.doing is over_edge and f.build.legs is 2 then over_pose(h, f) else climbing_pose(h, f)
     if h.load is not no_one and has_part(bodies, world, h.load): p = arms_round(p, h, f, bodies.items[h.load.slot])
     else if h.thrown < 0.6: p = arms_after(p, h, f)
-    if h.blend <= 0: return p
+    if h.blend <= 0: return on_top(clear_of(p, f, h.walls), h, f)
     # What it was goes along with it for the while that it fades.
     was = Pose{..h.posed, at: add(h.posed.at, scale(sub(p.at, h.posed.at), 1 - h.blend * 0.85))}
-    mix_pose(was, p, 1 - gently(h.blend) * 0.9)
+    on_top(clear_of(mix_pose(was, p, 1 - gently(h.blend) * 0.9), f, h.walls), h, f)
+
+# As it slides, and rises from that, its feet stay on the ground.
+define on_top(p: Pose, h: Hero, f: Figure) -> Pose:
+    if h.doing is sliding or h.doing is on_ground and h.slides > 0 then over_ground(p, f, h.slope) else p
+
+# Its feet no deeper than the ground that it goes along.
+define over_ground(p: Pose, f: Figure, out: Vec3) -> Pose:
+    b = f.build
+    j = joints_of(b, p)
+    size = b.high / 1.75
+    ground = Hold{at: f.at, out: out, share: 1}
+    toes = Vec3{x: 0, y: 0 - b.sole * 0.95, z: 0.19 * size}
+    heel = Vec3{x: 0, y: 0 - b.sole, z: -0.06 * size}
+    under = (tip: Quat) -> f32: 0 - dot(turn(tip, heel), out)
+    Pose{
+        ..p,
+        leg_left: limb_clear(p.leg_left, ground, j.leg_left, j.knee_left, j.ankle_left, zero3, add(j.ankle_left, turn(p.leg_left.tip, toes)), 0.06 * size, under(p.leg_left.tip), 0),
+        leg_right: limb_clear(p.leg_right, ground, j.leg_right, j.knee_right, j.ankle_right, zero3, add(j.ankle_right, turn(p.leg_right.tip, toes)), 0.06 * size, under(p.leg_right.tip), 0)}
 
 # Walking is what `motion` says. A jump is taken up by the knees and the back, and who lifts bends down.
 define standing_pose(h: Hero, f: Figure, feet: Feet) -> Pose:
@@ -1128,7 +1246,7 @@ define tilted(p: Pose, f: Figure, way: Vec3) -> Pose:
         at: add(middle, turn(q, sub(p.at, middle))), hips: quat_times(q, p.hips), chest: quat_times(q, p.chest), head: quat_times(q, p.head), wag: p.wag,
         arm_left: limb_tilted(q, p.arm_left), arm_right: limb_tilted(q, p.arm_right), leg_left: limb_tilted(q, p.leg_left), leg_right: limb_tilted(q, p.leg_right)}
 
-define limb_tilted(q: Quat, l: Limb) -> Limb: Limb{upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
+define limb_tilted(q: Quat, l: Limb) -> Limb: Limb{..l, upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
 
 define move_length(m: Move) -> f32: (m.count - 1) / m.rate
 
@@ -1168,10 +1286,12 @@ define looks_along(h: Hero, f: Figure) -> Vec3:
 # to have a hand on or to lean against, a crate to rest its hands on.
 define feels_about(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Hero:
     edit h = was
+    h.walls = if f.build.legs is 2 and (h.doing is on_ground or h.doing is in_air or h.doing is sliding or h.doing is on_wall and not on_edges(h.grips)) and h.peeks is 0 and not h.hands.peek then walls_near(f, bodies, space, world) else []
     fast = magnitude(f.speed)
     calm = h.doing is on_ground and h.load is no_one and h.gathers is 0 and h.thrown > 0.6 and f.up >= 1 and f.build.legs is 2 and landed(h, f) < 0.3
     h.idle = if calm and fast < 0.05 and f.wish is zero3 and not h.hands.peek then h.idle + dt else 0
     h.low = f.low
+    if h.doing is not sliding: h.slides = most_of(0, h.slides - dt)
     # A corner that is found is kept for as long as one leans.
     if not calm or not h.hands.peek: h.peek_to = 0
     else if h.peek_to is 0: h.peek_to = open_side(f, looks_along(h, f), bodies, space, world)
@@ -1204,6 +1324,82 @@ define feels_about(was: Hero, f: Figure, bodies: Column<Body>, space: Space, wor
     h.hold_left = held_to(h.hold_left, if hands then hand_finds(f, left, bodies, space, world) else if side > 0 then feels else no_hold, dt)
     h.hold_right = held_to(h.hold_right, if hands then hand_finds(f, scale(left, -1), bodies, space, world) else if side < 0 then feels else no_hold, dt)
     h
+
+# The walls so near that an arm or a knee could go into them.
+define walls_near(f: Figure, bodies: Column<Body>, space: Space, world: World) -> list of Hold:
+    left = left_side(f.ahead)
+    edit all: list of Hold = []
+    loop way in [f.ahead, left, scale(left, -1), scale(f.ahead, -1)]:
+        choose felt(f, bodies, space, world, raised(f.at, 0.6 * tall(f)), way, 0.55 * f.build.high, 0):
+            some(hit) then:
+                out = norm(flat(hit.normal))
+                if abs(hit.normal.y) < 0.3 and dot(out, way) < -0.6 and stands_fast(bodies.items[hit.id.slot]) and not any(all, (w: Hold) -> truth: dot(w.out, out) > 0.95): all = append(all, Hold{at: hit.at, out: out, share: 1})
+            none then _ = 0
+    all
+
+# No part of it in a wall: the body is moved out from it as much as it needs, and then each arm and leg by itself.
+define clear_of(p: Pose, f: Figure, walls: list of Hold) -> Pose:
+    edit q = p
+    loop _i in 0 until (if length(walls) > 1 then 2 else 1):
+        loop w in walls: q = clear_of_one(q, f.build, w, f.at)
+    q
+
+define clear_of_one(p: Pose, b: Build, w: Hold, from: Vec3) -> Pose:
+    j = joints_of(b, p)
+    size = b.high / 1.75
+    # It stands on the other side of what this is a wall of.
+    if off(w, from) < 0: return p
+    breast = mix(j.waist, j.shoulders, 0.6)
+    edit needs = most_of(0.135 * size - off(w, p.at), 0.135 * size - off(w, breast))
+    needs = most_of(needs, 0.125 * size - off(w, raised(j.head, 0.1 * size)))
+    needs = clamp(most_of(needs, 0.08 * size - least_of(off(w, j.arm_left), off(w, j.arm_right))), 0, 0.4)
+    by = scale(w.out, needs)
+    toes = 0.21 * size
+    finger = Vec3{x: 0, y: 0 - b.hand, z: 0}
+    Pose{
+        ..p, at: add(p.at, by),
+        arm_left: limb_clear(p.arm_left, w, j.arm_left, j.elbow_left, j.wrist_left, by, add(j.wrist_left, turn(p.arm_left.tip, finger)), 0.055 * size, 0.04 * size, 0.03 * size),
+        arm_right: limb_clear(p.arm_right, w, j.arm_right, j.elbow_right, j.wrist_right, by, add(j.wrist_right, turn(p.arm_right.tip, finger)), 0.055 * size, 0.04 * size, 0.03 * size),
+        leg_left: limb_clear(p.leg_left, w, j.leg_left, j.knee_left, j.ankle_left, by, add(j.ankle_left, turn(p.leg_left.tip, Vec3{x: 0, y: 0, z: toes})), 0.07 * size, 0.07 * size, 0.01 * size),
+        leg_right: limb_clear(p.leg_right, w, j.leg_right, j.knee_right, j.ankle_right, by, add(j.ankle_right, turn(p.leg_right.tip, Vec3{x: 0, y: 0, z: toes})), 0.07 * size, 0.07 * size, 0.01 * size)}
+
+# How far out from a wall a place is.
+define off(w: Hold, at: Vec3) -> f32: dot(sub(at, w.at), w.out)
+
+# A limb with its joint moved `by`, and its end no farther than it must be from where it was to be clear of the wall: the
+# middle by `thick`, the end by `narrow` and what goes on beyond it, `tip`, by `thin`.
+define limb_clear(l: Limb, w: Hold, joint: Vec3, middle: Vec3, end: Vec3, by: Vec3, tip: Vec3, thick: f32, narrow: f32, thin: f32) -> Limb:
+    from = add(joint, by)
+    out = most_of(0, most_of(narrow - off(w, end), thin - off(w, tip)))
+    if out <= 0 and by is zero3 and off(w, middle) >= thick: return l
+    to = add(end, scale(w.out, out))
+    upper = distance(joint, middle)
+    lower = distance(middle, end)
+    line = sub(to, from)
+    far = clamp(magnitude(line), most_of(upper, lower) * 0.35, (upper + lower) * 0.9995)
+    way = norm(line)
+    along = (upper * upper - lower * lower + far * far) / (2 * far)
+    wide = sqrt(most_of(0, upper * upper - along * along))
+    # The way it bent, and more out from the wall for as long as the middle of it is too near.
+    bent = sub(middle, mix(joint, end, 0.5))
+    edit bends = if magnitude(bent) > 0.01 then norm(bent) else w.out
+    edit at = middle
+    loop _i in 0 until 5:
+        across = sub(bends, scale(way, dot(bends, way)))
+        at = add(add(from, scale(way, along)), scale(norm(if dot(across, across) > 0.0001 then across else cross(way, up3)), wide))
+        short = thick - off(w, at)
+        if short <= 0: break
+        bends = add(bends, scale(w.out, 0.15 + short / most_of(wide, 0.05)))
+    ends = add(from, scale(way, far))
+    Limb{..l, upper: quat_times(turned_between(sub(middle, joint), sub(at, from)), l.upper), lower: quat_times(turned_between(sub(end, middle), sub(ends, at)), l.lower)}
+
+# The least turn that takes one way to another.
+define turned_between(a: Vec3, b: Vec3) -> Quat:
+    from = norm(a)
+    to = norm(b)
+    c = cross(from, to)
+    w = 1 + dot(from, to)
+    if w < 0.001 then quat_none() else quat_norm(Quat{x: c.x, y: c.y, z: c.z, w: w})
 
 define stands_fast(b: Body) -> truth: b.mass <= 0 or b.still > 0.5
 
@@ -1270,7 +1466,7 @@ public define among_things(h: Hero, f: Figure, p: Pose) -> Pose:
     if h.leans > 0: q = against(q, f, h.lean_on, gently(h.leans))
     if h.hold_left.share > 0: q.arm_left = arm_on(q, f, h.hold_left, true)
     if h.hold_right.share > 0: q.arm_right = arm_on(q, f, h.hold_right, false)
-    q
+    on_top(clear_of(q, f, h.walls), h, f)
 
 # The whole turned by an angle about a line on the ground through it, with the ankles where they are told to be.
 define rolled(p: Pose, f: Figure, axis: Vec3, body: f32, at: Vec3, ankle_left: Vec3, ankle_right: Vec3) -> Pose:
@@ -1326,14 +1522,16 @@ define arm_on(p: Pose, f: Figure, on: Hold, left: truth) -> Limb:
     side = scale(left_side(f.ahead), if left then 1 else -1)
     into = scale(on.out, -1)
     top = on.out.y > 0.5
-    to = if top then sub(raised(on.at, b.hand * 0.25), scale(f.ahead, b.hand * 0.6)) else wrist_for(on.at, on.out, b)
+    # The fingers point up on a wall ahead, and up and ahead on one beside it.
+    along = sub(f.ahead, scale(on.out, dot(f.ahead, on.out)))
+    fingers = if top then f.ahead else norm(add(up3, scale(along, 0.9)))
+    to = if top then sub(raised(on.at, b.hand * 0.22), scale(f.ahead, b.hand * 0.6)) else palm_on(on.at, on.out, fingers, b)
     # What it does not reach it lets go of.
     share = gently(on.share) * gently((b.arm + b.forearm + 0.09 - distance(to, shoulder)) / 0.06)
     if share <= 0: return was
-    # The fingers point up on a wall ahead, and up and ahead on one beside it.
-    beside = clamp(1 - dot(into, f.ahead) * 1.5, 0, 1)
-    palm = if top then quat_times(looks(f.ahead), bow(-1.5)) else quat_times(about(into, (if left then 0.7 else -0.7) * beside), quat_times(looks(into), bow(-2.75)))
-    elbow = add(add(Vec3{x: 0, y: -1, z: 0}, scale(side, 0.45)), scale(f.ahead, -0.35))
+    palm = hand_turned(fingers, into, left)
+    # On a wall the elbow goes away from the thumb, so that the forearm is not wrung.
+    elbow = if top then add(add(Vec3{x: 0, y: -1, z: 0}, scale(side, 0.45)), scale(f.ahead, -0.35)) else sub(Vec3{x: 0, y: -0.7, z: 0}, turn(palm, Vec3{x: 0, y: 0, z: 1}))
     held = limb_to(shoulder, mix(wrist, to, share), elbow, b.arm, b.forearm, palm, knee: false)
     if share >= 1 then held else Limb{upper: quat_mix(was.upper, held.upper, share), lower: quat_mix(was.lower, held.lower, share), tip: quat_mix(was.tip, held.tip, share)}
 
@@ -1362,18 +1560,55 @@ define climbing_pose(h: Hero, f: Figure) -> Pose:
     chest = quat_times(about(into, 0 - reaches * 0.75), quat_times(facing, bow(leans)))
     shoulders = add(add(at, turn(hips, b.waist)), turn(chest, b.back))
     down = Vec3{x: 0, y: -1, z: 0}
-    flat_hand = quat_times(facing, bow(-3.0))
-    elbow_out = 0.3
-    arm_left = limb_to(add(shoulders, turn(chest, b.shoulder)), wrist_for(g.hand_left.at, out, b), add(add(down, scale(left, elbow_out)), scale(out, 0.7)), b.arm, b.forearm, flat_hand, knee: false)
-    arm_right = limb_to(add(shoulders, turn(chest, other_side(b.shoulder))), wrist_for(g.hand_right.at, out, b), add(sub(down, scale(left, elbow_out)), scale(out, 0.7)), b.arm, b.forearm, flat_hand, knee: false)
+    elbow_out = 0.75
+    hand_left = hand_held(g.hand_left, out, b, true)
+    hand_right = hand_held(g.hand_right, out, b, false)
+    arm_left = limb_to(add(shoulders, turn(chest, b.shoulder)), hand_left.at, add(add(down, scale(left, elbow_out)), scale(out, 0.5)), b.arm, b.forearm, hand_left.tip, knee: false)
+    arm_right = limb_to(add(shoulders, turn(chest, other_side(b.shoulder))), hand_right.at, add(sub(down, scale(left, elbow_out)), scale(out, 0.5)), b.arm, b.forearm, hand_right.tip, knee: false)
     # Over an edge the knees come first, one after the other.
-    foot_turned = quat_times(facing, bow(-0.5))
-    ankle_left = if over then mix(ankle_for(g.foot_left.at, out, b), raised(h.to, b.sole), gently(share * 1.8 - 0.3)) else ankle_for(g.foot_left.at, out, b)
-    ankle_right = if over then mix(ankle_for(g.foot_right.at, out, b), raised(sub(h.to, scale(left, 0.12 * high)), b.sole), gently(share * 1.8 - 0.8)) else ankle_for(g.foot_right.at, out, b)
-    leg_left = limb_to(add(at, turn(hips, b.hip)), ankle_left, add(add(scale(left, 0.52), scale(into, 0.5)), scale(up3, 0.3)), b.thigh, b.shin, foot_turned)
-    leg_right = limb_to(add(at, turn(hips, other_side(b.hip))), ankle_right, add(sub(scale(into, 0.5), scale(left, 0.52)), scale(up3, 0.3)), b.thigh, b.shin, foot_turned)
+    ankle_left = if over then mix(ankle_for(g.foot_left, out, b), raised(h.to, b.sole), gently(share * 1.8 - 0.3)) else ankle_for(g.foot_left, out, b)
+    ankle_right = if over then mix(ankle_for(g.foot_right, out, b), raised(sub(h.to, scale(left, 0.12 * high)), b.sole), gently(share * 1.8 - 0.8)) else ankle_for(g.foot_right, out, b)
+    leg_left = limb_to(add(at, turn(hips, b.hip)), ankle_left, knee_way(g.foot_left, out, left), b.thigh, b.shin, foot_held(g.foot_left, out, left, over))
+    leg_right = limb_to(add(at, turn(hips, other_side(b.hip))), ankle_right, knee_way(g.foot_right, out, scale(left, -1)), b.thigh, b.shin, foot_held(g.foot_right, out, scale(left, -1), over))
     look = looks(norm(add(flat(f.look), scale(into, 0.2))))
-    Pose{at: at, hips: hips, chest: chest, head: quat_times(look, bow(if over then 0.1 else -0.35)), wag: 0, arm_left: arm_left, arm_right: arm_right, leg_left: leg_left, leg_right: leg_right}
+    Pose{at: at, hips: hips, chest: chest, head: quat_times(look, bow(if over then 0.1 else -0.35)), wag: 0, arm_left: Limb{..arm_left, knuckles: hand_left.knuckles, fingers: hand_left.fingers}, arm_right: Limb{..arm_right, knuckles: hand_right.knuckles, fingers: hand_right.fingers}, leg_left: leg_left, leg_right: leg_right}
+
+# On its behind with one leg ahead and the other bent, leaned back on a hand.
+define sliding_pose(h: Hero, f: Figure) -> Pose:
+    b = f.build
+    size = b.high / 1.75
+    low = lowered(pose_of(Figure{..f, low: 0, speed: zero3}, feet_of(f)), Figure{..f, low: most_of(f.low, h.slides)})
+    down = gently(h.slides)
+    if down <= 0: return low
+    tilts = turned_between(up3, h.slope)
+    facing = quat_times(tilts, looks(f.ahead))
+    along = turn(facing, Vec3{x: 0, y: 0, z: 1})
+    left = turn(facing, Vec3{x: 1, y: 0, z: 0})
+    up = h.slope
+    # The ground passes under it unevenly.
+    shakes = 0.012 * size * least_of(1, magnitude(f.speed) / 6)
+    trembles = shakes * (abs(rest(h.since * 5.3) - 0.5) + abs(rest(h.since * 8.7) - 0.5))
+    there = (x: f32, y: f32, z: f32) -> Vec3: add(add(add(f.at, scale(left, x * size)), scale(up, y * size)), scale(along, z * size))
+    at = add(there(0, 0.125, -0.12), scale(up, trembles))
+    hips = quat_times(facing, bow(-0.75))
+    chest = quat_times(quat_times(facing, about(up3, 0.25)), bow(-0.5))
+    shoulders = add(add(at, turn(hips, b.waist)), turn(chest, b.back))
+    behind = hand_turned(norm(sub(scale(left, 0.6), along)), scale(up, -1), true)
+    arm_left = limb_to(add(shoulders, turn(chest, b.shoulder)), there(0.34, 0.045, -0.55), sub(scale(left, 0.5), along), b.arm, b.forearm, behind, knee: false)
+    ready = hand_turned(norm(add(along, scale(up, 0.5))), norm(add(left, scale(up, -0.2))), false)
+    arm_right = limb_to(add(shoulders, turn(chest, other_side(b.shoulder))), there(-0.36, 0.55, 0.12), sub(scale(up, -1), scale(left, 0.6)), b.arm, b.forearm, ready, knee: false)
+    # Heel first with the toes up, and the other foot flat under a bent knee.
+    leg_right = limb_to(add(at, turn(hips, other_side(b.hip))), there(-0.1, 0.135, 0.7), up, b.thigh, b.shin, quat_times(facing, bow(-0.9)))
+    leg_left = limb_to(add(at, turn(hips, b.hip)), there(0.16, 0.125, 0.3), add(up, scale(left, 0.45)), b.thigh, b.shin, quat_times(facing, bow(-0.1)))
+    held = Pose{at: at, hips: hips, chest: chest, head: quat_times(looks(norm(flat(f.look))), bow(-0.05)), wag: 0, arm_left: Limb{..arm_left, knuckles: 0.1, fingers: 0.15}, arm_right: Limb{..arm_right, knuckles: 0.35, fingers: 0.4}, leg_left: leg_left, leg_right: leg_right}
+    if down >= 1: return held
+    # On its way down and up the feet go along the ground and not through it.
+    q = mix_pose(low, held, down)
+    from = joints_of(b, low)
+    to = joints_of(b, held)
+    now = joints_of(b, q)
+    knees = add(up, scale(along, 0.6))
+    Pose{..q, leg_left: limb_to(now.leg_left, mix(from.ankle_left, to.ankle_left, down), knees, b.thigh, b.shin, q.leg_left.tip), leg_right: limb_to(now.leg_right, mix(from.ankle_right, to.ankle_right, down), knees, b.thigh, b.shin, q.leg_right.tip)}
 
 # Over an edge: it hangs by its hands from a high one first, puts them down on it, and steps up between them.
 define over_pose(h: Hero, f: Figure) -> Pose:
@@ -1389,15 +1624,51 @@ define over_pose(h: Hero, f: Figure) -> Pose:
     left = left_side(scale(out, -1))
     j = joints_of(b, p)
     back = scale(out, 0.25)
-    palm = quat_times(looks(f.ahead), bow(-1.5))
     on_left = raised(Vec3{x: h.grips.hand_left.at.x, y: h.to.y, z: h.grips.hand_left.at.z}, b.hand * 0.2)
     on_right = raised(Vec3{x: h.grips.hand_right.at.x, y: h.to.y, z: h.grips.hand_right.at.z}, b.hand * 0.2)
     Pose{
-        ..p, arm_left: limb_to(j.arm_left, mix(j.wrist_left, on_left, holds), add(back, left), b.arm, b.forearm, palm, knee: false),
-        arm_right: limb_to(j.arm_right, mix(j.wrist_right, on_right, holds), sub(back, left), b.arm, b.forearm, palm, knee: false)}
+        ..p, arm_left: limb_to(j.arm_left, mix(j.wrist_left, on_left, holds), add(back, left), b.arm, b.forearm, hand_turned(f.ahead, Vec3{x: 0, y: -1, z: 0}, true), knee: false),
+        arm_right: limb_to(j.arm_right, mix(j.wrist_right, on_right, holds), sub(back, left), b.arm, b.forearm, hand_turned(f.ahead, Vec3{x: 0, y: -1, z: 0}, false), knee: false)}
 
-define wrist_for(grip: Vec3, out: Vec3, b: Build) -> Vec3: add(raised(grip, 0 - b.hand * 0.7), scale(out, b.hand * 0.5))
-define ankle_for(grip: Vec3, out: Vec3, b: Build) -> Vec3: add(raised(grip, b.sole), scale(out, b.foot * 0.55))
+# How a hand is held: where the wrist is, how it is turned and how much the fingers are bent.
+type HandHeld: at: Vec3, tip: Quat, knuckles: f32, fingers: f32
+
+# On an edge the palm is before it and the fingers go in over it. On a wall without edges the hand lies flat.
+define hand_held(o: Foot, out: Vec3, b: Build, left: truth) -> HandHeld:
+    into = scale(out, -1)
+    if o.up.y < 0.5: return HandHeld{at: palm_on(o.at, out, up3, b), tip: hand_turned(up3, into, left), knuckles: 0.1, fingers: 0.15}
+    fingers = add(scale(up3, 0.866), scale(into, 0.5))
+    # The knuckles are right over the edge, and open on the way there.
+    knuckles = add(raised(o.at, 0.09 * b.hand), scale(out, 0.11 * b.hand))
+    shuts = 1 - 4 * o.gone * (1 - o.gone)
+    HandHeld{at: sub(knuckles, scale(fingers, to_knuckles * b.hand)), tip: hand_turned(fingers, sub(scale(into, 0.866), scale(up3, 0.5)), left), knuckles: 0.3 + 0.75 * shuts, fingers: 0.3 - 0.15 * shuts}
+
+# The share of a hand that is before its knuckles, and how thick it is there.
+to_knuckles = 0.46
+palm_thick = 0.19
+
+# The wrist of a hand that lies flat at a place, with its fingers along `fingers`.
+define palm_on(at: Vec3, out: Vec3, fingers: Vec3, b: Build) -> Vec3: sub(add(at, scale(out, b.hand * palm_thick)), scale(fingers, b.hand * 0.35))
+
+# A hand with its fingers along `fingers` and its palm towards `palm`, which is across them. As it hangs the thumb is ahead
+# and the palm towards the body.
+define hand_turned(fingers: Vec3, palm: Vec3, left: truth) -> Quat:
+    x = if left then scale(palm, -1) else palm
+    y = scale(fingers, -1)
+    turned_so(x, y, cross(x, y))
+
+# On an edge it stands on the ball of the foot, and on a wall it holds the toes against it.
+define ankle_for(o: Foot, out: Vec3, b: Build) -> Vec3:
+    add(raised(o.at, b.sole), scale(out, b.foot * (if o.up.y > 0.5 then 0.42 else 0.72)))
+
+define foot_held(o: Foot, out: Vec3, aside: Vec3, over: truth) -> Quat:
+    # The toes a little out to the side, as the knee.
+    ahead = norm(add(scale(out, -1), scale(aside, 0.3)))
+    quat_times(looks(ahead), bow(if over or o.up.y < 0.5 then -0.5 else 0.08))
+
+# With the feet on an edge the knees go out to the sides, clear of the edges above.
+define knee_way(o: Foot, out: Vec3, aside: Vec3) -> Vec3:
+    add(add(scale(aside, 0.6), scale(out, if o.up.y > 0.5 then 0.35 else -0.3)), scale(up3, 0.3))
 
 # Both hands on the sides of what it carries.
 define arms_round(p: Pose, h: Hero, f: Figure, load: Body) -> Pose:
@@ -1663,6 +1934,46 @@ define test_who_is_steered_into_a_wall_comes_to_rest():
     f = c.crowd.figures.items[1]
     require abs(f.ahead.x) > 0.98 and f.at.z > 3.4
 
+# As it runs, crouch lets it down on its behind: it slows by itself, and goes on crouched or at a run.
+define test_who_runs_and_crouches_slides():
+    edit c = court()
+    runs = Hands{..ahead_now(), run: true}
+    does(edit c, runs, 80)
+    fast = magnitude(c.crowd.figures.items[1].speed)
+    from = at_now(c).z
+    does(edit c, Hands{..runs, crouch: true}, 30)
+    require doing_now(c) is sliding and is_sliding(c.heroes.items[1]) and is_low(c.heroes.items[1])
+    # On its behind, and lower than one who is crouched.
+    require c.crowd.held.items[1].at.y - at_now(c).y < 0.25
+    require magnitude(c.crowd.figures.items[1].speed) < fast
+    does(edit c, Hands{..no_hands(), way: vec3(0, 0, 1), crouch: true}, 150)
+    require doing_now(c) is on_ground and is_low(c.heroes.items[1]) and at_now(c).z - from > 3.5
+    does(edit c, runs, 80)
+    does(edit c, Hands{..runs, crouch: true}, 20)
+    does(edit c, runs, 60)
+    require doing_now(c) is on_ground and not is_low(c.heroes.items[1]) and magnitude(c.crowd.figures.items[1].speed) > 4
+    # Who walks only crouches.
+    does(edit c, ahead_now(), 90)
+    does(edit c, Hands{..ahead_now(), crouch: true}, 10)
+    require doing_now(c) is on_ground
+
+define test_it_slides_faster_down_a_slope_and_leaps_out_of_it():
+    edit c = court()
+    tilted = quat_norm(Quat{x: 0.223, y: 0, z: 0, w: 0.975})
+    _ = add_body(edit c, Body{..fixed(box(vec3(6, 1, 20)), zero3), turned: tilted})
+    put_hero(edit c.heroes, edit c.crowd, edit c.bodies, edit c.who, one_id(), vec3(0, 4.6, -8), vec3(0, 0, 1))
+    runs = Hands{..ahead_now(), run: true}
+    does(edit c, runs, 45)
+    does(edit c, Hands{..runs, crouch: true}, 5)
+    was = magnitude(c.crowd.figures.items[1].speed)
+    does(edit c, Hands{..ahead_now(), crouch: true}, 45)
+    require doing_now(c) is sliding and at_now(c).y > 0.3 and magnitude(c.crowd.figures.items[1].speed) > was + 0.4
+    # It lies along the slope: what is ahead of it is lower.
+    j = joints_of(c.crowd.figures.items[1].build, c.crowd.held.items[1])
+    require j.ankle_right.y < c.crowd.held.items[1].at.y - 0.2
+    does(edit c, Hands{..runs, jump: true}, 12)
+    require doing_now(c) is in_air
+
 # Wherever the last step before the wall begins.
 define test_a_low_wall_stops_a_runner_from_anywhere():
     loop i in 0 until 12:
@@ -1777,12 +2088,25 @@ define test_hands_and_feet_are_on_the_edges():
     does(edit c, ahead_now(), 60)
     does(edit c, Hands{..ahead_now(), jump: true}, 50)
     does(edit c, ahead_now(), 120)
-    does(edit c, no_hands(), 60)
+    does(edit c, no_hands(), 150)
     require doing_now(c) is on_wall
     g = c.heroes.items[1].grips
     loop o in [g.foot_left, g.foot_right, g.hand_left, g.hand_right]:
         steps = (o.at.y - 0.43) / 0.4
         require o.gone >= 1 and abs(steps - floor(steps + 0.5)) < 0.03
+    # Both arms reach what they hold: the wrists are before the edge, close under it, and the fingers are bent over it.
+    f = c.crowd.figures.items[1]
+    p = c.crowd.held.items[1]
+    j = joints_of(f.build, p)
+    loop k in 0 until 2:
+        wrist = if k is 0 then j.wrist_left else j.wrist_right
+        o = if k is 0 then g.hand_left else g.hand_right
+        arm = if k is 0 then p.arm_left else p.arm_right
+        require wrist.z < 1.31 and wrist.z > 1.25 and o.at.y - wrist.y > 0 and o.at.y - wrist.y < 0.08 and arm.knuckles > 0.9
+        # The palm is to the wall and the fingers go up and in.
+        palm = turn(arm.tip, vec3(if k is 0 then -1 else 1, 0, 0))
+        fingers = turn(arm.tip, vec3(0, -1, 0))
+        require palm.z > 0.8 and fingers.y > 0.8 and fingers.z > 0.4
 
 define test_it_lets_go_of_a_wall():
     edit c = court()
