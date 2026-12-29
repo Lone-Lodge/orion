@@ -85,4 +85,5 @@ a good place to begin from.
 ## In a game of components
 
 `use adventure` in a game without `main` is enough. In the scene, `walks = true` with `player = 1` is the figure one steers, and `solid = true` is
-something to stand on and go round, as large as its `form`. The camera follows by itself. It is in [`systems.or`](systems.or).
+something to stand on and go round, as large as its `form`. The camera follows by itself. It is in [`systems.or`](systems.or). It brings
+settings for the menu too: how fast the mouse and the stick turn the view, whether up is down, how much is seen at once and whether the view turns along.

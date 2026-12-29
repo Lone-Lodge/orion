@@ -26,7 +26,7 @@ define main():
 ```
 
 - **`overture_turn(edit o, screen, is_open)`** in every picture: the strokes come from the words and the edges inwards, and go
-  back the same way.
+  back the same way. With `whole: true` they take all of the picture, for a page that needs the room.
 - **`overture_view`** is the page: a name, a line below it and what there is to choose. What is chosen has a leaf on each side.
   An `entry` that `is_small` stands at the foot, and one with `held` has to be held down.
 - **`ask_words`** is `ask` in [`ui`](../ui) without a frame round what the keys have chosen. A page with settings on it uses

@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A page of settings for every game** - the menu of `engine` has them in categories with headings, a place to search, what each is good for,
+  a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
+  found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. `settings_view` in `widgets` takes the place of `settings_form`.
 - **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
   Rain, wind and thunder are played in the group `weather` (`thunder`).
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
