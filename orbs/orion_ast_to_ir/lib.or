@@ -1513,7 +1513,7 @@ define fit_elem(prior: ConvResult, holder_id: number, elem_type: text, node: tab
     # An empty `[]` takes its kind from the first value it is given.
     if elem_type is "i64" and not holder_sure:
         return prior
-    if (not is_unreliable_ptr(prior.function, holder_id)) and value_clashes(prior.function, prior.id, elem_type, holder_sure):
+    if (not is_unreliable_ptr(prior.function, holder_id)) and not wants_reals(prior.function, prior.id, elem_type) and value_clashes(prior.function, prior.id, elem_type, holder_sure):
         got = friendly_type(get_value_type(prior.function, prior.id))
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this holds `{friendly_type(elem_type)}` and cannot take a `{got}`")
     coerce_to_elem(prior, elem_type, node)
@@ -1869,7 +1869,7 @@ define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number
 # Are there whole numbers in this where fractions are wanted, or numbers where `f32` is?
 # What nothing is known of, such as an empty list, is left as it is.
 define wants_reals(fn_value: IRFn, id: number, want: text) -> truth:
-    if id < 0 or (not is_list_type(want) and not is_map_type(want) and not is_maybe_type(want)) or is_dynamic_read(fn_value, id, true):
+    if id < 0 or (not is_list_type(want) and not is_map_type(want) and not is_maybe_type(want) and not is_tuple_type(want)) or is_dynamic_read(fn_value, id, true):
         return false
     real_change(shape_of_reals(fn_value, id, want), want, is_sure_number(fn_value, id)) is 2
 
@@ -1890,11 +1890,63 @@ define real_change(got: text, want: text, sure: truth) -> number:
         return real_change(extract_list_elem(got), extract_list_elem(want), sure)
     if type_kind(want) is "table" and type_kind(got) is "table":
         return real_change(extract_map_val(got), extract_map_val(want), sure)
+    if is_tuple_type(want) and is_tuple_type(got):
+        return tuple_change(tuple_types(got), tuple_types(want))
     held = held_types(got)
     if is_maybe_type(want) and is_maybe_type(got) and length(held) is 1 then real_change(held[0], held_types(want)[0], true) else 0
 
+define is_tuple_type(t: text) -> truth: starts_text(t, "struct:__Tup")
+
+# A tuple lies in a list as its places say, so each place is made what is asked for, the
+# sized whole numbers too.
+define tuple_change(got: [text], want: [text]) -> number:
+    if length(got) is not length(want): return 0
+    edit most = 1
+    loop i, asked in want:
+        one = if got[i] is asked then 1 else if is_real_ir(got[i]) and is_real_ir(asked) or is_sized_change(got[i], asked) then 2 else real_change(got[i], asked, true)
+        if one is 0 and elems_clash(asked, true, got[i], true): return 0
+        if one is 2: most = 2
+    most
+
+# From one width of whole numbers to another.
+define is_sized_change(got: text, want: text) -> truth:
+    got is not want and (sized_width(got) > 0 or sized_width(want) > 0) and (got is "i64" or sized_width(got) > 0) and (want is "i64" or sized_width(want) > 0)
+
+define tuple_as_real(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
+    given = fn_value.instructions[id]
+    got = tuple_types(given.type_text)
+    edit made = PushResult{function: fn_value, id: id}
+    edit places = part([0], 0, 0)
+    loop i, asked in tuple_types(want):
+        # A number written in the tuple itself is still known here, and refused if it does not fit.
+        is_known = given.op is "struct_cons" and is_number_ir(got[i])
+        made = if is_known then PushResult{function: made.function, id: given.args[i]} else ir_fn_push(made.function, ir_field_load(id, i, got[i]))
+        if is_real_ir(asked):
+            made = as_real(made.function, made.id, asked)
+        else if is_sized_change(got[i], asked):
+            known = made.function.instructions[made.id]
+            if known.op is "iconst": refuse_misfit({"kind": "Int", "value": "{known.value}", "line": dfv_line(node), "col": dfv_col(node)}, asked)
+            made = if asked is "i64" then as_wide(made.function, made.id) else otir_mask_to(made.function, made.id, asked)
+        else if real_change(got[i], asked, true) is 2:
+            made = list_as_real(made.function, made.id, asked, node)
+        places = append(places, made.id)
+    ir_fn_push(made.function, ir_struct_cons(strip_struct_prefix(want), length(places), places))
+
+# The type that holds what both do: `(f32, f32)` beside `(number, number)` is the latter.
+define widest(a: text, b: text) -> text:
+    if a is b: return a
+    if is_real_ir(a) and is_real_ir(b): return "f64"
+    if is_sized_change(a, b): return "i64"
+    if is_list_type(a) and is_list_type(b): return "list:{widest(extract_list_elem(a), extract_list_elem(b))}"
+    if not is_tuple_type(a) or not is_tuple_type(b): return a
+    left = tuple_types(a)
+    right = tuple_types(b)
+    if length(left) is not length(right): return a
+    "struct:{otir_tuple_register(loop i, t in left: collect widest(t, right[i]))}"
+
 # The same with its numbers made into what `want` holds.
 define list_as_real(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
+    if is_tuple_type(want): return tuple_as_real(fn_value, id, want, node)
     got = shape_of_reals(fn_value, id, want)
     if contains(want, "f32"): refuse_lost(fn_value, id)
     head = "define reals(a) -> table:\n"
@@ -1916,6 +1968,14 @@ define lists_joined_to_ir(sides: ConvResult, left: number, right: number, node: 
     if types_clash(left_type, is_sure_number(sides.function, left), right_type, is_sure_number(sides.function, right)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `+` cannot join a `{friendly_beside(left_type, right_type)}` and a `{friendly_beside(right_type, left_type)}`")
         return ConvResult{function: sides.function, scope: sides.scope, id: left}
+    if is_tuple_type(extract_list_elem(left_type)):
+        wide = widest(left_type, right_type)
+        if wants_reals(sides.function, left, wide):
+            made = list_as_real(sides.function, left, wide, node)
+            return lists_joined_to_ir(ConvResult{function: made.function, scope: sides.scope, id: right}, made.id, right, node)
+        if wants_reals(sides.function, right, wide):
+            made = list_as_real(sides.function, right, wide, node)
+            return lists_joined_to_ir(ConvResult{function: made.function, scope: sides.scope, id: left}, left, made.id, node)
     both = filled(joined(told_type(sides.function, left), told_type(sides.function, right)))
     source = "define joined(a, b) -> table:\n    edit out = part(a, 0, length(a))\n    loop one in b:\n        out = __push_inplace(out, one)\n    out\n"
     name = made_fn("joined", [both, both], source, node)
@@ -2792,7 +2852,7 @@ define ast_if_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 bad_why = if word is "if" then "this `if` gives a `{ift_f}` when true and a `{ife_f}` when false; both must give the same type" else "one side of this `{word}` is a `{ift_f}` and the other a `{ife_f}`; both must be the same type"
                 compile_error("orion: ERROR at {otir_where(line, col)} - in `{friendly_fn_name(bad_fn)}`, {bad_why}{ifm_hint}")
             wide = is_real_ir(then_type) and is_real_ir(else_type) and then_type is not else_type
-            pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, if wide then "f64" else met_type(then_type, met_told(told_type(result_fn, then_r.id), told_type(result_fn, else_r.id), node))))
+            pr_phi = ir_fn_push(result_fn, ir_phi(then_r.id, then_end_block, else_r.id, else_end_block, if wide then "f64" else if is_tuple_type(then_type) and is_tuple_type(else_type) then widest(then_type, else_type) else met_type(then_type, met_told(told_type(result_fn, then_r.id), told_type(result_fn, else_r.id), node))))
             result_id = pr_phi.id
             result_fn = pr_phi.function
         else:
@@ -5081,6 +5141,9 @@ define values_even(fn_value: IRFn, ids: list of number, node: table) -> Even:
     loop id in ids:
         one = get_value_type(fn_value, id)
         if one is "f64" or wants is "" and (contains(one, "f64") or contains(one, "f32")): wants = one
+    if length(ids) > 1 and is_tuple_type(get_value_type(fn_value, ids[0])):
+        wants = get_value_type(fn_value, ids[0])
+        loop id in ids: wants = widest(wants, get_value_type(fn_value, id))
     if wants is "": return Even{function: fn_value, ids: ids}
     edit current_fn = fn_value
     if is_real_ir(wants):
@@ -5132,7 +5195,8 @@ define ast_list_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResu
         else:
             # `[b, 70000]` holds numbers although `b` is a `u8`; `[1 as u8, n]` says `u8`.
             if get(items[0], "kind") is not "Cast": first_elem_class = wider_whole(first_elem_class, get_value_type(item_pre.function, item_pre.id), item_node)
-            item_r = coerce_to_elem(item_pre, first_elem_class, item_node)
+            # Which tuple holds them all is known when all are seen, in `values_even`.
+            if not is_tuple_type(first_elem_class): item_r = coerce_to_elem(item_pre, first_elem_class, item_node)
         if index is 0 and first_elem_class is "f64":
             item_r = coerce_to_elem(item_pre, "f64", item_node)
         current_fn = item_r.function
