@@ -3,6 +3,7 @@
 # so in the castle.
 use engine
 use inspect (ThingBox, thing_box)
+use library (Good, GoodKind)
 use mason (MasonLine)
 use math
 use rules (Built, Fitting, Line, drawn)
@@ -32,7 +33,7 @@ define line_on(h: Has<Vec3>, l: MasonLine, id: number, was: Line) -> Line:
         vec3(at.x + q.x, p.y * size.y, at.z + q.z)
     Line{
         ..was, id: id, kind: l.kind, points: loop p in l.points: collect place(p), high: or_so(l.high, was.high) * size.y, wide: or_so(l.wide, was.wide) * (size.x + size.z) / 2, stiff: or_so(l.stiff, was.stiff),
-        lift: max(0, at.y), seed: or_so(l.seed, id), style: or_so(l.style, {}), shape: or_so(l.shape, {}), fittings: loop f in or_so(l.fittings, []): collect Fitting{..f, at: place(f.at)}
+        lift: or_so(l.lift, max(0, at.y)), seed: or_so(l.seed, id), style: or_so(l.style, {}), shape: or_so(l.shape, {}), fittings: loop f in or_so(l.fittings, []): collect Fitting{..f, at: place(f.at)}
     }
 
 # --- What burns and smokes ---
@@ -114,6 +115,11 @@ define is_same_line(a: Line, b: Line) -> truth:
         if f.kind is not g.kind or not is_near_by(f.at, g.at) or abs(f.wide - g.wide) > 0.004: return false
     true
 
+public define are_same_lines(a: list of Line, b: list of Line) -> truth:
+    if length(a) is not length(b): return false
+    # One that has come back stands last.
+    all(a, (l: Line) -> truth: any(b, (o: Line) -> truth: o.id is l.id and is_same_line(l, o)))
+
 # --- The whole castle ---
 
 # The lines as the scene has them. Those that were there keep their order, since what is built later stands on what was built before.
@@ -183,7 +189,8 @@ public define scene_after(scene: Scene<Has<Vec3> >, lines: list of Line) -> mayb
                     else:
                         seen[id] = true
                         now = by_number[id]
-                        if not is_same_line(line_on(t.has, l, now.id, now), now):
+                        # One from the library says that it stands on the ground, wherever it was let go, and has said so once that is done.
+                        if l.lift is not none or not is_same_line(line_on(t.has, l, now.id, now), now):
                             h = thing_has(now, t.has)
                             is_new = true
         if is_gone:
@@ -201,6 +208,16 @@ public define scene_after(scene: Scene<Has<Vec3> >, lines: list of Line) -> mayb
     if not is_new: return none
     slot_set("castle:known", k)
     some(Scene{things: things})
+
+# --- What there is to put there ---
+
+# A line as the library has it: its middle is where it is let go, and it stands on the ground there.
+public define castle_good(name: text, l: Line) -> Good:
+    middle = middle_of_points(l.points)
+    points = loop p in l.points: collect "({p.x - middle.x}, 0, {p.z - middle.z})"
+    looks = if length(keys(l.style)) is 0 then "" else ", style: {write_value(l.style)}"
+    shape = if length(keys(l.shape)) is 0 then "" else ", shape: {write_value(l.shape)}"
+    Good{name: name, kind: GoodKind.own, lines: "line = (kind: \"{l.kind}\", points: [{join(points, ", ")}], high: {l.high}, wide: {l.wide}, stiff: {l.stiff}, lift: 0{looks}{shape})", up: 0}
 
 # --- Where they are ---
 
@@ -238,6 +255,22 @@ public define edited_id(path: text) -> number: get_or(known().number, path, 0)
 
 define edited_test_lines() -> list of Line:
     [Line{..drawn(7, "wall", [vec3(0, 0, 0), vec3(4, 0, 0)]), high: 3, wide: 1}, Line{..drawn(9, "pine wood", [vec3(9, 0, 9)]), high: 2, wide: 5}]
+
+define test_what_the_library_has_becomes_a_line_on_the_ground():
+    slot_set("castle:known", Known{number: {}, turned: {}})
+    wall = castle_good("Wall", Line{..drawn(0, "wall", [vec3(0, 0, 0), vec3(8, 0, 0)]), high: 3, wide: 1, style: {"walls": "white"}})
+    read = "thing wall:\n    at = (10, 7, 2)\n    {wall.lines}\n" as result Scene<Has<Vec3> >
+    choose read:
+        error(_) then require false
+        ok(scene) then:
+            lines, next = lines_after(scene, [], 5)
+            require length(lines) is 1 and next is 6 and lines[0].lift is 0 and lines[0].points[1] is vec3(14, 0, 2) and lines[0].style["walls"] is "white"
+            # Said once, and from then on it is raised as any other.
+            choose scene_after(scene, lines):
+                none then require false
+                some(settled) then:
+                    require settled.things[0].has.at is some(vec3(10, 0, 2)) and scene_after(settled, lines) is none
+                    require lines_after(settled, lines, next) is (lines, next) and are_same_lines(lines, lines) and not are_same_lines(lines, [])
 
 define test_the_castle_is_things_and_the_things_a_castle():
     slot_set("castle:known", Known{number: {}, turned: {}})
