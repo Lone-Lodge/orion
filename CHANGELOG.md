@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   lies far behind stays under the hand though it goes by slower.
 - **Light by hand in 2D** - `light`, `casts` and `air` on things in a scene in the plane: lamps that need no picture, shadows of what is there or of a shade nobody sees, and the time of
   the day. *Light* and *Hour* in the editor's rings put them there, and the 2D template goes from day to night at a press.
+- **Ground painted with a brush** - *Ground* in the ring on Space paints moss, bare stone or air in the 2D template while it runs, tile by tile or a box at a time, and the map grows
+  when one paints outside it. The orb `tile_brush`, for any game that reads its ground as `rows`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
   there is a key in the move, on a line of time. Moves are mixed, so that who runs waves meanwhile. The orb `poser`, for any figure of `cutout`.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a

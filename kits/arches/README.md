@@ -40,6 +40,9 @@ the game while it is pointed at.
 **The figure is posed in the game**: *Pose* in the ring round it. Pull a hand and the arm follows, and there is a key in the move. `moves` and `mixes` on
 its thing in the scene hold what was done, see [`poser`](../../orbs/poser/README.md).
 
+The ground is `rows` of text in the scene: `#` is stone with moss on it, `%` bare stone and `.` air. *Ground* in the ring on Space paints them by hand, see
+[`tile_brush`](../../orbs/tile_brush/README.md).
+
 ## By hand
 
 | | |
