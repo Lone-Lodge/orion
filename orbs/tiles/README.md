@@ -38,6 +38,13 @@ The numbers in it are in metres and seconds and may be changed at any time.
 - **It comes down faster than it went up**, or it would feel as if it floats.
 - **Thin floors**: bodies whose `group` has a bit in `thin` are gone up through and stood on, and let go of with
   `drop`.
+- **`can` is what more it can**: `can_do(["double jump", "wall", "dash", "slide", "ledge"])`, and `move_about` with `Wants` in place of `run_and_jump`:
+  - `double jump`: once more in the air. A press just before it lands is the next jump instead.
+  - `wall`: slowly down a wall it is steered against, and off it with a jump, from wall to wall up between two.
+  - `dash`: three metres straight ahead, on the ground and once in the air. A jump out of it goes far.
+  - `slide`: `low` crouches, and slides at a run, in under what is 0.8 metres high (of one that is 1.25). It does not rise under a roof.
+  - `ledge`: takes hold of an edge above it, hangs, and comes up. An edge that is nearer it comes up over at once.
+- `does` is what it is at, `since` for how long, and `did` what it began in this step: to draw and sound by.
 - `stands`, `faces`, `leapt`, `landed` and `landed_at` are to draw and sound by.
 
 For a game seen from above set the speed of a body yourself: there is nothing to stand on.
@@ -45,11 +52,11 @@ For a game seen from above set the speed of a body yourself: there is nothing to
 ## In a game of components
 
 `use tiles` in a game without `main` brings the ground and who runs: `rows` in the scene is the ground (`.` air, `#` and `%` two kinds), `runs = true`
-with `player = 1` goes with the keys, and `crate = true` is a crate to push. The eye goes along. How it looks is for a kit that draws
+with `player = 1` goes with the keys, `can = ["double jump", "wall", "dash", "slide", "ledge"]` is what more it can, and `crate = true` is a crate to push. The eye goes along. How it looks is for a kit that draws
 it, such as [`arches`](../../kits/arches) or [`lampwood`](../../kits/lampwood). It is in [`systems.or`](systems.or).
 
 | | |
 |---|---|
 | maps | `new_tiles` `tiles_from` `tiles_as_text` `tile_there` `set_tile` `tile_under` `tile_middle` |
 | ground | `new_bedrock` `lay_bedrock` |
-| who runs | `new_runner` `put_runner` `run_and_jump` `feet_of` |
+| who runs | `new_runner` `put_runner` `run_and_jump` `feet_of` `height_now`, and with more moves `move_about` `Wants` `Can` `can_do` `Doing` |
