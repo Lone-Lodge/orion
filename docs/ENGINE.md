@@ -145,6 +145,8 @@ in it: one that is not there comes by being said. `also` shows the same one in a
 `one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
 steered: a rule that one could cheat with belongs to the game. An orb brings its own in `systems.or`, as `adventure` has them for the mouse and the camera.
 
+What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
+
 **What the game says itself** goes before what `start.or` says. All of it can be left out:
 
 | | |
