@@ -125,7 +125,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 |---|---|
 | `at` `turned` `tilted` `size` | where it is, from the thing it stands under. `turned` and `tilted` are parts of a whole turn |
 | `form` | `ball(radius)`, `box(size)`, `block(size)` with soft edges, `tube((radius, long))` |
-| `model` | the name of a form of your own, given to `new_shown` |
+| `model` | the name of a form of your own, given to `new_shown`, or of a file in `models`: see below |
 | `words` | letters in the room: `says`, `high`, `from` (`starts`, `middle`, `ends`), `carved` |
 | `line` | a wall, a house or a road along points, built of what the game gave [`mason`](../mason): then the editor has the tool Build |
 | `goes` | a way it goes by itself, with `things_go` in the game's step: see [`travel`](../travel/README.md) |
@@ -167,7 +167,17 @@ from where one is comes before it would be seen, some hundred things in each ste
 - **Small things that shine strongly give blotches** in the light that bounces. Let a wide thing glow a little, and a
   `light` do the rest.
 - **What stands a little out from a wall gets a dark edge behind it.** Set it against the wall.
-- Not there yet: smooth movement between two steps, models from files, and a scene read from its file piece by piece: all of it lies in the program.
+- Not there yet: smooth movement between two steps, models that move by what is recorded in their file, and a scene read from its file piece by piece: all of it lies in the program.
+
+### Models of your own
+
+Put `fox.glb` in the folder `models` beside `scenes`, and `model = "fox"` is a thing in the scene that looks as it does in Blender. While the game is
+worked on the file is in the editor's Library within a second, and one that is saved again is seen as it is now. A `.glb` that is let go over
+the game while the editor is open is put in the folder: in a window on Windows, and in a page, where it is there until the page is closed.
+
+- With `wears`, `coat` or `glass` it is only its form, and looks as they say.
+- A finished game reads the same folder: say `assets = "models"` in `Orbit.toml`, and it is packaged with it.
+- A name with no file is said once in the console, and the game goes on without it.
 
 ## Watch out for
 

@@ -2356,9 +2356,9 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const wants = (name) => WebAssembly.Module.imports(module).some((i) => i.name === name);
       // A large saved game is there from the first picture.
       if (wants('host_save_size')) await host.ready;
-      // A page that never asks for files is let be.
-      if (wants('host_given_size')) {
-        const root = canvas.ownerDocument.defaultView;
+      // A page that never asks for files is let be, and on a canvas that is in no document nothing can be dropped.
+      const root = canvas.ownerDocument?.defaultView;
+      if (root && wants('host_given_size')) {
         root.addEventListener('dragover', (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); }, { signal: hears.signal });
         root.addEventListener('drop', (e) => {
           if (e.defaultPrevented || !e.dataTransfer.files.length) return;

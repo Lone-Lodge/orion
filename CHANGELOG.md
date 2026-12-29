@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A model from Blender is a file in a folder** - `models/fox.glb` beside the scene is `model = "fox"` in it, with its own colours and
+  pictures, and stands in the editor's Library at once. Saved again, it changes in the running game (`engine`). Let go over the window on
+  Windows, or over a page, it is put there by itself.
 - **The editor's search opens the documentation** - `learn`, or `learn` and a name, under `orbit run`. `orbit learn` with the same
   `--while` shows it from the one that is there already.
 - **Moss on one house no longer costs on every hill** - what is left on things with `Render.marks` is looked for only where
