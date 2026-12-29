@@ -50,7 +50,8 @@ ask() {
         [ $((i % 20)) = 1 ] && echo "$n $i" > stay/alive
         said=$(cat "stay/said.$n" 2>/dev/null)
         case "$said" in *end) return ;; esac
-        kill -0 "$stayed" 2>/dev/null || break
+        # It may have answered and ended since the line above looked.
+        kill -0 "$stayed" 2>/dev/null || { said=$(cat "stay/said.$n" 2>/dev/null); return; }
         sleep 0.05
     done
 }
