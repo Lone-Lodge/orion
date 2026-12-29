@@ -169,7 +169,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
 
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
-`materials`, `editor_tools` and `stops` are the same.
+`materials` and `editor_tools` are the same.
 
 `orbit test` runs the tests in all files of the game, in the game as it is.
 
