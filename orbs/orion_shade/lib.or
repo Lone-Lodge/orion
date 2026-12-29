@@ -540,6 +540,11 @@ define call_to(edit w: Work, edit s: Sight, f: IRFn, inst: Inst, i: number):
     if name is "covers_ran":
         _ = covers_drawn(f.instructions[inst.args[0]].name)
         return
+    if name is "shader_line":
+        told = place_parts(f.instructions[inst.args[0]].name)
+        # One of another file is not a line of this function.
+        if told[0] is place_parts(written_at(f.name))[0]: line(edit s, "at {told[1]}")
+        return
     if name is "orion_require_at" or name is "orion_measure_in" or name is "orion_measure_out": return
     if name is "shader__colour_at" or name is "shader__pixel_at":
         from = s.input[inst.args[0]]
@@ -638,7 +643,7 @@ define function_made(edit w: Work, f: IRFn, inputs: list of number, stage: text,
     w.count = w.count + 1
     w.made[key] = number
     answers = if stage is "compute" then "void" else kind_of(edit w, f.return_type)
-    edit out = ["function {number} {answers}{head}"]
+    edit out = ["function {number} {answers}{head}"] + source_lines(f.name)
     loop i in 0 until length(s.kinds):
         if s.wide[i] and s.kinds[i] is not "": out = append(out, "var {i} {s.kinds[i]}")
     loop k, body in s.lines:
@@ -648,6 +653,39 @@ define function_made(edit w: Work, f: IRFn, inputs: list of number, stage: text,
     out = append(out, "done {plain_name(f.name)}")
     w.bodies = append(w.bodies, join_with(out, "\n"))
     number
+
+# --- Where it is written (`--shader-lines`) ---
+
+define written_at(name: text) -> text:
+    at = "fn:at:{name}"
+    if slot_has(at) then slot_get(at) else ""
+
+# The file, the line and the column of `C:/game/main.or:12:4`, or of `..=`, which is a way out of an `if`.
+define place_parts(place: text) -> list of text:
+    parts = split_bytes(if ends_text(place, "=") then part(place, 0, length(place) - 1) else place, 58)
+    n = length(parts)
+    if n < 3: return ["", "0", "0"]
+    [join_with(part(parts, 0, n - 2), ":"), parts[n - 2], parts[n - 1]]
+
+# The function as it is written, for a tool that shows a shader line by line (`orbit run --nsight`):
+# `from <its line> <its column> <the line of the first said> <file>`, and then each line after `said `, with the notes above it.
+define source_lines(name: text) -> list of text:
+    if not slot_has("drv:shader_lines"): return []
+    where = place_parts(written_at(name))
+    key = "shade:file:{where[0]}"
+    if where[0] is not "" and not slot_has(key): slot_set(key, loop said in split_bytes(read_file(where[0]), 10): collect if ends_text(said, "\r") then part(said, 0, length(said) - 1) else said)
+    lines: list of text = if where[0] is "" then [] else slot_get(key)
+    at = to_whole(where[1] as number)
+    if at < 1 or at > length(lines): return []
+    edit first = at
+    loop while first > 1 and starts_text(lines[first - 2], "#"): first = first - 1
+    edit last = at
+    loop while last < length(lines) and (lines[last] is "" or starts_text(lines[last], " ")): last = last + 1
+    ["from {at} {where[2]} {first} {where[0]}"] + loop i in first - 1 until last: collect "said {lines[i]}"
+
+# The lowering tells of every line it comes to, in all of the program. Nobody but a shader wants to know.
+define without_lines(functions: list of IRFn) -> list of IRFn:
+    loop f in functions: collect IRFn{..f, instructions: loop inst in f.instructions: collect if inst.op is "call" and inst.name is "shader_line" then ir_iconst(0) else inst}
 
 # --- The whole shader ---
 
@@ -781,7 +819,8 @@ public define shaders_written_after(module: IRModule, changed: table of number) 
 
 define shaders_kept(module: IRModule, changed: table of number, keeps: truth) -> IRModule:
     edit kept: table of Kept = if keeps and slot_has("shade:kept") then slot_get("shade:kept") else {}
-    if not has_shaders(module.functions): return module
+    is_told = slot_has("drv:shader_lines")
+    if not has_shaders(module.functions): return if is_told then IRModule{..module, functions: without_lines(module.functions)} else module
     # Not to be changed, so every shader may hold it without a copy.
     place = first_places(module.functions)
     edit functions = module.functions
@@ -801,4 +840,4 @@ define shaders_kept(module: IRModule, changed: table of number, keeps: truth) ->
                     if why is not "": compile_error("orion: ERROR at {parts[0]} - {why}")
                 functions[k] = ir_fn_set_inst(functions[k], i, ir_const_str(known[name]))
     if keeps: slot_set("shade:kept", kept)
-    IRModule{..module, functions: functions}
+    IRModule{..module, functions: if is_told then without_lines(functions) else functions}

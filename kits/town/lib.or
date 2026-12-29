@@ -638,6 +638,7 @@ define tower_places(line: Line, near: list of Line) -> list of Vec3:
     out + ends_and_corners(line, s)
 
 define ends_and_corners(line: Line, s: Spline) -> list of Vec3:
+    if is_bare(line): return []
     edit out: list of Vec3 = []
     corners = loop p in corners_of(line): collect vec3(p.x, 0, p.z)
     loop i in 1 until length(corners) - 1:
@@ -1412,7 +1413,7 @@ define get_or_else(foot: maybe f32, other: f32) -> f32:
 define doors_of(plot: Plot) -> list of Vec3:
     # Whoever has put in a door has said where the doors are.
     by_hand = loop b in plot.placed where b.kind is "door": collect b.at
-    if length(by_hand) > 0: return by_hand
+    if length(by_hand) > 0 or is_bare(plot.site.line): return by_hand
     mine = loop w in wings_of(plot.site.line, plot.site.ground): collect boxes_of(plot.site.line, w)[0]
     first = mine[0]
     edit goal = add(first.at, turn(first.turned, vec3(0, 0, 50)))
@@ -1600,7 +1601,7 @@ define outside_of(line: Line, w: Part) -> list of Part:
 define house_rule(plot: Plot, p: Part) -> list of Part:
     site = plot.site
     edit out: list of Part = []
-    edit warm = false
+    edit warm = is_bare(site.line)
     by_hand = length(keep(site.line.fittings, (f): f.kind is "chimney")) > 0
     loop i, w in wings_of(site.line, site.ground):
         ground = site.ground
@@ -1624,7 +1625,7 @@ define house_rule(plot: Plot, p: Part) -> list of Part:
 # What stands along the walls and by the doors, where there is room for it.
 define yard_rule(plot: Plot, p: Part) -> list of Part:
     site = plot.site
-    look = look_of(site.line, "yard", "lived in")
+    look = look_of(site.line, "yard", if is_bare(site.line) then "bare" else "lived in")
     rules = goods_rules(look)
     if length(rules) is 0: return []
     mine = wings_of(site.line, site.ground)
@@ -1771,7 +1772,7 @@ define wing_rule(plot: Plot, wing: Part) -> list of Part:
             loop g in under_roof(gable, sag, 1): out = append(out, shown(g, wedge, w.paint))
             if steps: out = out + stepped_gable(w, rise, if i is 0 then 0 else w.size.x - 0.32)
             # A window under the ridge, where somebody can see it and there is room.
-            if rise > 1.9 and roof_out(sag, 1.5 / rise) * w.size.z > 1.2 and not is_shut_in(plot, side):
+            if not is_bare(line) and rise > 1.9 and roof_out(sag, 1.5 / rise) * w.size.z > 1.2 and not is_shut_in(plot, side):
                 half = side.size.x * 0.5
                 out = append(out, cut(side, "window", vec3(half - 0.35, side.size.y + 0.5, 0.17), vec3(0.7, 0.95, 0.1)))
                 out = append(out, beam(cut(side, "post", vec3(half - 0.1, side.size.y + 1.5, 0), vec3(0.2, rise - 1.6, side.size.z + 0.05))))
@@ -2023,7 +2024,7 @@ define opening_in(plot: Plot, p: Part) -> Opening:
         return if has_room_outside(plot, p) then door_in(p, "balcony door", size, put.nth) else window_by_hand(plot, p, put)
     loop d in plot.doors:
         if distance(door_place(p), d) < 0.1: return door_in(p, if line.foot is none or is_on_terrace(plot, p) then "door" else "balcony door", vec2(1.1, shape_of(line, "door", 2.05)), -1)
-    if dice(p, 1) < 0.12 or is_shut_in(plot, p) or is_by_stair(plot, p): return no_opening()
+    if is_bare(line) or dice(p, 1) < 0.12 or is_shut_in(plot, p) or is_by_stair(plot, p): return no_opening()
     Opening{kind: "window", side: (p.size.x - 0.85) * 0.5, wide: 0.85, low: 0.85, high: 1.15, nth: -1, balcony: false}
 
 define no_opening() -> Opening: Opening{kind: "", side: 0, wide: 0, low: 0, high: 0, nth: -1, balcony: false}
@@ -2144,6 +2145,9 @@ define door_rule(plot: Plot, p: Part) -> list of Part:
     paint = shutter_paint(p)
     leaf = cut(p, "door leaf", vec3(0.08, 0, 0.06), vec3(wide - 0.16, high - 0.08, 0.1))
     edit out = loop b in bays(leaf, "plank", 0.24): collect shown(b, block, tint(paint, b, 0.15))
+    if look_of(plot.site.line, "way in", "shut") is "open":
+        out = loop b in out: collect swung_out(p, b)
+        out = append(out, shown(cut(p, "door leaf", vec3(0.08, 0, 0.03), vec3(wide - 0.16, high - 0.08, 0.06)), block, vec3(0.05, 0.045, 0.04)))
     out = out + [
         beam(cut(p, "frame", vec3(0, high - 0.08, 0), vec3(wide, 0.12, deep + 0.08))),
         beam(cut(p, "frame", vec3(-0.04, 0, 0), vec3(0.12, high, deep + 0.08))),
@@ -2154,6 +2158,13 @@ define door_rule(plot: Plot, p: Part) -> list of Part:
         shown(cut(p, "step", vec3(-0.45, -0.42, deep), vec3(wide + 0.9, 0.24, 0.95)), stone, scale(rock, 0.95))
     ]
     if has_stone_corners(plot) then keep(out, (q: Part) -> truth: q.kind is not "frame" and q.kind is not "lamp") + door_arch(p) else out
+
+# A part of the leaf of a door that stands open, turned about its hinges to the left.
+define swung_out(door: Part, b: Part) -> Part:
+    way = quat_about(vec3(0, 1, 0), -1.9)
+    hinge = add(door.at, turn(door.turned, vec3(0.08 - door.size.x * 0.5, 0, 0.16 - door.size.z * 0.5)))
+    from = turn(quat_back(door.turned), sub(b.at, hinge))
+    Part{..b, at: add(hinge, turn(door.turned, turn(way, from))), turned: quat_times(door.turned, quat_times(way, quat_times(quat_back(door.turned), b.turned)))}
 
 # No steps down from it.
 define balcony_door_rule(plot: Plot, p: Part) -> list of Part:
@@ -3020,3 +3031,12 @@ define test_all_there_is_has_a_plain_form():
         if p.kind is "stone" and p.at.y < 1 and p.at.z > 25: require abs(p.at.x) > p.size.x * 0.5
     painted = build([styled(styled(house, "walls", "brick"), "paint", "blue")], flat_ground, plain_rules)[0]
     require count_kind([painted], "laid") is 0 and count_painted(painted, "plaster", vec3(0.62, 0.31, 0.22), 0.01) > 0
+
+define test_a_bare_house_has_only_what_a_hand_puts_there():
+    house = bare(draw_town(1, "house", [vec3(-5, 0, 0), vec3(5, 0, 0)]))
+    of_kind = (l: Line, kinds: list of text) -> number: length(loop p in build([l], flat_ground, town_rules)[0].all.parts where has(kinds, p.kind): collect p)
+    require of_kind(house, ["window", "door", "wide window", "chimney", "goods"]) is 0
+    require of_kind(fit(house, "window", vec3(1, 1.6, 2.5), 1, flat_ground), ["window"]) is 1
+    require of_kind(fit(house, "door", vec3(1, 1, 2.5), 0.8, flat_ground), ["door"]) is 1
+    # A wall is a wall from one end to the other.
+    require of_kind(bare(wall_from(1, vec3(0, 0, 0), vec3(20, 0, 0))), ["tower"]) is 0

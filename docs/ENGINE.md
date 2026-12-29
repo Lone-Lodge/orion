@@ -145,6 +145,9 @@ in it: one that is not there comes by being said. `also` shows the same one in a
 `one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
 steered: a rule that one could cheat with belongs to the game. An orb brings its own in `systems.or`, as `adventure` has them for the mouse and the camera.
 
+The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
+shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/gentle/README.md) how much is wanted.
+
 What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
 
 **What the game says itself** goes before what `start.or` says. All of it can be left out:
@@ -166,7 +169,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
 
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
-`materials`, `editor_tools` and `stops` are the same.
+`materials` and `editor_tools` are the same.
 
 `orbit test` runs the tests in all files of the game, in the game as it is.
 

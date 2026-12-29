@@ -1,0 +1,102 @@
+# The fire one carries. It is what one lives by, sees by and strikes with, so all that takes or gives of it is here.
+use engine (PlaySound)
+use math
+use world
+
+# `coals` of at most `most`. When they are gone there are `low` seconds to find another.
+singleton Fire: coals: f32 = 14, most: f32 = 60, low: f32 = 0, taken: f32 = -9
+
+public begins_with = 14.0
+low_for = 6.0
+
+# A coal that lies there: `worth` so much, and gone in `left` seconds. It lies still for `rests` before it can be taken.
+component coal: Coal
+public type Coal: go: Vec2, worth: f32, left: f32, rests: f32
+
+event Got: worth: f32
+# Something struck the watchman. `from` is where it came from.
+event Struck: harm: f32, from: Vec2
+
+public define ember() -> Vec4:
+    example ember().w is 1
+    vec4(1, 0.56, 0.2, 1)
+
+# How strong one is by one's fire: 1 with little, and up to 1.7.
+public define strength_of(fire: Fire) -> f32:
+    example strength_of(Fire{..Fire{}, coals: 0}) is 1
+    1 + 0.7 * clamp(fire.coals / 60, 0, 1.4)
+
+system fire_begins(_it: Began, edit fire: Fire): fire = Fire{}
+system old_coals_go(_it: Began, _coal, me, edit world): destroy(edit world, me)
+
+system coals_lie(edit at, edit coal, me, keeper: Keeper, gifts: Gifts, night: Night, now, edit world):
+    dt = now.seconds
+    coal.left -= dt
+    coal.rests -= dt
+    if coal.left <= 0:
+        destroy(edit world, me)
+        return
+    way = sub2(keeper.at, at)
+    far = magnitude2(way)
+    reach: f32 = if has(gifts.mine, "kindling") then 5.2 else 2.7
+    drawn = coal.rests <= 0 and (far < reach or night.hour is dawns) and keeper.deed is not falls
+    if drawn:
+        if far < 0.45:
+            send(edit world, Got{worth: coal.worth})
+            destroy(edit world, me)
+            return
+        pull = 11 + 9 * clamp(1 - far / reach, 0, 1)
+        coal.go = mix2(coal.go, scale2(way, pull / far), min(1, dt * 9))
+    else: coal.go = scale2(coal.go, max(0, 1 - 5 * dt))
+    at = add2(at, scale2(coal.go, dt))
+
+system got(it: Got, edit fire: Fire, edit sparks: Sparks, edit dice: Dice, gifts: Gifts, keeper: Keeper, now, edit world):
+    was_low = fire.low > 0
+    doubled: f32 = if has(gifts.mine, "kindling") and roll(edit dice) < 0.25 then 2 else 1
+    fire.coals = min(fire.most, fire.coals + it.worth * doubled + (if was_low then 5 else 0))
+    fire.low = 0
+    fire.taken = now.clock
+    fly(edit sparks, Spark{..spark("soft", add2(keeper.at, vec2(0, 0.6)), 1.1, 0.16, vec4(1, 0.7, 0.35, 0.5)), grows: 0.5, lights: 2})
+    if was_low:
+        burst(edit sparks, edit dice, add2(keeper.at, vec2(0, 0.6)), 24, 7, ember())
+        send(edit world, PlaySound{sound: sound_of("saved")})
+    else: send(edit world, PlaySound{sound: sound_of("coal"), loud: 0.5})
+
+system struck(it: Struck, edit fire: Fire, edit keeper: Keeper, edit night: Night, edit view: View, edit pace: Pace, edit sparks: Sparks, edit dice: Dice, gifts: Gifts, now, edit world):
+    if night.hour is not goes or now.clock < keeper.safe or keeper.deed is falls: return
+    guarded = has(gifts.mine, "guard")
+    away = norm2(add2(sub2(keeper.at, it.from), vec2(0.001, 0)))
+    view.shaken = max(view.shaken, 0.32)
+    pace.holds = 0.09
+    keeper.safe = now.clock + 0.8
+    keeper.hurt = now.clock
+    keeper.shoved = scale2(away, 9)
+    if fire.low > 0:
+        fire.low = 0
+        send(edit world, Out{})
+        return
+    lost = min(fire.coals, it.harm * (1 + 0.7 * clamp(night.clock / 270, 0, 1)) * (if guarded then 0.6 else 1))
+    fire.coals -= lost
+    # Half of what is lost lies on the ground round one, a few steps away.
+    loop _i in 0 until to_whole(lost / 2 + 0.5):
+        go = rot2(vec2(15 + 6 * roll(edit dice), 0), roll(edit dice) * 6.2831855)
+        spawn(edit world, Entity{at: some(keeper.at), coal: some(Coal{go: go, worth: 1, left: 5, rests: 0.45})})
+    burst(edit sparks, edit dice, add2(keeper.at, vec2(0, 0.6)), 16, 8, ember(), way: away)
+    if guarded: send(edit world, Blazes{at: keeper.at, wide: 3.4, much: 14})
+    if fire.coals < 0.5:
+        fire.coals = 0
+        fire.low = low_for
+        pace.speed = 0.35
+        night.says = "Your fire is out. Find a coal!"
+        night.said = 3
+        send(edit world, PlaySound{sound: sound_of("low")})
+    else: send(edit world, PlaySound{sound: sound_of("hurt")})
+
+system fire_dies(edit fire: Fire, night: Night, now, edit world):
+    if fire.low <= 0 or night.hour is not goes: return
+    fire.low -= now.seconds
+    if fire.low <= 0: send(edit world, Out{})
+
+public define coals_told(fire: Fire) -> text:
+    example coals_told(Fire{}) is "14 coals"
+    if fire.low > 0 then "OUT! {to_whole(ceil(fire.low))}" else "{to_whole(fire.coals)} coals"

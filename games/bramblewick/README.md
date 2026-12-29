@@ -5,6 +5,12 @@ do is seen here, in a whole game, and not on a page of its own.
 
 Space opens the tools in a ring round the hand. A press on a thing opens a ring with what can be done with it.
 
+**P walks from where the hand is**, on foot in the castle as it stands, and P goes back to building. What one does there is only so while one is there.
+
+**What happens with a thing is chosen in its own ring**: a gatehouse, a house or a chest opens with a key, freely, or when somebody has been helped, anything gives something, and a tower is a
+place to reach. "Words" writes what one reads there. Beside the thing stands what holds for it, and what cannot be meant, as a key that nobody gives. On foot, E uses what one stands beside.
+It is the orb [`story`](../../orbs/story), and `telling.or` is what the castle adds to it.
+
 F1 opens the engine's editor in it. Every tower, wall, house and piece of land is a thing there (`edited.or` goes both ways), to be moved, sized,
 copied and removed, and the castle's own tools lie in the editor's ring on Space. What is done in either is undone in either. The blocks are not things yet:
 those are pulled by hand.
@@ -13,7 +19,8 @@ those are pulled by hand.
 ../../dist/orbit.exe run bramblewick.or
 ```
 
-Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`.
+Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`, `still walk`, `still yard` (the way up on foot), `still pulls` (all the handles of a thing),
+`still rules` (a locked gate and its key), `still openings` (windows, doors, lamps, banners and colours) and `still bed` (flowers).
 `bramblewick count` says how long a pull takes.
 
 The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by
