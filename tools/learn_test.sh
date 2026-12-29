@@ -38,6 +38,9 @@ const ask = (path, host = at.host) => new Promise((done) => http.get({ port: at.
 (async () => console.log(await ask("/"), await ask("/../secret.txt"), await ask("/", "elsewhere.example")))();
 ' "$address")"
 [ "$said" = "200pages 404 403" ] || { echo "  FAIL orbit learn answers $said"; exit 1; }
+# Asked again with the same `--while` it shows another name from the one that is there, and leaves.
+again="$(cd "$work" && dist/orbit.exe learn flora --quiet --while=beat | tr -d '\r')"
+[ "$again" = "ready ${address%%#*}#flora" ] || { echo "  FAIL orbit learn asked again says $again, not ${address%%#*}#flora"; exit 1; }
 rm "$work/beat"
 for _ in $(seq 50); do kill -0 "$learn" 2> /dev/null || break; sleep 0.2; done
 if kill -0 "$learn" 2> /dev/null; then echo "  FAIL orbit learn goes on when nobody wants it"; exit 1; fi
