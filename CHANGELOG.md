@@ -851,6 +851,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
+  other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **A page with large files beside it goes on where it is laid** (`--beside`) - a place that marks pictures made them longer, and the page stopped when
   one was used. The files are no longer pictures to anybody else.
 - Many pictures drawn without a window no longer pile up until the graphics card stops.
