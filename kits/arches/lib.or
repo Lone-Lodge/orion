@@ -21,7 +21,7 @@ use tiles
 # A drawing on the sheet: where its middle is from where it stands, and how large it is, in metres.
 type StandingArt: look: number, middle: Vec2, size: Vec2
 
-public type ArchesArt: sheet: Sheet, all: table of StandingArt, edge: number, stone: number, shade: number, figure: Cutout
+public type ArchesArt: sheet: Sheet, all: table of StandingArt, edge: number, stone: number, shade: number, puff: number, figure: Cutout
 
 # How many pixels each number of a drawing gets: 1.3 is a screen of 1080 rows that shows 8 metres.
 sharp = 1.3
@@ -70,6 +70,7 @@ public define new_arches_art() -> ArchesArt:
         if c is 0: first = n
     stone = add_drawing(edit s, "stone", Drawing{..drawn_at("stone", embed "art/stone.svg", 1.28), wraps: true})
     shade = add_drawing(edit s, "shade", painted(48, 16, (x: f32, y: f32) -> Paint: Paint{colour: vec4(0.2, 0.18, 0.15, pow(clamp(1 - distance2(vec2(x, y), vec2(0.5, 0.5)) * 2, 0, 1), 1.3)), glow: 0}))
+    puff = add_drawing(edit s, "puff", painted(32, 32, (x: f32, y: f32) -> Paint: Paint{colour: vec4(0.97, 0.94, 0.91, clamp((0.47 - distance2(vec2(x, y), vec2(0.5, 0.5))) * 9, 0, 1)), glow: 0}))
     edit all: table of StandingArt = {}
     loop name, source in drawings():
         # What lies in the mist has soft edges anyhow.
@@ -78,7 +79,7 @@ public define new_arches_art() -> ArchesArt:
             error(why) then log_error("{name}: {why}")
     edit figure = orion_figure()
     add_cutout(edit s, edit figure, "orion")
-    ArchesArt{sheet: s, all: all, edge: first, stone: stone, shade: shade, figure: figure}
+    ArchesArt{sheet: s, all: all, edge: first, stone: stone, shade: shade, puff: puff, figure: figure}
 
 define drawn_at(name: text, source: text, scale: f32) -> Drawing:
     choose read_svg(source, scale):
@@ -253,35 +254,86 @@ public define arches_air() -> Air:
 # --- Who runs ---
 
 # How the Orion figure goes with a `Runner` of `tiles`. `says` is a move that goes before what the legs would do, for `for_long` seconds.
-public type Runs: acting: Acting, faces: f32, lands: f32, says: text, for_long: f32
+# `spin` is how far round it is in a somersault or a roll, 0 to 1, `trail` what is left of it where it darted, and `puffs` the dust.
+public type Runs: acting: Acting, faces: f32, lands: f32, says: text, for_long: f32, spin: f32, rolls: f32, dust: f32, trail: list of Ghost, puffs: list of Puff
+
+type Ghost: pose: CutoutPose, feet: Vec2, faces: f32, spin: f32, age: f32
+type Puff: at: Vec2, speed: Vec2, size: f32, age: f32
+
+ghost_lasts = 0.26
+puff_lasts = 0.45
+roll_lasts = 0.42
 
 public define new_runs() -> Runs:
     example new_runs().faces is 1
-    Runs{acting: new_acting(), faces: 1, lands: 0, says: "", for_long: 0}
+    Runs{acting: new_acting(), faces: 1, lands: 0, says: "", for_long: 0, spin: 0, rolls: 0, dust: 0, trail: [], puffs: []}
 
-# One step, after `run_and_jump` and `simulate`. `low` is whether it is to crouch.
+# One step, after `move_about` and `simulate`: `feet` is where the runner is now, and `speed` that of its body.
 # no example: changes what it is given - proven by test_the_figure_does_what_its_runner_does
-public define runs_on(edit r: Runs, figure: Cutout, runner: Runner, speed: Vec3, step: f32, low = false):
+public define runs_on(edit r: Runs, figure: Cutout, runner: Runner, feet: Vec2, speed: Vec3, step: f32):
     fast = abs(speed.x)
-    # It turns round in a tenth of a second, and is thin for a moment, as a sheet of paper.
-    r.faces = clamp(r.faces + runner.faces * step * 16, -1, 1)
+    # It turns round in a tenth of a second, and is thin for a moment, as a sheet of paper. In a leap off a wall and a dash it does so at once.
+    r.faces = if runner.did is "kick" or runner.did is "dash" then runner.faces else clamp(r.faces + runner.faces * step * 16, -1, 1)
     r.for_long = max(0, r.for_long - step)
     r.lands = if runner.landed and runner.landed_at > 7 then 0.24 else max(0, r.lands - step)
-    move = if r.for_long > 0 and runner.stands then r.says else if not runner.stands then (if speed.y > 0.5 then "jump" else "fall") else if fast > 2.6 then "run" else if fast > 0.25 then "walk" else if low then "crouch" else if r.lands > 0 then "land" else "idle"
-    # The feet go as fast as the ground: a round of steps is 2.5 metres when it runs and 1.15 when it walks.
-    pace = if move is "run" then fast * 0.5 / 2.5 else if move is "walk" then fast * 0.667 / 1.15 else 1
-    blends = if move is "jump" then 0.05 else if move is "fall" then 0.18 else if move is "land" then 0.04 else 0.1
-    act_on(edit r.acting, figure, move, step, pace: pace, blends: blends)
+    # From high up it rolls on, when it is on its way somewhere.
+    r.rolls = if runner.landed and runner.landed_at > 15 and fast > 2.6 then roll_lasts else if runner.stands and runner.does is moving then max(0, r.rolls - step) else 0
+    r.spin = if runner.did is "flip" then 0.001 else if r.spin > 0 and r.spin < 1 and not runner.stands and runner.does is moving then min(1, r.spin + step / 0.4) else 0
+    move = if runner.does is hanging then "hang" else if runner.does is climbing then "climb" else if runner.does is dashing then "dart" else if runner.does is sliding then "slide" else if runner.does is ducking then (if fast > 0.25 then "sneak" else "duck") else if runner.does is on_wall then "wall" else if r.for_long > 0 and runner.stands then r.says else if not runner.stands then (if r.spin > 0 and r.spin < 1 then "flip" else if runner.did is "kick" or r.acting.move is "kick" and speed.y > 2 then "kick" else if speed.y > 0.5 then "jump" else "fall") else if r.rolls > 0 then "roll" else if fast > 2.6 then "run" else if fast > 0.25 then "walk" else if r.lands > 0 then "land" else "idle"
+    # The feet go as fast as the ground: a round of steps is 2.5 metres when it runs, 1.15 when it walks and 0.9 when it sneaks.
+    pace = if move is "run" then fast * 0.5 / 2.5 else if move is "walk" then fast * 0.667 / 1.15 else if move is "sneak" then fast * 0.6 / 0.9 else 1
+    blends = if has(["jump", "kick", "dart", "flip", "land"], move) then 0.05 else if move is "fall" then 0.18 else if has(["roll", "slide", "climb"], move) then 0.07 else 0.1
+    act_on(edit r.acting, figure, move, step, pace: pace, blends: blends, anew: runner.did is "flip")
+    leaves_dust(edit r, runner, feet, fast, step)
+    r.trail = loop g in r.trail where g.age + step < ghost_lasts: collect Ghost{..g, age: g.age + step}
+    is_far = length(r.trail) is 0 or distance2(r.trail[length(r.trail) - 1].feet, feet) > 0.45
+    if is_far and (runner.does is dashing or r.acting.move is "flip" and r.spin < 0.8):
+        choose r.acting.pose:
+            some(pose) then r.trail = append(r.trail, Ghost{pose: pose, feet: feet, faces: r.faces, spin: how_far_round(r), age: if runner.does is dashing then 0 else ghost_lasts * 0.6})
+            none then _ = 0
 
-# The figure where its runner is, `tall` metres high.
+define how_far_round(r: Runs) -> f32: if r.rolls > 0 then 1 - r.rolls / roll_lasts else if r.spin < 1 then r.spin * r.spin * (3 - 2 * r.spin) else 0
+
+define leaves_dust(edit r: Runs, runner: Runner, feet: Vec2, fast: f32, step: f32):
+    r.puffs = loop p in r.puffs where p.age + step < puff_lasts: collect Puff{..p, age: p.age + step, at: add2(p.at, scale2(p.speed, step)), speed: scale2(p.speed, max(0, 1 - 5 * step))}
+    many = if runner.landed and runner.landed_at > 5 then 6 else if has(["flip", "kick", "dash", "jump", "climb"], runner.did) then 4 else 0
+    side: f32 = if runner.did is "kick" then runner.faces else 0
+    loop i in 0 until many:
+        away = (i + 0.5) / many * 2 - 1
+        where_at = if side is 0 then vec2(feet.x + away * 0.25, feet.y + 0.05) else vec2(feet.x - side * 0.3, feet.y + 0.35 + away * 0.3)
+        speed = if side is 0 then vec2(away * 2.4 - (if runner.did is "dash" then runner.faces * 2 else 0), 0.7 - abs(away) * 0.4) else vec2(side * 1.4, away * 2)
+        r.puffs = append(r.puffs, Puff{at: where_at, speed: speed, size: 0.2 + luck(i * 7 + many) * 0.12, age: 0})
+    # And a little all the time while it slides over the stone.
+    scrapes = runner.does is sliding or runner.does is on_wall and not runner.stands or r.rolls > 0
+    r.dust = if scrapes then r.dust + step else 0
+    if r.dust > 0.045 and fast < 30:
+        r.dust = 0.001
+        n = to_whole(floor(feet.x * 97 + feet.y * 61))
+        from = if runner.does is on_wall then vec2(feet.x + runner.wall * 0.3, feet.y + 1.2) else vec2(feet.x - runner.faces * 0.3, feet.y + 0.06)
+        r.puffs = append(r.puffs, Puff{at: from, speed: vec2(0 - runner.faces * 0.7, 0.5 + luck(n) * 0.6), size: 0.13 + luck(n + 1) * 0.1, age: 0})
+
+# The figure where its runner is, `tall` metres high, with its dust and trail.
 # no example: needs the drawings - proven by test_the_figure_does_what_its_runner_does
 public define who_runs(r: Runs, art: ArchesArt, feet: Vec2, tall: f32 = 1.45) -> list of Sprite:
+    trail = loop g in r.trail:
+        left = 1 - g.age / ghost_lasts
+        loop s in posed(art, g.pose, g.feet, tall, g.faces, g.spin): collect Sprite{..s, tint: vec4(1, 0.82, 0.42, 0.3 * left * left)}
+    dust = loop p in r.puffs:
+        share = p.age / puff_lasts
+        size = p.size * (0.7 + 1.5 * share)
+        collect Sprite{..sprite(art.puff, p.at, vec2(size, size)), tint: vec4(1, 1, 1, 0.75 * (1 - share) * (1 - share))}
     choose r.acting.pose:
-        some(pose) then:
-            thin = max(abs(r.faces), 0.25)
-            loop s in cutout_sprites(art.figure, pose, feet, tall, faces: r.faces):
-                collect Sprite{..s, at: vec2(feet.x + (s.at.x - feet.x) * thin, s.at.y)}
-        none then []
+        some(pose) then trail + dust + posed(art, pose, feet, tall, r.faces, how_far_round(r))
+        none then trail + dust
+
+define posed(art: ArchesArt, pose: CutoutPose, feet: Vec2, tall: f32, faces: f32, spin: f32) -> list of Sprite:
+    thin = max(abs(faces), 0.25)
+    # Round its middle, forwards.
+    turn = 0 - spin * 6.2831855 * (if faces < 0 then -1 else 1)
+    middle = vec2(0, tall * (if spin > 0 then 0.44 else 0))
+    # What is drawn together lies lower than one that stands.
+    foot = sub2(add2(feet, middle), rot2(middle, turn))
+    loop s in cutout_sprites(art.figure, pose, foot, tall, faces: faces, lean: turn): collect Sprite{..s, at: vec2(feet.x + (s.at.x - feet.x) * thin, s.at.y)}
 
 # The soft shade on the ground under who stands or leaps at `feet`: smaller and lighter the higher it is.
 # no example: needs the drawings - proven by test_the_figure_does_what_its_runner_does
@@ -327,21 +379,33 @@ define test_the_figure_does_what_its_runner_does():
     art = arches_art()
     edit r = new_runs()
     ground = Runner{..new_runner(), stands: true}
-    runs_on(edit r, art.figure, ground, vec3(0, 0, 0), 0.016)
+    runs_on(edit r, art.figure, ground, vec2(0, 0), vec3(0, 0, 0), 0.016)
     require r.acting.move is "idle" and length(who_runs(r, art, vec2(0, 0))) is 15
-    runs_on(edit r, art.figure, ground, vec3(6, 0, 0), 0.016)
+    runs_on(edit r, art.figure, ground, vec2(0, 0), vec3(6, 0, 0), 0.016)
     require r.acting.move is "run"
-    runs_on(edit r, art.figure, Runner{..ground, stands: false}, vec3(6, 5, 0), 0.016)
+    runs_on(edit r, art.figure, Runner{..ground, stands: false}, vec2(0, 0), vec3(6, 5, 0), 0.016)
     require r.acting.move is "jump"
-    runs_on(edit r, art.figure, Runner{..ground, stands: false}, vec3(6, -5, 0), 0.016)
+    runs_on(edit r, art.figure, Runner{..ground, stands: false}, vec2(0, 0), vec3(6, -5, 0), 0.016)
     require r.acting.move is "fall"
-    runs_on(edit r, art.figure, Runner{..ground, landed: true, landed_at: 9}, vec3(0, 0, 0), 0.016)
+    runs_on(edit r, art.figure, Runner{..ground, landed: true, landed_at: 9}, vec2(0, 0), vec3(0, 0, 0), 0.016)
     require r.acting.move is "land"
-    loop _i in 0 until 20: runs_on(edit r, art.figure, Runner{..ground, faces: -1}, vec3(0, 0, 0), 0.016)
+    loop _i in 0 until 20: runs_on(edit r, art.figure, Runner{..ground, faces: -1}, vec2(0, 0), vec3(0, 0, 0), 0.016)
     require r.faces is -1
+    # And what more it can.
+    loop (does, move) in [(sliding, "slide"), (on_wall, "wall"), (hanging, "hang"), (climbing, "climb"), (dashing, "dart"), (ducking, "duck")]:
+        runs_on(edit r, art.figure, Runner{..ground, does: does}, vec2(0, 0), vec3(0, 0, 0), 0.016)
+        require r.acting.move is move
+    require length(r.trail) is 1 and length(who_runs(r, art, vec2(0, 0))) >= 30
+    runs_on(edit r, art.figure, Runner{..ground, stands: false, did: "flip"}, vec2(0, 0), vec3(0, 5, 0), 0.016)
+    require r.acting.move is "flip" and length(r.puffs) >= 4
+    loop _i in 0 until 60: runs_on(edit r, art.figure, Runner{..ground, stands: false}, vec2(0, 0), vec3(0, 5, 0), 0.016)
+    require r.acting.move is "jump" and length(r.trail) is 0 and length(r.puffs) is 0
+    runs_on(edit r, art.figure, Runner{..ground, landed: true, landed_at: 18}, vec2(0, 0), vec3(6, 0, 0), 0.016)
+    require r.acting.move is "roll"
     r.says = "celebrate"
     r.for_long = 1
-    runs_on(edit r, art.figure, ground, vec3(0, 0, 0), 0.016)
+    loop _i in 0 until 40: runs_on(edit r, art.figure, ground, vec2(0, 0), vec3(0, 0, 0), 0.001)
+    runs_on(edit r, art.figure, ground, vec2(0, 0), vec3(0, 0, 0), 0.016)
     require r.acting.move is "celebrate"
     map = tiles_from(["...", "...", "###"], ".#")
     require length(shade_under(art, map, 0.5, vec2(0.7, 0.5))) is 1 and shade_under(art, map, 0.5, vec2(0.7, 1.4))[0].tint.w < 0.5
