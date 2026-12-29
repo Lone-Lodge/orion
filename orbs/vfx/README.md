@@ -72,7 +72,8 @@ define frame(it: State, s: Screen) -> State:
 | | |
 |---|---|
 | for a program | `new_vfx` `stir` `lights` `clear_air` `busy_of` |
-| effects as text | `learn` `effect_names` `add_form` `points_on` `add_model` |
+| effects as text | `learn` `effect_names` `effects_made` `add_form` `points_on` `add_model` |
+| one in another way | `vary(edit fx, "camp", "fire", Tuning{high: 0.6, parts: {"smoke": 0.3}})`: larger, higher, longer, calmer, brighter, and more or less of a part |
 | once | `set_off`, and in short `burst` `dust` `sparks` |
 | for every picture | `keep_up`, and in short `fire` `smoke` `spray` `gust` `blown` |
 | the world around it | `around` `stands` `on_ground` |

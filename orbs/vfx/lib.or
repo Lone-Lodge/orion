@@ -2,7 +2,7 @@
 # the hundred thousand, all of it moved on the graphics card.
 #
 #   Vfx  new_vfx  stir  lights  blown
-#   learn  set_off  keep_up  effect_names  add_form  points_on  add_model  busy_of  Busy
+#   learn  set_off  keep_up  effect_names  effects_made  Made  vary  Tuning  add_form  points_on  add_model  busy_of  Busy
 #   fire  smoke  dust  sparks  spray  spray_reaches  burst  gust  clear_air
 #   around  Stands  stands  on_ground
 #   for an effect whose motion is code of your own: Effect  own_effect  add_effect  emit  Birth  birth
@@ -1338,6 +1338,50 @@ define body_number(fx: Vfx, name: text) -> number:
 public define effect_names(fx: Vfx) -> list of text:
     loop r in fx.recipes: collect r.name
 
+# What an effect is made of, to choose from: the names of its parts, and whether it goes on by itself while `keep_up` holds it. One
+# that does not is born at once, and is set off again and again.
+public type Made: name: text, parts: list of text, goes_on: truth
+
+# All effects there are.
+# no example: needs a graphics card - proven by test_an_effect_is_varied
+public define effects_made(fx: Vfx) -> list of Made: made_of(fx.recipes)
+
+define made_of(recipes: list of Recipe) -> list of Made:
+    loop r in recipes: collect Made{name: r.name, parts: loop p in r.parts: collect p.name, goes_on: any(r.parts, (p: Part) -> truth: p.a_second > 0) or length(r.parts) is 0}
+
+# An effect in another way than it is written, each as so many times: how large its motes are, how `high` it goes, how long they
+# live, how much they whirl and shine, and how many there are of a part, by its name.
+public type Tuning: size: f32 = 1, high: f32 = 1, life: f32 = 1, whirl: f32 = 1, glow: f32 = 1, parts: table of f32 = {}
+
+# One more effect, `name`, that is as `from` but for what `t` says. Said again it is changed, and what flies goes on as it now is.
+# no example: needs a graphics card - proven by test_an_effect_is_varied
+public define vary(edit fx: Vfx, name: text, from: text, t: Tuning) -> result truth:
+    at = recipe_number(fx, from)
+    if at < 0: return error("there is no effect `{from}`")
+    if name is from: return error("`{name}` cannot be made of itself")
+    take_recipes(edit fx, [tuned(fx.recipes[at], name, t)])
+    ok(true)
+
+define tuned(from: Recipe, name: text, t: Tuning) -> Recipe:
+    # Where a mother stands in the list, not on the card.
+    place_of = (row: number) -> number:
+        edit found = -1
+        loop i, p in from.parts where p.row is row: found = i
+        found
+    size = max(t.size, 0.01)
+    life = clamp(t.life, 0.05, 20)
+    glow = max(t.glow, 0)
+    parts = loop p in from.parts:
+        much = max(get_or(t.parts, p.name, 1), 0)
+        gone = p.mother >= 0 and much <= 0
+        k = p.kind
+        collect Part{
+            ..p, row: 0, root: place_of(p.root), mother: if p.mother < 0 then -1 else place_of(p.mother), at_once: p.at_once * much, a_second: p.a_second * much, life: p.life * life,
+            each: if p.mother < 0 then p.each else max(1, to_whole(round(p.each * much))),
+            kind: Kind{..k, size: if gone then 0 else k.size * size, life: k.life * life, go: vec3(k.go.x, k.go.y * t.high, k.go.z), falls: k.falls * t.high, lift: k.lift * t.high, whirl: k.whirl * t.whirl, swirl: k.swirl * t.whirl, each: if p.mother < 0 then k.each else max(1, to_whole(round(p.each * much))) as i32},
+            worn: Worn{..p.worn, glows: scale4(p.worn.glows, glow), each: if p.mother < 0 then p.worn.each else max(1, to_whole(round(p.each * much))) as i32}}
+    Recipe{name: name, parts: parts, blows: from.blows, shines: loop s in from.shines: collect Shine{..s, at: vec3(s.at.x, s.at.y * t.high, s.at.z), colour: scale(s.colour, glow)}}
+
 define recipe_number(fx: Vfx, name: text) -> number:
     loop i, r in fx.recipes:
         if r.name is name: return i
@@ -2248,6 +2292,29 @@ define test_what_is_wrong_in_a_text_is_told():
     require contains(wrong_with("effect a\n"), "there is nothing in it")
 
 # Each field beside a kind that it says nothing about.
+define test_an_effect_is_varied():
+    choose recipes_of(basic_effects):
+        error(why) then require why is ""
+        ok(all) then:
+            edit fire = all[0]
+            require fire.name is "fire" and made_of(all)[0] is Made{name: "fire", parts: ["smoke", "flames", "embers"], goes_on: true}
+            require any(made_of(all), (m: Made) -> truth: m.name is "burst" and not m.goes_on)
+            # As when it has its rows on the card.
+            loop i, p in fire.parts: fire.parts[i] = Part{..p, row: i + 7, root: i + 7}
+            other = tuned(fire, "blue", Tuning{size: 2, high: 3, glow: 0.5, parts: {"smoke": 0}})
+            require other.name is "blue" and other.parts[0].a_second is 0 and other.parts[1].a_second is fire.parts[1].a_second
+            require other.parts[1].root is 1 and other.parts[1].kind.size is fire.parts[1].kind.size * 2 and other.parts[1].kind.falls is fire.parts[1].kind.falls * 3
+            require other.shines[0].colour.x is fire.shines[0].colour.x * 0.5
+    # One that is born of another still is, and one of those that are not wanted is not seen.
+    choose read_effects("effect a:\n    part one:\n        at_once = 1\n    part two:\n        from = \"one\"\n        each = 10\n"):
+        error(why) then require why is ""
+        ok(all) then:
+            edit born = all[0]
+            loop i, p in born.parts: born.parts[i] = Part{..p, row: i + 3, root: 3, mother: if p.mother < 0 then -1 else 3}
+            half = tuned(born, "b", Tuning{parts: {"two": 0.5}})
+            require half.parts[1].mother is 0 and half.parts[1].each is 5
+            require tuned(born, "b", Tuning{parts: {"two": 0}}).parts[1].kind.size is 0
+
 define test_a_field_of_another_kind_is_told_of():
     of_a_part = ["look = band", "born = disc", "at_once = 3", "a_second = 3", "from = \"b\"", "life = 2", "size = 2", "colours = [(1, 0, 0)]", "meets = stays"]
     of_a_blow = ["heat = 2", "smoke = 2", "wet = 2", "swell = 2", "clears = 2", "jet = true"]
