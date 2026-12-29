@@ -1,6 +1,6 @@
 # shader - Orion functions on the graphics card.
 #
-#   Picture  colour_at  pixel_at  square_corner
+#   Picture  colour_at  pixel_at  lets_past  square_corner
 #   Layers  spread_at  change_across  change_down
 #   read_shader  without  worked_twice  reads_field  shader_inputs  shader_wgsl  shader_metal  shader_spirv
 #
@@ -36,6 +36,22 @@ public define colour_at(p: Picture, u: f32, v: f32) -> Vec4:
     top = add4(scale4(pixel_at(p, column, row), 1 - right), scale4(pixel_at(p, column + 1, row), right))
     bottom = add4(scale4(pixel_at(p, column, row + 1), 1 - right), scale4(pixel_at(p, column + 1, row + 1), right))
     add4(scale4(top, 1 - down), scale4(bottom, down))
+
+# How much of what is `deep` away is no farther off than what a `depth_picture` holds, for the four pixels around a place from
+# 0 to 1 and mixed as `colour_at` does: 1 in the light and 0 in the shadow. A card has a part made for just this, which
+# answers for all four in the time it takes to read one.
+public define lets_past(p: Picture, u: f32, v: f32, deep: f32) -> f32:
+    example lets_past(Picture{width: 2, height: 1, pixels: [vec4(0.3, 0, 0, 1), vec4(0.7, 0, 0, 1)]}, 0.5, 0.5, 0.5) is 0.5
+    x = u * p.width - 0.5
+    y = v * p.height - 0.5
+    column = to_whole(floor(x))
+    row = to_whole(floor(y))
+    right = x - column
+    down = y - row
+    top = is_past(p, column, row, deep) * (1 - right) + is_past(p, column + 1, row, deep) * right
+    top * (1 - down) + (is_past(p, column, row + 1, deep) * (1 - right) + is_past(p, column + 1, row + 1, deep) * right) * down
+
+define is_past(p: Picture, x: number, y: number, deep: f32) -> f32: if pixel_at(p, x, y).x >= deep then 1 else 0
 
 # Pictures of one size in one input, each with smaller versions of itself: what covers a
 # surface over and over. What it says of the pixels it holds is light, not colours of a screen.
@@ -100,8 +116,8 @@ public define square_corner(corner: number) -> Vec2:
 
 # Something a shader reads from the card's memory, by the name of its parameter.
 # `shape` is `list`, `one`, `picture` or `layers`, `bytes` what an item takes, `slot` its place
-# among all that a draw is given.
-public type ShaderInput: name: text, shape: text, kind: text, bytes: number, writes: truth, slot: number
+# among all that a draw is given. `deep` is a picture that some shader of the draw asks with `lets_past`.
+public type ShaderInput: name: text, shape: text, kind: text, bytes: number, writes: truth, slot: number, deep: truth
 
 # `place` is the file and the line it is written on, or "" where nobody knows. `layout` says what an item is made of, so that two shaders cannot read one list in two ways.
 public type Shader: stage: text, name: text, place: text, entry: number, records: list of text, inputs: list of ShaderInput, layouts: list of text, code: list of text
@@ -117,10 +133,11 @@ public define read_shader(t: text) -> Shader:
         if words[0] is "type":
             s.records = append(s.records, join(part(words, 2, length(words)), " "))
         else if words[0] is "input":
-            s.inputs = append(s.inputs, ShaderInput{name: words[4], shape: words[3], kind: words[5], bytes: to_whole(words[6] as number), writes: words[2] is "write", slot: to_whole(words[1] as number)})
+            s.inputs = append(s.inputs, ShaderInput{name: words[4], shape: words[3], kind: words[5], bytes: to_whole(words[6] as number), writes: words[2] is "write", slot: to_whole(words[1] as number), deep: false})
             s.layouts = append(s.layouts, join(leaves_of(s, words[5]), " "))
         else:
             s.code = append(s.code, lines[i])
+            if length(words) > 4 and words[3] is "past": s.inputs[to_whole(words[4] as number)].deep = true
     s
 
 # The same shader, as `shader_of` wrote it, where the functions called `names` do nothing: they answer with the first
@@ -157,7 +174,7 @@ define test_a_function_that_does_nothing_answers_with_what_it_was_given():
     require contains(without(said, ["paint"]), "let 0 T0 nothing")
 
 # Words of a line that say what is read, where the next word is the number of an input.
-define reads_input(word: text) -> truth: word is "item" or word is "count" or word is "pixel" or word is "colour" or word is "width" or word is "height" or word is "spread"
+define reads_input(word: text) -> truth: word is "item" or word is "count" or word is "pixel" or word is "colour" or word is "past" or word is "width" or word is "height" or word is "spread"
 
 # The input that a line of a shader reads, or -1.
 define input_read(words: list of text) -> number: if length(words) > 4 and (words[0] is "let" or words[0] is "to") and reads_input(words[3]) then to_whole(words[4] as number) else -1
@@ -276,7 +293,8 @@ public define shader_inputs(shaders: list of Shader) -> result list of ShaderInp
             if not has(layouts, input.name):
                 out = append(out, ShaderInput{..input, slot: length(out)})
                 layouts[input.name] = "{input.shape} {s.layouts[k]}"
-            else if layouts[input.name] is not "{input.shape} {s.layouts[k]}":
+            else if input.deep: out[slot_of(out, input.name)].deep = true
+            if layouts[input.name] is not "{input.shape} {s.layouts[k]}":
                 return error("`{input.name}` is one thing in `{shaders[0].name}` and another in `{s.name}`; two parameters with one name are given the same data")
     ok(out)
 
@@ -285,6 +303,9 @@ define slot_of(all: list of ShaderInput, name: text) -> number:
     loop one in all:
         if one.name is name: slot = one.slot
     slot
+
+# Whether the input with this number in `s` is a picture of how deep something is, for all that share the draw.
+define is_deep(s: Shader, all: list of ShaderInput, word: text) -> truth: any(all, (one: ShaderInput) -> truth: one.deep and one.name is s.inputs[word as number].name)
 
 # --- What goes from the corners to the pixels ---
 
@@ -425,7 +446,8 @@ define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: tex
         "spread" then four_text(kind, spread_text(slot_of(all, s.inputs[words[1] as number].name), words, metal))
         "across" then (if metal then "dfdx({a})" else "dpdx({a})")
         "down" then (if metal then "dfdy({a})" else "dpdy({a})")
-        "pixel" then four_text(kind, pixel_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", metal))
+        "past" then past_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", "v{words[4]}", metal)
+        "pixel" then four_text(kind, if is_deep(s, all, words[1]) then "{if metal then "float4" else "vec4f"}({pixel_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", metal)}, 0.0, 0.0, 1.0)" else pixel_text(slot_of(all, s.inputs[words[1] as number].name), b, "v{words[3]}", metal))
         _ then (if length(words) is 2 then "{op}({a})" else compared(op, a, b, unsigned_a, unsigned_b))
 
 define compared(op: text, a: text, b: text, unsigned_a: text, unsigned_b: text) -> text:
@@ -453,6 +475,9 @@ define size_text(slot: number, side: text, metal: truth) -> text:
 
 define colour_text(slot: number, u: text, v: text, metal: truth) -> text:
     if metal then "in.b{slot}.sample(o_smooth, float2({u}, {v}), level(0))" else "textureSampleLevel(b{slot}, smooth_, vec2f({u}, {v}), 0.0)"
+
+define past_text(slot: number, u: text, v: text, deep: text, metal: truth) -> text:
+    if metal then "in.b{slot}.sample_compare(o_past, float2({u}, {v}), {deep}, level(0))" else "textureSampleCompareLevel(b{slot}, past_, vec2f({u}, {v}), {deep})"
 
 define spread_text(slot: number, words: list of text, metal: truth) -> text:
     n = loop i in 2 until 9: collect "v{words[i]}"
@@ -578,9 +603,13 @@ public define shader_wgsl(s: Shader, all: list of ShaderInput, holes = false) ->
     edit out = "// {s.name} {s.place}\n{free}\n{records_text(s, false)}{fours_text(s, false)}"
     edit pictures = false
     edit layers = false
-    loop input in s.inputs:
+    edit deep = false
+    loop i, input in s.inputs:
         slot = slot_of(all, input.name)
-        if input.shape is "picture":
+        if is_deep(s, all, "{i}"):
+            deep = true
+            out = "{out}@group(0) @binding({slot}) var b{slot}: texture_depth_2d;\n"
+        else if input.shape is "picture":
             pictures = true
             out = "{out}@group(0) @binding({slot}) var b{slot}: texture_2d<f32>;\n"
         else if input.shape is "layers":
@@ -590,6 +619,7 @@ public define shader_wgsl(s: Shader, all: list of ShaderInput, holes = false) ->
             out = "{out}@group(0) @binding({slot}) var<storage, {if input.writes then "read_write" else "read"}> b{slot}: array<{type_word(input.kind, false)}>;\n"
     if pictures: out = "{out}@group(0) @binding({length(all)}) var smooth_: sampler;\n"
     if layers: out = "{out}@group(0) @binding({length(all) + 1}) var round_: sampler;\n"
+    if deep: out = "{out}@group(0) @binding({length(all) + 2}) var past_: sampler_comparison;\n"
     out = "{out}{helpers(false)}{functions_text(s, all, false)}\n"
     if s.stage is "compute":
         limit = count_text(slot_of(all, s.inputs[turns_input(s)].name), false)
@@ -604,13 +634,13 @@ public define shader_wgsl(s: Shader, all: list of ShaderInput, holes = false) ->
 # The shader for a Mac. The function is called `corners`, `pixels` or `turns`.
 # no example: a whole program - proven by tools/screen_test.sh
 public define shader_metal(s: Shader, all: list of ShaderInput, holes = false) -> text:
-    edit out = "#include <metal_stdlib>\nusing namespace metal;\nconstexpr sampler o_smooth(filter::linear, address::clamp_to_edge);\nconstexpr sampler o_round_and_round(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(8));\n{records_text(s, true)}{fours_text(s, true)}"
+    edit out = "#include <metal_stdlib>\nusing namespace metal;\nconstexpr sampler o_smooth(filter::linear, address::clamp_to_edge);\nconstexpr sampler o_round_and_round(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(8));\nconstexpr sampler o_past(filter::linear, address::clamp_to_edge, compare_func::less_equal);\n{records_text(s, true)}{fours_text(s, true)}"
     edit holds = "struct In \{ constant uint* sizes;"
     edit params = "constant uint* sizes [[buffer(30)]]"
     edit gives = "In in; in.sizes = sizes;"
-    loop input in s.inputs:
+    loop i, input in s.inputs:
         slot = slot_of(all, input.name)
-        word = if input.shape is "picture" then "texture2d<float>" else if input.shape is "layers" then "texture2d_array<float>" else "device {if input.writes then "" else "const "}{type_word(input.kind, true)}*"
+        word = if is_deep(s, all, "{i}") then "depth2d<float>" else if input.shape is "picture" then "texture2d<float>" else if input.shape is "layers" then "texture2d_array<float>" else "device {if input.writes then "" else "const "}{type_word(input.kind, true)}*"
         holds = "{holds} {word} b{slot};"
         params = "{params}, {word} b{slot} [[{if input.shape is "picture" or input.shape is "layers" then "texture" else "buffer"}({slot})]]"
         gives = "{gives} in.b{slot} = b{slot};"
@@ -691,6 +721,12 @@ define type_id(edit z: Spirv, s: Shader, kind: text) -> u32:
         return remember(edit z, kind, 25, [real, 1, 0, 0, 0, 1, 0])
     if kind is "sampled":
         image = type_id(edit z, s, "image")
+        return remember(edit z, kind, 27, [image])
+    if kind is "deep image":
+        real = type_id(edit z, s, "real")
+        return remember(edit z, kind, 25, [real, 1, 1, 0, 0, 1, 0])
+    if kind is "deep":
+        image = type_id(edit z, s, "deep image")
         return remember(edit z, kind, 27, [image])
     if kind is "layered image":
         real = type_id(edit z, s, "real")
@@ -809,6 +845,13 @@ define spirv_worth(edit z: Spirv, s: Shader, all: list of ShaderInput, words: li
         # 2: at a level of its own, the full picture.
         found = value_op(edit z, s, 88, "real4", [sampled, place, 2, real_id(edit z, s, 0)])
         return four_id(edit z, s, kind, found)
+    if op is "past":
+        sampled = value_op(edit z, s, 61, "deep", [z.known["input {input_slot(s, all, words[1])}"]])
+        u = said_value(edit z, s, words[2])
+        v = said_value(edit z, s, words[3])
+        deep = said_value(edit z, s, words[4])
+        place = value_op(edit z, s, 80, "real2", [u, v])
+        return value_op(edit z, s, 90, "real", [sampled, place, deep, 2, real_id(edit z, s, 0)])
     if op is "spread":
         sampled = value_op(edit z, s, 61, "layered", [z.known["input {input_slot(s, all, words[1])}"]])
         edit at: list of u32 = []
@@ -962,9 +1005,9 @@ define input_slot(s: Shader, all: list of ShaderInput, word: text) -> u32:
     slot_of(all, s.inputs[word as number].name)
 
 define image_of(edit z: Spirv, s: Shader, all: list of ShaderInput, word: text) -> u32:
-    layered = s.inputs[word as number].shape is "layers"
-    sampled = value_op(edit z, s, 61, if layered then "layered" else "sampled", [z.known["input {input_slot(s, all, word)}"]])
-    value_op(edit z, s, 100, if layered then "layered image" else "image", [sampled])
+    kind = if s.inputs[word as number].shape is "layers" then "layered" else if is_deep(s, all, word) then "deep" else "sampled"
+    sampled = value_op(edit z, s, 61, kind, [z.known["input {input_slot(s, all, word)}"]])
+    value_op(edit z, s, 100, if kind is "sampled" then "image" else "{kind} image", [sampled])
 
 define item_place(edit z: Spirv, s: Shader, all: list of ShaderInput, word: text, at: u32) -> u32:
     pointer = pointer_id(edit z, s, 12, s.inputs[word as number].kind)
@@ -1108,11 +1151,11 @@ define built(edit z: Spirv, s: Shader, kind: text, way: text, leaves: table of u
 public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -> list of u32:
     # 1 is the maths every card has.
     edit z = Spirv{next: 2, known: {}, places: [], globals: [], code: [], ids: {}, kinds: {}, vars: {}, ended: false, blocks: [], loops: []}
-    loop input in s.inputs:
+    loop i, input in s.inputs:
         slot = slot_of(all, input.name)
         edit id = 0
         if input.shape is "picture":
-            id = global_place(edit z, s, 0, "sampled")
+            id = global_place(edit z, s, 0, if is_deep(s, all, "{i}") then "deep" else "sampled")
         else if input.shape is "layers":
             id = global_place(edit z, s, 0, "layered")
         else:
