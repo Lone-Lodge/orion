@@ -255,6 +255,15 @@ that come and go or change places keep a number each: `with_numbers([4, 7, 9], l
 What is seen of all lists is worked out in one go, however many they are. Things that move by themselves are
 still best kept in few lists, since each is drawn by itself.
 
+## DLSS, FSR and pictures in between
+
+`use_upscaler(by, detail)` lets NVIDIA's DLSS (`"dlss"`) or AMD's FSR 3.1 (`"fsr"`) make the sharp picture out of few pixels, in a Windows program where
+their libraries lie beside the game. `"auto"` is DLSS on RTX 40 and newer (on an RTX 3050 it takes 3.5 ms at 3440 x 1280 against 0.8 for the engine's own way), and `"own"` the engine's own way, which is also what a page, a Mac and every other
+card has: nothing has to be asked first. `detail` is how many pixels are drawn: `"native"` all of them (NVIDIA calls that DLAA), `"quality"` two of three each way,
+`"balanced"`, `"performance"` one of two, `"ultra"` one of three, and `"auto"` goes by how fast the card is. `show_between(true)` shows pictures between those that are drawn, on every
+card. That wants 60 drawn a second, and what is pressed is seen a little later. A game says all of it under `picture` in its [settings](../settings/README.md).
+How to get the libraries is in [`gpu`](../gpu/README.md).
+
 ## What it does not do
 
 - Shadows from more than sixteen lamps at once: the rest shine through what stands in the way.
