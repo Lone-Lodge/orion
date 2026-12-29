@@ -157,7 +157,7 @@ printf 'title cold:\n    says = cold.at\n' > ui/cold.ui
 python - "$ROOT/orbs/orion_systems/lib.or" > ui/every.ui <<'P'
 import re, sys
 source = open(sys.argv[1], encoding='utf-8').read()
-said = {'says': '"a"', 'written': '"a"', 'tip': '"a"', 'badge': '"1"', 'shows': '"a"', 'hint': '"a"', 'picture': '"=star"', 'key': '"k"', 'pad': '"west"',
+said = {'says': '"a"', 'written': '"a"', 'tip': '"a"', 'badge': '"1"', 'shows': '"a"', 'hint': '"a"', 'picture': '"=star"', 'key': '"k"', 'pad': '"west"', 'action': '"jump"',
     'on': 'true', 'main': 'true', 'open': 'true', 'resizes': 'true', 'small': 'true', 'centred': 'true', 'bold': 'true', 'grow': 'true', 'off': 'false', 'arrives': 'true', 'hidden': 'false',
     'options': '["a", "b"]', 'back': 'Again', 'also_sends': 'Again', 'from': 'more_of(purse)', 'at': 'top', 'align': 'right', 'tone': 'good', 'colour': 'vec4(1, 0, 0, 1)', 'each': 'n in 0 until 1', 'high': '2'}
 tells = {'value': 'Louder', 'on': 'Turned', 'pick': 'Picked', 'written': 'Wrote', '': 'Again'}
