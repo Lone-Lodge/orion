@@ -5,6 +5,8 @@ use config (texts_as_one)
 use log
 use math
 use option (unwrap_or)
+use steer (Action, action)
+use ui
 use ui_live (file_followed)
 use world
 
@@ -118,3 +120,50 @@ system rules_break_off(_it: BreakOff, _states, me, edit rules: Rules): break_off
 
 system rules_go_along(it: Enter, rules: Rules, edit world):
     loop id in it.with: add_components(edit world, id, Entity{rules_kept: some(part_kept(rules.fx, rules.book, id))})
+
+# --- What goes on in a figure, while one builds the game ---
+# F3 under `orbit run` shows it for the one that is nearest the player, and F4 goes on to the next. A finished game has none of this.
+singleton Watched: is_on: truth = false, who: maybe Id = none, turns: number = 0, told: list of text = []
+event Watch: goes_on: truth = false
+const is_followed = "FOLLOWED_FROM" is not ""
+define tool_actions() -> list of Action: if is_followed then [action("figure_shown", ["f3"], "Figure"), action("next_figure", ["f4"], "Next figure")] else []
+define tool_keys(began: list of text) -> list of Event:
+    if has(began, "next_figure") then [send(Watch{goes_on: true})] else if has(began, "figure_shown") then [send(Watch{})] else []
+
+# What a thing is called when one looks at it: its first state, and which it is.
+public define called(rules: Rules, id: Id) -> text:
+    mine = states_of(rules.fx, rules.book, id)
+    if length(mine) is 0 then "{id.slot}" else "{mine[0]} {id.slot}"
+
+system figures_watched(it: Watch, edit watched: Watched, all_here: all(at, states), steered: all(at, player)):
+    if not it.goes_on: watched.is_on = not watched.is_on
+    watched.turns = if it.goes_on and watched.is_on then watched.turns + 1 else 0
+    if it.goes_on: watched.is_on = true
+    watched.told = []
+    here = rows_in(all_here)
+    if length(here) is 0 or not watched.is_on:
+        watched.who = none
+        return
+    first = rows_in(steered)
+    from = if length(first) > 0 then spot3(first[0].at) else spot3(here[0].at)
+    # The others first, and the player last.
+    far = (id: Id, at: Vec3) -> f32: distance(at, from) + (if length(first) > 0 and first[0].id is id then 1000000 else 0)
+    in_turn = sort_by(here, (a, b): far(a.id, spot3(a.at)) < far(b.id, spot3(b.at)))
+    watched.who = some(in_turn[watched.turns % length(in_turn)].id)
+
+system figures_told(it: Happened, edit watched: Watched, rules: Rules):
+    choose watched.who:
+        some(who) then:
+            if it.to is who or it.by is who:
+                loop h in news(rules.fx) where h.serial is it.serial: watched.told = append(part(watched.told, max(0, length(watched.told) - 7), length(watched.told)), in_words(rules.book, h, (id: Id) -> text: called(rules, id)))
+        none then _ = 0
+
+system figure_seen(watched: Watched, rules: Rules, who: World) -> list of Part:
+    choose watched.who:
+        none then []
+        some(id) then:
+            if not taking_part(rules.fx, who, id): return []
+            numbers = loop name in rules.book.number_names: collect bar(share(rules, id, name), "{name} {round(amount(rules, id, name) * 10) / 10}", wide: 240, name: "watched {name}")
+            waits = loop name in rules.book.ability_names where cooling(rules.fx, rules.book, id, name) > 0: collect small(words("{name} again in {round(cooling(rules.fx, rules.book, id, name) * 100)} %"))
+            told = loop line in watched.told: collect small(toned(words(line), quiet_tint))
+            [pinned(ui.Edge.bottom_left, panel([toned(words(called(rules, id)), accent_tint), small(words(join(states_of(rules.fx, rules.book, id), ", ")))] + numbers + waits + told))]
