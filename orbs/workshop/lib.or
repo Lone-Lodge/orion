@@ -1,11 +1,10 @@
-# workshop - what players make and share, through Steam: `mods` and `steam` put together.
+# workshop - Steam's workshop as a place where `mods` come from and are shared: `mods` and `steam` put together.
 #
-#   workshop_news         what has come from others, laid among the mods
-#   share_mod             what the player has made, for others
-#   shared_number         the number that something has there
-#   terms_of_sharing      what has to be said beside the button
+#   steam_workshop            the place, for a game with this number at Steam
+#   lend_steam  tell_workshop   for a game that has opened Steam itself
 #
-#   loop it in steam_news(edit steam): if workshop_news(edit mods, steam, it): read the game's files again
+#   shop = steam_workshop(480)
+#   if hear_source(edit mods, shop, edit told): read the game's files again      once a picture
 #
 # See README.md.
 
@@ -13,87 +12,67 @@ use mods
 use option (unwrap_or)
 use steam
 
-# To be read beside the button that shares: whoever presses it agrees.
-public terms_of_sharing = "By sharing this you agree to the workshop's terms of service: https://steamcommunity.com/sharedfiles/workshoplegalagreement"
+# Steam's workshop. It can be asked for again and again and is one and the same: Steam is opened the first time.
+# no example: opens Steam - proven by tools/steam_test.sh
+public define steam_workshop(app: number) -> ModSource uses files, net:
+    if not slot_has("workshop:steam"): slot_set("workshop:steam", open_steam(app))
+    ModSource{
+        name: "Steam Workshop",
+        terms: "By sharing this you agree to the workshop's terms of service: https://steamcommunity.com/sharedfiles/workshoplegalagreement",
+        why: () -> text: its_steam().why,
+        news: news_there,
+        folders: () -> list of ModFolder: loop m in steam_mods(its_steam()): collect ModFolder{item: m.id, folder: m.folder},
+        share: share_there,
+        part: () -> f32: sharing_part(its_steam()),
+        see: (item: number) -> truth: seen_there(item)}
 
-# What has been shared from here: the number of each by the name it has here.
-type SharedNumbers: numbers: table of number, last: text
+# For a game that has Steam open already, before `steam_workshop`: there can be only one. Tell the workshop then all the news.
+# no example: needs a Steam - proven by test_a_game_with_a_steam_of_its_own
+public define lend_steam(steam: Steam):
+    slot_set("workshop:steam", steam)
+    slot_set("workshop:lent", true)
 
-define numbers_place(game: text) -> text: "{game} shared/now"
-
-define numbers_of(game: text) -> SharedNumbers:
-    none_yet = SharedNumbers{numbers: {}, last: ""}
-    choose load_game(numbers_place(game), none_yet, []):
-        ok(all) then all
-        error(_why) then none_yet
-
-# The number of what was shared under this name, or 0. `see_on_steam(steam, it)` shows its page.
-public define shared_number(game: text, name: text) -> number uses files:
-    example shared_number("Orion example", "castle") is 0
-    get_or(numbers_of(game).numbers, name, 0)
-
-# Give it all the news of Steam, one by one, and call `take_subscribed` once at the start. True when there are other mods than before, and the game should read its files again.
-# no example: needs a Steam - proven by tools/steam_test.sh
-public define workshop_news(edit mods: Mods, steam: Steam, it: SteamNews) -> truth uses files, net:
+# no example: needs a Steam - proven by test_a_game_with_a_steam_of_its_own
+public define tell_workshop(it: SteamNews):
+    edit news = slot_get("workshop:news", first_news)
     choose it:
-        mods_changed then:
-            take_subscribed(edit mods, steam)
-            return true
-        shared(id, _agrees) then keep_number(mods.game, id)
-        # It has a number though nothing came along, and the next time it is that one which is changed.
-        not_shared(id, _why) then if id is not 0: keep_number(mods.game, id)
-        _ then _ = 0
-    false
+        mods_changed then: if not has(news, came): news = append(news, came)
+        shared(id, has_to_agree) then news = append(news, ModNews.shared(id, if has_to_agree then "Nobody else sees it until you have agreed to the terms, on its page in Steam" else ""))
+        not_shared(id, why) then news = append(news, ModNews.not_shared(id, why))
+        _ then return
+    slot_set("workshop:news", news)
 
-# Lays the mods that the player subscribes to among the others. Without Steam there are none.
-# no example: needs a Steam - proven by tools/steam_test.sh
-public define take_subscribed(edit mods: Mods, steam: Steam) uses files, net:
-    take_folders(edit mods, loop m in steam_mods(steam): collect ModFolder{item: m.id, folder: m.folder})
+# What was there when the game began has to be read too.
+first_news = [came]
 
-define keep_number(game: text, id: number):
-    edit all = numbers_of(game)
-    if all.last is not "":
-        all.numbers[all.last] = id
-        _ = save_game(numbers_place(game), all)
-    return
+define its_steam() -> Steam: slot_get("workshop:steam", no_steam())
 
-# Shares what the player has made: `files` by their paths in the mod, and `picture` a .png of less than 1 MB, or "". What was
-# shared from here under the same `name` is changed, and all who subscribe get the new one. "" when it is on its way.
-# no example: needs a Steam - proven by tools/steam_test.sh
-public define share_mod(edit steam: Steam, game: text, name: text, facts: ModFacts, files: table of text, picture: text = "", tags: list of text = [], seen: maybe SteamSeen = none, note: text = "") -> text uses files, net:
-    if steam.why is not "": return steam.why
-    if steam.sharing is not none: return "something is being shared already"
-    if bytes_count(picture) >= 1000000: return "the picture is larger than 1 MB"
-    folder = choose lay_mod(game, name, facts, files):
-        ok(there) then there
-        error(why) then return why
-    # Beside the folder: what is in it is what the others get.
-    edit seen_as = ""
-    if picture is not "":
-        seen_as = "{folder}.png"
-        if write_file(seen_as, picture) is not 1: return "the picture could not be written"
-    edit all = numbers_of(game)
-    all.last = name
-    _ = save_game(numbers_place(game), all)
-    title = unwrap_or(facts.title, name)
-    share_on_steam(edit steam, SteamShare{id: get_or(all.numbers, name, 0), title: title, about: unwrap_or(facts.about, ""), folder: folder, picture: seen_as, tags: tags, seen: seen, note: note})
+define news_there() -> list of ModNews:
+    edit steam = its_steam()
+    if not slot_get("workshop:lent", false) and steam.why is "":
+        loop it in steam_news(edit steam): tell_workshop(it)
+        slot_set("workshop:steam", steam)
+    news = slot_get("workshop:news", first_news)
+    slot_set("workshop:news", part(first_news, 0, 0))
+    news
+
+define share_there(it: ModShare) -> text:
+    share_on_steam(its_steam(), SteamShare{id: it.item, title: unwrap_or(it.facts.title, ""), about: unwrap_or(it.facts.about, ""), folder: it.folder, picture: it.picture, tags: it.tags, note: it.note})
+
+define seen_there(item: number) -> truth:
+    see_on_steam(its_steam(), item)
+    its_steam().why is ""
 
 # --- Tests ---
 
-define test_without_steam():
+define test_a_game_with_a_steam_of_its_own():
+    lend_steam(no_steam("none here"))
+    shop = steam_workshop(480)
     edit mods = mods_of("Orion workshop test")
-    edit steam = no_steam("none here")
-    take_subscribed(edit mods, steam)
-    require length(mods.all) is 0
-    require share_mod(edit steam, "Orion workshop test", "castle", facts_of("Castle"), {"a": "a"}) is "none here"
-    require not workshop_news(edit mods, steam, friends_changed)
-
-define test_a_number_is_kept():
-    remove_saved_game(numbers_place("Orion workshop test 2"))
-    edit mods = mods_of("Orion workshop test 2")
-    # Nothing has been shared from here, so it belongs to nothing.
-    _ = workshop_news(edit mods, no_steam(), shared(7, false))
-    _ = save_game(numbers_place("Orion workshop test 2"), SharedNumbers{numbers: {}, last: "castle"})
-    _ = workshop_news(edit mods, no_steam(), not_shared(8, "the picture"))
-    require shared_number("Orion workshop test 2", "castle") is 8 and shared_number("Orion workshop test 2", "town") is 0
-    remove_saved_game(numbers_place("Orion workshop test 2"))
+    edit told: list of ModNews = []
+    require hear_source(edit mods, shop, edit told) and length(mods.all) is 0
+    require share_mod(mods, shop, "castle", facts_of("Castle"), {"a": "a"}) is "none here" and not shop.see(0)
+    tell_workshop(friends_changed)
+    require not hear_source(edit mods, shop, edit told)
+    loop it in [mods_changed, mods_changed, SteamNews.shared(7, true)]: tell_workshop(it)
+    require hear_source(edit mods, shop, edit told) and length(told) is 1
