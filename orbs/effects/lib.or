@@ -1,0 +1,171 @@
+# effects - fire, smoke, sparks and what else the orb `vfx` makes, as things in a scene.
+#
+#   Effects  new_effects  play_effects  lamps_of_effects  effects_drawn
+#   effects_in  EffectAt
+#
+# A thing in a .scene has `effect = (name: "fire")`. See README.md.
+
+use engine
+use gpu
+use log
+use math
+use option (unwrap_or)
+use render (Copies, Copy, Lamp)
+use scene
+use vfx
+use world
+
+# One that is in the scene: how large its thing is says how `wide` it is, and the way it is turned and tilted where it goes.
+public type EffectAt: path: text, what: PlacedEffect, at: Vec3, wide: f32, way: Vec3, paint: Vec3
+
+# Effects on the card, and what is known of those in the scene. `texts` are the recipes the game gave, as the last time. `clocks` says when each was set off
+# last, and `tuned` which places there are for effects in a way of their own, each with what it is now.
+public type Effects: fx: Vfx, texts: list of text, clocks: table of f32, tuned: list of text, stood: u32, since: f32
+
+# `cell` is how large the cells of the air are, in metres: 64 of them each way round what the eye looks at. With `plain` there is no air, for a small game.
+# no example: needs a graphics card - proven by tests/screen/effects.or
+public define new_effects(cell: f32 = 0.35, plain: truth = false) -> Effects:
+    Effects{fx: new_vfx(cell, 64, 24, plain), texts: [], clocks: {}, tuned: [], stood: 0, since: 0}
+
+# All in a scene that are seen, with what is held over it in the editor.
+# no example: needs a placed scene - proven by test_a_thing_with_an_effect_is_found
+public define effects_in given own (now: Things<own>) -> list of EffectAt:
+    t = as_it_would_be(now)
+    loop id in things_where(t, (h: Has<own>) -> truth: h.effect is not none):
+        if is_hidden(t, id): continue
+        h = has_now(t, id)
+        choose h.effect:
+            some(what) then:
+                spot = place_in(t, id)
+                collect EffectAt{path: path_in(t, id), what: what, at: spot.at, wide: (spot.size.x + spot.size.z) / 2, way: turn(spot.turned, vec3(0, 0, unwrap_or(what.speed, 6))), paint: unwrap_or(h.paint, vec3(1, 1, 1))}
+            none then _ = 0
+
+# What it says beside its name that changes how it is made, "" when it is as it is written.
+define tuning_of(e: PlacedEffect) -> maybe Tuning:
+    t = Tuning{size: unwrap_or(e.size, 1), high: unwrap_or(e.high, 1), life: unwrap_or(e.life, 1), whirl: unwrap_or(e.whirl, 1), glow: unwrap_or(e.glow, 1), parts: unwrap_or(e.parts, {})}
+    if t is Tuning{size: 1} then none else some(t)
+
+define key_of(e: PlacedEffect, t: Tuning) -> text: "{e.name} {t}"
+
+define tuned_name(i: number) -> text: "in the scene {i + 1}"
+
+# Those that are alike share a place, and one that is changed keeps the place it had, so that what flies goes on.
+define places_for(tuned: list of text, wanted: list of text) -> list of text:
+    edit out = tuned
+    edit fresh: list of text = []
+    loop key in wanted: if not has(out, key) and not has(fresh, key): fresh = append(fresh, key)
+    loop i, old in tuned:
+        if length(fresh) > 0 and not has(wanted, old):
+            out[i] = fresh[0]
+            fresh = part(fresh, 1, length(fresh))
+    out + fresh
+
+# Says for one picture what burns, smokes and sprays. Ask for `lamps_of_effects` after it, and then for `effects_drawn`. `texts` are recipes of the game's own,
+# as `vfx` reads them, and may be changed at any time.
+# no example: needs a graphics card - proven by tests/screen/effects.or
+public define play_effects(edit e: Effects, all: list of EffectAt, step: f32, texts: list of text = []):
+    if texts is not e.texts:
+        e.texts = texts
+        e.tuned = []
+        loop source in texts:
+            choose learn(edit e.fx, source):
+                ok(_n) then _ = 0
+                error(why) then log_warn("effects: {why}")
+    known = made_by_name(e.fx)
+    slot_set("effects:known", known)
+    edit wanted: list of text = []
+    loop it in all where has_made(known, it.what.name):
+        choose tuning_of(it.what):
+            some(t) then: wanted = append(wanted, key_of(it.what, t))
+            none then _ = 0
+    was = e.tuned
+    e.tuned = places_for(was, wanted)
+    edit clocks: table of f32 = {}
+    loop it in all:
+        if not has_made(known, it.what.name): continue
+        edit name = it.what.name
+        choose tuning_of(it.what):
+            some(t) then:
+                key = key_of(it.what, t)
+                place = place_among(e.tuned, key)
+                name = tuned_name(place)
+                if place >= length(was) or was[place] is not key: _ = vary(edit e.fx, name, it.what.name, t)
+            none then _ = 0
+        much = unwrap_or(it.what.much, 1)
+        if goes_on(known, it.what.name) and it.what.every is none: keep_up(edit e.fx, name, it.at, wide: it.wide, way: it.way, paint: it.paint, much: much)
+        else:
+            every = max(unwrap_or(it.what.every, usual_every), 0.1)
+            # The first comes at once, so that whoever put it there sees it.
+            clock = get_or(e.clocks, it.path, every) + min(step, 0.0334)
+            if clock >= every: set_off(edit e.fx, name, it.at, wide: it.wide, way: it.way, paint: it.paint, much: much)
+            clocks[it.path] = if clock >= every then 0 else clock
+    e.clocks = clocks
+
+# How many seconds there are between two times for one that does not go on, where the scene does not say.
+usual_every = 3
+
+define made_by_name(fx: Vfx) -> list of Made: keep(effects_made(fx), (m: Made) -> truth: not starts_with(m.name, "in the scene "))
+define has_made(known: list of Made, name: text) -> truth: any(known, (m: Made) -> truth: m.name is name)
+define goes_on(known: list of Made, name: text) -> truth: any(known, (m: Made) -> truth: m.name is name and m.goes_on)
+
+define place_among(all: list of text, key: text) -> number:
+    loop i, one in all:
+        if one is key: return i
+    -1
+
+# The light of them, for the picture that is to be drawn.
+# no example: needs a graphics card - proven by tests/screen/effects.or
+public define lamps_of_effects(e: Effects, most: number = 12) -> list of Lamp: lights(e.fx, most)
+
+# What flies, a picture further on, to draw last of all.
+# no example: needs a graphics card - proven by tests/screen/effects.or
+public define effects_drawn(edit e: Effects, v: render.View) -> list of Copies: stir(edit e.fx, v)
+
+# The boxes in the scene are what smoke goes round and sparks land on. They are asked for again when something has changed, and at most twice a second.
+# no example: needs a graphics card - proven by tests/screen/effects.or
+public define goes_round given own (edit e: Effects, t: Things<own>, step: f32):
+    e.since += step
+    if e.stood is t.changed or e.stood > 0 and e.since < 0.5: return
+    e.stood = t.changed
+    e.since = 0
+    solid = solids_in(t)
+    around(edit e.fx, if length(solid) > 0 then [stands(keep_data(solid))] else [])
+
+define solids_in given own (t: Things<own>) -> list of Copy:
+    loop id in things_where(t, (h: Has<own>) -> truth: h.form is not none and h.glass is none):
+        if is_hidden(t, id): continue
+        choose has_now(t, id).form:
+            some(f) then:
+                spot = place_in(t, id)
+                size = choose f:
+                    box(b) then b
+                    block(b) then b
+                    tube(w) then vec3(w.x * 1.6, w.y, w.x * 1.6)
+                    ball(r) then vec3(r * 1.5, r * 1.5, r * 1.5)
+                up = choose f:
+                    tube(w) then w.y / 2
+                    _ then 0
+                # What is small would take up a whole cell of the air.
+                if size.x * spot.size.x + size.y * spot.size.y + size.z * spot.size.z > 0.9: collect Copy{at: add(spot.at, turn(spot.turned, vec3(0, up * spot.size.y, 0))), turned: spot.turned, size: times(size, spot.size), paint: vec3(1, 1, 1)}
+            none then _ = 0
+
+# --- Tests ---
+
+define test_a_thing_with_an_effect_is_found():
+    edit t: Things<number> = new_things()
+    read = "thing yard:\n    at = (4, 0, 0)\n    thing hearth:\n        at = (1, 0, 0)\n        size = (2, 1, 2)\n        effect = (name: \"fire\", much: 0.5, parts: \{\"smoke\": 0\})\n    thing out:\n        hidden = true\n        effect = (name: \"smoke\")\nthing stone:\n    form = box((1, 1, 1))\n" as result Scene<Has<number> >
+    choose read:
+        error(why) then require why is ""
+        ok(scene) then:
+            stand_things(edit t, scene)
+            all = effects_in(t)
+            require length(all) is 1 and all[0].path is "yard.hearth" and all[0].at is vec3(5, 0, 0) and all[0].wide is 2
+            require tuning_of(all[0].what) is some(Tuning{parts: {"smoke": 0}}) and tuning_of(PlacedEffect{..all[0].what, parts: none}) is none
+            require length(solids_in(t)) is 1
+
+define test_what_is_changed_keeps_its_place():
+    require places_for([], ["a", "b", "a"]) is ["a", "b"]
+    require places_for(["a", "b"], ["c", "b"]) is ["c", "b"]
+    # One of two that were alike is changed: it gets a place of its own, and the other stays.
+    require places_for(["a"], ["a", "c"]) is ["a", "c"]
+    require places_for(["a", "b"], []) is ["a", "b"]
