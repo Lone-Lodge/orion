@@ -10,6 +10,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
   going over in the next. `use tiles` in a game without `main` brings ground, a runner and crates for any look.
+- **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
+  the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
+- **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
+- **A steered figure falls only when the game says so** - `Figure.firm`, and `Hero.falls` for a game where a hard hit or a fall from high up throws it over.
+  A step round a corner of a wall it climbed, or a landing on the ridge of a roof, could count as a hit, and it lay down for no reason.
 - **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
   darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
   handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
