@@ -367,7 +367,8 @@ define usage():
     eprint("  map <name>                  " + c_dim("what a name is, who uses it and what it uses; an orb: what it offers; other words: a search"))
     eprint("  new <name> [3d | 2d | windowless]  " + c_dim("begin a game: an empty one, one with ground and somebody to steer, or a program without a window"))
     eprint("  test                        " + c_dim("run the project's tests"))
-    eprint("  add <orb>                   " + c_dim("add a library to Orbit.toml"))
+    eprint("  add <orb>                   " + c_dim("add an orb to Orbit.toml: one of Orion's by its name, or anybody's by its git address, with `@v1.2` for one version"))
+    eprint("  remove <orb>                " + c_dim("take it out again"))
     eprint("  get                         " + c_dim("fetch [deps] git packages into orbs_pkg/, pinned by Orbit.lock"))
     eprint("  update [name]               " + c_dim("refetch package(s) at their ref's newest commit, move the lock"))
     eprint("  fmt                         " + c_dim("format the sources in place"))
@@ -437,37 +438,75 @@ define cmd_new():
         if length(from.more) is 0: print_line("  ui/                  what is on the screen, once you put a file there")
         print_line("  game.config          the window and other settings")
     print_line("  Orbit.toml           its name and version")
+    # So that what one works with is here from the start, also for one who then leaves the net.
+    if is_dir(outlines()):
+        slot_set("orbit:live", 1)
+        fetch_what_lacks("{folder}/{name}.or", default_compiler(), [default_orbs()])
     print_line("")
     print_line("next:  cd {folder} && orbit run")
 
 # ---------- add ----------
 
-# Insert `<orb_name> = "stdlib"` under the [orbs] section. If the section
-# doesn't exist we append one.
-define insert_orb_line(existing: text, orb_name: text) -> text:
-    new_line = orb_name + " = \"stdlib\"\n"
-    # First in the section, since another may follow it.
-    parts = split(existing, "[orbs]\n")
-    if length(parts) is 2: parts[0] + "[orbs]\n" + new_line + parts[1]
-    else: existing + "\n[orbs]\n" + new_line
+# `line` first in `section`, since another may follow it. If there is no such section we append one.
+define with_line(existing: text, section: text, line: text) -> text:
+    example with_line("[orbs]\njson = \"stdlib\"\n", "[orbs]", "ui = \"stdlib\"") is "[orbs]\nui = \"stdlib\"\njson = \"stdlib\"\n"
+    parts = split(existing, section + "\n")
+    if length(parts) is 2: "{parts[0]}{section}\n{line}\n{parts[1]}"
+    else: "{existing}\n{section}\n{line}\n"
 
+# The orbs that Orbit.toml names in `section`.
+define named_in(manifest: text, section: text) -> list of text:
+    edit here = ""
+    loop written in split(replace(manifest, "\r", ""), "\n"):
+        line = trim(written)
+        if starts_with(line, "["): here = line
+        else if here is section and contains(line, "=") and not starts_with(line, "#"): collect dep_key(line)
+
+# `manifest` without the line for orb `name`, in the sections that name orbs.
+define without_orb(manifest: text, name: text) -> text:
+    example without_orb("[package]\nui = 1\n[orbs]\nui = \"stdlib\"\n", "ui") is "[package]\nui = 1\n[orbs]\n"
+    edit here = ""
+    kept = loop line in split(manifest, "\n"):
+        if starts_with(trim(line), "["): here = trim(line)
+        if not ((here is "[orbs]" or here is "[deps]") and contains(line, "=") and dep_key(line) is name): collect line
+    join(kept, "\n")
+
+define manifest_here() -> text:
+    if not file_exists("Orbit.toml"): die("orbit: no Orbit.toml in this directory - run `orbit new` first")
+    read_file("Orbit.toml")
+
+# `physics` is one of Orion's own, `https://github.com/x/weblib` or `...weblib@v1.2` somebody else's.
 define cmd_add():
-    orb_name = first_param()
-    if orb_name is "":
-        die("usage: orbit add <orb>")
-    if not file_exists("Orbit.toml"):
-        die("orbit: no Orbit.toml in this directory - run `orbit new` first")
-    if not list_contains(__os_orbit_stdlib_orbs(), orb_name):
-        die("orbit: unknown orb `" + orb_name + "`")
-    existing = read_file("Orbit.toml")
-    # Crude "already there" check - looks for `<name> =` after a newline.
-    needle = "\n" + orb_name + " ="
-    if contains(existing, needle):
-        print_line(orb_name + ": already an orb")
+    said = first_param()
+    if said is "": die("usage: orbit add <orb>, or the address of one")
+    manifest = manifest_here()
+    is_far = contains(said, "/")
+    name = if is_far then replace(last_part(spec_split_ref(said)[0]), ".git", "") else said
+    if list_contains(named_in(manifest, "[orbs]") + named_in(manifest, "[deps]"), name):
+        print_line(name + ": already an orb")
+        return
+    if is_far:
+        check_package(name, said)
+        write_or_stop("Orbit.toml", with_line(manifest, "[deps]", "{name} = \"git:{said}\""))
+        cmd_get()
     else:
-        updated = insert_orb_line(existing, orb_name)
-        write_or_stop("Orbit.toml", updated)
-        print_line("added `" + orb_name + "` to Orbit.toml")
+        if not list_contains(__os_orbit_stdlib_orbs(), name): die("orbit: unknown orb `{name}`")
+        if is_dir(outlines()) and not fetch_orbs(made_with(name)): exit_with(1)
+        write_or_stop("Orbit.toml", with_line(manifest, "[orbs]", "{name} = \"stdlib\""))
+    print_line("added `{name}` to Orbit.toml")
+
+define cmd_remove():
+    name = first_param()
+    if name is "": die("usage: orbit remove <orb>")
+    manifest = manifest_here()
+    is_far = list_contains(named_in(manifest, "[deps]"), name)
+    if not is_far and not list_contains(named_in(manifest, "[orbs]"), name): die("orbit: `{name}` is not in Orbit.toml")
+    write_or_stop("Orbit.toml", without_orb(manifest, name))
+    if is_far:
+        check_package(name, "")
+        _ = remove_tree("orbs_pkg/" + name)
+        if file_exists("Orbit.lock"): write_or_stop("Orbit.lock", join(keep(split(read_file("Orbit.lock"), "\n"), (row: text) -> truth: not starts_with(row, name + " ")), "\n"))
+    print_line("removed `{name}` from Orbit.toml")
 
 # ---------- build / run / test ----------
 
@@ -555,8 +594,9 @@ define lay_beside(ll: text, folder: text):
 # Compiles `path` for a page into the file `ll`, and lays what it wants beside it in `folder`. True
 # when the program has a window.
 define web_ir(path: text, ll: text, folder: text) -> result truth:
-    prepare_identity(path)
     places = web_places()
+    fetch_what_lacks(path, places.compiler, places.dirs)
+    prepare_identity(path)
     edit compile_args = [path, ll, "--web", "--quiet"]
     # A page has no environment to ask, so the asking is built in.
     if env("ORION_LEAKS") is not "":
@@ -2592,6 +2632,77 @@ define cmd_update():
     write_or_stop("Orbit.lock", join(kept, "\n") + "\n")
     cmd_get()
 
+# ---------- the orbs that an install has not got ----------
+#
+# An Orion may be installed without its orbs: then `outlines` beside them has a few lines for each
+# (tools/orb_packages.sh), and the compiler says from those what a program reaches. What is not here
+# is fetched the first time some program needs it, once for all projects, and is there without a net
+# after that. In a copy of the repository there are no outlines, and nothing is fetched.
+
+define outlines() -> text: path_parent(default_orbs()) + "/outlines"
+
+# The folder of orb `name` below `root`, among the orbs or the kits, or "".
+define orb_below(root: text, name: text) -> text:
+    loop kind in ["orbs", "kits"]:
+        if file_exists("{root}/{kind}/{name}/lib.or"): return "{root}/{kind}/{name}"
+    ""
+
+# The orbs that `said`, the compiler's answer to `orbs`, names.
+define orbs_said(said: text) -> list of text:
+    loop line in split(replace(said, "\r", ""), "\n") where starts_with(line, "ORB "): collect trim(part(line, 4, length(line)))
+
+# Orb `name` and all it is made with, as its outline says.
+define made_with(name: text) -> list of text:
+    [name] + (loop line in split(read_file("{orb_below(outlines(), name)}/lib.or"), "\n") where starts_with(line, "use "): collect trim(part(line, 4, length(line))))
+
+# Sees to it that every orb the program at `path` reaches is here. `dirs` is where its build looks for them.
+define fetch_what_lacks(path: text, compiler: text, dirs: [text]):
+    if not is_dir(outlines()): return
+    ours = default_orbs()
+    asked = [path, "orbs"] + loop dir in dirs: if dir is ours then outlines() + "/orbs" else dir
+    edit needs = orbs_said(capture_stdout(compiler, asked))
+    # The tools under F12 are laid over a program with a window, though nothing in it says so.
+    if length(its_tools()) > 0 and list_contains(needs, "gpu"): needs = needs + made_with("devtools")
+    if not fetch_orbs(needs): exit_with(1)
+
+# Fetches those of `names` that Orion has and that are not here yet. Whether they all are here afterwards.
+define fetch_orbs(names: list of text) -> truth:
+    root = path_parent(default_orbs())
+    edit lacks: list of text = []
+    loop name in names:
+        if orb_below(outlines(), name) is not "" and orb_below(root, name) is "" and not list_contains(lacks, name): lacks = append(lacks, name)
+    if length(lacks) is 0: return true
+    eprint(c_dim("  fetching {length(lacks)} {if length(lacks) is 1 then "orb" else "orbs"}"))
+    # A room of its own, so that two builds at once do not meet; what is whole is moved to its place.
+    room = "{root}/dist/fetched-{part(sha256_hex("{now()} {monotonic_ms()} {cwd()}"), 0, 16)}"
+    mkdir_all(room)
+    why = fetched_into(room, root, lacks)
+    _ = remove_tree(room)
+    if why is not "": eprint(c_red("orbit: " + why))
+    why is ""
+
+# "" when all is in its place, or what went wrong.
+define fetched_into(room: text, root: text, lacks: list of text) -> text:
+    from = if env("ORION_PACKAGES") is "" then trim(read_file(outlines() + "/from")) else env("ORION_PACKAGES")
+    if contains(from, "://"):
+        write_or_stop(room + "/curl", join(loop name in lacks: "url = \"{from}/{name}.tar.gz\"\noutput = \"{replace(room, "\\", "/")}/{name}.tar.gz\"", "\n") + "\n")
+        if run_command("curl", ["--silent", "--show-error", "--fail", "--location", "--retry", "3", "--parallel", "--config", room + "/curl"]) is not 0:
+            return "could not fetch from {from}. What a project needs is fetched once, and that takes a connection"
+    else:
+        loop name in lacks: if copy_file("{from}/{name}.tar.gz", "{room}/{name}.tar.gz") is not 0: return "there is no package `{name}` in {from}"
+    sums = split(replace(read_file(outlines() + "/sums"), "\r", ""), "\n")
+    loop name in lacks:
+        if not list_contains(sums, "{sha256_hex(read_file("{room}/{name}.tar.gz"))} {name}"): return "the package `{name}` is not the one that belongs to this Orion, and is not used"
+    loop name in lacks:
+        if run_command("tar", ["-x", "-z", "-f", "{room}/{name}.tar.gz", "-C", room]) is not 0: return "could not unpack `{name}`"
+        lies = orb_below(room, name)
+        if lies is "": return "there is no orb in the package `{name}`"
+        place = "{root}{part(lies, length(room), length(lies))}"
+        mkdir_all(path_parent(place))
+        # Another build may have been first.
+        if move_path(lies, place) is not 0 and not file_exists(place + "/lib.or"): return "could not put `{name}` in {place}"
+    ""
+
 # Collect an orb's dir plus every orb reachable through its own Orbit.toml,
 # transitively. `acc` doubles as the visited set (a repeated dir short-
 # circuits, guarding against dependency cycles).
@@ -2933,6 +3044,7 @@ define cli_built(path: text) -> text:
         exe = beside
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
+    fetch_what_lacks(path, compiler, dirs)
     prepare_identity(path)
     edit compile_args = [path, ll] + only_used() + its_tools()
     dir_total = length(dirs)
@@ -3067,7 +3179,7 @@ define begins_by_itself(source: text) -> truth:
 
 # Whether an orb or a kit says how a game begins, or is a feature that stands on one that does.
 define is_a_beginning(orb: text) -> truth:
-    any(with_kits([default_orbs()]), (dir: text) -> truth: file_exists("{dir}/{orb}/start.or") or file_exists("{dir}/{orb}/systems.or"))
+    any(with_kits([default_orbs(), outlines() + "/orbs"]), (dir: text) -> truth: file_exists("{dir}/{orb}/start.or") or file_exists("{dir}/{orb}/systems.or"))
 
 # Returns the PROGRAM's exit code, not a pass/fail. Every Orion main returns an
 # int, and the guide says that int becomes the process exit code -- but this
@@ -3294,8 +3406,8 @@ define ot_driver(src: text, names: [text], tested: [text]) -> text:
 # The orbs that a project can name: each is a folder in one of the places orbs are found.
 define __os_orbit_stdlib_orbs() -> [text]:
     edit out: [text] = []
-    loop dir in with_kits(nb_orb_dirs(nb_lines(read_file("Orbit.toml")))) where is_dir(dir):
-        loop name in list_dirs(dir) where is_file("{dir}/{name}/lib.or"): out = append(out, name)
+    loop dir in with_kits(nb_orb_dirs(nb_lines(read_file("Orbit.toml"))) + [outlines() + "/orbs"]) where is_dir(dir):
+        loop name in list_dirs(dir) where is_file("{dir}/{name}/lib.or") and not list_contains(out, name): out = append(out, name)
     out
 
 define cmd_native():
@@ -3345,6 +3457,8 @@ public define main():
     else:
         if command is "add":
             cmd_add()
+        else if command is "remove":
+            cmd_remove()
         else if command is "get":
             cmd_get()
         else if command is "update":

@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
+  reaches the first time it is needed, once for all projects, and takes no package but the one that belongs to that Orion.
+  `tools/orb_packages.sh` makes the packages. None are published yet, and the installer still holds every orb.
+- **`orbit add` takes an address, and there is `orbit remove`** - `orbit add https://github.com/x/weblib@v1.2` writes the line, fetches the orb and holds
+  it at its commit. `orbit remove weblib` takes it all away again.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
@@ -934,6 +939,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Games load fewer orbs** - a function a program has from C is its own name, and no longer brings an orb that has one like it. Every game had
+  `folk`, `face`, `hair`, `cloth` and `voice` with it, 9 MB of source, for the word `live_on`.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
