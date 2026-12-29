@@ -50,7 +50,8 @@ go of it. The tool Keys, in the list of tools, has them all. With nothing chosen
 **F2**, or a press on the search in the header, lists all the tools, to put there or away, with a way back to how it was at
 first. A side that is folded has a flap at its edge that opens it.
 
-What is written there searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too. The edges
+What is written there searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too.
+Under `orbit run`, `learn flora.pine` opens the documentation in the browser at that name. The edges
 between the tools are pulled by their grips, and the signs in the header fold a whole side.
 
 **A tool is pulled by its tab** to where it is to be. In the middle of another place it shares that, among its tabs; at an edge of
