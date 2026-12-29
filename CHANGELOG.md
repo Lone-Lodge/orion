@@ -730,6 +730,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   same with `ORION_COVERS=<file>` when it is built and run. What only a shader comes to is counted by itself.
 - **What reads a file is given it broken** - `tools/readers_test.sh` hurts talks, quests, rules, films, tunes, models, pictures and
   sounds in a thousand ways each, and nothing may stop the program or go on for ever.
+- **Orion Showcase is components and systems** - its fifty stands stand in their scenes with what they do, as `plays = tower`, and each
+  part of it is a line of `use` that can be taken away. The program does a third of the work it did for a picture.
+- **A scene can stand in a scene** - `scene = "cave"` on a thing, and lamps, sounds, colours and the eye come from systems.
+- **Pictures without a window** - `orbit run -- still 1280 720 out_`, from the places a game names in `stops()`.
+- **`orbit test` runs a game that has no `main`** - with the tests in all of its files.
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
@@ -826,6 +831,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- Many pictures drawn without a window no longer pile up until the graphics card stops.
+- What stands still in a scene is not worked out anew in every step.
 - **`text as result T` reads one value alone**: `"4" as result number`, `"[1, 2]" as result list of number`, a table or a word
   of a choice. Every such text was called wrong before, and `-> result number` did not agree with it.
 - **After `then` in a `choose` a line may write to a place**, `1 then p.x = 5`, take a pair apart, `require` and `defer`.
