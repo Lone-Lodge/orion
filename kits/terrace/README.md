@@ -29,7 +29,7 @@ thing far:
 | `arch` | half a ring: `reach` is from the middle to its inner side, `thick` how high the stone is, `deep` how deep |
 | `hills` | `rows` of them all round, 4 when it is not said, the first `near` metres away |
 
-`turned` turns them as all else in a scene. A door that is 1.4 high wants one to crouch.
+`turned` turns them as all else in a scene. A door of (1.8, 1.5) wants one to crouch: its top is round for who walks too, so make it wide.
 
 A program with a drawing of its own makes the same with `yard_of(parts)`, draws `yard_seen(yard)`, and gives `yard_pieces(parts)`
 to `physics` or `adventure`. The parts are made with `part_of`.
