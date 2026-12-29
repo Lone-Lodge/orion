@@ -22,5 +22,5 @@ With a graphics card, keep one `new_miniatures()`, and when `can_draw_miniatures
 
 | | |
 |---|---|
-| what is in it | `Miniature` `pen_miniature` |
+| what is in it | `Miniature` `pen_miniature` `in_forms` |
 | the picture | `Miniatures` `new_miniatures` `can_draw_miniatures` `miniature` |
