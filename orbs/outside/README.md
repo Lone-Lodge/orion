@@ -2,7 +2,7 @@
 
 How a game talks with other programs and services while it goes on: a line that stays open, and
 requests over HTTPS. [`viewers`](../viewers), [`discord`](../discord), [`share`](../share),
-[`tally`](../tally) and [`fault`](../fault) stand on it. A program that uses none of them has nothing
+[`tally`](../tally), [`fault`](../fault) and [`modio`](../modio) stand on it. A program that uses none of them has nothing
 of it inside.
 
 ```orion
@@ -25,11 +25,13 @@ loop it in news_from(edit line):
 - **`claude:` works in a page that Claude shows only**: a line to Claude itself, see [`helper`](../helper/README.md). Elsewhere it is lost at once.
 - **Requests** in a program are made by `curl`, which Windows, Mac and most Linux have. Without it the
   answer has status 0 and says why. What is sent is never seen in the list of what runs.
+- **An answer is at most 4 MB**, and a longer one is none. Say `most` to `ask_out` for a file.
+- **A form with files in it** goes with `send_form`, and `way` in `send_out` is for a service that wants a PUT or a DELETE.
 
 | | |
 |---|---|
 | a line | `line_to` `no_line` `news_from` `tell_line` `hang_up` |
-| a request | `send_out` `ask_out` `answer_from` `went_well` `finish_sending` |
+| a request | `send_out` `ask_out` `send_form` `answer_from` `went_well` `finish_sending` |
 | where am I | `in_page` |
 
 ## Watch out for

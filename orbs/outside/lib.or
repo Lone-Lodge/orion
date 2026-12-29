@@ -3,7 +3,7 @@
 # again.
 #
 #   line_to  no_line  news_from  tell_line  hang_up  OpenLine  LineNews
-#   send_out  ask_out  answer_from  finish_sending  Sending  SentAnswer  went_well  in_page
+#   send_out  ask_out  send_form  FormField  answer_from  finish_sending  Sending  SentAnswer  went_well  in_page
 #
 #   edit line = line_to("tcp://irc.chat.twitch.tv:6667")
 #   loop it in news_from(edit line):
@@ -24,7 +24,7 @@ external define outw_hear(line: int) -> text
 external define outw_waiting(line: int) -> int
 external define outw_say(line: int, bytes: text) -> int
 external define outw_shut(line: int) -> int
-external define outw_post(url: text, heads: text, body: text) -> int
+external define outw_ask(way: text, url: text, heads: text, body: text, most: int) -> int
 external define outw_status(job: int) -> int
 external define outw_answer(job: int) -> text
 external define outw_finish(ms: int) -> int
@@ -202,6 +202,8 @@ define read_letters(edit line: OpenLine, edit news: list of LineNews):
 
 # --- Requests ---
 
+longest_answer = 4194304
+
 # `job` is -1 when it could not even begin.
 public type Sending: job: number, is_done: truth
 
@@ -210,15 +212,29 @@ public type Sending: job: number, is_done: truth
 public type SentAnswer: status: number, words: text
 
 # Sends `body` with a POST. `kind` is its Content-Type, and `heads` more lines like it, as
-# "Authorization: Bearer ..".
+# "Authorization: Bearer ..". `way` may also be "PUT" or "DELETE".
 # no example: reaches out - proven by tools/outside_test.sh
-public define send_out(url: text, body: text, kind: text = "application/json", heads: list of text = []) -> Sending uses net, files:
-    Sending{job: outw_post(url, join(["Content-Type: {kind}"] + heads, "\n"), body), is_done: false}
+public define send_out(url: text, body: text, kind: text = "application/json", heads: list of text = [], way: text = "POST") -> Sending uses net, files:
+    Sending{job: outw_ask(way, url, join(["Content-Type: {kind}"] + heads, "\n"), body, longest_answer), is_done: false}
 
-# Fetches with a GET.
+# Fetches with a GET. An answer of more than `most` bytes is none: say more for a file. What is large may take half an hour.
 # no example: reaches out - proven by tools/outside_test.sh
-public define ask_out(url: text, heads: list of text = []) -> Sending uses net, files:
-    Sending{job: outw_post(url, join(heads, "\n"), ""), is_done: false}
+public define ask_out(url: text, heads: list of text = [], most: number = longest_answer) -> Sending uses net, files:
+    Sending{job: outw_ask("GET", url, join(heads, "\n"), "", most), is_done: false}
+
+# One field of a form with files in it. `file` is what the file is called, and "" for a field of words.
+public type FormField: name: text, value: text, file: text = "", kind: text = "application/octet-stream"
+
+# Sends a form with files in it, as `multipart/form-data`. The names may not hold quotes or new lines.
+# no example: reaches out - proven by tools/modio_test.sh
+public define send_form(url: text, fields: list of FormField, heads: list of text = []) -> Sending uses net, files, random:
+    # Nobody can have written it in what is sent.
+    edge = "orion{secure_token(12)}"
+    edit parts: list of text = []
+    loop f in fields:
+        about = if f.file is "" then "" else "; filename=\"{f.file}\"\r\nContent-Type: {f.kind}"
+        parts = parts + ["--{edge}\r\nContent-Disposition: form-data; name=\"{f.name}\"{about}\r\n\r\n", f.value, "\r\n"]
+    send_out(url, join(parts + ["--{edge}--\r\n"], ""), "multipart/form-data; boundary={edge}", heads)
 
 # The answer, once, when it has come. Ask until it does, once a picture.
 # no example: reaches out - proven by tools/outside_test.sh
