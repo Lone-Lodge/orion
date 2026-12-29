@@ -1,10 +1,10 @@
 # gpu - drawing and counting on the graphics card, with shaders written in Orion.
 #
-#   show  show_meanwhile  card_start  card_name  in_page  card_stop  Speed  PassTime  LookTime  speed  place_of_shader
+#   show  show_meanwhile  card_start  card_name  in_page  card_stop  Speed  PassTime  LookTime  speed  card_took  place_of_shader
 #   look  look_without  is_made  is_work_made  draw  Amount  draw_counted  background  draw_on  draw_over  draw_on_part  draw_on_screen
 #   ScreenRoom  whole_screen  keep_to  lend_screen  screen_in
 #   work  compute  Turns  turns_for  compute_counted  part_of_list
-#   Given  data  one  keep_data  keep_room  picture  light_picture  smooth_edges  copy_part  replace_data  write_data
+#   Given  data  one  keep_data  keep_room  picture  light_picture  depth_picture  smooth_edges  copy_part  replace_data  write_data
 #   new_layers  takes_pixels  row_bytes  level_count  fill_layer
 #   read_data  read_pixels  times_written  forget  kept_now
 #   Noted  note_from  all_noted  is_shader  lay
@@ -27,6 +27,7 @@ external define gpu_says() -> text
 external define gpu_name() -> text
 external define gpu_language() -> int
 external define gpu_told(closely: int) -> text
+external define gpu_took() -> int
 external define gpu_begin(width: int, height: int)
 external define gpu_show()
 external define gpu_lend(items: list) -> int
@@ -38,6 +39,7 @@ external define gpu_buffer_part(id: int, at: int, items: list)
 external define gpu_buffer_get(id: int, items: list)
 external define gpu_picture(width: int, height: int, pixels: list of u32) -> int
 external define gpu_light_picture(width: int, height: int) -> int
+external define gpu_depth_picture(width: int, height: int) -> int
 external define gpu_smooth(id: int)
 external define gpu_takes(format: int) -> int
 external define gpu_peak() -> int
@@ -219,6 +221,12 @@ public type LookTime: name: text, place: text, took: number, times: number, tria
 public define speed(closely: truth, each_look = false) -> Speed:
     speed_of(gpu_told(if each_look then 2 else if closely then 1 else 0), slot_get("gpu:places", no_places()))
 
+# How many milliseconds the card worked on the last picture it measured, one in eight while somebody asks, or 0 where
+# nobody knows, as on a Mac. For choosing how much to draw: a picture may also be late because the program was, or because
+# the window was not seen, and that says nothing of the card.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define card_took() -> f32: gpu_took() / 1000
+
 # Where the shaders are written, by what they are called.
 define no_places() -> table of text: {}
 
@@ -270,7 +278,7 @@ public define card_stop():
 
 define shapes_of(inputs: list of ShaderInput) -> text:
     edit out = ""
-    loop i in inputs: out = "{out}{if i.shape is "picture" then "p" else if i.shape is "layers" then "l" else "b"}"
+    loop i in inputs: out = "{out}{if i.deep then "d" else if i.shape is "picture" then "p" else if i.shape is "layers" then "l" else "b"}"
     out
 
 define fitted(shaders: list of Shader) -> list of ShaderInput:
@@ -305,8 +313,8 @@ nothing_known = Known{looks: {}, works: {}, barer: {}}
 # says which one it is for. A wrong word there still draws, but the page stands still while it is made.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define look(corners: text, pixels: text, deep = false, light = false, plain = false, holes = false, onto = Onto.either) -> Look:
-    how = (if deep then 1 else 0) + (if light then 2 else 0) + (if plain then 4 else 0) + (if onto is Onto.bright then 8 else 0) + (if onto is Onto.usual then 16 else 0)
-    key = "{how}{if holes then "h" else ""} {corners} {pixels}"
+    how = (if deep then 1 else 0) + (if light then 2 else 0) + (if plain then 4 else 0) + (if onto is Onto.bright then 8 else 0) + (if onto is Onto.usual then 16 else 0) + (if holes then 32 else 0)
+    key = "{how} {corners} {pixels}"
     edit known: Known = slot_get("gpu:known", nothing_known)
     if has(known.looks, key): return known.looks[key]
     c = read_shader(corners)
@@ -315,7 +323,7 @@ public define look(corners: text, pixels: text, deep = false, light = false, pla
         _ = stop_with("`look` takes a shader for corners and one for pixels, `look(shader_of(place), shader_of(paint))`; `{c.name}` is one for {spoken_stage(c.stage)} and `{p.name}` one for {spoken_stage(p.stage)}")
     place_noted(p)
     inputs = fitted([c, p])
-    like = Look{id: 0, name: c.name, inputs: inputs, beside: [], asks: [], left: [], shaders: [corners, pixels], how: how + (if holes then 32 else 0)}
+    like = Look{id: 0, name: c.name, inputs: inputs, beside: [], asks: [], left: [], shaders: [corners, pixels], how: how}
     written = look_written(key, c, p, inputs, holes, how, like)
     made = Look{..like, id: if is_aside() then shaders_noted("look", written) else written_made(written)}
     known.looks[key] = made
@@ -344,7 +352,7 @@ define barer_made(l: Look, less: text) -> number:
     key = "{l.how} {l.shaders[0]} {less}"
     edit known: Known = slot_get("gpu:known", nothing_known)
     if not has(known.barer, key):
-        written = look_written(key, read_shader(l.shaders[0]), read_shader(less), l.inputs, l.how >= 32, l.how % 32 + 64, l)
+        written = look_written(key, read_shader(l.shaders[0]), read_shader(less), l.inputs, l.how >= 32, l.how + 64, l)
         known.barer[key] = if is_aside() then shaders_noted("barer", written) else written_made(written)
         slot_set("gpu:known", known)
     known.barer[key]
@@ -509,6 +517,17 @@ public define light_picture(width: number, height: number) -> Given:
     # A size with fractions, as of a window, does not make every `count` in the program one.
     Given{id: id, shape: "picture", bytes: 8, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
 
+# An empty picture that keeps only how deep what is drawn on it lies, from 0 at the eye to 1 where there is nothing, as the
+# card itself counts it. Only looks that are `deep` are drawn on it, and nothing is coloured: that takes half the time or less.
+# A shader reads it with `lets_past`, or with `pixel_at`, where the first of the four numbers is how deep it is.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define depth_picture(width: number, height: number) -> Given:
+    require width > 0 and height > 0
+    not_aside("makes a picture to draw on")
+    id = gpu_depth_picture(width, height)
+    if id is 0: _ = stop_with(gpu_says())
+    Given{id: id, shape: "depth picture", bytes: 4, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
+
 # The same picture with smooth edges: what is drawn on it from here on is looked at in four places of
 # every pixel, and put together as a pass ends. It is to be asked for before anything is drawn on
 # it, and what gets there without being drawn, as by `copy_part`, is not smooth. It is nearly free
@@ -516,6 +535,7 @@ public define light_picture(width: number, height: number) -> Given:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define smooth_edges(g: Given) -> Given:
     refuse_gone(g, "picture")
+    if g.shape is "depth picture": _ = stop_with("a `depth_picture` has no colours to smooth")
     gpu_smooth(g.id)
     g
 
@@ -612,6 +632,7 @@ define in_32_bits(pixels: list of u32) -> list of u32:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define read_pixels(g: Given) -> list of u32:
     refuse_gone(g, "picture")
+    if g.shape is "depth picture": _ = stop_with("a `depth_picture` has no colours to fetch; draw it on a `picture` with a look that reads it")
     if g.bytes is 8: _ = stop_with("a `light_picture` has no pixels to fetch; draw it on a `picture` and fetch those")
     gpu_pixels(g.id)
 
@@ -640,10 +661,13 @@ public define times_written(g: Given) -> number:
     if g.id > 0 then gpu_changes(g.id, 0) else -1
 
 define refuse_gone(g: Given, shape: text):
-    if g.shape is not shape: _ = stop_with("this takes {spoken_shape(shape)} on the card, and it got {spoken_shape(g.shape)}")
+    if not does_as(g, shape): _ = stop_with("this takes {spoken_shape(shape)} on the card, and it got {spoken_shape(g.shape)}")
     if g.id < 0: _ = stop_with("`data` lends a list for one picture only; keep it with `keep_data` to change or read it")
     not_aside("changes or uses what lies on the card")
     if gpu_there(g.id) is 0: _ = stop_with("this {shape} was given back with `forget`")
+
+# A `depth_picture` is a picture too.
+define does_as(g: Given, shape: text) -> truth: g.shape is shape or shape is "picture" and g.shape is "depth picture"
 
 define not_aside(does: text):
     if is_aside(): _ = stop_with("work that is done aside only makes lists, pictures and shaders; this {does}, which the program does when `soon` has given it")
@@ -751,8 +775,8 @@ define hand_over(name: text, inputs: list of ShaderInput, given: list of Given):
     now = picture_now()
     loop i, input in inputs:
         g = given[i]
-        shape = if input.shape is "one" then "list" else input.shape
-        if shape is not g.shape:
+        shape = if input.shape is "one" then "list" else if input.deep then "depth picture" else input.shape
+        if not does_as(g, shape):
             _ = stop_with("`{name}` reads `{input.name}` as {spoken_shape(shape)}, and it was given {spoken_shape(g.shape)}")
         if shape is "list" and g.count > 0 and g.bytes is not input.bytes:
             _ = stop_with("`{name}` reads `{input.name}` {input.bytes} bytes at a time, and it was given items of {g.bytes}: is it another type, or in another order than {asked(inputs)}?")
@@ -827,6 +851,7 @@ public define draw_on_part(x: number, y: number, width: number, height: number):
 public define copy_part(from: Given, from_x: number, from_y: number, width: number, height: number, to: Given, x: number, y: number):
     refuse_gone(from, "picture")
     refuse_gone(to, "picture")
+    if from.shape is not to.shape: _ = stop_with("a part of {spoken_shape(from.shape)} cannot go on {spoken_shape(to.shape)}")
     require from_x >= 0 and from_y >= 0 and x >= 0 and y >= 0 and width > 0 and height > 0
     require from_x + width <= from.width and from_y + height <= from.height and x + width <= to.width and y + height <= to.height
     gpu_picture_part(to.id, x, y, from.id, from_x, from_y, width, height)

@@ -47,7 +47,8 @@ thousandth. `require` is not checked, and to read outside a list stops nothing: 
 some other item or zeros.
 
 Pictures: `colour_at(p, x, y)` with 0 to 1 over the picture, smoothed, and `pixel_at(p, x, y)`
-for one pixel.
+for one pixel. `lets_past(p, x, y, deep)` asks a `depth_picture` how much of the four pixels around a
+place is no nearer than `deep`, 1 in the light and 0 in the shadow: a card has a part made for it.
 
 `Layers` are pictures of one size in one input, each with smaller versions of itself: what
 covers a surface over and over. `spread_at(p, layer, on, across, down)` goes on for ever, and
