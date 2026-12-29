@@ -1458,7 +1458,7 @@ typedef struct VkPhysicalDeviceSubgroupSizeControlFeatures {
 VK_DEFINE_NON_DISPATCHABLE_HANDLE(VkSurfaceKHR)
 #define VK_KHR_SURFACE_EXTENSION_NAME     "VK_KHR_surface"
 typedef enum VkPresentModeKHR {
-    VK_PRESENT_MODE_FIFO_KHR = 2,
+    VK_PRESENT_MODE_IMMEDIATE_KHR = 0, VK_PRESENT_MODE_MAILBOX_KHR = 1, VK_PRESENT_MODE_FIFO_KHR = 2,
     VK_PRESENT_MODE_MAX_ENUM_KHR = 0x7FFFFFFF
 } VkPresentModeKHR;
 typedef enum VkColorSpaceKHR {

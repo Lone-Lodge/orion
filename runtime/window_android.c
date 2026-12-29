@@ -55,6 +55,14 @@ i64 wnd_copy(const char *text) { (void)text; return 0; }
 i64 wnd_keep_mouse(i64 on) { (void)on; return 0; }
 i64 wnd_mouse_is_kept(void) { return 0; }
 /* It always has the whole screen. */
+/* The system decides how large a window is and where it stands. */
+i64 wnd_screens(void) { return 0; }
+i64 wnd_screen_width(i64 i) { (void)i; return 0; }
+i64 wnd_screen_height(i64 i) { (void)i; return 0; }
+i64 wnd_screen(void) { return 0; }
+i64 wnd_to_screen(i64 i) { (void)i; return 0; }
+i64 wnd_size(i64 wide, i64 high) { (void)wide, (void)high; return 0; }
+
 i64 wnd_fill(i64 on) { (void)on; return 0; }
 static void window_where(window_place *p) { (void)p; }
 static void window_appear(const window_place *p) { (void)p; }

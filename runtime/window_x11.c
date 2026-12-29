@@ -46,6 +46,10 @@ typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step
     X(int, XSetWMProtocols, (Display *, XID, XID *, int)) \
     X(int, XMapWindow, (Display *, XID)) \
     X(void, XSetWMNormalHints, (Display *, XID, XSizeHints *)) \
+    X(int, XResizeWindow, (Display *, XID, unsigned, unsigned)) \
+    X(int, XDefaultScreen, (Display *)) \
+    X(int, XDisplayWidth, (Display *, int)) \
+    X(int, XDisplayHeight, (Display *, int)) \
     X(int, XMoveResizeWindow, (Display *, XID, int, int, unsigned, unsigned)) \
     X(int, XTranslateCoordinates, (Display *, XID, XID, int, int, int *, int *, XID *)) \
     X(int, XGetInputFocus, (Display *, XID *, int *)) \
@@ -344,9 +348,25 @@ i64 wnd_keep_mouse(i64 on) {
     return 0;
 }
 
+/* All screens side by side are one here. */
+i64 wnd_screens(void) { return display != NULL; }
+i64 wnd_screen_width(i64 i) { return display && i == 0 ? pXDisplayWidth(display, pXDefaultScreen(display)) : 0; }
+i64 wnd_screen_height(i64 i) { return display && i == 0 ? pXDisplayHeight(display, pXDefaultScreen(display)) : 0; }
+i64 wnd_screen(void) { return 0; }
+i64 wnd_to_screen(i64 i) { (void)i; return 0; }
+
+static int fills_screen;
+i64 wnd_size(i64 wide, i64 high) {
+    if (!display || wide < 1 || high < 1 || fills_screen || (wide == width && high == height)) return 0;
+    pXResizeWindow(display, window, (unsigned)wide, (unsigned)high);
+    pXFlush(display);
+    return 0;
+}
+
 /* The desktop does it when it is asked. */
 i64 wnd_fill(i64 on) {
     if (!display) return 0;
+    fills_screen = on != 0;
     tell_desktop("_NET_WM_STATE", on != 0, (long)named("_NET_WM_STATE_FULLSCREEN"), 0, 1, 0);
     return 0;
 }
