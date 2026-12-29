@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A night is blue and a dusk violet** - `painted_light` and `painted_mood` in `skydial` light the shade so that one sees in it. Grass does not
+  stand in rows (`turf`), a wood has lindens, `linden` in `flora`, some of them apricot (`woodland`), and in kit `town` tiles lie as a hand
+  laid them and `"keep"` is a round house in plaster, with a door, windows and a pointed roof, that a wall may begin at.
 - **The editor looks straight from above, from the front and from the side** - at what is chosen or at what one saw, nearly without
   perspective and past what stands in front, and places to look from are kept between runs. An AI asks for `eye above`.
 - **The scene tree is worked in directly** - the right button on a thing brings up a menu: look at it, rename, duplicate, copy, hide, lock, group,
