@@ -4,7 +4,7 @@
 #   the country  Vista  new_vista  see  scenery  waters  changed_in  is_settled  is_ground_new
 #   to stand on  height_in  water_in
 #   things of a game  Stock  new_stock  put_things  take_things  seen_far  far_look
-#   a look of its own  Style  plain_style  shedding  sheds  leaving_out  country_skin  is_country_water  country_water  country_lake
+#   a look of its own  Style  plain_style  shedding  sheds  leaving_out  country_skin  is_country_water  country_water  country_lake  highest_water
 #   roads in the ground  Cobble  cobble_at
 #
 #   edit v = new_vista(12000)
@@ -30,7 +30,7 @@ use terrain
 public type VistaSpot: high: f32, later: f32, lean_x: f32, lean_z: f32, water: f32, paint: u32, wooded: u32
 
 # A square of ground. `spots` are only there until they are on the card.
-public type Field: high: list of f32, water: list of f32, low: f32, top: f32, wet: truth, spots: list of VistaSpot
+public type Field: high: list of f32, water: list of f32, low: f32, top: f32, wet: truth, rim: f32, spots: list of VistaSpot
 
 # What grows in a square, and where that is in the stocks: herbs and trees as they are close
 # by in `near`, which trees farther away are not in, and tufts and far trees in `far`.
@@ -55,7 +55,7 @@ type Groves: far: f32, squares: Roam<Wood>, begun: Begun<list of Plant>, sent: S
 # `simple` the same as they are over 130 metres away, trunk and all, and `groves` are one for leaves and one for firs.
 public type Style: ground: text, water: text, leaves: text, trees: list of Mesh, simple: list of Mesh, groves: list of Mesh
 
-type Looks: near: maybe Look, ground: Look, water: Look, far: Look, tree: Look, grove: Look, shift: Work, glide: Work
+type Looks: near: maybe Look, ground: Look, water: Look, mirrors: Look, far: Look, tree: Look, grove: Look, shift: Work, glide: Work
 
 public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, turn: number, left: number, bare: f32
 
@@ -127,6 +127,7 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
             near: if style is none then none else some(own_form(shader_of(stand_far), own.leaves)),
             ground: own_form(shader_of(stand_ground), own.ground),
             water: own_form(shader_of(stand_water), own.water, clear: true),
+            mirrors: look(shader_of(stand_water), shader_of(paint_mirrors), plain: true, onto: Onto.bright),
             far: own_form(shader_of(stand_far), shader_of(paint_far)),
             tree: own_form(shader_of(stand_tree), own.leaves),
             grove: own_form(shader_of(stand_grove), own.leaves), shift: work(shader_of(shift_over)), glide: work(shader_of(glide_over))},
@@ -424,6 +425,7 @@ define field_of(rows: list of Rows, last: truth) -> Field:
     edit low = high[0]
     edit top = low
     edit wet = false
+    edit rim: f32 = no_water
     edit water: list of f32 = []
     edit spots: list of VistaSpot = []
     loop r in rows:
@@ -433,9 +435,10 @@ define field_of(rows: list of Rows, last: truth) -> Field:
             water = append(water, surface)
             low = min(low, h)
             top = max(top, max(h, surface))
+            rim = max(rim, surface)
             up = r.strip.facings[m]
             spots = append(spots, VistaSpot{high: h, later: if last then h else coarser_high(high, length(spots)), lean_x: up.x, lean_z: up.z, water: surface, paint: r.paints[m] | road_code(r.strip.paved[m]) << 24, wooded: r.wooded[m]})
-    Field{high: high, water: water, low: low, top: top, wet: wet, spots: spots}
+    Field{high: high, water: water, low: low, top: top, wet: wet, rim: rim, spots: spots}
 
 # `trees` are there for every other place.
 define under_trees(paint: Vec3, trees: list of Vec4, i: number, k: number) -> Vec3:
@@ -809,6 +812,13 @@ public define water_in(v: Vista, at: Vec3) -> maybe f32:
             return if surface > high_between(it.high, p, finest << size) then some(surface) else none
     none
 
+# How high the highest water stands that is shown now, far below everything where there is none.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define highest_water(v: Vista) -> f32:
+    edit out: f32 = no_water
+    loop slot in v.ground.shown: out = max(out, v.ground.things[slot].rim)
+    out
+
 # On the triangle that `p` lies in, of a square with 32 by 32 cells.
 define high_between(high: list of f32, p: Vec3, wide: number) -> f32:
     x = clamp(p.x / wide, 0, 1) * cells
@@ -855,23 +865,42 @@ define squares_of(v: Vista, wet: truth) -> list of ShownSquare:
 # A square of ground as the card takes it, and the ball it lies in.
 type ShownSquare: ball: Vec4, it: Copy
 
+# What the ground is told in a picture, and the same on the card when it was so in the picture before too: what lies there
+# is known not to have moved, and its shadow is not drawn anew while the eye rests.
+type GroundTold: seat: VistaSeat, sea: SeaNow, swells: list of Swell, sides: list of list of Copy
+type GroundLaid: seat: Given, sea: Given, swells: Given, sides: list of Given
+type GroundHeld: told: maybe GroundTold, laid: maybe GroundLaid
+
+define laid_for(told: GroundTold) -> GroundLaid:
+    was: GroundHeld = slot_get("vista:ground", GroundHeld{told: none, laid: none})
+    if was.told is not some(told):
+        slot_set("vista:ground", GroundHeld{told: some(told), laid: none})
+        return GroundLaid{seat: one(told.seat), sea: one(told.sea), swells: data(told.swells), sides: loop its in told.sides: collect data(its)}
+    choose was.laid:
+        some(l) then l
+        none then:
+            l = GroundLaid{seat: keep_data([told.seat]), sea: keep_data([told.sea]), swells: keep_data(told.swells), sides: loop its in told.sides: collect keep_data(its)}
+            slot_set("vista:ground", GroundHeld{told: some(told), laid: some(l)})
+            l
+
 # The ground and all that grows on it, for the beginning of the list to `draw_scene`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define scenery(v: Vista) -> list of Copies:
-    seat = one(seat_of(v))
-    more: table of Given = {"spots": v.spots, "seat": seat, "swells": data(v.sea.swells), "sea": one(v.sea.now)}
     squares = squares_of(v, false)
     marked = are_marked(loop s in squares: collect s.ball)
     # Where moss or mud lies the ground costs more for each pixel, so it is a list by itself.
     # None of it moves by itself, and squares and trees come and go all the time.
-    edit all: list of Copies = loop side in [true, false]:
-        edit its: list of Copy = []
-        edit balls: list of Vec4 = []
-        loop i, s in squares:
-            if marked[i] is side:
-                its = append(its, s.it)
-                balls = append(balls, s.ball)
-        collect Copies{..copies(v.net, data(its), earth), who: if side then "marked ground" else "ground", stays: true, look: some(v.looks.ground), more: more, balls: balls}
+    edit sides: list of list of Copy = [[], []]
+    edit balls: list of list of Vec4 = [[], []]
+    loop i, s in squares:
+        side = if marked[i] then 0 else 1
+        sides[side] = append(sides[side], s.it)
+        balls[side] = append(balls[side], s.ball)
+    laid = laid_for(GroundTold{seat: seat_of(v), sea: v.sea.now, swells: v.sea.swells, sides: sides})
+    seat = laid.seat
+    more: table of Given = {"spots": v.spots, "seat": seat, "swells": laid.swells, "sea": laid.sea}
+    edit all: list of Copies = loop side in 0 until 2:
+        collect Copies{..copies(v.net, laid.sides[side], earth), who: if side is 0 then "marked ground" else "ground", stays: true, look: some(v.looks.ground), more: more, balls: balls[side]}
     g = v.growth
     close = Copies{..copies(g.close.model, in_stock(g.near), leaves), until: fine_until, stays: true}
     all = append(all, if v.looks.near is none then close else Copies{..close, look: v.looks.near, more: {"seat": seat}})
@@ -887,7 +916,7 @@ fine_until = 130
 public define waters(v: Vista) -> list of Copies:
     items = squares_of(v, true)
     if length(items) is 0: return []
-    [steadied(Copies{..copies(v.net, data(loop s in items: collect s.it), earth), balls: loop s in items: collect s.ball, look: some(v.looks.water), more: {"spots": v.spots, "seat": one(seat_of(v)), "swells": data(v.sea.swells), "sea": one(v.sea.now)}, shade: false, until: wood_far})]
+    [steadied(Copies{..copies(v.net, data(loop s in items: collect s.it), earth), balls: loop s in items: collect s.ball, look: some(v.looks.water), mirrors: some(v.looks.mirrors), more: {"spots": v.spots, "seat": one(seat_of(v)), "swells": data(v.sea.swells), "sea": one(v.sea.now)}, shade: false, until: wood_far})]
 
 # The same copies, seen as far away as the ground is and behind the right hills. `render`
 # itself draws nothing beyond 900 metres. Give a `far_look` if they are not to be painted as
@@ -1129,7 +1158,7 @@ define stand_water(corner: number, item: number, faces: list of Face, items: lis
 
 # Water that one sees down through, for a `Style` of your own that lays something on it: `s.on.x` is how deep it is.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, behind: Picture, mist_picture: Picture) -> Vec4:
+public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture, mist_picture: Picture) -> Vec4:
     p = s.place
     deep = s.on.x
     if deep < -0.6: return vec4(0, 0, 0, 0)
@@ -1138,19 +1167,16 @@ public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade:
     # each stands here once: a card has no calls, so what is asked for twice makes the whole look larger and slower.
     part = softly(300, 500, away)
     edit seen = vec3(0, 0, 0)
-    if part < 1: seen = near_water(s, away, air, near_shade, far_shade, depths, before, before_air, blocks, behind)
+    if part < 1: seen = near_water(s, away, air, near_shade, far_shade, depths, mirrors, blocks, behind)
     if part > 0: seen = mix(seen, far_water(p, max(deep, 0), air, blocks), part)
     in_mist(finished(seen, p, air), p, air, mist_picture)
 
-define near_water(s: Surface, away: f32, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, behind: Picture) -> Vec3:
+define near_water(s: Surface, away: f32, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture) -> Vec3:
     p = s.place
     deep = s.on.x
     t = air.time * 0.35
-    calm = 1 / (1 + away * 0.012)
-    large = noise_slope(vec3(s.own.x * 0.8 - t * 0.6, s.own.z * 0.8, t))
-    small = noise_slope(vec3(s.own.x * 2.5, s.own.z * 2.5 - t, t * 2.2))
-    slope = vec3((large.x + small.x * 0.5) * calm, 0, (large.y + small.y * 0.5) * calm)
-    facing = norm(vec3(slope.x * -0.1, 1, slope.z * -0.1))
+    slope = lake_slope(s, away, t)
+    facing = lake_facing(slope)
     way = scale(sub(p, air.eye), 1 / max(away, 0.001))
     mirror = 0.03 + 0.97 * pow(1 - max(0 - dot(way, facing), 0), 5)
     sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
@@ -1162,11 +1188,31 @@ define near_water(s: Surface, away: f32, air: Air, near_shade: Picture, far_shad
     own = times(water_colour(deep), light)
     body = add(times(vec3(under.x, under.y, under.z), left), times(own, sub(vec3(1, 1, 1), left)))
     back = sub(way, scale(facing, 2 * dot(way, facing)))
-    seen = mirrored(p, norm(vec3(back.x, abs(back.y), back.z)), air, depths, before, before_air, blocks)
+    seen = with_sky(from_mirrors(p, air, mirrors), norm(vec3(back.x, abs(back.y), back.z)), air, blocks)
     glitter = scale(air.sunlight, 9 * sun * pow(max(dot(back, air.sun), 0), 420))
     edge = deep + (noise(vec3(s.own.x * 1.6, s.own.z * 1.6, t)) - 0.5) * 0.2
     foam = clamp(1 - softly(0.02, 0.14, edge), 0, 1)
     mix(add(mix(body, seen, mirror), glitter), scale(light, 0.8), foam * 0.7)
+
+# How the small waves of a lake lean, `t` seconds in their own time.
+define lake_slope(s: Surface, away: f32, t: f32) -> Vec3:
+    calm = 1 / (1 + away * 0.012)
+    large = noise_slope(vec3(s.own.x * 0.8 - t * 0.6, s.own.z * 0.8, t))
+    small = noise_slope(vec3(s.own.x * 2.5, s.own.z * 2.5 - t, t * 2.2))
+    vec3((large.x + small.x * 0.5) * calm, 0, (large.y + small.y * 0.5) * calm)
+
+define lake_facing(slope: Vec3) -> Vec3: norm(vec3(slope.x * -0.1, 1, slope.z * -0.1))
+
+# The things that the water near by mirrors, for `near_water` to read. Nothing where no water is seen.
+define paint_mirrors(s: Surface, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
+    p = s.place
+    away = distance(p, air.eye)
+    if s.on.x < -0.6 or away > 505 or is_behind_things(p, air, depths): return vec4(0, 0, 0, 0)
+    way = scale(sub(p, air.eye), 1 / max(away, 0.001))
+    facing = lake_facing(lake_slope(s, away, air.time * 0.35))
+    back = sub(way, scale(facing, 2 * dot(way, facing)))
+    c = things_mirrored(p, norm(vec3(back.x, abs(back.y), back.z)), air, depths, before, before_air, blocks)
+    vec4(c.x, c.y, c.z, c.w + 1)
 
 define stood(corner: number, corners: list of Corner, faces: list of Face, it: Copy, seat: VistaSeat, air: Air) -> Surface:
     c = corners[corner_in(faces[first_face(it) + corner // 3], corner % 3)]
