@@ -10,14 +10,19 @@ loop did in ask(edit g.ui, s, screen([pinned(top_right, meter(g.is_open, open_me
         open_meter then: g.is_open = not g.is_open
 ```
 
-Closed it says how many pictures there are a second. A press opens it: the card, how long the
+Closed it is only `60 fps`, small, right on the picture with nothing behind it. A press opens it: the card, how long the
 program works on each picture and on the worst of the last second, how much of it goes to telling
 the card what to do, how much is drawn, how large, and which parts of the picture the card works the longest with.
 
 It says the same as the meter of a page (`<canvas data-meter>`), which is made in
 `runtime/orion_screen.js`, so that a program and its page can be compared. What stands in `data-built` on the
-canvas is shown beside it, so that a picture of the page tells which build it was. In a page this one
+canvas is shown in it when it is open, so that one can tell which build it was. In a page this one
 is an empty place. On a Mac the numbers are not known yet.
+
+Whoever plays chooses whether to see it: a game on [`engine`](../engine/README.md) has it in its menu under Settings,
+**Show the speed**, also in a page, and keeps what was chosen. A page begins with it when it has `data-meter`, and
+`data-meter="hidden"` begins without. In a program of your own `show_page_meter(false)` hides the one of the page, and
+`orionMeter.see(false)` does it from the page itself. The numbers below are sent just the same.
 
 The card's own times are measured only while it is open, for one picture in eight. A phone's card
 sets its speed after what it has to do, so when there is little of it the times look longer.
