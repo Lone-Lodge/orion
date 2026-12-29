@@ -47,6 +47,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
 - **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
   head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
+- **Crouching and sliding under something low is calm** - where a slide ended, the figure was crouched twice and its head jumped 80 cm in one
+  picture, and its head went into the front of a low roof. It now slides in, stays crouched while there is no room, ducks where the roof slopes
+  down, and is stopped where not even a crouched body fits. A way through a `terrace` is round for who walks as it is for the eye.
 - **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
   the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
 - **A figure's moves are mended in the picture** - press a figure in the editor of a game with `adventure` and take Pose. Time stands still, also at what was seen before the
