@@ -164,6 +164,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
 | `ways_to_begin()` | what is under "New" in the menu: `[WayToBegin{name: "Winter", sends: [send(Season{at: 2})]}]` |
 | `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/loading/README.md) |
+| `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/modmenu/README.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |

@@ -25,6 +25,7 @@ int PAGE(event_y)(void);
 int PAGE(event_text)(char *out, int room);
 int PAGE(event_text_bytes)(void);
 void PAGE(window_copy)(const char *text, int n);
+int PAGE(window_visit)(const char *address, int n);
 void PAGE(window_field)(int x, int y, int width, int height);
 void PAGE(window_writes)(int yes);
 int PAGE(pads_fresh)(void);
@@ -124,6 +125,8 @@ const char *wnd_event_text(void) {
     return text;
 }
 i64 wnd_copy(const char *text) { page_window_copy(text, text_bytes(text)); return 1; }
+/* Another page beside this one, as `shell_open` opens one in the player's browser elsewhere: 0 when it could. */
+i64 shell_open(const char *path) { return page_window_visit(path, text_bytes(path)) ? 0 : 1; }
 i64 wnd_field(i64 x, i64 y, i64 width, i64 height) { page_window_field((int)x, (int)y, (int)width, (int)height); return 0; }
 i64 wnd_writes(i64 yes) { page_window_writes((int)yes); return 0; }
 

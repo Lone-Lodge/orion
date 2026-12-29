@@ -1,0 +1,255 @@
+# modmenu - the page "Mods" in a game's menu, the same for every game and every place that mods come from.
+#
+#   mod_page                              the page, for `menu_places` in the game
+#   mods_now  keep_mods  mods_turn        the mods as the player has them, and whether to read the files again
+#
+#   define menu_places() -> list of MenuPlace: [mod_page("Coins", rules, [modio(4711, key)])]
+#
+# The mods are no part of the game that is saved: they are the player's, and hold in every game that is begun. See README.md.
+use engine (MenuPlace, PlaceWish)
+use mods
+use ui (Did, Part, Tint, Ui, new_ui, press, read_out, button, column, divider, field, gap, grow, on_enter, quiet, row, sized, small, space, spinner, tabs, tick_box, toned, words)
+
+# `tab` is 0 for the player's own and then one for each place. `finds` is what is looked for in each, `told` how it went to share,
+# and `turn` goes up each time the game should read its files again.
+type ModDesk: mods: Mods, places: list of ModSource, tab: number, finds: table of text, asked: table of truth, wrote: text, told: list of text, turn: number
+
+desk_place = "modmenu:desk"
+
+define desk_now() -> ModDesk: slot_get(desk_place, ModDesk{mods: mods_of(""), places: [], tab: 0, finds: {}, asked: {}, wrote: "", told: [], turn: 0})
+
+define keep_desk(d: ModDesk): slot_set(desk_place, d)
+
+# `game` is what its mods are kept by, and `rules` what they may change. `places` are where others share theirs.
+public define mod_page(game: text, rules: ModRules, places: list of ModSource = []) -> MenuPlace uses files:
+    # no example: looks on the disk - proven by test_the_page_from_the_first_press
+    edit mods = mods_of(game)
+    loop p in places: take_folders(edit mods, p.name, p.folders())
+    rule_mods(edit mods, rules)
+    keep_desk(ModDesk{..desk_now(), mods: mods, places: places, tab: 0, turn: 1})
+    MenuPlace{name: "Mods", view: (ui: Ui, wide: f32, tall: f32, tongue: text) -> Part<PlaceWish>: desk_view(desk_now(), wide, tall, tongue), did: hear_page, each_picture: turn_page}
+
+# The mods as they are now, to read the game's files through: `mod_text(edit mods, ..)`. Hand them back with `keep_mods`, so that what
+# was wrong in a file is told on the page.
+public define mods_now() -> Mods:
+    example mod_order(mods_now()) is []
+    desk_now().mods
+
+# no example: changes what is kept - proven by test_the_page_from_the_first_press
+public define keep_mods(mods: Mods): keep_desk(ModDesk{..desk_now(), mods: mods})
+
+# Another number than before when the files are to be read again, and 0 for a game without the page.
+public define mods_turn() -> number:
+    example mods_turn() is 0
+    desk_now().turn
+
+# --- What goes on by itself ---
+
+define turn_page():
+    edit d = desk_now()
+    edit told: list of ModNews = []
+    edit is_new = take_given(edit d.mods)
+    loop p in d.places: if hear_source(edit d.mods, p, edit told): is_new = true
+    if is_new: d.turn += 1
+    loop it in told: d.told = append(d.told, how_it_went(it))
+    # A place may have had its last question answered since it was opened.
+    asked = length(keep(map_keys(d.asked), (name: text) -> truth: d.asked[name]))
+    if d.tab > 0: ask_for_more(edit d, d.places[d.tab - 1])
+    if is_new or length(told) > 0 or length(keep(map_keys(d.asked), (name: text) -> truth: d.asked[name])) is not asked: keep_desk(d)
+
+define how_it_went(it: ModNews) -> text:
+    choose it:
+        came then ""
+        shared(_item, says) then if says is "" then "It is shared" else says
+        not_shared(_item, why) then "It was not shared: {why}"
+
+# --- What one does on it ---
+
+define hear_page(did: Did<PlaceWish>):
+    edit d = desk_now()
+    what = did.what.what
+    i = did.what.item
+    if what is "tab":
+        d.tab = did.pick
+        d.wrote = ""
+        if d.tab > 0: ask_for_more(edit d, d.places[d.tab - 1])
+    else if d.tab is 0: hear_own(edit d, what, i, did.on)
+    else: hear_place(edit d, d.places[d.tab - 1], did)
+    keep_desk(d)
+
+define hear_own(edit d: ModDesk, what: text, i: number, on: truth):
+    if i < 0 or i >= length(d.mods.all): return
+    m = d.mods.all[i]
+    if what is "switch": switch_mod(edit d.mods, m.name, on)
+    else if what is "up": move_mod(edit d.mods, m.name, -1)
+    else if what is "down": move_mod(edit d.mods, m.name, 1)
+    else if what is "remove":
+        # What came from a place goes back there, and else it would come again.
+        loop p in d.places where p.name is m.from: p.want(m.item, false)
+        remove_mod(edit d.mods, m.name)
+    else: return
+    d.turn += 1
+
+define hear_place(edit d: ModDesk, p: ModSource, did: Did<PlaceWish>):
+    what = did.what.what
+    if what is "find":
+        d.finds[p.name] = did.written
+        p.look_for(did.written)
+    else if what is "want": p.want(did.what.item, did.on)
+    else if what is "see": _ = p.see(did.what.item)
+    else if what is "write": d.wrote = did.written
+    else if what is "leave":
+        p.leave()
+        d.asked[p.name] = false
+    else if what is "link" or what is "yes" or what is "no":
+        choose p.asks():
+            none then return
+            some(a) then:
+                if what is "link" and did.what.item < length(a.links): _ = open_mod_page(a.links[did.what.item].to)
+                if what is "yes":
+                    p.answer(d.wrote)
+                    d.wrote = ""
+                if what is "no": p.leave()
+
+# What most have is there without a word, once the place has no question left.
+define ask_for_more(edit d: ModDesk, p: ModSource):
+    if p.why() is not "" or p.asks() is not none or get_or(d.asked, p.name, false): return
+    d.asked[p.name] = true
+    p.look_for(get_or(d.finds, p.name, ""))
+
+# --- How it looks ---
+
+define desk_view(d: ModDesk, wide: f32, tall: f32, tongue: text) -> Part<PlaceWish>:
+    in_swedish = tongue is "sv"
+    names = [if in_swedish then "Dina" else "Yours"] + (loop p in d.places: collect p.name)
+    inside = if d.tab is 0 then own_rows(d, tongue) else place_rows(d, d.places[d.tab - 1], in_swedish)
+    page = Part{..column(inside, wide: wide, tall: tall - 60), says: "mods of {names[d.tab]}"}
+    if length(names) is 1 then page else column([sized(tabs(names, d.tab, PlaceWish{what: "tab"}, lined: true), 18), gap(14), page])
+
+define quietly(says: text) -> Part<PlaceWish>: toned(small(words(says)), quiet_tint)
+
+define own_rows(d: ModDesk, tongue: text) -> list of Part<PlaceWish>:
+    in_swedish = tongue is "sv"
+    how = if in_swedish then "Lägg en mapp eller .zip i mappen `mods` bredvid spelet, eller släpp en .zip på sidan om du spelar i webbläsaren." else "Put a folder or a .zip in the folder `mods` beside the game, or drop a .zip on the page if you play in a browser."
+    if length(d.mods.all) is 0: return [words(if in_swedish then "Du har inga moddar än." else "You have no mods yet."), quietly(how)]
+    edit out = [quietly(if in_swedish then "Där två ändrar samma sak gäller den som står längst ner." else "Where two change the same thing, the lower one holds.")]
+    loop i, m in d.mods.all:
+        about = join(keep([facts_by(m, in_swedish), mod_about(m, tongue)], (t: text) -> truth: t is not ""), ". ")
+        edit does = [grow(tick_box(mod_title(m, tongue), m.on, PlaceWish{what: "switch", item: i}))]
+        if i > 0: does = append(does, small(quiet(button(if in_swedish then "Upp" else "Up", PlaceWish{what: "up", item: i}))))
+        if i + 1 < length(d.mods.all): does = append(does, small(quiet(button(if in_swedish then "Ner" else "Down", PlaceWish{what: "down", item: i}))))
+        if m.folder is "" or any(d.places, (p: ModSource) -> truth: p.name is m.from): does = append(does, small(quiet(button(if in_swedish then "Ta bort" else "Remove", PlaceWish{what: "remove", item: i}))))
+        out = append(out, row(does))
+        if about is not "": out = append(out, row([gap(21), grow(quietly(about))]))
+    notes = mod_notes(d.mods)
+    if length(notes) > 0: out = out + [gap(8), divider()] + (loop n in notes: collect toned(small(words(spoken_note(n))), bad_tint))
+    out = out + (loop says in d.told where says is not "": collect small(words(says)))
+    out + [gap(8), quietly(how)]
+
+define facts_by(m: Mod, in_swedish: truth) -> text:
+    who = choose m.facts.by:
+        some(name) then "{if in_swedish then "Av" else "By"} {name}"
+        none then ""
+    from = if m.from is "" then "" else "{if in_swedish then "från" else "from"} {m.from}"
+    trim("{who} {from}")
+
+define place_rows(d: ModDesk, p: ModSource, in_swedish: truth) -> list of Part<PlaceWish>:
+    why = p.why()
+    if why is not "": return [words(why)]
+    choose p.asks():
+        some(a) then return ask_rows(a, d.wrote)
+        none then _ = 0
+    more = small(quiet(button(if in_swedish then "Öppna {p.name}" else "Open {p.name}", PlaceWish{what: "see"})))
+    leaves = if p.signs_in then [small(quiet(button(if in_swedish then "Logga ut" else "Sign out", PlaceWish{what: "leave"})))] else []
+    edit out = [row([grow(field(if in_swedish then "Sök" else "Search", get_or(d.finds, p.name, ""), PlaceWish{what: "find"})), more] + leaves)]
+    found = p.found()
+    if found.waits: return append(out, row([spinner(), space()]))
+    if found.why is not "": return append(out, toned(words(found.why), bad_tint))
+    if length(found.all) is 0: return append(out, quietly(if in_swedish then "Inget hittades." else "Nothing was found."))
+    loop m in found.all:
+        out = append(out, row([grow(tick_box(m.title, m.wanted, PlaceWish{what: "want", item: m.item})), small(quiet(button(if in_swedish then "Mer" else "More", PlaceWish{what: "see", item: m.item})))]))
+        about = join(keep([if m.by is "" then "" else "{if in_swedish then "Av" else "By"} {m.by}", m.about], (t: text) -> truth: t is not ""), ". ")
+        if about is not "": out = append(out, row([gap(21), grow(quietly(about))]))
+    out
+
+# All that a place wants said and linked stands above the yes, as `ModAsk` demands.
+define ask_rows(a: ModAsk, wrote: text) -> list of Part<PlaceWish>:
+    edit out = [words(a.says), row(loop i, l in a.links: collect small(quiet(button(l.title, PlaceWish{what: "link", item: i}))))]
+    if a.field is not "": out = append(out, on_enter(field(a.field, wrote, PlaceWish{what: "write"}, most: 200), PlaceWish{what: "yes"}))
+    if a.wrong is not "": out = append(out, toned(words(a.wrong), bad_tint))
+    if a.waits: return append(out, row([spinner(), space()]))
+    append(out, row([button(a.yes, PlaceWish{what: "yes"}, main: true)] + (if a.no is "" then [] else [quiet(button(a.no, PlaceWish{what: "no"}))]) + [space()]))
+
+# --- Tests ---
+
+# A place that keeps what it is asked for: first an address, and then it finds two.
+define stand_in() -> ModSource:
+    ModSource{
+        name: "Elsewhere",
+        terms: "",
+        why: () -> text: "",
+        news: () -> list of ModNews: [],
+        folders: () -> list of ModFolder: [],
+        share: (_s: ModShare) -> text: "",
+        part: () -> f32: 0,
+        see: (item: number) -> truth: stand_in_heard("see {item}"),
+        asks: () -> maybe ModAsk: if slot_get("modmenu test:in", false) then none else some(ModAsk{says: "Sign in to go on.", links: [ModLink{title: "Terms", to: "no address"}], field: "Address", yes: "I agree", no: "Not now"}),
+        answer: stand_in_let_in,
+        leave: stand_in_lets_out,
+        look_for: stand_in_looks,
+        found: () -> ModsFound: ModsFound{all: [ModFound{item: 7, title: "The keep", by: "Åsa"}, ModFound{item: 8, title: "The moat", wanted: true}]},
+        want: stand_in_wants,
+        shares: false,
+        signs_in: true}
+
+define stand_in_heard(what: text) -> truth:
+    slot_set("modmenu test:heard", slot_get("modmenu test:heard", "") + "{what};")
+    true
+
+define stand_in_let_in(wrote: text):
+    _ = stand_in_heard("answer {wrote}")
+    slot_set("modmenu test:in", true)
+
+define stand_in_lets_out(): slot_set("modmenu test:in", false)
+define stand_in_looks(finds: text):
+    _ = stand_in_heard("look {finds}")
+
+define stand_in_wants(item: number, wants: truth):
+    _ = stand_in_heard("want {item} {wants}")
+
+define shown_on(page: MenuPlace, ui: Ui) -> Part<PlaceWish>: page.view(ui, 900, 600, "en")
+
+define pressed_on(page: MenuPlace, ui: Ui, says: text, wrote: text) -> truth:
+    choose press(shown_on(page, ui), says, written: wrote):
+        ok(did) then:
+            page.did(did)
+            true
+        error(_why) then false
+
+define test_the_page_from_the_first_press():
+    game = "Orion modmenu test"
+    edit before = mods_of(game)
+    loop name in mod_order(before): remove_mod(edit before, name)
+    bring_mod(edit before, "snow", {"mod.config": "title = \"Snow\"\ntitles = \{\"sv\": \"Snö\"\}\nabout = \"It is cold\"\nby = \"Kim\""})
+    bring_mod(edit before, "rain", {"mod.config": "title = \"Rain\""})
+    page = mod_page(game, ModRules{version: 1, oldest: 1, opens: []}, [stand_in()])
+    ui = new_ui()
+    require mods_turn() is 1 and contains(read_out(shown_on(page, ui)), "By Kim. It is cold") and contains(read_out(page.view(ui, 900, 600, "sv")), "Snö")
+    # Turned off and turned round: the game is told to read again, and it is so the next time as well.
+    require pressed_on(page, ui, "Snow", "") and mods_turn() is 2 and mod_order(mods_now()) is ["rain"]
+    require pressed_on(page, ui, "Snow", "") and mod_order(mods_now()) is ["snow", "rain"]
+    require pressed_on(page, ui, "Down", "") and mod_order(mods_now()) is ["rain", "snow"] and mod_order(mods_of(game)) is ["rain", "snow"]
+    # The other place asks first, and nothing is looked for until it has its answer.
+    require pressed_on(page, ui, "Elsewhere", "") and contains(read_out(shown_on(page, ui)), "Sign in to go on.") and slot_get("modmenu test:heard", "") is ""
+    require pressed_on(page, ui, "Address", "a@b.se") and pressed_on(page, ui, "I agree", "")
+    page.each_picture()
+    page.each_picture()
+    require slot_get("modmenu test:heard", "") is "answer a@b.se;look ;"
+    require pressed_on(page, ui, "The keep", "") and pressed_on(page, ui, "The moat", "") and pressed_on(page, ui, "Search", "wall") and pressed_on(page, ui, "More", "")
+    require slot_get("modmenu test:heard", "") is "answer a@b.se;look ;want 7 true;want 8 false;look wall;see 7;"
+    require pressed_on(page, ui, "Sign out", "") and contains(read_out(shown_on(page, ui)), "Sign in to go on.")
+    require pressed_on(page, ui, "Yours", "") and pressed_on(page, ui, "Remove", "") and mod_order(mods_now()) is ["snow"]
+    edit after = mods_now()
+    remove_mod(edit after, "snow")
+    keep_mods(after)
+    require contains(read_out(shown_on(page, ui)), "You have no mods yet.")
