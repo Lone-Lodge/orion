@@ -8,7 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Fire, smoke and surfaces from the ring** - press a thing in the editor while the game runs, and point: the ball is gold, the fire is violet, and a
   press writes it in the scene. `effect = (name: "fire", high: 1.4, tint: (0.1, 0.35, 1))` puts any effect of `vfx` in a scene (`use effects`), its height, glow, colour and
-  each part of it changed while it burns. The surface is seen on a large ball beside the picture first. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template.
+  each part of it changed while it burns. A window beside the ring shows the surface on a ball and the effect burning by itself. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
   locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an

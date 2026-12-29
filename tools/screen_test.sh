@@ -52,6 +52,7 @@ miniature 100 miniature: drawn
 inspect 100 inspect: drawn
 editor 100 editor: drawn
 preview 100 preview: drawn
+effect_window 100 effect_window: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
 ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused"

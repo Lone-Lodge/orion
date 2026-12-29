@@ -5,10 +5,11 @@
 # `engine` has it by itself, and it says something in a game that uses `effects`. See README.md.
 
 use bridge
-use editor (Deed, DeedAt, Tool, ToolSide, Worked, WouldBe, deed, deed_done, deed_pull, deed_there, new_desk, place_let_go, tool, with_deeds, with_new_thing)
+use editor (Deed, DeedAt, Tool, ToolSide, Worked, WouldBe, deed, deed_done, deed_pull, deed_there, new_desk, place_let_go, tool, with_deeds, with_new_thing, with_preview)
 use inspect (all_chosen, place_ahead)
 use log
 use math
+use preview
 use scene
 use ui
 use window (Screen)
@@ -109,7 +110,7 @@ define tints() -> list of EffectLook:
 
 # --- The tool ---
 
-type EffectWish: put_out(number), pull_one(text), pull_part(text), keep_it
+type EffectWish: put_out(number), pull_one(text), pull_part(text), keep_it, look_round
 
 # What it shows on the desk, beside the thing and in the rings.
 # no example: needs a running game - proven by test_a_fire_is_changed_and_kept
@@ -128,6 +129,35 @@ define values_at given game, parts (w: Worked<game, parts>, path: text) -> list 
 
 define as_text(all: list of Part<EffectWish>) -> list of Part<text>: loop p in all: collect heard_as(p, (one: EffectWish) -> text: "{one}")
 
+# --- Seen by itself ---
+
+# The effect as these values say it, in the words of the scene.
+define said_whole(values: list of BridgeValue) -> text:
+    fields = loop v in values where starts_with(v.field, "effect.") and v.value is not "none": collect "{part(v.field, length("effect."), length(v.field))} = {v.value}"
+    join(fields, "\n")
+
+# With what one points at in the ring laid over it.
+define values_seen(values: list of BridgeValue, would: maybe WouldBe) -> list of BridgeValue:
+    choose would:
+        some(would_change(_path, new)) then keep(values, (o: BridgeValue) -> truth: not any(new, (v: BridgeValue) -> truth: v.field is o.field or starts_with(o.field, v.field + "."))) + new
+        _ then values
+
+# The orb `effects` has said how one is played by itself, if the game has it.
+define played(said: text) -> maybe Showing:
+    if said is "" or not slot_has("effects:alone"): return none
+    alone: function(text) -> Showing = slot_get("effects:alone")
+    some(alone(said))
+
+define played_or_none(said: text) -> Showing:
+    choose played(said):
+        some(shows) then shows
+        none then showing((_r: PreviewRoom) -> maybe Given: none)
+
+# With a window beside the ring where it burns as this would make it. `_w` is there to say which game it is for.
+define with_window given game, parts (_w: Worked<game, parts>, d: Deed<game, parts>) -> Deed<game, parts>:
+    would: function(Worked<game, parts>, DeedAt) -> maybe WouldBe = d.would
+    with_preview(d, (w: Worked<game, parts>, on: DeedAt) -> Showing: played_or_none(said_whole(values_seen(values_at(w, on.path), would(w, on)))))
+
 # --- In the rings ---
 
 # What can be done with a thing that burns, in the rings within the ring: each way to look, by the name of its ring.
@@ -139,19 +169,24 @@ define effect_deeds given game, parts (w: Worked<game, parts>) -> list of Deed<g
     known = effects_known()
     values = chosen_values(w)
     burns = (w: Worked<game, parts>, path: text) -> truth: name_in(values_at(w, path)) is not ""
-    edit out: list of Deed<game, parts> = loop m in known: collect deed_there(put_name(m.name), "Effects", lines_for(m.name), sign: sign_of(m.name))
+    edit out: list of Deed<game, parts> = loop m in known: collect put_out_deed(w, m.name)
     if name_in(values) is "" or length(known) is 0: return out
     loop (ring, looks) in rings_of(values, known): loop l in looks:
         said = l.values
         one = deed(l.name, ring, (_w: Worked<game, parts>, path: text) -> maybe WouldBe: some(would_change(path, said)), sign: l.sign, fits: burns)
         # A tint is seen as its colour.
-        out = append(out, if starts_with(l.sign, "#") then Deed{..one, sign: l.sign} else one)
+        out = append(out, with_window(w, if starts_with(l.sign, "#") then Deed{..one, sign: l.sign} else one))
     loop p in pulls:
         field = p.field
         now = (w: Worked<game, parts>, path: text) -> f32: number_as(values_at(w, path), "effect.{field}", 1)
-        out = append(out, deed_pull(p.name, "Dials", p.least, p.most, now, (_w: Worked<game, parts>, path: text, x: f32) -> maybe WouldBe: some(would_change(path, [set_to("effect.{field}", x)])), sign: p.sign, fits: burns))
+        out = append(out, with_window(w, deed_pull(p.name, "Dials", p.least, p.most, now, (_w: Worked<game, parts>, path: text, x: f32) -> maybe WouldBe: some(would_change(path, [set_to("effect.{field}", x)])), sign: p.sign, fits: burns)))
     out = append(out, deed_done("All sliders", "Dials", (w: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: with_sliders(w), sign: "dials", fits: burns))
     append(out, deed_done("Keep effect", "Keep", (w: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: effect_kept(w), sign: "keep", fits: burns))
+
+# `_w` is there to say which game it is for.
+define put_out_deed given game, parts (_w: Worked<game, parts>, name: text) -> Deed<game, parts>:
+    made: Deed<game, parts> = deed_there(put_name(name), "Effects", lines_for(name), sign: sign_of(name))
+    with_preview(made, (_w: Worked<game, parts>, _on: DeedAt) -> Showing: played_or_none("name = \"{name}\""))
 
 define with_sliders given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
     edit w = before
@@ -174,14 +209,14 @@ beside_wide = 260
 define effect_beside(values: list of BridgeValue, known: list of EffectKnown, at: Vec2, s: Screen) -> list of Part<EffectWish>:
     unit = max(0.25, s.scale)
     half = (beside_wide / 2 + 8) * unit
-    [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y + 60 * unit, 60 * unit, max(60 * unit, s.height - 20 * unit)), Part{..panel(effect_sliders(values, known), wide: beside_wide), pad: 10, gap: 6})]
+    [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y + 60 * unit, 60 * unit, max(60 * unit, s.height - 20 * unit)), Part{..panel(effect_window(values, beside_wide - 20) + effect_sliders(values, known), wide: beside_wide), pad: 10, gap: 6})]
 
 define quiet_words(says: text) -> Part<EffectWish>: toned(small(words(says)), quiet_tint)
 
 define effect_shown(values: list of BridgeValue, known: list of EffectKnown, wrong: text, wide: f32) -> list of Part<EffectWish>:
     if length(known) is 0: return [quiet_words("No effects are drawn in this scene.")]
     edit out: list of Part<EffectWish> = if wrong is "" then [] else [toned(small(words(wrong)), bad_tint)]
-    if name_in(values) is not "": return out + effect_sliders(values, known)
+    if name_in(values) is not "": return effect_window(values, wide) + out + effect_sliders(values, known)
     tiles = loop i, m in known:
         inside: list of Part<EffectWish> = [row([icon(sign_of(m.name), 14), grow(words(put_name(m.name)))], gap: 6)]
         collect drag(Part{..quiet(card(inside, put_out(i))), pad: 5}, put_out(i))
@@ -196,15 +231,23 @@ define effect_sliders(values: list of BridgeValue, known: list of EffectKnown) -
         none then out = append(out, quiet_words("There is no effect called {name_in(values)}"))
     append(out, row([grow(quiet_words(name_in(values))), button("Keep as own", keep_it)], gap: 6))
 
+# The effect of the chosen thing as it is now, over its sliders.
+define effect_window(values: list of BridgeValue, wide: f32) -> list of Part<EffectWish>:
+    choose played(said_whole(values)):
+        some(shows) then [preview("effect", shows, wide, 170, look_round)]
+        none then []
+
 define effect_heard given game, parts (before: Worked<game, parts>, dids: list of Did<text>) -> Worked<game, parts>:
     edit w = before
     known = effects_known()
-    edit all: list of EffectWish = [keep_it]
+    edit all: list of EffectWish = [keep_it, look_round]
     loop p in pulls: all = append(all, pull_one(p.field))
     loop i, m in known:
         all = append(all, put_out(i))
         loop p in m.parts: if not has(all, pull_part(p)): all = append(all, pull_part(p))
-    loop d in dids: loop one in all where "{one}" is d.what: w = effect_did(w, one, d.value, length(d.carried) > 0)
+    loop d in dids: loop one in all where "{one}" is d.what:
+        if one is look_round: preview_did("effect", d)
+        else: w = effect_did(w, one, d.value, length(d.carried) > 0)
     w
 
 define effect_did given game, parts (w: Worked<game, parts>, what: EffectWish, value: f32, was_carried: truth) -> Worked<game, parts>:
@@ -217,6 +260,8 @@ define effect_did given game, parts (w: Worked<game, parts>, what: EffectWish, v
         pull_one(field) then with_effect(w, [set_to("effect.{field}", value)], "{chosen} {field}")
         pull_part(name) then with_effect(w, [with_part(chosen_values(w), name, value)], "{chosen} part {name}")
         keep_it then effect_kept(w)
+        # A pull in the window, and that needs more than a value: see `effect_heard`.
+        look_round then w
 
 # On all that is chosen and burns. What is said with the same `about` in one pull is one change to undo.
 define with_effect given game, parts (before: Worked<game, parts>, values: list of BridgeValue, about: text) -> Worked<game, parts>:
@@ -325,3 +370,27 @@ define test_every_name_in_the_rings_is_said_once():
     loop (_ring, looks) in rings_of(burns, effect_test_known): loop l in looks:
         require not has(seen, l.name)
         seen = append(seen, l.name)
+
+define test_what_is_pointed_at_is_what_burns_in_the_window():
+    fire = [BridgeValue{field: "at", value: "(1, 0, 0)"}, BridgeValue{field: "effect.name", value: "\"fire\""}, BridgeValue{field: "effect.high", value: "2"}]
+    require said_whole(fire) is "name = \"fire\"\nhigh = 2"
+    require said_whole(values_seen(fire, some(would_change("hearth", [BridgeValue{field: "effect.high", value: "none"}, BridgeValue{field: "effect.glow", value: "1.5"}])))) is "name = \"fire\"\nglow = 1.5"
+    require said_whole([BridgeValue{field: "at", value: "(1, 0, 0)"}]) is ""
+
+define test_the_window_beside_the_ring_has_the_whole_effect():
+    edit live: Bridge<EffectTestGame, EffectTestHas> = open_bridge("", 0)
+    require live.is_on
+    give_text(edit live, "thing hearth:\n    effect = (name: \"fire\", high: 3)\n")
+    said: list of (text, list of text) = loop m in effect_test_known: collect (m.name, m.parts)
+    slot_set("effects:known", said)
+    slot_set("effects:alone", (one: text) -> Showing:
+        slot_set("effects:test", one)
+        showing((_r: PreviewRoom) -> maybe Given: none))
+    edit w = Worked{game: EffectTestGame{scene: Scene{things: []}}, live: live, desk: new_desk("nobody has this title")}
+    effect_test_met(edit w)
+    w.desk.inside.chosen = "hearth"
+    loop d in effect_deeds(w) where d.name is "Blue":
+        choose d.shows:
+            some(shows) then: _ = shows(w, DeedAt{path: "hearth", at: vec3(0, 0, 0), value: 0})
+            none then require false
+    require slot_get("effects:test", "") is "name = \"fire\"\nhigh = 3\ntint = (0.05, 0.3, 1)"
