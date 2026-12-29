@@ -804,13 +804,14 @@ define lit_puff(c: Puffed, way: Vec3) -> f32:
     z = way.z * way.z * (if way.z > 0 then c.front else c.back)
     x + y + z
 
+# One of four flames, the right way round or the other, in the moment of its life that it is in: it stands, is drawn out, and lets go.
 define flame_at(on: Vec2, seed: f32, old: f32, flames: Picture) -> f32:
-    which = seed * 16 + old * (7 + seed * 5)
-    a = to_whole(floor(which)) % 16
-    b = (a + 1) % 16
-    u = clamp((if seed > 0.5 then on.x else 0 - on.x) * 0.5 + 0.5, 0.01, 0.99)
+    t = clamp(old, 0, 1) * 14.999
+    a = to_whole(floor(t))
+    u = clamp((if seed * 8 % 2 < 1 then on.x else 0 - on.x) * 0.5 + 0.5, 0.01, 0.99)
     w = clamp(on.y * 0.5 + 0.5, 0.01, 0.99)
-    blend(colour_at(flames, (a % 4 + u) / 4, (a // 4 + w) / 4).x, colour_at(flames, (b % 4 + u) / 4, (b // 4 + w) / 4).x, which - floor(which))
+    row = (to_whole(floor(seed * 4)) % 4 + w) / 4
+    blend(colour_at(flames, (a + u) / 16, row).x, colour_at(flames, (a + 1 + u) / 16, row).x, t - a)
 
 # How much there is of the simple ones at a place in their square.
 define form_at(shown: number, on: Vec2, angle: f32, seed: f32) -> f32:
@@ -863,11 +864,13 @@ define mote_paint(s: Sprite, looks: list of Worn, puffs: Picture, backs: Picture
         return laid(seen, left, vec3(0, 0, 0))
     if w.shown is 1:
         f = flame_at(s.on, seed, old, flames)
-        much = s.mote.y * soft(0.02, 0.3, f) * s.veil.w
+        much = s.mote.y * soft(0.01, 0.22, f) * s.veil.w
         if much < 0.003: return nothing
         # Its colours go from the hottest to where it no longer shines.
-        c = times(colour_then(w, 1 - f * (1 - old * 0.75)), s.paint)
-        return laid(vec3(0, 0, 0), 0, scale(c, much * s.mote.w * soft_end(s.deep, s.across, w.soft + s.size * 0.4, depths, air)))
+        c = times(colour_then(w, 1 - pow(f, 0.8) * (1.12 - old * 0.5)), s.paint)
+        # It hides some of what is behind it, other flames too, so that many of them are not white and it is seen against a light sky.
+        left = much * soft_end(s.deep, s.across, w.soft + s.size * 0.4, depths, air)
+        return laid(vec3(0, 0, 0), left * (0.12 + 0.6 * min(f * 1.4, 1)), scale(c, left * s.mote.w * 1.25 / sqrt(air.bright)))
     much = form_at(w.shown, s.on, seed * 6 + old * w.spin, seed) * s.mote.y
     if much < 0.003: return nothing
     # What is small is cut off by what stands before it, what is large sinks into it.
@@ -1031,23 +1034,31 @@ define sheet_corner(corner: number, _item: number) -> Sheet:
     c = square_corner(corner)
     Sheet{at: vec4(c.x, c.y, 0, 1), on: vec2(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5)}
 
-# Flames, sixteen moments of a tongue of fire that come round again.
-define flame_there(x: f32, y: f32, moment: f32) -> f32:
-    up = y * 0.5 + 0.5
-    # It rises through noise that goes in a ring, so the last moment meets the first.
-    ring = vec3(cos(moment * 6.2832) * 0.7, 0, sin(moment * 6.2832) * 0.7)
-    sway = noise(add(vec3(x * 0.8 + 3, up * 1.6, 0), scale(ring, 1.4))) - 0.5
-    wide = (0.86 - 0.7 * up) * (0.45 + 0.55 * soft(0, 0.2, up))
-    body = 1 - abs(x + sway * 1.7 * up) / max(wide, 0.02)
-    tongues = noise(add(vec3(x * 3.2 + 11, up * 2.4, 5), scale(ring, 2))) * 0.65 + noise(add(vec3(x * 6.5, up * 5, 2), scale(ring, 3))) * 0.35
-    clamp(body * 1.1 - (tongues - 0.2) * (0.35 + 1.5 * up), 0, 1) * soft(0, 0.1, up) * soft(1, 0.8, up)
+# How far from the middle of a crease a place is, 0 in it.
+define creased(x: f32, y: f32, z: f32) -> f32: abs(noise(vec3(x, y, z)) * 2 - 1)
 
+# How hot flame number `which` is at `x`, -1 to 1, and `up`, 0 to 1, when it is `old`. It is drawn out by whirls that go up faster the smaller
+# they are, and what is left at last is a few licks that have let go of the ground.
+define flame_there(x: f32, up: f32, which: number, old: f32) -> f32:
+    z = which * 11.7 + 3
+    rise = old * 2.6
+    sway = (noise(vec3(x * 0.7 + which, up * 1.5 - rise * 0.8, z)) - 0.5) * 1.5 * up + (noise(vec3(x * 1.9, up * 3.2 - rise * 1.7, z + 5)) - 0.5) * 0.75 * soft(0.05, 0.5, up) + (noise(vec3(x * 4.5, up * 7 - rise * 3, z + 9)) - 0.5) * 0.3 * up
+    there = x + sway
+    wide = (0.12 + 0.62 * pow(clamp(1 - up, 0, 1), 0.75)) * soft(-0.06, 0.16, up) * (1 - 0.25 * old)
+    large = creased(there * 2.3 + 7, up * 2.1 - rise * 1.5, z + 2)
+    small = creased(there * 5 + 1, up * 4.4 - rise * 2.4, z + 4)
+    least = creased(there * 10.5, up * 9 - rise * 4, z + 6)
+    folds = large * 0.55 + small * 0.3 + least * 0.15
+    eaten = soft(0.25, 1.1, old) * (1.25 - up * 0.9)
+    heat = (1 - abs(there) / max(wide, 0.02)) * 1.05 + (folds - 0.38) * (0.7 + 1.3 * up) - up * up * 0.55 - eaten + 0.1
+    strings = clamp(clamp(1 - large * 2.2, 0, 1) * 0.5 + clamp(1 - small * 2.4, 0, 1) * 0.35, 0, 1)
+    clamp(heat, 0, 1) * soft(0, 0.07, up) * soft(1, 0.86, up) * soft(1, 0.8, abs(x)) * (0.55 + 0.45 * strings)
+
+# Four flames under each other, and sixteen moments of each beside each other.
 define flame_sheet(s: Sheet) -> Vec4:
-    column = to_whole(floor(s.on.x * 4))
+    column = to_whole(floor(s.on.x * 16))
     row = to_whole(floor(s.on.y * 4))
-    x = (s.on.x * 4 - column) * 2 - 1
-    y = (s.on.y * 4 - row) * 2 - 1
-    f = flame_there(x, y, (row * 4 + column) / 16)
+    f = flame_there((s.on.x * 16 - column) * 2 - 1, s.on.y * 4 - row, row, column / 15)
     vec4(f, f, f, 1)
 
 # How thick the mist is when the air has been at it.
@@ -1378,7 +1389,7 @@ public define new_vfx(cell: f32 = 0.5, across = 64, high = 32, plain = false) ->
         lots: [], motes: [keep_data(many(first_places, no_mote)), keep_data(many(first_places, no_mote))], orders: new_orders(first_places), kinds: keep_data(no_kinds), looks: keep_data(no_looks), changed: false, going: [], eye: vec3(0, 0, 0), crowded: false, flying: 0,
         pools: [], pushes: [], standing: [], heights: keep_data(flat), fresh: true,
         solids: picture(across * 8, (high + 7) // 8 * across, []), cells: [keep_data(still_air), keep_data(still_air)], presses: [keep_data(calm), keep_data(calm)],
-        puffs: picture(1024, 1024, []), backs: picture(1024, 1024, []), flames: picture(512, 512, []),
+        puffs: picture(1024, 1024, []), backs: picture(1024, 1024, []), flames: picture(2048, 512, []),
         sheets: [look(shader_of(tile_corner), shader_of(puff_paint), onto: Onto.usual, plain: true), look(shader_of(tile_corner), shader_of(back_paint), onto: Onto.usual, plain: true), look(shader_of(sheet_corner), shader_of(flame_sheet), onto: Onto.usual)],
         works: Works{flow: work(shader_of(flow)), pile_up: work(shader_of(pile_up)), even_press: work(shader_of(even_press)), release: work(shader_of(release)),
             move_on: work(shader_of(move_on)), run_into: work(shader_of(run_into)), set_out: work(shader_of(set_out)), be_born: work(shader_of(be_born)),
