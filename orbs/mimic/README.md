@@ -90,7 +90,7 @@ recording somebody is in, and where.
    recordings.
 5. **Rest.** Who has nowhere to go stands as [`motion`](../motion) says, on feet that stay where they are: people in
    recordings shift and tramp. A small step for each foot takes it there, and it sets off again from where it stands.
-5. **Posture.** Those who were filmed lean each their own way, and set off bent double. What is learnt
+6. **Posture.** Those who were filmed lean each their own way, and set off bent double. What is learnt
    leans as far as its speed asks for, a hand's breadth at a run, and keeps a little of its own.
 
 It goes where the recording goes, drawn softly towards its `Figure`, and is never more than
