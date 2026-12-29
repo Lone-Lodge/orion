@@ -1,6 +1,7 @@
 # --- How a game in the plane begins that has no `main` of its own ---
 # The compiler puts this last in a program that uses `flat`, or a kit that stands on it, and has no `main`. What the program or
 # the kit says itself is left out here, so all of this is what holds where they say nothing.
+use aseprite (Reel, add_reel, read_aseprite, read_sheet, reel_in_rows)
 use bridge (BridgeValue, with_values)
 use editor (Deed, DeedAt, Tool, Worked, WouldBe, deed_number, deed_there, deed_values, quick, value_there)
 use engine (Beginning, Engine, Hands, Motion, Playing, Stage, System, Turn, english, find_flaws, first_stood, goers_in_plane, goes_on, holds, no_actions, no_hands, no_modes, play_in_plane, play_there, playing, plays_in_plane, presses, sights_in_plane, start_game, system, take_stills, view_in_plane, wheel_of)
@@ -9,6 +10,7 @@ use loading (LoadingScreen, orion_loading)
 use log (log_warn)
 use math
 use play (Sight, steps_are)
+use png (read_png)
 use scene
 use settings
 use shine (Air)
@@ -45,6 +47,14 @@ define editor_tools() -> list of Tool<OrionGame, OrionThing>: []
 # And those that a kit brings.
 define kit_tools() -> list of Tool<OrionGame, OrionThing>: []
 
+# The game's own pictures, by the names that `picture` in the scene has: `{"fox": PictureFile{file: embed "art/fox.aseprite"}, "coin": PictureFile{file:
+# embed "art/coin.png", across: 8, fast: 12}}`. A tag in Aseprite is a move of its own, "fox.run". A sheet with a .json beside it has that in `json`, and `tall`
+# is how many metres high one is put out from the ring.
+type PictureFile: file: text, json: text = "", across: number = 1, down: number = 1, fast: f32 = 10, tall: f32 = 1
+define pictures() -> table of PictureFile: {}
+# Whether a pixel is to stay a square with clean edges, however large it is drawn.
+pixel_art = false
+
 # Where `orbit run -- still 1280 720 build/seen_` makes pictures and `orbit run -- flaws` looks for what flickers, as in `engine`.
 type Stop: name: text, sends: list of Event, seconds: f32, moves: list of Event
 define stops() -> list of Stop: []
@@ -71,6 +81,9 @@ component player: number
 # The picture of a thing by its name on the sheet, how large it is, and how much light it gives.
 component picture: text
 component size: Vec2
+# Which picture is seen and since when, so that a move that is seen `once` begins when it is given.
+type Shown: picture: text, since: f32
+component shown: Shown only engine
 component glow: f32
 component tint: Vec4
 
@@ -129,9 +142,21 @@ system orion_no_sounds(_place: Place) -> list of Playing: []
 system orion_no_words(_place: Place) -> list of Part: []
 system orion_no_settings(_place: Place) -> list of Setting: []
 
-system orion_pictures(at, picture, size, maybe turned, maybe glow, maybe tint, maybe bends, me) -> list of Sprite:
+system orion_pictures(at, picture, size, maybe turned, maybe glow, maybe tint, maybe bends, maybe shown, me) -> list of Sprite:
     if bends is not none: return [bends_here(me)]
-    [picture_of(picture, at, size, turned, glow, tint)]
+    [Sprite{..picture_of(picture, at, size, turned, glow, tint), since: seen_since(picture, shown)}]
+
+define seen_since(picture: text, shown: maybe Shown) -> f32:
+    choose shown:
+        some(it) then if it.picture is picture then it.since else 0
+        none then 0
+
+# A picture that was not seen a moment ago begins now.
+define orion_show(edit g: Game):
+    loop slot in 0 until length(g.picture.items) where g.picture.turns[slot] is not 0:
+        id = Id{slot: slot, turn: g.picture.turns[slot]}
+        if not has_part(g.picture, g.who, id) or has_part(g.shown, g.who, id) and g.shown.items[slot].picture is g.picture.items[slot]: continue
+        put(edit g.shown, g.who, id, Shown{picture: g.picture.items[slot], since: g.now.clock})
 
 define picture_of(picture: text, at: Vec2, size: Vec2, turned: maybe f32, glow: maybe f32, tint: maybe Vec4) -> Sprite:
     by = choose turned:
@@ -147,7 +172,45 @@ define picture_of(picture: text, at: Vec2, size: Vec2, turned: maybe f32, glow: 
 
 # What is on the graphics card: the pictures, and what a kit has beside them.
 type OrionArt: flat: Flat
-define orion_art() -> OrionArt: OrionArt{flat: new_flat(keep_sheet(new_sheet()))}
+define orion_art() -> OrionArt: OrionArt{flat: new_flat(keep_sheet(with_pictures(new_sheet(sharp: pixel_art))))}
+
+# The files of `pictures`, read once.
+define orion_reels() -> table of Reel:
+    if not slot_has("flat:reels"):
+        edit made: table of Reel = {}
+        loop name, it in pictures():
+            choose reel_of(it):
+                ok(r) then made[name] = r
+                error(why) then log_warn("the picture `{name}` is not read: {why}")
+        slot_set("flat:reels", made)
+    read: table of Reel = slot_get("flat:reels")
+    read
+
+define reel_of(it: PictureFile) -> result Reel:
+    if bytes_count(it.file) > 5 and byte_at(it.file, 4) is 224 and byte_at(it.file, 5) is 165: return read_aseprite(it.file)
+    choose read_png(it.file):
+        error(why) then error(why)
+        ok(image) then if it.json is not "" then read_sheet(image, it.json) else reel_in_rows(image, it.across, it.down, it.fast)
+
+# A kit gives its own sheet to this, so that a game can have pictures beside those of the kit.
+define with_pictures(sheet: Sheet) -> Sheet:
+    edit out = sheet
+    loop name, r in orion_reels(): add_reel(edit out, name, r)
+    out
+
+# The game's pictures in the rings: to put out, and another move for the one that is chosen.
+define picture_tools() -> list of Tool<OrionGame, OrionThing>:
+    files = pictures()
+    edit deeds: list of Deed<OrionGame, OrionThing> = []
+    loop name, r in orion_reels():
+        one = r.parts[0]
+        tall = files[name].tall
+        deeds = append(deeds, deed_there(name, "Pictures", "picture = \"{name}\"\nsize = ({round(tall * one.of_wide / one.of_high * 100) / 100}, {tall})", sign: "image asset"))
+        shows = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: split("{value_there(w, path, "picture")}\"", "\"")[1] is name or starts_with(value_there(w, path, "picture"), "\"{name}.")
+        loop m in r.moves:
+            label = if m.name is "" then name else "{name}.{m.name}"
+            deeds = append(deeds, deed_values(if m.name is "" then "All of it" else m.name, "Plays", {"picture": "\"{label}\""}, sign: "play", fits: shows))
+    if length(deeds) is 0 then [] else [quick("Pictures", deeds)]
 
 # One picture, from the back to the front, where `things` are those that have a `picture`.
 define orion_layers(edit _art: OrionArt, g: Game, _s: Screen, things: list of Sprite) -> list of Layer: [backdrop()] + orion_woven(g, things)
@@ -157,7 +220,7 @@ define orion_layers(edit _art: OrionArt, g: Game, _s: Screen, things: list of Sp
 # A thing as it is seen when it does not bend. A kit that draws its things in a way of its own has one of its own.
 define orion_sprite(_g: Game, e: Entity, at: Vec2) -> maybe Sprite:
     choose (e.picture, e.size):
-        (some(name), some(size)) then some(picture_of(name, at, size, e.turned, e.glow, e.tint))
+        (some(name), some(size)) then some(Sprite{..picture_of(name, at, size, e.turned, e.glow, e.tint), since: seen_since(name, e.shown)})
         _ then none
 
 # Where something can hang on a thing, how that place is turned, and which way it looks, 1 to the right and -1 to the left. A kit knows the bones of its figure.
@@ -496,6 +559,7 @@ define orion_step(before: OrionGame, t: Turn<Event>, scenes: table of Scene<Orio
     loop d in t.did: g.now.game.commands.sent = append(g.now.game.commands.sent, with_said(d.what, d.value, d.on, d.pick, d.written, d.carried))
     orion_go(edit g.now.game, g.now.game.now.seconds)
     step(edit g.now.game)
+    orion_show(edit g.now.game)
     orion_swing(edit g.now.game, g.now.game.now.seconds)
     orion_follow(edit g.now, from)
     choose g.now.game.place.going:
@@ -659,7 +723,7 @@ define orion_looked_at(e: Engine<OrionGame, OrionThing, OrionArt, Event>):
 define main():
     steps_are(steps_a_second)
     if length(arguments) > 1 and (arguments[1] is "still" or arguments[1] is "flaws"): orion_looked_at(orion_engine())
-    else: start_game(orion_engine(), tools: editor_tools() + kit_tools() + light_tools() + bend_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
+    else: start_game(orion_engine(), tools: editor_tools() + kit_tools() + light_tools() + bend_tools() + picture_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
 
 define orion_settled(before: OrionGame, name: text, written: text) -> OrionGame:
     edit g = before

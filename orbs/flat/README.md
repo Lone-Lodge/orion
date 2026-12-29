@@ -114,6 +114,8 @@ thing hour:
 
 A thing goes by itself with `goes = (over: 6, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])`, which *Draw its way* in the ring round it writes, see [`travel`](../travel/README.md).
 
+The game's own pictures are the files that `pictures()` names, `.png` and `.aseprite`, see [`aseprite`](../aseprite/README.md).
+
 A picture bends with `bends = (held: at_top)`: cloth and hair are held `at_top`, a flag `at_left`, and a tree or a tuft of grass `at_bottom`. `stiff` is 0 for cloth and 1 for a
 board, `heavy` how much of the weight it feels and `light` how much of the wind. `hangs = (on: "hero", bone: "head", by: (0, 0.1))` lets it go with another thing, and with a bone
 of it where the kit has an `orion_grip`. *Bend* in the ring round the thing sets all of it, and [`swing`](../swing/README.md) moves it. In a loop of your own it is `bent_along(sprite, points,
