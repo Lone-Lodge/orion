@@ -1,0 +1,224 @@
+# What comes out of the dark. Each kind has one thing it does, and shows it before it does it.
+use engine (PlaySound)
+use math
+use world
+
+public type Brood: imp, hound, ghast, troll, mare
+public type Act: nears, winds, hits, reels
+
+# `since` is when it began what it does, `rests` when it may strike again, `faces` the way it looks, and `flash` when it was last struck.
+component foe: Foe
+public type Foe: brood: Brood, life: f32, most: f32, act: Act = Act.nears, since: f32 = 0, rests: f32 = 0, faces: Vec2 = Vec2{x: 0, y: -1}, flash: f32 = -9, burns: f32 = 0, seed: f32 = 0, did: truth = false, turn: number = 0
+component shoved: Vec2
+# What is thrown, by them or by the watchman.
+component bolt: Bolt
+public type Bolt: go: Vec2, left: f32, harm: f32, mine: truth, wide: f32, sort: text, struck: list of Id = []
+
+event Hurt: to: Id, much: f32, push: Vec2 = Vec2{x: 0, y: 0}, stun: f32 = 0, by: text = "", burns: f32 = 0
+event Fell: at: Vec2, brood: Brood, burns: truth
+event Slams: at: Vec2, wide: f32, harm: f32
+
+type Way: life: f32, speed: f32, girth: f32, reach: f32, winds: f32, hits: f32, rests: f32, harm: f32, coals: number
+
+public define girth_of(b: Brood) -> f32:
+    example girth_of(Brood.imp) is 0.35
+    way_of(b).girth
+
+public define way_of(b: Brood) -> Way:
+    example way_of(Brood.imp).coals is 1
+    choose b:
+        imp then Way{life: 11, speed: 3.5, girth: 0.35, reach: 1.15, winds: 0.38, hits: 0.35, rests: 0.7, harm: 3, coals: 1}
+        hound then Way{life: 21, speed: 5.4, girth: 0.45, reach: 4.6, winds: 0.45, hits: 0.42, rests: 1.8, harm: 4, coals: 1}
+        ghast then Way{life: 26, speed: 2.3, girth: 0.4, reach: 7.5, winds: 0.8, hits: 0.5, rests: 2.6, harm: 4, coals: 2}
+        troll then Way{life: 170, speed: 1.75, girth: 0.85, reach: 2.5, winds: 0.95, hits: 0.5, rests: 1.5, harm: 9, coals: 8}
+        mare then Way{life: 6500, speed: 2.6, girth: 1.5, reach: 4, winds: 1, hits: 0.75, rests: 1.1, harm: 10, coals: 30}
+
+# Later in the night they stand more.
+public define grown(clock: f32) -> f32:
+    example grown(0) is 1
+    1 + 2.4 * clamp(clock / 270, 0, 1.3)
+
+# How often a small one leaves a coal.
+public define rare_at(clock: f32) -> f32:
+    example rare_at(0) > 0.6
+    0.66 - 0.54 * clamp(clock / 150, 0, 1)
+
+public define new_foe(b: Brood, clock: f32, seed: f32, at_night: f32) -> Foe:
+    example new_foe(Brood.imp, 0, 0, 0).life is 11
+    life = way_of(b).life * (if b is Brood.mare then 1 else grown(at_night))
+    Foe{brood: b, life: life, most: life, seed: seed, rests: clock + seed * 0.8}
+
+system foes_begin(_it: Began, _foe, me, edit world): destroy(edit world, me)
+system bolts_begin(_it: Began, _bolt, me, edit world): destroy(edit world, me)
+
+system foes_think(edit at, edit foe, edit shoved, me, keeper: Keeper, heath: Heath, night: Night, foes: all(at, foe), now, edit world):
+    dt = now.seconds
+    if dt <= 0 or foe.brood is Brood.mare: return
+    clock = now.clock
+    way = way_of(foe.brood)
+    to = sub2(keeper.at, at)
+    far = magnitude2(to)
+    ahead = scale2(to, 1 / max(far, 0.001))
+    age = clock - foe.since
+    edit go = vec2(0, 0)
+    if foe.act is Act.reels:
+        if age > 0: foe.act = Act.nears
+    else if foe.act is Act.nears:
+        foe.faces = ahead
+        # They do not all come straight on: each weaves a little in its own way.
+        aside = vec2(0 - ahead.y, ahead.x)
+        weave = sin(clock * (1.1 + foe.seed) + foe.seed * 40) * (if foe.brood is Brood.hound then 0.75 else 0.35) * clamp(far / 4, 0, 1)
+        speed = way.speed * (0.85 + 0.3 * foe.seed) * (if keeper.deed is falls then 0.3 else 1)
+        keeps = foe.brood is Brood.ghast and far < 5
+        go = scale2(norm2(add2(if keeps then scale2(ahead, -0.7) else if foe.brood is Brood.ghast and far < 6.5 then vec2(0, 0) else ahead, scale2(aside, weave))), speed)
+        if far < way.reach and clock > foe.rests and keeper.deed is not falls and night.hour is goes:
+            foe.act = Act.winds
+            foe.since = clock
+            foe.did = false
+            if foe.brood is Brood.hound: send(edit world, PlaySound{sound: sound_of("growl"), at: some(at), loud: 0.6})
+            if foe.brood is Brood.troll: send(edit world, PlaySound{sound: sound_of("roar"), at: some(at)})
+    else if foe.act is Act.winds:
+        # It turns with one for the first half, so one can step aside in the second.
+        if age < way.winds * 0.5: foe.faces = norm2(mix2(foe.faces, ahead, min(1, dt * 10)))
+        if age >= way.winds:
+            foe.act = Act.hits
+            choose foe.brood:
+                imp then: if far < way.reach + 0.35: send(edit world, Struck{harm: way.harm, from: at})
+                ghast then:
+                    spawn(edit world, Entity{at: some(add2(at, add2(scale2(foe.faces, 0.6), vec2(0, 0.7)))), bolt: some(Bolt{go: scale2(norm2(sub2(add2(keeper.at, vec2(0, 0.5)), add2(at, vec2(0, 0.7)))), 7.2), left: 2.6, harm: way.harm, mine: false, wide: 0.42, sort: "dark"})})
+                    send(edit world, PlaySound{sound: sound_of("throw"), at: some(at)})
+                troll then send(edit world, Slams{at: add2(at, scale2(foe.faces, 1.5)), wide: 1.75, harm: way.harm})
+                _ then _ = 0
+    else:
+        if foe.brood is Brood.hound:
+            go = scale2(foe.faces, 12.5)
+            if not foe.did and far < 0.95:
+                foe.did = true
+                send(edit world, Struck{harm: way.harm, from: at})
+        if age >= way.winds + way.hits:
+            foe.act = Act.nears
+            foe.rests = clock + way.rests * (0.8 + 0.4 * foe.seed)
+    # Nobody stands in another.
+    edit push = vec2(0, 0)
+    loop i, one in near(foes, at, way.girth * 2.1):
+        if i > 7: break
+        if one.id is me: continue
+        apart = sub2(at, one.at)
+        gap = magnitude2(apart)
+        push = add2(push, scale2(apart, (way.girth * 2.1 - gap) / max(gap, 0.05)))
+    if foe.act is not Act.hits: go = add2(go, scale2(push, 7))
+    if far < way.girth + 0.3 and keeper.deed is not dashes: go = sub2(go, scale2(ahead, 3))
+    at = add2(at, scale2(add2(go, shoved), dt))
+    if abs(at.x) < field.x and abs(at.y) < field.y: at = let_in(heath.solid, at, way.girth * 0.7)
+    shoved = scale2(shoved, exp(-8 * dt))
+
+system foes_burn(foe, at, me, edit sparks: Sparks, edit dice: Dice, edit world) every 0.5 seconds:
+    if foe.burns <= 0: return
+    send(edit world, Hurt{to: me, much: 5, by: "burn"})
+    fly(edit sparks, Spark{..spark("spark", add2(at, vec2(roll(edit dice) - 0.5, 0.4)), 0.3, 0.6, ember()), go: vec2(0, 2), grows: -0.8, lights: 3})
+
+system foe_cools(edit foe, now) every 0.25 seconds: if foe.burns > 0: foe.burns -= now.seconds
+
+system foe_hurt(it: Hurt, edit foe, edit shoved, at, me, edit night: Night, now, edit world):
+    if foe.life <= 0: return
+    foe.life -= it.much
+    if it.by is not "burn": foe.flash = now.clock
+    foe.burns = max(foe.burns, it.burns)
+    heavy: f32 = if foe.brood is Brood.mare then 0 else if foe.brood is Brood.troll then 0.2 else 1
+    shoved = add2(scale2(shoved, 0.4), scale2(it.push, heavy))
+    # A blow of the blade stops the small ones in what they were about to do.
+    stun = max(it.stun, if it.by is "blade" and foe.act is not Act.hits then 0.22 else 0)
+    if stun > 0 and heavy is 1 or it.stun > 0.3 and heavy > 0:
+        foe.act = Act.reels
+        foe.since = now.clock + stun
+    if foe.life <= 0:
+        night.fallen += 1
+        send(edit world, Fell{at: at, brood: foe.brood, burns: foe.burns > 0})
+        destroy(edit world, me)
+
+system fell(it: Fell, foes: all(at, foe), night: Night, edit sparks: Sparks, edit dice: Dice, edit world):
+    way = way_of(it.brood)
+    body = add2(it.at, vec2(0, 0.4))
+    big = way.girth / 0.35
+    smoke(edit sparks, edit dice, body, to_whole(3 + big * 2), 1.6 * big, 0.8 * sqrt(big), vec4(0.10, 0.10, 0.14, 0.85))
+    burst(edit sparks, edit dice, body, to_whole(4 + big * 3), 5 + big, ember())
+    send(edit world, PlaySound{sound: sound_of(if it.brood is Brood.troll then "falls" else "fell"), at: some(it.at), loud: 0.7})
+    if night.hour is goes:
+        # The small ones leave one now and then, and more seldom the more of them there are.
+        many = if it.brood is Brood.imp then (if roll(edit dice) < rare_at(night.clock) then 1 else 0) else way.coals
+        loop _i in 0 until many: spawn(edit world, Entity{at: some(it.at), coal: some(Coal{go: rot2(vec2(2 + 3 * roll(edit dice), 0), roll(edit dice) * 6.2831855), worth: 1, left: 13, rests: 0.35})})
+    if it.burns:
+        fly(edit sparks, Spark{..spark("soft", body, 3, 0.25, vec4(1, 0.5, 0.2, 0.7)), lights: 3})
+        loop i, one in near(foes, it.at, 2.3): if i < 6: send(edit world, Hurt{to: one.id, much: 6, burns: 3, by: "heat"})
+
+system slams(it: Slams, keeper: Keeper, edit sparks: Sparks, edit dice: Dice, edit view: View, edit world):
+    view.shaken = max(view.shaken, 0.3)
+    smoke(edit sparks, edit dice, it.at, 12, it.wide * 3, 1.3, vec4(0.45, 0.42, 0.4, 0.7))
+    fly(edit sparks, Spark{..spark("ring", it.at, it.wide, 0.35, vec4(0.8, 0.74, 0.65, 0.8)), grows: 1.6})
+    if distance2(keeper.at, it.at) < it.wide + 0.2: send(edit world, Struck{harm: it.harm, from: it.at})
+    send(edit world, PlaySound{sound: sound_of("slam"), at: some(it.at)})
+
+system bolts_fly(edit at, edit bolt, me, keeper: Keeper, foes: all(at, foe), heath: Heath, edit sparks: Sparks, edit dice: Dice, now, edit world):
+    dt = now.seconds
+    if dt <= 0: return
+    bolt.left -= dt
+    at = add2(at, scale2(bolt.go, dt))
+    if bolt.left <= 0:
+        destroy(edit world, me)
+        return
+    if roll(edit dice) < 0.4: fly(edit sparks, Spark{..spark("soft", at, bolt.wide * 0.9, 0.35, tint_of(bolt)), grows: -0.7, lights: 1})
+    if bolt.mine:
+        loop one in near(foes, at, bolt.wide + 0.4):
+            if has(bolt.struck, one.id): continue
+            bolt.struck = append(bolt.struck, one.id)
+            send(edit world, Hurt{to: one.id, much: bolt.harm, push: scale2(norm2(bolt.go), 5), by: bolt.sort})
+            if bolt.sort is "star":
+                burst(edit sparks, edit dice, at, 6, 5, tint_of(bolt))
+                destroy(edit world, me)
+                return
+    else if distance2(at, add2(keeper.at, vec2(0, 0.5))) < bolt.wide + 0.22 and keeper.safe <= now.clock and keeper.deed is not falls:
+        send(edit world, Struck{harm: bolt.harm, from: sub2(at, bolt.go)})
+        burst(edit sparks, edit dice, at, 10, 5, tint_of(bolt))
+        destroy(edit world, me)
+    else: loop p in heath.solid: if p.look is not "beacon" and distance2(p.at, sub2(at, vec2(0, 0.5))) < p.wide:
+        burst(edit sparks, edit dice, at, 6, 4, tint_of(bolt))
+        destroy(edit world, me)
+        return
+
+public define tint_of(b: Bolt) -> Vec4:
+    example tint_of(Bolt{go: vec2(0, 0), left: 1, harm: 1, mine: true, wide: 1, sort: "wave"}).w is 1
+    if b.sort is "wave" then vec4(1, 0.5, 0.16, 1) else if b.sort is "star" then vec4(0.85, 0.65, 1, 1) else vec4(0.25, 0.95, 0.75, 1)
+
+# They come from outside what is seen, more and more of them, and now and then many from one side.
+singleton Comers: next: f32 = 0, surge: number = 0, side: f32 = 0
+
+public define wanted_at(clock: f32) -> number:
+    example wanted_at(0) is 8
+    to_whole(8 + clock * 0.45 + max(0, clock - 90) * 0.4)
+
+system comers_begin(_it: Began, edit comers: Comers): comers = Comers{}
+
+system foes_come(edit comers: Comers, night: Night, keeper: Keeper, foes: all(at, foe), edit dice: Dice, now, edit world):
+    if night.hour is not goes or now.seconds <= 0 or night.clock < comers.next: return
+    comers.next = night.clock + 0.22
+    t = night.clock
+    is_last = t >= mare_comes
+    surge = to_whole(t / 45)
+    edit many = 0
+    if surge > comers.surge and not is_last:
+        comers.surge = surge
+        comers.side = roll(edit dice) * 6.2831855
+        many = 14 + surge * 7
+        send(edit world, PlaySound{sound: sound_of("howl")})
+    from_side = many > 0
+    alive = length(rows_in(foes))
+    if not from_side: many = min(if t < 60 then 2 else 5, (if is_last then 26 else wanted_at(t)) - alive)
+    loop _i in 0 until many:
+        turn = if from_side then comers.side + (roll(edit dice) - 0.5) * 0.9 else roll(edit dice) * 6.2831855
+        far = 13.5 + roll(edit dice) * (if from_side then 6 else 3)
+        at = vec2(clamp(keeper.at.x + cos(turn) * far, 0 - field.x - 3, field.x + 3), clamp(keeper.at.y + sin(turn) * far * 0.8, 0 - field.y - 3, field.y + 3))
+        if distance2(at, keeper.at) < 8: continue
+        d = roll(edit dice)
+        b = if t > 110 and d < 0.035 then Brood.troll else if t > 70 and d < 0.13 then Brood.ghast else if t > 30 and d < 0.13 + min(0.22, t * 0.0012) then Brood.hound else Brood.imp
+        spawn(edit world, Entity{at: some(at), shoved: some(vec2(0, 0)), foe: some(new_foe(b, now.clock, roll(edit dice), t))})
+    if t > 112 and t < 113 and length(loop one in rows_in(foes) where one.foe.brood is Brood.troll: collect 1) is 0: spawn(edit world, Entity{at: some(add2(keeper.at, vec2(12, 6))), shoved: some(vec2(0, 0)), foe: some(new_foe(Brood.troll, now.clock, 0.5, t))})

@@ -29,6 +29,8 @@ the hills, the clouds and the dark plants in the front.
 **The parts**: `house` `arch` `column` `ruins` `tree` `bush` `agave` `flowers` `sprout` `plinth` `ring` `star` `crate` `niche` `cloud`. Each is a drawing in
 [`art`](art), 100 to a metre, whose 0, 0 is where it stands. Change one there and it is changed everywhere.
 
+All that a runner of [`tiles`](../../orbs/tiles) `can` has its move here, with dust under it and light after a dash. From high up it rolls.
+
 `crate = true` is a crate to push. `hero.runs.says = "celebrate"` with `for_long` in seconds makes who runs do one of the moves of
 [`cutout`](../../orbs/cutout).
 

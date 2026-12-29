@@ -1,7 +1,8 @@
 # flat - games in the plane, drawn by the graphics card.
 #
 #   Drawing  drawing_of  pixel_drawing  painted  Paint
-#   Sheet    new_sheet  add_drawing  add_moves  look_of
+#            drawing_leaning
+#   Sheet    new_sheet  add_drawing  add_moves  look_of  add_strip  add_pieces  add_moves_of  Piece
 #   Sprite   sprite
 #   Layer    sprites  tile_map  haze  backdrop    TileKind  Grid
 #   Scope    scope  scope_wide  under  on_screen  glide  kept_within  jolt
@@ -24,8 +25,9 @@ use window
 # A picture to put on a sheet, rows from the top, each pixel 0xAABBGGRR. `glow` says how much of
 # what the sprite glows with comes from each pixel, 0 to 255; empty is all of it. `round` is
 # how far in from its edge it bends away, as a share of the smaller side: 0 is a paper cutting.
-# `wraps` is for one that is laid beside itself.
-public type Drawing: width: number, height: number, pixels: list of u32, glow: list of u8, round: f32, wraps: truth
+# `wraps` is for one that is laid beside itself. `lean` says for each pixel how the surface leans, red to
+# the right and green upwards with 128 for flat, and how much it glows as blue: it takes the place of `round` and `glow`.
+public type Drawing: width: number, height: number, pixels: list of u32, glow: list of u8, round: f32, wraps: truth, lean: list of u32 = []
 
 # What `painted` asks for: a colour, and how much it glows, 0 to 1.
 public type Paint: colour: Vec4, glow: f32
@@ -39,6 +41,13 @@ define pixel_of(c: Vec4) -> u32:
 public define drawing_of(image: Image) -> Drawing:
     example drawing_of(Image{width: 1, height: 1, pixels: [255 as u32]}).round is 0
     Drawing{width: image.width, height: image.height, pixels: image.pixels, glow: [], round: 0, wraps: false}
+
+# A picture and beside it one as large that says how it leans and glows, as `lean` in `Drawing`: what a model in Blender gives, so
+# that light goes over a drawing as over what it was made from.
+public define drawing_leaning(image: Image, lean: Image) -> Drawing:
+    example drawing_leaning(Image{width: 1, height: 1, pixels: [255 as u32]}, Image{width: 1, height: 1, pixels: [32896 as u32]}).lean is [32896 as u32]
+    require image.width is lean.width and image.height is lean.height
+    Drawing{..drawing_of(image), lean: lean.pixels}
 
 # A picture written as text, a sign for each pixel: `colours` says what the signs mean, a space
 # and a point are nothing, and those in `glowing` are what glows.
@@ -74,7 +83,15 @@ public define painted(width: number, height: number, paint: function(f32, f32) -
 
 # All pictures of a game, to be put on the card as one. A name stands for a picture or for
 # several that follow one another.
-public type Sheet: drawings: list of Drawing, moves: list of Moves, names: table of number, sharp: truth
+# `strips` are the drawings that hold many pictures in rows, each with the number of its first.
+public type Sheet: drawings: list of Drawing, moves: list of Moves, names: table of number, sharp: truth, strips: table of Strip = {}, cuts: number = 0
+
+# One picture of many on a drawing: where it lies there, in pixels from the upper left, and where that is in the whole picture it was
+# cut out of. The empty air round a figure need not lie on the card, and is not drawn.
+public type Piece: x: number, y: number, wide: number, high: number, left: number, top: number, of_wide: number, of_high: number
+
+# A drawing that holds many pictures, and the number of the first of them.
+type Strip: drawing: number, first: number, pieces: list of Piece
 
 # What moves: `count` drawings from `first`, `fast` a second, over and over or once.
 type Moves: first: u32, count: u32, fast: f32, once: u32
@@ -101,8 +118,39 @@ public define new_sheet(sharp = false) -> Sheet:
 public define add_moves(edit s: Sheet, name: text, drawings: list of Drawing, fast: f32, once = false) -> number:
     require length(drawings) > 0
     require not has(s.names, name)
-    s.moves = append(s.moves, Moves{first: length(s.drawings) as u32, count: length(drawings) as u32, fast: fast, once: if once then 1 else 0})
+    s.moves = append(s.moves, Moves{first: s.cuts as u32, count: length(drawings) as u32, fast: fast, once: if once then 1 else 0})
     s.drawings = s.drawings + drawings
+    s.cuts += length(drawings)
+    s.names[name] = length(s.moves) - 1
+    length(s.moves) - 1
+
+# One drawing that holds many pictures of the same size, `across` beside each other in each of `down` rows: they lie on the sheet as
+# they are, so a figure with hundreds of pictures is as quick to read as one. `add_moves_of` says which of them follow one another.
+public define add_strip(edit s: Sheet, name: text, d: Drawing, across: number, down: number):
+    require across > 0 and down > 0 and d.width % across is 0 and d.height % down is 0
+    w = d.width // across
+    h = d.height // down
+    edit pieces: list of Piece = []
+    loop y in 0 until down:
+        loop x in 0 until across: pieces = append(pieces, Piece{x: x * w, y: y * h, wide: w, high: h, left: 0, top: 0, of_wide: w, of_high: h})
+    add_pieces(edit s, name, d, pieces)
+
+# The same for pictures that lie anywhere on it, each cut out as small as it is.
+# no example: changes what it is given - proven by test_a_strip_has_its_pictures_where_they_lie
+public define add_pieces(edit s: Sheet, name: text, d: Drawing, pieces: list of Piece):
+    require length(pieces) > 0 and not has(s.strips, name)
+    loop p in pieces: require p.x >= 0 and p.y >= 0 and p.x + p.wide <= d.width and p.y + p.high <= d.height
+    s.strips[name] = Strip{drawing: length(s.drawings), first: s.cuts, pieces: pieces}
+    s.drawings = append(s.drawings, d)
+    s.cuts += length(pieces)
+
+# A move out of a strip: `count` pictures from number `from`, that are counted from the left and row by row from the top.
+# no example: changes what it is given - proven by test_a_strip_has_its_pictures_where_they_lie
+public define add_moves_of(edit s: Sheet, name: text, strip: text, from: number, count: number, fast: f32, once = false) -> number:
+    require has(s.strips, strip) and not has(s.names, name)
+    it = s.strips[strip]
+    require from >= 0 and count > 0 and from + count <= length(it.pieces)
+    s.moves = append(s.moves, Moves{first: (it.first + from) as u32, count: count as u32, fast: fast, once: if once then 1 else 0})
     s.names[name] = length(s.moves) - 1
     length(s.moves) - 1
 
@@ -112,8 +160,9 @@ public define add_drawing(edit s: Sheet, name: text, d: Drawing) -> number:
 public define look_of(s: Sheet, name: text) -> number:
     s.names[name]
 
-# Where a drawing lies on the card: in shares of the whole, and how many pixels it has.
-type Cut: x: f32, y: f32, wide: f32, high: f32, across: f32, down: f32
+# Where a drawing lies on the card: in shares of the whole, and how many pixels it has. `low` and `upto` are the corners of what
+# lies there in the whole picture, which goes from -1 to 1 each way.
+type Cut: x: f32, y: f32, wide: f32, high: f32, across: f32, down: f32, low: Vec2, upto: Vec2
 
 type Packed: side: number, high: number, cuts: list of Cut, colours: list of u32, relief: list of u32
 
@@ -121,7 +170,7 @@ around_it = 2
 
 # Tall ones first, in rows. Each gets a rim of its own outermost pixels, so that what is
 # smoothed at an edge never takes from its neighbour.
-define laid_out(drawings: list of Drawing) -> Packed:
+define laid_out(drawings: list of Drawing, strips: table of Strip = {}) -> Packed:
     edit order: list of number = loop i in 0 until length(drawings): collect i
     order = sort_by(order, (a: number, b: number) -> truth: drawings[a].height > drawings[b].height)
     edit area = 0
@@ -165,7 +214,9 @@ define laid_out(drawings: list of Drawing) -> Packed:
                 to = (ys[i] + py) * side + xs[i] + px
                 colours[to] = filled[sy * d.width + sx]
                 relief[to] = bent[sy * d.width + sx]
-        cuts = append(cuts, Cut{x: xs[i] / side, y: ys[i] / high, wide: d.width / side, high: d.height / high, across: d.width, down: d.height})
+        edit pieces = [Piece{x: 0, y: 0, wide: d.width, high: d.height, left: 0, top: 0, of_wide: d.width, of_high: d.height}]
+        loop _name, it in strips: if it.drawing is i: pieces = it.pieces
+        loop k in pieces: cuts = append(cuts, Cut{x: (xs[i] + k.x) / side, y: (ys[i] + k.y) / high, wide: k.wide / side, high: k.high / high, across: k.wide, down: k.high, low: vec2(k.left / k.of_wide * 2 - 1, 1 - (k.top + k.high) / k.of_high * 2), upto: vec2((k.left + k.wide) / k.of_wide * 2 - 1, 1 - k.top / k.of_high * 2)})
     Packed{side: side, high: high, cuts: cuts, colours: colours, relief: relief}
 
 # What cannot be seen through takes the colour of what is beside it, or a dark rim would show
@@ -189,6 +240,7 @@ define filled_out(d: Drawing) -> list of u32:
 # How the surface leans at each pixel, as red and green round the middle, and how much it glows
 # as blue. A drawing with `round` is taken as a cushion: high inside, low at its edge.
 define relief_of(d: Drawing) -> list of u32:
+    if length(d.lean) > 0: return d.lean
     reach = to_whole(d.round * min(d.width, d.height) + 0.5)
     count = d.width * d.height
     edit height: list of f32 = loop p in d.pixels: collect (p as number // 16777216) / 255
@@ -387,7 +439,7 @@ type Sheen: at: Vec4, on: Vec2, place: Vec2
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_flat(sheet: Sheet) -> Flat:
     require length(sheet.drawings) > 0
-    p = laid_out(sheet.drawings)
+    p = laid_out(sheet.drawings, sheet.strips)
     tools = Tools{
         seen: look(shader_of(sprite_seen), shader_of(paint_seen)),
         stops: look(shader_of(sprite_stops), shader_of(paint_stops)),
@@ -483,6 +535,9 @@ define cut_now(s: Sprite, moves: list of Moves, cuts: list of Cut, time: f32) ->
     frame = if m.once is 1 then min(turn, count - 1) else turn % count
     cuts[to_whole(m.first) + frame]
 
+# Where a corner of what lies on the card is in the whole picture.
+define corner_in(k: Cut, c: Vec2) -> Vec2: vec2(k.low.x + (c.x * 0.5 + 0.5) * (k.upto.x - k.low.x), k.low.y + (c.y * 0.5 + 0.5) * (k.upto.y - k.low.y))
+
 # A corner of a sprite from its middle: the top goes with the wind, and all of it is turned.
 define corner_of(s: Sprite, c: Vec2, size: Vec2, seen: Seen) -> Vec2:
     gust = sin(seen.time * 1.6 + s.at.x * 0.7) * 0.6 + sin(seen.time * 3.7 + s.at.x * 1.9 + s.at.y) * 0.3 + 0.5
@@ -505,23 +560,25 @@ define spot_of(s: Sprite, k: Cut, c: Vec2, place: Vec2, at: Vec4, dot: f32, more
     upwards: f32 = if s.size.y < 0 then 0 - 1 else 1
     right = rot2(vec2(across, 0), s.turned)
     up = rot2(vec2(0, upwards), s.turned)
-    texels = max(k.across / max(abs(s.size.x), 0.0001), k.down / max(abs(s.size.y), 0.0001)) * dot
+    texels = max(k.across / max(abs(s.size.x) * (k.upto.x - k.low.x), 0.0001), k.down / max(abs(s.size.y) * (k.upto.y - k.low.y), 0.0001)) * 2 * dot
     Spot{at: at, on: vec2(u, v), place: place, tint: s.tint, right: right, up: up, cut: vec4(k.x, k.y, k.x + k.wide, k.y + k.high), texel: vec4(k.wide / k.across, k.high / k.down, texels, 0), more: more}
 
 define sprite_seen(corner: number, item: number, sprites: list of Sprite, moves: list of Moves, cuts: list of Cut, seen: Seen, over: Over) -> Spot:
     s = sprites[item]
     c = square_corner(corner)
-    at = add2(add2(s.at, corner_of(s, c, s.size, seen)), scale2(seen.at, over.far))
-    spot_of(s, cut_now(s, moves, cuts, seen.time), c, at, on_view(at, seen), seen.dot, vec4(s.glow, 0, 0, 0))
+    k = cut_now(s, moves, cuts, seen.time)
+    at = add2(add2(s.at, corner_of(s, corner_in(k, c), s.size, seen)), scale2(seen.at, over.far))
+    spot_of(s, k, c, at, on_view(at, seen), seen.dot, vec4(s.glow, 0, 0, 0))
 
 nowhere = Vec4{x: 2, y: 2, z: 2, w: 1}
 
 define sprite_stops(corner: number, item: number, sprites: list of Sprite, moves: list of Moves, cuts: list of Cut, seen: Seen, over: Over) -> Spot:
     s = sprites[item]
     c = square_corner(corner)
-    at = add2(add2(s.at, corner_of(s, c, s.size, seen)), scale2(seen.at, over.far))
+    k = cut_now(s, moves, cuts, seen.time)
+    at = add2(add2(s.at, corner_of(s, corner_in(k, c), s.size, seen)), scale2(seen.at, over.far))
     where = if s.solid > 0 then on_cells(at, seen.now) else nowhere
-    spot_of(s, cut_now(s, moves, cuts, seen.time), c, at, where, seen.now.cell, vec4(1 - exp(0 - s.solid * seen.now.cell), 0, 0, 0))
+    spot_of(s, k, c, at, where, seen.now.cell, vec4(1 - exp(0 - s.solid * seen.now.cell), 0, 0, 0))
 
 # What is smaller than two cells is spread over those nearest, so that a spark neither blinks nor
 # jumps as it goes from cell to cell: `more.y` says so, and `more.zw` is the place in it.
@@ -530,11 +587,12 @@ define sprite_glows(corner: number, item: number, sprites: list of Sprite, moves
     c = square_corner(corner)
     cell = seen.now.cell
     small = max(abs(s.size.x), abs(s.size.y)) < cell * 2
-    from = if small then scale2(c, cell) else corner_of(s, c, s.size, seen)
+    k = cut_now(s, moves, cuts, seen.time)
+    from = if small then scale2(c, cell) else corner_of(s, corner_in(k, c), s.size, seen)
     at = add2(add2(s.at, from), scale2(seen.at, over.far))
     where = if s.glow > 0 then on_cells(at, seen.now) else nowhere
     much = if small then s.glow * abs(s.size.x * s.size.y) / cell else s.glow * cell
-    spot_of(s, cut_now(s, moves, cuts, seen.time), c, at, where, cell, vec4(much * s.tint.w, if small then 1 else 0, c.x, c.y))
+    spot_of(s, k, c, at, where, cell, vec4(much * s.tint.w, if small then 1 else 0, c.x, c.y))
 
 # A pixel of a drawing at `u`, `v`: `texels` is how many of its pixels go on one of the screen.
 # Many of them are taken four and four, and few with clean edges if the sheet is `sharp`.
@@ -787,6 +845,23 @@ define test_laid_out():
     edit area = 0
     loop d in all: area += (d.width + 4) * (d.height + 4)
     require length(keep(p.colours, (c: u32) -> truth: c is red)) is area
+
+define test_a_strip_has_its_pictures_where_they_lie():
+    edit s = new_sheet()
+    _ = add_drawing(edit s, "one", painted(4, 4, (_x: f32, _y: f32) -> Paint: Paint{colour: vec4(1, 1, 1, 1), glow: 1}))
+    add_strip(edit s, "man", painted(12, 8, (_x: f32, _y: f32) -> Paint: Paint{colour: vec4(1, 0, 0, 1), glow: 1}), 3, 2)
+    runs = add_moves_of(edit s, "runs", "man", 3, 3, 10)
+    after = add_drawing(edit s, "after", painted(4, 4, (_x: f32, _y: f32) -> Paint: Paint{colour: vec4(0, 1, 0, 1), glow: 1}))
+    p = laid_out(s.drawings, s.strips)
+    require length(p.cuts) is 8 and s.moves[runs].first is 4 as u32 and s.moves[after].first is 7 as u32
+    # The first of the lower row lies under the first of the upper, and as wide as the next is far away.
+    require p.cuts[4].low is vec2(-1, -1) and p.cuts[4].upto is vec2(1, 1)
+    # A piece that is cut out knows where it was.
+    edit few = new_sheet()
+    add_pieces(edit few, "eye", painted(8, 8, (_x: f32, _y: f32) -> Paint: Paint{colour: vec4(1, 0, 0, 1), glow: 1}), [Piece{x: 2, y: 0, wide: 4, high: 2, left: 0, top: 6, of_wide: 8, of_high: 8}])
+    cut = laid_out(few.drawings, few.strips).cuts[0]
+    require cut.low is vec2(-1, -1) and cut.upto is vec2(0, -0.5) and cut.across is 4
+    require p.cuts[4].x is p.cuts[1].x and p.cuts[4].y > p.cuts[1].y and abs(p.cuts[2].x - p.cuts[1].x - p.cuts[1].wide) < 0.0001
 
 define test_relief():
     d = Drawing{..painted(20, 20, (x: f32, y: f32) -> Paint: Paint{colour: vec4(1, 1, 1, if abs(x - 0.5) < 0.3 and abs(y - 0.5) < 0.3 then 1 else 0), glow: 1}), round: 0.2}
