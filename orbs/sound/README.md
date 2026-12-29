@@ -99,6 +99,9 @@ without a gap, and `looped_by(engine, sound_dial("speed", 1))` lets the game cha
 0 to 1 and stands still if you like, and `speed` changes the pitch alone. An engine recorded once
 from slow to fast becomes one that the game drives.
 
+`keyed(violin(), notes, count, 0.35)` plays notes on a recorded instrument. Eight of them, and how to make your own,
+are in [`orchestra`](../orchestra/README.md).
+
 `play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
 comes from a place.
 

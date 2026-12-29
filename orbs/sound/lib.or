@@ -13,6 +13,7 @@
 #   Speakers  new_speakers  play  play_at  set_dial  move_sound  hush  is_playing
 #             how_loud  bends_to  sound_outputs  hear_through
 #             listen_from  set_headphones  has_headphones  set_room  hear_walls  speak  swap_sound  beat_now  play_on_beat
+#   Key  keyed                          a recorded instrument that plays notes, as those in `orchestra`
 #   play_over  set_loud  loud_of  make_way  Zone  Rings  Mix  zone_at  hear_zones  much_inside  group_now
 #   Strip  Mood  Mixer  no_strip  no_mixer  set_mixer  mixer_now  set_moods  mood_now  listen_only  watch_levels  level_of  group_names
 #   Met  Wall  met_wall
@@ -38,14 +39,19 @@ block_length = 128
 metres_a_sample = 0.0071458334
 
 # What a step does. `one` and `two` are earlier steps it takes in, `by_x` to `by_z` its
-# own numbers. Only grains take in a third, `three`.
-type Does: is_steady, is_dial, is_tone, is_saw, is_square, is_noise, is_drift, is_drops, is_swell, is_beat, is_low, is_high, is_band, is_sum, is_product, is_within, is_driven, is_ring, is_echo, is_later, is_take, is_count, is_pitch, is_pluck, is_hold, is_each, is_string, is_bell, is_fade, is_smooth, is_sides, is_chance, is_pick, is_told, is_follow, is_drawn, is_grains
+# own numbers. Only grains and keys take in a third, `three`.
+type Does: is_steady, is_dial, is_tone, is_saw, is_square, is_noise, is_drift, is_drops, is_swell, is_beat, is_low, is_high, is_band, is_sum, is_product, is_within, is_driven, is_ring, is_echo, is_later, is_take, is_count, is_pitch, is_pluck, is_hold, is_each, is_string, is_bell, is_fade, is_smooth, is_sides, is_chance, is_pick, is_told, is_follow, is_drawn, is_grains, is_keys
 type Making: does: Does, one: number, two: number, three: number, by_x: f32, by_y: f32, by_z: f32
 
 # What a microphone heard, `rate` samples a second. `right` is empty when both ears hear
 # the same. One that is long and came squeezed stays so in `packed`, and is unpacked as it is
 # heard.
-public type Recording: left: list of i16, right: list of i16, rate: number, packed: list of Ogg
+# An instrument is one long recording of many notes, and `keys` tells where each of them is.
+public type Recording: left: list of i16, right: list of i16, rate: number, packed: list of Ogg, keys: list of Key = []
+
+# One note of an instrument, recorded at `pitch` and played as `hard`: the samples from `from` until
+# `upto`. A held one goes on from `again` when it comes to its end, and 0 is one that dies away.
+public type Key: pitch: f32, hard: f32, from: number, upto: number, again: number
 
 # A note begins at the beat `at` and is held for `long` beats. `hard` is 1 for an ordinary
 # one, and `often` how often it is played at all: 0.5 is every other round, at chance.
@@ -70,7 +76,7 @@ define reads_notes(does: Does) -> truth: does is is_pitch or does is is_pluck or
 
 define names_a_dial(does: Does) -> truth: does is is_dial or does is is_told
 
-define reads_a_take(does: Does) -> truth: does is is_take or does is is_grains
+define reads_a_take(does: Does) -> truth: does is is_take or does is is_grains or does is is_keys
 
 define same_making(a: Making, b: Making) -> truth:
     a.does is b.does and a.one is b.one and a.two is b.two and a.three is b.three and a.by_x is b.by_x and a.by_y is b.by_y and a.by_z is b.by_z
@@ -282,6 +288,20 @@ public define looped_by(take: Recording, speed: Sound) -> Sound:
     example lasts(looped_by(Recording{left: [0, 9], right: [], rate: 8, packed: []}, steady(2))) is -1
     taken(take, speed, 0)
 
+# The notes played on a recorded instrument: each one takes the key nearest its pitch, and that one's
+# hardness, and turns it the last way there. A note is let go when it has been held as long as it is
+# told, and is a thousandth after `fall` seconds: a violin 0.3, a harp that rings on 6. Six notes of it
+# ring at once. `take` is an .ogg file whose comment `KEYS` tells the keys (see README.md).
+public define keyed(take: Recording, notes: Notes, count: Sound, fall: f32 = 0.3) -> Sound:
+    example lasts(keyed(Recording{left: [0, 9], right: [], rate: 8, packed: []}, Notes{notes: [], beats: 4, seed: 0}, counted(steady(60)))) is -1
+    if length(take.keys) is 0 or count_in_take(take) is 0: return shaped(steady(0), swell(0, 0))
+    # The held step is there to tell which notes it is.
+    edit out = held_notes(notes, count, 0.01, 0.01)
+    held = last_of(out)
+    out.takes = append(out.takes, take)
+    out.makings = append(out.makings, Making{does: is_keys, one: length(out.takes) - 1, two: out.makings[held].two, three: held, by_x: fall, by_y: take.rate / rate_of_sound, by_z: both_ears})
+    out
+
 # `seconds` is 0 for what never ends.
 define taken(take: Recording, speed: Sound, seconds: f32) -> Sound:
     if count_in_take(take) is 0: return shaped(steady(0), swell(0, 0))
@@ -321,7 +341,37 @@ public define read_squeezed(bytes: text) -> result Recording:
         choose read_ogg(bytes):
             error(why) then error(why)
             ok(o) then:
-                if o.count > o.rate * long_take then ok(Recording{left: [], right: [], rate: o.rate, packed: [o]}) else ok(unpacked(o))
+                played = keys_told(bytes, o.count)
+                # An instrument is read here and there, so it cannot be unpacked as it goes.
+                if o.count > o.rate * long_take and length(played) is 0 then ok(Recording{left: [], right: [], rate: o.rate, packed: [o]}) else ok(Recording{..unpacked(o), keys: played})
+
+# The keys of an instrument, as its file tells them in a comment: `KEYS=440:1:0:96000:48000,...` is
+# pitch, hard, from, upto and again for each. One that is not inside the recording is left out.
+define keys_told(bytes: text, count: number) -> list of Key:
+    # The comments come first in the file.
+    edit at = -1
+    loop i in 0 until min(bytes_count(bytes) - 5, 400):
+        if byte_at(bytes, i) is 75 and byte_at(bytes, i + 1) is 69 and byte_at(bytes, i + 2) is 89 and byte_at(bytes, i + 3) is 83 and byte_at(bytes, i + 4) is 61:
+            at = i
+            break
+    if at < 4: return []
+    long = byte_at(bytes, at - 4) + byte_at(bytes, at - 3) * 256
+    if at + long > bytes_count(bytes): return []
+    edit out: list of Key = []
+    loop word in split(text_of(bytes_part(bytes, at + 5, at + long)), ","):
+        n = loop w in split(word, ":"): collect (if is_figures_only(w) then to_real(w) else 0.0)
+        if length(n) is not 5: continue
+        key = Key{pitch: n[0], hard: n[1], from: to_whole(n[2]), upto: to_whole(n[3]), again: to_whole(n[4])}
+        if key.pitch > 0 and key.from >= 0 and key.upto > key.from + 8 and key.upto <= count and (key.again is 0 or (key.again >= key.from and key.again < key.upto - 8)): out = append(out, key)
+    out
+
+define is_figures_only(w: text) -> truth:
+    edit points = 0
+    loop i in 0 until bytes_count(w):
+        b = byte_at(w, i)
+        if b is 46: points += 1
+        else if b < 48 or b > 57: return false
+    bytes_count(w) > points and bytes_count(w) < 16 and points < 2
 
 define unpacked(o: Ogg) -> Recording:
     edit left: list of i16 = []
@@ -705,8 +755,15 @@ type Voice: number_of: number, makings: list of Making, dials: list of text, tak
 define line_length(m: Making) -> number:
     if m.does is is_string: return string_line
     if m.does is is_grains: return 8
+    if m.does is is_keys: return heads * head_long + 1
     if m.does is is_drawn: return to_whole(ceil(m.by_x * rate_of_sound)) + 8
     if m.does is is_echo or m.does is is_later then max(1, to_whole(round(m.by_x * rate_of_sound))) else 0
+
+# So many notes of an instrument ring at once, and so many numbers are kept for each: the key and 1 (0
+# is none), how far into it, the part of a sample, the pace, how loud, how much is left after each
+# sample and the beats until it is let go.
+heads = 6
+head_long = 7
 
 # As long as the deepest string there is, 24 swings a second.
 string_line = 2048
@@ -852,6 +909,7 @@ define levels_of(edit v: Voice) -> Levels:
             is_hold then:
                 level = v.kept[s * 4]
                 moving = v.kept[s * 4 + 2] is 1 or (v.kept[s * 4 + 2] is 0 and level is not 0) or (v.kept[s * 4 + 2] is 2) or begins_soon(v, m)
+            is_keys then: moving = any_head(v.lines, v.line_at[s]) or begins_soon(v, Making{..m, one: v.makings[m.three].one})
             is_low then: moving = one_moves or one is not 0 or rings_on(edit v.kept, s)
             is_band then: moving = one_moves or one is not 0 or rings_on(edit v.kept, s)
             is_high then: moving = one_moves or one is not 0 or rings_on(edit v.kept, s)
@@ -925,6 +983,7 @@ define remembers(does: Does) -> truth:
         is_follow then true
         is_drawn then true
         is_grains then true
+        is_keys then true
         _ then false
 
 # Rings for the blocks of so many steps.
@@ -1008,6 +1067,7 @@ define make_block(edit v: Voice, edit work: list of list of f32):
             is_follow then follow_on(edit out, work[m.one], edit v.kept, s, m)
             is_drawn then drawn_on(edit out, work[m.one], work[m.two], edit v.lines, v.line_at[s], line_length(m), v.clock, m, edit v.kept, s)
             is_grains then grains_on(edit out, work[m.three], work[m.two], edit v.lines, v.line_at[s], v.clock, m, v.takes[m.one])
+            is_keys then keys_on(edit out, work[m.two], v.kept, edit v.lines, v.line_at[s], m, v.scores[v.makings[m.three].one], v.takes[m.one])
         work[s] = out
     v.clock += block_length
 
@@ -1153,6 +1213,106 @@ define grains_on(edit out: list of f32, place: list of f32, speed: list of f32, 
             run += clamp(speed[i], 0, 16) * (take.rate / 48000)
         lines[from + g * 2] = begins
         lines[from + g * 2 + 1] = run
+
+define any_head(lines: list of f32, from: number) -> truth:
+    loop h in 0 until heads:
+        if lines[from + h * head_long] > 0: return true
+    false
+
+# The key that is nearest a note in pitch, of those the one played most alike, and of those that are
+# as near the one whose `turn` it is: the same note twice is not the same recording twice.
+define key_for(all: list of Key, pitch: f32, hard: f32, turn: number) -> number:
+    edit best: f32 = 1000000
+    edit alike = 0
+    loop k in all:
+        off = off_key(k, pitch, hard)
+        if off < best - 0.001:
+            best = off
+            alike = 1
+        else if off < best + 0.001: alike += 1
+    edit left = turn % max(alike, 1)
+    loop i, k in all:
+        if off_key(k, pitch, hard) < best + 0.001:
+            if left is 0: return i
+            left -= 1
+    0
+
+define off_key(k: Key, pitch: f32, hard: f32) -> f32: abs(log2(max(pitch, 1) / k.pitch)) * 100 + abs(k.hard - hard)
+
+define keys_on(edit out: list of f32, beats: list of f32, kept: list of f32, edit lines: list of f32, start: number, m: Making, notes: Notes, take: Recording):
+    count = length(notes.notes)
+    from = beat_from(beats, kept, m.two)
+    upto = beat_upto(kept, m.two)
+    a_beat: f32 = max(kept[m.two * 4 + 3], 0) / 48000
+    all_are(edit out, 0)
+    edit next = if count > 0 then note_from(notes, from) else 0
+    edit due = if count > 0 then begins_at(notes, next) else upto + 1.0
+    edit at = 0
+    loop:
+        stop = if due >= upto then block_length else clamp(to_whole(ceil((due - from) / max(a_beat, 0.0000001))), at, block_length - 1)
+        loop h in 0 until heads: head_on(edit out, edit lines, start + h * head_long, a_beat, at, stop, m, take)
+        if due >= upto: break
+        n = notes.notes[next % count]
+        if n.often >= 1 or chance(notes.seed, next) < n.often * 16777216:
+            turn = to_whole(lines[start + heads * head_long])
+            lines[start + heads * head_long] = (turn + 1) % 60000
+            which = key_for(take.keys, n.pitch, n.hard, turn // heads + turn)
+            key = take.keys[which]
+            mine = start + turn % heads * head_long
+            lines[mine] = which + 1
+            lines[mine + 1] = 0
+            lines[mine + 2] = 0
+            lines[mine + 3] = clamp(n.pitch / key.pitch, 0, 16) * m.by_y
+            lines[mine + 4] = n.hard
+            lines[mine + 5] = 1
+            lines[mine + 6] = n.long
+            # The one that is to give way for the next note is silent before it comes.
+            after = start + (turn + 1) % heads * head_long
+            lines[after + 5] = min(lines[after + 5], 0.99)
+            lines[after + 6] = 0
+        at = stop
+        next += 1
+        due = begins_at(notes, next)
+
+define head_on(edit out: list of f32, edit lines: list of f32, h: number, a_beat: f32, from: number, upto: number, m: Making, take: Recording):
+    if lines[h] is 0 or upto <= from: return
+    key = take.keys[to_whole(lines[h]) - 1]
+    edit whole = key.from + to_whole(lines[h + 1])
+    edit past = lines[h + 2]
+    pace = lines[h + 3]
+    edit loud = lines[h + 4]
+    if lines[h + 6] <= 0 and lines[h + 5] is 1: lines[h + 5] = left_a_sample(m.by_x)
+    keeps = lines[h + 5]
+    edit over = false
+    loop i in from until upto:
+        p0 = key_at(take, whole - 1, key, m)
+        p1 = key_at(take, whole, key, m)
+        p2 = key_at(take, whole + 1, key, m)
+        p3 = key_at(take, whole + 2, key, m)
+        out[i] = out[i] + loud * (p1 + past * 0.5 * (p2 - p0 + past * (2 * p0 - 5 * p1 + 4 * p2 - p3 + past * (3 * (p1 - p2) + p3 - p0))))
+        loud = loud * keeps
+        past += pace
+        steps = whole_in_reason(past)
+        past -= steps
+        whole += steps
+        if whole >= key.upto:
+            if key.again is 0:
+                over = true
+                break
+            whole = key.again + (whole - key.upto) % (key.upto - key.again)
+    lines[h + 1] = whole - key.from
+    lines[h + 2] = past
+    lines[h + 4] = loud
+    lines[h + 6] = lines[h + 6] - a_beat * (upto - from)
+    if over or loud < 0.00003: lines[h] = 0
+
+# Past its end a held key goes on where it begins again, and any other is silent.
+define key_at(take: Recording, at: number, key: Key, m: Making) -> f32:
+    if at < key.from: return 0
+    if at >= key.upto:
+        if key.again is 0: return 0
+        return take_at(take, key.again + (at - key.upto), m)
+    take_at(take, at, m)
 
 # The steps that only reckon.
 define all_are(edit out: list of f32, level: f32):
@@ -3822,6 +3982,38 @@ define test_a_held_note_is_held():
     one = Notes{notes: [Note{at: 0, long: 1, pitch: 220, hard: 1, often: 1}], beats: 4, seed: 1}
     up = samples_of(held_notes(one, counted(steady(120)), 0.01, 0.1), 1)
     require up[1000] is 1 and up[23000] is 1 and up[24200] < 1 and up[30000] < 0.001
+
+# An instrument of two keys that are clean tones, of 200 and 400 swings: the low one is held, the high
+# one dies away.
+define test_instrument() -> Recording:
+    left = loop i in 0 until 48000: collect (sin(i / 48000 * 6.2831853 * (if i < 24000 then 200 else 400)) * 16000) as i16
+    Recording{left: left, right: [], rate: 48000, packed: [], keys: [Key{pitch: 200, hard: 1, from: 0, upto: 24000, again: 12000}, Key{pitch: 400, hard: 1, from: 24000, upto: 48000, again: 0}]}
+
+define test_an_instrument_takes_the_nearest_key():
+    loop pitch in [180.0, 220.0, 380.0, 450.0]:
+        one = Notes{notes: [Note{at: 0, long: 1, pitch: pitch, hard: 1, often: 1}], beats: 8, seed: 1}
+        heard = samples_of(keyed(test_instrument(), one, counted(steady(60)), 0.1), 0.4)
+        require near_to(swings_a_second(part(heard, 1000, 17000)), pitch, 3)
+
+define test_a_held_key_goes_on_until_it_is_let_go():
+    one = Notes{notes: [Note{at: 0.5, long: 3, pitch: 200, hard: 1, often: 1}, Note{at: 0.75, long: 3, pitch: 400, hard: 0.5, often: 1}], beats: 8, seed: 1}
+    heard = samples_of(keyed(test_instrument(), one, counted(steady(60)), 0.1), 5)
+    # The low key lasts half a second, and is heard for three. There is no step in it where it goes on.
+    require loudest(part(heard, 0, 23990)) is 0
+    require loudest(part(heard, 100000, 160000)) > 0.45
+    loop i in 80000 until 160000: require abs(heard[i] - heard[i - 1]) < 0.02
+    require loudest(part(heard, 180000, 240000)) < 0.001
+
+define test_many_notes_ring_at_once_without_a_click():
+    notes = loop i in 0 until 40: collect Note{at: i / 8, long: 4, pitch: 200 + i % 3 * 10, hard: 1, often: 1}
+    heard = samples_of(keyed(test_instrument(), Notes{notes: notes, beats: 5, seed: 1}, counted(steady(60)), 2), 4)
+    loop i in 1 until length(heard): require abs(heard[i] - heard[i - 1]) < 0.15
+
+define test_a_file_tells_its_keys():
+    # Its length in four bytes stands before a comment, here 67.
+    told = keys_told("OggS....C\0\0\0KEYS=440:1:0:900:300,220.5:0.5:900:1800:0,x:1:0:900:0,5:1:0:90000:0more", 2000)
+    require length(told) is 2 and told[0].again is 300 and told[1].pitch is 220.5
+    require length(keys_told("OggS", 2000)) is 0
 
 define test_a_note_that_comes_at_times():
     some_of = Notes{notes: [Note{at: 0, long: 1, pitch: 220, hard: 1, often: 0.5}], beats: 1, seed: 3}
