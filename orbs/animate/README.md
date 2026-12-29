@@ -1,0 +1,37 @@
+# animate
+
+A figure's moves in the hand, while the game runs. See a hand that misses the ledge, hold time, pull the hand to the ledge, and it is so from
+then on. A game with [`adventure`](../adventure/README.md) has the tool by itself, in the editor that F1 opens.
+
+- **Press the figure** and take **Pose** in the ring, or **Space** and Pose. Time stands still and one looks from near.
+- **Pull a part**: hands, feet, elbows, knees, hips. A hand or a foot that comes near a wall lies flat on it; **Ctrl** lets it go past. **Shift** turns
+  it instead of moving it. The head and the back are only turned.
+- **Pull the line of time** to see how it moved in the last seconds, and stop where it is wrong.
+- **Moves** in the ring shows a move on the spot, over and over: walk, run, jump, swim. What is known only where it is done, as to climb,
+  is done in the game, and the line goes back to it.
+- **Only here** makes what is pulled so just at that moment of the move, and a star on the line says where. Without it, it is so all through the move.
+- **Both sides** gives the other hand or foot the same, half a stride later.
+- **Mix in** puts something of another move in this one, in the arms alone or in all but the legs.
+- What is pulled is one change to undo, with **Ctrl Z**. **As it was** takes away all that was put right about a part in a move.
+
+It is written as `posture` on the thing in the scene, which [`posture`](../posture/README.md) describes, so an AI can write it as well.
+
+## In a game of your own
+
+```orion
+# In what draws the figure, last of all:
+pose = animated("hero", figure, pose, how, worn, in_editor(), step, meets)
+```
+
+`how` is the `Posture` of the thing, `worn` where it is in its moves, and `meets` what a look meets in the world, as a `FigureMet`.
+Then `animate_tool` among the game's `editor_tools()`. Without the editor open it only does what `held_so` does.
+
+| | |
+|---|---|
+| the tool | `animate_tool` |
+| each picture | `animated` `FigureMet` |
+
+## Watch out for
+
+- It changes how a figure is drawn and not where it is. How fast it walks or how high it jumps is in [`hero`](../hero/README.md).
+- For two legs only.
