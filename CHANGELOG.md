@@ -860,6 +860,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
+  other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm
   ran, or the program fell. It was refused for numbers, texts, lists and tables already.
 - **A page with large files beside it goes on where it is laid** (`--beside`) - a place that marks pictures made them longer, and the page stopped when
