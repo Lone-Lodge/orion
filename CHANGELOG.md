@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Every room in Showcase is a place** - rooms 2 to 9 were one corridor in eight colours. They are now gates of neon over a floor that mirrors, a hall
+  of brick and steel under a cradle of Newton's, a cave with lava, a pool with falls, a museum, a greenhouse, a concert hall whose end wall
+  dances to what is heard, and an arcade with invaders.
 - **Nothing new holds up a game that goes on** - from its 30th picture a page waits for no shader: what is made ahead, or handed over by another
   core, is made beside the pictures, and smoke and fire (`vfx`) begin when the card has made what they work with. Showcase stood still 20
   times on the way through its rooms, before physics, effects and figures.
