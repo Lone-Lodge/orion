@@ -10,6 +10,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   does. A part in `ui` that says `takes = mouse` or `takes = all` gets it, and gives it back when it is gone. `modes` are what one does for a while,
   on foot, driving or building, each with actions of its own (`doing.now = "driving"`). Escape, F12, the editor, another window and a held Alt let the
   mouse go. On Windows it is read as its own counts (`WM_INPUT`).
+- **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
+  shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors at half the
+  size (`Copies.mirrors`), and water at the height of the sea carries no ice.
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).
@@ -864,6 +867,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
+  something thin that this picture missed, and kept it for some pictures.
+- **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
+  other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm
   ran, or the program fell. It was refused for numbers, texts, lists and tables already.
 - **A page with large files beside it goes on where it is laid** (`--beside`) - a place that marks pictures made them longer, and the page stopped when

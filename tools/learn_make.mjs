@@ -22,6 +22,10 @@ fs.writeFileSync(path.join(SITE, 'engine.js'), `${read('runtime/orion_host.js')}
 fs.writeFileSync(path.join(SITE, 'worker.json'), JSON.stringify([read('runtime/orion_host.js'), plain('docs/learn/ll_to_wasm.js'), plain('docs/learn/run.js'), read('docs/learn/worker.js')].join('\n')));
 
 const pages = JSON.parse(fs.readFileSync(path.join(OUT, 'learn.json'), 'utf8'));
+// The guide to a first game is a page as well, with its pictures.
+const first = read('docs/FIRST_GAME.sv.md');
+for (const [, from] of first.matchAll(/^!\[[^\]]*\]\(([^)]+)\)/gm)) fs.cpSync(path.join(ROOT, 'docs', from), path.join(SITE, from));
+pages.unshift({ orb: 'first-game', title: /^# (.+)/.exec(first)[1], guide: first, examples: [], facts: [] });
 
 // What the compiler is given in the page: every orb a program may use, and the small files they embed.
 // Large pictures only of those that an example uses.
@@ -106,7 +110,7 @@ fs.rmSync(path.join(OUT, 'work'), { recursive: true, force: true });
 // The same for who reads text: a file for each orb, and one that tells of them all.
 const told = (note) => note.split(/^no example:/m)[0].trim();
 const asMarkdown = (page) => [page.guide.trim(), ...page.examples.map((it) => `## Example: ${it.title}\n\n${it.about}\n\n${Object.entries({ [path.basename(it.path)]: it.source, ...it.beside }).map(([name, text]) => `\`${name}\`\n\n\`\`\`${name.endsWith('.or') ? 'orion' : ''}\n${text.trimEnd()}\n\`\`\``).join('\n\n')}`),
-  '## Reference', ...page.facts.map((fact) => [`### ${fact.name}`, `\`\`\`orion\n${[fact.head, ...fact.examples.map((one) => `    example ${one}`)].join('\n')}\n\`\`\``, told(fact.note)].filter(Boolean).join('\n\n'))].join('\n\n') + '\n';
+  ...(page.facts.length ? ['## Reference'] : []), ...page.facts.map((fact) => [`### ${fact.name}`, `\`\`\`orion\n${[fact.head, ...fact.examples.map((one) => `    example ${one}`)].join('\n')}\n\`\`\``, told(fact.note)].filter(Boolean).join('\n\n'))].join('\n\n') + '\n';
 for (const page of pages) fs.writeFileSync(path.join(SITE, `${page.orb}.md`), asMarkdown(page));
 const lead = (page) => page.guide.replace(/^# .*\n+/, '').split(/\n\s*\n/)[0].replaceAll('\n', ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
-fs.writeFileSync(path.join(SITE, 'llms.txt'), `# Orion\n\n> A language that looks like Python and is not, and an engine written in it. One file for each library, made from its code.\n\n${pages.map((page) => `- [${page.orb}](${page.orb}.md): ${lead(page)}`).join('\n')}\n`);
+fs.writeFileSync(path.join(SITE, 'llms.txt'), `# Orion\n\n> A language that looks like Python and is not, and an engine written in it. One file for each library, made from its code.\n\n${pages.map((page) => `- [${page.title || page.orb}](${page.orb}.md): ${lead(page)}`).join('\n')}\n`);
