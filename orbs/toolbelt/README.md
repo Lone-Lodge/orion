@@ -30,5 +30,5 @@ belt_shown(belt, s)
 |---|---|
 | what there is to choose | `ToolKind` `ToolSign` |
 | each step | `Toolbelt` `new_toolbelt` `belt_turn` `open_ring` |
-| each picture | `belt_shown` |
+| each picture | `belt_shown`, with `shows: true` while the picture shows what is pointed at |
 | what a key does just now | `key_hint("Ctrl", "Draw over")` |

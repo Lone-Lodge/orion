@@ -1,0 +1,222 @@
+# The castle in the engine's editor. What is drawn by hand here is a list of lines, and the editor works on things in a scene: this is the
+# way between the two. A tower drawn with the castle's own pen is a thing in the tree, and one that is pulled, turned or removed there is
+# so in the castle.
+use engine (Has, nothing_had)
+use inspect (ThingBox, thing_box)
+use mason (MasonLine)
+use math
+use rules (Built, Fitting, Line, drawn)
+use scene (Scene, Thing)
+
+# Which line each thing is, by its path, and which turn it has there.
+type Known: number: table of number, turned: table of f32
+
+define known() -> Known: slot_get("castle:known", Known{number: {}, turned: {}})
+
+define up_turn(part_of: f32) -> Quat: quat_about(vec3(0, 1, 0), part_of * 6.2831853)
+
+define or_so<item>(x: maybe item, otherwise: item) -> item:
+    choose x:
+        some(y) then y
+        none then otherwise
+
+# --- From a thing to its line ---
+
+# The points are from where the thing stands, as they are in every scene with lines.
+define line_on(h: Has<Vec3>, l: MasonLine, id: number, was: Line) -> Line:
+    at = or_so(h.at, vec3(0, 0, 0))
+    turned = up_turn(or_so(h.turned, 0))
+    size = or_so(h.size, vec3(1, 1, 1))
+    place = (p: Vec3) -> Vec3:
+        q = turn(turned, vec3(p.x * size.x, 0, p.z * size.z))
+        vec3(at.x + q.x, p.y * size.y, at.z + q.z)
+    Line{
+        ..was, id: id, kind: l.kind, points: loop p in l.points: collect place(p), high: or_so(l.high, was.high) * size.y, wide: or_so(l.wide, was.wide) * (size.x + size.z) / 2, stiff: or_so(l.stiff, was.stiff),
+        lift: max(0, at.y), seed: or_so(l.seed, id), style: or_so(l.style, {}), shape: or_so(l.shape, {}), fittings: loop f in or_so(l.fittings, []): collect Fitting{..f, at: place(f.at)}
+    }
+
+# --- And back ---
+
+define middle_of_points(points: list of Vec3) -> Vec3:
+    edit low = points[0]
+    edit top = points[0]
+    loop p in points:
+        low = vec3(min(low.x, p.x), 0, min(low.z, p.z))
+        top = vec3(max(top.x, p.x), 0, max(top.z, p.z))
+    scale(add(low, top), 0.5)
+
+# What stands for a line in the scene. A thing that is there already keeps its place and its turn, so that a hand that holds it does not lose it.
+define thing_has(l: Line, was: Has<Vec3>) -> Has<Vec3>:
+    middle = middle_of_points(l.points)
+    at = choose was.at:
+        some(p) then vec3(p.x, l.lift, p.z)
+        none then vec3(middle.x, l.lift, middle.z)
+    back = quat_back(up_turn(or_so(was.turned, 0)))
+    place = (p: Vec3) -> Vec3:
+        q = turn(back, vec3(p.x - at.x, 0, p.z - at.z))
+        vec3(q.x, p.y, q.z)
+    Has{
+        ..was, at: some(at), size: some(vec3(1, 1, 1)),
+        line: some(MasonLine{
+            kind: l.kind, points: loop p in l.points: collect place(p), high: some(l.high), wide: some(l.wide), stiff: some(l.stiff), lift: none, seed: some(l.seed), style: if length(keys(l.style)) is 0 then none else some(l.style),
+            shape: if length(keys(l.shape)) is 0 then none else some(l.shape), fittings: if length(l.fittings) is 0 then none else some(loop f in l.fittings: collect Fitting{..f, at: place(f.at)})
+        })
+    }
+
+# What is written is a little less exact than what is drawn.
+define is_near_by(a: Vec3, b: Vec3) -> truth: distance(a, b) < 0.004
+
+define is_same_line(a: Line, b: Line) -> truth:
+    if a.kind is not b.kind or length(a.points) is not length(b.points) or length(a.fittings) is not length(b.fittings): return false
+    if abs(a.high - b.high) + abs(a.wide - b.wide) + abs(a.lift - b.lift) > 0.004 or a.seed is not b.seed or a.stiff is not b.stiff or a.style is not b.style: return false
+    if length(keys(a.shape)) is not length(keys(b.shape)): return false
+    loop name, much in a.shape:
+        if not has(b.shape, name) or abs(b.shape[name] - much) > 0.002: return false
+    loop i, p in a.points:
+        if not is_near_by(p, b.points[i]): return false
+    loop i, f in a.fittings:
+        g = b.fittings[i]
+        if f.kind is not g.kind or not is_near_by(f.at, g.at) or abs(f.wide - g.wide) > 0.004: return false
+    true
+
+# --- The whole castle ---
+
+# The lines as the scene has them. Those that were there keep their order, since what is built later stands on what was built before.
+public define lines_after(scene: Scene<Has<Vec3> >, lines: list of Line, next: number) -> (list of Line, number):
+    edit k = known()
+    edit new_ones: list of Line = []
+    edit there: table of Line = {}
+    edit now = next
+    loop t in scene.things:
+        choose t.has.line:
+            none then _ = 0
+            some(l) then:
+                if length(l.points) > 0 and not or_so(t.has.hidden, false):
+                    if not has(k.number, t.path):
+                        k.number[t.path] = now
+                        now += 1
+                    id = k.number[t.path]
+                    k.turned[t.path] = or_so(t.has.turned, 0)
+                    edit was = drawn(id, l.kind, [])
+                    edit is_old = false
+                    loop o in lines where o.id is id:
+                        was = o
+                        is_old = true
+                    made = line_on(t.has, l, id, was)
+                    if not is_old: new_ones = append(new_ones, made)
+                    else: there["{id}"] = if is_same_line(made, was) then was else made
+    slot_set("castle:known", k)
+    kept = loop o in lines where has(there, "{o.id}"): collect there["{o.id}"]
+    (kept + new_ones, now)
+
+# The scene as it is to be when the lines are these, or nothing when it says so already.
+public define scene_after(scene: Scene<Has<Vec3> >, lines: list of Line) -> maybe Scene<Has<Vec3> >:
+    edit k = known()
+    edit by_number: table of Line = {}
+    loop l in lines where length(l.points) > 0: by_number["{l.id}"] = l
+    edit is_new = false
+    edit seen: table of truth = {}
+    edit things: list of Thing<Has<Vec3> > = []
+    # Where each thing went, for those that stand under it, or -2 for one that is gone.
+    edit went: list of number = []
+    loop t in scene.things:
+        under = if t.under < 0 then -1 else went[t.under]
+        edit h = t.has
+        edit is_gone = under is -2
+        choose t.has.line:
+            none then _ = 0
+            some(l) then:
+                if not or_so(t.has.hidden, false):
+                    id = "{get_or(k.number, t.path, 0)}"
+                    if not has(by_number, id): is_gone = true
+                    else:
+                        seen[id] = true
+                        now = by_number[id]
+                        if not is_same_line(line_on(t.has, l, now.id, now), now):
+                            h = thing_has(now, t.has)
+                            is_new = true
+        if is_gone:
+            is_new = true
+            went = append(went, -2)
+        else:
+            went = append(went, length(things))
+            things = append(things, Thing{path: t.path, under: under, has: h})
+    loop l in lines where length(l.points) > 0 and not has(seen, "{l.id}"):
+        is_new = true
+        path = "{join(split(l.kind, " "), "_")}_{l.id}"
+        k.number[path] = l.id
+        k.turned[path] = 0
+        things = append(things, Thing{path: path, under: -1, has: thing_has(l, nothing_had())})
+    if not is_new: return none
+    slot_set("castle:known", k)
+    some(Scene{things: things})
+
+# --- Where they are ---
+
+type Boxed: stamp: text, boxes: list of ThingBox
+
+# A box round all that is built of each line, for one who presses in the picture. `made` is a number that changes when something is built. The land has none: one would never get past it.
+public define castle_boxes(built: list of Built, made: number) -> list of ThingBox:
+    k = known()
+    stamp = "{made} {length(k.number)}"
+    was = slot_get("castle:boxed", Boxed{stamp: "", boxes: []})
+    if was.stamp is stamp: return was.boxes
+    edit out: list of ThingBox = []
+    loop path, id in k.number:
+        loop b in built where b.line.id is id:
+            turned = up_turn(get_or(k.turned, path, 0))
+            back = quat_back(turned)
+            edit low = vec3(1000000, 1000000, 1000000)
+            edit top = scale(low, -1)
+            loop i, p in b.all.parts where not b.all.done[i]:
+                at = turn(back, p.at)
+                of = quat_times(back, p.turned)
+                x = turn(of, vec3(p.size.x / 2, 0, 0))
+                y = turn(of, vec3(0, p.size.y / 2, 0))
+                z = turn(of, vec3(0, 0, p.size.z / 2))
+                half = vec3(abs(x.x) + abs(y.x) + abs(z.x), abs(x.y) + abs(y.y) + abs(z.y), abs(x.z) + abs(y.z) + abs(z.z))
+                low = vec3(min(low.x, at.x - half.x), min(low.y, at.y - half.y), min(low.z, at.z - half.z))
+                top = vec3(max(top.x, at.x + half.x), max(top.y, at.y + half.y), max(top.z, at.z + half.z))
+            if low.x < top.x: out = append(out, ThingBox{..thing_box(path, turn(turned, scale(add(low, top), 0.5)), sub(top, low)), turned: turned})
+    slot_set("castle:boxed", Boxed{stamp: stamp, boxes: out})
+    out
+
+public define edited_id(path: text) -> number: get_or(known().number, path, 0)
+
+# --- Tests ---
+
+define edited_test_lines() -> list of Line:
+    [Line{..drawn(7, "wall", [vec3(0, 0, 0), vec3(4, 0, 0)]), high: 3, wide: 1}, Line{..drawn(9, "pine wood", [vec3(9, 0, 9)]), high: 2, wide: 5}]
+
+define test_the_castle_is_things_and_the_things_a_castle():
+    slot_set("castle:known", Known{number: {}, turned: {}})
+    lines = edited_test_lines()
+    choose scene_after(Scene{things: []}, lines):
+        none then require false
+        some(scene) then:
+            require (loop t in scene.things: collect t.path) is ["wall_7", "pine_wood_9"] and scene.things[0].has.at is some(vec3(2, 0, 0))
+            require scene_after(scene, lines) is none and lines_after(scene, lines, 10) is (lines, 10)
+            # Moved, turned a quarter and lifted in the editor.
+            edit moved = scene
+            edit t = moved.things[0]
+            t.has.at = some(vec3(12, 1, 0))
+            t.has.turned = some(0.25)
+            moved.things[0] = t
+            now, _ = lines_after(moved, lines, 10)
+            require distance(now[0].points[0], vec3(12, 0, 2)) < 0.01 and now[0].lift is 1 and now[1] is lines[1]
+            require scene_after(moved, now) is none
+            # A copy is a line of its own, and one that is gone is gone.
+            copy = Thing{..moved.things[0], path: "wall_8"}
+            twins, next = lines_after(Scene{things: [moved.things[0], copy]}, now, 10)
+            require (loop l in twins: collect l.id) is [7, 10] and next is 11
+            choose scene_after(Scene{things: [moved.things[0], copy]}, [twins[1]]):
+                none then require false
+                some(left) then require (loop o in left.things: collect o.path) is ["wall_8"]
+
+
+# generated by `orbit test` - runs every test_* in the entry file
+define main():
+    print("test_the_castle_is_things_and_the_things_a_castle ... ")
+    test_the_castle_is_things_and_the_things_a_castle()
+    print_line("ok")
+    print_line("1 test(s) passed")
