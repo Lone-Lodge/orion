@@ -37,6 +37,7 @@
 use gpu
 use math
 use shader
+use svg
 use typeface
 use window
 
@@ -1169,160 +1170,11 @@ define icon_of(edit ui: Ui, name: text) -> maybe Letter:
 
 # ----- Outlines as SVG writes them -----
 
-# The next number in a path, and past it. "l-3.5.5" is -3.5 and .5. A `flag` is one digit,
-# for they may stand with nothing between. When there is no number there it stays.
-define path_number(b: list of number, edit i: number, flag: truth) -> maybe f32:
-    edit k = i
-    loop:
-        if k >= length(b) or not (b[k] is 32 or b[k] is 44 or b[k] is 10 or b[k] is 13 or b[k] is 9): break
-        k += 1
-    from = k
-    edit dotted = false
-    loop:
-        if k >= length(b): break
-        c = b[k]
-        digit = c >= 48 and c <= 57
-        sign = (c is 45 or c is 43) and (k is from or b[k - 1] is 101)
-        dot = c is 46 and not dotted
-        if not (digit or sign or dot or c is 101 and k > from): break
-        if dot: dotted = true
-        k += 1
-        if flag: break
-    if k is from: return none
-    says = text_of(bytes_part(b, from, k))
-    whole = if starts_with(says, ".") then "0{says}" else replace(replace(says, "-.", "-0."), "+", "")
-    if not is_number(whole): return none
-    i = k
-    some(whole as number)
-
-define path_point(base: Vec2, n: list of f32, k: number) -> Vec2:
-    vec2(base.x + n[k], base.y + n[k + 1])
-
 # An outline as lines in a square of 1 with y up. The text begins with how wide its square is.
 define path_lines(path: text) -> list of Vec4:
-    b = bytes_of(path)
-    edit i = 0
-    across: f32 = choose path_number(b, edit i, false):
-        some(x) then x
-        none then 1
-    edit out: list of Vec4 = []
-    edit at = vec2(0, 0)
-    edit begin = vec2(0, 0)
-    edit bend = vec2(0, 0)
-    edit command = ""
-    edit before = ""
-    loop:
-        loop:
-            if i >= length(b) or b[i] >= 65 or b[i] >= 43 and b[i] is not 44: break
-            i += 1
-        if i >= length(b): break
-        if b[i] >= 65:
-            command = text_of([b[i]])
-            i += 1
-        sort = upper(command)
-        own = command is not sort
-        if sort is "Z":
-            out = line_on(out, at, begin, across)
-            at = begin
-            before = "Z"
-            command = ""
-            continue
-        many = choose sort:
-            "M" then 2
-            "L" then 2
-            "H" then 1
-            "V" then 1
-            "Q" then 4
-            "T" then 2
-            "C" then 6
-            "S" then 4
-            "A" then 7
-            _ then 0
-        edit n: list of f32 = []
-        loop k in 0 until many:
-            choose path_number(b, edit i, sort is "A" and (k is 3 or k is 4)):
-                some(x) then:
-                    n = append(n, x)
-                none then break
-        # Not a path, or cut in the middle: what came before it is what there is.
-        if many is 0 or length(n) < many: break
-        base = if own then at else vec2(0, 0)
-        first: Vec2 = if before is "C" or before is "S" or before is "Q" or before is "T" then sub2(scale2(at, 2), bend) else at
-        choose sort:
-            "M" then:
-                at = path_point(base, n, 0)
-                begin = at
-                # More pairs after an M are lines.
-                command = if own then "l" else "L"
-            "L" then:
-                to = path_point(base, n, 0)
-                out = line_on(out, at, to, across)
-                at = to
-            "H" then:
-                to = vec2(base.x + n[0], at.y)
-                out = line_on(out, at, to, across)
-                at = to
-            "V" then:
-                to = vec2(at.x, base.y + n[0])
-                out = line_on(out, at, to, across)
-                at = to
-            "A" then:
-                to = path_point(base, n, 5)
-                loop p in arc_points(at, to, n[0], n[1], n[2], n[3] > 0.5, n[4] > 0.5):
-                    out = line_on(out, at, p, across)
-                    at = p
-            _ then:
-                # A bend with one point to lean on is one with two, a third of the way from it.
-                single = sort is "Q" or sort is "T"
-                lean: Vec2 = if sort is "Q" then path_point(base, n, 0) else if sort is "T" then first else at
-                to = path_point(base, n, many - 2)
-                lean_one: Vec2 = if single then add2(scale2(at, 1 / 3), scale2(lean, 2 / 3)) else if sort is "S" then first else path_point(base, n, 0)
-                lean_two: Vec2 = if single then add2(scale2(to, 1 / 3), scale2(lean, 2 / 3)) else path_point(base, n, many - 4)
-                from = at
-                loop k in 1 to 8:
-                    t: f32 = k / 8
-                    u = 1 - t
-                    p = add2(add2(scale2(from, u * u * u), scale2(lean_one, 3 * u * u * t)), add2(scale2(lean_two, 3 * u * t * t), scale2(to, t * t * t)))
-                    out = line_on(out, at, p, across)
-                    at = p
-                bend = if single then lean else lean_two
-        before = sort
-    out
-
-define line_on(lines: list of Vec4, from: Vec2, to: Vec2, across: f32) -> list of Vec4:
-    if from.x is to.x and from.y is to.y then lines else append(lines, vec4(from.x / across, 1 - from.y / across, to.x / across, 1 - to.y / across))
-
-# The points along a part of an ellipse, as SVG tells one: see its appendix B.2.4.
-define arc_points(from: Vec2, to: Vec2, wide: f32, tall: f32, lean: f32, large: truth, onward: truth) -> list of Vec2:
-    if wide is 0 or tall is 0: return [to]
-    turn = lean * 3.14159265 / 180
-    c = cos(turn)
-    s = sin(turn)
-    half = scale2(sub2(from, to), 0.5)
-    x = c * half.x + s * half.y
-    y = c * half.y - s * half.x
-    # Too small to reach is made just large enough.
-    short = sqrt(max(1, x * x / (wide * wide) + y * y / (tall * tall)))
-    rx = abs(wide) * short
-    ry = abs(tall) * short
-    under_it = rx * rx * y * y + ry * ry * x * x
-    if under_it is 0: return [to]
-    far = sqrt(max(0, (rx * rx * ry * ry - under_it) / under_it)) * (if large is onward then -1 else 1)
-    mx = far * rx * y / ry
-    my = 0 - far * ry * x / rx
-    middle = vec2(c * mx - s * my + (from.x + to.x) / 2, s * mx + c * my + (from.y + to.y) / 2)
-    first = atan2((y - my) / ry, (x - mx) / rx)
-    last = atan2((0 - y - my) / ry, (0 - x - mx) / rx)
-    whole: f32 = 6.2831853
-    edit sweep = last - first
-    if onward and sweep < 0: sweep += whole
-    if not onward and sweep > 0: sweep -= whole
-    count = max(1, to_whole(ceil(abs(sweep) / 0.4)))
-    loop k in 1 to count:
-        a = first + sweep * k / count
-        px = rx * cos(a)
-        py = ry * sin(a)
-        collect if k is count then to else vec2(c * px - s * py + middle.x, s * px + c * py + middle.y)
+    cut_at = index_of(path, " ")
+    across = to_real(part(path, 0, max(cut_at, 0)) as number)
+    loop l in outline_lines(part(path, cut_at + 1, length(path))): collect vec4(l.x / across, 1 - l.y / across, l.z / across, 1 - l.w / across)
 
 # The signs of a text, one by one. `part` walks from the start of its text, so a long one is taken a piece at a time.
 define signs_of(says: text) -> list of text:
