@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { atStart, numbersOf, seenAt, shapeOf, tunable, withNumber } from '../docs/learn/numbers.js';
 import { hasPicture, newOrion } from '../docs/learn/run.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'dist/learn'), quick = process.argv[2] === 'quick';
@@ -52,6 +53,17 @@ async function test(file) {
     if (listed && /a page has no/.test(why.message)) refused.push(file); else throw why;
   }
 }
+
+// The numbers that are pulled in the page.
+const small = 'define begin(s: Screen) -> f32: 0.6\n\ndefine frame(x: f32, s: Screen) -> f32:\n    x + dial("a", 0.5, -6, 6) + f(-2, x / 3)\n\ndefine main(): show("T", 9, 9, begin, frame)\n', numbers = numbersOf(small), begins = atStart(small);
+const said = JSON.stringify([
+  numbers.slice(0, 6).map((it) => it.word), numbers[1].dial, begins(0), begins(1), withNumber(small, 1, -1.25).includes('dial("a", -1.3, -6, 6)'), shapeOf(withNumber(small, 0, 3)) === shapeOf(small),
+  tunable(small).live, tunable(small).source.includes('f(dial("number 4", -2, -1000000000, 1000000000), x / 3)'), tunable(small, [4]).live, seenAt([0, 3, 0], [0, 3, 0, 1, 0.5, 9], 2).map((n) => Math.round(n * 1000) / 1000), seenAt([0, 0, 20], [0, 0, 0, 0, 0, 9], 2),
+]);
+if (said !== '[["0.6","0.5","-6","6","-2","3"],"a",true,false,true,true,[0,1,4],true,[0,1],[0.5,0.5],null]') wrong.push(`numbers.js answers ${said}`);
+
+// A page with a picture begins the runtime by itself, and gives it what orion_host.js has.
+for (const { module: from, name } of WebAssembly.Module.imports(module('base.wasm'))) if (from === 'env' && !orionHost(() => {}).env[name]) wrong.push(`base.wasm wants ${name}, and no page has it`);
 
 const examples = fs.readdirSync(path.join(ROOT, 'orbs')).map((orb) => `orbs/${orb}/examples`).filter((dir) => fs.existsSync(path.join(ROOT, dir)))
   .flatMap((dir) => fs.readdirSync(path.join(ROOT, dir)).filter((name) => name.endsWith('.or')).map((name) => `${dir}/${name}`));
