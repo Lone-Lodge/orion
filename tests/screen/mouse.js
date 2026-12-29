@@ -30,9 +30,9 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page) => {
   says('a tool has it free', (await told('free')).includes('free') && !(await locked()));
   await page.keyboard.press('t', { delay: 100 });
   says('and gives it back with no press', (await told('locked')).includes('locked') && await locked());
-  // As when somebody presses escape: the page is told no key.
+  // As when somebody presses escape: the page is told no key. The lock can be gone a picture before the page hears of it.
   await page.evaluate(() => document.exitPointerLock());
-  const left = await told('free');
+  const left = await told('key_up escape 0 0');
   says('escape is told when the browser lets it go', left.filter((it) => it.startsWith('key_down escape')).length === 1 && left.filter((it) => it.startsWith('key_up escape')).length === 1, left);
   await page.mouse.down();
   await page.mouse.up();
