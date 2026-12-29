@@ -32,11 +32,15 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   down until it is out again.
 - **`peek`** by a corner leans it out on the side that is open, for as long as it is held. `eyes_of` goes along,
   and `leans_out` says how far.
+- **It puts a shoulder to a wall** when it is steered on into it at a walk: with bent knees and a hand on the wall it
+  sneaks along it, crouched too, and stays there until it is steered away, runs or jumps.
 - **It touches what is near.** It has a hand on the wall it walks along, both on one it stands before, rests them on
   a crate, and leans with its shoulder or its back against a wall when it has stood by it for two seconds.
 - **`jump`** is higher the longer it is held, and works a moment after an edge and a moment
-  before the ground. In the air, against a wall, it comes up over an edge it can reach and else
-  holds on: then `way` climbs, `jump` leaps upwards or away, and `grab` lets go.
+  before the ground. In the air, against a wall, it comes up over an edge it can reach.
+- **It climbs what the game says may be climbed**, and no other wall: a body that is in `climbed_layer` of
+  [`physics`](../physics) too. Hands and feet take hold of the edges that stand out from it. `way` climbs, `jump` leaps
+  upwards or away, and `grab` lets go.
 - **It swims** where the water is too deep to stand in. `water_over` says how high the water is
   where it is, in each step where there are waves: [`sea`](../sea) answers that with `sea_high`.
   `jump` is up and `grab` is down for as long as they are held, and `way` may point there as well. It
@@ -46,11 +50,12 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 - **`grab`** lifts the nearest loose thing before it, up to `strength` kilos, and puts it down
   again. What is heavy makes it slow. The load is a body all the while: it stops at walls,
   and is dropped when it gets stuck. **`throws`** throws it where `aim` says, a ball far and a crate less.
-- **It falls like everybody else** when it is hit, or lands faster than `hurts_at`; it drops
-  what it holds, and gets up again.
+- **It falls only when the game says so**, with `fall` in [`motion`](../motion): it drops what it holds, and gets
+  up again by itself. A hit makes it stagger, and a landing from high up goes deep in its knees. With `falls = true` a
+  hard hit, and a landing faster than `hurts_at`, throw it over as they do everybody else.
 - **`rides`** is for when somebody else moves it, as [`ride`](../ride) does on a horse: it is left
   alone, drops what it holds, and goes on from where it is when `rides` is false again.
-- **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `hurts_at`, `swims`.
+- **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `falls`, `hurts_at`, `swims`.
 
 | | |
 |---|---|
