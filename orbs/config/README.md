@@ -73,7 +73,8 @@ and unpacked in about 12 ms.
 `change_config(source, "house.by_door", "light.reach", "9")` writes one value and leaves
 every other line as it was, comments too. What comes from a template is written as a
 `change`. `add_to_config` and `remove_from_config` do the same for a thing,
-`piece_of_config` gives one as it is written, with all in it, and
+`piece_of_config` gives one as it is written, with all in it, `add_before_in_config` puts that right
+before another thing, `rename_in_config` gives a thing another name, and
 `write_value(value)` gives a value as it stands after `=`,
 and `write_config(value)` a whole file.
 
