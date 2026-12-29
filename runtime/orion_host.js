@@ -322,15 +322,16 @@ function orionAside(host) {
     ], { type: 'text/javascript' }));
     const helper = { worker: new Worker(source), jobs: [], sheets: new Set() };
     helper.worker.onerror = (e) => { e.preventDefault(); lose(helper); };
-    helper.worker.onmessage = ({ data: { at, turn, words, said } }) => {
+    helper.worker.onmessage = ({ data: { at, turn, words, said, crates, why } }) => {
       const mine = helper.jobs.findIndex((job) => job[0] === at && job[1] === turn);
       if (mine < 0) return;
       helper.jobs.splice(mine, 1);
-      if (!words) { host.exports.aside_lost(at, turn); return; }
+      // The program does it then, and the picture stands still meanwhile: so it is not to pass unseen.
+      if (!words) { console.warn(`orion: a worker gave up what it was to do aside: ${why}`); host.exports.aside_lost(at, turn); return; }
       for (const [text, isError] of said) host.write(text, isError);
       const place = host.exports.aside_room(words.byteLength / 8);
       new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
-      host.exports.aside_came(at, turn, place, words.byteLength / 8);
+      if (host.exports.aside_came(at, turn, place, words.byteLength / 8)) for (const [number, crate] of crates) host.crates.set(number, new Uint8Array(crate));
       // Its memory never becomes smaller, so one that has had nothing to do for a while makes room for another.
       clearTimeout(helper.rests);
       helper.rests = setTimeout(() => {
@@ -382,9 +383,17 @@ function orionHelper() {
       const answer = exports.aside_work(place), count = Number(new BigInt64Array(host.memory.buffer, answer, 1)[0]);
       const back = host.memory.buffer.slice(answer + 8, answer + 8 + count * 8);
       exports.aside_free(answer);
-      postMessage({ at, turn, words: back, said }, [back]);
-    } catch {
-      postMessage({ at, turn });
+      // What is for the card goes beside the letter, and never through the program's memory.
+      const crates = [];
+      for (let next; (next = exports.aside_crate_next());) {
+        const [number, n, from] = Array.from(new BigInt64Array(host.memory.buffer, next, 3), Number);
+        crates.push([number, host.memory.buffer.slice(from, from + n)]);
+      }
+      postMessage({ at, turn, words: back, said, crates }, [back, ...crates.map(([, crate]) => crate)]);
+    } catch (e) {
+      // Crates of what was never finished are not to go with the next answer.
+      while (exports.aside_crate_next());
+      postMessage({ at, turn, why: String(e?.message || e) });
     }
   };
   onmessage = ({ data }) => {
@@ -569,7 +578,7 @@ function orionBeside(home, write) {
 }
 
 function orionHost(write, carrier, version = 0, home = globalThis.document?.baseURI) {
-  const host = { memory: null, module: null, version, write: (...said) => write(...said) };
+  const host = { memory: null, module: null, crates: new Map(), version, write: (...said) => write(...said) };
   const speakers = orionSpeakers(), outside = orionOutside(speakers), saves = orionSaves(), aside = orionAside(host), given = orionGiven(), lines = [];
   let fetched = null, whyFault = '';
   // Bytes, not text: a character can be split between two writes.
@@ -622,6 +631,7 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
     host_wire_take: (i, at) => { const { letter } = lines[i].came.shift(); bytes(at, letter.length).set(letter); },
     host_aside_begin: aside.begin,
     host_aside_forget: aside.forget,
+    host_crate_gone: (number) => { host.crates.delete(number); },
     host_fault_why: (at, room) => { const why = new TextEncoder().encode(whyFault).subarray(0, room); bytes(at, why.length).set(why); return why.length; },
     host_out_open: (at, n) => outside.open(word(at, n)),
     host_out_state: outside.state,

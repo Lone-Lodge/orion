@@ -31,8 +31,10 @@ external define stop_with(why: text) -> int
 
 # What a line of a town knows: where a wall leaves room, where its towers stand, the houses near
 # it, and where a house has its door. `bulks` are the houses as what takes up room, one for each of them, and
-# `rooms` the same storey by storey, where the upper ones jut out over the lowest.
-type Plot: site: Site, gaps: list of Gap, towers: list of Vec3, houses: list of Part, bulks: list of Bulk, rooms: list of Bulk, doors: list of Vec3, stairs: list of Stair, placed: list of InBay
+# `rooms` the same storey by storey, where the upper ones jut out over the lowest. `walls` are those near it, with their
+# curves: a house asks about them hundreds of times.
+type Along: line: Line, spline: Spline
+type Plot: site: Site, walls: list of Along, gaps: list of Gap, towers: list of Vec3, houses: list of Part, bulks: list of Bulk, rooms: list of Bulk, doors: list of Vec3, stairs: list of Stair, placed: list of InBay
 
 # What a hand has put in the bay of a house whose middle is `at`: number `nth` of what is on the line.
 type InBay: at: Vec3, kind: text, nth: number
@@ -174,7 +176,8 @@ public define town_handles(lines: list of Line, id: number, ground: function(Vec
             if rise > 0: out = append(out, handle_on("sag", on(vec3((half - hip) * 0.5, w.size.y * 0.5 + rise * roof_at(sag, 0.5) + 0.4, w.size.z * 0.25)), vec3(0, -1, 0), sag, 4 / rise, 0, sag_most))
             if rise > 0: out = append(out, handle_on("hip", on(vec3(hip - half, top, 0)), turn(w.turned, vec3(1, 0, 0)), hip, 1, 0, half))
         if storeys(line) > 1: out = append(out, handle_on("jut", on(vec3(0, w.size.y * 0.25, w.size.z * 0.5 + 0.5)), turn(w.turned, vec3(0, 0, 1)), jut_of(line), 1, 0, 1.2))
-        out = out + opening_handles(plot_of(site_of(all, n, ground), false))
+        # Its own stairs only take away windows that no hand has put there.
+        out = out + opening_handles(without_stairs(site_of(all, n, ground), false))
     out
 
 # The upper right corner of what is in the walls of a house.
@@ -545,7 +548,12 @@ define is_of_town(kind: text) -> truth:
     kind is "house" or kind is "road" or kind is "wall" or kind is "square" or kind is "keep" or kind is "fence" or kind is "lantern" or kind is "stairs"
 
 define plot_of(site: Site, plain: truth) -> Plot:
+    plot = without_stairs(site, plain)
+    if plain or site.line.kind is not "house" then plot else with_stairs(plot)
+
+define without_stairs(site: Site, plain: truth) -> Plot:
     line = site.line
+    walls = loop other in site.near where other.kind is "wall": collect Along{line: other, spline: spline_of(other)}
     edit of_line: list of Line = []
     if line.kind is "house": of_line = [line]
     loop other in site.near:
@@ -564,11 +572,11 @@ define plot_of(site: Site, plain: truth) -> Plot:
         loop w in wings_of(l, site.ground):
             rooms = rooms + rooms_of(l, w, bulks[n])
             n += 1
-    empty = Plot{site: site, gaps: [], towers: [], houses: houses, bulks: bulks, rooms: rooms, doors: [], stairs: [], placed: []}
+    empty = Plot{site: site, walls: walls, gaps: [], towers: [], houses: houses, bulks: bulks, rooms: rooms, doors: [], stairs: [], placed: []}
     if line.kind is "house":
         if plain: return empty
         known = Plot{..empty, placed: placed_in(empty)}
-        return with_stairs(Plot{..known, doors: doors_of(known)})
+        return Plot{..known, doors: doors_of(known)}
     towers = if line.kind is "wall" then towers_of(line, site.near, houses) else []
     Plot{..empty, towers: towers, gaps: gaps_of(empty, towers)}
 
@@ -1414,11 +1422,9 @@ define is_shut_in(plot: Plot, bay: Part) -> truth:
     is_by_wall(plot, out, 0.4)
 
 define is_by_wall(plot: Plot, p: Vec3, margin: f32) -> truth:
-    loop other in plot.site.near:
-        if other.kind is "wall":
-            s = spline_of(other)
-            spot = spline_at(s, spline_near(s, vec3(p.x, 0, p.z))).at
-            if distance(spot, vec3(p.x, 0, p.z)) < other.wide * 0.5 + margin and p.y < level_of(plot.site, spot) + other.high: return true
+    loop w in plot.walls:
+        spot = spline_at(w.spline, spline_near(w.spline, vec3(p.x, 0, p.z))).at
+        if distance(spot, vec3(p.x, 0, p.z)) < w.line.wide * 0.5 + margin and p.y < level_of(plot.site, spot) + w.line.high: return true
     false
 
 # --- Stairs ---
@@ -2658,6 +2664,16 @@ define test_a_roof_is_pulled():
     # What another stands on has no roof.
     above = draw_town(2, "house", [vec3(-2, 0, 0), vec3(2, 0, 0)])
     require (loop h in town_handles([line, above], 1, flat_ground): collect h.name) is ["jut", "door"]
+
+# A hand asks for these in every picture, and does not wait for a stair to be found first.
+define test_handles_need_no_stairs():
+    flat = shaped(two_storeys(), "roof", 0)
+    line = Line{..flat, fittings: loop x in [-2, 0, 2]: collect Fitting{kind: "window", at: vec3(x, 1, 2.5), wide: 1, sized: none}}
+    wall = wall_from(2, vec3(-15, 0, 9), vec3(15, 0, 9))
+    site = site_of([line, wall], 0, flat_ground)
+    require length(plot_of(site, false).stairs) is 1
+    told = (plot: Plot) -> list of text: loop h in opening_handles(plot): collect "{h.name} {h.what} {h.at.x} {h.at.y} {h.at.z} {h.now}"
+    require length(told(plot_of(site, false))) > 2 and told(without_stairs(site, false)) is told(plot_of(site, false))
 
 define test_a_roof_curves_in():
     loop sag in [0 as f32, 0.3, 0.7]:
