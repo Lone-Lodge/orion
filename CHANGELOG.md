@@ -50,6 +50,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   has its own there with `offers` and `takes`, which take the place of `wakes`.
 - **The editor in a game with a way of its own** - a game that builds with its own hand can be changed in the engine's editor too: `told` in `start_game` says its
   things as a scene, and what is done by hand is one change to undo. Its own pens lie in the ring that Space opens (`to_game` in `Tool`).
+- **The settings of a PC game, in every game** - brightness and contrast with squares to set them by, shadows, bouncing light, reflections, haze and glow one by one,
+  every group of sounds the game has, one sound for both ears, quiet while another window is used, less shaking and fewer flashes, run by one press, and the language of the menu.
+  A row is only there when it does something: the orb `gentle` tells that a game shakes or flashes. `Stage.effort` takes the place of `Stage.detail`.
 - **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
   a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
   found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
