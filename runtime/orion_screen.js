@@ -438,16 +438,21 @@ function screenCard(device, adapter, canvas, canWait, write) {
   // A new shader takes the browser up to a second to make ready, and made at once it holds up
   // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits,
   // but not for a look that the program asks for with `made`: it draws without it until it is there.
+  // A game that goes on makes what is new ahead or asks for it, so from the 30th picture nothing is waited for.
   let making = [];
   const smoothOn = new Set();
   const begin = (it, kind, make) => {
-    if (!canWait && !turning) return;   // drawn with at once, long before it would be there
+    if (!canWait && !turning) { (it.putOff ||= []).push([kind, make]); return; }   // drawn with at once, long before it would be there
     const made = async () => { it.made[kind] = await make(); };
     const done = made().catch((e) => (e.reason === 'internal' ? { it, kind, made } : null));
     making.push({ it, done });
     it.coming = (it.coming || 0) + 1;
     // Also when it is refused, or what it belongs to would never be drawn. What gets one more try is still coming.
     done.then((refused) => { if (!refused) it.coming--; });
+  };
+  // What was put off and has not been drawn with since is made while the game goes on, before it comes into sight.
+  const makeTheRest = () => {
+    for (const it of things) for (const [kind, make] of it?.putOff?.splice(0) || []) if (!Object.keys(it.made).length) begin(it, kind, make);
   };
   // A driver can refuse a shader that is right, above all on a telephone. It gets one more try
   // when nothing else is being made, and then the program goes on without what the shader does.
@@ -856,6 +861,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       told();
       lent = [];
       used = sent = 0;
+      if (shown === 30) makeTheRest();
       if (++shown % 32 === 0) for (const [name, group] of groups) if (group.shown < shown - 32) groups.delete(name);
       behind++;
       tally.shown();
@@ -1047,7 +1053,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     async shadersReady() {
       const all = making;
       making = [];
-      const waited = all.filter(({ it }) => !it.isAsked), rest = all.filter(({ it }) => it.isAsked);
+      const ahead = ({ it }) => it.isAsked || shown >= 30, waited = all.filter((one) => !ahead(one)), rest = all.filter(ahead);
       for (const { done } of rest) done.then((refused) => refused && tryAgain(refused));
       for (const refused of await Promise.all(waited.map(({ done }) => done))) if (refused) await tryAgain(refused);
     },
