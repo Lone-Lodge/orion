@@ -65,7 +65,7 @@ is copied is the thing as text, so it can be pasted in another game or in a mail
 **F** to go to it, **End** for down on what is under, **H** to hide it, arrows and page up and down for a bit at a time, and **Esc** to let
 go of it. The tool Keys, in the list of tools, has them all. With nothing chosen they are the game's.
 
-**F2**, or a press on the search in the header, lists all the tools, to put there or away, with a way back to how it was at
+**F2** opens the editor too, at its search. That, or a press on the search in the header, lists all the tools, to put there or away, with a way back to how it was at
 first. A side that is folded has a flap at its edge that opens it.
 
 What is written there searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too.
