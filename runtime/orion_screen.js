@@ -1202,7 +1202,7 @@ function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
   const clock = {
-    able, on: false, parts: new Map(), whole: 0, last: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
+    able, on: false, parts: new Map(), whole: 0, last: 0, every: 8, told: null, shared: new Set(), samples: new Map(), recent: [],
     splitting: false, looks: new Map(), turn: 0,
     // The times of a pass that begins now, or nothing. It gets its name from the first that is
     // drawn in it, and `where` is what comes after that.
@@ -1282,18 +1282,22 @@ function passClock(device) {
       clock.last = sum;
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       for (const [name, took] of [...now, ['', Number(last - first) / 1e6]]) clock.samples.set(name, [...(clock.samples.get(name) || []).slice(-59), took]);
+      clock.recent = [...clock.recent.slice(-59), new Map(now).set('', Number(last - first) / 1e6)];
       const part = clock.parts.size ? 0.2 : 1;
       for (const name of new Set([...clock.parts.keys(), ...now.keys()])) {
         clock.parts.set(name, (clock.parts.get(name) || 0) * (1 - part) + (now.get(name) || 0) * part);
       }
       clock.whole = clock.whole * (1 - part) + Number(last - first) / 1e6 * part;
     },
-    // The last times of each pass and, under '', of the whole picture: the lower fourth, the middle and
-    // how many. Another program on the same card only makes times longer, so the lower ones are to be trusted.
+    // The last times of each pass and, under '', of the whole picture: the lower fourth, the middle,
+    // how many, and what it takes of a picture on average. Another program on the same card only makes times longer, so
+    // the lower ones are to be trusted. But a browser tells time in steps, and a pass shorter than a step is 0 in most
+    // pictures: only the average says what many small ones take. What is not drawn any longer is left out.
     spread() {
-      return Object.fromEntries([...clock.samples].map(([name, all]) => {
+      const each = (name) => Math.round(clock.recent.reduce((sum, it) => sum + (it.get(name) || 0), 0) / clock.recent.length * 1000) / 1000;
+      return Object.fromEntries([...clock.samples].filter(([name]) => clock.recent.some((it) => it.has(name))).map(([name, all]) => {
         const sorted = [...all].sort((a, b) => a - b), at = (share) => Math.round(sorted[Math.floor((sorted.length - 1) * share)] * 1000) / 1000;
-        return [name, [at(0.25), at(0.5), all.length]];
+        return [name, [at(0.25), at(0.5), all.length, each(name)]];
       }));
     },
     // Those that take the most, and all the others as one number.
