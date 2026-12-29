@@ -9,7 +9,7 @@ cd "$ROOT"
 [ -x dist/orbit.exe ] || { echo "build orbit first: bash tools/build_orbit.sh"; exit 1; }
 tar --version 2>/dev/null | grep -q GNU || { echo "fetch_test: skipped, the packages are made with GNU tar"; exit 0; }
 work="$ROOT/dist/.fetchtest"
-rm -rf "$work"; mkdir -p "$work/in/dist" "$work/in/orbs" "$work/in/vendor"
+rm -rf "$work"; mkdir -p "$work"
 np() { cygpath -m "$1" 2>/dev/null || echo "$1"; }
 server=""
 trap '[ -z "$server" ] || kill "$server" 2>/dev/null; rm -rf "$work"' EXIT
@@ -22,16 +22,14 @@ for t in 2d 3d empty; do
     [ "$(reaches "templates/$t/start.or" orbs kits)" = "$(reaches "templates/$t/start.or" "$work/packages/outlines/orbs" "$work/packages/outlines/kits")" ] || fail "the outlines say something else of $t"
 done
 
-cp dist/orbit.exe dist/orion.exe "$work/in/dist/"
-cp -r runtime "$work/in/"; cp vendor/vulkan_min.h "$work/in/vendor/"; cp -r "$work/packages/outlines" "$work/in/"
+bash tools/small_install.sh "$work/packages" "$work/in" || fail "no install"
 ORBIT="$work/in/dist/orbit.exe"
 export ORION_PACKAGES; ORION_PACKAGES="$(np "$work/packages")"
 runs() { "$ORBIT" "$@" > "$work/said" 2>&1; }
 has() { [ -f "$work/in/orbs/$1/lib.or" ]; }
 
 cd "$work"
-runs new hello windowless || fail "orbit new"
-has core || fail "a new project did not fetch what it needs"
+ORION_PACKAGES=/nowhere runs new hello windowless || fail "a first program needs something that is not installed"
 has json && fail "it fetched what it does not need"
 cd hello
 runs run || fail "a program that has its orbs does not run"
