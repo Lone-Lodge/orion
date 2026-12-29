@@ -36,7 +36,8 @@ cd / || exit 1
     call 14 things '{}'
     call 15 undo '{}'
     call 16 state '{}'
-} | "$ORBIT" mcp "$port" > "$work/said.txt" 2> "$work/err.txt"
+} | "$ORBIT" mcp "$port" 2> "$work/err.txt" | cat > "$work/said.txt"
+# `cat` ends when nobody holds on to what it reads, and the game goes on: it may not have been handed it.
 [ "$(wc -l < "$work/said.txt" | tr -d ' ')" = 16 ] || wrong "not one line for each that asks: $(wc -l < "$work/said.txt")"
 holds 1 '"protocolVersion":"2025-06-18"' "the older beginning"
 holds 2 '"supportedVersions":["2026-07-28"' "the newest beginning"
