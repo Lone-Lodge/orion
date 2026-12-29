@@ -24,6 +24,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
+- **What one draws is bare** - in Bramblewick a house, a wall, a tower or a hall begins as walls and roof, and windows, doors, dormers, chimneys, lamps
+  and banners stand where a hand puts them. The castle that is there from the beginning is built the same way: each of its windows can be
+  taken away or changed, its stone, roofs and doors have other colours, and a road that goes through its wall opens it. `bare` in `rules` does it for any kit.
+  Its yard is level and has room, no rock lies in a gate or on a road, and one walks all the way from the water.
 - **What comes is seen before the press** - in Bramblewick every tool shows what it makes: a tower, a hall, a wall or a stair as beams, moss and flowers
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
@@ -38,6 +42,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
   going over in the next. `use tiles` in a game without `main` brings ground, a runner and crates for any look.
+- **Hands that hold what they climb** - the palm is to the stone and the fingers close over the edge, the feet stand on theirs, and a hand takes only
+  what its arm reaches. A hand on a wall lies flat on it, and a forearm turns in all its length. `Limb` in `motion` says how far the fingers are bent.
+- **A body that stays out of the walls** - who ran into one was up to 20 cm into it for a moment, and an arm 13 cm as it went along. Now body, arms
+  and legs are moved clear of the walls near them.
+- **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
+- **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
+  head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
 - **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
   the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
 - **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is
