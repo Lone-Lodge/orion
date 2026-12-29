@@ -1697,8 +1697,14 @@ public type Speakers: voices: list of Voice, next_number: number, ear: Vec3, ear
 most_voices = 64
 
 # How far the walls of the room are, in samples; no two have a common measure.
-room_ways = [1009, 1181, 1381, 1553, 1777, 1999, 2269, 2593]
-room_all = 13762
+room_ways = [1301, 1621, 1997, 2389, 2741, 3169, 3613, 4099]
+room_all = 20930
+
+# What is sent into the room first goes through four small loops that let everything through and
+# spread it in time, so that a clap comes back as a rush and not as a row of claps.
+spread_ways = [173, 229, 448, 613]
+spread_all = 1463
+spread_keeps = [0.74, 0.72, 0.64, 0.62]
 
 # Speakers that are silent, in the open air.
 public define new_speakers() -> Speakers:
@@ -1956,12 +1962,13 @@ public define set_room(edit s: Speakers, seconds: f32, wet: f32):
 define room_is_built(edit s: Speakers):
     if length(s.hall.lines) is 0: s.hall = new_hall()
 
-# What rings between the walls of a room, in `lines`, how dull each way is and how many samples have gone in.
-type Hall: lines: list of f32, low: list of f32, clock: number
+# What rings between the walls of a room, in `lines`, how dull each way is, how many samples have gone in, and
+# what is being `spread` before it goes in.
+type Hall: lines: list of f32, low: list of f32, clock: number, spread: list of f32
 
-define no_hall() -> Hall: Hall{lines: [], low: [], clock: 0}
+define no_hall() -> Hall: Hall{lines: [], low: [], clock: 0, spread: []}
 
-define new_hall() -> Hall: Hall{lines: quiet_for(room_all), low: [0, 0, 0, 0, 0, 0, 0, 0], clock: 0}
+define new_hall() -> Hall: Hall{lines: quiet_for(room_all), low: [0, 0, 0, 0, 0, 0, 0, 0], clock: 0, spread: quiet_for(spread_all)}
 
 # The next `frames` samples for the left ear and the right, in turn. Made in whole blocks
 # of 128, so there may be a few more. `speak` does this for the real speakers.
@@ -2479,7 +2486,7 @@ type Plan: base: Set, overs: list of maybe Strip, uses: Uses
 # it had been turned when it came in, `pressed` how far down it is pressed, and `quiet` for how many blocks nothing has come in.
 type Bus: lefts: list of f32, rights: list of f32, sent: list of f32, kept: list of f32, pushed: f32, strong: f32, pressed: f32, line_left: list of f32, line_right: list of f32, line_at: number, back_left: f32, back_right: f32, delay: f32, hall: Hall, level_left: f32, level_right: f32, quiet: number
 
-no_bus = Bus{lefts: [], rights: [], sent: [], kept: [], pushed: 1, strong: 0, pressed: 1, line_left: [], line_right: [], line_at: 0, back_left: 0, back_right: 0, delay: 0, hall: Hall{lines: [], low: [], clock: 0}, level_left: 0, level_right: 0, quiet: 0}
+no_bus = Bus{lefts: [], rights: [], sent: [], kept: [], pushed: 1, strong: 0, pressed: 1, line_left: [], line_right: [], line_at: 0, back_left: 0, back_right: 0, delay: 0, hall: Hall{lines: [], low: [], clock: 0, spread: []}, level_left: 0, level_right: 0, quiet: 0}
 
 # `asked` is which moods are wanted, by who wants them, and `comes` how far each has come. `now` is where each group is.
 type Mixing: mixer: Mixer, asked: table of list of text, comes: list of f32, plans: list of Plan, now: list of Set, buses: list of Bus, only: list of text, muted: list of text, watched: truth
@@ -3345,15 +3352,29 @@ define rung(edit hall: Hall, sent: list of f32, edit lefts: list of f32, edit ri
         edit one = back[w]
         back[w] = []
         # The next one after the last that was written is the oldest.
-        hall.low[w] = still(come_back(edit one, lines, base[w], hall.clock % way, way, hall.low[w], clears[w]))
+        # Each way is a little longer and shorter all the time, so that no pitch rings on by itself.
+        from = sways(hall.clock, w)
+        hall.low[w] = still(come_back(edit one, lines, base[w], hall.clock % way, way, hall.low[w], clears[w], from, (sways(hall.clock + block_length, w) - from) / 128))
         loud = if w % 4 < 2 then wet else 0 - wet
         added(edit all, one, 0.25)
         if w % 2 is 0: added(edit lefts, one, loud)
         else: added(edit rights, one, loud)
         back[w] = one
     edit next = no_sound()
+    edit goes_in = no_sound()
+    added(edit goes_in, sent, 1)
+    edit soft = hall.spread
+    hall.spread = []
+    edit begins = 0
+    loop i, way in spread_ways:
+        spread_out(edit goes_in, edit next, edit soft, begins, hall.clock % way, way, spread_keeps[i])
+        begins += way
+        # The first that comes back from the nearest walls, before the room has filled.
+        if i is 2: added(edit lefts, goes_in, wet * 0.3)
+        if i is 3: added(edit rights, goes_in, wet * -0.3)
+    hall.spread = soft
     loop w, way in room_ways:
-        sent_out(edit next, back[w], all, sent, keeps[w])
+        sent_out(edit next, back[w], all, goes_in, keeps[w])
         laid_in(edit lines, next, base[w], hall.clock % way, way)
     hall.lines = lines
     hall.clock += block_length
@@ -3361,15 +3382,38 @@ define rung(edit hall: Hall, sent: list of f32, edit lefts: list of f32, edit ri
 define added(edit out: list of f32, one: list of f32, by: f32):
     loop i in 0 until block_length: out[i] = out[i] + one[i] * by
 
-# What comes back along one way, a little duller each time. Says how far the dulling got.
-define come_back(edit out: list of f32, lines: list of f32, begins: number, from: number, way: number, was: f32, clear: f32) -> f32:
+# So many samples shorter is way `w` now: from 1 to 13, there and back in one to three seconds.
+define sways(clock: number, w: number) -> f32:
+    turn = clock % 480000 * (3 + w * 5 % 7) / 480000
+    7 + 6 * sin((turn - floor(turn)) * 6.2831853)
+
+# What comes back along one way, a little duller each time. Says how far the dulling got. It is read `off` samples
+# ahead of the oldest one, and `more` for each sample.
+define come_back(edit out: list of f32, lines: list of f32, begins: number, from: number, way: number, was: f32, clear: f32, off: f32, more: f32) -> f32:
     edit low = was
-    edit place = from
     loop i in 0 until block_length:
-        low += (lines[begins + place] - low) * clear
-        place = if place + 1 is way then 0 else place + 1
+        ahead = off + more * i
+        whole = to_whole(ahead)
+        past = ahead - whole
+        edit place = from + i + whole
+        if place >= way: place -= way
+        after = if place + 1 is way then 0 else place + 1
+        x = lines[begins + place]
+        low += (x + (lines[begins + after] - x) * past - low) * clear
         out[i] = low
     low
+
+# Lets all of it through, and spreads it: some comes at once, and the rest again and again. No way is
+# shorter than a block.
+define spread_out(edit one: list of f32, edit work: list of f32, edit lines: list of f32, begins: number, from: number, way: number, keeps: f32):
+    before = min(block_length, way - from)
+    loop i in 0 until before: work[i] = lines[begins + from + i]
+    loop i in before until block_length: work[i] = lines[begins + i - before]
+    loop i in 0 until block_length:
+        into = one[i] + work[i] * keeps
+        one[i] = work[i] - into * keeps
+        work[i] = if into * into < 1.0e-30 then 0 else into
+    laid_in(edit lines, work, begins, from, way)
 
 # And what is sent along it again: some of all the ways, and what is heard now.
 define sent_out(edit out: list of f32, back: list of f32, all: list of f32, sent: list of f32, kept: f32):
@@ -3394,15 +3438,37 @@ define same_for_both(edit lefts: list of f32, edit rights: list of f32):
 
 define held_back(edit s: Speakers, lefts: list of f32, rights: list of f32, edit out: list of f32, at: number):
     most = max(loudest_in(lefts), loudest_in(rights))
-    fits = if most > 0.95 then 0.95 / most else 1
     from = s.strength
     edit held = s.held
     s.held = []
+    # What the loudspeaker draws between two samples goes higher than either of them, so that is asked for too.
+    peak = if most > loudest_allowed * 0.6 then max(most, max(between_samples(lefts, held, 0), between_samples(rights, held, 1))) else most
+    fits = if peak > loudest_allowed then loudest_allowed / peak else 1
     goal = min(min(fits, s.fits), from + (1 - from) * 0.004)
     let_go(edit out, at, edit held, lefts, rights, from, goal - from)
     s.held = held
     s.fits = fits
     s.strength = goal
+
+# A decibel under the most there is, with a little to spare: what is then squeezed for a film or a phone goes over
+# nowhere.
+loudest_allowed = 0.81
+
+# The most there is halfway between two samples, from the last of the block before on.
+define between_samples(one: list of f32, held: list of f32, side: number) -> f32:
+    edit x = no_sound()
+    loop i in 0 until 8: x[i] = held[(block_length - 8 + i) * 2 + side]
+    loop i in 0 until block_length - 8: x[8 + i] = one[i]
+    a = halfway(x)
+    b = halfway(one)
+    max(a, b)
+
+define halfway(x: list of f32) -> f32:
+    edit most: f32 = 0
+    loop i in 0 until block_length - 7:
+        y = abs(0.61005 * (x[i + 3] + x[i + 4]) + -0.14493 * (x[i + 2] + x[i + 5]) + 0.04007 * (x[i + 1] + x[i + 6]) + -0.00519 * (x[i] + x[i + 7]))
+        most = if y > most then y else most
+    most
 
 define let_go(edit out: list of f32, at: number, edit held: list of f32, lefts: list of f32, rights: list of f32, from: f32, more: f32):
     loop i in 0 until block_length:
@@ -3885,7 +3951,7 @@ define test_it_is_never_too_loud():
     set_room(edit s, 2, 0.4)
     loop i in 0 until 100: _ = play(edit s, saw(100 + i * 7))
     out = heard(edit s, 9600)
-    require loudest(out) <= 0.9501 and loudest(out) > 0.5 and length(s.voices) is most_voices
+    require loudest(out) <= 0.8101 and loudest(out) > 0.5 and length(s.voices) is most_voices
 
 # The room rings on when what was played is over, and then it too is still.
 define test_a_room_rings():
