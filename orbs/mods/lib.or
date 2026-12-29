@@ -8,7 +8,8 @@
 #   mod_order  switch_mod  move_mod  remove_mod   what the player decides
 #   mod_title  mod_about                          what a mod says of itself
 #   mod_notes  spoken_note                        what is broken, and what does not agree
-#   facts_of  pack_mod  lay_mod                   to make one, as a .zip or a folder
+#   facts_of  pack_mod  lay_mod  unpack_mod       to make one, as a .zip or a folder, and to open one
+#   ModAsk  ModLink  open_mod_page                what a place asks the player before it can be used, such as to sign in
 #
 #   edit mods = mods_of("Magic")
 #   rules = mod_text(edit mods, "magic.rules", embed "magic.rules", (t: text) -> text: err_msg(read_book(t)))
@@ -61,6 +62,9 @@ public type ModNews: came | shared(number, text) | not_shared(number, text)
 #   share    begins to share, and says "" or what is wrong
 #   part     how much of it has gone, from 0 to 1
 #   see      opens the page of one, or with 0 of all there is for the game
+#   asks     what the player has to answer before it can be used, and `none` when nothing is asked
+#   answer   what the player wrote, or "" where only a yes is asked for
+#   leave    back to before the first question: signed out, and what came from there is gone
 public type ModSource:
     name: text
     terms: text
@@ -70,10 +74,19 @@ public type ModSource:
     share: function(ModShare) -> text
     part: function() -> f32
     see: function(number) -> truth
+    asks: function() -> maybe ModAsk
+    answer: function(text)
+    leave: function()
+
+# One question to the player. All of `says` and `links` are shown before `yes` can be pressed. `field` is what to write in,
+# or "" when there is only the yes. `wrong` tells what was wrong with the answer before, and `waits` that one is on its way.
+public type ModAsk: says: text, links: list of ModLink, field: text, yes: text, no: text, wrong: text = "", waits: truth = false
+public type ModLink: title: text, to: text
 
 public type ModChoices: order: list of text, off: list of text
 
 external define mkdir_all(path: text) -> int
+external define shell_open(path: text) -> int
 
 largest_mod = 256000000
 largest_text = 4000000
@@ -144,6 +157,26 @@ public define take_folders(edit mods: Mods, from: text, folders: list of ModFold
         put_mod(edit mods, m)
     put_choices(edit mods, mods.chosen)
 
+# Opens the files of a .zip in the folder, which is emptied first, and gives "" or what is wrong. For a place that sends its
+# mods packed. It is slow for a large one, so do it `aside`.
+# no example: writes to the disk - proven by test_one_that_is_made
+public define unpack_mod(bytes: text, folder: text) -> text uses files:
+    choose read_zip(bytes, largest_mod):
+        error(why) then why
+        ok(files) then written_in(folder, out_of_its_folder(files))
+
+# Opens a page on the net in the player's browser. The address may come from others, so only plain ones are opened.
+# no example: opens a browser - proven by test_only_plain_addresses
+public define open_mod_page(address: text) -> truth uses files: is_plain(address) and shell_open(address) is 0
+
+define is_plain(address: text) -> truth:
+    if not starts_with(address, "https://") or bytes_count(address) > 1000: return false
+    loop i in 0 until bytes_count(address):
+        b = byte_at(address, i)
+        is_letter = (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or (b >= 48 and b <= 57)
+        if not is_letter and not contains("-_./:?=#", part(address, i, i + 1)): return false
+    true
+
 # --- Where others share theirs ---
 
 # Hears what a place has to tell, once a picture. True when there are other mods than before, and the game should read its
@@ -152,6 +185,7 @@ public define take_folders(edit mods: Mods, from: text, folders: list of ModFold
 public define hear_source(edit mods: Mods, source: ModSource, edit told: list of ModNews) -> truth uses files:
     edit is_new = false
     loop it in source.news():
+        if it is not came: slot_set("mods:sharing {source.name}", false)
         choose it:
             came then:
                 take_folders(edit mods, source.name, source.folders())
@@ -194,6 +228,8 @@ public define shared_number(game: text, from: text, name: text) -> number uses f
 public define share_mod(mods: Mods, source: ModSource, name: text, facts: ModFacts, files: table of text, picture: text = "", tags: list of text = [], note: text = "") -> text uses files:
     why = source.why()
     if why is not "": return why
+    # Its folder is being read while it goes, so nothing may be laid there until the place has told how it went.
+    if slot_get("mods:sharing {source.name}", false): return "something is being shared already"
     if bytes_count(picture) >= 1000000: return "the picture is larger than 1 MB"
     made_for = choose mods.rules:
         some(r) then some(r.version)
@@ -207,7 +243,9 @@ public define share_mod(mods: Mods, source: ModSource, name: text, facts: ModFac
     edit all = numbers_of(mods.game, source.name)
     all.last = name
     _ = save_game(numbers_place(mods.game, source.name), all)
-    source.share(ModShare{item: get_or(all.numbers, name, 0), facts: facts, folder: folder, picture: seen_as, tags: tags, note: note})
+    not_begun = source.share(ModShare{item: get_or(all.numbers, name, 0), facts: facts, folder: folder, picture: seen_as, tags: tags, note: note})
+    slot_set("mods:sharing {source.name}", not_begun is "")
+    not_begun
 
 # --- What the game opens for them ---
 
@@ -591,13 +629,19 @@ public define lay_mod(game: text, name: text, facts: ModFacts, files: table of t
     if game is "" or name is "" or contains(game, "/") or contains(name, "/") or leads_out(game) or leads_out(name): return error("`{name}` cannot be the name of a folder")
     folder = "{root}/{game}/shared/{name}"
     all = with_facts(facts, files)
-    loop path in all: if leads_out(path): return error("`{path}` leads out of the folder")
+    why = written_in(folder, all)
+    if why is "" then ok(folder) else error(why)
+
+# The files in a folder with nothing else in it. "" or what is wrong.
+define written_in(folder: text, files: table of text) -> text:
+    loop path in files: if leads_out(path): return "`{path}` leads out of the folder"
     _ = remove_tree(folder)
-    loop path in all:
+    mkdir_all(folder)
+    loop path in files:
         cut = split(path, "/")
         mkdir_all(join([folder] + part(cut, 0, length(cut) - 1), "/"))
-        if write_file("{folder}/{path}", all[path]) is not 1: return error("`{path}` could not be written")
-    ok(folder)
+        if write_file("{folder}/{path}", files[path]) is not 1: return "`{path}` could not be written"
+    ""
 
 # --- Tests ---
 
@@ -749,6 +793,8 @@ define test_one_that_is_made():
     choose read_zip(pack_mod(facts, {"a/b": "c"}), 100000):
         ok(files) then require files["a/b"] is "c" and files["mod.config"] is file_read("{folder}/mod.config")
         error(why) then require why is ""
+    require unpack_mod(zip_of([ShipFile{path: "Keep-1/Mod.config", body: "", runs: false}, ShipFile{path: "Keep-1/castles/A", body: "d", runs: false}]), folder) is ""
+    require files_in(folder) is ["castles/a", "mod.config"] and unpack_mod("no zip", folder) is not ""
     require remove_tree("{saves_folder()}/Orion mods test 8") is 0
 
 # A place that is only in memory: what is shared there comes at once.
@@ -759,7 +805,10 @@ define pretended() -> ModSource:
         name: "mod.test", terms: "", why: () -> text: "", part: () -> f32: 1, see: (_i: number) -> truth: true,
         news: () -> list of ModNews: told_there(),
         folders: () -> list of ModFolder: slot_get("mods test:there", nothing_there()),
-        share: (it: ModShare) -> text: shared_there(it)}
+        share: (it: ModShare) -> text: shared_there(it),
+        asks: () -> maybe ModAsk: none, answer: (_said: text): nothing_more(), leave: (): nothing_more()}
+
+define nothing_more(): return
 
 define nothing_there() -> list of ModFolder: []
 
@@ -787,6 +836,7 @@ define test_a_place_that_others_share_in():
     require hear_source(edit mods, place, edit told) and length(mods.all) is 0 and told is []
     require not hear_source(edit mods, place, edit told)
     require share_mod(mods, place, "keep", facts_of("Keep"), {"castles/a": "one"}, note: "lost") is ""
+    require share_mod(mods, place, "keep", facts_of("Keep"), {"castles/a": "two"}) is "something is being shared already"
     require not hear_source(edit mods, place, edit told) and told is [not_shared(0, "the net is gone")] and shared_number("Orion mods test 9", "mod.test", "keep") is 0
     loop words in ["one", "two"]:
         told = []
@@ -809,3 +859,7 @@ define test_what_a_game_opens():
     require length(told) is 4 and has(told, "other/b in right does nothing: the game does not read it") and has(told, "new is not used: it is made for a newer version of the game")
     require starts_with(told[0], "old is not used: it is made for an older version") and has(told, "leans is not used: it needs `old`, and it is broken")
     _ = no_mods("Orion mods test 10")
+
+define test_only_plain_addresses():
+    require is_plain("https://mod.io/g/glade/m/the-keep") and is_plain("https://steamcommunity.com/x?id=1")
+    loop bad in ["", "file:///etc", "http://mod.io", "https://a/$(rm)", "https://a/\"", "https://a/`x`", "https://a/ b", "https://a/å"]: require not is_plain(bad)
