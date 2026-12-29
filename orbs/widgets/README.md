@@ -19,7 +19,7 @@ menu([
 | things | `Item` `Stat`, `bag` (places to drag between, as many beside each other as there is room for), `item_card` (compares with what is worn), `item_row`, `stat_row`, `item_slot`, `empty_slot` |
 | while one plays | `meter`, `ability_slot` (key and a clock until it is ready), `boss_bar`, `nameplate`, `compass`, `task_list`, `notices`, `banner` |
 | talk | `talk` (letter by letter, answers below), `subtitle`, `sure` (asks before what cannot be undone, and may have to be held) |
-| settings | `settings_view` makes a page of a list of `Setting`: the categories with their headings to the left, a place to search, what is told of the one that is pointed at, a mark at those that are changed and a way back to how it usually is. On a narrow screen the categories are a page of their own. `settings_moved` says where one is after what was done, `setting_after` what the setting became, and `held_written` and `held_read` keep it. [`engine`](../engine) does all this for its games |
+| settings | `settings_view` makes a page of a list of `Setting`: the categories as tabs at the top with a place to search, the headings of the one that is open to the left, what is told of the one that is pointed at, a mark at those that are changed and a way back to how it usually is. `settings_moved` says where one is after what was done, `setting_after` what the setting became, and `held_written` and `held_read` keep it. [`engine`](../engine) does all this for its games |
 
 Icons go by the names given to `add_icons`. What is in a bag, a task or
 a talk comes from [`inventory`](../inventory), [`quest`](../quest) and [`dialogue`](../dialogue), or from the game itself.

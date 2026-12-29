@@ -57,7 +57,7 @@ gives one with only a step.
 | `Stage` | what is on the card (`art`), the `speakers`, and the `detail` the player chose, for `effort_named` in [`render`](../render/README.md) |
 
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
-  still meanwhile. It lies over the game as strokes of a brush, see [`overture`](../overture/README.md): there is no menu
+  still meanwhile. What is behind it goes soft and dark, see [`overture`](../overture/README.md): there is no menu
   before the game. Its settings have the loudness of each group of sounds that `game.config` names, how much detail, the whole screen, how large
   words are and how fast it goes, and beside them all that the game and its orbs bring, see "What the one who plays may
   choose" in [docs/ENGINE.md](../../docs/ENGINE.md). A game that calls `start_game` itself gives them as `brings: (g) -> list of Setting` and
