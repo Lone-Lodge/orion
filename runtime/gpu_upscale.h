@@ -741,7 +741,7 @@ static void upscale_closed(void) {
     able_to = helped = 0;
 }
 #else
-enum { helped, between_on };
+enum { helped = 0, between_on = 0 };
 #define marked(what) ((void)0)
 #define shown_as(info) ((void)0)
 #define picture_starts() ((void)0)
