@@ -25,6 +25,7 @@ use assets (Assets, arrivals, asset_or, files_in, folder_beside, forget, given_f
 use blame (Finding, FaultKind, keep_flaws)
 use bridge
 use cost (cost_tool, cost_turn)
+use aside (Job, aside, brought)
 use brush (BrushGround, Painted, PaintedOn, brush_tool, marks_painted)
 use coating (coating_asks, coating_tool, show_coatings)
 use editor (Desk, Tool, Worked, WouldBe, draw_desk, edit_turn, engine_tools, flies_at, new_desk, show_editor)
@@ -47,7 +48,7 @@ use pending (note_pending, pending_now)
 use photo (Photo, PhotoWish, PhotoWords, begin_photo, end_photo, new_photo, photo_did, photo_turn, photo_view, photo_words)
 use overture
 use play
-use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, eye_in_use, finished, just, lit_worn, look_through, mixed, mixed_over, new_render, noise_slope, own_look, skin_look, uneven, view, with_marks)
+use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, eye_at, eye_in_use, finished, just, lit_worn, look_through, mixed, mixed_over, new_render, noise_slope, own_look, skin_look, uneven, view, with_marks)
 use save
 use scene (Scene, Thing)
 use settings
@@ -143,6 +144,150 @@ public define start_game given game, parts, art, wish (e: Engine<game, parts, ar
     kept: Settings = kept_or(path, no_settings())
     made = Play{title: e.title, settings: e.settings, scene: e.scene, file: e.file, fresh: () -> game: first_seen(e, loading, changes), stand: e.stand, has_now: (_g: game, _path: text) -> maybe parts: none, step: (g: game, m: Machine<wish>, s: Screen, i: number) -> game: one_step(e, g, m, s, i), prepare: (s: Screen) -> Stage<art>: first_stage(e, s), draw: (see: Sight<game>, m: Machine<wish>, stage: Stage<art>) -> Stage<art>: one_picture(e, as_pointed_at(see, m, begins), m, stage)}
     play_with(made, new_machine(e, kept, loading), (around: Around<game, parts, Machine<wish> >) -> Around<game, parts, Machine<wish> >: until_ready(e, around, tools, sights, path, begins, changes), (m: Machine<wish>, s: Screen) -> Machine<wish>: drawn_over(m, s, e.title))
+
+# --- A game of components ---
+#
+# What `start.or` stands on: a game that has no `main` is made of components and systems, and its things are those of the scene.
+
+# What a player wants now. `down` are the actions whose key is held and `began` those that were pressed since the step before.
+public type Hands: go: Vec2, look: Vec2, fast: truth, down: list of text, began: list of text
+
+public define no_hands() -> Hands:
+    example no_hands().fast is false
+    Hands{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: [], began: []}
+
+# For a game where one can do nothing but look and go.
+public define no_actions() -> list of Action:
+    example length(no_actions()) is 0
+    []
+
+public define holds(hands: Hands, name: text) -> truth:
+    example holds(Hands{..no_hands(), down: ["jump"]}, "jump")
+    has(hands.down, name)
+
+public define presses(hands: Hands, name: text) -> truth:
+    example not presses(Hands{..no_hands(), down: ["jump"]}, "jump")
+    has(hands.began, name)
+
+# Which thing of the scene shows an object of the game, and where it stood when they were last the same.
+public type Pair: who: Id, thing: Id, at: Vec3, turned: f32
+
+# Takes away a thing and all that stands under it.
+# no example: changes what it is given - proven by templates/3d
+public define take_away given own (edit t: Things<own>, path: text):
+    choose thing_named(t, path):
+        some(id) then remove_thing(edit t, id)
+        none then _ = 0
+
+# Where a thing is in the world, and none when it is not there.
+# no example: needs a placed scene - proven by templates/3d
+public define spot_named given own (t: Things<own>, path: text) -> maybe Vec3:
+    choose thing_named(t, path):
+        some(id) then some(place_in(t, id).at)
+        none then none
+
+# Whether both are there and no farther apart than `within` metres.
+# no example: needs a placed scene - proven by templates/3d
+public define is_near given own (t: Things<own>, one: text, other: text, within: f32 = 1.5) -> truth:
+    choose (spot_named(t, one), spot_named(t, other)):
+        (some(a), some(b)) then distance(a, b) <= within
+        _ then false
+
+# Those that have something of the game's own, and what each has. For systems that are written for one thing.
+# no example: needs a placed scene - proven by templates/3d
+public define with_own given own (t: Things<own>) -> list of Id: ids_where(t.mine, t.who, (_it: own) -> truth: true)
+
+# no example: needs a placed scene - proven by templates/3d
+public define own_of given own (t: Things<own>, id: Id) -> maybe own: maybe_part(t.mine, t.who, id)
+
+# What has `lasts` in the scene goes away when its seconds are over. The engine does it after each step.
+# no example: changes what it is given - proven by templates/3d
+public define time_goes given own (edit t: Things<own>, seconds: f32):
+    loop id in count_down(edit t.left_of, t.who, seconds): remove_thing(edit t, id)
+
+# Makes something large on another core while the game goes on: `none` until it is there, and then there every time.
+# no example: when it is done depends on the machine - proven by templates/3d
+public define when_ready given asked, made (name: text, make: function(asked) -> made, it: asked) -> maybe made:
+    done = "engine:ready {name}"
+    if slot_has(done):
+        there: list of made = slot_get(done)
+        return some(there[0])
+    if not slot_has("engine:making {name}"):
+        slot_set("engine:making {name}", aside(make, it))
+        return none
+    job: Job<made> = slot_get("engine:making {name}")
+    choose brought(job):
+        some(answer) then:
+            slot_set(done, [answer])
+            some(answer)
+        none then none
+
+public type Picked given own: path: text, has: Has<own>
+
+# A thing as it is now, and all under it, the one above first.
+# no example: needs a placed scene - proven by templates/3d
+public define picked given own (t: Things<own>, path: text) -> list of Picked<own>:
+    choose thing_named(t, path):
+        some(id) then:
+            edit out = [Picked{path: path, has: has_now(t, id)}]
+            loop child in children(t.who, id): out = out + picked(t, path_in(t, child))
+            out
+        none then []
+
+# Puts a thing that was picked, and all under it, at a place under another name.
+# no example: changes what it is given - proven by templates/3d
+public define put_there given own (edit t: Things<own>, all: list of Picked<own>, name: text, at: maybe Vec3) -> maybe Id:
+    if length(all) is 0: return none
+    take_away(edit t, name)
+    was = all[0].path
+    loop i, it in all:
+        edit has = it.has
+        if i is 0:
+            has.hidden = none
+            if at is not none: has.at = at
+        _ = add_thing(edit t, name + part(it.path, length(was), length(it.path)), has)
+    thing_named(t, name)
+
+# One more of a thing that stands hidden in the scene, with all under it.
+# no example: changes what it is given - proven by templates/3d
+public define make_like given own (edit t: Things<own>, like: text, at: maybe Vec3) -> maybe Id:
+    t.made += 1
+    all = picked(t, like)
+    if length(all) is 0: log_warn("nothing in the scene is called `{like}`, so nothing can look like it")
+    put_there(edit t, all, "{like} {t.made}", at)
+
+# Puts a thing at a place in the world, whatever it stands under.
+# no example: changes what it is given - proven by templates/3d
+public define stand_at given own (edit t: Things<own>, id: Id, at: Vec3, turned: f32):
+    above = parent_or(t.who, id, id)
+    if above is id:
+        move_thing(edit t, id, at, some(turned))
+        return
+    on = place_in(t, above)
+    from = turn(Quat{x: 0 - on.turned.x, y: 0 - on.turned.y, z: 0 - on.turned.z, w: on.turned.w}, sub(at, on.at))
+    move_thing(edit t, id, vec3(from.x / on.size.x, from.y / on.size.y, from.z / on.size.z), some(turned))
+
+# How a thing is turned from the one it stands under, in parts of a whole turn.
+# no example: needs a placed scene - proven by templates/3d
+public define turn_of given own (t: Things<own>, id: Id) -> f32: if has_part(t.moved, t.who, id) then t.moved.items[id.slot].turned else said(part_or(t.has, t.who, id, nothing_had()).turned, 0)
+
+# How wide, high and deep the form of a thing is in the world, 0 for one without.
+# no example: needs a placed scene - proven by templates/3d
+public define extent_of given own (t: Things<own>, id: Id) -> Vec3:
+    choose part_or(t.has, t.who, id, nothing_had()).form:
+        some(f) then times(place_in(t, id).size, box_round(f))
+        none then vec3(0, 0, 0)
+
+# no example: needs a placed scene - proven by templates/3d
+public define stands_under given own (t: Things<own>, id: Id) -> truth: parent_or(t.who, id, id) is not id
+
+# The eye of the scene: where the thing stands that has `looks_at`.
+public define eye_of given own (t: Things<own>) -> Eye:
+    loop id in ids(t.who):
+        choose has_now(t, id).looks_at:
+            some(at) then return eye_at(place_in(t, id).at, at)
+            none then _ = 0
+    eye_at(vec3(0, 2, 8), vec3(0, 0, 0))
 
 # --- To find what is wrong in the pictures ---
 
@@ -1043,7 +1188,7 @@ public type Growing: kind: text, style: maybe text, seed: maybe number, age: may
 # `seen_to` is how many metres away it and what is under it matter, for a scene in pieces: `stand_in_pieces` works it out
 # where it is not said. `painted` is one stroke of the editor's brush, on the thing it stands under. `line` is a wall, a house or a road, for a game that
 # has said what it builds with, see the orb `mason`. `goes` is a way that the thing goes by itself, see the orb `travel` and `things_go`.
-public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, seen_to: maybe f32, painted: maybe Painted, plant: maybe Growing, line: maybe MasonLine, goes: maybe Travel, own: maybe own
+public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, seen_to: maybe f32, painted: maybe Painted, plant: maybe Growing, line: maybe MasonLine, goes: maybe Travel, looks_at: maybe Vec3, lasts: maybe f32, own: maybe own
 
 # Where one is that `move_thing` has moved, from what it stands under. `turns` is false for one that nobody has said a turn of.
 public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
@@ -1052,7 +1197,7 @@ public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
 # taken back in time. `said` is what the scene gave those that the game has changed, `moved` where `move_thing` has put
 # those it was asked to, `stamps` is another number for each as soon as something is seen
 # of it that was not, and `changed` one for them all. `clock` is how long `things_go` has let them go, in seconds. `base` is what one stands on that has left the thing it was under.
-public type Things given own: who: World, has: Column<Has<own> >, said: Column<Has<own> >, paths: Column<text>, named: table of Id, loose: Column<truth>, moved: Column<Moved>, base: Column<Where>, stamps: Column<Mark>, changed: u32, clock: f32, land: Land<own>
+public type Things given own: who: World, has: Column<Has<own> >, said: Column<Has<own> >, paths: Column<text>, named: table of Id, loose: Column<truth>, moved: Column<Moved>, base: Column<Where>, stamps: Column<Mark>, changed: u32, clock: f32, land: Land<own>, left_of: Column<f32>, made: number, mine: Column<own>
 
 # `of` is another number each time it looks different, and `spot_no` each time it is somewhere else.
 type Mark: of: u32, spot_no: u32
@@ -1062,7 +1207,7 @@ public type Where: at: Vec3, turned: Quat, size: Vec3
 
 # no example: says its type where it is made - proven by test_a_thing_stands_on_the_one_above_it
 public define new_things given own () -> Things<own>:
-    Things{who: new_world(), has: new_column(), said: new_column(), paths: new_column(), named: {}, loose: new_column(), moved: new_column(), base: new_column(), stamps: new_column(), changed: 0, clock: 0, land: Land{cut: "", fresh: false, waits: false, eye: vec3(0, 0, 0), near: {}, kept: {}, gone: {}, away: {}, of: new_column()}}
+    Things{who: new_world(), has: new_column(), said: new_column(), paths: new_column(), named: {}, loose: new_column(), moved: new_column(), base: new_column(), stamps: new_column(), changed: 0, clock: 0, land: Land{cut: "", fresh: false, waits: false, eye: vec3(0, 0, 0), near: {}, kept: {}, gone: {}, away: {}, of: new_column()}, left_of: new_column(), made: 0, mine: new_column()}
 
 # Puts a scene there, or changes the one that stands there into it. A thing with the same path is the same one, and what the
 # game has done to things that are the same in both stays as it is.
@@ -1137,6 +1282,15 @@ define bring given own (edit t: Things<own>, it: LandThing<own>, base: maybe Whe
     put(edit t.paths, t.who, id, it.path)
     put(edit t.land.of, t.who, id, LandOf{reach: it.reach, under: it.under, made: it.said is none})
     put(edit t.has, t.who, id, it.now)
+    choose it.now.own:
+        some(own) then:
+            if not is_hidden(t, id): put(edit t.mine, t.who, id, own)
+        none then _ = 0
+    # What is hidden is there to be made more of, and its time does not go.
+    choose it.now.lasts:
+        some(seconds) then:
+            if not is_hidden(t, id): put(edit t.left_of, t.who, id, seconds)
+        none then _ = 0
     stamp(edit t, id, mark_of(it.now, length(t.named) as u32), false)
 
 # What the scene gave it, and whether it is not of the scene at all.
@@ -1164,7 +1318,7 @@ public define things_where given own (t: Things<own>, test: function(Has<own>) -
     out
 
 define nothing_had given own () -> Has<own>:
-    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, seen_to: none, painted: none, plant: none, line: none, goes: none, own: none}
+    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, seen_to: none, painted: none, plant: none, line: none, goes: none, looks_at: none, lasts: none, own: none}
 
 # What a thing has now.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
@@ -1382,6 +1536,14 @@ define level_for(reach: f32) -> number:
 define wide_at(level: number) -> number: max(16, 8 << level)
 
 # How far away it can be seen, or be of any use to the game.
+# How wide, high and deep a form is.
+define box_round(f: Form) -> Vec3:
+    choose f:
+        ball(r) then vec3(r * 2, r * 2, r * 2)
+        box(v) then v
+        block(v) then v
+        tube(v) then vec3(v.x * 2, v.y, v.x * 2)
+
 define reach_of given own (it: Has<own>, size: Vec3) -> f32:
     if it.seen_to is not none: return said(it.seen_to, 0)
     if it.sky is not none: return 32 << 20
@@ -1390,12 +1552,7 @@ define reach_of given own (it: Has<own>, size: Vec3) -> f32:
     edit large: f32 = 0
     choose it.form:
         some(f) then:
-            its = choose f:
-                ball(r) then vec3(r * 2, r * 2, r * 2)
-                box(v) then v
-                block(v) then v
-                tube(v) then vec3(v.x * 2, v.y, v.x * 2)
-            large = large_as_seen(times(size, its))
+            large = large_as_seen(times(size, box_round(f)))
         none then _ = 0
     edit out: f32 = large * seen_times
     choose it.words:

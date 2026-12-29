@@ -384,6 +384,8 @@ function screenCard(device, adapter, canvas, canWait, write) {
   const things = [null], FORMAT = 'rgba8unorm', LIGHT = 'rgba16float', DEPTH = 'depth32float';
   const all = GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
   const smooth = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  // How much of the four around a place is no nearer than what is asked about.
+  const past = device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less-equal' });
   // For `layers`: it goes on for ever, between the smaller versions, and sees well at a slant.
   const round = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 });
   const gifts = [];
@@ -527,6 +529,31 @@ function screenCard(device, adapter, canvas, canWait, write) {
     return { kind: 2, number: ++numbers, format, width, height, texture: made, view: made.createView() };
   };
   const pictureEnd = (it) => { done.push(it.texture); if (it.depth) done.push(it.depth); if (it.many) done.push(it.many); };
+  // A page may only copy the whole of a picture of how deep something is, so a part of one is drawn on the other. The number of
+  // the first item says how far apart the two parts lie.
+  let deepCopy = null;
+  const copyDeepReady = () => {
+    if (deepCopy) return;
+    const module = device.createShaderModule({ code: `@group(0) @binding(0) var other: texture_depth_2d;
+struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apart: u32 }
+@vertex fn corner(@builtin(vertex_index) i: u32, @builtin(instance_index) apart: u32) -> Spot { return Spot(vec4f(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.0, 1.0), apart); }
+@fragment fn put(s: Spot) -> @builtin(frag_depth) f32 { return textureLoad(other, vec2i(s.at.xy) + vec2i(i32(s.apart & 65535u) - 32768, i32(s.apart >> 16u) - 32768), 0); }` });
+    const group = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } }] });
+    const plan = { layout: device.createPipelineLayout({ bindGroupLayouts: [group] }), vertex: { module }, fragment: { module, targets: [] }, depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'always' } };
+    deepCopy = { name: 'copy', group, plan, made: {}, refused: {} };
+    begin(deepCopy, 'copy', () => device.createRenderPipelineAsync(plan));
+  };
+  const copyDeep = (to, x, y, from, fromX, fromY, width, height) => {
+    copyDeepReady();
+    const whole = !x && !y && width === to.width && height === to.height;
+    const on = commands().beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: to.view, depthLoadOp: whole ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: 'store' }, timestampWrites: clock.pass(' copy') });
+    on.setPipeline(deepCopy.made.copy ||= device.createRenderPipeline(deepCopy.plan));
+    on.setBindGroup(0, device.createBindGroup({ layout: deepCopy.group, entries: [{ binding: 0, resource: from.view }] }));
+    on.setViewport(x, y, width, height, 0, 1);
+    on.setScissorRect(x, y, width, height);
+    on.draw(3, 1, 0, ((fromX - x + 32768) | ((fromY - y + 32768) << 16)) >>> 0);
+    on.end();
+  };
   const partSet = () => {
     const it = thing(target), [x, y, w, h] = part || [0, 0, it.width, it.height];
     pass.setViewport(x, y, w, h, 0, 1);
@@ -541,7 +568,21 @@ function screenCard(device, adapter, canvas, canWait, write) {
     }
     passEnd();
     if (clock.partsLooks()) once = false;   // what the next pass goes on with is not let go of
-    const it = thing(target), first = !it.depth;
+    const it = thing(target), first = !it.depth, alone = it.format === DEPTH;
+    if (alone) {
+      pass = commands().beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: it.view, depthLoadOp: clear || fresh ? 'clear' : 'load', depthClearValue: 1, depthStoreOp: 'store' },
+        timestampWrites: clock.pass(` ${it.width}×${it.height}`),
+      });
+      tally.now.passes++;
+      passTarget = target;
+      passFlat = false;
+      clear = null;
+      fresh = once = false;
+      partSet();
+      return;
+    }
     // A card in a telephone takes what a pass draws on in from the memory and out again, so a pass that
     // does not ask how deep it is there has only the colours, and what is drawn over is not taken in.
     if (!flat && !clear && it.deepGone === 2) throw new Error('more is drawn on a picture that was to be drawn on once');
@@ -576,10 +617,13 @@ function screenCard(device, adapter, canvas, canWait, write) {
     const entries = {};
     for (const [text, visibility] of stages) {
       for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>)? /g)) {
-        const binding = Number(slot), sampler = text.match(new RegExp(`@binding\\(${slot}\\) var (smooth_|round_)`))?.[1];
+        const binding = Number(slot), sampler = text.match(new RegExp(`@binding\\(${slot}\\) var (smooth_|round_|past_)`))?.[1];
         entries[binding] = { binding, visibility: visibility | (entries[binding]?.visibility || 0) };
         if (what) entries[binding].buffer = { type: what.includes('write') ? 'storage' : 'read-only-storage' };
-        else if (sampler) Object.assign(entries[binding], { sampler: {}, which: sampler === 'round_' ? round : smooth });
+        else if (sampler) Object.assign(entries[binding], { sampler: sampler === 'past_' ? { type: 'comparison' } : {}, which: { round_: round, past_: past }[sampler] || smooth });
+        else if (text.includes(`@binding(${slot}) var b${slot}: texture_depth_2d`)) entries[binding].texture = { sampleType: 'depth' };
+        // One that is only read pixel by pixel may be a picture of how deep something is.
+        else if (stages.every(([it]) => !it.includes(`textureSampleLevel(b${slot},`)) && !text.includes(`@binding(${slot}) var b${slot}: texture_2d_array`)) entries[binding].texture = { sampleType: 'unfilterable-float' };
         else entries[binding].texture = { viewDimension: text.includes(`@binding(${slot}) var b${slot}: texture_2d_array`) ? '2d-array' : '2d' };
       }
     }
@@ -855,6 +899,15 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       asked = true;
       return bright ? PEAK : 1;
     },
+    depthPicture(width, height) {
+      const id = this.picture(width, height, null, DEPTH);
+      // Nothing is near yet, also before it is drawn on.
+      if (typeof id === 'string') return id;
+      copyDeepReady();
+      passEnd();
+      commands().beginRenderPass({ colorAttachments: [], depthStencilAttachment: { view: thing(id).view, depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'store' } }).end();
+      return id;
+    },
     lightPicture(width, height) { return this.picture(width, height, null, LIGHT); },
     // What is drawn on it from here on has several samples for each pixel, which each pass settles.
     smooth(id) { things[id].smooth = true; },
@@ -875,7 +928,8 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     picturePart(to, x, y, from, fromX, fromY, width, height) {
       if (clear) passBegin();
       passEnd();
-      commands().copyTextureToTexture({ texture: thing(from).texture, origin: [fromX, fromY] }, { texture: thing(to).texture, origin: [x, y] }, [width, height]);
+      if (thing(from).format === DEPTH) copyDeep(thing(to), x, y, thing(from), fromX, fromY, width, height);
+      else commands().copyTextureToTexture({ texture: thing(from).texture, origin: [fromX, fromY] }, { texture: thing(to).texture, origin: [x, y] }, [width, height]);
     },
     pictureSize(id) { const it = thing(id); return it.width * it.height; },
     async read(id, bytes) {
@@ -905,7 +959,8 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
         label: it.name,
         layout: it.layout,
         vertex,
-        fragment: { module: painted, targets: [{ format, blend }] },
+        // Where nothing is coloured the pixels are asked only when some of them are not there.
+        fragment: format !== DEPTH ? { module: painted, targets: [{ format, blend }] } : how & 32 ? { module: painted, targets: [] } : undefined,
         primitive: { topology: 'triangle-list' },
         multisample: { count: smooth ? 4 : 1 },
         depthStencil: flat ? undefined : { format: DEPTH, depthWriteEnabled: deep === 1, depthCompare: deep ? 'less-equal' : 'always' },
@@ -937,7 +992,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       };
       // What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there.
       const sorts = deep ? [false] : how & 4 && how & 24 ? [true] : [false, true];
-      for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : [FORMAT, LIGHT])
+      for (const format of how & 8 ? [LIGHT] : how & 16 && !dazzles.matches ? [FORMAT] : deep && how & 4 && !(how & 16) ? [FORMAT, LIGHT, DEPTH] : [FORMAT, LIGHT])
         for (const flat of sorts) {
           const make = async () => { const one = await device.createRenderPipelineAsync(plan(format, flat)); it.left--; return one; };
           it.left++;
@@ -1141,7 +1196,7 @@ function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
   const clock = {
-    able, on: false, parts: new Map(), whole: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
+    able, on: false, parts: new Map(), whole: 0, last: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
     splitting: false, looks: new Map(), turn: 0,
     // The times of a pass that begins now, or nothing. It gets its name from the first that is
     // drawn in it, and `where` is what comes after that.
@@ -1218,6 +1273,7 @@ function passClock(device) {
         return;
       }
       clock.told?.(sum, mixed);
+      clock.last = sum;
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       for (const [name, took] of [...now, ['', Number(last - first) / 1e6]]) clock.samples.set(name, [...(clock.samples.get(name) || []).slice(-59), took]);
       const part = clock.parts.size ? 0.2 : 1;
@@ -2026,7 +2082,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const { maxBufferSize, maxStorageBufferBindingSize } = adapter.limits;
       const device = await adapter.requestDevice({
         requiredLimits: { maxBufferSize, maxStorageBufferBindingSize },
-        requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined || asked.has('card_told') ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
+        requiredFeatures: ['texture-compression-bc', 'texture-compression-astc', 'texture-compression-etc2', ...(canvas.dataset.meter !== undefined || asked.has('card_told') || asked.has('card_took') ? ['timestamp-query'] : [])].filter((it) => adapter.features.has(it)),
       });
       card = screenCard(device, adapter, canvas, canWait, write);
       device.onuncapturederror = (e) => {
@@ -2143,6 +2199,11 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
         + [...clock.parts].map(([name, took]) => `part ${n(took)} ${name}\n`).join('')
         + (clock.splitting ? [...clock.looks].map(([name, it]) => `look ${n(it.took)} ${n(it.times)} ${Math.round(it.triangles)} ${name}\n`).join('') : ''), at, room);
     },
+    // How long the card worked on the last picture that was measured, one in eight, in thousandths of a millisecond.
+    card_took: () => {
+      card.clock.on = true;
+      return Math.round(card.clock.last * 1000);
+    },
     // For as long as somebody asks, what each look takes by itself is measured too.
     card_split: () => {
       card.clock.splitting = true;
@@ -2172,6 +2233,12 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     },
     card_light_picture: (width, height) => {
       const id = card.lightPicture(width, height);
+      if (typeof id !== 'string') return id;
+      says = id;
+      return 0;
+    },
+    card_depth_picture: (width, height) => {
+      const id = card.depthPicture(width, height);
       if (typeof id !== 'string') return id;
       says = id;
       return 0;

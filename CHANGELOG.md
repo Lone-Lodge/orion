@@ -725,6 +725,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   same with `ORION_COVERS=<file>` when it is built and run. What only a shader comes to is counted by itself.
 - **What reads a file is given it broken** - `tools/readers_test.sh` hurts talks, quests, rules, films, tunes, models, pictures and
   sounds in a thousand ways each, and nothing may stop the program or go on for ever.
+- **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
+  components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
+  (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
 
 ### Changed
 - **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17

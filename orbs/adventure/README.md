@@ -80,3 +80,8 @@ a good place to begin from.
 
 - Two who are steered in one picture.
 - Draw the world: only the figures.
+
+## In a game of components
+
+`use adventure` in a game without `main` is enough. In the scene, `walks = true` with `player = 1` is the figure one steers, and `solid = true` is
+something to stand on and go round, as large as its `form`. The camera follows by itself. It is in [`systems.or`](systems.or).

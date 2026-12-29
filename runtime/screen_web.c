@@ -39,6 +39,7 @@ int PAGE(card_says)(char *out, int room);
 int PAGE(card_name)(char *out, int room);
 int PAGE(card_told)(char *out, int room);
 void PAGE(card_split)(void);
+int PAGE(card_took)(void);
 void PAGE(card_close)(void);
 void PAGE(card_begin)(int width, int height);
 void PAGE(card_show)(void);
@@ -52,6 +53,7 @@ void PAGE(card_ready)(void);
 void PAGE(card_read)(int id, void *items, int bytes);
 int PAGE(card_picture)(int width, int height, const void *pixels);
 int PAGE(card_light_picture)(int width, int height);
+int PAGE(card_depth_picture)(int width, int height);
 void PAGE(card_smooth)(int id);
 int PAGE(card_picture_size)(int id);
 int PAGE(card_takes)(int format);
@@ -207,6 +209,7 @@ const char *gpu_told(i64 closely) {
     all[page_card_told(all, (int)sizeof all - 1)] = 0;
     return orion_text_from_c(all);
 }
+i64 gpu_took(void) { return page_card_took(); }
 i64 gpu_begin(i64 w, i64 h) { target = 0; gone_forget(); page_card_begin((int)w, (int)h); return 0; }
 i64 gpu_show(void) { page_card_show(); return 0; }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }
@@ -218,6 +221,7 @@ i64 gpu_buffer_part(i64 id, i64 at, const void *list) { page_card_buffer_part(ro
 i64 gpu_buffer_get(i64 id, void *list) { page_card_read(row_of(id), (void *)list_items(list), items_bytes(list)); return 0; }
 i64 gpu_picture(i64 w, i64 h, const void *pixels) { gone_forget(); return made(page_card_picture((int)w, (int)h, list_length(pixels) ? list_items(pixels) : 0)); }
 i64 gpu_light_picture(i64 w, i64 h) { gone_forget(); return made(page_card_light_picture((int)w, (int)h)); }
+i64 gpu_depth_picture(i64 w, i64 h) { gone_forget(); return made(page_card_depth_picture((int)w, (int)h)); }
 i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }
