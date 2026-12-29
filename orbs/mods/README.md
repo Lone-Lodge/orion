@@ -54,7 +54,7 @@ reads. Raise `version` when something that mods could rely on is another than be
 
 ## Places where players share
 
-A `ModSource` is a place such as [`modio`](../modio) or Steam's [`workshop`](../workshop): an orb of its own, and only in the games that use it. The game does the same
+A `ModSource` is a place such as [`modio`](../modio), [`curseforge`](../curseforge) or Steam's [`workshop`](../workshop): an orb of its own, and only in the games that use it. The game does the same
 for all of them:
 
 ```orion
@@ -65,6 +65,8 @@ why = share_mod(mods, place, "my castle", facts_of("My castle", by: "Åsa"), {"c
 - What comes from there is a mod like any other, with its number in `item` and the place in `from`. It is the player's to leave where it was got.
 - `place.asks()` gives what the player has to answer first, such as an e-mail address to sign in with, and `none` when there is nothing. Show
   all of `says` and `links`, and hand what is written to `place.answer`. A page that does this works for every place.
+- `place.look_for(words)` looks for more, `place.found()` has them after a while, and `place.want(item, true)` has one come. Where `place.shares`
+  is false something new is put up on the place's own page, `place.see(0)`.
 - `place.terms` is to be read beside the button that shares. `told` says how it went: `shared(item, says)` or `not_shared(item, why)`.
 - What is shared again under the same name is the same one there, and all who have it get the new one.
 
@@ -74,7 +76,7 @@ why = share_mod(mods, place, "my castle", facts_of("My castle", by: "Åsa"), {"c
 |---|---|
 | find | `mods_of` `take_given` (once a picture, for what is dropped on a page) `bring_mod` (from files the game has) |
 | open | `rule_mods` `ModRules` `open_file` `open_folder`: what the game lets them change, and in which version of it |
-| share | `ModSource` `hear_source` `share_mod` `shared_number` `take_folders` `ModAsk` `open_mod_page`: places where others share theirs |
+| share | `ModSource` `hear_source` `share_mod` `shared_number` `take_folders` `ModAsk` `ModsFound` `open_mod_page`: places where others share theirs |
 | read | `mod_text` `mod_file` `mod_files` (all in a folder: more levels, songs, languages) |
 | choose | `switch_mod` `move_mod` `remove_mod` `mod_order` |
 | tell | `mod_notes` `spoken_note` `mod_title` `mod_about` |
