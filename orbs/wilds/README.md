@@ -21,8 +21,9 @@ and every `sound_zone` with one of these beds is heard as the real thing:
 | `robin` `finch` `thrush` | one of them, with long rests | 16 | 1 |
 
 They go round without a seam, lie at the level of the beds the engine makes by itself, and none that plays at once with
-another goes at quite the same pace. All of them add 1.7 MB to a game. They stay squeezed in memory and are unpacked while they
-are heard, about half a per cent of a core for each. `wild("fire")` is one of them as a sound of its own, for `play_at`.
+another goes at quite the same pace. All of them add 1.9 MB to a game, and `ambience_sounds({"wind": wild_wind(), "birds": wild_birds()})` only those two. They stay squeezed in memory and are unpacked while they
+are heard, about half a per cent of a core for each. `wild_fire()` is one of them as a sound of its own, for `play_at`.
+`claps()` is thunder, for `new_voices` in [`thunder`](../thunder/README.md).
 
 The three birds are singers cut out of one recording. The names tell them apart; they do not say what species sings.
 
@@ -38,6 +39,7 @@ All are CC0 1.0: free for anything. Nobody has to be named, and we thank them.
 | `shore` | Ocean_coast_04_092025_0659AM, freesound.org/s/827530 | YevgVerh |
 | `fire` | fire small campfire crackling, freesound.org/s/637523 | kyles |
 | `drips` | Water Dripping in Cave, freesound.org/s/177958 | Sclolex |
+| `claps` | Thunderstorm 1, freesound.org/s/278867, and one from opengameart.org | Sandermotions, rubberduck |
 | `crickets` | from opengameart.org | Wolfgang_ |
 | `birds` `robin` `finch` `thrush` | from opengameart.org | isaiah658 |
 
