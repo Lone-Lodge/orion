@@ -649,13 +649,16 @@ i64 gpu_begin(i64 w, i64 h) {
     }
 }
 
+static int is_let_be;
+/* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
+i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     @autoreleasepool {
         target = screen;
         part[2] = 0, part[0] = part[1] = 0;
         if (clear_wanted) pass_begin();
         pass_end();
-        id<CAMetalDrawable> to = layer ? [layer nextDrawable] : nil;
+        id<CAMetalDrawable> to = layer && !is_let_be ? [layer nextDrawable] : nil;
         if (to) {
             MTLRenderPassDescriptor *how = [MTLRenderPassDescriptor renderPassDescriptor];
             how.colorAttachments[0].texture = to.texture;
@@ -668,6 +671,7 @@ i64 gpu_show(void) {
             [last endEncoding];
             [written() presentDrawable:to];
         }
+        is_let_be = 0;
         dispatch_semaphore_t free_again = moments_free;
         [written() addCompletedHandler:^(id<MTLCommandBuffer> done) {
           (void)done;
