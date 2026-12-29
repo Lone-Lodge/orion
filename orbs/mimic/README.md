@@ -87,7 +87,9 @@ recording somebody is in, and where.
 3. **Feet that stand.** A foot that stands in the recording stands still in the world, as high as
    the ground is there. The leg bends to reach it, and the hips come down when it cannot.
 4. **Weight.** What is heavy does not stop at once: the hips glide on over a jump between
-   recordings. Who stands goes through a whole recording and then another, and never freezes.
+   recordings.
+5. **Rest.** Who has nowhere to go stands as [`motion`](../motion) says, on feet that stay where they are: people in
+   recordings shift and tramp. A small step for each foot takes it there, and it sets off again from where it stands.
 
 It goes where the recording goes, drawn softly towards its `Figure`, and is never more than
 about a fifth of its height from it. Who has fallen is left to `motion` until it stands.
