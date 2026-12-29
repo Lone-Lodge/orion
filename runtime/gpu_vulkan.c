@@ -204,6 +204,15 @@ static void begin_anew(void) {
     Sleep(1000); /* the driver has to come back first */
     GetStartupInfoW(&as);
     if (!CreateProcessW(self, GetCommandLineW(), NULL, NULL, TRUE, 0, NULL, NULL, &as, &next)) return;
+    /* Under `orbit run` it is told who goes on. */
+    const char *follow = getenv("ORION_FOLLOW"), *bar = follow ? strrchr(follow, '|') : NULL;
+    char path[1024];
+    FILE *anew = NULL;
+    if (bar && snprintf(path, sizeof path, "%.*s/anew.%s", (int)(bar - follow), follow, bar + 1) < (int)sizeof path) anew = fopen(path, "w");
+    if (anew) {
+        fprintf(anew, "%lu", (unsigned long)next.dwProcessId);
+        fclose(anew);
+    }
     /* No goodbye to a driver that no longer answers. */
     TerminateProcess(GetCurrentProcess(), 0);
 #else
@@ -1618,6 +1627,68 @@ static int surface_follows(void) {
 #define TURNED_BY_SYSTEM 0
 #endif
 
+static PFN_vkGetInstanceProcAddr driver(void);
+
+/* How much of the card's own memory this program has, in millions of bytes, or with `all` how much it may have beside other
+ * programs. 0 where the driver does not say. Our header is older than the question. */
+i64 gpu_memory(i64 all) {
+    typedef struct { int type; void *next; VkDeviceSize may[VK_MAX_MEMORY_HEAPS], has[VK_MAX_MEMORY_HEAPS]; } budget;
+    typedef struct { int type; void *next; VkPhysicalDeviceMemoryProperties is; } properties;
+    static VkPhysicalDevice asked;
+    static void (VKAPI_PTR *ask)(VkPhysicalDevice, properties *);
+    static double looked;
+    static budget now;
+    if (!device) return 0;
+    if (asked != physical) {
+        static VkExtensionProperties has[512];
+        uint32_t there = 512;
+        asked = physical;
+        ask = NULL;
+        looked = 0;
+        pvkEnumerateDeviceExtensionProperties(physical, NULL, &there, has);
+        for (uint32_t i = 0; i < there; i++)
+            if (!strcmp(has[i].extensionName, "VK_EXT_memory_budget")) ask = (void (VKAPI_PTR *)(VkPhysicalDevice, properties *))driver()(instance, "vkGetPhysicalDeviceMemoryProperties2");
+    }
+    if (!ask) return 0;
+    if (!looked || ms_now() - looked > 500) {
+        looked = ms_now();
+        now = (budget){1000237000, NULL, {0}, {0}};
+        properties of = {1000059006, &now, {0}};
+        ask(physical, &of);
+    }
+    VkDeviceSize sum = 0;
+    for (uint32_t i = 0; i < memories.memoryHeapCount; i++)
+        if (memories.memoryHeaps[i].flags & 1 /* the card's own */) sum += all ? now.may[i] : now.has[i];
+    return (i64)(sum / 1000000);
+}
+
+/* In step with the screen, or at once: then there is less between a press and what is seen, and a picture may be torn. Every
+ * card can do the first. For the other a picture that is torn comes sooner than one that waits for its turn. */
+static int out_of_step, swap_out_of_step;
+static VkPresentModeKHR at_once(void) {
+    VkPresentModeKHR modes[16];
+    uint32_t n = 16;
+    VkPresentModeKHR best = VK_PRESENT_MODE_FIFO_KHR;
+    if (!surface || pvkGetPhysicalDeviceSurfacePresentModesKHR(physical, surface, &n, modes) < 0) return best;
+    for (uint32_t i = 0; i < n; i++) {
+        if (modes[i] == VK_PRESENT_MODE_IMMEDIATE_KHR) return modes[i];
+        if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR) best = modes[i];
+    }
+    return best;
+}
+
+/* Answers whether there is a choice. What makes pictures in between shows them in its own time, so there is none then. */
+i64 gpu_in_step(i64 on) {
+    static VkSurfaceKHR asked;
+    static int can;
+    out_of_step = !on;
+    if (surface && asked != surface) {
+        asked = surface;
+        can = at_once() != VK_PRESENT_MODE_FIFO_KHR;
+    }
+    return surface && can && !between_on;
+}
+
 static int swapchain_make(void) {
     VkSurfaceCapabilitiesKHR can;
     VkResult seen = pvkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can);
@@ -1657,12 +1728,14 @@ static int swapchain_make(void) {
     info.preTransform = can.currentTransform;
 #endif
     info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-    info.presentMode = VK_PRESENT_MODE_FIFO_KHR; /* in step with the screen; every card has it */
+    info.presentMode = out_of_step ? at_once() : VK_PRESENT_MODE_FIFO_KHR;
+    swap_out_of_step = out_of_step;
     info.clipped = VK_TRUE;
     info.oldSwapchain = old;
     if (between_changes()) {
         if (old) pvkDestroySwapchainKHR(device, old, NULL);
         info.oldSwapchain = old = swapchain = VK_NULL_HANDLE;
+        info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         between_begin(&info);
     }
     if (!between_on) must(pvkCreateSwapchainKHR(device, &info, NULL, &swapchain), "show pictures in the window");
@@ -1729,7 +1802,7 @@ static void show_picture(void) {
     }
 #endif
     /* The picture may have another size than the window has by now: it is stretched. */
-    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || between_changes()) && !swapchain_make()) {
+    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || swap_out_of_step != out_of_step || between_changes()) && !swapchain_make()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         return;
     }

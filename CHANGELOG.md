@@ -6,6 +6,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
+  what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
+- **Places that sound** - Sound places in the editor: pull a box over the ground, and choose what is heard in there (wind, rain, drips, a brook, a shore, fire, crickets, birds, a hum, or a
+  sound of the game's own), how long it rings and which mood of the mixer there is. It is `sound_zone` in the scene, and needs no code.
+- **Above and behind in headphones** - the row Headphones in the settings of every game, `set_headphones` in `sound`: what has a place is heard from in front, behind, above and below. The measurements are of KEMAR, by Bill
+  Gardner and Keith Martin at the MIT Media Lab.
+- **A mixer for the sound** - a thing in the scene with `mix` says how loud a group of sounds is and what it goes through: filters, a compressor, an echo and a
+  reverb of its own. `mix_mood` makes one that is there for a while, as combat, the menu or under water, and one glides into the other. The tool Mixer in the
+  editor has a line and a meter for each group. `PlaySound` and `playing` take a `group`.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
@@ -15,7 +24,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   finished because the key lies behind its own door.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
-  made ready once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
+  made ready once for all looks that have them, and what `render` needs for light that bounces and for
+  mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
+  the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
@@ -23,6 +34,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   and banners stand where a hand puts them. The castle that is there from the beginning is built the same way: each of its windows can be
   taken away or changed, its stone, roofs and doors have other colours, and a road that goes through its wall opens it. `bare` in `rules` does it for any kit.
   Its yard is level and has room, no rock lies in a gate or on a road, and one walks all the way from the water.
+  Ivy climbs on it from the beginning, and the right button on a thing shows all that it can be pulled in.
 - **What comes is seen before the press** - in Bramblewick every tool shows what it makes: a tower, a hall, a wall or a stair as beams, moss and flowers
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
@@ -71,6 +83,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The settings of a PC game, in every game** - brightness and contrast with squares to set them by, shadows, bouncing light, reflections, haze and glow one by one,
   every group of sounds the game has, one sound for both ears, quiet while another window is used, less shaking and fewer flashes, run by one press, and the language of the menu.
   A row is only there when it does something: the orb `gentle` tells that a game shakes or flashes. `Stage.effort` takes the place of `Stage.detail`.
+- **The window, the card and the loudspeakers in the settings** - the window's size, which screen, V-sync, how many pixels are drawn, how much of the
+  card's memory the game has, and where it is heard. A new size or screen goes back by itself after 12 seconds unless one says that it is well.
+  New are `window_displays`, `window_to_display`, `window_resizes`, `show_in_step`, `card_memory`, `sound_outputs` and `hear_through`.
+  A game that began in the whole screen while it was loading was stretched, and the mouse pointed beside: it now asks the window for its size.
 - **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
   a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
   found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
@@ -870,6 +886,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   window was asked to close. On Windows a new version no longer comes in front of the program one is in,
   also when its window is maximised. One that takes over while the first still loads waits hidden for its first picture,
   and gets the port that `orbit ask` and `orbit mcp` knock at as soon as it is free.
+  When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
 - **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
@@ -968,6 +985,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
+  five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
@@ -1255,6 +1274,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 - An answer in a `.talk` that says nothing stopped the game that read it. It is told with its place, as other faults are.
 - A film with a scene that goes back to itself, with nothing to choose in it, hung the program.
 - A shader for a pixel that writes in a list was told that its colour was wrong. It is told that only what counts may write.
+- **Equal lists are equal wherever they lie** - `m is ok([3])`, `found() is some([3])` and `[[1.0]] is [[1]]` said no when one side held whole numbers and
+  the other fractions, though `[1.0] is [1]` said yes.
+- **An `else` goes with the `if` it stands under** - after a `choose` whose last arm held an `if` on one line, `else:` was taken by that `if`, and the program
+  did the wrong thing without a word. Straight below an arm, `else` is what `choose` does with the rest.
+- **Tuples and functions that are handed over** - `list of (f32, f32)` can be read without a crash. `(x): (x + 0.5, 2)` may be handed to what wants a
+  tuple back, `(1.5, [])` may lie in a list of `(number, list of text)`, and `xs + [[2.5, 3]]` tells that `xs` holds fractions, as `append` does.
+- **What stood beside no longer decides** - a choice that two types have is the one wanted there, and where nothing tells, the error says what to write.
+  In a large program the answer of a function kept in a parameter or a field was taken for a number, and `seed: none` made other whole numbers fractions.
+- **A generic function takes its types from where its answer lands** - also when it makes a function in its body, and when it is handed on, collected or spread
+  into a record. The function inside took what it was given for plain numbers, without a word. Where nothing tells, the call is refused and says what to write.
 
 ### Removed
 - **The old examples, and the kits that only they used** - `examples/` holds Orion Showcase, the game of the guide

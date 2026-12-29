@@ -1,0 +1,210 @@
+# The watchman: runs, strikes three times in a row, leaps out of the way and lets all of the fire out at once.
+use engine (Hands, PlaySound, holds, presses)
+use math
+use world
+
+component watchman: truth
+
+public type Deed: free, strikes, dashes, falls
+
+# `aim` is the way he points, `stage` which of the three strikes, `landed` whether it has struck, and `wants` what was pressed while he
+# was busy, at `asked`. `safe` is until when nothing can harm him, `leaps` how many leaps he has breath for, and `flares` how long until
+# he can let all of the fire out again.
+singleton Keeper: at: Vec2 = Vec2{x: 0, y: -1.5}, go: Vec2 = Vec2{x: 0, y: 0}, aim: Vec2 = Vec2{x: 0, y: -1}, deed: Deed = Deed.free, began: f32 = 0, stage: number = 0, landed: truth = false, wants: text = "", asked: f32 = -9, safe: f32 = 0, hurt: f32 = -9, shoved: Vec2 = Vec2{x: 0, y: 0}, leaps: f32 = 2, flares: f32 = 0, feeds: truth = false, look: text = "watch_idle", since: f32 = 0, pointed: Vec2 = Vec2{x: 0, y: 0}, by_mouse: f32 = -9, steps: f32 = 0
+
+run_speed = 6.1
+dash_long = 0.19
+dash_speed = 18.0
+
+flare_rests = 9.0
+
+# How many leaps he has breath for at most.
+public define leaps_of(gifts: Gifts) -> number:
+    example leaps_of(Gifts{}) is 2
+    2 + rank_of(gifts, "twice")
+
+# How long a strike is, how much of it goes before it lands, how far it reaches, how wide it is to each side in radians, and what it does.
+type Blow: long: f32, lands: f32, reach: f32, wide: f32, much: f32, push: f32
+
+define blow_of(stage: number, gifts: Gifts) -> Blow:
+    quick: f32 = 1 - 0.13 * rank_of(gifts, "swift")
+    broad: f32 = 0.45 * rank_of(gifts, "broad") + (if has(gifts.mine, "broad") then 0.3 else 0)
+    if stage is 3: return Blow{long: 0.42 * quick, lands: 0.40, reach: 2.7 + broad, wide: 1.1 + broad * 0.6, much: 24, push: 11}
+    Blow{long: 0.25 * quick, lands: 0.28, reach: 2.25 + 1.1 * broad, wide: 1.25 + broad * 0.7, much: 12, push: 5}
+
+system keeper_begins(_it: Began, edit keeper: Keeper, edit at, _watchman):
+    at = vec2(0, -1.5)
+    keeper = Keeper{}
+
+define shown_as(edit h: Keeper, look: text, clock: f32):
+    if h.look is not look:
+        h.look = look
+        h.since = clock
+
+# Where he points: at the mouse for a while after it was moved, and else at who is nearest, or the way he goes.
+define pointed(edit h: Keeper, mouse: Vec2, view_at: Vec2, look: Vec2, go: Vec2, is_down: truth, nearest: maybe Vec2, clock: f32) -> Vec2:
+    on_view = sub2(mouse, view_at)
+    if distance2(on_view, h.pointed) > 0.03 or is_down: h.by_mouse = clock
+    h.pointed = on_view
+    if magnitude2(look) > 0.4: return norm2(look)
+    if clock - h.by_mouse < 2.5 and distance2(mouse, h.at) > 0.2: return norm2(sub2(mouse, h.at))
+    choose nearest:
+        some(p) then norm2(add2(sub2(p, h.at), vec2(0.001, 0)))
+        none then if magnitude2(go) > 0.2 then norm2(go) else h.aim
+
+system keeper_moves(edit at, _watchman, hands, edit keeper: Keeper, gifts: Gifts, heath: Heath, night: Night, edit sparks: Sparks, edit dice: Dice, foes: all(at, foe), now, edit world):
+    dt = now.seconds
+    clock = now.clock
+    keeper.at = at
+    if night.hour is lost and keeper.deed is not falls:
+        keeper.deed = Deed.falls
+        shown_as(edit keeper, "watch_falls", clock)
+    if dt <= 0 or keeper.deed is falls or night.hour is waits: return
+    want = if magnitude2(hands.go) > 1 then norm2(hands.go) else hands.go
+    # What is pressed while he is busy is done as soon as he can.
+    loop name in ["strike", "dash", "flare"]:
+        if presses(hands, name):
+            keeper.wants = name
+            keeper.asked = clock
+    if keeper.wants is "" and holds(hands, "strike"):
+        keeper.wants = "strike"
+        keeper.asked = clock
+    if clock - keeper.asked > 0.3: keeper.wants = ""
+    keeper.flares = max(0, keeper.flares - dt)
+    keeper.feeds = holds(hands, "feed") and keeper.deed is free
+    most_leaps: f32 = leaps_of(gifts)
+    if keeper.deed is not dashes: keeper.leaps = min(most_leaps, keeper.leaps + dt / 1.15)
+    edit close: maybe Vec2 = none
+    edit least: f32 = 5.5
+    loop one in near(foes, at, 5.5):
+        far = distance2(one.at, at)
+        if far < least:
+            least = far
+            close = some(one.at)
+    aim = pointed(edit keeper, vec2(hands.from.x, hands.from.y), vec2(hands.from.x - hands.ahead.x, hands.from.y - hands.ahead.y), hands.look, want, holds(hands, "strike"), close, clock)
+    speed = run_speed * (1 + 0.1 * rank_of(gifts, "swift"))
+    age = clock - keeper.began
+    if keeper.deed is strikes:
+        blow = blow_of(keeper.stage, gifts)
+        if not keeper.landed and age >= blow.long * blow.lands:
+            keeper.landed = true
+            send(edit world, Lands{stage: keeper.stage})
+        if age >= blow.long or keeper.landed and keeper.wants is "dash": keeper.deed = Deed.free
+    if keeper.deed is dashes:
+        if to_whole(age / 0.03) is not to_whole((age - dt) / 0.03):
+            fly(edit sparks, Spark{..spark("soft", add2(at, vec2(0, 0.55)), 1.1, 0.3, vec4(1, 0.5, 0.18, 0.55)), grows: -0.5, lights: 1.5})
+            if has(gifts.mine, "trail"): spawn(edit world, Entity{at: some(at), flame: some(2.5)})
+        if age >= dash_long:
+            keeper.deed = Deed.free
+            keeper.go = scale2(keeper.go, 0.3)
+            if has(gifts.mine, "crack"): send(edit world, Blazes{at: at, wide: 2.9, much: 22 * by_rank(gifts, "crack"), thunder: true})
+    if keeper.deed is free and keeper.wants is not "":
+        asked = keeper.wants
+        keeper.wants = ""
+        if asked is "dash" and keeper.leaps >= 1:
+            way = if magnitude2(want) > 0.2 then norm2(want) else aim
+            keeper.leaps -= 1
+            keeper.deed = Deed.dashes
+            keeper.began = clock
+            keeper.aim = way
+            keeper.go = scale2(way, dash_speed)
+            keeper.safe = max(keeper.safe, clock + dash_long + 0.09)
+            shown_as(edit keeper, "watch_dash", clock)
+            smoke(edit sparks, edit dice, at, 5, 2.4, 0.8, vec4(0.5, 0.47, 0.44, 0.45))
+            send(edit world, PlaySound{sound: sound_of("dash")})
+        else if asked is "strike":
+            keeper.stage = if clock - keeper.began < 0.75 and keeper.stage > 0 then keeper.stage % 3 + 1 else 1
+            keeper.deed = Deed.strikes
+            keeper.began = clock
+            keeper.landed = false
+            keeper.aim = aim
+            keeper.look = "watch_{["one", "two", "three"][keeper.stage - 1]}"
+            keeper.since = clock
+            send(edit world, PlaySound{sound: sound_of(if keeper.stage is 3 then "heave" else "swing")})
+        else if asked is "flare" and keeper.flares <= 0: send(edit world, Flares{})
+    # The feet: he slows down to strike and steps into it.
+    goal = choose keeper.deed:
+        free then scale2(want, speed * (if keeper.feeds then 0.25 else 1))
+        strikes then add2(scale2(want, speed * 0.42), scale2(keeper.aim, if age < 0.12 then 3.4 else 0))
+        dashes then keeper.go
+        falls then vec2(0, 0)
+    keeper.go = if keeper.deed is dashes then keeper.go else mix2(keeper.go, goal, 1 - exp(-17 * dt))
+    keeper.shoved = scale2(keeper.shoved, exp(-9 * dt))
+    at = let_in(heath.solid, add2(at, scale2(add2(keeper.go, keeper.shoved), dt)), 0.3)
+    keeper.at = at
+    if keeper.deed is free:
+        moves = magnitude2(keeper.go) > 0.8
+        if moves: keeper.aim = norm2(keeper.go)
+        shown_as(edit keeper, if moves then "watch_run" else "watch_idle", clock)
+        if moves:
+            keeper.steps += magnitude2(keeper.go) * dt
+            if keeper.steps > 1.55:
+                keeper.steps = 0
+                smoke(edit sparks, edit dice, at, 1, 0.6, 0.4, vec4(0.5, 0.47, 0.44, 0.35))
+                send(edit world, PlaySound{sound: sound_of("tread"), loud: 0.35})
+
+event Lands: stage: number
+event Flares
+
+system flares(_it: Flares, fire: Fire, edit keeper: Keeper, edit pace: Pace, now, edit world):
+    keeper.flares = flare_rests
+    keeper.safe = max(keeper.safe, now.clock + 0.4)
+    pace.holds = 0.08
+    send(edit world, Blazes{at: keeper.at, wide: 4.6, much: 34 * strength_of(fire)})
+
+# The blade gets there: all within its bow are struck at once.
+system lands(it: Lands, keeper: Keeper, fire: Fire, gifts: Gifts, foes: all(at, foe), edit sparks: Sparks, edit dice: Dice, edit pace: Pace, edit view: View, edit world):
+    blow = blow_of(it.stage, gifts)
+    turn = atan2(keeper.aim.y, keeper.aim.x)
+    middle = add2(keeper.at, vec2(0, 0.5))
+    side: f32 = if it.stage is 2 then 1 else -1
+    size = blow.reach * 2.15
+    fly(edit sparks, Spark{..spark("bow", add2(middle, scale2(keeper.aim, 0.1)), size, 0.2, vec4(1, 0.6, 0.24, 1)), size: vec2(size, size * side), turned: turn, lights: 2.4})
+    edit hit: list of Id = []
+    edit first = vec2(0, 0)
+    loop one in near(foes, keeper.at, blow.reach + 1.2):
+        way = sub2(one.at, keeper.at)
+        far = magnitude2(way)
+        wide = girth_of(one.foe.brood)
+        if far > blow.reach + wide: continue
+        if far > 0.6 + wide:
+            off = abs(turned_between(atan2(way.y, way.x), turn))
+            if off > blow.wide + wide / far: continue
+        if length(hit) is 0: first = one.at
+        hit = append(hit, one.id)
+        send(edit world, Hurt{to: one.id, much: blow.much * strength_of(fire), push: scale2(norm2(add2(way, scale2(keeper.aim, 0.8))), blow.push), stun: if has(gifts.mine, "still") then 0.7 else 0, by: "blade", burns: if has(gifts.mine, "heat") then 3 else 0})
+        fly(edit sparks, Spark{..spark("hit", add2(one.at, vec2(0, 0.45)), 1.5 + 0.3 * it.stage, 0.13, vec4(1, 0.9, 0.7, 1)), turned: roll(edit dice) * 3, grows: 0.4, lights: 3})
+        if length(hit) < 7: burst(edit sparks, edit dice, add2(one.at, vec2(0, 0.45)), 5, 8, ember(), way: keeper.aim)
+    if length(hit) > 0:
+        pace.holds = max(pace.holds, if it.stage is 3 then 0.085 else 0.04)
+        view.shaken = max(view.shaken, if it.stage is 3 then 0.16 else 0.05)
+        send(edit world, PlaySound{sound: sound_of(if it.stage is 3 then "thud" else "hit")})
+        if has(gifts.mine, "chain"):
+            edit from = first
+            edit many = 0
+            loop one in near(foes, first, 5):
+                if has(hit, one.id) or many >= 1 + 2 * rank_of(gifts, "chain"): continue
+                many += 1
+                lightning(edit sparks, edit dice, add2(from, vec2(0, 0.5)), add2(one.at, vec2(0, 0.5)))
+                send(edit world, Hurt{to: one.id, much: 14, push: vec2(0, 0), stun: 0.35, by: "chain"})
+                from = one.at
+            if many > 0: send(edit world, PlaySound{sound: sound_of("zap"), loud: 0.7})
+    if it.stage is 3 and has(gifts.mine, "wave"): spawn(edit world, Entity{at: some(add2(keeper.at, scale2(keeper.aim, 1))), bolt: some(Bolt{go: scale2(keeper.aim, 13), left: 0.75, harm: 20 * by_rank(gifts, "wave"), mine: true, wide: 1.5, sort: "wave"})})
+    if has(gifts.mine, "thrown"): spawn(edit world, Entity{at: some(add2(keeper.at, scale2(keeper.aim, 0.8))), bolt: some(Bolt{go: scale2(keeper.aim, 17), left: 0.7, harm: 13 * by_rank(gifts, "thrown"), mine: true, wide: 0.5, sort: "star"})})
+
+# The shortest way from one angle to another.
+define turned_between(a: f32, b: f32) -> f32:
+    d = a - b
+    d - 6.2831855 * floor(d / 6.2831855 + 0.5)
+
+system eye_follows(at, _watchman, keeper: Keeper, night: Night, edit view: View, now):
+    if night.hour is waits:
+        # Before it begins the eye goes slowly round the ring.
+        view.at = vec2(sin(now.clock * 0.05) * 3, 0.8 + cos(now.clock * 0.04))
+        view.high = 12
+        return
+    # A little ahead of him, the way he points.
+    goal = add2(add2(at, vec2(0, 0.6)), scale2(keeper.aim, 0.9))
+    view.at = mix2(view.at, goal, 1 - exp(-6 * now.seconds))
+    wanted: f32 = if night.hour is lost then 8.5 else if night.hour is dawns then 15 else 12
+    view.high += (wanted - view.high) * (1 - exp(-1.6 * now.seconds))

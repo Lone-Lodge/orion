@@ -234,6 +234,34 @@ define psr_parse_fn_type(tokens: [table], position: number) -> table:
 define psr_after_then(tokens: [table], position: number) -> number:
     if psr_peek_kind(tokens, position + 1) is "symbol" and psr_peek_value(tokens, position + 1) is ":" then position + 2 else position + 1
 
+# Is one of these a `[]`, which only what is wanted there tells the type of?
+define holds_empty(items: [table]) -> truth:
+    loop one in items:
+        if get(one, "kind") is "ListLit" and length(get_list(one, "items")) is 0: return true
+    false
+
+# Is `name` in this type, as itself or inside it?
+public define names_type(t: table, name: text) -> truth:
+    if get_or(t, "name", "") is name: return true
+    loop key in ["elem", "ret"]:
+        if has(t, key) and names_type(get_map(t, key), name): return true
+    loop key in ["args", "elems", "params"]:
+        loop one in (if has(t, key) then get_list(t, key) else []):
+            if names_type(one, name): return true
+    false
+
+# `-> Deed<game, parts>` with no parameter that tells `parts`: only what is wanted where it
+# lands does, and a function made in the body, after the first `lambdas`, has to know.
+define note_told_by_answer(generics: list of text, params: [table], ret: table, lambdas: number):
+    if slot_get_number("psr:lambdas") is lambdas: return
+    loop one in generics:
+        if names_type(ret, one) and not names_type_in(params, one): slot_set("either:any", 1)
+
+define names_type_in(params: [table], name: text) -> truth:
+    loop p in params:
+        if has(p, "type") and names_type(get_map(p, "type"), name): return true
+    false
+
 # Does the token at `position` go on with a name before it, so that `require` is a name like others there?
 define psr_ends_arm(tokens: [table], position: number) -> truth:
     word = psr_peek_value(tokens, position)
@@ -1370,6 +1398,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
             inner_next = inner_next + 1
         if saw_comma:
             slot_set("psr:tuples", 1)
+            if holds_empty(tuple_items): slot_set("either:any", 1)
             result = {"node": {"kind": "Tuple", "items": tuple_items}, "next": inner_next}
         else:
             result = {"node": psr_item_node(tokens, inner), "next": inner_next}
@@ -1731,6 +1760,22 @@ define psr_parse_list_literal(tokens: [table], position: number) -> table:
             break
     {"node": {"kind": "ListLit", "items": items, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": cursor}
 
+# Is the token at `at` an `else` that goes with the `if` at `position`? One further out than
+# the line of the `if` belongs to an `if` around it, and after `some(t) then if ..` one
+# straight below the arm is an arm of its own.
+define psr_is_its_else(tokens: [table], position: number, at: number) -> truth:
+    if psr_peek_kind(tokens, at) is not "ident" or psr_peek_value(tokens, at) is not "else": return false
+    if psr_peek_kind(tokens, at - 1) is not "newline": return true
+    out = psr_line_col(tokens, position)
+    before = if position > 1 and psr_is_symbol(tokens, position - 1, ":") then position - 2 else position - 1
+    in_arm = before >= 0 and psr_peek_kind(tokens, before) is "ident" and psr_peek_value(tokens, before) is "then" and not psr_line_begins_with_if(tokens, position)
+    psr_peek_col(tokens, at) > out or (psr_peek_col(tokens, at) is out and not in_arm)
+
+define psr_line_begins_with_if(tokens: [table], position: number) -> truth:
+    edit cursor = position
+    loop while cursor > 0 and psr_peek_kind(tokens, cursor - 1) is not "newline": cursor -= 1
+    psr_peek_value(tokens, cursor) is "if" or psr_peek_value(tokens, cursor) is "else"
+
 # `if COND then THEN else ELSE` - single-line expression form (the
 # block form `if cond:\n    body\nelse:\n    body` needs the offside
 # layout rules, which a future pass tackles).
@@ -1758,7 +1803,7 @@ define psr_parse_if(tokens: [table], position: number) -> table:
         edit bi_cursor = get_int(bt, "next")
         bi_peek = psr_skip_newlines(tokens, bi_cursor)
         edit bi_else = {"kind": "Int", "value": "0"}
-        if psr_peek_kind(tokens, bi_peek) is "ident" and psr_peek_value(tokens, bi_peek) is "else":
+        if psr_is_its_else(tokens, position, bi_peek):
             edit be_cursor = bi_peek + 1
             if psr_peek_kind(tokens, be_cursor) is "symbol" and psr_peek_value(tokens, be_cursor) is ":":
                 be_cursor = be_cursor + 1
@@ -1781,8 +1826,7 @@ define psr_parse_if(tokens: [table], position: number) -> table:
     # Only consume the newlines when an `else` actually follows -
     # otherwise the newline ends the statement as before.
     peek_cursor = psr_skip_newlines(tokens, cursor)
-    # An `else` further out than this line belongs to an enclosing `if`.
-    peek_is_else = psr_peek_kind(tokens, peek_cursor) is "ident" and psr_peek_value(tokens, peek_cursor) is "else" and (peek_cursor is cursor or psr_peek_col(tokens, peek_cursor) >= psr_line_col(tokens, position))
+    peek_is_else = psr_is_its_else(tokens, position, peek_cursor)
     # `else:` (colon right after) is BLOCK-form else belonging to an
     # enclosing `if cond:` - never steal it for the expression form.
     peek_is_block_else = peek_is_else and psr_peek_kind(tokens, peek_cursor + 1) is "symbol" and psr_peek_value(tokens, peek_cursor + 1) is ":"
@@ -2193,6 +2237,7 @@ define psr_parse_values(tokens: [table], position: number) -> table:
         first
     else:
         slot_set("psr:tuples", 1)
+        if holds_empty(items): slot_set("either:any", 1)
         {"node": {"kind": "Tuple", "items": items}, "next": cursor}
 
 # --- fn declaration parser ---
@@ -3679,6 +3724,7 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
         ret_result = psr_parse_type(tokens, cursor)
         return_node = get_map(ret_result, "node")
         cursor = get_int(ret_result, "next")
+    lambdas = slot_get_number("psr:lambdas")
     # `uses cap1, cap2` - the capability clause: what of the outside world
     # this function may touch (console, files, net, clock, random). Recorded
     # as a csv; the sig pass registers it and the call checker holds a
@@ -3724,6 +3770,7 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
         cursor = get_int(expr_result, "next")
         cursor = psr_skip_newlines(tokens, cursor)
         short_mod = if saw_comptime then "comptime" else ""
+        note_told_by_answer(generic_list, get_list(params_result, "node"), return_node, lambdas)
         {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": body_node, "modifier": short_mod, "mod_line": ct_line, "mod_col": ct_col, "uses": uses_csv, "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": fn_line, "col": fn_col}, "next": cursor}
     else:
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
@@ -3733,6 +3780,7 @@ define psr_parse_fn(tokens: [table], position: number) -> table:
         slot_set("psr:edits", 0)
         body_result = psr_parse_body(tokens, cursor)
         cursor = get_int(body_result, "next")
+        note_told_by_answer(generic_list, get_list(params_result, "node"), return_node, lambdas)
         {"node": {"kind": "Fn", "name": name, "generics": generic_list, "generics_csv": generic_csv, "params": get_map(params_result, "node"), "ret": return_node, "body": psr_answer_collected(get_map(body_result, "node"), "__yield_answer"), "uses": uses_csv, "defers": slot_get_number("psr:defers"), "edits": slot_get_number("psr:edits"), "line": fn_line, "col": fn_col}, "next": cursor}
 
 # `resume(v)` is how a handler returns: on a line of its own it is `return v`.

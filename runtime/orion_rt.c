@@ -3248,6 +3248,29 @@ long long proc_result(long long id) {
     return code;
 }
 
+/* A job of a program that somebody else started, or -1. Only Windows needs it: there one that begins
+ * anew is another process, and elsewhere it stays the same. */
+long long proc_adopt(long long pid) {
+#ifdef _WIN32
+    long long id = -1;
+    lock_take(&handle_lock);
+    for (int i = 0; i < ORION_MAX_PROCS && id < 0; i++) if (orion_procs[i].state == 0) id = i;
+    HANDLE it = id < 0 ? NULL : OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!it) id = -1;
+    else {
+        memset(&orion_procs[id], 0, sizeof orion_procs[id]);
+        orion_procs[id].handle = it;
+        orion_procs[id].exit_code = -1;
+        orion_procs[id].state = 1;
+    }
+    lock_give(&handle_lock);
+    return id;
+#else
+    (void)pid;
+    return -1;
+#endif
+}
+
 /* Kill a running job. Its exit code (taken via proc_result) becomes the
  * kill status the OS reports, not the program's own. */
 long long proc_stop(long long id) {
@@ -3965,10 +3988,20 @@ static void orion_sock_nonblock(orion_sock_t s, int on) {
     fcntl(s, F_SETFL, on ? (f | O_NONBLOCK) : (f & ~O_NONBLOCK));
 }
 #endif
+/* A line is for the program that opened it. One it starts would keep it open, and the port taken, after it. */
+static orion_sock_t orion_sock_own(orion_sock_t s) {
+    if (s == ORION_BADSOCK) return s;
+#ifdef _WIN32
+    SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
+#else
+    fcntl(s, F_SETFD, FD_CLOEXEC);
+#endif
+    return s;
+}
 
 static long long tcp_listen_at(long long port, unsigned long from) {
     orion_net_init();
-    orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+    orion_sock_t s = orion_sock_own(socket(AF_INET, SOCK_STREAM, 0));
     if (s == ORION_BADSOCK) return -1;
 #ifndef _WIN32
     /* On Windows this lets two programs listen on one port, and neither knows. There a port
@@ -3992,14 +4025,14 @@ static long long tcp_listen_at(long long port, unsigned long from) {
 long long tcp_listen(long long port) { return tcp_listen_at(port, INADDR_LOOPBACK); }
 
 long long tcp_accept(long long listener) {
-    orion_sock_t c = accept((orion_sock_t)listener, NULL, NULL);
+    orion_sock_t c = orion_sock_own(accept((orion_sock_t)listener, NULL, NULL));
     if (c == ORION_BADSOCK) return -1;
     return (long long)c;
 }
 
 long long tcp_connect(const char *host, long long port) {
     orion_net_init();
-    orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+    orion_sock_t s = orion_sock_own(socket(AF_INET, SOCK_STREAM, 0));
     if (s == ORION_BADSOCK) return -1;
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
@@ -4019,7 +4052,7 @@ long long tcp_connect(const char *host, long long port) {
 long long tcp_connect_wait(const char *host, long long port, long long ms) {
     if (ms <= 0) return tcp_connect(host, port);
     orion_net_init();
-    orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+    orion_sock_t s = orion_sock_own(socket(AF_INET, SOCK_STREAM, 0));
     if (s == ORION_BADSOCK) return -1;
     struct sockaddr_in a;
     memset(&a, 0, sizeof(a));
@@ -4114,7 +4147,7 @@ long long tcp_close(long long h) {
  * one (read it back with sock_local_port). */
 long long udp_open(long long port) {
     orion_net_init();
-    orion_sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    orion_sock_t s = orion_sock_own(socket(AF_INET, SOCK_DGRAM, 0));
     if (s == (orion_sock_t)-1) return -1;
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);
@@ -4209,7 +4242,7 @@ static void wire_call_runs(wire_call_t *call) {
         struct sockaddr_in to = *(struct sockaddr_in *)found->ai_addr;
         if (!call->port) call->answer = (long long)ntohl(to.sin_addr.s_addr);
         else {
-            orion_sock_t s = socket(AF_INET, SOCK_STREAM, 0);
+            orion_sock_t s = orion_sock_own(socket(AF_INET, SOCK_STREAM, 0));
             to.sin_port = htons((unsigned short)call->port);
             if (s != ORION_BADSOCK && connect(s, (struct sockaddr *)&to, sizeof to) == 0) call->answer = (long long)s;
             else if (s != ORION_BADSOCK) orion_closesock(s);
@@ -4262,7 +4295,7 @@ void wire_give_up(long long it) {
 /* This computer's own address on the net it goes out by, as a number, or -1. Nothing is sent. */
 long long wire_home(void) {
     orion_net_init();
-    orion_sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    orion_sock_t s = orion_sock_own(socket(AF_INET, SOCK_DGRAM, 0));
     if (s == ORION_BADSOCK) return -1;
     struct sockaddr_in a;
     socklen_t len = sizeof a;

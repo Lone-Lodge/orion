@@ -22,6 +22,8 @@ the button in the header folds it away. What is in the hand stays there.
 - **Library**, from the orb [`library`](../library/README.md): pictures of the models and materials the game has, to press or to drag in.
 - **Material**, from the orb [`coating`](../coating/README.md): fourteen ready-made surfaces, colour, roughness, metal, glow and glass, for the chosen thing.
 - **Brush**, from the orb [`brush`](../brush/README.md): moss, mud, cracks and paint, painted by hand on what stands there.
+- **Mixer**, from the orb [`mixer`](../mixer/README.md): how loud each group of sounds is and what it goes through, and moods as combat or under water.
+- **Sound places**, from the orb [`ambience`](../ambience/README.md): a box pulled over the ground, with a sound, a ring and a mood of its own.
 - **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
 - **Timeline**, from the orb [`travel`](../travel/README.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
 - **Ask AI**, from the orb [`helper`](../helper/README.md): write what you wish for, and an AI changes the scene while you watch.

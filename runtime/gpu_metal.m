@@ -340,6 +340,9 @@ i64 gpu_moves(i64 motion, i64 depth, const void *list) { return 0; }
 i64 gpu_scene_done(void) { return 0; }
 i64 gpu_between(i64 on) { return 0; }
 i64 gpu_prompt(i64 how) { return 0; }
+/* Always shown in step here. */
+i64 gpu_in_step(i64 on) { return 0; }
+i64 gpu_memory(i64 all) { return 0; }
 i64 gpu_smooth(i64 id) {
     thing_at(id).smooth = YES;
     return 0;
