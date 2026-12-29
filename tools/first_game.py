@@ -18,7 +18,7 @@ def parts_of(code):
     parts, notes, name = {}, [], None
     for line in code.splitlines():
         if line and line[0] not in ' #':
-            word = re.match(r'(define|type|use|component|event|singleton|system|thing|template|lantern)?\s*(\w+)', line)
+            word = re.match(r'(define|type|use|component|event|singleton|system|thing|template|lantern|panel)?\s*(\w+)', line)
             name = (word[1] or '', word[2])
             parts[name] = notes + [line]
             notes = []
@@ -30,40 +30,48 @@ def parts_of(code):
 
 
 def steps():
-    game, scene = {}, {}
+    game, scene, shown = {}, {}, {}
     for section in re.split(r'^## (?=\d)', open(GUIDE, encoding='utf-8').read(), flags=re.M)[1:]:
-        blocks = re.findall(r'^```(orion|start\.scene)\n(.*?)^```', section, re.M | re.S)
+        blocks = re.findall(r'^```(orion|start\.scene|\w+\.ui)\n(.*?)^```', section, re.M | re.S)
         if not blocks:
             continue
         for kind, body in blocks:
-            here = game if kind == 'orion' else scene
+            here = game if kind == 'orion' else scene if kind == 'start.scene' else shown.setdefault(f'ui/{kind}', {})
             for name, new in parts_of(body).items():
                 # The comment above what is replaced stays, unless there is a new one.
                 old = here.get(name, [])
                 here[name] = new if new[0].startswith('#') else [l for l in old if l.startswith('#')] + new
         uses = [p for k, p in game.items() if k[0] == 'use']
         rest = [p for k, p in game.items() if k[0] != 'use']
-        yield '\n'.join(sum(uses, [])) + '\n\n' + '\n\n'.join('\n'.join(p) for p in rest) + '\n', '\n\n'.join('\n'.join(p) for p in scene.values()) + '\n'
+        yield {'lyktorna.or': '\n'.join(sum(uses, [])) + '\n\n' + joined(rest), 'scenes/start.scene': joined(scene.values()), **{name: joined(p.values()) for name, p in shown.items()}}
+
+
+def joined(parts):
+    return '\n\n'.join('\n'.join(p) for p in parts) + '\n'
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, 'w', encoding='utf-8', newline='\n').write(text)
 
 
 def main():
     all_steps = list(steps())
     if '--steps' in sys.argv:
         into = sys.argv[sys.argv.index('--steps') + 1]
-        for i, (game, scene) in enumerate(all_steps, 1):
-            os.makedirs(f'{into}/{i}/scenes', exist_ok=True)
-            open(f'{into}/{i}/lyktorna.or', 'w', encoding='utf-8', newline='\n').write(game)
-            open(f'{into}/{i}/scenes/start.scene', 'w', encoding='utf-8', newline='\n').write(scene)
+        for i, files in enumerate(all_steps, 1):
+            for name, text in files.items():
+                write(f'{into}/{i}/{name}', text)
         return
     stale = False
-    for name, text in zip(('lyktorna.or', 'scenes/start.scene'), all_steps[-1]):
+    for name, text in all_steps[-1].items():
         path = os.path.join(HERE, name)
         if '--check' in sys.argv:
             if not os.path.exists(path) or open(path, encoding='utf-8').read() != text:
                 print(f'  examples/first/{name} is not what docs/FIRST_GAME.sv.md says: python3 tools/first_game.py')
                 stale = True
         else:
-            open(path, 'w', encoding='utf-8', newline='\n').write(text)
+            write(path, text)
     sys.exit(stale)
 
 

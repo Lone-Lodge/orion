@@ -14,7 +14,7 @@ cd lyktorna
 ```
 
 Då finns en mapp med ett tomt spel. Två filer i den är viktiga: `scenes/start.scene` är världen, och
-`lyktorna.or` är det som händer i den. Töm båda, så skriver vi dem från början.
+`lyktorna.or` är det som händer i den. (I mappen `ui` kommer det som står på skärmen, längre fram.) Töm båda, så skriver vi dem från början.
 
 **Så läser du.** Varje steg har något att lägga till i de två filerna. Finns det redan något
 med samma namn där, så byt ut det mot det nya. Var i filen det står spelar ingen roll,
@@ -174,7 +174,6 @@ Spela in något kort och spara det som `chime.wav` bredvid spelet, eller ta det 
 
 ```orion
 use sound (recorded, recording_in)
-use ui
 
 define chime() -> Sound: recorded(recording_in(embed "chime.wav"))
 
@@ -182,16 +181,25 @@ system is_lit(_it: Lighted, at, edit lit, edit paint, edit world):
     lit = true
     paint = vec3(1, 1, 1)
     send(edit world, PlaySound{sound: chime(), at: some(at), loud: 3})
-
-# Orden uppe till vänster.
-system words_on(lanterns: all(lit)) -> list of Part:
-    many = length(rows_in(lanterns))
-    burn = length(loop l in rows_in(lanterns) where l.lit: collect l.id)
-    [pinned(top_left, panel([words(if burn < many then "Tända lyktor: {burn} av {many}" else "Alla lyktor är tända!")]))]
 ```
 
-`words_on` frågar inte efter någon egen sak, bara efter alla lyktor, så den körs en gång. På en telefon kommer
-en spak och en knapp för fingrarna av sig själva.
+Det som står på skärmen har en egen fil, precis som världen. Gör filen `lanterns.ui` i mappen `ui`, och skriv i den:
+
+```lanterns.ui
+# Orden uppe till vänster.
+panel lanterns:
+    at = top_left
+    words:
+        says = "Tända lyktor: {count(all(lit), (l): l.lit)} av {length(all(lit))}"
+    words:
+        hidden = any(all(lit), (l): not l.lit)
+        says = "Alla lyktor är tända!"
+```
+
+En `panel` med två rader ord, uppe till vänster. `all(lit)` är alla saker som har `lit`, alltså lyktorna, och `count`
+räknar dem som är tända. Det som är `hidden` syns inte. Filen behöver inte nämnas någonstans: den är med för att den
+ligger där, och orden ändras av sig själva när en lykta tänds. En knapp skrivs likadant, som `button` med `says` och
+den händelse den skickar, `sends`. På en telefon kommer en spak och en knapp för fingrarna av sig själva.
 
 ## 5. Spara
 
@@ -219,13 +227,13 @@ Lägg en bild som heter `icon.png`, 256 gånger 256 punkter, bredvid spelet, så
 ## 7. Och sedan?
 
 Blir spelet större så dela upp det. Lägg allt om lyktorna i `lanterns.or` bredvid, och skriv `use lanterns` i `lyktorna.or`.
-Tar du bort den raden är lyktorna borta ur spelet, och inget annat går sönder. Så byggs också ett stort spel:
+Tar du bort den raden är lyktorna borta ur spelet, med orden i `ui/lanterns.ui`, och inget annat går sönder. Så byggs också ett stort spel:
 en fil för varje del. [Motorns sida](ENGINE.md) berättar hur delarna pratar med varandra.
 
 | Om du vill ha | så läs |
 |---|---|
 | att trycka på en sak i spelet, flytta den och få det sparat | F1 medan det går: [`editor`](../orbs/editor/README.md) |
-| menyer, knappar och inställningar | [`ui`](../orbs/ui/README.md) |
+| menyer, knappar och annat på skärmen | [`ui`](../orbs/ui/README.md) |
 | fler hus, murar, vägar och torg | [`town`](../kits/town/README.md) |
 | egna regler: ett staket, ett annat tak | [`rules`](../orbs/rules/README.md) |
 | kullar, stränder och skogar | [`terrain`](../orbs/terrain/README.md) |
