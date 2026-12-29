@@ -6,6 +6,8 @@
  * copied to the window last, so what a program draws never depends on the window.
  *
  * ORION_GPU_CHECK=1 turns on Vulkan's own checks, where they are installed.
+ * A program built with `--nsight` (names.c) tells a tool that looks on, as NVIDIA's Nsight, what everything is
+ * called, and with ORION_GPU_NAMES=1 writes it out too.
  */
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -83,6 +85,8 @@ typedef struct {
     int slots;
     char shapes[32]; /* 'b' for a list, 'p' for a picture, 'l' for layers of them, 'd' for one of how deep something is */
     char name[48];   /* of the function a shader was made of */
+    char *reads;     /* with `--nsight`: what a shader calls each slot, with a space between */
+    int is_called;   /* a name was found for it */
 } thing;
 
 static i64 lent_now; /* how many lists these commands have been lent */
@@ -150,6 +154,7 @@ static thing *things;
 static i64 thing_count;
 static i64 *free_rows, free_count, free_room; /* rows of `things` with nothing in them */
 static gift gifts[32];
+static i64 given[32]; /* and whose they are; below 0 what is only lent */
 static i64 screen_picture, target;   /* what is drawn on: the screen's picture, or another */
 static i64 pass_target;
 static int part[4];               /* where on it: x, y down from the top, width and height; no width is all */
@@ -427,11 +432,6 @@ i64 gpu_took(void) {
     return (i64)(card_last * 1000);
 }
 
-/* The first line of what a shader is told by is `// <its name>`. */
-static void name_from(thing *t, const char *text) {
-    if (!strncmp(text, "// ", 3)) snprintf(t->name, sizeof t->name, "%.*s", (int)strcspn(text + 3, "\n"), text + 3);
-}
-
 /* ---- Memory ---- */
 static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
     for (int turn = 0; turn < 2; turn++) {
@@ -497,10 +497,61 @@ static void stamps_read(moment *m) {
     m->passes_now = 0;
 }
 
+/* ---- What a tool that looks on is told, with `--nsight` ---- */
+extern i64 orion_names_on(void);
+static int naming, names_out;
+static PFN_vkSetDebugUtilsObjectNameEXT name_set;
+static PFN_vkCmdBeginDebugUtilsLabelEXT label_begin;
+static PFN_vkCmdEndDebugUtilsLabelEXT label_end;
+static char label_now[64]; /* the look that is drawn with, inside the label of its pass */
+
+static void call_it(VkObjectType kind, uint64_t handle, const char *format, ...) {
+    if (!naming || !handle) return;
+    char name[160];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(name, sizeof name, format, args);
+    va_end(args);
+    VkDebugUtilsObjectNameInfoEXT info = {VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, NULL, kind, handle, name};
+    name_set(device, &info);
+    if (names_out) fprintf(stderr, "named: %s\n", name);
+}
+
+/* What the card does from here on, until `label_out`, is called `name`, and is on a picture `on`. */
+static void label_in(const char *name, const thing *on) {
+    if (!naming) return;
+    char text[96];
+    if (on) snprintf(text, sizeof text, "%s %ux%u", name, on->width, on->height);
+    else snprintf(text, sizeof text, "%s", name);
+    VkDebugUtilsLabelEXT info = {VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT, NULL, text, {0, 0, 0, 0}};
+    label_begin(commands(), &info);
+    if (names_out) fprintf(stderr, "begins: %s\n", text);
+}
+static void label_out(void) { if (naming) label_end(commands()); }
+
+/* A picture or a list has no name in a program: it is called what the first shader that is given it calls it. */
+static void thing_called(thing *t, const char *what, int long_, const char *by) {
+    if (!naming || t->is_called || t->borrowed) return;
+    t->is_called = 1;
+    snprintf(t->name, sizeof t->name, "%.*s in %s", long_, what, by);
+    call_it(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)t->buffer, "%s", t->name);
+    call_it(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)t->image, "%s", t->name);
+    call_it(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)t->depth, "%s, how deep", t->name);
+    call_it(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)t->many, "%s, every sample", t->name);
+}
+
+/* `paint_land\nair ground lamps`: its name, and those of all it reads. */
+static void shader_called(thing *t, const char *text) {
+    int n = (int)strcspn(text, "\n");
+    snprintf(t->name, sizeof t->name, "%.*s", n, text);
+    if (naming && text[n]) t->reads = strdup(text + n + 1);
+}
+
 /* ---- The list of commands ---- */
 static void pipeline_end(making *it);
 static void thing_end(thing *t) {
     if (t->borrowed) return;
+    free(t->reads);
     if (t->frame) pvkDestroyFramebuffer(device, t->frame, NULL);
     if (t->flat) pvkDestroyFramebuffer(device, t->flat, NULL);
     if (t->view) pvkDestroyImageView(device, t->view, NULL);
@@ -607,7 +658,9 @@ static void image_to(VkImage image, VkImageAspectFlags aspect, VkImageLayout fro
 
 static void pass_end(void) {
     if (!passing) return;
+    if (*label_now) label_out(), *label_now = 0;
     pvkCmdEndRenderPass(commands());
+    label_out();
     passing = 0;
     clock_end();
     written();
@@ -1128,6 +1181,7 @@ static void pipeline_make(making *it) {
     it->begun = 1;
     MAKING_GIVE();
     VkResult said = it->of.kind == THING_WORK ? work_made(&it->of, &it->made) : look_made(&it->of, it->bright, &it->made);
+    call_it(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)it->made, "%s", it->of.name);
     MAKING_LOCK();
     it->said = said;
     it->done = 1;
@@ -1234,16 +1288,17 @@ static void pipeline_end(making *it) {
 }
 
 i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corners, const void *pixels, const char *shapes, i64 how) {
-    (void)corners_text;
     i64 id = thing_new(THING_LOOK);
     thing *t = thing_at(id);
-    name_from(t, pixels_text);
+    shader_called(t, pixels_text);
     layout_make(t, shapes);
     t->vertex = module_of(corners);
     t->pixel = module_of(pixels);
     if (how & LOOK_HOLES) t->holes = module_colourless(pixels);
     t->how = (int)how;
-    snprintf(t->name, sizeof t->name, "%s", pixels_text);
+    call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->vertex, "%.*s", (int)strcspn(corners_text, "\n"), corners_text);
+    call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->pixel, "%s", t->name);
+    call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->holes, "%s, only where it is empty", t->name);
     /* What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there. */
     for (int i = 0; i < 4; i++)
         if (how & LOOK_DEEP ? i < 2 : i > 1 || !(how & LOOK_PLAIN)) t->pipelines[i] = pipeline_begin(t, i);
@@ -1254,16 +1309,17 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
 i64 gpu_work(const char *text, const void *words, const char *shapes) {
     i64 id = thing_new(THING_WORK);
     thing *t = thing_at(id);
-    name_from(t, text);
+    shader_called(t, text);
     layout_make(t, shapes);
     t->vertex = module_of(words);
-    snprintf(t->name, sizeof t->name, "%s", text);
+    call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->vertex, "%s", t->name);
     t->pipelines[0] = pipeline_begin(t, 0);
     return id;
 }
 
 /* ---- Drawing ---- */
 i64 gpu_give(i64 slot, i64 id, i64 count, i64 bytes) {
+    given[slot] = id;
     if (id < 0) gifts[slot] = lent[-id - 1];
     else gifts[slot] = (gift){thing_at(id)->buffer, thing_at(id)->from, 0, thing_at(id)->view};
     gifts[slot].bytes = (VkDeviceSize)(count * bytes);
@@ -1297,6 +1353,12 @@ static VkDescriptorSet gifts_set(thing *t) {
                                            picture ? NULL : &buffers[i], NULL};
     }
     pvkUpdateDescriptorSets(device, (uint32_t)t->slots, writes, 0, NULL);
+    const char *word = t->reads;
+    for (int i = 0; word && i < t->slots; i++) {
+        int n = (int)strcspn(word, " ");
+        if (given[i] >= 0) thing_called(thing_at(given[i]), word, n, t->name);
+        word += word[n] ? n + 1 : n;
+    }
     return set;
 }
 
@@ -1337,6 +1399,11 @@ static int pass_begin(int flat) {
         info.framebuffer = t->frame;
         info.clearValueCount = 1;
         info.pClearValues = &clears[1];
+    }
+    if (naming) {
+        char on[64];
+        snprintf(on, sizeof on, "on %s", t->is_called ? t->name : target == screen_picture ? "the screen's picture" : "a picture");
+        label_in(on, t);
     }
     pvkCmdBeginRenderPass(commands(), &info, VK_SUBPASS_CONTENTS_INLINE);
     clear_wanted = fresh_wanted = once_wanted = 0;
@@ -1395,9 +1462,11 @@ i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64
     if (clear_wanted) unnamed = pass_begin(0);
     pass_end();
     in_order();
+    label_in("copy_part", thing_at(from));
     VkImageSubresourceLayers all = {thing_at(from)->bright == DEEP_ALONE ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     VkImageCopy part = {all, {(int32_t)from_x, (int32_t)from_y, 0}, all, {(int32_t)x, (int32_t)y, 0}, {(uint32_t)w, (uint32_t)h, 1}};
     pvkCmdCopyImage(commands(), thing_at(from)->image, VK_IMAGE_LAYOUT_GENERAL, thing_at(to)->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
+    label_out();
     written();
     return 0;
 }
@@ -1417,6 +1486,11 @@ static void draw_ready(i64 look, double corners) {
     /* A pass is called what is first drawn in it. */
     if (pass_begin(!(t->how & LOOK_DEEP)) || unnamed) stamp(t->name, thing_at(target));
     unnamed = 0;
+    if (naming && strcmp(label_now, t->name)) {
+        if (*label_now) label_out();
+        label_in(t->name, NULL);
+        snprintf(label_now, sizeof label_now, "%s", t->name);
+    }
     draws++;
     drawn_on(thing_at(target));
     moment *m = &moments[moment_now];
@@ -1455,6 +1529,7 @@ static void run_ready(i64 work) {
     pass_end();
     in_order();
     stamp(t->name, NULL);
+    label_in(t->name, NULL);
     runs++;
     clock_begin(t->name);
     part_drawn(0);
@@ -1464,6 +1539,7 @@ static void run_ready(i64 work) {
 }
 
 static void run_done(void) {
+    label_out();
     clock_end();
     written();
 }
@@ -1660,6 +1736,7 @@ static int swapchain_make(void) {
     VkSemaphoreCreateInfo sign = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
     for (uint32_t i = 0; i < swap_count; i++)
         if (!swap_done[i]) must(pvkCreateSemaphore(device, &sign, NULL, &swap_done[i]), "show pictures in the window");
+    for (uint32_t i = 0; i < swap_count; i++) call_it(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)swap_images[i], "the window %u", i);
     swap_width = w;
     swap_height = h;
     return 1;
@@ -1735,7 +1812,9 @@ static void show_picture(void) {
     image_to(swap_images[which], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit part = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)t->width, (int32_t)t->height, 1}},
                         {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)swap_width, (int32_t)swap_height, 1}}};
+    label_in("onto the window", NULL);
     pvkCmdBlitImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, swap_images[which], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &part, VK_FILTER_LINEAR);
+    label_out();
     image_to(swap_images[which], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     send(m->ready, swap_done[which], 0);
     between_told();
@@ -1799,6 +1878,16 @@ static VkRenderPass deep_pass_make(int goes_on) {
 }
 
 /* The best card there is that can draw, count and reach the window. */
+/* Whether the card takes shaders with lines in them that are only for a tool to read. */
+static int noted_shaders(void) {
+    static VkExtensionProperties has[512];
+    uint32_t n = 512;
+    pvkEnumerateDeviceExtensionProperties(physical, NULL, &n, has);
+    for (uint32_t i = 0; i < n; i++)
+        if (!strcmp(has[i].extensionName, VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME)) return 1;
+    return 0;
+}
+
 static int card_choose(void) {
     VkPhysicalDevice all[16];
     uint32_t n = 16;
@@ -1835,19 +1924,29 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     pvkCreateInstance = (PFN_vkCreateInstance)find(NULL, "vkCreateInstance");
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "orion", 1, "orion", 1, helped ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1};
 #ifdef _WIN32
-    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
 #elif defined(__ANDROID__)
-    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
 #else
-    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
 #endif
     const char *checks[] = {"VK_LAYER_KHRONOS_validation"};
     const char *check = getenv("ORION_GPU_CHECK");
-    VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, check && *check == '1' ? 1 : 0, checks, with_window ? 2 : 0, reach};
-    if (pvkCreateInstance(&info, NULL, &instance) != VK_SUCCESS) return fail("the graphics driver would not start%s", with_window ? " for a window" : "");
+    VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, check && *check == '1' ? 1 : 0, checks, with_window ? 3 : 1, with_window ? reach : reach + 2};
+    const char *names = getenv("ORION_GPU_NAMES");
+    naming = orion_names_on() && pvkCreateInstance(&info, NULL, &instance) == VK_SUCCESS;
+    info.enabledExtensionCount--;
+    if (!naming && pvkCreateInstance(&info, NULL, &instance) != VK_SUCCESS) return fail("the graphics driver would not start%s", with_window ? " for a window" : "");
 #define VK_FIND(name) \
     if (!(p##name = (PFN_##name)find(instance, #name))) return fail("the graphics driver is too old: it lacks %s", #name);
     VK_INSTANCE(VK_FIND)
+    if (naming) {
+        name_set = (PFN_vkSetDebugUtilsObjectNameEXT)find(instance, "vkSetDebugUtilsObjectNameEXT");
+        label_begin = (PFN_vkCmdBeginDebugUtilsLabelEXT)find(instance, "vkCmdBeginDebugUtilsLabelEXT");
+        label_end = (PFN_vkCmdEndDebugUtilsLabelEXT)find(instance, "vkCmdEndDebugUtilsLabelEXT");
+        naming = name_set && label_begin && label_end;
+        names_out = naming && names && *names == '1';
+    }
     if (with_window) {
         VK_SURFACE(VK_FIND)
 #ifdef __ANDROID__
@@ -1879,8 +1978,10 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     features.textureCompressionASTC_LDR = able.textureCompressionASTC_LDR;
     features.textureCompressionETC2 = able.textureCompressionETC2;
     features.samplerAnisotropy = able.samplerAnisotropy;
-    const char *swap[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-    VkDeviceCreateInfo want = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &line, 0, NULL, with_window ? 1 : 0, swap, &features};
+    const char *swap[2] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    uint32_t wanted = with_window ? 1 : 0;
+    if (naming && noted_shaders()) swap[wanted++] = VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME;
+    VkDeviceCreateInfo want = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &line, 0, NULL, wanted, swap, &features};
     upscale_device(find, &want, &features);
     if (pvkCreateDevice(physical, &want, NULL, &device) != VK_SUCCESS) return fail("%s would not start", card.deviceName);
 #define VK_FIND_ON(name) \
@@ -1888,6 +1989,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     VK_DEVICE(VK_FIND_ON)
     if (with_window) { VK_SWAP(VK_FIND_ON) }
     pvkGetDeviceQueue(device, family, 0, &queue);
+    call_it(VK_OBJECT_TYPE_QUEUE, (uint64_t)(uintptr_t)queue, "drawing and counting");
     for (int i = 0; i < MOMENTS; i++) {
         VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, family};
         must(pvkCreateCommandPool(device, &pool, NULL, &moments[i].pool), "start");
