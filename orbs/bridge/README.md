@@ -110,6 +110,7 @@ can ask, and web pages that try are hung up on.
 - **Moments take room.** The last 120 steps are kept, and one in 60 of those before. With
   100,000 objects that is about half a millisecond a step and 350 MB; set
   `live.most_kept` lower, or to 0 for none.
+  When the code changes at most 16 MB of them go along, spread out over the same time.
 - `none` cannot be written over a value that stands as a block in the file; take the
   lines out by hand.
 - Two games at once need a port each: `orbit ask 4178 state`.
