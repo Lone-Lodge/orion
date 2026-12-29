@@ -1,10 +1,12 @@
 # mods - what somebody else adds to a game: a folder or a .zip beside it.
 #
 #   mods_of  take_given  bring_mod                find them, and take what is dropped on a page
+#   take_folders  ModFolder                       those that lie somewhere else, as Steam's do
 #   mod_text  mod_file  mod_files                 the game's own files with the mods on them
 #   mod_order  switch_mod  move_mod  remove_mod   what the player decides
 #   mod_title  mod_about                          what a mod says of itself
 #   mod_notes  spoken_note                        what is broken, and what does not agree
+#   facts_of  pack_mod  lay_mod                   to make one, as a .zip or a folder
 #
 #   edit mods = mods_of("Magic")
 #   rules = mod_text(edit mods, "magic.rules", embed "magic.rules", (t: text) -> text: err_msg(read_book(t)))
@@ -20,19 +22,27 @@ use option (unwrap_or)
 public type ModFacts: name: maybe text, title: maybe text, about: maybe text, by: maybe text, version: maybe text, after: maybe list of text, needs: maybe list of text, titles: maybe table of text, abouts: maybe table of text
 
 # `why` says what is wrong with one that cannot be used. `folder` is "" for one that was given,
-# and then `files` has the bytes. For a folder it has the path as it is written there.
-public type Mod: name: text, facts: ModFacts, on: truth, why: text, folder: text, files: table of text
+# and then `files` has the bytes. For a folder it has the path as it is written there. `item` is its number where it was
+# got, as in Steam's workshop, and 0 for one that is the player's own.
+public type Mod: name: text, facts: ModFacts, on: truth, why: text, folder: text, files: table of text, item: number = 0
 
 # `clash`: two mods say the same thing differently, and `mod` is the one that holds.
 public type ModFault: broken, clash, missing, unkept
 public type ModNote: fault: ModFault, mod: text, other: text, file: text, where: text, why: text
 
-public type Mods: game: text, all: list of Mod, order: list of number, about_order: list of ModNote, about_files: list of ModNote
+# `chosen` is what the player has decided, also of mods that are not here now.
+public type Mods: game: text, all: list of Mod, order: list of number, about_order: list of ModNote, about_files: list of ModNote, chosen: ModChoices
 
-type ModChoices: order: list of text, off: list of text
+# A mod that lies in a folder of its own somewhere on the disk, with the number it has there.
+public type ModFolder: item: number, folder: text
+
+public type ModChoices: order: list of text, off: list of text
+
+external define mkdir_all(path: text) -> int
 
 largest_mod = 256000000
 largest_text = 4000000
+most_away = 500
 
 no_facts = ModFacts{name: none, title: none, about: none, by: none, version: none, after: none, needs: none, titles: none, abouts: none}
 
@@ -42,7 +52,7 @@ no_facts = ModFacts{name: none, title: none, about: none, by: none, version: non
 # game before, in the order and with the switches the player left them.
 # no example: looks on the disk - proven by test_a_folder_beside_the_game
 public define mods_of(game: text) -> Mods uses files:
-    edit out = Mods{game: game, all: [], order: [], about_order: [], about_files: []}
+    edit out = Mods{game: game, all: [], order: [], about_order: [], about_files: [], chosen: ModChoices{order: [], off: []}}
     folder = folder_beside("mods")
     if folder is not "":
         edit inside: table of table of text = {}
@@ -71,6 +81,7 @@ define given_place(game: text) -> text: "{game} mods"
 define choices_place(game: text) -> text: "{game} mod choices/now"
 
 define put_choices(edit mods: Mods, chosen: ModChoices):
+    mods.chosen = chosen
     edit first: list of Mod = []
     loop name in chosen.order:
         i = place_named(mods, name)
@@ -79,6 +90,22 @@ define put_choices(edit mods: Mods, chosen: ModChoices):
         if not has(chosen.order, m.name): first = append(first, m)
     mods.all = loop m in first: collect Mod{..m, on: not has(chosen.off, m.name)}
     settle(edit mods)
+
+# --- Those that lie somewhere else ---
+
+# The mods in these folders, in place of those that came this way before. Such a one goes by its number when another
+# has its name already: two strangers may well call theirs the same. After it the game reads its files again.
+# no example: looks on the disk - proven by test_what_lies_somewhere_else
+public define take_folders(edit mods: Mods, folders: list of ModFolder) uses files:
+    mods.all = loop m in mods.all where m.item is 0: collect m
+    loop f in folders where f.folder is not "" and f.item is not 0:
+        edit files: table of text = {}
+        loop path in files_in(f.folder): files[lower(path)] = path
+        edit m = mod_from("{f.item}", f.folder, files)
+        m.item = f.item
+        if place_named(mods, m.name) >= 0: m.name = "{f.item}"
+        put_mod(edit mods, m)
+    put_choices(edit mods, mods.chosen)
 
 # --- One mod ---
 
@@ -217,15 +244,18 @@ public define move_mod(edit mods: Mods, name: text, steps: number) uses files:
 public define remove_mod(edit mods: Mods, name: text) uses files:
     i = place_named(mods, name)
     if i < 0: return
-    if mods.all[i].folder is not "": return
+    if mods.all[i].folder is not "" or mods.all[i].item is not 0: return
     mods.all = part(mods.all, 0, i) + part(mods.all, i + 1, length(mods.all))
     remove_saved_game("{given_place(mods.game)}/{name}")
     settle(edit mods)
     keep_choices(edit mods)
 
 define keep_choices(edit mods: Mods):
-    off = loop m in mods.all where not m.on: collect m.name
-    choose save_game(choices_place(mods.game), ModChoices{order: (loop m in mods.all: collect m.name), off: off}):
+    here = loop m in mods.all: collect m.name
+    # One that has not come yet, or whose folder is away for a while, is as the player left it when it is back.
+    away = (names: list of text) -> list of text: part(keep(names, (n: text) -> truth: not has(here, n)), 0, most_away)
+    mods.chosen = ModChoices{order: here + away(mods.chosen.order), off: (loop m in mods.all where not m.on: collect m.name) + away(mods.chosen.off)}
+    choose save_game(choices_place(mods.game), mods.chosen):
         ok(_done) then return
         error(why) then
             mods.about_order = append(mods.about_order, note(ModFault.unkept, "", "", "", "", why))
@@ -397,6 +427,37 @@ public define spoken_note(n: ModNote) -> text:
     if n.other is "": return "{n.mod}: {n.why}"
     "{n.mod} and {n.other} both have {if n.where is "" then n.file else "`{n.where}` in {n.file}"}; {n.mod} comes last and holds"
 
+# --- To make one ---
+
+# What `mod.config` is to say of a mod that a player has made in the game.
+public define facts_of(title: text, about: text = "", by: text = "", version: text = "1") -> ModFacts:
+    example facts_of("Snow").title is some("Snow")
+    said = (t: text) -> maybe text: if t is "" then none else some(t)
+    ModFacts{..no_facts, title: said(title), about: said(about), by: said(by), version: said(version)}
+
+# A mod as a .zip, for somebody to lay in `mods` or drop on the page. `files` are its files, by their paths.
+public define pack_mod(facts: ModFacts, files: table of text) -> text:
+    example length(pack_mod(facts_of("Snow"), {"a.txt": "a"})) > 100
+    zip_of(loop path in sorted(map_keys(with_facts(facts, files))): collect ShipFile{path: path, body: with_facts(facts, files)[path], runs: false})
+
+define with_facts(facts: ModFacts, files: table of text) -> table of text: set(files, "mod.config", write_config(facts))
+
+# Lays a mod in a folder of its own among the saved games, where all that was in it is taken away first, and gives the path.
+# no example: writes to the disk - proven by test_one_that_is_made
+public define lay_mod(game: text, name: text, facts: ModFacts, files: table of text) -> result text uses files:
+    root = saves_folder()
+    if root is "": return error("there are no folders here")
+    if game is "" or name is "" or contains(game, "/") or contains(name, "/") or leads_out(game) or leads_out(name): return error("`{name}` cannot be the name of a folder")
+    folder = "{root}/{game}/shared/{name}"
+    all = with_facts(facts, files)
+    loop path in all: if leads_out(path): return error("`{path}` leads out of the folder")
+    _ = remove_tree(folder)
+    loop path in all:
+        cut = split(path, "/")
+        mkdir_all(join([folder] + part(cut, 0, length(cut) - 1), "/"))
+        if write_file("{folder}/{path}", all[path]) is not 1: return error("`{path}` could not be written")
+    ok(folder)
+
 # --- Tests ---
 
 type ModShow: title: maybe text, speed: maybe f32, light: maybe ModLight, words: maybe table of text
@@ -470,8 +531,6 @@ define test_what_the_player_decides_is_kept():
     require mod_order(mods_of("Orion mods test 3")) is ["c", "b"]
     _ = no_mods("Orion mods test 3")
 
-external define mkdir_all(path: text) -> int
-
 define test_a_folder_beside_the_game():
     _ = no_mods("Orion mods test 4")
     mkdir_all("mods/Snow/Sounds")
@@ -498,3 +557,51 @@ define test_two_that_wait_for_each_other():
     bring_mod(edit mods, "b", {"mod.config": "after = [\"a\"]"})
     require mod_order(mods) is ["a", "b"] and length(mod_notes(mods)) is 1
     _ = no_mods("Orion mods test 5")
+
+define test_what_lies_somewhere_else():
+    edit mods = no_mods("Orion mods test 7")
+    bring_mod(edit mods, "castle", {"mod.config": "", "x": "own"})
+    loop n in ["1", "2"]:
+        mkdir_all("mods_test_7/{n}")
+        require write_file("mods_test_7/{n}/mod.config", "name = \"castle\"\ntitle = \"Castle {n}\"") is 1 and write_file("mods_test_7/{n}/x", n) is 1
+    both = [ModFolder{item: 101, folder: "mods_test_7/1"}, ModFolder{item: 102, folder: "mods_test_7/2"}, ModFolder{item: 103, folder: ""}]
+    take_folders(edit mods, both)
+    require mod_order(mods) is ["castle", "101", "102"] and spoken_notes(mods) is []
+    switch_mod(edit mods, "101", false)
+    move_mod(edit mods, "102", -5)
+    # The next time they come after the game has begun, and are as they were left.
+    edit later = mods_of("Orion mods test 7")
+    require mod_order(later) is ["castle"]
+    switch_mod(edit later, "castle", false)
+    take_folders(edit later, both)
+    require mod_order(later) is ["102"] and length(later.all) is 3
+    require mod_file(edit later, "x", "", (_b: text) -> text: "") is "2"
+    # Not here to be removed: the player leaves it where it was got.
+    remove_mod(edit later, "102")
+    require length(later.all) is 3
+    take_folders(edit later, [])
+    require length(later.all) is 1
+    _ = no_mods("Orion mods test 7")
+    require remove_tree("mods_test_7") is 0
+
+define laid_in(it: result text) -> text:
+    choose it:
+        ok(folder) then folder
+        error(_why) then ""
+
+define test_one_that_is_made():
+    facts = facts_of("My \"castle\"", by: "Åsa")
+    folder = laid_in(lay_mod("Orion mods test 8", "keep", facts, {"castles/keep.castle": "1", "old": "x"}))
+    require folder is not "" and length(files_in(folder)) is 3
+    # What is not in it any more is gone.
+    require laid_in(lay_mod("Orion mods test 8", "keep", facts, {"castles/keep.castle": "2"})) is folder
+    require files_in(folder) is ["castles/keep.castle", "mod.config"]
+    no_files: table of text = {}
+    require laid_in(lay_mod("Orion mods test 8", "..", facts, no_files)) is "" and laid_in(lay_mod("Orion mods test 8", "keep", facts, {"../x": ""})) is ""
+    edit mods = no_mods("Orion mods test 8")
+    take_folders(edit mods, [ModFolder{item: 5, folder: folder}])
+    require mod_title(mods.all[0]) is "My \"castle\"" and mods.all[0].facts.by is some("Åsa")
+    choose read_zip(pack_mod(facts, {"a/b": "c"}), 100000):
+        ok(files) then require files["a/b"] is "c" and files["mod.config"] is file_read("{folder}/mod.config")
+        error(why) then require why is ""
+    require remove_tree("{saves_folder()}/Orion mods test 8") is 0

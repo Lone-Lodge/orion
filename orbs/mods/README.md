@@ -45,12 +45,14 @@ Every mod has one. It may be empty.
 | | |
 |---|---|
 | find | `mods_of` `take_given` (once a picture, for what is dropped on a page) `bring_mod` (from files the game has) |
+| from elsewhere | `take_folders`: those that lie in folders of their own, as what [`workshop`](../workshop) brings. Each has a number, `item`, and is the player's to leave where it was got |
 | read | `mod_text` `mod_file` `mod_files` (all in a folder: more levels, songs, languages) |
 | choose | `switch_mod` `move_mod` `remove_mod` `mod_order` |
 | tell | `mod_notes` `spoken_note` `mod_title` `mod_about` |
+| make | `facts_of` for `mod.config`, and then `pack_mod` for a .zip or `lay_mod` for a folder among the saved games |
 
 What the player chose, and what was dropped on the page, is kept with `save` and is there the next time.
-After a change the game asks for its files again. `Mods.all` is the list to show, with `on` and `why`.
+What was decided of a mod that is away for a while holds when it is back. After a change the game asks for its files again. `Mods.all` is the list to show, with `on` and `why`.
 
 ## What the game has to see to
 
