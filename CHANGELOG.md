@@ -36,6 +36,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A figure's moves are mended in the picture** - press a figure in the editor of a game with `adventure` and take Pose. Time stands still, also at what was seen before the
   editor was opened, and hands, feet, elbows, knees, hips and head are pulled right. A hand by a ledge takes hold of its edge, or lies flat on a wall. Something of one
   move is mixed in another. It is `posture` on the thing in the scene, and one change to undo (`animate`, and `posture` for a game with figures of its own).
+- **A window where a figure plays its moves** - Animate in the editor shows the figure by itself, with all its moves to press, the line of time, and hands and feet to
+  pull. A game with nobody who walks, as Bramblewick, has the engine's own figure there.
 - **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
 - **A steered figure falls only when the game says so** - `Figure.firm`, and `Hero.falls` for a game where a hard hit or a fall from high up throws it over.
   A step round a corner of a wall it climbed, or a landing on the ridge of a roof, could count as a hit, and it lay down for no reason.

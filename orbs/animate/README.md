@@ -16,6 +16,13 @@ then on. A game with [`adventure`](../adventure/README.md) has the tool by itsel
 
 It is written as `posture` on the thing in the scene, which [`posture`](../posture/README.md) describes, so an AI can write it as well.
 
+## The window
+
+**Animate** at the lower edge shows the figure by itself on a floor of its own while the game goes on: who is chosen, or the first who walks.
+Its moves are in a row beside it, with the line of time over them. A pull beside it turns it and the wheel brings it nearer, and a hand,
+a foot or another part is pulled there as in the game, but past what stands in its way. In a game with nobody who walks it is the engine's own
+figure, to look at moves with.
+
 ## In a game of your own
 
 ```orion
@@ -30,6 +37,7 @@ Then `animate_tool` among the game's `editor_tools()`. Without the editor open i
 |---|---|
 | the tool | `animate_tool` |
 | each picture | `animated` `FigureMet` |
+| by itself | `figure_alone` |
 
 ## Watch out for
 

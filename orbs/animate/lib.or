@@ -19,9 +19,11 @@ use mannequin (Mannes, Stand, drawn_mannes, manne_stand, mannes_on_card, orion_b
 use math
 use motion
 use posture
-use render (Copies)
+use preview (Showing, preview, preview_did, preview_hand)
+use render (Copies, View)
 use scene
 use signs (pull_signs)
+use studio (in_studio)
 use toolbelt (ToolKind, ToolSign)
 use ui
 use window
@@ -39,10 +41,10 @@ type FigureNow: path: text, figure: Figure, pose: Pose, how: Posture, worn: Post
 type FigureGrab: part: text, at: Vec3, turned: Quat, pressed: Vec2, how: Posture
 
 # What the tool has in mind. `shows` is a move that is shown on the spot, "" for what the game does, and `share` how far on in it. `back` is
-# how many pictures back in time the figure is seen. `how` is what is put right as the hand has it, before the file has been read again.
-type AnimateNow: path: text, shows: text, share: f32, plays: truth, back: number, part: text, grab: maybe FigureGrab, how: maybe Posture, waits: number, only_here: truth, both: truth
+# how many pictures back in time the figure is seen. What is held `within` the preview is not in the game's picture. `how` is what is put right as the hand has it, before the file has been read again.
+type AnimateNow: path: text, shows: text, share: f32, plays: truth, back: number, part: text, grab: maybe FigureGrab, how: maybe Posture, waits: number, only_here: truth, both: truth, within: truth
 
-fresh_animate = AnimateNow{path: "", shows: "", share: 0, plays: false, back: 0, part: "", grab: none, how: none, waits: 0, only_here: false, both: false}
+fresh_animate = AnimateNow{path: "", shows: "", share: 0, plays: true, back: 0, part: "", grab: none, how: none, waits: 0, only_here: false, both: false, within: false}
 
 define animate_now() -> AnimateNow:
     if not slot_has("animate:now"): return fresh_animate
@@ -175,7 +177,7 @@ define remember_so(before: list of FigureThen, seen: FigureThen):
 
 # --- The tool ---
 
-type AnimateWish: take_hand, go_or_hold, pick_move, pull_time, flip_here, flip_both, as_it_was, pick_mix, set_much, flip_arms
+type AnimateWish: take_hand, look_round, go_or_hold, show_move(text), pull_time, flip_here, flip_both, as_it_was, pick_mix, set_much, flip_arms
 
 as_in_game = "As in the game"
 
@@ -186,7 +188,7 @@ define capital(s: text) -> text: "{upper(part(s, 0, 1))}{part(s, 1, length(s))}"
 # `_for` only says which game it is for, and is `none`. Choose somebody, open the ring and take Pose. Then pull its hands, feet, knees, elbows and head in the picture.
 public define animate_tool given game, parts (_for: maybe Worked<game, parts>) -> Tool<game, parts>:
     # no example: needs a running game - proven by test_a_hand_is_pulled_to_a_wall_and_is_in_the_file
-    made: Tool<game, parts> = tool("Animate", ToolSide.under_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<AnimateWish>: animate_shown(w.desk.inside.chosen, w.desk.hand is "Animate", w.desk.seen.is_paused, room.x - 14), (w: Worked<game, parts>, did: Did<AnimateWish>) -> Worked<game, parts>: animate_did(w, did), sign: "character")
+    made: Tool<game, parts> = tool("Animate", ToolSide.under_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<AnimateWish>: animate_view(w, room), (w: Worked<game, parts>, did: Did<AnimateWish>) -> Worked<game, parts>: animate_did(w, did), sign: "character")
     beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: loop p in animate_over(w.desk.inside.chosen, w.desk.seen.is_paused, s): collect heard_as(p, (one: AnimateWish) -> text: "{one}")
     Tool{..made, hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: animate_hand(w, s)), over: some(beside),
         offers: (_w: Worked<game, parts>) -> list of ToolKind: (if length(figures_now()) is 0 then [] else [one_kind("Pose", "character")]), takes: (w: Worked<game, parts>, _name: text) -> Worked<game, parts>: takes_pose(w, true),
@@ -294,18 +296,43 @@ define place_after_none(all_names: list of text, name: text) -> number:
     loop i, o in all_names: if o is name: return i + 1
     0
 
-define animate_shown(chosen: text, is_held: truth, is_paused: truth, wide: f32) -> list of Part<AnimateWish>:
+# Whom the tool is for: who is chosen, or else the first who walks. "" is the engine's own figure, where the game has nobody.
+define whom(chosen: text) -> text:
+    all_there = figures_now()
+    if length(all_there) is 0 then "" else if is_figure(chosen) then chosen else all_there[0].path
+
+define animate_view given game, parts (w: Worked<game, parts>, room: Vec2) -> list of Part<AnimateWish>:
     now = animate_now()
-    choose figure_called(chosen):
-        none then [small(toned(words(if length(figures_now()) is 0 then "There is nobody here to move." else "Choose a figure, and pull its hands and feet."), quiet_tint))]
-        some(one) then:
-            sees = moves_to_see()
-            mix_names = keep(sees, (name: text) -> truth: name is not one.worn.now.move)
-            m = mix_of(one, one.worn.now.move)
-            mixed = [dropdown("Mix in", ["Nothing"] + (loop name in mix_names: collect capital(name)), place_after_none(mix_names, m.with), pick_mix)] + (if m.with is "" then [] else [slider("How much", m.much, set_much, step: 0.01), toggle("Only the arms", m.arms, flip_arms)])
-            shown = dropdown("Move", [as_in_game] + (loop name in sees: collect capital(name)), place_after_none(sees, now.shows), pick_move)
-            pose = button(if is_held then "Done" else "Pose", take_hand)
-            [time_row(one, now, is_paused, wide), side_by_side(180, [shown] + mixed, gap: 8), row([pose] + how_to_put(one, now), gap: 8)]
+    # A window hears no more when the hand lets go, so the button is asked.
+    if now.within and not has(w.desk.left.down, "mouse_left"): slot_set("animate:now", AnimateNow{..now, within: false, grab: none})
+    animate_shown(whom(w.desk.inside.chosen), w.desk.hand is "Animate", w.desk.seen.is_paused, room.x - 14, room.y)
+
+# The preview is at least as high as this.
+least_tall = 150
+
+define preview_name(path: text) -> text: "figure {path}"
+
+define alone_shown(path: text) -> Showing: in_studio((v: View) -> list of Copies: figure_alone(path, v.step), at: vec3(0, 0.9, 0), far: 3.4)
+
+define animate_shown(path: text, is_held: truth, is_paused: truth, wide: f32, tall: f32) -> list of Part<AnimateWish>:
+    is_beside = wide >= 320
+    preview_wide = if is_beside then clamp(wide * 0.42, 130, 320) else wide
+    seen: Part<AnimateWish> = preview(preview_name(path), alone_shown(path), preview_wide, max(least_tall, tall - 20), look_round)
+    beside = animate_controls(shown_alone(path), is_held, is_paused, if is_beside then wide - preview_wide - 12 else wide)
+    if is_beside then [row([seen, grow(column(beside, gap: 6))], gap: 12)] else append([seen], column(beside, gap: 6))
+
+define move_card(name: text, says: text, chosen: text) -> Part<AnimateWish>: Part{..quiet(card([small(words(says))], show_move(name), on: name is chosen)), pad: 5}
+
+define animate_controls(one: FigureNow, is_held: truth, is_paused: truth, wide: f32) -> list of Part<AnimateWish>:
+    now = animate_now()
+    is_there = one.path is not ""
+    lit_move = if now.shows is "" and not is_there then first_move else now.shows
+    moves = row((if is_there then [move_card("", as_in_game, lit_move)] else []) + (loop name in moves_to_see(): collect move_card(name, capital(name), lit_move)), gap: 2)
+    if not is_there: return [time_row(one, AnimateNow{..now, shows: lit_move}, is_paused, wide), moves, small(toned(words("The engine's own figure. One who walks in the scene can be put right here."), quiet_tint))]
+    mix_names = keep(moves_to_see(), (name: text) -> truth: name is not one.worn.now.move)
+    m = mix_of(one, one.worn.now.move)
+    mixed = [dropdown("Mix in", ["Nothing"] + (loop name in mix_names: collect capital(name)), place_after_none(mix_names, m.with), pick_mix)] + (if m.with is "" then [] else [slider("How much", m.much, set_much, step: 0.01), toggle("Only the arms", m.arms, flip_arms)])
+    [time_row(one, now, is_paused, wide), moves, row(how_to_put(one, now) + [button(if is_held then "Done" else "In the game", take_hand)], gap: 8), side_by_side(150, mixed, gap: 8)]
 
 # Over the picture while the figure is in the hand, so that no panel is needed.
 define animate_over(chosen: text, is_paused: truth, s: Screen) -> list of Part<AnimateWish>:
@@ -329,10 +356,12 @@ define turns_only(part_name: text) -> truth: part_name is "head" or part_name is
 define animate_did given game, parts (before: Worked<game, parts>, did: Did<AnimateWish>) -> Worked<game, parts>:
     edit w = before
     edit now = animate_now()
-    path = w.desk.inside.chosen
+    path = whom(w.desk.inside.chosen)
     if now.path is not path: now = AnimateNow{..fresh_animate, path: path, only_here: now.only_here, both: now.both}
     choose figure_called(path):
-        none then return w
+        none then
+            slot_set("animate:now", alone_did(now, did))
+            return w
         some(one) then:
             edit how = one.how
             move = one.worn.now.move
@@ -351,8 +380,31 @@ define animate_did given game, parts (before: Worked<game, parts>, did: Did<Anim
                         # Who runs away from one's own eye is followed by the game's.
                         if not goes and w.desk.flies.is_on: ask_game(edit live, "eye game")
                         w.live = live
-                pick_move then:
-                    now.shows = if did.pick is 0 then "" else moves_to_see()[did.pick - 1]
+                look_round then:
+                    choose preview_hand(preview_name(path), did):
+                        none then _ = 0
+                        some(hand) then:
+                            alone = at_the_middle(one)
+                            l = looker(hand.room.from, hand.room.at, hand.room.fov, hand.room.width, hand.room.height)
+                            p = vec2(hand.place.x * hand.room.width, hand.place.y * hand.room.height)
+                            if hand.began:
+                                name = part_under(alone, l, p, 0.6)
+                                now.grab = if name is "" then none else some(FigureGrab{part: name, at: part_place(alone.figure.build, alone.pose, name), turned: part_turned(alone.pose, name), pressed: p, how: one.how})
+                                now.within = name is not ""
+                                if name is not "":
+                                    now.part = name
+                                    now.plays = false
+                                    if not w.desk.seen.is_paused and now.shows is "":
+                                        edit live = w.live
+                                        ask_game(edit live, "pause")
+                                        w.live = live
+                            choose now.grab:
+                                none then preview_did(preview_name(path), did)
+                                some(g) then:
+                                    if hand.wheel is not 0: preview_did(preview_name(path), did)
+                                    else if not hand.began: how = pulled_so(alone, g, l, p, now, has(w.desk.left.down, "shift"), true, (_p: Vec2) -> Vec3: hand.out)
+                show_move(name) then:
+                    now.shows = name
                     now.back = 0
                     now.plays = true
                 pull_time then:
@@ -386,6 +438,22 @@ define animate_did given game, parts (before: Worked<game, parts>, did: Did<Anim
                 now.waits = 0
             slot_set("animate:now", now)
             if how is one.how then w else kept_so(w, path, how)
+
+# What can be done with the engine's own figure: it is looked at, and nothing is written.
+define alone_did(before: AnimateNow, did: Did<AnimateWish>) -> AnimateNow:
+    edit now = before
+    choose did.what:
+        look_round then preview_did(preview_name(""), did)
+        go_or_hold then:
+            now.plays = not now.plays
+        show_move(name) then:
+            now.shows = name
+            now.plays = true
+        pull_time then:
+            now.plays = false
+            now.share = clamp(did.place.x, 0, 0.9999)
+        _ then _ = 0
+    now
 
 define hundredth(x: f32) -> f32: round(x * 100) / 100
 
@@ -453,6 +521,7 @@ define animate_hand given game, parts (before: Worked<game, parts>, s: Screen) -
             if told.from is told.at: return w
             l = looker(told.from, told.at, told.fov, s.width, s.height)
             unit = max(0.25, s.scale)
+            if now.within: return w
             edit is_done = false
             edit at = vec2(s.mouse_x, s.mouse_y)
             loop e in s.events:
@@ -702,8 +771,7 @@ define test_a_move_is_shown_and_time_is_pulled():
     # Half way back is five pictures ago, and what the game does meanwhile is not seen.
     w = animate_did(w, did(pull_time))
     require abs(stands_at(2).at.y - 0.95) < 0.001
-    walk = place_after_none(moves_to_see(), "walk")
-    w = animate_did(w, Did{..did(pick_move), pick: walk})
+    w = animate_did(w, did(show_move("walk")))
     first = stands_at(1)
     require stands_at(1) is not first and first.leg_left is not first.leg_right
     w = animate_did(w, did(pull_time))
@@ -723,7 +791,7 @@ define test_the_ring_on_a_figure_has_its_moves():
     require length(animate_ring("hero", "")) is 2 and length(animate_ring("post", "")) is 0 and length(animate_ring("hero", "Moves")) > 6
     w = animate_does(w, "Walk")
     require w.desk.hand is "Animate" and animate_now().shows is "walk"
-    require contains(read_out(column(animate_shown("hero", true, true, 500))), "Pose") or contains(read_out(column(animate_shown("hero", true, true, 500))), "Done")
+    require contains(read_out(column(animate_shown("hero", true, true, 500, 200))), "Pose") or contains(read_out(column(animate_shown("hero", true, true, 500, 200))), "Done")
     require length(animate_over("hero", true, test_screen([], 0, 0))) is 1
     # With the editor shut nothing of it is left in the game.
     how = Posture{..no_posture, touches: [PostureTouch{move: "stand", part: "head", turned: some(vec3(0, 0.1, 0))}]}
