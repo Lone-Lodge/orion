@@ -787,6 +787,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
   game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
   `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
+- `orbit run` says why a program with a window went away: the time, which version, what it ended with, and whether its
+  window was asked to close. On Windows a new version no longer comes in front of the program one is in.
 
 ### Changed
 - **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
