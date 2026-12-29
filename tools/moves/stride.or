@@ -1,0 +1,103 @@
+# Puts how real people walk, run and sprint into `orbs/motion/person.moves`, in the place of what stood there: one
+# stride out of `people_habits()` for each, that ends as it begins and is the same to the left as to the right. See README.md.
+
+use math
+use mimic
+use motion
+
+# `speed` is metres a second for somebody 1.75 m tall, and `at` where in the move the left foot is half way through standing.
+type Wanted: name: text, move: Move, speed: f32, at: f32
+
+wanted = [Wanted{name: "walk", move: move_walk, speed: 1.45, at: 0.275}, Wanted{name: "run", move: move_run, speed: 3.6, at: 0.113}, Wanted{name: "sprint", move: move_sprint, speed: 5.5, at: 0.13}]
+
+# From the middle of one time that the left foot stands to the next.
+type Turn: from: f32, long: f32, cost: f32
+
+define comes_down(m: Habits, i: number) -> truth: m.goings[i].left_down and not m.goings[i - 1].left_down
+
+define middle_after(m: Habits, i: number) -> f32:
+    edit k = i
+    loop while m.goings[k].left_down and k < m.free - 1: k += 1
+    (i + k - 1) / 2
+
+define at_time(m: Habits, x: f32) -> Pose:
+    n = to_whole(floor(x))
+    mix_pose(m.poses[n], m.poses[n + 1], x - n)
+
+define far_apart(b: Build, a: Pose, z: Pose) -> f32:
+    j = joints_of(b, a)
+    k = joints_of(b, z)
+    distance(j.head, k.head) + distance(j.wrist_left, k.wrist_left) + distance(j.wrist_right, k.wrist_right) + distance(j.ankle_left, k.ankle_left) + distance(j.ankle_right, k.ankle_right) + distance(j.waist, k.waist)
+
+# How far the breast leans and the head hangs, in the mean.
+define leaning(m: Habits, from: f32, long: f32) -> Vec2:
+    edit lean: f32 = 0
+    edit hangs: f32 = 0
+    loop k in 0 until 16:
+        p = at_time(m, from + long * k / 16)
+        lean += turn(p.chest, vec3(0, 1, 0)).z / 16
+        hangs -= turn(p.head, vec3(0, 0, 1)).y / 16
+    vec2(lean, hangs)
+
+define best_turn(m: Habits, w: Wanted) -> Turn:
+    edit best = Turn{from: 0, long: 0, cost: 1000}
+    edit last: f32 = -1
+    loop i in 1 until m.free - 2:
+        if m.goings[i].left < 1 or m.goings[i - 1].left < 1:
+            last = -1
+        else if comes_down(m, i):
+            now = middle_after(m, i)
+            if last > 0:
+                long = now - last
+                edit fast: f32 = 0
+                edit turns: f32 = 0
+                loop k in to_whole(floor(last)) until to_whole(floor(now)):
+                    fast += m.goings[k].along.z / long
+                    turns += m.goings[k].turns / 30
+                lean = leaning(m, last, long)
+                cost = far_apart(m.build, at_time(m, last), at_time(m, now)) + abs(fast - w.speed) * 0.8 + abs(turns) * 2 + abs(lean.x - 0.02 * w.speed) * 3 + abs(lean.y) * 0.5
+                if cost < best.cost:
+                    best = Turn{from: last, long: long, cost: cost}
+                    print_line("{w.name}: at {last}, {long / 30} s, {fast} m/s, turns {turns}, leans {lean.x}, head {lean.y}, cost {cost}")
+            last = now
+    best
+
+# One half of it goes over from what the right side did to what the left does, and the other half is that mirrored:
+# so it has no seam.
+define both_sides(m: Habits, t: Turn, share: f32) -> Pose:
+    x = share - floor(share)
+    if x >= 0.5: return pose_mirrored(both_sides(m, t, x - 0.5))
+    mix_pose(pose_mirrored(at_time(m, t.from + (x + 0.5) * t.long)), at_time(m, t.from + x * t.long), x * 2)
+
+define put_whole(edit out: list of number, x: f32, most: f32):
+    n = to_whole(floor(clamp(x * most, -32767, 32767) + 0.5))
+    whole = if n < 0 then n + 65536 else n
+    out = append(out, whole % 256)
+    out = append(out, whole // 256)
+
+define put_pose(edit out: list of number, p: Pose, leg: f32):
+    loop x in [p.at.x, p.at.y, p.at.z]: put_whole(edit out, x / leg, 8192)
+    edit turns = [p.hips, p.chest, p.head]
+    loop l in [p.arm_left, p.arm_right, p.leg_left, p.leg_right]: turns = turns + [l.upper, l.lower, l.tip]
+    loop q in turns:
+        loop x in [q.x, q.y, q.z, q.w]: put_whole(edit out, x, 32767)
+
+define main() -> number:
+    m = people_habits()
+    file = "orbs/motion/person.moves"
+    old = file_read(file)
+    edit out: list of number = loop i in 0 until bytes_count(old): collect byte_at(old, i)
+    loop w in wanted:
+        t = best_turn(m, w)
+        # Where it goes to and fro on its way is about the middle.
+        edit z: f32 = 0
+        loop k in 0 until 32: z += both_sides(m, t, k / 32).at.z / 32
+        # The heads hang in the recordings: it looks where it goes.
+        lifted = quat_about(vec3(1, 0, 0), 0 - leaning(m, t.from, t.long).y)
+        loop k in 0 until w.move.count:
+            p = both_sides(m, t, k / (w.move.count - 1) - w.at)
+            edit bytes: list of number = []
+            put_pose(edit bytes, Pose{..p, at: vec3(p.at.x, p.at.y, p.at.z - z), head: quat_times(lifted, p.head)}, leg_length(m.build))
+            loop n, x in bytes: out[(w.move.first + k) * 126 + n] = x
+    if file_write(file, text_of(out)) is 0: stop_with("could not write {file}")
+    0

@@ -406,8 +406,8 @@ define lift_of(b: Build) -> f32: leg_length(b) * (if b.sole > 0.15 * b.high then
 # How high a foot is over the way it goes along the ground.
 define over_ground(gone: f32, goes: truth, run: f32, long: f32) -> f32:
     x = if gone >= 1 then 0.0 else 1 - gone
-    # Highest a little before the middle.
-    x * x * gone * 6.75 * long * (if goes then 0.07 + 0.2 * run else 0.07)
+    # Who only moves a foot lifts it softly. Else it is highest a little before the middle.
+    if goes then x * x * gone * 6.75 * long * (0.07 + 0.2 * run) else x * x * gone * gone * 16 * long * 0.06
 
 # One foot a step on. Who stands stays exactly where it is, until it is time to lift it or
 # the body has gone too far from it.
@@ -459,8 +459,8 @@ define sloping(rises: f32, two: truth) -> f32: if two and abs(rises) > 0.65 then
 
 # --- How people move ---
 
-# How people are held was drawn by hand by Quaternius, who gave it to everybody (CC0), but for jumps and
-# landings, which are recordings from mocap.cs.cmu.edu. `tools/moves` made `person.moves` of it. A `Move` is `count` stances there from `first` on,
+# How people walk, run, jump and land are recordings from mocap.cs.cmu.edu, and the rest was drawn by hand by
+# Quaternius, who gave it to everybody (CC0). `tools/moves` made `person.moves` of it. A `Move` is `count` stances there from `first` on,
 # `rate` of them a second.
 public type Move: first: number, count: number, rate: f32
 
@@ -535,33 +535,56 @@ define above_ahead(lean: Vec3) -> Vec3: Vec3{x: 0, y: 0 - lean.z, z: 1}
 
 define limb_turned(q: Quat, l: Limb) -> Limb: Limb{upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
 
-# Upright, with the ears over the shoulders, the shoulders over the hips and the hips over the
-# feet. More of the weight is on the right leg, and the arms hang with a little left in the elbows.
-define at_ease() -> Pose:
-    p = rest_pose(Vec3{x: -0.02, y: 1, z: 0})
+# Upright, with the ears over the shoulders, the shoulders over the hips and the hips over the feet, and the
+# arms hanging with a little left in the elbows. `on_left` is how much of the weight is on the left leg, 1 to -1: that
+# hip is pushed out and up, the other knee gives, and the shoulders go the other way. `breath` is -1 to 1, and
+# `glance` how far it looks aside.
+define at_ease(on_left: f32, breath: f32, glance: f32) -> Pose:
+    p = rest_pose(Vec3{x: 0.028 * on_left, y: 1 + 0.0015 * breath, z: 0})
     Pose{
-        ..p, hips: tilt(0.035), chest: quat_times(tilt(-0.02), twist(0.04)), head: tilt(0.012),
-        arm_left: Limb{upper: nod(0.03), lower: nod(-0.2), tip: nod(-0.24)}, arm_right: Limb{upper: nod(0.06), lower: nod(-0.13), tip: nod(-0.17)}}
+        ..p, hips: quat_times(tilt(0.05 * on_left), twist(0.05 * on_left)), chest: quat_times(quat_times(tilt(-0.022 * on_left), twist(-0.03 * on_left)), nod(-0.012 * breath)),
+        head: quat_times(twist(glance), nod(0.02 * abs(glance) - 0.05)),
+        arm_left: Limb{upper: quat_times(tilt(0.05 + 0.01 * breath), nod(0.04)), lower: quat_times(tilt(0.02), nod(-0.22)), tip: nod(-0.26)},
+        arm_right: Limb{upper: quat_times(tilt(-0.05 - 0.01 * breath), nod(0.07)), lower: quat_times(tilt(-0.02), nod(-0.16)), tip: nod(-0.2)}}
 
-define stood(f: Figure, o: Feet) -> Pose:
-    b = f.build
+# In once in four seconds, and out slower than in.
+define breath_at(t: f32) -> f32:
+    x = rest_of(t * 0.24)
+    if x < 0.4 then soft(x / 0.4) * 2 - 1 else 1 - soft((x - 0.4) / 0.6) * 2
+
+# A number out of 0 to 1 for a whole number, always the same.
+define chance(n: f32) -> f32: rest_of(wave(rest_of(n * 0.3819 + 0.137)) * 91.73 + n * 0.7237)
+
+# The weight stays on one leg for a dozen seconds and goes over to the other in less than two.
+define weight_at(t: f32) -> f32:
+    x = t / 12
+    n = floor(x)
+    side = if rest_of(n * 0.5) < 0.25 then 1.0 else 0 - 1.0
+    mixes = soft((x - n) * 7)
+    side * ((0.6 + 0.4 * chance(n)) * mixes - (0.6 + 0.4 * chance(n - 1)) * (1 - mixes))
+
+# It looks ahead most of the time, and now and then a little to the side.
+define glance_at(t: f32) -> f32:
+    x = t / 5.3
+    n = floor(x)
+    aside = (k: f32) -> f32: if chance(k + 0.5) < 0.6 then 0 else (chance(k + 0.25) - 0.5) * 0.7
+    mixes = soft((x - n) * 9)
+    aside(n) * mixes + aside(n - 1) * (1 - mixes)
+
+define stood(f: Figure) -> Pose:
     # Not everybody breathes at once.
-    drawn = move_at(move_stand, rest_of(f.age * 0.4 + b.high * 7.7 + f.paint.x * 3.1 + f.paint.y * 5.3))
-    # It was drawn ready for a fight. Only its breath is left, and the way it sways.
-    calm = mixed(drawn, at_ease(), 0.85, 0.8, 0.85, 0.7)
-    # Which foot is ahead goes over from the one to the other as they pass.
-    ahead = soft(dot(sub(o.foot_left.at, o.foot_right.at), f.ahead) / (0.16 * leg_length(b)) + 0.5)
-    if ahead >= 1 then calm else if ahead <= 0 then pose_mirrored(calm) else mix_pose(pose_mirrored(calm), calm, ahead)
+    t = f.age + (f.build.high * 7.7 + f.paint.x * 3.1 + f.paint.y * 5.3) * 10
+    at_ease(weight_at(t), breath_at(t), glance_at(t))
 
 # Walking and running at once, as much of each as its speed says, and as far on in the stride as
 # the feet are. The hands and the body are as it should be, and `on_its_feet` sees to the legs.
-define upper_pose(f: Figure, o: Feet) -> Pose:
+define upper_pose(f: Figure) -> Pose:
     b = f.build
     moves = magnitude(f.speed)
     fast = moves / sqrt(gravity * leg_length(b))
     gait = gait_of(b, moves)
     strides = soft(fast * 3)
-    edit p = if strides < 1 then stood(f, o) else rest_pose(origin)
+    edit p = if strides < 1 then stood(f) else rest_pose(origin)
     if strides > 0:
         # The middle of the time that the left foot stands is the same for all of them.
         middle = f.beat - gait.down * 0.5
@@ -572,14 +595,10 @@ define upper_pose(f: Figure, o: Feet) -> Pose:
             runs = move_at(move_run, rest_of(middle + 0.113))
             both = if sprints > 0 then mix_pose(runs, move_at(move_sprint, rest_of(middle + 0.13)), sprints) else runs
             # Smaller steps bounce less.
-            calmer = Pose{..both, at: Vec3{x: both.at.x, y: 0.93 + (both.at.y - 0.93) * 0.55, z: both.at.z}}
+            calmer = Pose{..both, at: Vec3{x: both.at.x, y: 0.93 + (both.at.y - 0.93) * 0.8, z: both.at.z}}
             goes = if gait.run < 1 then mix_pose(goes, calmer, gait.run) else calmer
         p = if strides < 1 then mix_pose(p, goes, strides) else goes
-    # They were drawn with a stoop: a little of it in a walk, and in a run the breast far ahead of the hips,
-    # where a runner leans by a sixth of a right angle.
-    chest = quat_times(nod((-0.1 * (1 - gait.run) - 0.52 * gait.run) * strides), p.chest)
-    head = quat_times(nod((-0.1 * (1 - gait.run) - 0.22 * gait.run) * strides), p.head)
-    it = placed(Pose{..p, chest: chest, head: head}, f)
+    it = placed(p, f)
     if f.up >= 1: return it
     # On the way up from the ground it is bent.
     squats = 1 - soft(f.up * 2 - 1)
@@ -603,7 +622,7 @@ public define on_its_feet(p: Pose, f: Figure, o: Feet) -> Pose:
     run = gait_of(b, magnitude(f.speed)).run
     left = ankle_on(p, p.leg_left, b.hip, o.foot_left, f, run)
     right = ankle_on(p, p.leg_right, mirrored(b.hip), o.foot_right, f, run)
-    low = small_of(hips_over(p, left, b.hip, o.foot_left, b), hips_over(p, right, mirrored(b.hip), o.foot_right, b))
+    low = small_of(hips_over(p, left, b.hip, o.foot_left, b, f.goes), hips_over(p, right, mirrored(b.hip), o.foot_right, b, f.goes))
     at = Vec3{x: p.at.x, y: small_of(p.at.y, low), z: p.at.z}
     Pose{
         ..p, at: at, leg_left: leg_reaching(add(at, turn(p.hips, b.hip)), left, p.leg_left, o.foot_left, f, run),
@@ -647,11 +666,13 @@ define ankle_on(p: Pose, l: Limb, hip: Vec3, o: Foot, f: Figure, run: f32) -> Ve
     mix(rolled, Vec3{x: o.at.x, y: small_of(lies + high, most), z: o.at.z}, freed)
 
 # How high the hips may be for the leg to reach. A foot on its way is waited for less.
-define hips_over(p: Pose, ankle: Vec3, hip: Vec3, o: Foot, b: Build) -> f32:
+define hips_over(p: Pose, ankle: Vec3, hip: Vec3, o: Foot, b: Build, goes: truth) -> f32:
     joint = turn(p.hips, hip)
     off = level(sub(add(p.at, joint), ankle))
     long = (b.thigh + b.shin) * 0.995
-    slack = if o.gone < 1 then small_of(o.gone, 1 - o.gone) * leg_length(b) else 0.0
+    lifted = if o.gone < 1 then small_of(o.gone, 1 - o.gone) else 0.0
+    # Who only moves a foot where it stands does not bob for it.
+    slack = lifted * leg_length(b) * (if goes then 1.0 else lifted * 1.2)
     ankle.y + sqrt(large_of(long * long - dot(off, off), long * long * 0.1)) - joint.y + slack
 
 define leg_reaching(joint: Vec3, ankle: Vec3, l: Limb, o: Foot, f: Figure, run: f32) -> Limb:
@@ -666,7 +687,7 @@ define leg_reaching(joint: Vec3, ankle: Vec3, l: Limb, o: Foot, f: Figure, run: 
 # are seen. For who has fallen, or is getting up, see `skeletons`.
 public define pose_of(f: Figure, o: Feet) -> Pose:
     example pose_of(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)), feet_of(figure(person(1.8), vec3(3, 0, 0), vec3(0, 0, 1)))).at.y > 0.85
-    if f.build.legs is 4 then pose_on_four(f, o) else on_its_feet(upper_pose(f, o), f, o)
+    if f.build.legs is 4 then pose_on_four(f, o) else on_its_feet(upper_pose(f), f, o)
 
 define pose_on_four(f: Figure, o: Feet) -> Pose:
     b = f.build

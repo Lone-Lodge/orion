@@ -2,7 +2,7 @@
 
 People and animals that move. Say where somebody wants to go, and it walks, runs, turns and
 stops as its legs allow. Rules put the feet where they stand, and how people hold the rest of
-their body was drawn by hand. On top
+their body comes from recordings and drawings. On top
 of [`world`](../world) and [`physics`](../physics).
 
 ```orion
@@ -27,6 +27,8 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
   and go another.
 - **A foot that stands does not slide.** It stays where it was put until it is lifted, and
   the leg is bent to reach it: on a slope, a stair, whatever `ground` says.
+- **Who stands is at ease.** The feet stay where they are, the breast breathes, the weight goes over to the other
+  leg about every twelfth second, and now and then the head turns a little.
 - **Two legs or four.** `person(1.75)`, `dog(0.6)` and `horse(1.6)` are a `Build`, which is only
   lengths. A horse walks, trots, canters and gallops by how fast it goes, and the hooves come
   down in the order they do in each; [`ride`](../ride) is about sitting on one.
@@ -62,9 +64,9 @@ one metre wide, high and deep, and everybody's in one list. `bone_at` says which
 
 ## Ready moves
 
-How people stand, walk, run, fall, climb and swim was drawn by hand: Universal Animation Library 1 and 2 by
-[Quaternius](https://quaternius.com), who gave them to everybody (CC0). How they jump, leap and land are recordings
-of real people from Carnegie Mellon University, which asks to be named: see [`mimic`](../mimic). They are 39 KB in
+How people walk, run, jump, leap and land are recordings of real people from Carnegie Mellon University, which asks
+to be named: see [`mimic`](../mimic). How they fall, climb and swim was drawn by hand: Universal Animation Library 1
+and 2 by [Quaternius](https://quaternius.com), who gave them to everybody (CC0). They are 39 KB in
 `person.moves`, which [`tools/moves`](../../tools/moves) makes. `pose_of` uses them for everybody
 on two legs, so nothing needs to be asked for. To hold a figure in one of them yourself:
 
