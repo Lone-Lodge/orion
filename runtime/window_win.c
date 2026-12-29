@@ -374,8 +374,8 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     /* Without SWP_NOACTIVATE even a hidden window takes the keys from the program that somebody is in. */
     SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     window_place old;
-    if (follow_takes_over(&old)) SetWindowPos(window, NULL, old.x, old.y, old.wide, old.high, SWP_NOZORDER | SWP_NOACTIVATE);
-    else ShowWindow(window, SW_SHOW);
+    if (follow_takes_over(&old)) window_put(&old);
+    else if (!follow_is_next()) ShowWindow(window, SW_SHOW);
     GetClientRect(window, &inside);
     width = inside.right;
     height = inside.bottom;
@@ -383,6 +383,7 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     DragAcceptFiles(window, TRUE);
     pads_begin();
     show_name();
+    if (!follow_is_next()) follow_place(1);
     return 1;
 }
 
@@ -425,14 +426,20 @@ static void window_where(window_place *p) {
     if (p->typed_in) AllowSetForegroundWindow(ASFW_ANY);
 }
 
+static void window_put(const window_place *p) {
+    SetWindowPos(window, NULL, p->x, p->y, p->wide, p->high, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static void window_appear(const window_place *p) {
     /* Somebody types in another program: right behind the old one, which is about to leave. */
     HWND leaves = (HWND)(intptr_t)p->which;
     UINT quietly = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-    if (!p->typed_in && !p->filled && SetWindowPos(window, leaves, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | quietly)) return;
+    /* One that is still busy beginning has not told that somebody went to another program. */
+    int typed_in = IsWindow(leaves) ? GetForegroundWindow() == leaves : p->typed_in;
+    if (!typed_in && !p->filled && SetWindowPos(window, leaves, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | quietly)) return;
     /* Windows has no way to maximise a window without going to it, so it is made one, as large as the old one. */
     RECT r;
-    if (!p->typed_in && p->filled && IsZoomed(leaves) && GetWindowRect(leaves, &r)) {
+    if (!typed_in && p->filled && IsZoomed(leaves) && GetWindowRect(leaves, &r)) {
         WINDOWPLACEMENT back = {.length = sizeof back};
         GetWindowPlacement(window, &back);
         back.showCmd = SW_HIDE;
@@ -441,8 +448,8 @@ static void window_appear(const window_place *p) {
         if (SetWindowPos(window, leaves, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | quietly)) return;
     }
     if (p->filled) ShowWindow(window, SW_SHOWMAXIMIZED);
-    else ShowWindow(window, p->typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);
-    if (p->typed_in) SetForegroundWindow(window);
+    else ShowWindow(window, typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);
+    if (typed_in) SetForegroundWindow(window);
 }
 
 /* ---- Pads ----
