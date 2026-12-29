@@ -3,6 +3,7 @@
 #   new_paths  survey                 a map of where one can walk, kept up with `physics`
 #   way  can_reach  foot_at  height_at  spots  ask the map
 #   walker  guide                     many at once, who keep out of each other's way
+#   WalkLand  new_walk_land  lay_land  is_clear   the map, the bodies and the walkers of a game as one
 #
 #   type Game: who: World, bodies: Column<Body>, space: Space, paths: Paths
 #
@@ -17,6 +18,7 @@
 
 use aside
 use math
+use option (is_none, unwrap_or)
 use physics
 use world
 
@@ -1488,6 +1490,67 @@ define those_near(all: list of Walker, crowd: Crowded, slot: number) -> list of 
                         p -= 1
     out
 
+# --- A land of a game, map and all ---
+
+# The map of all that is firm in a game, the bodies it is made from, and the walkers on it. It is made as large as it has to be, and made
+# again only when something firm has come, gone or moved. `laid` counts how many times.
+public type WalkLand: map: Paths, bodies: Column<Body>, space: Space, low: Vec3, high: Vec3, things: list of Piece, ids: list of Id, walls: list of Piece, has_ground: truth, laid: number
+
+public define new_walk_land() -> WalkLand:
+    example new_walk_land().laid is 0
+    WalkLand{map: new_paths(origin, vec3(1, 1, 1)), bodies: new_column(), space: new_space(origin), low: origin, high: origin, things: [], ids: [], walls: [], has_ground: true, laid: 0}
+
+# How far from those who walk the map goes, at most, and how much there is of it beyond what is firm.
+land_reach = 120.0
+land_edge = 12.0
+
+# Lays the land out as it is now. `ids` says which object each of `things` is, `walls` is all that is no object, and `holder` an object that
+# stands for that. `places` is where those are who walk. With nothing firm anywhere the ground is as high as the first of them stands.
+# no example: changes what it is given - proven by test_a_land_is_laid_and_laid_again
+public define lay_land(edit l: WalkLand, world: World, holder: Id, things: list of Piece, ids: list of Id, walls: list of Piece, places: list of Vec3, has_ground: truth = true):
+    if length(places) is 0: return
+    edit low = places[0]
+    edit high = places[0]
+    loop p in places:
+        low = low_of(low, p)
+        high = high_of(high, p)
+    near_low = sub(low, vec3(land_reach, land_reach, land_reach))
+    near_high = add(high, vec3(land_reach, land_reach, land_reach))
+    loop it in things + walls:
+        round_it = magnitude(it.shape.wide)
+        low = low_of(low, high_of(near_low, sub(it.at, vec3(round_it, round_it, round_it))))
+        high = high_of(high, low_of(near_high, add(it.at, vec3(round_it, round_it, round_it))))
+    is_larger = l.laid is 0 or low.x < l.low.x or low.z < l.low.z or high.x > l.high.x or high.z > l.high.z
+    if not is_larger and things is l.things and ids is l.ids and walls is l.walls and has_ground is l.has_ground: return
+    if is_larger:
+        l.low = sub(low, vec3(land_edge, land_edge, land_edge))
+        l.high = add(high, vec3(land_edge, land_edge, land_edge))
+        walkers = l.map.walkers
+        l.map = Paths{..new_paths(l.low, l.high), walkers: walkers}
+    # Another space than before, or what has been taken away would be left in it.
+    l.space = new_space(origin)
+    l.bodies = new_column()
+    loop i, it in things: if exists(world, ids[i]): put(edit l.bodies, world, ids[i], Body{..fixed(it.shape, it.at), turned: it.turned})
+    edit stones = walls
+    if not has_ground or length(things) + length(walls) is 0:
+        stones = append(stones, piece(box(vec3(l.high.x - l.low.x, 1, l.high.z - l.low.z)), vec3((l.low.x + l.high.x) / 2, places[0].y - 0.5, (l.low.z + l.high.z) / 2)))
+    if length(stones) > 0: put(edit l.bodies, world, holder, fixed(standing(edit l.space, stones), origin))
+    simulate(edit l.bodies, edit l.space, world, 1 / 60)
+    l.things = things
+    l.ids = ids
+    l.walls = walls
+    l.has_ground = has_ground
+    l.laid += 1
+
+define low_of(a: Vec3, b: Vec3) -> Vec3: vec3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z))
+define high_of(a: Vec3, b: Vec3) -> Vec3: vec3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z))
+
+# Whether there is nothing firm between two places.
+# no example: needs a world - proven by test_a_land_is_laid_and_laid_again
+public define is_clear(l: WalkLand, world: World, from: Vec3, to: Vec3) -> truth:
+    far = distance(from, to)
+    if far < 0.01 or l.laid is 0 then true else is_none(ray(l.bodies, l.space, world, from, sub(to, from), far))
+
 # --- Tests ---
 
 type PathTestYard: who: World, bodies: Column<Body>, space: Space, paths: Paths
@@ -1695,3 +1758,26 @@ define nearest_two(all: Column<Walker>, who: World) -> f32:
         loop j, b in all.items:
             if i < j and all.turns[i] is who.turns[i] and all.turns[j] is who.turns[j]: out = min(out, distance(a.at, b.at))
     out
+
+define test_a_land_is_laid_and_laid_again():
+    edit who = new_world()
+    edit l = new_walk_land()
+    holder = create(edit who)
+    wall = create(edit who)
+    ground = create(edit who)
+    one = create(edit who)
+    stones = [piece(box(vec3(1, 3, 8)), vec3(0, 1.5, 0)), piece(box(vec3(20, 1, 20)), vec3(0, -0.5, 0))]
+    lay_land(edit l, who, holder, stones, [wall, ground], [], [vec3(-5, 0, 0)])
+    require l.laid is 1 and not is_clear(l, who, vec3(-5, 1, 0), vec3(5, 1, 0)) and is_clear(l, who, vec3(-5, 1, 6), vec3(5, 1, 6))
+    put(edit l.map.walkers, who, one, walker(vec3(-5, 0, 0), vec3(5, 0, 0), 3))
+    loop _i in 0 until 480:
+        lay_land(edit l, who, holder, stones, [wall, ground], [], [l.map.walkers.items[one.slot].at])
+        survey(edit l.map, l.bodies, l.space, who)
+        guide(edit l.map, who)
+        w = l.map.walkers.items[one.slot]
+        require abs(w.at.x) > 0.6 or abs(w.at.z) > 4
+        l.map.walkers.items[one.slot] = Walker{..w, at: add(w.at, scale(w.wish, 1 / 60)), speed: w.wish}
+    require l.laid is 1 and l.map.walkers.items[one.slot].there
+    # The wall is gone: that is laid, and one sees through.
+    lay_land(edit l, who, holder, part(stones, 1, 2), [ground], [], [vec3(5, 0, 0)])
+    require l.laid is 2 and is_clear(l, who, vec3(-5, 1, 0), vec3(5, 1, 0))

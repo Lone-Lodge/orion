@@ -1,0 +1,86 @@
+# --- Somebody who finds the way, for a game of components ---
+# What has `walk_speed = 2` in the scene goes on its own feet: `send(edit world, GoTo{to: wolf, place: vec3(9, 0, 4)})`, round all that is
+# `solid`, up steps, and out of the way of others. The compiler puts this in a program that uses `path` and has no `main`.
+use math
+use option (unwrap_or)
+use world
+
+# Metres a second. 0 stands still for as long as it is so.
+component walk_speed: f32
+# Where it is going, how high over its feet the thing's own place is, and whether it has said that it is there.
+component on_foot: OnFoot only engine
+type OnFoot: goal: maybe Vec3 = none, lift: maybe f32 = none, is_there: truth = true
+# Stands for all that is firm and is no thing of the scene.
+component firm_walls: truth only engine
+
+event GoTo: to: Id, place: Vec3
+event StopWalking: to: Id
+# It is there, or as near as it came: with `reaches` false there is no way.
+event Arrived: to: Id, reaches: truth
+
+singleton Ways: land: WalkLand = new_walk_land(), scene: text = "", has_ground: truth = true
+
+system ways_are_asked(edit firm: Firm): firm.asked = true
+
+system ways_are_laid(edit ways: Ways, firm: Firm, place: Place, walkers: all(at, walk_speed), holders: all(firm_walls), who: World, now, edit world) after ways_are_asked:
+    if ways.scene is not place.scene: ways = Ways{scene: place.scene, has_ground: ways.has_ground}
+    if now.step % 15 is not 0 and ways.land.laid > 0 or length(rows_in(walkers)) is 0: return
+    if length(rows_in(holders)) is 0: spawn(edit world, Entity{firm_walls: some(true)})
+    else: lay_land(edit ways.land, who, rows_in(holders)[0].id, firm.things, firm.ids, firm.pieces, loop it in rows_in(walkers): collect spot3(it.at), ways.has_ground and not in_the_plane)
+
+# Who walks is on the map, with the goal that it has: to begin with where it stands.
+system walkers_are_told(at, walk_speed, maybe on_foot, me, edit ways: Ways, who: World, edit world) after ways_are_laid:
+    if ways.land.laid is 0: return
+    if on_foot is none: add_components(edit world, me, Entity{on_foot: some(OnFoot{})})
+    if not has_part(ways.land.map.walkers, who, me):
+        here = spot3(at)
+        goal = goal_of(on_foot)
+        put(edit ways.land.map.walkers, who, me, walker(here, unwrap_or(goal, here), walk_speed))
+        ways.land.map.walkers.items[me.slot].there = goal is none
+    ways.land.map.walkers.items[me.slot].fast = walk_speed
+
+define goal_of(foot: maybe OnFoot) -> maybe Vec3:
+    choose foot:
+        some(it) then it.goal
+        none then none
+
+system ways_go_on(edit ways: Ways, who: World, now) after walkers_are_told:
+    if ways.land.laid is 0 or now.seconds <= 0: return
+    survey(edit ways.land.map, ways.land.bodies, ways.land.space, who)
+    guide(edit ways.land.map, who)
+
+system walkers_walk(edit at, edit turned, walk_speed, edit on_foot, me, edit ways: Ways, who: World, now, edit world) after ways_go_on:
+    if not ways.land.map.made or not has_part(ways.land.map.walkers, who, me) or now.seconds <= 0: return
+    here = spot3(at)
+    lift = unwrap_or(on_foot.lift, here.y - height_at(ways.land.map, here, here.y))
+    on_foot.lift = some(lift)
+    w = ways.land.map.walkers.items[me.slot]
+    wish = if walk_speed <= 0 then vec3(0, 0, 0) else w.wish
+    on = add(sub(here, vec3(0, lift, 0)), scale(wish, now.seconds))
+    feet = vec3(on.x, height_at(ways.land.map, on, on.y), on.z)
+    at = spot2(add(feet, vec3(0, lift, 0)))
+    # It turns the way it goes, not at once.
+    if magnitude(wish) > 0.2 and not in_the_plane:
+        off = way_turned(wish) - turned
+        turned += clamp(off - floor(off + 0.5), 0 - now.seconds * 1.5, now.seconds * 1.5)
+    ways.land.map.walkers.items[me.slot].at = feet
+    ways.land.map.walkers.items[me.slot].speed = wish
+    if w.there and not on_foot.is_there: send(edit world, Arrived{to: me, reaches: w.reaches})
+    on_foot.is_there = w.there
+
+system goes_to(it: GoTo, walk_speed, maybe on_foot, me, edit ways: Ways, who: World, edit world):
+    lift = choose on_foot:
+        some(foot) then foot.lift
+        none then none
+    add_components(edit world, me, Entity{on_foot: some(OnFoot{goal: some(it.place), lift: lift, is_there: false})})
+    if has_part(ways.land.map.walkers, who, me):
+        ways.land.map.walkers.items[me.slot].goal = it.place
+        ways.land.map.walkers.items[me.slot].there = false
+        ways.land.map.walkers.items[me.slot].fast = walk_speed
+
+system stops_walking(_it: StopWalking, at, _walk_speed, edit on_foot, me, edit ways: Ways, who: World):
+    on_foot.goal = none
+    on_foot.is_there = true
+    if has_part(ways.land.map.walkers, who, me):
+        ways.land.map.walkers.items[me.slot].goal = spot3(at)
+        ways.land.map.walkers.items[me.slot].there = true

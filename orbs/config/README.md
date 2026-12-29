@@ -100,3 +100,5 @@ where two of them do not agree.
 - A `number` that is never given a fraction in the program is a whole number, and the
   file cannot give it one either. Write `f32` for what may have one.
 - `config_from` reads the files a file uses as well. A text on its own cannot `use`.
+- Several texts are one when each has a line with the byte 1 and its name before it. The first may be called `*`: then all the others may hold things, and
+  what is wrong is told with the file it is in. So the rules of a game can lie in as many files as one likes.
