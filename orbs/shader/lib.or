@@ -661,7 +661,15 @@ public define shader_metal(s: Shader, all: list of ShaderInput, holes = false) -
 # The numbers of a shader on their way: what names and places things, the types and
 # constants, and the functions. `known` says which number a type, a constant or an
 # input got, `kinds` what a value of the function being written is.
-type Spirv: next: u32, known: table of u32, places: list of u32, globals: list of u32, code: list of u32, ids: table of u32, kinds: table of text, vars: table of u32, ended: truth, blocks: list of u32, loops: list of u32
+type Spirv: next: u32, known: table of u32, places: list of u32, globals: list of u32, code: list of u32, ids: table of u32, kinds: table of text, vars: table of u32, ended: truth, blocks: list of u32, loops: list of u32, notes: Notes, names: list of u32
+
+# What a tool for the graphics card is told, NVIDIA's Nsight for one, of a shader that says where it is written
+# (`--shader-lines`): in the words of NonSemantic.Shader.DebugInfo.100, which change nothing of what a card does.
+# `scope` is the function, 0 where nobody knows, `source` its file and `line` the line of what is written now. A tool
+# forgets both where a block ends, so they are `due` again.
+type Notes: known: truth, set: u32, texts: list of u32, unit: u32, kind: u32, scope: u32, source: u32, line: number, due: truth
+
+no_notes = Notes{known: false, set: 0, texts: [], unit: 0, kind: 0, scope: 0, source: 0, line: 0, due: false}
 
 define fresh(edit z: Spirv) -> u32:
     z.next += 1
@@ -737,6 +745,7 @@ define type_id(edit z: Spirv, s: Shader, kind: text) -> u32:
     edit members: list of u32 = []
     loop field in fields_in(s, kind): members = append(members, type_id(edit z, s, split(field, ":")[1]))
     id = remember(edit z, kind, 30, members)
+    loop i, field in fields_in(s, kind): call_it(edit z, id, split(field, ":")[0], i)
     # Where each field lies in memory. A record with a truth in it never lies there.
     if not has(leaves_of(s, kind), "truth"):
         edit at = 0
@@ -787,12 +796,137 @@ define real_bits(value: f32) -> number:
     if part < 1: return sign + to_whole(part * 8388608)
     sign + (power + 127) * 8388608 + to_whole((part - 1) * 8388608)
 
+# A text in the four letters to a word that a card's driver takes, with a 0 after it.
+define text_words(t: text) -> list of u32:
+    n = bytes_count(t)
+    loop i in 0 until n // 4 + 1:
+        edit word = 0
+        loop k in 0 until 4:
+            if i * 4 + k < n: word += byte_at(t, i * 4 + k) << (k * 8)
+        collect word as u32
+
+define text_id(edit z: Spirv, t: text) -> u32:
+    key = "text {t}"
+    if has(z.known, key): return z.known[key]
+    id = fresh(edit z)
+    z.known[key] = id
+    words = text_words(t)
+    z.notes.texts = z.notes.texts + [op_word(7, length(words) + 2), id] + words
+    id
+
+# What a value, a type or, with `field`, a part of one is called.
+define call_it(edit z: Spirv, id: u32, name: text, field = -1):
+    if not z.notes.known: return
+    words = text_words(name)
+    # Names come after all texts, so they wait in a list of their own.
+    edit names: list of u32 = z.names
+    if field < 0: names = names + [op_word(5, length(words) + 2), id] + words
+    else: names = names + [op_word(6, length(words) + 3), id, field as u32] + words
+    z.names = names
+
+define note_number(edit z: Spirv, s: Shader, value: number) -> u32:
+    t = type_id(edit z, s, "unsigned")
+    remember_typed(edit z, "unsigned {value}", t, value as u32)
+
+define remember_typed(edit z: Spirv, key: text, t: u32, bits: u32) -> u32:
+    if has(z.known, key): return z.known[key]
+    id = fresh(edit z)
+    z.known[key] = id
+    global_op(edit z, 43, [t, id, bits])
+    id
+
+# A note outside the functions.
+define note(edit z: Spirv, s: Shader, number: u32, args: list of u32) -> u32:
+    t = type_id(edit z, s, "void")
+    id = fresh(edit z)
+    global_op(edit z, 12, [t, id, z.notes.set, number] + args)
+    id
+
+# A note at the place in the function that is written now.
+define note_here(edit z: Spirv, s: Shader, number: u32, args: list of u32):
+    t = type_id(edit z, s, "void")
+    id = fresh(edit z)
+    code_op(edit z, 12, [t, id, z.notes.set, number] + args)
+
+# A text of this many bytes at most fits in one operation.
+longest_text = 200000
+
+# Each file the shader is written in, with the functions it is made of on their own lines and nothing on the others.
+define note_files(edit z: Spirv, s: Shader):
+    edit files: table of table of text = {}
+    edit last: table of number = {}
+    edit file = ""
+    edit at = 0
+    loop said in s.code:
+        if starts_with(said, "from "):
+            words = split(said, " ")
+            file = join(part(words, 4, length(words)), " ")
+            at = to_whole(words[3] as number)
+            if not has(files, file):
+                files[file] = {}
+                last[file] = 0
+        else if starts_with(said, "said "):
+            files[file]["{at}"] = part(said, 5, length(said))
+            last[file] = max(last[file], at)
+            at += 1
+    loop file_name, lines in files:
+        edit rows: list of text = loop i in 1 until last[file_name] + 1: collect if has(lines, "{i}") then lines["{i}"] else ""
+        edit parts: list of text = []
+        edit from = 0
+        edit bytes = 0
+        loop i, row in rows:
+            bytes += bytes_count(row) + 1
+            if bytes > longest_text:
+                parts = append(parts, join(part(rows, from, i), "\n") + "\n")
+                from = i
+                bytes = bytes_count(row) + 1
+        parts = append(parts, join(part(rows, from, length(rows)), "\n") + "\n")
+        called = text_id(edit z, file_name)
+        first = text_id(edit z, parts[0])
+        source = note(edit z, s, 35, [called, first])
+        loop i in 1 until length(parts):
+            more = text_id(edit z, parts[i])
+            _ = note(edit z, s, 102, [more])
+        z.known["file {file_name}"] = source
+        if z.notes.unit is 0:
+            version = note_number(edit z, s, 100)
+            dwarf = note_number(edit z, s, 4)
+            language = note_number(edit z, s, 0)
+            z.notes.unit = note(edit z, s, 1, [version, dwarf, source, language])
+            nothing = type_id(edit z, s, "void")
+            z.notes.kind = note(edit z, s, 8, [language, nothing])
+
+# The function `name` that is written from here on, and `said` is where: `from 12 0 10 orbs/render/lib.or`.
+define note_function(edit z: Spirv, s: Shader, id: u32, name: text, said: text):
+    z.notes.scope = 0
+    call_it(edit z, id, name)
+    if not starts_with(said, "from "): return
+    words = split(said, " ")
+    z.notes.source = z.known["file {join(part(words, 4, length(words)), " ")}"]
+    z.notes.line = to_whole(words[1] as number)
+    called = text_id(edit z, name)
+    line = note_number(edit z, s, z.notes.line)
+    column = note_number(edit z, s, to_whole(words[2] as number) + 1)
+    flags = note_number(edit z, s, 0)
+    z.notes.scope = note(edit z, s, 20, [called, z.notes.kind, z.notes.source, line, column, z.notes.unit, called, flags, line])
+    z.notes.due = true
+
+# Which function and which line what comes now is of.
+define note_line(edit z: Spirv, s: Shader):
+    note_here(edit z, s, 23, [z.notes.scope])
+    line = note_number(edit z, s, z.notes.line)
+    from = note_number(edit z, s, 1)
+    to = note_number(edit z, s, 1)
+    note_here(edit z, s, 103, [z.notes.source, line, line, from, to])
+    z.notes.due = false
+
 define branch_to(edit z: Spirv, label: u32):
     if not z.ended: code_op(edit z, 249, [label])
     z.ended = true
 
 define begin_block(edit z: Spirv, label: u32):
     code_op(edit z, 248, [label])
+    z.notes.due = z.notes.scope is not 0
     z.ended = false
 
 # The value a word names: a variable is read where it is asked for.
@@ -1045,9 +1179,21 @@ define spirv_function(edit z: Spirv, s: Shader, all: list of ShaderInput, lines:
         param = fresh(edit z)
         code_op(edit z, 55, [type_id(edit z, s, head[i]), param])
         z.ids["given {i - 3}"] = param
+    if z.notes.known: note_function(edit z, s, id, part(lines[length(lines) - 1], 5, length(lines[length(lines) - 1])), lines[1])
     begin_block(edit z, fresh(edit z))
+    edit defined = z.notes.scope is 0
     loop k in 1 until length(lines):
         words = split(lines[k], " ")
+        if z.notes.scope is not 0:
+            if words[0] is "from" or words[0] is "said": continue
+            if words[0] is "at":
+                z.notes.line = to_whole(words[1] as number)
+                z.notes.due = true
+                continue
+            if words[0] is not "var" and not defined:
+                note_here(edit z, s, 101, [z.notes.scope, id])
+                defined = true
+            if z.notes.due and not z.ended and words[0] is not "var": note_line(edit z, s)
         # What stands after a `break` or a `return` is never come to.
         if z.ended and words[0] is not "else" and words[0] is not "end" and words[0] is not "done": continue
         choose words[0]:
@@ -1124,6 +1270,7 @@ define spirv_function(edit z: Spirv, s: Shader, all: list of ShaderInput, lines:
             _ then:
                 if not z.ended: code_op(edit z, 255, [])
     code_op(edit z, 56, [])
+    z.notes.scope = 0
 
 # A place outside the functions: what comes in, what goes out, what lies in memory.
 define global_place(edit z: Spirv, s: Shader, storage: u32, kind: text) -> u32:
@@ -1150,7 +1297,11 @@ define built(edit z: Spirv, s: Shader, kind: text, way: text, leaves: table of u
 # no example: a whole program - proven by tools/screen_test.sh
 public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -> list of u32:
     # 1 is the maths every card has.
-    edit z = Spirv{next: 2, known: {}, places: [], globals: [], code: [], ids: {}, kinds: {}, vars: {}, ended: false, blocks: [], loops: []}
+    edit z = Spirv{next: 2, known: {}, places: [], globals: [], code: [], ids: {}, kinds: {}, vars: {}, ended: false, blocks: [], loops: [], notes: no_notes, names: []}
+    if any(s.code, (said: text) -> truth: starts_with(said, "from ")):
+        z.notes.known = true
+        z.notes.set = fresh(edit z)
+        note_files(edit z, s)
     loop i, input in s.inputs:
         slot = slot_of(all, input.name)
         edit id = 0
@@ -1169,11 +1320,14 @@ public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -
             place_op(edit z, 71, [holder, 2])
             place_op(edit z, 72, [holder, 0, 35, 0])
             if not input.writes: place_op(edit z, 72, [holder, 0, 24])
+            call_it(edit z, holder, input.name)
+            call_it(edit z, holder, "items", 0)
             pointer = fresh(edit z)
             global_op(edit z, 32, [pointer, 12, holder])
             id = fresh(edit z)
             global_op(edit z, 59, [pointer, id, 12])
         z.known["input {slot}"] = id
+        call_it(edit z, id, input.name)
         place_op(edit z, 71, [id, 34, 0])
         place_op(edit z, 71, [id, 33, slot as u32])
     edit from = 0
@@ -1280,6 +1434,11 @@ public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -
     stage = if s.stage is "vertex" then 0 else if s.stage is "pixel" then 4 else 5
     # The version, no maker, how many numbers; shaders, and sizes of pictures.
     edit words = [119734787, 66304, 0, z.next, 0, op_word(17, 2), 1, op_word(17, 2), 50]
+    if z.notes.known:
+        beside = text_words("SPV_KHR_non_semantic_info")
+        words = words + [op_word(10, length(beside) + 1)] + beside
+        set = text_words("NonSemantic.Shader.DebugInfo.100")
+        words = words + [op_word(11, length(set) + 2), z.notes.set] + set
     words = words + [op_word(11, 6), 1, 1280527431, 1685353262, 808793134, 0]
     words = words + [op_word(14, 3), 0, 1]
     words = words + [op_word(15, 5 + length(faces)), stage, main, 1852399981, 0] + faces
@@ -1287,7 +1446,7 @@ public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -
     if s.stage is "compute": words = words + [op_word(16, 6), main, 17, 64, 1, 1]
     edit out: list of u32 = []
     loop w in words: out = append(out, w)
-    out + z.places + z.globals + z.code
+    out + z.notes.texts + z.names + z.places + z.globals + z.code
 
 # The four numbers that travel at place `i` out of `answer`; 0 where there are no more.
 define four_passed(edit z: Spirv, s: Shader, p: Passed, answer: u32, i: number) -> list of u32:
@@ -1319,6 +1478,10 @@ define spot_answer(s: Shader) -> text:
     kind
 
 # ----- Tests (`orbit test` runs these) -----
+
+define test_a_text_in_words_of_four_letters():
+    require text_words("main") is [1852399981, 0]
+    require text_words("abc") is [6513249]
 
 define test_reals_as_a_card_stores_them():
     require real_bits(1.0) is 1065353216
