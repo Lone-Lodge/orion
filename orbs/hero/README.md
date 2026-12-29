@@ -26,6 +26,8 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   without, it looks where it goes. `eyes_of` is where the eyes are, without the head's rocking.
 - **It stands on what is there.** Rays find the ground, so crates, roofs, lifts and hills
   need nothing said about them. The `ground` that `lead` takes is for all the others.
+- **It does not walk into a wall.** Steered at one it slows, stands there and looks at it; at a slant
+  it goes along it.
 - **`jump`** is higher the longer it is held, and works a moment after an edge and a moment
   before the ground. In the air, against a wall, it comes up over an edge it can reach and else
   holds on: then `way` climbs, `jump` leaps upwards or away, and `grab` lets go.
