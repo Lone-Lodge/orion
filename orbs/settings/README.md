@@ -12,6 +12,7 @@ screen:
     fills = false                  # true takes the whole screen
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
+    first = "menu"                 # the name and the menu at once, and the world is made ready behind them
     bright = 1.1                   # and contrast: 1 is as the game was made
     most = 60                      # pictures a second at most; left out, as many as the screen shows
 picture:
