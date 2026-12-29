@@ -77,6 +77,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 | `hidden` | it is not there while this is so |
 | `each = item in bag.items` | one for each, `where` some of them. `each = i, item in ...` counts too, `each = i in 0 until 3` only counts |
 | `at` | for what stands outermost: where on the screen, `top_left` `top` `top_right` `left` `centre` `right` `bottom_left` `bottom` `bottom_right`, with `margin` to the edge |
+| `takes` | for what stands outermost: `mouse`, which is then free to point with and does not go to the game, or `all`, so that the keys do not either. Escape is its `back`. On a pad both take all. It is given back when the part is gone. A `menu` always takes all |
 | `wide` `size` `grow` | how much room it takes |
 | `tone` | `quiet` `accent` `good` `bad` `warning`, colours of the theme. `colour` is one of your own |
 | `small` `centred` `off` | `true`, or what decides it |
