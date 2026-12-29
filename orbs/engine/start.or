@@ -138,7 +138,7 @@ system orion_no_settings(_place: Place) -> list of Setting: []
 
 type OrionScene: game: Game, things: Things<Own>, said: table of maybe Own, pairs: list of engine.Pair, looks: OrionLooks, read: table of Scene<Has<Own> >
 # How all of them looked when things and components were last the same.
-type OrionLooks: paint: list of Vec3, coat: list of Coat, glass: list of Pane, light: list of Shines, words: list of Lettering, hidden: list of truth, plant: list of Growing, sky: list of Sky
+type OrionLooks: paint: Column<Vec3>, coat: Column<Coat>, glass: Column<Pane>, light: Column<Shines>, words: Column<Lettering>, hidden: Column<truth>, plant: Column<Growing>, sky: Column<Sky>
 type OrionGame: now: OrionScene, left: table of OrionScene
 
 define orion_scenes() -> table of Scene<Has<Own> >:
@@ -195,56 +195,85 @@ define orion_above(s: OrionScene, thing: Id) -> maybe Id:
         at = above
     none
 
-define orion_looks_now(g: Game) -> OrionLooks: OrionLooks{paint: g.paint.items, coat: g.coat.items, glass: g.glass.items, light: g.light.items, words: g.words.items, hidden: g.hidden.items, plant: g.plant.items, sky: g.sky.items}
+define orion_looks_now(g: Game) -> OrionLooks: OrionLooks{paint: g.paint, coat: g.coat, glass: g.glass, light: g.light, words: g.words, hidden: g.hidden, plant: g.plant, sky: g.sky}
 
 # What the game has changed of how something looks, its thing in the scene has.
 define orion_dress(edit s: OrionScene):
     now = orion_looks_now(s.game)
     if now is s.looks: return
-    loop p in s.pairs:
+    edit other = loop _turn in s.game.who.turns: collect false
+    orion_differs(edit other, now.paint, s.looks.paint)
+    orion_differs(edit other, now.coat, s.looks.coat)
+    orion_differs(edit other, now.glass, s.looks.glass)
+    orion_differs(edit other, now.light, s.looks.light)
+    orion_differs(edit other, now.words, s.looks.words)
+    orion_differs(edit other, now.hidden, s.looks.hidden)
+    orion_differs(edit other, now.plant, s.looks.plant)
+    orion_differs(edit other, now.sky, s.looks.sky)
+    loop p in s.pairs where other[p.who.slot]:
         was = looks_of(s.things, p.thing)
         to = Has{..was, paint: maybe_part(s.game.paint, s.game.who, p.who), coat: maybe_part(s.game.coat, s.game.who, p.who), glass: maybe_part(s.game.glass, s.game.who, p.who), light: maybe_part(s.game.light, s.game.who, p.who), words: maybe_part(s.game.words, s.game.who, p.who), hidden: maybe_part(s.game.hidden, s.game.who, p.who), plant: maybe_part(s.game.plant, s.game.who, p.who), sky: maybe_part(s.game.sky, s.game.who, p.who)}
         if to is not was: change_thing(edit s.things, p.thing, Has{..has_now(s.things, p.thing), paint: to.paint, coat: to.coat, glass: to.glass, light: to.light, words: to.words, hidden: to.hidden, plant: to.plant, sky: to.sky})
     s.looks = now
+
+# Marks the places where a column is not as it was.
+define orion_differs given item (edit other: list of truth, now: Column<item>, was: Column<item>):
+    if now is was: return
+    loop slot in 0 until length(now.turns):
+        if slot >= length(was.turns) or now.turns[slot] is not was.turns[slot] or now.items[slot] is not was.items[slot]: other[slot] = true
 
 define orion_hands(edit g: Game, hands: Hands):
     loop slot in 0 until length(g.player.items):
         id = Id{slot: slot, turn: g.player.turns[slot]}
         if exists(g.who, id): put(edit g.hands, g.who, id, if g.player.items[slot] is 1 then hands else no_hands())
 
+# Do all pairs live, here and there?
+define orion_all_there(pairs: list of engine.Pair, who: list of u32, things: list of u32) -> truth:
+    loop p in pairs: if who[p.who.slot] is not p.who.turn or things[p.thing.slot] is not p.thing.turn: return false
+    true
+
+# Those that the game has put somewhere else, and their pairs know it from now on.
+define orion_moved(edit pairs: list of engine.Pair, at: list of Vec3, turned: list of f32) -> list of engine.Pair:
+    edit out: list of engine.Pair = []
+    loop i in 0 until length(pairs):
+        slot = pairs[i].who.slot as number
+        if at[slot] is pairs[i].at and turned[slot] is pairs[i].turned: continue
+        now = engine.Pair{..pairs[i], at: at[slot], turned: turned[slot]}
+        pairs[i] = now
+        out = append(out, now)
+    out
+
+# Where those are that have a look and no thing in the scene yet.
+define orion_unshown(pairs: list of engine.Pair, looks: list of u32, who: list of u32) -> list of number:
+    edit shown: list of u32 = loop _turn in looks: collect 0
+    loop p in pairs: if p.who.slot < length(shown): shown[p.who.slot] = p.who.turn
+    loop slot, turn in looks where turn is who[slot] and turn is not shown[slot]: collect slot
+
 # After a step the things of the scene are where the game has them, and those that are new in the game are made there.
 define orion_follow(edit s: OrionScene):
-    edit stay: list of engine.Pair = []
-    edit shown: list of u32 = []
-    loop p in s.pairs:
-        edit pair = p
-        there = exists(s.things.who, p.thing)
-        if not exists(s.game.who, p.who):
-            if there: remove_thing(edit s.things, p.thing)
-            continue
-        if not there:
-            _ = remove(edit s.game.who, p.who)
-            continue
-        at = s.game.at.items[p.who.slot]
-        turned = s.game.turned.items[p.who.slot]
-        if at is not p.at or turned is not p.turned:
-            stand_at(edit s.things, p.thing, at, turned)
-            pair.at = at
-            pair.turned = turned
-        stay = append(stay, pair)
+    edit stay = s.pairs
+    if not orion_all_there(stay, s.game.who.turns, s.things.who.turns):
+        stay = []
+        loop p in s.pairs:
+            there = exists(s.things.who, p.thing)
+            lives = exists(s.game.who, p.who)
+            if there and lives: stay = append(stay, p)
+            else if there: remove_thing(edit s.things, p.thing)
+            else if lives: _ = remove(edit s.game.who, p.who)
+    moved = orion_moved(edit stay, s.game.at.items, s.game.turned.items)
+    if length(moved) > 0: stand_many(edit s.things, moved)
     # What stands under a thing has gone along with it.
-    loop i, p in stay:
-        change = change_no(s.things, p.thing)
-        if change is not p.change and stands_under(s.things, p.thing):
+    if length(s.things.who.links) > 0:
+        loop i, p in stay:
+            if not stands_under(s.things, p.thing): continue
+            change = change_no(s.things, p.thing)
+            if change is p.change: continue
             at = place_in(s.things, p.thing).at
             s.game.at.items[p.who.slot] = at
             stay[i].at = at
-        if change is not p.change: stay[i].change = change
-        loop while length(shown) <= p.who.slot: shown = append(shown, 0)
-        shown[p.who.slot] = p.who.turn
-    loop slot in 0 until length(s.game.look.items):
+            stay[i].change = change
+    loop slot in orion_unshown(stay, s.game.look.turns, s.game.who.turns):
         id = Id{slot: slot, turn: s.game.look.turns[slot]}
-        if not exists(s.game.who, id) or slot < length(shown) and shown[slot] is id.turn: continue
         it = entity_now(s.game, id)
         choose make_like(edit s.things, s.game.look.items[slot], it.at):
             some(thing) then:
