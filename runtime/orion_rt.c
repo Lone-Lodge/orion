@@ -2501,6 +2501,7 @@ long long gpu_kept(void);
 __attribute__((weak)) long long gpu_kept(void) { return 0; }
 #endif
 __attribute__((weak)) const char *live_follow(void) { return orion_text_from_c(""); }
+__attribute__((weak)) const char *live_folder(void) { return orion_text_from_c(""); }
 __attribute__((weak)) long long live_open(long long port) { (void)port; return -1; }
 __attribute__((weak)) long long live_shut(void) { return 0; }
 __attribute__((weak)) long long live_hand(const char *path, const char *bytes) { (void)path; (void)bytes; return 0; }
@@ -3002,7 +3003,18 @@ static long long proc_spawn_held(const char *cmd, const char *outfile, int want_
         si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
         si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     }
+    /* A child is handed all that can be inherited, also our own ways in and out when it has others.
+     * It would then keep them open after us, and who reads what we say waits for the child to end. */
+    HANDLE ours[3] = { GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE) };
+    DWORD was[3] = { 0, 0, 0 };
+    for (int i = 0; i < 3 && (si.dwFlags & STARTF_USESTDHANDLES); i++) {
+        if (ours[i] == si.hStdInput || ours[i] == si.hStdOutput || ours[i] == si.hStdError) continue;
+        if (!GetHandleInformation(ours[i], &was[i])) was[i] = 0;
+        if (was[i] & HANDLE_FLAG_INHERIT) SetHandleInformation(ours[i], HANDLE_FLAG_INHERIT, 0);
+    }
     BOOL ok = CreateProcessA(NULL, buf, NULL, NULL, TRUE, how, NULL, NULL, &si, &pi);
+    for (int i = 0; i < 3; i++)
+        if (was[i] & HANDLE_FLAG_INHERIT) SetHandleInformation(ours[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     if (in_r) CloseHandle(in_r);
     if (!ok) { if (in_w) CloseHandle(in_w); return -1; }

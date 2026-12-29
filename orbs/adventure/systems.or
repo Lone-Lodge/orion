@@ -3,7 +3,8 @@
 # The compiler puts this in a program that uses `adventure` and has no `main`.
 use camera (Behind, on_foot)
 use math
-use physics (Body, Piece, box, fixed)
+use log
+use physics (Body, BodyLayers, Piece, all_but, box, figures_layer, fixed, layers_of, new_body_layers)
 use render (Copies)
 use steer (Steer)
 use widgets (Held, Setting)
@@ -13,9 +14,13 @@ actions = figure_actions()
 
 component walks: truth
 component solid: truth
+# The layers of who walks, by names of your own: "blue". Without it, it is in "figures".
+component layer: text
+# What goes through a thing that is `solid`: "camera" for a fence or a leaf, "figures", or a name that a `layer` has.
+component lets_through: text
 
 # The figure and all that is solid about it. `stood` is what it was made of, and `at` where the figure was after its last step.
-singleton Walk: adventure: maybe Adventure = none, before: maybe Adventure = none, stood: list of Body = [], walls: list of Piece = [], at: maybe Vec3 = none
+singleton Walk: adventure: maybe Adventure = none, before: maybe Adventure = none, stood: list of Body = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
 
 # How the one who plays wants to see it: how much is seen at once, in degrees from top to bottom, and whether the view turns along behind the figure.
 singleton WalkView: degrees: f32 = 54, follows: truth = true
@@ -29,9 +34,22 @@ system walk_settings(it: WalkView) -> list of Setting:
         Setting{name: "walkview.follows", says: "Turns along by itself", hint: "The view swings in behind the one who walks when nobody turns it.", group: "Camera/On foot", also: "Accessibility", held: a_switch(it.follows)}
     ]
 
-system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), walkers: all(at, walks)) every 0.25 seconds:
-    stood = loop it in rows_in(solids) where it.solid: collect Body{..fixed(box(it.extent), it.at), turned: quat_about(vec3(0, 1, 0), it.turned * 6.2831855)}
-    if stood is not walk.stood or firm.pieces is not walk.walls or walk.adventure is none:
+system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), walkers: all(at, walks), layered: all(layer), open: all(lets_through)) every 0.25 seconds:
+    edit layers = walk.layers
+    edit own = figures_layer
+    loop walker in rows_in(walkers):
+        own = figures_layer
+        loop it in rows_in(layered) where it.id is walker.id: own = layers_of(edit layers, it.layer)
+    known = length(layers.names)
+    stood = loop it in rows_in(solids) where it.solid:
+        edit lets: u32 = 0
+        loop other in rows_in(open) where other.id is it.id: lets = layers_of(edit layers, other.lets_through)
+        collect Body{..fixed(box(it.extent), it.at), turned: quat_about(vec3(0, 1, 0), it.turned * 6.2831855), meets: all_but(lets)}
+    # A name that is spelled wrong would let nobody through, and say nothing.
+    if length(layers.names) > max(known, length(walk.layers.names)):
+        loop name in part(layers.names, known, length(layers.names)): log_warn("lets_through = \"{name}\", but nobody has layer = \"{name}\"")
+    walk.layers = layers
+    if stood is not walk.stood or own is not walk.own or firm.pieces is not walk.walls or walk.adventure is none:
         loop walker in rows_in(walkers):
             edit a = new_adventure(stood, walker.at, looks: vec3(0, 0, -1))
             if length(firm.pieces) > 0: _ = add_walls(edit a, firm.pieces)
@@ -40,8 +58,11 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
                     a.camera = before.camera
                     a.begins = before.begins
                 none then _ = 0
+            a.crowd.figures.items[a.id.slot].group = own
             walk.adventure = some(a)
+            walk.land = none
             walk.stood = stood
+            walk.own = own
             walk.walls = firm.pieces
             walk.at = some(walker.at)
 
@@ -52,6 +73,8 @@ system walk_about(edit at, _walks, hands, edit walk: Walk, edit view: View, want
             walk.before = some(before)
             # Something else in the game has moved it.
             if walk.at is not some(at): begin_again(edit a, at)
+            land = ground_told(edit a, walk.land)
+            walk.land = land
             a.how = Behind{..on_foot(), fov: wants.degrees * 0.01745329, follows: if wants.follows then on_foot().follows else 0}
             go_by(edit a, Steer{go: hands.go, look: hands.look, fast: hands.fast, down: hands.down}, now.seconds)
             choose who_goes(a):

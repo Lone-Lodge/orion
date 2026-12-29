@@ -9,12 +9,20 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page of settings for every game** - the menu of `engine` has them in categories with headings, a place to search, what each is good for,
   a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
   found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. `settings_view` in `widgets` takes the place of `settings_form`.
-- **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
-  Rain, wind and thunder are played in the group `weather` (`thunder`).
+- **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
+  tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
+- **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
+  has its own there with `offers` and `takes`, which take the place of `wakes`.
+- **Only the picture** - Tab puts all of the editor's tools away and brings them back.
+- **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
+  shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors at half the
+  size (`Copies.mirrors`), and water at the height of the sea carries no ice.
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).
 - **Mountains without stripes** - split rock in `vista` shows its small sides close by and only great ones far away, and each leans by a chance of its own.
+- **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
+  Rain, wind and thunder are played in the group `weather` (`thunder`).
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
@@ -772,8 +780,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
+- **`see` tells what a thing has now** - `orbit ask see hero`, and `see` in `orbit mcp`, give the place where the game has put it and its
+  components as they are, in a game without `main`. Before they only told what the scene says.
+- **A land of your own is firm** - `walk_on(high_at)` in `adventure`, where `high_at` says how high the land is in a place, and one walks on it
+  however large it is. Who has got under it is put on it again.
+- **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
+  game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
+  `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
 
 ### Changed
+- **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
+  carried up to 200 MB of moments to go back to over to the new version. Now it reads them once, and carries 16 MB, spread over the same time.
+  A changed `.ui` file is seen by itself, and on Windows the new window stands between the same others as the old one did.
 - **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
   instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
   where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.
@@ -865,6 +883,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
+  something thin that this picture missed, and kept it for some pictures.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm

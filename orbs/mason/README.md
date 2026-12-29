@@ -33,12 +33,12 @@ The same words give the same stones on every machine.
 Each pen has a picture of what it builds, made with the rules themselves, so a new pen has one at once
 ([`miniature`](../miniature)). For one that the rules build nothing of, as a hill, `shows` in `Masonry` says what it is of.
 
-**In the editor**: press Space in the picture and the pens come where the mouse is, or take one in Build, and draw. What is near answers while the hand pulls: a road through a wall
+**In the editor**: press Space in the picture and the pens come where the mouse is, in the editor's ring, or take one in Build, and draw. What is near answers while the hand pulls: a road through a wall
 is a gate, and a house on a house stands on it. What was drawn last is chosen, with small white arrows where it can be pulled, and
 with `Pull` anything is taken by any place on it. A window or a lamp is seen in its place before the press, and a house as the beams
 that `frames` in `Masonry` gives; R turns it. What the hand does is heard, and each piece
-that is laid, as `sounds` in `Masonry` says, and `beside` puts a ring by what belongs to a place, as the goods by a door; `engine` calls `hear_masonry`. `Another` is the
-same line with other chance in it. One pull is one change to undo.
+that is laid, as `sounds` in `Masonry` says, and `beside` puts a ring by what belongs to a place, as the goods by a door; `engine` calls `hear_masonry`. The ring round it has `Another`, the
+same line with other chance in it, and `Style`, with the colours that `samples` in `Masonry` tells of. One pull is one change to undo.
 
 | | |
 |---|---|
