@@ -5,7 +5,7 @@
 //
 // `shell.went(name)` hears what was opened, for the address.
 // `shell` is the workbench it stands in, and all of it is optional: without one it is a page of its own.
-import { atStart, numbersIn, numbersOf, rowOf, seenAt, shapeOf, standsFor, withNumber, WORD } from './numbers.js';
+import { atStart, isDone, numbersIn, numbersOf, rowOf, seenAt, shapeOf, standsFor, withNumber, WORD } from './numbers.js';
 import { PARTS } from './parts.js';
 import { hasPicture, join, unpacked } from './run.js';
 import { SIGNS } from './signs.js';
@@ -326,6 +326,10 @@ export async function mount(box, shell = {}) {
 
   // --- A program that can be changed, and what it does ---
 
+  const done = new Set();
+  try { for (const name of JSON.parse(localStorage.getItem('orion learn done')) || []) done.add(name); } catch { /* a page that may keep nothing */ }
+  const keepDone = () => { try { localStorage.setItem('orion learn done', JSON.stringify([...done])); } catch { /* the same */ } };
+
   function program(it) {
     const first = it.path.split('/').pop(), files = { [first]: it.source, ...it.beside }, was = { ...files }, shows = it.shows;
     let shown = shows?.opens || first, made = null, asked = 0, clock = 0, ran = null, layer = '', lit = null, busy = 0;
@@ -388,7 +392,7 @@ export async function mount(box, shell = {}) {
       if (!it.has_picture) { clock = setTimeout(go, 60); return; }
       const turns = ran && turnsFrom(ran.source, ran.isMade), sameWords = ran && Object.keys(it.beside).every((name) => files[name] === ran.files[name]);
       if (turns) for (const [name, to] of turns.all) turn(ran.exports, '', name, to);
-      if (turns && sameWords && !turns.again) { ran.source = files[first]; showDials(); return; }
+      if (turns && sameWords && !turns.again) { ran.source = files[first]; showDials(); look(); return; }
       // A text it embeds, or a number it begins with: it begins again, and is not compiled.
       const isQuick = it.live && turnsFrom(was[first], true) && wordsFit();
       clock = setTimeout(go, isQuick ? 220 : 700);
@@ -499,6 +503,7 @@ export async function mount(box, shell = {}) {
         else out.textContent = answer.out + (answer.code ? `\n(ended with ${answer.code})` : '');
         if (mine !== asked) return;
         wrong('');
+        look();
         said.textContent = isNew ? '' : `Compiled in ${answer.ms < 1000 ? `${Math.round(answer.ms)} ms` : `${(answer.ms / 1000).toFixed(1)} s`}`;
       } catch (why) {
         if (mine === asked) { wrong(String(why.message || why)); said.textContent = ''; room.classList.toggle('is-still', why.message === NO_CARD); }
@@ -520,6 +525,29 @@ export async function mount(box, shell = {}) {
       const reveal = () => { if (left--) requestAnimationFrame(reveal); else { canvas.classList.add('is-seen'); before.forEach((one) => one.remove()); } };
       reveal();
     }
+    // Something to try, each with a star that is lit once it is done, and stays so.
+    const tries = (shows?.tries || []).map((one, i) => {
+      const name = `${it.id} ${i + 1}`, row = el('button', { onclick: () => {
+        shown = one.file || first;
+        isWhole ||= !one.dial && shown === first;
+        write();
+        showTabs();
+        under.children[rowOf(files[shown], one.dial ? `dial("${one.dial}"` : one.row)]?.classList.add('is-lit');
+      } }, el('i'), el('span', { textContent: one.does }), el('small', { textContent: one.how }));
+      const mark = () => { row.classList.add('is-done'); row.lastChild.textContent = 'Done'; };
+      if (done.has(name)) mark();
+      return { one, name, row, mark };
+    });
+    // Only what runs counts, so this is asked when the picture has it.
+    function look() {
+      for (const { one, name, row, mark } of tries) {
+        if (done.has(name) || !isDone(one, files, first)) continue;
+        done.add(name);
+        keepDone();
+        mark();
+        row.classList.add('is-new');
+      }
+    }
     const rows = new Map();
     function showDials() {
       if (shows?.points || !it.has_picture) return;
@@ -532,7 +560,8 @@ export async function mount(box, shell = {}) {
     write();
     showTabs();
     const whole = el('section', { className: 'learn-program' }, it.live ? room : null,
-      el('header', {}, tabs, said, again, shell.openIn ? el('button', { className: 'learn-plain', 'aria-label': 'Open file', title: 'Open file', onclick: () => toCode(it.path, 1) }, sign('code')) : null, copier(() => files[shown])), code, more, wrongs, it.live ? dials : out);
+      el('header', {}, tabs, said, again, shell.openIn ? el('button', { className: 'learn-plain', 'aria-label': 'Open file', title: 'Open file', onclick: () => toCode(it.path, 1) }, sign('code')) : null, copier(() => files[shown])), code, more, wrongs, it.live ? dials : out,
+      tries.length ? el('div', { className: 'learn-tries', role: 'status' }, ...tries.map(({ row }) => row)) : null);
     room.append(stars);
     it.has_picture = Boolean(it.live);
     showDials();
