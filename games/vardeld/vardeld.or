@@ -1,0 +1,140 @@
+# Vårdeld - one night on a heath where the beacons have gone out. The fire you carry is your life, your light and your strength,
+# and what you leave of it in a beacon comes back as a power.
+#
+#   orbit run            in a window
+#   orbit run --page     in a web page
+#   orbit test           a whole night played by itself, and the rules one by one
+#
+# The world is in scenes/start.scene, what is on the screen in `ui`, and each part of the game in a file of its own.
+
+use engine (Turn, first_stood, goes_on, run_systems)
+use flat
+use math
+use play (Steer)
+use steer (action)
+use world
+
+use night    # the hours, who has won, and how light it is
+use fire     # coals: what one carries, loses and picks up
+use keeper   # the watchman: steps, strikes, leaps
+use foes     # what comes out of the dark
+use last     # and who comes last: the Mare
+use beacons  # the five beacons, and what they give
+use gifts    # the powers, one by one
+use sparks   # what flies about
+use heath    # stones, trees, grass and where one can go
+use seen     # how all of it is drawn
+use heard    # and how it sounds
+
+actions = [
+    action("strike", ["mouse_left", "j", "west"], "Strike"),
+    action("dash", ["space", "south"], "Leap"),
+    action("flare", ["mouse_right", "k", "east"], "Flare"),
+    action("feed", ["e", "north"], "Feed the beacon")]
+
+# What the 2D game asks for when it draws; how it is done is in seen.or.
+define orion_art() -> OrionArt: night_art()
+
+define orion_layers(edit art: OrionArt, g: Game, s: Screen, _things: list of Sprite) -> list of Layer: night_layers(edit art, g, s)
+
+# Under New in the menu: straight to the Mare, for who wants to try her again.
+define ways_to_begin() -> list of WayToBegin:
+    [WayToBegin{name: "A whole night", sends: [send(Began{})]}, WayToBegin{name: "The last of the night", sends: [send(Began{}), send(Later{clock: 255, powers: 9})]}]
+
+# What is looked at with `orbit run -- still 1600 900 build/seen_`.
+define stops() -> list of Stop:
+    [
+        Stop{name: "title", sends: [], seconds: 2, moves: []},
+        Stop{name: "first", sends: [send(Began{})], seconds: 9, moves: []},
+        Stop{name: "later", sends: [send(Began{}), send(Later{clock: 190, powers: 7})], seconds: 7, moves: []},
+        Stop{name: "mare", sends: [send(Began{}), send(Later{clock: 269, powers: 10})], seconds: 9.6, moves: []},
+        Stop{name: "beacon", sends: [send(Began{}), send(Lights{which: 1, at: vec2(17, 10)})], seconds: 0.4, moves: []},
+        Stop{name: "dawn", sends: [send(Began{}), send(Later{clock: 100, powers: 10}), send(Won{})], seconds: 30, moves: []}]
+
+# --- A night played by itself ---
+
+# One who plays without much thought: strikes who is near, leaps from a blow now and then (`wit`, from 0 to 1), picks up coals and
+# gives them to the nearest beacon.
+type Player: g: OrionGame, dice: Dice, wit: f32, told: list of text
+
+define played(seed: number, wit: f32, seconds: number) -> Player:
+    e = orion_engine()
+    screen = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit p = Player{g: orion_sent(first_stood(e), [send(Began{})]), dice: Dice{thrown: seed * 1000}, wit: wit, told: []}
+    p.g.now.game.dice.thrown = seed * 77777
+    edit down_before: list of text = []
+    loop i in 0 until seconds * 60:
+        if p.g.now.game.night.hour is chooses: p.g = orion_sent(p.g, [send(Chose{pick: to_whole(roll(edit p.dice) * length(p.g.now.game.choice.offers))})])
+        steer = asked_of(edit p)
+        p.g = run_systems(e.systems, p.g, Turn{hands: steer, began: keep(steer.down, (it: text) -> truth: not has(down_before, it)), did: [], step: 1 / 60, screen: screen})
+        down_before = steer.down
+        g = p.g.now.game
+        if i % 1800 is 1799: p.told = append(p.told, "{minutes_of(g.night.clock)} coals {to_whole(g.fire.coals)} fell {g.night.fallen} foes {length(foes_of(g))} powers {length(g.gifts.mine)}{if g.mare.here then " mare {to_whole(g.mare.life)}" else ""}")
+        if g.night.hour is lost or g.night.hour is dawns: break
+    p
+
+type Seen: at: Vec2, foe: Foe
+define foes_of(g: Game) -> list of Seen:
+    loop id in ids(g.who) where has_part(g.foe, g.who, id): collect Seen{at: g.at.items[id.slot], foe: g.foe.items[id.slot]}
+
+define asked_of(edit p: Player) -> Steer:
+    g = p.g.now.game
+    at = g.keeper.at
+    clock = g.now.clock
+    edit down: list of text = []
+    edit least: f32 = 99
+    edit near_one = vec2(0, 0)
+    edit close = 0
+    edit fears = vec2(0, 0)
+    edit in_danger = false
+    loop it in foes_of(g):
+        way = sub2(it.at, at)
+        far = magnitude2(way) - girth_of(it.foe.brood)
+        if far < least:
+            least = far
+            near_one = it.at
+        if far < 3: close += 1
+        fears = sub2(fears, scale2(norm2(way), 1 / max(0.3, far * far)))
+        if it.foe.act is Act.winds and far < way_of(it.foe.brood).reach + 0.6 and clock - it.foe.since > 0.18: in_danger = true
+    loop id in ids(g.who) where has_part(g.bolt, g.who, id):
+        b = g.bolt.items[id.slot]
+        way = sub2(at, g.at.items[id.slot])
+        if not b.mine and magnitude2(way) < 2 and dot2(way, b.go) > 0: in_danger = true
+    if in_danger and roll(edit p.dice) < p.wit * 0.12: down = append(down, "dash")
+    if least < 2.1: down = append(down, "strike")
+    if close > 7 and g.fire.coals > 18 and roll(edit p.dice) < 0.02: down = append(down, "flare")
+    # Where to: a beacon one can pay, else a coal, else whoever is near.
+    edit goal = near_one
+    edit coal_far: f32 = 7
+    loop id in ids(g.who) where has_part(g.coal, g.who, id):
+        far = distance2(g.at.items[id.slot], at)
+        if far < coal_far:
+            coal_far = far
+            goal = g.at.items[id.slot]
+    if g.fire.coals > price_of(length(g.gifts.mine)) * 0.8 + 6 and close < 7:
+        edit way_there: f32 = 99
+        loop id in ids(g.who) where has_part(g.beacon, g.who, id):
+            far = distance2(g.at.items[id.slot], at)
+            if g.beacon.items[id.slot].level < 3 and far < way_there:
+                way_there = far
+                goal = g.at.items[id.slot]
+        if way_there < 2.5 and close < 4: down = append(down, "feed")
+    away = if close > 3 then scale2(fears, 0.35) else vec2(0, 0)
+    Steer{go: norm2(add2(norm2(add2(sub2(goal, at), vec2(0.001, 0))), away)), look: if least < 3 then norm2(sub2(near_one, at)) else vec2(0, 0), fast: false, down: down}
+
+define test_who_plays_gets_powers():
+    g = played(1, 0.6, 40).g.now.game
+    require g.night.hour is goes and g.night.fallen > 60 and length(g.gifts.mine) > 0 and length(g.sparks.all) <= most_sparks
+
+define test_who_does_nothing_goes_out():
+    e = orion_engine()
+    g = goes_on(e, orion_sent(first_stood(e), [send(Began{})]), 60).now.game
+    require g.night.hour is lost and g.fire.coals is 0
+
+define test_the_mare_comes_and_can_fall():
+    e = orion_engine()
+    edit g = goes_on(e, orion_sent(first_stood(e), [send(Began{}), send(Later{clock: 269.5, powers: 3})]), 2)
+    require g.now.game.mare.here and g.now.game.mare.life > 5000
+    her = keep(ids(g.now.game.who), (id: Id) -> truth: has_part(g.now.game.foe, g.now.game.who, id) and g.now.game.foe.items[id.slot].brood is Brood.mare)
+    g = goes_on(e, orion_sent(g, [send(Hurt{to: her[0], much: 9999})]), 3)
+    require g.now.game.night.hour is dawns and length(foes_of(g.now.game)) is 0
