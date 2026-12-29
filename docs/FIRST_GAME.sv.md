@@ -22,6 +22,8 @@ men `use` ska stå överst.
 
 ## 1. En värld av linjer
 
+![En mur, en stig och ett hus](first_game/1.jpg)
+
 Det här är världen, `scenes/start.scene`:
 
 ```start.scene
@@ -83,6 +85,8 @@ genom muren, och husets dörr hamnar mot stigen: det sköter reglerna.
 
 ## 2. En figur man styr
 
+![Figuren står på stigen utanför porten](first_game/2.jpg)
+
 ```orion
 use adventure  # den som går, och vad som är fast under den
 ```
@@ -110,6 +114,8 @@ Gå med W A S D eller pilarna, spring med skift, hoppa med mellanslag och se dig
 dra med musen. En handkontroll fungerar också. Hoppa mot muren och fortsätt framåt, så klättrar figuren.
 
 ## 3. En egen modell, och en egen regel
+
+![Lyktan vid porten är tänd](first_game/3.jpg)
 
 Rita en lykta i [Blender](https://www.blender.org), ungefär en halv meter hög, och spara den
 i en mapp som heter `models` bredvid spelet: *File, Export, glTF 2.0*, formatet *glTF Binary (.glb)*, namnet
