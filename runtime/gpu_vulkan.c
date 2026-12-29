@@ -617,6 +617,11 @@ static void pass_end(void) {
  * lost. A sixteenth of it takes 7 ms. So work goes in slices of `SLICE` groups of 64 turns, and
  * small work together until it is `HEAVY` turns. All that was lent is there until the last is done, and the
  * fence of the last is for all of them. */
+#ifdef _WIN32
+static void sent_as(VkSubmitInfo *info); /* gpu_upscale.h: which picture it is for */
+#else
+#define sent_as(info) ((void)0)
+#endif
 #define SLICE 4096
 #define HEAVY (4 << 20)
 static i64 heavy;
@@ -624,6 +629,7 @@ static void send_part(void) {
     moment *m = &moments[moment_now];
     must(pvkEndCommandBuffer(m->commands), "take commands");
     VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, 1, &m->commands, 0, NULL};
+    sent_as(&info);
     must(pvkQueueSubmit(queue, 1, &info, VK_NULL_HANDLE), "do its work");
     heavy = 0;
     m->part++;
@@ -638,6 +644,7 @@ static void send(VkSemaphore first, VkSemaphore then, int wait) {
     must(pvkEndCommandBuffer(commands()), "take commands");
     VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo info = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, first ? 1 : 0, &first, &stage, 1, &m->commands, then ? 1 : 0, &then};
+    sent_as(&info);
     must(pvkQueueSubmit(queue, 1, &info, m->fence), "do its work");
     m->waiting = 1;
     recording = 0;
@@ -845,6 +852,7 @@ static void image_make(VkImage *image, VkImageView *view, VkDeviceMemory *memory
     must(pvkCreateImageView(device, &seen, NULL, view), "keep a picture");
 }
 
+static int counted_on; /* the next picture is written by work too, and not only drawn on */
 static void picture_make(thing *t, uint32_t w, uint32_t h, int bright) {
     pass_end();
     t->bright = bright;
@@ -857,7 +865,7 @@ static void picture_make(thing *t, uint32_t w, uint32_t h, int bright) {
         return;
     }
     image_make(&t->image, &t->view, &t->memory, w, h, 0, 1, VK_SAMPLE_COUNT_1_BIT, colour_formats[bright],
-               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
+               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | (counted_on ? VK_IMAGE_USAGE_STORAGE_BIT : 0), VK_IMAGE_ASPECT_COLOR_BIT);
     /* One layout for all uses: which one it is in is then never a question. */
     image_to(t->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 }
@@ -914,6 +922,13 @@ static i64 picture_new(i64 w, i64 h, int bright) {
 }
 
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, 1); }
+/* The same for `gpu_upscale` to write on. */
+i64 gpu_upscaled_picture(i64 w, i64 h) {
+    counted_on = 1;
+    i64 id = picture_new(w, h, 1);
+    counted_on = 0;
+    return id;
+}
 i64 gpu_depth_picture(i64 w, i64 h) { return picture_new(w, h, DEEP_ALONE); }
 
 /* What is drawn on it from here on has several samples for each pixel. */
@@ -1497,6 +1512,8 @@ i64 gpu_kept(void) { return rows_used; }
 i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 
 /* ---- The window ---- */
+#include "gpu_upscale.h"
+
 #ifdef __ANDROID__
 /* A telephone that lies down is "not at its best" for as long as it does. */
 #define TURNED_BY_SYSTEM 1
@@ -1533,6 +1550,7 @@ static int swapchain_make(void) {
     uint32_t w = can.currentExtent.width == UINT32_MAX ? (uint32_t)wnd_width() : can.currentExtent.width;
     uint32_t h = can.currentExtent.height == UINT32_MAX ? (uint32_t)wnd_height() : can.currentExtent.height;
     if (!w || !h) return 0;
+    between_end();
     pvkDeviceWaitIdle(device);
     VkSurfaceFormatKHR formats[64];
     uint32_t n = 64;
@@ -1543,6 +1561,9 @@ static int swapchain_make(void) {
             format = formats[i];
             break;
         }
+    /* Work writes on what is in between, and not every card lets it do so with blue first. */
+    for (uint32_t i = 0; between_changes() && i < n; i++)
+        if (formats[i].format == VK_FORMAT_R8G8B8A8_UNORM) format = formats[i];
     VkSwapchainKHR old = swapchain;
     VkSwapchainCreateInfoKHR info = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     info.surface = surface;
@@ -1563,7 +1584,12 @@ static int swapchain_make(void) {
     info.presentMode = VK_PRESENT_MODE_FIFO_KHR; /* in step with the screen; every card has it */
     info.clipped = VK_TRUE;
     info.oldSwapchain = old;
-    must(pvkCreateSwapchainKHR(device, &info, NULL, &swapchain), "show pictures in the window");
+    if (between_changes()) {
+        if (old) pvkDestroySwapchainKHR(device, old, NULL);
+        info.oldSwapchain = old = swapchain = VK_NULL_HANDLE;
+        between_begin(&info);
+    }
+    if (!between_on) must(pvkCreateSwapchainKHR(device, &info, NULL, &swapchain), "show pictures in the window");
     if (old) pvkDestroySwapchainKHR(device, old, NULL);
     swap_count = 16;
     must(pvkGetSwapchainImagesKHR(device, swapchain, &swap_count, swap_images), "show pictures in the window");
@@ -1586,6 +1612,8 @@ i64 gpu_begin(i64 w, i64 h) {
         picture_make(t, (uint32_t)w, (uint32_t)h, 0);
     }
     target = screen_picture;
+    marked(MARK_THOUGHT);
+    marked(MARK_DRAWS);
     gone_forget();
     part[2] = 0, part[0] = part[1] = 0;
     clear_colour[0] = clear_colour[1] = clear_colour[2] = 0, clear_colour[3] = 1;
@@ -1600,8 +1628,10 @@ static int is_let_be;
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     TIMED(handing, show_picture());
+    marked(MARK_SHOWN);
     is_let_be = 0;
     turn_done();
+    picture_starts();
     return 0;
 }
 
@@ -1622,7 +1652,7 @@ static void show_picture(void) {
     }
 #endif
     /* The picture may have another size than the window has by now: it is stretched. */
-    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height()) && !swapchain_make()) {
+    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || between_changes()) && !swapchain_make()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         return;
     }
@@ -1644,7 +1674,11 @@ static void show_picture(void) {
     pvkCmdBlitImage(commands(), t->image, VK_IMAGE_LAYOUT_GENERAL, swap_images[which], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &part, VK_FILTER_LINEAR);
     image_to(swap_images[which], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     send(m->ready, swap_done[which], 0);
+    between_told();
+    marked(MARK_DRAWN);
+    marked(MARK_SHOWS);
     VkPresentInfoKHR show = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_done[which], 1, &swapchain, &which, NULL};
+    shown_as(&show);
     r = WAIT(pvkQueuePresentKHR(queue, &show));
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
     else must(r, "show pictures in the window");
@@ -1733,8 +1767,9 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     if (device) return 1;
     PFN_vkGetInstanceProcAddr find = driver();
     if (!find) return fail("this computer has no Vulkan; install the graphics card's own driver");
+    find = upscale_driver(find);
     pvkCreateInstance = (PFN_vkCreateInstance)find(NULL, "vkCreateInstance");
-    VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "orion", 1, "orion", 1, VK_API_VERSION_1_1};
+    VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "orion", 1, "orion", 1, helped ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1};
 #ifdef _WIN32
     const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
 #elif defined(__ANDROID__)
@@ -1782,6 +1817,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     features.samplerAnisotropy = able.samplerAnisotropy;
     const char *swap[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo want = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &line, 0, NULL, with_window ? 1 : 0, swap, &features};
+    upscale_device(find, &want, &features);
     if (pvkCreateDevice(physical, &want, NULL, &device) != VK_SUCCESS) return fail("%s would not start", card.deviceName);
 #define VK_FIND_ON(name) \
     if (!(p##name = (PFN_##name)pvkGetDeviceProcAddr(device, #name))) return fail("the graphics driver is too old: it lacks %s", #name);
@@ -1815,6 +1851,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
         pass_for[i / 12][i / 4 % 3][i % 4] = pass_make(i / 12, i / 4 % 3, i % 4, 0);
         if (i % 4 != FLAT) smooth_pass_for[i / 12][i / 4 % 3][i % 4] = pass_make(i / 12, i / 4 % 3, i % 4, 1);
     }
+    upscale_opened();
     screen_picture = thing_new(THING_PICTURE);
     picture_make(thing_at(screen_picture), (uint32_t)(w > 0 ? w : 1), (uint32_t)(h > 0 ? h : 1), 0);
     gpu_begin(w, h);
@@ -1824,6 +1861,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
 i64 gpu_close(void) {
     if (!device) return 0;
     makers_end();
+    upscale_close();
     pvkDeviceWaitIdle(device);
     for (i64 i = 1; i < thing_count; i++) {
         thing_end(&things[i]);
@@ -1860,6 +1898,7 @@ i64 gpu_close(void) {
         pvkDestroyRenderPass(device, pass_for[i / 12][i / 4 % 3][i % 4], NULL);
         if (i % 4 != FLAT) pvkDestroyRenderPass(device, smooth_pass_for[i / 12][i / 4 % 3][i % 4], NULL);
     }
+    upscale_closed();
     pvkDestroyDevice(device, NULL);
     if (surface) pvkDestroySurfaceKHR(instance, surface, NULL);
     pvkDestroyInstance(instance, NULL);

@@ -6,9 +6,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
+  as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
+  made ready once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
+- **What comes is seen before the press** - in Bramblewick every tool shows what it makes: a tower, a hall, a wall or a stair as beams, moss and flowers
+  as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
+- **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
+  second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
 - **Every room in Showcase is a place** - rooms 2 to 9 were one corridor in eight colours. They are now gates of neon over a floor that mirrors, a hall
   of brick and steel under a cradle of Newton's, a cave with lava, a pool with falls, a museum, a greenhouse, a concert hall whose end wall
   dances to what is heard, and an arcade with invaders.
@@ -27,6 +34,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
   darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
   handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
+- **DLSS, FSR, pictures in between and Reflex** - on Windows NVIDIA's DLSS (and DLAA) or AMD's FSR 3.1 makes the sharp picture out of few pixels, FSR shows pictures between those
+  that are drawn on every card, and NVIDIA's Reflex shortens the way from the hand to the screen. A game says it under `picture` in `game.config` (`upscaler`, `detail`, `between`,
+  `reflex`). Their libraries lie beside the game (`ORION_UPSCALERS`, see `gpu`), and their marks are shown by themselves. Without them all is as before.
 - **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
@@ -920,6 +930,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
+  taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
   one in its middle took that one's colour whole: a dot on every roof edge, elsewhere in each picture. `gather_over` in `render` now asks more of
   what lies around, and believes one drawn pixel less the fewer there are.

@@ -332,6 +332,14 @@ i64 gpu_picture(i64 w, i64 h, const void *pixels) { return picture_new(w, h, pix
 i64 gpu_light_picture(i64 w, i64 h) { return picture_new(w, h, NULL, LIGHT); }
 /* It is its own depth, and has no colours. */
 i64 gpu_depth_picture(i64 w, i64 h) { return picture_new(w, h, NULL, DEPTH); }
+/* What makes a picture sharp out of few pixels, or shows pictures in between, is for Windows alone. */
+i64 gpu_upscaled_picture(i64 w, i64 h) { return gpu_light_picture(w, h); }
+i64 gpu_upscalers(void) { return 0; }
+i64 gpu_upscale(i64 maker, i64 colour, i64 motion, i64 depth, i64 clear, i64 to, const void *list) { return 0; }
+i64 gpu_moves(i64 motion, i64 depth, const void *list) { return 0; }
+i64 gpu_scene_done(void) { return 0; }
+i64 gpu_between(i64 on) { return 0; }
+i64 gpu_prompt(i64 how) { return 0; }
 i64 gpu_smooth(i64 id) {
     thing_at(id).smooth = YES;
     return 0;

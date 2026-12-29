@@ -16,6 +16,10 @@ screen:
 picture:
     level = "middle"               # simple, middle, full or by_device
     glow = false                   # one thing otherwise than the level has it
+    upscaler = "auto"              # who makes it sharp: auto, own, dlss or fsr
+    detail = "quality"             # of how many pixels: auto, native, quality, balanced, performance, ultra
+    between = true                 # pictures between those that are drawn, on Windows
+    reflex = "on"                  # off, on or boost: less time from the hand to the screen, on NVIDIA's cards
 sound:
     loud = 0.8                     # everything
     groups = {"music": 0.5, "steps": 0.9}
@@ -70,7 +74,7 @@ often as one likes: each begins from what the engine has.
 | types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` |
 | put together | `no_settings` `settings_over` |
 | read | `screen_of` `picture_said` `effort_of` `sound_of` `steering_of` |
-| put to use | `show_by` `set_screen` `render_by` `set_render` `set_speakers` `set_steering` |
+| put to use | `show_by` `set_screen` `render_by` `set_render` `set_help` `set_speakers` `set_steering` |
 | is it right | `wrong_in` |
 
 `engine` does this for its games. `own` is what they have changed of what the game and its orbs bring themselves, by name: `{"comfort.shake": "0.5"}`.
