@@ -91,6 +91,10 @@ start_game(Engine{...}, tools: [wolves_tool()])
 
 `tools` are the game's own, beside the engine's. In a finished game there is none of it.
 
+A game that keeps its things in a way of its own, and changes them by its own hand, says them with `told`. It gets the scene as it is written and
+answers what it is to be, or `none` when nothing is new, and what was done by hand is then one change to undo. `nothing_had()` is a thing to
+begin from, and `in_editor()` and `editor_holds()` tell the game when its own arrows and hints are to rest.
+
 ## One name, two uses
 
 In games made by `orbit new`, change `[package].title` in Orbit.toml and rebuild.
