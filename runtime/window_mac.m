@@ -101,14 +101,15 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
         still_open = 1;
         read_size();
         window_place old;
-        int hidden = follow_takes_over(&old);
-        if (hidden) [window setFrame:NSMakeRect(old.x, old.y, old.wide, old.high) display:NO];
-        else {
-            [window center];
-            [window makeKeyAndOrderFront:nil];
-        }
+        int hidden = follow_is_next();
+        if (follow_takes_over(&old)) window_put(&old);
+        else [window center];
+        if (!hidden) [window makeKeyAndOrderFront:nil];
         [NSApp finishLaunching];
-        if (!hidden) [NSApp activateIgnoringOtherApps:YES];
+        if (!hidden) {
+            [NSApp activateIgnoringOtherApps:YES];
+            follow_place(1);
+        }
     }
     return 1;
 }
@@ -153,6 +154,10 @@ static void window_where(window_place *p) {
     p->wide = (int)r.size.width;
     p->high = (int)r.size.height;
     p->typed_in = window.isKeyWindow;
+}
+
+static void window_put(const window_place *p) {
+    [window setFrame:NSMakeRect(p->x, p->y, p->wide, p->high) display:NO];
 }
 
 static void window_appear(const window_place *p) {

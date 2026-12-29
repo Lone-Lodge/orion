@@ -48,14 +48,15 @@ public type Yard: copies: list of Copies
 
 const TAU = 6.2831855
 stone_tones = [Vec3{x: 0.80, y: 0.72, z: 0.675}, Vec3{x: 0.785, y: 0.705, z: 0.66}, Vec3{x: 0.815, y: 0.74, z: 0.695}]
-joint_tone = Vec3{x: 0.50, y: 0.44, z: 0.41}
+joint_tone = Vec3{x: 0.52, y: 0.46, z: 0.425}
 turf_tone = Vec3{x: 0.37, y: 0.38, z: 0.17}
 blade_tones = [Vec3{x: 0.45, y: 0.455, z: 0.20}, Vec3{x: 0.385, y: 0.405, z: 0.165}, Vec3{x: 0.51, y: 0.50, z: 0.24}]
 hill_tone = Vec3{x: 0.42, y: 0.385, z: 0.41}
 
-# How large a slab is, about, and how wide the joint between two.
+# How large a slab is, about, half of how wide the joint between two is, and how round the edges of a block are.
 const SLAB = 1.6
-const JOINT = 0.007
+const JOINT = 0.006
+const ROUND = 0.07
 
 # --- Slabs ---
 
@@ -79,8 +80,30 @@ define four(edit m: Mesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3, out: Vec3):
     m.faces = append(m.faces, Face{a: n, b: n + 1, c: n + 2})
     m.faces = append(m.faces, Face{a: n, b: n + 2, c: n + 3})
 
-# The slabs of one side. What is cut off where two sides meet is wider than at a joint, and each side has its half of it. `long` is how long a slab is.
-define lay_slabs(edit s: Slabs, side: Side, long: f32 = SLAB):
+# Four corners that each look their own way, so that the light goes softly over them.
+type Bent: at: Vec3, facing: Vec3
+
+define soft_four(edit m: Mesh, a: Bent, b: Bent, c: Bent, d: Bent):
+    n = length(m.corners)
+    loop p in [a, b, c, d]: corner_at(edit m, p.at, p.facing)
+    m.faces = append(m.faces, Face{a: n, b: n + 1, c: n + 2})
+    m.faces = append(m.faces, Face{a: n, b: n + 2, c: n + 3})
+
+# A place along one way of a side, and how far the light leans there: towards the joint it lies at.
+type Mark: at: f32, lean: f32
+
+# Where the corners of the slab from `low` to `top` are: more of them over a round edge, and a soft lip at a joint.
+define marks_of(low: f32, top: f32, long: f32, r: f32) -> list of Mark:
+    a = if low <= 0 then (loop p in round_marks: collect Mark{at: p * r, lean: 0}) else [Mark{at: low + JOINT, lean: -0.4}, Mark{at: low + JOINT + 0.018, lean: 0}]
+    b = if top >= long then (loop p in reversed(round_marks): collect Mark{at: long - p * r, lean: 0}) else [Mark{at: top - JOINT - 0.018, lean: 0}, Mark{at: top - JOINT, lean: 0.4}]
+    a + b
+
+# At 45, 30 and 15 degrees and flat. The other side goes on where this one ends.
+round_marks = [0.0, 0.42265, 0.73205, 1.0]
+
+# The slabs of one side, whose edges are as round as `r`: a side goes half the way over each edge, and the next one goes on from
+# there. A joint is a line in the surface, as wide wherever it is seen from. `long` is how long a slab is.
+define lay_slabs(edit s: Slabs, side: Side, r: f32, long: f32 = SLAB):
     wide = magnitude(side.along)
     high = magnitude(side.up)
     if wide < 0.02 or high < 0.02: return
@@ -88,39 +111,45 @@ define lay_slabs(edit s: Slabs, side: Side, long: f32 = SLAB):
     v = scale(side.up, 1 / high)
     across = max(1, to_whole(round(wide / long)))
     rows = max(1, to_whole(round(high / long)))
-    sunk = scale(side.out, -0.02)
-    four(edit s.joints, add(side.at, sunk), add(add(side.at, side.along), sunk), add(add(add(side.at, side.along), side.up), sunk), add(add(side.at, side.up), sunk), side.out)
-    loop i in 0 until across:
-        loop j in 0 until rows:
+    put = (a: Mark, b: Mark):
+        x = clamp(a.at, r, wide - r)
+        y = clamp(b.at, r, high - r)
+        out = norm(add(side.out, add(scale(u, (a.at - x) / r), scale(v, (b.at - y) / r))))
+        middle = add(add(add(side.at, scale(u, x)), scale(v, y)), scale(side.out, 0 - r))
+        Bent{at: add(middle, scale(out, r)), facing: norm(add(out, add(scale(u, a.lean), scale(v, b.lean))))}
+    columns = loop i in 0 until across: collect marks_of(wide * i / across, wide * (i + 1) / across, wide, r)
+    lines = loop j in 0 until rows: collect marks_of(high * j / rows, high * (j + 1) / rows, high, r)
+    loop i, xs in columns:
+        loop j, ys in lines:
             tone = to_whole(luck(i + side.at.x * 3.1 + side.out.x * 7, j + side.at.z * 1.7 + side.out.z * 5) * 2.99)
-            # How far in the flat of the slab begins, and where its cut edge ends: left, right, below, above.
-            ends = [i is 0, i is across - 1, j is 0, j is rows - 1]
-            flat = loop e in ends: collect if e then 0.045 else 0.013 + JOINT
-            rim = loop e in ends: collect if e then 0.018 else JOINT
-            low_u = wide * i / across
-            top_u = wide * (i + 1) / across
-            low_v = high * j / rows
-            top_v = high * (j + 1) / rows
-            place = (a: f32, b: f32, down: f32): add(add(add(side.at, scale(u, a)), scale(v, b)), scale(side.out, 0 - down))
-            inner = [place(low_u + flat[0], low_v + flat[2], 0), place(top_u - flat[1], low_v + flat[2], 0), place(top_u - flat[1], top_v - flat[3], 0), place(low_u + flat[0], top_v - flat[3], 0)]
-            outer = [place(low_u + rim[0], low_v + rim[2], 0.018), place(top_u - rim[1], low_v + rim[2], 0.018), place(top_u - rim[1], top_v - rim[3], 0.018), place(low_u + rim[0], top_v - rim[3], 0.018)]
-            four(edit s.tones[tone], inner[0], inner[1], inner[2], inner[3], side.out)
-            loop k, way in [scale(v, -1), u, v, scale(u, -1)]:
-                n = (k + 1) % 4
-                four(edit s.tones[tone], outer[k], outer[n], inner[n], inner[k], norm(add(side.out, way)))
+            loop k in 0 until length(xs) - 1:
+                loop n in 0 until length(ys) - 1:
+                    soft_four(edit s.tones[tone], put(xs[k], ys[n]), put(xs[k + 1], ys[n]), put(xs[k + 1], ys[n + 1]), put(xs[k], ys[n + 1]))
+    flat_marks = (all: list of Mark): loop it in all: collect Mark{at: it.at, lean: 0}
+    loop i in 1 until across:
+        at = wide * i / across
+        ys = flat_marks(marks_of(0, high, high, r))
+        loop n in 0 until length(ys) - 1:
+            soft_four(edit s.joints, put(Mark{at: at - JOINT, lean: 0}, ys[n]), put(Mark{at: at + JOINT, lean: 0}, ys[n]), put(Mark{at: at + JOINT, lean: 0}, ys[n + 1]), put(Mark{at: at - JOINT, lean: 0}, ys[n + 1]))
+    loop j in 1 until rows:
+        at = high * j / rows
+        xs = flat_marks(marks_of(0, wide, wide, r))
+        loop n in 0 until length(xs) - 1:
+            soft_four(edit s.joints, put(xs[n], Mark{at: at - JOINT, lean: 0}), put(xs[n + 1], Mark{at: at - JOINT, lean: 0}), put(xs[n + 1], Mark{at: at + JOINT, lean: 0}), put(xs[n], Mark{at: at + JOINT, lean: 0}))
 
 # A box of slabs whose sides go along `right` and `ahead` and straight up, `at` in the middle of its top.
 define lay_box(edit s: Slabs, at: Vec3, right: Vec3, up: Vec3, back: Vec3, size: Vec3):
     r = scale(right, size.x)
     u = scale(up, size.y)
     b = scale(back, size.z)
+    round = min(ROUND, min(size.x, min(size.y, size.z)) / 4)
     corner = (x: f32, y: f32, z: f32): add(add(add(at, scale(r, x)), scale(u, y)), scale(b, z))
-    lay_slabs(edit s, Side{at: corner(-0.5, 0, 0.5), along: r, up: scale(b, -1), out: up})
-    lay_slabs(edit s, Side{at: corner(-0.5, -1, -0.5), along: r, up: b, out: scale(up, -1)})
-    lay_slabs(edit s, Side{at: corner(-0.5, -1, 0.5), along: r, up: u, out: back})
-    lay_slabs(edit s, Side{at: corner(0.5, -1, -0.5), along: scale(r, -1), up: u, out: scale(back, -1)})
-    lay_slabs(edit s, Side{at: corner(0.5, -1, 0.5), along: scale(b, -1), up: u, out: right})
-    lay_slabs(edit s, Side{at: corner(-0.5, -1, -0.5), along: b, up: u, out: scale(right, -1)})
+    lay_slabs(edit s, Side{at: corner(-0.5, 0, 0.5), along: r, up: scale(b, -1), out: up}, round)
+    lay_slabs(edit s, Side{at: corner(-0.5, -1, -0.5), along: r, up: b, out: scale(up, -1)}, round)
+    lay_slabs(edit s, Side{at: corner(-0.5, -1, 0.5), along: r, up: u, out: back}, round)
+    lay_slabs(edit s, Side{at: corner(0.5, -1, -0.5), along: scale(r, -1), up: u, out: scale(back, -1)}, round)
+    lay_slabs(edit s, Side{at: corner(0.5, -1, 0.5), along: scale(b, -1), up: u, out: right}, round)
+    lay_slabs(edit s, Side{at: corner(-0.5, -1, -0.5), along: b, up: u, out: scale(right, -1)}, round)
 
 # --- Grass ---
 
@@ -267,23 +296,32 @@ define lay_box_bent(edit s: Slabs, long: f32, thick: f32, deep: f32):
     stones = max(5, to_whole(round(long / 3.2)))
     parts = 6
     step = long / (stones * parts)
+    ring = round_square(thick, deep)
     loop i in 0 until stones * parts:
         at = i * step
-        # The cut edge is only where a stone ends.
+        # A joint is only where a stone ends.
         first = i % parts is 0
         last = i % parts is parts - 1
         tone = to_whole(luck(i // parts, long) * 2.99)
         low = at + (if first then JOINT else 0)
         top = at + step - (if last then JOINT else 0)
-        c = 0.05
-        ring = [vec2(0, 0 - deep / 2 + c), vec2(0, deep / 2 - c), vec2(c, deep / 2), vec2(thick - c, deep / 2), vec2(thick, deep / 2 - c), vec2(thick, 0 - deep / 2 + c), vec2(thick - c, 0 - deep / 2), vec2(c, 0 - deep / 2)]
         loop k, p in ring:
-            q = ring[(k + 1) % 8]
-            out = norm(vec3(0, p.y - q.y, q.x - p.x))
-            facing = if dot(out, vec3(0, p.x + q.x - thick, p.y + q.y)) < 0 then scale(out, -1) else out
-            four(edit s.tones[tone], vec3(low, p.x, p.y), vec3(top, p.x, p.y), vec3(top, q.x, q.y), vec3(low, q.x, q.y), facing)
-            inwards = scale(facing, -0.02)
-            four(edit s.joints, add(vec3(at, p.x, p.y), inwards), add(vec3(at + step, p.x, p.y), inwards), add(vec3(at + step, q.x, q.y), inwards), add(vec3(at, q.x, q.y), inwards), facing)
+            q = ring[(k + 1) % length(ring)]
+            piece = (a: f32, b: f32) -> list of Bent: [Bent{..p, at: vec3(a, p.at.y, p.at.z)}, Bent{..p, at: vec3(b, p.at.y, p.at.z)}, Bent{..q, at: vec3(b, q.at.y, q.at.z)}, Bent{..q, at: vec3(a, q.at.y, q.at.z)}]
+            it = piece(low, top)
+            soft_four(edit s.tones[tone], it[0], it[1], it[2], it[3])
+            loop gap in [vec2(at, low), vec2(top, at + step)] where gap.y > gap.x + 0.001:
+                j = piece(gap.x, gap.y)
+                soft_four(edit s.joints, j[0], j[1], j[2], j[3])
+
+# A square across the arch with round corners, from the inner side and round.
+define round_square(thick: f32, deep: f32) -> list of Bent:
+    r = min(ROUND, min(thick, deep) / 4)
+    loop k, c in [vec2(r, deep / 2 - r), vec2(thick - r, deep / 2 - r), vec2(thick - r, r - deep / 2), vec2(r, r - deep / 2)]:
+        loop i in 0 to 3:
+            a = (k + i / 3) * TAU / 4
+            out = vec3(0, 0 - cos(a), sin(a))
+            collect Bent{at: add(vec3(0, c.x, c.y), scale(out, r)), facing: out}
 
 # The front of a gate from its left foot over the top and back round the door, on the ground, where y is up.
 define gate_outline(wide: f32, high: f32, door: Vec2, round: f32) -> list of Vec2:
@@ -301,16 +339,49 @@ define front_raised(outline: list of Vec2, deep: f32) -> Mesh:
     flat = loop p in outline: collect vec3(p.x, 0, 0 - p.y)
     place_mesh(raise(flat, deep), mat_place(vec3(0, 0, 0 - deep / 2), quat_about(vec3(1, 0, 0), TAU / 4), vec3(1, 1, 1)))
 
+# The same with edges as round as `r` in front and behind. What stands on the ground goes straight down into it.
+define front_soft(drawn: list of Vec2, deep: f32, r: f32) -> Mesh:
+    edit twice: f32 = 0
+    loop i, a in drawn:
+        b = drawn[(i + 1) % length(drawn)]
+        twice += a.x * b.y - b.x * a.y
+    outline = if twice > 0 then reversed(drawn) else drawn
+    count = length(outline)
+    on_ground = loop i, a in outline: collect a.y is 0 and outline[(i + 1) % count].y is 0
+    outs = loop i, a in outline:
+        way = norm2(sub2(outline[(i + 1) % count], a))
+        collect vec2(0 - way.y, way.x)
+    # The way out in each corner, and how much farther it is there than from the sides beside it.
+    corners = loop i, a in outline:
+        before = outs[(i + count - 1) % count]
+        n = if on_ground[i] then before else if on_ground[(i + count - 1) % count] then outs[i] else norm2(add2(before, outs[i]))
+        far = if on_ground[i] or on_ground[(i + count - 1) % count] then 1 else 1 / max(0.5, dot2(n, before))
+        collect Rim{at: a, out: scale2(n, far)}
+    edit m = front_raised(loop c in corners: collect sub2(c.at, scale2(c.out, r)), deep)
+    steps = loop i in 0 to 7:
+        a = if i < 4 then (i / 3 - 1) * TAU / 4 else (i - 4) / 3 * TAU / 4
+        collect vec2(cos(a), sin(a))
+    put = (c: Rim, k: number) -> Bent:
+        it = steps[k]
+        p = sub2(c.at, scale2(c.out, r * (1 - it.x)))
+        z = if k < 4 then r - deep / 2 else deep / 2 - r
+        Bent{at: vec3(p.x, p.y, z + it.y * r), facing: norm(vec3(c.out.x * it.x, c.out.y * it.x, it.y))}
+    loop i, c in corners where not on_ground[i]:
+        n = corners[(i + 1) % count]
+        loop k in 0 until 7:
+            soft_four(edit m, put(c, k), put(c, k + 1), put(n, k + 1), put(n, k))
+    m
+
 define gate_slabs(size: Vec3, door: Vec2) -> Slabs:
     edit s = no_slabs()
     round = min(size.x, size.y) * 0.22
-    s.tones[0] = front_raised(gate_outline(size.x, size.y, door, round), size.z)
+    s.tones[0] = front_soft(gate_outline(size.x, size.y, door, round), size.z, ROUND)
     # A frame round the door that stands out a little.
     frame = door_outline(door, 0.2) + reversed(door_outline(door, 0.002))
-    join_mesh(edit s.tones[2], front_raised(frame, size.z + 0.12))
+    join_mesh(edit s.tones[2], front_soft(frame, size.z + 0.12, 0.04))
     # Joints in the wall, at every slab.
     loop front in [-1, 1]:
-        z = front * (size.z / 2 + 0.002)
+        z = front * (size.z / 2 + 0.003)
         rows = max(1, to_whole(round(size.y / SLAB)))
         loop j in 1 until rows:
             y = size.y * j / rows
@@ -324,7 +395,7 @@ define gate_slabs(size: Vec3, door: Vec2) -> Slabs:
 
 define line_on(edit m: Mesh, a: Vec2, b: Vec2, z: f32, out: f32):
     way = norm2(sub2(b, a))
-    w = vec2(0 - way.y * JOINT * 0.8, way.x * JOINT * 0.8)
+    w = vec2(0 - way.y * JOINT, way.x * JOINT)
     four(edit m, vec3(a.x - w.x, a.y - w.y, z), vec3(b.x - w.x, b.y - w.y, z), vec3(b.x + w.x, b.y + w.y, z), vec3(a.x + w.x, a.y + w.y, z), vec3(0, 0, out))
     four(edit m, vec3(a.x + w.x, a.y + w.y, z), vec3(b.x + w.x, b.y + w.y, z), vec3(b.x - w.x, b.y - w.y, z), vec3(a.x - w.x, a.y - w.y, z), vec3(0, 0, out))
 
@@ -489,8 +560,23 @@ define test_slabs_look_outwards():
             a = m.corners[f.a]
             way = cross(sub(m.corners[f.b].at, a.at), sub(m.corners[f.c].at, a.at))
             require dot(way, a.facing) > 0
+    loop m in gate_slabs(vec3(6, 5, 3), vec2(1.6, 2.6)).tones + arch_slabs(Arch{reach: 5, thick: 1, deep: none}).tones:
+        loop f in m.faces:
+            a = m.corners[f.a]
+            way = cross(sub(m.corners[f.b].at, a.at), sub(m.corners[f.c].at, a.at))
+            require dot(way, add(add(a.facing, m.corners[f.b].facing), m.corners[f.c].facing)) > -0.001
     g = sod_mesh(4, 3, 1)
     loop f in g.faces:
         a = g.corners[f.a]
         way = cross(sub(g.corners[f.b].at, a.at), sub(g.corners[f.c].at, a.at))
         require dot(way, add(add(a.facing, g.corners[f.b].facing), g.corners[f.c].facing)) > -0.001
+
+# A block that is one slab has no joint, and none is seen as a frame round it: its sides meet over the round edges.
+define test_the_sides_of_a_block_meet():
+    s = terrace_slabs(Terrace{size: vec3(1, 1, 1), grass: none, falls: none, door: none})
+    require length(s.joints.faces) is 0
+    r = 0.07
+    loop m in s.tones:
+        loop c in m.corners:
+            inner = vec3(clamp(c.at.x, r - 0.5, 0.5 - r), clamp(c.at.y, r - 1, 0 - r), clamp(c.at.z, r - 0.5, 0.5 - r))
+            require abs(distance(c.at, inner) - r) < 0.0001 and dot(sub(c.at, inner), c.facing) > r * 0.999
