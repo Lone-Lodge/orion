@@ -869,6 +869,9 @@ type GlbSkin: paint: Vec3, rough: f32, glow: Vec3, metal: f32, full: f32, cut: f
 # a picture goes to the right there, and `paint` the colour painted on it.
 type GlbWeld: low: u32, high: u32, much: u32, nudges: u32, side: u32, paint: u32
 
+# What there is to say of a corner that no bone moves: the last two of a `GlbWeld`.
+type GlbTint: side: u32, paint: u32
+
 # One part of a model on the card, as fine as it is when it is `off` metres from what was made.
 type GlbDrawn: part: number, model: Model, off: f32, look: Look, depth: maybe Look, went: maybe Look, sheet: maybe Given, more: table of Given, shade: truth
 
@@ -919,7 +922,7 @@ public define on_card(g: Glb) -> GlbModel:
         stands = if cut then "cut" else "whole"
         laid = if cut then fine_model(in_pieces(whole)) else model(whole)
         edit mine = more
-        mine["welds"] = keep_data(welds_of(GlbPart{..part, mesh: whole}))
+        mine["tints"] = keep_data(tints_of(GlbPart{..part, mesh: whole}))
         still = append(still, GlbDrawn{part: i, model: laid, off: 0, look: seen_as(edit looks, stands, l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, stands, l.cut > 0)), went: if l.clear or l.cut > 0 then none else some(gone_as(edit looks, stands)), sheet: sheet, more: mine, shade: not l.clear})
     GlbModel{glb: g, parts: parts, still: still, balls: held_balls(g), nudged: nudged_by(g, grips)}
 
@@ -1124,8 +1127,14 @@ define held_alike(a: list of NodePlace, b: list of NodePlace) -> truth:
 define welds_of(part: GlbPart) -> list of GlbWeld:
     starts = nudge_starts(part.nudges, length(part.holds))
     sides = sides_of(part.mesh)
-    edit out: list of GlbWeld = loop i, h in part.holds: collect GlbWeld{..weld_of(h), nudges: starts[i], side: sides[i], paint: if length(part.paints) > 0 then as_bytes(part.paints[i]) else 16777215}
+    edit out: list of GlbWeld = loop i, h in part.holds: collect GlbWeld{..weld_of(h), nudges: starts[i], side: sides[i], paint: paint_of(part, i)}
     append(out, GlbWeld{low: 0, high: 0, much: 0, nudges: length(part.nudges), side: 0, paint: 0})
+
+define tints_of(part: GlbPart) -> list of GlbTint:
+    sides = sides_of(part.mesh)
+    loop i in 0 until length(part.mesh.corners): collect GlbTint{side: sides[i], paint: paint_of(part, i)}
+
+define paint_of(part: GlbPart, i: number) -> number: if length(part.paints) > 0 then as_bytes(part.paints[i]) else 16777215
 
 # Light as the colour a designer would say, eight bits of each.
 define as_bytes(c: Vec3) -> number:
@@ -1174,11 +1183,11 @@ define weld_of(h: GlbHold) -> GlbWeld:
     GlbWeld{low: h.a | h.b << 16, high: h.c | h.d << 16, much: x | y << 8 | z << 16 | w << 24, nudges: 0, side: 0, paint: 0}
 
 # Where a corner is when shapes and then bones have moved it.
-define stand_glb(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, welds: list of GlbWeld, rows: list of Vec4, nudges: list of GlbNudge) -> Surface:
+define stand_glb(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, welds: list of GlbWeld, rows: list of Vec4, nudges: list of GlbNudge) -> Surface:
     face = faces[corner // 3]
     which = corner % 3
     n = if which is 0 then face.a else if which is 1 then face.b else face.c
-    made = corners[n]
+    made = unpacked_corner(corners[n])
     weld = welds[n]
     it = items[item]
     own = to_whole(it.turned.y + 0.5)
@@ -1215,29 +1224,29 @@ define stand_glb(corner: number, item: number, corners: list of Corner, faces: l
     faces_to = turn(turned, scale(bent.facing, if size < 0 then -1 else 1))
     seen = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     # What moves is not among the blocks that light bounces between.
-    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: faces_to, paint: times(light_of(it.paint), paint_from(weld.paint)), on: made.on, own: made.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: laid_along(along, weld)}
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: faces_to, paint: times(light_of(it.paint), paint_from(weld.paint)), on: made.on, own: made.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: laid_along(along, weld.side)}
 
 # `turned` of a `Surface` says for `paint_glb` which way the picture goes to the right.
-define laid_along(along: Vec3, weld: GlbWeld) -> Quat:
+define laid_along(along: Vec3, side: u32) -> Quat:
     far = max(magnitude(along), 0.000001)
-    Quat{x: along.x / far, y: along.y / far, z: along.z / far, w: if weld.side >> 30 > 0 then -1 else 1}
+    Quat{x: along.x / far, y: along.y / far, z: along.z / far, w: if side >> 30 > 0 then -1 else 1}
 
 # The same for what stands still, whole or cut in pieces.
-define stand_glb_whole(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, air: Air, welds: list of GlbWeld) -> Surface:
+define stand_glb_whole(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, tints: list of GlbTint) -> Surface:
     face = faces[corner // 3]
-    dressed(stand_whole(corner, item, corners, faces, items, air), corner_of(face, corner % 3), items[item], welds)
+    dressed(stand_whole(corner, item, corners, faces, items, air), corner_of(face, corner % 3), items[item], tints)
 
-define stand_glb_cut(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, welds: list of GlbWeld) -> Surface:
+define stand_glb_cut(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, tints: list of GlbTint) -> Surface:
     part = parts[item]
     face = faces[to_whole(part.piece) * in_a_piece + corner // 3]
-    dressed(stand_cut(corner, item, corners, faces, items, parts, air), corner_of(face, corner % 3), items[to_whole(part.item)], welds)
+    dressed(stand_cut(corner, item, corners, faces, items, parts, air), corner_of(face, corner % 3), items[to_whole(part.item)], tints)
 
 define corner_of(face: Face, which: number) -> u32:
     if which is 0 then face.a else if which is 1 then face.b else face.c
 
-define dressed(s: Surface, n: u32, it: Copy, welds: list of GlbWeld) -> Surface:
-    weld = welds[n]
-    Surface{..s, paint: times(s.paint, paint_from(weld.paint)), turned: laid_along(turn(it.turned, times(side_from(weld.side), it.size)), weld)}
+define dressed(s: Surface, n: u32, it: Copy, tints: list of GlbTint) -> Surface:
+    tint = tints[n]
+    Surface{..s, paint: times(s.paint, paint_from(tint.paint)), turned: laid_along(turn(it.turned, times(side_from(tint.side), it.size)), tint.side)}
 
 # A picture is laid again and again beside itself.
 define round_again(x: f32) -> f32:

@@ -1,4 +1,4 @@
-# The page for claude.ai. First: orbit package bramblewick.or web. Then: python3 page.py [the folder it was packed in]
+# The page for claude.ai. First: orbit package bramblewick.or web --live. Then: python3 page.py [the folder it was packed in]
 import re, subprocess, sys, time
 from pathlib import Path
 here = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parent)

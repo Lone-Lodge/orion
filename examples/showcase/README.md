@@ -1,7 +1,8 @@
 # Orion Showcase
 
 What the engine can do, a room for each subject and a scene file for each room. One walks from room to room, and what is
-shown stands free in the room the way that suits it, behind a low desk with a number and a slider.
+shown stands free in the room the way that suits it, behind a low desk with a number and a slider. Each room is a place of its own:
+gates of neon, a hall of steel, a cave with lava, a pool under beams of wood, a museum, a greenhouse, a concert hall and an arcade.
 
 - **1 Material** - shiny to matte, metals, surfaces made of text, layer on layer, glass, light that goes in.
 - **2 Ljus** - shadows, red green and blue, light that bounces, what glows.
@@ -18,7 +19,7 @@ shown stands free in the room the way that suits it, behind a low desk with a nu
 orbit run examples/showcase/showcase.or             # in a window
 orbit package examples/showcase/showcase.or web --beside     # a page, and its large files beside it
 orbit run examples/showcase/showcase.or -- flaws    # what flickers and trails at each stand, and why
-orbit run examples/showcase/showcase.or -- still 1280 720 out_ 1.3 6.1     # pictures of those stands
+orbit run examples/showcase/showcase.or -- still 1280 720 out_ 1.3 room5   # pictures of that stand, and of room 5 from its door
 cd examples/showcase && orbit test                  # goes to every stand, pulls every slider and changes the text, without a window
 ```
 
@@ -43,6 +44,7 @@ the stand costs.
 | `worlds.or` `sites.or` | lands, trees, towns and models, `makes` |
 | `sounding.or` `scenes/show.tune` | what is heard, `sings` |
 | `playing.or` `matches.or` | what is played, `games` |
+| `wonders.or` | the great thing of a room, `wonder`: the cradle, the wall that dances, the invaders |
 | `recipes.or` | the materials, each a few lines run on the card, for [`material`](../../orbs/material) |
 
 There is no `main`: a thing in a scene has components, as `plays = tower`, and a system runs for each thing that has those it asks for.

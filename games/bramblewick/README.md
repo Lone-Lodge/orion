@@ -5,6 +5,10 @@ do is seen here, in a whole game, and not on a page of its own.
 
 Space opens the tools in a ring round the hand. A press on a thing opens a ring with what can be done with it.
 
+F1 opens the engine's editor in it. Every tower, wall, house and piece of land is a thing there (`edited.or` goes both ways), to be moved, sized,
+copied and removed, and the castle's own tools lie in the editor's ring on Space. What is done in either is undone in either. The blocks are not things yet:
+those are pulled by hand.
+
 ```sh
 ../../dist/orbit.exe run bramblewick.or
 ```
@@ -18,9 +22,9 @@ hand goes through [`handwork`](../../orbs/handwork) and [`toolbelt`](../../orbs/
 ## The page
 
 ```sh
-../../dist/orbit.exe package bramblewick.or web
+../../dist/orbit.exe package bramblewick.or web --live
 python3 page.py
 ```
 
-writes `dist/page.html`, one file with the title, the search text and the two hooks that a page on claude.ai needs: the
+writes `dist/page.html` (`--live` is what brings the editor along), one file with the title, the search text and the two hooks that a page on claude.ai needs: the
 picture that is saved, and `data-meter`, by which it sends its numbers.
