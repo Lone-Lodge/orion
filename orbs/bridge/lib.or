@@ -253,6 +253,67 @@ define without_last_end(t: text) -> text:
 
 # The scene in the text, with the files that it uses.
 define scene_in given game, parts (live: Bridge<game, parts>, source: text) -> result Scene<parts>:
+    choose scene_beside(live, source):
+        some(scene) then ok(scene)
+        none then scene_whole(live, source)
+
+# The scene with what is another in `source` than in the text it was read from: only the things that were changed are read again, so that one can be
+# pulled about among ten thousand. Nothing when more than things was changed, or when something is wrong with them: that is for who reads it all to say.
+define scene_beside given game, parts (live: Bridge<game, parts>, source: text) -> maybe Scene<parts>:
+    if live.scene_from is "" or live.scene_from is not "{live.source}{live.others}": return none
+    choose config_change(live.source, source):
+        none then none
+        some(c) then
+            choose scene_whole(live, "{head_of(live)}{c.now}"):
+                error(_why) then none
+                ok(fresh) then with_things(live.scene, fresh, c)
+
+# What each piece of the text is read with: the templates, and the files they are fetched from.
+define head_of given game, parts (live: Bridge<game, parts>) -> text:
+    of_what, had = slot_get("bridge:head", ("", ""))
+    if of_what is live.source: return had
+    edit head = ""
+    loop line in split(live.source, "\n") where starts_with(line, "use "): head = "{head}{line}\n"
+    loop line in lines_of_templates(live.source): head = "{head}{line}\n"
+    slot_set("bridge:head", (live.source, head))
+    head
+
+# `scene` with what was read of the change in the place of what it was. Nothing if they do not fit together.
+define with_things given parts (scene: Scene<parts>, fresh: Scene<parts>, c: ConfigChange) -> maybe Scene<parts>:
+    # A file that is used may have things of its own.
+    if (loop t in fresh.things where t.under < 0: collect t.path) is not c.are: return none
+    all = scene.things
+    edit from = -1
+    edit upto = length(all)
+    edit met = 0
+    loop i, t in all:
+        if t.under < 0:
+            if met < length(c.were) and t.path is c.were[met]:
+                if met is 0: from = i
+                met += 1
+            else if met is length(c.were) and from >= 0:
+                upto = i
+                break
+            # They stand after each other in the scene as in the file.
+            else if met > 0: return none
+    if length(c.were) is 0:
+        if not c.is_first: return none
+        from = 0
+        upto = 0
+    if from < 0 or met < length(c.were): return none
+    # A name can be taken by a thing elsewhere, and then the file is wrong.
+    if c.are is not c.were: loop i, t in all where (i < from or i >= upto) and t.under < 0 and has(c.are, t.path): return none
+    more = length(fresh.things) - (upto - from)
+    if more is 0:
+        edit out = scene
+        loop i, t in fresh.things: out.things[from + i] = Thing{..t, under: if t.under < 0 then -1 else t.under + from}
+        return some(out)
+    edit things = part(all, 0, from)
+    loop t in fresh.things: things = append(things, Thing{..t, under: if t.under < 0 then -1 else t.under + from})
+    loop i in upto until length(all): things = append(things, Thing{..all[i], under: if all[i].under < 0 then -1 else all[i].under + more})
+    some(Scene{things: things})
+
+define scene_whole given game, parts (live: Bridge<game, parts>, source: text) -> result Scene<parts>:
     whole = if live.path is "" then source else "{text_of([1])}{live.path}\n{source}\n{live.others}"
     whole as result Scene<parts>
 
@@ -288,19 +349,31 @@ define things_by_path given parts (scene: Scene<parts>) -> table of number:
 define scene_changes given parts (before: Scene<parts>, now: Scene<parts>) -> list of SceneChange:
     if before is now: return []
     edit out: list of SceneChange = []
+    # Most often the same things are there in the same order, and one of them has another value.
+    if length(before.things) is length(now.things):
+        edit is_same = true
+        loop i, thing in now.things:
+            if thing.path is not before.things[i].path:
+                is_same = false
+                break
+            if thing.has is not before.things[i].has: out = out + value_changes(thing.path, before.things[i].has, thing.has)
+        if is_same: return out
+        out = []
     was = things_by_path(before)
     here = things_by_path(now)
     loop thing in now.things:
         at = get_or(was, thing.path, -1)
         if at < 0:
             if not is_under_new(now, thing, was): out = append(out, SceneChange{path: thing.path, field: "", before: "", after: "there", by: ""})
-        else if before.things[at].has is not thing.has:
-            old = values_of(before.things[at].has)
-            fresh = values_of(thing.has)
-            loop v in differences(old, fresh): out = append(out, SceneChange{path: thing.path, field: v.field, before: said_value(old, v.field), after: said_value(fresh, v.field), by: ""})
+        else if before.things[at].has is not thing.has: out = out + value_changes(thing.path, before.things[at].has, thing.has)
     loop thing in before.things:
         if not has(here, thing.path) and not is_under_new(before, thing, here): out = append(out, SceneChange{path: thing.path, field: "", before: "there", after: "", by: ""})
     out
+
+define value_changes given parts (path: text, before: parts, now: parts) -> list of SceneChange:
+    old = values_of(before)
+    fresh = values_of(now)
+    loop v in differences(old, fresh): collect SceneChange{path: path, field: v.field, before: said_value(old, v.field), after: said_value(fresh, v.field), by: ""}
 
 # Is what it is under not there either?
 define is_under_new given parts (scene: Scene<parts>, thing: Thing<parts>, there: table of number) -> truth:
@@ -1329,6 +1402,30 @@ define bridge_test_stand(before: BridgeTestGame, scene: Scene<BridgeTestHas>) ->
     place(edit g.who, edit g.placed, scene)
     fill(edit g.at, g.who, g.placed, (has: BridgeTestHas) -> maybe f32: has.at)
     g
+
+define test_a_change_in_a_large_scene_is_read_by_itself():
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    if not live.is_on: return
+    edit lines = "template lamp:\n    light = (reach: 6, warm: true)\n"
+    loop i in 0 until 600: lines = "{lines}thing t{i}:\n    at = {i}\n    lamp glow:\n        at = 1\n"
+    give_text(edit live, lines)
+    steps: list of BridgeStep = [step_set("t7", "at", "9"), step_set("t8.glow", "light.reach", "3"), step_out("t9"), step_in("", "thing t9:\n    name = \"new\"\n"), step_out("t0"), step_named("t5", "five"), step_to("t11", "t12", ""), step_in("t599", "thing under:\n    at = 4\n"), step_out("t10.glow")]
+    loop one in steps:
+        before = live
+        require is_ok(change_all(edit live, [one]))
+        # The one that has read only what was changed has the same scene as the one that has read all of it.
+        choose scene_whole(live, live.source):
+            error(_why) then require false
+            ok(whole) then require live.scene is whole
+        require scene_beside(before, live.source) is some(live.scene)
+    require is_ok(undo_change(edit live))
+    choose scene_whole(live, live.source):
+        error(_why) then require false
+        ok(whole) then require live.scene is whole
+    # What is wrong is told as before, and a template that is changed changes all that is made from it.
+    require not is_ok(change_thing(edit live, "t7", "at", "none_such"))
+    template = replace(live.source, "reach: 6", "reach: 8")
+    require scene_beside(live, template) is none and scene_in(live, template) is not ok(live.scene)
 
 define bridge_test_now(g: BridgeTestGame, path: text) -> maybe BridgeTestHas:
     lost = Id{slot: 0, turn: 0}
