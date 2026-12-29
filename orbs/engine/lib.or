@@ -1486,6 +1486,10 @@ define note_did given wish (edit m: Machine<wish>, name: text, pick: number):
 # no example: needs a running game - proven by games/bramblewick
 public define in_editor() -> truth: slot_get("engine:edited", 0) > 0
 
+# Whether this is a program that the editor can be opened in, so that a tool can know what was before it was.
+# no example: needs a running game - proven by test_a_figure_is_met_by_all_of_it
+public define has_editor() -> truth: slot_has("engine:worked on")
+
 # no example: needs a running game - proven by games/bramblewick
 public define editor_holds() -> text: if in_editor() then slot_get("engine:holds", "") else ""
 
@@ -1506,6 +1510,7 @@ define as_told given game, parts, wish (was: Around<game, parts, Machine<wish> >
 # The editor comes first of all, and only while the game is worked on.
 define edited given game, parts, wish (was: Around<game, parts, Machine<wish> >, tools: list of Tool<game, parts>, sights: function(game, Screen) -> Sights) -> Around<game, parts, Machine<wish> >:
     if not was.live.is_on: return was
+    if not slot_has("engine:worked on"): slot_set("engine:worked on", true)
     edit m = was.kept
     is_open = m.desk.is_open
     # What a hand paints on is told only while it has a brush.
@@ -1623,7 +1628,24 @@ define tell_sights given own (edit w: Shown, t: Things<own>, eye: Eye):
         w.bodies = bodies_of(t)
         if length(w.reaches) is 0: loop name in keys(w.models): w.reaches[name] = farthest_out(w.models[name])
         slot_set("engine:solid", Solid{bodies: w.bodies, strokes: strokes_of(t), models: w.models, reaches: w.reaches})
-    slot_set("engine:sights", Sights{from: eye.from, at: eye.at, up: vec3(0, 1, 0), fov: eye.fov, boxes: w.boxes})
+    slot_set("engine:sights", Sights{from: eye.from, at: eye.at, up: vec3(0, 1, 0), fov: eye.fov, boxes: with_figures(w.boxes)})
+
+# The room that a thing takes where the game draws it itself, as somebody who walks: so that the hand finds all of it in the editor, and
+# not only its place. Say it in each picture while `in_editor()`.
+# no example: needs a running game - proven by test_a_figure_is_met_by_all_of_it
+public define takes_room(path: text, at: Vec3, size: Vec3, turned: Quat):
+    edit all_of = figure_boxes()
+    all_of[path] = ThingBox{..thing_box(path, at, size), turned: turned}
+    slot_set("engine:figures", all_of)
+
+define figure_boxes() -> table of ThingBox:
+    if not slot_has("engine:figures"): return {}
+    all_of: table of ThingBox = slot_get("engine:figures")
+    all_of
+
+define with_figures(boxes: list of ThingBox) -> list of ThingBox:
+    figures = figure_boxes()
+    if length(figures) is 0 then boxes else loop b in boxes: collect if has(figures, b.path) then figures[b.path] else b
 
 # `rooms` is what each model takes up.
 define boxes_of given own (t: Things<own>, rooms: table of ModelRoom = {}) -> list of ThingBox:
@@ -1821,6 +1843,10 @@ define one_step given game, parts, art, wish (e: Engine<game, parts, art, wish>,
 
 define one_picture given game, parts, art, wish (e: Engine<game, parts, art, wish>, see: Sight<game>, m: Machine<wish>, before: Stage<art>) -> Stage<art>:
     slot_set("engine:asked in steps", pending_now())
+    # What is drawn last, over the game, is asked for first: else it is made when all the rest is ready.
+    if m.load.seen < 2:
+        _ = ui_look()
+        _ = loading_look()
     edit stage = before
     stage.effort = effort_in(m.now)
     # Nothing is heard of a game that is not in sight.
@@ -1953,9 +1979,14 @@ define settle given own (edit t: Things<own>, scene: Scene<Has<own> >):
             if not is_made(t, id): drop_thing(edit t, id)
         else if not is_made(t, id):
             now = scene.things[places[path]].has
-            if as_said(t, id) is not now:
+            before = as_said(t, id)
+            if before is not now:
+                # Where the game has moved it to it stays, unless the scene has it somewhere else than before.
+                stays = now.goes is none and before.goes is none and has_part(t.moved, t.who, id) and before.at is now.at and before.turned is now.turned
+                went = if stays then t.moved.items[id.slot] else moved_as(now)
                 change_thing(edit t, id, now)
                 take_out(edit t.said, id)
+                if stays: move_thing(edit t, id, went.at, if went.turns then some(went.turned) else none)
     edit named: table of Id = {}
     loop path, id in t.named:
         if exists(t.who, id): named[path] = id
@@ -3736,6 +3767,21 @@ define test_a_scene_is_changed_while_it_stands():
     stand_things(edit t, engine_test_scene("thing yard"))
     require population(t.who) is 1 and paint_of(t, "yard") is -1
 
+define test_what_has_gone_somewhere_stays_there_when_its_scene_says_more():
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, engine_test_scene("thing cart:\n    at = (5, 0, 0)\n"))
+    choose thing_named(t, "cart"):
+        some(id) then move_thing(edit t, id, vec3(8, 0, 1), some(0.25))
+        none then:
+            require false
+    stand_things(edit t, engine_test_scene("thing cart:\n    at = (5, 0, 0)\n    paint = (0.5, 0, 0)\n"))
+    require spot_of(t, "cart") is vec3(8, 0, 1) and paint_of(t, "cart") is 0.5 as f32
+    # And once more, for it is still the game that moved it.
+    stand_things(edit t, engine_test_scene("thing cart:\n    at = (5, 0, 0)\n    paint = (0.6, 0, 0)\n"))
+    require spot_of(t, "cart") is vec3(8, 0, 1) and paint_of(t, "cart") is 0.6 as f32
+    stand_things(edit t, engine_test_scene("thing cart:\n    at = (6, 0, 0)\n    paint = (0.6, 0, 0)\n"))
+    require spot_of(t, "cart") is vec3(6, 0, 0)
+
 define test_what_the_game_makes_and_takes():
     edit t: Things<EngineTestOwn> = new_things()
     stand_things(edit t, engine_test_scene("thing cart:\n    at = (5, 0, 0)\n"))
@@ -4189,3 +4235,14 @@ define test_things_go_evenly_between_steps():
             require place_in(seen, b).at.x is 9
         _ then:
             require false
+
+define test_a_figure_is_met_by_all_of_it():
+    boxes = [thing_box("hall", vec3(5, 0, 0), vec3(2, 2, 2)), thing_box("hero", vec3(0, 0, 0), vec3(0.1, 0.1, 0.1))]
+    require with_figures(boxes)[1].size.y < 0.2
+    takes_room("hero", vec3(0, 0.9, 0), vec3(0.6, 1.8, 0.4), quat_none())
+    seen = with_figures(boxes)
+    require length(seen) is 2 and seen[0].path is "hall" and seen[0].size.y is 2
+    require seen[1].path is "hero" and abs(seen[1].size.y - 1.8) < 0.001 and abs(seen[1].at.y - 0.9) < 0.001
+    none_of: table of ThingBox = {}
+    slot_set("engine:figures", none_of)
+    require not has_editor()
