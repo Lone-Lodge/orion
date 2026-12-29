@@ -75,9 +75,21 @@ thing wolf:
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is seen** is a system too. `-> list of Part` gives words and buttons, where a button sends an event with
   `button("Again", send(Began{}))`, and `-> list of Copies`, or `-> list of Sprite` in the plane, things to draw.
+  `-> list of Lamp` gives lamps that are in no scene, and `-> list of Playing` what is heard all the while.
+- **What a slider or a field says** comes along in its event: `event Louder: value: f32 = 0` has it in `it.value` from
+  `slider(...)`, and in the same way `on`, `pick` and `written`.
+- **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
+- **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
 - **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
   What one can do is said once: `actions = [action("jump", ["space", "south"], "Jump")]`.
 - **To another scene**: `send(edit world, Enter{scene: "cave", with: [me], at: "door"})`. The one that is left waits as it was.
+- **A scene in a scene**: a thing with `scene = "cave"` has all of `scenes/cave.scene` under it.
+
+**What the game says itself** goes before what `start.or` says: `materials()` is what the things of the scene can be made of,
+`before_start()` is done once before there is a window, and `stops()` are the places that `orbit run -- still 1280 720 out_` makes pictures of
+and `orbit run -- flaws` looks for flicker at. [`examples/showcase`](../examples/showcase) has all three.
+
+`orbit test` runs the tests in all files of the game, in the game as it is.
 
 The whole game is one value, so it can be saved, sent and played again from any step. In a test, or on a server, a program with a `main` of its own takes the
 steps: `edit g = new_game()`, `spawn_now(edit g, Entity{life: some(10)})`, `step(edit g)`. `enable(edit g, "poison", false)` rests

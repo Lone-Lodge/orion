@@ -36,8 +36,8 @@ type Sys:
     reads: list of text
 
 # `only` is "owner", "server" or "" for a component that all may know of.
-type SysComponent: name: text, type_text: text, file: number, only: text
-type SysEvent: name: text, has_to: truth
+type SysComponent: name: text, type_text: text, file: number, only: text, at: number
+type SysEvent: name: text, has_to: truth, told: list of text
 
 type SysAll: components: list of SysComponent, events: list of SysEvent, singletons: list of text, systems: list of Sys
 
@@ -109,13 +109,21 @@ define sys_gathered(files: list of Source) -> SysAll:
                 if not starts_with(said, ":") or trim(part(said, 1, bytes_count(said))) is "": sys_wrong(from, i + 1, "a component says its type, `component {name}: f32`")
                 else if has(taken, name) and only is "": sys_wrong(from, i + 1, "`{name}` is something a scene says of all things already; give the component another name")
                 else if length(before) > 0: sys_wrong(from, i + 1, "`{name}` is a component in {files[before[0].file].path} too; use that one, or give this one another name")
-                else: known.components = append(known.components, SysComponent{name: name, type_text: trim(part(said, 1, bytes_count(said))), file: f, only: only})
-            if word is "event ": known.events = append(known.events, SysEvent{name: name, has_to: any(sys_apart(part(said, 1, bytes_count(said))), (field: text) -> truth: starts_with(field, "to: Id"))})
+                else: known.components = append(known.components, SysComponent{name: name, type_text: trim(part(said, 1, bytes_count(said))), file: f, only: only, at: i + 1})
+            if word is "event ": known.events = append(known.events, SysEvent{name: name, has_to: any(sys_apart(part(said, 1, bytes_count(said))), (field: text) -> truth: starts_with(field, "to: Id")), told: sys_told(part(said, 1, bytes_count(said)))})
             if word is "singleton ": known.singletons = append(known.singletons, name)
+    # Both are fields of the game, where the singleton is called what it is in small letters.
+    loop p in known.components:
+        if any(known.singletons, (one: text) -> truth: lower(one) is p.name): sys_wrong(files[p.file], p.at, "`component {p.name}` and a singleton have one name; call one of them something else")
     loop f, from in files:
         loop i, line in split(from.src, "\n"):
             if sys_word(line) is "system ": known.systems = append(known.systems, sys_read(known, files, f, i + 1, line))
     known
+
+# What a slider, a switch, a choice and a field of the screen say to an event that has a place for it.
+sys_tellers = ["value: f32", "on: truth", "pick: number", "written: text"]
+define sys_told(said: text) -> list of text:
+    loop one in sys_tellers where any(sys_apart(said), (field: text) -> truth: field is one or starts_with(field, one + " =")): collect split(one, ":")[0]
 
 define sys_read(known: SysAll, files: list of Source, f: number, at: number, line: text) -> Sys:
     from = files[f]
@@ -288,7 +296,8 @@ define sys_line(known: SysAll, f: number, at: number, line: text) -> text:
     word = sys_word(line)
     if word is "": return sys_sent(line)
     if word is "component ": return ""
-    if word is "event ": return "public type " + part(line, 6, bytes_count(line))
+    # One that has nothing to say but that it happened.
+    if word is "event ": return "public type " + part(line, 6, bytes_count(line)) + (if contains(line, ":") then "" else ": nothing: truth = false")
     if word is "singleton ": return "public type " + part(line, 10, bytes_count(line))
     loop s in known.systems:
         if s.file is f and s.line is at:
@@ -365,7 +374,7 @@ define sys_has_to(known: SysAll, name: text) -> truth: any(known.events, (n: Sys
 define sys_game(known: SysAll, files: list of Source, order: list of number) -> list of text:
     changing = loop s in known.systems where s.when is not "": collect s
     edit fields = ["is_server: truth", "disabled: list of text", "ghosts: list of u32", "sent_away: list of Event", "who: World", "commands: Commands", "now: Now"]
-    edit fresh = ["is_server: true", "disabled: []", "ghosts: []", "sent_away: []", "who: new_world()", "commands: no_commands()", "now: Now\{seconds: 1 / 60, step: 0, clock: 0\}"]
+    edit fresh = ["is_server: true", "disabled: []", "ghosts: []", "sent_away: []", "who: new_world()", "commands: no_commands()", "now: Now\{seconds: 1 / 60, step: 0, clock: 0, part: 1\}"]
     loop p in known.components:
         fields = append(fields, "{p.name}: Column<{p.type_text}>")
         fresh = append(fresh, "{p.name}: new_column()")
@@ -376,7 +385,7 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
         fields = append(fields, "was_{s.name}: list of {sys_component(known, s.when)}")
         fresh = append(fresh, "was_{s.name}: []")
     edit out = ["",
-        "public type Now: seconds: f32, step: number, clock: f32",
+        "public type Now: seconds: f32, step: number, clock: f32, part: f32",
         "public type Event: {join((loop n in known.events: collect "it_{lower(n.name)}({n.name})") + ["nothing_happened"], ", ")}",
         "public type Entity: {join(if length(known.components) is 0 then ["nothing: maybe truth = none"] else loop p in known.components: collect "{p.name}: maybe {p.type_text} = none", ", ")}",
         "public type Added: to: Id, what: Entity",
@@ -402,6 +411,11 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
     out = out + ["define is_for_ghost({if length(has_to) is 0 then "_g" else "g"}: Game, it: Event) -> truth:", "    choose it:"]
     loop name in has_to: out = append(out, "        it_{lower(name)}(said) then said.to.slot < length(g.ghosts) and g.ghosts[said.to.slot] is said.to.turn")
     out = append(out, "        _ then false")
+    telling = loop n in known.events where length(n.told) > 0: collect n
+    takes = loop one in sys_tellers: collect (if any(telling, (n: SysEvent) -> truth: has(n.told, split(one, ":")[0])) then "" else "_") + one
+    out = out + ["public define with_said(it: Event, {join(takes, ", ")}) -> Event:", "    choose it:"]
+    loop n in telling: out = append(out, "        it_{lower(n.name)}(said) then Event.it_{lower(n.name)}({n.name}\{..said, {join(loop f in n.told: collect "{f}: {f}", ", ")}\})")
+    out = append(out, "        _ then it")
     hidden = loop p in known.components where p.only is "server" or p.only is "owner": collect "{p.name}: {if p.only is "server" then "none" else "if is_owner then it.{p.name} else none"}"
     out = append(out, "public define known_to(it: Entity, {if any(known.components, (p: SysComponent) -> truth: p.only is "owner") then "" else "_"}is_owner: truth) -> Entity: {if length(hidden) is 0 then "it" else "Entity\{..it, {join(hidden, ", ")}\}"}")
     out = out + sys_for_engine(known)
