@@ -113,6 +113,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is on the screen is said in files, as the world is** - `ui/purse.ui` beside the game has a `panel` with `words`, `button` and
   `slider` in it, what each `says` and which event it `sends`. It is in the game by lying there, reads the game's singletons by name, and is changed
   while the game runs. A mistake is told with its file and line. The templates, the guide and the examples are written so.
+- **Mods are looked for and chosen inside the game** - every place that mods come from can be searched by the same calls, and what the
+  player chooses comes in at once. The orb `curseforge` is a third such place, beside `modio` and `workshop`.
+- **mod.io, for mods in a game sold anywhere** - the orb `modio` signs the player in with a letter and a code, lays what they subscribe
+  to among the `mods` of the game while it goes on, and shares what they have made. It is another place behind the same calls as
+  Steam's workshop, and a place can now ask the player something first. `outside` sends forms with files in them and fetches large files.
+- **What players make, shared through Steam's workshop** - the orb `workshop` lays what the player subscribes to among the `mods` of the game while it
+  goes on, and shares what they have made from inside it. `mods` knows any such place by the same few calls (`ModSource`).
+- **What a game opens for mods has a version** - `rule_mods` says which files mods may change. One made for another version, or with a file
+  that the game never reads, is told instead of failing in silence.
 - **The mouse and the keys follow what is on the screen** - `mouse = locked` in a game hides the mouse and lets it turn the view, as the 3D template
   does. A part in `ui` that says `takes = mouse` or `takes = all` gets it, and gives it back when it is gone. `modes` are what one does for a while,
   on foot, driving or building, each with actions of its own (`doing.now = "driving"`). Escape, F12, the editor, another window and a held Alt let the
@@ -1052,6 +1061,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   numbers of nineteen digits when the list had been given a fraction, and compared wrongly, without an error.
 - **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
   `contains` and most of what is built in.
+- **`remove_tree` can no longer take a whole disk** - on Windows an empty path went through the root of the drive and deleted what lay there. A path
+  that names no folder of its own (`""`, `/`, `C:\`, `..`) now deletes nothing, everywhere, and a folder that is a link goes without what it leads to.
 - **`deterministic define` keeps its promise** - it let a function read the clock, the network and whatever an `external define`
   brings in, since it knew them by names they no longer had. The error now says what differs and through which function.
 - **"Go to definition" finds what the project's own orbs declare** - it knew only the orbs that came with Orion, and went to
