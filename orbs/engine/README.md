@@ -134,6 +134,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `glass` `skin` | what one sees through, and what light goes into |
 | `light` `sky` | what shines, all round or as a `panel`, and the sky, once in a scene |
 | `hidden` | not drawn, nor what stands under it |
+| `locked` | the editor's hand goes past it, and neither moves it nor takes it out; the game does not mind |
 | `seen_to` | how many metres away it and what is under it matter, for a scene in pieces |
 
 | while the game runs | |
