@@ -204,6 +204,15 @@ static void begin_anew(void) {
     Sleep(1000); /* the driver has to come back first */
     GetStartupInfoW(&as);
     if (!CreateProcessW(self, GetCommandLineW(), NULL, NULL, TRUE, 0, NULL, NULL, &as, &next)) return;
+    /* Under `orbit run` it is told who goes on. */
+    const char *follow = getenv("ORION_FOLLOW"), *bar = follow ? strrchr(follow, '|') : NULL;
+    char path[1024];
+    FILE *anew = NULL;
+    if (bar && snprintf(path, sizeof path, "%.*s/anew.%s", (int)(bar - follow), follow, bar + 1) < (int)sizeof path) anew = fopen(path, "w");
+    if (anew) {
+        fprintf(anew, "%lu", (unsigned long)next.dwProcessId);
+        fclose(anew);
+    }
     /* No goodbye to a driver that no longer answers. */
     TerminateProcess(GetCurrentProcess(), 0);
 #else
