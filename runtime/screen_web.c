@@ -17,7 +17,6 @@ void PAGE(window_fill)(int on);
 void PAGE(window_most)(double a_second);
 void PAGE(window_ease)(double a_second);
 int PAGE(window_rests)(void);
-int PAGE(window_rest)(int ms);
 void PAGE(window_close)(void);
 int PAGE(event_next)(void);
 int PAGE(event_key)(void);
@@ -75,10 +74,6 @@ void PAGE(card_clear)(double r, double g, double b, double a, int once);
 void PAGE(card_target)(int id);
 void PAGE(card_fresh)(void);
 int PAGE(card_made)(int id);
-int PAGE(card_coming)(int id);
-int PAGE(card_may_rest)(void);
-void PAGE(card_step_aside)(void);
-void PAGE(card_step_back)(void);
 void PAGE(card_part)(int x, int y, int width, int height);
 void PAGE(card_draw)(int look, int corners, int items);
 void PAGE(card_draw_counted)(int look, int counted);
@@ -230,12 +225,6 @@ i64 gpu_took(void) { return page_card_took(); }
 i64 gpu_meter(i64 wanted) { return page_card_meter((int)wanted); }
 i64 gpu_begin(i64 w, i64 h) { target = 0; gone_forget(); page_card_begin((int)w, (int)h); return 0; }
 i64 gpu_show(void) { page_card_show(); return 0; }
-/* The browser shows what was drawn, and hears what is done, only when the program has let go of it. */
-i64 gpu_may_rest(void) { return page_card_may_rest(); }
-i64 gpu_step_aside(void) { page_card_step_aside(); return 0; }
-i64 gpu_step_back(i64 w, i64 h) { (void)w, (void)h; page_card_step_back(); return 0; }
-i64 gpu_rest(i64 ms) { return page_window_rest((int)ms); }
-i64 gpu_coming(i64 id) { return page_card_coming(row_of(id)); }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }
 i64 gpu_buffer(const void *list) { gone_forget(); return made(page_card_buffer(list_items(list), items_bytes(list))); }
 i64 gpu_room(i64 bytes) { gone_forget(); return made(page_card_room((int)bytes)); }

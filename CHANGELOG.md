@@ -18,9 +18,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
   mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
   the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
-- **The menu is there at once** - with `first = "menu"` in `game.config` a game shows Orion's mark and then its name and menu, and the world is made ready
-  behind them. The menu moves all the while, and who plays before all is there waits only for what is left. The shaders the
-  first picture needs are made first. The templates, Bramblewick and Showcase begin so.
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.

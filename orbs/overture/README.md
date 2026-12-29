@@ -4,8 +4,7 @@ The menu that lies over the game itself. What one sees goes soft and nearly blac
 stars, and is itself again when one goes on. Nothing is loaded and nothing is left: one is in the game all the time.
 
 **With [`engine`](../engine) there is nothing to do**: the menu of every game is this one. `ways_to_begin()` in the game are the ways
-to begin a new one, see [Orion Engine](../../docs/ENGINE.md). `first = "menu"` in `game.config` shows it before the game, while the world is
-made ready: see [`loading`](../loading/README.md).
+to begin a new one, see [Orion Engine](../../docs/ENGINE.md).
 
 In a program of one's own that draws with [`render`](../render):
 
