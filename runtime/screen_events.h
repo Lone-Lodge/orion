@@ -1,5 +1,10 @@
 /* screen_events.h - the events a window has seen and nobody has asked for yet, and
  * the loop. Included once, by the file that opens the window on this system. */
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 i64 wnd_title(const char *title);
 i64 wnd_pump(void);
 i64 wnd_close(void);
@@ -214,12 +219,100 @@ i64 wnd_does(i64 what) { (void)what; return 0; }
 i64 wnd_is_maximised(void) { return 0; }
 #endif
 
+/* ---- How often there is a turn ----
+ * The screen gives the pace of a window that is in front. Behind another it goes no faster than most screens show, so
+ * that the card is there for the game that is played, and one that nobody sees only keeps its time and its company.
+ * ORION_AWAKE=1 leaves that out, for tests and measuring. */
+enum { SEEN_NOT, SEEN_BESIDE, SEEN_FRONT };
+static int wnd_seen(void);
+static double wnd_hertz(void);   /* pictures a second on the screen, or 0 when nobody knows */
+/* Four steps of a game that takes sixty a second: more than five in a turn and it would lose time. */
+#define UNSEEN_PACE 15
+
+static double most_turns, eased_turns;   /* a second, or 0 when nobody has said */
+static int rests;                        /* 0 at full pace, 1 slower than it could, 2 when nobody sees it */
+
+i64 wnd_most(double a_second) { most_turns = a_second; return 0; }
+i64 wnd_ease(double a_second) { eased_turns = a_second; return 0; }
+i64 wnd_rests(void) { return rests; }
+
+static double pace_ms(void) {
+#ifdef _WIN32
+    LARGE_INTEGER now, each;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&each);
+    return (double)now.QuadPart * 1000 / (double)each.QuadPart;
+#else
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)now.tv_sec * 1000 + (double)now.tv_nsec / 1e6;
+#endif
+}
+
+static void pace_sleep(double ms) {
+#ifdef _WIN32
+    static HANDLE timer;
+    LARGE_INTEGER due;
+    due.QuadPart = -(LONGLONG)(ms * 10000);
+    if (!timer) timer = CreateWaitableTimerExW(NULL, NULL, 2 /* high resolution, or it is up to 16 ms late */, TIMER_ALL_ACCESS);
+    if (timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(timer, INFINITE);
+    else Sleep((DWORD)ms);
+#else
+    struct timespec t = {(time_t)(ms / 1000), (long)((ms - 1000 * (double)(long)(ms / 1000)) * 1e6)};
+    nanosleep(&t, NULL);
+#endif
+}
+
+/* How many ms there are to be from one turn to the next, or 0 for as the screen goes. */
+static double pace_wanted(void) {
+    static int awake = -1;
+    static double slow = 1000.0 / 60;
+    if (awake < 0) awake = getenv("ORION_AWAKE") != NULL;
+    double chosen = most_turns > 0 ? 1000 / most_turns : 0, hertz = wnd_hertz();
+    /* One that asks for as much as the screen shows, or more, is let go in step with it. */
+    if (hertz > 0 && most_turns >= hertz * 0.98) chosen = 0;
+    int seen = awake ? SEEN_FRONT : wnd_seen();
+    rests = 0;
+    if (seen == SEEN_NOT) {
+        /* Little by little, so that the sound is made farther ahead before the turns are far apart. */
+        slow *= 1.25;
+        if (slow > 1000.0 / UNSEEN_PACE) slow = 1000.0 / UNSEEN_PACE;
+        rests = 2;
+        return slow > chosen ? slow : chosen;
+    }
+    slow = 1000.0 / 60;
+    double eased = awake ? 0 : eased_turns;
+    if (seen == SEEN_BESIDE && (eased <= 0 || eased > 60)) eased = 60;
+    if (eased <= 0) return chosen;
+    /* Each picture is there for as many of the screen's as the one before, or it would be seen to jerk. */
+    double each = 1000 / eased;
+    if (hertz > 0) {
+        int times = (int)(hertz / eased + 0.5);
+        if (times < 2) return chosen;
+        each = times * 1000 / hertz;
+    }
+    if (each <= chosen) return chosen;
+    rests = 1;
+    return each;
+}
+
+static void keep_pace(void) {
+    static double next;
+    double each = pace_wanted(), now = pace_ms();
+    if (each <= 0) { next = 0; return; }
+    if (next > now + each) next = now + each;
+    if (next > now) pace_sleep(next - now);
+    /* From when it should have been, so that it comes out even, but what was lost is not taken back. */
+    next = (next > now - each ? next : now) + each;
+}
+
 /* `turn` again and again until the window is closed. In a page the browser does the
  * asking, and this comes back at once. */
 i64 wnd_run(void *turn) {
     while (wnd_pump()) {
         orion_call_turn(turn, 0);
         follow_turn();
+        keep_pace();
     }
     wnd_close();
     return 0;

@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
+  and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
+  the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
+- **Every room in Showcase is a place** - rooms 2 to 9 were one corridor in eight colours. They are now gates of neon over a floor that mirrors, a hall
+  of brick and steel under a cradle of Newton's, a cave with lava, a pool with falls, a museum, a greenhouse, a concert hall whose end wall
+  dances to what is heard, and an arcade with invaders.
+- **Nothing new holds up a game that goes on** - from its 30th picture a page waits for no shader: what is made ahead, or handed over by another
+  core, is made beside the pictures, and smoke and fire (`vfx`) begin when the card has made what they work with. Showcase stood still 20
+  times on the way through its rooms, before physics, effects and figures.
+- **A course among old arches** - `orbit new x 2d` begins with a course of light stone and moss, the Orion figure, stars to take and a ring to reach.
+  It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
+- **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
+  going over in the next. `use tiles` in a game without `main` brings ground, a runner and crates for any look.
 - **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
   the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
 - **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
@@ -18,6 +31,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
   has its own there with `offers` and `takes`, which take the place of `wakes`.
+- **The editor in a game with a way of its own** - a game that builds with its own hand can be changed in the engine's editor too: `told` in `start_game` says its
+  things as a scene, and what is done by hand is one change to undo. Its own pens lie in the ring that Space opens (`to_game` in `Tool`).
+- **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
+  a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
+  found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
@@ -30,6 +48,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   Rain, wind and thunder are played in the group `weather` (`thunder`).
 - **Bramblewick is the castle one builds on** - `games/bramblewick` is the page with that name, and `tests/speed/shaping` is gone into it. The older
   game there is gone. It is where new parts of the engine are tried. `page.py` beside it makes the page for claude.ai.
+- **A game rests when nothing happens** - `screen: most` in `game.config`, and in the menu, is how many pictures a second there may be. A menu goes at 60, and at 30
+  when it is let be. A window behind the one that is used goes at about 60, and one that is minimised or covered takes 15 turns a second and draws nothing, while time,
+  sound and play over a net go on (`window_at_most`, `window_eases_to`, `window_rests`, `window_is_seen` in `window`, `no_picture` in `gpu`, `nobody_looks` in `play`). `ORION_AWAKE=1` turns it off for measuring.
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
@@ -120,8 +141,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
   and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
   text to copy. The new orb `controls` has tables that sort, trees, pages, dialogs and notes. `tests/page/parts.or` shows it all.
-- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
-  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+- **The menu lies over the game** - every game on `engine` starts where one was, and behind its menu the picture goes soft and
+  dark with a few faint stars, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
   while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
 - **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
   there; `town_samples` in kit `town` has them for walls, houses, roads and fences.

@@ -214,8 +214,15 @@ i64 spk_wanted(void) {
     }
     /* A game with uneven turns is kept farther ahead, so that it need not crackle. */
     if (__atomic_exchange_n(&late, 0, __ATOMIC_RELAXED) && lead < 8192) lead += 512;
+    /* A window that nobody sees takes its turns far apart, and then it is made for two of them. One long turn alone is
+     * something that was loaded. */
+    static i64 before;
+    i64 apart = gone < before ? gone : before;
+    before = gone;
+    unsigned enough = (unsigned)((apart < 120 ? apart : 120) * 2 * (RATE / 1000));
+    if (enough < lead) enough = lead;
     unsigned ahead = made - __atomic_load_n(&taken, __ATOMIC_ACQUIRE);
-    return ahead < lead ? lead - ahead : 0;
+    return ahead < enough ? enough - ahead : 0;
 }
 
 /* `list` is a `list of f32`: left and right in turn. */

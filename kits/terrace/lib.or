@@ -1,0 +1,496 @@
+# terrace - pale stone with grass on top, in any size, for a course to run and jump on.
+#
+#   Terrace  Arch  Hills  TerracePart  part_of  Yard
+#   yard_of  yard_seen  yard_pieces
+#
+# In the scene of a game that says `use terrace`:
+#
+#   thing ledge:
+#       at = (0, 2, -8)                      # the middle of its top, where one stands
+#       terrace = (size: (4, 1, 3), grass: true)
+#   thing up:
+#       at = (0, 2, -8)                      # the middle of its upper edge
+#       terrace = (size: (3, 1, 0), falls: (2, 5))
+#   thing gate:
+#       terrace = (size: (6, 5, 4), door: (1.6, 2.6))
+#   thing over:
+#       arch = (reach: 9, thick: 1.2)
+#   thing far:
+#       hills = (near: 160, high: 45)
+
+use math
+use physics
+use render
+use shape
+
+# Stone, `size` wide, high and deep, where `at` is the middle of its top. With `grass` it wears a soft edge of it. With `falls` it is a ramp that comes
+# down so many metres over so many, towards z, and `size` is how wide and thick it is. With `door` there is a way through it along z, so wide and high,
+# and its upper corners are round.
+public type Terrace: size: Vec3, grass: maybe truth, falls: maybe Vec2, door: maybe Vec2
+
+# Half a ring that stands on the ground at `at`: `reach` is from the middle to the inner side.
+public type Arch: reach: f32, thick: f32, deep: maybe f32
+
+# Rows of hills all round, one behind the other, the first of them `near` metres away.
+public type Hills: near: f32, high: f32, rows: maybe number
+
+# One of them where it stands, `turned` parts of a whole turn.
+public type TerracePart: at: Vec3, turned: f32, terrace: maybe Terrace, arch: maybe Arch, hills: maybe Hills
+
+public define part_of(at: Vec3, turned: f32 = 0, terrace: maybe Terrace = none, arch: maybe Arch = none, hills: maybe Hills = none) -> TerracePart:
+    example part_of(vec3(1, 2, 3), arch: some(Arch{reach: 5, thick: 1, deep: none})).turned is 0
+    TerracePart{at: at, turned: turned, terrace: terrace, arch: arch, hills: hills}
+
+# All of it as models on the card.
+public type Yard: copies: list of Copies
+
+# --- Colours, as a designer says them ---
+
+const TAU = 6.2831855
+stone_tones = [Vec3{x: 0.80, y: 0.72, z: 0.675}, Vec3{x: 0.785, y: 0.705, z: 0.66}, Vec3{x: 0.815, y: 0.74, z: 0.695}]
+joint_tone = Vec3{x: 0.50, y: 0.44, z: 0.41}
+turf_tone = Vec3{x: 0.37, y: 0.38, z: 0.17}
+blade_tones = [Vec3{x: 0.45, y: 0.455, z: 0.20}, Vec3{x: 0.385, y: 0.405, z: 0.165}, Vec3{x: 0.51, y: 0.50, z: 0.24}]
+hill_tone = Vec3{x: 0.42, y: 0.385, z: 0.41}
+
+# How large a slab is, about, and how wide the joint between two.
+const SLAB = 1.6
+const JOINT = 0.007
+
+# --- Slabs ---
+
+# The stone in three tones, and the dark that is seen between the slabs.
+type Slabs: tones: list of Mesh, joints: Mesh
+
+define no_slabs() -> Slabs: Slabs{tones: [new_mesh(), new_mesh(), new_mesh()], joints: new_mesh()}
+
+# A side to lay slabs on: from the corner `at`, `along` and `up` to its other corners, seen from where `out` points.
+type Side: at: Vec3, along: Vec3, up: Vec3, out: Vec3
+
+define luck(a: f32, b: f32) -> f32:
+    x = sin(a * 12.9898 + b * 78.233) * 43758.547
+    x - floor(x)
+
+define corner_at(edit m: Mesh, at: Vec3, facing: Vec3): m.corners = append(m.corners, Corner{at: at, facing: facing, on: vec2(0, 0)})
+
+define four(edit m: Mesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3, out: Vec3):
+    n = length(m.corners)
+    loop p in [a, b, c, d]: corner_at(edit m, p, out)
+    m.faces = append(m.faces, Face{a: n, b: n + 1, c: n + 2})
+    m.faces = append(m.faces, Face{a: n, b: n + 2, c: n + 3})
+
+# The slabs of one side. What is cut off where two sides meet is wider than at a joint, and each side has its half of it. `long` is how long a slab is.
+define lay_slabs(edit s: Slabs, side: Side, long: f32 = SLAB):
+    wide = magnitude(side.along)
+    high = magnitude(side.up)
+    if wide < 0.02 or high < 0.02: return
+    u = scale(side.along, 1 / wide)
+    v = scale(side.up, 1 / high)
+    across = max(1, to_whole(round(wide / long)))
+    rows = max(1, to_whole(round(high / long)))
+    sunk = scale(side.out, -0.02)
+    four(edit s.joints, add(side.at, sunk), add(add(side.at, side.along), sunk), add(add(add(side.at, side.along), side.up), sunk), add(add(side.at, side.up), sunk), side.out)
+    loop i in 0 until across:
+        loop j in 0 until rows:
+            tone = to_whole(luck(i + side.at.x * 3.1 + side.out.x * 7, j + side.at.z * 1.7 + side.out.z * 5) * 2.99)
+            # How far in the flat of the slab begins, and where its cut edge ends: left, right, below, above.
+            ends = [i is 0, i is across - 1, j is 0, j is rows - 1]
+            flat = loop e in ends: collect if e then 0.045 else 0.013 + JOINT
+            rim = loop e in ends: collect if e then 0.018 else JOINT
+            low_u = wide * i / across
+            top_u = wide * (i + 1) / across
+            low_v = high * j / rows
+            top_v = high * (j + 1) / rows
+            place = (a: f32, b: f32, down: f32): add(add(add(side.at, scale(u, a)), scale(v, b)), scale(side.out, 0 - down))
+            inner = [place(low_u + flat[0], low_v + flat[2], 0), place(top_u - flat[1], low_v + flat[2], 0), place(top_u - flat[1], top_v - flat[3], 0), place(low_u + flat[0], top_v - flat[3], 0)]
+            outer = [place(low_u + rim[0], low_v + rim[2], 0.018), place(top_u - rim[1], low_v + rim[2], 0.018), place(top_u - rim[1], top_v - rim[3], 0.018), place(low_u + rim[0], top_v - rim[3], 0.018)]
+            four(edit s.tones[tone], inner[0], inner[1], inner[2], inner[3], side.out)
+            loop k, way in [scale(v, -1), u, v, scale(u, -1)]:
+                n = (k + 1) % 4
+                four(edit s.tones[tone], outer[k], outer[n], inner[n], inner[k], norm(add(side.out, way)))
+
+# A box of slabs whose sides go along `right` and `ahead` and straight up, `at` in the middle of its top.
+define lay_box(edit s: Slabs, at: Vec3, right: Vec3, up: Vec3, back: Vec3, size: Vec3):
+    r = scale(right, size.x)
+    u = scale(up, size.y)
+    b = scale(back, size.z)
+    corner = (x: f32, y: f32, z: f32): add(add(add(at, scale(r, x)), scale(u, y)), scale(b, z))
+    lay_slabs(edit s, Side{at: corner(-0.5, 0, 0.5), along: r, up: scale(b, -1), out: up})
+    lay_slabs(edit s, Side{at: corner(-0.5, -1, -0.5), along: r, up: b, out: scale(up, -1)})
+    lay_slabs(edit s, Side{at: corner(-0.5, -1, 0.5), along: r, up: u, out: back})
+    lay_slabs(edit s, Side{at: corner(0.5, -1, -0.5), along: scale(r, -1), up: u, out: scale(back, -1)})
+    lay_slabs(edit s, Side{at: corner(0.5, -1, 0.5), along: scale(b, -1), up: u, out: right})
+    lay_slabs(edit s, Side{at: corner(-0.5, -1, -0.5), along: b, up: u, out: scale(right, -1)})
+
+# --- Grass ---
+
+# The outline of a square with round corners, a place about every `step`, clockwise as seen from above, and the way out at each.
+type Rim: at: Vec2, out: Vec2
+
+define rim_of(wide: f32, deep: f32, round: f32, step: f32) -> list of Rim:
+    half = vec2(wide / 2 - round, deep / 2 - round)
+    out = loop k in 0 until 4:
+        turn = k / 4 * TAU
+        # Along one side, and then round the corner after it.
+        a = turned2(vec2(1, 0), turn)
+        side = turned2(vec2(0, 1), turn)
+        reach = if k % 2 is 0 then half.x else half.y
+        way = if k % 2 is 0 then half.y else half.x
+        many = max(1, to_whole(way * 2 / step))
+        loop i in 0 until many: collect Rim{at: add2(scale2(a, reach + round), scale2(side, (i / many * 2 - 1) * way)), out: a}
+        loop i in 0 until 4:
+            o = turned2(vec2(1, 0), turn + i / 16 * TAU)
+            collect Rim{at: add2(add2(scale2(a, reach), scale2(side, way)), scale2(o, round)), out: o}
+    out
+
+define turned2(v: Vec2, by: f32) -> Vec2: vec2(v.x * cos(by) - v.y * sin(by), v.x * sin(by) + v.y * cos(by))
+
+# The edge of the grass from under it to the top of it: how far out, and how high.
+sod_edge = [Vec2{x: -0.02, y: -0.24}, Vec2{x: 0.055, y: -0.215}, Vec2{x: 0.085, y: -0.13}, Vec2{x: 0.075, y: -0.02}, Vec2{x: 0.01, y: 0.055}, Vec2{x: -0.12, y: 0.085}, Vec2{x: -0.35, y: 0.09}]
+
+define sod_mesh(wide: f32, deep: f32, seed: f32) -> Mesh:
+    rim = rim_of(wide, deep, min(0.16, min(wide, deep) / 4), 0.14)
+    count = length(rim)
+    edit m = new_mesh()
+    loop k, e in sod_edge:
+        loop i, r in rim:
+            # It hangs down in tongues, some of them longer.
+            tongue = 0.62 + 0.55 * wave(i, count, seed)
+            bulge = 1 + 0.5 * wave(i, count, seed + 9)
+            down = if e.y < 0 then e.y * tongue else e.y
+            # Farther in it is the same square, only smaller: a corner that is pushed in would turn over.
+            most = vec2(wide / 2 + max(e.x, 0 - min(wide, deep) / 3), deep / 2 + max(e.x, 0 - min(wide, deep) / 3))
+            at = if e.x > 0 then add2(r.at, scale2(r.out, e.x * bulge)) else vec2(clamp(r.at.x, 0 - most.x, most.x), clamp(r.at.y, 0 - most.y, most.y))
+            facing = [vec2(0.2, -1), vec2(0.9, -0.4), vec2(1, 0.1), vec2(0.9, 0.45), vec2(0.5, 0.86), vec2(0.12, 1), vec2(0, 1)][k]
+            corner_at(edit m, vec3(at.x, down, at.y), norm(vec3(r.out.x * facing.x, facing.y, r.out.y * facing.x)))
+    loop k in 0 until length(sod_edge) - 1:
+        loop i in 0 until count:
+            n = (i + 1) % count
+            a = k * count + i
+            b = k * count + n
+            c = (k + 1) * count + n
+            d = (k + 1) * count + i
+            m.faces = append(m.faces, Face{a: a, b: d, c: c})
+            m.faces = append(m.faces, Face{a: a, b: c, c: b})
+    last = (length(sod_edge) - 1) * count
+    middle = length(m.corners)
+    corner_at(edit m, vec3(0, 0.09, 0), vec3(0, 1, 0))
+    loop i in 0 until count: m.faces = append(m.faces, Face{a: last + i, b: middle, c: last + (i + 1) % count})
+    m
+
+# From 0 to 1, soft from one place to the next and the same where the rim meets itself.
+define wave(i: number, count: number, seed: f32) -> f32:
+    x = i / count * TAU
+    lumps = floor(count / 9) + 1
+    0.5 + 0.25 * sin(x * lumps + seed * 5 + 2 * sin(x * floor(lumps / 3) + seed)) + 0.25 * sin(x * (lumps * 2 + 1) + seed * 11)
+
+# A few blades that stand together. Farther off than `NEAR_GRASS` metres each is one straight triangle, and there are fewer.
+const NEAR_GRASS = 9
+define tuft_mesh(is_near: truth) -> Mesh:
+    edit m = new_mesh()
+    blades = if is_near then 7 else 5
+    loop k in 0 until blades:
+        a = k / blades * TAU + luck(k, 1)
+        out = vec3(cos(a), 0, sin(a))
+        side = scale(vec3(0 - out.z, 0, out.x), if is_near then 0.011 else 0.018)
+        foot = scale(out, 0.03 + 0.03 * luck(k, 2))
+        high = 0.10 + 0.07 * luck(k, 3)
+        bend = add(foot, add(scale(out, 0.025), vec3(0, high * 0.6, 0)))
+        tip = add(foot, add(scale(out, 0.085), vec3(0, high, 0)))
+        n = length(m.corners)
+        # They are lit as the ground is, or each would glitter on its own.
+        up = norm(add(vec3(0, 1, 0), scale(out, 0.1)))
+        loop p in [sub(foot, side), add(foot, side), add(bend, scale(side, 0.8)), sub(bend, scale(side, 0.8)), tip]: corner_at(edit m, p, up)
+        loop f in if is_near then [[0, 1, 2], [0, 2, 3], [3, 2, 4]] else [[0, 1, 4]]:
+            m.faces = append(m.faces, Face{a: n + f[0], b: n + f[1], c: n + f[2]})
+            m.faces = append(m.faces, Face{a: n + f[0], b: n + f[2], c: n + f[1]})
+    m
+
+define tufts_on(wide: f32, deep: f32, place: Mat4, seed: f32) -> list of Copy:
+    area = wide * deep
+    inside = to_whole(area * 26)
+    top = loop i in 0 until inside:
+        x = (luck(i, seed) - 0.5) * (wide + 0.02)
+        z = (luck(i, seed + 3) - 0.5) * (deep + 0.02)
+        collect tuft_at(place, vec3(x, 0.075, z), vec3(0, 1, 0), i, seed)
+    rim = loop i, r in rim_of(wide, deep, 0.12, 0.11):
+        far = 0.05 * luck(i, seed) - 0.03
+        out = norm(vec3(r.out.x, 5 + 3 * luck(i, seed + 1), r.out.y))
+        collect tuft_at(place, vec3(r.at.x + r.out.x * far, 0.06 - 0.03 * luck(i, seed + 2), r.at.y + r.out.y * far), out, i, seed + 7)
+    top + rim
+
+define tuft_at(place: Mat4, at: Vec3, up: Vec3, i: number, seed: f32) -> Copy:
+    much = 0.7 + 0.6 * luck(i, seed + 5)
+    lean = if up.y > 0.999 then quat_none() else quat_about(cross(vec3(0, 1, 0), up), atan2(magnitude(vec3(up.x, 0, up.z)), up.y))
+    spun = quat_times(lean, quat_about(vec3(0, 1, 0), luck(i, seed + 6) * TAU))
+    Copy{at: mat_point(place, at), turned: quat_times(turn_in(place), spun), size: vec3(much, much, much), paint: blade_tones[i % 3]}
+
+# How a place about the up axis is turned.
+define turn_in(place: Mat4) -> Quat:
+    x = mat_direction(place, vec3(1, 0, 0))
+    quat_about(vec3(0, 1, 0), atan2(0 - x.z, x.x))
+
+# --- Arches and gates ---
+
+# Slabs laid straight, along x from 0, are bent to half a ring: x becomes the way round.
+define bent_mesh(m: Mesh, reach: f32) -> Mesh:
+    corners = loop c in m.corners:
+        a = c.at.x / reach
+        n = c.facing
+        collect Corner{..c, at: vec3(0 - cos(a) * (reach + c.at.y), sin(a) * (reach + c.at.y), c.at.z), facing: vec3(sin(a) * n.x - cos(a) * n.y, cos(a) * n.x + sin(a) * n.y, n.z)}
+    Mesh{..m, corners: corners}
+
+define arch_slabs(a: Arch) -> Slabs:
+    edit s = no_slabs()
+    deep = said_or(a.deep, a.thick)
+    long = a.reach * TAU / 2
+    # Short pieces, so that none of them looks straight.
+    lay_box_bent(edit s, long, a.thick, deep)
+    edit tones = loop m in s.tones: collect bent_mesh(m, a.reach)
+    # A round plate with an eye in it, to the right of the top.
+    r = a.thick * 0.72
+    plate = [vec2(r * 0.42, 0), vec2(r * 0.42, 1), vec2(r * 0.52, 1.03), vec2(r * 0.92, 1.03), vec2(r, 1), vec2(r, 0)]
+    way = TAU / 8
+    round_plate = lathe(loop p in reversed(plate): collect vec2(p.x, (p.y - 0.5) * (deep + 0.18)), 40)
+    join_mesh(edit tones[2], place_mesh(round_plate, mat_place(vec3(sin(way) * (a.reach + a.thick / 2), cos(way) * (a.reach + a.thick / 2), 0), quat_about(vec3(1, 0, 0), TAU / 4), vec3(1, 1, 1))))
+    eye = lathe([vec2(0, -0.5 * (deep + 0.03)), vec2(r * 0.44, -0.5 * (deep + 0.03)), vec2(r * 0.44, 0.5 * (deep + 0.03)), vec2(0, 0.5 * (deep + 0.03))], 32)
+    edit joints = bent_mesh(s.joints, a.reach)
+    join_mesh(edit joints, place_mesh(eye, mat_place(vec3(sin(way) * (a.reach + a.thick / 2), cos(way) * (a.reach + a.thick / 2), 0), quat_about(vec3(1, 0, 0), TAU / 4), vec3(1, 1, 1))))
+    Slabs{tones: tones, joints: joints}
+
+define said_or(x: maybe f32, otherwise: f32) -> f32:
+    choose x:
+        some(it) then it
+        none then otherwise
+
+define lay_box_bent(edit s: Slabs, long: f32, thick: f32, deep: f32):
+    stones = max(5, to_whole(round(long / 3.2)))
+    parts = 6
+    step = long / (stones * parts)
+    loop i in 0 until stones * parts:
+        at = i * step
+        # The cut edge is only where a stone ends.
+        first = i % parts is 0
+        last = i % parts is parts - 1
+        tone = to_whole(luck(i // parts, long) * 2.99)
+        low = at + (if first then JOINT else 0)
+        top = at + step - (if last then JOINT else 0)
+        c = 0.05
+        ring = [vec2(0, 0 - deep / 2 + c), vec2(0, deep / 2 - c), vec2(c, deep / 2), vec2(thick - c, deep / 2), vec2(thick, deep / 2 - c), vec2(thick, 0 - deep / 2 + c), vec2(thick - c, 0 - deep / 2), vec2(c, 0 - deep / 2)]
+        loop k, p in ring:
+            q = ring[(k + 1) % 8]
+            out = norm(vec3(0, p.y - q.y, q.x - p.x))
+            facing = if dot(out, vec3(0, p.x + q.x - thick, p.y + q.y)) < 0 then scale(out, -1) else out
+            four(edit s.tones[tone], vec3(low, p.x, p.y), vec3(top, p.x, p.y), vec3(top, q.x, q.y), vec3(low, q.x, q.y), facing)
+            inwards = scale(facing, -0.02)
+            four(edit s.joints, add(vec3(at, p.x, p.y), inwards), add(vec3(at + step, p.x, p.y), inwards), add(vec3(at + step, q.x, q.y), inwards), add(vec3(at, q.x, q.y), inwards), facing)
+
+# The front of a gate from its left foot over the top and back round the door, on the ground, where y is up.
+define gate_outline(wide: f32, high: f32, door: Vec2, round: f32) -> list of Vec2:
+    left = [vec2(0 - wide / 2, 0)] + (loop i in 0 to 8: collect vec2(0 - wide / 2 + round - cos(i / 32 * TAU) * round, high - round + sin(i / 32 * TAU) * round))
+    right = loop p in reversed(left): collect vec2(0 - p.x, p.y)
+    left + right + door_outline(door, 0)
+
+define door_outline(door: Vec2, more: f32) -> list of Vec2:
+    r = door.x / 2 + more
+    straight_up = max(0.01, door.y - door.x / 2)
+    [vec2(r, 0)] + (loop i in 0 to 14: collect vec2(cos(i / 28 * TAU) * r, straight_up + sin(i / 28 * TAU) * min(r, door.y + more - straight_up))) + [vec2(0 - r, 0)]
+
+# An outline in the front, `deep` along z with its middle in 0.
+define front_raised(outline: list of Vec2, deep: f32) -> Mesh:
+    flat = loop p in outline: collect vec3(p.x, 0, 0 - p.y)
+    place_mesh(raise(flat, deep), mat_place(vec3(0, 0, 0 - deep / 2), quat_about(vec3(1, 0, 0), TAU / 4), vec3(1, 1, 1)))
+
+define gate_slabs(size: Vec3, door: Vec2) -> Slabs:
+    edit s = no_slabs()
+    round = min(size.x, size.y) * 0.22
+    s.tones[0] = front_raised(gate_outline(size.x, size.y, door, round), size.z)
+    # A frame round the door that stands out a little.
+    frame = door_outline(door, 0.2) + reversed(door_outline(door, 0.002))
+    join_mesh(edit s.tones[2], front_raised(frame, size.z + 0.12))
+    # Joints in the wall, at every slab.
+    loop front in [-1, 1]:
+        z = front * (size.z / 2 + 0.002)
+        rows = max(1, to_whole(round(size.y / SLAB)))
+        loop j in 1 until rows:
+            y = size.y * j / rows
+            reach = size.x / 2 - (if y > size.y - round then round - sqrt(max(0, round * round - (y - size.y + round) * (y - size.y + round))) else 0)
+            inner = if y < door.y + 0.2 then door.x / 2 + 0.2 else 0
+            loop side in [-1, 1]: line_on(edit s.joints, vec2(side * inner, y), vec2(side * reach, y), z, front)
+        loop side in [-1, 1]:
+            x = side * (size.x / 4 + door.x / 4)
+            line_on(edit s.joints, vec2(x, 0), vec2(x, size.y - round * 0.3), z, front)
+    s
+
+define line_on(edit m: Mesh, a: Vec2, b: Vec2, z: f32, out: f32):
+    way = norm2(sub2(b, a))
+    w = vec2(0 - way.y * JOINT * 0.8, way.x * JOINT * 0.8)
+    four(edit m, vec3(a.x - w.x, a.y - w.y, z), vec3(b.x - w.x, b.y - w.y, z), vec3(b.x + w.x, b.y + w.y, z), vec3(a.x + w.x, a.y + w.y, z), vec3(0, 0, out))
+    four(edit m, vec3(a.x + w.x, a.y + w.y, z), vec3(b.x + w.x, b.y + w.y, z), vec3(b.x - w.x, b.y - w.y, z), vec3(a.x - w.x, a.y - w.y, z), vec3(0, 0, out))
+
+# --- Hills ---
+
+define hill_row(near: f32, high: f32, seed: f32) -> Mesh:
+    edit m = new_mesh()
+    around = 160
+    loop i in 0 until around:
+        a = i / around * TAU
+        ridge = 0.45 + 0.25 * sin(a * 5 + seed) + 0.18 * sin(a * 11 + seed * 3.7) + 0.08 * sin(a * 23 + seed * 1.3) + 0.04 * sin(a * 41 + seed)
+        way = vec3(cos(a), 0, sin(a))
+        loop k in 0 to 5:
+            # From the foot that nobody sees, over the ridge.
+            up = k / 5
+            # The lowest of them is far in under the course, so that the valley has a floor.
+            deep = if k is 0 then near * 0.02 else near * (1 + 0.35 * up)
+            y = 0 - high * 1.6 + high * (1.6 + ridge) * sin(up * TAU / 4)
+            corner_at(edit m, add(scale(way, deep), vec3(0, y, 0)), norm(sub(vec3(0, 0.35 + up, 0), scale(way, 1 - up * 0.7))))
+    loop i in 0 until around:
+        n = (i + 1) % around
+        loop k in 0 until 5:
+            a = i * 6 + k
+            b = n * 6 + k
+            m.faces = append(m.faces, Face{a: a, b: b, c: b + 1})
+            m.faces = append(m.faces, Face{a: a, b: b + 1, c: a + 1})
+    m
+
+# --- All of it ---
+
+stone_like = Material{rough: 0.92, metal: 0, glow: 0, grain: 0.16, fine: 3}
+turf_like = Material{rough: 1, metal: 0, glow: 0, grain: 0.5, fine: 9}
+
+# What the parts look like, made once for as long as they are the same.
+# no example: needs a graphics card - proven by templates/3d
+public define yard_of(parts: list of TerracePart) -> Yard:
+    edit slabs = no_slabs()
+    edit sods = new_mesh()
+    edit tufts: list of Copy = []
+    edit rows: list of Copies = []
+    loop n, p in parts:
+        place = mat_place(p.at, quat_about(vec3(0, 1, 0), p.turned * TAU), vec3(1, 1, 1))
+        choose p.terrace:
+            some(t) then:
+                join_slabs(edit slabs, terrace_slabs(t), place)
+                if t.grass is some(true) and t.falls is none and t.door is none:
+                    join_mesh(edit sods, place_mesh(sod_mesh(t.size.x, t.size.z, n + 1), place))
+                    tufts = tufts + tufts_on(t.size.x, t.size.z, place, n + 1)
+            none then _ = 0
+        choose p.arch:
+            some(a) then join_slabs(edit slabs, arch_slabs(a), place)
+            none then _ = 0
+        choose p.hills:
+            some(h) then:
+                many = choose h.rows:
+                    some(it) then it
+                    none then 4
+                loop k in 0 until many:
+                    row = place_mesh(hill_row(h.near * pow(1.65, k), h.high * pow(1.42, k), k * 2.1 + 1), place)
+                    rows = append(rows, Copies{..one(row, hill_tone, turf_like), shade: false})
+            none then _ = 0
+    loop i, m in slabs.tones where length(m.faces) > 0: rows = append(rows, one(m, stone_tones[i], stone_like))
+    if length(slabs.joints.faces) > 0: rows = append(rows, one(slabs.joints, joint_tone, turf_like))
+    if length(sods.faces) > 0:
+        rows = append(rows, one(sods, turf_tone, turf_like))
+        # They throw a shadow: what is left out there is shaded as what stands behind it, and black before hills far off.
+        there = keep_data(tufts)
+        rows = append(rows, Copies{..copies(model(tuft_mesh(true)), there, turf_like), until: NEAR_GRASS})
+        rows = append(rows, Copies{..copies(model(tuft_mesh(false)), there, turf_like), from: NEAR_GRASS, until: 70})
+    Yard{copies: named("terrace", rows)}
+
+define terrace_slabs(t: Terrace) -> Slabs:
+    choose t.door:
+        some(door) then:
+            low = vec3(0, 0 - t.size.y, 0)
+            s = gate_slabs(t.size, door)
+            down = mat_place(low, quat_none(), vec3(1, 1, 1))
+            tones = loop m in s.tones: collect place_mesh(m, down)
+            return Slabs{tones: tones, joints: place_mesh(s.joints, down)}
+        none then _ = 0
+    edit s = no_slabs()
+    choose t.falls:
+        some(f) then:
+            r = ramp_of(f)
+            lay_box(edit s, scale(r.way, r.long / 2), vec3(1, 0, 0), r.up, r.way, vec3(t.size.x, t.size.y, r.long))
+        none then lay_box(edit s, vec3(0, 0, 0), vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1), t.size)
+    s
+
+# A ramp goes from its upper edge in 0 along `way`.
+type Ramp: way: Vec3, up: Vec3, long: f32, lean: f32
+
+define ramp_of(falls: Vec2) -> Ramp:
+    lean = atan2(falls.x, falls.y)
+    Ramp{way: vec3(0, 0 - sin(lean), cos(lean)), up: vec3(0, cos(lean), sin(lean)), long: sqrt(falls.x * falls.x + falls.y * falls.y), lean: lean}
+
+define join_slabs(edit s: Slabs, other: Slabs, place: Mat4):
+    loop i, m in other.tones: join_mesh(edit s.tones[i], place_mesh(m, place))
+    join_mesh(edit s.joints, place_mesh(other.joints, place))
+
+define one(m: Mesh, paint: Vec3, like: Material) -> Copies: copies(model(m), keep_data([Copy{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: paint}]), like)
+
+# no example: needs a graphics card - proven by templates/3d
+public define yard_seen(y: Yard) -> list of Copies: y.copies
+
+# --- What is firm ---
+
+# The same as boxes, for whoever walks on it.
+public define yard_pieces(parts: list of TerracePart) -> list of Piece:
+    example length(yard_pieces([part_of(vec3(0, 0, 0), terrace: some(Terrace{size: vec3(4, 1, 4), grass: none, falls: none, door: none}))])) is 1
+    loop p in parts:
+        turned = quat_about(vec3(0, 1, 0), p.turned * TAU)
+        own = choose p.terrace:
+            some(t) then terrace_pieces(t)
+            none then:
+                choose p.arch:
+                    some(a) then arch_pieces(a)
+                    none then []
+        loop it in own: collect piece(it.shape, add(p.at, turn(turned, it.at)), quat_times(turned, it.turned))
+
+define terrace_pieces(t: Terrace) -> list of Piece:
+    choose t.door:
+        some(door) then:
+            side = (t.size.x - door.x) / 2
+            over = t.size.y - door.y
+            return [piece(box(vec3(side, t.size.y, t.size.z)), vec3(0 - (door.x + side) / 2, 0 - t.size.y / 2, 0)),
+                piece(box(vec3(side, t.size.y, t.size.z)), vec3((door.x + side) / 2, 0 - t.size.y / 2, 0)),
+                piece(box(vec3(door.x, over, t.size.z)), vec3(0, 0 - over / 2, 0))]
+        none then _ = 0
+    choose t.falls:
+        some(f) then:
+            r = ramp_of(f)
+            [piece(box(vec3(t.size.x, t.size.y, r.long)), add(scale(r.way, r.long / 2), scale(r.up, 0 - t.size.y / 2)), quat_about(vec3(1, 0, 0), r.lean))]
+        none then:
+            # One stands in the grass and not on the stone under it.
+            top = if t.grass is some(true) then 0.08 else 0
+            [piece(box(vec3(t.size.x, t.size.y + top, t.size.z)), vec3(0, (top - t.size.y) / 2, 0))]
+
+define arch_pieces(a: Arch) -> list of Piece:
+    many = 12
+    r = a.reach + a.thick / 2
+    loop i in 0 until many:
+        w = (i + 0.5) / many * TAU / 2
+        collect piece(box(vec3(r * TAU / 2 / many * 1.08, a.thick, said_or(a.deep, a.thick))), vec3(0 - cos(w) * r, sin(w) * r, 0), quat_about(vec3(0, 0, 1), TAU / 4 - w))
+
+define test_a_ramp_ends_where_it_says():
+    r = ramp_of(vec2(3, 4))
+    foot = scale(r.way, r.long)
+    require abs(foot.y + 3) < 0.001 and abs(foot.z - 4) < 0.001 and abs(dot(r.up, r.way)) < 0.001
+    p = terrace_pieces(Terrace{size: vec3(2, 0.5, 0), grass: none, falls: some(vec2(3, 4)), door: none})[0]
+    # The way along the box is the way down.
+    along = turn(p.turned, vec3(0, 0, 1))
+    require magnitude(sub(along, r.way)) < 0.001
+
+define test_an_arch_stands_on_both_feet():
+    all = arch_pieces(Arch{reach: 5, thick: 1, deep: none})
+    require abs(all[0].at.y - all[11].at.y) < 0.001 and all[0].at.x < -5 and all[6].at.y > 5
+
+define test_slabs_look_outwards():
+    s = terrace_slabs(Terrace{size: vec3(4, 2, 3), grass: none, falls: none, door: none})
+    loop m in s.tones:
+        loop f in m.faces:
+            a = m.corners[f.a]
+            way = cross(sub(m.corners[f.b].at, a.at), sub(m.corners[f.c].at, a.at))
+            require dot(way, a.facing) > 0
+    g = sod_mesh(4, 3, 1)
+    loop f in g.faces:
+        a = g.corners[f.a]
+        way = cross(sub(g.corners[f.b].at, a.at), sub(g.corners[f.c].at, a.at))
+        require dot(way, add(add(a.facing, g.corners[f.b].facing), g.corners[f.c].facing)) > -0.001

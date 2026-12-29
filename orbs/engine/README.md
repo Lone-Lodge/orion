@@ -56,10 +56,14 @@ gives one with only a step.
 | `Sight` | the game as it `was` and is `now`, and which `part` of the way between them to show |
 | `Stage` | what is on the card (`art`), the `speakers`, and the `detail` the player chose, for `effort_named` in [`render`](../render/README.md) |
 
+- **It rests**: a menu goes at 60 pictures a second and at 30 when nobody touches it, and in a window that is hidden nothing is drawn.
+  `before.unseen` in a `draw` of your own says so: play what is to be heard, and leave out the rest. How many pictures a second there may be is chosen in the menu, or by `screen: most` in `game.config`.
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
-  still meanwhile. It lies over the game as strokes of a brush, see [`overture`](../overture/README.md): there is no menu
-  before the game. Its settings have how much detail, how large words are, how fast it goes, and
-  the loudness of each group of sounds that the settings name.
+  still meanwhile. What is behind it goes soft and dark, see [`overture`](../overture/README.md): there is no menu
+  before the game. Its settings have the loudness of each group of sounds that `game.config` names, how much detail, the whole screen, how large
+  words are and how fast it goes, and beside them all that the game and its orbs bring, see "What the one who plays may
+  choose" in [docs/ENGINE.md](../../docs/ENGINE.md). A game that calls `start_game` itself gives them as `brings: (g) -> list of Setting` and
+  `settles: some((g, name, written) -> game)`. `others` in `MenuWords` has their words in another language.
 - **Ways to begin** are given to `start_game`, and "New" is then a list of them, where the one pointed at is seen behind the
   list. With `keeps`, a new game does not write over the old one: "Open" has them all.
 
@@ -88,6 +92,10 @@ start_game(Engine{...}, tools: [wolves_tool()])
 ```
 
 `tools` are the game's own, beside the engine's. In a finished game there is none of it.
+
+A game that keeps its things in a way of its own, and changes them by its own hand, says them with `told`. It gets the scene as it is written and
+answers what it is to be, or `none` when nothing is new, and what was done by hand is then one change to undo. `nothing_had()` is a thing to
+begin from, and `in_editor()` and `editor_holds()` tell the game when its own arrows and hints are to rest.
 
 ## One name, two uses
 

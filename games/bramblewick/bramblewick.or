@@ -1,8 +1,8 @@
 # Bramblewick - a castle on a crag in a lake, to build on by hand, with one tool for all of it: the orb `craft`.
 #
-#   orbit run bramblewick.or           in a window
-#   orbit package bramblewick.or web   a page, see README.md
-#   orbit run bramblewick.or -- count  how long a pull takes
+#   orbit run bramblewick.or                  in a window
+#   orbit package bramblewick.or web --live   a page, see README.md
+#   orbit run bramblewick.or -- count         how long a pull takes
 #
 # A land is lines for `terrain`, and what somebody has built is a list of blocks. `craft` knows
 # neither of them: it is given the whole garden, the knobs of what is chosen and `changed_by`.
@@ -10,6 +10,8 @@
 use aside
 use castle (castle_kit, draw_castle, draw_tower, tips_of)
 use climate
+use edited
+use editor (Tool, ToolSide, Worked, tool)
 use craft
 use heaven
 use marks (SurfaceMark, moss, mud)
@@ -22,6 +24,7 @@ use world
 use engine
 use gpu
 use icons (tool_sign)
+use inspect (Sights)
 use joins
 use math
 use png (png_of)
@@ -126,7 +129,7 @@ define main():
         Beginning{name: "Autumn", fresh: () -> Yard: at_time(new_yard(), 0.57, 17.2), seen: (y: Yard) -> Yard: at_time(y, 0.57, 17.2)},
         Beginning{name: "Winter", fresh: () -> Yard: at_time(new_yard(), 0.88, 14.6), seen: (y: Yard) -> Yard: at_time(y, 0.88, 14.6)},
         Beginning{name: "Dusk", fresh: () -> Yard: at_time(new_yard(), 0.34, 18), seen: (y: Yard) -> Yard: at_time(y, 0.34, 18)},
-        Beginning{name: "Open land", fresh: () -> Yard: yard_of(Garden{..first_garden(), lines: loop l in first_garden().lines where is_of_land(l.kind) and l.kind is not "road": collect l, roots: []}), seen: (y: Yard) -> Yard: at_time(y, 0.18, 10)}])
+        Beginning{name: "Open land", fresh: () -> Yard: yard_of(Garden{..first_garden(), lines: loop l in first_garden().lines where is_of_land(l.kind) and l.kind is not "road": collect l, roots: []}), seen: (y: Yard) -> Yard: at_time(y, 0.18, 10)}], tools: [castle_tool()], sights: castle_sights, told: (y: Yard, scene: Scene<Has<Vec3> >) -> maybe Scene<Has<Vec3> >: if is_crafting(y.craft) or y.play is not none then none else scene_after(scene, y.craft.now.lines))
 
 # The same place at another time of the year and the day.
 define at_time(y: Yard, part: f32, hour: f32) -> Yard:
@@ -137,7 +140,7 @@ define at_time(y: Yard, part: f32, hour: f32) -> Yard:
     ground = Land{..y.weathered, patches: loop p in y.weathered.patches: collect Patch{..p, snow: if p.cover > 0.5 then 0 else snow}, turn: y.weathered.turn + 1}
     Yard{..y, year: Year{..new_year(part, 0), ice: if cold then 1 else 0}, sky: sky, weathered: ground, hour: hour, dial: new_skydial(hour)}
 
-define bramblewick() -> Engine<Yard, Vec3, Art, Wish>:
+define bramblewick() -> Engine<Yard, Has<Vec3>, Art, Wish>:
     Engine{
         title: "Bramblewick",
         settings: embed "game.config" as Settings,
@@ -148,9 +151,67 @@ define bramblewick() -> Engine<Yard, Vec3, Art, Wish>:
         theme: tool_theme(),
         says: english(),
         fresh: new_yard,
-        stand: (y: Yard, _s: Scene<Vec3>) -> Yard: y,
+        stand: stand_edited,
         prepare: prepare,
         systems: [System{..system("shaping", shaping_step), over: buttons_over, draw: draw_yard}]}
+
+# --- In the engine's editor ---
+
+# What was changed in the editor is changed in the garden. One pull there is one step here as well.
+define stand_edited(before: Yard, s: Scene<Has<Vec3> >) -> Yard:
+    if length(s.things) is 0 or not in_editor(): return before
+    edit y = before
+    g = y.craft.now
+    lines, next = lines_after(s, g.lines, g.next)
+    if lines is g.lines: return before
+    now = Garden{..g, lines: lines, next: next}
+    seconds = monotonic_ms() / 1000
+    goes_on = slot_get("castle:edited moment", -1) is y.craft.moment and seconds - slot_get("castle:edited at", 0.0) < 0.5
+    if goes_on:
+        y.craft.now = now
+        y.craft.kept[y.craft.moment] = now
+    else: craft_set(edit y.craft, now)
+    slot_set("castle:edited moment", y.craft.moment)
+    slot_set("castle:edited at", seconds)
+    y.land = with_lines(y.land, lines_on(now))
+    y
+
+define castle_sights(y: Yard, _s: Screen) -> Sights:
+    eye = eye_of(y)
+    Sights{from: eye.from, at: eye.at, up: vec3(0, 1, 0), fov: eye.fov, boxes: castle_boxes(y.built, y.made)}
+
+# The castle's own pens in the editor's ring. One that is in the hand works as it does without the editor.
+define castle_tool() -> Tool<Yard, Has<Vec3> >:
+    made = tool("Castle", ToolSide.left_side, (_w: Worked<Yard, Has<Vec3> >, _room: Vec2) -> list of Part<text>: [small(words("Press Space for the pens."))], (w: Worked<Yard, Has<Vec3> >, _did: Did<text>) -> Worked<Yard, Has<Vec3> >: w, sign: "castle")
+    Tool{
+        ..made, to_game: true, hand: some((w: Worked<Yard, Has<Vec3> >, _s: Screen) -> Worked<Yard, Has<Vec3> >: w), offers: (_w: Worked<Yard, Has<Vec3> >) -> list of ToolKind: our_tools(),
+        takes: with_castle_pen,
+        about: (w: Worked<Yard, Has<Vec3> >, within: text) -> list of ToolKind: if within is "" and has_samples(w.game, edited_id(w.desk.inside.chosen)) then [ToolKind{name: "Style", sign: tool_sign("paint"), paint: vec3(0.8, 0.62, 0.7), tools: [ToolSign{name: "Style", sign: tool_sign("paint")}]}] else [],
+        does: with_castle_style
+    }
+
+define with_castle_pen(before: Worked<Yard, Has<Vec3> >, name: text) -> Worked<Yard, Has<Vec3> >:
+    edit w = before
+    edit y = w.game
+    take_pen(edit y, name)
+    w.game = y
+    w.desk.hand = "Castle"
+    w
+
+# The samples stand round the thing, as with the paint in the hand.
+define with_castle_style(before: Worked<Yard, Has<Vec3> >, name: text) -> Worked<Yard, Has<Vec3> >:
+    if name is not "Style": return before
+    edit w = before
+    edit y = w.game
+    y.chosen = edited_id(w.desk.inside.chosen)
+    y.group = [y.chosen]
+    do_with(edit y, "Style")
+    w.game = y
+    w.desk.hand = "Castle"
+    w.desk.holds = "Paint"
+    w
+
+define has_samples(y: Yard, id: number) -> truth: any(y.stands.owners, (o: Line) -> truth: o.id is id)
 
 # --- What there is from the beginning ---
 
@@ -900,12 +961,28 @@ define open_samples(edit y: Yard, id: number, owner: number):
                 none then high_at(y.land, mid)
             open_fan(edit y.fan, vec3(mid.x, foot + o.high * 0.6, mid.z), clamp(spline_length(straight(o.points)) * 0.5, 2, 6), town_samples(o))
 
+define take_pen(edit y: Yard, name: text):
+    y.section = if name is "Weather" then sky_section else 0
+    y.several = name is "Several"
+    y.tool = 0
+    loop i, n in tools where n is name: y.tool = i
+    y.chosen = 0
+    y.group = []
+
+# While the editor is open and has none of the castle's pens in its hand, its things are the editor's: the hand here only looks round.
+define hand_rests() -> truth: in_editor() and editor_holds() is not "Castle"
+
+define only_looks(s: Screen) -> Screen: Screen{..s, mouse_x: -1000, mouse_y: -1000}
+
 define shaping_step(before: Yard, t: Turn<Wish>) -> Yard:
     edit y = before
+    is_edited = in_editor()
+    rests = hand_rests()
+    if rests and (y.tool > 0 or y.chosen > 0 or y.section > 0): take_pen(edit y, "Pull")
     # What can be done with a thing comes in a ring round the hand, and the tools in another.
     ring_at = y.ring.at
     ring_since = y.ring.since
-    by_ring = belt_turn(edit y.ring, t.screen)
+    by_ring = if is_edited then t.screen else belt_turn(edit y.ring, t.screen)
     choose y.ring.chose:
         some(what) then:
             do_with(edit y, what)
@@ -914,17 +991,12 @@ define shaping_step(before: Yard, t: Turn<Wish>) -> Yard:
                 y.ring.at = ring_at
                 y.ring.since = ring_since
         none then _ = 0
-    s = belt_turn(edit y.belt, by_ring, is_still_hand(before))
+    s = if rests then only_looks(by_ring) else if is_edited then by_ring else belt_turn(edit y.belt, by_ring, is_still_hand(before))
     if y.belt.at is not none: y.ring.at = none
     if y.belt.at is not none and before.belt.at is none: craft_set(edit y.craft, y.craft.kept[y.craft.moment])
     choose y.belt.chose:
         some(name) then:
-            y.section = if name is "Weather" then sky_section else 0
-            y.several = name is "Several"
-            y.tool = 0
-            loop i, n in tools where n is name: y.tool = i
-            y.chosen = 0
-            y.group = []
+            take_pen(edit y, name)
         none then _ = 0
     loop did in t.did:
         choose did.what:
@@ -982,7 +1054,7 @@ define shaping_step(before: Yard, t: Turn<Wish>) -> Yard:
             y.chosen = id_of(mark)
             if pressed_now: y.group = chosen(y.group, id_of(mark), y.several)
             if not has(y.group, y.chosen): y.chosen = if length(y.group) > 0 then y.group[0] else 0
-            if tool is 0 and pressed_now and y.chosen > 0: ring_round(edit y, mouse_at(s), s.time)
+            if tool is 0 and pressed_now and y.chosen > 0 and not is_edited: ring_round(edit y, mouse_at(s), s.time)
         none then _ = 0
     # A press beside everything lets go of what was chosen.
     if tool is 0 and y.craft.near is none and not y.several and any(s.events, (e: Event) -> truth: e.what is "mouse_down" and e.key is "mouse_left"):
@@ -1466,6 +1538,7 @@ type KeyWords: key: text, does: text
 define hint(key: text, does: text) -> KeyWords: KeyWords{key: key, does: does}
 
 define buttons_over(y: Yard, s: Screen, _t: Steering) -> list of Part<Wish>:
+    if hand_rests(): return []
     if y.belt.at is not none: return belt_shown(y.belt, s)
     wide = s.width / s.scale
     narrow = wide < 900
@@ -1773,8 +1846,12 @@ define draw_yard(seen: Sight<Yard>, stage: Stage<Art>) -> Stage<Art>:
     edit art = stage.art
     y = seen.now
     s = seen.screen
-    use_effort(edit art.render, effort_named(stage.detail))
     eye = eye_of(y)
+    if stage.unseen:
+        edit ears = stage.speakers
+        hear(edit art, edit ears, y, eye, s.step)
+        return Stage{..stage, art: art, speakers: ears}
+    use_effort(edit art.render, effort_named(stage.detail))
     shown = land_followed(edit art, y, s, eye)
     if art.soaked is not y.made:
         art.soaked = y.made
@@ -1922,7 +1999,7 @@ define signs_over(y: Yard, s: Screen) -> list of Sign:
     l = looker(eye.from, eye.at, eye.fov, s.width, s.height)
     unit = max(0.25, s.scale)
     # The hand rests while one sees to the weather.
-    if y.section is sky_section or y.belt.at is not none or y.ring.at is not none: return []
+    if hand_rests() or y.section is sky_section or y.belt.at is not none or y.ring.at is not none: return []
     all = knobs_of(y)
     if is_crafting(y.craft):
         choose held_place(y.craft):
@@ -1977,7 +2054,7 @@ define lines_over(y: Yard, s: Screen) -> list of Chalk:
     eye = eye_of(y)
     l = looker(eye.from, eye.at, eye.fov, s.width, s.height)
     unit = max(0.25, s.scale)
-    if y.section is sky_section or y.belt.at is not none or y.ring.at is not none: return []
+    if hand_rests() or y.section is sky_section or y.belt.at is not none or y.ring.at is not none: return []
     over = if is_crafting(y.craft) then held_mark(y.craft) else y.craft.near
     edit out: list of Chalk = []
     choose over:

@@ -40,6 +40,9 @@ static double scale = 1;
 static const char *says = "";
 #include "screen_events.h"
 #include "pads.h"
+/* One that is not seen gets no turns at all, see wnd_pump. */
+static int wnd_seen(void) { return SEEN_FRONT; }
+static double wnd_hertz(void) { return 0; }
 
 /* ---- What the program asks ---- */
 const char *wnd_says(void) { return orion_text_from_c(says); }

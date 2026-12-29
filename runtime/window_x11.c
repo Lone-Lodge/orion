@@ -28,8 +28,9 @@ typedef struct { unsigned long pixel; unsigned short red, green, blue; char flag
 typedef struct { XAnyEvent any; XID asks, selection, target, property; unsigned long time; } XSelectionRequestEvent;
 typedef struct { XAnyEvent any; XID selection, target, property; unsigned long time; } XSelectionEvent;
 typedef struct { XAnyEvent any; XID name; unsigned long time; int state; } XPropertyEvent;
-typedef union { int type; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; XSelectionRequestEvent request; XSelectionEvent selection; XPropertyEvent property; long room[24]; } XEvent;
-enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, ConfigureNotify = 22, PropertyNotify = 28, SelectionRequest = 30, SelectionNotify, ClientMessage = 33 };
+typedef struct { XAnyEvent any; int state; } XVisibilityEvent;
+typedef union { int type; XVisibilityEvent seen; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; XSelectionRequestEvent request; XSelectionEvent selection; XPropertyEvent property; long room[24]; } XEvent;
+enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, VisibilityNotify = 15, UnmapNotify = 18, MapNotify, ConfigureNotify = 22, PropertyNotify = 28, SelectionRequest = 30, SelectionNotify, ClientMessage = 33 };
 
 typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step[2], shape[4], base[2], gravity; } XSizeHints;
 
@@ -78,7 +79,10 @@ static const char *says = "";
 #define HAS_OWN_TOP
 #include "screen_events.h"
 #include "pads.h"
-static int keeps, kept_now, in_front;
+static int keeps, kept_now, in_front, hidden;
+/* Not every desktop says who is in front, so what is seen goes at full pace. */
+static int wnd_seen(void) { return hidden ? SEEN_NOT : SEEN_FRONT; }
+static double wnd_hertz(void) { return 0; }
 static void pads_begin(void);
 
 /* X counts keys from 8. */
@@ -199,8 +203,8 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     width = (int)((double)wide * scale);
     height = (int)((double)high * scale);
     window = pXCreateSimpleWindow(display, pXDefaultRootWindow(display), 0, 0, (unsigned)width, (unsigned)height, 0, 0, 0);
-    /* keys, buttons, moves, size, focus, properties */
-    pXSelectInput(display, window, 1 | 2 | 4 | 8 | 64 | (1 << 17) | (1 << 21) | (1 << 22));
+    /* keys, buttons, moves, whether it is seen, size, focus, properties */
+    pXSelectInput(display, window, 1 | 2 | 4 | 8 | 64 | (1 << 16) | (1 << 17) | (1 << 21) | (1 << 22));
     delete_message = pXInternAtom(display, "WM_DELETE_WINDOW", 0);
     pXSetWMProtocols(display, window, &delete_message, 1);
     wnd_title(title);
@@ -312,6 +316,9 @@ static void read_event(XEvent *e) {
         event_add(EV_MOUSE_MOVE, 0, in->x, in->y);
         break;
     case PropertyNotify: if (e->property.name == named("_NET_WM_STATE")) look_at_state(); break;
+    case VisibilityNotify: hidden = e->seen.state == 2; break; /* wholly behind others */
+    case UnmapNotify: hidden = 1; break;
+    case MapNotify: hidden = 0; break;
     case FocusIn: in_front = 1; event_add(EV_FOCUS, 0, 0, 0); break;
     case FocusOut: in_front = 0; event_add(EV_BLUR, 0, 0, 0); break;
     case ConfigureNotify:

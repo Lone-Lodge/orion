@@ -72,7 +72,9 @@ $name"*) return 0 ;; esac; done
             example_check|orb_test) [ -n "${ONLY// /}" ] || about "$gate" || continue ;;
             screen_test)
                 export SCREENS=""
-                about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue; slices="${slices/ screen_test/}"; } ;;
+                about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue
+                    # A few are one gate. Many take a quarter of an hour on Linux, and are cut as all are.
+                    [ "$(echo $SCREENS | wc -w)" -gt 6 ] || slices="${slices/ screen_test/}"; } ;;
             value_check|count_test|speed_test|play_test|flaws_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
             docs_check|orb_shapes) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;

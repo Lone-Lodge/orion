@@ -122,6 +122,31 @@ It reads singletons by their names in small letters, `now`, `view` and `all(life
 toggle, a choice or a field says is in it: `event Louder: value: f32 = 0`, and in the same way `on`, `pick` and `written`, and `dragged` for what is dropped somewhere. All the parts,
 and what they can have, are in [`ui`](../orbs/ui/README.md).
 
+**What the one who plays may choose** is said by a system too, `-> list of Setting`. It is in the menu under Settings, is kept on that
+computer, and holds in every game that is begun or opened. This is a whole one, in `comfort.or`, in the game with `use comfort`:
+
+```orion
+use engine
+use widgets
+use world
+
+singleton Comfort: shake: f32 = 1, blood: truth = true
+
+system comfort_settings(it: Comfort) -> list of Setting:
+    [
+        Setting{name: "comfort.shake", says: "Camera shake", group: "Camera/Comfort", held: a_level(it.shake, 0, 1, 0.1),
+            also: "Accessibility", hint: "None at all helps against feeling sick."},
+        Setting{name: "comfort.blood", says: "Blood", group: "Gameplay", held: a_switch(it.blood)}
+    ]
+```
+
+`name` is the field that is changed, so a name that leads nowhere does not build. `group` is the category, and after a `/` a heading
+in it: one that is not there comes by being said. `also` shows the same one in a second place, and `rests: true` one that means nothing just now. Besides `a_level` and `a_switch` there is
+`one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
+steered: a rule that one could cheat with belongs to the game. An orb brings its own in `systems.or`, as `adventure` has them for the mouse and the camera.
+
+What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
+
 **What the game says itself** goes before what `start.or` says. All of it can be left out:
 
 | | |
@@ -156,9 +181,12 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 |---|---|
 | [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own; `lets_through` and `layer` say who goes through what |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
+| [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
-| [`lampwood`](../kits/lampwood) | a wood at night in the plane, with `runs`, `lamp` and `crate` |
+| [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
+| [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
+| [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
 
 How a game begins is in the `start.or` of [`engine`](../orbs/engine/start.or), and of [`flat`](../orbs/flat/start.or) for the plane. What the game says
 itself goes before what stands there.
@@ -167,8 +195,8 @@ itself goes before what stands there.
 
 ```sh
 orbit new mygame        # empty: a window, a camera and a scene with nothing in it
-orbit new mygame 3d     # ground, sky, sun, and somebody who walks, runs and jumps
-orbit new mygame 2d     # a wood at night in the plane, and somebody who runs and jumps
+orbit new mygame 3d     # a course over the hills, with stars to take and somebody who runs and jumps
+orbit new mygame 2d     # a course in the plane, somebody who runs and jumps, stars to take and a ring to reach
 orbit new mygame windowless   # a program without a window, with a `main`
 cd mygame && orbit run  # or: orbit run --page
 ```

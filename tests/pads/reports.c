@@ -7,6 +7,8 @@ const char *orion_text_from_c(const char *s) { return s; }
 i64 orion_call_turn(void *closure, i64 arg) { (void)closure; return arg; }
 long long live_on(void) { return 0; }
 #include "../../runtime/screen_events.h"
+static int wnd_seen(void) { return SEEN_FRONT; }
+static double wnd_hertz(void) { return 0; }
 #include "../../runtime/pads.h"
 
 i64 wnd_pump(void) { return 0; }

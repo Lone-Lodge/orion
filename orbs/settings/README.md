@@ -12,6 +12,7 @@ screen:
     fills = false                  # true takes the whole screen
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
+    most = 60                      # pictures a second at most; left out, as many as the screen shows
 picture:
     level = "middle"               # simple, middle, full or by_device
     glow = false                   # one thing otherwise than the level has it
@@ -71,6 +72,8 @@ often as one likes: each begins from what the engine has.
 | read | `screen_of` `picture_said` `effort_of` `sound_of` `steering_of` |
 | put to use | `show_by` `set_screen` `render_by` `set_render` `set_speakers` `set_steering` |
 | is it right | `wrong_in` |
+
+`engine` does this for its games. `own` is what they have changed of what the game and its orbs bring themselves, by name: `{"comfort.shake": "0.5"}`.
 
 ## Good to know
 
