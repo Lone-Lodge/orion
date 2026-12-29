@@ -49,6 +49,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
   a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
   found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
+- **What one can do with a thing is one line** - `deed_values("Embers", "Effects", {"coat.glow": "3"})` in a game or an orb is in the ring round a thing, in
+  the ring that Space opens and in the search. It is seen in the game while one points at it, and numbers are pulled out of the ring with the hand. F2 opens all of the editor.
+- **Several scenes open at once** - as tabs in the editor, each with its own changes to undo and its own view. The ones that are not seen rest or go on, and what
+  is copied in one is pasted in another (`tabs`).
+- **The open editor takes half as much of a picture** - rows and boxes are worked out anew only for what has changed.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and

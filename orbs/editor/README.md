@@ -41,6 +41,10 @@ eye is to the next run.
 
 Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye above`, `eye front`, `eye side`, `eye 0 2 8 0 1 0`, `eye game`.
 
+**Several scenes at once** ([`tabs`](../tabs/README.md)): beside the game's name stand those that are open, and the arrow after them has the others, a new one, and what can be
+done with this one. They are in the ring that Space opens too, and **Ctrl Tab** goes to the next. Each has its own changes to undo, its own chosen thing and its own view, and what is
+copied in one is pasted in another. Only the one you see is drawn. The others rest where they were left, but for those that **go on when you leave them**.
+
 **The magnet** in the header lets what is pulled go in steps: so many centimetres, so many degrees, each set beside it. So does what is let go from the Library, and what is pasted. What stands on
 something also lies close to the side of what it comes near, as a chest to a wall. **Ctrl** has it the other way while one pulls.
 
@@ -158,6 +162,7 @@ its `systems.or`, as [`nursery`](../nursery/README.md) does.
 | what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
+| several scenes | `SceneTab` `SceneDo` `DeskSeat` `desk_seat` `take_seat`, for the orb `tabs` |
 | in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` `show_editor`, `Flying` `flies_at` `flies_fov` `flies_near` for the free camera in `desk.flies` |
 
 A part of a tool that is made with `drag` can be let go over the game. The tool hears of it as of a press, with what it was in
