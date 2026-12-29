@@ -266,15 +266,15 @@ i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }
 i64 gpu_layers(i64 format, i64 w, i64 h, i64 layers, i64 levels) { gone_forget(); return made(page_card_layers((int)format, (int)w, (int)h, (int)layers, (int)levels)); }
 i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, i64 row, i64 top, i64 high) { page_card_layers_fill(row_of(id), (int)layer, (int)level, row_of(from), (int)at, (int)row, (int)top, (int)high); return 0; }
-i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) { page_card_picture_part(row_of(to), (int)x, (int)y, row_of(from), (int)from_x, (int)from_y, (int)w, (int)h); return 0; }
+/* New shaders are made ready side by side, and one is waited for when it is used. */
+static void shaders_ready(i64 id) { page_card_ready(row_of(id)); }
+i64 gpu_picture_part(i64 to, i64 x, i64 y, i64 from, i64 from_x, i64 from_y, i64 w, i64 h) { shaders_ready(from); page_card_picture_part(row_of(to), (int)x, (int)y, row_of(from), (int)from_x, (int)from_y, (int)w, (int)h); return 0; }
 void *gpu_pixels(i64 id) {
     int count = page_card_picture_size(row_of(id));
     void *list = orion_list_make_shaped(count, SHAPE_U32);
     page_card_read(row_of(id), (void *)list_items(list), count * 4);
     return list;
 }
-/* New shaders are made ready side by side, and one is waited for when it is used. */
-static void shaders_ready(i64 id) { page_card_ready(row_of(id)); }
 i64 gpu_look(const char *corners, const char *pixels, const void *corner_words, const void *pixel_words, const char *shapes, i64 how) {
     return made(page_card_look(corners, text_bytes(corners), pixels, text_bytes(pixels), (int)how));
 }

@@ -49,6 +49,10 @@ says symbols 'FN area|p:Point,f:fn|number|'
 says symbols 'FN base_of||number|far'
 asked a.or orbs "$ROOT/orbs" --scan sweep; ends orbs 0
 for orb in shown far swept; do says orbs "ORB $orb"; done
+# A name the program has from C is its own, and brings no orb that has one like it.
+printf 'external define twice(x: int) -> int\ndefine main() -> number: twice(2)\n' > c.or
+asked c.or orbs "$ROOT/orbs"; ends "a name from C" 0
+case "$out" in *"ORB shown"*) echo "  FAIL a name from C: brought an orb of that name"; bad=1 ;; esac
 asked a.or refs "$ROOT/orbs" --scan sweep; ends refs 0
 says refs 'a.or:11:1:area:prog__area'
 says refs 'FIELD a.or:8:75:across:Point:0'
