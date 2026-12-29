@@ -108,7 +108,7 @@ public define put_hero(edit heroes: Column<Hero>, edit crowd: Crowd, edit bodies
         _ = remove(edit world, crowd.downs.items[id.slot].hold)
         take_out(edit crowd.downs, id)
     f = crowd.figures.items[id.slot]
-    now = Figure{..figure(f.build, at, ahead, f.paint), age: 0.001}
+    now = Figure{..figure(f.build, at, ahead, f.paint), age: 0.001, group: f.group}
     crowd.figures.items[id.slot] = now
     put(edit crowd.feet, world, id, feet_of(now))
     take_out(edit crowd.held, id)
@@ -157,20 +157,14 @@ public define eyes_of(h: Hero, f: Figure) -> Vec3:
     Vec3{x: f.at.x + side.x, y: h.eyes - 0.04 * abs(out), z: f.at.z + side.z}
 
 # How far one gets from a place along a way of one metre, `far` at the most, before something
-# is in the way of a camera `wide` thick. What it carries is not, nor who has fallen.
+# is in the way of a camera `wide` thick. What it carries is not, nor anybody who stands or has fallen,
+# nor what lets `camera_layer` through.
 # no example: needs a world - proven by test_a_camera_sees_past_who_has_fallen
 public define clear_past(h: Hero, bodies: Column<Body>, space: Space, world: World, from: Vec3, way: Vec3, far: f32, wide: f32 = 0.2) -> f32:
-    edit gone: f32 = 0
-    loop _i in 0 until 16:
-        choose ray(bodies, space, world, add(from, scale(way, gone)), way, far - gone, wide):
-            none then return far
-            some(hit) then:
-                gone += hit.far
-                if hit.id is not h.load and not is_limb_of_fallen(bodies.items[hit.id.slot]): return gone
-                # A ray does not see what it starts in.
-                gone += 0.01
-                if gone >= far: return far
-    gone
+    past = if h.load is no_one then none else some(h.load)
+    choose ray(bodies, space, world, from, way, far, wide, group: camera_layer, past: past):
+        some(hit) then hit.far
+        none then far
 
 define eyes_high(f: Figure) -> f32: tall(f) * 0.93
 
@@ -199,32 +193,34 @@ define looks(ahead: Vec3) -> Quat:
 
 # --- What is around it ---
 
-# Everybody and everything, handed on as one.
+# What is that way, for one in the layers of `f`: what lets it through is not there to stand on or climb.
+define felt(f: Figure, bodies: Column<Body>, space: Space, world: World, from: Vec3, way: Vec3, far: f32, wide: f32) -> maybe Struck:
+    ray(bodies, space, world, from, way, far, wide, group: f.group)
 
 define body_width(f: Figure) -> f32: if f.build.legs is 4 then 0.36 * f.build.high else 0.125 * f.build.high * (0.5 + 0.5 * f.build.stout)
 
 # What it stands on at a place, no more than a step up from `high` and `down` below it.
-define below_at(bodies: Column<Body>, space: Space, world: World, p: Vec3, high: f32, down: f32, wide: f32) -> maybe Struck:
-    ray(bodies, space, world, Vec3{x: p.x, y: high + step_up + wide, z: p.z}, Vec3{x: 0, y: -1, z: 0}, step_up + down, wide)
+define below_at(f: Figure, bodies: Column<Body>, space: Space, world: World, p: Vec3, high: f32, down: f32, wide: f32) -> maybe Struck:
+    felt(f, bodies, space, world, Vec3{x: p.x, y: high + step_up + wide, z: p.z}, Vec3{x: 0, y: -1, z: 0}, step_up + down, wide)
 
 # The same for its whole weight: a corner of the next stair is not what it stands on.
-define footing_at(bodies: Column<Body>, space: Space, world: World, p: Vec3, high: f32) -> maybe Struck:
-    wide = below_at(bodies, space, world, p, high, 0.4, 0.1)
+define footing_at(f: Figure, bodies: Column<Body>, space: Space, world: World, p: Vec3, high: f32) -> maybe Struck:
+    wide = below_at(f, bodies, space, world, p, high, 0.4, 0.1)
     choose wide:
-        some(hit) then if hit.normal.y > 0.5 then wide else below_at(bodies, space, world, p, high, 0.4, 0)
+        some(hit) then if hit.normal.y > 0.5 then wide else below_at(f, bodies, space, world, p, high, 0.4, 0)
         none then none
 
 # How high the ground is under a foot. Over an edge it hangs a little.
-define foot_ground(bodies: Column<Body>, space: Space, world: World, p: Vec3, high: f32) -> f32:
+define foot_ground(f: Figure, bodies: Column<Body>, space: Space, world: World, p: Vec3, high: f32) -> f32:
     # A long step takes two stairs at once.
-    choose below_at(bodies, space, world, p, high + 0.2, 0.8, 0):
+    choose below_at(f, bodies, space, world, p, high + 0.2, 0.8, 0):
         some(hit) then hit.at.y
         none then if length(space.seen) is 0 then high else high - 0.12
 
 # How high the ground is for a foot of `f` over `p`: what it can step up on or down to from
 # where it stands. For who holds its feet by something else than `motion`, as `mimic` does.
 # no example: wants a world with ground - proven by test_the_ground_is_found_for_a_foot
-public define ground_for(f: Figure, bodies: Column<Body>, space: Space, world: World, p: Vec3) -> f32: foot_ground(bodies, space, world, p, f.at.y)
+public define ground_for(f: Figure, bodies: Column<Body>, space: Space, world: World, p: Vec3) -> f32: foot_ground(f, bodies, space, world, p, f.at.y)
 
 # Is it only standing, walking or running, with nothing in its hands and no jump to take up?
 # Then it can be held as in a recording, and what is done so is told with `held_as`.
@@ -255,7 +251,7 @@ define kept_out(bodies: Column<Body>, space: Space, world: World, f: Figure, spe
             if fast > 0.001:
                 way = scale(v, 1 / fast)
                 reaches = 0.08 + (if high > h * 0.4 and high < h * 0.7 then more else 0)
-                choose ray(bodies, space, world, raised(f.at, high), way, fast * dt + reaches, wide):
+                choose felt(f, bodies, space, world, raised(f.at, high), way, fast * dt + reaches, wide):
                     none then:
                         v = v
                     some(hit) then:
@@ -408,7 +404,7 @@ define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Sp
     held_up = distance(free, wish) > 0.01
     face = if h.winds > 0 and h.hands.aim is not zero3 then h.hands.aim else if h.peek_to is not 0 then looks_along(h, f) else if held_up and h.hands.face is zero3 then wish else h.hands.face
     asked = Figure{..f, wish: if held_up and magnitude(free) < 0.2 then zero3 else free, face: flat(face), low: low}
-    walked = walk_alone(asked, feet, (p: Vec3) -> f32: foot_ground(bodies, space, world, p, f.at.y), dt, 1.4)
+    walked = walk_alone(asked, feet, (p: Vec3) -> f32: foot_ground(f, bodies, space, world, p, f.at.y), dt, 1.4)
     edit g = walked.figure
     edit on = walked.feet
     speed = if magnitude(g.speed) > 0.001 then kept_out(bodies, space, world, f, g.speed, more, dt) else g.speed
@@ -422,7 +418,7 @@ define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Sp
         g.at.y = f.at.y
         h.asked_jump = 9
         h.rising = sqrt(2 * pull_on(space) * h.leaps * (if h.load is no_one then 1.0 else 0.6))
-        choose below_at(bodies, space, world, f.at, f.at.y, 0.3, 0.1):
+        choose below_at(f, bodies, space, world, f.at, f.at.y, 0.3, 0.1):
             some(hit) then:
                 goes = speed_there(bodies.items[hit.id.slot], f.at)
                 h.rising += goes.y
@@ -430,7 +426,7 @@ define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Sp
             none then:
                 h.rising = h.rising
         return Moved{h: h, f: g, feet: on}
-    choose footing_at(bodies, space, world, g.at, f.at.y):
+    choose footing_at(f, bodies, space, world, g.at, f.at.y):
         some(hit) then:
             if hit.normal.y > 0.5:
                 goes = speed_there(bodies.items[hit.id.slot], g.at)
@@ -462,7 +458,7 @@ define eased(from: f32, to: f32, most: f32) -> f32: from + clamp(to - from, 0 - 
 # Is there room to rise to its full height?
 define room_above(f: Figure, bodies: Column<Body>, space: Space, world: World) -> truth:
     wide = body_width(f) - 0.05
-    is_none(ray(bodies, space, world, raised(f.at, tall(f) - wide - 0.05), up3, f.build.high - tall(f) + 0.05, wide))
+    is_none(felt(f, bodies, space, world, raised(f.at, tall(f) - wide - 0.05), up3, f.build.high - tall(f) + 0.05, wide))
 
 define carried_on(o: Foot, by: Vec3) -> Foot: Foot{..o, at: add(o.at, by), left: add(o.left, by)}
 
@@ -511,7 +507,7 @@ define swimming(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
     wide = body_width(f)
     here = Vec3{x: f.at.x + speed.x * dt, y: line, z: f.at.z + speed.z * dt}
     if goes_up > 0:
-        choose ray(bodies, space, world, here, up3, goes_up + 0.1, wide):
+        choose felt(f, bodies, space, world, here, up3, goes_up + 0.1, wide):
             some(hit) then:
                 goes_up = clamp(hit.far - 0.1, 0, goes_up)
                 h.rising = 0
@@ -523,7 +519,7 @@ define swimming(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
         now = now + (top - now) * least_of(1, 9 * dt)
         if now > top + 0.02 and h.rising > 0: h.rising = 0
         if floats and asked >= 0: h.rising = h.rising * (1 - least_of(1, 6 * dt))
-    choose ray(bodies, space, world, Vec3{x: here.x, y: line + 0.1, z: here.z}, Vec3{x: 0, y: -1, z: 0}, f.build.high * 1.2, 0.1):
+    choose felt(f, bodies, space, world, Vec3{x: here.x, y: line + 0.1, z: here.z}, Vec3{x: 0, y: -1, z: 0}, f.build.high * 1.2, 0.1):
         some(hit) then:
             if h.water - hit.at.y < f.build.high * stands_in and hit.normal.y > 0.5:
                 # It can stand here.
@@ -532,7 +528,7 @@ define swimming(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
                 h = goes_to(h, on_ground, g)
                 h.rising = 0
                 feet = feet_of(g)
-                return Moved{h: h, f: g, feet: Feet{foot_left: put_there(feet.foot_left, bodies, space, world, g.at.y), foot_right: put_there(feet.foot_right, bodies, space, world, g.at.y), hand_left: feet.hand_left, hand_right: feet.hand_right}}
+                return Moved{h: h, f: g, feet: Feet{foot_left: put_there(feet.foot_left, f, bodies, space, world, g.at.y), foot_right: put_there(feet.foot_right, f, bodies, space, world, g.at.y), hand_left: feet.hand_left, hand_right: feet.hand_right}}
             lowest = hit.at.y + f.build.high * lies
             if now < lowest:
                 now = lowest
@@ -580,7 +576,7 @@ define flying(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: W
     wide = body_width(f) - 0.05
     if h.rising > 0:
         top = f.build.high - wide
-        choose ray(bodies, space, world, raised(f.at, top), up3, h.rising * dt + 0.05, wide):
+        choose felt(f, bodies, space, world, raised(f.at, top), up3, h.rising * dt + 0.05, wide):
             some(_hit) then:
                 h.rising = 0
                 at.y = f.at.y
@@ -588,7 +584,7 @@ define flying(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: W
                 at = at
     else:
         far = 0 - h.rising * dt
-        choose ray(bodies, space, world, raised(at, step_up + wide + far), Vec3{x: 0, y: -1, z: 0}, step_up + far + 0.02, wide * 0.8):
+        choose felt(f, bodies, space, world, raised(at, step_up + wide + far), Vec3{x: 0, y: -1, z: 0}, step_up + far + 0.02, wide * 0.8):
             some(hit) then:
                 # Where the ball came to, and not its edge: it may have met a corner beside.
                 lands = at.y + step_up + far + wide - hit.far - wide * 0.8
@@ -607,10 +603,10 @@ define flying(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: W
                         g.beat = if left_lands then 0 else 0.5
                         first = running_foot(g, if left_lands then 1 else -1, 0.3, 1)
                         second = running_foot(g, if left_lands then -1 else 1, -0.8, 0.4)
-                        lands_on = Foot{..first, at: put_there(first, bodies, space, world, at.y).at}
+                        lands_on = Foot{..first, at: put_there(first, f, bodies, space, world, at.y).at}
                         return Moved{h: h, f: g, feet: Feet{..feet_of(g), foot_left: if left_lands then lands_on else second, foot_right: if left_lands then second else lands_on}}
                     feet = feet_of(g)
-                    return Moved{h: h, f: g, feet: Feet{foot_left: put_there(feet.foot_left, bodies, space, world, at.y), foot_right: put_there(feet.foot_right, bodies, space, world, at.y), hand_left: put_there(feet.hand_left, bodies, space, world, at.y), hand_right: put_there(feet.hand_right, bodies, space, world, at.y)}}
+                    return Moved{h: h, f: g, feet: Feet{foot_left: put_there(feet.foot_left, f, bodies, space, world, at.y), foot_right: put_there(feet.foot_right, f, bodies, space, world, at.y), hand_left: put_there(feet.hand_left, f, bodies, space, world, at.y), hand_right: put_there(feet.hand_right, f, bodies, space, world, at.y)}}
                 # Too steep to stand on: it slides.
                 at.y = lands
                 h.rising = most_of(h.rising, -4)
@@ -621,8 +617,8 @@ define flying(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world: W
     g.rise = at.y
     Moved{h: h, f: g, feet: hanging(g)}
 
-define put_there(o: Foot, bodies: Column<Body>, space: Space, world: World, high: f32) -> Foot:
-    at = Vec3{x: o.at.x, y: foot_ground(bodies, space, world, o.at, high), z: o.at.z}
+define put_there(o: Foot, f: Figure, bodies: Column<Body>, space: Space, world: World, high: f32) -> Foot:
+    at = Vec3{x: o.at.x, y: foot_ground(f, bodies, space, world, o.at, high), z: o.at.z}
     Foot{..o, at: at, left: at}
 
 # A foot of who comes down in a run, `far` legs ahead of its hips and `gone` of the way to its next step.
@@ -649,14 +645,14 @@ define can_climb(b: Body, normal: Vec3) -> truth: (b.mass is 0 or b.mass > 400) 
 define edge_there(f: Figure, way: Vec3, out: f32, least: f32, most: f32, bodies: Column<Body>, space: Space, world: World) -> maybe Vec3:
     # Over the edge there must be nothing in the way, neither on the way in nor above.
     from = raised(f.at, most + 0.05)
-    if is_some(ray(bodies, space, world, raised(f.at, f.build.high * 0.5), up3, most + 0.05 - f.build.high * 0.5, 0.05)): return none
-    if is_some(ray(bodies, space, world, from, way, out, 0.05)): return none
-    choose ray(bodies, space, world, add(from, scale(way, out)), Vec3{x: 0, y: -1, z: 0}, most - least + 0.05, 0):
+    if is_some(felt(f, bodies, space, world, raised(f.at, f.build.high * 0.5), up3, most + 0.05 - f.build.high * 0.5, 0.05)): return none
+    if is_some(felt(f, bodies, space, world, from, way, out, 0.05)): return none
+    choose felt(f, bodies, space, world, add(from, scale(way, out)), Vec3{x: 0, y: -1, z: 0}, most - least + 0.05, 0):
         none then none
         some(hit) then:
             if hit.normal.y < 0.7: return none
             wide = body_width(f) - 0.05
-            if is_some(ray(bodies, space, world, raised(hit.at, wide + 0.1), up3, f.build.high * 0.8 - wide, wide * 0.8)): return none
+            if is_some(felt(f, bodies, space, world, raised(hit.at, wide + 0.1), up3, f.build.high * 0.8 - wide, wide * 0.8)): return none
             some(hit.at)
 
 # In the air by a wall: it comes up over an edge it can reach, or holds on.
@@ -665,8 +661,8 @@ define catches(h: Hero, f: Figure, way: Vec3, bodies: Column<Body>, space: Space
     high = f.build.high
     reach = off_wall(f) + 0.22
     # Low walls first: those that end under its chest.
-    low = ray(bodies, space, world, raised(f.at, high * 0.28), way, reach, 0.05)
-    mid = ray(bodies, space, world, raised(f.at, high * 0.62), way, reach, 0.05)
+    low = felt(f, bodies, space, world, raised(f.at, high * 0.28), way, reach, 0.05)
+    mid = felt(f, bodies, space, world, raised(f.at, high * 0.62), way, reach, 0.05)
     wall = if is_some(mid) then mid else low
     choose wall:
         none then stays
@@ -732,9 +728,9 @@ define climbing(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
 
     if rises > 0.05:
         # Something over its head.
-        if is_some(ray(bodies, space, world, raised(f.at, high * 0.8), up3, high * 0.22 + 0.05, 0.1)): at.y = f.at.y
+        if is_some(felt(f, bodies, space, world, raised(f.at, high * 0.8), up3, high * 0.22 + 0.05, 0.1)): at.y = f.at.y
     if rises < -0.05:
-        choose ray(bodies, space, world, raised(f.at, step_up), Vec3{x: 0, y: -1, z: 0}, step_up + 0.04, 0.05):
+        choose felt(f, bodies, space, world, raised(f.at, step_up), Vec3{x: 0, y: -1, z: 0}, step_up + 0.04, 0.05):
             some(hit) then:
                 if hit.normal.y > 0.6:
                     g = Figure{..f, at: Vec3{x: f.at.x, y: hit.at.y, z: f.at.z}, rise: hit.at.y}
@@ -743,7 +739,7 @@ define climbing(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
                 at = at
     if abs(aside) > 0.05:
         side = scale(left, if aside > 0 then 1 else -1)
-        choose ray(bodies, space, world, raised(f.at, chest), side, wide + 0.14, 0.05):
+        choose felt(f, bodies, space, world, raised(f.at, chest), side, wide + 0.14, 0.05):
             some(hit) then:
                 # Into a corner, and on along the other wall.
                 if can_climb(bodies.items[hit.id.slot], hit.normal): return Moved{h: Hero{..h, wall: hit.normal, blend: 1}, f: Figure{..f, ahead: scale(norm(flat(hit.normal)), -1)}, feet: hanging(f)}
@@ -752,7 +748,7 @@ define climbing(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
                 at = at
 
     far = off_wall(f) + 0.45
-    edit hit = ray(bodies, space, world, raised(at, chest), into, far, 0)
+    edit hit = felt(f, bodies, space, world, raised(at, chest), into, far, 0)
     if is_none(hit) and rises > 0.05:
         choose edge_there(Figure{..f, at: at}, into, off_wall(f) + 0.34, step_up * 0.6, chest + 0.3, bodies, space, world):
             some(top) then:
@@ -761,26 +757,26 @@ define climbing(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world:
                 return Moved{h: Hero{..goes_to(h, over_edge, g), to: top, wall: out, rising: 0, grips: grips_on(g, out, on, top.y)}, f: g, feet: hanging(g)}
             none then:
                 at = f.at
-        hit = ray(bodies, space, world, raised(at, chest), into, far, 0)
+        hit = felt(f, bodies, space, world, raised(at, chest), into, far, 0)
     if is_none(hit) and abs(aside) > 0.05:
         # Round a corner: back towards where it came from, from beyond the edge.
         side = scale(left, if aside > 0 then 1 else -1)
         beyond = add(add(raised(at, chest), scale(side, wide + 0.2)), scale(into, off_wall(f) + 0.2))
-        choose ray(bodies, space, world, beyond, scale(side, -1), wide + 0.9, 0):
+        choose felt(f, bodies, space, world, beyond, scale(side, -1), wide + 0.9, 0):
             some(round) then:
                 if can_climb(bodies.items[round.id.slot], round.normal):
                     turned = norm(flat(round.normal))
                     there = add(round.at, scale(turned, off_wall(f)))
                     g = Figure{..f, at: Vec3{x: there.x, y: at.y, z: there.z}, ahead: scale(turned, -1), look: scale(turned, -1), speed: zero3}
-                    if is_none(ray(bodies, space, world, raised(f.at, chest), norm(sub(g.at, f.at)), distance(g.at, f.at), 0.05)):
+                    if is_none(felt(f, bodies, space, world, raised(f.at, chest), norm(sub(g.at, f.at)), distance(g.at, f.at), 0.05)):
                         return Moved{h: Hero{..h, wall: round.normal, blend: 1, grips: grips_on(g, turned, round.at, 9999)}, f: g, feet: hanging(g)}
             none then:
                 at = at
         at = Vec3{x: f.at.x, y: at.y, z: f.at.z}
-        hit = ray(bodies, space, world, raised(at, chest), into, far, 0)
+        hit = felt(f, bodies, space, world, raised(at, chest), into, far, 0)
     if is_none(hit):
         at = f.at
-        hit = ray(bodies, space, world, raised(at, chest), into, far, 0)
+        hit = felt(f, bodies, space, world, raised(at, chest), into, far, 0)
     choose hit:
         none then:
             # The wall is gone.
@@ -832,10 +828,10 @@ define grip_moved(was: Foot, f: Figure, out: Vec3, on: Vec3, limb: number, lifts
     gone = least_of(1, (if o.gone >= 1 then 0 else o.gone) + rate)
     home = add(grip_home(f, out, on, limb, 9999), lead_by)
     # On the wall as it is there, not as it is at the chest.
-    to = choose ray(bodies, space, world, add(home, scale(out, 0.3)), scale(out, -1), 0.7, 0):
+    to = choose felt(f, bodies, space, world, add(home, scale(out, 0.3)), scale(out, -1), 0.7, 0):
         some(hit) then hit.at
         # Over the edge it holds on to the top.
-        none then choose ray(bodies, space, world, add(raised(home, 0.1), scale(out, -0.12)), Vec3{x: 0, y: -1, z: 0}, 1.5, 0):
+        none then choose felt(f, bodies, space, world, add(raised(home, 0.1), scale(out, -0.12)), Vec3{x: 0, y: -1, z: 0}, 1.5, 0):
             some(top) then Vec3{x: home.x, y: least_of(home.y, top.at.y), z: home.z}
             none then home
     share = gently(gone)
@@ -854,7 +850,7 @@ define pulled_up(was: Hero, f: Figure, bodies: Column<Body>, space: Space, world
     g = Figure{..f, at: at, rise: at.y, ahead: eased_to(f.ahead, into, 12 * dt), look: into, speed: zero3, lean: zero3, swings: zero3, goes: false}
     if share < 1:
         # Somebody took the edge away, or stands there now.
-        if share > 0.1 and is_none(below_at(bodies, space, world, h.to, h.to.y, 0.3, 0)): return Moved{h: goes_to(h, in_air, g), f: g, feet: hanging(g)}
+        if share > 0.1 and is_none(below_at(f, bodies, space, world, h.to, h.to.y, 0.3, 0)): return Moved{h: goes_to(h, in_air, g), f: g, feet: hanging(g)}
         return Moved{h: h, f: g, feet: hanging(g)}
     h = goes_to(h, on_ground, g)
     h.dips = 0.3
@@ -1125,7 +1121,7 @@ define feels_about(was: Hero, f: Figure, bodies: Column<Body>, space: Space, wor
     if h.idle > 2.2 and f.low < 0.1:
         edit nearest: f32 = 0.3 * f.build.high
         loop way in [left, scale(left, -1), scale(f.ahead, -1)]:
-            choose ray(bodies, space, world, raised(f.at, 0.79 * f.build.high), way, nearest, 0):
+            choose felt(f, bodies, space, world, raised(f.at, 0.79 * f.build.high), way, nearest, 0):
                 some(hit) then:
                     if hit.far < nearest and hit.normal.y < 0.2 and dot(hit.normal, way) < -0.9 and stands_fast(bodies.items[hit.id.slot]):
                         nearest = hit.far
@@ -1147,12 +1143,12 @@ define stands_fast(b: Body) -> truth: b.mass <= 0 or b.still > 0.5
 define open_side(f: Figure, way: Vec3, bodies: Column<Body>, space: Space, world: World) -> f32:
     eye = raised(f.at, tall(f) * 0.8)
     high = f.build.high
-    if is_none(ray(bodies, space, world, eye, way, 0.75 * high, 0)): return 0
+    if is_none(felt(f, bodies, space, world, eye, way, 0.75 * high, 0)): return 0
     left = left_side(way)
     loop out in [0.14, 0.24, 0.34, 0.44]:
         loop side in [-1.0, 1.0]:
             aside = scale(left, 0 - side)
-            if is_none(ray(bodies, space, world, eye, aside, out * high, 0.05)) and is_none(ray(bodies, space, world, add(eye, scale(aside, out * high)), way, 1.4 * high, 0.05)): return side
+            if is_none(felt(f, bodies, space, world, eye, aside, out * high, 0.05)) and is_none(felt(f, bodies, space, world, add(eye, scale(aside, out * high)), way, 1.4 * high, 0.05)): return side
     0
 
 # What a hand would rest on: the wall ahead of who stands before it, the top of something lower, or
@@ -1163,26 +1159,26 @@ define hand_finds(f: Figure, side: Vec3, bodies: Column<Body>, space: Space, wor
     if fast > 2.3: return no_hold
     if fast < 0.5:
         from = add(f.at, scale(side, 0.1 * high))
-        ahead = wall_at(raised(from, 0.76 * tall(f)), f.ahead, 0.34 * high, bodies, space, world)
+        ahead = wall_at(f, raised(from, 0.76 * tall(f)), f.ahead, 0.34 * high, bodies, space, world)
         if ahead.share > 0: return ahead
         top = if f.low < 0.1 then top_at(f, from, side, bodies, space, world) else no_hold
         if top.share > 0: return top
     # Who walks puts a hand only on what is right beside it.
-    wall_at(raised(add(f.at, scale(f.ahead, 0.08 * high)), 0.7 * tall(f)), side, high * (if fast < 0.5 then 0.33 else 0.28), bodies, space, world)
+    wall_at(f, raised(add(f.at, scale(f.ahead, 0.08 * high)), 0.7 * tall(f)), side, high * (if fast < 0.5 then 0.33 else 0.28), bodies, space, world)
 
 # What stands upright across a way, no farther off than `far`.
-define wall_at(from: Vec3, way: Vec3, far: f32, bodies: Column<Body>, space: Space, world: World) -> Hold:
-    choose ray(bodies, space, world, from, way, far, 0):
+define wall_at(f: Figure, from: Vec3, way: Vec3, far: f32, bodies: Column<Body>, space: Space, world: World) -> Hold:
+    choose felt(f, bodies, space, world, from, way, far, 0):
         some(hit) then if abs(hit.normal.y) < 0.3 and dot(hit.normal, way) < -0.7 then Hold{at: hit.at, out: norm(flat(hit.normal)), share: 1} else no_hold
         none then no_hold
 
 # The top of what is as high as its hips, right before it.
 define top_at(f: Figure, from: Vec3, side: Vec3, bodies: Column<Body>, space: Space, world: World) -> Hold:
     high = f.build.high
-    choose ray(bodies, space, world, raised(from, 0.45 * high), f.ahead, 0.3 * high, 0):
+    choose felt(f, bodies, space, world, raised(from, 0.45 * high), f.ahead, 0.3 * high, 0):
         some(hit) then:
             on = add(add(from, scale(f.ahead, hit.far + 0.02 * high)), scale(side, 0.03 * high))
-            choose ray(bodies, space, world, raised(on, 0.72 * high), Vec3{x: 0, y: -1, z: 0}, 0.3 * high, 0):
+            choose felt(f, bodies, space, world, raised(on, 0.72 * high), Vec3{x: 0, y: -1, z: 0}, 0.3 * high, 0):
                 some(top) then if top.normal.y > 0.9 then Hold{at: top.at, out: up3, share: 1} else no_hold
                 none then no_hold
         none then no_hold
@@ -1827,6 +1823,23 @@ define test_a_camera_sees_past_who_has_fallen():
     require is_some(ray(c.bodies, c.space, c.who, vec3(0, 0.25, 1.5), vec3(0, 0, -1), 4, 0.2))
     h = c.heroes.items[1]
     require abs(clear_past(h, c.bodies, c.space, c.who, vec3(0, 0.25, 1.5), vec3(0, 0, -1), 6) - 4.1) < 0.05
+
+define test_a_camera_does_not_see_who_it_follows():
+    edit c = court()
+    does(edit c, no_hands(), 5)
+    h = c.heroes.items[1]
+    at = c.crowd.figures.items[1].at
+    # From before its face and right through it.
+    require clear_past(h, c.bodies, c.space, c.who, add(at, vec3(0, 1, 2)), vec3(0, 0, -1), 4) is 4
+
+define test_who_is_let_through_goes_through():
+    ends = loop own in [figures_layer, 16]:
+        edit c = court()
+        _ = add_body(edit c, Body{..fixed(box(vec3(8, 5, 0.4)), vec3(0, 2.5, 3)), meets: all_but(16)})
+        c.crowd.figures.items[1].group = own
+        does(edit c, ahead_now(), 240)
+        collect at_now(c).z
+    require ends[0] < 3 and ends[1] > 4
 
 define test_time_can_be_turned_back_for_a_hero():
     edit c = court()

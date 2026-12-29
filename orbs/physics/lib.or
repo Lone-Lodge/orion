@@ -6,6 +6,7 @@
 #   piece  made_of                      one shape of several
 #   standing  pull_out  take_down  is_out  beside  beside_some  one that stands still and can lose its pieces
 #   body  fixed  place_of  pushed  is_resting  can_be
+#   things_layer  fallen_layer  figures_layer  camera_layer  all_but  BodyLayers  new_body_layers  layers_of      who goes through whom
 #   pin  hinge  slide  weld  wheel  rope  rod  spring      joints between two bodies
 #   new_space  simulate  next_step      a step of time for all of them, and how long it is
 #   meetings  ray  near_by              who met, what is that way, who is there
@@ -742,6 +743,39 @@ define kept(edit forms: Forms, ps: list of Vec3, sides: list of Side, rings: lis
 public define body(shape: Shape, at: Vec3) -> Body:
     example body(box(vec3(1, 1, 1)), vec3(0, 5, 0)).mass is 1000
     Body{at: add(at, shape.middle), turned: quat_none(), speed: zero, spin: zero, shape: shape, mass: shape.volume * 1000, bounce: 0, grip: 0.6, drag: 0.05, pull: 1, group: 1, meets: 4294967295, turns: true, ghost: false, still: 0, wakes_at: 0}
+
+# Layers: the bits of `group` that mean the same in every orb. A body is in the first unless it says
+# otherwise, `motion` puts its figures and those who have fallen in theirs, and a camera asks as one in the last.
+public things_layer = 1
+public fallen_layer = 2
+public figures_layer = 4
+public camera_layer = 8
+
+# All layers but these, for `meets`: `Body{..fence, meets: all_but(camera_layer)}` stops everybody but a camera.
+public define all_but(layers: u32) -> u32:
+    example all_but(1) is 4294967294
+    4294967295 - layers
+
+# Layers by name, for a game that reads them from a file. A name that is new gets a bit of its own; there is room for 32.
+public type BodyLayers: names: list of text
+
+public define new_body_layers() -> BodyLayers:
+    example new_body_layers().names[3] is "camera"
+    BodyLayers{names: ["things", "fallen", "figures", "camera"]}
+
+# The bits of those that are named, with a space between them.
+# no example: changes what it is given - proven by test_layers_have_names
+public define layers_of(edit l: BodyLayers, names: text) -> u32:
+    edit bits: u32 = 0
+    loop name in split(names, " ") where name is not "":
+        edit nth = 0 - 1
+        loop i, other in l.names: if other is name: nth = i
+        if nth < 0:
+            require length(l.names) < 32
+            nth = length(l.names)
+            l.names = append(l.names, name)
+        bits = bits | (1 << nth)
+    bits
 
 # Moved by nothing: ground and walls. With a `speed` it is a lift.
 public define fixed(shape: Shape, at: Vec3) -> Body:
@@ -3564,7 +3598,7 @@ define stopped_in_time(bodies: list of Body, space: Space, turns: list of u32, s
     b = bodies[slot]
     way = sub(b.at, from)
     far = magnitude(way)
-    hit = first_that_way(bodies, space, turns, turns, from, scale(way, 1 / far), far, b.shape.inner * 0.7, slot)
+    hit = first_that_way(bodies, space, turns, turns, from, scale(way, 1 / far), far, b.shape.inner * 0.7, slot, 0 - 1, b.group, b.meets)
     if hit.slot < 0: return b
     # Out from there until its outside is by them, not in them. Back along the way would be
     # far when it only grazes them.
@@ -3573,7 +3607,7 @@ define stopped_in_time(bodies: list of Body, space: Space, turns: list of u32, s
 type Hit: slot: number, far: f32, normal: Vec3, part: number
 
 # Who is there has the same turn in both lists.
-define first_that_way(bodies: list of Body, space: Space, turns: list of u32, theirs: list of u32, from: Vec3, way: Vec3, far: f32, wide: f32, self: number) -> Hit:
+define first_that_way(bodies: list of Body, space: Space, turns: list of u32, theirs: list of u32, from: Vec3, way: Vec3, far: f32, wide: f32, self: number, skips: number, group: u32, meets: u32) -> Hit:
     to = add(from, scale(way, far))
     room = vec3(wide, wide, wide)
     edit found: list of u32 = []
@@ -3589,7 +3623,7 @@ define first_that_way(bodies: list of Body, space: Space, turns: list of u32, th
         loop place in found:
             leaf = space.leaves[space.tree.slots[place]]
             slot = to_whole(leaf.slot)
-            if slot is not self and slot < length(turns) and turns[slot] is not 0 and turns[slot] is theirs[slot] and turns[slot] is space.seen[slot].turn and not bodies[slot].ghost and (self < 0 or (may_meet(bodies[self], bodies[slot]) and not are_tied(space, self, slot))):
+            if slot is not self and slot is not skips and slot < length(turns) and turns[slot] is not 0 and turns[slot] is theirs[slot] and turns[slot] is space.seen[slot].turn and not bodies[slot].ghost and (group & bodies[slot].meets) is not 0 and (bodies[slot].group & meets) is not 0 and (self < 0 or (may_meet(bodies[self], bodies[slot]) and not are_tied(space, self, slot))):
                 solid = solid_of(bodies, slot, leaf.part, space.forms)
                 edit hit = Way{far: 0 - 1, x: 0, y: 0, z: 0}
                 edit part_hit = 0
@@ -3635,11 +3669,15 @@ define way_into(solid: list of Solid, forms: Forms, from: Vec3, way: Vec3, far: 
     past
 
 # The first body that way, as the last step left them. `wide` makes the ray as thick as
-# a ball. It does not see what it starts in, nor ghosts.
+# a ball. It does not see what it starts in, nor ghosts. `group` and `meets` are those of a
+# body: it goes past whoever a body with them would go past. `past` is one more it does not see.
 # no example: needs a world - proven by test_a_ray_finds_the_first
-public define ray(bodies: Column<Body>, space: Space, world: World, from: Vec3, way: Vec3, far: f32, wide: f32 = 0) -> maybe Struck:
+public define ray(bodies: Column<Body>, space: Space, world: World, from: Vec3, way: Vec3, far: f32, wide: f32 = 0, group: u32 = 4294967295, meets: u32 = 4294967295, past: maybe Id = none) -> maybe Struck:
     line = norm(way)
-    hit = first_that_way(bodies.items, space, bodies.turns, world.turns, from, line, far, wide, 0 - 1)
+    skips = choose past:
+        some(id) then to_whole(id.slot)
+        none then 0 - 1
+    hit = first_that_way(bodies.items, space, bodies.turns, world.turns, from, line, far, wide, 0 - 1, skips, group, meets)
     if hit.slot < 0 then none else some(Struck{id: Id{slot: hit.slot, turn: world.turns[hit.slot]}, at: sub(add(from, scale(line, hit.far)), scale(hit.normal, wide)), normal: hit.normal, far: hit.far, part: hit.part})
 
 # Those that have something in the room between two corners, or nearly.
@@ -3847,6 +3885,29 @@ define test_in_the_plane_nobody_leaves_it():
     loop id in all:
         b = now_is(s, id)
         require b.at.z is 0 and b.turned.x is 0 and b.turned.y is 0 and b.at.y > 0.2 and b.at.y < 8.6
+
+define test_layers_have_names():
+    edit l = new_body_layers()
+    require layers_of(edit l, "camera") is camera_layer and layers_of(edit l, "figures") is figures_layer
+    blue = layers_of(edit l, "blue")
+    require blue is 16 and layers_of(edit l, "red") is 32 and layers_of(edit l, " blue  camera") is 24 and layers_of(edit l, "") is 0
+
+define test_a_wall_lets_a_layer_through():
+    edit s = scene()
+    wall = added(edit s, Body{..fixed(box(vec3(1, 4, 8)), vec3(5, 2, 0)), meets: all_but(16)})
+    red = added(edit s, Body{..body(ball(0.3), vec3(0, 1, -2)), speed: vec3(8, 0, 0), group: 32})
+    blue = added(edit s, Body{..body(ball(0.3), vec3(0, 1, 2)), speed: vec3(8, 0, 0), group: 16})
+    # One as fast as a bullet is stopped, or not, by the same rule.
+    bullet = added(edit s, Body{..body(ball(0.1), vec3(0, 3, 0)), speed: vec3(400, 0, 0), group: 16})
+    run_for(edit s, 60)
+    require now_is(s, red).at.x < 4.6 and now_is(s, blue).at.x > 5.5 and now_is(s, bullet).at.x > 50
+    # And so is a ray that asks for them.
+    at = vec3(0, 2, 0)
+    require struck_or_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20)).id is wall
+    require struck_or_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20, group: 32)).id is wall
+    require is_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20, group: 16))
+    require is_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20, meets: all_but(things_layer)))
+    require is_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20, past: some(wall)))
 
 define test_a_ghost_notices_and_does_not_push():
     edit s = scene()
