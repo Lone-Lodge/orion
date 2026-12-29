@@ -662,11 +662,13 @@ define plan_add given game, parts (live: Bridge<game, parts>, under: text, name:
 
 # Something to do in the file, for `change_all`: take a thing out, put one that is written as `written_of` gives it last under another ("" for the
 # file itself), write one value of a thing, put a thing last among those beside it, put in one as with `step_in` but at another place, or write
-# several values of a thing as `change_values` does.
-public type BridgeStep: step_out(text), step_in(text, text), step_in_at(text, text, text), step_values(text, list of BridgeValue), step_set(text, text, text), step_last(text)
+# several values of a thing as `change_values` does. `step_to` moves a thing into another ("" for the file itself), right before the one said last there,
+# or last with "": its values are as they were, so what stands in another that is moved, turned or grown is elsewhere in the world. `step_named` gives a
+# thing another name.
+public type BridgeStep: step_out(text), step_in(text, text), step_in_at(text, text, text), step_values(text, list of BridgeValue), step_set(text, text, text), step_last(text), step_to(text, text, text), step_named(text, text)
 
 # Does all of it as one change to undo, or nothing of it when something cannot be done. Changes with the same `about` that follow close on each other
-# are undone together too. Answers the paths of the things that were put in, one on each line.
+# are undone together too. Answers the paths of the things that were put in, moved or named, one on each line.
 # no example: writes a file - proven by test_many_steps_are_one_change
 public define change_all given game, parts (edit live: Bridge<game, parts>, steps: list of BridgeStep, about: text = "") -> result text:
     read_again(edit live)
@@ -684,9 +686,13 @@ define plan_all given game, parts (live: Bridge<game, parts>, steps: list of Bri
             step_values(path, values) then plan_values(now, path, laid_on(values_of((try thing_called(now.scene, path)).has), values), "")
             step_set(path, field, value) then plan_asked(now, "change", "{path} {field} {value}")
             step_last(path) then plan_last(now, path)
+            step_to(path, under, before) then plan_to(now, path, under, before)
+            step_named(path, name) then plan_named(now, path, name)
         choose one:
             step_in(_under, _written) then paths = append(paths, new.said)
             step_in_at(_under, _written, _place) then paths = append(paths, new.said)
+            step_to(_path, _under, _before) then paths = append(paths, new.said)
+            step_named(_path, _name) then paths = append(paths, new.said)
             _ then _ = 0
         now.scene = try scene_in(live, new.text)
         now.source = new.text
@@ -698,6 +704,27 @@ define plan_last given game, parts (live: Bridge<game, parts>, path: text) -> re
     piece = try piece_of_config(live.source, path)
     left = try remove_from_config(live.source, path)
     ok(BridgeWrite{about: "", text: try add_to_config(left, join(part(names, 0, length(names) - 1), "."), piece), said: path})
+
+define plan_to given game, parts (live: Bridge<game, parts>, path: text, under: text, before: text) -> result BridgeWrite:
+    if under is path or starts_with(under, path + "."): return error("`{path}` cannot be put in itself")
+    if before is path: return ok(BridgeWrite{about: "", text: live.source, said: path})
+    scene = try scene_to_write(live)
+    name = last_of_path(path)
+    start = if under is "" then "" else under + "."
+    free = if start + name is path then name else free_name(scene, start, name)
+    piece = try rename_in_config((try piece_of_config(live.source, path)), name, free)
+    if under is not "": _there = try thing_called(scene, under)
+    left = try remove_from_config(live.source, path)
+    text = try if before is "" then add_to_config(left, under, piece) else add_before_in_config(left, before, piece)
+    ok(BridgeWrite{about: "", text: text, said: start + free})
+
+define plan_named given game, parts (live: Bridge<game, parts>, path: text, name: text) -> result BridgeWrite:
+    if not is_a_name(name) or contains(name, " "): return error("`{name}` cannot be a name: write one word, without . : = and #")
+    names = split(path, ".")
+    new = join(part(names, 0, length(names) - 1) + [name], ".")
+    if new is path: return ok(BridgeWrite{about: "", text: live.source, said: path})
+    if is_there((try scene_to_write(live)), new): return error("there is a `{new}` already")
+    ok(BridgeWrite{about: "", text: try rename_in_config(live.source, path, name), said: new})
 
 # Takes a thing out of the file, and all that is under it.
 # no example: writes a file - proven by test_a_file_is_followed
@@ -1446,6 +1473,22 @@ define test_many_steps_are_one_change():
     before = bridge_text(live)
     require not is_ok(change_all(edit live, [step_set("hall", "at", "5"), step_out("nobody")])) and bridge_text(live) is before
     require is_ok(undo_change(edit live)) and is_ok(undo_change(edit live)) and bridge_text(live) is bridge_test_text()
+
+define test_a_thing_is_moved_and_named():
+    if live_on() is 0: return
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    live.most_kept = 0
+    give_text(edit live, bridge_test_text())
+    require is_ok(change_all(edit live, [step_in("", "thing lamp:\n    at = 7\n"), step_in("", "thing post:\n    at = 8\n")]))
+    before = bridge_text(live)
+    # Into one that has a lamp already, before that one, and out again.
+    require change_all(edit live, [step_to("lamp", "hall", "hall.lamp")]) is ok("hall.lamp_2")
+    require contains(bridge_text(live), "    thing lamp_2:\n        at = 7\n    thing lamp")
+    require change_all(edit live, [step_to("hall.lamp_2", "", "post"), step_named("lamp_2", "light")]) is ok("lamp_2\nlight")
+    require contains(bridge_text(live), "\nthing light:\n    at = 7\nthing post:")
+    require is_ok(undo_change(edit live)) and is_ok(undo_change(edit live)) and bridge_text(live) is before
+    loop one in [step_to("hall", "hall.lamp", ""), step_to("post", "nobody", ""), step_named("post", "hall"), step_named("post", "a b"), step_named("post", "")]: require not is_ok(change_all(edit live, [one]))
+    require bridge_text(live) is before
 
 define test_a_change_is_undone():
     if live_on() is 0: return

@@ -162,7 +162,7 @@ public define scene_tool given game, parts (_live: Bridge<game, parts>) -> Tool<
     made: Tool<game, parts> = tool("Scene", left_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<SceneWish>: scene_shown(w.desk, room), (w: Worked<game, parts>, did: Did<SceneWish>) -> Worked<game, parts>: scene_did(w, did))
     Tool{..made, finds: (w: Worked<game, parts>, wanted: text) -> list of text: offers_called(w.desk.offers, wanted) + things_called(w.live.scene, wanted), goes: (w: Worked<game, parts>, path: text) -> Worked<game, parts>: went_to_thing(w, path)}
 
-type SceneWish: in_tree(InspectWish), show_offers, choose_many, add_one(number)
+type SceneWish: in_tree(InspectWish), show_offers, choose_many, add_one(number), look_at_it
 
 # What can be added to a scene: `word` and `lines` as they are written in the file, and how far `up` its middle is from what
 # it stands on.
@@ -197,7 +197,9 @@ define scene_shown(desk: Desk, room: Vec2) -> list of Part<SceneWish>:
     many = tip(Part{..quiet(card([icon("multiselect", 16)], choose_many, on: desk.inside.many)), pad: 5}, "Choose several: each press takes one more, as with Shift")
     opens = row([sign_button(if is_shown then "chevron down" else "add", "Add to the scene", show_offers), grow(Part{..quiet(card([grow(words("Add"))], show_offers)), pad: 5}), many], gap: 0)
     offered = if not is_shown then [] else [row([gap(26), grow(grid(2, (loop i, o in desk.offers: collect Part{..quiet(card([grow(words(o.says))], add_one(i))), pad: 5}), gap: 0))], gap: 0)]
-    [tree, column([opens] + offered, wide: room.x, gap: 0)]
+    look = Part{..quiet(card([grow(row([icon("focus", 14), grow(words("Look at it")), toned(small(words("F")), quiet_tint)], gap: 8))], look_at_it)), pad: 5}
+    asked_about = loop p in tree_menu(desk.inside, desk.seen): collect heard_as(p, (what: InspectWish) -> SceneWish: in_tree(what))
+    [tree, column([opens] + offered, wide: room.x, gap: 0)] + (loop p in asked_about: collect Part{..p, inside: [Part{..p.inside[0], inside: [look] + p.inside[0].inside}]})
 
 # How high what stands under the tree is.
 define scene_foot(desk: Desk) -> f32:
@@ -206,7 +208,20 @@ define scene_foot(desk: Desk) -> f32:
 
 define scene_did given game, parts (w: Worked<game, parts>, did: Did<SceneWish>) -> Worked<game, parts>:
     choose did.what:
-        in_tree(what) then did_inside(w, Did{what: what, name: did.name, value: did.value, on: did.on, pick: did.pick, written: did.written, carried: [], place: did.place})
+        in_tree(what) then
+            edit carried: list of InspectWish = []
+            loop one in did.carried:
+                choose one:
+                    in_tree(held) then carried = append(carried, held)
+                    _ then _ = 0
+            did_inside(w, Did{what: what, name: did.name, value: did.value, on: did.on, pick: did.pick, written: did.written, carried: carried, place: did.place})
+        look_at_it then
+            edit out = w
+            edit desk = w.desk
+            desk.inside.asks = false
+            look_at_chosen(edit desk)
+            out.desk = desk
+            out
         show_offers then with_note(w, "offers", if kept_note(w.desk, "offers") is "" then "shown" else "")
         choose_many then
             edit out = w
@@ -486,6 +501,7 @@ public define edit_turn given game, parts (tools: list of Tool<game, parts>, bef
     if pressed(s, "f1") or pressed(s, "backquote") and not in_a_field(desk) or three_fingers(edit desk.fingers, s): set_open(edit desk, not desk.is_open)
     else if desk.is_open and pressed(s, "escape"):
         if desk.search is not "": desk.search = ""
+        else if desk.inside.naming is not "": desk.inside.naming = ""
         else if desk.lists:
             desk.lists = false
             desk.inside.ui.focus = ""
@@ -876,6 +892,12 @@ define ahead_of(f: Flying) -> Vec3: vec3(sin(f.turned) * cos(f.tilted), sin(f.ti
 public define flies_at(f: Flying) -> Vec3:
     # no example: needs a desk - proven by test_an_eye_flies
     add(f.from, ahead_of(f))
+
+# The eye goes to what is chosen.
+define look_at_chosen(edit desk: Desk):
+    loop b in desk.told.boxes where b.path is desk.inside.chosen:
+        fly_from(edit desk.flies, desk.told.from, desk.told.at)
+        fly_to(edit desk.flies, b)
 
 define fly_from(edit f: Flying, from: Vec3, at: Vec3):
     way = norm(sub(at, from))
@@ -1479,11 +1501,15 @@ left_ground = Vec4{x: 0.122, y: 0.122, z: 0.122, w: 1}
 define desk_view given game, parts (tools: list of Tool<game, parts>, w: Worked<game, parts>, laid: LaidDesk, room: Vec2, found: list of Found, unit: f32) -> Part<DeskWish>:
     desk = w.desk
     edit out: list of Part<DeskWish> = []
+    # A menu that a tool brings up lies over all the tools, and is not cut off where the tool ends.
+    edit menus: list of Part<DeskWish> = []
     loop l in laid.tools:
         t = tools[l.tool]
         view_of: function(Worked<game, parts>, Vec2) -> list of Part<text> = t.view
         inner = inner_room(l, desk.inside.ui.theme.control_high)
-        inside: list of Part<DeskWish> = loop p in view_of(w, inner): collect heard_as(p, (says: text) -> DeskWish: of_tool(l.tool, says))
+        all_of_it: list of Part<DeskWish> = loop p in view_of(w, inner): collect heard_as(p, (says: text) -> DeskWish: of_tool(l.tool, says))
+        inside = keep(all_of_it, (p: Part<DeskWish>) -> truth: not p.popup)
+        menus = menus + keep(all_of_it, (p: Part<DeskWish>) -> truth: p.popup)
         # All the names take the sheet for as long as one looks for a tool among them.
         is_list = laid.is_narrow and length(tools) > most_tabs and kept_note(desk, "leaves") is not ""
         body = Part{..column(inside, wide: inner.x, tall: inner.y), says: "{t.name} body"}
@@ -1522,7 +1548,7 @@ define desk_view given game, parts (tools: list of Tool<game, parts>, w: Worked<
         wide = min(440, room.x - 16)
         rows: list of Part<DeskWish> = if length(found) is 0 then [small(toned(words("Nothing is called that."), quiet_tint))] else loop i, f in found: collect found_row(tools, f, i)
         out = append(out, tinted(Part{..region("found", (room.x - wide) / 2, laid.high - 1, wide, min(room.y * 0.6, max(1, length(rows)) * high + 12), rows), pad: 6, gap: 0}, vec4(0.149, 0.149, 0.149, 1)))
-    screen(out)
+    screen(out + menus)
 
 # On a telephone: tabs in one line. When they are more than fit there is only the name of the one that is seen, and a press on it lists them all.
 most_tabs = 6

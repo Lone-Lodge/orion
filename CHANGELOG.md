@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The scene tree is worked in directly** - the right button on a thing brings up a menu: look at it, rename, duplicate, copy, hide, move out,
+  delete. Rows are pulled to another place, or into another thing, and what is moved stands where it stood in the world. For programs:
+  `step_to` and `step_named` in `bridge`, `add_before_in_config` and `rename_in_config`, and in `ui` `drop_beside` for lists that are put in order
+  by hand and `ready_to_write` for a field that is written in at once.
 - **A model from Blender is a file in a folder** - `models/fox.glb` beside the scene is `model = "fox"` in it, with its own colours and
   pictures, and stands in the editor's Library at once. Saved again, it changes in the running game (`engine`). Let go over the window on
   Windows, or over a page, it is put there by itself.

@@ -77,7 +77,7 @@ define frame(it: Game, s: Screen) -> Game:
 | that open | `menu_button` `opens_menu` `menu_bar` `foldout` `popup` `toast` |
 | to look at | `title` `words` `flowing` `copyable` `spelled` `icon` `bar` `ring` `spinner` `image` `patch` `divider` |
 | to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `split_view` `sideways` `padded` `in_shape` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` `branch` `region` |
-| the same, a little different | `off` `tip` `aligned` `spread_out` `in_bold` `right_sided` `cut_after` `toned` `tinted` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `starred` `shows` |
+| the same, a little different | `off` `tip` `aligned` `spread_out` `in_bold` `right_sided` `cut_after` `toned` `tinted` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `drop_beside` `ready_to_write` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `starred` `shows` |
 
 The orb [`controls`](../controls/README.md) has what programs and tools need made out of these: tables that sort, trees,
 pages, dialogs, notes. The orb `widgets` has what most games need made out of these: a bag, a talk, meters, tasks,
@@ -138,7 +138,8 @@ into(to) then: loop w in did.carried: move(edit g, w, to)
 With a finger or a mouse one drags. With keys space picks up and puts down, on a pad west,
 and escape or east puts it back. What scrolls follows when one carries to its edge. A place
 that will not have it just now is `drop_on(..., when: false)`, and `carrying(ui)` tells what is
-on its way.
+on its way. For a list that is put in order by hand, `drop_beside(drop_on(drag(row, item(i)), into(i)))` shows a line where it would
+land, and `dropped_at(did)` is -1 before it, 0 in it and 1 after it.
 
 **Windows in the game** are `pane("Harbour", [...], back: [shut])`: moved by the title, in
 front when pressed, always within reach, and closed by a cross that says `back`. The title is
