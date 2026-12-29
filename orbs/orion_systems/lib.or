@@ -332,7 +332,7 @@ define sys_has(files: list of Source, name: text) -> list of text:
 
 define sys_line(known: SysAll, f: number, at: number, line: text) -> text:
     word = sys_word(line)
-    if word is "": return sys_sent(line)
+    if word is "": return sys_sent(sys_removed(known, line))
     if word is "component ": return ""
     # One that has nothing to say but that it happened.
     if word is "event ": return "public type " + part(line, 6, bytes_count(line)) + (if contains(line, ":") then "" else ": nothing: truth = false")
@@ -340,7 +340,7 @@ define sys_line(known: SysAll, f: number, at: number, line: text) -> text:
     loop s in known.systems:
         if s.file is f and s.line is at:
             params = loop p in s.params: collect (if p.mode is "edit" then "edit " else "") + "{p.shown}: {sys_type(p)}"
-            return "define {sys_function(s)}({join(params, ", ")}){sys_answer(s)}:" + sys_sent(s.rest)
+            return "define {sys_function(s)}({join(params, ", ")}){sys_answer(s)}:" + sys_sent(sys_removed(known, s.rest))
     ""
 
 # A `Part` says what happens when it is pressed: one of the events.
@@ -367,6 +367,19 @@ define sys_alls(known: SysAll) -> list of SysParam:
     edit out: list of SysParam = []
     loop s in known.systems:
         loop p in s.params where p.kind is "all" and not any(out, (one: SysParam) -> truth: sys_row_key(one) is sys_row_key(p)): out = append(out, p)
+    out
+
+# `remove_component(edit world, me, poison)` is `remove_poison_(edit world, me)`: the component is a name and no value.
+define sys_removed(known: SysAll, line: text) -> text:
+    pieces = split(line, "remove_component(")
+    edit out = pieces[0]
+    loop i in 1 until length(pieces):
+        whole = "(" + pieces[i]
+        closes = sys_closes(whole, 0)
+        said = if closes < 0 then [] else sys_apart(part(whole, 1, closes))
+        name = if length(said) is 3 then said[2] else ""
+        is_one = any(known.components, (p: SysComponent) -> truth: p.name is name)
+        out = out + (if is_one then "remove_{name}_({said[0]}, {said[1]}" + part(whole, closes, bytes_count(whole)) else "remove_component(" + pieces[i])
     out
 
 # `send(edit world, Hurt{..})` is `send_hurt(edit world, Hurt{..})`, and `send(Hurt{..})` the event itself, for a button.
@@ -407,11 +420,39 @@ define sys_round(known: SysAll, s: Sys) -> list of text:
     loop p in part(first, 1, length(first)): asks = asks + " and slot < length({p.name}_turns) and {p.name}_turns[slot] is {lead}[slot]"
     if s.when is not "": asks = asks + " and (slot >= length(was) or was[slot] is not {s.when}[slot])"
     turn = if any(s.params, (p: SysParam) -> truth: p.kind is "me" or p.mode is "maybe") then ["            turn = {lead}[slot]"] else []
-    rounds = "    loop slot in {if s.every is "" then "0" else "beat"} until length({lead}){if s.every is "" then "" else " by beats"}:"
-    if length(heard) is 0: return out + [rounds, "        if {asks}:"] + turn + ["            {call}"] + last
-    out = out + ["    loop heard_one in heard_from until heard_until:", "        {heard[0].name} = heard_all[heard_one]"]
-    if not sys_has_to(known, heard[0].type_text): return out + ["    " + rounds, "            if {asks}:"] + (loop one in turn: collect "    " + one) + ["                {call}"]
-    out + ["        slot = {heard[0].name}.to.slot as number", "        if slot < length({lead}) and {lead}[slot] is {heard[0].name}.to.turn and {asks}:"] + turn + ["            {call}"]
+    if length(heard) > 0:
+        out = out + ["    loop heard_one in heard_from until heard_until:", "        {heard[0].name} = heard_all[heard_one]"]
+        if not sys_has_to(known, heard[0].type_text): return out + ["        loop slot in 0 until length({lead}):", "            if {asks}:"] + (loop one in turn: collect "    " + one) + ["                {call}"]
+        return out + ["        slot = {heard[0].name}.to.slot as number", "        if slot < length({lead}) and {lead}[slot] is {heard[0].name}.to.turn and {asks}:"] + turn + ["            {call}"]
+    # One that gives something, or changes a singleton, goes from thing to thing.
+    if not sys_by_itself(s): return out + ["    loop slot in {if s.every is "" then "0" else "beat"} until length({lead}){if s.every is "" then "" else " by beats"}:", "        if {asks}:"] + turn + ["            {call}"] + last
+    # The others go on all cores. Each stretch keeps what it sends and spawns, and they are laid together in the order of the
+    # things, so the answer is that of one core.
+    sends = loop p in s.params where p.kind is "world": collect p.name
+    out[length(out) - 1] = "public define all_{s.name}{sys_by_itself_name}({join(takes, ", ")}):"
+    out = append(out, "    many = length({lead}) // 256 + 1")
+    if length(sends) > 0: out = append(out, "    edit stretches = loop _i in 0 until many: collect no_commands()")
+    out = append(out, "    loop parallel stretch in 0 until many:")
+    if length(sends) > 0: out = append(out, "        edit world = no_commands()")
+    if s.every is not "": out = append(out, "        edit due = stretch * 256 + (beat - stretch * 256 % beats + beats) % beats")
+    # What nobody in the stretch has is passed by, and where all have all of it nobody is asked.
+    held = loop p in first: collect "held_{p.name}"
+    loop p in first: out = append(out, "        held_{p.name} = {if p.name is first[0].name then "" else "if held_{first[0].name} is 0 then 0 else "}held_in({p.name}_turns, who_turns, stretch * 256, (stretch + 1) * 256)")
+    out = append(out, "        if {join(loop one in held: collect "{one} is 0", " or ")}: continue")
+    if s.every is "" and s.when is "":
+        out = out + ["        if length(ghosts) is 0 and {join(loop one in held: collect "{one} is 2", " and ")}:",
+            "            loop slot in stretch * 256 until (stretch + 1) * 256:"] + (loop one in turn: collect "    " + one) + ["                {call}"]
+        if length(sends) > 0: out = append(out, "            stretches[stretch] = world")
+        out = append(out, "            continue")
+    out = append(out, "        loop slot in stretch * 256 until (stretch + 1) * 256:")
+    if s.every is not "": out = out + ["            if slot is not due: continue", "            due += beats"]
+    out = out + ["            if slot < length({lead}) and {asks}:"] + (loop one in turn: collect "    " + one) + ["                {call}"]
+    if length(sends) is 0: return out
+    out + ["        stretches[stretch] = world", "    with_commands(edit world, stretches)"]
+
+# What says to the compiler that a loop runs on all cores if its turns only reckon: `by_itself` in `orion_lanes`.
+sys_by_itself_name = "_on_all_cores"
+define sys_by_itself(s: Sys) -> truth: s.gives is "" and not any(s.params, (p: SysParam) -> truth: p.kind is "event" or p.kind is "singleton" and p.mode is "edit") and any(s.params, (p: SysParam) -> truth: p.kind is "component")
 
 define sys_given(p: SysParam) -> text:
     if p.kind is "me": return "Id\{slot: slot, turn: turn\}"
@@ -446,9 +487,10 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
         "public type Added: to: Id, what: Entity",
         # What a system sends lies by its kind, and `marks` says where another kind begins. What comes from outside a step, from a button, is in `sent`.
         "public type Mark: kind: number, from: number",
-        "public type Commands: {join(["sent: list of Event", "last: number", "marks: list of Mark", "spawned: list of Entity", "added: list of Added", "destroyed: list of Id"] + loop n in known.events: collect "sent_{lower(n.name)}: list of {n.name}", ", ")}",
+        "public type Without: to: Id, kind: number, before: number",
+        "public type Commands: {join(["sent: list of Event", "last: number", "marks: list of Mark", "spawned: list of Entity", "added: list of Added", "removed: list of Without", "destroyed: list of Id"] + loop n in known.events: collect "sent_{lower(n.name)}: list of {n.name}", ", ")}",
         "public type Game: {join(fields, ", ")}",
-        "public define no_commands() -> Commands: Commands\{{join(["sent: []", "last: -1", "marks: []", "spawned: []", "added: []", "destroyed: []"] + loop n in known.events: collect "sent_{lower(n.name)}: []", ", ")}\}",
+        "public define no_commands() -> Commands: Commands\{{join(["sent: []", "last: -1", "marks: []", "spawned: []", "added: []", "removed: []", "destroyed: []"] + loop n in known.events: collect "sent_{lower(n.name)}: []", ", ")}\}",
         "public define new_game() -> Game: Game\{{join(fresh, ", ")}\}",
         "public define spawn(edit world: Commands, it: Entity): world.spawned = append(world.spawned, it)",
         "public define add_components(edit world: Commands, to: Id, what: Entity): world.added = append(world.added, Added\{to: to, what: what\})",
@@ -456,7 +498,21 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
         "    g.disabled = keep(g.disabled, (one: text) -> truth: one is not feature)",
         "    if not is_on: g.disabled = append(g.disabled, feature)",
         "public define destroy(edit world: Commands, id: Id): world.destroyed = append(world.destroyed, id)"]
+    loop i, p in known.components: out = append(out, "public define remove_{p.name}_(edit world: Commands, id: Id): world.removed = append(world.removed, Without\{to: id, kind: {i}, before: length(world.added)\})")
     loop i, n in known.events: out = out + ["public define send_{lower(n.name)}(edit world: Commands, it: {n.name}):", "    if world.last is not {i}:", "        world.last = {i}", "        world.marks = append(world.marks, Mark\{kind: {i}, from: length(world.sent_{lower(n.name)})\})", "    world.sent_{lower(n.name)} = append(world.sent_{lower(n.name)}, it)"]
+    # Laid together a kind at a time, in the order of the stretches.
+    out = out + ["public define with_commands(edit world: Commands, stretches: list of Commands):", "    edit before = [{join(loop n in known.events: collect "length(world.sent_{lower(n.name)})", ", ")}{if length(known.events) is 0 then "0" else ""}]",
+        "    loop one in stretches where length(one.marks) > 0:",
+        "        loop mark in one.marks: world.marks = append(world.marks, Mark\{kind: mark.kind, from: mark.from + before[mark.kind]\})",
+        "        world.last = one.last"]
+    loop i, n in known.events: out = append(out, "        before[{i}] = before[{i}] + length(one.sent_{lower(n.name)})")
+    out = out + ["    edit added = length(world.added)",
+        "    loop one in stretches:",
+        "        loop it in one.removed: world.removed = append(world.removed, Without\{..it, before: it.before + added\})",
+        "        added += length(one.added)"]
+    lists = [["Entity", "spawned"], ["Added", "added"], ["Id", "destroyed"]] + loop n in known.events: collect [n.name, "sent_{lower(n.name)}"]
+    loop one in lists: out = append(out, "    if any(stretches, (one: Commands) -> truth: length(one.{one[1]}) > 0): lay_{one[1]}(edit world.{one[1]}, stretches)")
+    loop one in lists: out = out + ["define lay_{one[1]}(edit all: list of {one[0]}, stretches: list of Commands):", "    loop one in stretches:", "        loop it in one.{one[1]}: all = append(all, it)"]
     out = out + ["public define spawn_now(edit g: Game, it: Entity) -> Id:", "    id = create(edit g.who)", "    add_now(edit g, id, it)", "    id", if length(known.components) is 0 then "define add_now(edit _g: Game, _id: Id, _it: Entity):" else "define add_now(edit g: Game, id: Id, it: Entity):"]
     loop p in known.components: out = out + ["    choose it.{p.name}:", "        some(has_it) then put(edit g.{p.name}, g.who, id, has_it)", "        none then _ = 0"]
     out = out + ["    return", "public define entity_now({if length(known.components) is 0 then "_g: Game, _id" else "g: Game, id"}: Id) -> Entity: Entity\{{join(loop p in known.components: collect "{p.name}: maybe_part(g.{p.name}, g.who, id)", ", ")}\}"]
@@ -485,7 +541,7 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
     out = out + sys_spawn_all(known)
     out = out + ["define settle_events(edit g: Game, edit known: Known):",
         "    edit rounds = 0",
-        "    loop while length(g.commands.marks) + length(g.commands.sent) + length(g.commands.spawned) + length(g.commands.added) + length(g.commands.destroyed) > 0:",
+        "    loop while length(g.commands.marks) + length(g.commands.sent) + length(g.commands.spawned) + length(g.commands.added) + length(g.commands.removed) + length(g.commands.destroyed) > 0:",
         "        rounds += 1",
         "        # Events that send events without end stop the program here.",
         "        require rounds < 1000",
@@ -505,11 +561,16 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
             "            ends[asked.marks[i].kind] = asked.marks[i].from",
             "        loop i, mark in asked.marks:"]
         loop i, n in known.events: out = append(out, "            if mark.kind is {i}: hear_{lower(n.name)}(edit g, edit known, asked.sent_{lower(n.name)}, mark.from, upto[i])")
-    out = out + ["        if length(asked.spawned) + length(asked.added) + length(asked.destroyed) is 0: continue",
+    out = out + ["        if length(asked.spawned) + length(asked.added) + length(asked.removed) + length(asked.destroyed) is 0: continue",
         "        known = nothing_known()",
         "        spawn_all(edit g, asked.spawned)",
-        "        loop one in asked.added:",
-        "            if exists(g.who, one.to): add_now(edit g, one.to, one.what)",
+        "        # What was said last holds: a component that is added again after it was removed is there.",
+        "        edit added = 0",
+        "        loop one in asked.removed:",
+        "            if one.before > added: add_all(edit g, part(asked.added, added, one.before))",
+        "            added = one.before",
+        "            remove_now(edit g, one.to, one.kind)",
+        "        if added < length(asked.added): add_all(edit g, if added is 0 then asked.added else part(asked.added, added, length(asked.added)))",
         "        loop id in asked.destroyed:",
         "            if exists(g.who, id): _ = remove(edit g.who, id)",
         "public define step(edit g: Game):",
@@ -571,10 +632,16 @@ define sys_commands(s: Sys) -> truth: any(s.params, (p: SysParam) -> truth: p.ki
 
 # Many new things: first who they are, and then one component at a time for all of them.
 define sys_spawn_all(known: SysAll) -> list of text:
-    edit out = ["define spawn_all(edit g: Game, them: list of Entity):",
-        "    if length(them) is 0: return",
-        "    {if length(known.components) is 0 then "_ids" else "ids"} = create_many(edit g.who, length(them))"]
+    ids = if length(known.components) is 0 then "_ids" else "ids"
+    them = if length(known.components) is 0 then "_them" else "them"
+    edit out = ["define spawn_all(edit g: Game, them: list of Entity): if length(them) > 0: put_all(edit g, create_many(edit g.who, length(them)), them)",
+        "define add_all(edit g: Game, them: list of Added):",
+        "    loop one in them where exists(g.who, one.to): add_now(edit g, one.to, one.what)",
+        "define remove_now(edit {if length(known.components) is 0 then "_g: Game, _id: Id, _kind" else "g: Game, id: Id, kind"}: number):"]
+    loop i, p in known.components: out = append(out, "    if kind is {i}: take_out(edit g.{p.name}, id)")
+    out = out + ["    return", "define put_all(edit {if length(known.components) is 0 then "_g" else "g"}: Game, {ids}: list of Id, {them}: list of Entity):"]
     loop p in known.components: out = append(out, "    spawn_{p.name}(edit g.{p.name}.turns, edit g.{p.name}.items, ids, them)")
+    if length(known.components) is 0: out = append(out, "    return")
     loop p in known.components: out = out + ["define spawn_{p.name}(edit turns: list of u32, edit items: list of {p.type_text}, ids: list of Id, them: list of Entity):",
         "    loop i, id in ids:",
         "        choose them[i].{p.name}:",
@@ -640,7 +707,7 @@ define sys_run(known: SysAll, s: Sys) -> list of text:
     if s.every is not "" and not has_own: out = append(out, "    if g.now.step % beats is not 0: return")
     if any(s.params, (p: SysParam) -> truth: p.kind is "now"): out = append(out, "    now = {if s.every is "" then "g.now" else "Now\{..g.now, seconds: beats * g.now.seconds\}"}")
     loop p in s.params where p.kind is "all": out = append(out, "    {p.name} = known_{sys_row_key(p)}(g, edit known)")
-    out = append(out, "    all_{s.name}({join(gives, ", ")})")
+    out = append(out, "    all_{s.name}{if sys_by_itself(s) then sys_by_itself_name else ""}({join(gives, ", ")})")
     if s.when is not "": out = append(out, "    g.was_{s.name} = g.{s.when}.items")
     loop p in told: out = append(out, "    known.{sys_row_key(p)} = none")
     if length(hears) is 0 and s.gives is "": out = append(out, "    settle_events(edit g, edit known)")
