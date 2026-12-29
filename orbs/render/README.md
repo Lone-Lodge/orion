@@ -64,7 +64,7 @@ define main():
   is: `Copies{..copies(ground, one, matte), within: ball_round(mesh)}`.
 - **`balls`** in `Copies` is for a list that one ball does not fit: several that all of it is in, one for each piece
   of ground for instance. What is left on things with `Render.marks` is then looked for only where some lies, which can
-  cost as much as all the light on it. `is_marked(ball)` tells whether some lies there, for who wants to make two lists of
+  cost as much as all the light on it. `are_marked(balls)` tells in which some lies, for who wants to make two lists of
   one: `vista` does so with its ground.
 - **`mixed(meshes, 44)`** makes one model of many, so that trees, stones and houses can lie in
   one list. The card goes through each list several times for every picture, so on a phone it

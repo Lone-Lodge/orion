@@ -6,7 +6,7 @@
 #   Mixed  mixed  mixed_over  as_kind  first_face  own_paint
 #   Eye  eye_at  eye_round  look_through  eye_in_use  sharpen_at  tone_with  picture_drawn  at_hour  hour_in_use  hour_of  hour_seen  way_to  Daylight  day  Lamp  stands_still
 #   for a look of your own: own_look  stand_whole  stand_cut  Cutout  own_form  own_depth  Surface  Air  Skin  lit  lit_with  mirrored
-#   with_marks  is_marked  Worn  just  TopLayer  laid_on  lit_worn  lit_but_sun  lit_skin  skin_by_day  lamp_gets_to  sun_into  skin_look  behind_at  seen_through  sun_at  finished  sky  noise  noise_slope  uneven
+#   with_marks  are_marked  Worn  just  TopLayer  laid_on  lit_worn  lit_but_sun  lit_skin  skin_by_day  lamp_gets_to  sun_into  skin_look  behind_at  seen_through  sun_at  finished  sky  noise  noise_slope  uneven
 #   Heavens  on_sky  way_on_sky  whole_sky
 #   Pupil  new_pupil  see_anew  Mood  new_mood  mix_moods  MoodPlace  mood_at
 #   Mist  new_mist  Bank  Fog  new_fog  InAir  own_mist  mist_at  in_mist  through_mist
@@ -63,7 +63,7 @@ public type Material: rough: f32, metal: f32, glow: f32, grain: f32, fine: f32
 # `who` is a name of its own, see `named`, and `numbers` those of the items, see `with_numbers`. In a list that `stays`
 # items come and go, and none of them ever moves.
 # `balls` is for a list that `within` does not fit: balls that all its items are in. What is left on things with
-# `Render.marks` is then looked for only when it lies in one of them, see `is_marked`.
+# `Render.marks` is then looked for only when it lies in one of them, see `are_marked`.
 public type Copies: model: Model, items: Given, material: Material, sheet: maybe Given, look: maybe Look, more: table of Given, shade: truth, depth: maybe Look, went: maybe Look, from: f32, until: f32, within: Vec4, who: text, numbers: list of number, stays: truth, balls: list of Vec4
 
 # Who looks: from where, at what, and how wide, as the angle from the bottom of the
@@ -1065,44 +1065,81 @@ public define inside_cos(outside: f32) -> f32:
     example inside_cos(1) is 1
     sqrt(1 - (1 - min(outside * outside, 1)) * 0.5)
 
-# Where `Render.marks` lie: balls that all of them are in, one for each piece of the world that has some.
-type Marked: marks: list of SurfaceMark, balls: list of Vec4
+# Where `Render.marks` lie: balls that all of them are in, one for each piece of the world that has some, and one ball round
+# them all, since most of what is asked about is far from any.
+type Marked: spots: list of Vec4, balls: list of Vec4, whole: Vec4
+
+unmarked = Marked{spots: [], balls: [], whole: vec4(0, 0, 0, 0)}
 
 mark_piece = 8
 
-define marked_now(marks: list of SurfaceMark) -> list of Vec4:
-    before = slot_get("render:marked", Marked{marks: [], balls: []})
-    if before.marks is marks: return before.balls
-    edit pieces: table of Vec4 = {}
+define marked_now(marks: list of SurfaceMark) -> Marked:
+    before = slot_get("render:marked", unmarked)
+    if are_there_still(marks, before.spots): return before
+    edit balls: list of Vec4 = []
     loop m in marks:
-        x = floor(m.at.x / mark_piece)
-        y = floor(m.at.y / mark_piece)
-        z = floor(m.at.z / mark_piece)
-        middle = vec3((x + 0.5) * mark_piece, (y + 0.5) * mark_piece, (z + 0.5) * mark_piece)
-        key = "{x} {y} {z}"
-        out = distance(m.at, middle) + mark_reach(m)
-        pieces[key] = vec4(middle.x, middle.y, middle.z, max(out, if has(pieces, key) then pieces[key].w else 0))
-    balls = loop _key, b in pieces: collect b
-    slot_set("render:marked", Marked{marks: marks, balls: balls})
-    balls
+        x = (floor(m.at.x / mark_piece) + 0.5) * mark_piece as f32
+        y = (floor(m.at.y / mark_piece) + 0.5) * mark_piece as f32
+        z = (floor(m.at.z / mark_piece) + 0.5) * mark_piece as f32
+        out = distance(m.at, vec3(x, y, z)) + mark_reach(m)
+        # There are few of them, so the one it belongs in is soon found.
+        edit known = false
+        loop n, b in balls:
+            if b.x is x and b.y is y and b.z is z:
+                known = true
+                if out > b.w: balls[n] = vec4(x, y, z, out)
+        if not known: balls = append(balls, vec4(x, y, z, out))
+    slot_set("render:marked", Marked{spots: loop m in marks: collect vec4(m.at.x, m.at.y, m.at.z, mark_reach(m)), balls: balls, whole: ball_of(balls)})
+    slot_get("render:marked", unmarked)
 
-# Whether something of `Render.marks` may lie in a ball, as they lay in the picture before. For who makes two lists of one,
-# with `Copies.balls`: to look for what may lie there costs as much as all the light on what it does not lie on.
+define ball_of(balls: list of Vec4) -> Vec4:
+    if length(balls) is 0: return vec4(0, 0, 0, 0)
+    edit middle = vec3(0, 0, 0)
+    loop b in balls: middle = add(middle, scale(vec3(b.x, b.y, b.z), 1 / length(balls)))
+    edit out: f32 = 0
+    loop b in balls: out = max(out, distance(middle, vec3(b.x, b.y, b.z)) + b.w)
+    vec4(middle.x, middle.y, middle.z, out)
+
+# There can be thousands, and this is asked in every picture, so it looks at no more than it has to.
+define are_there_still(marks: list of SurfaceMark, spots: list of Vec4) -> truth:
+    if length(marks) is not length(spots): return false
+    loop i, m in marks:
+        was = spots[i]
+        if m.at.x is not was.x or m.at.y is not was.y or m.at.z is not was.z or mark_reach(m) is not was.w: return false
+    true
+
+# In which of these balls something of `Render.marks` may lie, as they lay in the picture before. For who makes two lists
+# of one, with `Copies.balls`: to look for what may lie there costs as much as all the light on what it does not lie on.
 # no example: needs what has been drawn - proven by test_marks_are_looked_for_where_they_lie
-public define is_marked(ball: Vec4) -> truth:
-    if not slot_has("render:marked"): return true
-    before = slot_get("render:marked", Marked{marks: [], balls: []})
-    touches_any(ball, before.balls)
+public define are_marked(balls: list of Vec4) -> list of truth:
+    # Before the first picture nobody knows.
+    known = slot_has("render:marked")
+    lie = slot_get("render:marked", unmarked)
+    loop b in balls: collect not known or touches_any(b, lie)
 
-define touches_any(ball: Vec4, all_of: list of Vec4) -> truth:
-    any(all_of, (b: Vec4) -> truth: distance(vec3(b.x, b.y, b.z), vec3(ball.x, ball.y, ball.z)) < b.w + ball.w)
+define touches_any(ball: Vec4, lie: Marked) -> truth:
+    if length(lie.balls) is 0 or not are_touching(ball, lie.whole): return false
+    loop b in lie.balls:
+        if are_touching(ball, b): return true
+    false
 
-# Whether none of the balls that hold what has been left on things comes near anything in a list.
-define is_clear_of(c: Copies, marked: list of Vec4, eye: Vec3) -> truth:
-    if c.from > 0 and all(marked, (b: Vec4) -> truth: distance(vec3(b.x, b.y, b.z), eye) + b.w < c.from): return true
-    if all(marked, (b: Vec4) -> truth: distance(vec3(b.x, b.y, b.z), eye) - b.w > c.until): return true
-    balls = if c.within.w > 0 then [c.within] else c.balls
-    length(balls) > 0 and not any(balls, (b: Vec4) -> truth: touches_any(b, marked))
+define are_touching(a: Vec4, b: Vec4) -> truth:
+    x = b.x - a.x
+    y = b.y - a.y
+    z = b.z - a.z
+    near = b.w + a.w
+    x * x + y * y + z * z < near * near
+
+# Whether nothing that has been left on things comes near anything in a list.
+define is_clear_of(c: Copies, lie: Marked, eye: Vec3) -> truth:
+    if length(lie.balls) is 0: return true
+    away = distance(vec3(lie.whole.x, lie.whole.y, lie.whole.z), eye)
+    if c.from > 0 and away + lie.whole.w < c.from or away - lie.whole.w > c.until: return true
+    if c.within.w > 0: return not touches_any(c.within, lie)
+    if length(c.balls) is 0: return false
+    loop b in c.balls:
+        if touches_any(b, lie): return false
+    true
 
 # What has been left on it with `Render.marks` laid on what a place wears. `lit` and `lit_with` do this first,
 # so it is for a look that lights itself, and ends in `lit_worn`.
@@ -4193,11 +4230,12 @@ define give_by_name(l: Look, there: table of Given) -> list of Given:
             _ = stop_with("a look reads `{input.name}`, which is not in its `more` and is none of what is there for all")
         collect there[input.name]
 
-# Fewer than this are drawn as they are: to find out which are seen would take longer.
+# Fewer than this are drawn as they are: to find out which are seen would take longer. But what tells where each of its
+# pieces lies, with `balls`, has large ones.
 worth_sorting = 64
 
 define is_sorted(c: Copies) -> truth:
-    c.items.bytes is 52 and c.items.count > 0 and c.model.reach > 0 and (is_cut(c) or c.items.count >= worth_sorting or c.from > 0 or c.until < far_away)
+    c.items.bytes is 52 and c.items.count > 0 and c.model.reach > 0 and (is_cut(c) or c.items.count >= worth_sorting or length(c.balls) > 1 or c.from > 0 or c.until < far_away)
 
 define is_cut(c: Copies) -> truth:
     c.model.cut is not none
@@ -6980,4 +7018,4 @@ define test_marks_are_looked_for_where_they_lie():
     require is_clear_of(Copies{..a, within: vec4(50, 0, 3, 1)}, lie, eye)
     require is_clear_of(Copies{..a, from: 80}, lie, eye)
     require not is_clear_of(Copies{..a, until: 80}, lie, eye)
-    require is_marked(vec4(0, 0, 0, 4)) and not is_marked(vec4(90, 0, 0, 4))
+    require are_marked([vec4(0, 0, 0, 4), vec4(90, 0, 0, 4)]) is [true, false]
