@@ -525,6 +525,9 @@ function orionOutside(speakers) {
 // The large texts of a program that lie in files beside the page (runtime/orion_beside.c).
 function orionBeside(home, write) {
   const here = new Map(), coming = new Map();
+  // Before what is in it each file has this (tools/orbit.or), so that nobody takes it for a picture.
+  const BEGINS = 'orion beside\n'.length;
+  const other = (path, is, was) => new Error(`${path} is another file than the page was built with: ${is - BEGINS} bytes, and it was ${was}`);
   const missing = (path) => {
     write(`orion: ${path} is not beside the page\n`, true);
     return new Error(`${path} is not beside the page`);
@@ -552,8 +555,8 @@ function orionBeside(home, write) {
   const now = (path, room) => {
     const file = here.get(path);
     if (!file) return 0;
-    if (file.length !== room.length) throw new Error(`${path} is another file than the page was built with`);
-    room.set(file);
+    if (file.length !== room.length + BEGINS) throw other(path, file.length, room.length);
+    room.set(file.subarray(BEGINS));
     here.delete(path);
     return 1;
   };
@@ -570,8 +573,9 @@ function orionBeside(home, write) {
       ask.overrideMimeType('text/plain; charset=x-user-defined');
       ask.send();
       const file = ask.responseText;
-      if (ask.status !== 200 || file.length !== room.length) throw missing(path);
-      for (let i = 0; i < room.length; i++) room[i] = file.charCodeAt(i);
+      if (ask.status !== 200) throw missing(path);
+      if (file.length !== room.length + BEGINS) throw other(path, file.length, room.length);
+      for (let i = 0; i < room.length; i++) room[i] = file.charCodeAt(i + BEGINS);
       coming.set(path, Promise.resolve());
     },
   };

@@ -177,8 +177,10 @@ away "$work"
 # With --beside a page's large files lie beside it, and the program sees no difference.
 work=$(mktemp -d)
 cp tests/beside/* "$work"
-node -e 'let n = 1; require("fs").writeFileSync(process.argv[1], Buffer.from(Array.from({ length: 300000 }, () => (n = (n * 48271) % 2147483647) >> 8 & 255)))' "$work/large.bin"
+node -e 'let n = 1; require("fs").writeFileSync(process.argv[1], Buffer.from(Array.from({ length: 300000 }, (_, i) => [137, 80, 78, 71][i] ?? ((n = (n * 48271) % 2147483647) >> 8 & 255))))' "$work/large.bin"
 ( cd "$work" && "$ORBIT" run sums.or 2>&1 | tail -1 | tr -d '\r' > alone.txt && "$ORBIT" web sums.or --beside > web.txt 2>&1 ) || { echo "  FAIL  a page with large files beside it is not built"; cat "$work/web.txt"; fail=$((fail + 1)); }
+# A place that keeps pages wrote its own marks into what looked like a picture, and the page stopped.
+[ "$(ls "$work/beside" | grep -vc '\.bin$')" = 0 ] && [ "$(head -c 12 "$work"/beside/*)" = "orion beside" ] || { echo "  FAIL  a file beside a page can be taken for a picture"; fail=$((fail + 1)); }
 [ "$(wc -c < "$work/sums.wasm")" -lt 200000 ] || { echo "  FAIL  a large file is still in the page"; fail=$((fail + 1)); }
 for how in "early 1 file, 1 fetched, 0 waited for" "late 1 file, 0 fetched, 1 waited for"; do
     said=$( cd "$work" && node page.js sums.wasm orion_host.js "${how%% *}" 2>&1 ) || true
