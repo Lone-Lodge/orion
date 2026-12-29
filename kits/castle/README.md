@@ -35,7 +35,7 @@ It is a kit: `use castle` brings it in, and it never comes by itself.
 
 `castle_pens()` and `castle_puts` are what [`handwork`](../../orbs/handwork) needs: Tower, Turret, Hall, Wall,
 Gatehouse and Bridge are drawn, Gate opens a wall where it is pressed, and Ruin lets fall what it is rubbed over.
-`games/bramblewick/building.or` is a whole game's use of them.
+`games/bramblewick` is a whole game's use of them.
 
 ## What else it knows
 
