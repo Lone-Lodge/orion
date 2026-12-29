@@ -784,6 +784,18 @@ i64 gpu_buffer_part(i64 id, i64 at, const void *list) {
     return 0;
 }
 
+/* A piece of the crate `number` (orion_aside.c), laid where it is to be on the card. */
+i64 gpu_crate_part(i64 number, i64 from, i64 bytes) {
+    gift g;
+    memcpy(lend((VkDeviceSize)bytes, &g), (const char *)aside_crate_at(number) + from, (size_t)bytes);
+    pass_end();
+    in_order();
+    VkBufferCopy part = {g.from, thing_at(number)->from + (VkDeviceSize)from, (VkDeviceSize)bytes};
+    pvkCmdCopyBuffer(commands(), g.buffer, thing_at(number)->buffer, 1, &part);
+    written();
+    return 0;
+}
+
 /* What lies in the card's memory now, written over the items of `list`, which nobody
  * else has. */
 i64 gpu_buffer_get(i64 id, void *list) {

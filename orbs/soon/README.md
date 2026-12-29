@@ -45,5 +45,7 @@ the program puts them on the card.
 
 What is made aside has a number from the beginning, `2^42` and up, and `Given`, `Look` and `Work` hold it. When the program has
 put the thing on the card it says which row the number is (`gpu_same_as`, in `runtime/screen.h`), so nothing that was made has to
-be gone through. The values that give it back when nobody holds it any longer are made as the answer is read
+be gone through. The items of a list are in no answer the program reads: they
+lie in a crate under that number (`aside_crate`), in a page outside of the program's memory, and go to the card from there a piece at a
+time. One tree is 90 MB, and to read that would hold up a picture. The values that give it back when nobody holds it any longer are made as the answer is read
 (`aside_stand_for`, in `runtime/orion_aside.c`), so what is let go of half done leaves nothing behind.
