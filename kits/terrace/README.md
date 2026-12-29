@@ -34,5 +34,5 @@ thing far:
 A program with a drawing of its own makes the same with `yard_of(parts)`, draws `yard_seen(yard)`, and gives `yard_pieces(parts)`
 to `physics` or `adventure`. The parts are made with `part_of`.
 
-- All stone is five draws on the card, however much there is of it, and it is made anew when something in the scene is changed.
+- All stone is five draws on the card, however much there is of it. The one that somebody pulls at in the editor is by itself while they do, and the rest is left as it is.
 - A ramp or a gate wears no grass.
