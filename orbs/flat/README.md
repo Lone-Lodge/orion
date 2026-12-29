@@ -74,3 +74,8 @@ the mouse points, and `on_screen` the other way.
 
 `tools/screen_test.sh`
 looks at what it draws, natively and in a page.
+
+## In a game of components
+
+A game without `main` that uses `flat` is in the plane: `at` is two numbers, and what has `picture`, `size` and maybe `glow` and `tint` in the
+scene is drawn. `singleton View` is what one sees: `view.at` and `view.high`. A system `-> list of Sprite` draws more. It is in [`start.or`](start.or).
