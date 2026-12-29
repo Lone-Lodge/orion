@@ -6,9 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
-  game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
-  `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
+- **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
+  from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
+  The arrows of `handwork` are seen only near the hand (`near_hand`).
+- **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
 - **A night is blue and a dusk violet** - `painted_light` and `painted_mood` in `skydial` light the shade so that one sees in it. Grass does not
@@ -17,6 +18,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is on the screen is said in files, as the world is** - `ui/purse.ui` beside the game has a `panel` with `words`, `button` and
   `slider` in it, what each `says` and which event it `sends`. It is in the game by lying there, reads the game's singletons by name, and is changed
   while the game runs. A mistake is told with its file and line. The templates, the guide and the examples are written so.
+- **Long lists, pictures and dragging are said in `ui/*.ui` too** - `list` makes only the rows that are seen, `image` shows a .png or .jpg that
+  lies in `ui`, and `drags = item.name` on one thing and `drops = PutOn{slot: i}` on another sends the event with what was dragged.
+- **A changed `.ui` file is seen at once** - under `orbit run` another text, size, edge, tone or colour stands in the running game within a tenth
+  of a second, as a changed scene does. What is code in the file comes with the next version, some seconds later.
 - **The screen costs what has changed** - what stands outermost in a view is laid out and painted again only when something in it is
   another: 448 parts at rest went from 1.5 ms a picture to 0.15. Every game with `engine` or `flat` has it, and `ask_kept` in `ui` gives it to a program without them.
 - **An argument by name that is of the wrong type is told by its name** - and at its own line, not as "argument 34" at the call's.
@@ -761,6 +766,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
+- **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
+  game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
+  `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
 
 ### Changed
 - **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
@@ -857,6 +865,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm
+  ran, or the program fell. It was refused for numbers, texts, lists and tables already.
 - **A page with large files beside it goes on where it is laid** (`--beside`) - a place that marks pictures made them longer, and the page stopped when
   one was used. The files are no longer pictures to anybody else.
 - Many pictures drawn without a window no longer pile up until the graphics card stops.

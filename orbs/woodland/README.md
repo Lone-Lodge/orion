@@ -4,7 +4,7 @@ The trees of a [`terrain`](../terrain) as plants of [`flora`](../flora): real le
 the wind and the year. [`vista`](../vista) draws the rest of the country.
 
 ```orion
-kinds = leafy_kinds()
+kinds = tree_kinds()
 edit woods = new_woodland(kinds)
 edit v = new_vista(1400, 400, style: some(leave_to(plain_style(), kinds)))
 # For each picture:
@@ -12,7 +12,7 @@ follow_woods(edit woods, land, dt)
 draw_scene(edit r, view, scenery(v) + woods_in(edit woods, eye.from, wind))
 ```
 
-- **The land says where.** An oak, a crown or a bush of the land becomes one of the plants in
+- **The land says where.** An oak, a crown, a bush or a fir of the land becomes one of the plants in
   `kinds`, chosen by the place, so the same land always has the same trees.
 - **No two trees beside each other are alike.** Each has a tone of its own, from the yellow of the
   sun to blue-green.
@@ -24,7 +24,7 @@ draw_scene(edit r, view, scenery(v) + woods_in(edit woods, eye.from, wind))
 
 | | |
 |---|---|
-| what stands for what | `Kind` `leafy_kinds` `leave_to` |
+| what stands for what | `Kind` `leafy_kinds` `tree_kinds` `leave_to` |
 | each picture | `Woodland` `new_woodland` `follow_woods` `woods_in` |
 | when the land is shaped | `woods_changed` |
 | what stands where | `trees_on` `trees_in` `is_wooded` |
