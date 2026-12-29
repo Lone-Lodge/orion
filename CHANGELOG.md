@@ -11,6 +11,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `tools/orb_packages.sh` makes the packages. None are published yet, and the installer still holds every orb.
 - **`orbit add` takes an address, and there is `orbit remove`** - `orbit add https://github.com/x/weblib@v1.2` writes the line, fetches the orb and holds
   it at its commit. `orbit remove weblib` takes it all away again.
+- **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
+  locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
