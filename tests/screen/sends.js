@@ -11,7 +11,7 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page, find) => {
     for (const ms of [9, 2, 3, 2, 50]) clock.add([{ name: 'paint', where: ' 64x64', all: new Set(['paint']) }], [0n, BigInt(ms * 1e6)]);
     return clock.spread();
   });
-  says('another program on the card does not hide what a pass takes', JSON.stringify(spread['paint 64x64']) === '[2,3,5]', JSON.stringify(spread));
+  says('another program on the card does not hide what a pass takes', JSON.stringify(spread['paint 64x64']) === '[2,3,5,13.2]', JSON.stringify(spread));
   await page.evaluate(() => orionMeter.send('mark', { times: [1, 2] }));
   says('a page can add what it found', JSON.parse((await find('own/mark-')).text).times[1] === 2);
   const seen_as = () => page.evaluate(() => {
