@@ -46,11 +46,12 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 - **`grab`** lifts the nearest loose thing before it, up to `strength` kilos, and puts it down
   again. What is heavy makes it slow. The load is a body all the while: it stops at walls,
   and is dropped when it gets stuck. **`throws`** throws it where `aim` says, a ball far and a crate less.
-- **It falls like everybody else** when it is hit, or lands faster than `hurts_at`; it drops
-  what it holds, and gets up again.
+- **It falls only when the game says so**, with `fall` in [`motion`](../motion): it drops what it holds, and gets
+  up again by itself. A hit makes it stagger, and a landing from high up goes deep in its knees. With `falls = true` a
+  hard hit, and a landing faster than `hurts_at`, throw it over as they do everybody else.
 - **`rides`** is for when somebody else moves it, as [`ride`](../ride) does on a horse: it is left
   alone, drops what it holds, and goes on from where it is when `rides` is false again.
-- **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `hurts_at`, `swims`.
+- **Change a `Hero` as you like**: `walks`, `runs`, `leaps`, `strength`, `climbs`, `falls`, `hurts_at`, `swims`.
 
 | | |
 |---|---|
