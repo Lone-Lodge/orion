@@ -13,7 +13,8 @@ those are pulled by hand.
 ../../dist/orbit.exe run bramblewick.or
 ```
 
-Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`.
+Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`,
+`still openings` (windows, doors, lamps, banners and colours on the castle).
 `bramblewick count` says how long a pull takes.
 
 The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by
