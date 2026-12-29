@@ -45,7 +45,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | one that stands and loses pieces | `standing` `pull_out` `take_down` `is_out` `beside` `beside_some` |
 | ground | `land` `hills` `hills_again` |
 | bodies | `body` `fixed` `place_of` `pushed` `is_resting` `can_be` |
-| layers | `things_layer` `fallen_layer` `figures_layer` `camera_layer` `all_but` `new_body_layers` `layers_of` |
+| layers | `things_layer` `fallen_layer` `figures_layer` `camera_layer` `climbed_layer` `all_but` `new_body_layers` `layers_of` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
 | a step of time | `new_space` `simulate` `next_step` |
 | what is where | `meetings` `ray` `near_by` |
@@ -66,8 +66,9 @@ ray(g.bodies, g.space, g.who, from, way, 20, meets: figures_layer)    # sees not
 ray(g.bodies, g.space, g.who, from, way, 20, past: some(me))          # sees past one of them
 ```
 
-Four mean the same in every orb: `things_layer`, where a body is unless it says otherwise, `figures_layer` and `fallen_layer`
-of [`motion`](../motion), and `camera_layer`, which figures let through. The other 28 are yours: `layers_of(edit layers, "blue")`
+Five mean the same in every orb: `things_layer`, where a body is unless it says otherwise, `figures_layer` and `fallen_layer`
+of [`motion`](../motion), `camera_layer`, which figures let
+through, and `climbed_layer`, where what one may climb is too. The other 27 are yours: `layers_of(edit layers, "blue")`
 gives a name its bit, with `layers = new_body_layers()`.
 
 ## One body of several shapes
