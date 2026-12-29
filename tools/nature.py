@@ -29,6 +29,12 @@ CALLS = {
     "finch": ("t_birds.ogg", [(8.2, 9.7, 3.9), (12.7, 14.1, 5.2), (19.0, 20.5, 2.9)], 1500),
     "thrush": ("t_birds.ogg", [(21.4, 22.2, 4.6), (24.6, 28.2, 6.8)], 1500),
 }
+# One that is over when it is over: which seconds, and how many of them it takes to die.
+ONCE = {
+    "thunder_1": ("v_storm.ogg", 57.85, 68, 4.5, 35, 2600, -20),
+    "thunder_2": ("t_thunder.ogg", 0, 5.2, 0.5, 35, 0, -20),
+    "thunder_3": ("v_storm.ogg", 98.6, 108, 4, 35, 2200, -20),
+}
 
 
 def read(folder, name, ears):
@@ -109,13 +115,22 @@ def calls(source, folder, name):
     save(folder, name, np.concatenate(out), -28, 1)
 
 
+def once(source, folder, name):
+    file, a, b, dies, low, high, loud = ONCE[name]
+    x = passed(read(source, file, 1), low, high)[int(a * RATE): int(b * RATE)].copy()
+    n = int(dies * RATE)
+    x[-n:] *= np.cos(np.linspace(0, np.pi / 2, n))[:, None] ** 2
+    x[:400] *= np.linspace(0, 1, 400)[:, None]
+    save(folder, name, x, loud, 0)
+
+
 def make(source, folder, name):
-    (loop if name in LOOPS else calls)(source, folder, name)
+    (loop if name in LOOPS else calls if name in CALLS else once)(source, folder, name)
 
 
 if __name__ == "__main__":
     source, folder = sys.argv[1:3]
     os.makedirs(folder, exist_ok=True)
     with ProcessPoolExecutor() as many:
-        for done in [many.submit(make, source, folder, n) for n in sys.argv[3:] or [*LOOPS, *CALLS]]:
+        for done in [many.submit(make, source, folder, n) for n in sys.argv[3:] or [*LOOPS, *CALLS, *ONCE]]:
             done.result()
