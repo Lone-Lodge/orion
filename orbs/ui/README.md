@@ -52,6 +52,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 | `title` `words` | `says`, a text or anything that can be one |
 | `spelled` | `says` letter by letter, `speed` |
 | `icon` | `picture`, the name of an icon |
+| `image` | `picture = "shield.png"`, a .png or .jpg that lies in `ui`. With `wide` or `tall` the other follows, with neither it is as large as the file |
 | `button` | `says` `sends`, `main = true` for the one that matters most |
 | `toggle` `tick_box` | `says` `on` `sends` |
 | `slider` `amount` `stepper` | `value` `sends`, `says` `low` `high` `step`, and for a slider `shows`, what it says instead of the number |
@@ -62,6 +63,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 | `spinner` `divider` `space` `gap` `patch` | nothing |
 | `panel` `slot` | a box with parts in it |
 | `column` `row` `grid` `tiles` `side_by_side` | parts in order: `gap`, `across` for a grid, `least` for the last two |
+| `list` | a name, and one part with an `each`: a list that scrolls, `tall` with rows of `row_tall`. Only the rows that are seen are made, so there may be ten thousand |
 | `card` | `sends`: a button with parts in it, `on` when it is the chosen one |
 | `foldout` | `says`, parts that are seen when it is opened, `open` |
 | `pane` | `says` `back`: a window to move about, and the event of its cross. `tall` `resizes` |
@@ -85,8 +87,31 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 | `bold` | `title` `words` `spelled` |
 | `align` | `panel` `column` `row`: where what is in it stands |
 | `key` `pad` `hold` | `button` `card` `slot`: the key and the button of a pad that press it, and for how many seconds |
+| `drags` | the same: it can be dragged, and this is what is dragged, as `drags = item.name`. With keys and a pad it is picked up and put down |
+| `drops` | the same, and `panel`: the event of what is dropped there. It has a `dragged: text` that says what it was |
 | `also_sends` | the same: the event of the right button |
 | `badge` `rank` `left` | the same: a number at its corner, how rare it is, and how much is left until it can be used again |
+
+**A bag** whose things are dragged to a belt, where `event PutOn: slot: number, dragged: text = ""` tells what came where:
+
+```
+list bag:
+    at = left
+    tall = 300
+    button:
+        each = item in bag.items
+        says = item.name
+        sends = Used{what: item.name}
+        drags = item.name
+
+row belt:
+    at = bottom
+    slot:
+        each = i, name in belt.names
+        drops = PutOn{slot: i}
+        words:
+            says = name
+```
 
 **A template** is a part to use again, in all the files of `ui`. What is said where it is used goes before what the template says:
 
