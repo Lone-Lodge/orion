@@ -143,7 +143,9 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
-| [`lampwood`](../kits/lampwood) | a wood at night in the plane, with `runs`, `lamp` and `crate` |
+| [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
+| [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
+| [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
 
 How a game begins is in the `start.or` of [`engine`](../orbs/engine/start.or), and of [`flat`](../orbs/flat/start.or) for the plane. What the game says
 itself goes before what stands there.
@@ -153,7 +155,7 @@ itself goes before what stands there.
 ```sh
 orbit new mygame        # empty: a window, a camera and a scene with nothing in it
 orbit new mygame 3d     # ground, sky, sun, and somebody who walks, runs and jumps
-orbit new mygame 2d     # a wood at night in the plane, and somebody who runs and jumps
+orbit new mygame 2d     # a course in the plane, somebody who runs and jumps, stars to take and a ring to reach
 orbit new mygame windowless   # a program without a window, with a `main`
 cd mygame && orbit run  # or: orbit run --page
 ```
