@@ -190,7 +190,7 @@ the game while the editor is open is put in the folder: in a window on Windows, 
 - **It moves as it does in Blender.** Every action in the file is a movement by its name, and `moves = "Walk"` does it over and over. `"Attack, Idle"` does the
   first once and then the other, and `"Fall, stay"` stays as it ended. A model that is told nothing does the one that is called idle, if it has one. From one to
   another it goes softly, in the middle of a movement too.
-- In a system `edit moves` is the same: `moves = if fast > 3 then "Run" else "Walk"`. What is done once, as a blow, is an event: `send(edit world, Does{to: wolf, move:
+- In a system `edit moves` is the same: `moves = if fast > 3 then "Run" else "Walk"`. What is done once, as a blow, is an event: `send(edit world, PlayMove{to: wolf, move:
   "Attack"})`, and then it goes on with what it did.
 - **In the editor** the movements are in the ring round the thing, each as a small picture of itself. What is pointed at is seen on the thing at once, and a press writes it.
 - A finished game has the same folder: `orbit package` takes it along by itself.

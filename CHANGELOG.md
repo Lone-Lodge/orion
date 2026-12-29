@@ -72,7 +72,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   editor was opened, and hands, feet, elbows, knees, hips and head are pulled right. A hand by a ledge takes hold of its edge, or lies flat on a wall. Something of one
   move is mixed in another. It is `posture` on the thing in the scene, and one change to undo (`animate`, and `posture` for a game with figures of its own).
 - **Models from Blender move in the game** - every action in a `.glb` is a movement by its name: `moves = "Walk"` on the thing in the scene, `"Attack, Idle"` for one that is
-  done once before the other, and `Does{to: wolf, move: "Attack"}` in a system. From one to another it goes softly. In the editor they are in the ring round the thing, each a
+  done once before the other, and `PlayMove{to: wolf, move: "Attack"}` in a system. From one to another it goes softly. In the editor they are in the ring round the thing, each a
   small picture of itself, and the thing does what is pointed at. A ring with more than it has room for has them in rows.
 - **One's own figure from Blender is the one that is steered** - `model = "knight"` on the one who walks, and it stands, runs, jumps, climbs and slides by all the moves of the
   engine, on arms and legs of its own length and with its fingers over the edge. No skeleton of a certain kind and nothing to set up (`build_of` in `puppet`).
