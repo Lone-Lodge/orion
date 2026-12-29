@@ -56,6 +56,8 @@ gives one with only a step.
 | `Sight` | the game as it `was` and is `now`, and which `part` of the way between them to show |
 | `Stage` | what is on the card (`art`), the `speakers`, and the `detail` the player chose, for `effort_named` in [`render`](../render/README.md) |
 
+- **It rests**: a menu goes at 60 pictures a second and at 30 when nobody touches it, and in a window that is hidden nothing is drawn.
+  `before.unseen` in a `draw` of your own says so: play what is to be heard, and leave out the rest. How many pictures a second there may be is chosen in the menu, or by `screen: most` in `game.config`.
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
   still meanwhile. What is behind it goes soft and dark, see [`overture`](../overture/README.md): there is no menu
   before the game. Its settings have the loudness of each group of sounds that `game.config` names, how much detail, the whole screen, how large

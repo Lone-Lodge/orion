@@ -12,6 +12,7 @@ screen:
     fills = false                  # true takes the whole screen
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
+    most = 60                      # pictures a second at most; left out, as many as the screen shows
 picture:
     level = "middle"               # simple, middle, full or by_device
     glow = false                   # one thing otherwise than the level has it
