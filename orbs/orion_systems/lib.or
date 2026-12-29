@@ -127,7 +127,7 @@ define sys_gathered(files: list of Source) -> SysAll:
     known
 
 # What a slider, a switch, a choice and a field of the screen say to an event that has a place for it.
-sys_tellers = ["value: f32", "on: truth", "pick: number", "written: text"]
+sys_tellers = ["value: f32", "on: truth", "pick: number", "written: text", "dragged: text"]
 define sys_told(said: text) -> list of text:
     loop one in sys_tellers where any(sys_apart(said), (field: text) -> truth: field is one or starts_with(field, one + " =")): collect split(one, ":")[0]
 
@@ -287,8 +287,10 @@ define sys_goes_after(before: list of list of number, a: number, b: number) -> t
 # --- What they become ---
 
 # The files as plain Orion, in the same order. The last is the program itself.
-public define without_systems(given: list of Source) -> list of Source:
-    files = ui_as_systems(given)
+# `pictures` are the names of those that lie in `ui/`. With `follows` the program looks at its `.ui` files while it runs, and takes what
+# is plainly written in them, as `margin = 12`, at once.
+public define without_systems(given: list of Source, pictures: list of text = [], follows = false) -> list of Source:
+    files = ui_as_systems(given, pictures, follows)
     known = sys_gathered(files)
     order = sys_order(known, files)
     edit out: list of Source = []
@@ -309,12 +311,16 @@ define sys_line(known: SysAll, f: number, at: number, line: text) -> text:
     loop s in known.systems:
         if s.file is f and s.line is at:
             params = loop p in s.params: collect (if p.mode is "edit" then "edit " else "") + "{p.shown}: {sys_type(s, p)}"
-            return "define {s.name}({join(params, ", ")}){sys_answer(s)}:" + sys_sent(s.rest)
+            return "define {sys_function(s)}({join(params, ", ")}){sys_answer(s)}:" + sys_sent(s.rest)
     ""
 
 # A `Part` says what happens when it is pressed: one of the events.
 define sys_answer(s: Sys) -> text: if s.gives is "" then "" else " -> list of {sys_given_type(s.gives)}"
 define sys_given_type(gives: text) -> text: if gives is "Part" then "Part<Event>" else gives
+
+# What a system is called as a function. Not by its name alone: how a program without `main` begins is written in its own
+# file, and a system named `put` would be meant where that calls `put` of an orb.
+define sys_function(s: Sys) -> text: s.name + "_"
 
 define sys_type(s: Sys, p: SysParam) -> text:
     if p.kind is "me": return "Id"
@@ -342,7 +348,7 @@ define sys_sent(whole: text) -> text:
 define sys_round(known: SysAll, s: Sys) -> list of text:
     own = keep(s.params, (p: SysParam) -> truth: p.kind is "component")
     first = keep(own, (p: SysParam) -> truth: p.mode is not "maybe")
-    call = (if s.gives is "" then "" else "given = given + ") + "{s.name}({join(loop p in s.params: collect sys_given(p), ", ")})"
+    call = (if s.gives is "" then "" else "given = given + ") + "{sys_function(s)}({join(loop p in s.params: collect sys_given(p), ", ")})"
     edit takes: list of text = if length(own) > 0 then ["who_turns: list of u32", "ghosts: list of u32"] else []
     loop p in s.params:
         lead = if p.mode is "edit" then "edit " else ""
@@ -419,10 +425,14 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
     loop name in has_to: out = append(out, "        it_{lower(name)}(said) then said.to.slot < length(g.ghosts) and g.ghosts[said.to.slot] is said.to.turn")
     out = append(out, "        _ then false")
     telling = loop n in known.events where length(n.told) > 0: collect n
-    takes = loop one in sys_tellers: collect (if any(telling, (n: SysEvent) -> truth: has(n.told, split(one, ":")[0])) then "" else "_") + one
+    takes = loop one in sys_tellers: collect (if any(telling, (n: SysEvent) -> truth: has(n.told, split(one, ":")[0])) then "" else "_") + (if starts_with(one, "dragged") then "carried: list of Event = []" else one)
     out = out + ["public define with_said(it: Event, {join(takes, ", ")}) -> Event:", "    choose it:"]
-    loop n in telling: out = append(out, "        it_{lower(n.name)}(said) then Event.it_{lower(n.name)}({n.name}\{..said, {join(loop f in n.told: collect "{f}: {f}", ", ")}\})")
+    loop n in telling: out = append(out, "        it_{lower(n.name)}(said) then Event.it_{lower(n.name)}({n.name}\{..said, {join(loop f in n.told: collect if f is "dragged" then "dragged: ui_dragged(carried)" else "{f}: {f}", ", ")}\})")
     out = append(out, "        _ then it")
+    if any(telling, (n: SysEvent) -> truth: has(n.told, "dragged")):
+        drags = any(known.events, (n: SysEvent) -> truth: n.name is "UiDragged")
+        out = out + ["define ui_dragged({if drags then "" else "_"}carried: list of Event) -> text:"]
+        out = out + (if drags then ["    if length(carried) is 0: return \"\"", "    choose carried[0]:", "        it_uidragged(said) then said.what", "        _ then \"\""] else ["    \"\""])
     hidden = loop p in known.components where p.only is "server" or p.only is "owner": collect "{p.name}: {if p.only is "server" then "none" else "if is_owner then it.{p.name} else none"}"
     out = append(out, "public define known_to(it: Entity, {if any(known.components, (p: SysComponent) -> truth: p.only is "owner") then "" else "_"}is_owner: truth) -> Entity: {if length(hidden) is 0 then "it" else "Entity\{..it, {join(hidden, ", ")}\}"}")
     out = out + sys_for_engine(known)
@@ -521,31 +531,31 @@ define sys_rows(known: SysAll, s: Sys, p: SysParam) -> list of text:
 # becomes `system ui_purse(purse: Purse) -> list of Part`, one expression with each value on the line it was written on,
 # so that what is wrong in it is told with the right file and line.
 
-type UiField: name: text, value: text, line: number
+type UiField: name: text, value: text, line: number, file: text
 type UiNode: kind: text, name: text, line: number, last: number, fields: list of UiField, inside: list of UiNode
 type UiKind: name: text, takes: list of text, needs: list of text, told: text, holds: truth
-type UiKnown: kept: table of text, singletons: list of text, events: list of SysEvent, components: list of text, templates: table of UiNode
+type UiKnown: pictures: list of text, follows: truth, kept: table of text, singletons: list of text, events: list of SysEvent, components: list of text, templates: table of UiNode
 type UiMade: lines: list of text, rows: list of text, uses: list of text
 
 # `told` is what it says to its event. What has a `!` after it has to be said.
 define ui_kinds() -> list of UiKind:
     kind = (name: text, takes: text, told: text) -> UiKind: UiKind{name: name, takes: sys_words(replace(takes, "!", "")), needs: loop w in sys_words(takes) where ends_with(w, "!"): collect replace(w, "!", ""), told: told, holds: false}
     holder = (name: text, takes: text) -> UiKind: UiKind{name: name, takes: sys_words(replace(takes, "!", "")), needs: loop w in sys_words(takes) where ends_with(w, "!"): collect replace(w, "!", ""), told: "", holds: true}
-    [kind("title", "says!", ""), kind("words", "says!", ""), kind("spelled", "says! speed", ""), kind("icon", "picture!", ""),
+    [kind("title", "says!", ""), kind("words", "says!", ""), kind("spelled", "says! speed", ""), kind("icon", "picture!", ""), kind("image", "picture! tall", ""),
         kind("button", "says sends! main", ""), kind("toggle", "says on! sends!", "on"), kind("tick_box", "says on! sends!", "on"),
         kind("slider", "says value! sends! low high step shows", "value"), kind("amount", "says value! sends! low high step", "value"), kind("stepper", "says value! sends! low high step", "value"),
         kind("choice", "says options! pick! sends!", "pick"), kind("dropdown", "says options! pick! sends!", "pick"), kind("radio", "options! pick! sends!", "pick"), kind("tabs", "options! pick! sends!", "pick"),
         kind("field", "says written! sends! most hint", "written"), kind("long_field", "says written! sends! most rows hint", "written"),
         kind("date_field", "says written! sends!", "written"), kind("bar", "value! says", ""), kind("ring", "value! says", ""), kind("spinner", "", ""), kind("patch", "tall", ""), kind("divider", "", ""), kind("space", "", ""), kind("gap", "", ""), kind("parts", "from!", ""),
-        holder("panel", ""), holder("column", "tall gap"), holder("row", "gap"), holder("grid", "across gap"), holder("tiles", "least gap"), holder("side_by_side", "least gap"),
+        holder("panel", ""), holder("column", "tall gap"), holder("list", "tall row_tall"), holder("row", "gap"), holder("grid", "across gap"), holder("tiles", "least gap"), holder("side_by_side", "least gap"),
         holder("card", "sends! on"), holder("slot", ""), holder("foldout", "says! open"), holder("pane", "says! back tall resizes"), holder("menu", "back dim"), holder("popup", "back!"), holder("region", "x y tall!")]
 
 # What every part can have.
 ui_common = "at margin hidden each tip tone colour small centred grow off arrives size wide"
 # And what only some can, which `ui` refuses for the others.
 define ui_can_have(kind: UiKind) -> list of text:
-    pressed = if has(["button", "card", "slot"], kind.name) then ["also_sends", "key", "pad", "hold", "rank", "badge", "left"] else []
-    looks = if has(["title", "words", "spelled"], kind.name) then ["bold"] else if has(["panel", "column", "row"], kind.name) then ["align"] else []
+    pressed = if has(["button", "card", "slot"], kind.name) then ["also_sends", "drags", "drops", "key", "pad", "hold", "rank", "badge", "left"] else []
+    looks = if has(["title", "words", "spelled"], kind.name) then ["bold"] else if kind.name is "panel" then ["align", "drops"] else if has(["column", "row"], kind.name) then ["align"] else []
     kind.takes + sys_words(if kind.told is "written" then replace(ui_common, "tip ", "") else ui_common) + pressed + looks
 
 ui_edges = "top_left top top_right left centre right bottom_left bottom bottom_right"
@@ -555,7 +565,7 @@ define ui_is(from: Source) -> truth: ends_with(from.path, ".ui")
 
 define ui_known(files: list of Source) -> UiKnown:
     is_public = (all_of: list of Source, name: text) -> truth: any(all_of, (f: Source) -> truth: contains(f.src, "\npublic define {name}("))
-    edit known = UiKnown{kept: {}, singletons: [], events: [], components: [], templates: {}}
+    edit known = UiKnown{pictures: [], follows: false, kept: {}, singletons: [], events: [], components: [], templates: {}}
     loop from in files where not ui_is(from):
         loop line in split(from.src, "\n"):
             word = sys_word(line)
@@ -567,9 +577,9 @@ define ui_known(files: list of Source) -> UiKnown:
     known
 
 # All `.ui` files as Orion. The templates of one are for all of them.
-define ui_as_systems(files: list of Source) -> list of Source:
+define ui_as_systems(files: list of Source, pictures: list of text, follows: truth) -> list of Source:
     if not any(files, ui_is): return files
-    edit known = ui_known(files)
+    edit known = UiKnown{..ui_known(files), pictures: pictures, follows: follows}
     edit trees: table of UiNode = {}
     loop from in files where ui_is(from):
         tree = ui_tree(from)
@@ -579,7 +589,17 @@ define ui_as_systems(files: list of Source) -> list of Source:
             else if has(known.templates, node.name) or any(ui_kinds(), (k: UiKind) -> truth: k.name is node.name): sys_wrong(from, node.line, "there is a `{node.name}` already; give this template another name")
             else: known.templates[node.name] = UiNode{..node, kind: part(node.kind, 9, bytes_count(node.kind))}
         trees[from.name] = UiNode{..tree, inside: stays}
-    loop from in files: collect if ui_is(from) then Source{..from, src: ui_system(known, from, trees[from.name])} else from
+    out = loop from in files: collect if ui_is(from) then Source{..from, src: ui_system(known, from, trees[from.name])} else from
+    at = find_index(out, ui_is)
+    needs = (word: text) -> truth: any(out, (f: Source) -> truth: ui_is(f) and contains(f.src, word))
+    edit more: list of text = []
+    # Any of them can be asked for by its name, so all of them are in the program.
+    if needs("ui_picture("):
+        more = more + ["public define ui_picture(name: text) -> list of Given:", "    choose name:"]
+        loop picture in pictures: more = append(more, "        \"{picture}\" then picture_here(name, embed \"{picture}\")")
+        more = append(more, "        _ then []")
+    if needs("UiDragged\{"): more = append(more, "event UiDragged: what: text")
+    loop i, from in out: collect if i is at and length(more) > 0 then Source{..from, src: "{from.src}\n{join(more, "\n")}"} else from
 
 # A line without the comment after it.
 define ui_said(line: text) -> text:
@@ -624,7 +644,7 @@ define ui_inside(from: Source, lines: list of text, from_line: number, deep: num
             if deep is 0: sys_wrong(from, i + 1, "`{name}` has to stand in a part, as in `panel purse:`")
             else if length(all_of.inside) > 0: sys_wrong(from, i + 1, "say `{name}` before the parts that are in this one")
             else if any(all_of.fields, (f: UiField) -> truth: f.name is name): sys_wrong(from, i + 1, "`{name}` is said twice")
-            else: all_of.fields = append(all_of.fields, UiField{name: name, value: trim(part(after, 1, bytes_count(after))), line: i + 1})
+            else: all_of.fields = append(all_of.fields, UiField{name: name, value: trim(part(after, 1, bytes_count(after))), line: i + 1, file: from.path})
             i += 1
             continue
         words = sys_words(if ends_with(text_now, ":") then part(text_now, 0, bytes_count(text_now) - 1) else text_now)
@@ -651,9 +671,12 @@ define ui_system(known: UiKnown, from: Source, tree: UiNode) -> text:
     loop i, node in tree.inside: made = ui_put(known, from, made, node, 0, if i is 0 then "" else ", ", [])
     params = (loop one in made.uses: collect if one is "now" then "now" else "{lower(one)}: {one}") + (loop i, one in made.rows: collect "ui_things_{i}: all({one})")
     name = part(from.name, 0, bytes_count(from.name) - 3)
-    made.lines[0] = "system ui_{name}({join(params, ", ")}) -> list of Part: parts_together([" + made.lines[0]
-    made.lines[length(made.lines) - 1] = "    ])"
+    made.lines[0] = "system ui_{name}({join(params, ", ")}) -> list of Part: {if known.follows then "ui_followed(\"{from.path}\", \"{ui_as_text(from.src)}\", " else ""}parts_together([" + made.lines[0]
+    made.lines[length(made.lines) - 1] = if known.follows then "    ]))" else "    ])"
     join(made.lines, "\n")
+
+# As it is written between the quotes of a text.
+define ui_as_text(src: text) -> text: replace(replace(replace(replace(replace(src, "\r", ""), "\\", "\\\\"), "\"", "\\\""), "\{", "\\\{"), "\n", "\\n")
 
 define ui_add(before: UiMade, line: number, said: text) -> UiMade:
     edit made = before
@@ -663,7 +686,8 @@ define ui_add(before: UiMade, line: number, said: text) -> UiMade:
 define ui_field(node: UiNode, name: text) -> list of UiField: keep(node.fields, (f: UiField) -> truth: f.name is name)
 
 # A part and all that is in it. `at` is the line that all of it is told to stand on, for what comes out of a template, or 0.
-define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: number, lead: text, names: list of text) -> UiMade:
+# `row_of` is what `part_rows` is told of the list that this is a row of, or "".
+define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: number, lead: text, names: list of text, row_of: text = "") -> UiMade:
     edit made = before
     line = if at > 0 then at else given.line
     # What it is made of, from the template furthest away: what is said nearer goes before.
@@ -710,6 +734,12 @@ define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: n
         opens = if length(each) is 0 then "{lead}(if {when} then [] else [" else "{opens} {if contains(each[0].value, " where ") then "and" else "where"} ({when}) is false"
         closes = if length(each) is 0 then "])" else ")"
     if length(each) > 0: opens = "{opens}: collect "
+    if row_of is not "":
+        if length(each) is 0:
+            sys_wrong(from, given.line, "what is in a `list` is one for each, so say `each = item in bag.items` in it")
+            return made
+        opens = "{lead}part_rows({row_of}, {ui_row_list(ui_rows(known, made, each[0].value), if length(hidden) is 0 then "" else ui_rows(known, made, hidden[0].value))}, ({ui_row_names(each[0].value)}) -> Part<Event>: "
+        closes = ")"
     made = ui_add(made, line, "{opens}part_told(\"{kind.name}\", \"{node.name}\"")
     loop need in kind.needs where length(ui_field(node, need)) is 0: sys_wrong(from, given.line, "a `{kind.name}` needs `{need}`" + (if need is "sends" then ", the event that is sent when it is used" else ""))
     if length(ui_field(node, "arrives")) > 0 and node.name is "": sys_wrong(from, given.line, "what `arrives` needs a name, as in `panel news:`")
@@ -722,14 +752,35 @@ define ui_put(known: UiKnown, from: Source, before: UiMade, given: UiNode, at: n
             sys_wrong(from, own_line, "a `{kind.name}` has no `{f.name}`" + (if near is "" then " (there is {join(loop one in there: collect "`{one}`", ", ")})" else "; did you mean `{near}`?"))
             continue
         made = ui_uses(known, from, own_line, made, f.value, seen)
+        if f.name is "row_tall": continue
         made = ui_add(made, own_line, ", {f.name}: {ui_value(known, from, kind, f, own_line, ui_rows(known, made, f.value))}")
+    is_list = kind.name is "list"
+    if is_list and (node.name is "" or length(node.inside) + length(in_template) is not 1): sys_wrong(from, given.line, "a `list` has a name and one part in it, that says `each`: `list crew:`")
+    tall = ui_field(node, "tall")
+    row_tall = ui_field(node, "row_tall")
+    rows_told = if is_list then "\"{node.name}\", {if length(tall) > 0 then ui_plain(known, tall[0], ui_rows(known, made, tall[0].value)) else "400"}, {if length(row_tall) > 0 then ui_plain(known, row_tall[0], ui_rows(known, made, row_tall[0].value)) else "48"}" else ""
     loop one in node.inside where length(ui_field(one, "at")) > 0: sys_wrong(from, ui_field(one, "at")[0].line, "only what stands outermost in the file has a place on the screen; what is in a `{kind.name}` stands in its order there")
     if length(node.inside) + length(in_template) > 0:
         made = ui_add(made, if at > 0 then at else line_of_last_field(node, own_from, line), ", inside: parts_together([")
-        loop i, one in in_template: made = ui_put(known, from, made, one, if at > 0 then at else line_of_last_field(node, own_from, line), if i is 0 then "" else ", ", seen)
-        loop i, one in node.inside: made = ui_put(known, from, made, one, at, if i is 0 and length(in_template) is 0 then "" else ", ", seen)
+        loop i, one in in_template: made = ui_put(known, from, made, one, if at > 0 then at else line_of_last_field(node, own_from, line), if i is 0 then "" else ", ", seen, rows_told)
+        loop i, one in node.inside: made = ui_put(known, from, made, one, at, if i is 0 and length(in_template) is 0 then "" else ", ", seen, rows_told)
         made = ui_add(made, if at > 0 then at else given.last, "])")
     ui_add(made, if at > 0 then at else given.last, "){closes}")
+
+# All that a `list` has rows of, and which ones they are where some are left out and the place is asked for, as in `i, item in ...`.
+define ui_row_list(each: text, hidden: text) -> text:
+    names = split(each, " in ")[0]
+    of = part(each, bytes_count(names) + 4, bytes_count(each))
+    if hidden is "" and not contains(of, " where ") and not contains(of, " until ") and not contains(of, " to "): return "{of}, []"
+    all_of = "loop {names} in {of}{if hidden is "" then "" else " {if contains(of, " where ") then "and" else "where"} ({hidden}) is false"}: collect"
+    called = sys_apart(names)
+    "({all_of} {last_of(called)}), {if length(called) > 1 then "({all_of} {called[0]})" else "[]"}"
+
+define ui_row_names(each: text) -> text:
+    names = sys_apart(split(each, " in ")[0])
+    if length(names) > 1 then join(names, ", ") else "_nth, {names[0]}"
+
+define last_of(names: list of text) -> text: if length(names) is 0 then "" else names[length(names) - 1]
 
 # Where the parts of a template go: after the last thing that is said of the one that is made of it.
 define line_of_last_field(node: UiNode, own_from: number, line: number) -> number: if length(node.fields) > own_from then max(line, node.fields[length(node.fields) - 1].line) else line
@@ -739,7 +790,7 @@ define ui_value(known: UiKnown, from: Source, kind: UiKind, f: UiField, line: nu
     if value is "":
         sys_wrong(from, line, "`{f.name} =` says nothing")
         return "0"
-    if f.name is "sends" or f.name is "also_sends" or f.name is "back":
+    if has(["sends", "also_sends", "back", "drops"], f.name):
         name = sys_name_at(value, 0)
         found = keep(known.events, (e: SysEvent) -> truth: e.name is name)
         if length(found) is 0:
@@ -749,7 +800,18 @@ define ui_value(known: UiKnown, from: Source, kind: UiKind, f: UiField, line: nu
         if f.name is "sends" and kind.told is not "" and not has(found[0].told, kind.told):
             tells = keep(sys_tellers, (one: text) -> truth: split(one, ":")[0] is kind.told)[0]
             sys_wrong(from, line, "a `{kind.name}` tells `{kind.told}`, and `{name}` has no place for it; write `event {name}: {tells} = {if kind.told is "written" then "\"\"" else if kind.told is "on" then "false" else "0"}`")
+        if f.name is "drops" and not has(found[0].told, "dragged"): sys_wrong(from, line, "`drops` tells what was dragged there, and `{name}` has no place for it; write `event {name}: dragged: text = \"\"`")
         return "[send({value}{if value is name then "\{\}" else ""})]"
+    if f.name is "drags": return "[send(UiDragged\{what: ({value}) as text\})]"
+    if f.name is "picture" and kind.name is "image":
+        named = if starts_with(value, "\"") and ends_with(value, "\"") and not contains(value, "\{") then part(value, 1, bytes_count(value) - 1) else ""
+        if named is not "" and not has(known.pictures, named):
+            near = sys_nearest(named, known.pictures)
+            sys_wrong(from, line, "there is no picture `ui/{named}`" + (if near is "" then "; put a .png or a .jpg beside this file" else "; did you mean `{near}`?"))
+            return "[]"
+        return "{value}, sheet: ui_picture({value})"
+    plain = ui_plain(known, f, value)
+    if plain is not value: return plain
     if f.name is "at" or f.name is "align":
         if has(sys_words(ui_edges), value): return "[Edge.{value}]"
         # Which edge can hang on something, as `if narrow(view) then bottom else right`.
@@ -760,6 +822,20 @@ define ui_value(known: UiKnown, from: Source, kind: UiKind, f: UiField, line: nu
     if f.name is "colour": return "[{value}]"
     if has(sys_words(ui_texts), f.name) and not starts_with(value, "\""): return "({value}) as text"
     value
+
+# What is plainly written in a file that is followed is asked for by its place there: `ui_live` knows if it is another by now.
+define ui_plain(known: UiKnown, f: UiField, value: text) -> text:
+    if not known.follows: return value
+    sort = plain_sort(f.name, f.value)
+    place = "\"{f.file}\", {f.line}"
+    choose sort:
+        "text" then "ui_text_now({place}, {value})"
+        "size" then "ui_size_now({place}, {value})"
+        "truth" then "ui_truth_now({place}, {value})"
+        "edge" then "[edge_called(ui_text_now({place}, \"{value}\"))]"
+        "tone" then "[tint_called(ui_text_now({place}, \"{value}\"))]"
+        "colour" then "[colour_called(ui_text_now({place}, \"{value}\"))]"
+        _ then value
 
 # Each name in a value and in the braces of its texts, with where it stands: not what comes after a point, before a colon, or is called.
 define ui_names(value: text) -> list of Row_ui_name:

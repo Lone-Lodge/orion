@@ -30,7 +30,7 @@ define main(): show("A walk", 1280, 800, begin, frame)
 ```
 
 W A S D or the left stick walk, shift runs, space jumps, and climbs when a wall is in the
-way. E takes and lets go, F throws. C crouches, and stands up again; Q, held, leans out past a corner. The mouse turns the view while it is pressed.
+way. E takes and lets go, F throws. C crouches, and stands up again; Q, held, leans out past a corner, and the camera goes along. The mouse turns the view while it is pressed.
 
 - **`new_adventure(things, at, actions)`**: `things` is a list of `Body`, `at` where its feet
   begin. `add_body` puts in more later, and `copy_of_body` is a box or a ball as something
@@ -65,6 +65,7 @@ if wants(go_on(edit a, s), "pause"): ...
   `act_begins_at(edit a, "sit 1", seat, ahead)` sits down on that very seat. `act_ends(edit a)` lets it rise, and so does
   who steers it away. `acting(a)` is the name of what it does now, or "".
 - **On a horse** it sits by [`ride`](../ride), see "On a horse of another kind" there.
+- **Under a low roof** the camera comes down behind the figure by itself, and up again when there is room.
 - **`a.inside = true`** looks through its eyes, and `a.how = over_shoulder()` past its shoulder.
 
 ## When you want more

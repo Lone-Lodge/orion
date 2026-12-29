@@ -1,0 +1,119 @@
+# ui_live - what is plainly written in a `.ui` file is seen while the game runs.
+#
+# Under `orbit run` the compiler (`orion_systems`) lets such a value, as `margin = 12` or `says = "Shop"`, be asked for by its
+# place in the file. All else in the file is code, and comes with the next version of the program.
+#
+# Public: plain_sort, as_size, ui_followed, ui_text_now, ui_size_now, ui_truth_now
+
+use num (parse_float)
+
+external define file_stamp(path: text) -> int
+external define file_read(path: text) -> text
+external define monotonic_ms() -> float
+
+# What sort of value it is when it can be taken so, or "". `orion_systems` asks the same of it when the program is built.
+public define plain_sort(name: text, value: text) -> text:
+    example plain_sort("margin", "12") is "size"
+    example plain_sort("says", "\"You have \{n} left\"") is ""
+    example plain_sort("at", "top_left") is "edge"
+    if has(["says", "hint", "tip", "badge", "shows"], name):
+        inside = part(value, 1, bytes_count(value) - 1)
+        return if bytes_count(value) > 2 and starts_with(value, "\"") and ends_with(value, "\"") and not contains(inside, "\"") and not contains(inside, "\{") and not contains(inside, "\\") then "text" else ""
+    if has(["small", "centred", "bold", "grow", "off", "main"], name): return if value is "true" or value is "false" then "truth" else ""
+    if name is "at" or name is "align": return if has(["top_left", "top", "top_right", "left", "centre", "right", "bottom_left", "bottom", "bottom_right"], value) then "edge" else ""
+    if name is "tone": return if has(["quiet", "accent", "good", "bad", "warning"], value) then "tone" else ""
+    if name is "colour":
+        numbers = if starts_with(value, "vec4(") and ends_with(value, ")") then split(part(value, 5, bytes_count(value) - 1), ",") else []
+        return if length(numbers) is 4 and all_are(numbers, (n: text) -> truth: is_plain_number(trim(n))) then "colour" else ""
+    # None of these is asked to be 0, but for the two that may be.
+    if has(["margin", "gap", "size", "wide", "tall", "row_tall", "speed", "least"], name) and is_plain_number(value) and (as_size(value) > 0 or name is "margin" or name is "gap"): return "size"
+    ""
+
+define all_are(xs: list of text, is_so: function(text) -> truth) -> truth: length(keep(xs, is_so)) is length(xs)
+
+define is_plain_number(said: text) -> truth:
+    pieces = split(said, ".")
+    length(pieces) < 3 and bytes_count(said) < 9 and all_are(pieces, (p: text) -> truth: is_whole(p))
+
+define is_whole(p: text) -> truth:
+    loop i in 0 until bytes_count(p):
+        if byte_at(p, i) < 48 or byte_at(p, i) > 57: return false
+    p is not ""
+
+# How large a plain number is.
+public define as_size(said: text) -> f32:
+    example as_size("1.5") is 1.5
+    parse_float(said)
+
+# `parts` as they are, when the file has been looked at. `source` is what the program was built from.
+# no example: reads a file - proven by tools/ui_files_test.sh
+public define ui_followed<seen>(path: text, source: text, parts: seen) -> seen:
+    now_ms = to_whole(monotonic_ms())
+    looked = "ui_live looked {path}"
+    if now_ms - slot_get(looked, 0) < 100: return parts
+    slot_set(looked, now_ms)
+    stamp = file_stamp(path)
+    if stamp is slot_get("ui_live stamp {path}", 0): return parts
+    slot_set("ui_live stamp {path}", stamp)
+    slot_set("ui_live {path}", changed_plainly(split(source, "\n"), split(replace(file_read(path), "\r", ""), "\n")))
+    parts
+
+# What is plainly another in the file by now, by its line. When more than that is changed it is nothing: the next version has it all.
+define changed_plainly(was: list of text, now_is: list of text) -> table of text:
+    edit out: table of text = {}
+    if length(was) is not length(now_is): return out
+    loop i, line in was:
+        if now_is[i] is line: continue
+        a = said_plainly(line)
+        b = said_plainly(now_is[i])
+        if a[0] is "" or a[0] is not b[0]: return {}
+        out["{i + 1}"] = b[1]
+    out
+
+# Of `    margin = 12  # some`: where it stands with its name and sort, and its value. Two empty ones when it is not plain.
+define said_plainly(line: text) -> list of text:
+    pieces = split(line, "=")
+    if length(pieces) < 2: return ["", ""]
+    after = trim(part(line, bytes_count(pieces[0]) + 1, bytes_count(line)))
+    ends = if starts_with(after, "\"") then split(part(after, 1, bytes_count(after)), "\"") else split(after, "#")
+    value = if not starts_with(after, "\"") then trim(ends[0]) else if length(ends) < 2 then "" else "\"{ends[0]}\""
+    left = if starts_with(after, "\"") then trim(part(after, bytes_count(value), bytes_count(after))) else ""
+    sort = plain_sort(trim(pieces[0]), value)
+    if sort is "" or left is not "" and not starts_with(left, "#"): return ["", ""]
+    ["{sort} {pieces[0]}", if sort is "text" then ends[0] else value]
+
+define ui_now(path: text, line: number) -> maybe text:
+    if not slot_has("ui_live {path}"): return none
+    known: table of text = slot_get("ui_live {path}")
+    if has(known, "{line}") then some(known["{line}"]) else none
+
+# no example: only in a program that is followed - proven by tools/ui_files_test.sh
+public define ui_text_now(path: text, line: number, was: text) -> text:
+    choose ui_now(path, line):
+        some(said) then said
+        none then was
+
+# no example: only in a program that is followed - proven by tools/ui_files_test.sh
+public define ui_size_now(path: text, line: number, was: f32) -> f32:
+    choose ui_now(path, line):
+        some(said) then as_size(said)
+        none then was
+
+# no example: only in a program that is followed - proven by tools/ui_files_test.sh
+public define ui_truth_now(path: text, line: number, was: truth) -> truth:
+    choose ui_now(path, line):
+        some(said) then said is "true"
+        none then was
+
+define test_what_is_plainly_changed():
+    was = ["panel shop:", "    margin = 12  # some", "    words:", "        says = \"Shop\"", "        off = shop.shut"]
+    edit now_is = was
+    now_is[1] = "    margin = 20"
+    now_is[3] = "        says = \"The # shop\"  # better"
+    both = changed_plainly(was, now_is)
+    require length(both) is 2 and both["2"] is "20" and both["4"] is "The # shop"
+    # Something of it is code, so all of it waits for the next version.
+    now_is[4] = "        off = not shop.shut"
+    require length(changed_plainly(was, now_is)) is 0
+    require length(changed_plainly(was, append(was, ""))) is 0
+    require said_plainly("    margin = 0")[1] is "0" and said_plainly("    tall = 0")[0] is "" and said_plainly("    margin = -3")[0] is ""
