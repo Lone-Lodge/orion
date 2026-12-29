@@ -33,6 +33,8 @@ type Sys:
     params: list of SysParam
     every: text
     when: text
+    # What it waits for `when` to do: "changes", "is added" or "is removed".
+    turns: text
     after: text
     rest: text
     # What it gives, for one that does not run in the step: "Part" for `-> list of Part`.
@@ -136,7 +138,7 @@ define sys_read(known: SysAll, files: list of Source, f: number, at: number, lin
     name = sys_name_at(line, 7)
     opens = 7 + bytes_count(name)
     closes = if part(line, opens, opens + 1) is "(" then sys_closes(line, opens) else -1
-    edit made = Sys{name: name, file: f, feature: if ui_is(from) then part(from.name, 0, bytes_count(from.name) - 3) else from.name, line: at, params: [], every: "", when: "", after: "", rest: "", gives: "", on_server: false, changes: [], reads: []}
+    edit made = Sys{name: name, file: f, feature: if ui_is(from) then part(from.name, 0, bytes_count(from.name) - 3) else from.name, line: at, params: [], every: "", when: "", turns: "changes", after: "", rest: "", gives: "", on_server: false, changes: [], reads: []}
     if closes < 0:
         sys_wrong(from, at, "a system says what it is for on one line, `system {name}(edit life, now):`")
         return made
@@ -151,11 +153,12 @@ define sys_read(known: SysAll, files: list of Source, f: number, at: number, lin
     made.rest = part(tail, bytes_count(pieces[0]) + 1, bytes_count(tail))
     made.every = sys_after_word(head, "every")
     made.when = sys_after_word(head, "when")
+    loop does in ["is added", "is removed"]: if contains("{head} ", " {made.when} {does} "): made.turns = does
     made.after = sys_after_word(head, "after")
     made.on_server = sys_after_word(head, "on") is "server"
-    right = (if made.every is "" then "" else " every {made.every} seconds") + (if made.when is "" then "" else " when {made.when} changes") + (if made.after is "" then "" else " after {made.after}") + (if made.on_server then " on server" else "")
+    right = (if made.every is "" then "" else " every {made.every} seconds") + (if made.when is "" then "" else " when {made.when} {made.turns}") + (if made.after is "" then "" else " after {made.after}") + (if made.on_server then " on server" else "")
     if length(sys_words(head)) is not length(sys_words(right)) or any(sys_words(head), (w: text) -> truth: not has(sys_words(right), w)):
-        sys_wrong(from, at, "after the parameters a system may say `every 0.5 seconds`, `when life changes`, `after other` and `on server`, and this says `{head}`")
+        sys_wrong(from, at, "after the parameters a system may say `every 0.5 seconds`, `when life changes`, `when life is added`, `when life is removed`, `after other` and `on server`, and this says `{head}`")
     if made.every is not "" and not is_number(made.every): sys_wrong(from, at, "`every {made.every}` says no number of seconds, as in `every 0.5 seconds`")
     loop one in sys_apart(part(line, opens + 1, closes)):
         p = sys_param(known, from, at, name, one)
@@ -170,7 +173,8 @@ define sys_read(known: SysAll, files: list of Source, f: number, at: number, lin
     own = keep(made.params, (p: SysParam) -> truth: p.kind is "component")
     if length(own) > 0 and all(own, (p: SysParam) -> truth: p.mode is "maybe"): sys_wrong(from, at, "`{name}` would be for every thing there is; let one of its components be there without `maybe`")
     if length(own) is 0 and any(made.params, (p: SysParam) -> truth: p.kind is "me"): sys_wrong(from, at, "`{name}` asks for `me` and for no component, so there is no thing it is for")
-    if made.when is not "" and not any(own, (p: SysParam) -> truth: p.name is made.when and p.mode is not "maybe"): sys_wrong(from, at, "`when {made.when} changes` needs `{made.when}` among the parameters")
+    if made.when is not "" and not any(own, (p: SysParam) -> truth: p.name is made.when and p.mode is not "maybe"): sys_wrong(from, at, "`when {made.when} {made.turns}` needs `{made.when}` among the parameters")
+    if made.turns is "is removed" and any(own, (p: SysParam) -> truth: p.name is not made.when or p.mode is not ""): sys_wrong(from, at, "`when {made.when} is removed` gets what there was, and the thing itself may be gone: `{name}` asks for `{made.when}` to read, and for no other component")
     made
 
 define sys_words(said: text) -> list of text: loop w in split(trim(said), " ") where w is not "": collect w
@@ -399,15 +403,16 @@ define sys_sent(whole: text) -> text:
 define sys_round(known: SysAll, s: Sys) -> list of text:
     own = keep(s.params, (p: SysParam) -> truth: p.kind is "component")
     first = keep(own, (p: SysParam) -> truth: p.mode is not "maybe")
-    call = (if s.gives is "" then "" else "given = given + ") + "{sys_function(s)}({join(loop p in s.params: collect sys_given(p), ", ")})"
+    # One at a time at the end, for two lists laid together are a new one.
+    call = (if s.gives is "" then "" else "loop one in ") + "{sys_function(s)}({join(loop p in s.params: collect sys_given(s, p), ", ")})" + (if s.gives is "" then "" else ": given = append(given, one)")
     edit takes: list of text = if length(own) > 0 then ["who_turns: list of u32", "ghosts: list of u32"] else []
     loop p in s.params:
         lead = if p.mode is "edit" then "edit " else ""
-        if p.kind is "component": takes = takes + ["{lead}{p.name}: list of {p.type_text}", "{p.name}_turns: list of u32"]
+        if p.kind is "component": takes = takes + ["{if s.turns is "is removed" then "_" else lead}{p.name}: list of {p.type_text}", "{p.name}_turns: list of u32"]
         else if p.kind is "event": takes = takes + ["heard_all: list of {p.type_text}", "heard_from: number", "heard_until: number"]
         else if p.kind is not "me": takes = append(takes, "{lead}{p.name}: {sys_type(p)}")
     if s.every is not "" and length(own) > 0: takes = takes + ["beats: number", "beat: number"]
-    if s.when is not "": takes = append(takes, "was: list of {sys_component(known, s.when)}")
+    if s.when is not "": takes = takes + ["{if s.turns is "is added" then "_was" else "was"}: list of {sys_component(known, s.when)}", "was_turns: list of u32", "{if s.turns is "is removed" then "was_who" else "_was_who"}: list of u32"]
     edit out: list of text = [""]
     out = append(out, "public define all_{s.name}({join(takes, ", ")}){sys_answer(s)}:")
     if s.gives is not "": out = append(out, "    edit given: list of {sys_given_type(s.gives)} = []")
@@ -418,7 +423,13 @@ define sys_round(known: SysAll, s: Sys) -> list of text:
     lead = "{first[0].name}_turns"
     edit asks = "{lead}[slot] is who_turns[slot] and (slot >= length(ghosts) or ghosts[slot] is not who_turns[slot])"
     loop p in part(first, 1, length(first)): asks = asks + " and slot < length({p.name}_turns) and {p.name}_turns[slot] is {lead}[slot]"
-    if s.when is not "": asks = asks + " and (slot >= length(was) or was[slot] is not {s.when}[slot])"
+    # Another thing in the place of one that is gone is new, also when it has the same.
+    is_new = "slot >= length(was_turns) or was_turns[slot] is not {s.when}_turns[slot]"
+    if s.when is not "": asks = asks + " and ({is_new}{if s.turns is "is added" then "" else " or was[slot] is not {s.when}[slot]"})"
+    if s.turns is "is removed":
+        return out + ["    loop slot in 0 until length(was_turns):", "        turn = was_turns[slot]",
+            "        if turn is was_who[slot] and turn % 2 is 1 and (slot >= length(ghosts) or ghosts[slot] is not turn) and (turn is not who_turns[slot] or turn is not {s.when}_turns[slot]):",
+            "            {call}"] + last
     turn = if any(s.params, (p: SysParam) -> truth: p.kind is "me" or p.mode is "maybe") then ["            turn = {lead}[slot]"] else []
     if length(heard) > 0:
         out = out + ["    loop heard_one in heard_from until heard_until:", "        {heard[0].name} = heard_all[heard_one]"]
@@ -452,9 +463,10 @@ define sys_round(known: SysAll, s: Sys) -> list of text:
 
 # What says to the compiler that a loop runs on all cores if its turns only reckon: `by_itself` in `orion_lanes`.
 sys_by_itself_name = "_on_all_cores"
-define sys_by_itself(s: Sys) -> truth: s.gives is "" and not any(s.params, (p: SysParam) -> truth: p.kind is "event" or p.kind is "singleton" and p.mode is "edit") and any(s.params, (p: SysParam) -> truth: p.kind is "component")
+define sys_by_itself(s: Sys) -> truth: s.gives is "" and s.turns is not "is removed" and not any(s.params, (p: SysParam) -> truth: p.kind is "event" or p.kind is "singleton" and p.mode is "edit") and any(s.params, (p: SysParam) -> truth: p.kind is "component")
 
-define sys_given(p: SysParam) -> text:
+define sys_given(s: Sys, p: SysParam) -> text:
+    if s.turns is "is removed" and p.kind is "component": return "was[slot]"
     if p.kind is "me": return "Id\{slot: slot, turn: turn\}"
     if p.kind is not "component": return (if p.mode is "edit" then "edit " else "") + p.name
     if p.mode is "maybe": return "(if slot < length({p.name}_turns) and {p.name}_turns[slot] is turn then some({p.name}[slot]) else none)"
@@ -478,8 +490,8 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
         fields = append(fields, "{lower(k)}: {k}")
         fresh = append(fresh, "{lower(k)}: {k}\{\}")
     loop s in changing:
-        fields = append(fields, "was_{s.name}: list of {sys_component(known, s.when)}")
-        fresh = append(fresh, "was_{s.name}: []")
+        fields = fields + ["was_{s.name}: list of {sys_component(known, s.when)}", "was_turns_{s.name}: list of u32", "was_who_{s.name}: list of u32"]
+        fresh = fresh + ["was_{s.name}: []", "was_turns_{s.name}: []", "was_who_{s.name}: []"]
     edit out = ["",
         "public type Now: seconds: f32, step: number, clock: number, part: f32",
         "public type Event: {join((loop n in known.events: collect "it_{lower(n.name)}({n.name})") + ["nothing_happened"], ", ")}",
@@ -695,7 +707,7 @@ define sys_run(known: SysAll, s: Sys) -> list of text:
         if p.kind is "event": gives = gives + ["heard", "from", "upto"]
         if p.kind is "world": gives = append(gives, "edit g.commands")
     if s.every is not "" and has_own: gives = gives + ["beats", "g.now.step % beats"]
-    if s.when is not "": gives = append(gives, "g.was_{s.name}")
+    if s.when is not "": gives = gives + ["g.was_{s.name}", "g.was_turns_{s.name}", "g.was_who_{s.name}"]
     told = keep(sys_alls(known), (p: SysParam) -> truth: any(p.fields, (field: text) -> truth: has(s.changes, field)))
     knows = length(told) > 0 or length(hears) is 0 and s.gives is "" or any(s.params, (p: SysParam) -> truth: p.kind is "all")
     edit out = ["define run_{s.name}({if s.gives is "" then "edit g" else "g"}: Game, edit {if knows then "" else "_"}known: Known{if length(hears) > 0 then ", heard: list of {hears[0].type_text}, from: number, upto: number" else ""}){sys_answer(s)}:"]
@@ -708,7 +720,7 @@ define sys_run(known: SysAll, s: Sys) -> list of text:
     if any(s.params, (p: SysParam) -> truth: p.kind is "now"): out = append(out, "    now = {if s.every is "" then "g.now" else "Now\{..g.now, seconds: beats * g.now.seconds\}"}")
     loop p in s.params where p.kind is "all": out = append(out, "    {p.name} = known_{sys_row_key(p)}(g, edit known)")
     out = append(out, "    all_{s.name}{if sys_by_itself(s) then sys_by_itself_name else ""}({join(gives, ", ")})")
-    if s.when is not "": out = append(out, "    g.was_{s.name} = g.{s.when}.items")
+    if s.when is not "": out = out + ["    g.was_{s.name} = g.{s.when}.items", "    g.was_turns_{s.name} = g.{s.when}.turns", "    g.was_who_{s.name} = g.who.turns"]
     loop p in told: out = append(out, "    known.{sys_row_key(p)} = none")
     if length(hears) is 0 and s.gives is "": out = append(out, "    settle_events(edit g, edit known)")
     out
