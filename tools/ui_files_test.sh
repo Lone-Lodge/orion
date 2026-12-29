@@ -14,6 +14,8 @@ wrong() { echo "  FAIL  $1"; fail=1; }
 printf '[package]\nname = "shown"\n' > Orbit.toml
 cat > shown.or <<'P'
 use ui
+use math
+use window
 use world
 
 component coin: number
@@ -27,6 +29,9 @@ event Turned: on: truth = false
 event Picked: pick: number = 0
 event Wrote: written: text = ""
 event Bought: what: text, many: number = 1
+event PutIn: slot: number, dragged: text = ""
+singleton Bag: names: list of text = [], last: text = ""
+system put_away(edit bag: Bag, put_in: PutIn): bag.last = "{put_in.dragged} in {put_in.slot}"
 
 public define many_said(n: number) -> text: "{n} coins"
 public define more_of(purse: Purse) -> list of Part<Event>: [words("{purse.coins}")]
@@ -34,6 +39,13 @@ define half_of(n: number) -> number: n / 2
 most = 10
 
 define send(e: Event) -> Event: e
+
+define hand_at(what: text, x: f32, y: f32) -> window.Event: window.Event{what: what, key: "mouse_left", x: x, y: y}
+
+define place_or(u: Ui, says: text) -> Vec2:
+    choose place_of(u, says):
+        some(p) then p
+        none then vec2(0, 0)
 
 define seen(g: Game): print_line(read_out(screen(run_ui_all(g) + run_ui_purse(g))))
 
@@ -46,8 +58,20 @@ define main():
     enable(edit g, "all", false)
     seen(g)
     edit u = new_ui()
-    window = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
-    print_line("{length(run_ui_every(g))} kinds, {length(ask(edit u, window, screen(run_ui_every(g))))} pressed")
+    at_first = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    g.bag.names = loop i in 0 until 1000: collect "thing {i}"
+    edit bag_ui = new_ui()
+    _ = ask(edit bag_ui, at_first, screen(run_ui_bag(g)))
+    print_line(read_out(screen(run_ui_bag(g))))
+    from = place_or(bag_ui, "thing 1")
+    to = place_or(bag_ui, "slot 1")
+    edit did = ask(edit bag_ui, Screen{..at_first, events: [hand_at("mouse_move", from.x, from.y), hand_at("mouse_down", from.x, from.y)]}, screen(run_ui_bag(g)))
+    did = did + ask(edit bag_ui, Screen{..at_first, events: [hand_at("mouse_move", to.x, to.y)]}, screen(run_ui_bag(g)))
+    did = did + ask(edit bag_ui, Screen{..at_first, events: [hand_at("mouse_up", to.x, to.y)]}, screen(run_ui_bag(g)))
+    loop d in did: g.commands.sent = append(g.commands.sent, with_said(d.what, d.value, d.on, d.pick, d.written, d.carried))
+    step(edit g)
+    print_line(g.bag.last)
+    print_line("{length(run_ui_every(g))} kinds, {length(ask(edit u, at_first, screen(run_ui_every(g))))} pressed")
 P
 cat > ui/purse.ui <<'P'
 # Nothing is seen of it before the first one.
@@ -97,6 +121,33 @@ panel all:
             says = "slot {i}"
 
 P
+cat > ui/bag.ui <<'P'
+list bag:
+    at = left
+    tall = 200
+    row_tall = 50
+    button:
+        each = i, name in bag.names
+        hidden = name is "thing 0"
+        says = name
+        sends = Bought{what: name, many: i}
+        drags = "{name} nr {i}"
+row slots:
+    at = right
+    button:
+        each = i in 0 until 2
+        says = "slot {i}"
+        sends = Again
+        drops = PutIn{slot: i}
+image shield:
+    at = top
+    picture = "shield.png"
+    wide = 40
+P
+python -c "
+import struct, sys, zlib
+piece = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+open('ui/shield.png', 'wb').write(b'\x89PNG\r\n\x1a\n' + piece(b'IHDR', struct.pack('>IIBBBBB', 2, 1, 8, 6, 0, 0, 0)) + piece(b'IDAT', zlib.compress(b'\0' + b'\xff\0\0\xff' * 2)) + piece(b'IEND', b''))"
 # What is seen of a feature that is not used is not there either, whatever it speaks of.
 printf 'singleton Cold: at: number = 0\n' > cold.or
 printf 'title cold:\n    says = cold.at\n' > ui/cold.ui
@@ -111,12 +162,14 @@ tells = {'value': 'Louder', 'on': 'Turned', 'pick': 'Picked', 'written': 'Wrote'
 common = re.search(r'^ui_common = "(.*)"', source, re.M)[1].split()
 have = source[source.index('define ui_can_have'):source.index('\nui_edges')]
 some = {name: re.findall(r'"(\w+)"', fields) for names, fields in re.findall(r'has\(\[(.*?)\], kind.name\) then \[(.*?)\]', have) for name in re.findall(r'"(\w+)"', names)}
+said.update({'drops': 'PutIn{slot: 1}'})
 for i, (name, takes, rest) in enumerate(re.findall(r'\b(?:kind|holder)\("(\w+)", "([^"]*)"(?:, "(\w*)")?\)', source)):
     fields = takes.replace('!', '').split()
     print(f'{name} every{i}:')
     of_all = [f for f in common if f != 'tip' or rest != 'written'] + some.get(name, [])
     for field in fields + [f for f in of_all if f not in fields]:
-        print(f'    {field} = {tells[rest] if field == "sends" else said.get(field, "1")}')
+        print(f'    {field} = {tells[rest] if field == "sends" else '"shield.png"' if (name, field) == ("image", "picture") else said.get(field, "1")}')
+    if name == 'list': print('    words:\n        each = n in 0 until 3\n        says = n')
 P
 "$ORION" shown.or shown.ll "--lib=$ROOT/orbs" "$ROOT/orbs" > log.txt 2>&1 || { cat log.txt; exit 1; }
 "$ROOT/dist/orbit.exe" run shown.or 2>&1 | tr -d '\r' | grep -v '^  ' > said.txt
@@ -131,7 +184,19 @@ Won
 slot 0
 slot 1
 4
-38 kinds, 0 pressed
+button thing 1. Can be moved
+button thing 2. Can be moved
+button thing 3. Can be moved
+button thing 4. Can be moved
+button thing 5. Can be moved
+button thing 6. Can be moved
+button thing 7. Can be moved
+button thing 8. Can be moved
+button thing 9. Can be moved
+button slot 0
+button slot 1
+thing 1 nr 1 in 1
+40 kinds, 0 pressed
 P
 diff want.txt said.txt || wrong "the parts are not those that are said"
 
@@ -168,6 +233,10 @@ bad 2 '`margin`' <<< $'title bag:\n    margin = "wide"\n    says = "a"'
 bad 2 'has no field `many`' <<< $'title bag:\n    says = purse.many'
 bad 2 'there is no function of that name' <<< $'title bag:\n    says = how_many(1)'
 bad 2 '`half_of` is for shown.or alone; write `public` before it there' <<< $'title bag:\n    says = half_of(1)'
+bad 1 'a `list` has a name and one part in it, that says `each`: `list crew:`' <<< $'list:\n    words:\n        each = i in 0 until 9\n        says = i'
+bad 2 'what is in a `list` is one for each' <<< $'list bag:\n    words:\n        says = "a"'
+bad 2 'there is no picture `ui/sheild.png`' <<< $'image bag:\n    picture = "sheild.png"'
+bad 4 '`drops` tells what was dragged there, and `Again` has no place for it; write `event Again: dragged: text = ""`' <<< $'button bag:\n    says = "a"\n    sends = Again\n    drops = Again'
 one() {
     cd "$WORK/bad/$1" || exit 1
     "$ORION" shown.or out.ll "--lib=$ROOT/orbs" "$ROOT/orbs" --quiet 2>&1 | tr -d '\r' > said
@@ -177,6 +246,33 @@ one() {
 export -f one
 seq "$n" | xargs -P 2 -I {} bash -c 'one {}' || fail=1
 
+# What is plainly written is seen in the game that runs, long before a new version of it is built.
+mkdir -p "$WORK/lives/ui"; cd "$WORK/lives" || exit 1
+printf '[package]\nname = "lives"\n' > Orbit.toml
+printf 'panel bag:\n    at = top_left\n    margin = 12\n    title:\n        says = "Shop"   # its name\n    words:\n        says = "{purse.coins} coins"\n' > ui/bag.ui
+cat > lives.or <<'P'
+use os
+use ui
+use world
+
+external define live_on() -> int
+external define sleep_ms(ms: int)
+singleton Purse: coins: number = 3
+event Again
+
+define main():
+    g = new_game()
+    _ = run_ui_bag(g)
+    _ = write_file("ui/bag.ui", replace(replace(replace(read_file("ui/bag.ui"), "Shop", "Store"), "margin = 12", "margin = 31"), "top_left", "bottom"))
+    sleep_ms(150)
+    _ = run_ui_bag(g)
+    seen = run_ui_bag(g)
+    print_line("{live_on()} {read_out(screen(seen))} {seen is [pinned(bottom, panel([title("Store"), words("3 coins")]), margin: 31)]}")
+P
+"$ROOT/dist/orbit.exe" run lives.or 2>&1 | tr -d '\r' | grep -v '^  ' > said.txt
+printf '1 Store\n3 coins true\n' | diff - said.txt || wrong "what is changed in the file is not seen in the game that runs"
+
+cd "$WORK/shown" || exit 1
 # The compiler that stays, as `orbit run` has it.
 mkdir "$WORK/stay"; cp -R Orbit.toml *.or ui "$WORK/stay"; cd "$WORK/stay" || exit 1
 mkdir asks
