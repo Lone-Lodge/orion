@@ -5,7 +5,7 @@
 # minute though every test was green: no test had looked at a game for that long.
 #
 #   bash tools/play_test.sh                          # all of them, always the same way
-#   bash tools/play_test.sh shaping                  # one
+#   bash tools/play_test.sh bramblewick              # one
 #   SEED=7 PICTURES=20000 bash tools/play_test.sh    # another way, and longer: .github/workflows/hunt.yml does it each night
 #
 # The page's own program is what is played, on a card that does nothing (tools/speed.js), so it goes the same way on
@@ -18,7 +18,7 @@ command -v node > /dev/null || { echo "  SKIP no node here"; exit 0; }
 command -v wasm-ld > /dev/null || { echo "  SKIP no wasm-ld here"; exit 0; }
 work="$ROOT/dist/.play_test"
 export ROOT work SEED="${SEED:-1}" PICTURES="${PICTURES:-3000}"
-names="${*:-shaping bramblewick showcase greenhouse ten_coins lyktorna}"
+names="${*:-bramblewick showcase greenhouse ten_coins lyktorna}"
 rm -rf "$work"; mkdir -p "$work"
 
 # What is handed to others is played on a telephone, and what one works in, with the editor in it, on a computer. That one

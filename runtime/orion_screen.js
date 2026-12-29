@@ -248,10 +248,22 @@ function screenWindow(canvas) {
     if (!fingers.includes(e.pointerId)) fingers[fingers.includes(null) ? fingers.indexOf(null) : fingers.length] = e.pointerId;
     return fingers.indexOf(e.pointerId) + 1;
   };
-  let keeps = false;
+  // `ours` is whether the mouse was let go by the program: then the browser gives it back without a press.
+  let keeps = false, ours = false, byMouse = false, lastAt = [0, 0], escaped = 0;
+  const locked = () => document.pointerLockElement === canvas;
+  // A browser gives the mouse away only when somebody presses, and may say no. Asked for as its own counts, before
+  // the system makes them quicker or slower, which not all of them have.
+  const lock = () => {
+    const ask = async (how) => canvas.requestPointerLock?.(how);
+    ask({ unadjustedMovement: true }).catch((e) => (e?.name === 'NotSupportedError' ? ask() : null)).catch(() => {});
+  };
   const keep = (on) => {
+    if (on === keeps) return;
     keeps = on;
-    if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
+    if (!on && locked()) {
+      ours = true;
+      document.exitPointerLock();
+    } else if (on && !locked() && byMouse && (ours || navigator.userActivation?.isActive)) lock();
   };
   // All of the page fills the screen, for what a telephone writes in stands beside the canvas,
   // and the canvas fills the page. A browser allows it only shortly after somebody has pressed.
@@ -292,10 +304,24 @@ function screenWindow(canvas) {
     if (canvas.tabIndex < 0) canvas.tabIndex = 0;
     canvas.style.outline = 'none';
     canvas.focus();
+    on(document, 'pointerlockchange', () => {
+      if (locked()) {
+        ours = false;
+        return;
+      }
+      // The browser takes escape for itself when it lets the mouse go, and the program is to hear of it all the same.
+      if (!ours && keeps && document.hasFocus() && performance.now() - escaped > 300) {
+        escaped = performance.now();
+        add(EVENT.keyDown, KEYS.indexOf('Escape'));
+        add(EVENT.keyUp, KEYS.indexOf('Escape'));
+      }
+      add(EVENT.move, 0, ...lastAt);
+    });
     on(canvas, 'pointermove', (e) => {
-      if (document.pointerLockElement === canvas) return add(EVENT.look, 0, e.movementX * scale(), e.movementY * scale());
+      byMouse = e.pointerType === 'mouse';
+      if (locked()) return add(EVENT.look, 0, e.movementX * scale(), e.movementY * scale());
       if (e.pointerType === 'touch') add(EVENT.fingerMove, finger(e), ...at(e));
-      if (first(e)) add(EVENT.move, 0, ...at(e));
+      if (first(e)) add(EVENT.move, 0, ...(lastAt = at(e)));
     });
     on(canvas, 'pointerdown', (e) => {
       // An iPhone tells how it is turned only when it is asked in a press.
@@ -309,8 +335,8 @@ function screenWindow(canvas) {
         asked = 2;
       } else canvas.focus();
       try { canvas.setPointerCapture(e.pointerId); } catch { /* one that a test made */ }
-      // A browser gives the mouse away only when somebody presses, and may say no.
-      if (keeps && e.pointerType === 'mouse' && document.pointerLockElement !== canvas) Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
+      byMouse = e.pointerType === 'mouse';
+      if (keeps && byMouse && !locked()) lock();
       if (e.pointerType === 'touch') add(EVENT.fingerDown, finger(e), ...at(e));
       if (!first(e)) return e.preventDefault();
       add(EVENT.move, 0, ...at(e));
@@ -336,6 +362,10 @@ function screenWindow(canvas) {
     });
     on(canvas, 'keydown', (e) => {
       const key = KEYS.indexOf(e.code), ours = !e.ctrlKey && !e.metaKey;
+      if (e.code === 'Escape') {
+        if (performance.now() - escaped < 300) return;
+        escaped = performance.now();
+      }
       if (key > 0 && !e.repeat) add(EVENT.keyDown, key);
       if (e.key.length <= 2 && [...e.key].length === 1 && ours) add(EVENT.text, 0, 0, 0, e.key);
       command(e);
@@ -348,6 +378,8 @@ function screenWindow(canvas) {
       const key = KEYS.indexOf(e.code);
       if (key > 0) add(EVENT.keyUp, key);
       unsaid.delete(key);
+      // Alone it would open the menu of the browser.
+      if (e.key === 'Alt') e.preventDefault();
       if (e.key !== 'Meta') return;
       for (const other of unsaid) add(EVENT.keyUp, other);
       unsaid.clear();
@@ -362,7 +394,7 @@ function screenWindow(canvas) {
     });
   };
   return {
-    open, fit, keep, fill, pads, padTalk, scale, held, copy,
+    open, fit, keep, locked, fill, pads, padTalk, scale, held, copy,
     close: () => { keep(false); rest(); if (told.moves) removeEventListener('devicemotion', told.moves); if (stops) stops.abort(); paper?.remove(); },
     begin: () => { shown = fields; fields = []; asked--; },
     field: (...box) => { fields.push(box); },
@@ -1198,7 +1230,7 @@ function passClock(device) {
   const most = 1024, able = device.features.has('timestamp-query');
   let set = null, sums = null, names = null, shown = 0, busy = false;
   const clock = {
-    able, on: false, parts: new Map(), whole: 0, last: 0, every: 8, told: null, shared: new Set(), samples: new Map(),
+    able, on: false, parts: new Map(), whole: 0, last: 0, every: 8, told: null, shared: new Set(), samples: new Map(), recent: [],
     splitting: false, looks: new Map(), turn: 0,
     // The times of a pass that begins now, or nothing. It gets its name from the first that is
     // drawn in it, and `where` is what comes after that.
@@ -1278,18 +1310,22 @@ function passClock(device) {
       clock.last = sum;
       // Shadows are not drawn for every picture, so what is shown is evened out over some.
       for (const [name, took] of [...now, ['', Number(last - first) / 1e6]]) clock.samples.set(name, [...(clock.samples.get(name) || []).slice(-59), took]);
+      clock.recent = [...clock.recent.slice(-59), new Map(now).set('', Number(last - first) / 1e6)];
       const part = clock.parts.size ? 0.2 : 1;
       for (const name of new Set([...clock.parts.keys(), ...now.keys()])) {
         clock.parts.set(name, (clock.parts.get(name) || 0) * (1 - part) + (now.get(name) || 0) * part);
       }
       clock.whole = clock.whole * (1 - part) + Number(last - first) / 1e6 * part;
     },
-    // The last times of each pass and, under '', of the whole picture: the lower fourth, the middle and
-    // how many. Another program on the same card only makes times longer, so the lower ones are to be trusted.
+    // The last times of each pass and, under '', of the whole picture: the lower fourth, the middle,
+    // how many, and what it takes of a picture on average. Another program on the same card only makes times longer, so
+    // the lower ones are to be trusted. But a browser tells time in steps, and a pass shorter than a step is 0 in most
+    // pictures: only the average says what many small ones take. What is not drawn any longer is left out.
     spread() {
-      return Object.fromEntries([...clock.samples].map(([name, all]) => {
+      const each = (name) => Math.round(clock.recent.reduce((sum, it) => sum + (it.get(name) || 0), 0) / clock.recent.length * 1000) / 1000;
+      return Object.fromEntries([...clock.samples].filter(([name]) => clock.recent.some((it) => it.has(name))).map(([name, all]) => {
         const sorted = [...all].sort((a, b) => a - b), at = (share) => Math.round(sorted[Math.floor((sorted.length - 1) * share)] * 1000) / 1000;
-        return [name, [at(0.25), at(0.5), all.length]];
+        return [name, [at(0.25), at(0.5), all.length, each(name)]];
       }));
     },
     // Those that take the most, and all the others as one number.
@@ -2176,6 +2212,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const screen = {
     window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
     window_keep_mouse: (on) => page.keep(!!on),
+    window_mouse_is_kept: () => (page.locked() ? 1 : 0),
     window_fill: (on) => page.fill(!!on),
     window_title: (at, n) => { document.title = text(at, n); },
     window_width: () => canvas.width,

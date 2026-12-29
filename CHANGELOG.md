@@ -9,20 +9,30 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready four times as fast. The same pixels are made ready
   once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
+- **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
+  the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
+- **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
+- **A steered figure falls only when the game says so** - `Figure.firm`, and `Hero.falls` for a game where a hard hit or a fall from high up throws it over.
+  A step round a corner of a wall it climbed, or a landing on the ridge of a roof, could count as a hit, and it lay down for no reason.
+- **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
+  darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
+  handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
 - **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
   has its own there with `offers` and `takes`, which take the place of `wakes`.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
-  shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors at half the
-  size (`Copies.mirrors`), and water at the height of the sea carries no ice.
+  shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
+  as if it lay still, and its waves bend that (`Copies.mirrors`), and water at the height of the sea carries no ice.
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).
 - **Mountains without stripes** - split rock in `vista` shows its small sides close by and only great ones far away, and each leans by a chance of its own.
 - **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
   Rain, wind and thunder are played in the group `weather` (`thunder`).
+- **Bramblewick is the castle one builds on** - `games/bramblewick` is the page with that name, and `tests/speed/shaping` is gone into it. The older
+  game there is gone. It is where new parts of the engine are tried. `page.py` beside it makes the page for claude.ai.
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
@@ -32,6 +42,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is on the screen is said in files, as the world is** - `ui/purse.ui` beside the game has a `panel` with `words`, `button` and
   `slider` in it, what each `says` and which event it `sends`. It is in the game by lying there, reads the game's singletons by name, and is changed
   while the game runs. A mistake is told with its file and line. The templates, the guide and the examples are written so.
+- **The mouse and the keys follow what is on the screen** - `mouse = locked` in a game hides the mouse and lets it turn the view, as the 3D template
+  does. A part in `ui` that says `takes = mouse` or `takes = all` gets it, and gives it back when it is gone. `modes` are what one does for a while,
+  on foot, driving or building, each with actions of its own (`doing.now = "driving"`). Escape, F12, the editor, another window and a held Alt let the
+  mouse go. On Windows it is read as its own counts (`WM_INPUT`).
 - **Long lists, pictures and dragging are said in `ui/*.ui` too** - `list` makes only the rows that are seen, `image` shows a .png or .jpg that
   lies in `ui`, and `drags = item.name` on one thing and `drops = PutOn{slot: i}` on another sends the event with what was dragged.
 - **A changed `.ui` file is seen at once** - under `orbit run` another text, size, edge, tone or colour stands in the running game within a tenth
@@ -787,8 +801,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
   game, see its things and take pictures of it, change the scene, undo, stop time and turn the dials, while a person watches the window.
   `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
+- `orbit run` says why a program with a window went away: the time, which version, what it ended with, and whether its
+  window was asked to close. On Windows a new version no longer comes in front of the program one is in,
+  also when its window is maximised.
 
 ### Changed
+- **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
+  is thinner than a pixel, and so are most of its shadows.
 - **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
   carried up to 200 MB of moments to go back to over to the new version. Now it reads them once, and carries 16 MB, spread over the same time.
   A changed `.ui` file is seen by itself, and on Windows the new window stands between the same others as the old one did.
@@ -883,6 +902,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
+  one in its middle took that one's colour whole: a dot on every roof edge, elsewhere in each picture. `gather_over` in `render` now asks more of
+  what lies around, and believes one drawn pixel less the fewer there are.
 - **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
   something thin that this picture missed, and kept it for some pictures.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
