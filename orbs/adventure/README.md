@@ -65,6 +65,7 @@ if wants(go_on(edit a, s), "pause"): ...
   `act_begins_at(edit a, "sit 1", seat, ahead)` sits down on that very seat. `act_ends(edit a)` lets it rise, and so does
   who steers it away. `acting(a)` is the name of what it does now, or "".
 - **On a horse** it sits by [`ride`](../ride), see "On a horse of another kind" there.
+- **Under a low roof** the camera comes down behind the figure by itself, and up again when there is room.
 - **`a.inside = true`** looks through its eyes, and `a.how = over_shoulder()` past its shoulder.
 
 ## When you want more
