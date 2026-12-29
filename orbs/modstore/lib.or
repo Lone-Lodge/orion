@@ -35,7 +35,18 @@ public define open_store(name: text) -> ModStore uses files:
     kept = choose load_game("{name} kept", nothing, []):
         ok(all) then all
         error(_why) then nothing
-    ModStore{name: name, kept: kept, wants: [], failed: [], fetcher: no_letter, opening: none}
+    ModStore{name: name, kept: (loop k in kept where is_ours(name, k.folder): collect k), wants: [], failed: [], fetcher: no_letter, opening: none}
+
+# What is kept is a file on the disk that anybody may have changed, so a folder is read and deleted only where this store lays them.
+define is_ours(name: text, folder: text) -> truth uses files:
+    root = saves_folder()
+    begins = "{root}/{name} "
+    if root is "" or not starts_with(folder, begins): return false
+    rest = part(folder, length(begins), length(folder))
+    rest is not "" and not contains(rest, "/") and not contains(rest, "\\") and not contains(rest, "..")
+
+define take_away(s: ModStore, folder: text) uses files:
+    if is_ours(s.name, folder): _ = remove_tree(folder)
 
 define keep_store(s: ModStore):
     _ = save_game("{s.name} kept", s.kept)
@@ -49,7 +60,7 @@ public define want_mods(edit s: ModStore, wanted: list of WantedMod) -> truth us
     s.wants = busy + (loop w in wanted where w.item > 0 and w.url is not "" and not has(s.failed, w.file) and not any(busy, (b: WantedMod) -> truth: b.file is w.file) and not any(s.kept, (k: KeptMod) -> truth: k.item is w.item and k.file is w.file): collect w)
     left = loop k in s.kept where any(wanted, (w: WantedMod) -> truth: w.item is k.item): collect k
     if length(left) is length(s.kept): return false
-    loop k in s.kept where not has(left, k): _ = remove_tree(k.folder)
+    loop k in s.kept where not has(left, k): take_away(s, k.folder)
     s.kept = left
     keep_store(s)
     true
@@ -59,7 +70,7 @@ public define want_mods(edit s: ModStore, wanted: list of WantedMod) -> truth us
 public define drop_mod(edit s: ModStore, item: number) -> truth uses files:
     left = loop k in s.kept where k.item is not item: collect k
     if length(left) is length(s.kept): return false
-    loop k in s.kept where k.item is item: _ = remove_tree(k.folder)
+    loop k in s.kept where k.item is item: take_away(s, k.folder)
     s.kept = left
     keep_store(s)
     true
@@ -81,7 +92,7 @@ public define turn_store(edit s: ModStore) -> truth uses files, net, console:
                         s.failed = append(s.failed, w.file)
                         log_warn("{w.page} was not taken in: {why}")
                         return false
-                    loop k in s.kept where k.item is w.item and k.folder is not folder: _ = remove_tree(k.folder)
+                    loop k in s.kept where k.item is w.item and k.folder is not folder: take_away(s, k.folder)
                     s.kept = append((loop k in s.kept where k.item is not w.item: collect k), KeptMod{item: w.item, file: w.file, folder: folder, page: w.page})
                     keep_store(s)
                     return true
@@ -108,7 +119,7 @@ public define store_page(s: ModStore, item: number) -> text:
 # Takes away all of it from the disk.
 # no example: deletes from the disk - proven by tools/modio_test.sh
 public define empty_store(edit s: ModStore) uses files:
-    loop k in s.kept: _ = remove_tree(k.folder)
+    loop k in s.kept: take_away(s, k.folder)
     s = ModStore{..s, kept: [], wants: [], failed: [], fetcher: no_letter, opening: none}
     keep_store(s)
 
@@ -116,8 +127,14 @@ public define empty_store(edit s: ModStore) uses files:
 
 define wanted(item: number, file: number) -> WantedMod: WantedMod{item: item, file: file, url: "u{file}", heads: [], page: ""}
 
+define laid(item: number) -> text uses files: "{saves_folder()}/Orion modstore test/1 {item} 0"
+
+define test_only_its_own_folders_are_touched():
+    loop f in ["", "/", "C:\\", saves_folder(), "{saves_folder()}/Island", "{laid(1)}/../../Island", "{laid(1)}\\..\\x"]: require not is_ours("Orion modstore test/1", f)
+    require is_ours("Orion modstore test/1", laid(1))
+
 define test_what_is_not_wanted_goes_away():
-    edit s = ModStore{..open_store("Orion modstore test/1"), kept: [KeptMod{item: 1, file: 10, folder: "", page: "p"}, KeptMod{item: 2, file: 20, folder: "", page: ""}]}
+    edit s = ModStore{..open_store("Orion modstore test/1"), kept: [KeptMod{item: 1, file: 10, folder: laid(1), page: "p"}, KeptMod{item: 2, file: 20, folder: laid(2), page: ""}]}
     require store_page(s, 1) is "p"
     require not want_mods(edit s, [wanted(1, 10), WantedMod{..wanted(2, 21), url: ""}, wanted(3, 30)])
     require s.wants is [wanted(3, 30)] and length(s.kept) is 2
