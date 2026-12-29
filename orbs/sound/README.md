@@ -36,6 +36,7 @@ speak(edit s)                       # once a turn of the game
 | the speakers | `new_speakers` `speak` `play` `play_at` `play_over` `is_playing` `hush` |
 | while it is heard | `set_dial` `tell` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `how_loud` |
 | groups and zones | `set_loud` `loud_of` `make_way` `group_now` `zone_at` `hear_zones` `much_inside` |
+| the mixer | `Mixer` `Strip` `no_strip` `Mood` `set_mixer` `mixer_now` `no_mixer` `set_moods` `mood_now` `listen_only` `watch_levels` `level_of` `group_names` |
 | walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
 | without speakers | `heard` `samples_of` `write_sound` `lasts` `steps_in` |
 
@@ -151,6 +152,20 @@ make_way(edit s, "music", "speech", 0.3)           # down to 0.3 while anybody s
 A group is a name given when a sound is played. One that makes way goes down by how loud the other is heard,
 quickly down and slowly back, and `group_now` says where it is. What is at 0
 is not made at all, so it takes no time. A [`settings`](../settings/README.md) file says it for each group.
+
+## The mixer
+
+```orion
+set_mixer(edit s, Mixer{
+    strips: {"music": Strip{..no_strip(), loud: some(0.7), room: some(0)}, "steps": Strip{..no_strip(), reverb: some(0.1)}},
+    moods: [Mood{name: "under water", seconds: 0.35, strips: {"": Strip{..no_strip(), low_pass: some(450)}}}]})
+set_moods(edit s, ["under water"], "place")        # and [] when one is up again
+```
+
+A strip is what a whole group goes through: a filter, a compressor, an echo and a reverb of its own, and how much of it is heard in the room.
+`""` is all of it. A mood says only what is to be another for a while, and glides there. `set_loud` is what the one who plays has chosen and lies over it all.
+Where nobody calls `set_mixer` every sample is as it was without it.
+[`mixer`](../mixer/README.md) has it as text in the scene, and as a tool in the editor.
 
 ## Zones
 
