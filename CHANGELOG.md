@@ -13,9 +13,16 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
 - **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
   head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
+- **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
+  as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
+  made ready once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
+- **What comes is seen before the press** - in Bramblewick every tool shows what it makes: a tower, a hall, a wall or a stair as beams, moss and flowers
+  as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
+- **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
+  second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
 - **Every room in Showcase is a place** - rooms 2 to 9 were one corridor in eight colours. They are now gates of neon over a floor that mirrors, a hall
   of brick and steel under a cradle of Newton's, a cave with lava, a pool with falls, a museum, a greenhouse, a concert hall whose end wall
   dances to what is heard, and an arcade with invaders.
@@ -34,12 +41,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
   darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
   handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
+- **DLSS, FSR, pictures in between and Reflex** - on Windows NVIDIA's DLSS (and DLAA) or AMD's FSR 3.1 makes the sharp picture out of few pixels, FSR shows pictures between those
+  that are drawn on every card, and NVIDIA's Reflex shortens the way from the hand to the screen. A game says it under `picture` in `game.config` (`upscaler`, `detail`, `between`,
+  `reflex`). Their libraries lie beside the game (`ORION_UPSCALERS`, see `gpu`), and their marks are shown by themselves. Without them all is as before.
 - **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
   has its own there with `offers` and `takes`, which take the place of `wakes`.
 - **The editor in a game with a way of its own** - a game that builds with its own hand can be changed in the engine's editor too: `told` in `start_game` says its
   things as a scene, and what is done by hand is one change to undo. Its own pens lie in the ring that Space opens (`to_game` in `Tool`).
+- **A page of settings for every game** - the menu of `engine` has them in categories, as tabs at the top (`tabs(.., lined: true)` in `ui`), with headings, a place to search, what each is good for,
+  a mark at what is changed and "Restore defaults". A game or an orb adds one with a line in a system `-> list of Setting`, and it is kept, put to use and
+  found by itself. A name that changes nothing does not build. `adventure` brings those for the mouse and the camera. The keys of all `actions` and `modes` are chosen there too, by pressing them. `settings_view` in `widgets` takes the place of `settings_form`.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
@@ -145,8 +158,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   is wrong; lists that open and are searched, ticks, radios, steppers, sliders with two marks, days and colours; menus in menus
   and menu bars; views split by an edge that is dragged, scrolling sideways with a finger that throws, foldouts, links in text,
   text to copy. The new orb `controls` has tables that sort, trees, pages, dialogs and notes. `tests/page/parts.or` shows it all.
-- **The menu lies over the game** - every game on `engine` starts where one was, and its menu is strokes of a brush over the
-  picture itself, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
+- **The menu lies over the game** - every game on `engine` starts where one was, and behind its menu the picture goes soft and
+  dark with a few faint stars, made by the orb `overture`. `begins` in `start_game` are ways to begin a new game, each seen behind the list
   while it is pointed at, and a game with `keeps` keeps them beside each other: "Open" has them all.
 - **Paint samples round a house** - the orb `samples` lays what a thing can be made of in an arc round it, worn while the hand is
   there; `town_samples` in kit `town` has them for walls, houses, roads and fences.

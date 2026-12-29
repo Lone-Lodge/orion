@@ -440,11 +440,14 @@ function screenCard(device, adapter, canvas, canWait, write) {
   // but not for a look that the program asks for with `made`: it draws without it until it is there.
   // A game that goes on makes what is new ahead or asks for it, so from the 30th picture nothing is waited for.
   let making = [];
-  const smoothOn = new Set();
+  const smoothOn = new Set(), samePixels = new Map();
   const begin = (it, kind, make) => {
     if (!canWait && !turning) { (it.putOff ||= []).push([kind, make]); return; }   // drawn with at once, long before it would be there
     const made = async () => { it.made[kind] = await make(); };
-    const done = made().catch((e) => (e.reason === 'internal' ? { it, kind, made } : null));
+    // The same pixels are asked for by many looks, and the browser remembers what it has made, but not what it is making.
+    const before = it.pixels && samePixels.get(it.pixels);
+    const done = (before ? before.then(made) : made()).catch((e) => (e.reason === 'internal' ? { it, kind, made } : null));
+    if (it.pixels && !before) samePixels.set(it.pixels, done);
     making.push({ it, done });
     it.coming = (it.coming || 0) + 1;
     // Also when it is refused, or what it belongs to would never be drawn. What gets one more try is still coming.
@@ -987,7 +990,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     // `how` is LOOK_DEEP and the others of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
-      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]), made: {}, refused: {} };
+      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), pixels, ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]), made: {}, refused: {} };
       places.set(it.name, shaderPlace(pixels));
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
@@ -1017,7 +1020,6 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
         (it.asked ||= new Set()).add(kind);
         return null;
       };
-      it.pixels = pixels;
       it.left = 0;
       it.stands = (how & 64) > 0;
       it.usual = (how & 16) > 0;

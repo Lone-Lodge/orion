@@ -114,3 +114,5 @@ a rock, a ladder, ivy. Hands and feet take hold of whatever stands out from it, 
 `camera` and `figures` are there from the start, and the rest are names of your own. A name that nobody has is said in the log.
 The camera never stops at a figure, whether it stands or has fallen. In code it is the same with `group` and `meets` of a `Body`,
 see "Layers" in [`physics`](../physics).
+
+It brings settings for the menu too: how fast the mouse and the stick turn the view, whether up is down, how much is seen at once and whether the view turns along.
