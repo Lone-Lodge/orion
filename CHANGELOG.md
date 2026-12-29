@@ -855,6 +855,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **`some` and `none` are refused for a record or a pair** - `choose first(xs)` on a list of records took the record for a maybe: the wrong arm
+  ran, or the program fell. It was refused for numbers, texts, lists and tables already.
 - **A page with large files beside it goes on where it is laid** (`--beside`) - a place that marks pictures made them longer, and the page stopped when
   one was used. The files are no longer pictures to anybody else.
 - Many pictures drawn without a window no longer pile up until the graphics card stops.
