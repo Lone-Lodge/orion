@@ -64,29 +64,36 @@ The game has the room between the tools, and no more of it is drawn.
 ## A tool of your own
 
 ```orion
+use engine
 use editor
 use ui
 
-type Wish: more_wolves, calm
+singleton Pack: wolves: number = 3, calm: truth = false
 
-define wolves_tool() -> Tool<Game, Parts>:
+type Pressed: more_wolves, calmer
+
+define editor_tools() -> list of Tool<OrionGame, Has<Own> >: [wolves_tool()]
+
+define wolves_tool() -> Tool<OrionGame, Has<Own> >:
     tool("Wolves", right_side,
-        (w: Worked<Game, Parts>, _room: Vec2) -> list of Part<Wish>: [
-            words("{length(w.game.wolves)} awake"),
-            toggle("Calm", w.game.calm, calm),
+        (w: Worked<OrionGame, Has<Own> >, _room: Vec2) -> list of Part<Pressed>: [
+            words("{w.game.now.game.pack.wolves} awake"),
+            toggle("Calm", w.game.now.game.pack.calm, calmer),
             button("One more", more_wolves)],
-        (w: Worked<Game, Parts>, did: Did<Wish>) -> Worked<Game, Parts>: wolves_did(w, did))
+        (w: Worked<OrionGame, Has<Own> >, did: Did<Pressed>) -> Worked<OrionGame, Has<Own> >: wolves_did(w, did))
 
-define wolves_did(w: Worked<Game, Parts>, did: Did<Wish>) -> Worked<Game, Parts>:
+define wolves_did(before: Worked<OrionGame, Has<Own> >, did: Did<Pressed>) -> Worked<OrionGame, Has<Own> >:
+    edit w = before
     choose did.what:
-        calm then Worked{..w, game: Game{..w.game, calm: did.on}}
-        more_wolves then Worked{..w, game: one_more(w.game)}
-
-start_game(Engine{...}, tools: [wolves_tool()])
+        calmer then:
+            w.game.now.game.pack.calm = did.on
+        more_wolves then:
+            w.game.now.game.pack.wolves += 1
+    w
 ```
 
-It shows anything [`ui`](../ui/README.md) has, with words of its own type, and knows of no other tool. An orb can have a tool among
-its functions, and every game that names it in `tools` has it.
+It shows anything [`ui`](../ui/README.md) has, with words of its own type, and knows of no other tool. An orb can bring one in
+its `systems.or`, as [`nursery`](../nursery/README.md) does.
 
 | `Worked` | what a tool may look at and change |
 |---|---|

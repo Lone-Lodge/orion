@@ -2,17 +2,19 @@
 
 Walls, houses, roads and all else that is drawn along lines, as things of a scene, and the tool **Build** that draws them
 in the [`editor`](../editor). It knows no kinds of its own: a game says what it builds with, once, before it starts.
+`use town` says all of this by itself. With rules of your own:
 
 ```orion
+use engine
 use mason
 use town
 
-ground = (_p: Vec3) -> f32: 0
-stands = (lines: list of Line) -> list of Line: town_stands(lines, ground)
-along = (lines: list of Line, id: number) -> list of number: town_riders(stands(lines), id, ground)
-handles = (lines: list of Line, id: number) -> list of Handle: town_handles(lines, id, ground)
-build_with(Masonry{..plain_masonry(town_pens(), town_rules), ground: ground, stands: stands, along: along, handles: handles, puts: town_puts, parts: town_parts, looks: town_looks})
-start_game(my_game())
+define before_start():
+    ground = (_p: Vec3) -> f32: 0
+    stands = (lines: list of Line) -> list of Line: town_stands(lines, ground)
+    along = (lines: list of Line, id: number) -> list of number: town_riders(stands(lines), id, ground)
+    handles = (lines: list of Line, id: number) -> list of Handle: town_handles(lines, id, ground)
+    build_with(Masonry{..plain_masonry(town_pens(), town_rules), ground: ground, stands: stands, along: along, handles: handles, puts: town_puts, parts: town_parts, looks: town_looks})
 ```
 
 Then a thing in the scene's file may have a `line`, for a game on [`engine`](../engine):

@@ -5,11 +5,12 @@ chosen part, leaf forms, colours, the style it is drawn in, and the recipe as te
 a person pulls at and what an AI writes are the same thing.
 
 As the tool "Plants" in the engine's [editor](../editor/README.md), for a game whose scene has plants (see
-[`garden`](../garden/README.md)):
+[`garden`](../garden/README.md)). These lines are all it takes, and F1 opens it:
 
 ```orion
-e = my_game()
-start_game(e, tools: [plants_tool(e)])
+use engine
+use garden
+use nursery
 ```
 
 Press a plant, or drag it into the picture, where it stands as it is to be while it is still held. It puts one or hundreds

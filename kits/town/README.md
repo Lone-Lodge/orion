@@ -1,8 +1,15 @@
 # town
 
+**In a game without `main`** `use town` is enough: what has a `line` in the scene is built, firm for one who walks, and the editor has the tool Build.
+
+```
+thing wall:
+    line = (kind: "wall", points: [(-12, 0, 12), (0, 0, 15), (12, 0, 11)])
+```
+
 Draw a line, and there is a wall with towers, teeth and gates, a house with wings, windows, a door and
 a roof of tiles, or a cobbled road. Rules for [`rules`](../../orbs/rules), so it all follows
-while the game runs.
+while the game runs. In a program with a drawing of its own:
 
 ```orion
 use rules

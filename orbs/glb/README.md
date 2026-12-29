@@ -4,6 +4,9 @@ Models made in Blender, or in any other program that saves `.glb`, with their pi
 their movements. Drawn with [`render`](../render/README.md), beside all that is made of
 rules.
 
+**In a game without `main`** `use glb` is enough: what has `model = "lantern"` in the scene looks like `models/lantern.glb` beside the game, as large as
+its `size` says and in its `paint`. In a program with a drawing of its own:
+
 ```orion
 type State: render: Render, fox: Glb, foxes: GlbModel
 

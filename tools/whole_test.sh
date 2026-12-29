@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# whole_test.sh - games that have no `main` run their own tests, without a window: the examples, and one that has a little of
+# all that the orbs bring by a line of `use`.
+#
+#   bash tools/whole_test.sh            # all of them
+#   bash tools/whole_test.sh yard       # this one
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+export ROOT WORK="$ROOT/dist/.whole_test"
+rm -rf "$WORK"; mkdir -p "$WORK"
+games="tests/whole/yard examples/ten_coins examples/greenhouse examples/showcase"
+
+try() {
+    local name="$(basename "$1")"
+    cp -R "$1" "$WORK/$name" && cd "$WORK/$name" && rm -rf build
+    if "$ROOT/dist/orbit.exe" test "$name.or" > "$WORK/$name.log" 2>&1; then echo "  $name: ok, $(grep -c '\.\.\. ok' "$WORK/$name.log") tests"
+    else echo "  $name: FAIL"; tail -12 "$WORK/$name.log"; return 1; fi
+}
+export -f try
+# Two at a time: each takes some gigabytes while it is built.
+for game in $games; do case " ${*:-$game} " in *" $(basename "$game") "*|*" $game "*) echo "$game" ;; esac; done | xargs -P 2 -I {} bash -c 'try "$1"' _ {}

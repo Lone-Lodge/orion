@@ -728,6 +728,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A scene can stand in a scene** - `scene = "cave"` on a thing, and lamps, sounds, colours and the eye come from systems.
 - **Pictures without a window** - `orbit run -- still 1280 720 out_`, from the places a game names in `stops()`.
 - **`orbit test` runs a game that has no `main`** - with the tests in all of its files.
+- **The guide's game is forty lines** - `docs/FIRST_GAME.sv.md` has things, components and systems, and no `main`. Ten coins and the Greenhouse are made so too.
+- **What a scene says is there by a line of `use`** - `glb` draws the files in `models`, `town` builds the lines and makes them firm to walk against,
+  `nursery` puts its tool in the editor. `kept_as`, `ways_to_begin`, `loading_screen`, `editor_tools` and `kept_changes` say the rest, and systems change `sky` and `plant`.
+- **A list in a `use` may name a value**, as `use flora (plant_names)`.
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.

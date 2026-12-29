@@ -29,8 +29,4 @@ try_step() {
 }
 export -f try_step; export ROOT
 printf '%s\n' "$WORK"/*/ | xargs -P 2 -I {} bash -c 'try_step "$1"' _ {} || fail=1
-# The small game beside it: one round is won and one lost, without a window.
-mkdir -p "$WORK/ten_coins" && cp -R examples/ten_coins/ten_coins.or examples/ten_coins/Orbit.toml examples/ten_coins/scenes "$WORK/ten_coins"
-if (cd "$WORK/ten_coins" && "$ROOT/dist/orbit.exe" test ten_coins.or) > "$WORK/ten_coins.log" 2>&1; then echo "  ten_coins: ok"
-else echo "  ten_coins: FAIL"; tail -8 "$WORK/ten_coins.log"; fail=1; fi
 exit "$fail"
