@@ -21,6 +21,7 @@ typedef long long i64;
 
 /* orion_rt.c and orion_heap.c */
 extern const char *orion_text_from_c(const char *s);
+extern void orion_given(const char *path);
 extern i64 list_item_bytes(const void *list);
 extern void *orion_list_make_shaped(i64 n, i64 shape);
 extern i64 orion_call_turn(void *closure, i64 arg);

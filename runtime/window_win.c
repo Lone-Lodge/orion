@@ -3,9 +3,11 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <windowsx.h>
+#include <shellapi.h>
 #include "screen.h"
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "shell32.lib")
 
 static HWND window;
 static int width, height, still_open;
@@ -218,6 +220,17 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     case WM_NCMOUSEMOVE: case WM_NCMOUSELEAVE: case WM_NCLBUTTONDOWN: case WM_NCLBUTTONDBLCLK: case WM_NCLBUTTONUP:
         if (own_top(w) && over_frame(w, message, wp, l)) return 0;
         break;
+    case WM_DROPFILES: {
+        HDROP all = (HDROP)wp;
+        UINT count = DragQueryFileW(all, 0xFFFFFFFF, NULL, 0);
+        for (UINT i = 0; i < count; i++) {
+            wchar_t wide[4096];
+            char path[4096 * 3];
+            if (DragQueryFileW(all, i, wide, 4096) && WideCharToMultiByte(CP_UTF8, 0, wide, -1, path, sizeof path, NULL, NULL)) orion_given(path);
+        }
+        DragFinish(all);
+        return 0;
+    }
     case WM_CLOSE:
         event_add(EV_CLOSE, 0, 0, 0);
         still_open = 0;
@@ -336,6 +349,7 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     width = inside.right;
     height = inside.bottom;
     still_open = 1;
+    DragAcceptFiles(window, TRUE);
     pads_begin();
     show_name();
     return 1;

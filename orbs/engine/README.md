@@ -172,8 +172,8 @@ from where one is comes before it would be seen, some hundred things in each ste
 ### Models of your own
 
 Put `fox.glb` in the folder `models` beside `scenes`, and `model = "fox"` is a thing in the scene that looks as it does in Blender. While the game is
-worked on the file is in the editor's Library within a second, and one that is saved again is seen as it is now. In a page, a `.glb` that is dropped on the
-game while the Library is shown is there until the page is closed.
+worked on the file is in the editor's Library within a second, and one that is saved again is seen as it is now. A `.glb` that is let go over
+the game while the editor is open is put in the folder: in a window on Windows, and in a page, where it is there until the page is closed.
 
 - With `wears`, `coat` or `glass` it is only its form, and looks as they say.
 - A finished game reads the same folder: say `assets = "models"` in `Orbit.toml`, and it is packaged with it.
