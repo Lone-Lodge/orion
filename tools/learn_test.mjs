@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { atStart, numbersOf, seenAt, shapeOf, tunable, withNumber } from '../docs/learn/numbers.js';
+import { atStart, isDone, numbersIn, numbersOf, seenAt, shapeOf, tunable, withNumber } from '../docs/learn/numbers.js';
 import { hasPicture, newOrion } from '../docs/learn/run.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'dist/learn'), quick = process.argv[2] === 'quick';
@@ -85,6 +85,19 @@ if (!quick) {
   if (out !== 'hi\n') wrong.push(`the compiler in a page: ${good.said || out}`);
   const bad = whole.compile('define main():\n    print_line(nobody)\n');
   if (!/page\.or:2.*nobody/s.test(bad.said)) wrong.push(`the compiler in a page says of a fault: ${bad.said}`);
+  // What is on the screen lies in `ui/` beside the program, and is found there.
+  const shown = whole.compile('event Bought\nsingleton Purse: coins: number = 0\n\ndefine main():\n    print_line("hi")\n', { 'ui/shop.ui': new TextEncoder().encode('title shop:\n    sais = purse.coins\n') });
+  if (!/ui\/shop\.ui:2.*sais/s.test(shown.said)) wrong.push(`the compiler in a page did not read ui/shop.ui: ${shown.said}`);
+}
+// What there is to try can be done, and is seen to be.
+for (const file of examples) {
+  const beside = path.join(ROOT, file.replace(/\.or$/, '.json'));
+  if (!fs.existsSync(beside)) continue;
+  for (const one of JSON.parse(fs.readFileSync(beside, 'utf8')).tries || []) {
+    const name = one.file || 'first', text = read(one.file ? path.join(path.dirname(file), one.file) : file);
+    const which = one.dial ? numbersOf(text).findIndex((it) => it.dial === one.dial) : numbersIn(text, one.row)[0].which;
+    if (isDone(one, { [name]: text }, 'first') || !isDone(one, { [name]: withNumber(text, which, one.least ?? one.most) }, 'first')) wrong.push(`${file}: ${one.does}`);
+  }
 }
 fs.rmSync(work, { recursive: true });
 for (const it of wrong) console.log(`  FAIL ${it}`);

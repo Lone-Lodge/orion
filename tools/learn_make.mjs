@@ -42,7 +42,9 @@ function compiled(it, source, beside) {
   const work = path.join(OUT, 'work'), ll = path.join(work, 'page.ll');
   fs.rmSync(work, { recursive: true, force: true });
   fs.mkdirSync(work);
-  for (const [name, text] of Object.entries({ 'page.or': source, ...beside })) fs.writeFileSync(path.join(work, name), text);
+  fs.mkdirSync(path.join(work, 'ui'), { recursive: true });
+  // Only a program in a project has files of its own beside it.
+  for (const [name, text] of Object.entries({ 'Orbit.toml': '[package]\nname = "page"\n', 'page.or': source, ...beside })) fs.writeFileSync(path.join(work, name), text);
   try {
     execFileSync(path.join(ROOT, 'dist/orion.exe'), ['dist/learn/work/page.or', ll, '--web', '--quiet', '--lib=orbs', 'orbs'], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' });
     return fs.readFileSync(ll, 'utf8');
@@ -58,7 +60,7 @@ function turned(it) {
     try {
       const made = orion.make(compiled(it, source, beside));
       it.live = live;
-      it.room = Object.fromEntries(Object.entries(beside).map(([name, text]) => [name, text.length]));
+      it.room = Object.fromEntries(Object.entries(beside).filter(([name]) => !isShown(name)).map(([name, text]) => [name, text.length]));
       return made;
     } catch (why) {
       const rows = [...why.message.matchAll(/page\.or:(\d+)/g)].map(([, row]) => Number(row)).filter((row) => !not.includes(row));
@@ -69,15 +71,22 @@ function turned(it) {
   }
 }
 const ROOM = 1000;
+const laidOut = (it) => Number(fs.existsSync(path.join(ROOT, it.path.replace(/\.or$/, '.json'))));
+// `ui/shop.ui` is code, and what is on the screen in `shop.or`.
+const isShown = (name) => name.startsWith('ui/');
 for (const page of pages) {
+  // The one that is laid out for the page is seen first.
+  page.examples.sort((a, b) => laidOut(b) - laidOut(a));
   for (const it of page.examples) {
     it.id = `${page.orb}-${path.basename(it.path, '.or')}`;
     // What it embeds lies beside it, and is there to be changed too.
     it.beside = Object.fromEntries([...read(it.path).matchAll(/\bembed "([^"]+)"/g)].map(([, name]) => [name, read(path.join(path.dirname(it.path), name))]));
     const stem = it.path.replace(/\.or$/, '');
+    const shown = `ui/${path.basename(stem)}.ui`;
+    if (fs.existsSync(path.join(ROOT, path.dirname(it.path), shown))) it.beside[shown] = read(path.join(path.dirname(it.path), shown));
     if (fs.existsSync(path.join(ROOT, `${stem}.json`))) {
       it.shows = JSON.parse(read(`${stem}.json`));
-      const wrong = wrongPoints(it.source, it.shows);
+      const wrong = wrongPoints(it.source, it.shows, it.beside);
       if (wrong.length) throw new Error(`${stem}.json: ${wrong.join('; ')}`);
     }
     // What is there before the first picture is drawn, and where none can be.

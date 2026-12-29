@@ -35,6 +35,8 @@ export function newOrion({ compiler, base, orbs, orionHost, OrionExit }) {
     const put = (path, bytes) => { name(path); const at = it.room(bytes.length); new Uint8Array(raw.memory.buffer).set(bytes, at); };
     names.forEach((orb, i) => put(`orbs/${orb}/lib.or`, files[i]));
     for (const [path, bytes] of Object.entries(beside)) put(path, bytes);
+    // Only a program in a project has files of its own beside it.
+    put('./Orbit.toml', utf8.encode('[package]\nname = "page"\n'));
     put('page.or', utf8.encode(source));
     name(names.join('\n'));
     if (ended(() => it.compile()) !== 0) return { said: said.trim() };

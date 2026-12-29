@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A night is blue and a dusk violet** - `painted_light` and `painted_mood` in `skydial` light the shade so that one sees in it. Grass does not
+  stand in rows (`turf`), a wood has lindens, `linden` in `flora`, some of them apricot (`woodland`), and in kit `town` tiles lie as a hand
+  laid them and `"keep"` is a round house in plaster, with a door, windows and a pointed roof, that a wall may begin at.
 - **What is on the screen is said in files, as the world is** - `ui/purse.ui` beside the game has a `panel` with `words`, `button` and
   `slider` in it, what each `says` and which event it `sends`. It is in the game by lying there, reads the game's singletons by name, and is changed
   while the game runs. A mistake is told with its file and line. The templates, the guide and the examples are written so.
