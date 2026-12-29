@@ -135,6 +135,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `at` `turned` `tilted` `size` | where it is, from the thing it stands under. `turned` and `tilted` are parts of a whole turn |
 | `form` | `ball(radius)`, `box(size)`, `block(size)` with soft edges, `tube((radius, long))` |
 | `model` | the name of a form of your own, given to `new_shown`, or of a file in `models`: see below |
+| `moves` | which movements in the file of its `model` it does: `"Walk"`, or `"Attack, Idle"`: see below |
 | `words` | letters in the room: `says`, `high`, `from` (`starts`, `middle`, `ends`), `carved` |
 | `line` | a wall, a house or a road along points, built of what the game gave [`mason`](../mason): then the editor has the tool Build |
 | `goes` | a way it goes by itself, with `things_go` in the game's step: see [`travel`](../travel/README.md) |
@@ -177,7 +178,7 @@ from where one is comes before it would be seen, some hundred things in each ste
 - **Small things that shine strongly give blotches** in the light that bounces. Let a wide thing glow a little, and a
   `light` do the rest.
 - **What stands a little out from a wall gets a dark edge behind it.** Set it against the wall.
-- Not there yet: smooth movement between two steps, models that move by what is recorded in their file, and a scene read from its file piece by piece: all of it lies in the program.
+- Not there yet: smooth movement between two steps, and a scene read from its file piece by piece: all of it lies in the program.
 
 ### Models of your own
 
@@ -185,7 +186,13 @@ Put `fox.glb` in the folder `models` beside `scenes`, and `model = "fox"` is a t
 worked on the file is in the editor's Library within a second, and one that is saved again is seen as it is now. A `.glb` that is let go over
 the game while the editor is open is put in the folder: in a window on Windows, and in a page, where it is there until the page is closed.
 
-- With `wears`, `coat` or `glass` it is only its form, and looks as they say.
+- With `wears`, `coat` or `glass` it is only its form, and looks as they say. Then it does not move either.
+- **It moves as it does in Blender.** Every action in the file is a movement by its name, and `moves = "Walk"` does it over and over. `"Attack, Idle"` does the
+  first once and then the other, and `"Fall, stay"` stays as it ended. A model that is told nothing does the one that is called idle, if it has one. From one to
+  another it goes softly, in the middle of a movement too.
+- In a system `edit moves` is the same: `moves = if fast > 3 then "Run" else "Walk"`. What is done once, as a blow, is an event: `send(edit world, Does{to: wolf, move:
+  "Attack"})`, and then it goes on with what it did.
+- **In the editor** the movements are in the ring round the thing, each as a small picture of itself. What is pointed at is seen on the thing at once, and a press writes it.
 - A finished game has the same folder: `orbit package` takes it along by itself.
 - A name with no file is said once in the console, and the game goes on without it.
 
