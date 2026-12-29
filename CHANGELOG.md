@@ -9,14 +9,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A game rests when nothing happens** - `screen: most` in `game.config`, and in the menu, is how many pictures a second there may be. A menu goes at 60, and at 30
   when it is let be. A window behind the one that is used goes at about 60, and one that is minimised or covered takes 15 turns a second and draws nothing, while time,
   sound and play over a net go on (`window_at_most`, `window_eases_to`, `window_rests`, `window_is_seen` in `window`, `no_picture` in `gpu`, `nobody_looks` in `play`). `ORION_AWAKE=1` turns it off for measuring.
+- **Handles that are solid and quiet** - what a thing is pulled by in the editor has solid heads, shaded boxes and rings without seams, with a
+  darker edge that is seen on snow and fire alike. A ring is there on the half turned to the eye, an arrow at the eye fades out, the
+  handle in hand stands alone, and a turn shows how far as a piece of a cake. The white round in the middle pulls along the ground.
 - **A ring round every thing in the editor** - a press on a thing in the picture opens a ring with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
   has its own there with `offers` and `takes`, which take the place of `wakes`.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
-  shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors at half the
-  size (`Copies.mirrors`), and water at the height of the sea carries no ice.
+  shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
+  as if it lay still, and its waves bend that (`Copies.mirrors`), and water at the height of the sea carries no ice.
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).
