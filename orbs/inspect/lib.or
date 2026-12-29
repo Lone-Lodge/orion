@@ -57,8 +57,12 @@ public define thing_box_round(path: text, turned: Quat, inside: list of ThingBox
 # What the inspector says to itself.
 public type InspectWish: see_inside, see_out, look_for, fold_row(number), see_row(number), pull_number(number, number), flip_truth(number), write_words(number), take_other(number), take_back, hold_time, one_step, go_back_in_time, keep_it, make_twin, take_it_away, turn_leaf, ask_of(number), ask_no_more, name_it, name_letters, name_is, copy_it, hide_it, put_out, held_row(number), into_row(number), into_world, group_them, lock_it, flip_eye(number), flip_lock(number)
 
-# A line over the picture, in pixels.
-type InspectLine: from: Vec2, to: Vec2, colour: Vec4, thick: f32
+# A shape over the picture, in pixels.
+# "line" goes from `thick` to `last` in width, and its ends are cut along `start` and `stop`, or square where those are nothing.
+# "cone" stands on a round of the radius `thick` round `from` with its tip at `to`. `last` is how much of that round is seen, 1 from
+# straight behind, `start.x` is 1 when it is seen at all, and `start.y` the side the light is on.
+# "face" is a flat side round `from`: `start` and `stop` go from there to its edges, and `thick` and `last` are how far those are off.
+type InspectLine: from: Vec2, to: Vec2, colour: Vec4, thick: f32, last: f32, start: Vec2, stop: Vec2, kind: f32
 
 # `flipped` are the rows that are the other way round than they would be by themselves. `pulled`
 # is what one drags in the picture: "x", "y" or "z" for an arrow, "ground" for the thing itself, "turned" and "tilted"
@@ -1285,6 +1289,19 @@ define place_value(seen: Inspected) -> maybe InspectValue:
 ring_far = 0.72
 square_far = 1.3
 
+# How far out the arrows begin, and their heads. The round in the middle is inside of that.
+stem_from = 0.17
+head_from = 0.78
+middle_wide = 0.09
+
+# How much is seen of an arrow along `way`: nothing when it points at the eye, where nobody could pull it.
+define way_seen(e: InspectEye, at: Vec3, way: Vec3) -> f32:
+    clamp((1 - abs(dot(way, norm(sub(at, e.from)))) - 0.02) / 0.08, 0, 1)
+
+# A ring is there on the half that is turned to the eye.
+define ring_seen(e: InspectEye, at: Vec3, spot: Vec3) -> f32:
+    clamp(dot(norm(sub(spot, at)), norm(sub(e.from, at))) * 6 + 0.5, 0, 1)
+
 # The way round which a ring goes.
 define ring_axis(b: ThingBox, parent: Quat, name: text) -> Vec3:
     if name is "turned" then turn(parent, axis_way(1)) else turn(b.turned, axis_way(0))
@@ -1316,7 +1333,7 @@ define shaped_at(may: list of text, b: ThingBox, parent: Quat, e: InspectEye, p:
         loop n in 0 until ring_parts:
             from = from_eye(e, points[n])
             to = from_eye(e, points[n + 1])
-            if from.z > nearest_seen and to.z > nearest_seen:
+            if from.z > nearest_seen and to.z > nearest_seen and ring_seen(e, b.at, points[n]) > 0:
                 far = far_from_line(p, on_screen(e, from), on_screen(e, to))
                 if far < least:
                     least = far
@@ -1362,13 +1379,16 @@ define pulls_at(it: Inspector, may: list of text, told: Sights, e: InspectEye, p
         none then ""
         some(b) then
             long = arrow_long(e, b.at)
+            middle = from_eye(e, b.at)
+            # The round in the middle, along the ground: so also what is too large to be pulled by its body.
+            if middle.z > nearest_seen and distance2(p, on_screen(e, middle)) < long * middle_wide * e.zoom / middle.z + reach * 0.2: return "ground"
             turned = ways_of(told, it.chosen)
             edit best = ""
             edit least = reach
             loop i, name in axis_names:
                 a = from_eye(e, b.at)
                 tip_at = from_eye(e, add(b.at, scale(turn(turned, axis_way(i)), long)))
-                if a.z > nearest_seen and tip_at.z > nearest_seen:
+                if a.z > nearest_seen and tip_at.z > nearest_seen and way_seen(e, b.at, turn(turned, axis_way(i))) > 0.3:
                     far = far_from_line(p, mix2(on_screen(e, a), on_screen(e, tip_at), 0.25), on_screen(e, tip_at))
                     if far < least:
                         least = far
@@ -1574,12 +1594,15 @@ define value_after(it: Inspector, told: Sights, e: InspectEye, p: Vec2) -> text:
     choose box_of(told, it.chosen):
         none then ""
         some(b) then
-            long = arrow_long(e, it.pulled_from)
             if field is not "size":
-                turns = it.stood_at.x + pulled_round(e, it.pulled_from, ring_axis(b, ways_of(told, it.chosen), field), long * ring_far, it.pressed_at, p)
-                part_of = it.snaps.degrees / 360
-                return neat(if it.snaps.is_on then round(round(turns / part_of) * part_of * 100000) / 100000 else eased_turn(turns))
+                return neat(turn_after(it, b, ways_of(told, it.chosen), e, p))
             size_after(it, b, e, p)
+
+# How far it is turned with the hand at `p`, a part of a whole turn, when a ring is pulled.
+define turn_after(it: Inspector, b: ThingBox, parent: Quat, e: InspectEye, p: Vec2) -> f32:
+    turns = it.stood_at.x + pulled_round(e, it.pulled_from, ring_axis(b, parent, it.pulled), arrow_long(e, it.pulled_from) * ring_far, it.pressed_at, p)
+    part_of = it.snaps.degrees / 360
+    if it.snaps.is_on then round(round(turns / part_of) * part_of * 100000) / 100000 else eased_turn(turns)
 
 define size_after(it: Inspector, b: ThingBox, e: InspectEye, p: Vec2) -> text:
     old = it.stood_at
@@ -1654,6 +1677,13 @@ define press_at(edit it: Inspector, met: list of text, count: number):
 
 chosen_colour = vec4(0.97, 0.97, 0.97, 1)
 
+kind_line = 0 as f32
+kind_cone = 1 as f32
+kind_face = 2 as f32
+
+define flat_line(from: Vec2, to: Vec2, colour: Vec4, thick: f32) -> InspectLine:
+    InspectLine{from: from, to: to, colour: colour, thick: thick, last: thick, start: vec2(0, 0), stop: vec2(0, 0), kind: kind_line}
+
 define mark_line(edit it: Inspector, e: InspectEye, a: Vec3, b: Vec3, colour: Vec4, thick: f32):
     p = from_eye(e, a)
     q = from_eye(e, b)
@@ -1661,7 +1691,7 @@ define mark_line(edit it: Inspector, e: InspectEye, a: Vec3, b: Vec3, colour: Ve
     # What goes behind the eye is cut where it passes it.
     from = if p.z < nearest_seen then mix(q, p, (q.z - nearest_seen) / (q.z - p.z)) else p
     to = if q.z < nearest_seen then mix(p, q, (p.z - nearest_seen) / (p.z - q.z)) else q
-    it.lines = append(it.lines, InspectLine{from: on_screen(e, from), to: on_screen(e, to), colour: colour, thick: thick})
+    it.lines = append(it.lines, flat_line(on_screen(e, from), on_screen(e, to), colour, thick))
 
 define corner_of(b: ThingBox, n: number) -> Vec3:
     half = scale(b.size, 0.5)
@@ -1683,7 +1713,7 @@ define mark_box(edit it: Inspector, e: InspectEye, b: ThingBox, colour: Vec4, th
                 is_front = sees[other * 2 + bits[other]] or sees[third * 2 + bits[third]]
                 mark_line(edit it, e, corner_of(b, n), corner_of(b, n + [1, 2, 4][axis]), if is_front then colour else Vec4{..colour, w: colour.w * 0.25}, thick)
 
-axis_colours = [vec4(1, 0.33, 0.3, 1), vec4(0.45, 0.9, 0.35, 1), vec4(0.35, 0.6, 1, 1)]
+axis_colours = [vec4(1, 0.2, 0.32, 1), vec4(0.545, 0.863, 0, 1), vec4(0.157, 0.565, 1, 1)]
 
 # A thin box round what the mouse is over and would take along.
 define mark_taken given game, parts (edit it: Inspector, live: Bridge<game, parts>, told: Sights, s: Screen):
@@ -1724,44 +1754,150 @@ define draw_marks(edit it: Inspector, may: list of text, told: Sights, s: Screen
             much = handles_seen(it, b, e, vec2(s.mouse_x, s.mouse_y))
             if much <= 0: return
             others = length(it.lines)
-            long = arrow_long(e, b.at)
             turned = ways_of(told, it.chosen)
-            aim = if it.pulled is not "" then it.pulled else pulls_at(it, may, told, e, vec2(s.mouse_x, s.mouse_y), 14 * unit)
-            mark_shaping(edit it, may, b, turned, e, aim, unit)
-            loop i, name in axis_names:
-                way = turn(turned, axis_way(i))
-                colour = if aim is name then vec4(1, 1, 1, 1) else axis_colours[i]
-                tip_at = add(b.at, scale(way, long))
-                mark_line(edit it, e, b.at, tip_at, colour, 2.2 * unit)
-                # The head: four short lines back from the tip.
-                side = turn(turned, axis_way((i + 1) % 3))
-                loop k in 0 until 4:
-                    out = turn(quat_about(way, k * 1.5707963), side)
-                    mark_line(edit it, e, tip_at, add(add(b.at, scale(way, long * 0.82)), scale(out, long * 0.07)), colour, 2.2 * unit)
-            if much < 1: it.lines = loop i, l in it.lines: collect if i < others then l else InspectLine{..l, colour: Vec4{..l.colour, w: l.colour.w * much}}
+            p = vec2(s.mouse_x, s.mouse_y)
+            aim = if it.pulled is not "" then it.pulled else pulls_at(it, may, told, e, p, 14 * unit)
+            # What points away lies behind the rings, and what comes nearer before them.
+            loop is_near in [false, true]:
+                if is_near: mark_rings(edit it, may, b, turned, e, aim, unit)
+                loop i, name in axis_names:
+                    if (dot(turn(turned, axis_way(i)), e.ahead) <= 0) is is_near: mark_arrow(edit it, b, i, turned, e, handle_colour(it, aim, name, i), aim is name, unit)
+            mark_sizes(edit it, may, b, e, aim, unit)
+            if it.pulled is "": mark_middle(edit it, b, e, handle_colour(it, aim, "ground", 3), unit)
+            if has(["turned", "tilted"], it.pulled) and it.is_moved: mark_turn(edit it, b, turned, e, p, holds_command(s), unit)
+            shapes = loop i, l in it.lines where i >= others: collect InspectLine{..l, colour: Vec4{..l.colour, w: l.colour.w * much}}
+            before = loop i in 0 until others: collect it.lines[i]
+            it.lines = before
+            loop l in shapes where l.colour.w > 0.3: it.lines = it.lines + shadows_of(l, unit)
+            it.lines = it.lines + shapes
 
-# The rings it is turned by, thin until one points at them, and the squares that pull its size.
-define mark_shaping(edit it: Inspector, may: list of text, b: ThingBox, turned: Quat, e: InspectEye, aim: text, unit: f32):
+# What a handle is painted with. The one that is pointed at is clear, and the rest step back. While one is pulled the others are gone.
+define handle_colour(it: Inspector, aim: text, name: text, n: number) -> Vec4:
+    plain = if n < 3 then axis_colours[n] else chosen_colour
+    if aim is name: return vec4(plain.x * 0.75 + 0.25, plain.y * 0.75 + 0.25, plain.z * 0.75 + 0.25, 1)
+    Vec4{..plain, w: if it.pulled is not "" then 0 else if aim is "" or aim is "ground" then 0.9 else 0.6}
+
+# A darker edge, so that it is seen on snow and in fire alike.
+define shadows_of(l: InspectLine, unit: f32) -> list of InspectLine:
+    wide = 1.2 * unit
+    dark = vec4(0, 0, 0, l.colour.w * 0.35)
+    if l.kind is kind_line: return [InspectLine{..l, colour: dark, thick: l.thick + wide * 2, last: l.last + wide * 2}]
+    if l.kind is kind_cone: return [InspectLine{..l, colour: dark, thick: l.thick + wide, to: add2(l.to, scale2(sub2(l.to, l.from), wide * 2 / max(1, distance2(l.to, l.from))))}]
+    # Round a flat side, for one made larger has long spikes where it is sharp.
+    corners = [add2(l.start, l.stop), sub2(l.start, l.stop), scale2(add2(l.start, l.stop), -1), sub2(l.stop, l.start)]
+    loop n in 0 until 4: collect flat_line(add2(l.from, corners[n]), add2(l.from, corners[(n + 1) % 4]), dark, wide * 2)
+
+# A stem and a solid head. While it is pulled, a thin line goes on both ways and shows where it can go.
+define mark_arrow(edit it: Inspector, b: ThingBox, n: number, turned: Quat, e: InspectEye, plain: Vec4, is_aim: truth, unit: f32):
+    way = turn(turned, axis_way(n))
     long = arrow_long(e, b.at)
+    colour = Vec4{..plain, w: plain.w * (if it.pulled is axis_names[n] then 1 else way_seen(e, b.at, way))}
+    if colour.w <= 0: return
+    along = (far: f32) -> Vec3: add(b.at, scale(way, long * far))
+    if it.pulled is axis_names[n]: mark_line(edit it, e, along(-30), along(30), Vec4{..colour, w: 0.3}, 1.2 * unit)
+    mark_line(edit it, e, along(stem_from), along(head_from + 0.02), colour, (if is_aim then 3 else 2) * unit)
+    foot = from_eye(e, along(head_from))
+    tip_at = from_eye(e, along(1))
+    if foot.z < nearest_seen or tip_at.z < nearest_seen: return
+    from = on_screen(e, foot)
+    to = on_screen(e, tip_at)
+    ahead = dot(way, norm(sub(along(head_from), e.from)))
+    line = sub2(to, from)
+    lit = if line.y * 0.45 - line.x * 0.9 > 0 then 1 else -1
+    it.lines = append(it.lines, InspectLine{from: from, to: to, colour: colour, thick: long * (if is_aim then 0.085 else 0.065) * e.zoom / foot.z, last: abs(ahead), start: vec2(if ahead > 0 then 1 else 0, lit), stop: vec2(0, 0), kind: kind_cone})
+
+# A round line through places on the screen, joined without a seam. `seen` is how much there is of each part.
+define mark_round(edit it: Inspector, spots: list of Vec2, seen: list of f32, colour: Vec4, thick: f32):
+    many = length(seen)
+    ways = loop n in 0 until many: collect norm2(sub2(spots[(n + 1) % many], spots[n]))
+    # Where two parts meet both are cut along the line between them, and not too far out where it turns sharply.
+    cuts = loop n in 0 until many:
+        one_way = ways[(n + many - 1) % many]
+        both = add2(one_way, ways[n])
+        middle = if magnitude2(both) < 0.01 then ways[n] else norm2(both)
+        collect scale2(vec2(0 - middle.y, middle.x), 1 / max(0.6, dot2(middle, ways[n])))
+    loop n in 0 until many where seen[n] > 0:
+        it.lines = append(it.lines, InspectLine{..flat_line(spots[n], spots[(n + 1) % many], Vec4{..colour, w: colour.w * seen[n]}, thick), start: cuts[n], stop: cuts[(n + 1) % many]})
+
+# The rings it is turned by.
+define mark_rings(edit it: Inspector, may: list of text, b: ThingBox, turned: Quat, e: InspectEye, aim: text, unit: f32):
     loop name in ["turned", "tilted"] where has(may, name):
-        points = ring_points(b.at, ring_axis(b, turned, name), long * ring_far)
-        plain = axis_colours[if name is "turned" then 1 else 0]
-        is_aim = aim is name
-        loop n in 0 until ring_parts:
-            mark_line(edit it, e, points[n], points[n + 1], if is_aim then chosen_colour else Vec4{..plain, w: 0.55}, (if is_aim then 2 else 1.2) * unit)
+        colour = handle_colour(it, aim, name, if name is "turned" then 1 else 0)
+        points = ring_points(b.at, ring_axis(b, turned, name), arrow_long(e, b.at) * ring_far)
+        placed = loop n in 0 until ring_parts: collect from_eye(e, points[n])
+        if colour.w > 0 and not any(placed, (q: Vec3) -> truth: q.z < nearest_seen):
+            # The whole of it while it is pulled.
+            seen = loop n in 0 until ring_parts: collect if it.pulled is name then 1 as f32 else ring_seen(e, b.at, points[n])
+            mark_round(edit it, loop q in placed: collect on_screen(e, q), seen, colour, (if aim is name then 3 else 2) * unit)
+
+# The round in the middle, by which it is pulled along the ground.
+define mark_middle(edit it: Inspector, b: ThingBox, e: InspectEye, colour: Vec4, unit: f32):
+    middle = from_eye(e, b.at)
+    if middle.z < nearest_seen: return
+    at = on_screen(e, middle)
+    wide = arrow_long(e, b.at) * middle_wide * e.zoom / middle.z
+    spots = loop n in 0 until 24: collect add2(at, vec2(cos(n * 6.2831853 / 24) * wide, sin(n * 6.2831853 / 24) * wide))
+    mark_round(edit it, spots, loop n in 0 until 24: collect 1 as f32, colour, 1.6 * unit)
+
+# How far it has been turned: a piece of a cake, from where the hand took hold to where it is.
+define mark_turn(edit it: Inspector, b: ThingBox, turned: Quat, e: InspectEye, p: Vec2, flips: truth, unit: f32):
+    axis = ring_axis(b, turned, it.pulled)
+    colour = axis_colours[if it.pulled is "turned" then 1 else 0]
+    choose on_level(e, it.pressed_at, b.at, axis):
+        none then return
+        some(out) then
+            side = scale(norm(out), arrow_long(e, b.at) * ring_far)
+            snaps = if flips then Snaps{..it.snaps, is_on: not it.snaps.is_on} else it.snaps
+            turns = turn_after(Inspector{..it, snaps: snaps}, b, turned, e, p) - it.stood_at.x
+            many = to_whole(abs(turns) * 48) + 1
+            spots = loop n in 0 to many: collect from_eye(e, add(b.at, turn(quat_about(axis, turns * 6.2831853 * n / many), side)))
+            middle = from_eye(e, b.at)
+            if middle.z < nearest_seen or any(spots, (q: Vec3) -> truth: q.z < nearest_seen): return
+            at = on_screen(e, middle)
+            loop n in 0 until many:
+                q = on_screen(e, spots[n])
+                r = on_screen(e, spots[n + 1])
+                edge = sub2(r, q)
+                wide = magnitude2(edge)
+                if wide > 0.01: it.lines = append(it.lines, InspectLine{..flat_line(at, mix2(q, r, 0.5), Vec4{..colour, w: 0.28}, 0), last: wide, start: scale2(edge, 1 / wide), stop: scale2(edge, 1 / wide)})
+            it.lines = append(it.lines, flat_line(at, on_screen(e, spots[0]), Vec4{..chosen_colour, w: 0.5}, 1.2 * unit))
+            it.lines = append(it.lines, flat_line(at, on_screen(e, spots[many]), chosen_colour, 1.8 * unit))
+
+# The small boxes that pull its size, turned as the thing is.
+define mark_sizes(edit it: Inspector, may: list of text, b: ThingBox, e: InspectEye, aim: text, unit: f32):
     if not has(may, "size"): return
+    long = arrow_long(e, b.at)
     loop n, name in size_names:
-        p = from_eye(e, square_at(b, n, long))
-        if p.z > nearest_seen:
-            q = on_screen(e, p)
-            half = (if aim is name then 5 else 3.5) * unit
-            # A line goes a little past its ends, as wide as it is, and so a short one is a square.
-            colour = if aim is name or n is 3 then chosen_colour else axis_colours[n]
-            it.lines = append(it.lines, InspectLine{from: vec2(q.x - half * 0.2, q.y), to: vec2(q.x + half * 0.2, q.y), colour: colour, thick: half * 2})
+        plain = handle_colour(it, aim, name, n)
+        way = if n < 3 then turn(b.turned, axis_way(n)) else vec3(0, 0, 0)
+        colour = if n < 3 and it.pulled is "" then Vec4{..plain, w: plain.w * way_seen(e, b.at, way)} else plain
+        if colour.w > 0:
+            at = square_at(b, n, long)
+            if it.pulled is name: mark_line(edit it, e, b.at, at, Vec4{..colour, w: 0.6}, 1.6 * unit)
+            mark_cube(edit it, e, at, b.turned, long * (if aim is name then 0.055 else 0.042), colour)
+
+define mark_cube(edit it: Inspector, e: InspectEye, at: Vec3, turned: Quat, half: f32, colour: Vec4):
+    loop n in 0 until 3:
+        out = turn(turned, axis_way(n))
+        way = if dot(out, sub(e.from, at)) > 0 then out else scale(out, -1)
+        centre = add(at, scale(way, half))
+        if dot(way, sub(e.from, centre)) > 0:
+            a = from_eye(e, centre)
+            u = from_eye(e, add(centre, scale(turn(turned, axis_way((n + 1) % 3)), half)))
+            v = from_eye(e, add(centre, scale(turn(turned, axis_way((n + 2) % 3)), half)))
+            if a.z > nearest_seen and u.z > nearest_seen and v.z > nearest_seen:
+                from = on_screen(e, a)
+                start = sub2(on_screen(e, u), from)
+                stop = sub2(on_screen(e, v), from)
+                area = abs(start.x * stop.y - start.y * stop.x)
+                # A side seen from its edge is nothing.
+                if area > 0.5:
+                    light = 0.72 + 0.28 * max(0, dot(way, norm(vec3(0.3, 1, 0.5))))
+                    it.lines = append(it.lines, InspectLine{from: from, to: from, colour: vec4(colour.x * light, colour.y * light, colour.z * light, colour.w), thick: area / magnitude2(stop), last: area / magnitude2(start), start: start, stop: stop, kind: kind_face})
 
 type InspectPage: wide: f32, tall: f32
 
-type InspectPixel: at: Vec4, colour: Vec4, off: f32, thick: f32
+type InspectPixel: at: Vec4, colour: Vec4, spot: Vec2, sizes: Vec4, kind: f32
 
 define inspect_corner(corner: number, item: number, page: InspectPage, lines: list of InspectLine) -> InspectPixel:
     l = lines[item]
@@ -1769,14 +1905,51 @@ define inspect_corner(corner: number, item: number, page: InspectPage, lines: li
     along = sub2(l.to, l.from)
     long = max(0.001, magnitude2(along))
     way = scale2(along, 1 / long)
-    half = l.thick * 0.5 + 1
-    # The ends go a little past, so that corners meet.
-    x = l.from.x + way.x * (c.x * 0.5 + 0.5) * long + way.x * c.x * l.thick * 0.4 - way.y * c.y * half
-    y = l.from.y + way.y * (c.x * 0.5 + 0.5) * long + way.y * c.x * l.thick * 0.4 + way.x * c.y * half
-    InspectPixel{at: vec4(x / page.wide * 2 - 1, 1 - y / page.tall * 2, 0, 1), colour: l.colour, off: c.y * half, thick: l.thick}
+    edit at = l.from
+    edit spot = vec2(0, 0)
+    edit sizes = vec4(l.thick, l.last, long, l.start.y)
+    if l.kind < 0.5:
+        # An end that is not cut to meet another goes a little past, so that corners meet.
+        thick = if c.x < 0 then l.thick else l.last
+        cut = if c.x < 0 then l.start else l.stop
+        is_cut = dot2(cut, cut) > 0
+        half = thick * 0.5 + 1
+        side = if is_cut then cut else vec2(0 - way.y, way.x)
+        past = if is_cut then 0 else c.x * thick * 0.4
+        at = add2(add2(if c.x < 0 then l.from else l.to, scale2(way, past)), scale2(side, c.y * half))
+        spot = vec2(0, c.y * half)
+        sizes = vec4(thick, 0, 0, 0)
+    else if l.kind < 1.5:
+        foot = l.thick * max(0.12, l.last) + 1.5
+        x = if c.x < 0 then 0 - foot else max(long, foot) + 1.5
+        y = c.y * (l.thick + 1.5)
+        at = vec2(l.from.x + way.x * x - way.y * y, l.from.y + way.y * x + way.x * y)
+        spot = vec2(x, y)
+    else:
+        at = add2(l.from, add2(scale2(l.start, c.x * (1 + 1 / l.thick)), scale2(l.stop, c.y * (1 + 1 / l.last))))
+        spot = vec2(c.x * (l.thick + 1), c.y * (l.last + 1))
+    InspectPixel{at: vec4(at.x / page.wide * 2 - 1, 1 - at.y / page.tall * 2, 0, 1), colour: l.colour, spot: spot, sizes: sizes, kind: if l.kind > 0.5 and l.kind < 1.5 and l.start.x > 0.5 then 1.25 else l.kind}
 
 define inspect_pixel(p: InspectPixel) -> Vec4:
-    vec4(p.colour.x, p.colour.y, p.colour.z, p.colour.w * max(0, min(1, p.thick * 0.5 + 0.5 - abs(p.off))))
+    if p.kind < 0.5: return vec4(p.colour.x, p.colour.y, p.colour.z, p.colour.w * clamp(p.sizes.x * 0.5 + 0.5 - abs(p.spot.y), 0, 1))
+    if p.kind > 1.5: return vec4(p.colour.x, p.colour.y, p.colour.z, p.colour.w * clamp(min(p.sizes.x + 0.5 - abs(p.spot.x), p.sizes.y + 0.5 - abs(p.spot.y)), 0, 1))
+    # A cone is seen as the round it stands on and the two lines from there to its tip. Drawn out until the round is a true one.
+    wide = p.sizes.x
+    flat = max(0.12, p.sizes.y)
+    x = p.spot.x / flat
+    y = abs(p.spot.y)
+    out = max(0.001, sqrt(x * x + y * y))
+    rise = min(1, wide * flat / p.sizes.z)
+    run = sqrt(1 - rise * rise)
+    is_side = rise < 1 and x * run - y * rise > 0
+    far = if is_side then x * rise + y * run - wide else out - wide
+    slope_x = (if is_side then rise else x / out) / flat
+    slope_y = if is_side then run else y / out
+    cover = clamp(0.5 - far / max(0.001, sqrt(slope_x * slope_x + slope_y * slope_y)), 0, 1)
+    # Lighter on the side of the light, and dark below.
+    here = clamp(p.spot.y * p.sizes.w / max(1, wide * (1 - max(0, p.spot.x) / p.sizes.z)), -1, 1)
+    light = if p.kind > 1.1 and out < wide then 0.62 else 0.86 + 0.14 * here
+    vec4(p.colour.x * light, p.colour.y * light, p.colour.z * light, p.colour.w * cover)
 
 # Draws it over what is drawn already. The same `s` as `look_inside` got.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -2070,6 +2243,16 @@ define test_a_thing_is_turned_and_sized_in_the_picture():
     over = InspectEye{..e, from: vec3(0, 10, 0), right: vec3(1, 0, 0), over: vec3(0, 0, -1), ahead: vec3(0, -1, 0)}
     round_it = pulled_round(over, vec3(0, 0, 0), axis_way(1), 1, on_screen(over, from_eye(over, vec3(1, 0, 0))), on_screen(over, from_eye(over, vec3(0, 0, -1))))
     require abs(round_it - 0.25) < 0.001 and eased_turn(0.246) is 0.25 as f32
+
+define test_what_cannot_be_pulled_is_not_there():
+    e = eye_of(inspect_test_sights(InspectTestGame{scene: Scene{things: []}}, inspect_test_screen([])), 1200, 800)
+    at = vec3(0, 0, -10)
+    # An arrow at the eye is a dot, and a ring is there on the side of the eye.
+    require way_seen(e, at, vec3(0, 0, 1)) is 0 and way_seen(e, at, vec3(1, 0, 0)) is 1
+    require ring_seen(e, at, vec3(0, 0, -9)) is 1 and ring_seen(e, at, vec3(0, 0, -11)) is 0
+    # While one handle is pulled the others are gone.
+    it = Inspector{..new_inspector(), pulled: "x"}
+    require handle_colour(it, "x", "x", 0).w is 1 and handle_colour(it, "x", "y", 1).w is 0
 
 define test_a_copy_is_one_thing_to_undo():
     edit t = inspect_test_begun()
