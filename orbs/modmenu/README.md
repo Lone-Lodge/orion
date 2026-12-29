@@ -22,6 +22,10 @@ if mods_turn() is not read_at:
     keep_mods(mods)          # what was wrong in a file is told on the page
 ```
 
+With a fourth argument, `mod_page("Glade", rules, places, "castles/*.castle")`, the player can give away what they have built. The game as it is kept becomes
+that file in a mod, saved as a .zip for a friend or shared to a place, with the last photo they took in the game. `good_files(edit mods, "castles")`
+gives those of others, and `more_begins` in `start_game` puts them under "New" in the menu.
+
 - **Without places** the page has the player's own mods, and tells how a folder or a .zip is laid in.
 - **A place that asks something first**, such as mod.io's terms, asks it on its own tab, with all of its words and links above the yes. Nothing is
   looked for there before it has its answer.
