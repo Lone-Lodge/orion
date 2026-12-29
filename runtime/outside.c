@@ -16,7 +16,7 @@ int PAGE(host_out_size)(int line);
 void PAGE(host_out_take)(int line, char *to);
 void PAGE(host_out_say)(int line, const char *bytes, int n);
 void PAGE(host_out_shut)(int line);
-int PAGE(host_out_post)(const char *url, int un, const char *heads, int hn, const char *body, int bn);
+int PAGE(host_out_ask)(const char *way, int wn, const char *url, int un, const char *heads, int hn, const char *body, int bn, double most);
 int PAGE(host_out_status)(int job);
 int PAGE(host_out_answer_size)(int job);
 void PAGE(host_out_answer)(int job, char *to);
@@ -37,8 +37,8 @@ const char *outw_hear(i64 line) {
 i64 outw_waiting(i64 line) { return host_out_size((int)line) >= 0; }
 i64 outw_say(i64 line, const char *bytes) { host_out_say((int)line, bytes, SIZE(bytes)); return 1; }
 i64 outw_shut(i64 line) { host_out_shut((int)line); return 0; }
-i64 outw_post(const char *url, const char *heads, const char *body) {
-    return host_out_post(url, SIZE(url), heads, SIZE(heads), body, SIZE(body));
+i64 outw_ask(const char *way, const char *url, const char *heads, const char *body, i64 most) {
+    return host_out_ask(way, SIZE(way), url, SIZE(url), heads, SIZE(heads), body, SIZE(body), (double)most);
 }
 i64 outw_status(i64 job) { return host_out_status((int)job); }
 const char *outw_answer(i64 job) {
@@ -370,13 +370,13 @@ i64 outw_shut(i64 at) {
 
 /* ---- requests ---- */
 #define MOST_JOBS 8
-#define MOST_ANSWER (4 << 20)
 typedef struct {
     int state;              /* FREE, COMING, then SHUT when there is an answer */
     int code;
     char *told, *file;      /* what curl is told, and the file with what is sent */
     char *answer;
-    size_t answer_n;
+    size_t answer_n, room, most;
+    int is_cut;
 } out_job;
 static out_job jobs[MOST_JOBS];
 
@@ -385,17 +385,23 @@ static void drop_job(out_job *j) {
     free(j->file);
     free(j->answer);
     j->told = j->file = j->answer = NULL;
-    j->answer_n = 0;
+    j->answer_n = j->room = 0;
 }
 
 static void keep_answer(out_job *j, const char *more, size_t n) {
-    if (j->answer_n + n > MOST_ANSWER) return;
-    char *all = (char *)realloc(j->answer, j->answer_n + n + 1);
-    if (!all) return;
-    memcpy(all + j->answer_n, more, n);
-    j->answer = all;
+    if (j->is_cut) return;
+    /* 64 for the number that curl writes last. */
+    if (j->answer_n + n > j->most + 64) { j->is_cut = 1; return; }
+    if (j->answer_n + n + 1 > j->room) {
+        size_t room = (j->answer_n + n + 1) * 2;
+        char *all = (char *)realloc(j->answer, room);
+        if (!all) { j->is_cut = 1; return; }
+        j->answer = all;
+        j->room = room;
+    }
+    memcpy(j->answer + j->answer_n, more, n);
     j->answer_n += n;
-    all[j->answer_n] = 0;
+    j->answer[j->answer_n] = 0;
 }
 
 /* Runs curl to its end. 0 when there is none. */
@@ -480,7 +486,12 @@ static int run_curl(out_job *j) {
 THREAD ask_curl(void *given) {
     static const char none[] = "there is no curl on this computer, and it is what sends";
     out_job *j = (out_job *)given;
-    if (run_curl(j)) {
+    static const char cut[] = "the answer is too large";
+    if (run_curl(j) && j->is_cut) {
+        j->answer_n = 0;
+        j->is_cut = j->code = 0;
+        keep_answer(j, cut, sizeof cut - 1);
+    } else if (j->answer_n) {
         /* The last line is the number, 000 when nobody answered. */
         size_t end = j->answer_n;
         while (end && j->answer[end - 1] != '\n') end--;
@@ -527,21 +538,26 @@ static size_t quoted(char *to, const char *from, size_t n) {
     return at;
 }
 
-/* `heads` has a line for each header. Nothing to send means that something is fetched. */
-i64 outw_post(const char *url, const char *heads, const char *body) {
+/* `way` is GET, POST, PUT or DELETE, `heads` has a line for each header, and an answer longer than `most` is none. */
+i64 outw_ask(const char *way, const char *url, const char *heads, const char *body, i64 most) {
     out_job *j = NULL;
     int at = 0;
     for (; at < MOST_JOBS; at++)
         if (__atomic_load_n(&jobs[at].state, __ATOMIC_ACQUIRE) == FREE) { j = &jobs[at]; break; }
     if (!j) return -1;
     memset(j, 0, sizeof *j);
+    j->most = most > 0 ? (size_t)most : 0;
     size_t body_n = (size_t)orion_tlen_c(body), lines_n = 1;
     if (body_n && !(j->file = own_file(body, body_n))) return -1;
     for (const char *p = heads; *p; p++) lines_n += *p == '\n';
-    size_t room = 400 + 2 * strlen(url) + 2 * strlen(heads) + 16 * lines_n + (j->file ? 2 * strlen(j->file) : 0);
+    size_t room = 600 + 2 * strlen(url) + 2 * strlen(heads) + 16 * lines_n + (j->file ? 2 * strlen(j->file) : 0);
     char *t = j->told = (char *)malloc(room);
     if (!t) { if (j->file) remove(j->file); drop_job(j); return -1; }
-    t += sprintf(t, "silent\nshow-error\nmax-time = 60\nmax-redirs = 5\nproto = \"=http,https\"\nwrite-out = \"\\n%%{http_code}\"\nurl = \"");
+    /* What is large may take its time, as long as something goes or comes. */
+    int is_large = body_n > 1000000 || j->most > 4 << 20, is_get = !strcmp(way, "GET");
+    t += sprintf(t, "silent\nshow-error\nmax-time = %d\nspeed-limit = 1\nspeed-time = 45\nmax-filesize = %zu\nmax-redirs = 5\nproto = \"=http,https\"\nwrite-out = \"\\n%%{http_code}\"\n", is_large ? 1800 : 60, j->most ? j->most : 1);
+    /* `way` is one of four words, and nothing else gets into what curl reads. */
+    t += sprintf(t, "request = \"%s\"\nurl = \"", is_get ? "GET" : !strcmp(way, "PUT") ? "PUT" : !strcmp(way, "DELETE") ? "DELETE" : "POST");
     t += quoted(t, url, strcspn(url, "\r\n"));
     t += sprintf(t, "\"\n");
     for (const char *p = heads; *p;) {
@@ -557,7 +573,7 @@ i64 outw_post(const char *url, const char *heads, const char *body) {
         t += sprintf(t, "data-binary = \"@");
         t += quoted(t, j->file, strlen(j->file));
         t += sprintf(t, "\"\n");
-    } else sprintf(t, "location\n");
+    } else sprintf(t, is_get ? "location\n" : "data = \"\"\n");
     __atomic_store_n(&j->state, COMING, __ATOMIC_RELEASE);
     if (!begin(ask_curl, j)) {
         if (j->file) remove(j->file);

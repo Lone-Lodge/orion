@@ -32,6 +32,8 @@ NOTHING(stm_room_open, (i64 kind, i64 most)) NOTHING(stm_room_enter, (i64 room))
 EMPTY(stm_room_word, (i64 room, const char *key)) NOTHING(stm_room_set, (i64 room, const char *key, const char *value)) NOTHING(stm_room_ask, (i64 room, i64 who))
 NOTHING(stm_file_keep, (const char *name, const char *bytes)) NOTHING(stm_file_size, (const char *name)) EMPTY(stm_file, (const char *name)) NOTHING(stm_file_drop, (const char *name)) NOTHING(stm_files_on, (void))
 NOTHING(stm_accept, (i64 who)) NOTHING(stm_hang_up, (i64 who)) NOTHING(stm_send, (i64 who, const char *bytes)) EMPTY(stm_letter, (void)) NOTHING(stm_letter_from, (void))
+NOTHING(stm_mods, (void)) NOTHING(stm_mod, (i64 i)) NOTHING(stm_mod_state, (i64 id)) EMPTY(stm_mod_folder, (i64 id)) NOTHING(stm_mod_fetch, (i64 id)) NOTHING(stm_mod_want, (i64 id, i64 yes)) NOTHING(stm_mod_see, (i64 id))
+NOTHING(stm_mod_new, (void)) NOTHING(stm_mod_send, (i64 id, const char *title, const char *about, const char *folder, const char *picture, const char *tags, i64 door, const char *note)) NOTHING(stm_mod_part, (void))
 
 #else
 #include <stdbool.h>
@@ -58,7 +60,7 @@ static const char *as_text(const char *t) {
 
 /* --- The library --- */
 
-static void *library, *user, *friends, *stats, *rooms, *files, *utils, *messages;
+static void *library, *user, *friends, *stats, *rooms, *files, *utils, *messages, *mods;
 static int32_t pipe_no;
 static i64 app_no;
 
@@ -128,7 +130,17 @@ typedef const char *T;
     X(int, SteamAPI_ISteamNetworkingMessages_SendMessageToUser, (S, const void *, const void *, uint32_t, int, int)) \
     X(int, SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel, (S, int, void **, int)) \
     X(bool, SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser, (S, const void *)) X(bool, SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser, (S, const void *)) \
-    X(void, SteamAPI_SteamNetworkingMessage_t_Release, (void *))
+    X(void, SteamAPI_SteamNetworkingMessage_t_Release, (void *)) \
+    X(void, SteamAPI_ISteamFriends_ActivateGameOverlayToWebPage, (S, T, int)) \
+    X(uint32_t, SteamAPI_ISteamUGC_GetSubscribedItems, (S, uint64_t *, uint32_t, bool)) \
+    X(uint32_t, SteamAPI_ISteamUGC_GetItemState, (S, uint64_t)) X(bool, SteamAPI_ISteamUGC_GetItemInstallInfo, (S, uint64_t, uint64_t *, char *, uint32_t, uint32_t *)) \
+    X(bool, SteamAPI_ISteamUGC_DownloadItem, (S, uint64_t, bool)) \
+    X(uint64_t, SteamAPI_ISteamUGC_SubscribeItem, (S, uint64_t)) X(uint64_t, SteamAPI_ISteamUGC_UnsubscribeItem, (S, uint64_t)) \
+    X(uint64_t, SteamAPI_ISteamUGC_CreateItem, (S, uint32_t, int)) X(uint64_t, SteamAPI_ISteamUGC_StartItemUpdate, (S, uint32_t, uint64_t)) \
+    X(bool, SteamAPI_ISteamUGC_SetItemTitle, (S, uint64_t, T)) X(bool, SteamAPI_ISteamUGC_SetItemDescription, (S, uint64_t, T)) \
+    X(bool, SteamAPI_ISteamUGC_SetItemVisibility, (S, uint64_t, int)) X(bool, SteamAPI_ISteamUGC_SetItemTags, (S, uint64_t, const void *, bool)) \
+    X(bool, SteamAPI_ISteamUGC_SetItemContent, (S, uint64_t, T)) X(bool, SteamAPI_ISteamUGC_SetItemPreview, (S, uint64_t, T)) \
+    X(uint64_t, SteamAPI_ISteamUGC_SubmitItemUpdate, (S, uint64_t, T)) X(int, SteamAPI_ISteamUGC_GetItemUpdateProgress, (S, uint64_t, uint64_t *, uint64_t *))
 #define HELD(gives, name, takes) static gives (*p_##name) takes;
 CALLS(HELD)
 #define A(name) p_SteamAPI_##name
@@ -137,6 +149,7 @@ CALLS(HELD)
 #define ROOMS(name) p_SteamAPI_ISteamMatchmaking_##name
 #define FILES(name) p_SteamAPI_ISteamRemoteStorage_##name
 #define MESSAGES(name) p_SteamAPI_ISteamNetworkingMessages_##name
+#define MODS(name) p_SteamAPI_ISteamUGC_##name
 
 /* Each SDK has a version of its own of every object, and says which in the name. */
 static void *object(const char *name) {
@@ -154,7 +167,7 @@ typedef struct { int kind; i64 a, b, c; } News;
 #define MOST_NEWS 1024
 static News row[MOST_NEWS], now;
 static int row_at, row_count;
-enum { IS_IN = 1, NO_WAY_IN, ROOM_CHANGED, ASKED_IN, FOUND, COVERED, KNOCKED, BOARD, ROWS, SCORED, FRIENDS_CHANGED, SHUT };
+enum { IS_IN = 1, NO_WAY_IN, ROOM_CHANGED, ASKED_IN, FOUND, COVERED, KNOCKED, BOARD, ROWS, SCORED, FRIENDS_CHANGED, SHUT, MOD_MADE, MOD_SENT, MOD_CAME, MODS_CHANGED };
 
 static void tell(int kind, i64 a, i64 b, i64 c) {
     if (row_count == MOST_NEWS) return;
@@ -222,7 +235,8 @@ const char *stm_open(i64 app, const char *named) {
     files = object("SteamRemoteStorage");
     utils = object("SteamNetworkingUtils_SteamAPI");
     messages = object("SteamNetworkingMessages_SteamAPI");
-    if (!user || !friends || !stats || !rooms || !files || !utils || !messages) {
+    mods = object("SteamUGC");
+    if (!user || !friends || !stats || !rooms || !files || !utils || !messages || !mods) {
         A(Shutdown)();
         return failed("the Steam library is not of the kind that is known here");
     }
@@ -263,6 +277,13 @@ static void heard(int kind, uint8_t *p, int size) {
         if (size >= at + 24) tell(SCORED, p[0] ? (i64)u64(p + at) : 0, i32(p + at + 16), p[at + 12]);
         break;
     }
+    /* Of the workshop. The news of every game come here, so those of this one are picked out. */
+    case 1321: case 1322: if (size >= 12 && i32(p + 8) == (int32_t)app_no) tell(MODS_CHANGED, 0, 0, 0); break;
+    case 3403: { int at = size >= 24 ? 8 : 4; if (size >= at + 9) tell(MOD_MADE, i32(p), (i64)u64(p + at), p[at + 8] != 0); break; }
+    case 3404: if (size >= 16) tell(MOD_SENT, i32(p), (i64)u64(p + 8), p[4] != 0); break;
+    case 3405: if (size >= 28 && i32(p) == (int32_t)app_no) tell(MOD_CAME, (i64)u64(p + (size >= 32 ? 8 : 4)), 1, 0); break;
+    case 3406: { int at = size >= 24 ? 8 : 4; if (size >= at + 12 && i32(p) == (int32_t)app_no) tell(MOD_CAME, (i64)u64(p + at), i32(p + at + 8), 0); break; }
+    case 3418: if (size >= 4 && i32(p) == (int32_t)app_no) tell(MODS_CHANGED, 0, 0, 0); break;
     case 1251: if (size >= 16) { uint64_t who[32] = {0}; memcpy(who, p, (size_t)(size < 256 ? size : 256)); tell(KNOCKED, (i64)A(SteamNetworkingIdentity_GetSteamID64)(who), 0, 0); } break;
     }
 }
@@ -284,6 +305,8 @@ static void hear_steam(void) {
                 else if (kind == 504 || kind == 513) tell(NO_WAY_IN, 0, 0, 0);
                 else if (kind == 510) tell(FOUND, 0, 0, 0);
                 else if (kind == 1104) tell(BOARD, 0, 0, 0);
+                else if (kind == 3403) tell(MOD_MADE, 0, 0, 0);
+                else if (kind == 3404) tell(MOD_SENT, 0, 0, 0);
             }
         } else heard(it.kind, it.bytes, it.size);
         A(ManualDispatch_FreeLastCallback)(pipe_no);
@@ -426,4 +449,82 @@ const char *stm_letter(void) {
     return out;
 }
 i64 stm_letter_from(void) { return letter_from; }
+
+/* --- The workshop: what players have made and share --- */
+
+#define MOST_MODS 1024
+static uint64_t mod_ids[MOST_MODS];
+/* How many the player subscribes to, and has not rested in Steam. */
+i64 stm_mods(void) { return library ? MODS(GetSubscribedItems)(mods, mod_ids, MOST_MODS, false) : 0; }
+i64 stm_mod(i64 i) { return i >= 0 && i < MOST_MODS ? (i64)mod_ids[i] : 0; }
+i64 stm_mod_state(i64 id) { return library ? MODS(GetItemState)(mods, (uint64_t)id) : 0; }
+/* Where it lies on this computer, or "". */
+const char *stm_mod_folder(i64 id) {
+    char path[4096] = {0};
+    uint64_t size = 0;
+    uint32_t when = 0;
+    if (!library || !MODS(GetItemInstallInfo)(mods, (uint64_t)id, &size, path, sizeof path, &when)) return orion_text_empty();
+    path[sizeof path - 1] = 0;
+    for (char *c = path; *c; c++) if (*c == '\\') *c = '/';
+    return as_text(path);
+}
+i64 stm_mod_fetch(i64 id) { return library && MODS(DownloadItem)(mods, (uint64_t)id, true); }
+i64 stm_mod_want(i64 id, i64 yes) { return library && (yes ? MODS(SubscribeItem) : MODS(UnsubscribeItem))(mods, (uint64_t)id) != 0; }
+/* The page of one, or with 0 the workshop of the game, in Steam's window over it. */
+i64 stm_mod_see(i64 id) {
+    char where[96];
+    if (!library) return 0;
+    if (id) snprintf(where, sizeof where, "steam://url/CommunityFilePage/%lld", id);
+    else snprintf(where, sizeof where, "steam://url/SteamWorkshopPage/%lld", app_no);
+    FRIENDS(ActivateGameOverlayToWebPage)(friends, where, 0);
+    return 1;
+}
+
+static uint64_t sending;
+i64 stm_mod_new(void) { return library && MODS(CreateItem)(mods, (uint32_t)app_no, 0) != 0; }
+
+/* Steam asks for whole paths. */
+static bool whole_path(const char *path, char *out, int size) {
+#ifdef _WIN32
+    wchar_t wide[1024], full[1024];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wide, 1024)) return false;
+    DWORD n = GetFullPathNameW(wide, 1024, full, 0);
+    return n && n < 1024 && WideCharToMultiByte(CP_UTF8, 0, full, -1, out, size, 0, 0) > 0;
+#else
+    char *full = realpath(path, 0);
+    bool fits = full && snprintf(out, (size_t)size, "%s", full) < size;
+    free(full);
+    return fits;
+#endif
+}
+
+/* 1 when it is on its way. What is "", and a door below 0, is left as it is there. `tags` has a new line between them. */
+i64 stm_mod_send(i64 id, const char *title, const char *about, const char *folder, const char *picture, const char *tags, i64 door, const char *note) {
+    char path[4096], words[1024];
+    const char *each[32];
+    struct { const char **words; int32_t count; } list = {each, 0};
+    if (!library || !whole_path(folder, path, sizeof path)) return 0;
+    uint64_t it = MODS(StartItemUpdate)(mods, (uint32_t)app_no, (uint64_t)id);
+    if (it == UINT64_MAX) return 0;
+    if (!MODS(SetItemTitle)(mods, it, title) || !MODS(SetItemContent)(mods, it, path)) return 0;
+    if ((*about && !MODS(SetItemDescription)(mods, it, about)) || (door >= 0 && !MODS(SetItemVisibility)(mods, it, (int)door))) return 0;
+    if (*picture && (!whole_path(picture, path, sizeof path) || !MODS(SetItemPreview)(mods, it, path))) return 0;
+    if (*tags && snprintf(words, sizeof words, "%s", tags) < (int)sizeof words) {
+        for (char *at = words; at && *at && list.count < 32;) {
+            each[list.count++] = at;
+            at = strchr(at, '\n');
+            if (at) *at++ = 0;
+        }
+        if (!MODS(SetItemTags)(mods, it, &list, false)) return 0;
+    }
+    sending = it;
+    return MODS(SubmitItemUpdate)(mods, it, note) != 0;
+}
+/* How far it has come, in thousandths of the step that Steam is at, and 10,000 for each step before. */
+i64 stm_mod_part(void) {
+    uint64_t done = 0, all = 0;
+    if (!library || !sending) return 0;
+    int step = MODS(GetItemUpdateProgress)(mods, sending, &done, &all);
+    return (i64)step * 10000 + (all ? (i64)(done * 1000 / all) : 0);
+}
 #endif
