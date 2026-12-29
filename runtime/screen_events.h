@@ -1,5 +1,10 @@
 /* screen_events.h - the events a window has seen and nobody has asked for yet, and
  * the loop. Included once, by the file that opens the window on this system. */
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 i64 wnd_title(const char *title);
 i64 wnd_pump(void);
 i64 wnd_close(void);
