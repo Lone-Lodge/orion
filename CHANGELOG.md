@@ -60,6 +60,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
 - **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
   head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
+- **Crouching and sliding under something low is calm** - where a slide ended, the figure was crouched twice and its head jumped 80 cm in one
+  picture, and its head went into the front of a low roof. It now slides in, stays crouched while there is no room, ducks where the roof slopes
+  down, and is stopped where not even a crouched body fits. A way through a `terrace` is round for who walks as it is for the eye.
 - **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
   the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
 - **A figure's moves are mended in the picture** - press a figure in the editor of a game with `adventure` and take Pose. Time stands still, also at what was seen before the
@@ -438,6 +441,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   itself, unless something bends in another way in its shadow than where it is seen.
 - **Trees in `tree` cost less than half of what they did** and look the same: nobody can follow one leaf among thousands, so
   they are put together sooner, and far away a tree keeps its whole trunk.
+- **Stone that is taken hold of** - in the editor a press on a terrace, a ramp or an arch picks it, with its size and door as values, and pulling at it
+  makes only that one anew. Kits say with `takes_room` where the things they draw are.
 - **`turf` orb** - grass by the million blades. Only the ground lies in memory: the graphics card makes each blade where it
   is drawn, and far away fewer and wider ones. `examples/meadow` is a square kilometre with more than sixty million.
 - **`near_and_far` in `render`** - a list for what is close by and a simpler one for what is far. The light between things
