@@ -38,7 +38,9 @@ Gatehouse and Bridge are drawn, Gate opens a wall where it is pressed, and Ruin 
 `games/bramblewick` is a whole game's use of them.
 `castle_frame` is a line as beams, and `castle_foot` where it stands: what is shown before the press.
 What is drawn with `bare` from [`rules`](../../orbs/rules) has only its walls and roof, and `fit` puts windows, doors, dormers, lamps and banners on
-it: `castle_fittings` says what each kind takes, `castle_parts`, `castle_looks` and `castle_samples` what can be painted. A road that
+it: `castle_fittings` says what each kind takes, `castle_parts`, `castle_looks` and `castle_samples` what can be painted. A look may be a colour, `(1, 0.7, 0.3)`, and with
+`styled(line, "roof surface", "rough 0.2, metal 1")` the roof is of gold: such a piece says so in `wears`, and `castle_surface` reads it for what draws. The
+same goes for "stone surface" and "paint surface". A road that
 goes through a wall opens it. `castle_opened_up` turns the windows that a line has by itself into such things.
 `castle_solid` is what a hand and an ivy meet of a part: round where the tower is round, and as far out as its stones.
 

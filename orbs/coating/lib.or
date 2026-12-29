@@ -2,6 +2,7 @@
 #
 #   coating_tool
 #   coating_asks  show_coatings, for what draws the game
+#   PartCoated  coat_parts, for a game whose lines have parts, as walls and a roof
 #
 # `engine` has it by itself. See README.md.
 
@@ -139,7 +140,7 @@ define coating_pixel(s: CoatingBall, seen: CoatingSeen) -> Vec4:
 
 # --- The tool ---
 
-type CoatingWish: take_ready(number), take_colour(number), pull_hue, pull_strength, pull_light, pull_value(text), take_off, look_round
+type CoatingWish: take_ready(number), take_for_part(text, number), take_colour(number), pull_hue, pull_strength, pull_light, pull_value(text), take_off, look_round
 
 # What the sliders of the colour were set to, and for which colour, since grey has no hue to read back.
 type CoatingHue: hue: f32, strength: f32, light: f32, gave: text
@@ -151,7 +152,7 @@ public define coating_tool given game, parts (_live: Bridge<game, parts>) -> Too
     slot_set("coating:ring", true)
     made: Tool<game, parts> = tool("Material", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<CoatingWish>: coating_shown(w.desk.inside.chosen, coating_values(w), w.desk.inside.said_wrong, room.x), (w: Worked<game, parts>, did: Did<CoatingWish>) -> Worked<game, parts>: coating_did(w, did))
     beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: if w.desk.aside is "Material" then as_text(coating_beside(coating_values(w), w.desk.aside_at, s)) else []
-    full = Tool{..made, would: (w: Worked<game, parts>, held: text) -> maybe WouldBe: coating_would(w.desk.inside.chosen, thing_let_go(w.desk), held), over: some(beside),
+    full = Tool{..made, would: (w: Worked<game, parts>, held: text) -> maybe WouldBe: coating_would(values_at(w, thing_let_go(w.desk)), thing_let_go(w.desk), held), over: some(beside),
         did: (w: Worked<game, parts>, _room: Vec2, dids: list of Did<text>) -> Worked<game, parts>: coating_heard(w, dids), hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: coated_by(w, s))}
     with_deeds(full, (w: Worked<game, parts>) -> list of Deed<game, parts>: coating_deeds(w))
 
@@ -163,6 +164,7 @@ define coating_heard given game, parts (before: Worked<game, parts>, dids: list 
     edit all: list of CoatingWish = [pull_hue, pull_strength, pull_light, take_off, look_round] + (loop f in ["glass.rough", "glass.splits"]: collect pull_value(f)) + (loop p in coating_pulls: collect pull_value(p.field))
     loop i, _r in readymades(): all = append(all, take_ready(i))
     loop i, _c in coating_colours: all = append(all, take_colour(i))
+    loop p in parts_in(coating_values(before)): loop i in -1 until length(readymades()): all = append(all, take_for_part(p.part, i))
     loop d in dids: loop one in all where "{one}" is d.what:
         carried = if length(d.carried) > 0 then [one] else []
         w = coating_did(w, Did{what: one, name: d.name, value: d.value, on: d.on, pick: d.pick, written: d.written, carried: carried, place: d.place})
@@ -219,11 +221,95 @@ define wears given game, parts (_w: Worked<game, parts>, name: text, kind: text,
 
 # Seen in the game while one only points at it, and written by a press.
 define coating_deeds given game, parts (w: Worked<game, parts>) -> list of Deed<game, parts>:
-    loop d in bare_deeds(w): collect if has(["Material", "Own", "Colour", "Finish"], d.kind) then with_ball(w, d) else d
+    loop d in bare_deeds(w): collect if has(["Material", "Own", "Colour", "Finish"], d.kind) or is_of_part(d.kind) then with_ball(w, d) else d
+
+# --- What is built of parts ---
+
+# A part of a line that can have a surface of its own: what `style` of the line calls it, and the name of its ring.
+public type PartCoated: part: text, ring: text
+
+# Says which parts there are for each kind of line, "hall" or "rampart". Then the ring round such a thing has one ring for each part, with the
+# ready-made surfaces, and writes `style` in the line: the colour as the look of the part, and `rough 0.2, metal 1` as its "stone surface".
+public define coat_parts(parts: function(text) -> list of PartCoated):
+    # no example: takes a function to keep - proven by test_a_roof_becomes_gold
+    slot_set("coating:parts", parts)
+
+define parts_in(values: list of BridgeValue) -> list of PartCoated:
+    kind = replace(said_as(values, "line.kind"), "\"", "")
+    if kind is "" or not slot_has("coating:parts"): return []
+    parts: function(text) -> list of PartCoated = slot_get("coating:parts")
+    parts(kind)
+
+part_rings = ["Walls", "Roof", "Banners"]
+
+define is_of_part(ring: text) -> truth: has(part_rings, ring)
+
+define style_in(values: list of BridgeValue) -> table of text:
+    choose said_as(values, "line.style") as result table of text:
+        ok(style) then style
+        error(_why) then {}
+
+# The part with this surface. Without one it is again as it was built.
+define part_values(values: list of BridgeValue, part: text, r: maybe Readymade) -> list of BridgeValue:
+    style = style_in(values)
+    edit out: table of text = {}
+    is_own = starts_with(get_or(style, part, ""), "(")
+    loop k, v in style:
+        if k is "{part} surface" or k is part and (is_own and r is none): continue
+        out[k] = v
+    choose r:
+        some(one) then:
+            out["{part} surface"] = surface_words(one)
+            choose one.paint:
+                some(c) then out[part] = write_vec(c)
+                none then: if is_own: out = without(out, part)
+        none then _ = 0
+    lines = loop k, v in out: collect "\"{k}\": \"{v}\""
+    [BridgeValue{field: "line.style", value: if length(lines) is 0 then "none" else "\{{join(lines, ", ")}\}"}]
+
+define without(style: table of text, name: text) -> table of text:
+    edit out: table of text = {}
+    loop k, v in style where k is not name: out[k] = v
+    out
+
+define surface_words(r: Readymade) -> text:
+    edit out = ["rough {r.rough}"]
+    if r.metal > 0: out = append(out, "metal {r.metal}")
+    if r.glow > 0: out = append(out, "glow {r.glow}")
+    join(out, ", ")
+
+# `_w` is there to say which game it is for.
+define part_deeds given game, parts (_w: Worked<game, parts>, all: list of PartCoated) -> list of Deed<game, parts>:
+    balls = balls_now()
+    edit out: list of Deed<game, parts> = []
+    loop p in all:
+        name = p.part
+        # What one sees through, and wax, is not for a wall.
+        loop i, r in readymades() where r.kind is solid_kind:
+            would = (w: Worked<game, parts>, path: text) -> maybe WouldBe: some(would_change(path, part_values(values_at(w, path), name, some(r))))
+            sign = if i < length(balls) then picture_sign("coating {r.name}", balls[i]) else sign_of(r)
+            out = append(out, with_sign(deed("{p.ring}: {r.name}", p.ring, would, sign: sign), sign))
+        out = append(out, deed("{p.ring}: as it was", p.ring, (w: Worked<game, parts>, path: text) -> maybe WouldBe: some(would_change(path, part_values(values_at(w, path), name, none))), sign: "revert"))
+    out
+
+# How it looks on a ball: what `would` writes in the style, of the part whose ring it is.
+define part_as_ball(values: list of BridgeValue, name: text) -> maybe CoatingSeen:
+    loop r in readymades() where ends_with(name, ": {r.name}"): return some(CoatingSeen{paint: or_grey(r.paint), rough: r.rough, metal: r.metal, glow: r.glow, clear: 0})
+    if length(values) is 0 then none else some(CoatingSeen{paint: or_grey(none), rough: 0.85, metal: 0, glow: 0, clear: 0})
+
+define or_grey(paint: maybe Vec3) -> Vec3:
+    choose paint:
+        some(c) then c
+        none then vec3(0.42, 0.42, 0.42)
+
+# --- The window ---
 
 # With a window beside the ring, where the surface of the thing is seen on a ball as this would make it. `_w` is there to say which game it is for.
 define with_ball given game, parts (_w: Worked<game, parts>, d: Deed<game, parts>) -> Deed<game, parts>:
     would: function(Worked<game, parts>, DeedAt) -> maybe WouldBe = d.would
+    if is_of_part(d.kind):
+        name = d.name
+        return with_preview(d, (w: Worked<game, parts>, on: DeedAt) -> Showing: ball_or_none(part_as_ball(values_at(w, on.path), name)))
     with_preview(d, (w: Worked<game, parts>, on: DeedAt) -> Showing: ball_or_none(seen_as_ball(values_seen(values_at(w, on.path), on.path, would(w, on)))))
 
 define ball_or_none(as: maybe CoatingSeen) -> Showing:
@@ -232,6 +318,8 @@ define ball_or_none(as: maybe CoatingSeen) -> Showing:
         none then showing((_r: PreviewRoom) -> maybe Given: none)
 
 define bare_deeds given game, parts (w: Worked<game, parts>) -> list of Deed<game, parts>:
+    built = parts_in(coating_values(w))
+    if length(built) > 0: return part_deeds(w, built)
     # The signs in the ring are the balls themselves, as soon as they are drawn.
     balls = balls_now()
     edit out: list of Deed<game, parts> = loop i, r in readymades(): collect wears(w, put_name(r.name), "Material", values_in(r), if i < length(balls) then picture_sign("coating {r.name}", balls[i]) else sign_of(r))
@@ -315,10 +403,15 @@ define values_at given game, parts (w: Worked<game, parts>, path: text) -> list 
 
 define coating_values given game, parts (w: Worked<game, parts>) -> list of BridgeValue: values_at(w, w.desk.inside.chosen)
 
-define coating_would(_chosen: text, under: text, held: text) -> maybe WouldBe:
+# What a ball that is let go on a thing says of it: for what is built it is the first of its parts, the walls.
+define ready_values(there: list of BridgeValue, r: Readymade) -> list of BridgeValue:
+    built = parts_in(there)
+    if length(built) is 0 then values_in(r) else if r.kind is solid_kind then part_values(there, built[0].part, some(r)) else []
+
+define coating_would(there: list of BridgeValue, under: text, held: text) -> maybe WouldBe:
     if under is "": return none
     loop i, r in readymades():
-        if held is "{take_ready(i)}": return some(would_change(under, values_in(r)))
+        if held is "{take_ready(i)}": return some(would_change(under, ready_values(there, r)))
     none
 
 define said_as(values: list of BridgeValue, field: text) -> text:
@@ -343,6 +436,8 @@ coating_colours = [Vec3{x: 0.9, y: 0.9, z: 0.88}, Vec3{x: 0.2, y: 0.2, z: 0.2}, 
 define coating_shown(chosen: text, values: list of BridgeValue, wrong: text, wide: f32) -> list of Part<CoatingWish>:
     slot_set("coating:asks", true)
     balls = balls_now()
+    built = parts_in(values)
+    if length(built) > 0: return parts_shown(built, wrong, wide)
     # With their names while there is room for them, and small above the sliders.
     is_small = chosen is not ""
     across = max(3, to_whole(floor(wide / (if is_small then 42 else 58))))
@@ -356,6 +451,21 @@ define coating_shown(chosen: text, values: list of BridgeValue, wrong: text, wid
     if wrong is not "" and is_small: out = append(out, small(toned(words(wrong), bad_tint)))
     out = append(out, grid(across, tiles, gap: 0))
     if is_small then large_ball(values, wide) + out + coating_sliders(values, wide) else out
+
+# What is built has the ready-made once for each of its parts.
+define parts_shown(built: list of PartCoated, wrong: text, wide: f32) -> list of Part<CoatingWish>:
+    balls = balls_now()
+    across = max(3, to_whole(floor(wide / 42)))
+    side = floor(wide / across) - 6
+    edit out: list of Part<CoatingWish> = if wrong is "" then [] else [small(toned(words(wrong), bad_tint))]
+    loop p in built:
+        name = p.part
+        out = append(out, small(words(p.ring)))
+        tiles = loop i, r in readymades() where r.kind is solid_kind:
+            seen: Part<CoatingWish> = if i < length(balls) then image(balls[i], side, side) else gap(side)
+            collect tip(Part{..quiet(card([seen], take_for_part(name, i))), pad: 3, gap: 2}, r.name)
+        out = append(append(out, grid(across, tiles, gap: 0)), button("As it was", take_for_part(name, -1)))
+    out
 
 # How the surface with these values looks on a ball. A material of the game has a surface of its own, and is not seen so.
 define seen_as_ball(values: list of BridgeValue) -> maybe CoatingSeen:
@@ -397,7 +507,10 @@ define coating_did given game, parts (w: Worked<game, parts>, did: Did<CoatingWi
     chosen = w.desk.inside.chosen
     h = hue_now(paint_in(coating_values(w)))
     choose did.what:
-        take_ready(i) then with_coating(w, if length(did.carried) > 0 then thing_let_go(w.desk) else chosen, values_in(readymades()[i]), "")
+        take_ready(i) then:
+            path = if length(did.carried) > 0 then thing_let_go(w.desk) else chosen
+            with_coating(w, path, ready_values(values_at(w, path), readymades()[i]), "")
+        take_for_part(part, i) then with_part_coated(w, part, if i < 0 then none else some(readymades()[i]))
         take_colour(i) then with_coating(w, chosen, [BridgeValue{field: "paint", value: write_vec(coating_colours[i])}], "")
         pull_hue then with_hue(w, CoatingHue{..h, hue: did.value})
         pull_strength then with_hue(w, CoatingHue{..h, strength: did.value})
@@ -412,6 +525,21 @@ define with_hue given game, parts (w: Worked<game, parts>, h: CoatingHue) -> Wor
     c = colour_of_hue(h)
     slot_set("coating:hue", CoatingHue{..h, gave: write_vec(c)})
     with_coating(w, w.desk.inside.chosen, [BridgeValue{field: "paint", value: write_vec(c)}], "{w.desk.inside.chosen} paint")
+
+# Each that is chosen keeps the rest of its own style.
+define with_part_coated given game, parts (before: Worked<game, parts>, part: text, r: maybe Readymade) -> Worked<game, parts>:
+    edit w = before
+    edit live = w.live
+    edit steps: list of BridgeStep = []
+    loop path in all_chosen(w.desk.inside):
+        there = values_at(before, path)
+        if any(parts_in(there), (p: PartCoated) -> truth: p.part is part): steps = append(steps, step_values(path, part_values(there, part, r)))
+    if length(steps) > 0:
+        choose change_all(edit live, steps, ""):
+            ok(_) then w.desk.inside.said_wrong = ""
+            error(why) then w.desk.inside.said_wrong = why
+    w.live = live
+    w
 
 define with_coating given game, parts (w: Worked<game, parts>, path: text, values: list of BridgeValue, about: text) -> Worked<game, parts>:
     edit out = w
@@ -496,7 +624,7 @@ define test_a_thing_becomes_gold_and_is_changed():
     glass = coating_test_at(all, (r: Readymade) -> truth: r.name is "glass")
     w = coating_did(w, coating_test_did(take_ready(glass), 0))
     require has_any(coating_values(w), "glass") and not has_any(coating_values(w), "coat")
-    require coating_would("", "cup", "{take_ready(gold)}") is some(would_change("cup", values_in(all[gold]))) and coating_would("cup", "", "{take_ready(gold)}") is none
+    require coating_would([], "cup", "{take_ready(gold)}") is some(would_change("cup", values_in(all[gold]))) and coating_would([], "", "{take_ready(gold)}") is none
 
 define test_all_that_is_chosen_becomes_gold():
     edit live: Bridge<CoatingTestGame, CoatingTestHas> = open_bridge("", 0)
@@ -568,3 +696,21 @@ define test_the_large_ball_is_what_one_points_at():
     require seen_as_ball(values_seen(gold, "table", glass)) is seen_as_ball(gold)
     # With a surface of the game's own there is no ball.
     require length(large_ball([BridgeValue{field: "wears", value: "\"oak\""}], 300)) is 0
+
+define test_a_roof_becomes_gold():
+    tower = [BridgeValue{field: "line.kind", value: "\"spire\""}, BridgeValue{field: "line.style", value: "\{\"stone\": \"dark\", \"roof\": \"red\"\}"}]
+    require length(parts_in(tower)) is 0
+    coat_parts((kind: text) -> list of PartCoated: if kind is "spire" then [PartCoated{part: "roof", ring: "Roof"}] else [])
+    require length(parts_in(tower)) is 1
+    gold = (loop r in readymades() where r.name is "gold": collect r)[0]
+    plastic = (loop r in readymades() where r.name is "plastic": collect r)[0]
+    worn = style_in(part_values(tower, "roof", some(gold)))
+    require worn["stone"] is "dark" and starts_with(worn["roof"], "(") and contains(worn["roof surface"], "metal 1")
+    # One without a colour of its own leaves that of the roof, and none at all is a roof as it was built.
+    require style_in(part_values(tower, "roof", some(plastic)))["roof"] is "red"
+    require length(coating_shown("tower", tower, "", 300)) is 3
+    choose coating_would(tower, "tower", "{take_ready(0)}"):
+        some(would_change(_path, values)) then require has(style_in(values), "roof surface")
+        _ then require false
+    is_gold = [tower[0]] + part_values(tower, "roof", some(gold))
+    require style_in(part_values(is_gold, "roof", none)) is {"stone": "dark"}

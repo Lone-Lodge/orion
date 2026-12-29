@@ -16,6 +16,8 @@ out with the hand, and *All of it* for the sliders beside the thing). The thing 
 - **Material brush** takes the surface of the thing in the hand: press on others, or pull over them, and they have it too. Esc puts it down.
 - **A window beside the ring** shows the surface that is pointed at on a large ball, and the same ball lies over the sliders for what the thing
   has now. It is not there for a material of the game's own. The signs in the ring are the ready-made balls themselves.
+- **What is built of parts**, as a tower of a castle, has a ring for each of them, *Walls*, *Roof* and *Banners*, and the panel the same. The game says
+  which there are with `coat_parts`. It is written in `line.style`: `"roof": "(1, 0.7, 0.3)"` and `"roof surface": "rough 0.2, metal 1"`.
 - **Keep material** writes the surface as a template in the scene, `my_material`: a ball that wears it. It is under *Own* in the ring of every
   thing from then on, among *Things* in the ring that Space opens, and in the library. Any template that says how a surface is stands there.
 
@@ -24,4 +26,5 @@ It writes the same lines as a hand or an AI would: `paint`, `coat.rough`, `glass
 | | |
 |---|---|
 | the tool | `coating_tool` |
+| what is built of parts | `PartCoated` `coat_parts` |
 | pictures of the ready-made, for what draws the game | `coating_asks` `show_coatings` |
