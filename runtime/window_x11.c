@@ -351,6 +351,8 @@ i64 wnd_fill(i64 on) {
     return 0;
 }
 
+i64 wnd_mouse_is_kept(void) { return kept_now; }
+
 static void look_with_mouse(void) {
     int keep = keeps && in_front;
     if (keep != kept_now) {
@@ -368,6 +370,7 @@ static void look_with_mouse(void) {
             pXWarpPointer(display, 0, window, 0, 0, 0, 0, width / 2, height / 2);
         }
     }
+    if (kept_now && !keep) event_add(EV_MOUSE_MOVE, 0, width / 2, height / 2);
     kept_now = keep;
 }
 

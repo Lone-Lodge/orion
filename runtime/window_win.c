@@ -49,6 +49,31 @@ static int key_of(LPARAM l) {
 static int kept_now;
 static void pads_begin(void);
 
+/* The mouse as its own counts, before Windows makes them quicker or slower, and without the edges
+ * of a screen. A mouse over a remote desktop or in a virtual machine says where it is instead. */
+static void look_by(LPARAM l) {
+    static double left_x, left_y;
+    static LONG was_x, was_y;
+    static int was_told;
+    RAWINPUT in;
+    UINT room = sizeof in;
+    if (!kept_now) was_told = 0;
+    if (!kept_now || GetRawInputData((HRAWINPUT)l, RID_INPUT, &in, &room, sizeof in.header) == (UINT)-1 || in.header.dwType != RIM_TYPEMOUSE) return;
+    double x = in.data.mouse.lLastX, y = in.data.mouse.lLastY;
+    if (in.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) {
+        int all = in.data.mouse.usFlags & MOUSE_VIRTUAL_DESKTOP;
+        LONG now_x = in.data.mouse.lLastX, now_y = in.data.mouse.lLastY;
+        x = was_told ? (now_x - was_x) / 65535.0 * GetSystemMetrics(all ? SM_CXVIRTUALSCREEN : SM_CXSCREEN) : 0;
+        y = was_told ? (now_y - was_y) / 65535.0 * GetSystemMetrics(all ? SM_CYVIRTUALSCREEN : SM_CYSCREEN) : 0;
+        was_x = now_x, was_y = now_y, was_told = 1;
+    } else x *= scale, y *= scale;
+    /* What is less than a whole one waits for the next. */
+    left_x += x, left_y += y;
+    int whole_x = (int)left_x, whole_y = (int)left_y;
+    left_x -= whole_x, left_y -= whole_y;
+    if (whole_x || whole_y) event_add(EV_LOOK, 0, whole_x, whole_y);
+}
+
 /* A game may load for seconds before its first picture. Until then its name stands in the
  * window, so that nobody takes it for one that never began. */
 static int begun;
@@ -211,6 +236,7 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     static int buttons;
     static unsigned high;
     switch (message) {
+    case WM_INPUT: look_by(l); break;
     case WM_NCCALCSIZE:
         if (wp && own_top(w)) return frame_size(w, wp, l);
         break;
@@ -257,6 +283,10 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     case WM_KEYUP: case WM_SYSKEYUP:
         event_add(EV_KEY_UP, key_of(l), 0, 0);
         return 0;
+    /* Alt alone would open a menu there is none of, and take the next key with it. */
+    case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0) == SC_KEYMENU && l != ' ') return 0;
+        break;
     case WM_CHAR:
         if (wp >= 0xD800 && wp < 0xDC00) high = (unsigned)wp;
         else if (wp >= 0xDC00 && wp < 0xE000) event_text(0x10000 + ((high - 0xD800) << 10) + ((unsigned)wp - 0xDC00));
@@ -341,7 +371,8 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     RECT inside = {0, 0, (LONG)((double)wide * scale), (LONG)((double)high * scale)}, outside = inside;
     AdjustWindowRect(&outside, WS_OVERLAPPEDWINDOW, FALSE);
     if (top_high > 0) outside.top = 0;
-    SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    /* Without SWP_NOACTIVATE even a hidden window takes the keys from the program that somebody is in. */
+    SetWindowPos(window, NULL, 0, 0, outside.right - outside.left, outside.bottom - outside.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     window_place old;
     if (follow_takes_over(&old)) SetWindowPos(window, NULL, old.x, old.y, old.wide, old.high, SWP_NOZORDER | SWP_NOACTIVATE);
     else ShowWindow(window, SW_SHOW);
@@ -653,7 +684,7 @@ static void pads_begin(void) {
     atexit(pads_end);
 }
 
-/* A mouse that is kept is hidden and put back in the middle, and says only how it was moved. */
+/* A mouse that is kept is hidden and held in the middle, and says only how it was moved. */
 static int keeps;
 
 i64 wnd_keep_mouse(i64 on) {
@@ -661,16 +692,30 @@ i64 wnd_keep_mouse(i64 on) {
     return 0;
 }
 
+i64 wnd_mouse_is_kept(void) { return kept_now; }
+
 static void look_with_mouse(int front) {
-    int keep = keeps && front && window;
-    if (keep != kept_now) ShowCursor(!keep);
-    if (keep) {
-        POINT middle = {width / 2, height / 2}, at;
-        ClientToScreen(window, &middle);
-        if (GetCursorPos(&at) && kept_now && (at.x != middle.x || at.y != middle.y)) event_add(EV_LOOK, 0, at.x - middle.x, at.y - middle.y);
-        SetCursorPos(middle.x, middle.y);
+    static int listens;
+    int keep = keeps && front && window && !IsIconic(window);
+    if (keep && !listens) {
+        /* The clicks still come as they always do. */
+        RAWINPUTDEVICE mouse = {.usUsagePage = 1, .usUsage = 2, .hwndTarget = window};
+        listens = RegisterRawInputDevices(&mouse, 1, sizeof mouse);
     }
+    if (keep) {
+        /* Windows forgets it when another window comes in front, and the window may have moved. */
+        POINT middle = {width / 2, height / 2};
+        RECT in, now;
+        ClientToScreen(window, &middle);
+        SetRect(&in, middle.x, middle.y, middle.x + 1, middle.y + 1);
+        if (!GetClipCursor(&now) || !EqualRect(&in, &now)) ClipCursor(&in);
+    }
+    if (keep == kept_now) return;
+    ShowCursor(!keep);
     kept_now = keep;
+    if (keep) return;
+    ClipCursor(NULL);
+    event_add(EV_MOUSE_MOVE, 0, width / 2, height / 2);
 }
 
 static RECT inside_of(HWND w) {

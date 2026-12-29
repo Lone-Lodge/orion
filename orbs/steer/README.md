@@ -52,10 +52,14 @@ Put `thumb_parts(g.steering, s)` in a `screen` of [`ui`](../ui) for the thumb st
 buttons. They are only there when somebody uses their fingers. Hand `steered` the screen that
 `rest_of` gives, and what is pressed in a menu does not steer.
 
-The mouse turns the view while a button of it is down. For a game that keeps the mouse, call
-`window_keep_mouse(true)` and set `needs_press` to false. `mouse_turns`, `stick_turns` and
+The mouse turns the view while a button of it is down, and all the while when it is locked: call
+`window_keep_mouse(true)` for each picture. A game made with [`engine`](../engine) says `mouse = locked` instead. `mouse_turns`, `stick_turns` and
 `up_is_down` are for the settings, and `ways` for the keys that go: "ahead", "back", "left",
 "right" and "fast". `thumbs` is false where nobody goes anywhere, and then there is no thumb stick. [`settings`](../settings) sets them all from a file.
+
+What one does for a while has actions of its own: `new_steering(all_actions(actions, [mode("driving", locked, [action("brake", ["space"])])]))`,
+and `go_to_mode(edit steering, "driving", s)` when it begins. Then only those of that mode are heard, beside those that have none, and
+a key of the mode is not that of another action too. What is down when it changes has to be pressed again.
 
 The player picks a key in a settings menu: wait for `key_just_used(s)` of [`grip`](../grip), give
 the menu a screen with no `events` meanwhile, and call `_ = give_key(edit g.steering, "jump", key)`. An
@@ -65,6 +69,7 @@ to show, and `keys_chosen` what to keep, for `steering.keys` in `settings`.
 | | |
 |---|---|
 | what one can do | `action` `new_steering` |
+| what one does for a while, as driving | `Mode` `mode` `Mouse` `all_actions` `go_to_mode` `press_anew` |
 | for each picture | `steered` `wants` |
 | keys of one's own | `key_for` `give_key` `keys_chosen` |
 | for fingers | `thumb_parts` `thumb_spot` |

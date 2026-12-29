@@ -74,6 +74,11 @@ enum { BY_PAD, BY_FINGER, BY_KEYS };
 static int used_by;
 
 static screen_event *event_add(int kind, int key, int x, int y) {
+    /* `orbit run` says why the program ended. */
+    if (kind == EV_CLOSE) {
+        FILE *f = follow_file("closed", 1, "w");
+        if (f) fclose(f);
+    }
     if (kind == EV_FINGER_DOWN) used_by = BY_FINGER;
     if (kind == EV_KEY_DOWN) used_by = key < KEY_SOUTH ? BY_KEYS : BY_PAD;
     /* Many small moves are one move. */

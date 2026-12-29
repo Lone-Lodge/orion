@@ -26,7 +26,9 @@ loop e in s.events:
 - `stick`, where `key` is `left` or `right`, and x to the right and y up from -1 to 1: how far
   that stick of a pad is pushed. It comes when that changes.
 - `look`, how the mouse was moved since, after `window_keep_mouse(true)`: it hides the mouse and
-  keeps it there, for games where it turns the view.
+  keeps it there, for games where it turns the view. Say it for every picture; `window_mouse_is_kept()` is whether it is so now. It is
+  free while another window is in front, and while something over the program needs it (`window_frees_mouse`). On Windows and in most
+  pages it is the mouse's own counts, before the system makes them quicker or slower.
 - `turn`, how a pad or a telephone was turned in the hand since, in radians to the right and up, after
   `window_tells_turning(true)`: for aiming. From a DualSense or DualShock, and a telephone's own sensor.
 
