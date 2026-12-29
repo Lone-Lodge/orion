@@ -46,8 +46,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
   going over in the next. `use tiles` in a game without `main` brings ground, a runner and crates for any look.
+- **Hands that hold what they climb** - the palm is to the stone and the fingers close over the edge, the feet stand on theirs, and a hand takes only
+  what its arm reaches. A hand on a wall lies flat on it, and a forearm turns in all its length. `Limb` in `motion` says how far the fingers are bent.
+- **A body that stays out of the walls** - who ran into one was up to 20 cm into it for a moment, and an arm 13 cm as it went along. Now body, arms
+  and legs are moved clear of the walls near them.
+- **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
+- **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
+  head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
 - **Climbing with hands and feet on something** - they take hold of the edges that stand out from a rock, the arms hang straight, and the body leans to
   the hand that reaches. Only what the game says is climbed: `climbable = true` in the scene, `climbed_layer` in `physics`. Before, any wall was.
+- **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is
+  called what it is in the code, and its shaders show the lines of Orion. A game built as usual has none of it.
 - **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
 - **A steered figure falls only when the game says so** - `Figure.firm`, and `Hero.falls` for a game where a hard hit or a fall from high up throws it over.
   A step round a corner of a wall it climbed, or a landing on the ridge of a roof, could count as a hit, and it lay down for no reason.
@@ -955,6 +964,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - **`try` in a function with an `edit` parameter** - it may again send on the error of a `result` that holds something else than the function's own.
+- **`remove_tree` can no longer take a whole disk** - on Windows an empty path went through the root of the drive and deleted what lay there. A path
+  that names no folder of its own (`""`, `/`, `C:\`, `..`) now deletes nothing, everywhere, and a folder that is a link goes without what it leads to.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
