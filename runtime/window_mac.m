@@ -105,15 +105,23 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
 }
 
 /* A mouse that is kept is hidden and stays where it is, and says only how it was moved. */
-static int kept_now;
+static int keeps, kept_now;
 
 i64 wnd_keep_mouse(i64 on) {
-    if (kept_now == (on != 0)) return 0;
-    kept_now = on != 0;
-    CGAssociateMouseAndMouseCursorPosition(!kept_now);
-    if (kept_now) [NSCursor hide];
-    else [NSCursor unhide];
+    keeps = on != 0;
     return 0;
+}
+
+i64 wnd_mouse_is_kept(void) { return kept_now; }
+
+/* While another window is in front the mouse is free. */
+static void look_with_mouse(int front) {
+    int keep = keeps && front;
+    if (keep == kept_now) return;
+    kept_now = keep;
+    CGAssociateMouseAndMouseCursorPosition(!keep);
+    if (keep) [NSCursor hide];
+    else [NSCursor unhide];
 }
 
 i64 wnd_fill(i64 on) {
@@ -344,6 +352,7 @@ i64 wnd_pump(void) {
     @autoreleasepool {
         pads_read();
         pads_tell(window.isKeyWindow);
+        look_with_mouse(window.isKeyWindow);
         pads_send();
     }
     return still_open;

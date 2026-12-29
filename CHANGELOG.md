@@ -25,6 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Mountains without stripes** - split rock in `vista` shows its small sides close by and only great ones far away, and each leans by a chance of its own.
 - **The sound first among the settings** - the menu of `engine` begins with how loud all is and each group of `sound: groups` in `game.config`.
   Rain, wind and thunder are played in the group `weather` (`thunder`).
+- **Bramblewick is the castle one builds on** - `games/bramblewick` is the page with that name, and `tests/speed/shaping` is gone into it. The older
+  game there is gone. It is where new parts of the engine are tried. `page.py` beside it makes the page for claude.ai.
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
@@ -34,6 +36,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is on the screen is said in files, as the world is** - `ui/purse.ui` beside the game has a `panel` with `words`, `button` and
   `slider` in it, what each `says` and which event it `sends`. It is in the game by lying there, reads the game's singletons by name, and is changed
   while the game runs. A mistake is told with its file and line. The templates, the guide and the examples are written so.
+- **The mouse and the keys follow what is on the screen** - `mouse = locked` in a game hides the mouse and lets it turn the view, as the 3D template
+  does. A part in `ui` that says `takes = mouse` or `takes = all` gets it, and gives it back when it is gone. `modes` are what one does for a while,
+  on foot, driving or building, each with actions of its own (`doing.now = "driving"`). Escape, F12, the editor, another window and a held Alt let the
+  mouse go. On Windows it is read as its own counts (`WM_INPUT`).
 - **Long lists, pictures and dragging are said in `ui/*.ui` too** - `list` makes only the rows that are seen, `image` shows a .png or .jpg that
   lies in `ui`, and `drags = item.name` on one thing and `drops = PutOn{slot: i}` on another sends the event with what was dragged.
 - **A changed `.ui` file is seen at once** - under `orbit run` another text, size, edge, tone or colour stands in the running game within a tenth
