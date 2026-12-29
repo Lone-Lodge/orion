@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The mouse and the keys follow what is on the screen** - `mouse = locked` in a game hides the mouse and lets it turn the view, as the 3D template
+  does. A part in `ui` that says `takes = mouse` or `takes = all` gets it, and gives it back when it is gone. `modes` are what one does for a while,
+  on foot, driving or building, each with actions of its own (`doing.now = "driving"`). Escape, F12, the editor, another window and a held Alt let the
+  mouse go. On Windows it is read as its own counts (`WM_INPUT`).
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).

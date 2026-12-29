@@ -88,8 +88,9 @@ public type MenuWords: menu: text, go_on: text, again: text, sound: text, all: t
 
 # A whole game. `fresh` is a new one, `stand` puts the scene in it, `prepare` puts what it needs on the
 # card, once. `keeps` is a name to keep it by when the player leaves, "" for a game that always begins
-# anew; menu preferences use the name passed to `start_game`, defaulting to `title`.
-public type Engine given game, parts, art, wish: title: text, settings: Settings, scene: Scene<parts>, file: text, actions: list of Action, keeps: text, theme: Theme, says: MenuWords, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, prepare: function(Screen) -> art, systems: list of System<game, art, wish>
+# anew; menu preferences use the name passed to `start_game`, defaulting to `title`. `mouse` is what the mouse is for, `modes` what one
+# does for a while with actions of its own and maybe the mouse for something else, and `doing` tells which of them the game is in.
+public type Engine given game, parts, art, wish: title: text, settings: Settings, scene: Scene<parts>, file: text, actions: list of Action, keeps: text, theme: Theme, says: MenuWords, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, prepare: function(Screen) -> art, systems: list of System<game, art, wish>, mouse: Mouse = Mouse.free, modes: list of Mode = [], doing: maybe function(game) -> text = none
 
 # One way to begin a new game, as "Winter": `fresh` makes it, and `seen` is how the game that stands there now looks behind the
 # menu while somebody points at the name, so that one sees what one gets.
@@ -101,7 +102,7 @@ type MenuPage: front_page, new_page, open_page, settings_page
 type MenuWish: open_menu, to_page(MenuPage), begin_one(number), open_one(number), go_on, again, to_editor, to_photo, in_photo(PhotoWish), changed(number), more_speed
 
 # What is around the game while it runs.
-type Machine given wish: ui: Ui, menu: Ui, steering: Steering, mine: Settings, now: Settings, open: truth, hands: Steer, began: list of text, did: list of Did<wish>, since: f32, all_speed: truth, desk: Desk, photo: Photo, takes: truth, noted: text, words: Ui, overture: Overture, page: MenuPage, slot: text, kept: list of text, near: number, load: Loading, has_stepped: truth, asks: truth, shown: Kept<wish>
+type Machine given wish: ui: Ui, menu: Ui, steering: Steering, mine: Settings, now: Settings, open: truth, hands: Steer, began: list of text, did: list of Did<wish>, since: f32, all_speed: truth, desk: Desk, photo: Photo, takes: truth, noted: text, words: Ui, overture: Overture, page: MenuPage, slot: text, kept: list of text, near: number, load: Loading, has_stepped: truth, asks: truth, shown: Kept<wish>, taken: text, was_away: truth, is_kept: truth
 
 public define english() -> MenuWords:
     example english().menu is "Menu"
@@ -163,6 +164,11 @@ public define no_hands() -> Hands:
 # For a game where one can do nothing but look and go.
 public define no_actions() -> list of Action:
     example length(no_actions()) is 0
+    []
+
+# For a game that is steered in one way all the time.
+public define no_modes() -> list of Mode:
+    example length(no_modes()) is 0
     []
 
 # For a game whose things wear nothing of its own.
@@ -738,9 +744,9 @@ define first_stage given game, parts, art, wish (e: Engine<game, parts, art, wis
     Stage{art: prepare(s), speakers: new_speakers(), detail: ""}
 
 define new_machine given game, parts, art, wish (e: Engine<game, parts, art, wish>, mine: Settings, loading: LoadingScreen) -> Machine<wish>:
-    edit m = Machine{ui: new_ui(theme: e.theme), menu: new_ui(theme: e.theme), steering: new_steering(e.actions), mine: mine, now: e.settings, open: false, hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], since: 0, all_speed: false, desk: new_desk(e.title), photo: new_photo(), takes: false, noted: "", words: new_ui(theme: overture_theme()), overture: new_overture(), page: front_page, slot: slot_of(e.keeps), kept: [], near: -1, load: Loading{..new_loading(e.title, loading), is_on: not takes_over()}, has_stepped: false, asks: false, shown: new_kept()}
+    edit m = Machine{ui: new_ui(theme: e.theme), menu: new_ui(theme: e.theme), steering: new_steering(all_actions(e.actions, e.modes)), mine: mine, now: e.settings, open: false, hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], since: 0, all_speed: false, desk: new_desk(e.title), photo: new_photo(), takes: false, noted: "", words: new_ui(theme: overture_theme()), overture: new_overture(), page: front_page, slot: slot_of(e.keeps), kept: [], near: -1, load: Loading{..new_loading(e.title, loading), is_on: not takes_over()}, has_stepped: false, asks: false, shown: new_kept(), taken: "", was_away: false, is_kept: false}
     dress_overture(edit m.words)
-    put_to_use(edit m, e.settings, e.actions)
+    put_to_use(edit m, e.settings, all_actions(e.actions, e.modes))
     m
 
 define put_to_use given wish (edit m: Machine<wish>, made: Settings, actions: list of Action):
@@ -875,7 +881,8 @@ define until_ready given game, parts, art, wish (e: Engine<game, parts, art, wis
     if not waits: return before_steps(e, Around{..around, kept: m}, tools, sights, path, begins, changes)
     m.began = []
     m.did = []
-    m.hands = Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}
+    m.hands = still_hands()
+    window_keep_mouse(false)
     # Nothing has come for a while: maybe it takes a step to ask for the next. One each other second.
     is_stuck = m.load.same_for > 3 and floor(m.load.same_for / 2) > floor((m.load.same_for - min(around.left.step, 0.25)) / 2)
     Around{..around, kept: m, left: Screen{..around.left, events: [], down: []}, still: m.has_stepped and not m.asks and not is_stuck}
@@ -945,7 +952,7 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
                 m.open = false
             changed(i) then:
                 m.mine = changed_by(m.mine, settings_list(e.says, m.now)[i].name, did)
-                put_to_use(edit m, e.settings, e.actions)
+                put_to_use(edit m, e.settings, all_actions(e.actions, e.modes))
                 _ = save_game(path, m.mine)
     edit left = rest_of(if has_words then m.words else m.menu, was.left)
     if again_now:
@@ -957,18 +964,61 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
     if m.photo.is_on:
         photo_turn(edit m.photo, left)
         left = Screen{..left, events: [], down: []}
-    else if not m.open:
+    edit locks = false
+    if m.open or m.photo.is_on:
+        # A stick that is let go meanwhile is let go.
+        _ = steered(edit m.steering, Screen{..left, events: keep(left.events, (e: Event) -> truth: e.what is "stick" or e.what is "blur"), down: []})
+        m.was_away = true
+    else:
         left = after_buttons(e, g, edit m, left)
         if pressed(left, "escape") or pressed(left, "start"):
             open_front(edit m, e.keeps)
             keep_now = true
         held_before = m.hands.down
-        m.hands = held_on(m.hands, steered(edit m.steering, left), was.stepped)
+        locks = steers_now(e, g, edit m, edit left, was.left) and not m.open
+        now = hands_now(edit m, edit left)
+        m.hands = held_on(m.hands, now, was.stepped)
         loop name in m.hands.down:
             if not has(held_before, name) and not has(m.began, name): m.began = append(m.began, name)
+    window_keep_mouse(locks)
     m.since += was.left.step
     if e.keeps is not "" and (keep_now or m.since > 20): keep_in_slot(edit m, g)
     Around{..was, now: g, kept: m, left: left, still: m.open or m.photo.is_on}
+
+define still_hands() -> Steer: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}
+
+# What is wanted of the game. While a part takes all of it nothing is, though the sticks are followed. On a pad the same stick goes and
+# points, so there a part that takes the mouse takes all.
+define hands_now given wish (edit m: Machine<wish>, edit left: Screen) -> Steer:
+    st = steered(edit m.steering, left)
+    if m.taken is "mouse" and m.steering.by is "pad": m.taken = "all"
+    if m.taken is not "all": return st
+    left = Screen{..left, events: [], down: []}
+    still_hands()
+
+# Which mode the game is in, and what of the screen steers it. Answers whether the mouse is to be locked: a part that `takes` it has it
+# free, and so has whoever holds Alt, or the editor.
+define steers_now given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, edit m: Machine<wish>, edit left: Screen, s: Screen) -> truth:
+    if m.was_away and m.taken is "": press_anew(edit m.steering, s)
+    m.was_away = m.taken is not ""
+    edit mouse = e.mouse
+    choose e.doing:
+        some(tells) then:
+            doing: function(game) -> text = tells
+            name = if doing(g) is "" and length(e.modes) > 0 then e.modes[0].name else doing(g)
+            found = keep(e.modes, (one: Mode) -> truth: one.name is name)
+            if length(found) > 0: mouse = found[0].mouse
+            else if name is not "" and name is not m.steering.mode: log_warn("there is no mode called `{name}` (there is {join(loop one in e.modes: collect one.name, ", ")})")
+            go_to_mode(edit m.steering, name, s)
+        none then _ = 0
+    if m.is_kept:
+        # A locked mouse is in the middle of the picture, for what is aimed at.
+        left.mouse_x = s.width / 2
+        left.mouse_y = s.height / 2
+    # Alt is for the mouse only where it is locked and the game has no use of its own for it.
+    points = mouse is Mouse.locked and held(s, "alt") and not any(m.steering.actions + m.steering.ways, (a: Action) -> truth: has(a.keys, "alt"))
+    if points or m.taken is "mouse": left = without_mouse(left)
+    mouse is Mouse.locked and m.taken is "" and not points and not m.desk.is_open
 
 define open_front given wish (edit m: Machine<wish>, keeps: text):
     m.open = true
@@ -979,7 +1029,13 @@ define open_front given wish (edit m: Machine<wish>, keeps: text):
 # button is no press on the ground behind it.
 define after_buttons given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, edit m: Machine<wish>, s: Screen) -> Screen:
     # Most of it is as it was in the last picture, and is let be.
-    dids = ask_kept(edit m.shown, edit m.ui, s, game_view(e, g, s, m.steering))
+    view_now = game_view(e, g, s, m.steering)
+    m.taken = taken_by(view_now.inside)
+    # A mouse that is locked is nowhere: it neither lights up nor presses what stands where it was.
+    was_kept = m.is_kept
+    m.is_kept = window_mouse_is_kept()
+    gone = if m.is_kept and not was_kept then [Event{what: "mouse_move", key: "", x: -10000, y: -10000}] else []
+    dids = ask_kept(edit m.shown, edit m.ui, if m.is_kept then Screen{..without_mouse(s), events: gone + without_mouse(s).events} else s, view_now)
     loop did in dids: note_did(edit m, did.name, did.pick)
     m.did = m.did + dids
     rest_of(m.ui, s)
@@ -1298,7 +1354,8 @@ define game_view given game, parts, art, wish (e: Engine<game, parts, art, wish>
     loop p in e.systems:
         over_it: function(game, Screen, Steering) -> list of Part<wish> = p.over
         inside = inside + over_it(g, s, t)
-    screen(inside)
+    taken = taken_by(inside)
+    screen(inside, keys: taken is "all" or taken is "mouse" and t.by is "pad")
 
 define one_step given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, m: Machine<wish>, s: Screen, i: number) -> game:
     # What is done once is done in the first step of a picture, and not again in the second.
@@ -3395,6 +3452,49 @@ define test_the_menu_is_gone_through():
     loop _i in 0 until 10: now = turn_with(now, [])
     require now.now is 1 and not now.kept.open
     loop name in saved_games("OrionMenuWalkTest"): remove_saved_game(name)
+
+# A game that is only a word, the mode it is in, with a part that takes something while it says so.
+define test_the_mouse_follows_what_is_there():
+    scene: Scene<truth> = Scene{things: []}
+    e: Engine<text, truth, truth, EngineTestWish> = Engine{title: "Glade", settings: no_settings(), scene: scene, file: "", actions: [action("jump", ["space", "south"])], keeps: "", theme: tool_theme(), says: english(), fresh: () -> text: "", stand: (g: text, _s: Scene<truth>) -> text: g, prepare: (_s: Screen) -> truth: true, mouse: locked, modes: [mode("walking", locked, [action("take", ["e"])]), mode("building", free, [action("place", ["mouse_left"])])], doing: some((g: text) -> text: if has(["bag", "map"], g) then "walking" else g), systems: [
+        System{..system("bag", (g: text, _t: Turn<EngineTestWish>) -> text: g), over: (g: text, _s: Screen, _t: Steering) -> list of Part<EngineTestWish>: if g is "bag" or g is "map" then [taking(pinned(left, panel([words("Rope")])), all: g is "bag")] else []}]}
+    empty = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 700, mouse_y: 500}
+    # The answer has whether the mouse would be locked in `is_kept`, for there is no window here to lock it in.
+    turn_with = (was: Machine<EngineTestWish>, g: text, events: list of Event, down: list of text) -> Machine<EngineTestWish>:
+        edit m = was
+        s = Screen{..empty, events: events, down: down}
+        edit rest = after_buttons(e, g, edit m, s)
+        locks = steers_now(e, g, edit m, edit rest, s)
+        m.hands = hands_now(edit m, edit rest)
+        m.is_kept = locks
+        m
+    press = (key: text) -> list of Event: [Event{what: "key_down", key: key, x: 0, y: 0}]
+    fresh = new_machine(e, no_settings(), orion_loading())
+    # Its first mode is the one it begins in.
+    edit m = turn_with(fresh, "", press("e"), ["e", "w"])
+    require m.is_kept and m.steering.mode is "walking" and m.hands.down is ["take"] and m.hands.go.y is 1
+    m = turn_with(m, "building", [], ["e", "mouse_left"])
+    require not m.is_kept and m.hands.down is []
+    m = turn_with(m, "building", [], [])
+    m = turn_with(m, "building", [Event{what: "mouse_down", key: "mouse_left", x: 700, y: 500}], ["mouse_left"])
+    require m.hands.down is ["place"]
+    # A map takes the mouse, and one walks on. On a pad it takes the stick as well.
+    look = Event{what: "look", key: "", x: 50, y: 0}
+    m = turn_with(turn_with(m, "walking", [], []), "map", [look], ["w"])
+    require not m.is_kept and m.hands.look.x is 0 and m.hands.go.y is 1
+    m = turn_with(m, "map", press("dpad_up") + [Event{what: "stick", key: "left", x: 0, y: 1}], ["w"])
+    require not m.is_kept and m.hands.go.y is 0
+    # A bag takes all, and the key that closed it does nothing in the game until it is pressed again.
+    m = turn_with(m, "bag", press("space") + [Event{what: "stick", key: "left", x: 0, y: 0}], ["space", "w"])
+    require not m.is_kept and m.hands.down is [] and m.hands.go.y is 0
+    m = turn_with(m, "walking", [], ["space", "w"])
+    require m.is_kept and m.hands.down is [] and m.hands.go.y is 1
+    m = turn_with(turn_with(m, "walking", [], []), "walking", press("space"), ["space"])
+    require m.hands.down is ["jump"]
+    # Alt lets it go for as long as it is held.
+    m = turn_with(m, "walking", [look], ["alt"])
+    require not m.is_kept and m.hands.look.x is 0
+    require turn_with(m, "walking", [], []).is_kept
 
 define test_what_goes_and_is_painted_is_told():
     edit t: Things<EngineTestOwn> = new_things()
