@@ -13,6 +13,7 @@ i64 wnd_close(void);
  * the next one can stand between the same others. */
 typedef struct { int x, y, wide, high, filled, typed_in, which; } window_place;
 static void window_where(window_place *p);
+static void window_put(const window_place *p);
 static void window_appear(const window_place *p);
 
 /* While a game is worked on, `orbit run` starts a new version of it beside the old one.
@@ -29,9 +30,13 @@ static FILE *follow_file(const char *name, int number, const char *how) {
     return fopen(path, how);
 }
 
-static int follow_takes_over(window_place *p) {
+static int follow_is_next(void) {
     const char *said = live_on() ? getenv("ORION_FOLLOW") : NULL, *bar = said ? strrchr(said, '|') : NULL;
-    if (!bar || atoi(bar + 1) < 2) return 0;
+    return bar && atoi(bar + 1) > 1;
+}
+
+static int follow_takes_over(window_place *p) {
+    if (!follow_is_next()) return 0;
     FILE *f = follow_file("place", 0, "r");
     if (!f) return 0;
     int got = fscanf(f, "%d %d %d %d %d %d %d", &p->x, &p->y, &p->wide, &p->high, &p->filled, &p->typed_in, &p->which);
@@ -39,9 +44,23 @@ static int follow_takes_over(window_place *p) {
     return got == 7 && p->wide > 0 && p->high > 0;
 }
 
+/* Where the window stands, for the next version: from when it is opened, since that one may have a picture first.
+ * A window that opens gets the keys, though not yet everywhere when it is asked. */
+static void follow_place(int opens) {
+    static window_place before;
+    window_place now = {0};
+    FILE *f;
+    if (!live_on()) return;
+    window_where(&now);
+    if (opens) now.typed_in = 1;
+    if (memcmp(&now, &before, sizeof now) == 0 || !(f = follow_file("place", 0, "w"))) return;
+    before = now;
+    fprintf(f, "%d %d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in, now.which);
+    fclose(f);
+}
+
 /* After each picture: the first one is what the old version waits for. */
 static void follow_turn(void) {
-    static window_place before;
     static int is_up;
     /* A game may have closed its own window in this turn. */
     if (!live_on() || !still_open) return;
@@ -49,7 +68,15 @@ static void follow_turn(void) {
     window_place now = {0};
     if (!is_up) {
         is_up = 1;
-        if (follow_takes_over(&now)) window_appear(&now);
+        if (follow_is_next()) {
+            /* The old one may have moved since. */
+            if (follow_takes_over(&now)) window_put(&now);
+            else {
+                window_where(&now);
+                now.typed_in = 1;
+            }
+            window_appear(&now);
+        }
         if ((f = follow_file("up", 1, "w"))) fclose(f);
     }
     if ((f = follow_file("leave", 1, "r"))) {
@@ -57,12 +84,7 @@ static void follow_turn(void) {
         still_open = 0;
         return;
     }
-    window_where(&now);
-    if (memcmp(&now, &before, sizeof now) == 0) return;
-    before = now;
-    if (!(f = follow_file("place", 0, "w"))) return;
-    fprintf(f, "%d %d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in, now.which);
-    fclose(f);
+    follow_place(0);
 }
 
 #define EVENT_ROOM 512
