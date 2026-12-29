@@ -118,7 +118,7 @@ and what they can have, are in [`ui`](../orbs/ui/README.md).
 | `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu |
 | `steps_a_second = 60` | how often the systems run |
 | `materials()` | what the things of the scene can be made of |
-| `before_start()` | done once, before there is a window |
+| `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
 | `ways_to_begin()` | what is under "New" in the menu: `[WayToBegin{name: "Winter", sends: [send(Season{at: 2})]}]` |
 | `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/loading/README.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
@@ -139,7 +139,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 
 | | what it brings |
 |---|---|
-| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, and `solid`, what is firm under them; `lets_through` and `layer` say who goes through what |
+| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own; `lets_through` and `layer` say who goes through what |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |

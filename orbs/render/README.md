@@ -66,6 +66,9 @@ define main():
   of ground for instance. What is left on things with `Render.marks` is then looked for only where some lies, which can
   cost as much as all the light on it. `are_marked(balls)` tells in which some lies, for who wants to make two lists of
   one: `vista` does so with its ground.
+- **`mirrors`** in `Copies` is a look that works out what such a surface mirrors at half the size, before the picture is drawn: it
+  answers what `things_mirrored` says with 1 added to the fourth number, or 0 where `is_behind_things`. A look of its own that
+  takes `mirrors: Picture` reads it with `from_mirrors` and adds the sky at the whole size with `with_sky`. `vista` does so for its lakes.
 - **`idle`** in `Copies` names the functions of a look of your own that have nothing to do now, as the one that paints ice
   in summer: `idle: ["paint_ice"]`. A card makes room for all that a look may come to do, also for what it never
   reaches. The look is made once more without them beside the game, and is whole again in the picture they are not named.

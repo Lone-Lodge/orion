@@ -44,6 +44,8 @@ way. E takes and lets go, F throws. C crouches, and stands up again; Q, held, le
 - **`lift_all(edit a, by)`** takes everybody up with a ground that rises under them, as with [`acre`](../acre).
 - **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
   thing that costs no more than one body.
+- **`near = ground_under(edit a, near, ground)`**, before `go_on`, makes a land firm however large it is: `ground` says how
+  high it is in a place, a few squares go along with the figure, and who is under the land is put on it. `none` the first time.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
   [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
@@ -88,6 +90,9 @@ a good place to begin from.
 
 `use adventure` in a game without `main` is enough. In the scene, `walks = true` with `player = 1` is the figure one steers, and `solid = true` is
 something to stand on and go round, as large as its `form`. The camera follows by itself. It is in [`systems.or`](systems.or).
+
+A land that is no thing in the scene, but a mesh of your own, is told of in `before_start()`: `walk_on(high_at)`, with a function that says how high
+it is in a place. Without that it is only seen, and one walks through it.
 
 `lets_through` says what goes through a thing that is `solid`, one name or several:
 
