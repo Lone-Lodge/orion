@@ -35,7 +35,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 - **A body without numbers harms nobody.** One whose place, speed or mass is no number or has
   no end stands where it is and meets nobody until it is put right. `can_be(b)` tells.
 - **A ghost is met but not felt**: a door that opens, a coin to pick up. Bits in `group`
-  and `meets` say who can meet whom at all.
+  and `meets` say who can meet whom at all, see "Layers".
 
 | | |
 |---|---|
@@ -45,6 +45,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | one that stands and loses pieces | `standing` `pull_out` `take_down` `is_out` `beside` `beside_some` |
 | ground | `land` `hills` `hills_again` |
 | bodies | `body` `fixed` `place_of` `pushed` `is_resting` `can_be` |
+| layers | `things_layer` `fallen_layer` `figures_layer` `camera_layer` `all_but` `new_body_layers` `layers_of` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
 | a step of time | `new_space` `simulate` `next_step` |
 | what is where | `meetings` `ray` `near_by` |
@@ -52,6 +53,22 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 `hull` and `polygon` take points and answer `none` when they all lie in a line or a
 plane. The space keeps the corners, so make a hull once and use it for many bodies.
 `place_of(b)` is the matrix to draw a body with.
+
+## Layers
+
+A body is in one or more layers, its `group`, and `meets` those it says. Two that do not both meet each other go through each
+other, and a ray goes by the same rule as a body:
+
+```orion
+fence = Body{..fixed(box(vec3(4, 2, 0.1)), at), meets: all_but(camera_layer)}
+ray(g.bodies, g.space, g.who, from, way, 20, group: camera_layer)     # sees past the fence
+ray(g.bodies, g.space, g.who, from, way, 20, meets: figures_layer)    # sees nothing but figures
+ray(g.bodies, g.space, g.who, from, way, 20, past: some(me))          # sees past one of them
+```
+
+Four mean the same in every orb: `things_layer`, where a body is unless it says otherwise, `figures_layer` and `fallen_layer`
+of [`motion`](../motion), and `camera_layer`, which figures let through. The other 28 are yours: `layers_of(edit layers, "blue")`
+gives a name its bit, with `layers = new_body_layers()`.
 
 ## One body of several shapes
 
