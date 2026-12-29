@@ -22,6 +22,8 @@ server.listen(0, '127.0.0.1', async () => {
   const context = await browser.newContext({ viewport: { width: 320, height: 200 }, hasTouch: true, permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log(`FAIL ${e.message}`));
+  // What a worker does not manage the program does itself, which only looks slow.
+  page.on('console', (said) => { if (said.text().startsWith('orion: a worker gave up')) console.log(`FAIL ${said.text()}`); });
   // A shader made at once holds up all of the browser; those made side by side do not.
   // A program that shows no window has nothing to draw meanwhile, so its looks for smooth edges may be.
   await page.addInitScript(() => {

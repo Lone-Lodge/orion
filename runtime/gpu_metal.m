@@ -212,6 +212,19 @@ i64 gpu_buffer_part(i64 which, i64 at, const void *list) {
     }
 }
 
+/* A piece of the crate `number` (orion_aside.c), laid where it is to be on the card. */
+i64 gpu_crate_part(i64 number, i64 from, i64 bytes) {
+    @autoreleasepool {
+        OrionGift *g = lend((NSUInteger)bytes);
+        memcpy((char *)g.buffer.contents + g.from, (const char *)aside_crate_at(number) + from, (size_t)bytes);
+        pass_end();
+        id<MTLBlitCommandEncoder> copy = [written() blitCommandEncoder];
+        [copy copyFromBuffer:g.buffer sourceOffset:g.from toBuffer:thing_at(number).buffer destinationOffset:thing_at(number).from + (NSUInteger)from size:(NSUInteger)bytes];
+        [copy endEncoding];
+        return 0;
+    }
+}
+
 i64 gpu_buffer_get(i64 id, void *list) {
     @autoreleasepool {
         OrionThing *t = thing_at(id);
