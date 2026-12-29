@@ -15,20 +15,23 @@ const plain = (file) => read(file).replace(/^import .*$/gm, '').replace(/^export
 
 fs.rmSync(SITE, { recursive: true, force: true });
 fs.mkdirSync(path.join(SITE, 'made'), { recursive: true });
-for (const name of ['index.html', 'learn.js', 'learn.css', 'run.js', 'll_to_wasm.js', 'numbers.js', 'signs.js', 'inter.woff2', 'mono.woff2', 'fonts.txt']) fs.copyFileSync(path.join(ROOT, 'docs/learn', name), path.join(SITE, name));
+for (const name of ['index.html', 'learn.js', 'learn.css', 'run.js', 'll_to_wasm.js', 'numbers.js', 'parts.js', 'signs.js', 'inter.woff2', 'mono.woff2', 'fonts.txt']) fs.copyFileSync(path.join(ROOT, 'docs/learn', name), path.join(SITE, name));
 // Some places a page is laid take no `.wasm`.
 for (const name of ['base', 'compiler']) fs.copyFileSync(path.join(OUT, `${name}.wasm`), path.join(SITE, `${name}.bin`));
 fs.writeFileSync(path.join(SITE, 'engine.js'), `${read('runtime/orion_host.js')}\n${read('runtime/orion_screen.js')}\nexport { orionHost, OrionExit, screenProgram };\n`);
 fs.writeFileSync(path.join(SITE, 'worker.json'), JSON.stringify([read('runtime/orion_host.js'), plain('docs/learn/ll_to_wasm.js'), plain('docs/learn/run.js'), read('docs/learn/worker.js')].join('\n')));
 
+const pages = JSON.parse(fs.readFileSync(path.join(OUT, 'learn.json'), 'utf8'));
+
 // What the compiler is given in the page: every orb a program may use, and the small files they embed.
-const orbs = {}, beside = {};
+// Large pictures only of those that an example uses.
+const orbs = {}, beside = {}, used = new Set(pages.flatMap((page) => page.examples.flatMap((it) => [...it.source.matchAll(/^use (\w+)/gm)].map(([, name]) => name))));
 for (const orb of fs.readdirSync(path.join(ROOT, 'orbs')).sort()) {
   if (orb.startsWith('orion_') || !fs.existsSync(path.join(ROOT, 'orbs', orb, 'lib.or'))) continue;
   orbs[orb] = read(`orbs/${orb}/lib.or`);
   for (const [, name] of orbs[orb].matchAll(/\bembed (?:beside )?"([^"]+)"/g)) {
     const file = `orbs/${orb}/${name}`;
-    if (fs.existsSync(path.join(ROOT, file)) && fs.statSync(path.join(ROOT, file)).size < 200000) beside[file] = fs.readFileSync(path.join(ROOT, file)).toString('base64');
+    if (fs.existsSync(path.join(ROOT, file)) && fs.statSync(path.join(ROOT, file)).size < (used.has(orb) ? 4000000 : 200000)) beside[file] = fs.readFileSync(path.join(ROOT, file)).toString('base64');
   }
 }
 fs.writeFileSync(path.join(SITE, 'orbs.json'), JSON.stringify({ orbs, beside }));
@@ -49,8 +52,9 @@ function compiled(it, source, beside) {
 // changed in what is already made. A line that the compiler will not have so keeps its numbers.
 function turned(it) {
   const beside = Object.fromEntries(Object.entries(it.beside).map(([name, text]) => [name, text.trimEnd() + '\n'.repeat(ROOM)])), not = [];
+  let noWhole = false;
   for (;;) {
-    const { source, live } = tunable(it.source, not);
+    const { source, live } = tunable(it.source, not, noWhole);
     try {
       const made = orion.make(compiled(it, source, beside));
       it.live = live;
@@ -58,13 +62,13 @@ function turned(it) {
       return made;
     } catch (why) {
       const rows = [...why.message.matchAll(/page\.or:(\d+)/g)].map(([, row]) => Number(row)).filter((row) => !not.includes(row));
+      if (!rows.length && !noWhole) { noWhole = true; continue; }
       if (!rows.length || !live.length) { console.log(`  ${it.path}  its numbers cannot be turned: ${why.message.slice(0, 300)}`); return null; }
       not.push(...rows);
     }
   }
 }
 const ROOM = 1000;
-const pages = JSON.parse(fs.readFileSync(path.join(OUT, 'learn.json'), 'utf8'));
 for (const page of pages) {
   for (const it of page.examples) {
     it.id = `${page.orb}-${path.basename(it.path, '.or')}`;
@@ -85,7 +89,9 @@ for (const page of pages) {
     console.log(`  ${it.path}  ${Math.round(file.length / 1024)} kB${it.live ? `, ${it.live.length} numbers to turn` : ''}`);
   }
 }
-fs.writeFileSync(path.join(SITE, 'learn.json'), JSON.stringify(pages));
+// Who uses what is three times as much as all the rest, and only asked for with a function opened.
+fs.writeFileSync(path.join(SITE, 'uses.json'), JSON.stringify(Object.fromEntries(pages.flatMap((page) => page.facts.map((fact) => [`${page.orb}.${fact.name}`, [fact.uses, fact.used_by]])))));
+fs.writeFileSync(path.join(SITE, 'learn.json'), JSON.stringify(pages.map((page) => ({ ...page, facts: page.facts.map(({ uses, used_by, ...fact }) => fact) }))));
 fs.rmSync(path.join(OUT, 'work'), { recursive: true, force: true });
 
 // The same for who reads text: a file for each orb, and one that tells of them all.

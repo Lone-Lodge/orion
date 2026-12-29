@@ -6,6 +6,7 @@
 // `shell.went(name)` hears what was opened, for the address.
 // `shell` is the workbench it stands in, and all of it is optional: without one it is a page of its own.
 import { atStart, numbersIn, numbersOf, rowOf, seenAt, shapeOf, standsFor, withNumber, WORD } from './numbers.js';
+import { PARTS } from './parts.js';
 import { hasPicture, join, unpacked } from './run.js';
 import { SIGNS } from './signs.js';
 
@@ -13,11 +14,6 @@ const here = (name) => new URL(name, import.meta.url);
 const got = async (name, how) => { const answer = await fetch(here(name)); if (!answer.ok) throw new Error(`${name} is not here`); return answer[how](); };
 const once = (make) => { let it = null; return () => (it ||= make().catch((why) => { it = null; throw why; })); };
 const NARROW = 860;
-// How the side menu is laid out. An orb that stands nowhere comes last, by itself.
-const PARTS = [
-  { name: 'Engine', says: 'Pictures, worlds, tools', groups: [['Picture', [['vfx', 'particle'], ['ui', 'grid']]], ['World', [['craft', 'build'], ['physics', 'mesh']]]] },
-  { name: 'Language', says: 'What every program has', groups: [['Text and files', [['text', 'text'], ['save', 'save']]]] },
-];
 
 function el(kind, given = {}, ...inside) {
   const it = document.createElement(kind);
@@ -241,7 +237,9 @@ export async function mount(box, shell = {}) {
   const whole = el('div', { className: 'learn' }, side, main);
   box.replaceChildren(whole);
   let page = pages.find((one) => one.orb === 'vfx') || pages[0];
-  const signOf = (orb) => PARTS.flatMap((part) => part.groups.flatMap(([, all]) => all)).find(([name]) => name === orb)?.[1] || 'orb';
+  const signOf = (orb) => PARTS.flatMap((part) => part.groups).find(([, , all]) => all.includes(orb))?.[1] || 'orb';
+  // Who uses what is the largest part, and only asked for when a function is opened.
+  const webs = once(() => got('uses.json', 'json'));
 
   const sentence = (note) => note.split('no example:')[0].replace(/\s+/g, ' ').trim().split(/(?<=\.) /)[0];
   const told = (note) => note.split(/^no example:/m)[0].trim();
@@ -262,13 +260,15 @@ export async function mount(box, shell = {}) {
   whole.dataset.theme = theme.now();
 
   const has = (orb) => pages.some((one) => one.orb === orb);
-  const parts = PARTS.map((part) => ({ ...part, groups: part.groups.map(([name, all]) => [name, all.filter(([orb]) => has(orb))]).filter(([, all]) => all.length) })).filter((part) => part.groups.length);
-  const rest = pages.filter((one) => signOf(one.orb) === 'orb').map((one) => [one.orb, 'orb']);
-  if (rest.length) parts.push({ name: 'More', says: 'The other libraries', groups: [['Libraries', rest]] });
-  const partOf = (orb) => parts.find((part) => part.groups.some(([, all]) => all.some(([name]) => name === orb)));
+  const parts = PARTS.map((part) => ({ ...part, groups: part.groups.map(([name, its, all]) => [name, its, all.filter(has)]).filter(([, , all]) => all.length) })).filter((part) => part.groups.length);
+  const placed = new Set(parts.flatMap((part) => part.groups.flatMap(([, , all]) => all))), rest = pages.map((one) => one.orb).filter((orb) => !placed.has(orb));
+  if (rest.length) parts.push({ name: 'More', says: 'The other libraries', groups: [['Libraries', 'orb', rest]] });
+  const partOf = (orb) => parts.find((part) => part.groups.some(([, , all]) => all.includes(orb)));
+  // The groups that somebody has opened, beside the one that the page is in.
+  const unfolded = new Set();
   let choosing = false;
   function showSide() {
-    const part = partOf(page.orb);
+    const part = partOf(page.orb), was = side.querySelector('.learn-names')?.scrollTop || 0;
     const mark = el('b', { className: 'learn-mark' });
     mark.innerHTML = MARK;
     mark.append('Orion');
@@ -278,9 +278,14 @@ export async function mount(box, shell = {}) {
       el('button', { className: 'learn-find', onclick: find }, sign('search', 15), 'Search', el('span', {}, el('kbd', { textContent: /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl' }), el('kbd', { textContent: 'K' }))),
       el('div', { className: 'learn-part' },
         el('button', { 'aria-expanded': String(choosing), onclick: () => { choosing = !choosing; showSide(); } }, sign('library', 16), part.name, sign('chevron-down', 14)),
-        choosing ? el('div', {}, ...parts.map((one) => el('button', { 'aria-current': String(one === part), onclick: () => { choosing = false; open(one.groups[0][1][0][0]); } }, el('b', { textContent: one.name }), el('small', { textContent: one.says })))) : null),
-      el('div', { className: 'learn-names' }, ...part.groups.flatMap(([name, all]) => [el('h2', { textContent: name }), ...all.map(([orb, its]) => el('button', { 'aria-current': String(orb === page.orb), onclick: () => open(orb) }, sign(its), orb))])),
+        choosing ? el('div', {}, ...parts.map((one) => el('button', { 'aria-current': String(one === part), onclick: () => { choosing = false; open(one.groups[0][2][0]); } }, el('b', { textContent: one.name }), el('small', { textContent: one.says })))) : null),
+      el('div', { className: 'learn-names' }, ...part.groups.map(([name, its, all]) => {
+        const isOpen = part.groups.length < 3 || unfolded.has(name);
+        return el('section', {}, el('button', { 'aria-expanded': String(isOpen), onclick: () => { if (isOpen) unfolded.delete(name); else unfolded.add(name); showSide(); } }, sign(its), name, sign('chevron-right', 14)),
+          isOpen ? el('div', {}, ...all.map((orb) => el('button', { 'aria-current': String(orb === page.orb), onclick: () => open(orb) }, orb))) : null);
+      })),
       el('footer', {}, el('a', { href: here('llms.txt').href, target: '_blank', rel: 'noopener', textContent: 'For an AI', title: 'llms.txt: every library as Markdown' }), el('span', {}, swap('light'), swap('dark'))));
+    side.querySelector('.learn-names').scrollTop = was;
   }
 
   // --- Search over everything ---
@@ -334,11 +339,12 @@ export async function mount(box, shell = {}) {
     const canTurn = new Set(it.live || []);
 
     // The rows that the picture is about, and the rest when it is asked for.
+    const parts = shows ? [...(shows.points || []).map((one) => one.row), ...(shows.lines || [])] : [];
     let isWhole = !shows;
     const more = shows ? el('button', { className: 'learn-more', onclick: () => { isWhole = !isWhole; paint(); } }) : null;
     function paint() {
       const text = files[shown], rows = text.split('\n'), isFolded = !isWhole && shown === first;
-      const near = shows && shown === first ? shows.points.map((one) => rowOf(text, one.row)) : [];
+      const near = shows && shown === first ? parts.map((part) => rowOf(text, part)) : [];
       let which = 0;
       const all = numbersOf(text);
       under.replaceChildren(...rows.map((row, i) => {
@@ -358,7 +364,7 @@ export async function mount(box, shell = {}) {
       again.hidden = Object.keys(was).every((name) => files[name] === was[name]);
     }
     const write = () => { area.value = files[shown]; paint(); };
-    const light = (which) => { if (which !== lit) { lit = which; paint(); [...stars.children].forEach((star, i) => star.classList.toggle('is-lit', i === which)); } };
+    const light = (which) => { if (which !== lit) { lit = which; paint(); if (shows?.points) [...stars.children].forEach((star, i) => star.classList.toggle('is-lit', i === which)); } };
 
     // What the numbers are to be against what it was made with, by the names of its dials, or
     // nothing when it has to be compiled again.
@@ -431,7 +437,7 @@ export async function mount(box, shell = {}) {
     code.addEventListener('pointerleave', () => { if (!pull) light(null); });
 
     // The things in the picture: each has a star that lights its line, and turns its number.
-    if (shows) {
+    if (shows?.points) {
       shows.points.forEach((one, i) => {
         const value = el('output'), star = el('button', { className: 'learn-star', title: one.says, 'aria-label': `${one.name}. ${one.says}` }, el('i'), el('span', { textContent: one.name }), value);
         let from = null;
@@ -447,7 +453,7 @@ export async function mount(box, shell = {}) {
       });
       // Pulling the picture itself goes round what it shows.
       let from = null;
-      const eye = () => numbersIn(files[first], shows.eye);
+      const eye = () => shows.eye && numbersIn(files[first], shows.eye);
       room.addEventListener('pointerdown', (e) => { const all = eye(); if (!e.target.closest('.learn-star') && all?.[3].dial) { from = { x: e.clientX, y: e.clientY, turned: all[3], tilt: all[4] }; room.setPointerCapture(e.pointerId); } });
       room.addEventListener('pointermove', (e) => { if (!from) return; const { turned, tilt } = from; turnDial(turned.dial, turned.value - (e.clientX - from.x) * 0.006); if (tilt.dial) turnDial(tilt.dial, tilt.value + (e.clientY - from.y) * 0.004); });
       for (const name of ['pointerup', 'pointercancel']) room.addEventListener(name, () => { from = null; });
@@ -516,7 +522,7 @@ export async function mount(box, shell = {}) {
     }
     const rows = new Map();
     function showDials() {
-      if (shows || !it.has_picture) return;
+      if (shows?.points || !it.has_picture) return;
       for (const one of numbersOf(files[first])) {
         if (!one.dial) continue;
         const own = dialAt(one.dial);
@@ -625,8 +631,12 @@ export async function mount(box, shell = {}) {
     head.append(painted(fact.head.replace(/^public /, '').replace(/:$/, ''), (word) => word === fact.name ? null : link(word)));
     said.append(inline(told(fact.note).replace(/(\S)\n(?=\S)/g, '$1 '), link));
     const claims = fact.examples.map((text) => claim(fact.orb, text));
-    const out = el('div', { className: 'learn-card' }, head, told(fact.note) ? said : null, ...claims.map((it) => it.row), map(fact), el('div', { className: 'learn-row' },
-      copier(() => asWords(fact)),
+    // Until who uses it is here it is told without.
+    let known = { ...fact, uses: [], used_by: [] };
+    const web = el('div');
+    webs().then((all) => { const [uses, used_by] = all[`${fact.orb}.${fact.name}`] || [[], []]; known = { ...fact, uses, used_by }; web.append(map(known) || ''); }).catch(() => {});
+    const out = el('div', { className: 'learn-card' }, head, told(fact.note) ? said : null, ...claims.map((it) => it.row), web, el('div', { className: 'learn-row' },
+      copier(() => asWords(known)),
       shell.openIn ? el('button', { textContent: `Open ${fact.path}:${fact.line}`, onclick: () => toCode(fact.path, fact.line) }) : el('span', { className: 'learn-said learn-mono', textContent: `${fact.path}:${fact.line}` })));
     // One after another: they share one compiler.
     (async () => { for (const it of claims) { if (!out.isConnected && it !== claims[0]) return; await it.ask(); } })();
@@ -656,8 +666,8 @@ export async function mount(box, shell = {}) {
     };
     const listed = (name, all) => all.length ? [el('h2', { textContent: name }), el('div', { className: 'learn-list' }, ...all.map(row))] : [];
     const programs = page.examples.map((it) => ({ it, view: program(it) }));
-    const part = partOf(page.orb), group = part.groups.find(([, all]) => all.some(([name]) => name === page.orb));
-    const names = part.groups.flatMap(([, all]) => all.map(([name]) => name)), at = names.indexOf(page.orb);
+    const part = partOf(page.orb), group = part.groups.find(([, , all]) => all.includes(page.orb));
+    const names = part.groups.flatMap(([, , all]) => all), at = names.indexOf(page.orb);
     const md = el('button', { onclick: async () => { try { await navigator.clipboard.writeText(await got(`${page.orb}.md`, 'text')); md.lastChild.textContent = 'Copied'; } catch { globalThis.open(here(`${page.orb}.md`), '_blank'); } setTimeout(() => { md.lastChild.textContent = 'Copy as Markdown'; }, 1400); } }, sign('copy', 14), el('span', { textContent: 'Copy as Markdown' }));
     const article = el('article', { className: 'learn-page' },
       el('div', { className: 'learn-path' }, part.name, sign('chevron-right', 12), group[0]),
@@ -672,6 +682,8 @@ export async function mount(box, shell = {}) {
     const top = el('div', { className: 'learn-top' }, el('button', { className: 'learn-plain', 'aria-label': 'Show the menu', title: 'Show the menu', onclick: () => { whole.classList.remove('is-alone'); whole.classList.toggle('is-open'); } }, sign('panel-left', 18)), el('b', { textContent: page.orb }), el('button', { className: 'learn-plain', 'aria-label': 'Search', title: 'Search', onclick: find }, sign('search', 18)));
     main.replaceChildren(top, el('div', { className: 'learn-middle' }, article, toc));
     const where = () => { const edge = main.getBoundingClientRect().top + 120, now = heads.findLast((head) => head.getBoundingClientRect().top < edge); heads.forEach((head, i) => toc.children[i + 1].setAttribute('aria-current', String(head === now))); };
+    unfolded.clear();
+    unfolded.add(group[0]);
     main.onscroll = where;
     main.scrollTop = 0;
     showSide();
