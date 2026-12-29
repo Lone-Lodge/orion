@@ -24,6 +24,7 @@ picture:
 sound:
     loud = 0.8                     # everything
     groups = {"music": 0.5, "steps": 0.9}
+    headphones = false             # hears above and behind: for headphones, not for loudspeakers
     mono = false                   # both ears get all there is
     away = false                   # quiet while another window is used
 steering:
