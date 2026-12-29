@@ -13,6 +13,9 @@ hear_weather(edit voices, edit ears, sky, hits)
 speak(edit ears)
 ```
 
+All of it is played in the group `weather`, so `groups = {"weather": 1}` under `sound:` in `game.config` gives
+whoever plays a slider for it.
+
 `thunder(seed)` is one clap of its own, another for each number, to be played where you like.
 Falling snow makes the wind quieter, and a sandstorm hisses.
 
