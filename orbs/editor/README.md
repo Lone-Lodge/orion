@@ -79,6 +79,39 @@ How the desk is set is remembered for each game. On a telephone the tools share 
 
 The game has the room between the tools, and no more of it is drawn.
 
+## What one can do, a line each
+
+A **deed** is one thing to do. It stands by its icon in the ring round a thing it fits, in the ring that Space opens and in the search, and the game shows what would
+come of it while one only points at it. A press writes it in the scene, as one change to undo. This is all it takes, in a game or in an orb's `systems.or`:
+
+```orion
+use engine
+use editor
+
+define editor_tools() -> list of Tool<OrionGame, Has<Own> >: [quick("Effects", [
+    deed_values("Embers", "Effects", {"paint": "(1, 0.4, 0.1)", "coat.glow": "3"}, sign: "fire"),
+    deed_number("Glow", "Effects", "coat.glow", 0, 8, sign: "light"),
+    deed_there("Lantern", "Lights", "form = ball(0.3)\ncoat.glow = 4", sign: "light", up: 0.3)])]
+```
+
+The first word is its name and the second its kind. Those of one kind stand together in a ring outside the first one, whoever they come from: a new line with "Effects" is
+beside those there are.
+
+| | |
+|---|---|
+| `deed_values(name, kind, values)` | gives a thing these values. `none` takes one away |
+| `deed_number(name, kind, field, least, most)` | a number of a thing, pulled out with the hand |
+| `deed_there(name, kind, lines, up:)` | puts a thing where the hand is: `lines` is what stands in it in a scene |
+| `deed(name, kind, would)` | `would(w, path)` works out what comes of it, or `none`: `some(would_change(path, values))`, `would_wear`, `would_add` |
+| `deed_pull(name, kind, least, most, now, would)` | the same with a value: `now(w, path)` is what it is, and `would(w, path, value)` what comes of another |
+| `deed_done(name, kind, does)` | what is not written in the scene and not seen before: `does(w, on)` gives the changed `w`. To take a pen in the hand, or to stop a figure. With `needs: false` it does not need a thing, and with `pull: some(DeedPull{..})` it is done for each value while the hand pulls |
+
+All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own.
+
+**A value is pulled** to the side: press in the ring, pull, and let go where it is right. A press without a pull lets it follow the hand until the next press. Esc or the right button has it as it was.
+
+`quick(name, deeds)` is a tool with no panel and no place on the desk. One that has a panel gets them with `with_deeds(tool, deeds)`, where `deeds(w)` is asked while a ring is opened, so that they may be others at other times.
+
 ## A tool of your own
 
 ```orion
@@ -122,6 +155,7 @@ its `systems.or`, as [`nursery`](../nursery/README.md) does.
 | | |
 |---|---|
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
+| what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
 | in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` `show_editor`, `Flying` `flies_at` `flies_fov` `flies_near` for the free camera in `desk.flies` |
