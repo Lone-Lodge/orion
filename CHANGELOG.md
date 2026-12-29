@@ -15,7 +15,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   finished because the key lies behind its own door.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
-  made ready once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
+  made ready once for all looks that have them, and what `render` needs for light that bounces and for
+  mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
+  the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
