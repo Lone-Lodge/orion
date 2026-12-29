@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
+  stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
 - **A night is blue and a dusk violet** - `painted_light` and `painted_mood` in `skydial` light the shade so that one sees in it. Grass does not
   stand in rows (`turf`), a wood has lindens, `linden` in `flora`, some of them apricot (`woodland`), and in kit `town` tiles lie as a hand
   laid them and `"keep"` is a round house in plaster, with a door, windows and a pointed roof, that a wall may begin at.
