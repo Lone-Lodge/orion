@@ -125,6 +125,12 @@ def render(md):
                                 for r in rows) +
                         '</tbody></table>')
             continue
+        shown = re.fullmatch(r'!\[([^\]]*)\]\(([^)]+)\)', line.strip())
+        if shown:
+            flush()
+            body.append('<p><img src="' + shown[2] + '" alt="' + html.escape(shown[1]) + '" loading="lazy"></p>')
+            i += 1
+            continue
         if line.startswith('- '):
             flush()
             items = []

@@ -1,8 +1,9 @@
 // How the menu is laid out: parts, groups with their signs (signs.js), and the orbs of each. One that
 // stands nowhere comes under "More", so a new orb is found before anybody has placed it.
+// `first-game` is no orb but a guide, docs/FIRST_GAME.sv.md.
 export const PARTS = [
   ['Engine', 'Pictures, sound and matter', [
-    ['Start', 'play', 'engine play scene window settings loading camera steer input'],
+    ['Start', 'play', 'first-game engine play scene window settings loading camera steer input'],
     ['Picture', 'light', 'render vfx material lamps heaven glass trail marks detail stream patchwork texels gpu shader'],
     ['In the plane', 'grid', 'flat tiles shine'],
     ['On the screen', 'panel-left', 'ui controls widgets typeface language overture'],
