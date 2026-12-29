@@ -40,6 +40,7 @@ int PAGE(card_name)(char *out, int room);
 int PAGE(card_told)(char *out, int room);
 void PAGE(card_split)(void);
 int PAGE(card_took)(void);
+int PAGE(card_meter)(int wanted);
 void PAGE(card_close)(void);
 void PAGE(card_begin)(int width, int height);
 void PAGE(card_show)(void);
@@ -211,6 +212,7 @@ const char *gpu_told(i64 closely) {
     return orion_text_from_c(all);
 }
 i64 gpu_took(void) { return page_card_took(); }
+i64 gpu_meter(i64 wanted) { return page_card_meter((int)wanted); }
 i64 gpu_begin(i64 w, i64 h) { target = 0; gone_forget(); page_card_begin((int)w, (int)h); return 0; }
 i64 gpu_show(void) { page_card_show(); return 0; }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }
