@@ -68,9 +68,10 @@ define main():
   one: `vista` does so with its ground.
 - **`mirrors`** in `Copies` are looks that work out what a level mirror shows as if it lay still, before the picture is drawn: the last
   one at half the size and those before it at an eighth, which it reads as `mirrors_far`. Rays side by side then go the same way, and the
-  long way through the blocks is asked for few. `mirrored_in_blocks` and `mirrored_in_picture` say what is there, `laid_over` lays the one over
-  the other, and they answer with 1 added to the fourth number, or 0 where there is no mirror. A look of its own that takes
-  `mirrors: Picture` bends it by its waves with `from_mirrors` and adds the sky with `with_sky`. `vista` does so for its lakes.
+  long way through the blocks is asked for few. `mirrored_in_blocks` answers what is there with how far off it
+  is, and `mirrored_in_picture` lays what the picture shows over that, or over `mirrors_kept`, which is what `mirrors_far` has. A pixel of
+  0 is no mirror. A look of its own that takes `mirrors: Picture` bends it by its waves with `from_mirrors`, what is close by less than
+  what is far off, and adds the sky with `with_sky`. `vista` does so for its lakes.
 - **`idle`** in `Copies` names the functions of a look of your own that have nothing to do now, as the one that paints ice
   in summer: `idle: ["paint_ice"]`. A card makes room for all that a look may come to do, also for what it never
   reaches. The look is made once more without them beside the game, and is whole again in the picture they are not named.
