@@ -37,6 +37,7 @@ define main():
 | `title` `settings` `scene` `file` `fresh` `stand` `prepare` | as in [`play`](../play/README.md) |
 | `actions` | what one can do, for keys, pad and fingers, from [`steer`](../steer/README.md) |
 | `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew. The next time one is in it at once, where one was. What a game kept by an older version does not know of is said with `start_game(.., changes: ["Monster.hunger = 0.5"])`, as in [`save`](../save/README.md) |
+| `said` `opened` | for a game that is much more than what somebody has made in it, as a castle of 29,000 stones: `said` tells what of it to keep, with `saved_bytes`, and `opened` makes the game of that again, with `from_saved`. It is then kept within a second of each change |
 | `theme` | how menus look, from [`widgets`](../widgets/README.md) |
 | `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
 | `systems` | what the game does, in order |
