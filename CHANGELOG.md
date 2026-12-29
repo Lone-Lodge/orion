@@ -9,6 +9,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A figure's moves are mended in the picture** - press a figure in the editor of a game with `adventure` and take Pose. Time stands still, also at what was seen before the
   editor was opened, and hands, feet, elbows, knees, hips and head are pulled right. A hand by a ledge takes hold of its edge, or lies flat on a wall. Something of one
   move is mixed in another. It is `posture` on the thing in the scene, and one change to undo (`animate`, and `posture` for a game with figures of its own).
+- **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
+  errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
+  finished because the key lies behind its own door.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces is asked for from the start.
@@ -834,7 +837,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `claude mcp add orion -- orbit mcp` lets Claude Code in. It goes through the same door as `orbit ask`, which a finished game does not have.
 - `orbit run` says why a program with a window went away: the time, which version, what it ended with, and whether its
   window was asked to close. On Windows a new version no longer comes in front of the program one is in,
-  also when its window is maximised.
+  also when its window is maximised. One that takes over while the first still loads waits hidden for its first picture,
+  and gets the port that `orbit ask` and `orbit mcp` knock at as soon as it is free.
 
 ### Changed
 - **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel

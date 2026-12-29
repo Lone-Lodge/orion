@@ -1370,10 +1370,23 @@ void orion_list_swap_in(void *at_list, long long at, long long word, long long s
 
 void orion_list_put(void *list, long long at, long long word) { orion_list_swap_in(list, at, word, 1); }
 
+/* The record at `from` in another shape: `(1.5, 2.5)` kept as two of 64 bits, read
+ * as two `f32`. */
+static void shape_recast(long long shape, char *at, long long was, const char *from) {
+    if (shape < SHAPE_RECORD || was < SHAPE_RECORD) {
+        shape_write(shape, at, shape_read(was, from));
+        return;
+    }
+    const long long *to = record_shape(shape) + 2, *of = record_shape(was) + 2;
+    for (long long i = 0; i < to[-1] && i < of[-1]; i++) shape_recast(to[i * 2], at + to[i * 2 + 1], of[i * 2], from + of[i * 2 + 1]);
+}
+
 /* Where a record can be read, when the list is not one of its shape: a draft of
  * what `at` holds, good until the next one. */
 void *orion_item_out(const void *at_list, long long at, long long shape) {
-    shape_write(shape, (char *)record_draft, ((const long long *)at_list)[at + 2]);
+    const long long *list = (const long long *)at_list;
+    if (list_shape(list) >= SHAPE_RECORD) shape_recast(shape, (char *)record_draft, list_shape(list), list_place(list, at));
+    else shape_write(shape, (char *)record_draft, list[at + 2]);
     return record_draft;
 }
 void *orion_item_draft(void) { return record_draft; }
