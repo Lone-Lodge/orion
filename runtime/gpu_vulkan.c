@@ -75,7 +75,7 @@ typedef struct {
     int deep_gone;               /* 1 when how deep it is is to be cleared yet, 2 when it was not kept */
     uint32_t width, height;
     making *pipelines[7]; /* on colours, the same look on light, both where nothing is kept of how deep it is, both on smooth edges, and on a picture of depth */
-    VkShaderModule vertex, pixel;
+    VkShaderModule vertex, pixel, holes; /* `holes` is `pixel` that only says where nothing is */
     int how, bright;            /* LOOK_..., and what a picture holds: 0 colours, 1 light and `DEEP_ALONE` how deep it is */
     uint32_t drawn_in, drawn_times; /* the picture it was last drawn on in, and how often */
     VkPipelineLayout layout;
@@ -513,6 +513,7 @@ static void thing_end(thing *t) {
     for (int i = 0; i < 7; i++) pipeline_end(t->pipelines[i]);
     if (t->vertex) pvkDestroyShaderModule(device, t->vertex, NULL);
     if (t->pixel) pvkDestroyShaderModule(device, t->pixel, NULL);
+    if (t->holes) pvkDestroyShaderModule(device, t->holes, NULL);
     if (t->layout) pvkDestroyPipelineLayout(device, t->layout, NULL);
     if (t->set) pvkDestroyDescriptorSetLayout(device, t->set, NULL);
     memset(t, 0, sizeof *t);
@@ -975,10 +976,35 @@ void *gpu_pixels(i64 id) {
 }
 
 /* ---- Looks and works ---- */
-static VkShaderModule module_of(const void *words) {
-    VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)list_length(words) * 4, list_items(words)};
+static VkShaderModule module_from(const uint32_t *words, size_t count) {
+    VkShaderModuleCreateInfo info = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, count * 4, words};
     VkShaderModule module;
     must(pvkCreateShaderModule(device, &info, NULL, &module), "take a shader");
+    return module;
+}
+
+static VkShaderModule module_of(const void *words) { return module_from(list_items(words), (size_t)list_length(words)); }
+
+/* The same pixels without their colour, for a picture that has none: their way out is neither written to nor told of. */
+static VkShaderModule module_colourless(const void *list) {
+    enum { ENTRY = 15, VARIABLE = 59, STORE = 62, OUT = 3 };
+    size_t count = (size_t)list_length(list), size, kept = 5;
+    const uint32_t *words = list_items(list);
+    uint32_t *less = malloc(count * 4), out = 0;
+    for (size_t i = 5; i < count && (size = words[i] >> 16); i += size)
+        if ((words[i] & 65535) == VARIABLE && words[i + 3] == OUT) out = words[i + 2];
+    memcpy(less, words, 5 * 4);
+    for (size_t i = 5; i < count && (size = words[i] >> 16); i += size) {
+        uint32_t what = words[i] & 65535;
+        if (what == STORE && words[i + 1] == out) continue;
+        size_t at = kept;
+        /* The name of an entry is "main", in two words, and then come its ways in and out. */
+        for (size_t k = 0; k < size; k++)
+            if (what != ENTRY || k < 5 || words[i + k] != out) less[kept++] = words[i + k];
+        less[at] = (uint32_t)(kept - at) << 16 | what;
+    }
+    VkShaderModule module = module_from(less, kept);
+    free(less);
     return module;
 }
 
@@ -1023,6 +1049,7 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     if (kind == ON_DEPTH) {
         /* Nothing is coloured, so the pixels are asked only where some of them are not there. */
         info.stageCount = t->how & LOOK_HOLES ? 2 : 1;
+        stages[1].module = t->holes;
         blend.attachmentCount = 0;
         info.renderPass = deep_pass[0];
     }
@@ -1184,6 +1211,7 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
     layout_make(t, shapes);
     t->vertex = module_of(corners);
     t->pixel = module_of(pixels);
+    if (how & LOOK_HOLES) t->holes = module_colourless(pixels);
     t->how = (int)how;
     snprintf(t->name, sizeof t->name, "%s", pixels_text);
     /* What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there. */
