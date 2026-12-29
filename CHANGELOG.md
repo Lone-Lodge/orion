@@ -17,6 +17,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   stops stand on the line of time. *Stand on it* makes a part a lift that takes the runner along (`goes` in `flat`, `solid` in `tiles`).
 - **Pictures that bend in 2D** - `bends` on a thing: cloth that hangs, a flag that waves, a tree that sways from its foot, and with `hangs` a scarf that goes with the neck of
   the one who runs. *Bend* and *Cloth* in the rings. The orb `swing` is how they swing, and `bent_along` in `flat` draws any picture along a line.
+- **Fire, smoke, rain and snow in 2D** - `effect = (name: "fire")` in the scene, or *Effects* in the rings, with eleven ready ones, and one's own as data. What glows lights what is round
+  it, and `PlayEffect` plays one once. The orb `particles`. *Physics shapes* in the ring draws what the game really meets with over the picture.
 - **Aseprite files and sprite sheets** - `pictures()` in a 2D game names `.aseprite` files, sheets in rows and sheets with a .json from Aseprite or TexturePacker. Tags are
   moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and

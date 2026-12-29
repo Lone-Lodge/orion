@@ -9,6 +9,7 @@ use inspect (Sights, ThingBox, thing_box)
 use loading (LoadingScreen, orion_loading)
 use log (log_warn)
 use math
+use particles (EffectSeen, ParticleEffect, Particles, add_particle_pictures, effect_lasts, particles_at, ready_effects)
 use play (Sight, steps_are)
 use png (read_png)
 use scene
@@ -54,6 +55,11 @@ type PictureFile: file: text, json: text = "", across: number = 1, down: number 
 define pictures() -> table of PictureFile: {}
 # Whether a pixel is to stay a square with clean edges, however large it is drawn.
 pixel_art = false
+
+# The game's own effects, beside "fire", "smoke" and the others of `particles`. One with the name of one of those is seen instead of it.
+define effects() -> table of ParticleEffect: {}
+# The bodies that the game meets with, for *Physics shapes* in the editor: what each is, "still", "loose", "runs" or "place", and its corners.
+define orion_bodies(_g: Game) -> list of (text, list of Vec2): []
 
 # Where `orbit run -- still 1280 720 build/seen_` makes pictures and `orbit run -- flaws` looks for what flickers, as in `engine`.
 type Stop: name: text, sends: list of Event, seconds: f32, moves: list of Event
@@ -103,6 +109,15 @@ component goes: Travel
 type Went: from: Vec2, turned: f32, clock: f32
 component went: Went only engine
 
+# Fire, smoke, rain: `effect = (name: "fire", high: 1.4, tint: (0.3, 0.6, 1))`, as wide as the `size` of the thing. The numbers are how many times as much as
+# it is by itself: `much` how many there are, `size` how large, `high` how fast it goes, `life` how long each lives. With `behind` it is seen behind what stands there.
+type EffectHere: name: text, much: maybe f32, size: maybe f32, high: maybe f32, life: maybe f32, glow: maybe f32, tint: maybe Vec3, behind: maybe truth
+component effect: EffectHere
+# Seen once, where nothing stands: a puff of dust under a foot, a burst.
+event PlayEffect: name: text, at: Vec2, size: f32 = 1
+type EffectPlayed: it: PlayEffect, since: f32
+singleton Effects: once: list of EffectPlayed = [], count: number = 0
+
 # A picture that bends, held by one side: cloth and hair `at_top`, a flag `at_left`, a tree `at_bottom`. `stiff` is from 0, as cloth, to 1, as a
 # board, `heavy` how much of the weight it feels and `light` how much of the wind. What
 # hangs on another is seen behind all that stands there, or in its own place with `front`.
@@ -137,6 +152,11 @@ system orion_goes(it: Enter, edit place: Place): place.going = some(it)
 system orion_sounds(it: PlaySound, edit sounds: Sounds):
     sounds.once = append(part(sounds.once, max(0, length(sounds.once) - 15), length(sounds.once)), it)
     sounds.count += 1
+
+system orion_effects(it: PlayEffect, now, edit effects: Effects):
+    effects.once = append(keep(effects.once, (e: EffectPlayed) -> truth: now.clock >= e.since and now.clock < e.since + 10), EffectPlayed{it: it, since: now.clock})
+    effects.count += 1
+
 system orion_no_sounds(_place: Place) -> list of Playing: []
 
 system orion_no_words(_place: Place) -> list of Part: []
@@ -195,6 +215,8 @@ define reel_of(it: PictureFile) -> result Reel:
 # A kit gives its own sheet to this, so that a game can have pictures beside those of the kit.
 define with_pictures(sheet: Sheet) -> Sheet:
     edit out = sheet
+    add_particle_pictures(edit out)
+    _ = add_drawing(edit out, "flat:line", painted(4, 4, (_x: f32, _y: f32) -> Paint: Paint{colour: vec4(1, 1, 1, 1), glow: 0}))
     loop name, r in orion_reels(): add_reel(edit out, name, r)
     out
 
@@ -317,7 +339,102 @@ define orion_woven(g: Game, things: list of Sprite) -> list of Layer:
                         straight = []
                         out = append(out, bent_sprites(data([b])))
     if length(straight) > 0: out = append(out, sprites(data(straight)))
-    if length(behind) is 0 then out else [bent_sprites(data(behind))] + out
+    if length(behind) > 0: out = [bent_sprites(data(behind))] + out
+    burns_behind = orion_burning(g, true)
+    burns = orion_burning(g, false)
+    if length(burns_behind) > 0: out = [sprites(data(burns_behind))] + out
+    if length(burns) > 0 then append(out, sprites(data(burns))) else out
+
+define effect_named(name: text) -> maybe ParticleEffect:
+    if not slot_has("flat:effects"):
+        edit all_of = ready_effects()
+        loop own, e in effects(): all_of[own] = e
+        slot_set("flat:effects", all_of)
+    known: table of ParticleEffect = slot_get("flat:effects")
+    if has(known, name) then some(known[name]) else none
+
+# All that burns, smokes and falls, before what stands in the scene or behind it.
+define orion_burning(g: Game, behind: truth) -> list of Sprite:
+    edit out: list of Sprite = []
+    loop slot in 0 until length(g.effect.items) where g.effect.turns[slot] is not 0:
+        id = Id{slot: slot, turn: g.effect.turns[slot]}
+        if not has_part(g.effect, g.who, id) or not has_part(g.at, g.who, id): continue
+        it = g.effect.items[slot]
+        if (it.behind is some(true)) is not behind: continue
+        choose effect_named(it.name):
+            none then _ = 0
+            some(e) then:
+                at = g.at.items[slot]
+                life = said_of(it.life, 1)
+                tint = choose it.tint:
+                    some(t) then t
+                    none then vec3(1, 1, 1)
+                size = if has_part(g.size, g.who, id) then g.size.items[slot] else vec2(1, 1)
+                seen = EffectSeen{at: at, size: vec2(abs(size.x), abs(size.y)), much: said_of(it.much, 1), scale: said_of(it.size, 1), high: said_of(it.high, 1), life: life, glow: said_of(it.glow, 1), tint: tint, wind: breeze(at, g.now.clock), seed: slot}
+                # One that is over by itself comes again after a while when it stands in a scene.
+                out = out + particles_at(e, seen, if e.once then g.now.clock % (effect_lasts(e, life) + 1) else g.now.clock)
+    if behind: return out
+    loop i, e in g.effects.once:
+        choose effect_named(e.it.name):
+            some(one) then:
+                since = g.now.clock - e.since
+                if since >= 0 and since < effect_lasts(one): out = out + particles_at(one, EffectSeen{at: e.it.at, size: vec2(e.it.size, e.it.size), scale: e.it.size, high: e.it.size, wind: vec2(0, 0), seed: g.effects.count + i}, since)
+            none then _ = 0
+    out
+
+# Whether anything in the scene burns so that it lights what is round it.
+define has_burning(g: Game) -> truth:
+    loop slot in 0 until length(g.effect.items) where g.effect.turns[slot] is not 0:
+        if not has_part(g.effect, g.who, Id{slot: slot, turn: g.effect.turns[slot]}): continue
+        choose effect_named(g.effect.items[slot].name):
+            some(e) then if any(e.parts, (p: Particles) -> truth: p.glow > 0): return true
+            none then _ = 0
+    false
+
+# Effects in the rings: to put out, and what the one that is chosen is like.
+define effect_tools() -> list of Tool<OrionGame, OrionThing>:
+    if not slot_has("flat:effects"): _ = effect_named("fire")
+    known: table of ParticleEffect = slot_get("flat:effects")
+    is_one = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "effect.name") is not ""
+    filled = (e: ParticleEffect) -> truth: any(e.parts, (p: Particles) -> truth: p.fills)
+    pulls = [("Amount", "much", "particle"), ("Size", "size", "scale"), ("Height", "high", "chevron up"), ("Lasts", "life", "time"), ("Glow", "glow", "light")]
+    paints = [("Orange", "none"), ("Blue", "(0.2, 0.55, 1.6)"), ("Green", "(0.4, 1.3, 0.4)"), ("Violet", "(0.75, 0.4, 1.7)"), ("Dark", "(0.35, 0.33, 0.35)")]
+    edit deeds: list of Deed<OrionGame, OrionThing> = loop (name, field, sign) in pulls: collect deed_from(name, "effect.{field}", sign, is_one)
+    loop (name, tint) in paints: deeds = append(deeds, deed_values(if name is "Orange" then "Its own colour" else name, "Effect", {"effect.tint": tint}, sign: "paint", fits: is_one))
+    deeds = append(deeds, deed_values("Behind", "Effect", {"effect.behind": "true"}, sign: "hidden", fits: (w: Worked<OrionGame, OrionThing>, path: text) -> truth: is_one(w, path) and value_there(w, path, "effect.behind") is not "true"))
+    deeds = append(deeds, deed_values("In front", "Effect", {"effect.behind": "none"}, sign: "visible", fits: (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "effect.behind") is "true"))
+    signs = {"fire": "fire", "smoke": "smoke", "dust": "dust", "puff": "dust", "leaves": "leaf", "snow": "snow", "rain": "rain", "fireflies": "light"}
+    loop name, e in known: deeds = append(deeds, deed_there("{upper(part(name, 0, 1))}{part(name, 1, length(name))}", "Effects", "effect = (name: \"{name}\")\nsize = {if filled(e) then "(8, 5)" else "(1, 1)"}", sign: if has(signs, name) then signs[name] else "particle"))
+    [quick("Effects", deeds)]
+
+# A number that is 1 when nothing is said of it.
+define deed_from(name: text, field: text, sign: text, fits: function(Worked<OrionGame, OrionThing>, text) -> truth) -> Deed<OrionGame, OrionThing>:
+    now_is = (w: Worked<OrionGame, OrionThing>, path: text) -> f32:
+        said = value_there(w, path, field)
+        if is_number(said) then said as f32 else 1
+    deed_pull(name, "Effect", 0, 4, now_is, (_w: Worked<OrionGame, OrionThing>, path: text, x: f32) -> maybe WouldBe: some(would_change(path, [BridgeValue{field: field, value: "{round(x * 100) / 100}"}])), sign: sign, fits: fits)
+
+# --- The shapes of physics ---
+
+# What the game meets with, drawn over the picture: ground in blue, what is loose in orange, who runs in green.
+define body_lines(g: Game) -> list of Layer:
+    edit out: list of Sprite = []
+    look = picture_named("flat:line")
+    wide = g.view.high / 360
+    paints = {"still": vec4(0.25, 0.65, 1, 1), "loose": vec4(1, 0.6, 0.15, 1), "runs": vec4(0.3, 0.95, 0.45, 1), "place": vec4(1, 0.35, 0.8, 1)}
+    loop (sort, corners) in orion_bodies(g):
+        paint = if has(paints, sort) then paints[sort] else vec4(1, 1, 1, 1)
+        loop i, a in corners:
+            b = corners[(i + 1) % length(corners)]
+            way = sub2(b, a)
+            out = append(out, Sprite{..sprite(look, mix2(a, b, 0.5), vec2(magnitude2(way) + wide, wide)), turned: atan2(way.y, way.x), tint: paint})
+    if length(out) is 0 then [] else [Layer{..sprites(data(out)), lit: 0, in_light: false}]
+
+define body_tools() -> list of Tool<OrionGame, OrionThing>:
+    turn_over = (w: Worked<OrionGame, OrionThing>, _on: DeedAt) -> Worked<OrionGame, OrionThing>:
+        slot_set("flat:bodies", not slot_get("flat:bodies", false))
+        w
+    [quick("Physics shapes", [deed_done("Physics shapes", "Look", turn_over, sign: "visible", needs: false)])]
 
 # How a thing bends, in the ring round it.
 define bend_tools() -> list of Tool<OrionGame, OrionThing>:
@@ -369,7 +486,7 @@ define has_air(g: Game) -> truth:
 
 # How much of the light a kit's layers take when its pictures are shown in their very colours: none when the scene says nothing of light,
 # only what lamps give beyond the day (-1) when it has lamps but no `air`, and all of it when there is one.
-define orion_lit_by(g: Game) -> f32: if has_air(g) then 1 else if length(orion_lamps(g)) > 0 then -1 else 0
+define orion_lit_by(g: Game) -> f32: if has_air(g) then 1 else if length(orion_lamps(g)) > 0 or has_burning(g) then -1 else 0
 
 # Light in the rings of the editor: lamps and shades to put out, how strong they are, and the time of the day.
 define light_tools() -> list of Tool<OrionGame, OrionThing>:
@@ -692,7 +809,7 @@ define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<Orion
     edit art = stage.art
     g.view = orion_viewed(g.view)
     layers = orion_layers(edit art, g, see.screen, every_sprite(g))
-    draw_flat(edit art.flat, Scope{..scope(g.view.at, g.view.high), shaken: g.view.shaken}, see.screen, g.now.clock, orion_lit(edit art, g, layers))
+    draw_flat(edit art.flat, Scope{..scope(g.view.at, g.view.high), shaken: g.view.shaken}, see.screen, g.now.clock, orion_lit(edit art, g, layers) + (if slot_get("flat:bodies", false) then body_lines(g) else []))
     stage.art = art
     stage
 
@@ -723,7 +840,7 @@ define orion_looked_at(e: Engine<OrionGame, OrionThing, OrionArt, Event>):
 define main():
     steps_are(steps_a_second)
     if length(arguments) > 1 and (arguments[1] is "still" or arguments[1] is "flaws"): orion_looked_at(orion_engine())
-    else: start_game(orion_engine(), tools: editor_tools() + kit_tools() + light_tools() + bend_tools() + picture_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
+    else: start_game(orion_engine(), tools: editor_tools() + kit_tools() + light_tools() + bend_tools() + picture_tools() + effect_tools() + body_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
 
 define orion_settled(before: OrionGame, name: text, written: text) -> OrionGame:
     edit g = before
