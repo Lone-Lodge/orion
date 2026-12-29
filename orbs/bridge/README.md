@@ -90,7 +90,7 @@ can ask, and web pages that try are hung up on.
 
 | | |
 |---|---|
-| in the loop | `open_bridge` `meet` `usual_port` |
+| in the loop | `open_bridge` `meet` `usual_port`, and `open_beside` `is_to_leave` for one more scene at the same time |
 | to the file | `save_thing` `change_thing` `change_values` `change_all` `with_values` `add_thing` `add_written` `remove_thing` `undo_change` `redo_change` `hold_changes` `written_of` `add_copy` `read_alone` |
 | what has changed | `changes_of` `SceneChange` `agree_to` `agree_to_all` `put_back` `show_before` |
 | what a thing has | `values_of` |
@@ -99,7 +99,7 @@ can ask, and web pages that try are hung up on.
 | an AI let in by the program | `ask_for_helper` `helper_answers` `as_one_change` |
 | pictures | `picture_asked` `give_picture` |
 | how it is | `bridge_step` `bridge_why` |
-| no file, as in a page | `has_file` `give_scene` `write_scene` `give_text` `bridge_text` |
+| no file, as in a page | `has_file` `give_scene` `write_scene` `settle_scene` `give_text` `bridge_text` |
 
 ## Watch out for
 
