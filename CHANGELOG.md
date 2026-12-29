@@ -76,6 +76,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   small picture of itself, and the thing does what is pointed at. A ring with more than it has room for has them in rows.
 - **One's own figure from Blender is the one that is steered** - `model = "knight"` on the one who walks, and it stands, runs, jumps, climbs and slides by all the moves of the
   engine, on arms and legs of its own length and with its fingers over the edge. No skeleton of a certain kind and nothing to set up (`build_of` in `puppet`).
+- **Recordings in a folder, for every body** - put `wave.bvh` or `sword.glb` in `moves` and `moves = "sword/Slash"` has anybody on two legs do it, on arms and legs of their
+  own length: models, the engine's own figure and the one who is steered, who walks on meanwhile. They are in the ring, and one let go over the game is there at once (`movebook`).
 - **A window where a figure plays its moves** - Animate in the editor shows the figure by itself, with all its moves to press, the line of time, and hands and feet to
   pull. A game with nobody who walks, as Bramblewick, has the engine's own figure there.
 - **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is

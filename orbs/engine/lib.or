@@ -33,7 +33,7 @@ use editor (Deed, Desk, Tool, Worked, WouldBe, deed_values, draw_desk, edit_turn
 use flaws
 use glass (Glass, glass_look, glazed, solid_glass, thin_glass, window_glass)
 use fault (remember)
-use glb (Acting, Actor, Glb, GlbModel, Stance, actors_of, acts, at_rest, box_of, copies_of, idles_in, movement_drawn, movement_names, moves_said, not_acting, on_card, read_glb, whole_mesh)
+use glb (Acting, Actor, Glb, GlbModel, Stance, actors_of, acts, at_rest, box_of, copies_of, has_movement, idles_in, movement_drawn, movement_names, moves_said, not_acting, on_card, read_glb, whole_mesh)
 use gpu
 use helper (helper_tool, helper_turn)
 use grip (button_called, key_just_used, pad_held)
@@ -53,6 +53,7 @@ use photo (Photo, PhotoWish, PhotoWords, begin_photo, end_photo, new_photo, phot
 use os (delete_file, mkdir_all, read_file, remove_tree, write_file)
 use overture
 use play
+use puppet (rig_of)
 use preview (draw_previews)
 use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, effort_named, eye_at, eye_in_use, finished, just, lit_worn, look_through, mixed, mixed_over, new_render, noise_slope, own_look, picture_drawn, see_anew, shown_colour, skin_look, uneven, upscaler_asked, view, way_to, with_marks)
 use save
@@ -65,6 +66,7 @@ use steer
 use tabs (Opens, in_another_scene, scenes_turn)
 use travel (Travel, TravelGround, Traveller, travel_at, travel_clock, travel_seen, travel_told, travel_tool)
 use ambience (AmbienceGround, SoundZone, ZonePlace, ambience_names, ambience_seen, ambience_tool)
+use movebook (file_of_move, has_move, lend_move, move_found, moves_there, take_moves)
 use mixer (MixThing, is_mixed_by_scene, mixer_tool, mixer_turn)
 use typeface
 use ui
@@ -3094,10 +3096,63 @@ define movements_tool given game, parts (_live: Bridge<game, parts>) -> Tool<gam
 define movement_deeds given game, parts (w: Worked<game, parts>) -> list of Deed<game, parts>:
     all = movers_there()
     edit out: list of Deed<game, parts> = []
-    if length(all) is 0: return out
-    loop model in unique([its_model(w, w.desk.inside.chosen), its_model(w, w.desk.on.path)]) where has(all, model):
-        loop name in movement_names(all[model]): out = append(out, movement_deed(w, model, name, movement_sign(model, all[model], name)))
+    loop path in unique([w.desk.inside.chosen, w.desk.on.path]) where path is not "":
+        model = its_model(w, path)
+        is_body = has(bodies_that_act(), path)
+        if not is_body and not has(all, model): continue
+        if has(all, model): loop name in own_movements(all[model]): out = append(out, movement_deed(w, model, name, movement_sign(model, all[model], name)))
+        # And those in the folder `moves`, that whoever has two legs can do.
+        if is_body or has_two_legs(model, all[model]):
+            loop called in moves_there():
+                if has(all, model) and has(own_movements(all[model]), called): continue
+                choose move_found(called):
+                    some(it) then out = append(out, movement_deed(w, model, called, movement_sign("moves of {file_of_move(called)}", it.glb, it.name)))
+                    none then _ = 0
     out
+
+# Its own, and not what it has been lent out of a file.
+define own_movements(g: Glb) -> list of text: loop name in movement_names(g) where not has_move(name): collect name
+
+define two_legged() -> table of truth: slot_get("engine:two legs", no_legs())
+define no_legs() -> table of truth: {}
+define has_two_legs(model: text, g: Glb) -> truth:
+    all = two_legged()
+    if has(all, model): return all[model]
+    is_so = choose rig_of(g):
+        ok(_rig) then true
+        error(_why) then false
+    edit more = all
+    more[model] = is_so
+    slot_set("engine:two legs", more)
+    is_so
+
+# Whose figure an orb draws, and what each of them is told to do.
+define bodies_that_act() -> table of text: slot_get("engine:bodies", no_words())
+define no_words() -> table of text: {}
+
+# The thing at `path` in the scene is somebody on two legs that an orb draws and that does what its `moves` say, as whoever is steered. The answer is what
+# it is told now, also while somebody in the editor points at a movement without choosing it.
+# no example: is told in the picture before - proven by templates/3d
+public define told_to_do(path: text) -> text:
+    edit all = bodies_that_act()
+    if not has(all, path):
+        all[path] = ""
+        slot_set("engine:bodies", all)
+    all[path]
+
+define tell_bodies given own (t: Things<own>):
+    edit all = bodies_that_act()
+    if length(all) is 0: return
+    edit is_new = false
+    loop path in keys(all):
+        choose thing_named(t, path):
+            some(id) then:
+                says = said(has_now(t, id).moves, "")
+                if says is not all[path]:
+                    all[path] = says
+                    is_new = true
+            none then _ = 0
+    if is_new: slot_set("engine:bodies", all)
 
 define its_model given game, parts (w: Worked<game, parts>, path: text) -> text: replace(value_there(w, path, "model"), "\"", "")
 
@@ -3115,6 +3170,51 @@ models_folder = "models"
 
 define model_file(name: text) -> text: "{models_folder}/{name}.glb"
 
+# --- Movements from files ---
+
+moves_folder = "moves"
+
+define move_file(name: text) -> text: "{moves_folder}/{name}.glb"
+define other_move_file(name: text) -> text: "{moves_folder}/{name}.bvh"
+define is_move_file(path: text) -> truth: starts_with(path, "{moves_folder}/")
+
+# "wave" of "moves/wave.bvh", and "" of what holds no movements.
+define moves_named(path: text) -> text:
+    parts = split(path, "/")
+    file = parts[length(parts) - 1]
+    if ends_with(lower(file), ".glb") or ends_with(lower(file), ".bvh") then path_without_end(file) else ""
+
+define no_list() -> list of text: []
+
+# Asks for the files of the movements in `says`, as "wave, idle". They are there some pictures later, and `movebook` has them then.
+# no example: reads a file - proven by test_a_movement_file_is_told_by_its_folder
+public define want_moves(says: text):
+    loop name in moves_said(says) where name is not "idle" and name is not "stay" and not has_move(name):
+        all = slot_get("engine:moves wanted", no_list())
+        if not has(all, file_of_move(name)): slot_set("engine:moves wanted", append(all, file_of_move(name)))
+
+# Reads one, and says what was wrong with it.
+define take_move_file(path: text, bytes: text):
+    why = take_moves(moves_named(path), bytes)
+    if why is not "": log_warn("`{path}`: {why}")
+
+# A model that is told to do what it has not got in its own file is lent it out of `moves`, once. True when it has more than before.
+define lent_moves(edit w: Shown, model: text, says: text) -> truth:
+    edit is_more = false
+    loop name in moves_said(says) where name is not "idle" and name is not "stay" and not has_movement(w.from_files[model].glb, name):
+        if not has_move(name): want_moves(name)
+        else if not has(w.files.stamps, "lent {name} to {model}"):
+            w.files.stamps["lent {name} to {model}"] = 1
+            edit whole = w.from_files[model]
+            if lend_move(edit whole.glb, name):
+                w.from_files[model] = whole
+                edit all = movers_there()
+                all[model] = whole.glb
+                slot_set("engine:movers", all)
+                is_more = true
+            else: log_warn("`{model}` cannot do `{name}`: it has no two legs, two arms and a head that go by such names")
+    is_more
+
 # "fox" of "models/fox.glb" and of "fox.glb", and "" of what is no model.
 define model_named(path: text) -> text:
     parts = split(path, "/")
@@ -3130,40 +3230,77 @@ define models_come(edit w: Shown, now: f32, is_shown: truth) -> truth:
         refresh(edit w.files)
         folder = if is_shown then folder_beside(models_folder) else ""
         if folder is not "": loop path in files_in(folder) where model_named(path) is path_without_end(path): want(edit w.files, model_file(model_named(path)))
+        moves = folder_beside(moves_folder)
+        if moves is not "": loop path in files_in(moves) where moves_named(path) is not "" and moves_named(path) is path_without_end(path): want(edit w.files, "{moves_folder}/{path}")
+    wanted = slot_get("engine:moves wanted", no_list())
+    loop name in wanted where not has(w.files.stamps, "asked {name}"):
+        w.files.stamps["asked {name}"] = 1
+        want(edit w.files, move_file(name))
     edit changed = false
     if length(w.files.coming) > 0:
         loop path in arrivals(edit w.files):
-            if take_model(edit w, model_named(path), asset_or(w.files, path, "")): changed = true
+            if is_move_file(path):
+                take_move_file(path, asset_or(w.files, path, ""))
+                take_back_lent(edit w, moves_named(path))
+            else if take_model(edit w, model_named(path), asset_or(w.files, path, "")): changed = true
             if not is_edited: forget(edit w.files, path)
         # It is said once, and the game goes on without the thing.
         loop path in w.files.missing:
+            if is_move_file(path) and ends_with(path, ".glb"):
+                # Then it may be a recording.
+                want(edit w.files, other_move_file(moves_named(path)))
+                continue
             if not has(w.files.stamps, "said {path}"):
                 w.files.stamps["said {path}"] = 1
-                log_warn("a thing in the scene has the model `{model_named(path)}`, and there is no `{path}`; `new_shown` was given {keys(w.models)}")
+                if is_move_file(path): log_warn("somebody is told to do `{moves_named(path)}`, and there is no `{move_file(moves_named(path))}` and no `{path}`")
+                else: log_warn("a thing in the scene has the model `{model_named(path)}`, and there is no `{path}`; `new_shown` was given {keys(w.models)}")
     if slot_get("engine:edited", 0) > 0:
         loop given in given_files():
             name = model_named(given.path)
-            if name is "": log_warn("`{given.path}` was let go over the game, and only a .glb is taken")
+            if moves_named(given.path) is "": log_warn("`{given.path}` was let go over the game, and only a .glb or a .bvh is taken")
+            else if name is "" or has_only_moves(given.bytes):
+                end = if name is "" then "bvh" else "glb"
+                kept = kept_file(moves_folder, moves_named(given.path), end, given.bytes)
+                called = if kept is "" then moves_named(given.path) else kept
+                if kept is not "": want(edit w.files, "{moves_folder}/{kept}.{end}")
+                else: take_move_file("{moves_folder}/{called}.{end}", given.bytes)
+                log_info("`{called}` is a movement in the ring round whoever has two legs")
             else:
-                kept = kept_model(name, given.bytes)
+                kept = kept_file(models_folder, name, "glb", given.bytes)
                 if kept is not "": want(edit w.files, model_file(kept))
                 else if take_model(edit w, name, given.bytes): changed = true
                 log_info("`{if kept is "" then name else kept}` is in the Library")
     if changed: forget_meshes(edit w)
     changed
 
-# Written beside the other models of the game, so that it is there the next time, and what it is called there: another file of that name is left as it
+# A .glb with bones that go and nothing to see is a recording, and no model.
+define has_only_moves(bytes: text) -> truth:
+    choose read_glb(bytes):
+        ok(g) then length(g.parts) is 0 and length(g.movements) > 0
+        error(_why) then false
+
+# What was lent out of a file that is there anew is lent anew.
+define take_back_lent(edit w: Shown, file: text):
+    loop model in keys(w.from_files):
+        edit whole = w.from_files[model]
+        left = loop m in whole.glb.movements where not (file_of_move(m.name) is file and has(w.files.stamps, "lent {m.name} to {model}")): collect m
+        if length(left) < length(whole.glb.movements):
+            loop m in whole.glb.movements where file_of_move(m.name) is file: w.files.stamps = map_remove(w.files.stamps, "lent {m.name} to {model}")
+            whole.glb.movements = left
+            w.from_files[model] = whole
+
+# Written beside the others of the game, so that it is there the next time, and what it is called there: another file of that name is left as it
 # is. "" in a page, which has no folders: there it is there until the page is closed.
-define kept_model(name: text, bytes: text) -> text:
-    _ = mkdir_all(models_folder)
-    folder = folder_beside(models_folder)
+define kept_file(within: text, name: text, end: text, bytes: text) -> text:
+    _ = mkdir_all(within)
+    folder = folder_beside(within)
     if folder is "": return ""
     there = files_in(folder)
     edit called = name
     edit n = 1
     loop:
-        at = model_file(called)
-        if not has(there, "{called}.glb"): return if file_write(at, bytes) is 1 then called else ""
+        at = "{within}/{called}.{end}"
+        if not has(there, "{called}.{end}"): return if file_write(at, bytes) is 1 then called else ""
         if read_file(at) is bytes: return called
         n += 1
         called = "{name} {n}"
@@ -3190,6 +3327,8 @@ define take_model(edit w: Shown, name: text, bytes: text) -> truth:
                 edit all = movers_there()
                 all[name] = g
                 slot_set("engine:movers", all)
+            slot_set("engine:two legs", no_legs())
+            loop stamp in keys(w.files.stamps) where starts_with(stamp, "lent ") and ends_with(stamp, " to {name}"): w.files.stamps = map_remove(w.files.stamps, stamp)
             w.rooms[name] = room_of(w.models[name])
             w.reaches = {}
             w.told = -1
@@ -3626,8 +3765,17 @@ public define model_there(name: text) -> maybe Glb:
 # Those of a model from a file that move as it says, each as far into its movement as it is. Empty when nobody of them moves, and then they are drawn as
 # what stands still, which costs less.
 define in_movement given own (edit w: Shown, t: Things<own>, name: text, l: DrawnList) -> list of Actor:
-    model = w.from_files[name].glb
+    edit model = w.from_files[name].glb
     is_held = length(slot_get("engine:held models", none_held())) > 0
+    # What somebody is told to do and has not got.
+    edit more = false
+    loop rows in [l.still, l.loose]:
+        loop whose in rows.whose where whose > 0:
+            choose t.has.items[(whose - 1) // 4096 % 1048576].moves:
+                some(says) then:
+                    if lent_moves(edit w, name, says): more = true
+                none then _ = 0
+    if more: model = w.from_files[name].glb
     if length(model.movements) is 0 and not is_held: return []
     by_itself = idles_in(model)
     edit any_moves = false
@@ -3681,6 +3829,7 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, g
     came = models_come(edit w, s.time, library_is_open)
     others = ask_who_is_near(edit w, eye.from)
     now = as_it_would_be(t)
+    tell_bodies(now)
     if came or others or now.changed is not w.seen:
         gather_things(edit w, now, eye.from)
         if has_masonry():
@@ -4095,11 +4244,16 @@ define test_a_model_is_named_by_its_file():
     require model_named("models/fox.glb") is "fox" and model_named("Red Fox.GLB") is "Red Fox" and model_named("fox.png") is ""
     require model_file("fox") is "models/fox.glb"
 
+define test_a_movement_file_is_told_by_its_folder():
+    require is_move_file("moves/wave.bvh") and not is_move_file("models/fox.glb") and moves_named("moves/Big Wave.BVH") is "Big Wave" and moves_named("wave.fbx") is ""
+    want_moves("engine test/Slash, idle")
+    require has(slot_get("engine:moves wanted", no_list()), "engine test") and not has(slot_get("engine:moves wanted", no_list()), "idle")
+
 define test_a_model_let_go_over_the_game_is_kept():
     was_there = folder_beside(models_folder) is not ""
-    require kept_model("engine test fox", "one") is "engine test fox" and kept_model("engine test fox", "one") is "engine test fox"
+    require kept_file(models_folder, "engine test fox", "glb", "one") is "engine test fox" and kept_file(models_folder, "engine test fox", "glb", "one") is "engine test fox"
     # Another by the same name does not take its place.
-    require kept_model("engine test fox", "two") is "engine test fox 2" and read_file(model_file("engine test fox")) is "one"
+    require kept_file(models_folder, "engine test fox", "glb", "two") is "engine test fox 2" and read_file(model_file("engine test fox")) is "one"
     _ = delete_file(model_file("engine test fox"))
     _ = delete_file(model_file("engine test fox 2"))
     if not was_there: _ = remove_tree(models_folder)

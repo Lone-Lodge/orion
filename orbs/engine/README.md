@@ -193,7 +193,9 @@ the game while the editor is open is put in the folder: in a window on Windows, 
 - In a system `edit moves` is the same: `moves = if fast > 3 then "Run" else "Walk"`. What is done once, as a blow, is an event: `send(edit world, PlayMove{to: wolf, move:
   "Attack"})`, and then it goes on with what it did.
 - **In the editor** the movements are in the ring round the thing, each as a small picture of itself. What is pointed at is seen on the thing at once, and a press writes it.
-- A finished game has the same folder: `orbit package` takes it along by itself.
+- **Recordings for every body** lie in the folder `moves`, as `.bvh` or `.glb`: `moves = "wave"`, or `"sword/Slash"` where a file has several. Whoever has two legs can
+  do them, models and the one who is steered, and they are in the ring with the others. One that is let go over the game is put there. See [`movebook`](../movebook/README.md).
+- A finished game has the same folders: `orbit package` takes them along by itself.
 - An orb whose figures wear a model takes it with `model_there(name)` and says each picture how it is held: `hold_model(path, some(actor))`.
 - A name with no file is said once in the console, and the game goes on without it.
 

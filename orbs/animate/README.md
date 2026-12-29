@@ -7,7 +7,7 @@ then on. A game with [`adventure`](../adventure/README.md) has the tool by itsel
 - **Pull a part**: hands, feet, elbows, knees, hips. A hand or a foot that comes near a wall lies flat on it; **Ctrl** lets it go past. **Shift** turns
   it instead of moving it. The head and the back are only turned.
 - **Pull the line of time** to see how it moved in the last seconds, and stop where it is wrong.
-- **Moves** in the ring shows a move on the spot, over and over: walk, run, jump, swim. What is known only where it is done, as to climb,
+- **Watch** in the ring shows a move on the spot, over and over: walk, run, jump, swim. What is known only where it is done, as to climb,
   is done in the game, and the line goes back to it.
 - **Only here** makes what is pulled so just at that moment of the move, and a star on the line says where. Without it, it is so all through the move.
 - **Both sides** gives the other hand or foot the same, half a stride later.
