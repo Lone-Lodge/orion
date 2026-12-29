@@ -10,6 +10,13 @@ A game on [`engine`](../engine/README.md) has it by itself while it is worked on
 - **Rough, Metal, Glow, Grain** for what is solid, **Frosted** and **Splits light** for glass.
 - A thing that wears a material of the game, as from the [`library`](../library/README.md), says so, with a button to take it off. The colour tints it.
 
+**In the ring round a thing** the same is there without the desk: *Material* (the fourteen), *Own*, *Colour*, *Finish* (rough, metal, glow and grain, each pulled
+out with the hand, and *All of it* for the sliders beside the thing). The thing has each of them while it is only pointed at, and a press writes it.
+
+- **Material brush** takes the surface of the thing in the hand: press on others, or pull over them, and they have it too. Esc puts it down.
+- **Keep material** writes the surface as a template in the scene, `my_material`: a ball that wears it. It is under *Own* in the ring of every
+  thing from then on, among *Things* in the ring that Space opens, and in the library. Any template that says how a surface is stands there.
+
 It writes the same lines as a hand or an AI would: `paint`, `coat.rough`, `glass.rough`, `skin`, `wears`. So a game whose things have those has use for the tool.
 
 | | |
