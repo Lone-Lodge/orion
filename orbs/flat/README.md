@@ -112,6 +112,8 @@ thing hour:
     air = (up: (0.07, 0.09, 0.19), side: (0.09, 0.12, 0.23), sun: (0.14, 0.2, 0.36), sun_at: (0.45, 0.9))
 ```
 
+A thing goes by itself with `goes = (over: 6, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])`, which *Draw its way* in the ring round it writes, see [`travel`](../travel/README.md).
+
 What `air` does not say is as the game or its kit has it. A kit that draws its pictures in their very colours gives its layers
 `lit: orion_lit_by(g)`, as `arches` does: 0 when the scene says nothing of light, 1 when it has an `air`, and -1 when it has lamps but no `air`, which is by day. Then a lamp
 makes what is near it brighter and nothing becomes darker. In a loop of your own it is `lamps_and_shades(f, lamps, shades)`, a layer that is only light.

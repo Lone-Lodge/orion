@@ -52,7 +52,8 @@ For a game seen from above set the speed of a body yourself: there is nothing to
 ## In a game of components
 
 `use tiles` in a game without `main` brings the ground and who runs: `rows` in the scene is the ground (`.` air, `#` and `%` two kinds), `runs = true`
-with `player = 1` goes with the keys, `can = ["double jump", "wall", "dash", "slide", "ledge"]` is what more it can, and `crate = true` is a crate to push. The eye goes along. How it looks is for a kit that draws
+with `player = 1` goes with the keys, `can = ["double jump", "wall", "dash", "slide", "ledge"]` is what more it can, `crate = true` is a crate to push, and
+`solid = (size: (2, 0.5))` is something to stand on: with a way of its own, `goes`, it is a lift that takes one along. The eye goes along. How it looks is for a kit that draws
 it, such as [`arches`](../../kits/arches) or [`lampwood`](../../kits/lampwood). It is in [`systems.or`](systems.or).
 
 | | |

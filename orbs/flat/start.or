@@ -3,7 +3,7 @@
 # the kit says itself is left out here, so all of this is what holds where they say nothing.
 use bridge (BridgeValue, with_values)
 use editor (Deed, DeedAt, Tool, Worked, WouldBe, deed_number, deed_there, deed_values, quick, value_there)
-use engine (Beginning, Engine, Hands, Motion, Playing, Stage, System, Turn, english, find_flaws, first_stood, goes_on, holds, no_actions, no_hands, no_modes, play_in_plane, play_there, playing, plays_in_plane, presses, sights_in_plane, start_game, system, take_stills, view_in_plane, wheel_of)
+use engine (Beginning, Engine, Hands, Motion, Playing, Stage, System, Turn, english, find_flaws, first_stood, goers_in_plane, goes_on, holds, no_actions, no_hands, no_modes, play_in_plane, play_there, playing, plays_in_plane, presses, sights_in_plane, start_game, system, take_stills, view_in_plane, wheel_of)
 use inspect (Sights, ThingBox, thing_box)
 use loading (LoadingScreen, orion_loading)
 use log (log_warn)
@@ -15,6 +15,7 @@ use shine (Air)
 use soon (wait_always)
 use sound (Sound)
 use steer (Action, Mouse, Steering)
+use travel (Travel, Traveller, travel_at, travel_clock, travel_told)
 use ui (Part, night)
 use widgets (Setting)
 use window (Screen, held)
@@ -80,6 +81,13 @@ component casts: f32
 # What shines in from outside. What is not said is as the game or its kit has it.
 type Sky: up: maybe Vec3, side: maybe Vec3, down: maybe Vec3, sun: maybe Vec3, sun_at: maybe Vec2, sun_wide: maybe f32
 component air: Sky
+
+# A thing that goes by itself, on a way that is drawn in the editor or written: `goes = (over: 6, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])`.
+# The stops are counted from where the scene has it, and the last number of each is always 0 here.
+component goes: Travel
+# Where the way of such a thing begins, and how long it has been on it.
+type Went: from: Vec2, turned: f32, clock: f32
+component went: Went only engine
 
 # Sounds once, from a place or from nowhere.
 event PlaySound: sound: Sound, at: maybe Vec2 = none, loud: f32 = 1
@@ -271,6 +279,63 @@ define orion_change(edit g: Game, id: Id, was: OrionThing, it: OrionThing, path:
     lose_now(edit g, id, orion_entity(was, path), e)
     add_now(edit g, id, Entity{..e, at: if was.at is it.at then none else e.at, turned: if was.turned is it.turned then none else e.turned})
 
+    # A way begins where the scene has the thing, also when that is another place than before.
+    if has_part(g.went, g.who, id):
+        went = g.went.items[id.slot]
+        from = choose it.at:
+            some(p) then if was.at is it.at then went.from else p
+            none then went.from
+        if not has_part(g.goes, g.who, id):
+            take_out(edit g.went, id)
+            put(edit g.at, g.who, id, from)
+            put(edit g.turned, g.who, id, went.turned)
+        else: put(edit g.went, g.who, id, Went{..went, from: from})
+
+# All that has a way goes on along it for so many seconds.
+define orion_go(edit g: Game, seconds: f32):
+    asks = travel_clock().asks
+    edit clock: f32 = -1
+    loop slot in 0 until length(g.goes.items) where g.goes.turns[slot] is not 0:
+        id = Id{slot: slot, turn: g.goes.turns[slot]}
+        if not has_part(g.goes, g.who, id) or not has_part(g.at, g.who, id): continue
+        stood = if has_part(g.turned, g.who, id) then g.turned.items[slot] else 0
+        edit went = if has_part(g.went, g.who, id) then g.went.items[slot] else Went{from: g.at.items[slot], turned: stood, clock: 0}
+        before = choose asks:
+            some(c) then c
+            none then went.clock
+        went.clock = before + seconds
+        clock = max(clock, went.clock)
+        now = travel_at(g.goes.items[slot], went.clock, in_plane: true)
+        put(edit g.went, g.who, id, went)
+        put(edit g.at, g.who, id, add2(went.from, vec2(now.at.x, now.at.y)))
+        choose now.turned:
+            some(t) then put(edit g.turned, g.who, id, went.turned + t)
+            none then _ = 0
+    if clock >= 0 and seconds > 0: travel_told(clock)
+
+# What goes, and what is chosen and could be given a way, for the line of time in the editor.
+define orion_goers(s: OrionScene, chosen: text):
+    goer = (path: text) -> maybe Traveller:
+        if not has(s.who, path) or not exists(s.game.who, s.who[path]): return none
+        id = s.who[path]
+        if not has_part(s.game.at, s.game.who, id): return none
+        from = if has_part(s.game.went, s.game.who, id) then s.game.went.items[id.slot].from else s.game.at.items[id.slot]
+        way = if has_part(s.game.goes, s.game.who, id) then some(s.game.goes.items[id.slot]) else none
+        # The way goes through the middle of its picture.
+        stood = s.game.at.items[id.slot]
+        e = entity_now(s.game, id)
+        room = orion_room(s.game, e, stood, e.size)
+        some(Traveller{path: path, at: vec3(from.x, from.y, 0), turned: quat_none(), size: vec3(1, 1, 1), goes: way, middle: vec3(room.at.x - stood.x, room.at.y - stood.y, 0), reach: max(0.8, min(room.size.x, room.size.y) / 2)})
+    edit all: list of Traveller = []
+    loop path, _it in s.filed:
+        choose goer(path):
+            some(one) then: if one.goes is not none: all = append(all, one)
+            none then _ = 0
+    held = choose goer(chosen):
+        some(one) then [one]
+        none then []
+    goers_in_plane(all, held)
+
 define orion_hands(edit g: Game, hands: Hands):
     loop slot in 0 until length(g.player.items):
         id = Id{slot: slot, turn: g.player.turns[slot]}
@@ -300,6 +365,7 @@ define orion_step(before: OrionGame, t: Turn<Event>, scenes: table of Scene<Orio
     point = under(scope(view.at, view.high), t.screen, t.screen.mouse_x, t.screen.mouse_y)
     orion_hands(edit g.now.game, Hands{go: t.hands.go, look: t.hands.look, fast: t.hands.fast, down: t.hands.down, began: t.began, from: vec3(point.x, point.y, 0), ahead: vec3(0, 0, -1), is_down: held(t.screen, "mouse_left"), wheel: wheel_of(t.screen)})
     loop d in t.did: g.now.game.commands.sent = append(g.now.game.commands.sent, with_said(d.what, d.value, d.on, d.pick, d.written, d.carried))
+    orion_go(edit g.now.game, g.now.game.now.seconds)
     step(edit g.now.game)
     orion_follow(edit g.now, from)
     choose g.now.game.place.going:
@@ -354,6 +420,7 @@ define orion_viewed(view: View) -> View:
 define orion_sights(it: OrionGame, _s: Screen) -> Sights:
     edit g = it.now.game
     g.view = orion_viewed(g.view)
+    orion_goers(it.now, slot_get("engine:chosen", ""))
     edit boxes: list of ThingBox = []
     loop path, thing in it.now.said:
         if thing.hidden is some(true) or not has(it.now.who, path) or not exists(g.who, it.now.who[path]): continue
@@ -374,7 +441,13 @@ define orion_has_now(g: OrionGame, path: text) -> maybe OrionThing:
     if not has(s.filed, path): return none
     it = s.filed[path]
     if not has(s.who, path) or not exists(s.game.who, s.who[path]): return if it.hidden is some(true) then some(it) else none
-    e = entity_now(s.game, s.who[path])
+    edit e = entity_now(s.game, s.who[path])
+    # What goes by itself has its place where its way begins.
+    choose e.went:
+        some(went) then:
+            e.at = some(went.from)
+            e.turned = some(went.turned)
+        none then _ = 0
     own = if it.own is none then none else some(own_of_entity(e))
     # What stands in another is told of as it stands in that.
     if contains(path, ".") then some(OrionThing{..it, own: own}) else some(OrionThing{..it, at: e.at, turned: if it.turned is none then none else e.turned, own: own})
@@ -414,6 +487,8 @@ define orion_lit(edit art: OrionArt, g: Game, layers: list of Layer) -> list of 
 define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<OrionArt>:
     edit stage = before
     edit g = orion_held(see.now.now, orion_between(see))
+    # Somebody pulls the line of time, maybe while the game stands still.
+    if travel_clock().asks is not none: orion_go(edit g, 0)
     orion_hear(edit stage, g)
     if before.unseen: return stage
     edit art = stage.art
