@@ -4,8 +4,8 @@
 #
 #   Scenery  new_scenery  show_weather  flash_lamps
 #   sky_light  sky_fog, and with clouds from `heaven`: sky_over  light_over
-#   ground_mesh  ground_copies  outside  swaying  meadow  lawn
-#   follow_year  lake_mesh  lake_copies  let_fall  splash     what the seasons of `seasons` do
+#   ground_mesh  ground_copies  outside  swaying  tender  meadow  lawn
+#   follow_year  follow_tracks  lake_mesh  lake_copies  let_fall  splash     what the seasons of `seasons` do
 #   for a look of your own: in_weather  Now  ground_there  ground_lit  ground_lit_as  idle_ground  lake_lit  grass_now  gust_there  snow_cover  weathered
 #
 #   edit seen = new_scenery(edit fx, land)
@@ -23,6 +23,7 @@ use render
 use seasons (Year, ice_over, new_year)
 use shader
 use shape
+use tracks
 use turf (Bed, Sod, stand_blade)
 use vfx
 use weather
@@ -31,8 +32,8 @@ use weather
 
 # The weather as looks read it, by the name `now`. `gone` is how far the air has gone by,
 # `bow` how clear the rainbow is, `ice` how many metres of ice there are on shallow water, `litter` the fallen leaves,
-# `faded` how yellow the season has made the grass, `fresh` the light green of spring, `sand` how much of it is in the air, and the ground lies in `patches: list of Patch`, `across` in a row and `step` metres apart.
-public type Now: wind: Vec3, falls: f32, gone: Vec3, warm: f32, on_snow: f32, on_wet: f32, across: i32, step: f32, bow: f32, ice: f32, litter: f32, fresh: f32, faded: f32, sand: f32, on_sand: f32
+# `faded` how yellow the season has made the grass, `fresh` the light green of spring, `sand` how much of it is in the air, `turfed` how much shade the ground has of blades that stand on it, and the ground lies in `patches: list of Patch`, `across` in a row and `step` metres apart.
+public type Now: wind: Vec3, falls: f32, gone: Vec3, warm: f32, on_snow: f32, on_wet: f32, across: i32, step: f32, bow: f32, ice: f32, litter: f32, fresh: f32, faded: f32, sand: f32, on_sand: f32, turfed: f32
 
 define soft(low: f32, high: f32, x: f32) -> f32:
     t = clamp((x - low) / (high - low), 0, 1)
@@ -47,7 +48,7 @@ define mix_patch(a: Patch, b: Patch, part: f32) -> Patch:
 
 # The ground at a place, evenly between the four patches around it.
 public define ground_there(p: Vec3, patches: list of Patch, now: Now) -> Patch:
-    example ground_there(vec3(0, 0, 0), new_land([0, 0, 0, 0], 2, 1).patches, Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0, ice: 0, litter: 0, fresh: 0, faded: 0, sand: 0, on_sand: 0}).fuel is 1
+    example ground_there(vec3(0, 0, 0), new_land([0, 0, 0, 0], 2, 1).patches, Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0, ice: 0, litter: 0, fresh: 0, faded: 0, sand: 0, on_sand: 0, turfed: 0}).fuel is 1
     n = now.across
     x = clamp(p.x / now.step + (n - 1) * 0.5, 0, n - 1.001)
     z = clamp(p.z / now.step + (n - 1) * 0.5, 0, n - 1.001)
@@ -57,7 +58,7 @@ public define ground_there(p: Vec3, patches: list of Patch, now: Now) -> Patch:
 
 # How the wind is at a place, for what bends in it.
 public define gust_there(p: Vec3, now: Now) -> Vec3:
-    example gust_there(vec3(0, 0, 0), Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0, ice: 0, litter: 0, fresh: 0, faded: 0, sand: 0, on_sand: 0}) is vec3(0, 0, 0)
+    example gust_there(vec3(0, 0, 0), Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0, ice: 0, litter: 0, fresh: 0, faded: 0, sand: 0, on_sand: 0, turfed: 0}) is vec3(0, 0, 0)
     at = sub(p, now.gone)
     scale(now.wind, 0.35 + 0.9 * noise(vec3(at.x / 13, 0.5, at.z / 13)) + 0.35 * noise(vec3(at.x / 3.1, 7.5, at.z / 3.1)))
 
@@ -94,6 +95,23 @@ define stand_swaying(corner: number, item: number, corners: list of PackedCorner
     place = add(add(it.at, turn(it.turned, own)), vec3(side.x, 0 - magnitude(side) * 0.25, side.z))
     seen_at(place, turn(it.turned, vec3(c.facing.x / it.size.x, c.facing.y / it.size.y, c.facing.z / it.size.z)), own, it, c.on, air)
 
+# A flower or a tuft that stands fast at y 0: it bends more the higher up, gives way for who goes there, and lies down where somebody has been.
+define stand_tender(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, now: Now, lies: list of TrackCell, trodden: TracksNow, nudges: list of Nudge) -> Surface:
+    s = stand_whole(corner, item, corners, faces, items, air)
+    it = items[item]
+    high = max(s.own.y, 0)
+    if high <= 0 or air.mist < 0: return s
+    wind = gust_there(it.at, now)
+    fast = magnitude(wind)
+    bends = high * high * 0.05
+    side = add(scale(wind, bends), scale(vec3(1, 0, 0.6), sin(air.time * (3 + fast * 0.4) + it.at.x * 7 + it.at.z * 5) * bends * 0.4))
+    # The whole flower asks for one place, so that it stays in one piece.
+    pressed = trodden_grass(it.at, lies, trodden)
+    down = add(scale(vec3(pressed.x, 0, pressed.z), high * 0.75), vec3(0, 0 - pressed.y * high * 0.6, 0))
+    place = add(add(s.place, vec3(side.x, 0 - dot(side, side) * 0.5 / max(high, 0.05), side.z)), add(down, scale(nudged(add(it.at, vec3(0, high, 0)), it.at, nudges), min(high * 1.4, 1))))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{..s, at: at, place: place, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w)}
+
 # Tufts: burnt grass is gone, and snow covers it from below.
 define stand_meadow(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, patches: list of Patch, now: Now) -> Surface:
     c = corner_of(corner, corners, faces)
@@ -116,8 +134,8 @@ define stand_meadow(corner: number, item: number, corners: list of PackedCorner,
     if tall > lies + 0.02 then Surface{..out, own: vec3(lost, g.wet, 0)} else Surface{..out, at: vec4(-2, -2, 0, 1)}
 
 # The blades of `turf`: they stand where they stood, and are gone where it has burnt.
-define stand_lawn(corner: number, item: number, items: list of Copy, sods: list of Sod, bed: Bed, air: Air, patches: list of Patch, now: Now) -> Surface:
-    s = stand_blade(corner, item, items, sods, bed, air)
+define stand_lawn(corner: number, item: number, items: list of Copy, sods: list of Sod, bed: Bed, air: Air, lies: list of TrackCell, trodden: TracksNow, patches: list of Patch, now: Now) -> Surface:
+    s = stand_blade(corner, item, items, sods, bed, air, lies, trodden)
     g = ground_there(s.place, patches, now)
     # The number of the blade says which go first.
     own = s.on.x * 0.6180340 - floor(s.on.x * 0.6180340)
@@ -139,7 +157,7 @@ dust_paint = Vec3{x: 0.42, y: 0.25, z: 0.11}
 
 # Grass of the colour `c` when it is so `lush`. It goes over olive to straw, and in spring it is lighter.
 public define grass_now(c: Vec3, lush: f32, now: Now) -> Vec3:
-    example grass_now(vec3(0, 0, 0), 1, Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0, ice: 0, litter: 0, fresh: 0, faded: 0, sand: 0, on_sand: 0}) is vec3(0, 0, 0)
+    example grass_now(vec3(0, 0, 0), 1, Now{wind: vec3(0, 0, 0), falls: 0, gone: vec3(0, 0, 0), warm: 0, on_snow: 0, on_wet: 0, across: 2, step: 1, bow: 0, ice: 0, litter: 0, fresh: 0, faded: 0, sand: 0, on_sand: 0, turfed: 0}) is vec3(0, 0, 0)
     tone = clamp((c.x * 0.3 + c.y * 0.59 + c.z * 0.11) * 7, 0.45, 1.5)
     spring = mix(c, add(times(c, vec3(1.12, 1.2, 0.85)), vec3(0.004, 0.01, 0)), now.fresh)
     mix(scale(straw, tone), spring, soft(0.1, 0.85, lush * (1 - now.faded)))
@@ -206,7 +224,7 @@ define paint_meadow(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pictu
 
 # As `turf` paints a blade, but as green as the ground there is, and white when snow lies on it.
 define paint_lawn(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now, mist_picture: Picture) -> Vec4:
-    fresh = scale(grass_now(s.paint, s.own.x, now), (0.35 + 0.65 * s.on.y) * (1 - 0.25 * s.own.z))
+    fresh = scale(grass_now(s.paint, s.own.x, now), (0.3 + 0.75 * s.on.y) * (1 - 0.25 * s.own.z))
     burnt = mix(mix(fresh, dust_paint, now.on_sand * 0.45), vec3(0.012, 0.01, 0.009), s.own.y)
     colour = mix(burnt, snow_white, soft(0.35, 0.9, s.on.y) * soft(0.004, 0.05, now.on_snow) * 0.85)
     k = Skin{colour: colour, facing: norm(s.facing), rough: 0.7 - s.own.z * 0.2, metal: 0, glow: 0}
@@ -262,7 +280,7 @@ define snow_high(p: Vec3, patches: list of Patch, now: Now) -> f32:
     g = ground_there(p, patches, now)
     g.snow * (0.85 + 0.3 * noise(vec3(p.x * 1.3, 0, p.z * 1.3))) + g.packed
 
-define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, patches: list of Patch, now: Now) -> Vec4:
+define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, patches: list of Patch, now: Now, prints: list of TrackCell, trodden: TracksNow) -> Vec4:
     p = s.place
     broad = noise(scale(p, 0.3))
     patch = noise(scale(p, 2.1))
@@ -273,20 +291,21 @@ define paint_ground(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pictu
     earth = scale(vec3(0.27, 0.2, 0.13), 0.7 + 0.6 * grain)
     grown = soft(0.25, 0.75, g.most + (patch - 0.5) * 0.5)
     k = Skin{colour: mix(earth, turf, grown), facing: norm(s.facing), rough: 0.95, metal: 0, glow: 0}
-    ground_lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open, depths, before, before_air, blocks, patches, now)
+    ground_lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open, depths, before, before_air, blocks, patches, now, prints, trodden)
 
 # A ground of any colour with all that the weather and the year have laid on it: leaves, sand, ash, puddles, snow and frost.
-# For a look of your own, that has `patches` and `now` by `in_weather`.
+# For a look of your own, that has `patches`, `now`, `prints` and `trodden` by `in_weather`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define ground_lit(under: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, patches: list of Patch, now: Now) -> Vec4:
-    ground_lit_as(under, ground_there(s.place, patches, now), s, air, lamps, near_shade, far_shade, lamp_shade, open, depths, before, before_air, blocks, patches, now)
+public define ground_lit(under: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, patches: list of Patch, now: Now, prints: list of TrackCell, trodden: TracksNow) -> Vec4:
+    ground_lit_as(under, ground_there(s.place, patches, now), s, air, lamps, near_shade, far_shade, lamp_shade, open, depths, before, before_air, blocks, patches, now, prints, trodden)
 
 # The same where `g`, what `ground_there` says of the place, is known already.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define ground_lit_as(under: Skin, g: Patch, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, patches: list of Patch, now: Now) -> Vec4:
+public define ground_lit_as(under: Skin, g: Patch, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture, patches: list of Patch, now: Now, prints: list of TrackCell, trodden: TracksNow) -> Vec4:
     p = s.place
-    edit c = Covered{skin: weathered(Skin{colour: under.colour, facing: under.facing, rough: 0.95, metal: 0, glow: 0}, g.wet, 0, 0.5), water: 0, embers: 0}
+    edit c = Covered{skin: weathered(Skin{colour: under.colour, facing: under.facing, rough: 0.95, metal: 0, glow: 0}, g.wet, 0, 0.5), water: 0, embers: 0, white: 0}
     if is_covered(g, now): c = covered(under, g, p, air, patches, now)
+    if distance(p, air.eye) < prints_until: c.skin = printed_in(c.skin, max(c.white, loose_in(under.colour) * (1 - c.water)), c.white, trodden_ground(p, prints, trodden), distance(p, air.eye))
     way = norm(sub(p, air.eye))
     after = sub(way, scale(c.skin.facing, 2 * dot(c.skin.facing, way)))
     edit there = sky(after, air)
@@ -298,8 +317,24 @@ public define ground_lit_as(under: Skin, g: Patch, s: Surface, air: Air, lamps: 
     if c.embers > 0: light = add(light, scale(vec3(2.6, 0.55, 0.06), c.embers))
     finished(light, p, air)
 
-# The ground with what lies on it, how much of it is water, and how much glows.
-type Covered: skin: Skin, water: f32, embers: f32
+# Prints of feet are smaller than a pixel from here on.
+prints_until = 45
+
+# How easily a foot sinks in a ground of that colour: sand and bare earth are brown, and what grows and what is stone are not.
+define loose_in(c: Vec3) -> f32: soft(0.18, 0.3, (c.x - c.y) / max(c.x, 0.001))
+
+# Ground that a foot has pressed: it leans down into the print, and lies in shade there. `print` is what `trodden_ground` in `tracks` says.
+define printed_in(k: Skin, takes: f32, white: f32, print: Vec3, away: f32) -> Skin:
+    much = takes * soft(prints_until, prints_until * 0.6, away)
+    if much <= 0 or print.y is 0: return k
+    deep = 0.045 + 0.035 * white
+    facing = norm(add(k.facing, scale(vec3(print.x, 0, print.z), deep * much)))
+    # Light finds its way out of snow, and leaves the bottom of a print blue.
+    dark = mix(vec3(0.5, 0.46, 0.42), vec3(0.5, 0.6, 0.76), white)
+    Skin{..k, facing: facing, colour: mix(k.colour, times(k.colour, dark), clamp(print.y, 0, 1) * much)}
+
+# The ground with what lies on it, how much of it is water, how much glows, and how much is snow.
+type Covered: skin: Skin, water: f32, embers: f32, white: f32
 
 # Whether anything but grass and earth is seen there. On most of the ground nothing is, most days, and to work out how it
 # would lie costs more than the light.
@@ -315,7 +350,7 @@ define any_covered(patches: list of Patch, now: Now) -> truth:
 # nothing to do while none lies anywhere.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define idle_ground(seen: Scenery) -> list of text:
-    if any(seen.lies, (lies: truth) -> truth: lies) then [] else ["covered"]
+    (if any(seen.lies, (lies: truth) -> truth: lies) then [] else ["covered"]) + seen.untouched
 
 define covered(under: Skin, g: Patch, p: Vec3, air: Air, patches: list of Patch, now: Now) -> Covered:
     broad = noise(scale(p, 0.3))
@@ -353,7 +388,7 @@ define covered(under: Skin, g: Patch, p: Vec3, air: Air, patches: list of Patch,
         rough_water = add(scale(vec3(rings.x, 0, rings.z), now.falls * soft(0, 2, now.warm) * 0.045), scale(vec3(waves.x, 0, waves.z), min(magnitude(now.wind) * 0.005, 0.06)))
         skin.facing = norm(mix(skin.facing, uneven(vec3(0, 1, 0), rough_water, 1 - frozen), water))
     embers = if g.fire > 0.02 then soft(0.45, 0.8, grain * 0.6 + patch * 0.5) * g.fire * 1.6 else 0
-    Covered{skin: skin, water: water, embers: embers}
+    Covered{skin: skin, water: water, embers: embers, white: white}
 
 # --- What falls ---
 
@@ -553,16 +588,16 @@ define bow_paint(s: Whole, depths: Picture, air: Air, now: Now) -> Vec4:
 # A flash of lightning: its pieces, and how many seconds are left of it.
 type Bolt: pieces: list of Copy, at: Vec3, left: f32
 
-type Looks: ground: Look, outside: Look, swaying: Look, meadow: Look, bow: Look, lawn: Look, lake: Look
+type Looks: ground: Look, outside: Look, swaying: Look, meadow: Look, tender: Look, bow: Look, lawn: Look, lake: Look
 
 # What is kept from one picture to the next. `drops` and `flakes` are how many are born in a
 # second when it falls as hardest, and may be changed: fewer for a slow card. `year` is what `follow_year` was told last.
-public type Scenery: patches: Given, now: Now, rain: number, snow: number, drops: number, flakes: number, bolts: list of Bolt, piece: Model, looks: Looks, part: f32, struck: number, one_more: Given, bow: f32, band: number, lies: list of truth, year: Year, grit: number, leaf: number
+public type Scenery: patches: Given, now: Now, rain: number, snow: number, drops: number, flakes: number, bolts: list of Bolt, piece: Model, looks: Looks, part: f32, struck: number, one_more: Given, bow: f32, band: number, lies: list of truth, year: Year, grit: number, leaf: number, tracks: table of Given, untouched: list of text
 
 bolt_time = 0.45
 
 define now_of(sky: Sky, land: Land, year: Year) -> Now:
-    Now{wind: sky.wind, falls: sky.falls, gone: sky.gone, warm: sky.warm, on_snow: sky.on_snow, on_wet: sky.on_wet, across: land.across as i32, step: land.step, bow: 0, ice: year.ice, litter: year.litter, fresh: year.fresh, faded: max(year.turned * 0.4, year.bare * 0.75), sand: sky.sand, on_sand: sky.on_sand}
+    Now{wind: sky.wind, falls: sky.falls, gone: sky.gone, warm: sky.warm, on_snow: sky.on_snow, on_wet: sky.on_wet, across: land.across as i32, step: land.step, bow: 0, ice: year.ice, litter: year.litter, fresh: year.fresh, faded: max(year.turned * 0.4, year.bare * 0.75), sand: sky.sand, on_sand: sky.on_sand, turfed: 0}
 
 # It adds rain and snow to `fx`, and tells it how high the ground is.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -574,9 +609,9 @@ public define new_scenery(edit fx: Vfx, land: Land) -> Scenery:
     leaf = add_effect(edit fx, own_effect("leaf", shader_of(leaf_on), look(shader_of(leaf_corner), shader_of(leaf_paint), onto: Onto.bright), 2048))
     year = Year{..new_year(), ice: 0, litter: 0, fresh: 0, turned: 0, bare: 0}
     Scenery{patches: keep_data(land.patches), year: year, grit: grit, leaf: leaf, now: now_of(new_sky(), land, year), rain: rain, snow: snow, drops: 7500, flakes: 1600, bolts: [], piece: model(box_mesh(vec3(1, 1, 1))),
-        looks: Looks{ground: look(shader_of(stand_ground), shader_of(paint_ground), deep: true, onto: Onto.bright), outside: own_look(shader_of(paint_outside)), swaying: look(shader_of(stand_swaying), shader_of(paint_outside), deep: true, onto: Onto.bright), meadow: look(shader_of(stand_meadow), shader_of(paint_meadow), deep: true, onto: Onto.bright), bow: look(shader_of(bow_corner), shader_of(bow_paint), light: true, onto: Onto.bright),
+        looks: Looks{ground: look(shader_of(stand_ground), shader_of(paint_ground), deep: true, onto: Onto.bright), outside: own_look(shader_of(paint_outside)), swaying: look(shader_of(stand_swaying), shader_of(paint_outside), deep: true, onto: Onto.bright), meadow: look(shader_of(stand_meadow), shader_of(paint_meadow), deep: true, onto: Onto.bright), tender: own_form(shader_of(stand_tender), shader_of(paint_outside), moves: ["now", "trodden", "nudges"]), bow: look(shader_of(bow_corner), shader_of(bow_paint), light: true, onto: Onto.bright),
             lawn: own_form(shader_of(stand_lawn), shader_of(paint_lawn), clear: true), lake: own_look(shader_of(lake_lit))},
-        part: 0, struck: 0, one_more: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), bow: 0, band: 0, lies: [true, true, true, true]}
+        part: 0, struck: 0, one_more: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), bow: 0, band: 0, lies: [true, true, true, true], tracks: untrodden(), untouched: ["trodden_grass", "trodden_ground"]}
 
 # The ground as a mesh, with a corner for each place of `land`, that goes on flat as far as
 # one sees.
@@ -608,12 +643,20 @@ public define ground_mesh(land: Land) -> Mesh:
         m.faces = append(append(m.faces, Face{a: first, b: first + 1, c: first + 2}), Face{a: first + 1, b: first + 3, c: first + 2})
     m
 
-# What a look of your own needs to read the weather: `patches: list of Patch` and `now: Now`.
+# Who has gone there, for this picture: grass lies down, bushes and flowers give way, and feet leave prints in snow, sand and earth. Say it
+# in each picture, before anything of it is drawn.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define follow_tracks(edit seen: Scenery, edit tracks: Tracks):
+    seen.tracks = tracks_given(edit tracks)
+    seen.untouched = idle_tracks(tracks)
+
+# What a look of your own needs to read the weather: `patches: list of Patch` and `now: Now`, and what `tracks_given` in `tracks` says.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define in_weather(seen: Scenery, c: Copies) -> Copies:
     edit more = c.more
     more["patches"] = seen.patches
     more["now"] = one(seen.now)
+    loop name in ["lies", "prints", "trodden", "nudges"]: more[name] = seen.tracks[name]
     Copies{..c, more: more}
 
 define with_look(c: Copies, l: Look, seen: Scenery) -> Copies: in_weather(seen, Copies{..c, look: some(l)})
@@ -634,6 +677,11 @@ public define outside(seen: Scenery, c: Copies) -> Copies:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define swaying(seen: Scenery, c: Copies) -> Copies:
     with_look(c, seen.looks.swaying, seen)
+
+# Flowers and tufts with a model that stands on y 0: as `outside`, and they sway, give way for who goes through them and lie down after.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define tender(seen: Scenery, c: Copies) -> Copies:
+    with_look(c, seen.looks.tender, seen)
 
 # Grass that goes with the wind, burns and is covered by snow. `c` comes from `grass` in `render`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
