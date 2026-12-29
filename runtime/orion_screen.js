@@ -248,10 +248,22 @@ function screenWindow(canvas) {
     if (!fingers.includes(e.pointerId)) fingers[fingers.includes(null) ? fingers.indexOf(null) : fingers.length] = e.pointerId;
     return fingers.indexOf(e.pointerId) + 1;
   };
-  let keeps = false;
+  // `ours` is whether the mouse was let go by the program: then the browser gives it back without a press.
+  let keeps = false, ours = false, byMouse = false, lastAt = [0, 0], escaped = 0;
+  const locked = () => document.pointerLockElement === canvas;
+  // A browser gives the mouse away only when somebody presses, and may say no. Asked for as its own counts, before
+  // the system makes them quicker or slower, which not all of them have.
+  const lock = () => {
+    const ask = async (how) => canvas.requestPointerLock?.(how);
+    ask({ unadjustedMovement: true }).catch((e) => (e?.name === 'NotSupportedError' ? ask() : null)).catch(() => {});
+  };
   const keep = (on) => {
+    if (on === keeps) return;
     keeps = on;
-    if (!on && document.pointerLockElement === canvas) document.exitPointerLock();
+    if (!on && locked()) {
+      ours = true;
+      document.exitPointerLock();
+    } else if (on && !locked() && byMouse && (ours || navigator.userActivation?.isActive)) lock();
   };
   // All of the page fills the screen, for what a telephone writes in stands beside the canvas,
   // and the canvas fills the page. A browser allows it only shortly after somebody has pressed.
@@ -292,10 +304,24 @@ function screenWindow(canvas) {
     if (canvas.tabIndex < 0) canvas.tabIndex = 0;
     canvas.style.outline = 'none';
     canvas.focus();
+    on(document, 'pointerlockchange', () => {
+      if (locked()) {
+        ours = false;
+        return;
+      }
+      // The browser takes escape for itself when it lets the mouse go, and the program is to hear of it all the same.
+      if (!ours && keeps && document.hasFocus() && performance.now() - escaped > 300) {
+        escaped = performance.now();
+        add(EVENT.keyDown, KEYS.indexOf('Escape'));
+        add(EVENT.keyUp, KEYS.indexOf('Escape'));
+      }
+      add(EVENT.move, 0, ...lastAt);
+    });
     on(canvas, 'pointermove', (e) => {
-      if (document.pointerLockElement === canvas) return add(EVENT.look, 0, e.movementX * scale(), e.movementY * scale());
+      byMouse = e.pointerType === 'mouse';
+      if (locked()) return add(EVENT.look, 0, e.movementX * scale(), e.movementY * scale());
       if (e.pointerType === 'touch') add(EVENT.fingerMove, finger(e), ...at(e));
-      if (first(e)) add(EVENT.move, 0, ...at(e));
+      if (first(e)) add(EVENT.move, 0, ...(lastAt = at(e)));
     });
     on(canvas, 'pointerdown', (e) => {
       // An iPhone tells how it is turned only when it is asked in a press.
@@ -309,8 +335,8 @@ function screenWindow(canvas) {
         asked = 2;
       } else canvas.focus();
       try { canvas.setPointerCapture(e.pointerId); } catch { /* one that a test made */ }
-      // A browser gives the mouse away only when somebody presses, and may say no.
-      if (keeps && e.pointerType === 'mouse' && document.pointerLockElement !== canvas) Promise.resolve(canvas.requestPointerLock?.()).catch(() => {});
+      byMouse = e.pointerType === 'mouse';
+      if (keeps && byMouse && !locked()) lock();
       if (e.pointerType === 'touch') add(EVENT.fingerDown, finger(e), ...at(e));
       if (!first(e)) return e.preventDefault();
       add(EVENT.move, 0, ...at(e));
@@ -336,6 +362,10 @@ function screenWindow(canvas) {
     });
     on(canvas, 'keydown', (e) => {
       const key = KEYS.indexOf(e.code), ours = !e.ctrlKey && !e.metaKey;
+      if (e.code === 'Escape') {
+        if (performance.now() - escaped < 300) return;
+        escaped = performance.now();
+      }
       if (key > 0 && !e.repeat) add(EVENT.keyDown, key);
       if (e.key.length <= 2 && [...e.key].length === 1 && ours) add(EVENT.text, 0, 0, 0, e.key);
       command(e);
@@ -348,6 +378,8 @@ function screenWindow(canvas) {
       const key = KEYS.indexOf(e.code);
       if (key > 0) add(EVENT.keyUp, key);
       unsaid.delete(key);
+      // Alone it would open the menu of the browser.
+      if (e.key === 'Alt') e.preventDefault();
       if (e.key !== 'Meta') return;
       for (const other of unsaid) add(EVENT.keyUp, other);
       unsaid.clear();
@@ -362,7 +394,7 @@ function screenWindow(canvas) {
     });
   };
   return {
-    open, fit, keep, fill, pads, padTalk, scale, held, copy,
+    open, fit, keep, locked, fill, pads, padTalk, scale, held, copy,
     close: () => { keep(false); rest(); if (told.moves) removeEventListener('devicemotion', told.moves); if (stops) stops.abort(); paper?.remove(); },
     begin: () => { shown = fields; fields = []; asked--; },
     field: (...box) => { fields.push(box); },
@@ -2184,6 +2216,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   const screen = {
     window_open: (at, n) => { open = true; document.title = text(at, n); page.open(program.held); return 1; },
     window_keep_mouse: (on) => page.keep(!!on),
+    window_mouse_is_kept: () => (page.locked() ? 1 : 0),
     window_fill: (on) => page.fill(!!on),
     window_title: (at, n) => { document.title = text(at, n); },
     window_width: () => canvas.width,

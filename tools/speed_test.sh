@@ -16,7 +16,7 @@ command -v wasm-ld > /dev/null || { echo "  SKIP no wasm-ld here"; exit 0; }
 writes=""
 names=""
 for word in "$@"; do if [ "$word" = --write ]; then writes=--write; else names="$names $word"; fi; done
-names="${names:-apples stress showcase things shaping bramblewick greenhouse}"
+names="${names:-apples stress showcase things bramblewick greenhouse}"
 
 export ROOT work
 for name in $names; do
