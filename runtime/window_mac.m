@@ -97,7 +97,10 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
         else [window center];
         if (!hidden) [window makeKeyAndOrderFront:nil];
         [NSApp finishLaunching];
-        if (!hidden) [NSApp activateIgnoringOtherApps:YES];
+        if (!hidden) {
+            [NSApp activateIgnoringOtherApps:YES];
+            follow_place(1);
+        }
     }
     return 1;
 }

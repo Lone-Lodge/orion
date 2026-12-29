@@ -39,9 +39,23 @@ static int follow_takes_over(window_place *p) {
     return got == 7 && p->wide > 0 && p->high > 0;
 }
 
+/* Where the window stands, for the next version: from when it is opened, since that one may have a picture first.
+ * A window that opens gets the keys, though not yet everywhere when it is asked. */
+static void follow_place(int opens) {
+    static window_place before;
+    window_place now = {0};
+    FILE *f;
+    if (!live_on()) return;
+    window_where(&now);
+    if (opens) now.typed_in = 1;
+    if (memcmp(&now, &before, sizeof now) == 0 || !(f = follow_file("place", 0, "w"))) return;
+    before = now;
+    fprintf(f, "%d %d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in, now.which);
+    fclose(f);
+}
+
 /* After each picture: the first one is what the old version waits for. */
 static void follow_turn(void) {
-    static window_place before;
     static int is_up;
     /* A game may have closed its own window in this turn. */
     if (!live_on() || !still_open) return;
@@ -50,7 +64,7 @@ static void follow_turn(void) {
     if (!is_up) {
         is_up = 1;
         if (follow_is_next()) {
-            /* The old one may have moved since, or got its first picture only now. One that never got any left no place. */
+            /* The old one may have moved since. */
             if (follow_takes_over(&now)) window_put(&now);
             else {
                 window_where(&now);
@@ -65,12 +79,7 @@ static void follow_turn(void) {
         still_open = 0;
         return;
     }
-    window_where(&now);
-    if (memcmp(&now, &before, sizeof now) == 0) return;
-    before = now;
-    if (!(f = follow_file("place", 0, "w"))) return;
-    fprintf(f, "%d %d %d %d %d %d %d", now.x, now.y, now.wide, now.high, now.filled, now.typed_in, now.which);
-    fclose(f);
+    follow_place(0);
 }
 
 #define EVENT_ROOM 512

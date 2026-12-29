@@ -215,6 +215,7 @@ i64 wnd_open(const char *title, i64 wide, i64 high) {
     pXFlush(display);
     pads_begin();
     still_open = 1;
+    if (!follow_is_next()) follow_place(1);
     return 1;
 }
 
