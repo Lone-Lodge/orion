@@ -134,7 +134,7 @@ runtime/    the C runtime the emitted code links against
 vendor/     third-party C an orb links against: sqlite, whisper.cpp
 tools/      bootstrap, test harnesses, benches, the LSP, orbit, the playground
 tests/      the smoke suite, the negatives, and the gates that need a project
-examples/   Orion Showcase, the game of the guide, and ten_coins, a game in one file
+examples/   Orion Showcase, the game of the guide, and ten_coins, a small whole game
 docs/       the Field Guide, the library reference, the syntax, how to port Orion
 ```
 

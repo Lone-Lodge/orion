@@ -3,9 +3,111 @@
 Menus, buttons and what stands on the screen in a game: for mouse, finger, keys and pads,
 in a window and in a page.
 
-## Try it without a window
+## In a game
 
-Save this as `check.or` and run `orbit run check.or`.
+What is on the screen is said in files of its own, in the folder `ui` beside the game, as the world is in `scenes`:
+
+```
+# ui/purse.ui
+title purse:
+    at = top
+    hidden = purse.coins is 0
+    says = purse.coins
+
+panel shop:
+    at = right
+    hidden = not shop.is_open
+    words:
+        says = "You have {purse.coins} coins"
+    row:
+        each = item in shop.items
+        words:
+            says = item.name
+        button:
+            says = "Buy for {item.price}"
+            sends = Bought{what: item.name}
+            off = item.price > purse.coins
+    button:
+        says = "Close"
+        sends = ShopLeft
+```
+
+That is all of it. No system shows it, no code asks what was pressed, and the file is named nowhere: it is in the game by lying
+there. Save it while the game runs, and it is seen some seconds later.
+
+- **What it can read** is every `singleton` by its name in small letters (`singleton Purse` is `purse`), `now`, `view` (`view.wide`), and the
+  things of the world: `all(coin, at)` are those that have both. Functions and values of the game too, a function when it is `public`.
+- **What was done is an event.** `sends = Bought{what: "axe"}` sends it, and a system hears it: `system bought(it: Bought, edit purse: Purse)`.
+  What a slider, a toggle, a choice or a field says comes along in the event's `value`, `on`, `pick` or `written`:
+  `event Louder: value: f32 = 0`.
+- **It costs what has changed.** Each part that stands outermost is laid out and painted again only when something in it is another than
+  before, so a shop that nobody touches costs next to nothing, however much there is in it.
+- **What is wrong is told when it is built**, with its file and line: a part or a field there is none of, an event nobody has declared, a value of the wrong type.
+- **`ui/shop.ui` belongs to `shop.or`**, when there is one: without `use shop` neither is in the game, and `enable(edit g, "shop", false)` rests both.
+
+A part is a line with what it is, and a name if it needs one. What it has stands under it, four spaces in, and then the parts that are in it.
+
+| | what it needs, and what else it has |
+|---|---|
+| `title` `words` | `says`, a text or anything that can be one |
+| `spelled` | `says` letter by letter, `speed` |
+| `icon` | `picture`, the name of an icon |
+| `button` | `says` `sends`, `main = true` for the one that matters most |
+| `toggle` `tick_box` | `says` `on` `sends` |
+| `slider` `amount` `stepper` | `value` `sends`, `says` `low` `high` `step`, and for a slider `shows`, what it says instead of the number |
+| `choice` `dropdown` | `options` `pick` `sends`, `says` |
+| `radio` `tabs` | `options` `pick` `sends` |
+| `field` `long_field` `date_field` | `written` `sends`, `says`, and for the first two `most` letters and a `hint`, for the second `rows` |
+| `bar` `ring` | `value` from 0 to 1, `says` |
+| `spinner` `divider` `space` `gap` `patch` | nothing |
+| `panel` `slot` | a box with parts in it |
+| `column` `row` `grid` `tiles` `side_by_side` | parts in order: `gap`, `across` for a grid, `least` for the last two |
+| `card` | `sends`: a button with parts in it, `on` when it is the chosen one |
+| `foldout` | `says`, parts that are seen when it is opened, `open` |
+| `pane` | `says` `back`: a window to move about, and the event of its cross. `tall` `resizes` |
+| `menu` `popup` | in front of the rest: `back` is the event of escape, `dim` how dark it is behind a menu |
+| `region` | `tall`, `x` `y`: a surface with a place of its own |
+| `parts` | `from`, a `list of Part<Event>` out of a `public` function: for what there is no word for here |
+
+| every part can have | |
+|---|---|
+| `hidden` | it is not there while this is so |
+| `each = item in bag.items` | one for each, `where` some of them. `each = i, item in ...` counts too, `each = i in 0 until 3` only counts |
+| `at` | for what stands outermost: where on the screen, `top_left` `top` `top_right` `left` `centre` `right` `bottom_left` `bottom` `bottom_right`, with `margin` to the edge |
+| `wide` `size` `grow` | how much room it takes |
+| `tone` | `quiet` `accent` `good` `bad` `warning`, colours of the theme. `colour` is one of your own |
+| `small` `centred` `off` | `true`, or what decides it |
+| `tip` | what is said when one points at it (not for what one writes in) |
+| `arrives` | it comes and goes softly; it needs a name |
+
+| and some | |
+|---|---|
+| `bold` | `title` `words` `spelled` |
+| `align` | `panel` `column` `row`: where what is in it stands |
+| `key` `pad` `hold` | `button` `card` `slot`: the key and the button of a pad that press it, and for how many seconds |
+| `also_sends` | the same: the event of the right button |
+| `badge` `rank` `left` | the same: a number at its corner, how rare it is, and how much is left until it can be used again |
+
+**A template** is a part to use again, in all the files of `ui`. What is said where it is used goes before what the template says:
+
+```
+template buys like button:
+    small = true
+    tone = good
+
+panel shop:
+    buys:
+        says = "Axe"
+        sends = Bought{what: "axe"}
+```
+
+The tests of a game read the screen without a window: `read_out(screen(every_part(g.now.game)))` is all the words on it, and
+[`ten_coins`](../../examples/ten_coins), [`greenhouse`](../../examples/greenhouse) and [`showcase`](../../examples/showcase) are games with a `ui`.
+
+## The parts as functions
+
+What stands in a `.ui` file is made of functions with the same names, and there are more of them than there are words above. A game calls them for
+`parts`, and in a system `-> list of Part`. A program or a tool that has a `main` and no engine makes all of its view of them:
 
 ```orion
 use ui
@@ -23,47 +125,29 @@ define main() -> number:
     0
 ```
 
-Use `screen_after` from `window` to feed events without opening a window. With no focus, the first arrow or Enter selects a control. The next Enter activates it. A button
-returns its wish in `did.what`. Use `cut_short(u)` after `ask` to check the layout.
-
-## In a game
+Here `screen_after` from `window` feeds it events without opening a window. With no focus, the first arrow or enter selects a control, and
+the next enter presses it. In a window the program asks once in every picture, and draws:
 
 ```orion
-type Wish: play, volume, name, quit
-
-define start(g: Game) -> Part<Wish>:
-    menu([
-        title("Island"),
-        button("Play", play, main: true),
-        slider("Sound", g.volume, volume),
-        field("Name", g.name, name),
-        button("Quit", quit)
-    ])
-
-define frame(it: Game, s: Screen) -> Game:
-    edit g = it
-    loop did in ask(edit g.ui, s, start(g)):
-        choose did.what:
-            play then:
-                g.playing = true
-            volume then:
-                g.volume = did.value
-            name then:
-                g.name = did.written
-            quit then:
-                window_close()
-    draw_world(g, rest_of(g.ui, s))
-    draw_ui(edit g.ui, s)
-    g
+loop did in ask(edit g.ui, s, start(g)):
+    choose did.what:
+        play then:
+            g.playing = true
+        volume then:
+            g.volume = did.value
+draw_world(g, rest_of(g.ui, s))
+draw_ui(edit g.ui, s)
 ```
 
-- **A menu is a value**, made anew for every picture from what the game knows. There is
-  nothing to open, close or keep in step: what is not in the value is not on the screen.
+- **A view is a value**, made from what the program knows. There is nothing to open, close or keep in step: what is not in the
+  value is not on the screen.
 - **What the person did comes back as your own words.** `ask` answers with a list of `Did`,
   and `did.what` is what you gave the button, `buy(3)` too. A word that `choose` forgets is
   refused when the program is built. What it is now stands in `did.value` (slider, amount), `did.on`
   (toggle, tick box), `did.pick` (choice, dropdown, radio), `did.written` (field, day, colour) and `did.place`
   (`slider_between`: x the lower, y the higher).
+- **`ask_kept(edit kept, edit ui, s, view)`** answers the same and draws the same, and lays out and paints only what is another than in the
+  picture before. `kept` is a `Kept<Wish>` from `new_kept()` that the program holds on to. It is what the engine uses, and what a large view needs.
 - **`rest_of(ui, s)`** is the screen without what was meant for the menus, so nobody walks
   while there is a menu or shoots when a button is pressed. Use it for the rest of the game.
 - **Everything finds its place.** Text breaks, rows go on below, and what is higher than the
@@ -227,8 +311,8 @@ one of what the player has in their hands, or none with a finger. `hands_on(ui)`
 
 ## Other languages
 
-The words come from the orb [`language`](../language), and since a menu is made anew for every picture, all of it
-changes language in the next one:
+The words come from the orb [`language`](../language), and since the view is made of what the game knows, all of it
+changes language in the next picture:
 
 ```orion
 choose_language(edit g.lines, "ar")
@@ -247,8 +331,11 @@ g.ui.mirrored = goes_left(g.lines)
 
 One draw for all of it, over what is there already. The outline of each letter lies on the
 card as lines, and a pixel counts out exactly how much of it is inside, so letters are sharp
-at every size and nothing is made anew when they grow. A menu over two panels,
-237 letters and shapes, took at most a millisecond to ask and lay out on one core in the cloud.
+at every size and nothing is made anew when they grow.
+
+What stands outermost in a view, the parts of a `screen`, is kept from one picture to the next. On one core in the cloud a
+view of 448 parts took 1.5 ms to lay out and paint, 0.15 ms when nothing in it changed and 0.3 ms when one of its panels did.
+So let what changes all the time, a clock or a bar, stand in a panel of its own beside the large ones.
 
 ## What it does not do
 
