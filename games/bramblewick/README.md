@@ -6,6 +6,7 @@ do is seen here, in a whole game, and not on a page of its own.
 Space opens the tools in a ring round the hand. A press on a thing opens a ring with what can be done with it.
 
 **P walks from where the hand is**, on foot in the castle as it stands, and P goes back to building. What one does there is only so while one is there.
+Grass lies down where one goes, snow and sand keep the prints for some minutes, bushes give way and trees do not.
 
 **What happens with a thing is chosen in its own ring**: a gatehouse, a house or a chest opens with a key, freely, or when somebody has been helped, anything gives something, and a tower is a
 place to reach. "Words" writes what one reads there. Beside the thing stands what holds for it, and what cannot be meant, as a key that nobody gives. On foot, E uses what one stands beside.
