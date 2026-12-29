@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Hands that hold what they climb** - the palm is to the stone and the fingers close over the edge, the feet stand on theirs, and a hand takes only
+  what its arm reaches. A hand on a wall lies flat on it, and a forearm turns in all its length. `Limb` in `motion` says how far the fingers are bent.
+- **A body that stays out of the walls** - who ran into one was up to 20 cm into it for a moment, and an arm 13 cm as it went along. Now body, arms
+  and legs are moved clear of the walls near them.
+- **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
+- **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
+  head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
