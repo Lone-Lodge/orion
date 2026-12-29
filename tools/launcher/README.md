@@ -18,6 +18,7 @@ terminal, so there is nothing here that cannot be done without it:
 | Page | |
 |---|---|
 | Projects | yours, the one opened last first. The button in the search field gives another order, or one kind |
+| A project's orbs | `orbit orbs`, `orbit add water`, `orbit remove water` |
 | Templates | what a new project begins from, and the examples |
 | Engine | which version this is, and what is new in it |
 | Docs | what there is to read, opened in the browser |

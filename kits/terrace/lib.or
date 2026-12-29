@@ -1,7 +1,7 @@
 # terrace - pale stone with grass on top, in any size, for a course to run and jump on.
 #
 #   Terrace  Arch  Hills  TerracePart  part_of  Yard
-#   yard_of  yard_seen  yard_pieces
+#   yard_of  yard_seen  yard_pieces  loose_part  loose_seen  one_moved  only_moved  terrace_room  arch_room
 #
 # In the scene of a game that says `use terrace`:
 #
@@ -429,6 +429,18 @@ define hill_row(near: f32, high: f32, seed: f32) -> Mesh:
 stone_like = Material{rough: 0.92, metal: 0, glow: 0, grain: 0.16, fine: 3}
 turf_like = Material{rough: 1, metal: 0, glow: 0, grain: 0.5, fine: 9}
 
+# The two models of a tuft, made once.
+type Tufts: near: Model, far: Model
+
+define new_tufts() -> Tufts: Tufts{near: model(tuft_mesh(true)), far: model(tuft_mesh(false))}
+
+define place_of(p: TerracePart) -> Mat4: mat_place(p.at, quat_about(vec3(0, 1, 0), p.turned * TAU), vec3(1, 1, 1))
+
+define has_grass(t: Terrace) -> truth: t.grass is some(true) and t.falls is none and t.door is none
+
+# Two of one size are alike, and one that is moved stays as it was.
+define seed_of(t: Terrace) -> f32: t.size.x * 1.7 + t.size.z * 0.9
+
 # What the parts look like, made once for as long as they are the same.
 # no example: needs a graphics card - proven by templates/3d
 public define yard_of(parts: list of TerracePart) -> Yard:
@@ -436,17 +448,14 @@ public define yard_of(parts: list of TerracePart) -> Yard:
     edit sods = new_mesh()
     edit tufts: list of Copy = []
     edit rows: list of Copies = []
-    loop n, p in parts:
-        place = mat_place(p.at, quat_about(vec3(0, 1, 0), p.turned * TAU), vec3(1, 1, 1))
+    loop p in parts:
+        place = place_of(p)
+        join_slabs(edit slabs, slabs_of(p), place)
         choose p.terrace:
             some(t) then:
-                join_slabs(edit slabs, terrace_slabs(t), place)
-                if t.grass is some(true) and t.falls is none and t.door is none:
-                    join_mesh(edit sods, place_mesh(sod_mesh(t.size.x, t.size.z, n + 1), place))
-                    tufts = tufts + tufts_on(t.size.x, t.size.z, place, n + 1)
-            none then _ = 0
-        choose p.arch:
-            some(a) then join_slabs(edit slabs, arch_slabs(a), place)
+                if has_grass(t):
+                    join_mesh(edit sods, place_mesh(sod_mesh(t.size.x, t.size.z, seed_of(t)), place))
+                    tufts = tufts + tufts_on(t.size.x, t.size.z, place, seed_of(t))
             none then _ = 0
         choose p.hills:
             some(h) then:
@@ -457,15 +466,71 @@ public define yard_of(parts: list of TerracePart) -> Yard:
                     row = place_mesh(hill_row(h.near * pow(1.65, k), h.high * pow(1.42, k), k * 2.1 + 1), place)
                     rows = append(rows, Copies{..one(row, hill_tone, turf_like), shade: false})
             none then _ = 0
-    loop i, m in slabs.tones where length(m.faces) > 0: rows = append(rows, one(m, stone_tones[i], stone_like))
-    if length(slabs.joints.faces) > 0: rows = append(rows, one(slabs.joints, joint_tone, turf_like))
-    if length(sods.faces) > 0:
-        rows = append(rows, one(sods, turf_tone, turf_like))
-        # They throw a shadow: what is left out there is shaded as what stands behind it, and black before hills far off.
-        there = keep_data(tufts)
-        rows = append(rows, Copies{..copies(model(tuft_mesh(true)), there, turf_like), until: NEAR_GRASS})
-        rows = append(rows, Copies{..copies(model(tuft_mesh(false)), there, turf_like), from: NEAR_GRASS, until: 70})
-    Yard{copies: named("terrace", rows)}
+    Yard{copies: named("terrace", rows + stone_rows(slabs, sods) + grass_rows(new_tufts(), tufts))}
+
+define slabs_of(p: TerracePart) -> Slabs:
+    choose p.terrace:
+        some(t) then return terrace_slabs(t)
+        none then _ = 0
+    choose p.arch:
+        some(a) then arch_slabs(a)
+        none then no_slabs()
+
+# A mesh in one colour.
+type Painted: model: Model, paint: Vec3, like: Material
+
+define painted_of(slabs: Slabs, sods: Mesh) -> list of Painted:
+    edit out = loop i, m in slabs.tones where length(m.faces) > 0: collect Painted{model: model(m), paint: stone_tones[i], like: stone_like}
+    if length(slabs.joints.faces) > 0: out = append(out, Painted{model: model(slabs.joints), paint: joint_tone, like: turf_like})
+    if length(sods.faces) > 0: out = append(out, Painted{model: model(sods), paint: turf_tone, like: turf_like})
+    out
+
+define stone_rows(slabs: Slabs, sods: Mesh) -> list of Copies: loop it in painted_of(slabs, sods): collect stands(it, vec3(0, 0, 0), quat_none())
+
+define stands(it: Painted, at: Vec3, turned: Quat) -> Copies:
+    copies(it.model, keep_data([Copy{at: at, turned: turned, size: vec3(1, 1, 1), paint: it.paint}]), it.like)
+
+define grass_rows(both: Tufts, tufts: list of Copy) -> list of Copies:
+    if length(tufts) is 0: return []
+    # They throw a shadow: what is left out there is shaded as what stands behind it, and black before hills far off.
+    there = keep_data(tufts)
+    [Copies{..copies(both.near, there, turf_like), until: NEAR_GRASS}, Copies{..copies(both.far, there, turf_like), from: NEAR_GRASS, until: 70}]
+
+# One part by itself, that somebody moves: it is made once, and then only stands somewhere else.
+public type LoosePart: part: TerracePart, stone: list of Painted, tufts: Tufts
+
+# no example: needs a graphics card - proven by templates/3d
+public define loose_part(p: TerracePart) -> LoosePart:
+    sods = choose p.terrace:
+        some(t) then if has_grass(t) then sod_mesh(t.size.x, t.size.z, seed_of(t)) else new_mesh()
+        none then new_mesh()
+    LoosePart{part: p, stone: painted_of(slabs_of(p), sods), tufts: new_tufts()}
+
+# It where it stands when it is at `at` and `turned`.
+# no example: needs a graphics card - proven by templates/3d
+public define loose_seen(l: LoosePart, at: Vec3, turned: f32) -> Yard:
+    p = TerracePart{..l.part, at: at, turned: turned}
+    tufts = choose p.terrace:
+        some(t) then if has_grass(t) then tufts_on(t.size.x, t.size.z, place_of(p), seed_of(t)) else []
+        none then []
+    stone = loop it in l.stone: collect stands(it, at, quat_about(vec3(0, 1, 0), turned * TAU))
+    Yard{copies: named("terrace moved", stone + grass_rows(l.tufts, tufts))}
+
+# Which one part is another than before, or -1 when it is none, more than one, or a hill, that all the rest stands before.
+public define one_moved(was: list of TerracePart, now: list of TerracePart) -> number:
+    example one_moved([part_of(vec3(0, 0, 0)), part_of(vec3(1, 0, 0))], [part_of(vec3(0, 0, 0)), part_of(vec3(2, 0, 0))]) is 1
+    if length(was) is not length(now): return -1
+    edit out = -1
+    loop i, p in now:
+        if p is not was[i]:
+            if out >= 0 or p.hills is not none: return -1
+            out = i
+    out
+
+# The same but for where it is.
+public define only_moved(was: TerracePart, now: TerracePart) -> truth:
+    example only_moved(part_of(vec3(0, 0, 0)), part_of(vec3(4, 0, 0), 0.5))
+    TerracePart{..now, at: was.at, turned: was.turned} is was
 
 define terrace_slabs(t: Terrace) -> Slabs:
     choose t.door:
@@ -495,7 +560,7 @@ define join_slabs(edit s: Slabs, other: Slabs, place: Mat4):
     loop i, m in other.tones: join_mesh(edit s.tones[i], place_mesh(m, place))
     join_mesh(edit s.joints, place_mesh(other.joints, place))
 
-define one(m: Mesh, paint: Vec3, like: Material) -> Copies: copies(model(m), keep_data([Copy{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1), paint: paint}]), like)
+define one(m: Mesh, paint: Vec3, like: Material) -> Copies: stands(Painted{model: model(m), paint: paint, like: like}, vec3(0, 0, 0), quat_none())
 
 # no example: needs a graphics card - proven by templates/3d
 public define yard_seen(y: Yard) -> list of Copies: y.copies
@@ -515,14 +580,33 @@ public define yard_pieces(parts: list of TerracePart) -> list of Piece:
                     none then []
         loop it in own: collect piece(it.shape, add(p.at, turn(turned, it.at)), quat_times(turned, it.turned))
 
+# Where the middle of one is from the thing, and how large it is, for the editor's hand. Of an arch it is the crown, so that one can press what is seen
+# through it.
+public define terrace_room(t: Terrace) -> (Vec3, Vec3):
+    example terrace_room(Terrace{size: vec3(4, 2, 6), grass: none, falls: none, door: none}) is (vec3(0, -1, 0), vec3(4, 2, 6))
+    choose t.falls:
+        some(f) then (vec3(0, 0 - (f.x + t.size.y) / 2, f.y / 2), vec3(t.size.x, f.x + t.size.y, f.y))
+        none then (vec3(0, 0 - t.size.y / 2, 0), t.size)
+
+public define arch_room(a: Arch) -> (Vec3, Vec3):
+    example arch_room(Arch{reach: 4, thick: 1, deep: none}) is (vec3(0, 4.5, 0), vec3(4, 1, 1))
+    (vec3(0, a.reach + a.thick / 2, 0), vec3(a.reach, a.thick, said_or(a.deep, a.thick)))
+
 define terrace_pieces(t: Terrace) -> list of Piece:
     choose t.door:
         some(door) then:
             side = (t.size.x - door.x) / 2
             over = t.size.y - door.y
+            # The vault as it is seen, and not only the square round it.
+            thick = min(0.3, over)
+            round_by = door.x / 2 + thick / 2
+            many = 8
+            vault = loop i in 0 until many:
+                w = (i + 0.5) / many * TAU / 2
+                collect piece(box(vec3(round_by * TAU / 2 / many * 1.1, thick, t.size.z)), vec3(0 - cos(w) * round_by, 0 - over - door.x / 2 + sin(w) * round_by, 0), quat_about(vec3(0, 0, 1), TAU / 4 - w))
             return [piece(box(vec3(side, t.size.y, t.size.z)), vec3(0 - (door.x + side) / 2, 0 - t.size.y / 2, 0)),
                 piece(box(vec3(side, t.size.y, t.size.z)), vec3((door.x + side) / 2, 0 - t.size.y / 2, 0)),
-                piece(box(vec3(door.x, over, t.size.z)), vec3(0, 0 - over / 2, 0))]
+                piece(box(vec3(door.x, over, t.size.z)), vec3(0, 0 - over / 2, 0))] + vault
         none then _ = 0
     choose t.falls:
         some(f) then:
@@ -548,6 +632,15 @@ define test_a_ramp_ends_where_it_says():
     # The way along the box is the way down.
     along = turn(p.turned, vec3(0, 0, 1))
     require magnitude(sub(along, r.way)) < 0.001
+
+define test_a_way_through_is_as_round_as_it_looks():
+    # 1.8 wide and 1.5 high: under the middle there is all of that, and near the side less.
+    all = terrace_pieces(Terrace{size: vec3(4.4, 2, 2.4), grass: none, falls: none, door: some(vec2(1.8, 1.5))})
+    solid = (x: f32, y: f32) -> truth: any(all, (p: Piece) -> truth:
+        v = turn(quat_back(p.turned), sub(vec3(x, y - 2, 0), p.at))
+        abs(v.x) < p.shape.size.x and abs(v.y) < p.shape.size.y)
+    require not solid(0, 1.45) and solid(0, 1.55)
+    require not solid(0.6, 1.2) and solid(0.6, 1.35) and solid(-0.6, 1.35) and not solid(0.85, 0.5)
 
 define test_an_arch_stands_on_both_feet():
     all = arch_pieces(Arch{reach: 5, thick: 1, deep: none})
