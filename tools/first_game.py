@@ -18,7 +18,7 @@ def parts_of(code):
     parts, notes, name = {}, [], None
     for line in code.splitlines():
         if line and line[0] not in ' #':
-            word = re.match(r'(define|type|use)?\s*(\w+)', line)
+            word = re.match(r'(define|type|use|component|event|singleton|system|thing|template|lantern)?\s*(\w+)', line)
             name = (word[1] or '', word[2])
             parts[name] = notes + [line]
             notes = []
@@ -30,22 +30,20 @@ def parts_of(code):
 
 
 def steps():
-    game, scene = {}, ''
+    game, scene = {}, {}
     for section in re.split(r'^## (?=\d)', open(GUIDE, encoding='utf-8').read(), flags=re.M)[1:]:
-        blocks = re.findall(r'^```(orion|island\.scene)\n(.*?)^```', section, re.M | re.S)
+        blocks = re.findall(r'^```(orion|start\.scene)\n(.*?)^```', section, re.M | re.S)
         if not blocks:
             continue
         for kind, body in blocks:
-            if kind == 'orion':
-                for name, new in parts_of(body).items():
-                    # The comment above what is replaced stays, unless there is a new one.
-                    old = game.get(name, [])
-                    game[name] = (new if new[0].startswith('#') else [l for l in old if l.startswith('#')] + new)
-            else:
-                scene += ('\n' if scene else '') + body
+            here = game if kind == 'orion' else scene
+            for name, new in parts_of(body).items():
+                # The comment above what is replaced stays, unless there is a new one.
+                old = here.get(name, [])
+                here[name] = new if new[0].startswith('#') else [l for l in old if l.startswith('#')] + new
         uses = [p for k, p in game.items() if k[0] == 'use']
         rest = [p for k, p in game.items() if k[0] != 'use']
-        yield '\n'.join(sum(uses, [])) + '\n\n' + '\n\n'.join('\n'.join(p) for p in rest) + '\n', scene
+        yield '\n'.join(sum(uses, [])) + '\n\n' + '\n\n'.join('\n'.join(p) for p in rest) + '\n', '\n\n'.join('\n'.join(p) for p in scene.values()) + '\n'
 
 
 def main():
@@ -53,12 +51,12 @@ def main():
     if '--steps' in sys.argv:
         into = sys.argv[sys.argv.index('--steps') + 1]
         for i, (game, scene) in enumerate(all_steps, 1):
-            os.makedirs(f'{into}/{i}', exist_ok=True)
+            os.makedirs(f'{into}/{i}/scenes', exist_ok=True)
             open(f'{into}/{i}/lyktorna.or', 'w', encoding='utf-8', newline='\n').write(game)
-            open(f'{into}/{i}/island.scene', 'w', encoding='utf-8', newline='\n').write(scene)
+            open(f'{into}/{i}/scenes/start.scene', 'w', encoding='utf-8', newline='\n').write(scene)
         return
     stale = False
-    for name, text in zip(('lyktorna.or', 'island.scene'), all_steps[-1]):
+    for name, text in zip(('lyktorna.or', 'scenes/start.scene'), all_steps[-1]):
         path = os.path.join(HERE, name)
         if '--check' in sys.argv:
             if not os.path.exists(path) or open(path, encoding='utf-8').read() != text:

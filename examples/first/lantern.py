@@ -1,4 +1,4 @@
-# Makes lantern.glb in Blender: blender -b -P lantern.py
+# Makes models/lantern.glb in Blender: blender -b -P lantern.py
 import bpy, math, os
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -42,4 +42,4 @@ done(iron)
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.join()
 bpy.context.object.name = 'Lantern'
-bpy.ops.export_scene.gltf(filepath=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lantern.glb'), export_format='GLB')
+bpy.ops.export_scene.gltf(filepath=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'models', 'lantern.glb'), export_format='GLB')

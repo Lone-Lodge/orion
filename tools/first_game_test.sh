@@ -19,7 +19,7 @@ esac
 
 fail=0
 for step in "$WORK"/*/; do
-    cp examples/first/lantern.glb examples/first/chime.wav "$step"
+    cp -R examples/first/models examples/first/chime.wav "$step"
     # Compiled, not linked: what clang does with a program is for other gates.
     if (cd "$step" && "$ROOT/dist/orion.exe" lyktorna.or out.ll "$ROOT/orbs" > build.log 2>&1); then
         echo "  step $(basename "$step"): ok"
