@@ -767,6 +767,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A game has no `main`** - it is `component`, `event`, `singleton` and `system`, and `use engine` starts it. A thing in a scene has its
   components written straight on it, a file of a game is taken away with its line of `use`, and an orb can bring systems of its own
   (`systems.or`). The templates are written so, and `orbit new mygame windowless` is a program without a window.
+- **`see` tells what a thing has now** - `orbit ask see hero`, and `see` in `orbit mcp`, give the place where the game has put it and its
+  components as they are, in a game without `main`. Before they only told what the scene says.
 - **A land of your own is firm** - `walk_on(high_at)` in `adventure`, where `high_at` says how high the land is in a place, and one walks on it
   however large it is. Who has got under it is put on it again.
 - **Claude and other AI tools work in the running game** - `orbit mcp` speaks the Model Context Protocol, so a tool that knows it can start a
