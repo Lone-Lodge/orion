@@ -77,7 +77,7 @@ define frame(it: Game, s: Screen) -> Game:
 | that open | `menu_button` `opens_menu` `menu_bar` `foldout` `popup` `toast` |
 | to look at | `title` `words` `flowing` `copyable` `spelled` `icon` `bar` `ring` `spinner` `image` `patch` `divider` |
 | to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `split_view` `sideways` `padded` `in_shape` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` `branch` `region` |
-| the same, a little different | `off` `tip` `aligned` `spread_out` `in_bold` `right_sided` `cut_after` `toned` `tinted` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `drop_beside` `ready_to_write` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `starred` `shows` |
+| the same, a little different | `off` `tip` `aligned` `spread_out` `in_bold` `right_sided` `cut_after` `toned` `tinted` `over_picture` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `drop_beside` `ready_to_write` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `starred` `shows` |
 
 The orb [`controls`](../controls/README.md) has what programs and tools need made out of these: tables that sort, trees,
 pages, dialogs, notes. The orb `widgets` has what most games need made out of these: a bag, a talk, meters, tasks,
