@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Moss on one house no longer costs on every hill** - what is left on things with `Render.marks` is looked for only where
+  some lies (`Copies.balls`, `are_marked`), snow, ice, puddles, leaves and ash only where the ground has any, and water far
+  away only as it looks from there. By one card's own count the ground without them is a quarter of the work.
 - **Things are pulled in steps** - a magnet in the editor's header, or Ctrl while one pulls, moves, turns and sizes by even
   steps, and puts what stands on something close to the side of what it comes near.
 - **The editor's places are docked by hand** - a tool is pulled by its tab and let go in the middle of another place, to share it, or
