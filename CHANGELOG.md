@@ -930,6 +930,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Equal lists are equal wherever they lie** - `m is ok([3])`, `found() is some([3])` and `[[1.0]] is [[1]]` said no when one side held whole numbers and
+  the other fractions, though `[1.0] is [1]` said yes.
 - **An `else` goes with the `if` it stands under** - after a `choose` whose last arm held an `if` on one line, `else:` was taken by that `if`, and the program
   did the wrong thing without a word. Straight below an arm, `else` is what `choose` does with the rest.
 - **Tuples and functions that are handed over** - `list of (f32, f32)` can be read without a crash. `(x): (x + 0.5, 2)` may be handed to what wants a
