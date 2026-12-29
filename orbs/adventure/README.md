@@ -30,7 +30,7 @@ define main(): show("A walk", 1280, 800, begin, frame)
 ```
 
 W A S D or the left stick walk, shift runs, space jumps, and climbs when a wall is in the
-way. E takes and lets go, F throws. The mouse turns the view while it is pressed.
+way. E takes and lets go, F throws. C crouches, and stands up again; Q, held, leans out past a corner. The mouse turns the view while it is pressed.
 
 - **`new_adventure(things, at, actions)`**: `things` is a list of `Body`, `at` where its feet
   begin. `add_body` puts in more later, and `copy_of_body` is a box or a ball as something
