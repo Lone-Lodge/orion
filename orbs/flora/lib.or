@@ -518,6 +518,18 @@ define unpacked(kept: f32) -> Vec2:
     rest = kept - floor(kept / a_hinge) * a_hinge
     vec2(floor(rest / 32) / 63, (rest - floor(rest / 32) * 32) / 15 - 1)
 
+# The same two numbers in the 40 bits a corner has for its own on the card: `on.y` whole, and `on.x` as its kind, 15 for bark, and
+# 12 bits of chance or which bark it is.
+define laid_down(c: Corner) -> PackedCorner:
+    kind = to_whole(floor(max(c.on.x, 0)))
+    x = if c.on.x < 0 then 15 << 12 | to_whole(0 - 1 - c.on.x) else min(kind, 14) << 12 | to_whole(floor((c.on.x - kind) * 4096))
+    with_bits(packed_corner(c), x >> 8, to_whole(c.on.y) | (x & 255) << 24)
+
+define picked_up(p: PackedCorner) -> Vec2:
+    x = bits_low(p) << 8 | p.d >> 24
+    rest = (x & 4095) as f32
+    vec2(if x >> 12 is 15 then -1 - rest else (x >> 12) as f32 + (rest + 0.5) / 4096, (p.d & 16777215) as f32)
+
 # The chance of a leaf, with how far out in the plant it is behind it.
 define with_out(own: f32, out_there: f32) -> f32:
     (floor(own * 128) * 32 + round(clamp(out_there, 0, 1) * 31) + 0.5) / 4096
@@ -865,14 +877,21 @@ define set_on(l: Limb, p: Vec3) -> Vec3: add(l.at, turn(l.turned, scale(p, l.siz
 # The plant cut in pieces, as `crown_in_pieces` in the orb `detail` does it, but only each part has to be
 # cut, and what is left of them all when they are as coarse as they get, which is made coarser
 # together. So a tree with a hundred thousand triangles is there in a moment.
-public define put_together(g: Grown) -> Detail:
+public define put_together(g: Grown) -> Detail: with_hinges(g).whole
+
+# `whole` begins with two corners that no triangle has for each of the `hinges`: where it is with what it grows on and how slender
+# it is in `on`, and then its way as a place.
+type Together: whole: Detail, hinges: number
+
+define with_hinges(g: Grown) -> Together:
     edit out = Detail{corners: [], faces: [], pieces: [], slides: []}
     cuts = loop p in g.parts: collect crown_in_pieces(p.leaves)
-    # First all hinges, as corners that no triangle has.
     all_hinges = hinges_of(g)
     loop h in all_hinges.hinges:
-        out.corners = append(out.corners, Corner{at: h.at, facing: h.way, on: vec2(h.under, h.slender)})
+        out.corners = append(out.corners, Corner{at: h.at, facing: vec3(0, 1, 0), on: vec2(h.under, h.slender)})
+        out.corners = append(out.corners, Corner{at: h.way, facing: vec3(0, 1, 0), on: vec2(0, 0)})
         out.slides = append(out.slides, h.at)
+        out.slides = append(out.slides, h.way)
     whole = Ball{at: vec3(0, g.high / 2, 0), reach: max(g.high, g.wide) * 0.75}
     # How far off the coarsest of any part is.
     edit coarsest: f32 = 0
@@ -911,7 +930,10 @@ public define put_together(g: Grown) -> Detail:
     add_turned(edit plainest, g.trunk[2], trunk_limb, own_stems)
     loop n, limb in g.limbs: add_turned(edit plainest, g.parts[limb.part].wood[2], limb, all_hinges.of[n])
     add_as_pieces(edit out, plainest, whole, whole, only_limbs, never, 2)
-    out
+    Together{whole: out, hinges: length(all_hinges.hinges)}
+
+define on_the_card(t: Together) -> list of PackedCorner:
+    loop i, c in t.whole.corners: collect if i < t.hinges * 2 then packed_corner(c) else laid_down(c)
 
 # Where a corner goes before the piece it is in gives way to a coarser one.
 define slide_of(d: Detail, i: number) -> Vec3: if i < length(d.slides) then d.slides[i] else d.corners[i].at
@@ -1118,17 +1140,17 @@ define half_of(tints: list of Tinted, i: number) -> f32: if i < length(tints) th
 
 # All that can be worked out before the graphics card has to know, on another core for one who is in a hurry:
 # `aside((g: Grown) -> Prepared: made_ready(g), grown)`.
-public type Prepared: grown: Rooted, tints: list of Tinted, near: Detail, far: list of Mesh, wide: f32
+public type Prepared: grown: Rooted, tints: list of Tinted, near: Detail, corners: list of PackedCorner, far: list of Mesh, wide: f32
 
 public define made_ready(g: Grown) -> Prepared:
     example length(made_ready(grown(poppy(), 1)).far) is 3
-    whole = put_together(g)
+    whole = with_hinges(g)
     edit falls = 0
     loop i, t in g.tints:
         if t.falls > 0.5 and i < 32: falls += 1 << i
     Prepared{grown: Rooted{high: g.high, bark: as_light(g.bark), furrows: g.furrows, moss: g.moss, gives: g.gives, style: lit_style(g.style), falls: falls as u32, stem: g.stems[0], leaves: vec4(flutters(g.tints, 0), flutters(g.tints, 1), flutters(g.tints, 2), flutters(g.tints, 3)), broad: vec4(half_of(g.tints, 0), half_of(g.tints, 1), half_of(g.tints, 2), half_of(g.tints, 3))},
         tints: loop t in g.tints: collect Tinted{..t, hue: as_light(t.hue), autumn: as_light(t.autumn), later: as_light(t.later)},
-        near: whole,
+        near: whole.whole, corners: on_the_card(whole),
         far: loop apart in flecks_apart: collect flecks_of(g, max(to_whole(round(g.high / apart)), 3)), wide: g.wide}
 
 # Puts a grown plant together on the card.
@@ -1139,7 +1161,7 @@ public define planted(g: Grown) -> Planted: planted_from(made_ready(g))
 public define planted_from(p: Prepared) -> Planted:
     # The wind may take it a little farther than it reaches.
     room = (m: Model) -> Model: Model{..m, reach: m.reach * 1.1}
-    both = fine_and_coarse(p.near, leaf_by_leaf * 0.00045)
+    both = fine_and_coarse(p.near, leaf_by_leaf * 0.00045, p.corners)
     Planted{grown: p.grown, wide: p.wide, tints: p.tints, near: room(both[0]), middle: room(both[1]), far: loop m in p.far: collect room(model(m)),
         looks: PlantLooks{near: own_form(shader_of(stand_near), shader_of(paint_near), moves: ["blown"]), far: own_form(shader_of(stand_far), shader_of(paint_far), moves: ["air", "blown"])}}
 
@@ -1268,15 +1290,16 @@ define chance_of(at: Vec3) -> f32:
 
 # How far the wind takes a place on a plant, `own` from where it stands: with its stem, and nearer with its limb, that
 # with its bough and that with its twig, each round its own hinge. `corners` begins with the hinges.
-define swayed(own: Vec3, hinge: f32, corners: list of Corner, wind: Vec3, push: f32, time: f32, chance: f32, away: f32) -> Vec3:
+define swayed(own: Vec3, hinge: f32, corners: list of PackedCorner, wind: Vec3, push: f32, time: f32, chance: f32, away: f32) -> Vec3:
     edit out = vec3(0, 0, 0)
     edit h = hinge
     loop _i in 0 until 5:
         if h < 0: break
-        c = corners[to_whole(h)]
+        c = unpacked_corner(corners[to_whole(h) * 2])
+        goes = corners[to_whole(h) * 2 + 1]
         # Those far away move only with their stem.
         seen = if c.on.x < 0 then 1 else if away > 60 then 0 else soft(60, 38, away)
-        if seen > 0: out = add(out, bent_by(sub(own, c.at), c.facing, c.on.y, wind, push * seen, time, chance + (if c.on.x < 0 then h * 0.31 else chance_of(c.at))))
+        if seen > 0: out = add(out, bent_by(sub(own, c.at), unpacked_place(goes.a, goes.b), c.on.y, wind, push * seen, time, chance + (if c.on.x < 0 then h * 0.31 else chance_of(c.at))))
         h = c.on.x
     out
 
@@ -1285,25 +1308,29 @@ define blows(wind: Blown, away: f32) -> f32:
     # A storm bends no more than there is to bend.
     hard / (1 + 0.22 * hard) * soft(wind.still, wind.still * 0.6, away)
 
-define stand_near(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
+define stand_near(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
     s = stand_blown(corner, item, corners, faces, items, parts, air, blown)
     if s.on.x < 0 or blown.clears.w <= 0 or distance(air.eye, blown.eye) > 0.05: return s
     it = items[to_whole(parts[item].item)]
     face = faces[to_whole(parts[item].piece) * in_a_piece + corner // 3]
     on = corners[to_whole(if corner % 3 is 0 then face.a else if corner % 3 is 1 then face.b else face.c)]
-    twig = hinge_in(on.on.y)
+    twig = hinge_in(picked_up(on).y)
     if twig < 0: return s
     # A leaf that draws aside goes in to its own twig, and lies along it as nothing.
-    h = corners[to_whole(twig)]
-    way = norm(h.facing)
-    root = add(h.at, scale(way, dot(sub(on.at, h.at), way)))
+    h = corners[to_whole(twig) * 2]
+    goes = corners[to_whole(twig) * 2 + 1]
+    holds = unpacked_place(h.a, h.b)
+    way = norm(unpacked_place(goes.a, goes.b))
+    root = add(holds, scale(way, dot(sub(unpacked_place(on.a, on.b), holds), way)))
     much = clamp((cleared(add(it.at, turn(it.turned, scale(root, it.size.y * blown.up))), blown.eye, blown.clears) * 1.3 - own_chance(s.on.x)) * 4, 0, 1)
     if much <= 0: return s
     put_at(s, mix(s.place, add(it.at, turn(it.turned, scale(root, it.size.y * blown.up))), much), air)
 
-define stand_blown(corner: number, item: number, corners: list of Corner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
+define stand_blown(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
     it = items[to_whole(parts[item].item)]
-    whole = stand_cut(corner, item, corners, faces, items, parts, air)
+    face = faces[to_whole(parts[item].piece) * in_a_piece + corner // 3]
+    n = to_whole(if corner % 3 is 0 then face.a else if corner % 3 is 1 then face.b else face.c)
+    whole = Surface{..stand_cut(corner, item, corners, faces, items, parts, air), on: picked_up(corners[n])}
     # What has not come up yet is smaller.
     own = scale(sub(whole.place, it.at), blown.up)
     s = if blown.up < 1 then put_at(whole, add(it.at, own), air) else whole
@@ -1373,8 +1400,8 @@ define far_sway(own: Vec3, it: Copy, blown: Blown) -> Vec3:
     bent_by(own, scale(turn(it.turned, blown.stem), it.size.y), blown.slender, wind, push, blown.time, chance_of(it.at))
 
 # A fleck turns to the eye, or to the sun when that is what looks.
-define stand_far(corner: number, item: number, corners: list of Corner, items: list of Copy, air: Air, blown: Blown) -> Surface:
-    c = corners[corner]
+define stand_far(corner: number, item: number, corners: list of PackedCorner, items: list of Copy, air: Air, blown: Blown) -> Surface:
+    c = unpacked_corner(corners[corner])
     it = items[item]
     own = scale(turn(it.turned, times(c.at, it.size)), blown.up)
     side = norm(cross(air.ahead, if abs(air.ahead.y) < 0.99 then vec3(0, 1, 0) else vec3(1, 0, 0)))
@@ -1614,8 +1641,8 @@ define test_a_place_on_a_leaf_is_kept():
     require abs(out_in(3 + with_out(0.7, 0.5)) - 0.5) < 0.04
 
 # How a place has gone in ten seconds, sixty times a second.
-define gone_in(d: Detail, own: Vec3, hinge: f32, hard: f32) -> list of Vec3:
-    loop i in 0 until 600: collect swayed(own, hinge, d.corners, vec3(1, 0, 0), gust_at(own, vec3(1, 0, 0), i / 60) * hard, i / 60, 0.3, 5)
+define gone_in(card: list of PackedCorner, own: Vec3, hinge: f32, hard: f32) -> list of Vec3:
+    loop i in 0 until 600: collect swayed(own, hinge, card, vec3(1, 0, 0), gust_at(own, vec3(1, 0, 0), i / 60) * hard, i / 60, 0.3, 5)
 
 # How many times a second it turns back.
 define turns_of(places: list of Vec3) -> f32:
@@ -1626,27 +1653,38 @@ define turns_of(places: list of Vec3) -> f32:
 
 # Each branch swings in its own time round where it holds on: the finer the quicker, and none lets go of another.
 define test_branches_swing_each_by_itself():
-    d = put_together(grown(oak(), 3))
+    both = with_hinges(grown(oak(), 3))
+    d = both.whole
+    card = on_the_card(both)
+    under = (i: number) -> number: to_whole(d.corners[i * 2].on.x)
     edit twig = 0
-    loop i, c in d.corners:
-        if i < most_hinges and c.on.x > 0 and d.corners[to_whole(c.on.x)].on.x > 0 and c.on.x < i: twig = i
-        if c.on.x < -0.5 and i > 0: break
-    h = d.corners[twig]
-    bough = d.corners[to_whole(h.on.x)]
-    limb = d.corners[to_whole(bough.on.x)]
-    stem = d.corners[to_whole(limb.on.x)]
-    require stem.on.x < 0
-    tip = (c: Corner) -> Vec3: add(c.at, c.facing)
-    all = [gone_in(d, tip(stem), limb.on.x, 1), gone_in(d, tip(limb), bough.on.x, 1), gone_in(d, tip(bough), h.on.x, 1), gone_in(d, tip(h), twig, 1)]
+    loop i in 0 until both.hinges:
+        if under(i) > 0 and under(under(i)) > 0: twig = i
+    h = d.corners[twig * 2]
+    bough = under(twig)
+    limb = under(bough)
+    stem = under(limb)
+    require under(stem) < 0
+    tip = (i: number) -> Vec3: add(d.corners[i * 2].at, d.corners[i * 2 + 1].at)
+    all = [gone_in(card, tip(stem), stem, 1), gone_in(card, tip(limb), limb, 1), gone_in(card, tip(bough), bough, 1), gone_in(card, tip(twig), twig, 1)]
     # The stem swings slowest, and what sits on it quicker, each with a time of its own.
     require turns_of(all[1]) > turns_of(all[0])
     require turns_of(all[2]) > turns_of(all[0])
     require turns_of(all[3]) > turns_of(all[0])
     # What holds on is where it holds on.
-    a = swayed(h.at, twig, d.corners, vec3(1, 0, 0), 1, 3, 0.3, 5)
-    b = swayed(h.at, h.on.x, d.corners, vec3(1, 0, 0), 1, 3, 0.3, 5)
+    a = swayed(h.at, twig, card, vec3(1, 0, 0), 1, 3, 0.3, 5)
+    b = swayed(h.at, bough, card, vec3(1, 0, 0), 1, 3, 0.3, 5)
     require distance(a, b) < 0.0001
-    require magnitude(swayed(tip(h), twig, d.corners, vec3(1, 0, 0), 0, 3, 0.3, 5)) < 0.0001
+    require magnitude(swayed(tip(twig), twig, card, vec3(1, 0, 0), 0, 3, 0.3, 5)) < 0.0001
+
+# What the look says of a corner is there after it has been packed, to the last bit.
+define test_a_corner_on_the_card_says_the_same():
+    loop p in [oak(), rose()]:
+        both = with_hinges(grown(p, 3))
+        loop i, c in on_the_card(both):
+            was = both.whole.corners[i]
+            if i >= both.hinges * 2: require picked_up(c) is was.on
+            require distance(unpacked_corner(c).at, was.at) < 0.0001
 
 define every_plant() -> list of Plant: loop name in plant_names: collect plant_named(name)
 

@@ -1595,8 +1595,12 @@ i64 gpu_begin(i64 w, i64 h) {
 
 /* The picture is done: onto the window with it. */
 static void show_picture(void);
+static int is_let_be;
+/* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
+i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     TIMED(handing, show_picture());
+    is_let_be = 0;
     turn_done();
     return 0;
 }
@@ -1607,7 +1611,7 @@ static void show_picture(void) {
     if (clear_wanted) pass_begin(1);
     pass_end();
     /* A program may close its window in the middle of a picture. */
-    if (!surface || !wnd_handle(1)) {
+    if (!surface || !wnd_handle(1) || is_let_be) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
         return;
     }
