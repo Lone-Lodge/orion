@@ -9,6 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Tools in a ring round the hand** - `toolbelt` lays the kinds in a ring, and the tools of the one that is pointed at in a ring outside it. The way
   from the middle points, so nobody has to hit an icon. `open_ring` lays one round a thing that is pressed and leaves the game the mouse.
   The arrows of `handwork` are seen only near the hand (`near_hand`).
+- **Mountains without stripes** - split rock in `vista` shows its small sides close by and only great ones far away, and each leans by a chance of its own.
 - **Firs with boughs** - `fir` in `flora` is light enough for whole forests, and `tree_kinds` in `woodland` puts it where the land has a fir.
 - **Fog lies over water too** - `country_lake` in `vista` takes the mist, as the shores beside it do. In kit `castle` nothing dark
   stands over the teeth of a drum, and what fills a tower goes up with its top (`scaffold`). A night is a little less blue.
