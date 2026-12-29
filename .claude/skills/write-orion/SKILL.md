@@ -44,6 +44,10 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
    and commit `tools/shapes/<orb>.txt`.
 6. Once, when it is done: `bash tools/gates.sh --touched`. Not the whole suite.
 
+## A game
+No `main`: components, events and systems (`docs/ENGINE.md`), the world in `scenes/*.scene`, and what is on the screen in `ui/*.ui`
+(`orbs/ui/README.md` has every part and what it can have). No system `-> list of Part` for what a `.ui` file can say.
+
 ## Gotchas
 - A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
 - `c.last = grow(edit c)` keeps what `grow` changed in `c`. `n = f(edit n)` and
