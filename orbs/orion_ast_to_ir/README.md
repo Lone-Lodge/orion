@@ -21,4 +21,5 @@ reaches is read as reals and never built so.
 
 `dist/orion.exe file.or out.ll orbs --reals` says which function made what real, first cause first:
 `1 gathered makes num:1:v:light_picture:width real` is the parameter `width` of `light_picture`
-(`v` a name, `f` a field, `r` an answer, `e` the items of a list).
+(`v` a name, `f` a field, `r` an answer, `e` the items of a list). `round 2: 1271 functions` is how many
+were gone through again for it: a function goes again only when something it asked about is learnt.
