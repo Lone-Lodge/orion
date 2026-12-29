@@ -1,7 +1,10 @@
 # --- How a game in the plane begins that has no `main` of its own ---
 # The compiler puts this last in a program that uses `flat`, or a kit that stands on it, and has no `main`. What the program or
 # the kit says itself is left out here, so all of this is what holds where they say nothing.
-use engine (Beginning, Engine, Hands, Stage, System, Turn, english, holds, no_actions, no_modes, no_hands, presses, start_game, system, wheel_of)
+use bridge (with_values)
+use editor (Tool, WouldBe)
+use engine (Beginning, Engine, Hands, Stage, System, Turn, english, holds, no_actions, no_modes, no_hands, plays_in_plane, presses, sights_in_plane, start_game, system, view_in_plane, wheel_of)
+use inspect (Sights, ThingBox, thing_box)
 use loading (LoadingScreen, orion_loading)
 use log (log_warn)
 use math
@@ -32,13 +35,18 @@ kept_as = ""
 type WayToBegin: name: text, sends: list of Event
 define ways_to_begin() -> list of WayToBegin: []
 
+# Tools of the game's own in the editor, that F1 opens: `tool` or `quick` in the orb `editor` makes one.
+define editor_tools() -> list of Tool<OrionGame, OrionThing>: []
+# And those that a kit brings.
+define kit_tools() -> list of Tool<OrionGame, OrionThing>: []
+
 define loading_screen() -> LoadingScreen: orion_loading()
 define kept_changes() -> list of text: []
 
 # Done once, before there is a window.
 define before_start(): return
 
-scene_words = ["hidden", "own"]
+scene_words = ["hidden", "locked", "own"]
 
 # Where a thing is in the world, in metres, and how it is turned: 1 is all the way round.
 component at: Vec2 only engine
@@ -93,8 +101,19 @@ define orion_art() -> OrionArt: OrionArt{flat: new_flat(keep_sheet(new_sheet()))
 # One picture, from the back to the front, where `things` are those that have a `picture`.
 define orion_layers(edit _art: OrionArt, _g: Game, _s: Screen, things: list of Sprite) -> list of Layer: [backdrop(), sprites(data(things))]
 
-type OrionThing: at: maybe Vec2, turned: maybe f32, hidden: maybe truth, own: maybe Own
-type OrionScene: game: Game, said: table of OrionThing, who: table of Id
+# Where one sees a thing, for the hand that is to take it in the editor: its middle, how large it is, and how far it goes in the picture for each metre
+# it is moved, less than 1 for what lies far behind. A kit or a game that draws its things in a way of its own has an `orion_room` of its own.
+type OrionRoom: at: Vec2, size: Vec2, goes: f32 = 1
+define orion_room(_g: Game, _it: Entity, at: Vec2, size: maybe Vec2) -> OrionRoom: room_for_picture(at, size)
+
+define room_for_picture(at: Vec2, size: maybe Vec2) -> OrionRoom:
+    choose size:
+        some(s) then OrionRoom{at: at, size: vec2(abs(s.x), abs(s.y))}
+        none then OrionRoom{at: at, size: vec2(0.5, 0.5)}
+
+type OrionThing: at: maybe Vec2, turned: maybe f32, hidden: maybe truth, locked: maybe truth, own: maybe Own
+# `said` has them where they stand in the world, and `filed` as they are written.
+type OrionScene: game: Game, said: table of OrionThing, who: table of Id, filed: table of OrionThing
 type OrionGame: now: OrionScene, left: table of OrionScene
 
 define orion_scenes() -> table of Scene<OrionThing>:
@@ -112,17 +131,40 @@ define orion_entity(it: OrionThing, path: text) -> Entity:
 # The scene gives the game its things. One that stays as it was said keeps what the game has done to it.
 define orion_stand(edit s: OrionScene, scene: Scene<OrionThing>):
     edit said: table of OrionThing = {}
+    edit filed: table of OrionThing = {}
+    edit placed: list of OrionThing = []
     loop thing in scene.things:
-        it = thing.has
+        it = if thing.under < 0 then thing.has else orion_under(placed[thing.under], thing.has)
+        placed = append(placed, it)
+        filed[thing.path] = thing.has
         said[thing.path] = it
         if it.hidden is some(true): continue
         is_new = not has(s.said, thing.path)
         if is_new: s.who[thing.path] = spawn_now(edit s.game, orion_entity(it, thing.path))
-        else if s.said[thing.path] is not it and exists(s.game.who, s.who[thing.path]): add_now(edit s.game, s.who[thing.path], orion_entity(it, thing.path))
+        else if s.said[thing.path] is not it and exists(s.game.who, s.who[thing.path]): add_now(edit s.game, s.who[thing.path], orion_changed(s.said[thing.path], it, thing.path))
     loop path, _it in s.said:
         if not has(said, path) and has(s.who, path) and exists(s.game.who, s.who[path]): _ = remove(edit s.game.who, s.who[path])
     s.said = said
+    s.filed = filed
     orion_hands(edit s.game, no_hands())
+
+# What stands in another thing goes with it, and is hidden with it.
+define orion_under(above: OrionThing, it: OrionThing) -> OrionThing:
+    turns = choose above.turned:
+        some(t) then t
+        none then 0
+    at = choose (above.at, it.at):
+        (some(from), some(p)) then some(add2(from, rot2(p, turns * 6.2831855)))
+        _ then it.at
+    turned = if turns is 0 then it.turned else choose it.turned:
+        some(t) then some(t + turns)
+        none then some(turns)
+    OrionThing{..it, at: at, turned: turned, hidden: if above.hidden is some(true) then above.hidden else it.hidden}
+
+# One that is changed in the scene stays where the game has moved it, if it was not its place that was changed.
+define orion_changed(was: OrionThing, it: OrionThing, path: text) -> Entity:
+    e = orion_entity(it, path)
+    Entity{..e, at: if was.at is it.at then none else e.at, turned: if was.turned is it.turned then none else e.turned}
 
 define orion_hands(edit g: Game, hands: Hands):
     loop slot in 0 until length(g.player.items):
@@ -173,7 +215,7 @@ define orion_enter(edit g: OrionGame, to: Enter, scenes: table of Scene<OrionThi
     g.now.game.place.scene = to.scene
     loop it in along: _ = spawn_now(edit g.now.game, Entity{..it, at: if has(g.now.said, to.at) then g.now.said[to.at].at else it.at})
 
-define orion_empty() -> OrionScene: OrionScene{game: new_game(), said: {}, who: {}}
+define orion_empty() -> OrionScene: OrionScene{game: new_game(), said: {}, who: {}, filed: {}}
 
 define orion_stood(before: OrionGame, scene: Scene<OrionThing>) -> OrionGame:
     edit g = before
@@ -190,11 +232,71 @@ define orion_between(see: Sight<OrionGame>) -> Game:
     if distance2(g.view.at, was.view.at) < 2: g.view.at = mix2(was.view.at, g.view.at, see.part)
     g
 
+# --- What the editor asks ---
+
+# Seen with the editor's own eye while it flies about.
+define orion_viewed(view: View) -> View:
+    seen = view_in_plane(view.at, view.high)
+    View{..view, at: vec2(seen.x, seen.y), high: seen.z}
+
+# Where all that stands in the scene is seen.
+define orion_sights(it: OrionGame, _s: Screen) -> Sights:
+    edit g = it.now.game
+    g.view = orion_viewed(g.view)
+    edit boxes: list of ThingBox = []
+    loop path, thing in it.now.said:
+        if thing.hidden is some(true) or not has(it.now.who, path) or not exists(g.who, it.now.who[path]): continue
+        e = entity_now(g, it.now.who[path])
+        choose e.at:
+            some(at) then:
+                room = orion_room(g, e, at, e.size)
+                turns = choose e.turned:
+                    some(t) then t
+                    none then 0
+                boxes = append(boxes, ThingBox{..thing_box(path, vec3(room.at.x, room.at.y, 0), vec3(room.size.x, room.size.y, 0)), turned: quat_about(vec3(0, 0, 1), turns * 6.2831855), goes: room.goes})
+            none then _ = 0
+    sights_in_plane(g.view.at, g.view.high, boxes)
+
+# What the thing with a path has now: where the game has put it, and its components as they are.
+define orion_has_now(g: OrionGame, path: text) -> maybe OrionThing:
+    s = g.now
+    if not has(s.filed, path): return none
+    it = s.filed[path]
+    if not has(s.who, path) or not exists(s.game.who, s.who[path]): return if it.hidden is some(true) then some(it) else none
+    e = entity_now(s.game, s.who[path])
+    own = if it.own is none then none else some(own_of_entity(e))
+    # What stands in another is told of as it stands in that.
+    if contains(path, ".") then some(OrionThing{..it, own: own}) else some(OrionThing{..it, at: e.at, turned: if it.turned is none then none else e.turned, own: own})
+
+# The game as it would be if what is held over it in the editor was let go now.
+define orion_held(s: OrionScene, seen: Game) -> Game:
+    if not slot_has("engine:would"): return seen
+    held: maybe WouldBe = slot_get("engine:would")
+    edit g = seen
+    choose held:
+        none then return seen
+        some(what) then:
+            slot_set("engine:would seen", true)
+            choose what:
+                would_change(path, values) then:
+                    if not has(s.filed, path) or not has(s.who, path) or not exists(g.who, s.who[path]): return seen
+                    choose with_values(s.filed[path], values):
+                        ok(to) then add_now(edit g, s.who[path], orion_changed(s.filed[path], to, path))
+                        error(why) then log_warn(why)
+                would_add(written, at) then:
+                    choose written as result Scene<OrionThing>:
+                        ok(scene) then:
+                            loop thing in scene.things where thing.under < 0: _ = spawn_now(edit g, orion_entity(OrionThing{..thing.has, at: some(vec2(at.x, at.y))}, "held by the editor"))
+                        error(why) then log_warn(why)
+                would_wear(_path, _name) then _ = 0
+    g
+
 define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<OrionArt>:
     if before.unseen: return before
     edit stage = before
     edit art = stage.art
-    g = orion_between(see)
+    edit g = orion_held(see.now.now, orion_between(see))
+    g.view = orion_viewed(g.view)
     layers = orion_layers(edit art, g, see.screen, every_sprite(g))
     draw_flat(edit art.flat, scope(g.view.at, g.view.high), see.screen, see.screen.time, layers)
     stage.art = art
@@ -202,7 +304,7 @@ define orion_draw(see: Sight<OrionGame>, before: Stage<OrionArt>) -> Stage<Orion
 
 define main():
     steps_are(steps_a_second)
-    start_game(orion_engine(), preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
+    start_game(orion_engine(), tools: editor_tools() + kit_tools(), sights: orion_sights, has_now: orion_has_now, preferences: embed "build/orbit.name", begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled))
 
 define orion_settled(before: OrionGame, name: text, written: text) -> OrionGame:
     edit g = before
@@ -222,9 +324,10 @@ define orion_engine() -> Engine<OrionGame, OrionThing, OrionArt, Event>:
     if slot_get("engine:begun", 0) is 0:
         slot_set("engine:begun", 1)
         before_start()
+        plays_in_plane()
     scenes = orion_scenes()
     Engine{
-        title: embed "build/orbit.title", settings: embed "build/orbit.game.config" as Settings, scene: scenes["start"], file: "scenes/start.scene", actions: actions, mouse: mouse, modes: modes, doing: some((g: OrionGame) -> text: g.now.game.doing.now), keeps: if kept_as is "" or contains(kept_as, "/") then kept_as else "{kept_as}/game", theme: menu_look, says: menu_words,
+        title: embed "build/orbit.title", settings: embed "build/orbit.game.config" as Settings, scene: scenes["start"], scenes: scenes, file: "scenes/start.scene", actions: actions, mouse: mouse, modes: modes, doing: some((g: OrionGame) -> text: g.now.game.doing.now), keeps: if kept_as is "" or contains(kept_as, "/") then kept_as else "{kept_as}/game", theme: menu_look, says: menu_words,
         fresh: () -> OrionGame: OrionGame{now: orion_empty(), left: {}},
         stand: (before: OrionGame, scene: Scene<OrionThing>) -> OrionGame: orion_stood(before, scene),
         prepare: (_s: Screen) -> OrionArt: orion_art(),
