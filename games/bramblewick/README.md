@@ -22,7 +22,7 @@ those are pulled by hand.
 What is heard of the land comes by itself (`heard.or`): water laps in a lake and runs in a river, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play there on summer evenings,
 and it rings among the houses. How it is mixed stands in `sound.scene`. Mixer and Sound places in the editor change it and add to it, and that is kept with the castle.
 
-Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`, `still walk`, `still yard` (the way up on foot),
+Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`, `still walk`, `still yard` (the way up on foot), `still pulls` (all the handles of a thing),
 `still rules` (a locked gate and its key), `still openings` (windows, doors, lamps, banners and colours) and `still bed` (flowers).
 `bramblewick count` says how long a pull takes.
 
