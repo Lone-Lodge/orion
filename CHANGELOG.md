@@ -22,6 +22,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   tools have for it (`about` and `does` in `Tool`): what is built has its styles there, as colours, and `Ask AI` is a field beside the thing. The right button does it for all that are chosen.
 - **All there is to take, in one ring** - Space in the editor opens it in every game: the pens, the brush, things to put where the mouse is, Ask AI, undo and the rest. A tool
   has its own there with `offers` and `takes`, which take the place of `wakes`.
+- **The editor in a game with a way of its own** - a game that builds with its own hand can be changed in the engine's editor too: `told` in `start_game` says its
+  things as a scene, and what is done by hand is one change to undo. Its own pens lie in the ring that Space opens (`to_game` in `Tool`).
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
