@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor's search opens the documentation** - `learn`, or `learn` and a name, under `orbit run`. `orbit learn` with the same
+  `--while` shows it from the one that is there already.
 - **Moss on one house no longer costs on every hill** - what is left on things with `Render.marks` is looked for only where
   some lies (`Copies.balls`, `are_marked`), snow, ice, puddles, leaves and ash only where the ground has any, and water far
   away only as it looks from there. By one card's own count the ground without them is a quarter of the work.
