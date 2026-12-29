@@ -108,6 +108,8 @@ thing hero:
     layer = "blue"
 ```
 
+`posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
+
 A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:
 a rock, a ladder, ivy. Hands and feet take hold of whatever stands out from it, if that is climbable too.
 

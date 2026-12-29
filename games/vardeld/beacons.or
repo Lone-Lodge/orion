@@ -1,63 +1,67 @@
-# The five beacons. One stands beside one and lets one's own fire go over to it, and when it has enough it burns and gives a power.
+# The five beacons. One stands beside one until it has caught: it heals, burns what is near, and whoever it belongs to gives a gift. It can be lit
+# again when it has rested.
 use engine (PlaySound)
 use math
 use world
 
 component beacon: Beacon
-# `which` is whose it is, `fed` how many coals it has got towards the next power, `level` how many it has given, and `rests` how long
-# until it can light somebody whose fire is out.
+# `which` is whose it is, `fed` how much it has caught from 0 to 1, `level` how many times it has been lit, and `rests` how long until it can be lit again.
 public type Beacon: which: number, fed: f32 = 0, level: number = 0, rests: f32 = 0
 
-# The choice one is in the middle of. `beside` is the beacon one stands at, -1 for none, and `costs` what it wants.
-singleton Choice: offers: list of Gift = [], family: number = 0, beside: number = -1, fed: f32 = 0, costs: f32 = 1, left: number = 3
+# The choice one is in the middle of. `beside` is the beacon one stands at, -1 for none, and `rests` how long until that one can be lit.
+singleton Choice: offers: list of Gift = [], family: number = -1, beside: number = -1, fed: f32 = 0, rests: f32 = 0
 
 event Chose: pick: number
 event Lights: which: number, at: Vec2
-
-public define price_of(gifts: number) -> f32:
-    example price_of(0) is 14
-    example price_of(14) is 70
-    min(70, 14 + gifts * 5)
 
 system beacons_begin(_it: Began, edit beacon): beacon = Beacon{which: beacon.which}
 system choice_begins(_it: Began, edit choice: Choice): choice = Choice{}
 
 system nobody_beside(edit choice: Choice): choice.beside = -1
 
-system beacon_is_fed(at, edit beacon, edit fire: Fire, edit choice: Choice, keeper: Keeper, gifts: Gifts, night: Night, edit sparks: Sparks, edit dice: Dice, now, edit world):
+system beacon_is_fed(at, edit beacon, edit fire: Fire, edit choice: Choice, keeper: Keeper, night: Night, edit sparks: Sparks, edit dice: Dice, now, edit world):
     dt = now.seconds
     beacon.rests = max(0, beacon.rests - dt)
     if night.hour is not goes or dt <= 0: return
-    far = distance2(keeper.at, at)
-    if far > 2.7: return
-    # A beacon that burns gives fire back to one who has none.
-    if fire.low > 0 and beacon.level > 0 and beacon.rests <= 0:
-        beacon.rests = 40
-        send(edit world, Got{worth: 9})
+    if distance2(keeper.at, at) > 2.7:
+        beacon.fed = max(0, beacon.fed - dt * 0.4)
         return
     choice.beside = beacon.which
-    choice.costs = price_of(length(gifts.mine))
-    choice.left = 3 - beacon.level
+    choice.rests = beacon.rests
     choice.fed = beacon.fed
-    if not keeper.feeds or beacon.level >= 3 or fire.coals <= 1: return
-    much = min(dt * 26, fire.coals - 1)
-    fire.coals -= much
-    beacon.fed += much
+    if not keeper.feeds or beacon.rests > 0: return
+    beacon.fed += dt / 1.6
     if roll(edit dice) < 0.55:
         from = add2(keeper.at, vec2(0, 0.7))
         way = sub2(add2(at, vec2(0, 1.25)), from)
         fly(edit sparks, Spark{..spark("spark", from, 0.34, 0.34, fire_of(beacon.which)), go: add2(scale2(way, 2.9), vec2((roll(edit dice) - 0.5) * 2, (roll(edit dice) - 0.5) * 2)), lights: 4})
         if roll(edit dice) < 0.35: send(edit world, PlaySound{sound: sound_of("feed"), loud: 0.5})
-    if beacon.fed >= choice.costs:
+    if beacon.fed >= 1:
         beacon.fed = 0
-        beacon.level += 1
+        beacon.level = min(3, beacon.level + 1)
+        beacon.rests = 80
+        fire.life = min(fire.most, fire.life + fire.most * 0.35)
         send(edit world, Lights{which: beacon.which, at: at})
 
-system lights(it: Lights, edit choice: Choice, edit night: Night, edit keeper: Keeper, gifts: Gifts, now, edit world):
-    choice.family = it.which
-    choice.offers = left_of(gifts, it.which)
-    keeper.safe = now.clock + 1.5
+# One of the five comes, and offers what one can still take of theirs. Whoever came last does not come twice in a row.
+define comes(edit choice: Choice, edit night: Night, edit keeper: Keeper, gifts: Gifts, who: number, clock: f32):
+    offers = left_of(gifts, who)
+    if length(offers) is 0: return
+    choice.family = who
+    choice.offers = offers
+    keeper.safe = max(keeper.safe, clock + 1.5)
     night.hour = Hour.chooses
+
+system rises(_it: Rises, edit choice: Choice, edit night: Night, edit keeper: Keeper, gifts: Gifts, edit dice: Dice, now, edit world):
+    can = keep([0, 1, 2, 3, 4], (k: number) -> truth: length(left_of(gifts, k)) > 0)
+    others = keep(can, (k: number) -> truth: k is not choice.family)
+    from = if length(others) > 0 then others else can
+    if length(from) is 0: return
+    comes(edit choice, edit night, edit keeper, gifts, from[to_whole(roll(edit dice) * 0.9999 * length(from))], now.clock)
+    send(edit world, PlaySound{sound: sound_of("saved")})
+
+system lights(it: Lights, edit choice: Choice, edit night: Night, edit keeper: Keeper, gifts: Gifts, now, edit world):
+    comes(edit choice, edit night, edit keeper, gifts, it.which, now.clock)
     send(edit world, Blazes{at: it.at, wide: 6.5, much: 34})
     send(edit world, PlaySound{sound: sound_of("lit")})
 
@@ -66,8 +70,8 @@ system chose(it: Chose, edit choice: Choice, edit gifts: Gifts, edit fire: Fire,
     gift = choice.offers[it.pick]
     gifts.mine = append(gifts.mine, gift.name)
     if gift.name is "large":
-        fire.most += 40
-        fire.coals = min(fire.most, fire.coals + 20)
+        fire.most += 15
+        fire.life = min(fire.most, fire.life + 20)
     choice.offers = []
     night.hour = Hour.goes
     night.says = gift.title
@@ -81,14 +85,17 @@ system beacons_burn(at, beacon, foes: all(at, foe), edit world) every 0.5 second
 
 # What is written beside a beacon.
 public define beacon_told(c: Choice) -> text:
-    example beacon_told(Choice{}) is "The Forge: hold E to give it your fire"
-    if c.left <= 0 then "{families[max(0, c.beside)]} burns as high as it can" else "{families[max(0, c.beside)]}: hold E to give it your fire"
+    example beacon_told(Choice{}) is "The Forge: hold E to light it"
+    if c.rests > 0 then "{families[max(0, c.beside)]} burns, and can be lit again in {to_whole(ceil(c.rests))}" else "{families[max(0, c.beside)]}: hold E to light it"
 
-# Later in the night at once, with so many powers and all the fire one can carry: to look at it, and to test it.
+# Later in the night at once, with so many gifts and the level that goes with them: to look at it, and to test it.
 event Later: clock: f32, powers: number
+
 system later(it: Later, edit night: Night, edit gifts: Gifts, edit fire: Fire, edit beacon):
     night.clock = it.clock
-    fire.coals = 45
+    fire.level = it.powers + 1
+    fire.coals = 0
+    fire.life = fire.most
     all = all_gifts()
     gifts.mine = loop k in 0 until min(it.powers, 15): collect all[(k * 4) % 15].name
     beacon.level = min(3, (it.powers + 4 - beacon.which) // 5)
