@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor looks straight from above, from the front and from the side** - at what is chosen or at what one saw, nearly without
+  perspective and past what stands in front, and places to look from are kept between runs. An AI asks for `eye above`.
 - **The scene tree is worked in directly** - the right button on a thing brings up a menu: look at it, rename, duplicate, copy, hide, lock, group,
   move out, delete. What is `locked` in the scene is passed by the hand in the picture, and an eye in the tree hides and shows. Rows are pulled to another place, or into another thing, and what is moved stands where it stood in the world. For programs:
   `step_to` and `step_named` in `bridge`, `add_before_in_config` and `rename_in_config`, and in `ui` `drop_beside` for lists that are put in order
