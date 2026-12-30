@@ -466,7 +466,7 @@ define psr_pattern(tokens: [table], position: number) -> table:
     edit fixed = value
     edit why = ""
     if kind is "str":
-        text_node = psr_interpolate_str(value, 0, 0)
+        text_node = psr_interpolate_str(value, 0, 0, {})
         if get(text_node, "kind") is "Str":
             fixed = get(text_node, "value")
         else:
@@ -1268,7 +1268,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
         if open_holes > 0:
             result = {"node": {"kind": "Error", "found": "brace", "why": "unterminated `\{` in a string: the brace opens an interpolation hole that never closes (write `\\\{` for a literal brace)", "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": position + 1}
         else:
-            result = {"node": psr_interpolate_str(value, psr_peek_line(tokens, position), psr_peek_col(tokens, position)), "next": position + 1}
+            result = {"node": psr_interpolate_str(value, psr_peek_line(tokens, position), psr_peek_col(tokens, position), tokens[position]), "next": position + 1}
     if is_lbracket:
         result = psr_parse_list_literal(tokens, position)
     if is_lbrace:
@@ -1501,11 +1501,13 @@ define psr_parse_struct_cons(tokens: [table], position: number, type_name: text)
 # round-trip unchanged. 2026-style: intent ("hello, name") not jargon
 # ("hello " + name).
 # The tokens of a hole are read on their own and count from line 1. They stand
-# where the text they are written in does, and so does all that is built of them.
-define psr_moved_to(tokens: [table], line: number, col: number) -> [table]:
+# where the hole does, `from` to the right of the text, or where the text does if that is not known,
+# and so does all that is built of them.
+define psr_moved_to(tokens: [table], line: number, col: number, from: number) -> [table]:
     edit moved = []
     loop token in tokens:
-        moved = append(moved, set(set(token, "line", line), "col", col))
+        at = if from < 0 then col else col + from + get_int(token, "col")
+        moved = append(moved, set(set(token, "line", line), "col", at))
     moved
 
 # refs: a place of its own for every node in a hole, `at`, larger further right in
@@ -1526,7 +1528,8 @@ define psr_stamp_at(node: table, base: number, line: number, col: number) -> tab
         out = set(out, "args", stamped)
     out
 
-define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) -> table:
+# `token` says how far in each hole begins, as `hole 0`, or that it `is plain`; a text over several lines says neither.
+define psr_interpolate_str(raw_text: text, str_line: number, str_col: number, token: table) -> table:
     raw_bytes = bytes_of(raw_text)
     total_len = bytes_count(raw_bytes)
     # Scan once to confirm any UNESCAPED `{` exists; `\{` is a literal brace.
@@ -1571,6 +1574,7 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) ->
         # two parts keep the tree: a bare `"{t}"` must stay the SAME pointer,
         # and a single concat already allocates only once.
         edit parts = []
+        edit hole_count = 0
         edit literal_buf = bytes_zeros(0)
         edit scan_index2 = 0
         loop:
@@ -1635,23 +1639,27 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number) ->
                 # old hand-rolled `name(...)` / `obj.field` special cases.
                 # (A nested string literal with `"` still can't appear, since
                 # the outer lexer ends the string at the first inner quote.)
-                edit raw_ident = {"kind": "Ident", "name": ident_text, "line": str_line, "col": str_col}
+                from = if has(token, "is plain") then ident_start + 1 else if has(token, "hole {hole_count}") then get_int(token, "hole {hole_count}") else 0 - 1
+                # `refs` counts from where the text begins, further down.
+                hole_col = if from < 0 or slot_has("drv:refs") then str_col else str_col + from
+                edit raw_ident = {"kind": "Ident", "name": ident_text, "line": str_line, "col": hole_col}
                 if ident_text is "":
-                    raw_ident = {"kind": "Error", "why": "there is nothing between `\{` and `\}` in this text; put a value there, or write `\\\{\}` for the two signs", "line": str_line, "col": str_col}
+                    raw_ident = {"kind": "Error", "why": "there is nothing between `\{` and `\}` in this text; put a value there, or write `\\\{\}` for the two signs", "line": str_line, "col": hole_col}
                 else:
                     # `refs` needs the column inside the hole, so there the nodes are moved instead.
                     hole_tokens = self_lex(ident_text)
-                    interp_tokens = if slot_has("drv:refs") then hole_tokens else psr_moved_to(hole_tokens, str_line, str_col)
+                    interp_tokens = if slot_has("drv:refs") then hole_tokens else psr_moved_to(hole_tokens, str_line, str_col, from)
                     interp_parsed = psr_parse_expr(interp_tokens, 0)
                     hole_end = get_int(interp_parsed, "next")
                     hole_open = psr_unclosed(interp_tokens)
-                    edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open), "line": str_line, "col": str_col} else if psr_line_goes_on(interp_tokens, hole_end) or psr_peek_value(interp_tokens, hole_end) is "else" then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
+                    edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open), "line": str_line, "col": hole_col} else if psr_line_goes_on(interp_tokens, hole_end) or psr_peek_value(interp_tokens, hole_end) is "else" then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
                     hole_kind = get(get_map(interp_parsed, "node"), "kind")
                     if hole_kind is "MapLit" or hole_kind is "Error" and psr_is_symbol(interp_tokens, 0, "\{"):
-                        hole_node = {"kind": "Error", "why": "`\{\{` does not write a brace: the first `\{` opens a hole and the second a table; write `\\\{` for a literal brace", "line": str_line, "col": str_col}
+                        hole_node = {"kind": "Error", "why": "`\{\{` does not write a brace: the first `\{` opens a hole and the second a table; write `\\\{` for a literal brace", "line": str_line, "col": hole_col}
                     raw_ident = if slot_has("drv:refs") then psr_stamp_at(hole_node, ident_start, str_line, str_col) else hole_node
+                hole_count += 1
                 # Wrap in to_text so ints get fmt'd and strings flow through.
-                ident_node = {"kind": "Call", "callee": "to_text", "args": [raw_ident], "line": str_line, "col": str_col}
+                ident_node = {"kind": "Call", "callee": "to_text", "args": [raw_ident], "line": str_line, "col": hole_col}
                 parts = append(parts, ident_node)
                 started_before_ident = node_started
                 if started_before_ident is 0:
@@ -1703,7 +1711,7 @@ define psr_parse_map_literal(tokens: [table], position: number) -> table:
             cursor = get_int(value_below, "next")
             if psr_is_symbol(tokens, cursor, ","): cursor += 1
         else if kind_here is "str" or kind_here is "int":
-            key_node = if kind_here is "int" then {"kind": "Str", "value": value_here} else psr_interpolate_str(value_here, psr_peek_line(tokens, cursor), psr_peek_col(tokens, cursor))
+            key_node = if kind_here is "int" then {"kind": "Str", "value": value_here} else psr_interpolate_str(value_here, psr_peek_line(tokens, cursor), psr_peek_col(tokens, cursor), tokens[cursor])
             key_fixed = get(key_node, "kind") is "Str"
             key_text = if key_fixed then get(key_node, "value") else value_here
             key_error = {"kind": "Error", "why": "a key in a table literal is a fixed text; write `t[key] = value` to use a hole", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}
