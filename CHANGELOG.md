@@ -53,6 +53,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   that it stopped and where the file is. Nothing is sent anywhere, and nothing of the game or what was typed is in it. `orbit way` reads it with file and line.
 - **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
   what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
+- **The foot of a menu tells its keys** - which key or button chooses, goes back and changes category, drawn as it looks on the keyboard or the pad that is in use, in the menus and
+  settings of every game. `key_hints` in `ui` has it for a game's own menus.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
   holds only those it asks for.
 - **Every orb says what it is in one form** - an `Orb.toml` holds its name, version and one line of what it is, also for the 15 that had none. The list of what an orb uses is gone from there:

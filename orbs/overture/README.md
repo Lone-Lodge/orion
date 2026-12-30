@@ -28,7 +28,7 @@ define main():
 
 - **`overture_turn(edit o, screen, is_open)`** in every picture: it grows dark behind the words, and light again. Beside them
   one sees into the game. With `whole: true` all of the picture is dark, for a page that needs the room.
-- **`overture_view`** is the page: a name, a line below it and what there is to choose. What is chosen has a leaf on each side.
+- **`overture_view`** is the page: a name, a line below it and what there is to choose. What is chosen has a leaf on each side, and `keys` are told at the foot.
   An `entry` that `is_small` stands at the foot, and one with `held` has to be held down.
 - **`ask_words`** is `ask` in [`ui`](../ui) without a frame round what the keys have chosen. A page with settings on it uses
   `ask`, and `overture_theme(words_only: false)`.
