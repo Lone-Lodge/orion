@@ -226,8 +226,10 @@ static int top_at(int x, int y) {
 #else
 i64 wnd_own_top(i64 high) { (void)high; return 0; }
 i64 wnd_top_button(i64 x, i64 y, i64 wide, i64 high, i64 maximises) { (void)x, (void)y, (void)wide, (void)high, (void)maximises; return 0; }
+#ifndef HAS_DEEDS
 i64 wnd_does(i64 what) { (void)what; return 0; }
 i64 wnd_is_maximised(void) { return 0; }
+#endif
 #endif
 
 /* ---- How often there is a turn ----

@@ -86,6 +86,11 @@ char *strchr(const char *s, int c) {
         if (!*s) return NULL;
     return (char *)s;
 }
+void *memchr(const void *in, int byte, size_t n) {
+    for (const unsigned char *at = in; n; n--, at++)
+        if (*at == (unsigned char)byte) return (void *)at;
+    return NULL;
+}
 char *strstr(const char *text, const char *part) {
     size_t n = strlen(part);
     for (; ; text++) {

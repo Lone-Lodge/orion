@@ -60,6 +60,13 @@ thing house:                      # made from nothing
     lamp by_window
 ```
 
+## JSON
+
+A text that begins as JSON does is read as JSON, against the same types: `file_read("save.json") as result Save`.
+A record is an object, and may say more than the type asks for; `null` is `none`; `"red"` is the choice `red`,
+`{"ball": 3}` is `ball(3)` and `{"box": [1, 2]}` is `box(1, 2)`. What is wrong is told with line and column.
+`write_json(value)` writes any value so. Where the type is not known beforehand, `json` reads into a table.
+
 ## Binary
 
 `embed "file" as T` puts the value in the program packed, and unpacking it is all that is

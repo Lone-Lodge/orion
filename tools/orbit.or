@@ -1261,7 +1261,8 @@ const LARGE = 3000000
 # The same words for clang, with a large program given as objects that are made here: in parts
 # (orbs/orion_split), on all cores, and those that were made before are taken as they are. After
 # a change in a game that is one part of twenty. The words are unchanged for a small program,
-# and when a part cannot be made.
+# and when a part cannot be made. One that is packaged is made so too: it is as fast as one that clang
+# has seen the whole of (2.06 million instructions a picture for 2.05), and 4 % larger to fetch.
 define in_parts(clang: text, args: list of text) -> list of text:
     edit program = ""
     edit flags: list of text = ["-c", "-Wno-override-module"]
@@ -3798,6 +3799,13 @@ define build_native(variant: text) -> text:
     runtime = nb_setting(lines, "runtime", default_runtime())
     if not file_exists(compiler):
         die("orbit: native compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
+    # Both renderers always link; ogpu_min.c dispatches at og_init. The
+    # backend C set is host-selected (platform_c_files) so a Linux/macOS host
+    # picks its own once those *_min.c land - no cross-compile flag, you build on-target.
+    target = os_kind()
+    cfiles = platform_c_files(runtime, target)
+    if length(cfiles) is 0:
+        die("orbit: no GUI backend for " + target_name(target) + " yet - build on Windows, or add runtime/*_min.c backends for " + target_name(target) + " (see BUILD.md)")
     mkdir_all("build")
     suffix = if variant is "" then "" else "_" + variant
     exe = "build/" + name + suffix + ".exe"
@@ -3809,13 +3817,6 @@ define build_native(variant: text) -> text:
         compile_args = append(compile_args, dirs[d_index])
     if run_command(compiler, compile_args) is not 0:
         die("orbit: native compile failed")
-    # Both renderers always link; ogpu_min.c dispatches at og_init. The
-    # backend C set is host-selected (platform_c_files) so a Linux/macOS host
-    # picks its own once those *_min.c land - no cross-compile flag, you build on-target.
-    target = os_kind()
-    cfiles = platform_c_files(runtime, target)
-    if length(cfiles) is 0:
-        die("orbit: no GUI backend for " + target_name(target) + " yet - build on Windows, or add runtime/*_min.c backends for " + target_name(target) + " (see BUILD.md)")
     edit link_args = [ll, runtime + "/orion_rt.c", runtime + "/net_min.c"]
     if is_live():
         link_args = append(link_args, runtime + "/live.c")
@@ -4207,7 +4208,7 @@ define is_a_beginning(orb: text) -> truth:
 # reserved for "the build itself failed".
 define __os_orbit_run(path: text, _fname: text, args: [text], is_following: truth) -> number:
     source = "\n" + (if is_file(path) then read_file(path) else "")
-    if is_file(path) and not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(") or begins_by_itself(source)):
+    if is_file(path) and not (contains(source, "\ndefine main(") or contains(source, "\npublic define main(") or contains(source, " main(") or begins_by_itself(source)):
         die("orbit: `" + path + "` has no `main`, so there is nothing to run")
     stays = stay_folder(follow_folder(path))
     if is_following:
@@ -4256,6 +4257,7 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
 # carries the target's source with any `main` renamed aside and a main
 # calling each test appended. A project with no test functions anywhere
 # falls back to the old behavior (the program itself is the test).
+# `orbit test games/pong/pong.or` tests that file and those beside it.
 # Zero-arg tests only - a test that needs input is a program, not a test.
 #
 # `orbit test --keep` leaves each generated driver on disk. The wasm
@@ -4265,7 +4267,8 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
 define __os_orbit_test_keeping(path: text, keep: truth) -> number:
     slot_set("orbit:live", 1)
     edit targets = [path]
-    orb_files = ot_orb_libs()
+    # A file named in another folder is tested by itself, and not with every orb here.
+    orb_files = if ot_dirname(path) is "" then ot_orb_libs() else []
     loop i in 0 until length(orb_files):
         targets = append(targets, orb_files[i])
     # A program without `main` is one with its files: the tests of them all run in it.
@@ -4281,15 +4284,20 @@ define __os_orbit_test_keeping(path: text, keep: truth) -> number:
             is_all = is_whole and f is path
             tested = if is_all then join([src] + loop o in own: collect read_file(o), "\n") else src
             names = ot_test_names(tested)
-            if length(names) > 0:
-                total = total + length(names)
+            # An orb's own are asked by `tools/example_check.sh`.
+            claims = if ends_with(f, "/lib.or") then [] else ot_examples(tested)
+            if length(names) + length(claims) > 0:
+                total = total + length(names) + length(claims)
                 mkdir_all("build")
                 # The driver lives BESIDE the source it copies: `embed`
                 # paths are relative to the file they are written in, so
                 # the copy must sit where the original sits. Deleted
                 # after the run either way.
                 driver = ot_dirname(f) + (if is_all then "__tests_all_" else "__tests_") + ot_target_tag(f) + ".or"
-                write_or_stop(driver, ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested)))
+                theirs = if is_all then (loop o in own where length(ot_examples(read_file(o))) > 0: collect o) else []
+                asked = if length(claims) is 0 then "" else ot_asked(ot_examples(src)) + join(loop o in theirs: collect "    test_examples_of_{ot_file_stem(o)}()\n", "")
+                there = join(loop o in theirs: collect ot_asked_there(o, read_file(o)), "")
+                write_or_stop(driver, ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested), asked, length(claims)) + there)
                 print_line(c_dim(f))
                 # The orbs of a whole game have been tested where they are made.
                 slot_set("orbit:whole", if is_all then 0 else 1)
@@ -4423,7 +4431,30 @@ define ot_with_files(src: text, own: [text]) -> text:
 
 define ot_file_stem(f: text) -> text: replace(replace(f, ot_dirname(f), ""), ".or", "")
 
-define ot_driver(src: text, names: [text], tested: [text]) -> text:
+# What stands after each `example` in a function: `double(2) is 4`.
+define ot_examples(src: text) -> [text]:
+    edit out: [text] = []
+    loop line in nb_lines(src):
+        said = trim(line)
+        if starts_with(line, " ") and starts_with(said, "example ") and not starts_with(said, "example ="): out = append(out, ot_after(said, 8))
+    out
+
+# A text as it is written in a program.
+define ot_written(said: text) -> text: replace(replace(replace(said, "\\", "\\\\"), "\"", "\\\""), "\{", "\\\{")
+
+# The lines that ask them, one by one. In an `if`, so that one that is wrong is told when it runs and not when it is built.
+define ot_asked(claims: [text]) -> text:
+    join(loop claim in claims: collect "    print(\"example {ot_written(claim)} ... \")\n    if not slot_has(\"orbit test\"): require {claim}\n    print_line(\"ok\")\n", "")
+
+# What asks those of a file beside the program: the compiler puts it in that file, which knows its own names.
+define ot_asked_there(f: text, src: text) -> text:
+    asked = ot_asked(ot_examples(src))
+    if asked is "": return ""
+    stem = ot_file_stem(f)
+    lines = ["public define test_examples_of_{stem}():"] + nb_lines(asked)
+    join(loop line in lines where line is not "": collect "#asks {stem}#{line}\n", "")
+
+define ot_driver(src: text, names: [text], tested: [text], claims: text, many: number) -> text:
     lines = nb_lines(src)
     edit out = ""
     loop i in 0 until length(lines):
@@ -4442,7 +4473,9 @@ define ot_driver(src: text, names: [text], tested: [text]) -> text:
         out = out + "    print(\"" + nm + " ... \")\n"
         out = out + "    " + ot_call(tested, nm) + "\n"
         out = out + "    print_line(\"ok\")\n"
-    out + "    print_line(\"{length(names)} test(s) passed\")\n"
+    out = out + claims
+    said = if many is 0 then "" else " and {many} example(s)"
+    out + "    print_line(\"{length(names)} test(s){said} passed\")\n"
 
 # The orbs that a project can name: each is a folder in one of the places orbs are found.
 define __os_orbit_stdlib_orbs() -> [text]:
