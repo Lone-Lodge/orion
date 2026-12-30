@@ -38,7 +38,8 @@ for name in "one wolf" "wolves awake" "the well is dry" "program"; do
 done
 (cd "$work" && ORION_LOG=wolves=debug ../../dist/orbit.exe run wolves.or > debug.txt 2>&1)
 says 'debug wolves  nobody sees this' debug.txt
-# One picture in fifty has ten times as much to do. Which, what took the time, and in what function is said, and what a change made of it.
+# One picture in fifty has a thousand times as much to do, a tenth of a second and more, so that it is the worst also on a machine that
+# stands still now and then: GitHub's Windows did so for 120 ms. Which, what took the time, and in what function is said, and what a change made of it.
 cat > "$work/hitch.or" <<'OR'
 define work_for(n: number) -> number:
     edit sum = 0
@@ -46,7 +47,7 @@ define work_for(n: number) -> number:
     sum
 
 define find_way(turn: number) -> number:
-    measure "find paths": a = work_for(if turn % 50 is 40 then 20000000 else 500000)
+    measure "find paths": a = work_for(if turn % 50 is 40 then 600000000 else 500000)
     a
 
 define main() -> number:
