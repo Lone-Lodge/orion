@@ -24,6 +24,8 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 
 ## How it works
 
+- `snow`, from 0 to 1, is how much is left in patches on stones and logs. Here and there a tree has died and stands bare, and
+  whole patches of the low bushes have turned red.
 - `open_at(x, z)` is 0 where it is dense. From 0.5 there are no trees, from 0.75 the plants get low and
   few, and from 1 nothing grows. A path is 1 in its middle and goes down to 0 some metres off.
 - What grows on a square of the ground is worked out once, from the numbers of the square. Only new
