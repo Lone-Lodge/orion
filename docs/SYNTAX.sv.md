@@ -531,6 +531,7 @@ från 70 till 1 - `use net` i `setup_stub`, för `local_port` finns i mer än en
 
 En toppnivå-binding ÄR en konstant, och får räknas ut av dem som står före: `area = width * 11`. `define main():` är startpunkten. Fel går via
 `result`/effekter. Svarar `main` med ett tal, `define main() -> number:`, är det exit-koden.
+`define main(words: list of text):` får orden som programmet startades med, som `arguments`: det första är programmet självt.
 
 ---
 

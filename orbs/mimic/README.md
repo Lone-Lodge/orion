@@ -7,6 +7,7 @@ from there. This is called motion matching.
 
 ```orion
 habits = people_habits()                  # real people, or `learn` from recordings of your own
+# `people_ahead()` in every picture before that learns them on another core
 edit mimes = new_mimes()
 
 # every step

@@ -1412,6 +1412,20 @@ define functions_here(scope: Scope) -> [text]:
 
 define bytes_part_text(t: text, size: number) -> text: text_of(bytes_part(bytes_of(t), 0, size))
 
+# `main(words: list of text)` is given what `arguments` is, the words the program was started with.
+define with_its_words(d: table) -> table:
+    if get(d, "kind") is not "Fn" or get(d, "name") is not "main" or length(get_list(d, "params")) is 0: return d
+    first = get_list(d, "params")[0]
+    held = if has(first, "type") then num_held_type(get_map(first, "type")) else {"kind": ""}
+    if length(get_list(d, "params")) > 1 or get_int(first, "edit") is 1 or get_or(held, "name", "") is not "text" or (get(get_map(first, "type"), "kind") is not "List" and get_or(get_map(first, "type"), "name", "") is not "list"):
+        compile_error("orion: ERROR at {otir_where(get_int(d, "line"), get_int(d, "col"))} - `main` takes nothing, or the words the program was started with, `define main(words: list of text)`")
+        return d
+    name = get(first, "name")
+    if name is "arguments": return set(d, "params", [])
+    body = get_map(d, "body")
+    given = {"kind": "LetOrAssign", "name": name, "value": {"kind": "Ident", "name": "arguments", "line": get_int(d, "line"), "col": get_int(d, "col")}, "decl_type": get_map(first, "type"), "line": get_int(d, "line"), "col": get_int(d, "col")}
+    set(set(d, "params", []), "body", set(body, "stmts", defer_concat([given], get_list(body, "stmts"))))
+
 define names_of_fields(parts: [text]) -> [text]: loop one in parts: collect split(one, ":")[0]
 
 define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
@@ -2137,6 +2151,15 @@ define call_made(held: ConvResult, name: text, ids: [number], answer: text) -> C
     made = ir_fn_push(held.function, ir_call(name, ids, answer))
     ConvResult{function: made.function, scope: held.scope, id: made.id}
 
+# `ui__card$512` is `ui__card` for some types, and has its number from them. A number in turn would be another for
+# most of them as soon as a line of the game asks for one more, and then all of the engine is compiled again.
+define instance_named(base: text, types: text) -> text:
+    edit number = text_hash(types)
+    loop:
+        if not slot_has(otir_k1("instcallee", "{base}${number}")): break
+        number = number + 1
+    "{base}${number}"
+
 # The function made from `source` for these types; it stands in line with the
 # instances until its body is lowered.
 define made_fn(what: text, types: [text], source: text, node: table) -> text:
@@ -2144,7 +2167,7 @@ define made_fn(what: text, types: [text], source: text, node: table) -> text:
     if slot_has(known):
         return slot_get(known)
     n = slot_int_or_zero(otir_k1("inst", "count"))
-    name = "made__{what}${n}"
+    name = instance_named("made__{what}", text_join_with(types, ">"))
     slot_set(otir_k1("inst", "count"), n + 1)
     slot_set(known, name)
     slot_set(otir_k1("inst", "{n}"), name)
@@ -7057,7 +7080,7 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
         return callee
     n = slot_int_or_zero(otir_k1("inst", "count"))
     slot_set(otir_k1("inst", "count"), n + 1)
-    inst = callee + "$" + "{n}"
+    inst = instance_named(callee, key + known_fns)
     slot_set(known, inst)
     slot_set(otir_k1("inst", "{n}"), inst)
     slot_set(otir_k1("instcallee", inst), callee)
@@ -7161,7 +7184,7 @@ define within_instance(name: text, within: text, scope: Scope) -> text:
         return slot_get(known)
     n = slot_int_or_zero(otir_k1("inst", "count"))
     slot_set(otir_k1("inst", "count"), n + 1)
-    inst = base + "$" + "{n}"
+    inst = instance_named(base, within)
     slot_set(known, inst)
     slot_set(otir_k1("inst", "{n}"), inst)
     slot_set(otir_k1("instcallee", inst), base)
@@ -10313,6 +10336,8 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
             worklist = append(worklist, get(cur, "right"))
         if ck is "Unary":
             worklist = append(worklist, get(cur, "operand"))
+        if ck is "NamedArg":
+            worklist = append(worklist, get(cur, "value"))
         if ck is "Call":
             # A function held in a name is captured like any other value.
             held = get(cur, "callee")
@@ -10561,9 +10586,7 @@ define nlam_lift(node: table) -> table:
     kind = get(node, "kind")
     edit synths = part([node], 0, 0)
     if kind is "Lambda":
-        ctr = slot_get_number("otir:nlam_ctr")
-        slot_set("otir:nlam_ctr", ctr + 1)
-        s = nlam_synth(node, "__nlambda_{ctr}")
+        s = nlam_synth(node, "__nlambda_{lambda_number()}")
         synths = defer_concat(append(synths, get(s, "decl")), get_list(s, "inner"))
         return {"node": get(s, "closure"), "synths": synths}
     edit out = node
@@ -16699,9 +16722,27 @@ define with_consts(d: table, names: [text], exprs: [table]) -> table:
 define note_hidden(name: text):
     if slot_has(otir_k1("constin", name)): slot_set("const:hidden", append(slot_get("const:hidden") as list of text, name))
 
+# A lambda is numbered by the function it stands in, and then in turn: one more of them is then a change in that
+# function alone, not in every one after it.
+define lambda_number() -> text:
+    number = slot_get_number("otir:lamin")
+    count = slot_int_or_zero(otir_k1("lambdas", "{number}"))
+    slot_set(otir_k1("lambdas", "{number}"), count + 1)
+    "{number}_{count}"
+
+define begin_lambdas_of(name: text):
+    slot_set("otir:lamfn", name)
+    edit number = text_hash(name)
+    loop:
+        of = otir_k1("lambdas of", "{number}")
+        if not slot_has(of) or slot_get(of) is name: break
+        number = number + 1
+    slot_set(otir_k1("lambdas of", "{number}"), name)
+    slot_set("otir:lamin", number)
+
 # A function without its lambdas, and after it the functions they became.
 define lambdas_out(decl: table, orb: text) -> [table]:
-    slot_set("otir:lamfn", get_or(decl, "name", ""))
+    begin_lambdas_of(get_or(decl, "name", ""))
     body = get_map(decl, "body")
     if get(body, "kind") is not "Block": return [decl]
     edit made: [table] = []
@@ -16713,9 +16754,7 @@ define lambdas_out(decl: table, orb: text) -> [table]:
         key = if kind is "LetOrAssign" or kind is "MutLet" then "value" else if kind is "ExprStmt" or kind is "Return" then "expr" else ""
         is_lambda = if key is "" then false else get(get_map(stmt, key), "kind") is "Lambda"
         if is_lambda:
-            n = slot_int_or_zero(otir_k1("lambdas", ""))
-            slot_set(otir_k1("lambdas", ""), n + 1)
-            lifted = nlam_synth(get_map(stmt, key), "__lambda_{n}")
+            lifted = nlam_synth(get_map(stmt, key), "__lambda_{lambda_number()}")
             made = append(made, lifted_from(decl, get_map(lifted, "decl"), orb))
             loop inner in get_list(lifted, "inner"): made = append(made, lifted_from(decl, inner, orb))
             stmts = append(stmts, set(stmt, key, get(lifted, "closure")))
@@ -16930,16 +16969,6 @@ define program_to_ir(program: table) -> IRModule:
     # is no longer being compiled.
     slot_set("otir:ep", slot_int_or_zero("otir:ep") + 1)
 
-    # Same reason, one slot the epoch bump missed: the hoisted-lambda counter.
-    # It only ever went up, so `__nlambda_N` for a given lambda depended on how
-    # many lambdas the PROCESS had lowered before it - which, in the test
-    # runner, is decided by the order list_dir happens to return the test files
-    # in. Windows and Linux hand back different orders, so the same source
-    # emitted differently-named symbols on the two hosts and the committed IR
-    # could not match on both. A module's symbol names must depend on that
-    # module and nothing else.
-    slot_set("otir:nlam_ctr", 0)
-
     # ---- Pass -2: the import graph + every orb's exports ----
     # Recorded BEFORE anything resolves a name, because resolution asks two
     # questions a single ordered walk cannot answer: "who exports this?" (any
@@ -17106,6 +17135,7 @@ define program_to_ir(program: table) -> IRModule:
     # Pass -1.6: `number` picks its representation. Runs AFTER const inlining
     # so a const `pi = 3.14159` read is a Float by the time the analysis looks
     # at it, and BEFORE everything else, because every later pass reads types.
+    program_const = set(program_const, "decls", loop d in get_list(program_const, "decls"): collect with_its_words(d))
     program_const = num_pass(program_const)
     loop d in get_list(program_const, "decls"):
         if get(d, "kind") is "Fn" and get_or(d, "name", "") is "main" and has(d, "ret") and get_or(get(d, "ret"), "name", "") is "float":

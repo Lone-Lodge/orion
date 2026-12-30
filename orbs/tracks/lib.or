@@ -16,6 +16,7 @@
 # trodden costs nothing to let rise again, and only the cells under a foot are sent. See README.md.
 
 use gpu
+use log (log_memory)
 use math
 use shader
 
@@ -34,8 +35,9 @@ type Goer: who: number, at: Vec3, from: Vec3, wide: f32, high: f32, age: f32
 type Print: at: Vec3, wide: f32
 # Cells that the card has not been told of yet: `many` of them from number `from`.
 type Unsent: from: number, many: number
-# A net of cells, `across` in a row and `step` metres apart, empty until something is pressed. On the card it is first when it is drawn.
-type TrackNet: cells: list of TrackCell, across: number, step: f32, on_card: maybe Given, due: list of Unsent
+# A net of cells, `across` in a row and `step` metres apart, empty until something is pressed. Row by row, for a step then copies the rows it
+# presses and not the whole net, when somebody holds on to how it was. On the card it is first when it is drawn.
+type TrackNet: rows: list of list of TrackCell, across: number, step: f32, on_card: maybe Given, due: list of Unsent
 
 # `lies` is the net for what grows and `prints` the finer one for the ground. It is only data, so it can be saved. `goers` are those who are among the leaves now, and those who just were.
 public type Tracks: lies: TrackNet, prints: TrackNet, now: TracksNow, goers: list of Goer, latest: list of Print, turn: number
@@ -52,7 +54,7 @@ none_pressed = TrackCell{when: -1000000, holds: 0}
 # Nothing trodden yet.
 public define new_tracks() -> Tracks:
     example new_tracks().now.body < 0
-    net = (across: number, step: f32) -> TrackNet: TrackNet{cells: [], across: across, step: step, on_card: none, due: []}
+    net = (across: number, step: f32) -> TrackNet: TrackNet{rows: [], across: across, step: step, on_card: none, due: []}
     Tracks{lies: net(lies_across, lies_step), prints: net(prints_across, prints_step), now: TracksNow{body: -1, feet: -1}, goers: [], latest: [], turn: 0}
 
 # A picture on. Rain and falling snow fill prints sooner: `fills` is how many times as fast.
@@ -119,7 +121,7 @@ rim_high = 0.2
 # A wave has gone over a place: it is smooth again `wide` metres round it.
 # no example: changes what it is given - proven by test_a_wave_takes_a_print
 public define wash(edit t: Tracks, at: Vec3, wide: f32):
-    if length(t.prints.cells) is 0: return
+    if length(t.prints.rows) is 0: return
     t.latest = keep(t.latest, (p: Print) -> truth: distance(vec3(p.at.x, 0, p.at.z), vec3(at.x, 0, at.z)) > wide)
     clear_net(edit t.prints, at, wide)
 
@@ -138,21 +140,24 @@ public define wash_where(edit t: Tracks, is_wet: function(Vec3) -> truth):
 define press(edit net: TrackNet, now: f32, at: Vec3, reach: f32, form: function(Vec2) -> Vec4, left: function(f32) -> f32):
     across = net.across
     step = net.step
-    if length(net.cells) is 0: net.cells = loop _i in 0 until across * across: collect none_pressed
+    if length(net.rows) is 0:
+        row = loop _i in 0 until across: collect none_pressed
+        net.rows = loop _k in 0 until across: collect row
     first = whole_below((at.x - reach) / step)
     last = whole_below((at.x + reach) / step)
     loop k in whole_below((at.z - reach) / step) to whole_below((at.z + reach) / step):
         edit changed = false
+        r = place_in_net(k, across)
         loop i in first to last:
             new = form(vec2((i + 0.5) * step - at.x, (k + 0.5) * step - at.z))
             if abs(new.z) > 0.02:
-                n = place_in_net(i, across) + place_in_net(k, across) * across
-                old = net.cells[n]
+                n = place_in_net(i, across)
+                old = net.rows[r][n]
                 tile = tile_of(i, k, across)
                 was = if tile_in(old.holds) is tile then deep_in(old.holds) * left(now - old.when) else 0
                 # A rim does not fill the print beside it, and what lies flat is not lifted by the edge of the next step.
                 if new.z > 0 and new.z >= was or new.z < 0 and was <= 0 and new.z < was:
-                    net.cells[n] = TrackCell{when: now, holds: held(new, tile)}
+                    net.rows[r][n] = TrackCell{when: now, holds: held(new, tile)}
                     changed = true
         if changed: note_row(edit net, first, last, k)
 
@@ -162,11 +167,12 @@ define clear_net(edit net: TrackNet, at: Vec3, reach: f32):
     first = whole_below((at.x - reach) / step)
     last = whole_below((at.x + reach) / step)
     loop k in whole_below((at.z - reach) / step) to whole_below((at.z + reach) / step):
+        r = place_in_net(k, across)
         loop i in first to last:
-            n = place_in_net(i, across) + place_in_net(k, across) * across
+            n = place_in_net(i, across)
             x = (i + 0.5) * step - at.x
             z = (k + 0.5) * step - at.z
-            if x * x + z * z < reach * reach and tile_in(net.cells[n].holds) is tile_of(i, k, across): net.cells[n] = none_pressed
+            if x * x + z * z < reach * reach and tile_in(net.rows[r][n].holds) is tile_of(i, k, across): net.rows[r][n] = none_pressed
         note_row(edit net, first, last, k)
 
 # The card is to be told of a row, that goes round the edge of its net in two parts. When nobody draws, or very much is new, it is
@@ -174,9 +180,9 @@ define clear_net(edit net: TrackNet, at: Vec3, reach: f32):
 define note_row(edit net: TrackNet, first: number, last: number, k: number):
     if net.on_card is none: return
     if length(net.due) > 400:
-        net.due = [Unsent{from: 0, many: length(net.cells)}]
+        net.due = [Unsent{from: 0, many: net.across * net.across}]
         return
-    if net.due is [Unsent{from: 0, many: length(net.cells)}]: return
+    if net.due is [Unsent{from: 0, many: net.across * net.across}]: return
     row = place_in_net(k, net.across) * net.across
     a = place_in_net(first, net.across)
     b = place_in_net(last, net.across)
@@ -239,12 +245,18 @@ define cell_number(i: f32, k: f32, across: f32) -> number:
 public define trodden_grass(p: Vec3, lies: list of TrackCell, trodden: TracksNow) -> Vec3:
     example trodden_grass(vec3(0, 0, 0), [], TracksNow{body: -1, feet: -1}) is vec3(0, 0, 0)
     if trodden.body < 0: return vec3(0, 0, 0)
+    i = floor(p.x / 0.125 - 0.5)
+    k = floor(p.z / 0.125 - 0.5)
+    grass_among(p, trodden.body, lies[cell_number(i, k, 256)], lies[cell_number(i + 1, k, 256)], lies[cell_number(i, k + 1, 256)], lies[cell_number(i + 1, k + 1, 256)])
+
+# The same from the four cells about the place.
+define grass_among(p: Vec3, now: f32, one: TrackCell, two: TrackCell, three: TrackCell, four: TrackCell) -> Vec3:
     x = p.x / 0.125 - 0.5
     z = p.z / 0.125 - 0.5
     i = floor(x)
     k = floor(z)
-    a = mix(grass_cell(lies[cell_number(i, k, 256)], i, k, trodden.body), grass_cell(lies[cell_number(i + 1, k, 256)], i + 1, k, trodden.body), x - i)
-    b = mix(grass_cell(lies[cell_number(i, k + 1, 256)], i, k + 1, trodden.body), grass_cell(lies[cell_number(i + 1, k + 1, 256)], i + 1, k + 1, trodden.body), x - i)
+    a = mix(grass_cell(one, i, k, now), grass_cell(two, i + 1, k, now), x - i)
+    b = mix(grass_cell(three, i, k + 1, now), grass_cell(four, i + 1, k + 1, now), x - i)
     mix(a, b, z - k)
 
 # How deep the ground is pressed at a place, 0 to 1 and less than 0 on the rim of a print, in `y`, and how it slopes there in `x` and `z`: so much
@@ -252,14 +264,19 @@ public define trodden_grass(p: Vec3, lies: list of TrackCell, trodden: TracksNow
 public define trodden_ground(p: Vec3, prints: list of TrackCell, trodden: TracksNow) -> Vec3:
     example trodden_ground(vec3(0, 0, 0), [], TracksNow{body: -1, feet: -1}) is vec3(0, 0, 0)
     if trodden.feet < 0: return vec3(0, 0, 0)
+    i = floor(p.x / 0.03125 - 0.5)
+    k = floor(p.z / 0.03125 - 0.5)
+    ground_among(p, trodden.feet, prints[cell_number(i, k, 1024)], prints[cell_number(i + 1, k, 1024)], prints[cell_number(i, k + 1, 1024)], prints[cell_number(i + 1, k + 1, 1024)])
+
+define ground_among(p: Vec3, now: f32, one: TrackCell, two: TrackCell, three: TrackCell, four: TrackCell) -> Vec3:
     x = p.x / 0.03125 - 0.5
     z = p.z / 0.03125 - 0.5
     i = floor(x)
     k = floor(z)
-    a = ground_cell(prints[cell_number(i, k, 1024)], i, k, trodden.feet)
-    b = ground_cell(prints[cell_number(i + 1, k, 1024)], i + 1, k, trodden.feet)
-    c = ground_cell(prints[cell_number(i, k + 1, 1024)], i, k + 1, trodden.feet)
-    d = ground_cell(prints[cell_number(i + 1, k + 1, 1024)], i + 1, k + 1, trodden.feet)
+    a = ground_cell(one, i, k, now)
+    b = ground_cell(two, i + 1, k, now)
+    c = ground_cell(three, i, k + 1, now)
+    d = ground_cell(four, i + 1, k + 1, now)
     # Softer than a straight line between them, so that the cells are not seen.
     u = softly(0, 1, x - i)
     v = softly(0, 1, z - k)
@@ -270,12 +287,26 @@ public define trodden_ground(p: Vec3, prints: list of TrackCell, trodden: Tracks
 # How flat grass lies at a place, 0 to 1, for the program: for a sound, or for who follows a trail.
 public define lain_at(t: Tracks, p: Vec3) -> f32:
     # no example: wants something trodden - proven by test_grass_rises_again
-    if length(t.lies.cells) is 0 then 0 else trodden_grass(p, t.lies.cells, t.now).y
+    lain(t, p).y
+
+define lain(t: Tracks, p: Vec3) -> Vec3:
+    if t.now.body < 0 or length(t.lies.rows) is 0: return vec3(0, 0, 0)
+    c = cells_about(t.lies, p)
+    grass_among(p, t.now.body, c[0], c[1], c[2], c[3])
+
+# The four cells round a place.
+define cells_about(net: TrackNet, p: Vec3) -> list of TrackCell:
+    i = whole_below(p.x / net.step - 0.5)
+    k = whole_below(p.z / net.step - 0.5)
+    cell = (u: number, v: number) -> TrackCell: net.rows[place_in_net(v, net.across)][place_in_net(u, net.across)]
+    [cell(i, k), cell(i + 1, k), cell(i, k + 1), cell(i + 1, k + 1)]
 
 # How deep a print is at a place, 0 to 1.
 public define sunk_at(t: Tracks, p: Vec3) -> f32:
     # no example: wants something trodden - proven by test_a_foot_leaves_its_own_form
-    if length(t.prints.cells) is 0 then 0 else trodden_ground(p, t.prints.cells, t.now).y
+    if t.now.feet < 0 or length(t.prints.rows) is 0: return 0
+    c = cells_about(t.prints, p)
+    ground_among(p, t.now.feet, c[0], c[1], c[2], c[3]).y
 
 # --- Leaves ---
 
@@ -319,16 +350,22 @@ public define tracks_given(edit t: Tracks) -> table of Given:
 
 # A net nobody has pressed is one cell on the card.
 define sent(edit net: TrackNet) -> Given:
-    if length(net.cells) is 0: return data([none_pressed])
+    if length(net.rows) is 0: return data([none_pressed])
     choose net.on_card:
         some(there) then:
-            loop u in net.due: write_data(there, u.from, part(net.cells, u.from, u.from + u.many))
+            loop u in net.due:
+                from = u.from % net.across
+                write_data(there, u.from, if u.many > net.across then every_cell(net) else part(net.rows[u.from // net.across], from, from + u.many))
             net.due = []
             there
         none then:
-            made = keep_data(net.cells)
+            made = keep_data(every_cell(net))
             net.on_card = some(made)
             made
+
+define every_cell(net: TrackNet) -> list of TrackCell:
+    across = net.across
+    loop n in 0 until across * across: collect net.rows[n // across][n % across]
 
 # Gives back what they have on the card.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -369,6 +406,16 @@ define test_a_foot_leaves_its_own_form():
     tracks_on(edit t, 1, fills: ground_lasts)
     require sunk_at(t, vec3(700.2, 0, -9)) is 0
 
+define test_a_step_copies_only_the_rows_it_presses():
+    edit t = new_tracks()
+    steps_on(edit t, vec3(0, 0, 0), vec3(0, 0, 1))
+    # Somebody holds on to how it was, as a game does that is given its state and answers a new one.
+    before = t
+    was = log_memory()
+    steps_on(edit t, vec3(2, 0, 0), vec3(0, 0, 1))
+    require log_memory() - was < 1000000
+    require sunk_at(before, vec3(2, 0, 0)) is 0 and sunk_at(t, vec3(2, 0, 0)) > 0.5
+
 define test_a_wave_takes_a_print():
     edit t = new_tracks()
     loop i in 0 until 8: steps_on(edit t, vec3(i, 0, 0), vec3(1, 0, 0))
@@ -378,7 +425,7 @@ define test_a_wave_takes_a_print():
 define test_what_nobody_has_trodden_costs_nothing():
     edit t = new_tracks()
     tracks_on(edit t, 1)
-    require idle_tracks(t) is ["trodden_grass", "trodden_ground"] and length(t.lies.cells) is 0
+    require idle_tracks(t) is ["trodden_grass", "trodden_ground"] and length(t.lies.rows) is 0
     goes_by(edit t, 0, vec3(0, 0, 0))
     require idle_tracks(t) is ["trodden_ground"]
 
@@ -404,7 +451,7 @@ define test_grass_rises_again():
         tracks_on(edit t, 0.02)
     require lain_at(t, vec3(0.7, 0, 0)) > 0.8 and lain_at(t, vec3(0.7, 0, 0.6)) is 0
     # It lies the way that somebody went.
-    require trodden_grass(vec3(0.7, 0, 0), t.lies.cells, t.now).x > 0.6
+    require trodden_grass(vec3(0.7, 0, 0), every_cell(t.lies), t.now).x > 0.6 and lain(t, vec3(0.7, 0, 0)) is trodden_grass(vec3(0.7, 0, 0), every_cell(t.lies), t.now)
     require length(nudges_in(t)) > 2 and length(nudges_in(t)) <= most_nudges
     tracks_on(edit t, 3)
     require length(t.goers) is 0 and lain_at(t, vec3(0.7, 0, 0)) > 0.6
