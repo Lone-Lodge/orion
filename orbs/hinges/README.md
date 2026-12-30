@@ -1,4 +1,4 @@
-# doors
+# hinges
 
 A door that opens for who comes, away from them, and shuts behind them.
 

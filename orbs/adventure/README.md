@@ -143,7 +143,7 @@ thing crate:                    # falls, slides when one walks into it, is taken
 One that is `loose` falls and rolls as the box round it.
 
 Both are heard, by `underfoot` or else as wood. A thing with `form = ball(0.2)` rolls. A door is as wide as its form and hangs by the edge at the low end of it:
-see [`doors`](../doors). What is `solid` may be moved, come and go while somebody stands there.
+see [`hinges`](../hinges). What is `solid` may be moved, come and go while somebody stands there.
 
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 
