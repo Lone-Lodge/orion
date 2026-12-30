@@ -56,6 +56,10 @@ define psr_skip_newlines(tokens: [table], position: number) -> number:
 
 # --- type parser ---
 
+define psr_after_as() -> number: if slot_has("psr:after_as") then slot_get_number("psr:after_as") else 0
+
+define psr_text_type() -> table: {"kind": "Named", "name": "text"}
+
 define psr_parse_type(tokens: [table], position: number) -> table:
     # `function(T, ...) -> R` → function type. Bare `fn` (no `(`) stays a Named
     # type ("fn" - an opaque function pointer), so higher-order code that
@@ -97,7 +101,12 @@ define psr_parse_type(tokens: [table], position: number) -> table:
     if is_spoken_wrap:
         sp_inner = psr_parse_type(tokens, position + 1)
         sp_name = if sp_word is "maybe" then "Option" else "Result"
-        return {"node": {"kind": "Named", "name": sp_name, "args": append([], get_map(sp_inner, "node"))}, "next": get_int(sp_inner, "next")}
+        after = get_int(sp_inner, "next")
+        if sp_name is "Option": return {"node": {"kind": "Named", "name": sp_name, "args": append([], get_map(sp_inner, "node"))}, "next": after}
+        # `result Item or BuyError` says what an error is; without it one is a text. After `as` an `or` is what to have instead.
+        says_error = psr_peek_kind(tokens, after) is "ident" and psr_peek_value(tokens, after) is "or" and psr_after_as() is 0
+        fails = if says_error then psr_parse_type(tokens, after + 1) else {"node": psr_text_type(), "next": after}
+        return {"node": {"kind": "Named", "name": sp_name, "args": [get_map(sp_inner, "node"), get_map(fails, "node")]}, "next": get_int(fails, "next")}
     is_list_of = psr_peek_kind(tokens, position) is "ident" and psr_peek_value(tokens, position) is "list" and psr_peek_kind(tokens, position + 1) is "ident" and psr_peek_value(tokens, position + 1) is "of"
     if is_list_of:
         lo_inner = psr_parse_type(tokens, position + 2)
@@ -180,6 +189,7 @@ define psr_parse_type(tokens: [table], position: number) -> table:
                     ga_cursor = get_int(ga_r, "next")
                     if psr_peek_kind(tokens, ga_cursor) is "symbol" and psr_peek_value(tokens, ga_cursor) is ",":
                         ga_cursor = ga_cursor + 1
+                if name_text is "Result" and length(ga_list) is 1: ga_list = append(ga_list, psr_text_type())
                 {"node": psr_type_at(tokens, position, {"kind": "Named", "name": name_text, "args": ga_list}), "next": ga_cursor}
             else:
                 {"node": psr_type_at(tokens, position, {"kind": "Named", "name": name_text}), "next": position + 1}
@@ -494,6 +504,68 @@ define psr_in_held(places: [table], held: [table], body: table, otherwise: table
             choice = set(choice, "known", 1)
         node = set(choice, "arms", arms)
     node
+
+# `type Name = T`, and one that not every `T` is: `type Month = 1 to 12`, `type Even = number where value % 2 is 0`.
+define psr_parse_alias(tokens: [table], position: number, after: number, public_one: number) -> table:
+    line = psr_peek_line(tokens, position)
+    col = psr_peek_col(tokens, position)
+    begins = after + 1
+    edit joins = -1
+    edit asks = -1
+    edit at = begins
+    loop:
+        kind = psr_peek_kind(tokens, at)
+        if kind is "newline" or kind is "eof" or asks >= 0: break
+        if kind is "ident":
+            word = psr_peek_value(tokens, at)
+            if word is "to" or word is "until": joins = at
+            if word is "where": asks = at
+        at = at + 1
+    edit out = {"kind": "TypeAlias", "name": psr_peek_value(tokens, position + 1), "pub": public_one, "line": line, "col": col}
+    if joins < 0 and asks < 0:
+        plain = psr_parse_type(tokens, begins)
+        return {"node": set(out, "target", get_map(plain, "node")), "next": get_int(plain, "next")}
+    edit next = begins
+    edit says = {"kind": ""}
+    if joins >= 0:
+        value = {"kind": "Ident", "name": "value", "line": line, "col": col}
+        low = psr_parse_expr(tokens, begins)
+        high = psr_parse_expr(tokens, get_int(low, "next") + 1)
+        if get_int(low, "next") is not joins: return {"node": set(psr_key_error(tokens, begins, "a type from one number to another is written `type {psr_peek_value(tokens, position + 1)} = 1 to 12`"), "kind", "Stray"), "next": psr_skip_line(tokens, begins)}
+        next = get_int(high, "next")
+        if next is joins + 1: return {"node": set(psr_key_error(tokens, joins, "what does it go to? A type from one number to another is written `type {psr_peek_value(tokens, position + 1)} = 1 to 12`"), "kind", "Stray"), "next": psr_skip_line(tokens, begins)}
+        above = {"kind": "Binary", "op": ">=", "left": value, "right": get_map(low, "node"), "line": line, "col": col}
+        below = {"kind": "Binary", "op": if psr_peek_value(tokens, joins) is "to" then "<=" else "<", "left": value, "right": get_map(high, "node"), "line": line, "col": col}
+        says = psr_both(above, below, line, col)
+        # Between whole numbers there are whole numbers; `0.0 to 1.0` has fractions.
+        edit base = "int"
+        loop i in begins until next:
+            if psr_peek_kind(tokens, i) is "float": base = "f64"
+        out = set(out, "target", {"kind": "Named", "name": base, "line": line, "col": col})
+    else:
+        from = psr_parse_type(tokens, begins)
+        out = set(out, "target", get_map(from, "node"))
+        next = get_int(from, "next")
+    if asks >= 0:
+        if next is not asks: return {"node": set(psr_key_error(tokens, next, "after the type comes `where` and what holds for each value: `type Even = number where value % 2 is 0`"), "kind", "Stray"), "next": psr_skip_line(tokens, begins)}
+        more = psr_parse_expr(tokens, asks + 1)
+        next = get_int(more, "next")
+        says = if get(says, "kind") is "" then get_map(more, "node") else psr_both(says, get_map(more, "node"), line, col)
+    {"node": set(set(out, "asks", says), "said", if joins >= 0 then "is {psr_words(tokens, begins, next)}" else "asks for `{psr_words(tokens, asks + 1, next)}`"), "next": next}
+
+# What is written there, spaced as one writes it.
+define psr_words(tokens: [table], first: number, last: number) -> text:
+    edit out = ""
+    edit joined = true
+    loop i in first until last:
+        kind = psr_peek_kind(tokens, i)
+        word = psr_peek_value(tokens, i)
+        mark = kind is "symbol"
+        close = joined or (mark and (word is ")" or word is "]" or word is "," or word is ":" or word is "." or ((word is "(" or word is "[") and psr_peek_kind(tokens, i - 1) is "ident")))
+        shown = if kind is "str" then "\"{word}\"" else word
+        out = "{out}{if close then "" else " "}{shown}"
+        joined = mark and (word is "(" or word is "[" or word is "." or (word is "-" and (i is first or psr_peek_kind(tokens, i - 1) is "symbol" or psr_peek_value(tokens, i - 1) is "to")))
+    out
 
 # One pattern of a `choose` arm; `why` says what makes it no pattern.
 define psr_pattern(tokens: [table], position: number) -> table:
@@ -2435,7 +2507,10 @@ define psr_parse_postfix(tokens: [table], position: number, current_node: table)
         if is_as:
             as_line = psr_peek_line(tokens, cursor)
             as_col = psr_peek_col(tokens, cursor)
+            was_after = psr_after_as()
+            slot_set("psr:after_as", 1)
             as_type = psr_parse_type(tokens, cursor + 1)
+            slot_set("psr:after_as", was_after)
             as_named = get_map(as_type, "node")
             # `int` and `float` are retired as things a person writes. The word
             # is `number`, and which machine type it becomes is the compiler's
@@ -3009,7 +3084,7 @@ define psr_cast(value: table, wanted: table, line: number, col: number) -> table
     if get(wanted, "kind") is not "Named" or get(wanted, "name") is not "Option" or not has(wanted, "args"):
         return {"kind": "Cast", "expr": value, "type": wanted, "line": line, "col": col}
     name = "__as_{psr_lambda_nr()}"
-    read = {"kind": "Cast", "expr": value, "type": set(wanted, "name", "Result"), "line": line, "col": col}
+    read = {"kind": "Cast", "expr": value, "type": set(set(wanted, "name", "Result"), "args", append(get_list(wanted, "args"), psr_text_type())), "line": line, "col": col}
     held = {"kind": "Ident", "name": name, "line": line, "col": col}
     some = {"kind": "Call", "callee": "some", "args": [held], "line": line, "col": col}
     arms = [
@@ -4016,7 +4091,7 @@ define psr_parse_enum(tokens: [table], position: number) -> table:
     name = psr_peek_value(tokens, cursor)
     cursor += 1
     type_vars = psr_type_vars(tokens, cursor)
-    enum_gen_list = get_list(type_vars, "names")
+    edit enum_gen_list = get_text_list(type_vars, "names")
     cursor = get_int(type_vars, "next")
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor += 1
@@ -4042,6 +4117,10 @@ define psr_parse_enum(tokens: [table], position: number) -> table:
             cursor = get_int(held, "next")
             variant_list = append(variant_list, {"name": variant_name, "payload": get_list(held, "types")})
             cursor = psr_skip_newlines(tokens, cursor)
+    # `core` says `Result<T>` with a text, for the compiler that builds this one. What an error is may be said since.
+    if name is "Result" and length(enum_gen_list) is 1 and slot_or_empty("psr:orb") is "core":
+        enum_gen_list = append(enum_gen_list, "E")
+        variant_list[1] = set(variant_list[1], "payload", append([], {"kind": "Named", "name": "E"}))
     {"node": {"kind": "Enum", "name": name, "generics": enum_gen_list, "variants": variant_list, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": cursor}
 
 define psr_parse_fn(tokens: [table], position: number) -> table:
@@ -4687,8 +4766,8 @@ public define self_parse(all_tokens: [table]) -> table:
                 decls = append(decls, set(get_map(decl_result, "node"), "pub", if is_pub then 1 else 0))
                 cursor = get_int(decl_result, "next")
             else if td_is_alias:
-                ta_type = psr_parse_type(tokens, td_after + 1)
-                decls = append(decls, {"kind": "TypeAlias", "name": psr_peek_value(tokens, cursor + 1), "target": get_map(ta_type, "node"), "pub": if is_pub then 1 else 0})
+                ta_type = psr_parse_alias(tokens, cursor, td_after, if is_pub then 1 else 0)
+                decls = append(decls, get_map(ta_type, "node"))
                 cursor = get_int(ta_type, "next")
             if (not td_is_alias) and td_is_sum:
                 decl_result = psr_parse_enum(tokens, cursor)

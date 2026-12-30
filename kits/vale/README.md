@@ -7,14 +7,15 @@ fence, and at the foot room for the town of [`fair`](../fair), `burgh`.
 edit m = new_materials(1024, fair_materials() + vale_materials() + town_materials())
 load_materials(edit m)
 town = burgh(m, 7)
-draw_scene(edit r, v, [vale_ground(m), vale_stones(m), vale_fence(m)] + town.copies + wood_round(edit w, eye, time, high_at, wood_open))
+draw_scene(edit r, v, [vale_ground(m), vale_fence(m)] + lying(w, vale_strewn(), high_at) + town.copies + wood_round(edit w, eye, time, high_at, wood_open))
 ```
 
 - **`land_at` is how high the ground is**, and in the town it is that of its streets. `path_at` and `path_way` say where the path goes,
   by how far along z: from `far_end` past `look_out` to `gate`.
 - **`wood_open` is how open the wood is**, as [`oldwood`](../oldwood) asks for it. `wood_places` are trees for far off, from [`tree`](../../orbs/tree).
 - **`way_lanterns` is where lanterns hang** on the posts of `vale_fence`. Their light is the game's.
-- **`vale_bars` is what one can not go through**: rocks, posts, fences and fallen trunks. `bar_near` asks whether one is close.
+- **`vale_bars` is what one can not go through**: rocks, posts, fences, stumps and fallen trunks. `bar_near` asks whether one is close.
+- **`vale_strewn` is what lies there**: rocks, fallen trunks, stumps, and roots along the path, drawn by `lying` of `oldwood`.
 - `vale_hearth` is wood laid for a fire in a ring of stones.
 
 In `games/darkwood` one rides there.
