@@ -32,6 +32,7 @@ system cries(it: Happened, at, edit world): if it.sort is altered and it.what is
 
 `do = [destroy]` takes away the thing, `spawn("coin")` puts the thing `coin` of the scene where it was, and `note("wolf slain", 1)` is a fact that quests
 and talks go by. What flies looks like the thing that `look` names.
+`move = "strike"` is what one who uses it is seen to do, out of `moves/strike.move`, and with `cast_time = 0.35` it takes hold when the blow is there.
 
 ## Try it without a window
 
@@ -159,6 +160,7 @@ them if it does different things to different ones
 
 **`ability`** also: `marks`, `cost`, `wait` (seconds between), `reach` (metres), `flies` (metres a second; it is
 there at once if it is not said) and `wide`: what flies hits the first one so near its way.
+`cast_time` is how long it takes to begin, `look` what flies looks like, and `move` what one who uses it is seen to do.
 
 `tell` and `shove` do nothing here. They are in the news, for the game to show a flash, make
 a cloud or push a body. So are all the others, with who, by whom, where and how much.

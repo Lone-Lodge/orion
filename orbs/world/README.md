@@ -37,7 +37,7 @@ loop id in count_down(edit g.fuse, g.who, dt):
 
 | | |
 |---|---|
-| who there is | `new_world` `create` `create_many` `remove` `exists` `population` `ids` |
+| who there is | `new_world` `create` `create_many` `make_room` `make_turns` `remove` `exists` `population` `ids` |
 | who is under whom | `put_under` `let_go` `parent_or` `children` `pass_down` |
 | what they have | `new_column` `put` `take_out` `has_part` `part_or` `maybe_part` |
 | systems | `update` `update_with` `update_with_two` |

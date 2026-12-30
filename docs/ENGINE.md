@@ -282,6 +282,8 @@ What comes of the game being one value:
 - **What few have costs little**: places in the world where nobody has all that a system asks for are passed by 256 at a time.
 - **`all(..)` is gathered once** and given to every system that asks for the same components, until something in it has changed. Ask for no more than is read.
 - **Events of one kind are heard together**, and so are many that are spawned at once.
+- **Write out what is born where it is spawned**, `spawn(edit world, Entity{at: some(p), life: some(5)})`, where there are thousands: that goes three times as
+  fast as an `Entity` made in a function of its own, as nothing is wrapped up first.
 
 ## Not there yet
 

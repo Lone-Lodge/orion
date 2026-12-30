@@ -17,10 +17,10 @@ packed (`orbs/orion_pack`), when it
 - is given nothing but such records, numbers and functions,
 - has one way out, at its end: `if` and `choose` that answer are fine, an early
   `return` is not,
-- has no loop and no `edit` variable,
+- has no loop, and no `edit` variable but of numbers and such records,
 - does not call itself, and is not over 1,500 instructions with those it calls.
 
 Any other is called as before. Numbers alone travel without memory, so functions of
 those are left to LLVM, but for small ones, such as `abs` and `clamp`, called in a small
-loop: there they would keep `orion_lanes` from running several items at a time. Functions that are handed over as values go the same way when
+loop, also by a function that itself is put there: they would keep `orion_lanes` from running several items at a time. Functions that are handed over as values go the same way when
 the compiler knows which one it is.

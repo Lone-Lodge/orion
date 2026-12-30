@@ -21,7 +21,7 @@ inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
       let words = 0;
       for (let y = 0; y < h; y++) for (let x = 0; x < w * 0.4; x++) if (blue(x, y) > 150) words++;
       // The program is not at hand before it has been through its beginning.
-      return { shown: it, words, light: blue(w - 5, h >> 2), isMade: !!globalThis.game && !!Number(game.has_world()), steps: globalThis.game ? Number(game.steps_now()) : 0 };
+      return { shown: it, words, light: blue(w - 5, h >> 2), isBlack: !data.some((it, i) => i % 4 < 3 && it > 8), isMade: !!globalThis.game && !!Number(game.has_world()), steps: globalThis.game ? Number(game.steps_now()) : 0 };
     });
   };
   const seen = [];
@@ -54,5 +54,7 @@ inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
   if (!cannotWait) says('and waits under the loading screen', seen.at(-1).light < 60 && !seen.at(-1).isMade);
   says('nothing has happened in the game by then', seen.every((it) => it.steps < 12), `${seen.at(-1).steps} steps`);
   says('the game comes into sight', await comes((it) => it.words > 300 && it.light > 100), `${seen.at(-1).light} light`);
+  const from = seen.findIndex((it) => !it.isBlack);
+  says('it is never black on the way', !seen.slice(from).some((it) => it.isBlack), `${seen.slice(from).filter((it) => it.isBlack).length} of ${seen.length - from} pictures`);
   says('and goes on', await comes((it) => it.steps > 30), `${seen.at(-1).steps} steps`);
 }).catch((e) => says('it goes on to the end', false, e.message));

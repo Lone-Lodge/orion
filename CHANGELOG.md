@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
+- **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
+  it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
   burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
@@ -47,6 +49,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
   there is a key in the move, on a line of time. Moves are mixed, so that who runs waves meanwhile. The orb `poser`, for any figure of `cutout`.
+- **Every game keeps a report when it stops by a mistake** - a game made with `engine` writes why, and the way there, beside the player's saved games. The next start says once
+  that it stopped and where the file is. Nothing is sent anywhere, and nothing of the game or what was typed is in it. `orbit way` reads it with file and line.
 - **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
   what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
@@ -397,9 +401,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
 - **Systems on all cores** - a `system` that changes only its own thing goes on every core by itself, with the same answer as on one. Events of a
   kind are heard together, `all(..)` is gathered once for all that ask for it, new things come a component at a time, and what few things have
-  is passed by. With 100,000 things: a heavy system 46 to 12 ms, 100,000 events 24 to 4, a hundred events that each look round 407 to 5, and
-  100,000 born 126 to 44. `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
+  is passed by. With 100,000 things: a heavy system 46 to 12 ms, 100,000 events 24 to 4, and a hundred events that each look round 407 to 5.
+  `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
   A turn of a `loop parallel` may walk a stretch of its own, `loop i in turn * k until (turn + 1) * k`.
+- **Things are born three times as fast** - `spawn(edit world, Entity{at: some(p), life: some(5)})` lays each component in its place without wrapping it up first: 100,000 things
+  with nine components in 25 ms in place of 80. A small function with a variable of its own, as every system that moves something is, stands in the loop that calls it, and
+  four numbers are reckoned at a time.
 - **`when life is added`, `when life is removed`** - a system that runs once for each thing that gets a component, or that had one, with what it
   had. Each system is measured under its own name in F12. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
@@ -1190,6 +1197,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.
 - **Skin, mist and beams of light on a Mac** - how deep a shadow lies was read a metre wrong there, so the sun shone through a whole head and no beam was cut off by a wall. A window
   there also does what `window_does` says, and `orbit build --nsight` makes shaders that a Mac takes.
+- **Programs link on a Mac, and for Android, again**: what notes who takes memory is not there, and was called all the same.
+- **What has been built is kept for three days**, as was meant: on Linux and Mac it was thrown away after four minutes, so a small change took as long as a new
+  program, and two that were built at once could take a part from each other.
+- **`use character` without `use adventure` builds**: a game with a plain `use physics` made the features beside it forget which `box` they had asked for by name.
 - **Mirrors without steps** - what a pane or a lake mirrors from outside of the picture ends softly and slantwise, and no longer as a stair of blocks. The panes of
   Bramblewick are a little bent, as old glass is.
 - **No dotted line where a lake meets a cliff** - foam thinner than a pixel is drawn as wide as one and as much fainter.
