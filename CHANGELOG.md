@@ -20,6 +20,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   of its own in place of the scene.
 - **A large game starts sooner the first time** - a look is made for the sort of picture it says it is drawn on (`onto`), and the rest when the game has begun. Darkwood made 316
   shaders before it was there and drew with 99 of them.
+- **What is far off costs less** - `in_dots` and `only_seen` in `detail` make a town for the eye far away: no corner finer than a pixel, and nothing that stands inside or behind.
+  Figures of `extras` and `flesh` throw simpler shadows in the wide rings, where a pixel is larger than the difference, and their own close by.
 - **Barrels, crates and baskets are pushed** - the orb `jostle`: what stands loose in a large place is reckoned with only where somebody is, and is pushed by who plays, a horse and the people
   there. Darkwood's town has 65 of them.
 - **Wolves go round one** - in Darkwood the pack comes back from its hunt and circles who rides or walks slowly, nine metres off, stops now and then and gives way when one rides at it.

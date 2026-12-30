@@ -7,7 +7,7 @@ gatehouse in the middle of the first stretch.
 edit m = new_materials(1024, fair_materials() + vale_materials() + bulwark_materials())
 load_materials(edit m)
 ring = Bulwark{corners: [vec3(14, 0, -36), vec3(-14, 0, -36), vec3(-30, 0, 0), vec3(0, 0, 30), vec3(30, 0, 0)], gate_at: vec3(1, 0, -36), high: 7}
-draw_scene(edit r, v, [bulwark(ring, m)])
+draw_scene(edit r, v, bulwark(ring, m))
 ```
 
 - **The corners go round with the outside to the right**, and the gate is on the way from the first to the second.
