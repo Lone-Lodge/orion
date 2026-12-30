@@ -1,0 +1,110 @@
+# Whoever buys and sells in Darkwood: what she has, what she gives for things, and the page where it is done.
+#
+#   Trading  trade_page
+
+use engine
+use inventory
+use option
+use spoils
+use ui
+use widgets (Item, item_card)
+use world
+
+# `theirs` is what the trader has, and `place` what is chosen: in one's own bag, or in the other when `buys`.
+singleton Trading: open: truth = false, theirs: Bag = new_bag(24), stocked: truth = false, place: number = 0, buys: truth = true
+
+event TradePicked: place: number, buys: truth
+event TradeDone
+event TradeShuts
+
+trader_has = {"coin": 420, "bread": 8, "bitterroot": 6, "draught": 3, "black_oil": 2, "marsh_boots": 1, "iron_bracers": 1, "pommel_stone": 1}
+# She lives by this: what she takes for a thing, and what she gives for it.
+she_asks = 1.25
+she_gives = 0.5
+
+system trader_is_stocked(edit trading: Trading, goods: Wares):
+    if trading.stocked or length(goods.book.goods) is 0: return
+    trading.stocked = true
+    loop name, count in trader_has: _ = put_goods(edit trading.theirs, goods.book, name, count)
+
+system trade_is_asked_for(it: TalkTells, edit trading: Trading, edit world):
+    if it.word is not "trade": return
+    trading = Trading{..trading, open: true, buys: true, place: 0}
+    send(edit world, TalkEnds{})
+
+system trade_shuts(_it: TradeShuts, edit trading: Trading): trading.open = false
+
+# The first press chooses it, and one more does it.
+system trade_is_picked(it: TradePicked, edit trading: Trading, edit world):
+    if trading.place is it.place and trading.buys is it.buys: send(edit world, TradeDone{})
+    trading.place = it.place
+    trading.buys = it.buys
+
+system trade_is_done(_it: TradeDone, edit bag, _player, edit trading: Trading, goods: Wares):
+    choose name_at(if trading.buys then trading.theirs else bag, trading.place):
+        none then _ = 0
+        some(name) then:
+            # Coins are what one pays with, and no goods.
+            if name is "coin": return
+            edit theirs = trading.theirs
+            if trading.buys: _ = buy_goods(edit bag, edit theirs, goods.book, name, 1, she_asks)
+            else: _ = buy_goods(edit theirs, edit bag, goods.book, name, 1, she_gives)
+            trading.theirs = theirs
+
+public define name_at(bag: Bag, place: number) -> maybe text:
+    if place < 0 or place >= length(bag.slots): return none
+    choose bag.slots[place]:
+        some(s) then some(s.name)
+        none then none
+
+# --- What is seen ---
+
+light = vec4(0.66, 0.93, 0.87, 1)
+
+define coins_of(bag: Bag) -> text: "{count_goods(bag, "coin")} coins"
+
+define shelf(bag: Bag, book: GoodsBook, trading: Trading, buys: truth) -> Part<Event>:
+    edit slots: list of Part<Event> = []
+    loop i, held in bag.slots:
+        choose held:
+            none then _ = 0
+            some(s) then:
+                choose goods_named(book, s.name):
+                    none then _ = 0
+                    some(it) then:
+                        if it.name is "coin": continue
+                        cost = worth_of(book, it.name, 1, if buys then she_asks else she_gives)
+                        inside = column([tinted(icon(it.icon, 44), vec4(0.86, 0.95, 0.93, 0.95)), centred(tinted(small(words("{cost}")), vec4(0.95, 0.82, 0.5, 1)))], gap: 4)
+                        one: Part<Event> = tip(ranked(card([inside], send(TradePicked{place: i, buys: buys}), on: trading.buys is buys and trading.place is i), it.rank), it.says)
+                        slots = append(slots, if s.count > 1 then badged(one, "{s.count}") else one)
+    row(slots, gap: 10)
+
+public define trade_page(trading: Trading, mine: Bag, goods: Wares, view: View, shown: function(Goods, number) -> Item) -> list of Part<Event>:
+    # no example: long to write - proven by test_things_are_bought_and_sold
+    wide = max(view.wide, 900)
+    tall = max(view.high, 560)
+    side = max((wide - 1500) / 2, 48)
+    room = tall - 230
+    each = (wide - 2 * side - 360) / 2
+    edit all: list of Part<Event> = [stands(wide / 2, tall / 2, tinted(patch(wide, tall), vec4(0.012, 0.018, 0.019, 1)))]
+    all = append(all, stands(wide / 2, 60, broad(centred(tinted(title("Halla's stall"), light)), 420)))
+    loop i, buys in [false, true]:
+        bag = if buys then trading.theirs else mine
+        x = side + each / 2 + (if buys then each + 360 else 0)
+        heading = row([words(if buys then "Hers" else "Yours"), tinted(words(coins_of(bag)), vec4(0.95, 0.82, 0.5, 1))], gap: 18)
+        all = append(all, stands(x, 130 + room / 2, column([heading, shelf(bag, goods.book, trading, buys)], wide: each - 20, tall: room, gap: 14)))
+    chosen = if trading.buys then trading.theirs else mine
+    edit foot: list of Part<Event> = [prompt("Back", send(TradeShuts{}), "escape", "east")]
+    choose name_at(chosen, trading.place):
+        none then _ = 0
+        some(name) then:
+            choose goods_named(goods.book, name):
+                none then _ = 0
+                some(it) then:
+                    if name is not "coin":
+                        cost = worth_of(goods.book, name, 1, if trading.buys then she_asks else she_gives)
+                        payer = if trading.buys then mine else trading.theirs
+                        can = count_goods(payer, "coin") >= cost
+                        all = append(all, stands(wide / 2, 130 + room / 2, column([item_card(shown(it, 1), wide: 310)], wide: 320, tall: room)))
+                        foot = append(foot, if can then prompt("{if trading.buys then "Buy for" else "Sell for"} {cost}", send(TradeDone{}), "f", "west") else tinted(words(if trading.buys then "It costs {cost}, and you have less" else "She has no more coins"), vec4(0.9, 0.55, 0.45, 1)))
+    [layers(wide, tall, append(all, stands(wide / 2, tall - 48, row(foot, gap: 26))))]

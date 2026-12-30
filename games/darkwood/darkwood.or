@@ -26,7 +26,9 @@ use saddled (rounds_of)
 use steer (Steer, action, mode)
 use soon (Later, there, unmade)
 use swordplay (read_style, stroke_named, style_lacks)
+use spoils
 use talents
+use trading
 use trailing
 use thuds (thuds_ahead)
 use ui (read_out, screen, tell_keys)
@@ -174,8 +176,8 @@ define no_longer(way: Vec2) -> Vec2:
 define nothing_heard() -> list of WardenSound: []
 
 
-system goes(hands, edit outing: Outing, folio: Folio, now):
-    if not is_there() or folio.open: return
+system goes(hands, edit outing: Outing, folio: Folio, trading: Trading, now):
+    if not is_there() or folio.open or trading.open: return
     outing.since += now.seconds
     if outing.film: outing.at = (outing.at + now.seconds) % wildwood_long
     else:
@@ -241,8 +243,9 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
         keep_here("darkwood", made)
         if length(made) is 0: return none
     # A page lies over all of it, so there is nothing to draw.
-    now = world_clock(g.now, g.folio.open)
-    if g.folio.open: return none
+    covered = g.folio.open or g.trading.open
+    now = world_clock(g.now, covered)
+    if covered: return none
     # Out of the slot while it is changed, or each picture would copy all that moves.
     keep_here("darkwood", nothing)
     edit w = made[0]
@@ -258,10 +261,15 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
                 choose learn(edit w.fx, embed "warden.effects"):
                     ok(_n) then _ = 0
                     error(why) then log_error("warden.effects: {why}")
-    gives = warden_gives(g.learning, g.folio, g.wares)
+    stands_as_kept(edit w, g.spoils.fell)
+    gives = warden_gives(g.learning, g.folio, g.spoils, g.wares)
     if length(wardens) > 0 and slot_get("darkwood:learnt", no_gives()) is not gives:
         slot_set("darkwood:learnt", gives)
         warden_learns(edit wardens[0], gives.times, gives.adds, gives.shut)
+    heals = slot_get("darkwood:heals", 0.0 as f32)
+    if heals > 0 and length(wardens) > 0:
+        slot_set("darkwood:heals", 0.0 as f32)
+        warden_heals(edit wardens[0], heals)
     trail_goes(edit w, g.pursuit)
     on_foot = g.afoot.goes and foot_with(edit w, edit wardens, g.afoot, now)
     if not on_foot: goes_with(edit w, g.outing, now)
@@ -286,10 +294,21 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
         wardens = [one]
     keep_here("darkwood warden", wardens)
     slot_set("darkwood:hero", if on_foot and length(wardens) > 0 then warden_at(wardens[0]) else w.mount.horse.at)
-    there = trail_drawn(edit w, g.pursuit, g.talking.talks.talk, seen.step)
+    here: Vec3 = slot_get("darkwood:hero", vec3(0, 0, -520))
+    slot_set("darkwood:lying", if on_foot then fallen_near(w, here) else [])
+    there = trail_drawn(edit w, g.pursuit, g.talking.talks.talk, seen.step) + spoils_drawn(g.spoils, here, now.clock)
     out = wildwood_seen(edit w, edit r, seen)
     keep_here("darkwood", [w])
     some(OwnPicture{seen: out.view, copies: out.copies + it + there})
+
+# A game that begins anew has all its foes, and one that goes on lacks those that had fallen when it was left.
+define stands_as_kept(edit w: Wildwood, fell: list of text):
+    if slot_get("darkwood:anew", false):
+        slot_set("darkwood:anew", false)
+        if slot_get("darkwood:stood", false): wildwood_anew(edit w)
+        loop name in ["darkwood:keeper felled", "trail:gathered", "trail:called", "trail:eskil home"]: slot_set(name, false)
+    else if not slot_get("darkwood:stood", false): loop i, name in camp_names: if has(fell, name): clears_out(edit w, wood_camps()[i])
+    slot_set("darkwood:stood", true)
 
 define no_gives() -> TalentsGive: TalentsGive{times: {}, adds: {}, opens: [], shut: []}
 
@@ -551,4 +570,119 @@ define test_what_is_learnt_and_worn_is_felt_in_the_fight():
             require length(learnt.learning.book.talents) > 20 and length(learnt.wares.book.goods) > 5
             loop t in learnt.learning.book.talents:
                 require style_lacks(plain, map_keys(t.times) + map_keys(t.adds) + t.opens) is []
-            loop g in learnt.wares.book.goods: require style_lacks(plain, map_keys(g.stats)) is []
+            loop g in learnt.wares.book.goods: require style_lacks(plain, map_keys(of_the_fight(g.stats))) is []
+
+# On foot in the game, with what is packed from the start and all the files read.
+define stands_there_new() -> OrionGame:
+    e = orion_engine()
+    slot_set("darkwood:made", true)
+    slot_set("darkwood:keeper felled", false)
+    slot_set("darkwood:camps", no_names())
+    slot_set("darkwood:lying", nobody_lies())
+    slot_set("darkwood:hero", vec3(0, 0, -520))
+    goes_on(e, orion_sent(goes_on(e, first_stood(e), 0.2), [send(ToFoot{})]), 1.6)
+
+define carried(g: OrionGame, name: text) -> number: count_goods(g.now.game.folio.bag, name)
+
+define place_of(g: OrionGame, name: text) -> number:
+    loop i, held in g.now.game.folio.bag.slots:
+        choose held:
+            some(s) then: if s.name is name: return i
+            none then _ = 0
+    -1
+
+define test_the_fallen_are_searched_once():
+    edit g = stands_there_new()
+    coins = carried(g, "coin")
+    slot_set("darkwood:lying", [Lying{key: "one", what: "robber", at: vec3(0, 0, -519)}])
+    g = goes_on(orion_engine(), g, 0.1)
+    require g.now.game.spoils.can is "Search the robber"
+    g = with_keys(g, "look", 0.3, vec2(0, 0))
+    require carried(g, "coin") is coins + 9
+    require g.now.game.spoils.can is "" and has(g.now.game.afoot.asks, "kneels")
+    # And one is told what one got.
+    require any(g.now.game.notices.list_of, (n: Notice) -> truth: n.of is "coin" and n.count is 9)
+    g = with_keys(g, "look", 0.3, vec2(0, 0))
+    require carried(g, "coin") is coins + 9
+    slot_set("darkwood:lying", nobody_lies())
+
+define test_a_herb_is_picked_and_grows_again():
+    edit g = stands_there_new()
+    slot_set("darkwood:hero", herb_place(3))
+    g = goes_on(orion_engine(), g, 0.1)
+    before = carried(g, "bitterroot")
+    g = with_keys(g, "look", 0.3, vec2(0, 0))
+    require carried(g, "bitterroot") > before and g.now.game.spoils.can is ""
+    require not herb_stands(g.now.game.spoils, 3, g.now.game.now.clock) and herb_stands(g.now.game.spoils, 3, g.now.game.now.clock + grows_in + 1)
+
+define test_what_is_eaten_and_rubbed_on_works_for_a_while():
+    e = orion_engine()
+    slot_set("darkwood:heals", 0.0 as f32)
+    edit g = stands_there_new()
+    breads = carried(g, "bread")
+    g = goes_on(e, orion_sent(g, [send(UseGoods{place: place_of(g, "bread")})]), 0.1)
+    require carried(g, "bread") is breads - 1 and slot_get("darkwood:heals", 0.0 as f32) is 25
+    g = goes_on(e, orion_sent(g, [send(UseGoods{place: place_of(g, "whetstone")})]), 0.1)
+    gives = (one: OrionGame) -> f32: get_or(warden_gives(one.now.game.learning, one.now.game.folio, one.now.game.spoils, one.now.game.wares).adds, "blows.harm", 0.0 as f32)
+    require carried(g, "whetstone") is 1 and gives(g) > 0.1 and length(works_shown(g.now.game.spoils, g.now.game.wares)) is 1
+    # A draught is made of what grows by the road, and oil takes the place of the stone.
+    book = g.now.game.wares.book
+    g = goes_on(e, orion_sent(g, [send(Reward{what: {"heartwood": 2}})]), 0.1)
+    g = goes_on(e, orion_sent(g, [send(MakesGoods{recipe: "makes_oil"})]), 0.1)
+    require carried(g, "black_oil") is 1 and carried(g, "heartwood") is 0 and is_some(goods_named(book, "black_oil"))
+    g = goes_on(e, orion_sent(g, [send(UseGoods{place: place_of(g, "black_oil")})]), 0.1)
+    require length(g.now.game.spoils.working) is 1 and gives(g) > 0.35
+    require length(goes_on(e, g, 181).now.game.spoils.working) is 0
+
+define test_things_are_bought_and_sold():
+    e = orion_engine()
+    edit g = stands_there_new()
+    g = said_in(g, "trader", ["greets.trade"])
+    require g.now.game.trading.open
+    coins = carried(g, "coin")
+    # The first press chooses it, and the second one buys.
+    edit there = -1
+    loop i in 0 until 8: if name_at(g.now.game.trading.theirs, i) is some("draught"): there = i
+    g = goes_on(e, orion_sent(g, [send(TradePicked{place: there, buys: true})]), 0.1)
+    require carried(g, "draught") is 0
+    g = goes_on(e, orion_sent(g, [send(TradePicked{place: there, buys: true})]), 0.1)
+    require carried(g, "draught") is 1 and carried(g, "coin") < coins - 17
+    seen = read_out(screen(every_part(g.now.game)))
+    require contains(seen, "Halla's stall") and contains(seen, "Buy for")
+    after = carried(g, "coin")
+    g = goes_on(e, orion_sent(g, [send(TradePicked{place: place_of(g, "draught"), buys: false}), send(TradeDone{})]), 0.1)
+    require carried(g, "draught") is 0 and carried(g, "coin") > after and carried(g, "coin") < coins
+    require not goes_on(e, orion_sent(g, [send(TradeShuts{})]), 0.1).now.game.trading.open
+
+define test_a_contract_is_taken_done_and_paid():
+    e = orion_engine()
+    edit g = said_in(stands_there_new(), "board", ["reads.wolves"])
+    require g.now.game.pursuit.goal is "den" and g.now.game.pursuit.shows
+    coins = carried(g, "coin")
+    slot_set("darkwood:camps", ["wolves"])
+    g = goes_on(e, g, 0.5)
+    require g.now.game.pursuit.goal is "paid"
+    g = said_in(g, "board", ["reads.wolves_done"])
+    require fact(g.now.game.facts, "wolves.done") is 1 and carried(g, "coin") is coins + 45
+    # What is still under way can be done though another is the one followed.
+    g = said_in(said_in(g, "board", ["reads.fires"]), "runa", ["asks.take"])
+    g = goes_on(e, orion_sent(g, [send(QuestPicked{name: "two_fires"})]), 0.2)
+    require g.now.game.pursuit.goal is "above" and has(g.now.game.pursuit.open, "lantern")
+
+# What one tells her at the end leads to one thing or the other.
+define test_what_runa_is_told_has_something_come_of_it():
+    e = orion_engine()
+    edit g = stands_there_new()
+    g = goes_on(e, orion_sent(g, loop name in ["runa.asks.take", "lantern", "rope", "steps", "keeper felled", "eskil found"]: collect send(Note{name: name, by: 1})), 1)
+    lied = said_in(g, "runa", ["hears.lie"])
+    require goes_on(e, lied, 0.4).now.game.pursuit.goal is "called"
+    slot_set("darkwood:camps", ["called"])
+    owns = said_in(goes_on(e, lied, 0.5), "runa", ["knows.now"])
+    require fact(owns.now.game.facts, "rings_again.done") is 1
+    slot_set("darkwood:camps", no_names())
+    edit true_one = said_in(said_in(g, "runa", ["hears.truth"]), "runa", ["names.look"])
+    loop name in ["first", "second", "third"]:
+        require true_one.now.game.pursuit.goal is name
+        true_one = said_in(true_one, name, [])
+    require true_one.now.game.pursuit.goal is "told"
+    require fact(said_in(true_one, "runa", []).now.game.facts, "where_they_lie.done") is 1

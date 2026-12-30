@@ -9,6 +9,7 @@ use math
 use option
 use quest
 use talents
+use spoils
 use trailing (Pursuit)
 use ui
 use vale (path_at)
@@ -27,6 +28,7 @@ event PlacePicked: place: number
 event QuestPicked: name: text
 event PlaceWorn: place: number
 event PlaceBared: from: text
+event MakesGoods: recipe: text
 
 folio_pages = ["Bag", "Warden", "Journal"]
 page_keys = ["bag", "warden page", "journal"]
@@ -52,11 +54,15 @@ system quest_is_picked(it: QuestPicked, edit folio: Folio): folio.quest = it.nam
 system place_is_worn(it: PlaceWorn, _player, me, edit world): send(edit world, Wear{to: me, place: it.place})
 system place_is_bared(it: PlaceBared, _player, me, edit world): send(edit world, Undress{to: me, place: it.from})
 
-begins_with_goods = [("coin", 128), ("riders_gloves", 1), ("oak_ring", 1), ("bread", 3), ("whetstone", 1)]
+system goods_are_mixed(it: MakesGoods, _player, me, edit world): send(edit world, Make{to: me, recipe: it.recipe})
+
+begins_with_goods = [("coin", 128), ("riders_gloves", 1), ("oak_ring", 1), ("bread", 3), ("bitterroot", 1), ("whetstone", 1)]
 
 system folio_packs(_player, _bag, me, edit folio: Folio, edit world):
     if folio.packed: return
     folio.packed = true
+    # What the picture knows of a game before this one is forgotten.
+    slot_set("darkwood:anew", true)
     loop (name, count) in begins_with_goods: send(edit world, PutGoods{to: me, name: name, count: count})
     # Whoever is sent out here has been a warden for some time.
     send(edit world, Note{name: "experience", by: 318})
@@ -70,9 +76,10 @@ system felled_teach(afoot: Afoot, edit folio: Folio, edit world):
     if more > 0: send(edit world, Note{name: "experience", by: 15 * more})
 
 # What the warden fights with, out of what is learnt and what is worn.
-public define warden_gives(learning: Learning, folio: Folio, goods: Wares) -> TalentsGive:
+public define warden_gives(learning: Learning, folio: Folio, spoils: Spoils, goods: Wares) -> TalentsGive:
     edit out = learning.gives
-    loop name, value in stats_worn(folio.bag, goods.book): out.adds[name] = get_or(out.adds, name, 0.0 as f32) + value
+    loop gives in [stats_worn(folio.bag, goods.book), spoils_give(spoils, goods.book)]:
+        loop name, value in gives: out.adds[name] = get_or(out.adds, name, 0.0 as f32) + value
     out
 
 # --- What is seen ---
@@ -136,7 +143,9 @@ define page_foot(folio: Folio, learning: Learning, goods: Wares) -> Part<Event>:
     if folio.page is 1 and can_learn(learning.talents, learning.book, folio.talent) is can_be_learnt: all = append(all, prompt("Learn", send(Learn{name: folio.talent}), "f", "west"))
     if folio.page is 0:
         choose goods_in(folio, goods):
-            some(it) then: if it.worn is not "": all = append(all, prompt("Put on", send(PlaceWorn{place: folio.place}), "f", "west"))
+            some(it) then:
+                if it.worn is not "": all = append(all, prompt("Put on", send(PlaceWorn{place: folio.place}), "f", "west"))
+                else if verb_of(it) is not "": all = append(all, prompt(verb_of(it), send(UseGoods{place: folio.place}), "f", "west"))
             none then _ = 0
     row(all, gap: 26)
 
@@ -179,10 +188,14 @@ define goods_in(folio: Folio, goods: Wares) -> maybe Goods:
         some(s) then goods_named(goods.book, s.name)
         none then none
 
-stat_words = {"life": "Life", "breath": "Breath", "power": "Power", "breath_back": "Breath back", "power_back": "Power back"}
+stat_words = {
+    "life": "Life", "breath": "Breath", "power": "Power", "breath_back": "Breath back", "power_back": "Power back", "heals": "Gives life", "lasts": "Seconds it lasts", "blows.harm": "Harm of the sword, %", "blows.weight": "Weight of the sword, %",
+    "spells.harm": "Harm of spells, %", "spells.waits": "Wait between spells, s"}
+# What is a share of what it was is told in hundredths.
+in_hundredths = ["blows.harm", "blows.weight", "spells.harm"]
 
-define item_of(it: Goods, count: number) -> Item:
-    Item{name: it.says, icon: it.icon, count: count, rank: it.rank, sort: it.sort, says: it.about, price: if it.price > 0 then "{to_whole(it.price)}" else "", stats: loop name, value in it.stats: collect Stat{name: get_or(stat_words, name, name), value: to_whole(value), lower: false}}
+public define item_of(it: Goods, count: number) -> Item:
+    Item{name: it.says, icon: it.icon, count: count, rank: it.rank, sort: it.sort, says: it.about, price: if it.price > 0 then "{to_whole(it.price)}" else "", stats: loop name, value in it.stats: collect Stat{name: get_or(stat_words, name, name), value: to_whole(floor((if has(in_hundredths, name) then value * 100 else value) + 0.5)), lower: name is "spells.waits"}}
 
 define bag_page(folio: Folio, goods: Wares, room: PageRoom) -> list of Part<Event>:
     text_wide = min((room.right - room.left) * 0.29, 380)
@@ -206,6 +219,8 @@ define bag_page(folio: Folio, goods: Wares, room: PageRoom) -> list of Part<Even
     edit left: list of Part<Event> = [heading("Worn")]
     left = append(left, if length(worn) is 0 then tinted(words("Nothing"), pale(0.35)) else row(worn, gap: 10))
     left = left + [gap(8), heading("Carried"), row(slots, gap: 10)]
+    made = made_here(folio.bag, goods)
+    if length(made) > 0: left = left + [gap(8), heading("Can be made out of it"), row(made, gap: 10)]
     edit all = [column_at(room.left, room.top, list_wide, left, room.low - room.top)]
     choose goods_in(folio, goods):
         none then _ = 0
@@ -217,6 +232,25 @@ define bag_page(folio: Folio, goods: Wares, room: PageRoom) -> list of Part<Even
                     none then none
             all = append(all, column_at(room.right - text_wide, room.top, text_wide, [item_card(item_of(it, 1), worn: other, wide: text_wide - 20)], room.low - room.top))
     all
+
+# Each recipe one has something of. It is made by a press, when nothing is lacking.
+define made_here(bag: Bag, goods: Wares) -> list of Part<Event>:
+    edit all: list of Part<Event> = []
+    loop r in goods.book.recipes:
+        if not any(map_keys(r.needs), (name: text) -> truth: count_goods(bag, name) > 0): continue
+        needs = join(loop name, count in r.needs: collect "{says_goods(goods, name)} {min(count_goods(bag, name), count)}/{count}", ", ")
+        sign = icon_goods(goods, map_keys(r.makes)[0])
+        ready = length(lacks_for(bag, r.needs)) is 0
+        one: Part<Event> = card([row([tinted(icon(sign, 30), pale(if ready then 0.95 else 0.35)), column([words(r.says), tinted(small(words(needs)), pale(0.6))], gap: 2)], gap: 12)], send(MakesGoods{recipe: r.name}))
+        all = append(all, if ready then one else off(one))
+    all
+
+define says_goods(goods: Wares, name: text) -> text: choose goods_named(goods.book, name):
+    some(it) then it.says
+    none then name
+define icon_goods(goods: Wares, name: text) -> text: choose goods_named(goods.book, name):
+    some(it) then it.icon
+    none then ""
 
 # --- The journal ---
 

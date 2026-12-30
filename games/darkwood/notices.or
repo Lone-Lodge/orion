@@ -1,0 +1,104 @@
+# What comes to the one who plays, told as it comes: goods, experience and steps in a quest in a list at the edge, and what is worth more in the
+# middle, one at a time.
+#
+#   Notices  notices_shown  banner_shown  works_shown
+
+use engine
+use inventory
+use option
+use quest
+use spoils
+use talents
+use ui
+use world
+
+# One line of the list. `of` is what it counts, so that what comes again counts on in the same line.
+public type Notice: of: text, says: text, icon: text = "", count: number = 0, rank: number = 0, left: f32 = 6
+
+# What stands in the middle for a while. `sort_of` is what was reached: a level, a quest.
+public type Banner: sort_of: text, says: text, below: text = "", left: f32 = 5
+
+singleton Notices: list_of: list of Notice = [], banners: list of Banner = [], empty: number = 0, quiet: f32 = 1.5
+
+most_at_once = 6
+
+define with_notice(all: list of Notice, one: Notice) -> list of Notice:
+    loop i, n in all:
+        if n.of is one.of and n.left > 0.5 and one.count is not 0:
+            edit out = all
+            out[i] = Notice{..one, count: n.count + one.count}
+            return out
+    longer = append(all, one)
+    part(longer, max(length(longer) - most_at_once, 0), length(longer))
+
+# What one carries from the start is not told.
+system goods_are_told(it: Got, edit notices: Notices, goods: Wares):
+    if notices.quiet > 0: return
+    choose goods_named(goods.book, it.name):
+        some(kind) then notices.list_of = with_notice(notices.list_of, Notice{of: it.name, says: kind.says, icon: kind.icon, count: it.count, rank: kind.rank})
+        none then _ = 0
+
+system experience_is_told(it: Note, edit notices: Notices):
+    if notices.quiet <= 0 and it.name is "experience" and it.by > 0: notices.list_of = with_notice(notices.list_of, Notice{of: "experience", says: "Experience", count: it.by})
+
+system no_room_is_told(it: NoRoom, edit notices: Notices, goods: Wares):
+    choose goods_named(goods.book, it.name):
+        some(kind) then notices.list_of = with_notice(notices.list_of, Notice{of: "no room", says: "No room for {kind.says}", icon: kind.icon})
+        none then _ = 0
+
+system levels_are_told(it: LevelReached, edit notices: Notices): if notices.quiet <= 0: notices.banners = append(notices.banners, Banner{sort_of: "Level", says: "{it.level}", below: "Something new can be learnt: [warden page]"})
+
+system steps_are_told(it: QuestTold, edit notices: Notices):
+    choose it.what:
+        quest_begins then notices.banners = append(notices.banners, Banner{sort_of: "New quest", says: it.says})
+        quest_done then notices.banners = append(notices.banners, Banner{sort_of: "Quest done", says: it.says})
+        goal_reached then notices.list_of = with_notice(notices.list_of, Notice{of: "goal {it.goal}", says: it.says})
+        _ then _ = 0
+
+system notices_go(edit notices: Notices, spoils: Spoils, folio: Folio, trading: Trading, now):
+    # They wait while a page lies over them.
+    if folio.open or trading.open: return
+    notices.quiet = max(notices.quiet - now.seconds, 0)
+    if spoils.empty > notices.empty: notices.list_of = with_notice(notices.list_of, Notice{of: "nothing", says: "Nothing of use", left: 3})
+    notices.empty = spoils.empty
+    notices.list_of = loop n in notices.list_of where n.left > now.seconds: collect Notice{..n, left: n.left - now.seconds}
+    if length(notices.banners) > 0:
+        notices.banners[0].left = notices.banners[0].left - now.seconds
+        if notices.banners[0].left <= 0: notices.banners = part(notices.banners, 1, length(notices.banners))
+
+# --- What is seen ---
+
+paint_of_rank = [vec4(0.72, 0.82, 0.8, 1), vec4(0.46, 0.68, 1, 1), vec4(0.95, 0.78, 0.36, 1), vec4(0.93, 0.5, 0.25, 1), vec4(0.85, 0.4, 0.95, 1)]
+
+define goes_out(left: f32) -> f32: clamp(left / 0.6, 0, 1)
+
+define seen_as(p: Part<Event>, paint: Vec4, much: f32) -> Part<Event>: tinted(p, vec4(paint.x, paint.y, paint.z, paint.w * much))
+
+public define notices_shown(notices: Notices) -> list of Part<Event>:
+    example length(notices_shown(Notices{})) is 0
+    loop n in notices.list_of:
+        paint = paint_of_rank[min(n.rank, length(paint_of_rank) - 1)]
+        much = goes_out(n.left)
+        edit line: list of Part<Event> = []
+        if n.icon is not "": line = append(line, seen_as(icon(n.icon, 22), paint, much))
+        line = append(line, seen_as(over_picture(words(if n.count is 0 then n.says else "{n.says}  +{n.count}")), paint, much))
+        collect row(line, gap: 9)
+
+public define banner_shown(notices: Notices) -> list of Part<Event>:
+    example length(banner_shown(Notices{})) is 0
+    if length(notices.banners) is 0: return []
+    b = notices.banners[0]
+    much = goes_out(b.left) * goes_out(5 - b.left)
+    edit all: list of Part<Event> = [seen_as(over_picture(small(words(b.sort_of))), vec4(0.66, 0.93, 0.87, 1), much), seen_as(centred(title(b.says)), vec4(0.93, 0.97, 0.95, 1), much)]
+    if b.below is not "": all = append(all, words_with_keys(b.below, (p: Part<Event>) -> Part<Event>: seen_as(over_picture(p), vec4(0.8, 0.9, 0.88, 1), much)))
+    [centred(column(all, gap: 6))]
+
+# What works on the one who plays now, each with a ring that runs out.
+public define works_shown(spoils: Spoils, goods: Wares) -> list of Part<Event>:
+    # no example: needs goods - proven by test_what_is_eaten_and_rubbed_on_works_for_a_while
+    edit all: list of Part<Event> = []
+    loop one in spoils.working:
+        choose goods_named(goods.book, one.name):
+            some(it) then: all = append(all, layers(40, 40, [stands(20, 20, tinted(patch(40, 40, 20), vec4(0.02, 0.03, 0.03, 0.55))), stands(20, 20, tinted(sized(ui.ring(one.left / one.whole), 40), vec4(0.66, 0.93, 0.87, 0.9))), stands(20, 20, tinted(icon(it.icon, 22), vec4(0.9, 0.96, 0.94, 1)))]))
+            none then _ = 0
+    if length(all) is 0 then [] else [row(all, gap: 8)]

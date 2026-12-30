@@ -1,0 +1,207 @@
+# What there is to take in Darkwood and what it is good for: the fallen are searched, herbs are picked, and what is eaten, drunk or rubbed on the
+# blade works for a while. What each thing is and who carries what stands in darkwood.goods.
+#
+#   Spoils  UseGoods  verb_of  spoils_give  fallen_near  spoils_drawn  camps_fallen
+
+use engine
+use horde
+use inventory
+use math
+use material
+use option
+use render (Copies, Material, copies, copy, model)
+use shape
+use trailing (Pursuit)
+use vale
+use wildwood
+use world
+
+# One that lies there: `key` is its own as long as it lies, and `what` the name of a `find`.
+public type Lying: key: text, what: text, at: Vec3
+
+# What has been used and still works, for `left` seconds more out of `whole`.
+public type Working: name: text, left: f32, whole: f32
+
+# `can` is what the hand can do where one stands, if there is nothing of a quest there. `taken` are those that were searched, and `picked` when each herb was.
+singleton Spoils: can: text = "", what: maybe Lying = none, taken: list of text = [], picked: table of f32 = {}, working: list of Working = [], fell: list of text = [], empty: number = 0
+
+# Uses what lies in a place of the bag.
+event UseGoods: place: number
+
+says_of = {"rotling": "Search what is left", "king": "Search what is left of the king", "robber": "Search the robber", "brute": "Search the brute", "wolf": "Skin the wolf"}
+grows_in = 600.0
+
+# --- Seen from the picture, where the fight is ---
+
+define find_of(side: Side) -> text:
+    choose side:
+        rotling then "rotling"
+        king then "king"
+        robber then "robber"
+        brute then "brute"
+        wolf then "wolf"
+        _ then ""
+
+# Those that lie within reach, the nearest first.
+public define fallen_near(w: Wildwood, here: Vec3, far: f32 = 2.4) -> list of Lying:
+    # no example: needs a graphics card - proven by test_the_fallen_are_searched_once
+    edit out: list of Lying = []
+    loop b in append(w.others, w.fight):
+        if distance(b.at, here) > 90: continue
+        loop i, f in b.all:
+            what = find_of(f.side)
+            if f.doing is not lies or what is "" or distance(f.look.at, here) > far: continue
+            out = append(out, Lying{key: "{to_whole(b.at.z)}.{i}.{to_whole(f.until)}", what: what, at: f.look.at})
+    sort_by(out, (a: Lying, b: Lying) -> truth: distance(a.at, here) < distance(b.at, here))
+
+camp_names = ["men above", "men below", "wolves"]
+
+# The places along the road where all that waited there has fallen, by name, and "battle" when that is won.
+public define camps_fallen(w: Wildwood) -> list of text:
+    # no example: needs a graphics card - proven by games/darkwood
+    won = any(append(w.others, w.fight), (b: Battle) -> truth: b.stage is BattleStage.won)
+    (loop i, at in wood_camps() where fallen_at(w, at): collect camp_names[i]) + if won then ["battle"] else []
+
+# --- Herbs ---
+
+# So that whoever leaves the road finds something: it grows in the shade on both sides.
+herbs = herbs_laid()
+define herbs_laid() -> list of Vec3: loop i in 0 until 26: collect herb_place(i)
+
+public define herb_place(i: number) -> Vec3:
+    side = if i % 2 is 0 then 1 else -1
+    p = beside_path(-505 + i * 17.3, side * (5.5 + (i * 7 % 5) * 1.7))
+    vec3(p.x, wood_ground(p), p.z)
+
+public define herb_stands(spoils: Spoils, i: number, clock: f32) -> truth: not has(spoils.picked, "{i}") or clock - spoils.picked["{i}"] > grows_in
+
+define herb_near(spoils: Spoils, here: Vec3, clock: f32) -> maybe Lying:
+    loop i, at in herbs: if distance(at, here) < 1.9 and herb_stands(spoils, i, clock): return some(Lying{key: "herb {i}", what: "herb", at: at})
+    none
+
+# --- In the game ---
+
+system spoils_are_minded(edit spoils: Spoils, pursuit: Pursuit, afoot: Afoot, now, edit world):
+    spoils.can = ""
+    spoils.what = none
+    spoils.working = loop one in spoils.working where one.left > now.seconds: collect Working{..one, left: one.left - now.seconds}
+    # What fell somewhere is known to quests and talks by the name of the place.
+    loop name in slot_get("darkwood:camps", no_names()):
+        if not has(spoils.fell, name):
+            spoils.fell = append(spoils.fell, name)
+            send(edit world, Note{name: "{name} felled", by: 1})
+    if not afoot.goes or afoot.told.down or afoot.told.fights or pursuit.can is not "": return
+    here: Vec3 = slot_get("darkwood:hero", vec3(0, 0, -520))
+    lying: list of Lying = slot_get("darkwood:lying", nobody_lies())
+    loop one in lying:
+        if not has(spoils.taken, one.key):
+            spoils.what = some(one)
+            spoils.can = get_or(says_of, one.what, "Search")
+            return
+    choose herb_near(spoils, here, now.clock):
+        some(it) then:
+            spoils.what = some(it)
+            spoils.can = "Pick bitterroot"
+        none then _ = 0
+
+public define no_names() -> list of text: []
+public define nobody_lies() -> list of Lying: []
+
+system spoils_are_taken(hands, _player, me, edit spoils: Spoils, folio: Folio, trading: Trading, talking: Talking, goods: Wares, edit afoot: Afoot, now, edit world):
+    if not presses(hands, "look") or folio.open or trading.open or talking.said is not none: return
+    choose spoils.what:
+        none then _ = 0
+        some(it) then:
+            if it.what is "herb": spoils.picked[part(it.key, 5, length(it.key))] = now.clock
+            else: spoils.taken = kept_short(append(spoils.taken, it.key))
+            found = found_goods(goods.book, it.what, to_whole(abs(it.at.x) * 83 + abs(it.at.z) * 911) + length(spoils.taken) * 31)
+            loop name, count in found: send(edit world, PutGoods{to: me, name: name, count: count})
+            if length(found) is 0: spoils.empty += 1
+            afoot.asks = append(afoot.asks, "kneels")
+            spoils.what = none
+            spoils.can = ""
+
+# Those that were searched long ago lie there no more.
+define kept_short(all: list of text) -> list of text: if length(all) > 300 then part(all, 100, length(all)) else all
+
+# What the hand does with it, "" for what is only carried.
+public define verb_of(it: Goods) -> text:
+    # no example: needs goods - proven by test_what_is_eaten_and_rubbed_on_works_for_a_while
+    if length(it.marks) > 0 then it.marks[0] else ""
+
+system goods_are_used(it: UseGoods, bag, _player, me, edit spoils: Spoils, goods: Wares, edit world):
+    if it.place < 0 or it.place >= length(bag.slots): return
+    choose bag.slots[it.place]:
+        none then _ = 0
+        some(s) then:
+            choose goods_named(goods.book, s.name):
+                none then _ = 0
+                some(kind) then:
+                    if verb_of(kind) is "": return
+                    if has(kind.stats, "heals"): slot_set("darkwood:heals", slot_get("darkwood:heals", 0.0 as f32) + kind.stats["heals"])
+                    lasts = get_or(kind.stats, "lasts", 0.0 as f32)
+                    # The same once more begins anew, and one thing on the blade takes the place of another.
+                    if lasts > 0: spoils.working = append(keep(spoils.working, (one: Working) -> truth: one.name is not s.name and not both_on_blade(goods.book, one.name, kind)), Working{name: s.name, left: lasts, whole: lasts})
+                    if not has(kind.marks, "kept"): send(edit world, PutGoods{to: me, name: s.name, count: -1})
+
+define both_on_blade(book: GoodsBook, name: text, kind: Goods) -> truth:
+    choose goods_named(book, name):
+        some(other) then has(other.stats, "blows.harm") and has(kind.stats, "blows.harm")
+        none then false
+
+# What is worn or works for a while, without what is no number of the fight.
+public define of_the_fight(stats: table of f32) -> table of f32:
+    example of_the_fight({"heals": 25, "life": 5}) is {"life": 5}
+    edit out: table of f32 = {}
+    loop name, value in stats where name is not "heals" and name is not "lasts": out[name] = value
+    out
+
+# What works now, added up.
+public define spoils_give(spoils: Spoils, book: GoodsBook) -> table of f32:
+    # no example: needs goods - proven by test_what_is_eaten_and_rubbed_on_works_for_a_while
+    edit out: table of f32 = {}
+    loop one in spoils.working:
+        choose goods_named(book, one.name):
+            some(it) then:
+                loop name, value in of_the_fight(it.stats): out[name] = get_or(out, name, 0.0 as f32) + value
+            none then _ = 0
+    out
+
+# --- What is drawn ---
+
+# Leaves in a ring and a stalk with pale flowers, so that one sees it in the shade.
+define herb_leaves() -> Mesh:
+    edit all = new_mesh()
+    leaf = lathe([vec2(0, 0), vec2(0.05, 0.1), vec2(0.06, 0.2), vec2(0, 0.42)], 6)
+    loop i in 0 until 9:
+        turned = quat_times(quat_about(vec3(0, 1, 0), i * 2.4), quat_about(vec3(1, 0, 0), 0.75 + 0.35 * (i % 3) / 2))
+        join_mesh(edit all, place_mesh(leaf, mat_place(vec3(0, 0.01, 0), turned, vec3(1, 1, 0.22))))
+    join_mesh(edit all, place_mesh(lathe([vec2(0.012, 0), vec2(0.007, 0.5), vec2(0, 0.52)], 6), mat_place(vec3(0, 0, 0), quat_none(), vec3(1, 1, 1))))
+    all
+
+define herb_flowers() -> Mesh:
+    edit all = new_mesh()
+    bell = lathe([vec2(0, 0), vec2(0.028, 0.004), vec2(0.022, 0.04), vec2(0, 0.055)], 7)
+    loop i in 0 until 11:
+        a = i * 2.4
+        join_mesh(edit all, place_mesh(bell, mat_place(vec3(cos(a) * 0.04, 0.28 + i * 0.022, sin(a) * 0.04), quat_about(vec3(0, 0, 1), a), vec3(1, 1, 1))))
+    all
+
+type HerbLook: leaves: list of Copies, flowers: list of Copies
+
+define herbs_made() -> HerbLook:
+    one = [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]
+    HerbLook{
+        leaves: [copies(model(herb_leaves()), keep_data(one), Material{rough: 0.7, metal: 0, glow: 0, grain: 0.3, fine: 1})],
+        flowers: [copies(model(herb_flowers()), keep_data(one), Material{rough: 0.6, metal: 0, glow: 0.35, grain: 0, fine: 1})]}
+
+public define spoils_drawn(spoils: Spoils, here: Vec3, clock: f32) -> list of Copies:
+    # no example: needs a graphics card - proven by games/darkwood
+    near_ones = loop i, at in herbs where distance(at, here) < 45 and herb_stands(spoils, i, clock): collect at
+    if length(near_ones) is 0: return []
+    none_yet: list of HerbLook = []
+    if length(slot_get("spoils:herbs", none_yet)) is 0: slot_set("spoils:herbs", [herbs_made()])
+    look = slot_get("spoils:herbs", none_yet)[0]
+    green = loop at in near_ones: collect copy(at, vec3(1.25, 1.25, 1.25), vec3(0.07, 0.16, 0.09))
+    pale = loop at in near_ones: collect copy(at, vec3(1.25, 1.25, 1.25), vec3(0.75, 0.86, 0.98))
+    [Copies{..look.leaves[0], items: keep_data(green)}, Copies{..look.flowers[0], items: keep_data(pale)}]
