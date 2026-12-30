@@ -1146,6 +1146,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Skin, mist and beams of light on a Mac** - how deep a shadow lies was read a metre wrong there, so the sun shone through a whole head and no beam was cut off by a wall. A window
+  there also does what `window_does` says, and `orbit build --nsight` makes shaders that a Mac takes.
 - **Mirrors without steps** - what a pane or a lake mirrors from outside of the picture ends softly and slantwise, and no longer as a stair of blocks. The panes of
   Bramblewick are a little bent, as old glass is.
 - **No dotted line where a lake meets a cliff** - foam thinner than a pixel is drawn as wide as one and as much fainter.
