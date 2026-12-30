@@ -11,8 +11,8 @@ split_program(ir) -> list of Part{name, ir}
 While a game is worked on, `split_loosely(ir)` gives parts where any function can be replaced, and
 `changed_part(ir)` makes of a few functions what is linked before them, so nothing else is made again.
 
-`orbit build`, `run` and `web` use it for a program of 3 MB or more, and keep the objects
-in `dist/rtcache/parts` for three days. `orbit package` does not: there clang sees the whole.
+`orbit build`, `run`, `web` and `package` use it for a program of 3 MB or more, and keep the objects
+in `dist/rtcache/parts` for three days.
 
 An empty 3D game on four cores: 115 s before, 42 s the first time, 17 s after a change in it.
 Ten thousand things that move take as long for each picture as before, 6 ms.
