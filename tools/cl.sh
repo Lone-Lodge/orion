@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# cl.sh - a pull request goes into `dev` as one commit, its CL, with these words:
+#
+#   !Update CL-494 Fix black menu while a game loads
+#
+#   - Menu is drawn before the world
+#
+#   #Build
+#
+# The title of the pull request is the first line, with the number or without. The points and the tags
+# stand first in its text, before any heading.
+#
+#   bash tools/cl.sh check "title" "text"   # is it written so, and is the version what its tag says?
+#   bash tools/cl.sh tags "text"            # its tags, one on each line
+#   bash tools/cl.sh message 494            # the words it would go in with
+#   bash tools/cl.sh merge 494              # in it goes, when GitHub's checks are green
+#   bash tools/cl.sh undo 494               # takes it back, in the files here
+#   bash tools/cl.sh version minor          # raises the version and closes the changelog's list
+set -u
+cd "$(dirname "$0")/.."
+REPO="${GITHUB_REPOSITORY:-Lone-Lodge/orion}"
+
+die() { echo "cl: $*" >&2; exit 1; }
+plain() { printf '%s\n' "$1" | sed -E 's/^(![A-Za-z]+) CL-[0-9]+ /\1 /'; }
+top() { printf '%s\n' "$1" | tr -d '\r' | sed '/^## /,$d'; }
+points() { top "$1" | grep -E '^- [^[]' || true; }
+tags() { top "$1" | grep -E '^#[A-Za-z][A-Za-z0-9]*( CL-[0-9]+)?( +#[A-Za-z][A-Za-z0-9]*( CL-[0-9]+)?)*[[:space:]]*$' | sed 's/ *#/\
+#/g' | sed 's/[[:space:]]*$//' | grep . || true; }
+version_in() { sed -n 's/^version = "\(.*\)"$/\1/p' | head -1; }
+
+# raised 0.1.0 minor -> 0.2.0
+raised() {
+    local major minor patch
+    IFS=. read -r major minor patch <<< "$1"
+    case "$2" in
+        major) echo "$((major + 1)).0.0" ;;
+        minor) echo "$major.$((minor + 1)).0" ;;
+        patch) echo "$major.$minor.$((patch + 1))" ;;
+        *) die "a version is raised by major, minor or patch" ;;
+    esac
+}
+
+check() {
+    local title said tag kind="" was now
+    title="$(plain "$1")"
+    printf '%s\n' "$title" | grep -qE '^!(Add|Update|Del) [^a-z ]' || die "the title begins with !Add, !Update or !Del, then a capital letter: $title"
+    [ "${#title}" -le 72 ] || die "the title is ${#title} characters, 72 is the most: $title"
+    case "$title" in *.) die "the title ends without a full stop: $title" ;; esac
+    said="$(tags "$2")"
+    while IFS= read -r tag; do
+        case "$tag" in
+            ""|"#Build"|"#Pages"|"#Docs"|"#Slow"|"#Perf"|"#Undo CL-"*) ;;
+            "#Undo") die "#Undo says what it takes back: #Undo CL-494" ;;
+            "#Major"|"#Minor"|"#Patch")
+                [ -z "$kind" ] || die "one of #Major, #Minor and #Patch, not two"
+                kind="$(printf '%s' "${tag#\#}" | tr 'MP' 'mp')" ;;
+            *) echo "$tag starts nothing: it is read as the name of a DLC" ;;
+        esac
+    done <<< "$said"
+    if was="$(git show "${BASE:-HEAD^1}:Orbit.toml" 2>/dev/null | version_in)" && [ -n "$was" ]; then
+        now="$(version_in < Orbit.toml)"
+        if [ -n "$kind" ]; then
+            [ "$now" = "$(raised "$was" "$kind")" ] || die "the version was $was and is $now: bash tools/cl.sh version $kind"
+            grep -qF "## [$now] - " CHANGELOG.md || die "the changelog has no list for $now: bash tools/cl.sh version $kind"
+        elif [ "$now" != "$was" ]; then
+            die "the version went from $was to $now without #Major, #Minor or #Patch"
+        fi
+    fi
+    echo "cl: ok"
+}
+
+asked() { gh api "repos/$REPO/pulls/$1" --jq "$2"; }
+
+message() {
+    local title text found
+    title="$(asked "$1" .title)" && text="$(asked "$1" '.body // ""')" || die "no pull request $1"
+    title="$(plain "$title")"
+    echo "${title%% *} CL-$1 ${title#* }"
+    found="$(points "$text")"; [ -z "$found" ] || printf '\n%s\n' "$found"
+    found="$(tags "$text")"; [ -z "$found" ] || printf '\n%s\n' "$(printf '%s\n' "$found" | tr '\n' ' ' | sed 's/ $//')"
+}
+
+merge() {
+    local words sha title text
+    title="$(asked "$1" .title)" && text="$(asked "$1" '.body // ""')" && sha="$(asked "$1" .head.sha)" || die "no pull request $1"
+    git fetch -q origin dev "$sha" || die "cannot fetch pull request $1"
+    # The version is read in what the pull request holds, and not in what lies here.
+    local room; room="$(mktemp -d)"
+    git worktree add -q --detach "$room/tree" "$sha" || die "cannot lay out $sha"
+    # A git that runs inside a hook or a rebase names its folder in GIT_DIR.
+    (cd "$room/tree" && unset GIT_DIR GIT_WORK_TREE && cp "$OLDPWD/tools/cl.sh" "$room/cl.sh" && mkdir -p tools && cp "$room/cl.sh" tools/cl.sh &&
+        BASE="$(git merge-base origin/dev "$sha")" bash tools/cl.sh check "$title" "$text")
+    local good=$?
+    git worktree remove --force "$room/tree"; rm -rf "$room"
+    [ $good = 0 ] || exit 1
+    words="$(message "$1")" || exit 1
+    gh api -X PUT "repos/$REPO/pulls/$1/merge" -f merge_method=squash -f sha="$sha" \
+        -f commit_title="$(printf '%s\n' "$words" | head -1)" -f commit_message="$(printf '%s\n' "$words" | tail -n +3)" --jq .message
+}
+
+undo() {
+    local commit
+    commit="$(git log --format='%H %s' origin/dev | grep -E "^[0-9a-f]+ ![A-Za-z]+ CL-$1 " | head -1 | cut -d' ' -f1)"
+    [ -n "$commit" ] || die "no CL-$1 in origin/dev"
+    git revert --no-commit "$commit" || die "what came after CL-$1 leans on it: mend the files that clash"
+    echo "CL-$1 is taken back in the files here. The pull request has the tag: #Undo CL-$1"
+}
+
+version() {
+    local was now
+    was="$(version_in < Orbit.toml)"
+    now="$(raised "$was" "${1:-}")" || exit 1
+    sed -i.old "s/^version = \"$was\"\$/version = \"$now\"/" Orbit.toml
+    sed -i.old "s/^## \[Unreleased\]\$/## [Unreleased]\\
+\\
+## [$now] - $(date +%Y-%m-%d)/" CHANGELOG.md
+    rm -f Orbit.toml.old CHANGELOG.md.old
+    echo "$was -> $now"
+}
+
+case "${1:-}" in
+    check) check "${2:-}" "${3:-}" ;;
+    tags) tags "${2:-}" ;;
+    message|merge|undo) printf '%s\n' "${2:-}" | grep -qE '^[0-9]+$' || die "$1 takes a number"; "$1" "$2" ;;
+    version) version "${2:-}" ;;
+    *) sed -n '2,19p' "$0"; exit 1 ;;
+esac

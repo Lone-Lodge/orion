@@ -1,7 +1,7 @@
-<!-- Target `dev`, not `main`. Keep this short. A sentence of what is now true beats a paragraph of what
-     you did. The subject line of the merge commit will be that sentence. -->
+<!-- Target `dev`, not `main`. The title: !Add, !Update or !Del, then what changes.
+     First a few short points, then tags if any, such as #Build. CONTRIBUTING.md has the form. -->
 
-## What is now true
+-
 
 ## What proves it
 
