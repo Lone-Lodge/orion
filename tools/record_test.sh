@@ -57,7 +57,7 @@ define main() -> number:
         log_turn()
     abs(sum % 2)
 OR
-sed 's/DRAWN/1000000/; s/HARD/200000000/' "$work/hitch.or" > "$work/game.or"
+sed 's/DRAWN/1000000/; s/HARD/1000000000/' "$work/hitch.or" > "$work/game.or"
 (cd "$work" && ../../dist/orbit.exe run --record game.or > hitch.txt 2>&1) || true
 says '^pictures, ms: half within .* 99 of 100 .* longest ' hitch.txt
 says ' ms  picture [0-9]*41, at |picture [0-9]*91, at ' hitch.txt
