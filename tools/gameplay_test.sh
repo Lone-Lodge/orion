@@ -12,6 +12,8 @@ line=$(wc -l < "$work/wrong/wolf.rules" | tr -d ' ')
 # What earlier builds have made is kept for three days, also when several are built at once (it was once four minutes).
 parts="$ROOT/dist/rtcache/parts"; mkdir -p "$parts"
 touch -t "$(date +%Y%m%d)0000" "$parts/of_today.o"; touch -t 202001010000 "$parts/of_long_ago.o"
+# Only a program that was not built before clears away what is old.
+printf '\ndefine test_a_new_program(): require length("%s") > 0\n' "$$ $(date)" >> "$work/blow/blow.or"
 tried() { (cd "$work/$1" && "$ROOT/dist/orbit.exe" test "$2.or" > "$work/$1.txt" 2>&1; echo $? > "$work/$1.code"); }
 tried errand errand & tried blow blow & tried plane plane & tried wrong plane & wait
 fail=0
