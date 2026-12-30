@@ -671,6 +671,8 @@ i64 gpu_coming(i64 id) { (void)id; return 0; }
 i64 gpu_rehearse(i64 on) { (void)on; return 0; }
 static int is_let_be;
 /* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
+/* No windows beside the first are opened here yet. */
+i64 gpu_show_beside(i64 which, i64 picture) { (void)which, (void)picture; return 0; }
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     @autoreleasepool {
