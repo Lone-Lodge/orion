@@ -141,6 +141,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
   second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
+- **Waves on the shore, and water from below** - the lakes and seas of `vista` wash up on the beach and draw back, with foam, and leave the sand dark and shiny. Against rocks, cliffs and piers they rise, sink and foam. With the
+  eye under the surface there is water all round, light that plays on the bottom, and the sky in a window overhead. `wash_at` in `sea` tells a program the same, and in Bramblewick the waves take the footprints in the sand.
+  In deep water the button one crouches with dives (`adventure`).
 - **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
   reaches the first time it is needed, once for all projects, and takes no package but the one that belongs to that Orion.
   `tools/orb_packages.sh` makes the packages. None are published yet, and the installer needs them to be: it holds the outlines and not the orbs.

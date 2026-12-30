@@ -38,7 +38,9 @@ draw_scene(edit render, view, land + things + [grass, sky] + draw_sea(edit sheet
 | how it is somewhere | `sea_at` `sea_high` `is_under` |
 | what floats | `float_all` `floated` `drive` |
 | draw it | `new_sea_view` `draw_sea` `wake_of` |
-| for shaders | `rolled_over` `painted_water` |
+| the edge of a beach | `wash_at`: how high the water stands there now, what still shines and how white it is |
+| for shaders | `rolled_over` `painted_water` `from_below` `foam_seen` `threads` |
+| under any water | `new_veil` `veiled_by` |
 
 On an island to dive and sail round, the sea is one of 54 drawings in a
 picture, and 0.3 ms of the program's 1.7 (one core in the cloud, WebAssembly).
