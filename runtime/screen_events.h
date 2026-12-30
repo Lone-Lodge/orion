@@ -248,6 +248,7 @@ static int rests;                        /* 0 at full pace, 1 slower than it cou
 i64 wnd_most(double a_second) { most_turns = a_second; return 0; }
 i64 wnd_ease(double a_second) { eased_turns = a_second; return 0; }
 i64 wnd_rests(void) { return rests; }
+i64 wnd_screen_turns(void) { return (i64)(wnd_hertz() + 0.5); }
 
 static double pace_ms(void) {
 #ifdef _WIN32
