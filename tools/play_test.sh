@@ -18,13 +18,13 @@ command -v node > /dev/null || { echo "  SKIP no node here"; exit 0; }
 command -v wasm-ld > /dev/null || { echo "  SKIP no wasm-ld here"; exit 0; }
 work="$ROOT/dist/.play_test"
 export ROOT work SEED="${SEED:-1}" PICTURES="${PICTURES:-3000}"
-names="${*:-bramblewick showcase greenhouse ten_coins lyktorna}"
+names="${*:-bramblewick showcase greenhouse ten_coins lyktorna errand}"
 rm -rf "$work"; mkdir -p "$work"
 
 # What is handed to others is played on a telephone, and what one works in, with the editor in it, on a computer. That one
 # keeps the last minutes of the game to go back to, so what it takes when it is left alone says nothing.
 build() {
-    local from="$(ls -d "tests/speed/$1" "games/$1" "examples/$1" 2>/dev/null | head -1)"
+    local from="$(ls -d "tests/speed/$1" "tests/gameplay/$1" "games/$1" "examples/$1" 2>/dev/null | head -1)"
     [ "$1" != lyktorna ] || from=examples/first
     [ "$1" != brittle ] || from="$work/brittle"
     mkdir -p "$work/$2" && cp -R "$from" "$work/$2/$1"

@@ -5,6 +5,34 @@ shock that jumps between those who are wet, a barrel that goes off, a troll that
 All of it is rules in a text, that a person or an AI puts together, and none of it is code.
 On top of [`world`](../world) and [`config`](../config).
 
+## In a game of components
+
+`use ability`, and what has `states` in the scene is one that the rules are about. The rules are the `.rules` files beside the program, all of
+them together. Under `orbit run` a file that is saved holds in the running game at once, with everybody's numbers and states kept; what is wrong is
+logged with its file and line, and the rules before it hold.
+
+```
+thing wolf:
+    states = ["beast"]
+    team = 2
+```
+
+```orion
+system bites(it: Pressed, _player, me, edit world) when it.action is "bite": send(edit world, Cast{to: me, ability: "bite"})
+system health_seen(_player, me, rules: Rules) -> list of Part: [pinned(ui.Edge.bottom_left, bar(share(rules, me, "health"), "Health"))]
+system cries(it: Happened, at, edit world): if it.sort is altered and it.what is "health" and it.amount < 0: send(edit world, Hurt{at})
+```
+
+| | |
+|---|---|
+| in the scene | `states` (`[]` for one that has only the numbers), `team` |
+| send | `Cast{to, ability, aim}` `Alter{to, number, by, from}` `Give{to, state, from}` `Take{to, mark}` `BreakOff{to}` |
+| hear | `Happened{to, by, sort, what, amount, at, way, serial}`, all that the rules did, and `Refused{to, ability, why}` |
+| ask | `amount(rules, me, "speed")` `share(rules, me, "health")` `is_state(rules, me, "wet")`, with `rules: Rules` among the parameters |
+
+`do = [destroy]` takes away the thing, `spawn("coin")` puts the thing `coin` of the scene where it was, and `note("wolf slain", 1)` is a fact that quests
+and talks go by. What flies looks like the thing that `look` names.
+
 ## Try it without a window
 
 Save this as `check.or` and run `orbit run check.or`.
