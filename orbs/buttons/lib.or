@@ -7,6 +7,7 @@
 #
 # What each sounds like is said in buttons.tune, a text that a game may change with `button_sounds`.
 
+use aside (Job, aside, is_done, wait_for)
 use sound
 use tune
 use ui (hear_in_ui, heard_in_ui, read_aloud, read_in_ui)
@@ -44,14 +45,36 @@ public define hear_buttons(edit s: Speakers, seconds: f32):
             now.wait = least_apart
     slot_set("buttons:sounds", now)
 
-# With `on`, a voice of our own reads what one comes to in a menu and how it stands, in Swedish or English. The next thing cuts the last one short.
-# no example: needs speakers - proven by test_what_is_done_is_heard
-public define read_menus(edit s: Speakers, on: truth):
+# What is to be read, and the take that another core makes of it: a long line takes longer than a picture may.
+type ToRead: words: text, english: truth
+type Reading: job: list of Job<Recording>, next: list of ToRead
+
+define read_by_us(r: ToRead) -> Recording: spoken(r.words, a_talker(), r.english).take
+
+# With `on`, a voice of our own reads what one comes to in a menu and how it stands, as Swedish or, with `english`, as English.
+# The next thing cuts the last one short. The voice is made aside, so it comes a picture or some later and the game never waits.
+# no example: needs speakers - proven by test_a_menu_is_read
+public define read_menus(edit s: Speakers, on: truth, english: truth = false):
     read_aloud(on)
-    said = read_in_ui()
-    if not on or length(said) is 0: return
-    hush(edit s, slot_get_number("buttons:reads"), 0.03)
-    slot_set("buttons:reads", play(edit s, recorded(spoken(join(said, ". "), a_talker()).take), 1, "voice"))
+    read_on(edit s, read_in_ui(), on, english)
+
+define read_on(edit s: Speakers, said: list of text, on: truth, english: truth):
+    if not on and not slot_has("buttons:reading"): return
+    none_begun: list of Job<Recording> = []
+    edit now: Reading = slot_get("buttons:reading", Reading{job: none_begun, next: []})
+    if not on: now.next = []
+    else if length(said) > 0:
+        hush(edit s, slot_get_number("buttons:reads"), 0.03)
+        now.next = [ToRead{words: join(said, ". "), english: english}]
+    # One at a time: what was begun is always taken, and is only heard if nothing newer has come.
+    if length(now.job) > 0 and is_done(now.job[0]):
+        take = wait_for(now.job[0])
+        now.job = []
+        if on and length(now.next) is 0: slot_set("buttons:reads", play(edit s, recorded(take), 1, "voice"))
+    if length(now.job) is 0 and length(now.next) > 0:
+        now.job = [aside(read_by_us, now.next[0])]
+        now.next = []
+    slot_set("buttons:reading", now)
 
 # ----- Tests (`orbit test` runs these) -----
 
@@ -69,3 +92,20 @@ define test_what_is_done_is_heard():
     hear_buttons(edit ears, 1)
     require any(heard(edit ears, 2000), (x): abs(x) > 0.01)
     require heard_in_ui() is []
+
+define test_a_menu_is_read():
+    edit ears = new_speakers()
+    read_on(edit ears, ["Sound", "on"], true, true)
+    # What comes before the first is made is the one that is heard.
+    read_on(edit ears, ["Quit"], true, true)
+    edit came = false
+    loop _i in 0 until 20000:
+        read_on(edit ears, [], true, true)
+        if any(heard(edit ears, 500), (x): abs(x) > 0.01):
+            came = true
+            break
+    require came
+    kept: Reading = slot_get("buttons:reading")
+    require length(kept.job) + length(kept.next) is 0
+    # And English is not read as Swedish.
+    require read_by_us(ToRead{words: "Sound", english: true}) is not read_by_us(ToRead{words: "Sound", english: false})
