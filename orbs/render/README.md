@@ -97,7 +97,7 @@ define main():
   the orb [`detail`](../detail/README.md) cuts it in pieces that get coarser step by step, and
   of each copy the card draws the pieces that are fine enough where it stands: a hundred
   million triangles can be in the world. `render.fault` is how many pixels a piece may be
-  from where it should be, 0.6 to begin with. A look of your own is made with
+  from where it should be, 1 to begin with. A look of your own is made with
   `own_look(f, cut: true)`.
 - **`only_shadow(copies)`** throws the shadow of something that is not drawn itself, as for glass.
 - **`seen_bent(copies)`** is for things whose look draws them nearer with `bent_away`, since they are seen from

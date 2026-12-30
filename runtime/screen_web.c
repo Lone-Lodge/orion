@@ -115,6 +115,7 @@ i64 wnd_fill(i64 on) { page_window_fill(on != 0); return 0; }
 i64 wnd_most(double a_second) { page_window_most(a_second); return 0; }
 i64 wnd_ease(double a_second) { page_window_ease(a_second); return 0; }
 i64 wnd_rests(void) { return page_window_rests(); }
+i64 wnd_screen_turns(void) { return 0; }
 /* The browser has the frame. */
 i64 wnd_own_top(i64 high) { (void)high; return 0; }
 i64 wnd_top_button(i64 x, i64 y, i64 wide, i64 high, i64 maximises) { (void)x, (void)y, (void)wide, (void)high, (void)maximises; return 0; }
