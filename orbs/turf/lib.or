@@ -4,6 +4,7 @@
 #   Sod  Turf  turf  blades_in          what a game does
 #   regrown                             when the ground or the grass is another in some place
 #   regrow  regrow_on  is_regrown       the same made on another core, while a hand pulls
+#   grass_follows                       goes along with who walks, in a land without an end
 #   growing                             draws it
 #   stand_blade  paint_blade            for a look of your own
 #
@@ -31,12 +32,13 @@ public type Turf: sods: Given, patches: list of Copy, which: list of i32, free: 
 
 # Between which places the ground is another, and what another core works out of it: it was told of `room`.
 type SodRoom: low: Vec3, top: Vec3
-type SodsSent: room: SodRoom, job: Job<list of Sod>
+type SodsSent: room: SodRoom, from: Vec2, job: Job<list of Sod>
 
 # What the card has to know of all of it. `blades` is how many each patch has in this list,
+# `from` the first sod there is in each row and column, for grass that goes along with somebody,
 # `full` how far away they all stand `far` where the last are gone, and
 # `wind` how much it bends, 1 for a summer day.
-public type Bed: low: Vec2, step: f32, across: f32, down: f32, blades: f32, full: f32, far: f32, wind: f32
+public type Bed: low: Vec2, step: f32, across: f32, down: f32, blades: f32, full: f32, far: f32, wind: f32, from: Vec2
 
 # A patch is so many metres wide, with room for so many blades.
 patch = 4
@@ -54,7 +56,7 @@ public define turf(sods: list of Sod, across: number, step: f32, low: Vec2) -> T
     edit which: list of i32 = loop _i in 0 until wide * squares_in(down, step): collect -1 as i32
     loop i, p in patches: which[square_at(p.at.x - low.x) + square_at(p.at.z - low.y) * wide] = i as i32
     nothing = keep_data(packed_corners([Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)}]))
-    bed = Bed{low: low, step: step, across: across, down: down, blades: most_blades, full: 3.4, far: 300, wind: 1}
+    bed = Bed{low: low, step: step, across: across, down: down, blades: most_blades, full: 3.4, far: 300, wind: 1, from: vec2(0, 0)}
     # The card asks for nothing of the model but how many corners it has.
     Turf{sods: keep_data(sods), patches: patches, which: which, free: [], wide: wide, lists: [], eye: vec3(0, 0, 0), full: 0, until: 0,
         model: Model{corners: nothing, faces: keep_data([Face{a: 0, b: 0, c: 0}]), count: 3, reach: 1, cut: none}, look: own_form(shader_of(stand_blade), shader_of(paint_blade), clear: true), bed: bed, due: [], sent: none, alone: untrodden()}
@@ -87,14 +89,16 @@ type SodNet: first: number, begins: number, more: number, rows: number, a: numbe
 define net_in(t: Turf, room: SodRoom) -> maybe SodNet:
     bed = t.bed
     # Every blade between two sods leans on both, so one more on each side is another.
-    a = max(square_at(room.low.x - bed.low.x - bed.step), 0)
-    b = min(square_at(room.top.x - bed.low.x + bed.step), t.wide - 1)
-    c = max(square_at(room.low.z - bed.low.y - bed.step), 0)
-    d = min(square_at(room.top.z - bed.low.y + bed.step), length(t.which) // t.wide - 1)
+    left = first_square(bed.from.x, bed.step)
+    back = first_square(bed.from.y, bed.step)
+    a = max(square_at(room.low.x - bed.low.x - bed.step), left)
+    b = min(square_at(room.top.x - bed.low.x + bed.step), left + t.wide - 1)
+    c = max(square_at(room.low.z - bed.low.y - bed.step), back)
+    d = min(square_at(room.top.z - bed.low.y + bed.step), back + length(t.which) // t.wide - 1)
     if a > b or c > d: return none
     first = first_sod(a, bed.step)
     begins = first_sod(c, bed.step)
-    some(SodNet{first: first, begins: begins, more: last_sod(b, bed.step, to_whole(bed.across)) - first + 1, rows: last_sod(d, bed.step, to_whole(bed.down)) - begins + 1, a: a, b: b, c: c, d: d, step: bed.step, low: bed.low})
+    some(SodNet{first: first, begins: begins, more: last_sod(b, bed.step, to_whole(bed.from.x + bed.across)) - first + 1, rows: last_sod(d, bed.step, to_whole(bed.from.y + bed.down)) - begins + 1, a: a, b: b, c: c, d: d, step: bed.step, low: bed.low})
 
 define place_in(net: SodNet, n: number) -> Vec3:
     vec3(net.low.x + (net.first + n % net.more) * net.step, 0, net.low.y + (net.begins + n // net.more) * net.step)
@@ -102,26 +106,87 @@ define place_in(net: SodNet, n: number) -> Vec3:
 define lay(edit t: Turf, net: SodNet, sods: list of Sod):
     across = to_whole(t.bed.across)
     down = to_whole(t.bed.down)
-    loop j in 0 until net.rows: write_data(t.sods, (net.begins + j) * across + net.first, part(sods, j * net.more, (j + 1) * net.more))
+    # A row goes round from its end to its beginning.
+    first = round_in(net.first, across)
+    fits = min(net.more, across - first)
+    loop j in 0 until net.rows:
+        row = round_in(net.begins + j, down) * across
+        write_data(t.sods, row + first, part(sods, j * net.more, j * net.more + fits))
+        if fits < net.more: write_data(t.sods, row, part(sods, j * net.more + fits, (j + 1) * net.more))
     edit is_other = false
     loop k in net.c to net.d:
         loop i in net.a to net.b:
-            n: number = t.which[k * t.wide + i]
-            choose patch_of(sods, net.more, net.first, net.begins, i, k, across, down, net.step, net.low):
+            place = place_of(t, i, k)
+            n: number = t.which[place]
+            choose patch_of(sods, net.more, net.first, net.begins, i, k, net.first + net.more, net.begins + net.rows, net.step, net.low):
                 some(p) then:
                     if n < 0:
-                        t.which[k * t.wide + i] = new_place(edit t, p) as i32
+                        t.which[place] = new_place(edit t, p) as i32
                         is_other = true
                     else if t.patches[n] is not p:
                         t.patches[n] = p
                         is_other = true
                 none then:
                     if n >= 0:
-                        t.which[k * t.wide + i] = -1 as i32
+                        t.which[place] = -1 as i32
                         t.free = append(t.free, n)
                         is_other = true
     # The next picture sorts them out anew.
     if is_other: t.full = 0
+
+# Where square `i` of row `k` has its place in `which`: each row begins again when it is full, so nothing is moved when the grass goes along.
+define place_of(t: Turf, i: number, k: number) -> number: round_in(k, length(t.which) // t.wide) * t.wide + round_in(i, t.wide)
+
+define round_in(n: number, many: number) -> number: n - n // many * many
+
+define first_square(from: f32, step: f32) -> number: square_at(from * step + 0.5)
+
+# --- Grass that goes along ---
+
+# The grass goes along with `at`, for a land without an end: it is moved when `at` is more than `slack` metres from its middle,
+# and what is new is made by `regrow_on`, which has to be called in each picture. Answers whether it moved.
+# no example: needs a graphics card - proven by test_grass_goes_along
+public define grass_follows(edit t: Turf, at: Vec3, slack: f32 = 24) -> truth:
+    bed = t.bed
+    long = length(t.which) // t.wide
+    require (bed.across - 1) * bed.step is t.wide * patch and (bed.down - 1) * bed.step is long * patch
+    i = moved_first(first_square(bed.from.x, bed.step), t.wide, at.x - bed.low.x, slack)
+    k = moved_first(first_square(bed.from.y, bed.step), long, at.z - bed.low.y, slack)
+    from = vec2(i * patch / bed.step, k * patch / bed.step)
+    if from is bed.from: return false
+    old = vec2(first_square(bed.from.x, bed.step), first_square(bed.from.y, bed.step))
+    # What is no longer within gives its place to what is new.
+    loop z in 0 until long:
+        loop x in 0 until t.wide:
+            if x + old.x < i or x + old.x >= i + t.wide or z + old.y < k or z + old.y >= k + long:
+                place = place_of(t, to_whole(old.x) + x, to_whole(old.y) + z)
+                n: number = t.which[place]
+                if n >= 0:
+                    t.which[place] = -1 as i32
+                    t.free = append(t.free, n)
+    t.bed.from = from
+    t.full = 0
+    loop r in new_rooms(old, vec2(i, k), t.wide, long, bed.low): t.due = append(t.due, r)
+    true
+
+# The first of `many` squares, when `at` metres from the beginning is to be no more than `slack` from their middle.
+define moved_first(first: number, many: number, at: f32, slack: f32) -> number:
+    off = at / patch - (first + many / 2)
+    if abs(off) * patch <= slack then first else first + to_whole(round(off))
+
+# What is within the squares from `now` and was not within those from `old`: whole columns, and then rows of what is left.
+define new_rooms(old: Vec2, now: Vec2, wide: number, long: number, low: Vec2) -> list of SodRoom:
+    # A little within, for a room is given one sod more on each side.
+    room = (a: f32, b: f32, c: f32, d: f32) -> SodRoom: SodRoom{low: vec3(low.x + a * patch + 1.9, 0, low.y + c * patch + 1.9), top: vec3(low.x + b * patch - 1.9, 0, low.y + d * patch - 1.9)}
+    if abs(now.x - old.x) >= wide or abs(now.y - old.y) >= long: return [room(now.x, now.x + wide, now.y, now.y + long)]
+    edit out: list of SodRoom = []
+    if now.x > old.x: out = append(out, room(old.x + wide, now.x + wide, now.y, now.y + long))
+    if now.x < old.x: out = append(out, room(now.x, old.x, now.y, now.y + long))
+    a = max(old.x, now.x)
+    b = min(old.x, now.x) + wide
+    if now.y > old.y: out = append(out, room(a, b, old.y + long, now.y + long))
+    if now.y < old.y: out = append(out, room(a, b, now.y, old.y))
+    out
 
 # --- While a hand pulls ---
 
@@ -139,9 +204,12 @@ public define regrow_on given needed (edit t: Turf, given: needed, grows: functi
             choose brought(s.job):
                 some(sods) then:
                     t.sent = none
-                    choose net_in(t, s.room):
-                        some(net) then lay(edit t, net, sods)
-                        none then _ = 0
+                    # Has the grass gone on meanwhile, it is asked about again.
+                    if s.from is not t.bed.from: t.due = [s.room] + t.due
+                    else:
+                        choose net_in(t, s.room):
+                            some(net) then lay(edit t, net, sods)
+                            none then _ = 0
                 none then return
         none then _ = 0
     # With nobody else to do it there is only time for a little in each picture.
@@ -152,7 +220,7 @@ public define regrow_on given needed (edit t: Turf, given: needed, grows: functi
         t.due = rest + part(t.due, 1, length(t.due))
         choose net_in(t, room):
             some(net) then:
-                t.sent = some(SodsSent{room: room, job: aside((n: SodNet) -> list of Sod: (loop i in 0 until n.more * n.rows: collect grows(given, place_in(n, i))), net)})
+                t.sent = some(SodsSent{room: room, from: t.bed.from, job: aside((n: SodNet) -> list of Sod: (loop i in 0 until n.more * n.rows: collect grows(given, place_in(n, i))), net)})
                 return
             none then _ = 0
 
@@ -247,13 +315,15 @@ sorts_after = 4
 # Those of the patches that lie between so many metres from the eye, and some more on both sides.
 define patches_round(t: Turf, eye: Vec3, from: f32, until: f32) -> list of Copy:
     long = length(t.which) // t.wide
+    left = first_square(t.bed.from.x, t.bed.step)
+    back = first_square(t.bed.from.y, t.bed.step)
     x = eye.x - t.bed.low.x
     z = eye.z - t.bed.low.y
     out = until + sorts_after
     edit found: list of Copy = []
-    loop j in max(square_at(z - out), 0) until min(square_at(z + out) + 1, long):
-        loop i in max(square_at(x - out), 0) until min(square_at(x + out) + 1, t.wide):
-            n: number = t.which[j * t.wide + i]
+    loop j in max(square_at(z - out), back) until min(square_at(z + out) + 1, back + long):
+        loop i in max(square_at(x - out), left) until min(square_at(x + out) + 1, left + t.wide):
+            n: number = t.which[place_of(t, i, j)]
             if n >= 0:
                 away = distance(t.patches[n].at, eye)
                 if away < out and away >= from - sorts_after: found = append(found, t.patches[n])
@@ -293,14 +363,20 @@ public define growing_as(edit t: Turf, own: Look, eye: Vec3, much: f32 = 1, far:
 define part_of(x: f32) -> f32: x - floor(x)
 
 define sod_at(sods: list of Sod, bed: Bed, x: f32, z: f32) -> Sod:
-    a = clamp((x - bed.low.x) / bed.step, 0, bed.across - 1.001)
-    b = clamp((z - bed.low.y) / bed.step, 0, bed.down - 1.001)
-    n = to_whole(floor(b)) * to_whole(bed.across) + to_whole(floor(a))
+    a = clamp((x - bed.low.x) / bed.step - bed.from.x, 0, bed.across - 1.001)
+    b = clamp((z - bed.low.y) / bed.step - bed.from.y, 0, bed.down - 1.001)
+    i = on_round(floor(a) + bed.from.x, bed.across)
+    j = on_round(floor(b) + bed.from.y, bed.down)
+    row = to_whole(j) * to_whole(bed.across)
+    next_row = to_whole(on_round(j + 1, bed.down)) * to_whole(bed.across)
+    beside = to_whole(on_round(i + 1, bed.across))
     u = part_of(a)
     v = part_of(b)
-    p = between_sods(sods[n], sods[n + 1], u)
-    q = between_sods(sods[n + to_whole(bed.across)], sods[n + to_whole(bed.across) + 1], u)
+    p = between_sods(sods[row + to_whole(i)], sods[row + beside], u)
+    q = between_sods(sods[next_row + to_whole(i)], sods[next_row + beside], u)
     between_sods(p, q, v)
+
+define on_round(n: f32, many: f32) -> f32: n - floor(n / many) * many
 
 define between_sods(a: Sod, b: Sod, t: f32) -> Sod:
     Sod{ground: a.ground + (b.ground - a.ground) * t, high: a.high + (b.high - a.high) * t, paint: add(scale(a.paint, 1 - t), scale(b.paint, t))}
@@ -432,7 +508,7 @@ define test_only_where_grass_grows_is_there_a_patch():
     require one_of.at.x is -6 and one_of.at.z is 12
     # All corners of it are inside, with the ends of the blades.
     require one_of.size.x >= distance(one_of.at, vec3(-4, 5.4, 14)) and one_of.size.x >= distance(one_of.at, vec3(-8, 3, 10))
-    bed = Bed{low: vec2(-8, 10), step: 1, across: 17, down: 9, blades: 0, full: 0, far: 0, wind: 0}
+    bed = Bed{low: vec2(-8, 10), step: 1, across: 17, down: 9, blades: 0, full: 0, far: 0, wind: 0, from: vec2(0, 0)}
     require abs(sod_at(sods, bed, -5.5, 13.25).ground - 4.25) < 0.001
 
 define test_a_hand_that_pulls_makes_one_room():
@@ -455,3 +531,25 @@ define test_a_large_room_is_taken_a_part_at_a_time():
         rooms = rest
         count += 1
     require ends is 60 and count > 3
+
+define test_a_sod_is_found_where_the_grass_has_gone():
+    # Eight metres on, each sod lies where the one it took the place of lay.
+    lies = (x: number, z: number) -> Sod: Sod{ground: x * 100 + z, high: 1, paint: vec3(0, 0, 0)}
+    sods = loop n in 0 until 17 * 13: collect lies(8 + round_in(n % 17 - 8, 17), 0 - 4 + round_in(n // 17 + 4, 13))
+    bed = Bed{low: vec2(-8, 10), step: 1, across: 17, down: 13, blades: 0, full: 0, far: 0, wind: 0, from: vec2(8, -4)}
+    loop at in [vec2(8, -4), vec2(16, 2), vec2(17, 0), vec2(23, 7), vec2(12, -1)]:
+        require abs(sod_at(sods, bed, at.x - 8 + 0.25, at.y + 10 + 0.5).ground - (at.x * 100 + 25 + at.y + 0.5)) < 0.01
+
+define test_grass_goes_along():
+    # It rests while one goes about in the middle, and then follows by whole squares.
+    require moved_first(0, 60, 120 + 20, 24) is 0 and moved_first(0, 60, 120 + 30, 24) is 8 and moved_first(8, 60, 120, 24) is 0
+    # What is new is asked about once, and nothing else is.
+    loop now in [vec2(3, 0), vec2(-2, 5), vec2(4, -3), vec2(100, 0)]:
+        rooms = new_rooms(vec2(0, 0), now, 12, 10, vec2(-7, 3))
+        loop k in 0 until 10:
+            loop i in 0 until 12:
+                x = (now.x + i) * patch + 2 - 7
+                z = (now.y + k) * patch + 2 + 3
+                asked = length(keep(rooms, (r: SodRoom) -> truth: r.low.x <= x and x <= r.top.x and r.low.z <= z and z <= r.top.z))
+                was = now.x + i >= 0 and now.x + i < 12 and now.y + k >= 0 and now.y + k < 10
+                require asked is (if was then 0 else 1)

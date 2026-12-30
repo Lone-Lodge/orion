@@ -26,6 +26,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The next start after a change is at once too** - `orbit run` begins with the last version that ran, and when only a scene or a `.ui` was changed with the one before, while the
   new one is built: 0.1 s, before 20 to 28 s for the 3D template.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
+  The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
+- **Cost says whether the game holds 60 and 120** - and what the card does is told in groups with a sum, as Light and Shadows, that open to show each shader.
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
@@ -74,6 +77,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `[a, b] = split(..)` and `if some(x) = ..` are answered with how it is written.
 - A whole game compiles in about seven eighths of the time (Vårdeld 27.8 s, now 23.8): the search for the numbers with fractions goes one round less over every function.
 - `if let some(x) = word then length(x) else 0` gives a value. A pair with a fraction comes out of a `maybe (text, number)`.
+- One new line in a game no longer compiles the whole engine again: what the compiler makes by itself is named by where it stands and not in turn, so the finished parts of `ui`, `editor` and the rest are used as they are. Vårdeld: 34 s, was 61.
+- A function written for several types is kept once where the copies are the same instructions: a large game is a tenth to a fourth less program.
+- `f(x, y: k)` finds `k` also in `loop parallel` and in a function written on the spot.
+- `define main(words: list of text)` is given the words the program was started with. It built and crashed.
 - `find_where(users, (u): u.id is 3) or error("no such user")` makes a `result` of a `maybe`.
 - `?` where the function cannot answer with the failure is an error; it gave a random number, or a crash. In a function with `edit` it hands
   on the error of a `result` of another type.
@@ -204,7 +211,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
   second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
-- **Waves on the shore, and water from below** - the lakes and seas of `vista` wash up on the beach and draw back, with foam, and leave the sand dark and shiny. Against rocks, cliffs and piers they rise, sink and foam. With the
+- **Waves on the shore, and water from below** - the lakes and seas of `vista` roll in towards the beach, rise, break, wash up and draw back, with foam that thins out, and leave the sand dark and shiny. Against rocks, cliffs and piers they rise, sink and foam. With the
   eye under the surface there is water all round, light that plays on the bottom, and the sky in a window overhead. `wash_at` in `sea` tells a program the same, and in Bramblewick the waves take the footprints in the sand.
   In deep water the button one crouches with dives (`adventure`).
 - **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
@@ -220,6 +227,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Nothing new holds up a game that goes on** - from its 30th picture a page waits for no shader: what is made ahead, or handed over by another
   core, is made beside the pictures, and smoke and fire (`vfx`) begin when the card has made what they work with. Showcase stood still 20
   times on the way through its rooms, before physics, effects and figures.
+- **A walk begins without a stop** - `walk_ahead` in `adventure` makes the body and the moves of who walks on another core, and `thuds_ahead` in `thuds`
+  the sounds of the steps. In Bramblewick P held up a picture for 480 ms and the first step on foot one for 45, counted in the cloud. A footprint copies the rows it
+  presses and no longer the whole net of 8 MB.
+- **What has no moss is not searched for it** - `by_cells`, `marks_come` and `marked_side` in `render` make two lists of what stands still, and the one that nothing
+  of `Render.marks` lies on is drawn with a shader that does not look for any. 48,000 of the 57,000 stones of the castle in Bramblewick are in it.
+- **The ground asks the card for less** - `country_skin` in `vista` looks its noise up (`slanted_in`, `hills_in` and `close_grain_in` in `render`) and lays one size of it on before it
+  asks for the next. Counted for an RTX 3050 the card has room for 28 groups of pixels at once and not 20 by day, and for 24 and not 16 with lamps. A look of your own
+  gives it `grains: Layers`.
 - **A course among old arches** - `orbit new x 2d` begins with a course of light stone and moss, the Orion figure, stars to take and a ring to reach.
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
@@ -1293,6 +1308,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Skin, mist and beams of light on a Mac** - how deep a shadow lies was read a metre wrong there, so the sun shone through a whole head and no beam was cut off by a wall. A window
   there also does what `window_does` says, and `orbit build --nsight` makes shaders that a Mac takes.
 - **Programs link on a Mac, and for Android, again**: what notes who takes memory is not there, and was called all the same.
+- **The first menu moves on while a program makes its shaders** - natively as in a page: the first pictures are gone through without drawing, all their shaders
+  are asked for at once and made side by side, and the menu is drawn meanwhile. Before, the program stood still for one shader at a time the first time it was started.
 - **What has been built is kept for three days**, as was meant: on Linux and Mac it was thrown away after four minutes, so a small change took as long as a new
   program, and two that were built at once could take a part from each other.
 - **`use character` without `use adventure` builds**: a game with a plain `use physics` made the features beside it forget which `box` they had asked for by name.

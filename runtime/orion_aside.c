@@ -761,6 +761,20 @@ long long aside_finish(long long number) {
     return at;
 }
 
+/* The same as `aside_take`, and the answer is there to be taken all the same. */
+long long aside_look(long long number) {
+    long long at = job_at(number);
+#if !defined(__wasm__)
+    lock_take(&aside_lock);
+#endif
+    letter answer = jobs[at].answer;
+#if !defined(__wasm__)
+    lock_give(&aside_lock);
+#endif
+    job_take(&answer);
+    return at;
+}
+
 /* Puts the answer of a job that is done in the slot. */
 long long aside_take(long long number) {
     long long at = job_at(number);
