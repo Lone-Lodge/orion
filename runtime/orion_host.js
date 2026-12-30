@@ -296,6 +296,8 @@ function orionGiven() {
 // compiled; without it, or where there are no workers, the program does the work itself.
 function orionAside(host) {
   const helpers = [];
+  // The one that remembers: it does all that is asked of it, and is never sent away.
+  let own = null;
   let source = null, most = Math.min(Math.max((globalThis.navigator?.hardwareConcurrency || 2) - 1, 1), 3);
   // The program does what a helper did not manage, and says what is wrong if it is the work.
   const lose = (helper) => {
@@ -316,7 +318,7 @@ function orionAside(host) {
       helper.worker.postMessage({ sheet: number, words, length, shape }, [words]);
     }
   };
-  const open = () => {
+  const open = (stays) => {
     source ??= URL.createObjectURL(new Blob([
       [OrionExit, realText, textReal, deepest, orionSpeakers, orionOutside, orionSaves, orionGiven, orionAside, orionBeside, orionHost, orionHelper].map(String).join('\n'), '\norionHelper();',
     ], { type: 'text/javascript' }));
@@ -333,6 +335,7 @@ function orionAside(host) {
       new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
       if (host.exports.aside_came(at, turn, place, words.byteLength / 8)) for (const [number, crate] of crates) host.crates.set(number, new Uint8Array(crate));
       // Its memory never becomes smaller, so one that has had nothing to do for a while makes room for another.
+      if (stays) return;
       clearTimeout(helper.rests);
       helper.rests = setTimeout(() => {
         if (helper.jobs.length) return;
@@ -341,16 +344,16 @@ function orionAside(host) {
       }, 20000);
     };
     helper.worker.postMessage({ module: host.module, home: host.beside.home });
-    helpers.push(helper);
+    if (!stays) helpers.push(helper);
     return helper;
   };
   return {
-    begin: (at, turn, from, count, sheets, sheetCount) => {
+    begin: (at, turn, stays, from, count, sheets, sheetCount) => {
       if (!host.module || typeof Worker === 'undefined') return 0;
       if (at < 0 || !most) return most;
       try {
-        let helper = helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
-        if (!helper || (helper.jobs.length && helpers.length < most)) helper = open();
+        let helper = stays ? own ??= open(true) : helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
+        if (!stays && (!helper || (helper.jobs.length && helpers.length < most))) helper = open();
         give(helper, numbers(sheets, sheetCount));
         const words = host.memory.buffer.slice(from, from + count * 8);
         helper.worker.postMessage({ at, turn, words }, [words]);
@@ -359,9 +362,9 @@ function orionAside(host) {
       } catch { most = 0; return 0; }
     },
     forget: (number) => {
-      for (const helper of helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
+      for (const helper of own ? [...helpers, own] : helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
     },
-    close: () => helpers.splice(0).forEach((helper) => { clearTimeout(helper.rests); helper.worker.terminate(); }),
+    close: () => helpers.splice(0).concat(own ?? []).forEach((helper) => { clearTimeout(helper.rests); helper.worker.terminate(); }),
   };
 }
 
