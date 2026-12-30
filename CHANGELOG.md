@@ -53,6 +53,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
+- **Rock, stone and earth from close by** - `rocky` in `scenery` draws rock that has split along flat sides, with cracks, lichen and moss, and what is `outside` and the
+  land of `vista` have grain down to 5 millimetres where the eye is near (`close_grain` in `render`, for a look of your own).
+  `worn_rock_mesh` in `shape` is a rock with worn edges and ledges, as fine as one likes, for `fine_model`.
 - **What one draws is bare** - in Bramblewick a house, a wall, a tower or a hall begins as walls and roof, and windows, doors, dormers, chimneys, lamps
   and banners stand where a hand puts them. The castle that is there from the beginning is built the same way: each of its windows can be
   taken away or changed, its stone, roofs and doors have other colours, and a road that goes through its wall opens it. `bare` in `rules` does it for any kit.
@@ -931,6 +934,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **Work on the card goes side by side** - a `compute` waits for those before it only when it reads what they wrote, or writes what they read. In Bramblewick more
+  than half of the waits are gone. The screen tests ask Vulkan's own layer whether anything begins too early.
+- **Small shine keeps still, and rough metal is as light as it is** - where the way a surface faces changes much from one pixel to the next, `lit` takes it as rougher, so
+  wet stone and thin edges do not glitter as the eye moves. Light that is thrown about in the pits of a rough metal comes out again.
+- **Moonlight instead of blue** - night and dusk in `heaven` and `skydial` are nearer to grey, as a night looks to the eye.
 - **More pixels at a time in houses and ground** - the light of `render` keeps fewer numbers for each pixel while it works, so a card has room for more of
   them at once: a quarter less at night and a sixth less by day, as Mesa counts it. The light is the same.
 - **Lit windows cost less at night** - lamps that lie together get a square of cells of their own, wherever the eye is, and what a place asks
@@ -950,12 +958,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
   through, `solid:` corners that answer a `Surface`. `gone_from` is gone, `own_going` takes the same corners as the look,
   `write_deep` takes `told`, `write_going` takes `air`. `hair_look`, `fur_look` and `new_paint` answer a `Look`.
-- **Values are counted faster** - where the compiler knows that a word is an address, or 0, the running program no longer looks up what
-  size of value lies there, and a number is seen to be no value without a call. A tree of small values takes a fifth less time and sorting
-  a million numbers a third less.
-- **Tables with numbers for keys** - a table that began as `{0: 0}` had its keys as texts, and wrote out a number for every read and write. Its keys
-  are numbers now, `{-1: "a"}` is allowed, and the key asked for last is remembered as it is for texts: counting three million numbers
-  goes from 0.52 to 0.11 s.
 - **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
   the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
 - **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
@@ -1039,6 +1041,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
+- **A picture of layers is whole before it is read** - what drew with `layers` right after a part of it was laid in could begin too early on a fast card, and
+  show what lay there before.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
