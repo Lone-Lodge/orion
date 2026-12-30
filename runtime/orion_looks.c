@@ -3,7 +3,7 @@
  * `orbit run --record` hands over ORION_LOOKS, a file. A thread of its own asks where the program's first thread is, with
  * the way there (orion_way.c), and nothing has to be written in the program for it. The same way seen again is counted, for all of the
  * time and for each picture that took too long (record.c). `orbit` reads the file and says functions and lines.
- * A thread that waits, for the card or a file, is not woken by it: that is counted as waiting. */
+ * A thread that waits, for the card or a file, is asked once where it stands, and then left alone until it goes on. */
 #if !defined(__wasm__) && !defined(__APPLE__) && !defined(__ANDROID__) && (defined(__x86_64__) || defined(__aarch64__))
 enum { LOOK_DEEP = 40, LOOK_ROOM = 1 << 17 };
 typedef struct { unsigned at[LOOK_DEEP]; unsigned char count, waits; unsigned picture; } look_seen;
@@ -78,6 +78,7 @@ static int looks_begin(void) {
 static pid_t looks_at;
 static int volatile look_asked;
 typedef struct { unsigned at[LOOK_DEEP]; int count; } look_way;
+static look_way volatile look_waits_at;
 static _Unwind_Reason_Code look_step(struct _Unwind_Context *c, void *into) {
     look_way *w = (look_way *)into;
     int exact = 0;
@@ -92,7 +93,8 @@ static void look_here(int sig, siginfo_t *info, void *context) {
     if (look_asked) {
         _Unwind_Backtrace(look_step, &w);
         /* The first is this function. */
-        if (w.count > 1) look_noted(w.at + 1, w.count - 1, 0);
+        if (look_asked == 2) look_waits_at = w;
+        else if (w.count > 1) look_noted(w.at + 1, w.count - 1, 0);
         look_asked = 0;
     }
     errno = was;
@@ -101,7 +103,7 @@ static void *looks_go(void *unused) {
     (void)unused;
     char path[64], said[512];
     snprintf(path, sizeof path, "/proc/self/task/%d/stat", (int)looks_at);
-    int file = open(path, O_RDONLY | O_CLOEXEC), waited = 0;
+    int file = open(path, O_RDONLY | O_CLOEXEC), waited = 0, still = 0;
     struct timespec each = {0, 1000000};
     while (looks_on) {
         nanosleep(&each, NULL);
@@ -110,8 +112,17 @@ static void *looks_go(void *unused) {
         ssize_t n = file < 0 ? 0 : pread(file, said, sizeof said - 1, 0);
         said[n > 0 ? n : 0] = 0;
         char *state = strrchr(said, ')');
-        if (state && state[1] == ' ' && state[2] != 'R') { look_noted(NULL, 0, 1); continue; }
-        look_asked = 1;
+        if (state && state[1] == ' ' && state[2] != 'R') {
+            look_way w = {{0}, 0};
+            if (still > 3) w = look_waits_at;
+            look_noted(w.at + 1, w.count > 1 ? w.count - 1 : 0, 1);
+            if (++still != 3) continue;
+            look_waits_at.count = 0;
+            look_asked = 2;
+        } else {
+            still = 0;
+            look_asked = 1;
+        }
         syscall(SYS_tgkill, getpid(), looks_at, SIGPROF);
     }
     if (file >= 0) close(file);
@@ -155,9 +166,7 @@ static void looks_write(void) {
         all++;
         waits += it->waits;
         for (int k = 0; k < pictures_took.hitches; k++) if (pictures_took.worst[k].number == it->picture) slow = it->picture;
-        /* What the program waited for matters only where it held a picture up. */
-        if (it->waits && !slow) continue;
-        unsigned long long key = 14695981039346656037ull + slow;
+        unsigned long long key = 14695981039346656037ull + slow * 2 + it->waits;
         for (int k = 0; k < it->count; k++) key = (key ^ it->at[k]) * 1099511628211ull;
         size_t cell = (size_t)(key % WAYS);
         for (int tries = 0; tries < 64 && ways[cell].times && ways[cell].key != key; tries++) cell = (cell + 1) % WAYS;
@@ -169,7 +178,7 @@ static void looks_write(void) {
     }
     fprintf(f, "%s\n%lld %lld\n", self_exe(exe, sizeof exe) ? exe : "", all, waits);
     for (size_t i = 0; i < WAYS; i++) if (ways[i].times) {
-        fprintf(f, "%u %lld", ways[i].picture, ways[i].times);
+        fprintf(f, "%u %lld %d", ways[i].picture, ways[i].times, ways[i].is->waits);
         for (int k = 0; k < ways[i].is->count; k++) fprintf(f, " %x", ways[i].is->at[k]);
         fputc('\n', f);
     }

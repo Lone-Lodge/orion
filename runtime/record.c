@@ -217,9 +217,18 @@ static void picture_took(ring *r) {
     h->second = (double)(last - recorded_from) / 1e9;
     h->count = own_times(r, from, end, h->parts, PARTS);
 }
+#ifndef __wasm__
+#include <signal.h>
+/* Ctrl+C ends a run that is recorded as it ends by itself, at the next picture, or nothing would be told. The second time it is over. */
+static int volatile record_over;
+static void record_ends(int sig) { record_over = 1; signal(sig, SIG_DFL); }
+#endif
 long long rec_turn(void) {
     watch_memory();
     if (!recording) return 0;
+#ifndef __wasm__
+    if (record_over) exit(0);
+#endif
     if (turns_recorded % 30 == 0) rec_number("memory, MB", rec_memory() / 1048576.0);
     happens(HAPPENED_PICTURE, 0, (double)++turns_recorded);
     picture_took(my_ring);
@@ -890,6 +899,57 @@ static pile page_file;
 const char *orion_page_file(void) { record_file(&page_file); return page_file.all; }
 int orion_page_file_size(void) { return (int)page_file.count; }
 #else
+/* The same for `orbit compare`, which holds two runs beside each other: a row for the pictures and for each name, with what it takes by
+ * itself in the middle picture, and where the middle half of all pictures lie, so that a chance is not taken for a change. */
+static int first_less(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
+static void measured_row(FILE *f, const char *kind, const char *name, float *all, long long count, const char *place) {
+    qsort(all, (size_t)count, sizeof *all, first_less);
+    fprintf(f, "%s\t%s\t%.5f\t%.5f\t%.5f\t%s\n", kind, name, all[count / 2], all[count / 4], all[count * 3 / 4], place);
+}
+static void record_measured(const char *path) {
+    ring *r = rings;
+    long long pictures = 0, at = 0;
+    for (ring *one = rings; one; one = one->next) {
+        long long found = 0;
+        for (unsigned long long i = ring_begin(one); i < one->count; i++) found += one->all[i % RING].kind == HAPPENED_PICTURE;
+        if (found > pictures) pictures = found, r = one;
+    }
+    FILE *f = pictures > 1 ? fopen(path, "wb") : NULL;
+    if (!f) return;
+    int names = record_name_count;
+    float *took = (float *)calloc((size_t)pictures * (size_t)names, sizeof *took);
+    double *sum = (double *)calloc((size_t)names, sizeof *sum);
+    long long *many = (long long *)calloc((size_t)names, sizeof *many);
+    hitch_part *parts = (hitch_part *)malloc(1024 * sizeof *parts);
+    unsigned long long from = 0, was = 0;
+    for (unsigned long long i = ring_begin(r); took && i < r->count; i++) {
+        const happened *it = &r->all[i % RING];
+        if (it->kind == HAPPENED_NUMBER) sum[it->name] += it->value, many[it->name]++;
+        if (it->kind != HAPPENED_PICTURE) continue;
+        if (from && it->value > WARM) {
+            int count = own_times(r, from, i, parts, 1024);
+            took[at] = (float)((double)(it->at - was) / 1e6);
+            for (int k = 0; k < count; k++) took[(long long)parts[k].name * pictures + at] = (float)parts[k].own;
+            at++;
+        }
+        from = i + 1;
+        was = it->at;
+    }
+    if (took && at) {
+        fprintf(f, "pictures\t%lld\n", turns_recorded);
+        measured_row(f, "picture", "a picture", took, at, "");
+        fprintf(f, "worst\t1 picture in 20\t%.5f\nworst\t1 picture in 100\t%.5f\nworst\tthe longest\t%.5f\n", took_within(0.95), took_within(0.99), pictures_took.longest);
+        for (int name = 1; name < names; name++) {
+            float *all = took + (long long)name * pictures;
+            long long k = 0;
+            while (k < at && all[k] == 0) k++;
+            if (k < at) measured_row(f, "measure", record_names[name], all, at, record_places[name] ? record_places[name] : "");
+            if (many[name]) fprintf(f, "number\t%s\t%.5f\n", record_names[name], sum[name] / (double)many[name]);
+        }
+    }
+    fclose(f);
+    free(took); free(sum); free(many); free(parts);
+}
 /* `orbit run --record`: ORION_RECORD is the file, and all is recorded from the start to the end. */
 static void record_at_end(void) {
     const char *path = getenv("ORION_RECORD");
@@ -898,12 +958,16 @@ static void record_at_end(void) {
     fprintf(stderr, "%s", record_text());
     if (rec_save(path)) fprintf(stderr, "\nthe whole recording is in %s: open it at ui.perfetto.dev\n", path);
     else fprintf(stderr, "\norion: %s could not be written\n", path);
+    const char *measured = getenv("ORION_MEASURED");
+    if (measured && *measured) record_measured(measured);
 }
 __attribute__((constructor)) static void record_from_start(void) {
     const char *path = getenv("ORION_RECORD");
     if (!path || !*path) return;
     RING = 1 << 20;
     rec_on(1);
+    signal(SIGINT, record_ends);
+    signal(SIGTERM, record_ends);
     atexit(record_at_end);
 }
 #endif

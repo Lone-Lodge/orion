@@ -62,6 +62,23 @@ numbers                                           now    middle      most
   wolves awake                                    1.00      2.83      6.00
 ```
 
+Then it says how even the pictures were, and of those that took half as long again or more the worst eight: when, and what in them took longer than
+it does, with file and line. A game with a hundred pictures a second and a stop now and then is not even, and a middle does not show it.
+
+```
+pictures, ms: half within 3.11  19 of 20 3.40  99 of 100 14.92  longest 21.40
+6 of them took half as long again or more. The worst
+     21.40 ms  picture 1051, at 9.2 s
+                 18.10 more in find paths                   wolves.or:7:4
+```
+
+Nothing need be written in the code to see which functions take the time: on Windows and Linux the program is looked at a thousand times a second, and
+each function is told with the line that has the most of it, how it was come to, the same for each of the worst pictures, and
+what the program waited for. Ctrl+C ends a run as if it ended by itself.
+
+`orbit run --record` keeps the numbers of the run before (`game.measured.before`), and after a change `orbit compare game.or` says what became
+slower or faster and where it is written. What differs no more than one picture does from another is left out.
+
 The engine measures itself: `physics`, `sound is made`, files that are read, materials and looks that are made, and on
 [`engine`](../engine/README.md) each system of the game by its name. Among the numbers are the memory of the program's own values
 and, in a window on Windows, Linux and Android, what each pass of drawing took on the card, for one picture in eight.

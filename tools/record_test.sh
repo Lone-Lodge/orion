@@ -38,5 +38,39 @@ for name in "one wolf" "wolves awake" "the well is dry" "program"; do
 done
 (cd "$work" && ORION_LOG=wolves=debug ../../dist/orbit.exe run wolves.or > debug.txt 2>&1)
 says 'debug wolves  nobody sees this' debug.txt
+# One picture in fifty has ten times as much to do. Which, what took the time, and in what function is said, and what a change made of it.
+cat > "$work/hitch.or" <<'OR'
+define work_for(n: number) -> number:
+    edit sum = 0
+    loop i in 0 until n: sum = wrapped(sum * 31 + i)
+    sum
+
+define find_way(turn: number) -> number:
+    measure "find paths": a = work_for(if turn % 50 is 40 then 20000000 else 500000)
+    a
+
+define main() -> number:
+    edit sum = 0
+    loop turn in 0 until 600:
+        measure "step": sum = wrapped(sum + find_way(turn))
+        measure "draw": sum = wrapped(sum + work_for(DRAWN))
+        log_turn()
+    abs(sum % 2)
+OR
+sed 's/DRAWN/1000000/' "$work/hitch.or" > "$work/game.or"
+(cd "$work" && ../../dist/orbit.exe run --record game.or > hitch.txt 2>&1) || true
+says '^pictures, ms: half within .* 99 of 100 .* longest ' hitch.txt
+says ' ms  picture [0-9]*41, at |picture [0-9]*91, at ' hitch.txt
+says ' more in find paths +game.or:7:' hitch.txt
+if grep -q "where the program was" "$work/hitch.txt"; then
+    says ' %  work_for +game.or:[23]$' hitch.txt
+    says 'from .*main game.or:1[34]' hitch.txt
+elif [ "$(uname -s)" = Linux ]; then echo "  record: FAIL it was not looked at"; cat "$work/hitch.txt"; fail=1
+fi
+sed 's/DRAWN/3000000/' "$work/hitch.or" > "$work/game.or"
+(cd "$work" && ../../dist/orbit.exe run --record game.or > hitch.txt 2>&1) || true
+(cd "$work" && ../../dist/orbit.exe compare game.or > compared.txt 2>&1) || true
+says '^  draw .*\+[0-9]+ %  game.or:14:' compared.txt
+if sed -n '/^what is measured/,/^$/p' "$work/compared.txt" | grep -q "find paths"; then echo "  record: FAIL what did not change is told"; cat "$work/compared.txt"; fail=1; fi
 [ "$fail" = 0 ] && echo "  record: ok"
 exit "$fail"

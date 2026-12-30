@@ -372,6 +372,7 @@ define usage():
     eprint("  phone [file.or]             " + c_dim("on a phone on the same wifi: scan the code it shows. The page follows the code; --app hands over the Android app"))
     eprint("  launch [folder...]          " + c_dim("the launcher: your projects as cards, to start here or on the phone"))
     eprint("  learn [orb.name]            " + c_dim("the documentation of this Orion, in the browser and without a network"))
+    eprint("  compare [file.or]           " + c_dim("the last two runs with --record beside each other: what got slower or faster, and where it is written"))
     eprint("  way <report>                " + c_dim("where a game that somebody plays stopped: functions and lines, out of its report or log"))
     eprint("  debug [file.or] [args...]   " + c_dim("stop at a line, step, and see what every name is; --at file.or:12 --show x answers in text"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
@@ -2078,11 +2079,67 @@ define way_name(name: text) -> text:
     words = split(split(split(name, "$")[0], "__in_")[0], "__")
     if contains(name, "lambda_") then "(a function written there)" else words[length(words) - 1]
 
+type Side: is: text, name: text, usual: f64, low: f64, high: f64, at: text
+
+define sides_of(path: text) -> table of Side:
+    edit found: table of Side = {}
+    loop line in split(read_file(path), "\n"):
+        bits = split(line, "\t")
+        if length(bits) < 3: continue
+        usual = bits[2] as number
+        found["{bits[0]}\t{bits[1]}"] = Side{is: bits[0], name: bits[1], usual, low: if length(bits) > 4 and bits[0] is not "function" then bits[3] as number else usual, high: if length(bits) > 4 and bits[0] is not "function" then bits[4] as number else usual, at: if length(bits) > 5 then bits[5] else ""}
+    found
+
+# `orbit compare [game.or | before after]`: the last two runs with `--record` beside each other, what changed the most first.
+define cmd_compare():
+    said = args_after(2)
+    stem = path_drop_or(if length(said) is 1 then said[0] else if length(said) is 0 then main_file() else "")
+    before = if length(said) >= 2 then said[0] else "{stem}.measured.before"
+    after = if length(said) >= 2 then said[1] else "{stem}.measured"
+    loop f in [before, after]:
+        if not is_file(f): die("orbit compare: there is no `{f}`. `orbit run --record game.or` writes what a run was like in game.measured and keeps the one before as game.measured.before. Copy one to keep it longer, and name both")
+    a = sides_of(before)
+    b = sides_of(after)
+    print_line("ms a picture                                 before     after")
+    loop key in ["picture\ta picture", "worst\t1 picture in 20", "worst\t1 picture in 100", "worst\tthe longest"]:
+        if has(a, key) and has(b, key): print_line(side_said(a[key], b[key]))
+    told_sides(a, b, "measure", "what is measured, by itself")
+    told_sides(a, b, "function", "functions, by themselves")
+    told_sides(a, b, "number", "numbers")
+
+define side_said(a: Side, b: Side) -> text:
+    change = if a.usual > 0 then "{pad_left("{if b.usual >= a.usual then "+" else ""}{to_whole((b.usual - a.usual) * 100 / a.usual)}", 6, " ")} %" else if b.usual > 0 then "     new" else ""
+    "  {pad_right(b.name, 38, " ")}{pad_left(three(a.usual), 10, " ")}{pad_left(three(b.usual), 10, " ")}{change}  {if b.at is "" then a.at else b.at}"
+
+define three(x: f64) -> text:
+    whole = to_whole(x * 1000 + 0.5)
+    "{whole // 1000}.{pad_left("{whole % 1000}", 3, "0")}"
+
+# Only what is another than it was: the middle picture of the one lies outside of the middle half of the other.
+define told_sides(a: table of Side, b: table of Side, kind: text, title: text):
+    edit rows: list of Side = []
+    edit same = 0
+    loop key in map_keys(b) + (loop k in map_keys(a) where not has(b, k): collect k):
+        none_of = Side{is: kind, name: split(key, "\t")[1], usual: 0, low: 0, high: 0, at: ""}
+        x = get_or(a, key, none_of)
+        y = get_or(b, key, none_of)
+        if x.is is not kind: continue
+        # What is counted by looking now and then differs by itself.
+        least = if kind is "function" then max(x.usual, y.usual) * 0.08 + 0.005 else max(x.usual, y.usual) * 0.03 + 0.002
+        if abs(y.usual - x.usual) <= least or (kind is "measure" and y.usual <= x.high and y.usual >= x.low): same += 1
+        else: rows = append(rows, y)
+    if length(rows) + same is 0: return
+    print_line("\n{title}")
+    loop i, y in sort_by(rows, (p, q): abs(p.usual - get_or(a, "{kind}\t{p.name}", Side{..p, usual: 0}).usual) > abs(q.usual - get_or(a, "{kind}\t{q.name}", Side{..q, usual: 0}).usual)):
+        if i >= 20: break
+        print_line(side_said(get_or(a, "{kind}\t{y.name}", Side{..y, usual: 0, at: ""}), y))
+    if same > 0: print_line(c_dim("  {same} as before"))
+
 # Where a program was when it was looked at, as runtime/orion_looks.c wrote it down: what takes the time, and what was
 # done in the pictures that took too long.
-type Looked: name: text, at: text, own: number, all: number
+type Looked: name: text, at: text, own: number, all: number, from: text
 
-define tell_looks(noted: text):
+define tell_looks(noted: text, measured: text):
     rows = split(noted, "\n")
     if length(rows) < 3: return
     counts = split(rows[1], " ")
@@ -2092,55 +2149,91 @@ define tell_looks(noted: text):
     edit seen: table of truth = {}
     loop i in 2 until length(rows):
         words = split(rows[i], " ")
-        loop k in 2 until length(words): seen[words[k]] = true
+        loop k in 3 until length(words): seen[words[k]] = true
     stands = stands_at(rows[0], map_keys(seen))
     if length(stands) is 0: return
     eprint("\nwhere the program was, looked at {all} times, one each ms" + (if waits > 0 then "; in {percent(waits, all)} of them it waited" else ""))
     rest = part(rows, 2, length(rows))
-    told_looks(rest, stands, -1, all - waits, 12)
+    # What each function takes of a picture goes with what the program measured itself.
+    said = if file_exists(measured) then read_file(measured) else ""
+    pictures = max(row_number(said, "pictures"), 1)
+    edit own = ""
+    loop f in functions_seen(rest, stands, -1, false):
+        if f.own * 1000 >= all: own = "{own}function\t{f.name}\t{f.own / pictures}\t{f.own}\t\t{f.at}\n"
+    if said is not "": _ = write_file(measured, said + own)
+    told_looks(rest, stands, -1, all - waits, 12, false)
+    if waits * 10 > all:
+        eprint("\nwhere it waited, for the card, a file, another core or the clock")
+        told_looks(rest, stands, -1, waits, 4, true)
     edit slow: table of number = {}
+    edit slept: table of number = {}
     loop row in rest:
         words = split(row, " ")
         if length(words) > 1 and words[0] is not "0": slow[words[0]] = get_or(slow, words[0], 0) + to_whole(words[1] as number)
-    loop picture in sort_by(map_keys(slow), (a: text, b: text) -> truth: slow[a] > slow[b]):
-        eprint("\npicture {picture}, looked at {slow[picture]} times")
-        told_looks(rest, stands, to_whole(picture as number), slow[picture], 3)
+        if length(words) > 2 and words[2] is "1": slept[words[0]] = get_or(slept, words[0], 0) + to_whole(words[1] as number)
+    loop picture in keep(sort_by(map_keys(slow), (a: text, b: text) -> truth: slow[a] > slow[b]), (p: text) -> truth: slow[p] >= 3):
+        waited = get_or(slept, picture, 0)
+        eprint("\npicture {picture}, looked at {slow[picture]} times" + (if waited > 0 then ", and in {waited} of them it waited" else ""))
+        told_looks(rest, stands, to_whole(picture as number), slow[picture], 3, false)
+        if waited * 10 > slow[picture]: told_looks(rest, stands, to_whole(picture as number), slow[picture], 2, true)
 
-define percent(n: number, all: number) -> text: pad_left("{(n * 1000 // max(all, 1)) / 10}", 5, " ") + " %"
+define percent(n: number, all: number) -> text:
+    tenths = n * 1000 // max(all, 1)
+    "{pad_left("{tenths // 10}", 3, " ")}.{tenths % 10} %"
 
-# The functions with the most time of their own, of all pictures (-1) or of one.
-define told_looks(rows: list of text, stands: table of list of Stand, picture: number, all: number, most: number):
-    edit found: table of Looked = {}
+# What each function has of the time, the most first, of all pictures (-1) or of one.
+define functions_seen(rows: list of text, stands: table of list of Stand, picture: number, waits: truth) -> list of Looked:
+    edit lines: table of Looked = {}
+    edit whole: table of number = {}
+    edit most: table of number = {}
     loop row in rows:
         words = split(row, " ")
-        if length(words) < 3 or (picture >= 0 and words[0] is not "{picture}"): continue
+        if length(words) < 4 or (words[2] is "1") is not waits or (picture >= 0 and words[0] is not "{picture}"): continue
         times = to_whole(words[1] as number)
-        edit first = true
+        way = loop k in 3 until length(words):
+            loop s in get_or(stands, words[k], []): collect s
+        if length(way) is 0: continue
+        # Each line of its own, for the time is in lines.
+        key = "{way[0].name}\t{way[0].at}"
+        if not has(lines, key): lines[key] = Looked{name: way[0].name, at: way[0].at, own: 0, all: 0, from: ""}
+        lines[key].own += times
+        if times > get_or(most, key, 0):
+            most[key] = times
+            lines[key].from = way_said(way)
         edit met: table of truth = {}
-        loop k in 2 until length(words):
-            loop s in get_or(stands, words[k], []):
-                if first:
-                    # Each line of its own, for the time is in lines.
-                    key = "{s.name}\t{s.at}"
-                    if not has(found, key): found[key] = Looked{name: s.name, at: s.at, own: 0, all: 0}
-                    found[key].own += times
-                    first = false
-                if not has(met, s.name):
-                    met[s.name] = true
-                    if not has(found, s.name): found[s.name] = Looked{name: s.name, at: "", own: 0, all: 0}
-                    found[s.name].all += times
+        loop s in way:
+            if not has(met, s.name):
+                met[s.name] = true
+                whole[s.name] = get_or(whole, s.name, 0) + times
+    # The line that has the most of it speaks for the function.
     edit functions: table of Looked = {}
-    loop key, f in found:
-        if f.at is "": continue
-        if not has(functions, f.name): functions[f.name] = Looked{name: f.name, at: f.at, own: 0, all: found[f.name].all}
-        # The line that has the most of it speaks for the function.
-        if f.own > get_or(found, "{f.name}\t{functions[f.name].at}", f).own: functions[f.name].at = f.at
-        functions[f.name].own += f.own
-    if picture < 0: eprint("   itself  with all it calls")
-    loop i, name in sort_by(map_keys(functions), (a: text, b: text) -> truth: functions[a].own > functions[b].own):
-        f = functions[name]
+    loop f in sort_by(map_values(lines), (a: Looked, b: Looked) -> truth: a.own > b.own):
+        if has(functions, f.name): functions[f.name].own += f.own
+        else: functions[f.name] = Looked{..f, all: whole[f.name]}
+    sort_by(map_values(functions), (a: Looked, b: Looked) -> truth: a.own > b.own)
+
+# Who called it, and who called that.
+define way_said(way: list of Stand) -> text:
+    edit said: list of text = []
+    edit last = way[0].name
+    loop s in way:
+        if s.name is not last and length(said) < 4: said = append(said, "{s.name} {s.at}")
+        last = s.name
+    join(said, ", from ")
+
+define told_looks(rows: list of text, stands: table of list of Stand, picture: number, all: number, most: number, waits: truth):
+    if picture < 0 and not waits: eprint("   itself  with all it calls")
+    loop i, f in functions_seen(rows, stands, picture, waits):
         if i >= most or f.own * 100 < all: break
-        eprint("  {percent(f.own, all)}  {percent(f.all, all)}  {pad_right(name, 30, " ")} {f.at}")
+        eprint("  {percent(f.own, all)}  {percent(f.all, all)}  {pad_right((if waits and picture >= 0 then "waits in " else "") + f.name, 30, " ")} {f.at}")
+        if (i < 3 or picture >= 0) and f.from is not "": eprint(c_dim("                       from {f.from}"))
+
+# The rows of a `.measured` file: what kind it is, its name, and numbers.
+define row_number(said: text, kind: text) -> number:
+    loop line in split(said, "\n"):
+        bits = split(line, "\t")
+        if bits[0] is kind and length(bits) > 1: return to_whole(bits[1] as number)
+    0
 
 # What stands at each address, asked for some thousands at a time, for a command has only so much room.
 define stands_at(exe: text, addresses: list of text) -> table of list of Stand:
@@ -2158,8 +2251,9 @@ define stands_at(exe: text, addresses: list of text) -> table of list of Stand:
     found
 
 define from_here(path: text) -> text:
-    here = cwd() + "/"
-    if starts_with(path, here) then part(path, length(here), length(path)) else path
+    loop here in [cwd() + "/", path_parent(default_runtime()) + "/"]:
+        if starts_with(path, here): return part(path, length(here), length(path))
+    path
 
 define way_tool() -> text:
     clang = nb_clang()
@@ -3642,6 +3736,12 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
     looks = "{exe}.looks"
     if slot_has("orbit:record"):
         _ = env_put("ORION_RECORD", "{path_drop_or(path)}.trace")
+        # The run before is kept, for `orbit compare`.
+        measured = "{path_drop_or(path)}.measured"
+        if file_exists(measured):
+            _ = remove_file("{measured}.before")
+            _ = move_path(measured, "{measured}.before")
+        _ = env_put("ORION_MEASURED", measured)
         if has_places(): _ = env_put("ORION_LOOKS", looks)
     if env("ORION_LAUNCHER") is not "": eprint("orbit: it runs")
     way = "{exe}.way"
@@ -3649,7 +3749,7 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
     _ = env_put("ORION_WAY", way)
     code = if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
     if file_exists(looks):
-        tell_looks(read_file(looks))
+        tell_looks(read_file(looks), "{path_drop_or(path)}.measured")
         _ = remove_file(looks)
     if file_exists(way):
         tell_way(read_file(way))
@@ -3921,6 +4021,8 @@ public define main():
             cmd_web()
         else if command is "debug":
             cmd_debug()
+        else if command is "compare":
+            cmd_compare()
         else if command is "way":
             cmd_way()
         else if command is "__base":
