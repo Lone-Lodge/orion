@@ -720,22 +720,25 @@ define next_place(places: list of Place, goal: number, chance: f32) -> number:
 # Where one of them can do something: `does` is what, in the words of the game, such as `sit` or
 # `buy`, and `ahead` the way one faces there. `high` is how far over the ground one stands or sits;
 # who is higher up than a chair stays there. `stay` is about how many seconds it takes, or below 0
-# for ever.
-public type Spot: at: Vec3, ahead: Vec3, does: text, high: f32, stay: f32
+# for ever. `inside` is a door: who goes there is gone until it comes out again, and any number go by the same. Where there
+# is a `roof` it does not rain.
+public type Spot: at: Vec3, ahead: Vec3, does: text, high: f32, stay: f32, inside: truth = false, roof: truth = false
 
 # Something that lies there to be taken: the middle of what a crate holds, on a table or on the ground, and the word for it, such as `fish`.
 public type Ware: at: Vec3, what: text
 
 # What somebody is up to: `spot` is a number in `spots`, or -1. `step`: 0 on the way there through
-# the others, 1 the last bit, 2 there, 3 with nothing to do. `until` is when it has done enough, and `can` what it can do.
+# the others, 1 the last bit, 2 there, 3 with nothing to do, 4 indoors. `until` is when it has done enough, and `can` what it can do.
 public type Busy: spot: i32, step: u8, until: f32, can: u32
 
 # Who does what where. `goals` is the place in the throng that is nearest to each spot, or -1 for a spot
 # outside its floor: between those one goes straight. `inner` are the spots on the floor. `words` is what there is to do, at most 32 things.
-public type Works: spots: list of Spot, goals: list of number, taken: list of truth, words: list of text, busy: list of Busy, time: f32, seed: number, guests: list of Guest, inner: list of number
+# While it is `wet` nobody goes to a spot without a roof.
+public type Works: spots: list of Spot, goals: list of number, taken: list of truth, words: list of text, busy: list of Busy, time: f32, seed: number, guests: list of Guest, inner: list of number, wet: truth = false
 
 # Somebody the game moves itself: whoever plays, a rider. Those within two metres before it step aside, and look at it.
-public type Guest: at: Vec3, ahead: Vec3, wide: f32
+# `armed` is with a weapon in the hand, and `eyes` how high up one looks to meet its eyes.
+public type Guest: at: Vec3, ahead: Vec3, wide: f32, armed: truth = false, eyes: f32 = 1.62
 
 # Spots a few metres apart share a place in the throng, so that hundreds of them take few maps.
 near_enough = 4.5
@@ -823,7 +826,7 @@ public define comes_to_work(edit t: Throng, edit w: Works, can: list of text, se
     who = enter(edit t, s.at, max(w.goals[found], 0), seed)
     o = t.all[who]
     t.all[who] = One{..o, at: stood_at(s), ahead: Vec2{x: s.ahead.x, y: s.ahead.z}, state: 3 as u8}
-    w.taken[found] = true
+    w.taken[found] = not s.inside
     w.busy = append(w.busy, Busy{spot: found as i32, step: 2 as u8, until: stays_until(w, s, n, dice(n * 3 + 1)), can: mask as u32})
     who
 
@@ -848,7 +851,7 @@ define free_spot(edit w: Works, can: number, times: number) -> number:
     loop _i in 0 until times:
         w.seed += 1
         i = to_whole(dice(w.seed) * length(w.spots) * 0.9999)
-        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1: return i
+        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1 and is_dry(w, i): return i
     -1
 
 # The same for somebody who stands at `at`: who is on the floor stays on it, and outside it a spot is near, for there
@@ -859,7 +862,7 @@ define free_spot_near(edit w: Works, can: number, at: Vec3, inside: truth, times
         w.seed += 1
         part = dice(w.seed) * 0.9999
         i = if inside then w.inner[to_whole(part * length(w.inner))] else to_whole(part * length(w.spots))
-        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1:
+        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1 and is_dry(w, i):
             if inside or (w.goals[i] < 0 and distance(w.spots[i].at, at) < 14): return i
     -1
 
@@ -877,6 +880,9 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
     loop i in 0 until length(w.busy):
         step = w.busy[i].step
         state = t.all[i].state
+        if step is 4:
+            if w.time > w.busy[i].until: comes_out(edit t, edit w, i)
+            continue
         if state is 2: continue
         # Scared away: what it did is free, and it finds something when it is calm.
         if state is not 3 and (step is 1 or step is 2):
@@ -884,6 +890,9 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
             w.taken[b.spot] = false
             w.busy[i] = Busy{..b, spot: -1 as i32, step: 3 as u8, until: w.time + 6 + 10 * dice(i)}
         else if step is 2:
+            if w.spots[w.busy[i].spot].inside:
+                goes_in(edit t, edit w, i)
+                continue
             if w.time > w.busy[i].until: look_for_work(edit t, edit w, i)
             else if t.all[i].speed.x is not 0 or t.all[i].speed.y is not 0: make_way(edit t, w, i, dt)
             else:
@@ -912,6 +921,70 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
         else if w.time > w.busy[i].until and t.all[i].fear <= 0.1: look_for_work(edit t, edit w, i)
         if step is not 2 and length(w.guests) > 0: goes_round(edit t, w, i, dt)
     loop g in w.guests: keep_clear(edit t, w, g, dt)
+
+# In by the door, that is free for the next one at once.
+define goes_in(edit t: Throng, edit w: Works, i: number):
+    b = w.busy[i]
+    w.taken[b.spot] = false
+    w.busy[i] = Busy{..b, step: 4}
+    t.all[i] = One{..t.all[i], state: 2, speed: none_at_all}
+
+# Out again, if there is anything to do out there for this one.
+define comes_out(edit t: Throng, edit w: Works, i: number):
+    b = w.busy[i]
+    found = free_spot_near(edit w, to_whole(b.can), t.all[i].at, w.goals[b.spot] >= 0, 12)
+    if found < 0 or w.spots[found].inside:
+        w.busy[i] = Busy{..b, until: w.time + 4 + 8 * dice(w.seed)}
+        return
+    # The one who comes out has its back to the door.
+    o = t.all[i]
+    t.all[i] = One{..o, state: 3, ahead: Vec2{x: 0 - o.ahead.x, y: 0 - o.ahead.y}}
+    w.busy[i] = Busy{..b, spot: -1}
+    sets_off(edit t, edit w, i, found)
+
+# What one can do from now on, in the words of the spots: at another hour of the day, or when it is through with something. Who
+# does something else goes on with that for up to `within` seconds.
+# no example: changes what it is given - proven by test_who_goes_home_is_gone
+public define can_do(edit w: Works, who: number, can: list of text, within: f32 = 0):
+    b = w.busy[who]
+    edit mask = 0
+    loop i, word in w.words: if has(can, word): mask += 1 << i
+    if to_whole(b.can) is mask: return
+    ends = b.step is 2 and not has(can, w.spots[b.spot].does) or b.step is 4 and any(can, (word: text) -> truth: word is not "home")
+    w.busy[who] = Busy{..b, can: mask as u32, until: if ends then small_of(b.until, w.time + within * dice(who * 11 + to_whole(w.time))) else b.until}
+
+# It begins to rain, or stops. Those who stand in it go where there is a roof, within some seconds.
+# no example: changes what it is given - proven by test_rain_drives_them_under_a_roof
+public define rains(edit w: Works, wet: truth):
+    if w.wet is wet: return
+    w.wet = wet
+    if not wet: return
+    loop i, b in w.busy:
+        if b.spot >= 0 and b.step < 3 and not is_dry(w, b.spot): w.busy[i] = Busy{..b, until: small_of(b.until, w.time + 5 * dice(i * 13 + 5))}
+
+define is_dry(w: Works, spot: number) -> truth: not w.wet or w.spots[spot].roof or w.spots[spot].inside
+
+# The same spots, that know which of them have something of `m` over them, at least two metres up.
+public define under_roofs(spots: list of Spot, m: Mesh) -> list of Spot:
+    example under_roofs([Spot{at: vec3(0, 0, 0), ahead: vec3(0, 0, 1), does: "sit", high: 0, stay: 1}], new_mesh())[0].roof is false
+    edit out = spots
+    loop f in m.faces:
+        a = m.corners[f.a].at
+        b = m.corners[f.b].at
+        c = m.corners[f.c].at
+        low = small_of(a.y, small_of(b.y, c.y))
+        if large_of(a.y, large_of(b.y, c.y)) < 2: continue
+        west = small_of(a.x, small_of(b.x, c.x))
+        east = large_of(a.x, large_of(b.x, c.x))
+        south = small_of(a.z, small_of(b.z, c.z))
+        north = large_of(a.z, large_of(b.z, c.z))
+        loop i, s in spots:
+            if out[i].roof or s.at.x < west or s.at.x > east or s.at.z < south or s.at.z > north or low < s.at.y + 1.9: continue
+            u = (b.x - a.x) * (s.at.z - a.z) - (b.z - a.z) * (s.at.x - a.x)
+            v = (c.x - b.x) * (s.at.z - b.z) - (c.z - b.z) * (s.at.x - b.x)
+            z = (a.x - c.x) * (s.at.z - c.z) - (a.z - c.z) * (s.at.x - c.x)
+            if (u >= 0 and v >= 0 and z >= 0) or (u <= 0 and v <= 0 and z <= 0): out[i].roof = true
+    out
 
 # Who is on its way somewhere goes round a guest, on the side it is on already, before it gets there.
 define goes_round(edit t: Throng, w: Works, i: number, dt: f32):
@@ -988,7 +1061,8 @@ define make_way(edit t: Throng, w: Works, i: number, dt: f32):
             hz = home.z - g.at.z
             before_it = hx * g.ahead.x + hz * g.ahead.z
             side = hx * g.ahead.z - hz * g.ahead.x
-            room = g.wide + 0.4
+            # Farther from who has a sword in the hand.
+            room = g.wide + (if g.armed then 1.0 else 0.4)
             if s.does is not "sit" and s.high <= high_up and before_it > -0.6 and before_it < 2.4 and abs(side) < room:
                 # Less at both ends, so that it goes over softly.
                 much = within((before_it + 0.6) * 2.5) * within((2.4 - before_it) * 1.5) * ((if side < 0 then 0 - room else room) - side)
@@ -1037,7 +1111,7 @@ define sets_off(edit t: Throng, edit w: Works, i: number, found: number):
     b = w.busy[i]
     o = t.all[i]
     if b.spot >= 0: w.taken[b.spot] = false
-    w.taken[found] = true
+    w.taken[found] = not w.spots[found].inside
     goal = w.goals[found]
     w.busy[i] = Busy{..b, spot: found as i32, step: (if goal < 0 then 1 else 0) as u8, until: w.time + 30}
     if goal < 0: t.all[i] = One{..o, state: 3 as u8}
@@ -1831,6 +1905,43 @@ define test_everybody_finds_something_to_do():
     scare(edit t, vec3(-8, 0, 0), 30)
     at_work(edit t, edit w, 1 / 60)
     require busy_with(w, seller) is ""
+
+define spot_for(x: f32, does: text) -> Spot: Spot{at: vec3(x, 0, 0), ahead: vec3(0, 0, 1), does: does, high: 0, stay: 3}
+
+# A square with a bench under a roof, one without, and a door.
+define with_a_door(who: number) -> (Throng, Works):
+    edit t = yard(flat)
+    edit spots = [Spot{..spot_for(10, "home"), inside: true}]
+    loop i in 0 until 6: spots = append(append(spots, spot_for(i * 1.2, "talk")), Spot{..spot_for(-3 - i * 1.2, "sit"), roof: true})
+    edit w = works_of(edit t, spots)
+    loop _i in 0 until who: _ = comes_to_work(edit t, edit w, ["talk"])
+    (t, w)
+
+define test_who_goes_home_is_gone():
+    edit (t, w) = with_a_door(5)
+    loop i in 0 until 5: can_do(edit w, i, ["home"], 1)
+    loop _n in 0 until 60 * 40:
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+    require all(w.busy, (b: Busy) -> truth: b.step is 4) and all(t.all, (o: One) -> truth: o.state is 2)
+    # In the morning.
+    loop i in 0 until 5: can_do(edit w, i, ["talk", "home"], 1)
+    edit out = 0
+    loop _n in 0 until 60 * 40:
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+        loop i in 0 until 5: if busy_with(w, i) is "talk": out += 1
+    require out > 60 * 20
+
+define test_rain_drives_them_under_a_roof():
+    edit (t, w) = with_a_door(5)
+    loop i in 0 until 5: can_do(edit w, i, ["talk", "sit"])
+    rains(edit w, true)
+    loop _n in 0 until 60 * 30:
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+    loop i in 0 until 5: require busy_with(w, i) is not "talk"
+    require length(loop b in w.busy where b.step is 2: collect b) >= 4
 
 define test_nobody_stands_in_a_guest():
     edit t = yard(flat)

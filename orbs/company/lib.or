@@ -1,6 +1,7 @@
 # company - what people do with each other: haggle over a table, talk in turns, hand things over.
 #
 #   Together  read_company  Company  new_company  keep_company  Cue  cue_of  in_company
+#   Trade  read_trades  takes_trade
 #
 #   edit c = new_company(read_company(embed "market.company"), w, wares)      `w` is the `Works` of a throng
 #   each step, after `at_work`:  keep_company(edit c, t, edit w, dt)
@@ -10,14 +11,15 @@
 
 use math
 use num (abs, is_number, max, parse_float)
-use throng (Busy, Spot, Throng, Ware, Works, at_work, comes_to_work, floor_of, new_throng, no_floor, scare, stroll, works_of)
+use throng (Busy, Guest, Spot, Throng, Ware, Works, at_work, busy_with, can_do, comes_to_work, floor_of, new_throng, no_floor, scare, stroll, works_of)
 
 external define stop_with(why: text) -> int
 
 # One of those it takes: what it is called in the lines, what one does at the spot it stands on, and whether it can do without it.
-type Role: name: text, does: text, needed: truth
+# `many` is all round about who do that, as those who listen to one who plays.
+type Role: name: text, does: text, needed: truth, many: truth
 
-type Handles: with_nothing, takes, shows, gives, pays, lays, stows, leaves
+type Handles: with_nothing, takes, weighs, shows, gives, pays, lays, stows, leaves
 
 # What it looks at: nothing, the wares, the ware in somebody's hand, or one of the roles from 0.
 at_nothing = -1
@@ -31,18 +33,35 @@ type Line: who: number, does: text, handles: Handles, to: number, seconds: f32, 
 public type Together: name: text, roles: list of Role, lines: list of Line
 
 # Some of them at it. `who` are their numbers in the throng, or -1, and `holds` what each has in its hand.
-type Going: which: number, who: list of number, line: number, since: f32, ware: Ware, holds: list of text, told: number
+# `crowd` are those of the role that is many.
+type Going: which: number, who: list of number, crowd: list of number, line: number, since: f32, ware: Ware, holds: list of text, told: number
 
-# What somebody in company does now. `nth` is another for each new thing, so that the same twice is seen to be two. It looks at `sees`, and its right
+# What somebody in company does now, or "" for what it did anyway, and then `nth` is -1. `nth` is another for each new thing, so that the same twice is seen to be two. It looks at `sees`, and its right
 # hand goes to `hand`, as much as `looks` and `reaches` say, 0 to 1. `holds` is what is in the hand,
 # and `faces` where whom it is there for stands.
 public type Cue: does: text, nth: number, sees: Vec3, looks: f32, hand: Vec3, reaches: f32, holds: text, faces: Vec3
 
 # `near` is, for each spot, those so near that one can do something with who is there.
-public type Company: all: list of Together, going: list of Going, cues: list of Cue, cue_at: list of i32, near: list of list of number, wares: list of Ware, time: f32, looks_at: f32, rests: list of f32, seed: number
+public type Company: all: list of Together, going: list of Going, cues: list of Cue, cue_at: list of i32, near: list of list of number, wares: list of Ware, time: f32, looks_at: f32, rests: list of f32, seed: number, trades: list of Trade, trade_of: list of i32, quarter: number, noticed: list of f32, greets: list of f32
+
+# What somebody does for a living and else, hour by hour: from `from` until `until` any of `does`.
+type Hours: from: f32, until: f32, does: list of text
+public type Trade: name: text, day: list of Hours
 
 # How far from the first of them the others may stand, in metres.
 together_within = 3.2
+
+# How far from somebody who plays one listens.
+heard_within = 11.0
+
+# What people of a town do with each other at a market, and what each trade does when: `market.company` and `town.trades` beside this file.
+public define town_plays() -> list of Together:
+    example length(town_plays()) > 2
+    read_company(embed "market.company")
+
+public define town_trades() -> list of Trade:
+    example town_trades()[0].name is "seller"
+    read_trades(embed "town.trades")
 
 # --- As text ---
 
@@ -67,9 +86,10 @@ define wrong(n: number, line: text, why: text): _ = stop_with("line {n + 1} of w
 
 define role_in(n: number, said: text) -> Role:
     words = split(said, " ")
-    if length(words) is not 3 or words[1] is not "is": wrong(n, said, "each who takes part is said as `seller is sell`, with a `?` after when it goes without")
+    if length(words) is not 3 or words[1] is not "is": wrong(n, said, "each who takes part is said as `seller is sell`, with a `?` after when it goes without, or a `*` for all round about")
     spare = ends_with(words[2], "?")
-    Role{name: words[0], does: if spare then part(words[2], 0, length(words[2]) - 1) else words[2], needed: not spare}
+    many = ends_with(words[2], "*")
+    Role{name: words[0], does: if spare or many then part(words[2], 0, length(words[2]) - 1) else words[2], needed: not spare and not many, many: many}
 
 define line_in(n: number, line: text, roles: list of Role) -> Line:
     all: list of text = loop w in split(line, " ") where w is not "": collect w
@@ -79,6 +99,7 @@ define line_in(n: number, line: text, roles: list of Role) -> Line:
     who = role_named(n, line, roles, words[0])
     handles = choose words[1]:
         "takes" then Handles.takes
+        "weighs" then Handles.weighs
         "shows" then Handles.shows
         "gives" then Handles.gives
         "pays" then Handles.pays
@@ -103,17 +124,56 @@ define role_named(n: number, line: text, roles: list of Role, name: text) -> num
     0
 
 define seen_as(n: number, line: text, roles: list of Role, name: text) -> number:
-    if name is "wares" then at_wares else if name is "ware" then at_ware else role_named(n, line, roles, name)
+    if name is "nothing" then at_nothing else if name is "wares" then at_wares else if name is "ware" then at_ware else role_named(n, line, roles, name)
+
+# Stops with the line that is wrong.
+public define read_trades(words: text) -> list of Trade:
+    example read_trades("smith:\n    6 to 18 forge, talk\n    18 to 6 home")[0].name is "smith"
+    edit out: list of Trade = []
+    loop n, raw in split(words, "\n"):
+        line = trim(raw)
+        if line is "" or starts_with(line, "#"): continue
+        if not starts_with(raw, " "):
+            if not ends_with(line, ":"): wrong(n, line, "a trade begins with its name and a colon, as `smith:`")
+            out = append(out, Trade{name: part(line, 0, length(line) - 1), day: []})
+        else:
+            all = split(line, " ")
+            if length(out) is 0 or length(all) < 4 or all[1] is not "to" or not is_number(all[0]) or not is_number(all[2]): wrong(n, line, "it says from when to when and what, as `6 to 18 forge, talk`")
+            last = length(out) - 1
+            does: list of text = loop w in split(join(part(all, 3, length(all)), " "), ","): collect trim(w)
+            out[last].day = append(out[last].day, Hours{from: parse_float(all[0]) as f32, until: parse_float(all[2]) as f32, does: does})
+    out
+
+define words_at(day: list of Hours, hour: f32) -> list of text:
+    loop h in day:
+        if h.from < h.until and hour >= h.from and hour < h.until or h.from > h.until and (hour >= h.from or hour < h.until): return h.does
+    []
 
 # --- Together ---
 
-# For those who have their spots in `w`. `wares` is what lies on the tables, for them to take from.
+# For those who have their spots in `w`. `wares` is what lies on the tables, for them to take from, and
+# `trades` what each does at which hour, for those who are given one with `takes_trade`.
 # no example: needs a throng - proven by test_a_deal_is_made
-public define new_company(all: list of Together, w: Works, wares: list of Ware = []) -> Company:
+public define new_company(all: list of Together, w: Works, wares: list of Ware = [], trades: list of Trade = []) -> Company:
     leads: list of text = loop t in all: collect t.roles[0].does
     near = loop i, s in w.spots:
-        collect if not has(leads, s.does) then [] else loop j, other in w.spots where j is not i and distance(other.at, s.at) < together_within: collect j
-    Company{all: all, going: [], cues: [], cue_at: [], near: near, wares: wares, time: 0, looks_at: 0, rests: (loop _s in w.spots: collect 0), seed: 7}
+        collect if not has(leads, s.does) then [] else loop j, other in w.spots where j is not i and distance(other.at, s.at) < (if s.does is "play" then heard_within else together_within): collect j
+    Company{all: all, going: [], cues: [], cue_at: [], near: near, wares: wares, time: 0, looks_at: 0, rests: (loop _s in w.spots: collect 0), seed: 7, trades: trades, trade_of: [], quarter: -1, noticed: [], greets: []}
+
+# From now on that one lives by the hours of the trade with that name.
+# no example: changes what it is given - proven by test_a_day_has_its_hours
+public define takes_trade(edit c: Company, who: number, name: text):
+    loop while length(c.trade_of) <= who: c.trade_of = append(c.trade_of, -1)
+    loop i, x in c.trades: if x.name is name: c.trade_of[who] = i as i32
+    c.quarter = -1
+
+# Another quarter of an hour: who has something else to do goes there, not all at once.
+define day_goes(edit c: Company, edit w: Works, hour: f32):
+    quarter = to_whole(hour * 4)
+    if quarter is c.quarter: return
+    at_once = c.quarter < 0
+    c.quarter = quarter
+    loop who, k in c.trade_of: if k >= 0 and who < length(w.busy): can_do(edit w, who, words_at(c.trades[k].day, hour), if at_once then 8 else 60)
 
 # What one of them does now, or nothing when it is up to nothing with anybody.
 # no example: changes with time - proven by test_a_deal_is_made
@@ -131,33 +191,98 @@ define dice(edit c: Company) -> f32:
     (m >> 33 & 65535) / 65536
 
 # Some find each other, and those who have go on. Goes after `at_work`, with the same `dt`. Nobody leaves its spot as long as it is needed.
+# `hour` is what a clock would show, 0 to 24.
 # no example: changes what it is given - proven by test_a_deal_is_made
-public define keep_company(edit c: Company, t: Throng, edit w: Works, dt: f32):
+public define keep_company(edit c: Company, t: Throng, edit w: Works, dt: f32, hour: f32 = 12):
     c.time += dt
+    day_goes(edit c, edit w, hour)
     if c.time >= c.looks_at:
         c.looks_at = c.time + 0.5
         find_each_other(edit c, t, w)
     edit still: list of Going = []
-    loop g in c.going:
-        loop i in g.who: if i >= 0 and i < length(c.cue_at): c.cue_at[i] = -1
-    if length(c.cue_at) is not length(w.busy): c.cue_at = loop _b in w.busy: collect -1
+    c.cue_at = loop _b in w.busy: collect -1
     c.cues = []
     before = c.going
     loop g0 in before:
         edit g = g0
         # Somebody was scared or called away: it comes to nothing.
         if any(g.who, (i: number) -> truth: i >= 0 and w.busy[i].step is not 2): continue
-        g.since += dt
+        # In a crowd they come and go.
+        g.crowd = loop i in g.crowd where w.busy[i].step is 2: collect i
+        # With a drawn sword beside one nobody haggles.
+        if not any(g.who, (i: number) -> truth: i >= 0 and sword_near(w, t.all[i].at) >= 0): g.since += dt
         if goes_on_with(edit c, edit w, edit g):
             still = append(still, g)
             tells_all(edit c, t, g)
     c.going = still
+    mind_guests(edit c, t, w)
+
+# --- Who comes by ---
+
+# How near a drawn sword is minded, and whoever else comes by.
+sword_within = 7.0
+seen_within = 4.6
+
+# Which guest with a weapon in the hand is that near, or -1.
+define sword_near(w: Works, at: Vec3) -> number:
+    loop i, g in w.guests: if g.armed and distance(g.at, at) < sword_within: return i
+    -1
+
+# They look at who comes by for some seconds, and some who stand still greet. At a drawn sword all look, as long as it is drawn.
+define mind_guests(edit c: Company, t: Throng, w: Works):
+    if length(w.guests) is 0: return
+    loop while length(c.noticed) < length(w.busy):
+        c.noticed = append(c.noticed, -1)
+        c.greets = append(c.greets, 0)
+    loop i in 0 until length(w.busy):
+        o = t.all[i]
+        if o.state is 2 or o.fear > 0.1: continue
+        edit who = -1
+        edit near: f32 = 100
+        loop k, g in w.guests:
+            far = distance(g.at, o.at)
+            if far < near and far < (if g.armed then sword_within else seen_within):
+                near = far
+                who = k
+        if who < 0:
+            c.noticed[i] = -1
+            continue
+        g = w.guests[who]
+        if c.noticed[i] < 0: c.noticed[i] = c.time
+        # What is behind one is not seen, unless it is near enough to be heard.
+        ahead = (g.at.x - o.at.x) * o.ahead.x + (g.at.z - o.at.z) * o.ahead.y
+        if ahead < near * -0.5 and near > 2: continue
+        since = c.time - c.noticed[i]
+        # Not all in the same moment.
+        slow = (i * 37 % 10) * 0.06
+        sees = add(g.at, vec3(0, g.eyes, 0))
+        busy = c.cue_at[i] >= 0
+        b = w.busy[i]
+        stands = b.step is 2
+        # Who sits, plays or carries goes on with that, and only looks.
+        free = stands and has(["buy", "sell", "talk", "watch"], w.spots[max(b.spot, 0)].does)
+        if since < slow: continue
+        if g.armed:
+            cue = Cue{does: if free then "wait" else "", nth: if free then 900000001 else -1, sees: sees, looks: 1, hand: vec3(0, 0, 0), reaches: 0, holds: held_now(c, i), faces: g.at}
+            if busy: c.cues[c.cue_at[i]] = cue
+            else: gives_cue(edit c, i, cue)
+        else if not busy and since < 3.5 + slow:
+            greets = free and near < 3.4 and (c.time > c.greets[i] or c.greets[i] - c.time > 38.4)
+            if greets and c.time > c.greets[i]: c.greets[i] = c.time + 40
+            gives_cue(edit c, i, Cue{does: if greets then (if i % 3 is 0 then "call" else "nod") else "", nth: if greets then 800000000 + to_whole(c.greets[i]) else -1, sees: sees, looks: 1, hand: vec3(0, 0, 0), reaches: 0, holds: "", faces: if greets then g.at else o.at})
+
+define held_now(c: Company, who: number) -> text:
+    if c.cue_at[who] < 0 then "" else c.cues[c.cue_at[who]].holds
+
+define gives_cue(edit c: Company, who: number, cue: Cue):
+    c.cue_at[who] = length(c.cues) as i32
+    c.cues = append(c.cues, cue)
 
 define find_each_other(edit c: Company, t: Throng, w: Works):
     edit there: list of number = loop _s in w.spots: collect -1
     loop i, b in w.busy: if b.step is 2 and t.all[i].fear <= 0.1: there[b.spot] = i
     loop g in c.going:
-        loop i in g.who: if i >= 0: there[w.busy[i].spot] = -1
+        loop i in g.who + g.crowd: if i >= 0: there[max(w.busy[i].spot, 0)] = -1
     loop i in 0 until length(w.spots):
         if there[i] < 0 or length(c.near[i]) is 0 or c.time < c.rests[i]: continue
         # Any that those who are here can do, begun at any.
@@ -167,8 +292,11 @@ define find_each_other(edit c: Company, t: Throng, w: Works):
             who = cast_for(c, w, which, i, there)
             if length(who) is 0: continue
             lead = w.spots[i]
-            ware = ware_near(c, lead, w.spots[w.busy[who[1]].spot])
-            c.going = append(c.going, Going{which: which, who: who, line: -1, since: 0, ware: ware, holds: (loop _r in who: collect ""), told: c.seed * 64})
+            crowd = crowd_for(c, w, which, i, there)
+            if length(crowd) is 0 and any(c.all[which].roles, (x: Role) -> truth: x.many): continue
+            loop p in crowd: there[w.busy[p].spot] = -1
+            ware = ware_near(c, lead, if length(who) > 1 and who[1] >= 0 then w.spots[w.busy[who[1]].spot] else lead)
+            c.going = append(c.going, Going{which: which, who: who, crowd: crowd, line: -1, since: 0, ware: ware, holds: (loop _r in who: collect ""), told: c.seed * 64})
             loop p in who: if p >= 0: there[w.busy[p].spot] = -1
             break
 
@@ -185,12 +313,18 @@ define cast_for(c: Company, w: Works, which: number, lead: number, there: list o
             if who < 0 or has(out, who) or w.spots[j].does is not roles[k].does: continue
             far = distance(w.spots[j].at, w.spots[lead].at)
             # With one's back to the others one is not among them.
-            if far < near and dot(w.spots[j].ahead, sub(w.spots[lead].at, w.spots[j].at)) > 0:
+            if not roles[k].many and far < near and dot(w.spots[j].ahead, sub(w.spots[lead].at, w.spots[j].at)) > far * -0.4:
                 near = far
                 best = who
         if best < 0 and roles[k].needed: return []
         out = append(out, best)
     out
+
+# All round about who do what the many do.
+define crowd_for(c: Company, w: Works, which: number, lead: number, there: list of number) -> list of number:
+    loop role in c.all[which].roles where role.many:
+        return loop j in c.near[lead] where there[j] >= 0 and w.spots[j].does is role.does: collect there[j]
+    []
 
 # What lies between two, on the table: the nearest to both. Where the game says nothing it is at the height of a table.
 define ware_near(c: Company, a: Spot, b: Spot) -> Ware:
@@ -215,7 +349,7 @@ define goes_on_with(edit c: Company, edit w: Works, edit g: Going) -> truth:
                 rests_a_while(edit c, w, g)
                 return false
             l = lines[g.line]
-            if g.who[l.who] < 0 or (l.to >= 0 and g.who[l.to] < 0) or (l.maybe_so and dice(edit c) < 0.5): continue
+            if is_lacking(c, g, l.who) or (l.to >= 0 and is_lacking(c, g, l.to)) or (l.maybe_so and dice(edit c) < 0.5): continue
             if l.handles is Handles.leaves:
                 b = w.busy[g.who[l.who]]
                 w.busy[g.who[l.who]] = Busy{..b, until: 0}
@@ -227,6 +361,9 @@ define goes_on_with(edit c: Company, edit w: Works, edit g: Going) -> truth:
     # Nobody goes while it is needed.
     loop i in g.who: if i >= 0: w.busy[i].until = max(w.busy[i].until, w.time + 1.5)
     true
+
+define is_lacking(c: Company, g: Going, role: number) -> truth:
+    if c.all[g.which].roles[role].many then length(g.crowd) is 0 else g.who[role] < 0
 
 # The place is quiet for some seconds.
 define rests_a_while(edit c: Company, w: Works, g: Going):
@@ -251,6 +388,9 @@ define tells_all(edit c: Company, t: Throng, g: Going):
     changed = share >= changes_at
     acts = g.who[l.who]
     speaks = l.handles is Handles.with_nothing
+    if c.all[g.which].roles[l.who].many:
+        crowd_does(edit c, t, g, l)
+        return
     loop k, i in g.who:
         if i < 0: continue
         o = t.all[i]
@@ -278,6 +418,12 @@ define tells_all(edit c: Company, t: Throng, g: Going):
                     cue.reaches = up_and_down(share)
                     if changed: cue.holds = ""
                 cue.sees = g.ware.at
+            weighs then:
+                if k is l.who:
+                    cue.hand = add(mix(held_before(t, i), meets, 0.25), vec3(0, 0.2, 0))
+                    cue.reaches = 1
+                    cue.holds = "scales"
+                cue.sees = add(held_before(t, acts), vec3(0, 0.05, 0))
             shows then:
                 if k is l.who:
                     cue.hand = mix(held_before(t, i), meets, 0.6)
@@ -308,8 +454,19 @@ define tells_all(edit c: Company, t: Throng, g: Going):
         if cue.reaches <= 0 and cue.holds is not "":
             cue.hand = held_before(t, i)
             cue.reaches = 0.85
-        c.cue_at[i] = length(c.cues) as i32
-        c.cues = append(c.cues, cue)
+        gives_cue(edit c, i, cue)
+
+# Each in the crowd does it a little before or after the others, and one here and there not at all. Whoever plays looks up when they clap.
+define crowd_does(edit c: Company, t: Throng, g: Going, l: Line):
+    lead = g.who[0]
+    calm = Cue{does: "listen", nth: g.told, sees: eyes_of(t, lead), looks: 0.8, hand: vec3(0, 0, 0), reaches: 0, holds: "", faces: t.all[lead].at}
+    loop i in g.crowd:
+        late = (i * 29 % 11) * 0.11
+        joins = l.does is not "listen" and i * 7 % 5 is not 0 and g.since > late and g.since < l.seconds - 0.8 + late * 0.7
+        gives_cue(edit c, i, if joins then Cue{..calm, does: l.does} else Cue{..calm, nth: if l.does is "listen" then g.told else g.told + 32})
+    if length(g.crowd) > 0:
+        first = g.crowd[0]
+        gives_cue(edit c, lead, Cue{..calm, does: "", nth: -1, sees: eyes_of(t, first), looks: if l.does is "listen" then 0 else 0.8, faces: t.all[lead].at})
 
 # The first and the second face each other, and the others the first.
 define faces_whom(g: Going, k: number) -> number:
@@ -414,3 +571,82 @@ define test_one_talks_and_the_other_listens():
                 if not has(numbers, q.nth): numbers = append(numbers, q.nth)
             none then _ = 0
     require talked > 60 and length(numbers) >= 4
+
+define test_a_day_has_its_hours():
+    edit s = stall([])
+    s.w.spots = append(s.w.spots, Spot{at: vec3(6, 0, 6), ahead: vec3(1, 0, 0), does: "home", high: 0, stay: 5, inside: true})
+    edit t = new_throng(s.t.floor)
+    edit w = works_of(edit t, s.w.spots)
+    _ = comes_to_work(edit t, edit w, ["sell"])
+    loop _i in 0 until 2: _ = comes_to_work(edit t, edit w, ["buy", "watch"])
+    edit c = new_company([], w, [], read_trades(embed "town.trades"))
+    takes_trade(edit c, 0, "seller")
+    loop i in 1 until 3: takes_trade(edit c, i, "folk")
+    s = Stall{t: t, w: w, c: c}
+    loop _n in 0 until 600: goes_at(edit s, 10)
+    require busy_with(s.w, 0) is "sell" and s.w.busy[1].step is not 4
+    loop _n in 0 until 60 * 60: goes_at(edit s, 23.5)
+    require length(loop b in s.w.busy where b.step is 4: collect b) is 3
+    loop _n in 0 until 60 * 60: goes_at(edit s, 8)
+    require busy_with(s.w, 0) is "sell"
+
+define goes_at(edit s: Stall, hour: f32):
+    stroll(edit s.t, 1 / 60)
+    at_work(edit s.t, edit s.w, 1 / 60)
+    keep_company(edit s.c, s.t, edit s.w, 1 / 60, hour)
+
+define test_a_drawn_sword_is_looked_at():
+    edit s = stall(read_company(embed "market.company"))
+    loop _n in 0 until 400: goes(edit s)
+    line = s.c.going[0].line
+    s.w.guests = [Guest{at: vec3(0, 0, 4.5), ahead: vec3(0, 0, -1), wide: 0.4, armed: true}]
+    loop _n in 0 until 300: goes(edit s)
+    require s.c.going[0].line <= line + 1
+    choose cue_of(s.c, 0):
+        some(q) then require q.looks is 1 and distance(q.sees, vec3(0, 1.62, 4.5)) < 0.01 and q.does is "wait"
+        none then require false
+    # Back in its sheath, and they go on.
+    s.w.guests = []
+    loop _n in 0 until 600: goes(edit s)
+    require length(s.c.going) is 0 or s.c.going[0].line is not line or in_company(s.c) > 0
+
+# Who comes by is looked at and greeted once, and then they go on with what they did.
+define test_who_comes_by_is_greeted():
+    edit s = stall([])
+    loop _n in 0 until 300: goes(edit s)
+    s.w.guests = [Guest{at: vec3(0, 0, 3.2), ahead: vec3(0, 0, -1), wide: 0.4}]
+    edit greeted = 0
+    edit looked = 0
+    loop _n in 0 until 60 * 12:
+        goes(edit s)
+        choose cue_of(s.c, 0):
+            some(q) then:
+                looked += 1
+                if q.nth >= 0: greeted += 1
+            none then _ = 0
+    require greeted > 30 and greeted < 200 and looked > 120 and looked < 300
+
+# Those round about who listen clap, and not all in the same moment.
+define test_a_crowd_claps():
+    edit t = new_throng(floor_of(vec3(-8, 0, -8), vec3(8, 0, 8), 0.5, (_p: Vec3) -> f32: 0))
+    edit spots = [Spot{at: vec3(0, 0, 0), ahead: vec3(0, 0, 1), does: "play", high: 0, stay: -1}]
+    loop i in 0 until 7: spots = append(spots, Spot{at: vec3(i - 3, 0, 4), ahead: vec3(0, 0, -1), does: "watch", high: 0, stay: 60})
+    edit w = works_of(edit t, spots)
+    _ = comes_to_work(edit t, edit w, ["play"])
+    loop _i in 0 until 7: _ = comes_to_work(edit t, edit w, ["watch"])
+    c = new_company(town_plays(), w)
+    edit s = Stall{t: t, w: w, c: c}
+    edit most = 0
+    edit few = 0
+    loop _n in 0 until 60 * 45:
+        goes(edit s)
+        claps = length(loop i in 1 until 8 where does_now(s.c, i) is "clap": collect i)
+        most = max(most, claps)
+        if claps is 1 or claps is 2: few += 1
+        require does_now(s.c, 0) is ""
+    require most >= 5 and few > 5
+
+define does_now(c: Company, who: number) -> text:
+    choose cue_of(c, who):
+        some(q) then q.does
+        none then ""
