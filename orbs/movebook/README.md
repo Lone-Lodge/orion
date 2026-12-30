@@ -18,6 +18,22 @@ send(edit world, PlayMove{to: hero, move: "sword/Slash"})
 
 Who stands does it with all of the body. Who walks, runs or jumps does it with what is above the legs, and walks on.
 
+## Made by hand
+
+`moves/wave.move` is text. **Animate** in the editor writes it, and so can you:
+
+```
+from = "stand"
+seconds = 1.2
+keys = [
+    (when: 0, part: "left hand"),
+    (when: 0.6, part: "left hand", by: (0.1, 0.9, 0.2), bent: 0.2)
+]
+```
+
+`from` is what lies under it: a move of [`posture`](../posture/README.md), or a movement in another file, which is how a recording is put right. `part`, `by`, `turned` and `bent` are
+as in a `PostureTouch`, for somebody 1.75 metres tall. Each part goes softly through its keys, and from the last to the first again.
+
 ## In a program of your own
 
 ```orion
@@ -33,6 +49,9 @@ choose move_held("wave", seconds, build, in_place: true):
 | one movement | `has_move` `move_lasts` `move_found` `MoveFound` |
 | on a figure of `motion` | `move_held` `model_move_held` `stood_at` |
 | on a model | `lend_move` |
+| made by hand | `MadeMove` `MadeKey` `made_there` `keep_made` `take_made` `forget_moves` `made_as_text` |
+| its keys | `with_key` `without_keys` `keys_moved` `key_times` `made_as_long` |
+| how it is held | `made_held` `made_at` `made_under` `move_looked_at` `any_move_seconds` |
 | over what one does | `acts_on` `acts_nothing` `ActsNow` `over_it` |
 
 ## Watch out for
