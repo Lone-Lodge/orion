@@ -36,7 +36,8 @@ mkdir -p "$work"
 one() {
     local lib="$1" orb n proj rc=0 out broke known
     orb=$(basename "$(dirname "$lib")")
-    n=$(grep -c "^define test_\|^public define test_" "$lib")
+    # One that takes something is a hand to the others, not a test.
+    n=$(grep -c "^\(public \)\{0,1\}define test_[a-z0-9_]*()" "$lib" || true)
     proj="$work/$orb"
     mkdir -p "$proj/src"
     printf '[package]\nname = "orbtest_%s"\nversion = "0.0.1"\n\n[orbs]\n%s = "path:../../../%s"\n' "$orb" "$orb" "$(dirname "$lib")" > "$proj/Orbit.toml"
@@ -59,6 +60,10 @@ one() {
         fi
     elif [ "$rc" != 0 ]; then
         printf '  %s: FAIL, orbit test exited %s\n%s\n' "$orb" "$rc" "$(printf '%s\n' "$out" | tail -8 | sed 's/^/    /')"
+        touch "$proj.red"
+    elif ! printf '%s\n' "$out" | grep -q "^$n test(s)"; then
+        # Green because nothing was asked is how a whole day of these went by.
+        printf '  %s: FAIL, %s tests are written and not all of them were run\n%s\n' "$orb" "$n" "$(printf '%s\n' "$out" | tail -8 | sed 's/^/    /')"
         touch "$proj.red"
     else
         echo "  $orb: $n ok"
