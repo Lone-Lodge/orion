@@ -35,6 +35,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `window_beside` in `window`, `show_beside_window` in `gpu` and `draw_ui_beside` in `ui` do the same for any program.
 - **Four views and layouts in the editor** - see the scene from above, from the front and from the side beside the game, and choose and pull things in any of them. Set the desk
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
+- **An error says where the wrong value came from** - "argument 1 to `total` is a `[text]` but the parameter is declared `[number]`; `b` is given on line 9, from `names` on line 2". One mistake is told once, and not again of all that is read from it.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **A packaged game does not say what files it is made of** - where it would say `foes.or:137` it says `#3f2a9c1b-12`, and `orbit way` tells its maker which line that is.
   `licences.txt` goes along with every game, with the thanks that the fonts, faces and recordings in it ask for. `orbit get` says when an orb is somebody else's code.
