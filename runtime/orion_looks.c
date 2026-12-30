@@ -27,27 +27,55 @@ static void look_noted(const unsigned *at, int count, int how) {
 }
 
 #if defined(_WIN32)
-static HANDLE looks_at, look_others[LOOK_OTHERS];
-/* Where a thread stands. Nothing here may ask for memory or a lock: the one that stands still may hold it. */
-static int look_way_of(HANDLE thread, DWORD64 size, unsigned *at) {
+typedef struct { HANDLE thread; DWORD64 ends; } look_one; /* `ends` is where its stack does */
+static look_one looks_at, look_others[LOOK_OTHERS];
+enum { LOOK_STACK = 1 << 20 }; /* the most of a stack that is copied */
+static DWORD64 *look_copy;     /* and nothing but zeros after it, for a frame that is larger than what is left */
+static DWORD64 look_copy_ends;
+
+/* The thread that calls. */
+static int look_is_me(look_one *it, DWORD64 *room) {
+    ULONG_PTR low = 0, high = 0;
+    HANDLE me;
+    GetCurrentThreadStackLimits(&low, &high);
+    *room = high - low;
+    it->ends = high;
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &me, 0, FALSE, DUPLICATE_SAME_ACCESS)) return 0;
+    __atomic_store_n(&it->thread, me, __ATOMIC_RELEASE);
+    return 1;
+}
+/* Where a thread stands. While it stands still nothing may ask for memory or a lock, since it may be the one that holds it:
+ * `RtlLookupFunctionEntry` waits for a lock that is taken while a dll is loaded, and then neither would ever go on. So its
+ * stack is copied, it goes on, and the way is followed in the copy, where what pointed into the stack points into the copy. */
+static int look_way_of(const look_one *of, DWORD64 size, unsigned *at) {
     CONTEXT c;
-    int count = 0;
+    int count = 0, exact = 1;
+    size_t words = 0;
     c.ContextFlags = CONTEXT_FULL;
-    if (SuspendThread(thread) == (DWORD)-1) return 0;
-    if (GetThreadContext(thread, &c)) {
-        int exact = 1;
-        for (int i = 0; i < 256 && count < LOOK_DEEP && c.Rip; i++) {
-            DWORD64 image = 0, frame = 0;
-            void *data = NULL;
-            if (c.Rip >= looks_base && c.Rip < looks_base + size) at[count++] = (unsigned)(c.Rip - looks_base - (exact ? 0 : 1));
-            PRUNTIME_FUNCTION of = RtlLookupFunctionEntry(c.Rip, &image, NULL);
-            if (of) RtlVirtualUnwind(0, image, c.Rip, of, &c, &data, &frame, NULL);
-            else if (i == 0) { c.Rip = *(DWORD64 *)c.Rsp; c.Rsp += 8; }
-            else break;
-            exact = 0;
-        }
+    if (SuspendThread(of->thread) == (DWORD)-1) return 0;
+    if (GetThreadContext(of->thread, &c) && c.Rsp < of->ends) {
+        words = (size_t)(of->ends - c.Rsp) / 8;
+        if (words > LOOK_STACK / 8) words = LOOK_STACK / 8;
+        memcpy(look_copy, (void *)c.Rsp, words * 8);
     }
-    ResumeThread(thread);
+    ResumeThread(of->thread);
+    if (!words) return 0;
+    DWORD64 from = c.Rsp, moved = (DWORD64)look_copy - from, *own = &c.Rax;
+    for (size_t i = 0; i < words; i++) if (look_copy[i] - from < of->ends - from) look_copy[i] += moved;
+    for (int i = 0; i < 16; i++) if (own[i] - from < of->ends - from) own[i] += moved; /* Rax to R15 */
+    for (int i = 0; i < 256 && count < LOOK_DEEP && c.Rip; i++) {
+        DWORD64 image = 0, frame = 0;
+        void *data = NULL;
+        if (c.Rsp < (DWORD64)look_copy || c.Rsp + 8 > look_copy_ends) break;
+        if (c.Rip >= looks_base && c.Rip < looks_base + size) at[count++] = (unsigned)(c.Rip - looks_base - (exact ? 0 : 1));
+        PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(c.Rip, &image, NULL);
+        if (entry) RtlVirtualUnwind(0, image, c.Rip, entry, &c, &data, &frame, NULL);
+        else if (i == 0) { c.Rip = *(DWORD64 *)c.Rsp; c.Rsp += 8; }
+        else break;
+        exact = 0;
+    }
+    /* A shorter stack next time leaves what was here after it. */
+    memset(look_copy, 0, words * 8);
     return count;
 }
 static DWORD WINAPI looks_go(LPVOID unused) {
@@ -65,28 +93,33 @@ static DWORD WINAPI looks_go(LPVOID unused) {
         else Sleep(1);
         /* No time of its own since the last look: it waits. The clock for that is coarse, so only after some looks. */
         unsigned long long now = 0;
-        if (GetThreadTimes(looks_at, &a, &b, &kernel, &user))
+        if (GetThreadTimes(looks_at.thread, &a, &b, &kernel, &user))
             now = ((unsigned long long)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) + ((unsigned long long)user.dwHighDateTime << 32 | user.dwLowDateTime);
         still = now == was ? still + 1 : 0;
         was = now;
         unsigned at[LOOK_DEEP];
-        int count = look_way_of(looks_at, size, at);
+        int count = look_way_of(&looks_at, size, at);
         look_noted(at, count, still > 16 ? LOOK_WAITS : LOOK_WORKS);
-        HANDLE other = look_other_count ? look_others[turn++ % look_other_count] : NULL;
-        if (other && (count = look_way_of(other, size, at))) look_noted(at, count, LOOK_OTHER);
+        const look_one *other = &look_others[look_other_count ? turn++ % (look_other_count < LOOK_OTHERS ? look_other_count : LOOK_OTHERS) : 0];
+        if (__atomic_load_n(&other->thread, __ATOMIC_ACQUIRE) && (count = look_way_of(other, size, at))) look_noted(at, count, LOOK_OTHER);
     }
     looks_ended = 1;
     return 0;
 }
 static void look_at_me(void) {
-    HANDLE me;
-    if (!looks_on || !DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &me, 0, FALSE, DUPLICATE_SAME_ACCESS)) return;
+    DWORD64 room;
+    if (!looks_on) return;
     int at = __atomic_fetch_add(&look_other_count, 1, __ATOMIC_RELAXED);
-    if (at < LOOK_OTHERS) look_others[at] = me;
+    if (at < LOOK_OTHERS) look_is_me(&look_others[at], &room);
 }
 static int looks_begin(void) {
     looks_base = (uintptr_t)GetModuleHandleW(NULL);
-    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &looks_at, 0, FALSE, DUPLICATE_SAME_ACCESS)) return 0;
+    DWORD64 room = 0;
+    if (!look_is_me(&looks_at, &room)) return 0;
+    /* What is never written to takes no memory, only the promise of it. */
+    look_copy = (DWORD64 *)VirtualAlloc(NULL, LOOK_STACK + room, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!look_copy) return 0;
+    look_copy_ends = (DWORD64)look_copy + LOOK_STACK + room;
     HANDLE t = CreateThread(NULL, 0, looks_go, NULL, 0, NULL);
     if (t) SetThreadPriority(t, THREAD_PRIORITY_TIME_CRITICAL);
     return t != NULL;
