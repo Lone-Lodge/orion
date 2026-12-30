@@ -22,6 +22,8 @@ LOOPS = {
     "fire": ("v_campfire.ogg", [(4, 32)], 0, 1, 60, 0, -28, 2),
     "crickets": ("t_crickets.mp3", [(0.3, 11.2)], 0, 2, 1500, 0, -28, 2),
     "birds": ("t_birds.ogg", [(0, 30.6)], 0, 2, 900, 0, -27, 2),
+    # Made by tools/crowd.or.
+    "crowd": ("crowd.wav", [(0, 25.9)], 0, 2, 130, 4200, -27, 0),
     "drips": ("v_drips.ogg", [(0.5, 36)], 0, 1, 120, 0, -36, 1),
 }
 CALLS = {

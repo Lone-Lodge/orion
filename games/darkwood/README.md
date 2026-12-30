@@ -28,6 +28,8 @@ goes round trees by itself. It is evening when one comes down to the town.
 | V | right | drink out of a flask; there are three, and the saddlebag fills them |
 | Tab | R3 | keep an eye on one |
 | 1 | up | ride |
+| F | L3 | look at what lies there, and talk |
+| I, K, J | View | the bag, what the warden has learnt, and the journal; Q and E turn the page |
 
 The warden is a man in black plate with his helm shut. His mantle is strands of [`hair`](../../orbs/hair), and his voice is worked out by [`voice`](../../orbs/voice).
 
@@ -35,6 +37,15 @@ The warden is a man in black plate with his helm shut. His mantle is strands of 
 fires by the path and meet light blows with their own blade, a brute gives way for heavy ones only, and wolves go round one, leap, and run when half of
 them have fallen. In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
 
-**F shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
+**What there is to do.** Runa stands by the stairs in the square, and her son has not come down from the bell in the wood. Talk to her with F: the journal, the
+corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
+is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
+
+**What one hears.** Each place has an air of its own, and one goes softly over into the next: the sough of the firs and small birds in the wood, open wind
+on the look-out, crickets at dusk, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
+what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
+([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
+
+**6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
 The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.
