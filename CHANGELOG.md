@@ -1189,6 +1189,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Programs link on a Mac, and for Android, again**: what notes who takes memory is not there, and was called all the same.
 - **What has been built is kept for three days**, as was meant: on Linux and Mac it was thrown away after four minutes, so a small change took as long as a new
   program, and two that were built at once could take a part from each other.
 - **`use character` without `use adventure` builds**: a game with a plain `use physics` made the features beside it forget which `box` they had asked for by name.

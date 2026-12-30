@@ -3,7 +3,7 @@
  * With `orbit run --record` one small value in each half megabyte is noted, and every large one, with the way there (orion_way.c).
  * A noted small value gets a block of its own, so that the heap knows it when it is given back, and nothing is asked of the others.
  * For each way is kept what it has taken in all, what it holds now, and what it held long before, for what only grows. */
-#if !defined(__wasm__) && !defined(__APPLE__) && !defined(__ANDROID__) && (defined(__x86_64__) || defined(__aarch64__))
+#if defined(HAS_TAKES)
 enum { TAKE_DEEP = 24, TAKE_WAYS = 1 << 13, TAKE_LIVE = 1 << 17, TAKE_EACH = (1 << 19) + 8 }; /* never as large as whole blocks are */
 typedef struct { unsigned long long key; long long now, seen, mid, early, taken; unsigned at[TAKE_DEEP]; int count; } take_way;
 typedef struct { size_t block; long long size; int way; } take_live;

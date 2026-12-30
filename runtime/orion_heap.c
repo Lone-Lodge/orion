@@ -199,8 +199,9 @@ __attribute__((noinline)) static unsigned int count_down_shared(heap_head *h) {
 }
 static inline unsigned int count_down(heap_head *h) { return THREADS_LIVE ? count_down_shared(h) : --h->count; }
 
-#if !defined(__wasm__)
-/* orion_takes.c sets the first, and is told of what large values do. */
+/* Where orion_takes.c is there it sets the first, and is told of what large values do. */
+#if !defined(__wasm__) && !defined(__APPLE__) && !defined(__ANDROID__) && (defined(__x86_64__) || defined(__aarch64__))
+#define HAS_TAKES 1
 static heap_head *(*heap_asks)(size_t size, size_t room) = NULL;
 static void take_given(size_t block);
 static void take_grew(size_t block, long long size);
@@ -936,7 +937,7 @@ static heap_head *heap_take(size_t size, size_t room) {
     if (THREADS_LIVE) return own_take(size, room);
     if (!heap_ready) {
         if (!heap_base) heap_open();
-#if !defined(__wasm__)
+#if defined(HAS_TAKES)
         heap_ready = !heap_asks;
         heap_head *noted = heap_asks ? heap_asks(size, room) : NULL;
         if (noted) return noted;
