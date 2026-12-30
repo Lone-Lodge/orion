@@ -185,15 +185,62 @@ public define weathered(k: Skin, wet: f32, snow: f32, grain: f32) -> Skin:
     dark = 1 - wet * 0.45 * k.rough
     Skin{..k, colour: mix(scale(k.colour, dark), snow_white, white), rough: between(k.rough * (1 - wet * 0.45), 0.92, white), glow: k.glow * (1 - white), metal: k.metal * (1 - white)}
 
+# How deep in a crack `along` metres is on the way across the cracks, that come `often` a metre, and how the side it is on leans.
+define split_at(along: f32, often: f32, seen: f32) -> Vec2:
+    x = along * often
+    n = floor(x)
+    # To the crack at the low side of it, which not all have.
+    left = (x - n) / often
+    here = lot(n)
+    thin = 0.006 + 0.014 * lot(n + 40) + seen * 0.7
+    vec2(if here > 0.45 then 1 - soft(thin * 0.3, thin, left) else 0, here - 0.5)
+
+define lot(n: f32) -> f32:
+    x = n * 0.6180339 + 0.137
+    y = (x - floor(x)) * 91.17
+    y - floor(y)
+
+# Rock that has been outside for long: flat sides where pieces have come off, cracks, lichen on what the sun gets to and
+# moss on top. What is smaller than a pixel is let go of.
+define paint_rock(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now) -> Vec4:
+    seen = pixel_wide(s.place, air)
+    up = norm(s.facing)
+    large = noise_slope(scale(s.own, 0.7))
+    middle = slanted(scale(s.own, 3.1))
+    small = slanted(scale(s.own, 13))
+    close = close_grain(s.own, seen)
+    to_middle = soft(0.7, 0.2, seen * 3.1)
+    to_small = soft(0.7, 0.2, seen * 13)
+    # It splits along three ways, here and there, and what is on one side of a crack leans a little otherwise than the other.
+    bent = (large.w - 0.5) * 0.5 + (middle.w - 0.5) * 0.1 + (small.w - 0.5) * 0.02
+    a = split_at(dot(s.own, vec3(0.55, 0.8, 0.24)) + bent, 1.3, seen)
+    b = split_at(dot(s.own, vec3(-0.77, 0.42, 0.48)) + bent, 0.9, seen)
+    c = split_at(dot(s.own, vec3(0.3, -0.35, 0.89)) - bent, 0.6, seen)
+    crack = max(a.x, max(b.x, c.x)) * soft(0.07, 0.015, seen) * soft(0.3, 0.55, middle.w * 0.5 + large.w * 0.5)
+    sides = add(scale(vec3(0.55, 0.8, 0.24), a.y), add(scale(vec3(-0.77, 0.42, 0.48), b.y), scale(vec3(0.3, -0.35, 0.89), c.y)))
+    grain = (large.w - 0.5) * 0.35 + (middle.w - 0.5) * 0.3 * to_middle + (small.w - 0.5) * 0.4 * to_small + close.w * 0.5
+    slope = add(scale(vec3(middle.x, middle.y, middle.z), 0.16 * to_middle), add(scale(vec3(small.x, small.y, small.z), 0.13 * to_small), add(scale(sides, 0.55 * to_middle), scale(vec3(close.x, close.y, close.z), 0.2))))
+    facing = uneven(up, turn(s.turned, slope), 1)
+    bare = scale(mix(s.paint, times(s.paint, vec3(1.14, 1, 0.84)), soft(0.35, 0.75, large.w)), (1 + grain) * (1 - 0.62 * crack))
+    # Lichen grows in round spots with an uneven edge.
+    spots = soft(0.6, 0.76, large.w * 0.3 + middle.w * 0.35 + small.w * 0.4) * soft(-0.2, 0.5, up.y) * (1 - crack)
+    pale = mix(vec3(0.36, 0.38, 0.27), vec3(0.4, 0.31, 0.13), soft(0.55, 0.75, large.w))
+    old = mix(bare, scale(pale, 0.8 + 0.5 * small.w), spots * 0.5)
+    moss = soft(0.72, 0.95, up.y + (large.w - 0.5) * 0.5 + (middle.w - 0.5) * 0.35 + crack * 0.2)
+    grown = mix(old, scale(vec3(0.1, 0.16, 0.035), 0.6 + 0.8 * small.w), moss * 0.85)
+    k = Skin{colour: grown, facing: facing, rough: clamp(material.rough + grain * 0.2 + moss * 0.1, 0.3, 1), metal: 0, glow: material.glow}
+    finished(lit(weathered(k, now.on_wet, now.on_snow, middle.w), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
 # As `render` draws what has no look of its own, and then the weather on it.
 define paint_outside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now) -> Vec4:
     coarse = noise_slope(scale(s.own, material.fine))
     small = noise(scale(s.own, material.fine * 3.7))
     grain = coarse.w * 0.6 + small * 0.4
-    grains = distance(s.place, air.eye) * air.lens.y * 0.002 * material.fine
-    slope = scale(vec3(coarse.x, coarse.y, coarse.z), 0.7 * soft(0.7, 0.2, grains))
+    seen = pixel_wide(s.place, air)
+    close = close_grain(s.own, seen)
+    slope = add(scale(vec3(coarse.x, coarse.y, coarse.z), 0.7 * soft(0.7, 0.2, seen * material.fine)), vec3(close.x, close.y, close.z))
     facing = uneven(norm(s.facing), turn(s.turned, slope), material.grain * 0.5)
-    k = Skin{colour: scale(s.paint, 1 + (grain - 0.5) * 2 * material.grain), facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
+    k = Skin{colour: scale(s.paint, 1 + (grain + close.w - 0.5) * 2 * material.grain), facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
     dusty = Skin{..k, colour: mix(k.colour, dust_paint, now.on_sand * soft(0.2, 0.8, k.facing.y + (coarse.w - 0.5) * 0.5) * 0.7)}
     finished(lit(weathered(dusty, now.on_wet, now.on_snow, coarse.w), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
@@ -553,7 +600,7 @@ define bow_paint(s: Whole, depths: Picture, air: Air, now: Now) -> Vec4:
 # A flash of lightning: its pieces, and how many seconds are left of it.
 type Bolt: pieces: list of Copy, at: Vec3, left: f32
 
-type Looks: ground: Look, outside: Look, swaying: Look, meadow: Look, bow: Look, lawn: Look, lake: Look
+type Looks: ground: Look, outside: Look, rock: maybe Look, rock_cut: maybe Look, swaying: Look, meadow: Look, bow: Look, lawn: Look, lake: Look
 
 # What is kept from one picture to the next. `drops` and `flakes` are how many are born in a
 # second when it falls as hardest, and may be changed: fewer for a slow card. `year` is what `follow_year` was told last.
@@ -574,7 +621,7 @@ public define new_scenery(edit fx: Vfx, land: Land) -> Scenery:
     leaf = add_effect(edit fx, own_effect("leaf", shader_of(leaf_on), look(shader_of(leaf_corner), shader_of(leaf_paint), onto: Onto.bright), 2048))
     year = Year{..new_year(), ice: 0, litter: 0, fresh: 0, turned: 0, bare: 0}
     Scenery{patches: keep_data(land.patches), year: year, grit: grit, leaf: leaf, now: now_of(new_sky(), land, year), rain: rain, snow: snow, drops: 7500, flakes: 1600, bolts: [], piece: model(box_mesh(vec3(1, 1, 1))),
-        looks: Looks{ground: look(shader_of(stand_ground), shader_of(paint_ground), deep: true, onto: Onto.bright, held: true), outside: own_look(shader_of(paint_outside)), swaying: look(shader_of(stand_swaying), shader_of(paint_outside), deep: true, onto: Onto.bright, held: true), meadow: look(shader_of(stand_meadow), shader_of(paint_meadow), deep: true, onto: Onto.bright, held: true), bow: look(shader_of(bow_corner), shader_of(bow_paint), light: true, onto: Onto.bright),
+        looks: Looks{ground: look(shader_of(stand_ground), shader_of(paint_ground), deep: true, onto: Onto.bright, held: true), outside: own_look(shader_of(paint_outside)), rock: none, rock_cut: none, swaying: look(shader_of(stand_swaying), shader_of(paint_outside), deep: true, onto: Onto.bright, held: true), meadow: look(shader_of(stand_meadow), shader_of(paint_meadow), deep: true, onto: Onto.bright, held: true), bow: look(shader_of(bow_corner), shader_of(bow_paint), light: true, onto: Onto.bright),
             lawn: own_form(shader_of(stand_lawn), shader_of(paint_lawn), clear: true), lake: own_look(shader_of(lake_lit))},
         part: 0, struck: 0, one_more: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), bow: 0, band: 0, lies: [true, true, true, true]}
 
@@ -628,6 +675,22 @@ public define ground_copies(seen: Scenery, c: Copies) -> Copies:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define outside(seen: Scenery, c: Copies) -> Copies:
     with_look(c, seen.looks.outside, seen)
+
+# The same for rock, that shows its cracks, its lichen and its moss. The model may be a `fine_model`. A game without rock
+# never has to wait for these looks, so they are made the first time.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define rocky(edit seen: Scenery, c: Copies) -> Copies:
+    if c.model.cut is not none:
+        l = choose seen.looks.rock_cut:
+            some(made) then made
+            none then own_look(shader_of(paint_rock), cut: true)
+        seen.looks.rock_cut = some(l)
+        return with_look(c, l, seen)
+    l = choose seen.looks.rock:
+        some(made) then made
+        none then own_look(shader_of(paint_rock))
+    seen.looks.rock = some(l)
+    with_look(c, l, seen)
 
 # The same for what bends in the wind. The model stands on y 0, and in `on` of its corners x
 # is how much it bends and y how much it trembles: 1 and 1 for leaves.
