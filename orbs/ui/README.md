@@ -211,6 +211,8 @@ draw_ui(edit g.ui, s)
   picture before. `kept` is a `Kept<Wish>` from `new_kept()` that the program holds on to. It is what the engine uses, and what a large view needs.
 - **`rest_of(ui, s)`** is the screen without what was meant for the menus, so nobody walks
   while there is a menu or shoots when a button is pressed. Use it for the rest of the game.
+- **A window beside the first** (`window_beside` in [`window`](../window/README.md)) has its part of the same view, as far to the right as its
+  `from` says. `tell_beside(edit ui, places)` before `ask`, so that menus open in it, and `draw_ui_beside(edit ui, s, from)` onto a picture for it.
 - **Everything finds its place.** Text breaks, rows go on below, and what is higher than the
   window scrolls. `size` in `Ui` makes it all larger, for the one who needs it.
 
