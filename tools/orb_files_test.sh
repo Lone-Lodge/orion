@@ -29,6 +29,12 @@ build alone.or && fail "a list after use no longer says what a program asks for"
 [ "$("$ROOT/dist/orion.exe" asked.or orbs orbs "$ROOT/orbs" | tr -d '\r' | grep -x 'ORB pond')" ] || fail "a name in the second file does not find the orb"
 build begun.or || fail "a program without main is not begun"
 build orbs/pond/fish.or && build orbs/pond/water.or || fail "an orb cannot be read by one of its files"
+# A choice of a type that the list after `use` leaves out does not stand before a function of that name.
+printf 'public type Bait: still(number, number), gone\n' > orbs/pond/bait.or
+printf 'public define still(a: number, b: number) -> number: a + b\n' > orbs/shore/calm.or
+printf 'use pond (carp)\nuse shore\ndefine main() -> number: still(2, 3) + length([carp()])\n' > chosen.or
+build chosen.or || fail "a choice that nobody asked for stands before a function"
+rm orbs/pond/bait.or orbs/shore/calm.or
 # Two orbs that use each other: the one that is read by itself is the one the other uses.
 printf 'use shore\npublic define pool() -> Fish: named(carp())\ndefine test_pool(): require pool().name is "carp"\n' > orbs/pond/pool.or
 printf 'use pond\npublic define wide() -> number: 5\npublic define named(f: Fish) -> Fish: Fish{..f}\n' > orbs/shore/lib.or
