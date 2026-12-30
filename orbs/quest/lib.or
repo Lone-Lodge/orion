@@ -2,6 +2,7 @@
 #
 #   QuestBook  read_quests  quest_faults  quest_asks  quest_adds  quest_says  no_quest_book
 #   Quests  new_quests  begin_quest  drop_quest  follow_quests  QuestNews  QuestWhat
+#   stuck_quests                                  tried in every order before anybody plays
 #   quests_now  goals_now  QuestGoal  quest_stage  QuestStage  quest_time  quest_fact
 #
 #   book = read_quests(file_read("island.quests"))
@@ -13,6 +14,7 @@
 # chased, and knows nothing else of it. How the text is written: README.md.
 
 use scene
+use tester (Trial, Checked, trial, in_the_end, some_time, check_every_state)
 
 # --- What is written ---
 
@@ -316,6 +318,112 @@ define all_met(w: QuestWritten, names: list of text, goals: list of GoalGone) ->
         if not any(w.goals, (g: GoalWritten) -> truth: g.name is name and is_let_go(w, goals, g)): return false
     true
 
+# --- Tried before anybody plays ---
+
+# A world of nothing but the facts that the quests ask for, in the order of `quest_asks`.
+type QuestWorld: quests: Quests, facts: list of number
+
+# Does all that a player could do for each quest, in every order there is, and answers with what is
+# wrong and the shortest way there: one that cannot be begun or done at all, and one that can be
+# begun so that it never comes to an end. `there_is` says how many there are of what the world has
+# only a few of. There is plenty of all the rest, and what quests give each other is counted.
+# Nothing is taken from the player, and no time goes.
+public define stuck_quests(book: QuestBook, there_is: table of number = {}, most = 20000) -> list of text:
+    # no example: needs a book - proven by test_a_quest_that_gets_stuck_is_told
+    edit out: list of text = []
+    loop q in book.quests:
+        with_it = only_with(book, q.name)
+        names = quest_asks(with_it)
+        doings = quest_doings(with_it, names)
+        found = check_every_state(quest_trial(with_it, q.name, names, doings, there_is), most: most)
+        if found.faults[0] is not none: out = append(out, "`{q.name}` can never be begun")
+        else if found.faults[1] is not none: out = append(out, "`{q.name}` can never be done")
+        else:
+            if let some(way) = found.faults[2]:
+                done = loop m in way.moves: collect doings[m]
+                out = append(out, "`{q.name}` can never be done after: {join(done, ", ")}")
+        if not found.whole: out = append(out, "`{q.name}` - there is more to try than {most} states, so not all was")
+    out
+
+# The quest and those that it hears of: whose facts it asks for, as `lamp.done`, and who give what it
+# asks for. The others do not touch it.
+define only_with(book: QuestBook, name: text) -> QuestBook:
+    edit names = [name]
+    edit k = 0
+    loop while k < length(names):
+        asks = quest_asks(QuestBook{quests: [book.quests[book.index[names[k]]]], index: {}})
+        loop q in book.quests:
+            gives = quest_adds(QuestBook{quests: [q], index: {}})
+            if not has(names, q.name) and any(asks, (a: text) -> truth: has(gives, a) or starts_with(a, "{q.name}.")): names = append(names, q.name)
+        k += 1
+    # One that is done `again` and again has no end.
+    quests = loop q in book.quests where has(names, q.name): collect QuestWritten{..q, again: false}
+    edit index: table of number = {}
+    loop i, q in quests: index[q.name] = i
+    QuestBook{quests: quests, index: index}
+
+begin_word = "begin "
+
+# What a player can do: bring about a fact, or take up a quest that does not begin by itself. That
+# somebody makes it fail is their own choice, so what only does that is left out.
+define quest_doings(book: QuestBook, names: list of text) -> list of text:
+    edit wanted: list of text = []
+    loop q in book.quests:
+        wanted = with_names(wanted, q.needs)
+        loop g in q.goals: wanted = append(wanted, g.of)
+    facts = keep(names, (n: text) -> truth: has(wanted, n) and not is_of_a_quest(book, n))
+    facts + loop q in book.quests where not q.itself: collect "{begin_word}{q.name}"
+
+define is_of_a_quest(book: QuestBook, fact: text) -> truth: contains(fact, ".") and has(book.index, split(fact, ".")[0])
+
+define quest_trial(book: QuestBook, name: text, names: list of text, doings: list of text, there_is: table of number) -> Trial<QuestWorld>:
+    first = followed(QuestWorld{quests: new_quests(), facts: loop _n in names: collect 0}, book, names)
+    plays = (now: QuestWorld, move: number) -> QuestWorld: after_doing(now, book, names, doings[move], there_is)
+    stage = (w: QuestWorld) -> QuestStage: quest_stage(w.quests, name)
+    trial((_seed: number) -> QuestWorld: first, plays, max(1, length(doings)), 1, [
+        some_time("begun", (w: QuestWorld) -> truth: stage(w) is not not_begun),
+        some_time("done", (w: QuestWorld) -> truth: stage(w) is quest_is_done),
+        in_the_end("ended", (w: QuestWorld) -> truth: stage(w) is not under_way)
+    ])
+
+define after_doing(now: QuestWorld, book: QuestBook, names: list of text, doing: text, there_is: table of number) -> QuestWorld:
+    edit w = now
+    if starts_with(doing, begin_word) and not has(names, doing):
+        if not begin_quest(edit w.quests, book, part(doing, length(begin_word), length(doing))): return now
+        return followed(w, book, names)
+    at = find(names, doing)
+    if has(there_is, doing):
+        if w.facts[at] >= there_is[doing]: return now
+    # Of what there is plenty of, no more than somebody asks for.
+    else if w.facts[at] >= asked_most(w, book, doing): return now
+    w.facts[at] += 1
+    followed(w, book, names)
+
+# The most of a fact that anything asks for as it is now.
+define asked_most(w: QuestWorld, book: QuestBook, fact: text) -> number:
+    edit most = 0
+    loop q in book.quests:
+        loop asked in [q.needs, q.lacks]:
+            if has(asked, fact): most = max(most, asked[fact])
+        at = gone_at(w.quests, q.name)
+        loop g in q.goals where g.of is fact:
+            from = if at < 0 then 0 else goal_in(w.quests.all[at].goals, g.name).from
+            most = max(most, from + g.count)
+    most
+
+# The quests look at the facts until nothing more comes of it.
+define followed(now: QuestWorld, book: QuestBook, names: list of text) -> QuestWorld:
+    edit w = now
+    loop:
+        news = follow_quests(edit w.quests, book, (n: text) -> number: quest_fact(w.quests, n, at_name(names, w.facts, n)))
+        if length(news) is 0: return w
+        loop n in news:
+            loop fact, more in n.adds:
+                if has(names, fact): w.facts[find(names, fact)] += more
+
+define at_name(names: list of text, facts: list of number, name: text) -> number:
+    if has(names, name) then facts[find(names, name)] else 0
+
 # --- What there is to show ---
 
 public define quest_stage(q: Quests, name: text) -> QuestStage:
@@ -475,3 +583,25 @@ define test_an_alternative_opens_the_following_goal():
             require quest_fact(q, "lamp.done") is 1
             require quest_fact(q, "lamp.chase") is 0
             require follow_quests(edit q, book, facts) is []
+
+define stuck_in(source: text, there_is: table of number = {}) -> list of text:
+    choose read_quests(source):
+        ok(book) then stuck_quests(book, there_is)
+        error(why) then [why]
+
+define test_a_quest_that_gets_stuck_is_told():
+    wolves = "quest wolves:\n    needs = \{\"promised\": 1}\n    goal wolf:\n        of = \"wolf slain\"\n        count = 2\n        fresh = true\n"
+    # Wolves that were slain before are not counted, and there are only two.
+    require stuck_in(wolves) is []
+    require stuck_in(wolves, {"wolf slain": 2}) is ["`wolves` can never be done after: wolf slain, promised"]
+    require stuck_in(wolves, {"wolf slain": 1}) is ["`wolves` can never be done"]
+    require stuck_in(wolves, {"promised": 0}) is ["`wolves` can never be begun"]
+    # Another quest gives what is asked for, or stands in the way of it.
+    key = "quest door:\n    goal open:\n        of = \"key\"\n"
+    thief = "quest thief:\n    adds = \{\"key\": 1}\n    goal go:\n        of = \"wolves.done\"\n"
+    require stuck_in(key + thief + wolves, {"key": 0}) is []
+    require stuck_in(key + thief + wolves, {"key": 0, "wolf slain": 1}) is ["`door` can never be done", "`thief` can never be done", "`wolves` can never be done"]
+    require stuck_in("quest a:\n    fails = \{\"rut\": 1}\n    goal go:\n        of = \"rut\"\n") is ["`a` can never be done"]
+    require stuck_in("quest a:\n    needs = \{\"b.done\": 1}\n    goal go:\n        of = \"x\"\nquest b:\n    needs = \{\"a.done\": 1}\n    goal go:\n        of = \"x\"\n") is ["`a` can never be begun", "`b` can never be begun"]
+    # What the tests above are played with.
+    require stuck_quests(tested()) is []

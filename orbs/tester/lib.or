@@ -4,6 +4,7 @@
 #   play_worlds  misses  first_miss  report_in_words  most_that_hold
 #   moves_in  replay  simpler
 #   search_in  search  search_way  dead_ends
+#   check_every_state  checked_in_words      nothing left to chance, for what is small
 #   futures  best_future                     the same moment, gone on from in many ways
 #   new_guard  keep_watch  news_in_words     goals that are told of when a change breaks them
 #
@@ -476,6 +477,109 @@ public define dead_ends given state (s: Search<state>, goal: number, sure = 4) -
         if not gets_there[i] and p.tried >= sure: out = append(out, i)
     out
 
+# --- Every state there is ---
+
+# What there was to find when nothing is left to chance. `states` is how many different ones the
+# model can be in, `whole` whether that is all of them, and `faults` has a way for each goal: the
+# shortest there is to where it goes wrong, or none for a goal that holds.
+public type Checked: states: number, longest: number, whole: truth, faults: list of maybe SearchWay
+
+# Tries every move from every state, the nearest first, until there is nothing new or `most` states
+# have been seen. Two states are the same when all that is in them is, so leave out what only
+# counts, such as the time that has gone.
+#   always      holds in every state
+#   in_the_end  can still be reached, whatever has been done: there is no state one is stuck in
+#   some_time   holds in some state
+# Made for what is small and must be right: a quest, a door with a lock, a talk between two programs.
+# no example: takes functions - proven by test_every_state_is_tried
+public define check_every_state given state (t: Trial<state>, seed = 0, most = 100000) -> Checked:
+    first: state = t.begins(seed)
+    edit known: table of number = {}
+    known["{first}"] = 0
+    # How each state was come to, and every step there is between two of them.
+    edit came = [Step{from: -1, move: 0, to: 0}]
+    edit steps: list of Step = []
+    edit near = [first]
+    edit base = 0
+    edit longest = 0
+    edit whole = true
+    edit wrong = loop _g in t.goals: collect -1
+    edit met: list of number = []
+    loop while length(near) > 0:
+        edit next: list of state = []
+        loop i, now in near:
+            at = base + i
+            edit bits = 0
+            loop k, g in t.goals:
+                holds = g.met(now)
+                if holds: bits = bits | (1 << k)
+                if not holds and g.asked is When.every_step and wrong[k] < 0: wrong[k] = at
+            met = append(met, bits)
+            if t.over(now): continue
+            loop move in 0 until t.moves:
+                after: state = t.plays(now, move)
+                key = "{after}"
+                if not has(known, key):
+                    if length(came) >= most:
+                        whole = false
+                        continue
+                    known[key] = length(came)
+                    came = append(came, Step{from: at, move: move, to: length(came)})
+                    next = append(next, after)
+                if known[key] is not at: steps = append(steps, Step{from: at, move: move, to: known[key]})
+        base += length(near)
+        near = next
+        if length(near) > 0: longest += 1
+    loop k, g in t.goals:
+        if g.asked is When.last_step: wrong[k] = first_stuck(steps, met, k)
+        # One that never holds has gone wrong already in the first state, and in none when some are left.
+        if g.asked is When.any_step and whole and not any(met, (b: number) -> truth: b & (1 << k) is not 0): wrong[k] = 0
+        # What was not tried might have been the way out.
+        if g.asked is When.last_step and not whole: wrong[k] = -1
+    faults: list of maybe SearchWay = loop at in wrong: collect if at < 0 then none else some(Way{seed: seed, moves: moves_back(came, at)})
+    Checked{states: length(came), longest: longest, whole: whole, faults: faults}
+
+type Step: from: number, move: number, to: number
+
+# The first state from which there is no way to where the goal holds, or -1.
+define first_stuck(steps: list of Step, met: list of number, goal: number) -> number:
+    edit back: list of list of number = loop _m in met: collect []
+    loop s in steps: back[s.to] = append(back[s.to], s.from)
+    edit gets_there = loop bits in met: collect bits & (1 << goal) is not 0
+    edit next = loop i, there in gets_there:
+        if there: collect i
+    edit k = 0
+    loop while k < length(next):
+        loop from in back[next[k]]:
+            if not gets_there[from]:
+                gets_there[from] = true
+                next = append(next, from)
+        k += 1
+    loop i, there in gets_there:
+        if not there: return i
+    -1
+
+define moves_back(came: list of Step, state: number) -> list of number:
+    edit out: list of number = []
+    edit at = state
+    loop while at > 0:
+        out = append(out, came[at].move)
+        at = came[at].from
+    reversed(out)
+
+# What was found, a line for each goal. `named` says what a move is called.
+# no example: takes functions - proven by test_every_state_is_tried
+public define checked_in_words given state (t: Trial<state>, found: Checked, named: function(number) -> text) -> text:
+    of_all = if found.whole then "all {found.states} states" else "the first {found.states} states, and there are more"
+    lines = loop k, g in t.goals: collect choose found.faults[k]:
+        none then
+            if not found.whole and g.asked is not When.every_step then "{g.name}: not known, {of_all}" else "{g.name}: yes, in {of_all}"
+        some(way) then
+            if g.asked is When.any_step then "{g.name}: never, in {of_all}"
+            else if length(way.moves) is 0 then "{g.name}: no, not from the start"
+            else "{g.name}: no, not after {join(each(way.moves, named), ", ")}"
+    join(lines, "\n")
+
 # --- Several futures ---
 
 # One way to go on from a moment: the moves, how the world was after them, and how good that
@@ -750,6 +854,51 @@ define test_a_search_finds_what_goes_wrong():
             require play_way(t, way).missed is 0
 
 # Along a line, with a wall at 20 that is a door from the 30th turn on.
+# Two who each wait for what the other has taken.
+type TesterTestForks: ann: number, bo: number, left: truth, right: truth, eaten: number
+
+define test_dine(now: TesterTestForks, move: number, bo_first_left: truth) -> TesterTestForks:
+    edit f = now
+    choose move:
+        0 then
+            if f.ann is 0 and f.left:
+                f.left = false
+                f.ann = 1
+            else if f.ann is 1 and f.right:
+                f.right = false
+                f.ann = 2
+        1 then
+            wants_left = (f.bo is 0) is bo_first_left
+            if f.bo < 2 and (if wants_left then f.left else f.right):
+                if wants_left: f.left = false
+                else: f.right = false
+                f.bo += 1
+        2 then
+            if f.ann is 2: return TesterTestForks{..f, ann: 0, left: true, right: true, eaten: 1}
+        other then
+            if f.bo is 2: return TesterTestForks{..f, bo: 0, left: true, right: true, eaten: 1}
+    f
+
+define test_table(bo_first_left: truth) -> Trial<TesterTestForks>:
+    start = TesterTestForks{ann: 0, bo: 0, left: true, right: true, eaten: 0}
+    trial((_s: number) -> TesterTestForks: start, (f: TesterTestForks, move: number) -> TesterTestForks: test_dine(f, move, bo_first_left), 4, 100, [
+        always("a fork is held by one", (f: TesterTestForks) -> truth: f.ann + f.bo <= 2),
+        in_the_end("somebody eats", (f: TesterTestForks) -> truth: f.ann is 2 or f.bo is 2),
+        some_time("both eat at once", (f: TesterTestForks) -> truth: f.ann is 2 and f.bo is 2)
+    ])
+
+define test_every_state_is_tried():
+    names = ["Ann takes", "Bo takes", "Ann puts back", "Bo puts back"]
+    named = (move: number) -> text: names[move]
+    stuck = check_every_state(test_table(false))
+    require stuck.whole
+    require checked_in_words(test_table(false), stuck, named) is "a fork is held by one: yes, in all 12 states\nsomebody eats: no, not after Ann takes, Bo takes\nboth eat at once: never, in all 12 states"
+    calm = check_every_state(test_table(true))
+    require calm.faults[1] is none
+    few = check_every_state(test_table(true), most: 3)
+    require not few.whole and few.states is 3
+    require contains(checked_in_words(test_table(true), few, named), "somebody eats: not known")
+
 define test_one_who_looks_ahead_gets_there():
     walk = (w: TesterTestWalker, move: number) -> TesterTestWalker: if w.at is 20 and move is 1 and w.turn < 30 then w else test_walk(w, move)
     # At -3 one falls.
