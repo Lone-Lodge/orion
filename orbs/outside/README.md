@@ -32,7 +32,7 @@ loop it in news_from(edit line):
 |---|---|
 | a line | `line_to` `no_line` `news_from` `tell_line` `hang_up` |
 | a request | `send_out` `ask_out` `send_form` `answer_from` `went_well` `finish_sending` `in_address` |
-| where am I | `in_page` |
+| where am I | `outside_in_page` |
 
 ## Watch out for
 
