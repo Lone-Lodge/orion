@@ -1064,6 +1064,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - A `choose` whose arms gave a number and a text, a number out of a field handed on as a text, and `t: text = n` with a number from a function crashed the
   program while it ran. All three are refused, and say which is which. A `choose` between what another `choose` gives is built.
+- The compiler looked away from what came out of a table (`ages["Bo"]` for a text), from what a function without a name answers (`f: () -> text = (): 3`), and
+  from a truth or a choice where a number is wanted, and the other way round. Of 7,560 small programs with a value of the wrong kind in 12 places,
+  1 in 8 got through; now 1 in 60, and nothing in the engine or its games had to change.
 - A `main` that ends with `require` ends with 0, and not with the name that was given just above it.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.

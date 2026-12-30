@@ -1662,6 +1662,7 @@ define is_number_ir(t: text) -> truth:
 # The number `id` as `want`, a `number` or an `f32`. A whole number that is known here and
 # that an `f32` would change is refused; `as f32` says that near is enough.
 define as_real(fn_in: IRFn, id: number, want: text) -> PushResult:
+    if id >= 0 and is_said_word(get_value_type(fn_in, id)): compile_error("orion: ERROR at {otir_here()} - a `{friendly_type(get_value_type(fn_in, id))}` is no number")
     if want is "f32": refuse_lost(fn_in, id)
     as_near(fn_in, id, want)
 
@@ -6101,7 +6102,7 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                     matched_id = pr_fp.id
                 if is_real_ir(fld_val_ty) and decl_field_type is "i64" and not is_open:
                     refuse_fraction("field `{decl_name}` of `{struct_name}`", if has(prov, "line") then prov else node)
-                if is_real_ir(fld_val_ty) and is_whole_ir(decl_field_type) and not is_open:
+                if is_real_ir(fld_val_ty) and is_whole_ir(decl_field_type) and not is_said_word(decl_field_type) and not is_open:
                     de_fp = ir_fn_push(current_fn, ir_fptosi(matched_id))
                     current_fn = de_fp.function
                     matched_id = de_fp.id
@@ -6605,7 +6606,7 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
         return as_real(fn_value, value_id, want)
     if is_real_ir(got) and want is "i64" and param_type_known(callee_g, index):
         refuse_fraction(argument_said(argument_at(node, index, callee_g), index, spoken), node)
-    if is_real_ir(got) and is_whole_ir(want):
+    if is_real_ir(got) and is_whole_ir(want) and not is_said_word(want):
         return ir_fn_push(fn_value, ir_fptosi(value_id))
     if wants_reals(fn_value, value_id, want):
         return list_as_real(fn_value, value_id, want, node)
@@ -7277,7 +7278,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                                 refuse_wrong_call(cf_fn, cf_args, takes, method, node)
                             fld_key = "otir:fldfn:{slot_int_or_zero(\"otir:ep\")}:{strip_struct_prefix(rcv_ty)}:{method}"
                             cf_told = if slot_has(fld_key) then field_answer(slot_get(fld_key), strip_struct_prefix(rcv_ty), fidx, rcv_ty) else "i64"
-                            cf_ret = if cf_told is "truth" then cf_told else otir_ret_storage(cf_told)
+                            cf_ret = otir_ret_storage(cf_told)
                             result = call_fn_value(cf_fn, cf_scope, pr_fld.id, cf_args, cf_ret, method, node)
                             did_field_call = true
             if not did_field_call:
@@ -7748,6 +7749,12 @@ define list_leaf(t: text) -> text:
 define param_type_known(fn_name: text, index: number) -> truth:
     slot_int_or_zero("otir:pknown:" + fn_name + ":{index}") is 1
 
+# Does this function say that it answers a whole number? One without a name, that says nothing, may answer a truth.
+define is_told_whole(fn_name: text) -> truth:
+    if not slot_has(otir_k1("decl", fn_name)) or slot_has(otir_k1("gen", fn_name)): return false
+    ret = get_map(slot_get(otir_k1("decl", fn_name)), "ret")
+    (num_is_number(ret) or get_or(ret, "name", "") is "int") and not has(ret, "unsaid")
+
 # The value a binding was born with, or -1: a `choose` makes its slot first and
 # stores from its arms.
 define first_stored(fn_value: IRFn, slot_id: number) -> number:
@@ -7790,8 +7797,10 @@ define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
     if op is "load" and fn_value.instructions[inst.value].op is "alloca":
         return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, first_stored(fn_value, inst.value)) or (holds_words(inst.type_text) and is_filled_with_numbers(fn_value, inst.value))
     if op is "field_load" and inst.name is "told": return true
+    if op is "phi" and inst.type_text is "i64" and inst.lhs < value_id and inst.rhs < value_id:
+        return is_sure_number(fn_value, inst.lhs) and is_sure_number(fn_value, inst.rhs)
     # A plain function and a plain type say `number` where they mean one.
-    if op is "call" and inst.type_text is "i64": return slot_has(otir_k1("decl", inst.name)) and not slot_has(otir_k1("gen", inst.name))
+    if op is "call" and inst.type_text is "i64": return is_told_whole(inst.name)
     if op is "field_load" and inst.type_text is "i64":
         made = get_value_type(fn_value, inst.value)
         return starts_text(made, "struct:") and length(generics_of(strip_struct_prefix(made))) is 0
@@ -7852,14 +7861,23 @@ define is_filled_with_numbers(fn_value: IRFn, slot_id: number) -> truth:
     slot_set(asking, 0)
     found and sure
 
-# Does value `value_id` break the promise `want`? Dynamic reads are believed.
+# Does value `value_id` break the promise `want`? What is read out of a slot, or out of a table that
+# does not say what it holds, is believed.
 define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: truth) -> truth:
     got = get_value_type(fn_value, value_id)
     if is_signed_fn(want) or (is_signed_fn(got) and (want_sure or want is not "i64")):
         return signatures_differ(want, got) or answers_clash(want, got)
-    if is_unreliable_ptr(fn_value, value_id):
+    # A function that is made here answers a number, when its type tells of no other thing.
+    if storage_is_ptr(fn_answer(want)) and got is "fn" and value_id >= 0 and fn_value.instructions[value_id].op is "make_closure": return true
+    if is_dynamic_read(fn_value, value_id, true):
         return false
+    # `f = (): 3` says nothing of its answer, which is then a number, a truth or a choice, and never a text.
+    if got is "i64" and value_id >= 0 and is_ptr_ir_type(want) and type_kind(want) is not "" and says_nothing(fn_value.instructions[value_id]): return true
     types_clash(want, want_sure, get_value_type(fn_value, value_id), is_sure_number(fn_value, value_id))
+
+define says_nothing(inst: Inst) -> truth:
+    if inst.op is not "call" or not slot_has(otir_k1("decl", inst.name)) or slot_has(otir_k1("gen", inst.name)): return false
+    has(get_map(slot_get(otir_k1("decl", inst.name)), "ret"), "unsaid")
 
 define answers_clash(want: text, got: text) -> truth:
     fn_answer(want) is not "" and fn_answer(got) is not "" and types_clash(fn_answer(want), false, fn_answer(got), false)
@@ -7874,6 +7892,8 @@ define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> 
     # A choice is kept as a number, and no number is a choice.
     if is_enum_type(want) and is_number_ir(got):
         return true
+    if is_said_word(want) and is_said_word(got) or is_said_word(want) and is_number_ir(got) or is_number_ir(want) and is_said_word(got):
+        return want is not got
     want_kind = type_kind(want)
     got_kind = type_kind(got)
     if want_kind is "" or got_kind is "":
@@ -7895,6 +7915,9 @@ define types_clash(want: text, want_sure: truth, got: text, got_sure: truth) -> 
                 return true
         return false
     want_kind is not got_kind
+
+# A truth and a choice are kept as numbers, and are none.
+define is_said_word(t: text) -> truth: t is "truth" or is_enum_type(t)
 
 define tuple_types(t: text) -> [text]:
     key = otir_k1("tupspec", strip_struct_prefix(t))
@@ -7933,7 +7956,7 @@ define type_kind(t: text) -> text:
 # type is kept as-is so the result still knows it is a text/list for `.field`
 # and `len`, while non-pointer scalars all collapse to `i64`.
 define otir_ret_storage(t: text) -> text:
-    if is_real_ir(t) then "f64" else if storage_is_ptr(t) then t else "i64"
+    if is_real_ir(t) then "f64" else if storage_is_ptr(t) or is_said_word(t) then t else "i64"
 
 define storage_is_ptr(t: text) -> truth:
     is_ptr_ir_type(t) or t is "ptr" or t is "dyn"
@@ -8457,13 +8480,14 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         if ret_undeclared and (is_ptr_ir_type(rt_body) or is_real_ir(rt_body) or rt_body is "truth"):
             slot_set(otir_k1("untold", name), "ERROR at {otir_where(fn_at_line, fn_at_col)} - `{friendly_fn_name(name)}` answers a `{friendly_type(rt_body)}` that is used, and does not say so; say what it answers with, `-> type`")
-        rt_exempt = ret_undeclared or is_fn_type(ret_type) or is_real_ir(ret_type) or ret_type is "__nothing" or is_fn_type(rt_body) or is_real_ir(rt_body) or rt_body is "void" or rt_body is "__nothing"
+        # `(a, b): a < b` answers a truth, as one sees.
+        rt_exempt = ret_undeclared or has(ret_type_node, "unsaid") and is_said_word(rt_body) or is_fn_type(ret_type) or is_real_ir(ret_type) or ret_type is "__nothing" or is_fn_type(rt_body) or is_real_ir(rt_body) or rt_body is "void" or rt_body is "__nothing"
         # Bucket by STORAGE: a sized int (u8...) and i64 are the same slot.
         rt_decl_ll = if is_ptr_ir_type(ret_type) then "ptr" else "i64"
         rt_body_ll = if is_ptr_ir_type(rt_body) then "ptr" else "i64"
         if (not rt_exempt) and rt_decl_ll is not rt_body_ll:
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
-        if (not ret_undeclared) and is_ptr_ir_type(ret_type) and not is_fn_type(ret_type) and is_real_ir(rt_body):
+        if (not ret_undeclared) and (is_ptr_ir_type(ret_type) and not is_fn_type(ret_type) and is_real_ir(rt_body) or is_real_ir(ret_type) and is_ptr_ir_type(rt_body)):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         # Sharpened guard: among POINTER shapes, catch confusing two concrete
         # kinds (text/list/struct). `map`/`fn`/generic stay wildcards (kind ""),
@@ -8488,6 +8512,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             tail_id = cut.id
         if is_real_ir(rt_body) and ret_type is "i64" and not ret_undeclared and not slot_has(otir_k1("gen", name)):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` answers a whole number, and this answer may have a fraction; round it")
+        if is_real_ir(rt_body) and is_said_word(ret_type):
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {answers_another(name, ret_type, rt_body)}")
         if is_real_ir(rt_body) and is_whole_ir(ret_type):
             de_rt = ir_fn_push(tail_fn, ir_fptosi(tail_id))
             tail_fn = de_rt.function
@@ -9957,7 +9983,7 @@ define num_lambda_ret(lam: table) -> table:
     if num_expr_real(get_map(lam, "body"), slot_get("otir:lamfn")):
         return {"kind": "Named", "name": "float"}
     if has(lam, "ret") and num_is_number(get_map(lam, "ret")):
-        return {"kind": "Named", "name": "int"}
+        return if is_unsaid_answer(get_map(lam, "ret")) then {"kind": "Named", "name": "int", "unsaid": 1} else {"kind": "Named", "name": "int"}
     if nlam_is_text(get_map(lam, "body"), lam):
         return {"kind": "Named", "name": "text"}
     {"kind": "Named", "name": "int", "unsaid": 1}
@@ -15053,14 +15079,32 @@ define owner_param_at(callee: text, name: text) -> number:
 define said_lambda(node: table, want: table) -> table:
     if get(want, "kind") is not "FnType" or not has(want, "params"): return node
     if get(node, "kind") is "NamedArg": return set(node, "value", said_lambda(get_map(node, "value"), want))
-    if not is_unsaid_lambda(node): return node
+    if not is_unsaid_lambda(node): return with_answer(node, want)
     given = get_list(want, "params")
     edit types = get_list(node, "param_types")
     loop i in 0 until min(length(types), length(given)):
         if is_unsaid_param(types[i]) and is_other_than_number(given[i]): types[i] = given[i]
     made = set(node, "param_types", types)
     # Its body is read before anybody knows which places of `(x, 2.5)` hold fractions.
-    if get(get_map(want, "ret"), "kind") is "TupleType" and get_or(get_map(node, "ret"), "name", "") is "" then set(made, "ret", unsettled(get_map(want, "ret"))) else made
+    if get(get_map(want, "ret"), "kind") is "TupleType" and get_or(get_map(node, "ret"), "name", "") is "" then set(made, "ret", unsettled(get_map(want, "ret"))) else with_answer(made, want)
+
+# `f: () -> text = (): 3`: what it is to answer is said, so an answer of another kind is refused.
+define with_answer(node: table, want: table) -> table:
+    ret = get_map(want, "ret")
+    if not has(node, "ret") or not is_unsaid_answer(get_map(node, "ret")) or not is_concrete(ret): return node
+    set(node, "ret", unsettled(ret))
+
+define is_unsaid_answer(t: table) -> truth: get(t, "kind") is "Named" and get_or(t, "name", "") is ""
+
+# A type that is itself wherever it stands, and no type variable.
+define is_concrete(t: table) -> truth:
+    kind = get(t, "kind")
+    if kind is "List": return is_concrete(get_map(t, "elem"))
+    if kind is not "Named": return false
+    loop one in (if has(t, "args") then get_list(t, "args") else []):
+        if not is_concrete(one): return false
+    name = get_or(t, "name", "")
+    name is "text" or name is "truth" or name is "number" or name is "f32" or get_or(owner_decl(t), "name", "") is not "" or get_or(declared_as("choices", name), "name", "") is not ""
 
 # A tuple type with each `number` in it asked about anew: a round before may have found one
 # whole that this function answers with a fraction.
@@ -16251,40 +16295,6 @@ define program_to_ir(program: table) -> IRModule:
                             has_any_lambda = true
                     if nlam_stmt_has(sc_stmt):
                         has_any_lambda = true
-    # Pre-scan to find Lambda bindings + their captures. Used by the next
-    # phase to emit a clean error if any captures exist (real env-struct
-    # closures need more wiring than this minimal lift can offer today).
-    # This is best-effort: shallow walk of lambda body looking for idents.
-    edit captures_warned = false
-    loop cs_idx in 0 until raw_total:
-        cs_decl = raw_decls[cs_idx]
-        if get(cs_decl, "kind") is "Fn":
-            cs_body = get(cs_decl, "body")
-            if get(cs_body, "kind") is "Block":
-                cs_stmts = get_list(cs_body, "stmts")
-                cs_n = length(cs_stmts)
-                loop cs_s in 0 until cs_n:
-                    cs_stmt = cs_stmts[cs_s]
-                    cs_kind = get(cs_stmt, "kind")
-                    if cs_kind is "LetOrAssign" or cs_kind is "MutLet":
-                        cs_val = get(cs_stmt, "value")
-                        if get(cs_val, "kind") is "Lambda":
-                            cs_lp = get_list(cs_val, "params")
-                            cs_body_expr = get(cs_val, "body")
-                            # Shallow capture scan: if body is Binary, check operand idents.
-                            cs_body_kind = get(cs_body_expr, "kind")
-                            if cs_body_kind is "Binary":
-                                cs_left = get(cs_body_expr, "left")
-                                if get(cs_left, "kind") is "Ident":
-                                    cs_l_name = get(cs_left, "name")
-                                    edit found_in_params = false
-                                    nlp_x = length(cs_lp)
-                                    loop ix in 0 until nlp_x:
-                                        if cs_lp[ix] is cs_l_name:
-                                            found_in_params = true
-                                    if not found_in_params and not captures_warned:
-                                        print_line("orion: WARNING - lambda likely captures `{cs_l_name}` (env-struct closures not yet supported; capture acts as free var)")
-                                        captures_warned = true
     edit decls = raw_decls
     if has_any_lambda:
         # Tree walk + rewrite. Use seed Maps to avoid empty-list type drift.
