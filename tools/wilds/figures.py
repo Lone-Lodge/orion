@@ -251,13 +251,17 @@ def looks(f, P, N, near, open_):
     if m.any():
         h = bark_height(P[m], part[m], along[m], turn[m]) / .0125
         b = mix(np.array([.055, .038, .028]), np.array([.30, .235, .175]), np.clip(h * 1.25 - .15, 0, 1)) * (.38 + .42 * big[m, None])
+        wet = getattr(f, "wet", 0)
+        # Hide that has lain in a bog: nearly black, red where it is torn, and it shines.
+        if wet: b = mix(np.array([.016, .014, .014]), np.array([.125, .085, .066]), np.clip(h * 1.35 - .25, 0, 1)) * (.5 + .6 * big[m, None]); b = mix(b, np.array([.16, .030, .022]), step(.56, .72, big[m] * .6 + small[m] * .45) * .6)
         mo = moss_at(P[m], N[m], f.moss)
         green = mix(np.array([.045, .06, .018]), np.array([.21, .25, .07]), noise(P[m] * 130) * .6 + .4 * big[m])
+        if wet: green = green * np.array([.50, .46, .55])
         c[m] = b * (1 - mo[:, None]) + green * mo[:, None]
         # Deep down between the roots of the chest it burns.
         heart = np.exp(-((P[m] - f.heart) ** 2 / np.array([.022, .035, .03]) * f.heart_size).sum(1)) * step(.80, .45, open_[m]) if f.heart_size else 0
         glow[m] = heart
-        shine[m] = .1 * step(.6, .9, h)
+        shine[m] = .5 * (1 - mo) * step(.1, .7, h) if wet else .1 * step(.6, .9, h)
     m = k == "ember"
     if m.any():
         # Coal: a dark crust, and fire in the cracks of it.
@@ -296,7 +300,7 @@ def looks(f, P, N, near, open_):
     return np.clip(c, 0, 1), np.clip(shine, 0, 1), np.clip(glow, 0, 1)
 
 
-# --- The three of them ---
+# --- Those who are made here ---
 
 def strands(f, kind, bones, count, off, thick, twist=1.2, ends=.35, seam=.016, over=.0):
     """Roots that wind round the line through `bones`, and thin out at both ends."""
@@ -334,9 +338,35 @@ def branch(f, bone, a, way, long, thick, forks, kind="bark", curl=.35):
             branch(f, bone, places[i][1], w, long * f.r.uniform(.4, .65), thick * .6 * (1 - i * .12), forks - 1, kind, curl)
 
 
-def rotling(library):
-    f = Figure(library, {"arm": 1.12, "fore": 1.32, "hand": 1.28, "grip": 1.1, "thigh": 1, "shin": .92, "foot": .95, "neck": .75, "head": 1, "shoulder": 1}, 5)
-    f.moss, f.heart, f.heart_size = -.075, f.at("chest") + [0, .02, .02], 1.
+def grown(f, much):
+    """So many times thicker about their bones, limb by limb, with all that lies on them: another weight on the same frame."""
+    for i, (kind, seam, places, out) in enumerate(f.parts):
+        new = []
+        for b, p, w, t in places:
+            k = much.get(b, much.get(b.split("_")[0], 1))
+            o = f.at(b); q = np.array(p, float)
+            if b.split("_")[0] in ("arm", "fore", "hand", "grip", "curl", "shoulder"): q[1:] = o[1:] + (q[1:] - o[1:]) * k
+            else: q[[0, 2]] = o[[0, 2]] + (q[[0, 2]] - o[[0, 2]]) * k
+            new.append((b, q, w * k, t * k))
+        f.parts[i] = (kind, seam, new, out)
+    return f
+
+
+def gnarl(library):
+    """A stump that walks: low and broad, with one arm that has grown far too large."""
+    f = rotling(library, {"arm": 1.22, "fore": 1.42, "hand": 1.45, "grip": 1.2, "thigh": .84, "shin": .76, "foot": 1.1, "neck": .45, "head": 1.05, "shoulder": 1.4}, 23, crown=9)
+    return grown(f, {"arm_r": 2.1, "fore_r": 2.2, "hand_r": 1.9, "grip_r": 1.8, "curl_r": 1.7, "shoulder_r": 1.6, "arm": 1.3, "fore": 1.25, "chest": 1.5, "belly": 1.6, "waist": 1.6, "hips": 1.35, "thigh": 1.45, "shin": 1.4, "foot": 1.25})
+
+
+def reed(library):
+    """Tall and starved: arms to the ground, and a head that hangs before it."""
+    f = rotling(library, {"arm": 1.42, "fore": 1.72, "hand": 1.5, "grip": 1.35, "thigh": 1.2, "shin": 1.24, "foot": 1, "neck": 1.7, "head": .95, "shoulder": .85}, 41, crown=3)
+    return grown(f, {"chest": .78, "belly": .62, "waist": .66, "hips": .8, "arm": .8, "fore": .78, "thigh": .8, "shin": .78})
+
+
+def rotling(library, stretch=None, seed=5, crown=6):
+    f = Figure(library, stretch or {"arm": 1.12, "fore": 1.32, "hand": 1.28, "grip": 1.1, "thigh": 1, "shin": .92, "foot": .95, "neck": .75, "head": 1, "shoulder": 1}, seed)
+    f.moss, f.heart, f.heart_size, f.wet = -.13, f.at("chest") + [0, .02, .02], 1., 1.
     c, h, w = f.at("chest"), f.at("hips"), f.at("waist")
     # A cage of roots, with embers inside.
     strands(f, "bark", ["hips", "waist", "belly", "chest", ("chest", c + [0, .13, -.01]), ("neck", f.at("neck"))], 11, [.095, .085, .12, .15, .13, .045], [.030, .024, .024, .027, .030, .02], .8, .1)
@@ -368,8 +398,8 @@ def rotling(library):
     f.both("bark", .012, [("head", e + [.02, .165, .12], .016, .014), ("head", e + [.055, .145, .105], .018, .015), ("head", e + [.085, .10, .05], .018, .015), ("head", e + [.08, .03, .03], .015, .012)])
     f.both("ember", .002, [("head", e + [.022, .108, .131], .011, .008), ("head", e + [.040, .118, .116], .013, .010), ("head", e + [.058, .115, .094], .008, .008)])
     f.both("bark", .008, [("head", e + [.012, .01, .165], .010, .010), ("head", e + [.045, -.01, .13], .012, .012), ("head", e + [.055, -.02, .06], .013, .013), ("neck", e + [.045, -.04, 0], .02, .02)])
-    for i in range(6):
-        a = -1.9 + 3.8 * i / 5
+    for i in range(crown):
+        a = -1.9 + 3.8 * i / (crown - 1)
         branch(f, "head", e + [.07 * np.sin(a), .19, -.03 - .04 * np.cos(a)], [np.sin(a) * .9, 1, -.65], .22 + .12 * f.r.random(), .019, 1)
     # Lichen and thin roots that hang from the arms and the hips.
     for i in range(16):
@@ -731,6 +761,10 @@ def broader(f):
 MADE = {
     "rotling": (rotling, 11000, 1024, .0072, {"stand": "Zombie_Idle_Loop", "walk": "Zombie_Walk_Fwd_Loop", "run": "Jog_Fwd_Loop", "rush": "Sprint_Loop", "claw": "Zombie_Scratch", "hook": "Melee_Hook", "leap": "NinjaJump_Start", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01", "rise": "LayToIdle"},
                 {"waist": .05, "belly": .08, "chest": .12, "neck": -.10, "head": -.16}),
+    "gnarl": (gnarl, 11000, 1024, .0080, {"stand": "Zombie_Idle_Loop", "walk": "Zombie_Walk_Fwd_Loop", "run": "Zombie_Walk_Fwd_Loop", "claw": "Sword_Attack", "hook": "Melee_Hook", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01"},
+              {"waist": .10, "belly": .12, "chest": .20, "neck": -.16, "head": -.24}),
+    "reed": (reed, 9000, 1024, .0072, {"stand": "Zombie_Idle_Loop", "walk": "Zombie_Walk_Fwd_Loop", "run": "Sprint_Loop", "claw": "Zombie_Scratch", "hook": "Melee_Hook", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01"},
+             {"waist": .12, "belly": .16, "chest": .20, "neck": -.02, "head": -.34}),
     "king": (king, 30000, 2048, .0105, {"stand": "Idle_Loop", "walk": "Zombie_Walk_Fwd_Loop", "slam": "Sword_Attack", "sweep": "Zombie_Scratch", "throw": "OverhandThrow", "call": "Spell_Simple_Shoot", "hit": "Hit_Chest", "die": "Death01"},
              {"waist": .04, "belly": .06, "chest": .08, "neck": -.08, "head": -.14}),
     "knight": (knight, 15000, 2048, .0058, {"stand": "Sword_Idle", "guard": "Idle_Shield_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "charge": "Sprint_Loop", "cut": "Sword_Attack", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "combo": "Sword_Regular_Combo", "heavy": "Sword_Heavy_Combo", "bash": "Shield_OneShot", "block": "Sword_Block", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01", "cast": "Spell_Simple_Shoot", "aim": "Spell_Simple_Idle_Loop"}, {}),
