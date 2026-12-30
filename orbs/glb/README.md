@@ -40,6 +40,8 @@ the bytes from [`assets`](../assets/README.md): `model_in(asset_or(files, "fox.g
   than was drawn. `shape_names` tells which there are. Movements of shape keys come along too.
 - **A `Stance` is a value.** `mix_stance(walk, run, 0.3)` is a third of the way from one to
   the other, which is also how one movement goes over into the next.
+- **Told what to do:** `acts(edit doing, fox, "Attack, Idle", s.time)` is the stance of one who does the first once and then the other, and goes over softly each time it is
+  told something else. `doing` is a `not_acting()` of its own for each. In a game on `engine` this is `moves` on the thing.
 - **In a hand:** `held_at(fox, stance, "jaw")` is where a bone is, by its name in Blender.
 - **On two legs?** [`puppet`](../puppet) lets it walk by the rules of `motion`, and puts its
   movements on the figures there.
@@ -51,7 +53,9 @@ the bytes from [`assets`](../assets/README.md): `model_in(asset_or(files, "fox.g
 | | |
 |---|---|
 | read | `model_in` `read_glb` |
-| hold | `at_rest` `stance` `mix_stance` `held_at` `with_shape` `shape_names` `movement_names` `movement_length` `add_movement` |
+| hold | `at_rest` `stance` `mix_stance` `held_at` `with_shape` `shape_names` `movement_names` `movement_length` `has_movement` `idles_in` `add_movement` |
+| move | `Acting` `not_acting` `acts` `moves_said` `move_once` |
+| as lines | `bones_at` `movement_drawn` |
 | draw | `on_card` `copies_of` `actor` `actors_of` |
 | as a shape | `whole_mesh` `box_of` |
 

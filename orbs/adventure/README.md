@@ -91,6 +91,10 @@ a good place to begin from.
 `use adventure` in a game without `main` is enough. In the scene, `walks = true` with `player = 1` is the figure one steers, and `solid = true` is
 something to stand on and go round, as large as its `form`. The camera follows by itself. It is in [`systems.or`](systems.or).
 
+**A body of your own**: put `knight.glb` in the folder `models`, and `model = "knight"` on the one who walks. It stands, runs, jumps, climbs and slides as the figure that comes with
+the engine, on legs and arms of its own length, as long as it has two of each with bones in them. It is as large as in Blender, or as `size` says. No skeleton of a
+certain kind is needed: names as Mixamo, Blender, Unreal and most others write them are understood, and the console says what is missing.
+
 A land that is no thing in the scene, but a mesh of your own, is told of in `before_start()`: `walk_on(high_at)`, with a function that says how high
 it is in a place. Without that it is only seen, and one walks through it.
 
@@ -107,6 +111,9 @@ thing hero:
     walks = true
     layer = "blue"
 ```
+
+**A blow or a wave while it walks**: `send(edit world, PlayMove{to: hero, move: "sword/Slash"})` has it do a movement of its model or of the folder `moves` once, with all of
+the body when it stands and with what is above the legs when it is on its way. `moves = "wave"` on it in the scene does it over and over.
 
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 

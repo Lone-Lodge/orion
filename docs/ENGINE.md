@@ -84,6 +84,7 @@ title fallen:
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
 - A place with a sound of its own, as a cave or a brook, is `sound_zone = (size: (8, 3, 8), bed: "drips", room: 2.4)` on a thing: [`ambience`](../orbs/ambience/README.md).
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
+- **What a model from Blender does** is `edit moves`, the name of a movement in its file, and `send(edit world, PlayMove{to: wolf, move: "Attack"})` has it do one once. Recordings in the folder `moves`, `.bvh` or `.glb`, are for every body on two legs: `moves = "sword/Slash"`, and one made by hand in Animate is `moves/name.move`.
 - **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
 - **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
   What one can do is said once: `actions = [action("jump", ["space", "south"], "Jump")]`.
