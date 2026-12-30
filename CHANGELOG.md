@@ -109,6 +109,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   settings of every game. `key_hints` in `ui` has it for a game's own menus.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
   holds only those it asks for.
+- **Every orb says what it is in one form** - an `Orb.toml` holds its name, version and one line of what it is, also for the 15 that had none. The list of what an orb uses is gone from there:
+  it stands in the `use` lines, and the list by hand was wrong in 19 of 90. A gate, `orb_form_test`, keeps it so.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
 - **A thousand sounds at once** - the 64 loudest where one stands are made, and the rest wait at next to no cost. Before, what was started after the 64th was never heard, however near it was.
 - **Sound is made on another core** - the game says what is to be heard, and a helper makes it (`speak`), sample for sample as before. In Bramblewick the game's own core has less to do than
@@ -1274,6 +1276,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
+  1.6 million triangles in a picture and were 2.8.
+- **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.
+- **Skin, mist and beams of light on a Mac** - how deep a shadow lies was read a metre wrong there, so the sun shone through a whole head and no beam was cut off by a wall. A window
+  there also does what `window_does` says, and `orbit build --nsight` makes shaders that a Mac takes.
 - **Programs link on a Mac, and for Android, again**: what notes who takes memory is not there, and was called all the same.
 - **What has been built is kept for three days**, as was meant: on Linux and Mac it was thrown away after four minutes, so a small change took as long as a new
   program, and two that were built at once could take a part from each other.

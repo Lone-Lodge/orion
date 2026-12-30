@@ -28,7 +28,8 @@ files="$( { git diff --name-only --no-renames "$from"; git ls-files --others --e
 printf '%s\n' $files | sed 's/^/file /'
 
 all=""
-orbs="$(printf '%s\n' $files | sed -n -E 's#^(orbs|kits)/([^/]+)/.*#\2#p' | sort -u)"
+# What is only written about an orb changes no program.
+orbs="$(printf '%s\n' $files | grep -vE '/(Orb\.toml|README\.md)$' | sed -n -E 's#^(orbs|kits)/([^/]+)/.*#\2#p' | sort -u)"
 for orb in $orbs; do
     echo "orb $orb"
     case "$orb" in orion_lsp|orion_fmt|orion_map|orion_names|orion_split) ;; orion_*|core|iter|assert) all=yes ;; esac

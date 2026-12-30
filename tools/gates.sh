@@ -88,7 +88,7 @@ $name"*) return 0 ;; esac; done
             # They look at whole games, so what they see comes from all that draws.
             flaws_test|blinks_test) about "$gate" || draws || continue ;;
             value_check|count_test|speed_test|play_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
-            docs_check|orb_shapes) ;;
+            docs_check|orb_shapes|orb_form_test) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
         slow="$slow $gate"
