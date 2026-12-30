@@ -20,6 +20,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A function that takes an `edit` is a value like any other: `systems: [function(edit World)]`, `loop system in systems: system(edit w)`,
   `run(edit w, move)`, and one written where it stands, `(edit w: World): w.n += 1`. What it is given is not copied. A list or a
   tuple may be the type of what a lambda takes, `(xs: [number]): length(xs)`.
+- A `require` that falls says what it compared, `left:  [3, 3]` and `right: [6]`, and `orbit test` asks every `example` in your files.
+  `orbit test games/pong/pong.or` tests that file, and no longer all orbs of the folder one stands in.
+- Two names for one list or table are the same without a look at what is in it.
 - `iter` has `pairs(t)`, a table as a list to sort or count, `zip(a, b)` and `group_by(xs, key)`. What `map_values(t)` holds is known to
   a function handed on with it, `each(map_values(shop.items), (i): i.price)`.
 - `(x): print_line("{x}")` may be handed to `f: function(number)`, which wants no answer; it was refused. `length`, `print_line`, `to_text` and

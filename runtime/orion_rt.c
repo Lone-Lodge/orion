@@ -1237,6 +1237,46 @@ long long orion_require_at(long long c, const char *where) {
     if (!c) orion_contract_fail("require", where);
     return c;
 }
+/* `require y is 7` says what y was. */
+static void orion_require_fell(const char *where, const char *left, const char *right) {
+    trap_enter();
+    fflush(stdout);
+    STOP_SAY(stderr, "orion: require failed at %s\n  left:  %s\n  right: %s\n", where, left, right);
+    orion_trail_note_trap();
+    fflush(stderr);
+    exit(70);
+}
+long long orion_require_whole(long long c, const char *where, long long left, long long right) {
+    char a[32], b[32];
+    if (c) return c;
+    snprintf(a, sizeof a, "%lld", left);
+    snprintf(b, sizeof b, "%lld", right);
+    orion_require_fell(where, a, b);
+    return c;
+}
+long long orion_require_shown(long long c, const char *where, const char *left, const char *right) {
+    if (!c) orion_require_fell(where, left, right);
+    return c;
+}
+long long orion_require_text(long long c, const char *where, const char *left, const char *right) {
+    if (c) return c;
+    /* In quotes, so that a space at the end is seen. */
+    size_t a = strlen(left) + 3, b = strlen(right) + 3;
+    char *said = malloc(a + b);
+    if (!said) orion_require_fell(where, left, right);
+    snprintf(said, a, "\"%s\"", left);
+    snprintf(said + a, b, "\"%s\"", right);
+    orion_require_fell(where, said, said + a);
+    return c;
+}
+long long orion_require_real(long long c, const char *where, double left, double right) {
+    char a[40], b[40];
+    if (c) return c;
+    orion_f64_text_into(a, left);
+    orion_f64_text_into(b, right);
+    orion_require_fell(where, a, b);
+    return c;
+}
 long long orion_ensure_at(long long c, const char *where) {
     if (!c) orion_contract_fail("ensure", where);
     return c;
