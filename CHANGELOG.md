@@ -1048,6 +1048,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Large scene files are read almost twice as fast** - ten thousand things in 150 ms in place of 270, and `config_lines` in 80 in place of 1,800.
 - **Sound in places costs a third** - water, wind and birds (`bed` in `ambience`) are made once on another core and played again and again, and the eight
   strongest are heard at a time. Bramblewick had 31 at once, and they were more work than all else in the picture.
+- **Who plays from far away gets to play** - in `players` a guest more than about half a second from the host looked on and was never heard, and one whose
+  net was cut just as it came in was left outside for good. Of 1,000 games over nets as bad as can be, 184 went wrong; now 2.
 - **A photo does not end the game** - in a browser that hides what is painted the picture comes out empty, and the game goes on.
 - **A window that is closed gives the program one picture more** - it hears `close` while it still runs, and can save.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
