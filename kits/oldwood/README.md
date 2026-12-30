@@ -15,7 +15,7 @@ draw_scene(edit r, v, [ground] + wood_round(edit w, v.eye.from, v.time, high_at,
 | | |
 |---|---|
 | bring in | `oldwood` `load_more`, or `timber` on another core and then `oldwood_of` |
-| draw | `wood_round` `wood_floor` `grow_anew` |
+| draw | `wood_round` `wood_floor` `grow_anew` `far_firs` `firs_from` |
 | by hand | `stand` `Lying` `lying` `on_slope` |
 | light | `wood_light` `wood_fog` |
 | a look of your own | `stand_tree` `stand_plant` `Blown` |
