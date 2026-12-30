@@ -47,7 +47,9 @@ define place_or(u: Ui, says: text) -> Vec2:
         some(p) then p
         none then vec2(0, 0)
 
-define seen(g: Game): print_line(read_out(screen(run_ui_all(g) + run_ui_purse(g))))
+define seen(g: Game):
+    edit known = nothing_known()
+    print_line(read_out(screen(run_ui_all(g, edit known) + run_ui_purse(g))))
 
 define main():
     edit g = new_game()

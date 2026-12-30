@@ -328,7 +328,11 @@ public define sights_in_plane(at: Vec2, high: f32, boxes: list of ThingBox) -> S
 
 # How a thing looks now, for the components `paint`, `coat`, `glass`, `light`, `words`, `hidden`, `plant` and `sky`.
 # no example: needs a placed scene - proven by templates/3d
-public define looks_of given own (t: Things<own>, id: Id) -> Has<own>: part_or(t.has, t.who, id, nothing_had())
+# Read by `maybe_part`: an item taken straight out of a column of `Has` sends the compiler round the whole engine again (`loops_test`).
+public define looks_of given own (t: Things<own>, id: Id) -> Has<own>:
+    choose maybe_part(t.has, t.who, id):
+        some(it) then it
+        none then nothing_had()
 
 # The things a part of the way from one step to the next, so that what moves goes evenly on a screen that shows more pictures than
 # there are steps. What has gone farther than two metres has not gone but been put there.
@@ -337,6 +341,7 @@ public define things_between given own (was: list of Pair, now: list of Pair, th
     edit t = things
     if part >= 1 or length(was) is 0: return t
     edit k = 0
+    edit them: list of Pair = []
     loop p in now:
         # Both are in the order they were made, so what is not among those before is new, and so are all after it.
         loop while k < length(was) and was[k].thing is not p.thing: k += 1
@@ -344,8 +349,9 @@ public define things_between given own (was: list of Pair, now: list of Pair, th
         q = was[k]
         if q.thing is p.thing and (q.at is not p.at or q.turned is not p.turned) and distance(q.at, p.at) < 2 and not stands_under(t, p.thing):
             by = p.turned - q.turned
-            stand_at(edit t, p.thing, mix(q.at, p.at, part), q.turned + (by - floor(by + 0.5)) * part)
+            them = append(them, Pair{..p, at: mix(q.at, p.at, part), turned: q.turned + (by - floor(by + 0.5)) * part})
         k += 1
+    stand_many(edit t, them)
     t
 
 # no example: needs two steps of a game - proven by test_things_go_evenly_between_steps
@@ -459,7 +465,7 @@ public define is_near given own (t: Things<own>, one: text, other: text, within:
 # Those that are objects in a game of components: what has something of the game's own, and the sky.
 # no example: needs a placed scene - proven by templates/3d
 public define with_own given own (t: Things<own>) -> list of Id: loop id in ids(t.who) where has_part(t.mine, t.who, id) or has_sky(t, id): collect id
-define has_sky given own (t: Things<own>, id: Id) -> truth: has_part(t.has, t.who, id) and t.has.items[id.slot].sky is not none
+define has_sky given own (t: Things<own>, id: Id) -> truth: looks_of(t, id).sky is not none
 
 # no example: needs a placed scene - proven by templates/3d
 public define own_of given own (t: Things<own>, id: Id) -> maybe own: maybe_part(t.mine, t.who, id)
@@ -531,14 +537,38 @@ public define stand_at given own (edit t: Things<own>, id: Id, at: Vec3, turned:
     from = turn(Quat{x: 0 - on.turned.x, y: 0 - on.turned.y, z: 0 - on.turned.z, w: on.turned.w}, sub(at, on.at))
     move_thing(edit t, id, vec3(from.x / on.size.x, from.y / on.size.y, from.z / on.size.z), some(turned))
 
+# The same for all that have moved in a step, each to where its pair says.
+# no example: changes what it is given - proven by test_many_stand_where_each_would
+public define stand_many given own (edit t: Things<own>, them: list of Pair):
+    loop i in stand_free(edit t.moved.items, t.moved.turns, edit t.stamps.items, t.stamps.turns, t.who.turns, t.who.links, edit t.changed, them): stand_at(edit t, them[i].thing, them[i].at, them[i].turned)
+
+# Those that have moved before, stand under nobody and have nobody under them. Answers which of them are not so.
+define stand_free(edit moved: list of Moved, moved_turns: list of u32, edit stamps: list of Mark, stamp_turns: list of u32, turns: list of u32, links: list of Link, edit changed: u32, them: list of Pair) -> list of number:
+    edit left: list of number = []
+    loop i, p in them:
+        slot = p.thing.slot as number
+        turn = p.thing.turn
+        is_free = slot < length(moved_turns) and moved_turns[slot] is turn and slot < length(stamp_turns) and stamp_turns[slot] is turn and turns[slot] is turn and (slot >= length(links) or links[slot].above is 0 and links[slot].first is 0)
+        if not is_free:
+            left = append(left, i)
+            continue
+        now = Moved{..moved[slot], at: p.at, turned: p.turned, turns: true}
+        if now is moved[slot]: continue
+        moved[slot] = now
+        was = stamps[slot]
+        mark = place_mark(was.spot_no, now)
+        stamps[slot] = Mark{of: was.of, spot_no: mark}
+        changed = mixed_in(mixed_in(changed, mark), slot)
+    left
+
 # How a thing is turned from the one it stands under, in parts of a whole turn.
 # no example: needs a placed scene - proven by templates/3d
-public define turn_of given own (t: Things<own>, id: Id) -> f32: if has_part(t.moved, t.who, id) then t.moved.items[id.slot].turned else said(part_or(t.has, t.who, id, nothing_had()).turned, 0)
+public define turn_of given own (t: Things<own>, id: Id) -> f32: if has_part(t.moved, t.who, id) then t.moved.items[id.slot].turned else said(looks_of(t, id).turned, 0)
 
 # How wide, high and deep the form of a thing is in the world, 0 for one without.
 # no example: needs a placed scene - proven by templates/3d
 public define extent_of given own (t: Things<own>, id: Id) -> Vec3:
-    choose part_or(t.has, t.who, id, nothing_had()).form:
+    choose looks_of(t, id).form:
         some(f) then times(place_in(t, id).size, box_round(f))
         none then vec3(0, 0, 0)
 
@@ -547,9 +577,11 @@ public define stands_under given own (t: Things<own>, id: Id) -> truth: parent_o
 
 # The eye of the scene: where the thing stands that has `looks_at`.
 public define eye_of given own (t: Things<own>) -> Eye:
-    loop id in ids(t.who):
-        choose has_now(t, id).looks_at:
-            some(at) then return eye_at(place_in(t, id).at, at)
+    # Asked in every step and picture, so nobody is copied who does not look.
+    loop slot in 0 until length(t.has.items):
+        if t.has.turns[slot] is not t.who.turns[slot]: continue
+        choose t.has.items[slot].looks_at:
+            some(at) then return eye_at(place_in(t, Id{slot: slot, turn: t.who.turns[slot]}).at, at)
             none then _ = 0
     eye_at(vec3(0, 2, 8), vec3(0, 0, 0))
 
@@ -2126,10 +2158,10 @@ define goers_of given own (t: Things<own>, chosen: text) -> Goers:
         none then []
     Goers{all: all_there, chosen: seen}
 
-define has_line given own (t: Things<own>, id: Id) -> truth: part_or(t.has, t.who, id, nothing_had()).line is not none
+define has_line given own (t: Things<own>, id: Id) -> truth: looks_of(t, id).line is not none
 
 define goer_of given own (t: Things<own>, id: Id) -> Traveller:
-    it = part_or(t.has, t.who, id, nothing_had())
+    it = looks_of(t, id)
     up = parent_or(t.who, id, id)
     above = if up is id then part_or(t.base, t.who, id, middle_of_all) else place_in(t, up)
     Traveller{path: path_in(t, id), at: stands_in(above, moved_as(it)).at, turned: above.turned, size: above.size, goes: it.goes}
@@ -2525,7 +2557,10 @@ define bring given own (edit t: Things<own>, it: LandThing<own>, base: maybe Whe
     stamp(edit t, id, mark_of(it.now, length(t.named) as u32), false)
 
 # What the scene gave it, and whether it is not of the scene at all.
-define as_said given own (t: Things<own>, id: Id) -> Has<own>: if has_part(t.said, t.who, id) then t.said.items[id.slot] else has_now(t, id)
+define as_said given own (t: Things<own>, id: Id) -> Has<own>:
+    choose maybe_part(t.said, t.who, id):
+        some(it) then it
+        none then has_now(t, id)
 define is_made given own (t: Things<own>, id: Id) -> truth: part_or(t.land.of, t.who, id, somewhere).made
 
 define is_here given own (t: Things<own>, path: text) -> truth: has(t.named, path) and exists(t.who, t.named[path])
@@ -2552,9 +2587,9 @@ public define things_where given own (t: Things<own>, test: function(Has<own>) -
 # no example: needs a type - proven by games/bramblewick
 # Asked of ten thousand things in a picture, so nothing is made to be compared.
 define is_as_said given own (t: Things<own>, id: Id, now: Has<own>) -> truth:
-    if has_part(t.said, t.who, id): return t.said.items[id.slot] is now
+    if has_part(t.said, t.who, id): return as_said(t, id) is now
     if has_part(t.moved, t.who, id) or not has_part(t.has, t.who, id): return has_now(t, id) is now
-    t.has.items[id.slot] is now
+    looks_of(t, id) is now
 
 # What the scene says of a thing is another now.
 define change_said given own (edit t: Things<own>, id: Id, now: Has<own>):
@@ -2572,7 +2607,7 @@ public define nothing_had given own () -> Has<own>:
 # What a thing has now.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
 public define has_now given own (t: Things<own>, id: Id) -> Has<own>:
-    it = if has_part(t.has, t.who, id) then t.has.items[id.slot] else nothing_had()
+    it = looks_of(t, id)
     if not has_part(t.moved, t.who, id): return it
     m = t.moved.items[id.slot]
     Has{..it, at: some(m.at), turned: if m.turns then some(m.turned) else it.turned}
@@ -2600,7 +2635,7 @@ public define change_thing given own (edit t: Things<own>, id: Id, asked: Has<ow
 
 # One that is on its way goes on from where it is, and its way still begins where it did.
 define change_goer given own (edit t: Things<own>, id: Id, asked: Has<own>, was: Has<own>):
-    base = part_or(t.has, t.who, id, nothing_had())
+    base = looks_of(t, id)
     to = Has{..asked, at: base.at, turned: base.turned}
     put(edit t.has, t.who, id, to)
     m = t.moved.items[id.slot]
@@ -2657,10 +2692,14 @@ define goes_loose given own (edit t: Things<own>, id: Id):
     stamp_below(edit t, id, mark, false)
 
 define stamp_place given own (edit t: Things<own>, id: Id, m: Moved):
-    edit mark = stamp_of(t, id).spot_no
-    loop x in [m.at.x, m.at.y, m.at.z, m.turned, m.tilted, m.size.x, m.size.y, m.size.z]: mark = mixed_in(mark, fine_part(x))
+    mark = place_mark(stamp_of(t, id).spot_no, m)
     stamp(edit t, id, mark, true)
     stamp_below(edit t, id, mark, true)
+
+define place_mark(before: u32, m: Moved) -> u32:
+    from = mixed_in(mixed_in(mixed_in(before, fine_part(m.at.x)), fine_part(m.at.y)), fine_part(m.at.z))
+    turned = mixed_in(mixed_in(from, fine_part(m.turned)), fine_part(m.tilted))
+    mixed_in(mixed_in(mixed_in(turned, fine_part(m.size.x)), fine_part(m.size.y)), fine_part(m.size.z))
 
 # A number for each eighth of a millimetre.
 define fine_part(x: f32) -> u32: (to_whole(x * 8192) & 4294967295) as u32
@@ -4504,6 +4543,21 @@ define test_what_is_moved_is_as_what_is_changed():
     move_thing(edit by_move, cart, vec3(6, 0, 0))
     require by_move.changed is was
     require length(things_where(by_move, (it: Has<EngineTestOwn>) -> truth: it.at is some(vec3(6, 0, 0)))) is 1
+
+define test_many_stand_where_each_would():
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, engine_test_scene("thing cart:\n    size = (2, 2, 2)\n    thing sack:\n        at = (0, 0, 2)\nthing stone:\n    tilted = 0.1\nthing tree:\n    at = (1, 0, 0)\n"))
+    edit each = t
+    loop round in 1 to 3:
+        them = loop i, name in ["cart", "cart.sack", "stone", "tree"]: collect Pair{who: t.named[name], thing: t.named[name], at: vec3(i, round, 0), turned: 0.1 * round}
+        before = t
+        loop p in them: stand_at(edit each, p.thing, p.at, p.turned)
+        stand_many(edit t, them)
+        loop p in them: require place_in(t, p.thing) is place_in(each, p.thing) and change_no(t, p.thing) is not change_no(before, p.thing)
+        require t.changed is not before.changed
+        before_again = t
+        stand_many(edit t, them)
+        require t is before_again
 
 define test_a_thing_goes_its_way():
     way = "goes = (over: 2, how: back_and_forth, stops: [(when: 0, at: (0, 0, 0)), (when: 2, at: (4, 0, 0))])"
