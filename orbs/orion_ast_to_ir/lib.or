@@ -6144,7 +6144,7 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
         decl_part = parts[di]
         # The field's IR type (the spec stores ast_type_to_ir output, so this is
         # "struct:X"/"text"/"list:T"/"i64" - ready for concrete_ptr_kind).
-        decl_field_type = field_type_at(parts, di)
+        edit decl_field_type = field_type_at(parts, di)
         decl_bs = bytes_of(decl_part)
         edit decl_name = ""
         edit found_colon = 0
@@ -6172,6 +6172,10 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                 # is declared is a type error. map/fn/generic fields = wildcard;
                 # an unreliable value (slot_get/map-get) is skipped.
                 is_open = tv_slot(gens, if has(prov, "src") then get(prov, "src") else src) >= 0
+                # `both: (T, text)` is as wide as what it is given.
+                if contains(src, "&<"):
+                    met = tv_unify(src, get_value_type(current_fn, matched_id), gens, binds)
+                    decl_field_type = tv_subst(src, decl_field_type, gens, met, met)
                 if is_from_slot(current_fn, matched_id) and is_number_ir(decl_field_type) and not is_open:
                     current_fn = slot_told(current_fn, matched_id, decl_field_type).function
                 if wants_reals(current_fn, matched_id, decl_field_type):
@@ -7550,6 +7554,10 @@ define type_src_text(type_node: table) -> text:
         "{name}<{inner}>"
     else if kind is "FnType" and has(type_node, "ret"):
         "fn={type_src_text(get_map(type_node, "ret"))}"
+    else if kind is "TupleType":
+        edit places = ""
+        loop held in get_list(type_node, "elems"): places = places + (if places is "" then "" else ";") + type_src_text(held)
+        "&<{places}>"
     else:
         "_"
 
@@ -7596,7 +7604,7 @@ define tv_unify(src: text, actual: text, gens: [text], binds: [text]) -> [text]:
         return if answer is "" then out else tv_unify(text_after(src, 3), answer, gens, out)
     args = generic_args(src)
     if length(args) > 0:
-        held = if generic_name(src) is "table" and type_kind(actual) is "table" then [extract_map_val(actual)] else held_types(actual)
+        held = if is_tuple_type(actual) then tuple_types(actual) else if generic_name(src) is "table" and type_kind(actual) is "table" then [extract_map_val(actual)] else held_types(actual)
         if length(held) is length(args):
             loop i in 0 until length(args):
                 out = tv_unify(args[i], held[i], gens, out)
@@ -7615,12 +7623,24 @@ define tv_subst(src: text, erased: text, gens: [text], binds: [text], told: [tex
     inner_src = strip_brackets(src)
     if inner_src is not "":
         return "list:" + tv_subst(inner_src, if erased is "_" then "_" else extract_list_elem(erased), gens, binds, told)
+    if starts_text(src, "fn="):
+        if not is_fn_type(erased): return erased
+        said = fn_answer(erased)
+        answer = tv_subst(text_after(src, 3), if said is "" then "i64" else said, gens, binds, told)
+        # What it answers travels as it did: only what is pointed at is told apart.
+        return if storage_is_ptr(answer) then (if is_signed_fn(erased) then fn_registers(erased) else "fn") + "=" + answer else erased
     args = generic_args(src)
     if length(args) > 0:
         if type_kind(erased) is "table":
             return "map:" + tv_subst(args[0], extract_map_val(erased), gens, binds, told)
         if type_kind(erased) is not "struct":
             return erased
+        if is_tuple_type(erased):
+            were = tuple_types(erased)
+            if length(were) is not length(args): return erased
+            edit places = part([""], 0, 0)
+            loop i in 0 until length(args): places = append(places, filled(tv_subst(args[i], were[i], gens, binds, told)))
+            return "struct:" + otir_tuple_register(places)
         known = held_types(erased)
         edit held = part([""], 0, 0)
         loop i in 0 until length(args):
