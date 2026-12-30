@@ -174,12 +174,17 @@ long long file_size(const char *path) {
     return orion_fx_i64("fs", ((long long)d.nFileSizeHigh << 32) | (long long)d.nFileSizeLow);
 }
 
+static int leads_to_a_whole_disk(const char *path);
+
 /* Delete a directory and everything under it. Returns 0 when the directory
- * is gone. Clears read-only bits first - a fetched git checkout marks its
+ * is gone. A folder that is a link goes, and what it leads to stays. Clears read-only bits first - a fetched git checkout marks its
  * object files read-only, and DeleteFileA refuses those. */
 long long fs_remove_tree(const char *path) {
     char pat[4096];
     WIN32_FIND_DATAA fd;
+    if (leads_to_a_whole_disk(path)) return -1;
+    DWORD kind = GetFileAttributesA(path);
+    if (kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_REPARSE_POINT)) return RemoveDirectoryA(path) ? 0 : -1;
     snprintf(pat, sizeof(pat), "%s\\*", path);
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
@@ -343,8 +348,11 @@ long long file_mtime(const char *path) {
 
 #include <dirent.h>
 
+static int leads_to_a_whole_disk(const char *path);
+
 /* Delete a directory and everything under it. 0 when it is gone. */
 long long fs_remove_tree(const char *path) {
+    if (leads_to_a_whole_disk(path)) return -1;
     DIR *d = opendir(path);
     if (d) {
         struct dirent *e;
@@ -2512,3 +2520,14 @@ long long env_put(const char *name, const char *value) {
     return setenv(name, value, 1);
 #endif
 }
+
+/* True for a path that names no folder of its own: "", "/", "C:\\", "." and "../..". Windows looks for "\\*" when it is
+ * told of "", and that is all there is on the disk. */
+static int leads_to_a_whole_disk(const char *path) {
+    if (path[0] && path[1] == ':') path += 2;
+    while (*path == '/' || *path == '\\' || *path == '.') path++;
+    return *path == 0;
+}
+
+/* The same question for a test, which must not find out by asking for the disk to be deleted. */
+long long fs_is_a_whole_disk(const char *path) { return leads_to_a_whole_disk(path); }

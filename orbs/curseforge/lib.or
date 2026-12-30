@@ -1,0 +1,191 @@
+# curseforge - CurseForge as a place where `mods` come from.
+#
+#   curseforge   the place, for a game with this number and key at CurseForge
+#
+#   place = curseforge(432, "the key of the game", "https://www.curseforge.com/glade")
+#   place.look_for("castle")                        then place.found() until it no longer waits
+#   place.want(item, true)                      and it comes in with `hear_source`
+#
+# There is nothing to sign in to: what the player has chosen is kept in the game. See README.md.
+
+use mods
+use modstore
+use outside
+use json
+use save
+
+type Curse: game: number, key: text, page: text, at: text, wanted: list of number, about: list of CurseAbout, news: list of ModNews, store: ModStore, asker: Sending, again_ms: number, finder: Sending, found: ModsFound
+
+# Where the page of one that has been seen is.
+type CurseAbout: item: number, page: text
+
+between_ms = 600000
+after_fault_ms = 120000
+most_chosen = 500
+
+no_letter = Sending{job: -1, is_done: true}
+
+# CurseForge, for the game with this number and key there, and `page` is the address of the game. It can be asked for again and again
+# and is one and the same. `at` is another address of the service, for trying things.
+# no example: reaches out - proven by tools/curseforge_test.sh
+public define curseforge(game: number, key: text, page: text, at: text = "") -> ModSource uses files, net, clock, console:
+    if not slot_has("curseforge:place"): slot_set("curseforge:place", begun(game, key, page, if at is "" then "https://api.curseforge.com" else at))
+    ModSource{
+        name: "CurseForge",
+        terms: "What is shared on CurseForge is shared by its terms, on its own page",
+        why: () -> text: why_not(its_curse()),
+        news: news_there,
+        folders: () -> list of ModFolder: store_folders(its_curse().store),
+        share: (_it: ModShare) -> text: "CurseForge takes new ones on its own page, not from a game",
+        part: () -> f32: 0,
+        see: seen_there,
+        asks: () -> maybe ModAsk: none,
+        answer: (_said: text): nothing(),
+        leave: (): nothing(),
+        look_for: find_there,
+        found: found_there,
+        want: want_there,
+        shares: false}
+
+define nothing(): return
+
+define begun(game: number, key: text, page: text, at: text) -> Curse:
+    nobody: list of number = []
+    wanted = choose load_game(chosen_place(game), nobody, []):
+        ok(all) then all
+        error(_why) then nobody
+    Curse{game, key, page, at, wanted, about: [], news: [came], store: open_store("curseforge/{game}"), asker: no_letter, again_ms: 0, finder: no_letter, found: ModsFound{}}
+
+define chosen_place(game: number) -> text: "curseforge/{game} chosen"
+
+define its_curse() -> Curse: slot_get("curseforge:place", begun(0, "", "", ""))
+
+define keep_curse(c: Curse): slot_set("curseforge:place", c)
+
+define why_not(c: Curse) -> text:
+    if in_page() or saves_folder() is "": "mods from CurseForge need the game on a computer, not in a page"
+    else if c.key is "" or c.game is 0: "the game has no key at CurseForge"
+    else: ""
+
+define signed(c: Curse) -> text: "x-api-key: {c.key}"
+
+define read_of(answer: SentAnswer) -> Json:
+    choose json_tree(answer.words):
+        ok(j) then j
+        error(_why) then jnull()
+
+define whole_in(j: Json, key: text) -> number: to_whole(json_real(json_in(j, key), 0))
+
+define said_in(j: Json, key: text) -> text: json_words(json_in(j, key), "")
+
+define said_wrong(answer: SentAnswer) -> text:
+    if answer.status is 0: "CurseForge does not answer: {answer.words}"
+    else if answer.status is 401 or answer.status is 403: "CurseForge does not take the key of the game"
+    else if answer.status is 429: "CurseForge asks to wait a while"
+    else: "CurseForge answers {answer.status}"
+
+# --- What the player has chosen ---
+
+define want_there(item: number, yes: truth):
+    edit c = its_curse()
+    left = loop i in c.wanted where i is not item: collect i
+    if yes and (item <= 0 or length(left) >= most_chosen): return
+    c.wanted = if yes then append(left, item) else left
+    _ = save_game(chosen_place(c.game), c.wanted)
+    if not yes and drop_mod(edit c.store, item): c.news = append(c.news, came)
+    c.again_ms = 0
+    keep_curse(c)
+
+define news_there() -> list of ModNews:
+    edit c = its_curse()
+    if why_not(c) is "":
+        hear_chosen(edit c)
+        if turn_store(edit c.store): c.news = append(c.news, came)
+        hear_found(edit c)
+    news = c.news
+    c.news = []
+    keep_curse(c)
+    news
+
+define hear_chosen(edit c: Curse):
+    now_ms = to_whole(monotonic_ms())
+    if c.asker.is_done and now_ms >= c.again_ms:
+        c.again_ms = now_ms + between_ms
+        if length(c.wanted) is 0: take_chosen(edit c, [])
+        else: c.asker = send_out("{c.at}/v1/mods", "\{\"modIds\":[{join((loop i in c.wanted: collect "{i}"), ",")}]}", "application/json", [signed(c)])
+    choose answer_from(edit c.asker):
+        none then return
+        some(answer) then:
+            j = read_of(answer)
+            # Without the net the game goes on with what lies here.
+            if not went_well(answer) or not has(json_names(j), "data"):
+                c.again_ms = min(c.again_ms, now_ms + after_fault_ms)
+                return
+            told = loop it in json_items(json_in(j, "data")): collect wanted_of(it, c.key)
+            c.about = loop w in told: collect CurseAbout{item: w.item, page: w.page}
+            # One that is not told of is no longer there to fetch. What the player has of it is theirs to keep, until they say no.
+            take_chosen(edit c, loop i in c.wanted: collect told_of(told, i))
+
+define told_of(told: list of WantedMod, item: number) -> WantedMod:
+    loop w in told: if w.item is item: return w
+    WantedMod{item: item, file: 0, url: "", heads: [], page: ""}
+
+# The player may have said no to some while the answer was on its way.
+define take_chosen(edit c: Curse, all: list of WantedMod):
+    if want_mods(edit c.store, loop w in all where has(c.wanted, w.item): collect w): c.news = append(c.news, came)
+
+approved = 4
+
+# The file that its maker has chosen as the one to have. `url` is "" when it is not approved, or when the maker lets nobody but
+# CurseForge's own program fetch it.
+define wanted_of(it: Json, key: text) -> WantedMod:
+    main = whole_in(it, "mainFileId")
+    edit w = WantedMod{item: whole_in(it, "id"), file: main, url: "", heads: ["x-api-key: {key}"], page: said_in(json_in(it, "links"), "websiteUrl")}
+    loop file in json_items(json_in(it, "latestFiles")):
+        if whole_in(file, "id") is main and whole_in(file, "fileStatus") is approved: w.url = said_in(file, "downloadUrl")
+    w
+
+# --- To look for more ---
+
+most_wanted_first = "sortField=2&sortOrder=desc&pageSize=30"
+
+define find_there(words: text):
+    edit c = its_curse()
+    c.found = ModsFound{waits: true}
+    c.finder = ask_out("{c.at}/v1/mods/search?gameId={c.game}&{most_wanted_first}{if trim(words) is "" then "" else "&searchFilter={in_address(trim(words))}"}", ["Accept: application/json", signed(c)])
+    keep_curse(c)
+
+define hear_found(edit c: Curse):
+    choose answer_from(edit c.finder):
+        none then return
+        some(answer) then:
+            if went_well(answer): c.found = ModsFound{all: loop it in json_items(json_in(read_of(answer), "data")): collect found_of(it)}
+            else: c.found = ModsFound{why: said_wrong(answer)}
+
+define found_of(it: Json) -> ModFound:
+    makers = json_items(json_in(it, "authors"))
+    ModFound{item: whole_in(it, "id"), title: said_in(it, "name"), about: said_in(it, "summary"), by: if length(makers) is 0 then "" else said_in(makers[0], "name")}
+
+define found_there() -> ModsFound:
+    c = its_curse()
+    ModsFound{..c.found, all: loop f in c.found.all: collect ModFound{..f, wanted: has(c.wanted, f.item)}}
+
+define seen_there(item: number) -> truth:
+    c = its_curse()
+    edit page = if item is 0 then "" else store_page(c.store, item)
+    loop a in c.about: if a.item is item and page is "": page = a.page
+    open_mod_page(if page is "" then c.page else page)
+
+# --- Tests ---
+
+define tree(words: text) -> Json: read_of(SentAnswer{status: 200, words: words})
+
+define file_told(status: number, url: text) -> WantedMod:
+    wanted_of(tree("\{\"id\":5,\"mainFileId\":9,\"links\":\{\"websiteUrl\":\"p\"},\"latestFiles\":[\{\"id\":8,\"fileStatus\":4,\"downloadUrl\":\"old\"},\{\"id\":9,\"fileStatus\":{status},\"downloadUrl\":{url}}]}"), "k")
+
+define test_only_what_may_be_fetched():
+    require file_told(4, "\"u\"") is WantedMod{item: 5, file: 9, url: "u", heads: ["x-api-key: k"], page: "p"}
+    require file_told(1, "\"u\"").url is "" and file_told(4, "null").url is ""
+
+define test_without_a_key():
+    require why_not(begun(3, "", "", "")) is not ""
