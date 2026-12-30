@@ -42,6 +42,9 @@ blow cut_a:
 | `reel` | what one is thrown into by a blow |
 
 - **An action asked for a little too early is kept** until the stroke before it opens.
+- **`hits`** is how far into the movement the blade is where it hits. It is seen there just when the blow `lands`, however long that takes.
+- **`held`** is what a blow goes over into while its button is still down (`Wish.holds`), and `charges` for how long that one can be held back.
+- **`flow`** grows when the next blow is asked for just as the one before is done, and `harm_now` with it.
 - **`goes`** is how many metres a stroke takes one along; `goes_now` is how fast that is just now.
 - **`bites`** holds the blade for a moment where it hits: that is where the weight of a blow comes from.
 - **`move_shown`** says which movement of the model to show, and how far into it.
