@@ -191,6 +191,8 @@ the picture is made into the colours of a screen when all is drawn. For water an
 - `close_grain(own, pixel_wide(place, air))` is what one sees of stone, bark or earth only from close by: grain of
   14 and 5 millimetres as a slope, and in `.w` how much lighter it is. Farther off it is nothing. `slanted` is
   `noise_slope` turned aside, for a layer whose squares would be seen.
+- `split_rock(own, bent, pixel_wide(place, air))` is rock that has split along three ways: how each side leans, for `uneven`,
+  and in `.w` how deep in a crack the place is. Bend it by some noise.
 
 A corner function of your own gets the corners packed, 16 bytes each: `corners: list of PackedCorner`, and
 `unpacked_corner(corners[n])` is a `Corner`. Who fills in a `Model` by hand gives it `keep_data(packed_corners(mesh.corners))`.
@@ -202,7 +204,7 @@ A corner function of your own gets the corners packed, 16 bytes each: `corners: 
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `picture_of` for one by itself beside the game's, `tone_with` for the colours of a tool's own, `picture_drawn` to paint with what was just drawn, `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
-| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `write_going` `read_seen` `lit` `lit_leaf` `lit_blade` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `slanted` `close_grain` `pixel_wide` `uneven` |
+| in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `write_going` `read_seen` `lit` `lit_leaf` `lit_blade` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `slanted` `close_grain` `split_rock` `pixel_wide` `uneven` |
 
 How thick the mist is can be a function of your own too, that reads what it wants from
 `Fog.more`, by name:

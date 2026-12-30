@@ -37,7 +37,7 @@ define paint_moss(s: Surface, lamps: list of Lamp, lamp_shade: Picture) -> Vec4:
 | a lamp | `Lamp` `Beam` `spot` `shining_panel` |
 | on the card | `lay_lamps` `divided` `lamp_records` `shape_of_beam` `same_squares` `lie_anywhere` |
 | in a shader | `lamps_at` `lamp_number` `near_lamp` `aimed_at` `closest_on` |
-| shadows | `lamp_worth` `most_worth` `face_ahead` `seen_by_lamp` `on_a_face` |
+| shadows | `lamp_worth` `most_worth` `face_ahead` `seen_by_lamp` `on_a_face` `deep_on_a_face` `metres_on_a_face` |
 
 ## What it does not do
 
