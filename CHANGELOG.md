@@ -316,6 +316,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A thousand things under one** - one of a thousand in a group is pulled as if it stood alone: only its own lines are read again. A picture took 102 ms and takes 19, undo 70 and now 26.
 - **Values in files are read and written faster** - what the compiler says of a type is looked through once and not for each value. A thousand things that are undone together: 508 ms and now 105, and the hitch when a hand lets go of them 540 and now 138.
 - **A thousand things pulled at once** - 80 ms a picture and now 45, in a page: a number is put in the place of another without reading the file around it, and a page reads a decimal itself in place of asking the browser.
+- **A pull costs what is pulled, not what the scene holds** - one thing among 10,000 in the editor, in a finished page: 14.4 ms a picture and now about 4. The scene's
+  text is compared 16 bytes at a time and never copied for it, the names are looked through only when one is another, and only the boxes of what moved are worked out.
+  A thousand things at once: 48 ms and now about 4. The one in the hand is written in each picture, the others are only seen where they
+  will stand, and are written when the hand lets go. The panes are written anew ten times a second while the hand pulls.
 - **Numbers become text 50 times faster** - one with a few decimals is written from its digits, the same as before: 40 ns where it was 2,000. Saved games, scenes and `"{x}"` have it.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
