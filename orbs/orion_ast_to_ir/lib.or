@@ -780,6 +780,9 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             current_fn = er.function
             current_scope = er.scope
             last_id = er.id
+            called = get_map(stmt, "expr")
+            if get(called, "kind") is "Call" and is_tuple_type(get_value_type(current_fn, er.id)) and slot_has("loose:dropped:{otir_where(dfv_line(called), dfv_col(called))}"):
+                compile_error("orion: ERROR at {otir_where(dfv_line(called), dfv_col(called))} - `{get(called, "callee")}` answers with a value and nobody looks at it; one that changes what it is given is called with `edit` before the name, or write `_ = {get(called, "callee")}(...)` when it does not matter")
         # A bare `If` node in statement position - produced by the `choose:`
         # cond-form desugar - is an if-EXPRESSION used as the block value.
         # Route it through the expr path (the block-form `if` is `IfBlock`).
@@ -5086,7 +5089,14 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             # The local holds a closure value ([fn_ptr, flag, caps...]); call
             # through it, with the declared pointer return type when known (see
             # hoc_ret above), else i64.
-            held = ast_ident_to_ir(current_fn, current_scope, {"kind": "Ident", "name": callee})
+            edit held = ast_ident_to_ir(current_fn, current_scope, {"kind": "Ident", "name": callee})
+            edit lending = held.function
+            loop lent_i in 0 until length(args):
+                if has(args[lent_i], "lend"):
+                    lent = lend_to_ir(lending, arg_ids[lent_i])
+                    lending = lent.function
+                    arg_ids = set(arg_ids, lent_i, lent.id)
+            held.function = lending
             result = call_fn_value(held.function, current_scope, held.id, arg_ids, hoc_ret, callee, node)
         else:
             target = otir_instance(current_fn, scope, callee_g, arg_ids, node)
@@ -6317,7 +6327,8 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if field_idx < 0:
             line = if has(node, "line") then get_int(node, "line") else 0
             col = if has(node, "col") then get_int(node, "col") else 0
-            who = if starts_with(field_name, "_") and length(parts) is 0 then "this is one value, a `{friendly_type(obj_type)}`, and there are several names to fill" else "`{friendly_type(obj_type)}` has no field `{field_name}`{did_you_mean(field_name, names_of_fields(parts))}"
+            at = get_map(node, "object")
+            who = if get(at, "kind") is "Ident" and starts_with(get(at, "name"), "__ed_") then "the function called here does not take an `edit`; one that does has the type `function(edit T)`" else if starts_with(field_name, "_") and length(parts) is 0 then "this is one value, a `{friendly_type(obj_type)}`, and there are several names to fill" else "`{friendly_type(obj_type)}` has no field `{field_name}`{did_you_mean(field_name, names_of_fields(parts))}"
             of = get_map(node, "object")
             # Names are told apart as `a.2` where two are called the same.
             of_name = if get(of, "kind") is "Ident" then split(get(of, "name"), ".")[0] else ""
@@ -7925,7 +7936,12 @@ define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: tr
     types_clash(want, want_sure, get_value_type(fn_value, value_id), is_sure_number(fn_value, value_id))
 
 define answers_unsaid(name: text) -> truth:
-    slot_has(otir_k1("decl", name)) and not slot_has(otir_k2("untold", name, "0")) and has(get_map(slot_get(otir_k1("decl", name)), "ret"), "unsaid")
+    if not contains(name, "lambda_") or not slot_has(otir_k1("decl", name)): return false
+    loop i in 0 until length(get_list(slot_get(otir_k1("decl", name)), "params")):
+        if slot_get(otir_k2("untold", name, "{i}"), "") is not "": return false
+    # `(w: W): w.n` is known to answer a number, though it does not say so.
+    ret = get_map(slot_get(otir_k1("decl", name)), "ret")
+    has(ret, "unsaid") or get_or(ret, "name", "") is "int" or num_is_number(ret)
 
 define says_nothing(inst: Inst) -> truth:
     if inst.op is not "call" or not slot_has(otir_k1("decl", inst.name)) or slot_has(otir_k1("gen", inst.name)): return false
@@ -9061,6 +9077,12 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
             # What has run is told where it stands, and not where the value of a name was written.
             if get(out, "kind") is "Error" or slot_int_or_zero("drv:covers") > 0 and dfv_col(node) > 0:
                 out = set(set(out, "line", dfv_line(node)), "col", dfv_col(node))
+        else if slot_has(otir_k1("edits:value", get(node, "name"))) and slot_has("subst:owner") and slot_get("subst:owner") is not "" and not slot_has(otir_k2("bound", slot_get("subst:owner"), get(node, "name"))):
+            slot_set("edits:handed", 1)
+            slot_set(otir_k1("edits:handed", get(node, "name")), 1)
+            out = set(node, "name", edits_value_name(get(node, "name")))
+    if kind is "Lambda" and edits_walked(names) and has(node, "edited"):
+        return edits_lambda(node, exprs[0])
     if kind is "Lambda" and edits_walked(names):
         # What a lambda returns is its own; only its calls are rewritten.
         return set(node, "body", subst_expr(get(node, "body"), [EDITS], [set(exprs[0], "names", [])]))
@@ -9091,7 +9113,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "expr", subst_expr(get(node, "expr"), names, exprs))
     if kind is "Call":
         out = set(out, "callee", subst_name(get(node, "callee"), names, exprs))
-        out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
+        # A shader is made of the function itself.
+        if get(node, "callee") is not "shader_of" or get_or(get_list(node, "args")[0], "kind", "") is not "Ident": out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
         if edits_walked(names):
             if slot_get_number("edits:calls") > calls:
                 out = edits_late_call(node, out, get(exprs[0], "orb"))
@@ -9112,6 +9135,7 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
     if kind is "MethodCall":
         out = set(out, "receiver", subst_expr(get(node, "receiver"), names, exprs))
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
+        if edits_walked(names) and any_edit(get_list(node, "args")): out = edits_method(node, names, exprs)
     if kind is "Field":
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
     if kind is "Index":
@@ -9296,6 +9320,10 @@ define edits_places(d: table) -> number:
     if has(d, "ret") and get(get_map(d, "ret"), "kind") is "TupleType" then length(get_list(get_map(d, "ret"), "elems")) else 0
 
 define edits_record(value: table, own: [text], answers: number, type_name: text, places: number) -> table:
+    if type_name is "":
+        edit both: [table] = [if answers is 1 then value else {"kind": "Int", "value": "0", "truth": 1}]
+        loop name in own: both = append(both, {"kind": "Ident", "name": name})
+        return {"kind": "Tuple", "items": both, "line": dfv_line(value), "col": dfv_col(value)}
     if answers is 0 and length(own) is 1:
         return {"kind": "Ident", "name": own[0]}
     if answers is 1 and places > 0 and get(value, "kind") is not "Tuple":
@@ -9369,7 +9397,9 @@ define edits_taken_from(node: table, steps: number, held: table) -> table:
 # `f(edit a, b)`: call, put the new value back, and answer.
 define edits_call(node: table, orb: text) -> table:
     name = get(node, "callee")
-    callee = edits_callee(orb, name)
+    # A function held in a name answers with a tuple: its answer, and what it leaves.
+    is_value = any_edit(get_list(node, "args")) and (starts_with(name, "__called_") or slot_has("edits:in") and slot_has(otir_k2("edits:bound", slot_get("edits:in"), name)))
+    callee = if is_value then edits_held(get_list(node, "args")) else edits_callee(orb, name)
     params = if has(callee, "params") then get_list(callee, "params") else []
     where = otir_where(dfv_line(node), dfv_col(node))
     edit args: [table] = []
@@ -9438,12 +9468,12 @@ define edits_call(node: table, orb: text) -> table:
     if not single:
         stmts = append(stmts, {"kind": "MutLet", "name": temp, "value": call, "line": dfv_line(node), "col": dfv_col(node)})
     loop i, target in targets:
-        back = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), given[i])}
+        back = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": if is_value then "_{i + 1}" else edits_field(get(callee, "edit_type"), given[i])}
         name_back = if has(target, "taken") then get(get_map(target, "taken"), "name") else get(target, "name")
         stmts = append(stmts, {"kind": "LetOrAssign", "name": name_back, "value": if single then call else back, "line": dfv_line(target), "col": dfv_col(target)})
     stmts = defer_concat(stmts, after)
     if answers is 1:
-        edit answer = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": edits_field(get(callee, "edit_type"), "")}
+        edit answer = {"kind": "Field", "object": {"kind": "Ident", "name": temp}, "field": if is_value then "_0" else edits_field(get(callee, "edit_type"), "")}
         if edits_places(callee) > 0:
             edit items: [table] = []
             loop i in 0 until edits_places(callee):
@@ -9452,6 +9482,127 @@ define edits_call(node: table, orb: text) -> table:
             slot_set("psr:tuples", 1)
         stmts = append(stmts, {"kind": "ExprStmt", "expr": answer})
     {"kind": "Block", "stmts": stmts, "edits": 1}
+
+# ---- a function that takes an `edit`, as a value ----
+#
+#     systems: [function(edit World)]        systems: [function(World) -> (truth, World)]
+#     system(edit w)                         __ed = system(w); w = __ed._1
+#     [move, (edit w: World): w.n += 1]      [move$edit, (w): edit w = w; w.n = w.n + 1; (false, w)]
+#
+# `move$edit` is made beside `move` when somebody hands `move` on.
+define edits_value_name(name: text) -> text: "{name}$edit"
+
+define any_edit(args: [table]) -> truth:
+    loop arg in args:
+        if edits_is_edit(arg): return true
+    false
+
+# What is known of such a function where it is called: which places have an `edit`.
+define edits_held(args: [table]) -> table:
+    edit params: [table] = []
+    loop i, arg in args: params = append(params, {"name": "_{i}", "edit": if edits_is_edit(arg) then 1 else 0, "type": {"kind": "Unknown"}})
+    {"kind": "Fn", "params": params, "ret": {"kind": "Named", "name": "truth"}, "edit_type": ""}
+
+# `s.run(edit w)`: `run` is a function that `s` holds, or `s` is an orb.
+define edits_method(node: table, names: [text], exprs: [table]) -> table:
+    holder = get_map(node, "receiver")
+    line = dfv_line(node)
+    col = dfv_col(node)
+    call = {"kind": "Call", "callee": get(node, "method"), "args": get_list(node, "args"), "line": line, "col": col}
+    if get(holder, "kind") is "Ident" and not slot_has(otir_k2("edits:bound", slot_get("edits:in"), get(holder, "name"))) and has(edits_callee(get(exprs[0], "orb"), get(node, "method")), "params"):
+        return subst_expr(call, names, exprs)
+    slot_set("edits:called", slot_int_or_zero("edits:called") + 1)
+    name = "__called_e{slot_int_or_zero("edits:called")}"
+    held = {"kind": "Field", "object": holder, "field": get(node, "method"), "line": line, "col": col}
+    stmts = [{"kind": "LetOrAssign", "name": name, "value": held, "line": line, "col": col}, {"kind": "ExprStmt", "expr": set(call, "callee", name), "line": line}]
+    set(subst_block({"kind": "Block", "stmts": stmts, "line": line, "col": col}, names, exprs), "edits", 1)
+
+define edits_lambda(node: table, holder: table) -> table:
+    own = get_text_list(node, "edited")
+    ret = get_map(node, "ret")
+    # A call of a function that answers nothing, or a line that is no value, is no answer.
+    answers = if get(ret, "name") is "" then edits_ends_with_value(get(holder, "orb"), get_map(node, "body")) else 1
+    names = [EDITS] + own
+    exprs = subst_hide([{"kind": "Edits", "orb": get(holder, "orb"), "names": own, "answers": answers, "places": 0, "type": "", "fn": "this function", "line": dfv_line(node), "col": dfv_col(node)}], own)
+    body = get_map(node, "body")
+    whole = if get(body, "kind") is "Block" then body else {"kind": "Block", "stmts": [{"kind": "ExprStmt", "expr": body, "line": dfv_line(body)}]}
+    walked = subst_block(whole, names, exprs)
+    edit stmts: [table] = []
+    loop name in own:
+        stmts = append(stmts, {"kind": "MutLet", "name": name, "value": {"kind": "Ident", "name": name}, "given": 1, "line": dfv_line(node), "col": dfv_col(node)})
+    stmts = defer_concat(stmts, get_list(if answers is 1 then edits_tail(walked, own, "", 0) else walked, "stmts"))
+    if answers is 0: stmts = append(stmts, {"kind": "ExprStmt", "expr": edits_record({}, own, 0, "", 0)})
+    edit out = set(node, "body", {"kind": "Block", "stmts": stmts})
+    if get(ret, "name") is not "" or get(ret, "kind") is not "Named":
+        types = get_list(node, "param_types")
+        edit elems = [ret]
+        loop i, name in get_text_list(node, "params"):
+            if subst_find(own, name) >= 0: elems = append(elems, types[i])
+        out = set(out, "ret", {"kind": "TupleType", "elems": elems})
+    out
+
+define edits_ends_with_value(orb: text, node: table) -> number:
+    kind = get(node, "kind")
+    if kind is "Block":
+        stmts = get_list(node, "stmts")
+        return if length(stmts) is 0 then 0 else edits_ends_with_value(orb, stmts[length(stmts) - 1])
+    if kind is "ExprStmt": return edits_ends_with_value(orb, get_map(node, "expr"))
+    if kind is "IfBlock": return if get(get_map(node, "else"), "kind") is "Block" then edits_ends_with_value(orb, get_map(node, "else")) else 0
+    if kind is "Match":
+        arms = get_list(node, "arms")
+        return if length(arms) is 0 then 0 else edits_ends_with_value(orb, get_map(arms[0], "body"))
+    if kind is "Call":
+        callee = edits_callee(orb, get(node, "callee"))
+        if has(callee, "params"): return edits_answers(callee)
+        if get(node, "callee") is "print_line" or get(node, "callee") is "print": return 0
+        return if slot_has(otir_k1("edits:nothing", get(node, "callee"))) then 0 else 1
+    if kind is "MutLet" or kind is "LetOrAssign" or kind is "Return" or kind is "Loop" or kind is "ForRange" or kind is "ForIn" or kind is "Require" or kind is "Break" or kind is "Continue": return 0
+    1
+
+# `move$edit`, for those that were handed on.
+define edits_value(d: table, orb: text) -> table:
+    edit args: [table] = []
+    edit params: [table] = []
+    edit both: [table] = []
+    edit types: [table] = []
+    line = dfv_line(d)
+    col = dfv_col(d)
+    edit stmts: [table] = []
+    loop p in get_list(d, "params"):
+        name = get(p, "name")
+        params = append(params, set(set(p, "edit", 0), "type", edits_param_type(p)))
+        if get_or(p, "edit", 0) is 1:
+            stmts = append(stmts, {"kind": "MutLet", "name": name, "value": {"kind": "Ident", "name": name}, "given": 1, "line": line, "col": col})
+            args = append(args, {"kind": "Edit", "name": name, "line": line, "col": col})
+            both = append(both, {"kind": "Ident", "name": name})
+            types = append(types, edits_param_type(p))
+        else:
+            args = append(args, {"kind": "Ident", "name": name})
+    call = {"kind": "Call", "callee": get(d, "name"), "args": args, "line": line, "col": col}
+    answers = edits_answers(d) is 1
+    stmts = append(stmts, if answers then {"kind": "LetOrAssign", "name": "__answer", "value": call, "line": line, "col": col} else {"kind": "ExprStmt", "expr": call, "line": line})
+    first = if answers then {"kind": "Ident", "name": "__answer"} else {"kind": "Int", "value": "0", "truth": 1}
+    stmts = append(stmts, {"kind": "ExprStmt", "expr": {"kind": "Tuple", "items": [first] + both}, "line": line})
+    ret = {"kind": "TupleType", "elems": [if answers then get_map(d, "ret") else {"kind": "Named", "name": "truth"}] + types}
+    edits_fn(set(set(set(set(set(d, "name", edits_value_name(get(d, "name"))), "params", params), "ret", ret), "edits", 1), "body", {"kind": "Block", "stmts": stmts}), orb)
+
+define edits_bound(node: table, owner: text):
+    kind = get_or(node, "kind", "")
+    if kind is "MutLet" or kind is "LetOrAssign":
+        slot_set(otir_k2("edits:bound", owner, get(node, "name")), 1)
+        if has(node, "names"):
+            loop name in get_text_list(node, "names"): slot_set(otir_k2("edits:bound", owner, name), 1)
+    if kind is "ForRange" or kind is "ForIn": slot_set(otir_k2("edits:bound", owner, get(node, "var")), 1)
+    if kind is "ForIn": slot_set(otir_k2("edits:bound", owner, get(node, "index_var")), 1)
+    if kind is "Lambda":
+        loop name in get_text_list(node, "params"): slot_set(otir_k2("edits:bound", owner, name), 1)
+        edits_bound(get_map(node, "body"), owner)
+        return
+    if kind is "Match":
+        loop arm in get_list(node, "arms"):
+            if has(arm, "bindings"):
+                loop name in names_bound(get_text_list(arm, "bindings")): slot_set(otir_k2("edits:bound", owner, name), 1)
+    loop kid in own_kids(node, "read", "read"): edits_bound(kid.n, owner)
 
 # ---- a name that is read and edited in one statement ----
 #
@@ -9690,6 +9841,9 @@ define edits_fn(d: table, orb: text) -> table:
         return d
     answers = edits_answers(d)
     type_name = edits_type(orb, get(d, "name"))
+    slot_set("edits:in", "{orb}.{get(d, "name")}")
+    loop p in get_list(d, "params"): slot_set(otir_k2("edits:bound", slot_get("edits:in"), get(p, "name")), 1)
+    edits_bound(get_map(d, "body"), slot_get("edits:in"))
     edit names = [EDITS]
     edit exprs: [table] = [{"kind": "Edits", "orb": orb, "names": own, "answers": answers, "places": edits_places(d), "type": type_name, "fn": get(d, "name"), "line": dfv_line(d), "col": dfv_col(d)}]
     names = defer_concat(names, own)
@@ -9753,11 +9907,13 @@ define edits_pass(decls: [table]) -> [table]:
         if kind is "Fn":
             if get_int(d, "edits") is 1:
                 any = true
+            if get_or(get_map(d, "ret"), "name", "") is "__nothing": slot_set(otir_k1("edits:nothing", get(d, "name")), 1)
             if length(edits_of(d)) > 0:
                 any = true
                 named = set(d, "edit_type", edits_type(orb, get(d, "name")))
                 slot_set(edits_key(orb, get(d, "name")), named)
                 slot_set(edits_key("*", get(d, "name")), named)
+                if length(get_list(d, "generics")) is 0: slot_set(otir_k1("edits:value", get(d, "name")), 1)
     if not any:
         return decls
     orb = ""
@@ -11082,6 +11238,7 @@ define part_stmt(s: table) -> [table]:
             out = append(out, set(set(s, "name", to), "value", call))
             owner = {"kind": "Ident", "name": to, "line": dfv_line(s), "col": dfv_col(s)}
         return out
+    if has(s, "given"): return [set(s, "value", part_call("__own_given", [value], s))]
     if has(s, "back"):
         # And outwards again.
         edit owners = [get_map(value, "spread")]
@@ -11841,6 +11998,8 @@ define loose_drop(node: table, own: text):
     if kind is "Call" or kind is "MethodCall":
         callee = get(node, if kind is "Call" then "callee" else "method")
         answer = loose_answer(loose_decl(callee))
+        # What a function held in a name answers is known further on.
+        if slot_has("{own}={callee}"): slot_set("loose:dropped:{otir_where(dfv_line(node), dfv_col(node))}", 1)
         if answer is not "" and not slot_has("{own}={callee}"):
             ways = if answer is "outcome" then "can fail and nobody looks at what it answers; ask with `choose {callee}(...):`, send it on with `try`" else "answers with a value and nobody looks at it; use it"
             loose_refuse(node, "`{callee}` {ways}, or write `_ = {callee}(...)` when it does not matter")
@@ -11909,6 +12068,7 @@ define loose_walk(node: table, own: text):
         else if kind is "MutLet" or kind is "LetOrAssign":
             loose_bind(node, own)
         else if kind is "Loop" or kind is "ForRange" or kind is "ForIn":
+            if kind is not "Loop": slot_set("{own}={get(node, "var")}", 1)
             stmts = get_list(get_map(node, "body"), "stmts")
             if length(stmts) > 0:
                 loose_drop(stmts[length(stmts) - 1], own)
@@ -15683,6 +15843,15 @@ define num_pass(program: table) -> table:
         made_by(get_or(d, "name", ""))
         decls = append(decls, num_own_names(d))
     made_by("")
+    if slot_has("edits:handed"):
+        edit whole: [table] = []
+        edit orb = ""
+        loop i, d in decls:
+            if get(d, "kind") is "OrbMark": orb = get(d, "name")
+            whole = append(whole, d)
+            if get(d, "kind") is "Fn" and has(d, "edit_fn") and slot_has(otir_k1("edits:handed", get(d, "name"))):
+                whole = append(whole, num_own_names(edits_value(edits_callee(orb, get(d, "name")), orb)))
+        decls = whole
     decls = follow_numbers(ask_untyped(decls))
     num_register(decls)
     decls = owner_pass(tell_answers(decls))

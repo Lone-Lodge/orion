@@ -17,6 +17,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   stops stand on the line of time. *Stand on it* makes a part a lift that takes the runner along (`goes` in `flat`, `solid` in `tiles`).
 - **A tuple in a case** - `if let some((x, rest)) = pop(s):`, also in `choose` and `loop let`, with values in it: `step((0, y)) then`. `if let` and `loop let` take every
   pattern that `choose` does: `if let some(3 to 5) = n:`.
+- A function that takes an `edit` is a value like any other: `systems: [function(edit World)]`, `loop system in systems: system(edit w)`,
+  `run(edit w, move)`, and one written where it stands, `(edit w: World): w.n += 1`. What it is given is not copied. A list or a
+  tuple may be the type of what a lambda takes, `(xs: [number]): length(xs)`.
+- `(w: W): w.n` handed to what wants a text stopped the program when it ran; now the compiler refuses it. A loop's name that is called
+  no longer brings an orb with a function of that name.
 - Tuples stand in order, `(1, "a") < (1, "b")`, so one is a key to sort by: `sort_by_key(players, (p): (0 - p.score, p.name))`.
 - `"12" as maybe number`: some number, or none when the text is no number. `sort_by_key(players, (p): p.name)` in `iter`, and `letter_code("a")` and `letter_from(97)` in `text`.
 - **`ages["Bo"] or 0`** - what is missing in a table or a list is what stands after `or`, worked out only when it is needed: `seen[word] = (seen[word] or 0) + 1`.

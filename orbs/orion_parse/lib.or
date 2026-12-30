@@ -200,7 +200,10 @@ define psr_parse_fn_type(tokens: [table], position: number) -> table:
     edit cursor = position + 2
     param_types = []
     edit pt_list = param_types
+    edit changed: [table] = []
     loop:
+        is_changed = psr_peek_value(tokens, cursor) is "edit" and (psr_peek_kind(tokens, cursor + 1) is "ident" or psr_is_symbol(tokens, cursor + 1, "["))
+        if is_changed: cursor = cursor + 1
         pk = psr_peek_kind(tokens, cursor)
         pv = psr_peek_value(tokens, cursor)
         if pk is "symbol" and pv is ")":
@@ -219,6 +222,7 @@ define psr_parse_fn_type(tokens: [table], position: number) -> table:
             cursor = cursor + 2
         pt_r = psr_parse_type(tokens, cursor)
         pt_list = append(pt_list, get_map(pt_r, "node"))
+        if is_changed: changed = append(changed, get_map(pt_r, "node"))
         cursor = get_int(pt_r, "next")
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
             cursor = cursor + 1
@@ -228,6 +232,12 @@ define psr_parse_fn_type(tokens: [table], position: number) -> table:
         rt_r = psr_parse_type(tokens, cursor)
         ret_node = get_map(rt_r, "node")
         cursor = get_int(rt_r, "next")
+    # `function(edit A) -> R` answers with what it leaves beside its own answer, as `edits_pass` makes the functions it holds.
+    if length(changed) > 0:
+        slot_set("psr:edits", 1)
+        slot_set("psr:tuples", 1)
+        first = if get_or(ret_node, "name", "") is "__nothing" then {"kind": "Named", "name": "truth"} else ret_node
+        ret_node = {"kind": "TupleType", "elems": [first] + changed}
     {"node": {"kind": "FnType", "params": pt_list, "ret": ret_node}, "next": cursor}
 
 # Past the `then` of an arm. `then:` means the same.
@@ -1328,6 +1338,8 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
     asks = position > 0 and psr_peek_kind(tokens, position - 1) is "ident" and (psr_peek_value(tokens, position - 1) is "choose" or psr_peek_value(tokens, position - 1) is "if" or psr_peek_value(tokens, position - 1) is "while")
     # `((a, b)): a + b` takes the pair it is given apart first in the body, as `loop (a, b) in` does.
     edit ll_takes: [table] = []
+    # `(edit w: World): ..` may change what it is given.
+    edit ll_edits: [text] = []
     if is_lparen and not asks:
         edit ll_scan = position + 1
         edit ll_ok = true
@@ -1338,6 +1350,10 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
             if lk is "symbol" and lv is ")":
                 break
             is_pair = lk is "symbol" and lv is "(" and psr_peek_kind(tokens, ll_scan + 1) is "ident" and psr_is_symbol(tokens, ll_scan + 2, ",")
+            if lk is "ident" and lv is "edit" and psr_peek_kind(tokens, ll_scan + 1) is "ident":
+                ll_edits = append(ll_edits, psr_peek_value(tokens, ll_scan + 1))
+                ll_scan = ll_scan + 1
+                continue
             if lk is "ident" or is_pair:
                 if is_pair:
                     ll_pair = psr_loop_names(tokens, ll_scan)
@@ -1351,7 +1367,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
                 # light-lambda param defaults to int, so reading a field off
                 # one was "`` has no field x". Scan past the type here; the
                 # real parse happens below.
-                if psr_peek_kind(tokens, ll_scan) is "symbol" and psr_peek_value(tokens, ll_scan) is ":" and psr_peek_kind(tokens, ll_scan + 1) is "ident":
+                if psr_peek_kind(tokens, ll_scan) is "symbol" and psr_peek_value(tokens, ll_scan) is ":" and psr_begins_type(tokens, ll_scan + 1):
                     ll_ty_scan = psr_parse_type(tokens, ll_scan + 1)
                     ll_scan = get_int(ll_ty_scan, "next")
                 ll_nk = psr_peek_kind(tokens, ll_scan)
@@ -1393,10 +1409,11 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
         edit ll_tlist = ll_types
         edit ll_tcur = position + 1
         loop:
+            if psr_peek_value(tokens, ll_tcur) is "edit" and psr_peek_kind(tokens, ll_tcur + 1) is "ident": ll_tcur = ll_tcur + 1
             if psr_is_symbol(tokens, ll_tcur, "("): ll_tcur = psr_match_bracket(tokens, ll_tcur)
             else if psr_peek_kind(tokens, ll_tcur) is not "ident": break
             ll_tcur = ll_tcur + 1
-            if psr_peek_kind(tokens, ll_tcur) is "symbol" and psr_peek_value(tokens, ll_tcur) is ":" and psr_peek_kind(tokens, ll_tcur + 1) is "ident":
+            if psr_peek_kind(tokens, ll_tcur) is "symbol" and psr_peek_value(tokens, ll_tcur) is ":" and psr_begins_type(tokens, ll_tcur + 1):
                 ll_tr = psr_parse_type(tokens, ll_tcur + 1)
                 ll_tlist = append(ll_tlist, get_map(ll_tr, "node"))
                 ll_tcur = get_int(ll_tr, "next")
@@ -1406,8 +1423,14 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
                 ll_tcur = ll_tcur + 1
             else:
                 break
-        ll_body = psr_lambda_body(tokens, ll_after)
+        ll_on_line = length(ll_edits) > 0 and psr_peek_kind(tokens, ll_after) is not "newline"
+        if ll_on_line: slot_set("psr:one statement", 1)
+        ll_body = if ll_on_line then psr_parse_body_at(tokens, ll_after, psr_peek_col(tokens, ll_after)) else psr_lambda_body(tokens, ll_after)
         result = {"node": {"kind": "Lambda", "nr": psr_lambda_nr(), "params": ll_params, "param_types": ll_tlist, "ret": ll_ret, "body": psr_after_pairs(ll_takes, get_map(ll_body, "node")), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": get_int(ll_body, "next")}
+        if length(ll_edits) > 0:
+            slot_set("psr:edits", 1)
+            slot_set("psr:tuples", 1)
+            result = set(result, "node", set(get_map(result, "node"), "edited", ll_edits))
     if is_lparen and not ll_is:
         inner = psr_parse_expr(tokens, position + 1)
         edit inner_next = get_int(inner, "next")
@@ -1932,6 +1955,9 @@ define psr_parse_if(tokens: [table], position: number) -> table:
 
 # Every function written out has a number of its own: those in the holes of one text all
 # stand where the text does.
+define psr_begins_type(tokens: [table], position: number) -> truth:
+    psr_peek_kind(tokens, position) is "ident" or psr_is_symbol(tokens, position, "[") or psr_is_symbol(tokens, position, "(")
+
 define psr_lambda_nr() -> number:
     slot_set("psr:lambdas", slot_get_number("psr:lambdas") + 1)
     slot_get_number("psr:lambdas")
@@ -2179,7 +2205,7 @@ define psr_parse_postfix(tokens: [table], position: number, current_node: table)
                         break
                     if arg_kind is "eof":
                         break
-                    arg_result = psr_parse_expr(tokens, cursor)
+                    arg_result = psr_parse_arg(tokens, cursor)
                     args_list = append(args_list, psr_item_node(tokens, arg_result))
                     cursor = get_int(arg_result, "next")
                     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
@@ -2920,7 +2946,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         return {"node": {"kind": "Block", "stmts": append([], empty_stmt)}, "next": cursor}
     edit statements = []
     edit first_col = 0 - 1
+    # `(edit w: World): w.n += 1` in a call or a list holds one statement, and what comes after is not its own.
+    only_one = slot_has("psr:one statement") and slot_get_number("psr:one statement") is 1
+    if only_one: slot_set("psr:one statement", 0)
     loop:
+        if only_one and length(statements) > 0: break
         # Statement-level no-progress guard. There was one INSIDE the plain-
         # expression branch, which left every other statement form free to
         # consume nothing and spin: an empty `handle` body followed by another
@@ -3555,7 +3585,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             if closing is ")" or closing is "]" or closing is "\}" or closing is ",":
                 break
         # What a statement leaves on its line would be dropped in silence.
-        if cursor is not stmt_start and psr_line_goes_on(tokens, cursor):
+        if cursor is not stmt_start and not only_one and psr_line_goes_on(tokens, cursor):
             statements = append(statements, psr_leftover(tokens, cursor))
             cursor = psr_skip_line(tokens, cursor)
         cursor = psr_skip_newlines(tokens, cursor)
