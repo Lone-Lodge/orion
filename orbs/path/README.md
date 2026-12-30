@@ -3,6 +3,10 @@
 Who is to go somewhere finds the way there, also when a wall has just come down. On top of
 [`physics`](../physics) and [`world`](../world).
 
+In a game of components `use path` is all: what has `walk_speed = 2` in the scene goes with `send(edit world, GoTo{to: me, place: vec3(9, 0, 4)})`, round
+all that is `solid`, and hears `Arrived{to, reaches}`. `StopWalking{to: me}` ends it. In the plane the same, with `spot3(at)` for the place.
+A program with a `main` does it itself:
+
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space, paths: Paths
 
