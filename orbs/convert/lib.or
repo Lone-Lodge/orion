@@ -1,0 +1,380 @@
+# convert - models as others hand them out, made into the .glb that `glb` reads.
+#
+#   to_glb       a .gltf with its files beside it, an .obj, or a .glb whose pictures lie outside -> .glb
+#   files_beside which files it needs besides itself
+#
+# `orbit` does this for what is put in `models/`. Nothing here touches a disk. See README.md.
+use encoding (base64_decode)
+use json
+use math
+
+# A .glb of the model in `bytes`, whose file was called `name`. `beside` answers with the bytes of a file that lies beside it, as
+# `textures/oak.png`, and with "" when there is none.
+public define to_glb(name: text, bytes: text, beside: function(text) -> text) -> result text:
+    example err_msg(to_glb("a.stl", "", (_f: text) -> text: "")) is "`a.stl` is not of a kind that is read"
+    kind = lower(name)
+    if ends_with(kind, ".obj"): return glb_of_obj(bytes, beside)
+    if ends_with(kind, ".gltf") or ends_with(kind, ".glb"): return glb_of_gltf(bytes, beside)
+    error("`{name}` is not of a kind that is read")
+
+# What `to_glb` will ask for, and in an .obj what its .mtl asks for in its turn.
+public define files_beside(name: text, bytes: text, beside: function(text) -> text) -> list of text:
+    example files_beside("a.gltf", "\{\"buffers\":[\{\"uri\":\"a%20b.bin\"}]}", (_f: text) -> text: "") is ["a b.bin"]
+    example files_beside("a.obj", "mtllib a.mtl", (_f: text) -> text: "newmtl x\nmap_Kd -s 1 1 oak.png") is ["a.mtl", "oak.png"]
+    if ends_with(lower(name), ".obj"):
+        edit out: list of text = []
+        loop sheet in sheets_of(bytes):
+            out = append(out, sheet)
+            loop look in looks_in(beside(sheet)) where look.picture is not "" and not has(out, look.picture): out = append(out, look.picture)
+        return out
+    choose json_tree(taken_apart(bytes).words):
+        error(_why) then []
+        ok(whole) then loop part in json_items(json_in(whole, "buffers")) + json_items(json_in(whole, "images")) where is_beside(json_words(json_in(part, "uri"), "")): collect unquoted(json_words(json_in(part, "uri"), ""))
+
+define is_beside(uri: text) -> truth: uri is not "" and not starts_with(uri, "data:")
+
+# --- .gltf ---
+
+# The words of the file, and the numbers that are in a .glb already.
+type Apart: words: text, numbers: text
+
+define taken_apart(bytes: text) -> Apart:
+    size = bytes_count(bytes)
+    if size < 20 or low_number(bytes, 0) is not 1179937895: return Apart{words: bytes, numbers: ""}
+    words = low_number(bytes, 12)
+    if 20 + words > size: return Apart{words: "", numbers: ""}
+    bin = 28 + words
+    Apart{words: cut(bytes, 20, 20 + words), numbers: if bin > size then "" else cut(bytes, bin, min(size, bin + low_number(bytes, bin - 8)))}
+
+define glb_of_gltf(bytes: text, beside: function(text) -> text) -> result text:
+    apart = taken_apart(bytes)
+    whole = choose json_tree(apart.words):
+        ok(j) then j
+        error(why) then return error("this is no .gltf file: {why}")
+    # All that is numbers and pictures goes in one, each part beginning at a whole four bytes.
+    edit all: list of text = []
+    edit long = 0
+    edit begins: list of number = []
+    loop i, one in json_items(json_in(whole, "buffers")):
+        uri = json_words(json_in(one, "uri"), "")
+        held = if uri is "" and i is 0 then apart.numbers else told_by(uri, beside)
+        if held is "" and json_real(json_in(one, "byteLength"), 0) > 0: return error("it needs `{unquoted(uri)}`, which is not beside it")
+        begins = append(begins, long)
+        all = append(all, filled(held, 0))
+        long += bytes_count(all[length(all) - 1])
+    edit views: list of Json = []
+    loop v in json_items(json_in(whole, "bufferViews")):
+        at = to_whole(json_real(json_in(v, "buffer"), 0))
+        if at < 0 or at >= length(begins): return error("it speaks of numbers that are not there")
+        views = append(views, with_in(with_in(v, "buffer", jnum(0)), "byteOffset", jnum(begins[at] + to_whole(json_real(json_in(v, "byteOffset"), 0)))))
+    edit images: list of Json = []
+    loop image in json_items(json_in(whole, "images")):
+        uri = json_words(json_in(image, "uri"), "")
+        if uri is "":
+            images = append(images, image)
+            continue
+        held = told_by(uri, beside)
+        if held is "": return error("it needs the picture `{unquoted(uri)}`, which is not beside it")
+        views = append(views, jobj(["buffer", "byteOffset", "byteLength"], [jnum(0), jnum(long), jnum(bytes_count(held))]))
+        all = append(all, filled(held, 0))
+        long += bytes_count(all[length(all) - 1])
+        name = json_words(json_in(image, "name"), if is_beside(uri) then unquoted(uri) else "picture")
+        images = append(images, jobj(["name", "mimeType", "bufferView"], [jstr(name), jstr(if byte_at(held, 0) is 255 then "image/jpeg" else "image/png"), jnum(length(views) - 1)]))
+    edit out = with_in(whole, "buffers", jarr([jobj(["byteLength"], [jnum(long)])]))
+    out = with_in(out, "bufferViews", jarr(views))
+    if length(images) > 0: out = with_in(out, "images", jarr(images))
+    ok(joined(json_stringify(out), join(all, "")))
+
+# What is written in the file itself, as base64, or lies beside it.
+define told_by(uri: text, beside: function(text) -> text) -> text:
+    if is_beside(uri): return beside(unquoted(uri))
+    from = index_of(uri, ";base64,")
+    if from < 0 then "" else text_of(base64_decode(part(uri, from + 8, length(uri))))
+
+define with_in(whole: Json, key: text, value: Json) -> Json:
+    names = json_names(whole)
+    if not has(names, key): return jobj(names + [key], (loop n in names: json_in(whole, n)) + [value])
+    jobj(names, loop n in names: if n is key then value else json_in(whole, n))
+
+define joined(words: text, numbers: text) -> text:
+    head = filled(words, 32)
+    size = 12 + 8 + bytes_count(head) + 8 + bytes_count(numbers)
+    "glTF{four(2)}{four(size)}{four(bytes_count(head))}JSON{head}{four(bytes_count(numbers))}BIN{text_of([0])}{numbers}"
+
+# Up to a whole four bytes.
+define filled(t: text, with: number) -> text:
+    lacks = (4 - bytes_count(t) % 4) % 4
+    if lacks is 0 then t else t + text_of(loop _i in 0 until lacks: with)
+
+define cut(t: text, from: number, to: number) -> text: text_of(bytes_part(t, from, to))
+
+define low_number(t: text, at: number) -> number:
+    edit out = 0
+    loop i in 0 until 4: out = out | to_whole(byte_at(t, at + i) as number) << i * 8
+    out
+
+define four(n: number) -> text: text_of([n & 255, n >> 8 & 255, n >> 16 & 255, n >> 24 & 255])
+
+# "a%20b.bin" as "a b.bin".
+define unquoted(uri: text) -> text:
+    if not contains(uri, "%"): return uri
+    b = bytes_of(uri)
+    edit out: list of number = []
+    edit i = 0
+    loop while i < length(b):
+        high = if b[i] is 37 and i + 2 < length(b) then sixteenth(b[i + 1]) else -1
+        low = if high >= 0 then sixteenth(b[i + 2]) else -1
+        out = append(out, if low >= 0 then high * 16 + low else b[i])
+        i += if low >= 0 then 3 else 1
+    text_of(out)
+
+define sixteenth(c: number) -> number:
+    choose c:
+        48 to 57 then c - 48
+        65 to 70 then c - 55
+        97 to 102 then c - 87
+        _ then -1
+
+# --- .obj ---
+
+type ObjLook: name: text, r: f32 = 0.8, g: f32 = 0.8, b: f32 = 0.8, alpha: f32 = 1, rough: f32 = 0.9, glow: Vec3 = vec3(0, 0, 0), picture: text = ""
+
+# What stands on a line, after its first word.
+define words_of(line: text) -> list of text: loop w in split(replace(trim(line), "\t", " "), " ") where w is not "": collect w
+
+define after_word(line: text) -> text:
+    clean = trim(replace(line, "\t", " "))
+    at = index_of(clean, " ")
+    if at < 0 then "" else trim(part(clean, at + 1, length(clean)))
+
+define lines_of(t: text) -> list of text: split(replace(replace(t, "\r", ""), "\\\n", " "), "\n")
+
+define sheets_of(obj: text) -> list of text: loop line in lines_of(obj) where starts_with(line, "mtllib"): collect replace(after_word(line), "\\", "/")
+
+define real(w: list of text, i: number, other: f32) -> f32: if i < length(w) then real_or(w[i], other) else other
+
+define real_or(t: text, other: f32) -> f32:
+    choose t as result number:
+        ok(n) then n
+        error(_why) then other
+
+define looks_in(mtl: text) -> list of ObjLook:
+    edit out: list of ObjLook = []
+    loop line in lines_of(mtl):
+        w = words_of(line)
+        if length(w) < 2: continue
+        if w[0] is "newmtl": out = append(out, ObjLook{name: after_word(line)})
+        if length(out) is 0: continue
+        edit look = out[length(out) - 1]
+        choose lower(w[0]):
+            "kd" then
+                look.r = real(w, 1, 0.8)
+                look.g = real(w, 2, look.r)
+                look.b = real(w, 3, look.r)
+            "ke" then look.glow = vec3(real(w, 1, 0), real(w, 2, 0), real(w, 3, 0))
+            "d" then look.alpha = real(w, 1, 1)
+            "tr" then look.alpha = 1 - real(w, 1, 0)
+            # 0 is dull and 1000 is as a mirror.
+            "ns" then look.rough = clamp(1 - sqrt(real(w, 1, 0) / 1000), 0.05, 1)
+            "map_kd" then look.picture = picture_of(w)
+            _ then _ = look
+        out[length(out) - 1] = look
+    out
+
+# The file, after words as `-s 1 1 1` for how it lies.
+define picture_of(w: list of text) -> text:
+    edit i = 1
+    loop while i < length(w) and starts_with(w[i], "-"):
+        i += 1
+        loop while i < length(w) - 1 and (is_ok(w[i] as result number) or w[i] is "on" or w[i] is "off"): i += 1
+    replace(join(part(w, i, length(w)), " "), "\\", "/")
+
+# The corners that have one look, and the same corner once.
+type ObjPart: look: text, at: list of number, on: list of number, out: list of number, faces: list of number, known: table of number
+
+define glb_of_obj(obj: text, beside: function(text) -> text) -> result text:
+    edit places: list of Vec3 = []
+    edit colours: list of Vec3 = []
+    edit laid: list of Vec2 = []
+    edit facing: list of Vec3 = []
+    edit parts: list of ObjPart = []
+    edit now = -1
+    loop line in lines_of(obj):
+        if line is "" or starts_with(line, "#"): continue
+        w = words_of(line)
+        if length(w) < 2: continue
+        choose w[0]:
+            "v" then
+                places = append(places, vec3(real(w, 1, 0), real(w, 2, 0), real(w, 3, 0)))
+                if length(w) >= 7: colours = append(colours, vec3(real(w, 4, 1), real(w, 5, 1), real(w, 6, 1)))
+            "vt" then laid = append(laid, vec2(real(w, 1, 0), 1 - real(w, 2, 0)))
+            "vn" then facing = append(facing, vec3(real(w, 1, 0), real(w, 2, 0), real(w, 3, 0)))
+            "usemtl" then now = part_for(edit parts, after_word(line))
+            "f" then
+                if now < 0: now = part_for(edit parts, "")
+                edit one = parts[now]
+                edit ring: list of number = []
+                loop i in 1 until length(w):
+                    if has(one.known, w[i]) and not contains(w[i], "-"):
+                        ring = append(ring, one.known[w[i]])
+                        continue
+                    said = split(w[i], "/")
+                    at = counted(said, 0, length(places))
+                    if at < 0: return error("a side in it has a corner that is not there: `{line}`")
+                    one.at = append(one.at, at)
+                    one.on = append(one.on, counted(said, 1, length(laid)))
+                    one.out = append(one.out, counted(said, 2, length(facing)))
+                    one.known[w[i]] = length(one.at) - 1
+                    ring = append(ring, length(one.at) - 1)
+                loop i in 2 until length(ring): one.faces = one.faces + [ring[0], ring[i - 1], ring[i]]
+                parts[now] = one
+            _ then _ = now
+    parts = loop p in parts where length(p.faces) > 0: collect p
+    if length(parts) is 0: return error("there are no sides in it")
+    edit looks: list of ObjLook = []
+    loop sheet in sheets_of(obj): looks = looks + looks_in(beside(sheet))
+    written(parts, places, if length(colours) is length(places) then colours else [], laid, facing, looks, beside)
+
+define part_for(edit parts: list of ObjPart, look: text) -> number:
+    loop i, p in parts: if p.look is look: return i
+    parts = append(parts, ObjPart{look: look, at: [], on: [], out: [], faces: [], known: {}})
+    length(parts) - 1
+
+# Counted from 1, or from the last one when it is below 0. -1 when there is none.
+define counted(said: list of text, i: number, many: number) -> number:
+    if i >= length(said) or said[i] is "": return -1
+    n = to_whole(real_or(said[i], 0))
+    at = if n < 0 then many + n else n - 1
+    if at < many then at else -1
+
+# The numbers as they lie in the file, and what is said of them.
+type Laid: bytes: list of text, long: number, views: list of Json, spans: list of Json
+
+define lay(edit l: Laid, values: list of f32, wide: number, more_names: list of text, more: list of Json) -> number:
+    edit b: list of u8 = []
+    loop v in values: loop c in real_bytes(v): b = append(b, c)
+    lay_bytes(edit l, b, 5126, length(values) // wide, ["SCALAR", "VEC2", "VEC3"][wide - 1], more_names, more)
+
+define lay_bytes(edit l: Laid, b: list of u8, kind: number, count: number, shape: text, more_names: list of text, more: list of Json) -> number:
+    l.views = append(l.views, jobj(["buffer", "byteOffset", "byteLength"], [jnum(0), jnum(l.long), jnum(length(b))]))
+    l.spans = append(l.spans, jobj(["bufferView", "componentType", "count", "type"] + more_names, [jnum(length(l.views) - 1), jnum(kind), jnum(count), jstr(shape)] + more))
+    l.bytes = append(l.bytes, text_of(b))
+    l.long += length(b)
+    length(l.spans) - 1
+
+define flat3(xs: list of Vec3) -> list of f32:
+    edit out: list of f32 = []
+    loop v in xs:
+        out = append(out, v.x)
+        out = append(out, v.y)
+        out = append(out, v.z)
+    out
+
+define written(parts: list of ObjPart, places: list of Vec3, colours: list of Vec3, laid: list of Vec2, facing: list of Vec3, looks: list of ObjLook, beside: function(text) -> text) -> result text:
+    edit l = Laid{bytes: [], long: 0, views: [], spans: []}
+    edit pieces: list of Json = []
+    edit materials: list of Json = []
+    edit images: list of Json = []
+    edit pictures: list of text = []
+    loop p in parts:
+        at = loop i in p.at: places[i]
+        edit low = at[0]
+        edit high = at[0]
+        loop v in at:
+            low = vec3(min(low.x, v.x), min(low.y, v.y), min(low.z, v.z))
+            high = vec3(max(high.x, v.x), max(high.y, v.y), max(high.z, v.z))
+        edit names = ["POSITION"]
+        edit spans = [jnum(lay(edit l, flat3(at), 3, ["min", "max"], [three(low), three(high)]))]
+        # Without them in the file the reader works out how each side faces.
+        if all(p.out, (i: number) -> truth: i >= 0):
+            names = append(names, "NORMAL")
+            spans = append(spans, jnum(lay(edit l, flat3(loop i in p.out: norm(facing[i])), 3, [], [])))
+        if any(p.on, (i: number) -> truth: i >= 0):
+            edit on: list of f32 = []
+            loop i in p.on:
+                on = append(on, if i < 0 then 0 else laid[i].x)
+                on = append(on, if i < 0 then 0 else laid[i].y)
+            names = append(names, "TEXCOORD_0")
+            spans = append(spans, jnum(lay(edit l, on, 2, [], [])))
+        if length(colours) > 0:
+            names = append(names, "COLOR_0")
+            spans = append(spans, jnum(lay(edit l, flat3(loop i in p.at: seen_as(colours[i])), 3, [], [])))
+        edit b: list of u8 = []
+        loop f in p.faces: loop s in [0, 8, 16, 24]: b = append(b, (f >> s & 255) as u8)
+        corners = lay_bytes(edit l, b, 5125, length(p.faces), "SCALAR", [], [])
+        found = keep(looks, (k: ObjLook) -> truth: k.name is p.look)
+        look = if length(found) > 0 then found[0] else ObjLook{name: if p.look is "" then "plain" else p.look}
+        edit said_names = ["baseColorFactor", "metallicFactor", "roughnessFactor"]
+        # A picture is the whole colour: many programs write a grey beside it that is not meant.
+        tint = if look.picture is "" then seen_as(vec3(look.r, look.g, look.b)) else vec3(1, 1, 1)
+        edit said = [jarr([jnum(tint.x), jnum(tint.y), jnum(tint.z), jnum(look.alpha)]), jnum(0), jnum(look.rough)]
+        if look.picture is not "":
+            if not has(pictures, look.picture):
+                held = beside(look.picture)
+                if held is "": return error("it needs the picture `{look.picture}`, which is not beside it")
+                pictures = append(pictures, look.picture)
+                l.views = append(l.views, jobj(["buffer", "byteOffset", "byteLength"], [jnum(0), jnum(l.long), jnum(bytes_count(held))]))
+                l.bytes = append(l.bytes, filled(held, 0))
+                l.long += bytes_count(l.bytes[length(l.bytes) - 1])
+                images = append(images, jobj(["name", "mimeType", "bufferView"], [jstr(look.picture), jstr(if byte_at(held, 0) is 255 then "image/jpeg" else "image/png"), jnum(length(l.views) - 1)]))
+            said_names = append(said_names, "baseColorTexture")
+            said = append(said, jobj(["index"], [jnum(find(pictures, look.picture))]))
+        materials = append(materials, jobj(["name", "pbrMetallicRoughness", "emissiveFactor", "alphaMode", "doubleSided"], [jstr(look.name), jobj(said_names, said), three(look.glow), jstr(if look.alpha < 1 then "BLEND" else "OPAQUE"), jbool(true)]))
+        pieces = append(pieces, jobj(["attributes", "indices", "material"], [jobj(names, spans), jnum(corners), jnum(length(materials) - 1)]))
+    edit names = ["asset", "scene", "scenes", "nodes", "meshes", "materials", "accessors", "bufferViews", "buffers"]
+    edit all = [
+        jobj(["version", "generator"], [jstr("2.0"), jstr("Orion convert")]), jnum(0), jarr([jobj(["nodes"], [jarr([jnum(0)])])]),
+        jarr([jobj(["mesh"], [jnum(0)])]), jarr([jobj(["primitives"], [jarr(pieces)])]), jarr(materials), jarr(l.spans), jarr(l.views),
+        jarr([jobj(["byteLength"], [jnum(l.long)])])
+    ]
+    if length(images) > 0:
+        names = names + ["images", "textures"]
+        all = all + [jarr(images), jarr(loop i, _p in pictures: jobj(["source"], [jnum(i)]))]
+    ok(joined(json_stringify(jobj(names, all)), join(l.bytes, "")))
+
+define three(v: Vec3) -> Json: jarr([jnum(v.x), jnum(v.y), jnum(v.z)])
+
+# The colours of an .obj are as on a screen, those of a .glb as light is counted.
+define seen_as(c: Vec3) -> Vec3: vec3(as_light(c.x), as_light(c.y), as_light(c.z))
+
+define as_light(c: f32) -> f32: if c <= 0.04045 then c / 12.92 else pow((c + 0.055) / 1.055, 2.4)
+
+# The four bytes of a 32-bit real number, the lowest first.
+define real_bytes(v: f32) -> list of u8:
+    if v is 0 or v is not v: return [0, 0, 0, 0]
+    edit m: number = abs(v)
+    edit e = 127
+    loop while m >= 2 and e < 254:
+        m = m / 2
+        e += 1
+    loop while m < 1 and e > 1:
+        m = m * 2
+        e -= 1
+    if m < 1: return [0, 0, 0, 0]
+    bits = (if v < 0 then 1 else 0) << 31 | e << 23 | to_whole((m - 1) * 8388608) & 8388607
+    [(bits & 255) as u8, (bits >> 8 & 255) as u8, (bits >> 16 & 255) as u8, (bits >> 24 & 255) as u8]
+
+define test_real_numbers_are_as_the_machine_keeps_them():
+    require real_bytes(1) is [0, 0, 128, 63] and real_bytes(-2.5) is [0, 0, 32, 192]
+    require real_bytes(0.1) is [205, 204, 204, 61] and real_bytes(0) is [0, 0, 0, 0]
+
+define test_a_gltf_gets_its_files_inside():
+    said = "\{\"asset\":\{\"version\":\"2.0\"},\"buffers\":[\{\"uri\":\"n%201.bin\",\"byteLength\":5},\{\"uri\":\"data:application/octet-stream;base64,AQID\",\"byteLength\":3}],\"bufferViews\":[\{\"buffer\":1,\"byteLength\":3}],\"images\":[\{\"uri\":\"oak.png\"}]}"
+    files = {"n 1.bin": "12345", "oak.png": "PNG"}
+    whole = unwrap_or(to_glb("a.gltf", said, (f: text) -> text: get_or(files, f, "")), "")
+    require files_beside("a.gltf", said, (_f: text) -> text: "") is ["n 1.bin", "oak.png"]
+    apart = taken_apart(whole)
+    require low_number(whole, 8) is bytes_count(whole) and bytes_count(whole) % 4 is 0
+    require apart.numbers is "12345{text_of([0, 0, 0, 1, 2, 3, 0])}PNG{text_of([0])}"
+    require contains(apart.words, "\"bufferViews\":[\{\"buffer\":0,\"byteLength\":3,\"byteOffset\":8},\{\"buffer\":0,\"byteOffset\":12,\"byteLength\":3}]")
+    # One that has all of it inside already, once more.
+    require unwrap_or(to_glb("a.glb", whole, (_f: text) -> text: ""), "") is whole
+    require err_msg(to_glb("a.gltf", said, (_f: text) -> text: "")) is "it needs `n 1.bin`, which is not beside it"
+
+define test_an_obj_has_its_sides_and_looks():
+    obj = "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl oak\nf 1/1 2/2 3/3 4/4\nusemtl red\nf -4 -3 -2\n"
+    files = {"a.mtl": "newmtl oak\nKd 0.5 0.5 0.5\nmap_Kd -s 1 1 1 my oak.png\nnewmtl red\nKd 1 0 0\nd 0.5\n", "my oak.png": "PNG"}
+    words = taken_apart(unwrap_or(to_glb("a.obj", obj, (f: text) -> text: get_or(files, f, "")), "")).words
+    require contains(words, "\"count\":6,\"type\":\"SCALAR\"") and contains(words, "\"count\":3,\"type\":\"SCALAR\"")
+    require contains(words, "\"baseColorFactor\":[1,0,0,0.5]") and contains(words, "\"name\":\"my oak.png\"")
+    require err_msg(to_glb("a.obj", "v 0 0 0\nf 1 2 3", (_f: text) -> text: "")) is "a side in it has a corner that is not there: `f 1 2 3`"
