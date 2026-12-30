@@ -61,7 +61,7 @@ choose move_held("wave", seconds, build, in_place: true):
 
 | | |
 |---|---|
-| the files | `take_moves` `take_model_moves` `moves_there` `moves_changed` `file_of_move` |
+| the files | `take_moves` `take_model_moves` `moves_read` `moves_are_read` `moves_there` `moves_changed` `file_of_move` |
 | one movement | `has_move` `move_lasts` `move_found` `MoveFound` |
 | on a figure of `motion` | `move_held` `model_move_held` `stood_at` |
 | on a model | `lend_move` |
