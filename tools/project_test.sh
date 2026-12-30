@@ -174,6 +174,10 @@ printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
 if ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ); then echo "  FAIL  a test that answers false passed"; fail=$((fail + 1)); fi
 sed -i.old 's/is 2/is 1/' "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
+# An `example` is asked too, and a `require` that falls says what it compared.
+printf 'define twice(n: number) -> [number]:\n    example twice(2) is [2, 2]\n    example twice(3) is [6]\n    [n, n]\ndefine main(): print_line("{twice(1)}")\n' > "$work/t.or"
+( cd "$work" && "$ORBIT" test t.or 2>&1 ) > "$work/said.txt" || true
+{ grep -q 'example twice(2) is \[2, 2\] ... ok' "$work/said.txt" && grep -q 'left:  \[3, 3\]' "$work/said.txt" && grep -q 'right: \[6\]' "$work/said.txt"; } || { echo "  FAIL  an example that is wrong does not say what it was"; cat "$work/said.txt"; fail=$((fail + 1)); }
 away "$work"
 
 # What `embed beside` left beside a program is found wherever that is started from.

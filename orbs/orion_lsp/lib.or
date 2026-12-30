@@ -223,9 +223,15 @@ define compiler_says(uri: text, about: text) -> list of text:
     remove_file(aside)
     lines(out)
 
-define diag_json_of(line_no: number, col: number, msg: text) -> text:
-    zero_line = if line_no > 0 then line_no - 1 else 0
-    "\{\"range\":\{\"start\":\{\"line\":{zero_line},\"character\":{col}\},\"end\":\{\"line\":{zero_line},\"character\":{col + 1}\}\},\"severity\":1,\"source\":\"orion\",\"message\":\"{json_escape(msg)}\"\}"
+# The whole word at the place is marked, or one sign.
+define diag_json_of(rows: list of text, line_no: number, col: number, msg: text) -> text:
+    at = max(line_no - 1, 0)
+    row = if at < length(rows) then rows[at] else ""
+    b = bytes_of(row)
+    edit end = min(col, length(b))
+    loop while end < length(b) and is_word_byte(b[end]): end += 1
+    word = if end > col then text_of(bytes_part(b, col, end)) else "x"
+    "\{\"range\":{range_json(row, at, min(col, length(b)), word)},\"severity\":1,\"source\":\"orion\",\"message\":\"{json_escape(msg)}\"\}"
 
 # `orion: ERROR at C:/x/y.or:12:8 - message` -> the pieces. Returns line 0 when
 # the diagnostic is not for `want_file` (an error inside an orb belongs to that
@@ -277,6 +283,7 @@ public define lsp_diagnose(uri: text):
     remove_file(tmp)
     remove_file(out_ll)
     rows = lines(out)
+    own = lines(body)
     edit diags = ""
     edit count = 0
     loop ri in 0 until length(rows):
@@ -285,7 +292,7 @@ public define lsp_diagnose(uri: text):
             d = diag_parse(row, check_name)
             if get_int(d, "line") > 0:
                 sep2 = if count is 0 then "" else ","
-                diags = diags + sep2 + diag_json_of(get_int(d, "line"), get_int(d, "col"), get(d, "msg"))
+                diags = diags + sep2 + diag_json_of(own, get_int(d, "line"), get_int(d, "col"), get(d, "msg"))
                 count = count + 1
     lsp_publish(uri, diags)
 
@@ -389,7 +396,7 @@ type Declared: uri: text, line: number, col: number, name: text
 
 define declared_at(uri: text, line_no: number, character: number) -> Declared:
     alone = found_alone(uri, line_no, character)
-    answer = if alone.symbol.kind is "" then uses_at(uri, line_no, character, "") else alone
+    answer = if alone.symbol.kind is "" then uses_of(uri, line_no, character, "", true) else alone
     loop one in answer.uses:
         if one.declares or answer.symbol.kind is "name":
             return Declared{uri: address_of(one.path), line: one.line, col: one.col, name: answer.symbol.name}
@@ -421,7 +428,16 @@ public define lsp_definition_json(uri: text, line_no: number, character: number)
 public define lsp_hover_json(uri: text, line_no: number, character: number) -> text:
     at = declared_at(uri, line_no, character)
     if at.line < 0: return "null"
-    "\{\"contents\":\{\"kind\":\"markdown\",\"value\":\"```orion\\n{json_escape(trim(rows_at(at)[at.line]))}\\n```\"\}\}"
+    rows = rows_at(at)
+    said = said_above(rows, at.line)
+    more = if said is "" then "" else "\\n{json_escape(said)}"
+    "\{\"contents\":\{\"kind\":\"markdown\",\"value\":\"```orion\\n{json_escape(trim(rows[at.line]))}\\n```{more}\"\}\}"
+
+# The lines of comment right above a declaration.
+define said_above(rows: list of text, line: number) -> text:
+    edit from = line
+    loop while from > 0 and starts_with(rows[from - 1], "# "): from = from - 1
+    join((loop row in part(rows, from, line): collect part(row, 2, length(row))), "\n")
 
 define rows_at(at: Declared) -> list of text: lines_of(uri_to_path(at.uri))
 
@@ -465,7 +481,7 @@ define or_files_under(dir: text) -> list of text:
     out
 
 # The files where one of the words is written, as the editor has them now.
-define sheets_with(uri: text, words: list of text) -> list of name_sheet:
+define sheets_with(uri: text, words: list of text, to_declare: truth) -> list of name_sheet:
     edit paths = [uri_to_path(uri)]
     loop folder in split(if slot_has("lsp:folders") then slot_get("lsp:folders") else "", "\n"):
         if folder is not "":
@@ -475,6 +491,7 @@ define sheets_with(uri: text, words: list of text) -> list of name_sheet:
         loop orb in list_dirs(root):
             if orb is not "":
                 paths = append(paths, "{root}/{orb}/lib.or")
+    here = same_path(uri_to_path(uri))
     edit seen: table of truth = {}
     edit out: list of name_sheet = []
     loop path in paths:
@@ -487,10 +504,15 @@ define sheets_with(uri: text, words: list of text) -> list of name_sheet:
         edit written = false
         loop word in words:
             if word is not "" and contains(source, word):
-                written = true
+                written = not to_declare or key is here or may_declare(source, word)
         if written:
             out = append(out, names_sheet(key, source))
     out
+
+# Is the word written as it is where something is declared? Asked before a file is read closely,
+# which takes a hundred times as long.
+define may_declare(source: text, word: text) -> truth:
+    any(["define {word}(", "define {word} ", "type {word}", "effect {word}", " {word}: ", " {word},", "\n    {word}\n", "\n{word} = "], (way: text): contains(source, way))
 
 # What the compiler says about the field `name` where it is read in these files.
 define facts_about(sheets: list of name_sheet, name: text) -> list of name_fact:
@@ -521,14 +543,16 @@ define in_orb_root(path: text) -> truth:
     false
 
 # The answer about what stands at a place, from files where `new` is written too.
-define uses_at(uri: text, line_no: number, character: number, new: text) -> name_answer:
+define uses_at(uri: text, line_no: number, character: number, new: text) -> name_answer: uses_of(uri, line_no, character, new, false)
+
+define uses_of(uri: text, line_no: number, character: number, new: text, to_declare: truth) -> name_answer:
     alone = found_alone(uri, line_no, character)
     if alone.symbol.kind is "name" or alone.symbol.kind is "type variable":
         # Nobody else can see it.
         slot_set("lsp:refused", orion_persist_text(names_refuse([names_sheet(alone.symbol.path, doc_get(uri))], alone, if new is "" then "a_new_name" else new)))
         return alone
     word = word_at(uri, line_no, character)
-    sheets = sheets_with(uri, [word, new])
+    sheets = sheets_with(uri, [word, new], to_declare)
     rows = lines(doc_get(uri))
     col = if line_no < length(rows) then byte_of_unit(rows[line_no], character) else 0
     here = same_path(uri_to_path(uri))
@@ -598,10 +622,143 @@ define lsp_rename(id: text, uri: text, line_no: number, character: number, new: 
             edits = []
     lsp_respond(id, "\{\"changes\":\{{join(files, ",")}\}\}")
 
+# ---- what a call takes ----
+
+# While the arguments of a call are written: how the function was declared, and which one is next.
+type OpenCall: name_at: number, next: number
+
+define open_call(row: text, until: number) -> OpenCall:
+    b = bytes_of(row)
+    edit opened = [0 - 1]
+    edit commas = [0]
+    edit in_text = false
+    loop i in 0 until min(until, length(b)):
+        c = b[i]
+        if c is 34 and (i is 0 or b[i - 1] is not 92): in_text = not in_text
+        if in_text: continue
+        last = length(opened) - 1
+        if c is 40 or c is 91 or c is 123:
+            opened = append(opened, if c is 40 then i else 0 - 1)
+            commas = append(commas, 0)
+        else if (c is 41 or c is 93 or c is 125) and last > 0:
+            opened = part(opened, 0, last)
+            commas = part(commas, 0, last)
+        else if c is 44: commas[last] += 1
+    last = length(opened) - 1
+    at = opened[last]
+    if at < 1 or not is_word_byte(b[at - 1]): return OpenCall{name_at: 0 - 1, next: 0}
+    OpenCall{name_at: at - 1, next: commas[last]}
+
+public define lsp_signature_json(uri: text, line_no: number, character: number) -> text:
+    rows = lines(doc_get(uri))
+    if line_no >= length(rows): return "null"
+    call = open_call(rows[line_no], byte_of_unit(rows[line_no], character))
+    if call.name_at < 0: return "null"
+    at = declared_at(uri, line_no, unit_of_byte(rows[line_no], call.name_at))
+    if at.line < 0: return "null"
+    declared = rows_at(at)
+    shown = trim(declared[at.line])
+    opens = index_of(shown, "(")
+    if opens < 0 or index_of(shown, "define ") < 0: return "null"
+    # `item.f(a)` is `f(item, a)`, so the first one is given already.
+    b = bytes_of(rows[line_no])
+    edit starts = call.name_at
+    loop while starts > 0 and is_word_byte(b[starts - 1]): starts = starts - 1
+    given = if starts > 0 and b[starts - 1] is 46 then 1 else 0
+    params = params_of(shown, opens)
+    told = join((loop p in params: collect "\{\"label\":\"{json_escape(p)}\"\}"), ",")
+    "\{\"signatures\":[\{\"label\":\"{json_escape(shown)}\",\"documentation\":\"{json_escape(said_above(declared, at.line))}\",\"parameters\":[{told}]\}],\"activeSignature\":0,\"activeParameter\":{call.next + given}\}"
+
+# The parameters as they are written, `x: list of number`.
+define params_of(shown: text, opens: number) -> list of text:
+    edit out: list of text = []
+    edit depth = 0
+    b = bytes_of(shown)
+    head = bytes_count(part(shown, 0, opens)) + 1
+    edit from = head
+    loop i in head until length(b):
+        c = b[i]
+        is_closing = c is 41 or c is 93 or (c is 62 and b[i - 1] is not 45)
+        if depth is 0 and (c is 44 or c is 41):
+            if i > from: out = append(out, trim(text_of(bytes_part(b, from, i))))
+            from = i + 1
+            if c is 41: break
+        if c is 40 or c is 91 or c is 60: depth += 1
+        else if is_closing and depth > 0: depth = depth - 1
+    out
+
+# ---- mending ----
+
+# What an error says would mend it, as something to press on.
+public define lsp_actions_json(uri: text, params: table) -> text:
+    rows = lines(doc_get(uri))
+    edit out: list of text = []
+    loop one in json_list(json_obj(params, "context"), "diagnostics"):
+        msg = json_text(one, "message")
+        start = json_obj(json_obj(one, "range"), "start")
+        line = json_whole(start, "line")
+        if line < 0 or line >= length(rows): continue
+        row = rows[line]
+        col = byte_of_unit(row, json_whole(start, "character"))
+        word = word_at(uri, line, json_whole(start, "character"))
+        named = between(msg, "`", "`")
+        meant = between(msg, "did you mean `", "`")
+        # The error stands at the dot of a field.
+        dot = if text_of(bytes_part(bytes_of(row), col, min(col + 1, bytes_count(row)))) is "." then 1 else 0
+        if meant is not "": out = append(out, mended(uri, "Write `{meant}`", range_json(row, line, col + dot, named_wrong(msg)), meant))
+        if contains(msg, "is never read"): out = append(out, mended(uri, "Call it `_{word}`", range_json(row, line, col, ""), "_"))
+        if contains(msg, "take the `;` away"): out = append(out, mended(uri, "Take the `;` away", range_json(row, line, col, ";"), ""))
+        if contains(msg, "cannot change; write `edit "):
+            loop back in 1 until line + 1:
+                born = rows[line - back]
+                if starts_with(trim(born), "{named} = ") or starts_with(trim(born), "{named}: "):
+                    out = append(out, mended(uri, "Let `{named}` change", range_json(born, line - back, length(born) - length(trim_left(born)), ""), "edit "))
+                    break
+                if starts_with(born, "define ") or starts_with(born, "public define "): break
+    "[{join(out, ",")}]"
+
+# The name an error is about: the last one it quotes before "; did you mean".
+define named_wrong(msg: text) -> text:
+    quoted = split(part(msg, 0, index_of(msg, "did you mean")), "`")
+    if contains(msg, "has no") then quoted[3] else quoted[1]
+
+define between(t: text, before: text, after: text) -> text:
+    from = index_of(t, before)
+    if from < 0: return ""
+    rest = part(t, from + length(before), length(t))
+    ends = index_of(rest, after)
+    if ends < 0 then "" else part(rest, 0, ends)
+
+define trim_left(t: text) -> text:
+    b = bytes_of(t)
+    edit from = 0
+    loop while from < length(b) and b[from] is 32: from += 1
+    text_of(bytes_part(b, from, length(b)))
+
+define mended(uri: text, title: text, range: text, new: text) -> text:
+    "\{\"title\":\"{json_escape(title)}\",\"kind\":\"quickfix\",\"isPreferred\":true,\"edit\":\{\"changes\":\{\"{json_escape(uri)}\":[\{\"range\":{range},\"newText\":\"{json_escape(new)}\"\}]\}\}\}"
+
+# ---- names in the whole folder ----
+
+public define lsp_find_json(asked: text) -> text:
+    wanted = lower(asked)
+    edit out: list of text = []
+    loop folder in split(slot_get("lsp:folders", ""), "\n") where folder is not "":
+        loop path in or_files_under(folder):
+            loop i, row in lines_of(path):
+                if length(out) >= 200: return "[{join(out, ",")}]"
+                # A declaration stands at the edge of its file.
+                if row is "" or starts_with(row, " ") or starts_with(row, "#"): continue
+                found = sym_of_line(row)
+                name = get(found, "name")
+                if name is not "" and contains(lower(name), wanted):
+                    out = append(out, "\{\"name\":\"{json_escape(name)}\",\"kind\":{get_int(found, "kind")},\"location\":\{\"uri\":\"{json_escape(address_of(path))}\",\"range\":{range_json(row, i, max(index_of(row, name), 0), name)}\}\}")
+    "[{join(out, ",")}]"
+
 # ---- capabilities + dispatch ----
 
 define caps_json() -> text:
-    "\{\"capabilities\":\{\"textDocumentSync\":1,\"documentSymbolProvider\":true,\"definitionProvider\":true,\"hoverProvider\":true,\"completionProvider\":\{\},\"documentFormattingProvider\":true,\"referencesProvider\":true,\"renameProvider\":\{\"prepareProvider\":true\}\},\"serverInfo\":\{\"name\":\"orion-lsp\",\"version\":\"1.0.0\"\}\}"
+    "\{\"capabilities\":\{\"textDocumentSync\":1,\"documentSymbolProvider\":true,\"definitionProvider\":true,\"hoverProvider\":true,\"completionProvider\":\{\"triggerCharacters\":[\".\"]\},\"signatureHelpProvider\":\{\"triggerCharacters\":[\"(\",\",\"]\},\"codeActionProvider\":\{\"codeActionKinds\":[\"quickfix\"]\},\"workspaceSymbolProvider\":true,\"documentFormattingProvider\":true,\"referencesProvider\":true,\"renameProvider\":\{\"prepareProvider\":true\}\},\"serverInfo\":\{\"name\":\"orion-lsp\",\"version\":\"1.0.0\"\}\}"
 
 # ---- completion ----
 #
@@ -628,20 +785,28 @@ define compl_kind_of(sym_kind: number) -> number:
             else:
                 21
 
-define compl_from_source(src: text, origin: text, seen: text, out: text) -> table:
-    rows = lines(src)
-    edit acc = out
-    edit mark = seen
-    loop ri in 0 until length(rows):
-        s = sym_of_line(rows[ri])
-        nm = get(s, "name")
-        if nm is not "":
-            key = "|{nm}|"
-            if index_of(mark, key) < 0:
-                mark = mark + key
-                sep = if acc is "" then "" else ","
-                acc = acc + sep + compl_item(nm, compl_kind_of(get_int(s, "kind")), origin)
-    {"out": acc, "seen": mark}
+type NameList: seen: table of truth, items: list of text
+
+define compl_from_source(src: text, origin: text, edit into: NameList):
+    loop row in lines(src):
+        # A declaration stands at the edge of its file.
+        if row is "" or byte_at(row, 0) <= 35: continue
+        s = sym_of_line(row)
+        name = get(s, "name")
+        if name is not "" and not has(into.seen, name):
+            into.seen[name] = true
+            into.items = append(into.items, compl_item(name, compl_kind_of(get_int(s, "kind")), origin))
+
+# What the orbs declare, gone through once and again when one of them is saved.
+define names_in_orbs() -> list of text:
+    if not slot_has("lsp:orb_names") or slot_get("lsp:orbs_changed", 0) is 1:
+        edit all = NameList{seen: {}, items: []}
+        loop root in lsp_orb_roots():
+            loop orb in list_dirs(root):
+                if orb is not "": compl_from_source(file_read("{root}/{orb}/lib.or"), "orb {orb}", edit all)
+        slot_set("lsp:orb_names", all.items)
+        slot_set("lsp:orbs_changed", 0)
+    slot_get("lsp:orb_names", [""])
 
 # ---- type-aware completion after `x.` ----
 #
@@ -775,18 +940,8 @@ public define lsp_completion_json(uri: text, line_no: number, character: number)
             if members is not "":
                 return "\{\"isIncomplete\":false,\"items\":[{members}]\}"
     # The document first (its own names are the likeliest), then the orbs.
-    r1 = compl_from_source(doc_get(uri), "this file", "", "")
-    edit acc = get(r1, "out")
-    edit seen = get(r1, "seen")
-    loop root in lsp_orb_roots():
-        names = split(orion_dir_subdirs(root), "\n")
-        loop orb in names:
-            if orb is not "":
-                src = file_read("{root}/{orb}/lib.or")
-                if src is not "":
-                    r2 = compl_from_source(src, "orb {orb}", seen, acc)
-                    acc = get(r2, "out")
-                    seen = get(r2, "seen")
+    edit own = NameList{seen: {}, items: []}
+    compl_from_source(doc_get(uri), "this file", edit own)
     # Keywords last: short, always valid, and they should not push declarations
     # out of the top of the list.
     # The TYPES belong here too. They are what a person reaches for most and
@@ -794,11 +949,8 @@ public define lsp_completion_json(uri: text, line_no: number, character: number)
     # language's whole point is that `number` is the only number word.
     # `of` comes with them: `list of number`, `table of text`.
     kws = ["define", "public", "type", "edit", "if", "then", "else", "choose", "loop", "parallel", "break", "continue", "return", "require", "ensure", "defer", "collect", "effect", "handle", "perform", "resume", "use", "external", "deterministic", "proven", "and", "or", "not", "in", "where", "is", "to", "until", "try", "given", "requires", "uses", "example", "of", "true", "false", "some", "none", "ok", "error", "number", "text", "truth", "table", "list", "maybe", "result"]
-    loop ki in 0 until length(kws):
-        kw = kws[ki]
-        sep2 = if acc is "" then "" else ","
-        acc = acc + sep2 + compl_item(kw, 14, "keyword")
-    "\{\"isIncomplete\":false,\"items\":[{acc}]\}"
+    items = own.items + names_in_orbs() + loop word in kws: collect compl_item(word, 14, "keyword")
+    "\{\"isIncomplete\":false,\"items\":[{join(items, ",")}]\}"
 
 # A message that is not JSON has no id to answer: say so on stderr and go on.
 define handle(msg: text) -> number:
@@ -810,7 +962,7 @@ define skip_message(why: text) -> number:
     orion_stderr_line("orion-lsp: message skipped, {why}")
     0
 
-ANSWERED = ["initialize", "shutdown", "textDocument/documentSymbol", "textDocument/definition", "textDocument/hover", "textDocument/references", "textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/formatting"]
+ANSWERED = ["initialize", "shutdown", "textDocument/documentSymbol", "textDocument/definition", "textDocument/hover", "textDocument/references", "textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/formatting", "textDocument/signatureHelp", "textDocument/codeAction", "workspace/symbol"]
 
 define handle_read(root: table) -> number:
     method = json_text(root, "method")
@@ -845,6 +997,7 @@ define handle_read(root: table) -> number:
     if method is "textDocument/didSave":
         if json_text(params, "text") is not "":
             doc_set(uri, json_text(params, "text"))
+        if in_orb_root(same_path(uri_to_path(uri))): slot_set("lsp:orbs_changed", 1)
         lsp_diagnose(uri)
     if method is "textDocument/didClose":
         # What was written and not saved is gone: the file counts again.
@@ -871,6 +1024,13 @@ define handle_read(root: table) -> number:
     if method is "textDocument/completion":
         pos3 = json_obj(params, "position")
         _ = lsp_respond(id, lsp_completion_json(uri, json_whole(pos3, "line"), json_whole(pos3, "character")))
+    if method is "textDocument/signatureHelp":
+        pos7 = json_obj(params, "position")
+        _ = lsp_respond(id, lsp_signature_json(uri, json_whole(pos7, "line"), json_whole(pos7, "character")))
+    if method is "textDocument/codeAction":
+        _ = lsp_respond(id, lsp_actions_json(uri, params))
+    if method is "workspace/symbol":
+        _ = lsp_respond(id, lsp_find_json(json_text(params, "query")))
     if method is "textDocument/formatting":
         _ = lsp_respond(id, lsp_formatting_json(uri))
     # An editor waits for every question it numbers.

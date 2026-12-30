@@ -32,14 +32,18 @@ A loop gets a copy when
   (`orion_inline`), no texts, nothing that makes a list longer,
 - the lists stay the same ones through the loop,
 - at least one of them is read or written at the loop's own number, `xs[i]`, or at that
-  with something added that stays the same: `xs[at + i]`, `xs[row * wide + i]`, `xs[i - 1]`.
+  with something added that stays the same: `xs[at + i]`, `xs[row * wide + i]`, `xs[i - 1]`,
+  or always at one place: `bodies[i]` in a loop over `j`.
 
-What is added is asked about too: it has to be under a thousand million, so that no sum
+A row, `rows[y][x]` in a loop over `x`, is found once and asked about as any other list. A whole number
+is written without a question when the list holds nothing that has to be given back.
+
+What is added is asked about too: it has to be under 268 million, so that no sum
 on the way can be too large. A list in a record, `b.weights[at + i] = v`, is written where
 it lies when the record and the list belong to `b` alone, which `orion_lanes_own` in the
 runtime tells. A loop with such questions first asks if it has 8 turns, since fewer are
 over sooner than the questions.
 
 Every other loop is left as it is. So is an `xs[2 * i]` or `xs[js[i]]` in the copy: it
-asks as before, and then the loop is quicker but goes one item at a time. A sum of `f32` or `number`
+asks for its place as before, but not for what the list is made of, and then the loop is quicker but goes one item at a time. A sum of `f32` or `number`
 does too, since adding in another order gives another answer.

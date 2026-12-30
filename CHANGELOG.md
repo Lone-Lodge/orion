@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
+- **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
+  it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
   burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
@@ -39,6 +41,58 @@ versions follow [Semantic Versioning](https://semver.org/).
   when one paints outside it. The orb `tile_brush`, for any game that reads its ground as `rows`.
 - **Things in the plane that go by themselves** - *Draw its way* in the ring round a thing, also in 3D: draw the curve in the picture, and it goes along it, faster or slower as its
   stops stand on the line of time. *Stand on it* makes a part a lift that takes the runner along (`goes` in `flat`, `solid` in `tiles`).
+- **A tuple in a case** - `if let some((x, rest)) = pop(s):`, also in `choose` and `loop let`, with values in it: `step((0, y)) then`. `if let` and `loop let` take every
+  pattern that `choose` does: `if let some(3 to 5) = n:`.
+- A function that takes an `edit` is a value like any other: `systems: [function(edit World)]`, `loop system in systems: system(edit w)`,
+  `run(edit w, move)`, and one written where it stands, `(edit w: World): w.n += 1`. What it is given is not copied. A list or a
+  tuple may be the type of what a lambda takes, `(xs: [number]): length(xs)`.
+- A `require` that falls says what it compared, `left:  [3, 3]` and `right: [6]`, and `orbit test` asks every `example` in your files.
+  `orbit test games/pong/pong.or` tests that file, and no longer all orbs of the folder one stands in.
+- Two names for one list or table are the same without a look at what is in it.
+- A value in a text is shaped where it stands: `"{x:.2}"` two decimals, `"{name:10}{n:>8.1}"` columns, `"{h:02}:{m:02}"` a clock.
+  `with_decimals` works in a web page, which it did not, and writes large numbers whole.
+- A list is taken apart in a `choose`: `[] then`, `["go", way] then`, `[first, ..rest] then`, and in `if let` and `loop let`. A place
+  may be a pattern of its own, `[((x, y), steps), ..rest] then`.
+- `split(word, "")` gives the letters.
+- A function of one's own may be called `push`, `get` or `contains` although the language has one: in that file, and in the
+  project's files that use it, a call is a call to it.
+- `is_open(handle)` in `file` and `net` was called `ok`, which took the word from every `result` in a program with `use file`.
+- `other then f(other)`, last in a `choose` on a type with cases, names all that no arm before it took.
+- `loop 3:` and `loop 3 times:` are refused with the right words.
+- `lookup(t, key)` gives a `maybe`: `lookup(prices, "tea") or 0`, `if let some(p) = lookup(prices, "tea"):`.
+- `combine(words, {}, (t: table of number, w): ..)` takes the table's type from the function.
+- A type of one's own may be called `Option` or `Result`; `maybe` and `result` go on as before.
+- The arms of a `choose` may stand on one line, `choose way: up then down, down then up`.
+- A function written for any type is handed on by its name, `each(rows, max_of)`; `each(rows, (r): r[0])` where `rows` holds fractions, and
+  `combine(words, [], (t, w): append(t, w))` without a written type.
+- `combine(names, Leaf, put)` where `Leaf` is a case of a type of your own learns what the tree holds; the names came out as numbers.
+- `sum(each(cards, (c): c.value))` was 1.5e-323 where another sum in the program had fractions; it is 3.
+- `xs[i mod 2] = v` wrote to `xs[i]`; what stands after the place is an error, and `mod` and `div` are answered with `%` and `//`.
+- `day = if known then day else return error("no")`, with `break` and `continue` too, and the same in a `choose` that gives a value.
+- `combine(xs, (99, -99), ((lo, hi), x): ..)` where the answer gets fractions.
+- `[a, b] = split(..)` and `if some(x) = ..` are answered with how it is written.
+- A whole game compiles in about seven eighths of the time (Vårdeld 27.8 s, now 23.8): the search for the numbers with fractions goes one round less over every function.
+- `if let some(x) = word then length(x) else 0` gives a value. A pair with a fraction comes out of a `maybe (text, number)`.
+- `find_where(users, (u): u.id is 3) or error("no such user")` makes a `result` of a `maybe`.
+- `?` where the function cannot answer with the failure is an error; it gave a random number, or a crash. In a function with `edit` it hands
+  on the error of a `result` of another type.
+- `find_where(users, (u): u.id is 3)` gives a `maybe`.
+- `max(xs)` and `sort_by(xs, (x): x.age)` are refused with the right word, `max_of` and `sort_by_key`.
+- `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with
+  the bits of a fraction; so did `map_values` on every table of fractions.
+- `sort_by_key(pairs(prices), ((_name, k)): -k)` works for fractions, and so does `choose (a, b)` with `(some(x), some(y)) then`.
+- A type of your own keeps functions, pairs and tables of the type it is given: `Bus<Score>{listeners: []}`, `Cache<number>{seen: {}}`.
+- `iter` has `pairs(t)`, a table as a list to sort or count, `zip(a, b)` and `group_by(xs, key)`. What `map_values(t)` holds is known to
+  a function handed on with it, `each(map_values(shop.items), (i): i.price)`.
+- `(x): print_line("{x}")` may be handed to `f: function(number)`, which wants no answer; it was refused. `length`, `print_line`, `to_text` and
+  their like are handed on as any function, `each(words, length)`.
+- What is wrong with the question of an `if` is told once, and what stands under it is still its block.
+- `(w: W): w.n` handed to what wants a text stopped the program when it ran; now the compiler refuses it. A loop's name that is called
+  no longer brings an orb with a function of that name.
+- Tuples stand in order, `(1, "a") < (1, "b")`, so one is a key to sort by: `sort_by_key(players, (p): (0 - p.score, p.name))`.
+- `"12" as maybe number`: some number, or none when the text is no number. `sort_by_key(players, (p): p.name)` in `iter`, and `letter_code("a")` and `letter_from(97)` in `text`.
+- **`ages["Bo"] or 0`** - what is missing in a table or a list is what stands after `or`, worked out only when it is needed: `seen[word] = (seen[word] or 0) + 1`.
+  Several in a row are asked in turn. It stopped the program before.
 - **Pictures that bend in 2D** - `bends` on a thing: cloth that hangs, a flag that waves, a tree that sways from its foot, and with `hangs` a scarf that goes with the neck of
   the one who runs. *Bend* and *Cloth* in the rings. The orb `swing` is how they swing, and `bent_along` in `flat` draws any picture along a line.
 - **Fire, smoke, rain and snow in 2D** - `effect = (name: "fire")` in the scene, or *Effects* in the rings, with eleven ready ones, and one's own as data. What glows lights what is round
@@ -51,6 +105,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   that it stopped and where the file is. Nothing is sent anywhere, and nothing of the game or what was typed is in it. `orbit way` reads it with file and line.
 - **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
   what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
+- **The foot of a menu tells its keys** - which key or button chooses, goes back and changes category, drawn as it looks on the keyboard or the pad that is in use, in the menus and
+  settings of every game. `key_hints` in `ui` has it for a game's own menus.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
   holds only those it asks for.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
@@ -97,6 +153,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **All of a component in a system** - `places: column(at)` and `who: World`, for an orb that steps all things in one go.
 - **Text that knows its keys** - `says = "Press [jump] to leap"` in a `ui/*.ui` draws the key that jumps now: a key of the keyboard, a button of the mouse
   or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
+- **JSON straight into your own types** - `file_read("save.json") as result Save` reads JSON and says line and column of what is wrong, and `write_json(value)`
+  writes any value: `none` is `null`, the choice `red` is `"red"`, `ball(3)` is `{"ball": 3}`.
+- **`or` for what may be missing** - `find(name) or "nobody"` gives what a `maybe` or a `result` holds, or what stands after `or`, and that is worked out
+  only when it is needed. Several in a row are asked one after another: `mine(x) or yours(x) or 0`.
+- **Patterns that find, change and split** - `regex` has `regex_find` and `regex_all` with the parts of what was found, `regex_replace` (`"$2: $1"`),
+  `regex_replace_by`, `regex_split`, `\b`, `{2,4}` and as few as possible. It counts letters, not bytes, and no pattern can make it stand still.
+- **Functions put together** - `compose(shout, count)` works for functions of any types: what a handed function takes tells the types. A pair out of a loop is known
+  too, so `sort_by(pairs, ((a, n), (b, m)): n > m)` needs no types. What a case holds may have a name, `box(wide: f32, high: f32)`, and `"12a" as number` stops with its line.
 - **Signs over things in the world** - `over = it.at` in a `ui/*.ui` hangs a part over a thing, in 3D and in the plane, and `stays = true` keeps it at the
   edge of the picture while the thing is outside it.
 - **Words as large on every screen** - on a screen larger than 1600x900 menus, words and the loading screen grow with it; at 4K they were less than half the size.
@@ -1090,6 +1154,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
   carried up to 200 MB of moments to go back to over to the new version. Now it reads them once, and carries 16 MB, spread over the same time.
   A changed `.ui` file is seen by itself, and on Windows the new window stands between the same others as the old one did.
+- `orbit package` makes a large game on all cores, as `orbit web` does: a new project becomes a page in 58 s and not 161 (four cores), and a second time in less.
+  It is as fast to play and 4 % larger to fetch.
 - **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
   instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
   where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.
@@ -1113,6 +1179,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Tables with numbers for keys** - a table that began as `{0: 0}` had its keys as texts, and wrote out a number for every read and write. Its keys
   are numbers now, `{-1: "a"}` is allowed, and the key asked for last is remembered as it is for texts: counting three million numbers
   goes from 0.52 to 0.11 s.
+- **Loops over lists of records and rows** - a loop that reads and writes the same place each turn (`bodies[i].x`), or a row (`rows[y][x]`), asks once before
+  it begins and not at each turn: planets that pull at each other go four times as fast, a grid and a product of matrices 1.4 to 1.7 times.
+- **`sorted` for numbers and texts** - is done by the runtime, two to four times as fast. `any`, `all` and `find_index` stop at the first answer.
+- **An error shows its line** - with a mark below the place, and says `did you mean ..?` for a function, a field, a case or a type that is nearly right. One mistake
+  gives one error: `for`, `let`, `null`, `def`, `;` and `a ? b : c` are told how they are written here, and a name nobody reads is only spoken of when nothing else is
+  wrong. A line further in than the one above it, and `use iter each`, were read as something else without a word; they are refused.
+- **The editor mends what the compiler found** - a misspelled name, a name that must be `edit`, one nobody reads and a stray `;` have a button that puts them right.
+  A call says what it takes while it is written, and which of them comes next; what stands under the pointer comes with the comment above it; a name is found in the
+  whole folder. Asking about a name in an orb took three seconds and takes 0.15, all names 3 s and 0.07, each place it is used 7 s and 1.5.
 - **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
   the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
 - **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
@@ -1194,6 +1269,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Programs link on a Mac, and for Android, again**: what notes who takes memory is not there, and was called all the same.
+- **What has been built is kept for three days**, as was meant: on Linux and Mac it was thrown away after four minutes, so a small change took as long as a new
+  program, and two that were built at once could take a part from each other.
+- **`use character` without `use adventure` builds**: a game with a plain `use physics` made the features beside it forget which `box` they had asked for by name.
 - **Mirrors without steps** - what a pane or a lake mirrors from outside of the picture ends softly and slantwise, and no longer as a stair of blocks. The panes of
   Bramblewick are a little bent, as old glass is.
 - **No dotted line where a lake meets a cliff** - foam thinner than a pixel is drawn as wide as one and as much fainter.
@@ -1205,6 +1284,21 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A picture of layers is whole before it is read** - what drew with `layers` right after a part of it was laid in could begin too early on a fast card, and
   show what lay there before.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
+- A `choose` whose arms gave a number and a text, a number out of a field handed on as a text, and `t: text = n` with a number from a function crashed the
+  program while it ran. All three are refused, and say which is which. A `choose` between what another `choose` gives is built.
+- The compiler looked away from what came out of a table (`ages["Bo"]` for a text), from what a function without a name answers (`f: () -> text = (): 3`), and
+  from a truth or a choice where a number is wanted, and the other way round. Of 7,560 small programs with a value of the wrong kind in 12 places,
+  1 in 8 got through; now 1 in 60, and nothing in the engine or its games had to change.
+- A truth or a choice in arithmetic (`true + 3`, `Red * 2`, `-done`, `xs[found]`) and a text in `abs`, `min`, `max` or `clamp` are refused. They were counted with as
+  whatever number they lay as. `if done then 1 else 0` counts a truth, and `Red as number` gives a choice's place.
+- What is wrong in a hole, `"{hits + nme}"`, is shown where it stands and not where the text begins, and each hole of a line has its own error. So does a stop
+  while the program runs.
+- A number with a fraction taken out of two cases at once, `some(num(v)) then lit(v)`, was refused as a whole number, and so were `[(5, "e"), (4.5, "d")]` in a loop. A lambda whose parameter is
+  `list of ..`, handed on beside text, stopped the compiler.
+- One fault gives one error: what only follows from it is not said. A program with eight faults of the kind one makes coming from Python gave 16 errors, now 8, and each says how it
+  is written here: `[x for x in xs]`, `xs[1:3]`, `a if b else c`, `f"{x}"`, `"%d" % x`, `[0] * n`, `while`, `edit` before a field, `round(x, 2)`, `to_lower`, `pi` without `use num`.
+- `7 or 100` is refused. It gave 7, and `0 or 100` gave 100, though a 0 is not missing. `or` goes after a truth, a `maybe` or a `result`.
+- A `main` that ends with `require` ends with 0, and not with the name that was given just above it.
 - **Plants cost nothing while they stand still** - `garden` went through every plant of the scene, and wrote a text for each, as soon as anything at all had moved, which in a
   living scene is every picture. Now only when one of the plants has been changed: a tenth of the time in the Showcase.
 - **No doorway in the Showcase stops who walks** - fire, cloth and bricks were made when somebody came near, all in one picture. They are made on another core, and one at a time.

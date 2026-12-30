@@ -315,6 +315,8 @@ define drv_always_used() -> [text]:
 # The one-level subdirectory names of `dir`, newline-joined. Same call the LSP
 # uses to find orbs on a root.
 external define orion_dir_subdirs(dir: text) -> text
+external define host_lines_from(src: text, heads: text) -> text
+external define host_lines_of(path: text, heads: text) -> text
 external define orion_dir_list(dir: text) -> text
 
 # ---- Auto-use: the compiler already knew the answer ----
@@ -385,42 +387,15 @@ define drv_index_root(root: text, listing: text):
 # Record every `public define NAME` in one orb. A second orb claiming a name
 # marks it "?" - ambiguous, and the caller must say which.
 define drv_index_orb(root: text, orb: text):
-    loop line in drv_lines_from(file_read("{root}{orb}/lib.or"), "p"):
+    loop line in drv_lines(host_lines_of("{root}{orb}/lib.or", "p")):
         drv_note_export(line, orb)
 
 # The lines of `src` whose first byte is one of `heads`, each up to its first
 # `(`: the names these lines declare or use stand before it.
-define drv_lines_from(src: text, heads: text) -> [text]:
-    edit out = part([""], 0, 0)
-    n = bytes_count(src)
-    edit i = 0
-    loop:
-        if i >= n:
-            break
-        first = byte_at(src, i)
-        edit wanted = false
-        loop h in 0 until bytes_count(heads):
-            if byte_at(heads, h) is first:
-                wanted = true
-        if wanted:
-            edit line = part([0], 0, 0)
-            loop:
-                if i >= n:
-                    break
-                b = byte_at(src, i)
-                if b is 10 or b is 40:
-                    break
-                line = append(line, b)
-                i = i + 1
-            out = append(out, text_of(line))
-        loop:
-            if i >= n:
-                break
-            if byte_at(src, i) is 10:
-                break
-            i = i + 1
-        i = i + 1
-    out
+define drv_lines_from(src: text, heads: text) -> [text]: drv_lines(host_lines_from(src, heads))
+
+define drv_lines(found: text) -> [text]:
+    if found is "" then part([""], 0, 0) else split(part(found, 0, length(found) - 1), "\n")
 
 # `expby:<name>` holds every orb that exports it, space-joined. The LIST and
 # not a yes/no, because the one job left for `use` is answering WHICH - and an
@@ -465,7 +440,7 @@ define drv_sole_exporter(name: text, index: text) -> text:
         return ""
     listed
 
-# `expby:` for what you CALL, `expty:` for what you name as a TYPE. Two
+# `expby:` for what you CALL, `expty:` for what you name as a TYPE, `expval:` for a value. Two
 # indexes and not one, because the two are looked up from different places in
 # the source and a name can honestly be both - `point` the constructor and
 # `point` the record. A call site asking the type index would import an orb
@@ -473,24 +448,25 @@ define drv_sole_exporter(name: text, index: text) -> text:
 define drv_public_kind(line: text) -> text:
     if drv_head_is(line, "public type "):
         "expty"
-    else:
+    else if drv_head_is(line, "public define "):
         "expby"
+    else:
+        "expval"
 
 define drv_head_is(line: text, head: text) -> truth:
     b = bytes_of(line)
     h = length(head)
     length(b) > h and text_of(bytes_part(b, 0, h)) is head
 
-# The name in `public define NAME` or `public type NAME`. Skips "public " and
+# The name in `public define NAME`, `public type NAME` or `public NAME = ..`. Skips "public " and
 # then the keyword, so a third kind added later needs no change here.
 define drv_public_name(line: text) -> text:
     b = bytes_of(line)
     n = length(b)
-    if n < 15:
+    if n < 9 or not drv_head_is(line, "public "):
         return ""
-    if not (drv_head_is(line, "public define ") or drv_head_is(line, "public type ")):
-        return ""
-    kw = if drv_head_is(line, "public type ") then 12 else 14
+    # `public pi = 3.14` is only told of, when somebody asks for a name nobody knows.
+    kw = if drv_head_is(line, "public type ") then 12 else if drv_head_is(line, "public define ") then 14 else if drv_head_is(line, "public const ") then 13 else 7
     edit i = kw
     edit stop = kw
     loop:
@@ -502,7 +478,7 @@ define drv_public_name(line: text) -> text:
             break
         i = i + 1
         stop = i
-    if stop <= kw:
+    if stop <= kw or kw is 7 and not (stop + 1 < n and b[stop] is 32 and b[stop + 1] is 61):
         return ""
     text_of(bytes_part(b, kw, stop))
 
@@ -606,6 +582,8 @@ define drv_own_functions(toks: [table], from: number, upto: number) -> [text]:
         if get(toks[ti], "kind") is "ident":
             after = get(toks[ti + 1], "value")
             begins = get(toks[ti + 2], "value")
+            # `loop system in systems: system(edit w)`
+            if after is "in" and begins is not get(toks[ti], "value") and ti > from and (get(toks[ti - 1], "value") is "loop" or get(toks[ti - 1], "value") is ","): own = append(own, get(toks[ti], "value"))
             if after is ":" and begins is "function": own = append(own, get(toks[ti], "value"))
             if after is "=" and begins is "(" and get(toks[ti + 2], "kind") is "symbol" and drv_is_lambda(toks, ti + 2, upto): own = append(own, get(toks[ti], "value"))
     own
@@ -654,7 +632,7 @@ define drv_auto_uses(toks: [table], from: number, upto: number, owner: text, fou
         # the project already depends on.
         is_type = ti > from and (not is_call) and (pv is ":" or pv is "->" or pv is "of" or pv is "[" or pv is "maybe" or pv is "result" or (pv is "<" and get(nxt, "value") is ">"))
         # `as result T` and `embed "file" as T` read data, which `config` does.
-        if get(tok, "value") is "as" and get(tok, "kind") is "ident" and (get(nxt, "value") is "result" or (ti > from + 1 and get(toks[ti - 2], "value") is "embed" and get(prv, "kind") is "str")) and not drv_list_has(found, "config"):
+        if get(tok, "value") is "as" and get(tok, "kind") is "ident" and (get(nxt, "value") is "result" or get(nxt, "value") is "maybe" or (ti > from + 1 and get(toks[ti - 2], "value") is "embed" and get(prv, "kind") is "str")) and not drv_list_has(found, "config"):
             found = append(found, "config")
         if get(tok, "kind") is "ident" and (is_call or is_type):
             name = get(tok, "value")
@@ -820,20 +798,20 @@ define drv_begun(files: list of Source, entry_path: text, roots: [text]) -> text
         path = drv_resolve_path(name, roots)
         if path is not "" and begins is "" and not drv_list_has(stood_on, name): begins = file_read("{drv_dirname(path)}/start.or")
     if begins is "": return src
-    first = if given is "" then src else drv_filled(src, given, mine, drv_uses_of(src), drv_dirname(entry_path))
+    first = if given is "" then src else drv_filled(src, given, mine, drv_dirname(entry_path))
     loop line in drv_split(given): mine[drv_top_name(line)] = true
-    drv_filled(first, begins, mine, drv_uses_of(first), drv_dirname(entry_path))
+    drv_filled(first, begins, mine, drv_dirname(entry_path))
 
-define drv_filled(src: text, given: text, mine: table of truth, uses: [text], folder: text) -> text:
+define drv_filled(src: text, given: text, mine: table of truth, folder: text) -> text:
     edit out = [src, "\n"]
     edit is_said = false
-    # Two lines of `use` that each say some names are both of them, and one that says none has them all.
+    # A line of `use` that says some names is kept beside the one that says none: what is asked for by name goes first.
     edit whole = part([""], 0, 0)
     loop line in drv_split(src): if drv_use_name(line) is not "" and not contains(line, "("): whole = append(whole, drv_use_name(line))
     loop line in drv_split(given):
         name = drv_top_name(line)
         if name is not "": is_said = has(mine, name)
-        else if line is not "" and byte_at(line, 0) is not 32: is_said = drv_list_has(if contains(line, "(") then whole else uses, drv_use_name(line))
+        else if line is not "" and byte_at(line, 0) is not 32: is_said = not contains(line, "(") and drv_list_has(whole, drv_use_name(line))
         if is_said: continue
         # Where the program looks for its files while it runs, or "" for one that has them as they were built.
         here = drv_swapped(line, "FOLLOWED_FROM", if slot_has("drv:stays") then folder else "")
@@ -964,7 +942,13 @@ define drv_is_tests(path: text) -> truth: contains(path, "__tests_all_")
 define drv_text(path: text) -> text:
     src = file_read(path)
     tests = slot_get("drv:tests", "")
-    if tests is "" or tests is path then src else join(loop line in drv_split(src): collect if drv_starts(line, "define test_") then "public {line}" else line, "\n")
+    if tests is "" or tests is path: return src
+    seen = join(loop line in drv_split(src): collect if drv_starts(line, "define test_") then "public {line}" else line, "\n")
+    steps = split(replace(path, "\\", "/"), "/")
+    # What asks its examples has to stand in the file itself, where all its names are known. The program carries it in notes.
+    mark = "#asks {replace(steps[length(steps) - 1], ".or", "")}#"
+    asks = loop line in drv_split(file_read(tests)) where drv_starts(line, mark): collect part(line, length(mark), length(line))
+    join([seen] + asks, "\n")
 
 define drv_read(path: text) -> text:
     src = drv_text(path)
@@ -1326,7 +1310,7 @@ define drv_unsteady(module: IRModule, place: table of number, name: text, edit s
     ""
 
 # These say the same everywhere. `stop_with` says nothing: there the program ends.
-OUTSIDE_AND_EXACT = ["stop_with", "text_is_number", "fmt_float", "sha256_hex", "table_note", "table_noted"]
+OUTSIDE_AND_EXACT = ["stop_with", "text_is_number", "fmt_float", "orion_with_decimals", "orion_wide", "sha256_hex", "table_note", "table_noted", "host_text_pieces"]
 EXACT_MATH = ["sqrt", "floor", "ceil", "round", "trunc", "fabs", "fmin", "fmax", "abs", "min", "max"]
 
 define drv_differs(inst: Inst) -> text:
