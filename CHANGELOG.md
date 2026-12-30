@@ -1149,6 +1149,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
+- **A nearly empty scene costs the card less** - light that bounces is laid out a fourth as often once nothing that stood still has moved for a second, and a scene
+  with fewer than 700,000 triangles (`Render.hides_from`) does not ask what is behind what. The stone of `terrace` is cut in pieces, so what nobody sees is left out:
+  the 3D template has 135 drawings a picture where it had 235, and 58,000 triangles that nothing culls where it had 900,000. `only_cut` in `detail` cuts without
+  making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.
 - **Against the light one still sees** - the eye that gets used to the light (`Render.pupil`) lets what is much stronger than the most of the picture, as the sky behind a
