@@ -112,7 +112,7 @@ async function openPage(file, first, counts) {
   const flags = new Proxy({}, { get: () => 0 });
   class Clock extends Date { constructor(...given) { super(...(given.length ? given : [page.now])); } static now() { return Math.floor(page.now); } }
   const inside = {
-    console, WebAssembly, CustomEvent, TextDecoder, TextEncoder, AbortController, URL, setTimeout, clearTimeout, Date: Clock,
+    console, WebAssembly, CustomEvent, TextDecoder, TextEncoder, AbortController, MessageChannel, URL, setTimeout, clearTimeout, Date: Clock,
     performance: { now: () => page.now }, devicePixelRatio: SCALE, addEventListener: nothing, removeEventListener: nothing,
     // Everything is drawn by lot the same way each time.
     crypto: { getRandomValues: (bytes) => bytes.fill(7) },
