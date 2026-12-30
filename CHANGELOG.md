@@ -13,9 +13,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
   `move("flinch")` in a rule has the one who is hit do something too.
 - **Darkwood** - `games/darkwood` is a world to try the engine on, with as much in the picture as the large games of today: an old wood, deer and wolves, a battle of
-  325 figures and a town in two levels at dusk. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
+  325 figures and a town in two levels with its fair in low winter sun: a stage, stalls full of goods, shingle roofs with snow and icicles. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
   The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
   of its own in place of the scene.
+- **What one walks straight through is told** - a thing with `form` or `model` larger than half a metre that says nothing of `solid` is named once in the console, in a game with `walks = true`.
+  `solid = false` says that it is meant.
 - **Darkwood is heard** - wind and birds in the wood, the fountain and the fires in the town, and steps and hooves after what is trodden on: stone, earth, leaves or grass.
   `hoof_on` in `thuds`; a game with `own_picture` is heard from where its own picture is seen.
 - **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.
