@@ -1,7 +1,7 @@
 # config - data as Orion text, checked against a type of the program's own.
 #
 #   config_from  write_config  write_value  pack
-#   change_config  add_to_config  remove_from_config  piece_of_config  add_before_in_config  rename_in_config
+#   change_config  is_said_in_config  add_to_config  remove_from_config  piece_of_config  add_before_in_config  rename_in_config
 #   laid_over  config_lines  packed_as_text
 #
 #   level = embed "island.scene" as Level                        # read and checked by the build
@@ -532,9 +532,15 @@ define without_marks(content: text) -> text:
 define reader_of(source: text, file: text) -> ConfigReader:
     ConfigReader{source: source, at: 0, size: bytes_count(source), line: 1, line_at: 0, file: file, why: "", json: false}
 
+define is_plain_text(source: text) -> truth:
+    loop at in 0 until bytes_count(source): if byte_at(source, at) is 0 or byte_at(source, at) >= 128: return false
+    true
+
 # Check the encoding before treating high bytes as letters. Keep the reader's
 # position at the first invalid byte for the diagnostic.
 define check_encoding(edit r: ConfigReader):
+    # Most files hold nothing but plain letters, and then there is no more to ask.
+    if is_plain_text(r.source): return
     loop:
         if r.at >= r.size: break
         c = look(r)
@@ -938,6 +944,21 @@ define member_names(members: list of ConfigMember) -> list of text:
 # Everything goes field by field, as wide as its type is and with nothing between, so
 # the bytes are the same whoever wrote them.
 
+# `value = (1, 0, 2)` alone, which is what `mirror` asks for when a hand pulls a thing, a thousand times in a picture when a thousand are pulled. It
+# is read without all that a file may hold.
+define is_number_line(source: text) -> truth: starts_with(source, number_line_start) and numbers_upto(source, bytes_count(number_line_start)) is bytes_count(source)
+
+number_line_start = "value = "
+
+define number_line(source: text) -> ConfigSaid:
+    edit r = reader_of(source, "")
+    edit whole = said(r, said_block, "")
+    r.at = bytes_count(number_line_start)
+    whole.names = ["value"]
+    whole.items = [take_value(edit r, 0)]
+    whole.upto = r.at
+    whole
+
 # The text, checked against the shape and packed. One that is packed already goes
 # through if it was packed for the same type.
 # no example: the shape comes from the compiler - proven by test_106_config.or
@@ -953,8 +974,7 @@ public define config_packed(source: text, shape_text: text) -> result text:
     is_record = has(shape.records, shape.whole)
     if is_json(source, is_record): return json_packed(source, shape_text, shape)
     if not is_record: return value_packed(source, shape_text, shape)
-    files = try read_files(source)
-    whole = try make_all(files)
+    whole = if is_number_line(source) then number_line(source) else try make_all(try read_files(source))
     edit top = whole
     if holds_things(shape):
         top.names = append(top.names, "things")
@@ -1386,7 +1406,7 @@ define in_its_block(source: text, thing: text, does: function(text) -> result te
         some(where) then:
             from, upto = where
             choose does(config_piece(source, from, upto)):
-                ok(new) then ok(config_piece(source, 0, from) + new + config_piece(source, upto, bytes_count(source)))
+                ok(new) then ok(text_with(source, from, upto, new))
                 error(_why) then does(source)
 
 # The same for a value, which is also found among a thousand things that lie under one: `does` then has the one it is in, below the first lines of those
@@ -1401,7 +1421,7 @@ define in_its_lines(source: text, thing: text, does: function(text) -> result te
                 error(_why) then in_its_block(source, thing, does)
                 ok(new) then
                     if not starts_with(new, it.above): in_its_block(source, thing, does)
-                    else ok(config_piece(source, 0, it.from) + config_piece(new, bytes_count(it.above), bytes_count(new)) + config_piece(source, it.upto, bytes_count(source)))
+                    else ok(text_with(source, it.from, it.upto, config_piece(new, bytes_count(it.above), bytes_count(new))))
 
 # Where the lines of a thing under others are, and the first line of each it is under, so that the two together are a file that says only that thing.
 # `is_plain` when those above are made from no template, for then nothing in them says anything about it.
@@ -1572,29 +1592,15 @@ public define config_inside(c: ConfigChange) -> maybe ConfigInside:
                     if config_piece(c.was, was.upto, bytes_count(c.was)) is not config_piece(c.now, now.upto, bytes_count(c.now)): return none
                     some(ConfigInside{path: join(names, "."), now: now.above + config_piece(c.now, now.from, now.upto)})
 
-# How many bytes two texts have the same from the first. A piece at a time, since a scene of ten thousand things is a million of them.
-define same_first(a: text, b: text) -> number:
-    least = min(bytes_count(a), bytes_count(b))
-    edit same = 0
-    edit step = 65536
-    loop:
-        if step is 0 or same >= least: break
-        upto = min(least, same + step)
-        if config_piece(a, same, upto) is config_piece(b, same, upto): same = upto
-        else: step = step // 2
-    same
+# A text with another in the place of what stands from one byte until another.
+external define text_with(source: text, from: int, upto: int, now: text) -> text
 
-# The same from the last, but never further back than `from` in any of them.
-define same_last(a: text, b: text, from: number) -> number:
-    least = max(0, min(bytes_count(a), bytes_count(b)) - from)
-    edit same = 0
-    edit step = 65536
-    loop:
-        if step is 0 or same >= least: break
-        upto = min(least, same + step)
-        if config_piece(a, bytes_count(a) - upto, bytes_count(a) - same) is config_piece(b, bytes_count(b) - upto, bytes_count(b) - same): same = upto
-        else: step = step // 2
-    same
+# How many bytes two texts have the same from the first, and from the last but never further back than `from` in any of them. Asked of a million bytes in
+# each picture while a hand pulls something in a large scene.
+external define text_same_first(a: text, b: text) -> int
+external define text_same_last(a: text, b: text, from: int) -> int
+define same_first(a: text, b: text) -> number: text_same_first(a, b)
+define same_last(a: text, b: text, from: number) -> number: text_same_last(a, b, from)
 
 define or_none(names: maybe list of text) -> list of text:
     choose names:
@@ -1623,6 +1629,27 @@ public define change_config(source: text, thing: text, field: text, value: text)
     example change_config("wall north", "north", "height", "3") is ok("wall north:\n    height = 3\n")
     in_its_lines(source, thing, (some_of_it: text) -> result text: change_here(some_of_it, thing, field, value))
 
+# Does the text itself say that field of the thing? Not when a template has it, or nobody.
+public define is_said_in_config(source: text, thing: text, field: text) -> truth:
+    example is_said_in_config("thing a:\n    light.reach = 1\n", "a", "light.reach")
+    example not is_said_in_config("thing a:\n    at = 1\nthing b\n", "b", "at")
+    lines = choose lines_under(source, dotted(thing)):
+        none then source
+        some(it) then it.above + config_piece(source, it.from, it.upto)
+    choose read_to_change(lines):
+        error(_why) then false
+        ok(whole) then
+            choose place_in(whole, thing):
+                error(_why) then false
+                ok(place) then
+                    edit at = place.held
+                    edit is_there = length(place.missing) is 0
+                    loop name in dotted(field) where is_there:
+                        slot = index_named(at, name)
+                        is_there = slot >= 0
+                        if is_there: at = at.items[slot]
+                    is_there
+
 define change_here(source: text, thing: text, field: text, value: text) -> result text:
     choose other_numbers(source, thing, field, value):
         some(new) then ok(new)
@@ -1650,7 +1677,7 @@ define other_numbers(source: text, thing: text, field: text, value: text) -> may
             if upto < 0: return none
             after = line_inset(source, upto)
             if after < bytes_count(source) and not has([10, 13, 35], byte_at(source, after)): return none
-            some(config_piece(source, 0, from) + value + config_piece(source, upto, bytes_count(source)))
+            some(text_with(source, from, upto, value))
 
 # Where a number that begins at `from` ends, or some of them in brackets, as `(1, 0.5, -2)`; -1 when something else stands there.
 define numbers_upto(source: text, from: number) -> number:
@@ -1694,7 +1721,7 @@ define change_whole(source: text, thing: text, field: text, value: text) -> resu
             old = at[0]
             if old.kind is said_block and contains(field, "."): return error(told(old, "`{field}` has parts; change one of them"))
             if old.kind is said_block: return still_reads(without_parts(source, old, "{field} = {value}"))
-            return still_reads(config_piece(source, 0, old.from) + value + config_piece(source, old.upto, bytes_count(source)))
+            return still_reads(text_with(source, old.from, old.upto, value))
     text = try put_lines(source, place, "{field} = {value}\n", false)
     # A part of what is said whole cannot stand beside it.
     if contains(field, ".") then still_reads(text) else ok(text)
@@ -2124,6 +2151,15 @@ define test_what_only_own_has_is_said_without_it():
             require it.at is some(-1)
         error(why) then:
             require contains(why, "no `lief`")
+
+define test_a_line_of_numbers_is_read_as_in_a_file():
+    loop value in ["1", "-2.50", "(1, 0, -2)", "(1,0.5,  0.25)", "(4)"]:
+        line = "value = {value}"
+        require is_number_line(line)
+        choose read_file_text(line, ""):
+            error(_why) then require false
+            ok(whole) then require number_line(line) is whole
+    loop other in ["oak", "1e-7", "(1, oak)", "1 2", "[1]", "(1, (2, 3))", "\"1\"", "1\nother = 2", ""]: require not is_number_line("value = {other}")
 
 type ConfigTestMood: calm, angry(number), torn(number, text)
 type ConfigTestPet: name: text, weight: f32, moods: list of ConfigTestMood, owner: maybe ConfigTestMine, scores: table of number, good: truth
