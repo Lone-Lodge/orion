@@ -3,9 +3,9 @@
 # the water that is seen.
 #
 #   the sea        Sea  new_sea  roll  let_blow  chart_shore  move_sea
-#   ask it         SeaPlace  sea_at  sea_high  is_under
+#   ask it         SeaPlace  sea_at  sea_high  is_under  Wash  wash_at
 #   what floats    float_all  floated  drive
-#   on the card    SeaView  new_sea_view  draw_sea  wake_of
+#   on the card    SeaView  new_sea_view  draw_sea  wake_of  Veil  new_veil  veiled_by
 #
 #   edit sea = new_sea(vec3(8, 0, 3))
 #   chart_shore(edit sea, vec3(-600, 0, -600), 200, 6, (x: f32, z: f32) -> f32: ground(x, z))
@@ -47,6 +47,10 @@ public type Sea: now: SeaNow, swells: list of Swell, spots: list of ShoreSpot, w
 # The sea in one place: how high it stands, which way its surface faces, how the water there moves, how
 # deep it is, and how white it is with foam, 0 to 1.
 public type SeaPlace: high: f32, facing: Vec3, speed: Vec3, deep: f32, white: f32
+
+# The water at the edge of a beach, as `wash_at` tells it: how much higher than in a calm it stands, how fast that changes with
+# the depth, how high up the sand still shines after it, how high the last wave came, and how white it is, 0 to 1.
+public type Wash: high: f32, steep: f32, film: f32, top: f32, white: f32
 
 # How a place at rest has moved, how the surface leans there, and its foam.
 public type Rolled: x: f32, high: f32, z: f32, lean_x: f32, lean_z: f32, white: f32, deep: f32, out: f32
@@ -344,6 +348,45 @@ public define rolled_over(x: f32, z: f32, fine: f32, now: SeaNow, swells: list o
         white = max(white, breaks * (1 - since) * (1 - since))
     Rolled{x: to_x, high: high, z: to_z, lean_x: rises_x, lean_z: rises_z, white: white, deep: here.deep, out: here.out}
 
+# So many seconds there are between two waves that come up on a beach.
+wash_lasts = 6.5
+# The part of that in which the water goes up. Then it runs back.
+wash_climbs = 0.34
+
+# The edge of the water on a beach: small waves come in, run up on the sand, stop and draw back. `deep` is how deep it is there
+# in a calm, less than 0 on land, and `tall` how high the largest go, in metres. Nothing is remembered from before, so the
+# same is told by the card and by a program that asks where feet get wet.
+public define wash_at(x: f32, z: f32, deep: f32, time: f32, tall: f32) -> Wash:
+    example wash_at(3, 4, 9, 2, 0.2).high is 0
+    if tall <= 0 or deep > 2.4 or deep < 0 - tall * 1.5: return Wash{high: 0, steep: 0, film: -10, top: -10, white: 0}
+    # They do not come in everywhere at once, and no two reach as far.
+    turned = time / wash_lasts + noise(vec3(x * 0.055, 3.5, z * 0.055)) * 1.8
+    nth = floor(turned)
+    u = turned - nth
+    now = wash_reach(x, z, nth)
+    before = wash_reach(x, z, nth - 1)
+    slack = wash_slack * tall
+    level = now * (if u < wash_climbs then 1 - (1 - u / wash_climbs) * (1 - u / wash_climbs) else 1 - eased(wash_climbs, 1, u)) * tall
+    near = eased(1.3, 0.1, deep)
+    # The wave on its way in, with its steep side towards land. It is there when the water begins to climb.
+    comes = turned + deep * 0.55
+    c = comes - floor(comes)
+    ridge = if c > 0.5 then eased(0.86, 1, c) else eased(0.3, 0, c)
+    t = if c > 0.5 then clamp((c - 0.86) / 0.14, 0, 1) else clamp((0.3 - c) / 0.3, 0, 1)
+    leans = 6 * t * (1 - t) * (if c > 0.5 then 1 / 0.14 else -1 / 0.3) * 0.55
+    much = 0.75 * tall * eased(2.4, 1.1, deep) * eased(0, 0.4, deep)
+    # Where it breaks it is white, and leaves foam behind that comes apart.
+    breaks = eased(1.1, 0.45, deep) * eased(0.02, 0.2, deep) * (if c > 0.5 then ridge else (1 - c * 1.3) * 0.6)
+    left = eased(0.3, 0.02, deep) * (if u < wash_climbs then 0.55 else 0.55 * eased(1, wash_climbs, u))
+    # Sand stays shiny a while after the water has gone back from it.
+    film = max(now * (if u < wash_climbs then level / max(now * tall, 0.001) else 1 - eased(0.55, 1.75, u)), before * (1 - eased(0.55, 1.75, u + 1))) * tall
+    Wash{high: (level - slack) * near + ridge * much, steep: leans * much, film: film - slack, top: now * tall - slack, white: clamp(max(breaks, left), 0, 1)}
+
+wash_slack = 0.22
+
+# How far up wave number `nth` comes in one place, as a part of the highest.
+define wash_reach(x: f32, z: f32, nth: f32) -> f32: 0.45 + 0.55 * noise(vec3(x * 0.13, nth * 7.31, z * 0.13))
+
 # The surface over a place, `at.y` does not matter. Water is moved sideways by the waves, so what is here
 # now would lie beside in a calm: that place is looked for first.
 define lies_over(sea: Sea, x: f32, z: f32) -> Rolled:
@@ -499,7 +542,10 @@ public define drive(b: Body, sea: Sea, ahead: f32, aside: f32, dt: f32) -> Body:
 # --- On the card ---
 
 # What drawing a sea needs: make it once. `wakes` is the foam that ships have left behind them.
-public type SeaView: tile: Model, surface: Look, veil: Look, foam: Look, sheet: Model, one_item: Given, wakes: list of Copy, lefts: list of WakeEnd, spots: Given, charted: number, painted: truth
+public type SeaView: tile: Model, surface: Look, veil: Veil, foam: Look, wakes: list of Copy, lefts: list of WakeEnd, spots: Given, charted: number, painted: truth
+
+# What drawing the picture of an eye that is under water needs, for any water: make it once.
+public type Veil: sheet: Model, colours: Look, one_item: Given
 
 # Where a ship let its foam go last, and when.
 public type WakeEnd: at: Vec2, way: Vec2, born: f32
@@ -516,8 +562,8 @@ wake_lasts = 11
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_sea_view(painted = false) -> SeaView:
     pixels = if painted then shader_of(paint_painted_sea) else shader_of(paint_sea)
-    SeaView{tile: Model{..model(net_mesh(cells, 0, 1)), reach: 0}, surface: own_form(shader_of(stand_sea), pixels, clear: true), veil: look(shader_of(stand_veil), shader_of(paint_veil), onto: Onto.bright), foam: look(shader_of(stand_wake), shader_of(paint_wake), onto: Onto.bright),
-        sheet: Model{..model(net_mesh(20, -1, 1)), reach: 0}, one_item: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), wakes: [], lefts: [], spots: keep_data([open_spot()]), charted: 0, painted: painted}
+    SeaView{tile: Model{..model(net_mesh(cells, 0, 1)), reach: 0}, surface: own_form(shader_of(stand_sea), pixels, clear: true), veil: new_veil(), foam: look(shader_of(stand_wake), shader_of(paint_wake), onto: Onto.bright),
+        wakes: [], lefts: [], spots: keep_data([open_spot()]), charted: 0, painted: painted}
 
 # A flat net of `n` squares each way, from `low` to `high`.
 define net_mesh(n: number, low: f32, high: f32) -> Mesh:
@@ -547,8 +593,19 @@ public define draw_sea(edit sheet: SeaView, sea: Sea, v: View, fine: f32 = 1) ->
     edit all = [steadied(Copies{..copies(sheet.tile, data(tiles_in(sea, v, fine)), matte), look: some(sheet.surface), more: more, shade: false})]
     sheet.wakes = loop w in sheet.wakes where sea.now.time - w.at.y < wake_lasts and sea.now.time >= w.at.y: collect w
     if length(sheet.wakes) > 0: all = append(all, Copies{..copies(sheet.tile, data(sheet.wakes), matte), look: some(sheet.foam), more: more, shade: false})
-    if dive > -0.7: all = append(all, Copies{..copies(sheet.sheet, sheet.one_item, matte), look: some(sheet.veil), more: more, shade: false})
-    all
+    all + veiled_by(sheet.veil, more, dive)
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_veil() -> Veil:
+    Veil{sheet: Model{..model(net_mesh(20, -1, 1)), reach: 0}, colours: look(shader_of(stand_veil), shader_of(paint_veil), onto: Onto.bright), one_item: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])}
+
+# What an eye `dive` metres under the surface sees through: the colour of the water, light in beams and the line of the surface
+# when it is half under. For an orb that draws water of its own, last of what one sees through. `more` holds "sea", "swells"
+# and "spots" as in `SeaNow`, `Swell` and `ShoreSpot`. Nothing when the eye is well above.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define veiled_by(veil: Veil, more: table of Given, dive: f32) -> list of Copies:
+    if dive <= -0.7: return []
+    [steadied(Copies{..copies(veil.sheet, veil.one_item, matte), look: some(veil.colours), more: more, shade: false})]
 
 # Lets foam go behind a ship: once for each step and ship, where `n` is a number of its own for each ship.
 # no example: changes what it is given - proven by test_a_ship_leaves_foam_behind
@@ -643,7 +700,8 @@ define stand_sea(corner: number, item: number, corners: list of PackedCorner, fa
     Surface{at: at, place: place, facing: norm(vec3(0 - r.lean_x, 1, 0 - r.lean_z)), paint: vec3(r.white, r.deep, r.out), on: vec2(x, z), own: vec3(r.high, step * (1 + part), distance(place, air.eye)), deep: dot(sub(near, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
 
 # Where two kinds of noise are even there are threads, that meet and close round holes. 1 in the middle of one.
-define threads(x: f32, z: f32, time: f32) -> f32:
+public define threads(x: f32, z: f32, time: f32) -> f32:
+    example threads(1, 2, 3) <= 1
     bend = noise(vec3(x * 0.6, time * 0.4, z * 0.6)) * 1.6
     a = 1 - abs(noise(vec3(x + bend, time, z - bend)) * 2 - 1)
     b = 1 - abs(noise(vec3(z * 1.3 - bend + 7.7, time * 1.2, x * 1.3 + bend)) * 2 - 1)
@@ -651,7 +709,8 @@ define threads(x: f32, z: f32, time: f32) -> f32:
 
 # How white foam is in one place when there is `much` of it: first whole, then it gets holes, and at last there
 # are only threads. `web` is from `threads`, and `small` is finer noise.
-define foam_seen(much: f32, web: f32, small: f32) -> f32:
+public define foam_seen(much: f32, web: f32, small: f32) -> f32:
+    example foam_seen(0, 0.9, 0.5) is 0
     grain = web * web * 0.62 + small * 0.38
     eased(0.96 - much * 0.95, 1.3 - much * 0.85, grain) * min(much * 3, 1)
 
@@ -667,8 +726,10 @@ define surf_foam(x: f32, z: f32, out: f32, sea: SeaNow) -> f32:
 
 # Light that the waves gather on the bottom: a net of bright threads, about 1 on average.
 define gathered_light(x: f32, z: f32, time: f32) -> f32:
-    web = threads(x, z, time * 0.45)
-    0.62 + 2.6 * pow(max(web - 0.62, 0) / 0.38, 3)
+    # Two nets that glide over each other: bright where both have a thread, soft where one has.
+    a = threads(x, z, time * 0.45)
+    b = threads(x * 0.71 + 13.1, z * 0.71 - 4.7, 9 - time * 0.36)
+    0.7 + 2.4 * pow(max(a * 0.5 + b * 0.5 - 0.56, 0) / 0.44, 2.4)
 
 # How much of each colour is left after some metres of water.
 define left_after(far: f32, clear: f32) -> Vec3:
@@ -708,7 +769,9 @@ define paint_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, 
     facing = norm(sub(s.facing, small))
     sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
     light = light_on(air, sun)
-    if sea.dive > 0 and dot(way, s.facing) > 0: return from_below(s, way, facing, light, sun, air, blocks, sea)
+    if sea.dive > 0 and dot(way, s.facing) > 0:
+        white = foam_seen(max(s.paint.x, surf_foam(s.on.x, s.on.y, s.paint.z, sea)), threads(s.on.x * 1.1, s.on.y * 1.1, sea.time * 0.25), 0.5)
+        return from_below(way, facing, away, white, sun, air, blocks, sea)
 
     # How uneven the water is by all waves that are too small, or too far away, to be drawn.
     unseen = 0.0006 + (0.0012 + 0.0016 * sea.wind) * (0.12 + 0.25 * (1 - seen_c) + 0.3 * (1 - seen_b) + 0.33 * (1 - seen_a))
@@ -764,20 +827,24 @@ define paint_sea(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, 
     in_mist(finished(mix(lit_water, white, foam * 0.92), p, air), p, air, mist_picture)
 
 # The surface from below: the whole sky in a round window overhead, and outside of it the water itself.
-define from_below(s: Surface, way: Vec3, facing: Vec3, light: Vec3, sun: f32, air: Air, blocks: Picture, sea: SeaNow) -> Vec4:
+# `way` goes from the eye, `far` metres, and `foam` is how white it is there.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define from_below(way: Vec3, facing: Vec3, far: f32, foam: f32, sun: f32, air: Air, blocks: Picture, sea: SeaNow) -> Vec4:
+    # What shades the surface leaves all the light that comes in beside it.
+    light = light_on(air, 0.65 + 0.35 * sun)
     n = scale(facing, -1)
     into = 0 - dot(way, n)
     bends = 1 - 1.77 * (1 - into * into)
-    own = scale(of_water(light), 2.2)
+    # Where it mirrors the water under it, each small wave has a light and a dark side.
+    own = scale(of_water(light), 2.2 * clamp(1 + 3.5 * (facing.x * way.x + facing.z * way.z), 0.35, 2))
     edit seen = own
     if bends > 0:
         out = norm(add(scale(way, 1.33), scale(n, 1.33 * into - sqrt(bends))))
         lets = 1 - pow(1 - sqrt(bends), 5)
         the_sun = scale(air.sunlight, min(pow(max(dot(out, air.sun), 0), 220) * 9, 9) * sun)
         seen = add(mix(own, whole_sky(norm(vec3(out.x, abs(out.y) + 0.02, out.z)), air, blocks), lets * 0.9), the_sun)
-    foam = foam_seen(max(s.paint.x, surf_foam(s.on.x, s.on.y, s.paint.z, sea)), threads(s.on.x * 1.1, s.on.y * 1.1, sea.time * 0.25), 0.5)
     seen = mix(seen, scale(light, 0.35), foam * 0.8)
-    veiled(seen, way, s.own.z, light, sun, air, sea)
+    veiled(seen, way, far, light, sun, air, sea)
 
 # Something seen `far` metres away under water.
 define veiled(seen: Vec3, way: Vec3, far: f32, light: Vec3, sun: f32, air: Air, sea: SeaNow) -> Vec4:
@@ -827,7 +894,11 @@ define paint_veil(s: Surface, air: Air, near_shade: Picture, far_shade: Picture,
     line = eased(0.02, 0.003, under) * 0.6
     # Through the surface: that has its own colour, seen from below.
     deep = max(sea.dive, 0)
-    if way.y > 0.001 and deep / way.y < solid: return vec4(0.004, 0.02, 0.025, line)
+    # Where it meets the shore there is no telling which is first, and the water covers both.
+    up_there = way.y > 0.001 and deep / way.y < solid - max(0.2, solid * 0.05)
+    # Far off the surface goes over into the water, so that nothing glimmers where it meets the land.
+    cover = if up_there then eased(18, 42, deep / way.y) else 1
+    if cover <= 0: return vec4(0.004, 0.02, 0.025, line)
     sun = sun_at(add(air.eye, scale(way, min(solid, 12))), vec3(0, 1, 0), air, near_shade, far_shade)
     light = light_on(air, 1)
     p = add(air.eye, scale(way, solid))
@@ -835,7 +906,7 @@ define paint_veil(s: Surface, air: Air, near_shade: Picture, far_shade: Picture,
     # The light on what is under water has come through water too, and in threads.
     under_there = max(sea.level - p.y, 0)
     if solid < 60:
-        bright = gathered_light((p.x + p.y * 0.4) * 0.9, (p.z + p.y * 0.3) * 0.9, sea.time)
+        bright = gathered_light((p.x + p.y * 0.4) * 0.9, (p.z + p.y * 0.3) * 0.9, air.time)
         seen = times(scale(seen, 1 + (bright - 0.9) * 0.55 * eased(18, 2, under_there) * eased(60, 15, solid) * max(air.sun.y, 0)), left_after(under_there * 0.7, sea.clear))
     c = veiled(seen, way, solid, light, 1, air, sea)
     # Beams: where the threads of light overhead are, followed down along the sun.
@@ -846,12 +917,12 @@ define paint_veil(s: Surface, air: Air, near_shade: Picture, far_shade: Picture,
         if far < solid:
             q = add(air.eye, scale(way, far))
             up = max(sea.level - q.y, 0) * lean * 0.7
-            hits = noise(vec3((q.x + air.sun.x * up) * 0.9, sea.time * 0.35, (q.z + air.sun.z * up) * 0.9))
+            hits = noise(vec3((q.x + air.sun.x * up) * 0.9, air.time * 0.35, (q.z + air.sun.z * up) * 0.9))
             beams += eased(0.55, 0.85, hits) * exp(0 - far * 0.09)
     toward = 0.25 + 0.75 * pow(max(dot(way, air.sun) * 0.5 + 0.5, 0), 3)
     lit_up = scale(times(vec3(0.06, 0.24, 0.24), air.sunlight), beams * toward * 0.055 * sun * max(air.sun.y, 0) * exp(0 - deep * 0.06))
     d = mix(add(vec3(c.x, c.y, c.z), lit_up), vec3(0.004, 0.02, 0.025), line)
-    vec4(d.x, d.y, d.z, 1)
+    vec4(d.x, d.y, d.z, max(cover, line))
 
 # --- Foam behind ships ---
 
@@ -977,6 +1048,23 @@ public define painted_water(place: Vec3, rest: Vec3, here: ShoreSpot, away: f32,
     mix(water, times(vec3(0.86, 0.94, 0.95), scale(light, 0.92 + 0.2 * faces)), foam)
 
 # --- Proofs ---
+
+define test_waves_wash_up_and_draw_back():
+    edit low: f32 = 9
+    edit top: f32 = -9
+    edit last = wash_at(7, 3, 0, 0, 0.2).high
+    loop i in 1 until 400:
+        w = wash_at(7, 3, 0, i * 0.05, 0.2)
+        # Never a leap, not even when the next wave begins.
+        require abs(w.high - last) < 0.02 and w.white >= 0 and w.white <= 1
+        # What is under water shines, and it dries from above.
+        require w.film >= w.high - 0.001 and w.film <= 0.2
+        last = w.high
+        low = min(low, last)
+        top = max(top, last)
+    require low < -0.03 and top > 0.05
+    # It takes longer to run back than to come up, and farther out than a beach nothing is changed.
+    require wash_at(7, 3, 5, 1, 0.2).high is 0 and wash_at(7, 3, -3, 1, 0.2).high is 0
 
 define flat_sea() -> Sea: new_sea(vec3(0, 0, 0), 0)
 

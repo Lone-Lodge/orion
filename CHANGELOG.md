@@ -109,6 +109,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   settings of every game. `key_hints` in `ui` has it for a game's own menus.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
   holds only those it asks for.
+- **Every orb says what it is in one form** - an `Orb.toml` holds its name, version and one line of what it is, also for the 15 that had none. The list of what an orb uses is gone from there:
+  it stands in the `use` lines, and the list by hand was wrong in 19 of 90. A gate, `orb_form_test`, keeps it so.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
 - **A thousand sounds at once** - the 64 loudest where one stands are made, and the rest wait at next to no cost. Before, what was started after the 64th was never heard, however near it was.
 - **Sound is made on another core** - the game says what is to be heard, and a helper makes it (`speak`), sample for sample as before. In Bramblewick the game's own core has less to do than
@@ -201,6 +203,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
   second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
+- **Waves on the shore, and water from below** - the lakes and seas of `vista` wash up on the beach and draw back, with foam, and leave the sand dark and shiny. Against rocks, cliffs and piers they rise, sink and foam. With the
+  eye under the surface there is water all round, light that plays on the bottom, and the sky in a window overhead. `wash_at` in `sea` tells a program the same, and in Bramblewick the waves take the footprints in the sand.
+  In deep water the button one crouches with dives (`adventure`).
 - **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
   reaches the first time it is needed, once for all projects, and takes no package but the one that belongs to that Orion.
   `tools/orb_packages.sh` makes the packages. None are published yet, and the installer needs them to be: it holds the outlines and not the orbs.
@@ -231,6 +236,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   puts out its hands, and gets up as recorded people do from the back and the face. The head turns before the feet, and
   `mime_looks` tells it where to look. `held_as` in `hero` is now `held_softly`.
 - **Weight when it sets off and brakes** (`mimic`): the body leans ahead as it gets up speed and back as it slows.
+- **Who climbs is close in to the rock** (`hero`): the hips are in over the feet, the legs bent and the feet on the holds, where the body hung almost half a metre out. It no longer lets go and takes hold again and again with its chest level with the top of a hold.
 - **Over an edge it bears on its hands** (`hero`): the hands press on the edge, one foot is put down on it and the body rises over that foot. It used to go half a metre above the edge with its hands in the air.
 - **Crouching and sliding under something low is calm** - where a slide ended, the figure was crouched twice and its head jumped 80 cm in one
   picture, and its head went into the front of a low roof. It now slides in, stays crouched while there is no room, ducks where the roof slopes
