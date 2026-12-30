@@ -1054,6 +1054,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A large game could not be built for the web on Windows, "The command line is too long": the parts it is linked from are named in a file.
 - `orbit package linux web` made both in the same folder, and one took away what the other was making.
 - `ok(x) then` in a `choose` was refused in a program that uses `net` or `file`, which have a function called `ok`.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
