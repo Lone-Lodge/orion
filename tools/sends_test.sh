@@ -32,7 +32,7 @@ page coming
 page still
 page stops
 page waits
-page front
+page front --live
 sed -i.old 's/, tell))$/, tell)).then((it) => { globalThis.game = it.exports; })/' "$work/waits/index.html" "$work/front/index.html"
 page devtools "--live --state"
 node tests/screen/sends.js "$work/apples"
