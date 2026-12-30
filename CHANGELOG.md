@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Models and sounds as others hand them out** - put a `.gltf` with its files, an `.obj`, an `.fbx`, a `.blend`, a `.stl` or a `.ply` in `models`, or an `.mp3`, `.flac` or `.m4a` in
+  `sounds`, also while the game runs, and it is a `.glb` or an `.ogg` beside it at once, and anew when it is saved anew. The first two take nothing else, the rest Blender on the computer. A `.glb` whose pictures lie outside
+  gets them inside. What somebody saved there is never written over. The orb `convert`.
+- **The next start after a change is at once too** - `orbit run` begins with the last version that ran, and when only a scene or a `.ui` was changed with the one before, while the
+  new one is built: 0.1 s, before 20 to 28 s for the 3D template.
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.

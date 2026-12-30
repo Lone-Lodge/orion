@@ -1510,6 +1510,24 @@ define keep_last(exe: text, last: text, stem: text):
     _ = write_file(note, nb_note("beside", exe))
     _ = write_file(note + ".same", "{said[0]}\nbeside\nfollows\n{said[1]}")
 
+# A model or a sound that is put in its folder, or saved anew, while the game runs. It is taken in once it has stood still for a second.
+type FilesSeen: seen: text, tried: text, looked_ms: f64, job: number
+
+define look_at_brought(edit m: FilesSeen, folder: text):
+    if monotonic_ms() - m.looked_ms < 1000 or not (is_dir("models") or is_dir("sounds")): return
+    m.looked_ms = monotonic_ms()
+    if m.job >= 0:
+        if not finished_within(m.job, 0): return
+        _ = command_result(m.job)
+        m.job = -1
+        said = trim(read_file("{folder}/files.said"))
+        if said is not "": eprint(said)
+    now = brought("models") + "\n" + brought("sounds")
+    if now is m.seen and now is not m.tried and "{read_file("build/models.seen")}\n{read_file("build/sounds.seen")}" is not now:
+        m.job = start_command_to_file(program_path(), ["__files"], "{folder}/files.said")
+        m.tried = now
+    m.seen = now
+
 define run_and_follow(path: text, exe: text, args: list of text) -> number:
     folder = follow_folder(path)
     is_quick = slot_has("orbit:first")
@@ -1527,6 +1545,7 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
     # Nothing had changed, so it runs already. The compiler goes through the program meanwhile, to be ready for a change.
     # One that is over at once has no use of that.
     edit is_cold = slot_has("orbit:same")
+    edit files = FilesSeen{seen: "", tried: "", looked_ms: 0, job: -1}
     begun = monotonic_ms()
     edit wrong = ""
     edit number = 1
@@ -1579,6 +1598,7 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
                     next = some(start_version(code.ready[0], number, folder, args))
                     code.ready = part(code.ready, 1, length(code.ready))
         look_at_code(edit code)
+        look_at_brought(edit files, folder)
         if code.wrong is not wrong:
             wrong = code.wrong
             if wrong is not "":
@@ -2314,6 +2334,112 @@ define page_title(beside: text, name: text) -> text:
     page = if file_exists(beside + "/index.html") then read_file(beside + "/index.html") else ""
     from = split(page, "<title>")
     if length(from) < 2 then name else split(from[1], "</title>")[0]
+
+# --- Files from others ---
+# The game reads .glb, .ogg and .wav. What else lies in `models` and `sounds` is made into one of those beside it: a .gltf and an .obj
+# here (`convert`), and what Blender opens by Blender. `.made` in the folder says which ones that is, for a file that somebody saved
+# there is never written over.
+#
+#     <file> <what it was, as sha256> <what it became>
+
+by_convert = [".gltf", ".obj"]
+by_blender = [".fbx", ".blend", ".stl", ".ply"]
+sounds_by_blender = [".mp3", ".flac", ".m4a", ".aif", ".aiff"]
+
+define end_of(file: text) -> text:
+    parts = split(last_part(file), ".")
+    if length(parts) < 2 then "" else "." + lower(parts[length(parts) - 1])
+
+# What is in the folder, and when it was written.
+define brought(folder: text) -> text: join(loop f in all_below(folder): "{modified_at(f)} {file_size(f)} {f}", "\n")
+
+define bring_all(): loop folder in ["models", "sounds"]: bring_in(folder)
+
+# Makes what is new or changed since it was made, and says what cannot be made and why.
+define bring_in(folder: text):
+    if not is_dir(folder): return
+    seen = "build/{folder}.seen"
+    now = brought(folder)
+    if read_file(seen) is now: return
+    edit made: table of text = {}
+    loop line in split(replace(read_file("{folder}/.made"), "\r", ""), "\n") where line is not "": made[split(line, "\t")[0]] = line
+    before = made
+    edit is_new = false
+    edit is_all = true
+    loop file in all_below(folder):
+        kind = end_of(file)
+        name = part(file, length(folder) + 1, length(file))
+        beside = path_parent(file)
+        near = (f: text) -> text: read_file("{beside}/{f}")
+        # One whose pictures lie outside gets them inside, and stays where it is.
+        if kind is ".glb":
+            whole = read_file(file)
+            if not contains(whole, "\"uri\"") or length(files_beside(file, whole, near)) is 0: continue
+            choose to_glb(file, whole, near):
+                ok(all) then
+                    write_or_stop(file, all)
+                    follow_say("{file} has its pictures inside now")
+                    is_new = true
+                error(why) then
+                    is_all = false
+                    follow_say(c_red("{file}: ") + why)
+            continue
+        is_model = has(by_convert, kind) or has(by_blender, kind)
+        if not is_model and not has(sounds_by_blender, kind): continue
+        target = "{part(file, 0, length(file) - length(kind))}{if is_model then ".glb" else ".ogg"}"
+        source = read_file(file)
+        what = sha256_hex(join([source] + (if has(by_convert, kind) then (loop f in files_beside(file, source, near): near(f)) else []), "\n"))
+        said = split(get_or(made, name, ""), "\t")
+        if is_file(target):
+            is_ours = length(said) is 3 and said[2] is sha256_hex(read_file(target))
+            if not is_ours or said[1] is what: continue
+        why = if has(by_convert, kind) then converted(file, source, near, target) else blended(file, target)
+        if why is not "":
+            is_all = false
+            follow_say(c_red("{file} is not taken in: ") + why)
+            continue
+        made[name] = "{name}\t{what}\t{sha256_hex(read_file(target))}"
+        is_new = true
+        follow_say("{file} is {target}")
+    if made is not before: write_or_stop("{folder}/.made", join(sorted(loop name in keys(made): made[name]), "\n") + "\n")
+    mkdir_all("build")
+    # Somebody may fetch Blender, or the picture that was not there, so what went wrong is tried again.
+    _ = write_file(seen, if not is_all then "" else if is_new then brought(folder) else now)
+
+define converted(file: text, source: text, near: function(text) -> text, target: text) -> text:
+    choose to_glb(file, source, near):
+        ok(all) then
+            write_or_stop(target, all)
+            ""
+        error(why) then why
+
+# Blender as it is found on each system, the newest one, or what ORION_BLENDER says.
+define blender() -> text:
+    if env("ORION_BLENDER") is not "": return env("ORION_BLENDER")
+    if os_kind() is 2 and is_file("/Applications/Blender.app/Contents/MacOS/Blender"): return "/Applications/Blender.app/Contents/MacOS/Blender"
+    if os_kind() is 0:
+        homes = "C:/Program Files/Blender Foundation"
+        found = sorted(loop d in list_dirs(homes) where is_file("{homes}/{d}/blender.exe"): collect "{homes}/{d}/blender.exe")
+        if length(found) > 0: return found[length(found) - 1]
+    if run_command_quiet("blender", ["--version"]) is 0 then "blender" else ""
+
+define blended(file: text, target: text) -> text:
+    program = blender()
+    if program is "": return "that takes Blender, which is free (https://www.blender.org), or save it as {end_of(target)}. ORION_BLENDER can say where it is"
+    kind = end_of(file)
+    opens = if kind is ".fbx" then "bpy.ops.import_scene.fbx(filepath=f)" else if kind is ".stl" then "bpy.ops.wm.stl_import(filepath=f)" else "bpy.ops.wm.ply_import(filepath=f)"
+    # With its own settings off, so that it is the same on every computer. Curves and what is mirrored become as they are seen.
+    # On one line: `cmd` on Windows takes no more.
+    script = "import bpy, sys; f, t = sys.argv[-2:]; " + (if has(sounds_by_blender, kind) then "import aud; aud.Sound(f).write(t, 0, 0, 0, aud.CONTAINER_OGG, aud.CODEC_VORBIS, 192000)" else (if kind is ".blend" then "" else "bpy.ops.wm.read_factory_settings(use_empty=True); {opens}; ") + "bpy.ops.export_scene.gltf(filepath=t, export_format='GLB', export_apply=True)")
+    opened = if kind is ".blend" then [file] else []
+    new = "{target}.new{end_of(target)}"
+    _ = remove_file(new)
+    said = capture_output_in(".", program, ["--background", "--factory-startup", "--disable-autoexec"] + opened + ["--python-exit-code", "1", "--python-expr", script, "--", file, new])
+    if not is_file(new):
+        lines = loop line in split(said, "\n") where contains(line, "Error"): collect trim(line)
+        return "Blender says: {if length(lines) > 0 then lines[length(lines) - 1] else "nothing"}"
+    _ = remove_file(target)
+    if move_path(new, target) is 0 then "" else "{target} could not be written"
 
 # A misspelled `model` in a scene is an empty place in the finished game, and nobody is told there. So it is told here.
 # A name that the program or an orb of it writes is one that they make themselves.
@@ -3817,6 +3943,7 @@ define cmd_shot():
 
 public define main():
     command = verb()
+    if has(["run", "build", "web"], command) or (command is "package" and not has(arguments, "--told")): if file_exists("Orbit.toml"): bring_all()
     if command is "new":
         cmd_new()
     else:
@@ -3842,6 +3969,8 @@ public define main():
             cmd_version()
         else if command is "__merge":
             cmd_merge()
+        else if command is "__files":
+            bring_all()
         else if command is "__ready":
             cmd_ready()
         else if command is "__warm":
