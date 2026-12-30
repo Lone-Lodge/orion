@@ -64,7 +64,8 @@ asked.on('timeout', () => asked.destroy(new Error('no answer')));
 asked.on('error', (e) => console.log(e.message));
 asked.end();
 END
-    is() { local got; got=$(node ask.js "$1" "$2" | cut -c1-3); [ "$got" = "$3" ] || wrong "$1 $2 gives $got, not $3"; }
+    # The page ends when nobody has wanted it for 15 seconds, and a busy machine may take as long to ask all this.
+    is() { local got; beats=$((beats + 1)); echo "$beats" > kept/beat; got=$(node ask.js "$1" "$2" | cut -c1-3); [ "$got" = "$3" ] || wrong "$1 $2 gives $got, not $3"; }
     is GET "$address" 200
     is GET "${address}boat.wasm" 200
     is GET "$door/" 404
