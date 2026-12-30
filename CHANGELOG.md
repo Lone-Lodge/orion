@@ -23,6 +23,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A `require` that falls says what it compared, `left:  [3, 3]` and `right: [6]`, and `orbit test` asks every `example` in your files.
   `orbit test games/pong/pong.or` tests that file, and no longer all orbs of the folder one stands in.
 - Two names for one list or table are the same without a look at what is in it.
+- A value in a text is shaped where it stands: `"{x:.2}"` two decimals, `"{name:10}{n:>8.1}"` columns, `"{h:02}:{m:02}"` a clock.
+  `with_decimals` works in a web page, which it did not, and writes large numbers whole.
+- A type of your own keeps functions, pairs and tables of the type it is given: `Bus<Score>{listeners: []}`, `Cache<number>{seen: {}}`.
 - `iter` has `pairs(t)`, a table as a list to sort or count, `zip(a, b)` and `group_by(xs, key)`. What `map_values(t)` holds is known to
   a function handed on with it, `each(map_values(shop.items), (i): i.price)`.
 - `(x): print_line("{x}")` may be handed to `f: function(number)`, which wants no answer; it was refused. `length`, `print_line`, `to_text` and

@@ -1586,6 +1586,44 @@ define psr_stamp_at(node: table, base: number, line: number, col: number) -> tab
         out = set(out, "args", stamped)
     out
 
+# How `"{x:>8.2}"` wants its value written: `<` left, `>` right, `^` in the middle, `0` with
+# zeros before the digits, then how many letters wide, then how many decimals.
+define psr_shape(hole: text) -> table:
+    bs = bytes_of(hole)
+    n = bytes_count(bs)
+    edit at = n
+    loop i in 0 until n:
+        if byte_at(bs, i) is ':': at = i + 1
+    said = text_of(bytes_part(bs, at, n))
+    wrong = {"why": "a value in a text is shaped as in `\{x:.2\}`, two decimals, `\{x:>8\}`, eight letters wide (`<` left, `^` in the middle), or `\{x:02\}`, zeros before; `{said}` is none of them"}
+    edit how = -1
+    if at < n:
+        first = byte_at(bs, at)
+        how = if first is '<' then 0 else if first is '>' then 1 else if first is '^' then 2 else if first is '0' then 3 else -1
+        if how >= 0: at += 1
+    edit width = 0
+    loop:
+        if at >= n or not psr_is_digit(byte_at(bs, at)): break
+        width = width * 10 + byte_at(bs, at) - '0'
+        at += 1
+        if width > 1000: return wrong
+    edit decimals = -1
+    if at < n and byte_at(bs, at) is '.':
+        decimals = 0
+        at += 1
+        if at >= n: return wrong
+        loop:
+            if at >= n or not psr_is_digit(byte_at(bs, at)): break
+            decimals = decimals * 10 + byte_at(bs, at) - '0'
+            at += 1
+            if decimals > 17: return wrong
+        # `.2f` is how C and Python write it.
+        if at < n and byte_at(bs, at) is 'f': return {"why": "`.{decimals}` is enough for so many decimals; leave out the `f`"}
+    if at < n or (how >= 0 and width is 0) or (how < 0 and width is 0 and decimals < 0): return wrong
+    {"how": how, "width": width, "decimals": decimals}
+
+define psr_is_digit(b: number) -> truth: b >= '0' and b <= '9'
+
 # `token` says how far in each hole begins, as `hole 0`, or that it `is plain`; a text over several lines says neither.
 define psr_interpolate_str(raw_text: text, str_line: number, str_col: number, token: table) -> table:
     raw_bytes = bytes_of(raw_text)
@@ -1701,6 +1739,7 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number, to
                 # `refs` counts from where the text begins, further down.
                 hole_col = if from < 0 or slot_has("drv:refs") then str_col else str_col + from
                 edit raw_ident = {"kind": "Ident", "name": ident_text, "line": str_line, "col": hole_col}
+                edit shape = {}
                 if ident_text is "":
                     raw_ident = {"kind": "Error", "why": "there is nothing between `\{` and `\}` in this text; put a value there, or write `\\\{\}` for the two signs", "line": str_line, "col": hole_col}
                 else:
@@ -1708,7 +1747,10 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number, to
                     hole_tokens = self_lex(ident_text)
                     interp_tokens = if slot_has("drv:refs") then hole_tokens else psr_moved_to(hole_tokens, str_line, str_col, from)
                     interp_parsed = psr_parse_expr(interp_tokens, 0)
-                    hole_end = get_int(interp_parsed, "next")
+                    edit hole_end = get_int(interp_parsed, "next")
+                    if psr_is_symbol(interp_tokens, hole_end, ":") and get(get_map(interp_parsed, "node"), "kind") is not "Error":
+                        shape = psr_shape(ident_text)
+                        hole_end = length(interp_tokens) - 1
                     hole_open = psr_unclosed(interp_tokens)
                     edit hole_node = if hole_open >= 0 then {"kind": "Error", "why": psr_unclosed_why(interp_tokens, hole_open), "line": str_line, "col": hole_col} else if psr_line_goes_on(interp_tokens, hole_end) or psr_peek_value(interp_tokens, hole_end) is "else" then psr_leftover_error(interp_tokens, hole_end) else get_map(interp_parsed, "node")
                     hole_kind = get(get_map(interp_parsed, "node"), "kind")
@@ -1717,7 +1759,9 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number, to
                     raw_ident = if slot_has("drv:refs") then psr_stamp_at(hole_node, ident_start, str_line, str_col) else hole_node
                 hole_count += 1
                 # Wrap in to_text so ints get fmt'd and strings flow through.
-                ident_node = {"kind": "Call", "callee": "to_text", "args": [raw_ident], "line": str_line, "col": hole_col}
+                edit ident_node = {"kind": "Call", "callee": "to_text", "args": [raw_ident], "line": str_line, "col": hole_col}
+                if has(shape, "why"): ident_node = {"kind": "Error", "why": get(shape, "why"), "line": str_line, "col": hole_col}
+                else if has(shape, "width"): ident_node = set(ident_node, "shape", shape)
                 parts = append(parts, ident_node)
                 started_before_ident = node_started
                 if started_before_ident is 0:

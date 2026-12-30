@@ -270,6 +270,101 @@ static void shortest_text(char *out, double v, int most, int narrow) {
 }
 void orion_f64_text_into(char *out, double v) { shortest_text(out, v, 17, 0); }
 
+const char *orion_text_from_c(const char *s);
+
+/* `x` with so many decimals, worked out in whole numbers so that every system and
+ * every page writes the same. Halfway goes to the even digit. */
+const char *fmt_float(double x, long long decimals) {
+    static const unsigned int tens[9] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000};
+    char out[360];
+    unsigned int limb[40] = {0};
+    unsigned long long bits;
+    if (decimals < 0) decimals = 0;
+    if (decimals > 17) decimals = 17;
+    if (x != x || x - x != 0) {
+        orion_f64_text_into(out, x);
+        return orion_text_from_c(out);
+    }
+    memcpy(&bits, &x, sizeof bits);
+    int e = (int)(bits >> 52 & 2047), count = 2, sticky = 0;
+    unsigned long long m = bits & 0xfffffffffffffull;
+    if (e) m |= 1ull << 52; else e = 1;
+    e -= 1075;
+    limb[0] = (unsigned int)(m % 1000000000);
+    limb[1] = (unsigned int)(m / 1000000000);
+    for (int left = (int)decimals; e < 0 && left > 0;) {
+        int step = left > 8 ? 8 : left;
+        unsigned long long carry = 0;
+        for (int i = 0; i <= count; i++) {
+            carry += (unsigned long long)limb[i] * tens[step];
+            limb[i] = (unsigned int)(carry % 1000000000);
+            carry /= 1000000000;
+        }
+        if (limb[count]) count++;
+        left -= step;
+    }
+    int whole = e >= 0;
+    while (e > 0) {
+        int step = e > 29 ? 29 : e;
+        unsigned long long carry = 0;
+        for (int i = 0; i <= count; i++) {
+            carry += (unsigned long long)limb[i] << step;
+            limb[i] = (unsigned int)(carry % 1000000000);
+            carry /= 1000000000;
+        }
+        if (limb[count]) count++;
+        e -= step;
+    }
+    /* All but the last bit, which says which way it is rounded. */
+    while (e < 0) {
+        int step = e < -30 ? 29 : e < -1 ? -1 - e : 1;
+        int last = e == -1;
+        unsigned long long rest = 0;
+        for (int i = count - 1; i >= 0; i--) {
+            rest = rest * 1000000000 + limb[i];
+            limb[i] = (unsigned int)(rest >> step);
+            rest &= (1ull << step) - 1;
+        }
+        if (last && rest && (sticky || (limb[0] & 1))) {
+            for (int i = 0; ++limb[i] == 1000000000; i++) limb[i] = 0;
+            if (limb[count]) count++;
+        }
+        sticky |= rest != 0;
+        e += step;
+    }
+    while (count > 1 && !limb[count - 1]) count--;
+    char digits[360];
+    int n = 0;
+    for (int i = 0; i < count; i++)
+        for (unsigned int v = limb[i], k = 0; k < 9 && (v || i + 1 < count); k++, v /= 10) digits[n++] = (char)('0' + v % 10);
+    int small = whole ? 0 : (int)decimals, at = 0;
+    while (n <= small) digits[n++] = '0';
+    if (bits >> 63) out[at++] = '-';
+    while (n > small) out[at++] = digits[--n];
+    if (decimals) out[at++] = '.';
+    while (n > 0) out[at++] = digits[--n];
+    for (int i = whole ? 0 : (int)decimals; i < decimals; i++) out[at++] = '0';
+    out[at] = 0;
+    return orion_text_from_c(out);
+}
+
+const char *orion_with_decimals(double x, long long decimals) { return fmt_float(x, decimals); }
+
+/* `"{x:>8}"`: at least so many letters wide. how: 0 to the left, 1 to the right, 2 in the
+ * middle, 3 with zeros before the digits. */
+const char *orion_wide(const char *t, long long width, long long how) {
+    long long size = (long long)strlen(t), letters = 0;
+    for (long long i = 0; i < size; i++) letters += (t[i] & 0xc0) != 0x80;
+    long long more = width > letters ? width - letters : 0;
+    long long before = how == 1 || how == 3 ? more : how == 2 ? more / 2 : 0;
+    char *out = orion_text_alloc(size + more), *to = out;
+    if (how == 3 && t[0] == '-') { *to++ = '-'; t++; size--; }
+    memset(to, how == 3 ? '0' : ' ', (size_t)before);
+    memcpy(to + before, t, (size_t)size);
+    memset(to + before + size, ' ', (size_t)(more - before));
+    return out;
+}
+
 /* The same for an `f32`, where 0.1 is the nearest number 32 bits hold. */
 void orion_f32_text_into(char *out, double v) { shortest_text(out, v, 9, 1); }
 
