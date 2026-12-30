@@ -103,6 +103,8 @@ certain kind is needed: names as Mixamo, Blender, Unreal and most others write t
 
 A land that is no thing in the scene, but a mesh of your own, is told of in `before_start()`: `walk_on(high_at)`, with a function that says how high
 it is in a place. Without that it is only seen, and one walks through it.
+`walk_on_land` tells of more: how high the water stands, what is heard under a foot, and the trunks one goes round. For a land of [`terrain`](../terrain) all of it
+is one line, with ice that bears and snow that is heard: see [`outdoors`](../outdoors).
 
 `lets_through` says what goes through a thing that is `solid`, one name or several:
 
