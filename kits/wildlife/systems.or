@@ -1,0 +1,80 @@
+# --- Animals in the scene, for a game of components ---
+# `animal = "wolf"` is one who stands where the thing stands and goes where it goes, on feet that stay where they are set down.
+# The compiler puts this in a program that uses `wildlife` and has no `main`.
+use engine
+use math
+use option
+use path
+use render (Copies)
+use wildlife
+use world
+
+# "wolf", "stag" or "hind".
+component animal: text
+# How many seconds its body lies there when the thing is no more.
+component lies_dead: f32
+
+type DeadBeast: beast: Beast, since: f32, left: f32
+
+# All as they are, and as they were a step ago. `spots` is where the things were then.
+singleton Animals: pack: Column<Beast> = new_column(), were: Column<Beast> = new_column(), spots: Column<Vec3> = new_column(), falls: Column<f32> = new_column(), dead: list of DeadBeast = [], scene: text = "start"
+
+# The bodies are read once.
+define breed_here(kind: number) -> Breed:
+    name = if kind is wolf then "wolf" else "deer"
+    if not slot_has("wildlife:{name}"): slot_set("wildlife:{name}", [breed_named(name)])
+    all: list of Breed = slot_get("wildlife:{name}")
+    all[0]
+
+define ground_here(ways: Ways, p: Vec3, or_else: f32) -> f32: if ways.land.laid > 0 and ways.land.map.made then height_at(ways.land.map, p, or_else) else or_else
+
+system animals_begin(edit animals: Animals, place: Place, who: World, ways: Ways, now) after walkers_walk:
+    if animals.scene is not place.scene: animals = Animals{scene: place.scene}
+    if now.seconds <= 0: return
+    moves_by_itself(beast_moves)
+    animals.were = animals.pack
+    animals.dead = loop d in animals.dead where d.left > 0:
+        edit it = d
+        it.since += now.seconds
+        it.left -= now.seconds
+        of = breed_here(it.beast.kind)
+        high = it.beast.body.at.y * of.size
+        lies_there(edit it.beast, of, it.since, (p: Vec3) -> f32: ground_here(ways, p, high), now.seconds)
+        collect it
+    # A place that nobody had has turn 0.
+    loop slot, turn in animals.falls.turns:
+        if turn > 0 and animals.falls.items[slot] > 0 and turn is not who.turns[slot]:
+            animals.dead = append(animals.dead, DeadBeast{beast: animals.pack.items[slot], since: 0, left: animals.falls.items[slot]})
+            animals.falls.items[slot] = 0
+
+system animals_go(at, turned, animal, maybe lies_dead, me, edit animals: Animals, ways: Ways, who: World, now) after animals_begin:
+    if now.seconds <= 0: return
+    kind = kind_named(animal)
+    of = breed_here(kind)
+    there = has_part(animals.pack, who, me)
+    was = if there and has_part(animals.spots, who, me) then animals.spots.items[me.slot] else at
+    put(edit animals.spots, who, me, at)
+    put(edit animals.falls, who, me, unwrap_or(lies_dead, 0))
+    # Farther than any of them runs in one step is to have been put there.
+    if not there or animals.pack.items[me.slot].kind is not kind or distance(at, was) > 25 * now.seconds:
+        put(edit animals.pack, who, me, beast_of(of, kind, at, vec3(sin(turned * 6.2831855), 0, cos(turned * 6.2831855)), to_whole(me.slot)))
+        return
+    edit it = animals.pack.items[me.slot]
+    goes_along(edit it, of, at, was, turned, (p: Vec3) -> f32: ground_here(ways, p, at.y), now.seconds)
+    animals.pack.items[me.slot] = it
+
+system animals_play_move(it: PlayMove, _animal, me, edit animals: Animals, who: World):
+    if has(beast_moves, it.move) and has_part(animals.pack, who, me):
+        edit beast = animals.pack.items[me.slot]
+        does_now(edit beast, it.move)
+        animals.pack.items[me.slot] = beast
+
+system animals_seen(animals: Animals, who: World, now) -> list of Copies:
+    live = loop id in ids(who) where has_part(animals.pack, who, id):
+        it = animals.pack.items[id.slot]
+        collect if has_part(animals.were, who, id) then beast_between(animals.were.items[id.slot], it, now.part) else it
+    dead = loop d in animals.dead: collect d.beast
+    if length(live) + length(dead) is 0: return []
+    if not slot_has("wildlife:on card"): slot_set("wildlife:on card", [wildlife()])
+    wild: list of Wildlife = slot_get("wildlife:on card")
+    drawn_beasts(wild[0], live + dead)
