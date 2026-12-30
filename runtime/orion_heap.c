@@ -1829,18 +1829,29 @@ long long orion_field_put(long long record, long long at, long long word, long l
 
 /* Texts of the same hash, which are all but always the same text. */
 static inline int same_text(const char *a, const char *b) {
-    long long n = ((const long long *)a)[-1];
     if (a == b) return 1;
+    long long n = ((const long long *)a)[-1], x, y;
     if (((const long long *)b)[-1] != n) return 0;
-    long long x, y;
-    for (; n >= 8; n -= 8, a += 8, b += 8) {
-        memcpy(&x, a, 8);
-        memcpy(&y, b, 8);
-        if (x != y) return 0;
+    if (n >= 8) {
+        /* The last eight may overlap the eight before. */
+        for (long long i = 0; i < n - 8; i += 8) {
+            memcpy(&x, a + i, 8);
+            memcpy(&y, b + i, 8);
+            if (x != y) return 0;
+        }
+        memcpy(&x, a + n - 8, 8);
+        memcpy(&y, b + n - 8, 8);
+        return x == y;
     }
-    while (n-- > 0)
-        if (*a++ != *b++) return 0;
-    return 1;
+    if (n >= 4) {
+        int v, w, last_v, last_w;
+        memcpy(&v, a, 4);
+        memcpy(&w, b, 4);
+        memcpy(&last_v, a + n - 4, 4);
+        memcpy(&last_w, b + n - 4, 4);
+        return v == w && last_v == last_w;
+    }
+    return n == 0 || (a[0] == b[0] && a[n >> 1] == b[n >> 1] && a[n - 1] == b[n - 1]);
 }
 
 /* A key that is a whole number reads as text where texts are asked for: what walks a
@@ -1886,6 +1897,10 @@ long long orion_table_find(void *map, const char *key) {
         long long number;
         return table[2] && text_is_number_key(key, &number) ? orion_table_find_number(table, number) : -1;
     }
+    /* A small table, as a node of the compiler's or a few settings: most often the key is the very text. */
+    if (!table[3])
+        for (long long i = 0; i < table[2]; i++)
+            if (entries[i * 2] == (long long)(uintptr_t)key) return i;
     long long hash = orion_text_hash(key), found = table[6];
     if (found >> 32 == hash && found && same_text((const char *)(uintptr_t)entries[((found & 0xffffffff) - 1) * 2], key))
         return (found & 0xffffffff) - 1;
@@ -2115,6 +2130,32 @@ void *orion_table_list(const void *map, long long which) {
     for (long long i = 0; held && i < n; i++) {
         if (held == n) orion_keep(list, list[i + 2]);
         else if (table_holds(table, i * 2 + (which > 0))) orion_keep_word_at(list, i, list[i + 2]);
+    }
+    return list;
+}
+
+/* The next place `sep` stands in `at` up to `end`, or NULL. */
+static const char *next_sep(const char *at, const char *end, const char *sep, long long size) {
+    for (; end - at >= size; at++) {
+        at = (const char *)memchr(at, sep[0], (size_t)(end - at - size + 1));
+        if (!at || memcmp(at, sep, (size_t)size) == 0) return at;
+    }
+    return NULL;
+}
+
+/* What `split` in the orb `text` does. `sep` is not empty. */
+void *host_text_pieces(const char *text, const char *sep) {
+    long long size = ((const long long *)sep)[-1], n = 1;
+    const char *end = text + ((const long long *)text)[-1], *at, *next;
+    for (at = text; (next = next_sep(at, end, sep, size)); at = next + size) n++;
+    long long *list = (long long *)orion_list_make(n);
+    at = text;
+    for (long long i = 0; i < n; i++, at = next + size) {
+        next = i + 1 < n ? next_sep(at, end, sep, size) : end;
+        char *piece = orion_text_alloc(next - at);
+        memcpy(piece, at, (size_t)(next - at));
+        list[i + 2] = (long long)(uintptr_t)piece;
+        orion_keep(list, list[i + 2]);
     }
     return list;
 }

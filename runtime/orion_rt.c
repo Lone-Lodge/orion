@@ -105,6 +105,10 @@ long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; 
  * the emitter's compile-time baking: polynomial base 131, seed
  * 5381, mod 1e9+7 - no overflow in plain i64, no XOR needed. */
 #define OTX_MOD 1000000007LL
+#define OTX_POWER_4 294499921ULL
+#define OTX_POWER_8 861894827ULL
+#define OTX_POWER_12 685012975ULL
+#define OTX_POWER_16 609321120ULL
 
 /* A breath for the core while a thread looks out for another. */
 static inline void look_away(void) {
@@ -292,11 +296,21 @@ long long orion_text_hash(const char *p) {
     if (h != 0) return h;
     long long len = ((const long long *)p)[-1];
     h = 5381;
-    /* Four bytes to a remainder: h < 2^30 and 131^4 < 2^29, so it fits. */
+    /* Four bytes are one number, below 2^30, and so are the powers of 131 it is weighed by:
+     * four such numbers and h go to one remainder. */
+#define OTX_FOUR(b) ((b)[0] * 2248091ULL + (b)[1] * 17161ULL + (b)[2] * 131ULL + (b)[3])
     long long i = 0;
-    for (; i + 4 <= len; i += 4) {
-        const unsigned char *b = (const unsigned char *)p + i;
-        h = (h * 294499921 + b[0] * 2248091LL + b[1] * 17161 + b[2] * 131 + b[3]) % OTX_MOD;
+    const unsigned char *b = (const unsigned char *)p;
+    for (; i + 16 <= len; i += 16)
+        h = (long long)(((unsigned long long)h * OTX_POWER_16 + OTX_FOUR(b + i) * OTX_POWER_12 + OTX_FOUR(b + i + 4) * OTX_POWER_8
+            + OTX_FOUR(b + i + 8) * OTX_POWER_4 + OTX_FOUR(b + i + 12)) % (unsigned long long)OTX_MOD);
+    if (i + 8 <= len) {
+        h = (long long)(((unsigned long long)h * OTX_POWER_8 + OTX_FOUR(b + i) * OTX_POWER_4 + OTX_FOUR(b + i + 4)) % (unsigned long long)OTX_MOD);
+        i += 8;
+    }
+    if (i + 4 <= len) {
+        h = (long long)(((unsigned long long)h * OTX_POWER_4 + OTX_FOUR(b + i)) % (unsigned long long)OTX_MOD);
+        i += 4;
     }
     for (; i < len; i++) h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
     if (h == 0) h = 1;
