@@ -29,6 +29,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   holds only those it asks for.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
 - **A thousand sounds at once** - the 64 loudest where one stands are made, and the rest wait at next to no cost. Before, what was started after the 64th was never heard, however near it was.
+- **Sound is made on another core** - the game says what is to be heard, and a helper makes it (`speak`), sample for sample as before. In Bramblewick the game's own core has less to do than
+  before there was any music in it. `aside_in_order` in `aside` is the helper that remembers from one job to the next.
 - **How loud a game is** - `loudness_of` in `sound` says it in LUFS, as television and consoles reckon it.
 - **The 3D and 2D templates have music and sounds** - `sounds.or` and `sounds/course.tune` in each.
 - **Real instruments** - the orb `orchestra` has a violin, strings, a cello, a harp, a flute, a horn, a piano and timpani, recorded note by note (VSCO 2 Community Edition, CC0). `keys(violin, 0.35)` in

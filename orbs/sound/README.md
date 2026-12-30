@@ -22,6 +22,8 @@ speak(edit s)                       # once a turn of the game
   uneven. So a dial can be turned while the sound goes on.
 - **Where it is heard**: `sound_outputs()` are the names of what is plugged in, and `hear_through("Headphones")` takes one of them.
   "" is the system's own, which also takes over when the chosen one is pulled out.
+- **`speak` has it made on another core** where there is one, sample for sample the same. The game's `Speakers` say what is to be heard,
+  and a helper keeps what sounding takes. `heard` makes it here and now. What `how_loud`, `beat_now` and `level_of` answer is a turn old.
 - **`orbit` links in what it needs**, and a machine without speakers plays on in silence.
   A browser is silent until somebody has touched the page.
 
