@@ -693,11 +693,12 @@ i64 wnd_pump(void) {
     }
     pads_tell(in_front);
     look_with_mouse();
-    return still_open;
+    return goes_on();
 }
 
 i64 wnd_close(void) {
     still_open = 0;
+    one_more = 0;
     pads_end();
     if (!display) return 0;
     pXDestroyWindow(display, window);
