@@ -71,6 +71,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   lifted there. Jumps and landings go on from how the limbs went: the worst jerk was 37 cm in a step and is 22. Who falls
   puts out its hands, and gets up as recorded people do from the back and the face. The head turns before the feet, and
   `mime_looks` tells it where to look. `held_as` in `hero` is now `held_softly`.
+- **Weight when it sets off and brakes** (`mimic`): the body leans ahead as it gets up speed and back as it slows.
 - **Over an edge it bears on its hands** (`hero`): the hands press on the edge, one foot is put down on it and the body rises over that foot. It used to go half a metre above the edge with its hands in the air.
 - **Crouching and sliding under something low is calm** - where a slide ended, the figure was crouched twice and its head jumped 80 cm in one
   picture, and its head went into the front of a low roof. It now slides in, stays crouched while there is no room, ducks where the roof slopes
