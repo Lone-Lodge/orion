@@ -988,13 +988,16 @@ define hangs(edit w: Warden, edit held: Stance, world: Mat4, dt: f32):
     hips = mat_point(world, axis_at(grips[node_called(g, "hips")]))
     back = norm(mat_direction(up, vec3(0, 0, -1)))
     size = magnitude(mat_direction(world, vec3(1, 0, 0)))
-    step = clamp(dt, 0.004, 0.034)
     fresh = w.hangs.fresh or length(now) is not strand * 3 or (length(now) > 0 and distance(now[0], mat_point(world, axis_at(grips[w.told.cloak[0]]))) > 1.5)
+    # Hung up anew it falls into place before anybody sees it, and in the saddle from above, so that none of it begins inside the horse.
+    step: f32 = if fresh then 1 / 60 else clamp(dt, 0.004, 0.034)
+    drop: f32 = if w.rides then 0.06 else 0.235
+    behind: f32 = if w.rides then 0.225 else 0.03
     if fresh:
         now = []
         loop s in 0 until 3:
             top = mat_point(world, axis_at(grips[w.told.cloak[s * 6]]))
-            loop i in 0 until strand: now = append(now, add(top, add(vec3(0, -0.235 * size * i, 0), scale(back, 0.03 * i))))
+            loop i in 0 until strand: now = append(now, add(top, add(vec3(0, 0 - drop * size * i, 0), scale(back, behind * size * i))))
         was = now
     ground = wood_ground(hips)
     hilt_at = mat_point(world, axis_at(grips[w.told.sheath]))
@@ -1009,46 +1012,60 @@ define hangs(edit w: Warden, edit held: Stance, world: Mat4, dt: f32):
     steep: f32 = if w.rides then 0.18 else 0.45
     # A horse goes much faster than a man, and still the cloak is of heavy wool.
     airy: f32 = if w.rides then 1.7 else 3.4
-    loop s in 0 until 3:
-        now[s * strand] = mat_point(world, axis_at(grips[w.told.cloak[s * 6]]))
-        loop i in 1 until strand:
-            n = s * strand + i
-            p = now[n]
-            # It goes on as it went, a little less, and falls, and the wind takes it more the farther down.
-            gust = 0.6 + 0.4 * sin(w.clock * 1.7 + s * 0.6) + 0.3 * sin(w.clock * 4.3 + s + i * 0.7)
-            pull = vec3(1.6 * gust * i / 6, -9.81, 0.9 * gust * i / 6)
-            now[n] = add(add(p, scale(sub(p, was[n]), 1 - airy * step)), scale(pull, step * step))
-            was[n] = p
-        was[s * strand] = now[s * strand]
-    loop _round in 0 until 5:
+    aside = norm(cross(back, vec3(0, 1, 0)))
+    loop _fall in 0 until (if fresh then 60 else 1):
+        carried = sub(mat_point(world, axis_at(grips[w.told.cloak[0]])), now[0])
         loop s in 0 until 3:
+            now[s * strand] = mat_point(world, axis_at(grips[w.told.cloak[s * 6]]))
             loop i in 1 until strand:
                 n = s * strand + i
-                edit p = now[n]
-                over = now[n - 1]
-                off = sub(p, over)
-                p = add(over, scale(off, strand_long * size / max(magnitude(off), 0.001)))
-                # Heavy wool: however fast one turns it swings out, and never over the shoulders.
-                p.y = min(p.y, over.y - strand_long * size * steep)
-                # The strands stay as far apart as the cloth is wide.
-                loop o in [s - 1, s + 1]:
-                    if o >= 0 and o < 3:
-                        side = sub(p, now[o * strand + i])
-                        wide = (0.15 + 0.027 * i) * size
-                        far = max(magnitude(side), 0.001)
-                        if far > wide: p = sub(p, scale(side, (far - wide) / far * 0.4))
-                        else if far < wide * 0.8: p = add(p, scale(side, (wide * 0.8 - far) / far * 0.3))
-                # Behind the back, off the legs and over the ground.
-                body_back = dot(sub(p, hips), back)
-                least = 0.16 + 0.012 * i
-                # Round the sheath, and not through it.
-                if i > 1: p = clear_of(p, hilt_at, w.tip, 0.085 * size)
-                level = sub(p, hips)
-                near_body = level.x * level.x + level.z * level.z < 0.36
-                if near_body and body_back < least and (i < 4 or not w.rides): p = add(p, scale(back, (least - body_back) * 0.6))
-                if i > 1: loop c in firm: p = clear_of(p, c.from, c.to, c.thick)
-                p.y = max(p.y, ground + 0.05)
-                now[n] = p
+                p = now[n]
+                # It goes on as it went, a little less, and falls, and the wind takes it more the farther down.
+                # What lies on a horse's back is not blown off to one side of it, but falls back over what is behind the saddle.
+                gust = (if w.rides then 0.25 else 1.0) * (0.6 + 0.4 * sin(w.clock * 1.7 + s * 0.6) + 0.3 * sin(w.clock * 4.3 + s + i * 0.7))
+                pull = vec3(1.6 * gust * i / 6, -9.81, 0.9 * gust * i / 6)
+                # A wide cloth swings back and forth, and hardly to the sides.
+                edit went = scale(sub(p, was[n]), 1 - airy * step)
+                if w.rides: went = sub(went, scale(aside, dot(sub(went, carried), aside) * min(9 * step, 0.5)))
+                now[n] = add(add(p, went), scale(if w.rides then add(pull, scale(back, 5.0)) else pull, step * step))
+                was[n] = p
+            was[s * strand] = now[s * strand]
+        loop _round in 0 until 5:
+            loop s in 0 until 3:
+                loop i in 1 until strand:
+                    n = s * strand + i
+                    edit p = now[n]
+                    over = now[n - 1]
+                    off = sub(p, over)
+                    p = add(over, scale(off, strand_long * size / max(magnitude(off), 0.001)))
+                    # Heavy wool: however fast one turns it swings out, and never over the shoulders.
+                    p.y = min(p.y, over.y - strand_long * size * steep)
+                    # The strands stay as far apart as the cloth is wide.
+                    loop o in [s - 1, s + 1]:
+                        if o >= 0 and o < 3:
+                            side = sub(p, now[o * strand + i])
+                            wide = (0.15 + 0.027 * i) * size
+                            far = max(magnitude(side), 0.001)
+                            if far > wide: p = sub(p, scale(side, (far - wide) / far * 0.4))
+                            else if far < wide * 0.8: p = add(p, scale(side, (wide * 0.8 - far) / far * 0.3))
+                    # Behind the back, off the legs and over the ground.
+                    body_back = dot(sub(p, hips), back)
+                    least = 0.16 + 0.012 * i
+                    # Round the sheath, and not through it.
+                    if i > 1: p = clear_of(p, hilt_at, w.tip, 0.085 * size)
+                    level = sub(p, hips)
+                    near_body = level.x * level.x + level.z * level.z < 0.36
+                    if near_body and body_back < least and (i < 4 or not w.rides): p = add(p, scale(back, (least - body_back) * 0.6))
+                    free = p
+                    if i > 1: loop c in firm:
+                        p = clear_of(p, c.from, c.to, c.thick)
+                        # And half way up to the one above it, so that nothing narrow comes out between them.
+                        half = mix(over, p, 0.5)
+                        p = add(p, sub(clear_of(half, c.from, c.to, c.thick), half))
+                    # Wool does not slide on what it lies on, but goes along with it.
+                    if distance(free, p) > 0.0005: was[n] = mix(was[n], sub(p, carried), 0.4)
+                    p.y = max(p.y, ground + 0.05)
+                    now[n] = p
     w.hangs = Hangs{now: now, was: was, fresh: false}
     # Each bone is turned from how it was made to lie along its piece of the strand.
     unturn = quat_back(turned_way(w.facing))
@@ -1112,3 +1129,16 @@ public define warden_told(w: Warden, wood: Wildwood) -> WardenTold:
 
 # So that nothing is painted anew for what nobody can see.
 define rounded(x: f32) -> f32: floor(x * 200 + 0.5) / 200
+
+# --- What it has learnt ---
+
+# From now on it fights as `warden.style` says, changed by what is learnt and worn: see `style_with`. Life, breath and power keep the share they had.
+public define warden_learns(edit w: Warden, times: table of f32, adds: table of f32, shut: list of text):
+    choose read_style(embed "warden.style"):
+        error(_why) then _ = 0
+        ok(plain) then:
+            was = w.told.style
+            w.told.style = style_with(plain, times, adds, shut)
+            w.me.life = w.me.life / was.life * w.told.style.life
+            w.me.breath = w.me.breath / was.breath * w.told.style.breath
+            w.me.power = w.me.power / was.power * w.told.style.power
