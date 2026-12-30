@@ -357,18 +357,22 @@ define step_on(edit a: Adventure, st: Steer, ground: function(Vec3) -> f32):
     if has_part(a.crowd.figures, a.who, a.id):
         moves = hands_acting(edit a, magnitude(hands.way) > 0.5 or hands.jump, hands)
         hands_to(edit a.heroes, a.who, a.id, moves)
+    before = if here then some(a.heroes.items[a.id.slot]) else none
     move_heroes(edit a.heroes, edit a.crowd, edit a.bodies, edit a.space, edit a.who, tick)
     lead(edit a.crowd, edit a.bodies, a.who, ground, tick)
     simulate(edit a.bodies, edit a.space, a.who, tick)
     catch_up(edit a.crowd, edit a.bodies, edit a.space, edit a.who, tick)
-    if a.recorded: as_recorded(edit a)
+    choose before:
+        some(h) then:
+            if a.recorded: as_recorded(edit a, h)
+        none then _ = 0
     choose who_goes(a):
         some(f) then:
             if f.at.y < a.begins.y - a.deepest: begin_again(edit a, a.begins, a.looks)
         none then return
 
 # What `hero` does with its body itself it still does: a jump, a wall, something to carry.
-define as_recorded(edit a: Adventure):
+define as_recorded(edit a: Adventure, before: Hero):
     slot = a.id.slot
     f = a.crowd.figures.items[slot]
     walks = has_part(a.crowd.figures, a.who, a.id) and only_walks(a.heroes.items[slot], f)
@@ -378,14 +382,15 @@ define as_recorded(edit a: Adventure):
     # Who rises from a slide is crouched already, and the recordings begin from one who stands: `among_things` crouches it.
     begins = walks and f.low > 0.02 and (slot >= length(a.mimes.turns) or a.mimes.turns[slot] is not a.id.turn)
     if begins: put(edit a.crowd.held, a.who, a.id, pose_of(Figure{..f, low: 0}, a.crowd.feet.items[slot]))
+    mime_looks(edit a.mimes, a.id, if a.inside then vec3(0, 0, 0) else norm(add(norm(sub(a.eye.at, a.eye.from)), vec3(0, 0.24, 0))))
     mime(edit a.mimes, people_habits(), a.crowd, a.who, (p: Vec3) -> f32: ground_for(f, bodies, space, world, p), tick, some(if walks then a.id else no_one))
     if walks and f.build.legs is 2:
         h = a.heroes.items[slot]
         upright = among_things(h, f, a.mimes.poses[slot])
         # From how it was held to that, softly.
-        p = if f.low > 0.02 and h.blend > 0 then mix_pose(h.posed, upright, 1 - h.blend * h.blend * (3 - 2 * h.blend)) else upright
-        put(edit a.crowd.held, a.who, a.id, p)
-        a.heroes.items[slot] = held_as(h, p)
+        now = held_softly(h, before, f, upright, true, tick)
+        put(edit a.crowd.held, a.who, a.id, now.posed)
+        a.heroes.items[slot] = now
     # Done to its end, or thrown over in the middle of it.
     if a.does.name is not "" and not a.does.goes and (not walks or not mime_shows(a.mimes, people_habits(), a.id).bound): a.does = no_act()
 
@@ -760,6 +765,100 @@ define test_who_walks_leaves_tracks():
     # A foot for each step, and not one for each picture.
     require length(t.latest) > 3 and length(t.latest) < 20
     require sunk_at(t, t.latest[1].at) > 0.6
+
+# How far off an ankle or a knee is at most from where it would have been, had it gone on as it went: in one step.
+define worst_jerk(edit a: Adventure, down: list of text, steps: number) -> f32:
+    joints = (b: Adventure) -> Joints: joints_of(person(1.75), b.crowd.held.items[b.id.slot])
+    off = (x: Vec3, y: Vec3, z: Vec3) -> f32: magnitude(add(sub(z, scale(y, 2)), x))
+    edit first = joints(a)
+    held_for(edit a, down, 1)
+    edit then_at = joints(a)
+    edit worst: f32 = 0
+    loop _i in 0 until steps:
+        held_for(edit a, down, 1)
+        j = joints(a)
+        worst = max(worst, max(max(off(first.knee_left, then_at.knee_left, j.knee_left), off(first.knee_right, then_at.knee_right, j.knee_right)), max(off(first.ankle_left, then_at.ankle_left, j.ankle_left), off(first.ankle_right, then_at.ankle_right, j.ankle_right))))
+        first = then_at
+        then_at = j
+    worst
+
+# Round a bend it leans in as on a bicycle, and straight ahead it is upright.
+define test_who_runs_round_a_bend_leans_into_it():
+    edit a = on_floor([])
+    leans = (b: Adventure) -> f32: dot(turn(b.crowd.held.items[b.id.slot].chest, vec3(0, 1, 0)), cross(vec3(0, 1, 0), b.crowd.figures.items[b.id.slot].ahead))
+    edit straight: f32 = 0
+    edit round: f32 = 0
+    loop i in 0 until 260:
+        turns = if i < 120 then 0.0 else (i - 120) * 0.035
+        go_by(edit a, Steer{go: vec2(sin(turns), cos(turns)), look: vec2(0, 0), fast: true, down: []}, 1 / 60)
+        if i >= 60 and i < 120: straight += leans(a) / 60
+        if i >= 180: round += leans(a) / 80
+    require abs(straight) < 0.06 and abs(round) > 0.15
+
+# How far the chest leans ahead, on average over 20 steps with some keys held.
+define mean_lean(edit a: Adventure, down: list of text) -> f32:
+    edit all: f32 = 0
+    loop _i in 0 until 20:
+        held_for(edit a, down, 1)
+        all += dot(turn(a.crowd.held.items[a.id.slot].chest, vec3(0, 1, 0)), a.crowd.figures.items[a.id.slot].ahead) / 20
+    all
+
+# Who sets off at a run leans into it, and who brakes leans back from how it ran.
+define test_who_sets_off_leans_ahead_and_who_brakes_leans_back():
+    edit a = on_floor([])
+    held_for(edit a, ["w", "shift"], 8)
+    off = mean_lean(edit a, ["w", "shift"])
+    held_for(edit a, ["w", "shift"], 90)
+    runs = mean_lean(edit a, ["w", "shift"])
+    held_for(edit a, [], 6)
+    brakes = mean_lean(edit a, [])
+    require off > runs + 0.03 and brakes < runs - 0.03
+
+# A jump out of a run begins and ends in the middle of a stride, and the legs go on from there.
+define test_who_jumps_is_not_jerked():
+    edit a = on_floor([])
+    held_for(edit a, ["w", "shift"], 100)
+    require worst_jerk(edit a, ["w", "shift", "space"], 80) < 0.25
+
+# Over an edge the hands bear on it and a foot is put down on it, and the body does not float above.
+define test_who_comes_over_an_edge_bears_on_its_hands_and_steps_up():
+    edit a = on_floor([fixed(box(vec3(6, 1, 6)), vec3(0, 0.5, 6))])
+    held_for(edit a, ["w"], 60)
+    held_for(edit a, ["w", "space"], 15)
+    edit pressed = 0
+    edit stood = 0
+    edit highest: f32 = 0
+    loop _i in 0 until 90:
+        held_for(edit a, ["w"], 1)
+        if a.heroes.items[a.id.slot].doing is over_edge:
+            p = a.crowd.held.items[a.id.slot]
+            j = joints_of(person(1.75), p)
+            if abs(j.wrist_left.y - 1) < 0.08 and abs(j.wrist_left.z - 3) < 0.08 and abs(j.wrist_right.y - 1) < 0.08: pressed += 1
+            if abs(j.ankle_left.y - 1.07) < 0.03 and j.ankle_left.z > 3.2: stood += 1
+            highest = max(highest, p.at.y)
+    require pressed >= 5 and stood >= 5 and highest < 1.85
+
+# The feet know the stair before they are there: none goes through a step, and none is thrown up on it.
+define test_a_stair_is_walked_step_by_step():
+    stair = loop i in 0 until 10: collect fixed(box(vec3(3, 0.17 * (i + 1), 0.3)), vec3(0, 0.085 * (i + 1), 3 + 0.3 * i))
+    edit a = on_floor(stair + [fixed(box(vec3(3, 1.7, 6)), vec3(0, 0.85, 8.85))])
+    held_for(edit a, ["w"], 60)
+    edit deepest: f32 = 0
+    loop _i in 0 until 230:
+        held_for(edit a, ["w"], 1)
+        p = a.crowd.held.items[a.id.slot]
+        j = joints_of(person(1.75), p)
+        loop side in 0 until 2:
+            ankle = if side is 0 then j.ankle_left else j.ankle_right
+            tip = if side is 0 then p.leg_left.tip else p.leg_right.tip
+            ball = add(ankle, turn(tip, vec3(0, -0.07, 0.15)))
+            choose firm_there(a, add(ball, vec3(0, 0.3, 0)), vec3(0, -1, 0)):
+                some(hit) then:
+                    deepest = max(deepest, hit.at.y - ball.y)
+                none then _ = 0
+    require place_of(a).y > 1.6
+    require deepest < 0.06
+    require worst_jerk(edit a, [], 60) < 0.2
 
 # In `play` each call is one step, and what was pressed comes to the first only.
 define test_a_call_a_step_is_a_step():

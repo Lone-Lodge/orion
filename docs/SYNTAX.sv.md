@@ -218,7 +218,7 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   kärnor. En webbsida har en tråd och kör dem i tur och ordning, med samma svar.
   Vad varven skriver ut kommer i den ordning de hinner. Ett varv skriver bara sin egen plats, `out[i] = ...`,
   och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
-  värdena, skriv `before = out` före loopen. Allt annat som når utanför varvet vägras.
+  värdena, skriv `before = out` före loopen. Ett varv kan ha en egen sträcka: `loop i in varv * k until (varv + 1) * k:` skriver `out[i]`. Allt annat som når utanför varvet vägras.
   `continue` hoppar över ett varv, och `break` går inte.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
   `1 | 2 then` och `ball(r) | box(r) then` tar flera, `1 to 9 then` och `1 until 10 then` ett spann, och
@@ -452,7 +452,7 @@ Ett system körs för varje sak som har det som står inom parentesen, och ser b
 | `foes: all(at, life)` | alla som har dessa: `rows_in(foes)`, `near(foes, at, 12)` |
 | `edit world` | `send(edit world, Hurt{...})` `spawn(edit world, Entity{...})` `destroy(edit world, me)` `add_components(edit world, me, Entity{...})` |
 
-Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `after other`, `on server`, eller `-> list of Copies` och liknande för
+Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `when life is added`, `when life is removed`, `after other`, `on server`, eller `-> list of Copies` och liknande för
 det som bara visar något. Efter en komponents typ kan det stå `only owner` eller `only server`.
 
 Det som står på skärmen skrivs i egna filer, som `ui/score.ui` bredvid spelet. De är med för att de ligger där:

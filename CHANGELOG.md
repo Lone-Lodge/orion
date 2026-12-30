@@ -104,6 +104,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
 - **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
   head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
+- **Figures move as heavy bodies on real ground** - a foot knows the ground where it is to land and goes over the edge of a stair, where it slid
+  1.5 metres a second through it (now 0.2). Steps grow with the speed, the body leans into hills and bends, and a foot that is far off in a turn is
+  lifted there. Jumps and landings go on from how the limbs went: the worst jerk was 37 cm in a step and is 22. Who falls
+  puts out its hands, and gets up as recorded people do from the back and the face. The head turns before the feet, and
+  `mime_looks` tells it where to look. `held_as` in `hero` is now `held_softly`.
+- **Weight when it sets off and brakes** (`mimic`): the body leans ahead as it gets up speed and back as it slows.
+- **Over an edge it bears on its hands** (`hero`): the hands press on the edge, one foot is put down on it and the body rises over that foot. It used to go half a metre above the edge with its hands in the air.
 - **Crouching and sliding under something low is calm** - where a slide ended, the figure was crouched twice and its head jumped 80 cm in one
   picture, and its head went into the front of a low roof. It now slides in, stays crouched while there is no room, ducks where the roof slopes
   down, and is stopped where not even a crouched body fits. A way through a `terrace` is round for who walks as it is for the eye.
@@ -308,6 +315,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`fs[i](x)`, `adder(1)(x)`** - what an item, a table or a call answers is called where it stands.
 - **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
+- **Systems on all cores** - a `system` that changes only its own thing goes on every core by itself, with the same answer as on one. Events of a
+  kind are heard together, `all(..)` is gathered once for all that ask for it, new things come a component at a time, and what few things have
+  is passed by. With 100,000 things: a heavy system 46 to 12 ms, 100,000 events 24 to 4, a hundred events that each look round 407 to 5, and
+  100,000 born 126 to 44. `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
+  A turn of a `loop parallel` may walk a stretch of its own, `loop i in turn * k until (turn + 1) * k`.
+- **`when life is added`, `when life is removed`** - a system that runs once for each thing that gets a component, or that had one, with what it
+  had. Each system is measured under its own name in F12. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
 - **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
   time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
