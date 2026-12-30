@@ -1,0 +1,17 @@
+# horde
+
+A battle by the hundred. Knights hold a line, rotlings pour down on it, and in the middle comes their king.
+
+```orion
+use horde
+
+learn_battle(edit fx)                                                                       # once: `fx` is a `Vfx`
+edit fight = battle(vec3(0, 0, 0), vec3(0, 0, 1), ground, knights: 60, rotlings: 260)    # where, and which way the horde comes from
+fight_on(edit fight, ground, 1 / 60)                                                       # a step
+burns(edit fight, edit fx)                                                                 # once for each picture, before `stir`
+draw_scene(edit r, v, scene + fighters(fight, v.eye.from))
+```
+
+- The same steps give the same battle every time, so it can be measured.
+- Who falls comes back at the edge, so there are always as many.
+- The figures are Orion's own, made by [`tools/wilds`](../../tools/wilds/README.md). They move by Quaternius' animation libraries (CC0).
