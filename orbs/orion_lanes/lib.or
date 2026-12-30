@@ -36,6 +36,13 @@ define still_ops() -> table of truth:
 # A parallel loop whose turns only do such things may as well take them one by one when
 # there is little to do: the runtime sees how long they take. Turns that may wait for
 # each other must run at the same time however short they are.
+#
+# A loop that nobody wrote, in a function with this in its name, runs on all cores only when its turns are of that kind.
+# What a turn says to the rest of the program, in a slot or in the log, comes in the order of the turns otherwise.
+public by_itself = "_on_all_cores"
+# The one C function that such a turn may ask: it reads two lists and nothing else.
+only_looks = "stretch_held"
+
 public define short_loops(functions: list of IRFn) -> list of IRFn:
     if keeps_base(): slot_set("base:waits", {})
     if not some_run_parallel(functions): return functions
@@ -44,7 +51,7 @@ public define short_loops(functions: list of IRFn) -> list of IRFn:
     edit waits: list of truth = []
     loop i, f in functions:
         places[f.name] = i
-        waits = append(waits, length(f.instructions) is 0 or not only_does(f, ops))
+        waits = append(waits, f.name is not only_looks and (length(f.instructions) is 0 or not only_does(f, ops)))
     # Who calls somebody that may wait may wait.
     loop:
         edit again = false
@@ -57,7 +64,7 @@ public define short_loops(functions: list of IRFn) -> list of IRFn:
         edit noted: table of truth = {}
         loop i, f in functions: noted[f.name] = waits[i]
         slot_set("base:waits", noted)
-    loop f in functions: collect IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: with_short(f.instructions, waits, places)}
+    loop f in functions: collect IRFn{name: f.name, return_type: f.return_type, params: f.params, instructions: with_short(f.instructions, waits, places, contains(f.name, by_itself))}
 
 # Has one that was known never to wait got something to wait for? Those of a loop that run one by one count on it.
 public define waits_now(functions: list of IRFn):
@@ -81,7 +88,7 @@ public define waits_now(functions: list of IRFn):
 
 define may_wait(f: IRFn, waits: table of truth, ops: table of truth) -> truth:
     loop inst in f.instructions:
-        if inst.op is "call" and (not has(waits, inst.name) or waits[inst.name]): return true
+        if inst.op is "call" and inst.name is not only_looks and (not has(waits, inst.name) or waits[inst.name]): return true
     not only_does(f, ops)
 
 define some_run_parallel(functions: list of IRFn) -> truth:
@@ -97,15 +104,16 @@ define only_does(f: IRFn, ops: table of truth) -> truth:
 
 define calls_one(f: IRFn, waits: list of truth, places: table of number) -> truth:
     loop inst in f.instructions:
-        if inst.op is "call" and (not has(places, inst.name) or waits[places[inst.name]]): return true
+        if inst.op is "call" and inst.name is not only_looks and (not has(places, inst.name) or waits[places[inst.name]]): return true
     false
 
-define with_short(insts: list of Inst, waits: list of truth, places: table of number) -> list of Inst:
+define with_short(insts: list of Inst, waits: list of truth, places: table of number, is_by_itself: truth) -> list of Inst:
     edit out = insts
     loop i, inst in insts:
         if inst.op is "call" and inst.name is "orion_par_range":
             turn = insts[inst.args[0]]
             if turn.op is "make_closure" and has(places, turn.name) and not waits[places[turn.name]]: out[i] = Inst{..inst, name: "orion_par_short"}
+            else if is_by_itself: out[i] = Inst{..inst, name: "orion_par_in_place"}
     out
 
 # --- Finding them ---
