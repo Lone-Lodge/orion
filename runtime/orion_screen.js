@@ -1032,6 +1032,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       copy.destroy();
       return out;
     },
+    isPicture: (id) => thing(id).kind === 2,
     // `how` is LOOK_DEEP and the others of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
@@ -2403,6 +2404,12 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_read: canWait ? new WebAssembly.Suspending(read) : (id, at, n) => {
       const items = card.readNow(id, n);
       if (items) return bytes(at, items.length).set(items);
+      // A photo that comes out empty is no reason to end a game. Numbers that are wrong are.
+      if (card.isPicture(id)) {
+        if (!card.saidEmpty) write('orion: this browser hides what is painted, so a picture read back here is empty\n', false);
+        card.saidEmpty = true;
+        return bytes(at, n).fill(0);
+      }
       write('orion: this browser cannot wait for the graphics card, so what is on it cannot be read back here\n', true);
       throw new OrionExit(1);
     },
