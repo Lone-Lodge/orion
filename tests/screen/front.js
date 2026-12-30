@@ -39,11 +39,17 @@ inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
     const meanwhile = () => new Set(seen.filter((it) => isMenu(it) && !it.isMade).map((it) => it.shown)).size;
     says('it moves while the world is made', await comes((it) => it.isMade || meanwhile() > 3) && meanwhile() > 3, `${meanwhile()} pictures`);
   }
-  await page.mouse.move(480 * 0.27, 300 * 0.57);
-  await page.waitForTimeout(200);
-  await page.mouse.down();
-  await page.waitForTimeout(120);
-  await page.mouse.up();
+  // By hand in one browser, and in the other with the one key that is enough, for Play is chosen from the start.
+  if (cannotWait) {
+    await page.mouse.move(480 * 0.27, 300 * 0.57);
+    await page.waitForTimeout(200);
+    await page.mouse.down();
+    await page.waitForTimeout(120);
+    await page.mouse.up();
+  } else {
+    await page.focus('canvas');
+    await page.keyboard.press('Enter', { delay: 120 });
+  }
   says('one can choose to play', await comes((it) => it.words < 100), `${seen.at(-1).words} words`);
   if (!cannotWait) says('and waits under the loading screen', seen.at(-1).light < 60 && !seen.at(-1).isMade);
   says('nothing has happened in the game by then', seen.every((it) => it.steps < 12), `${seen.at(-1).steps} steps`);
