@@ -37,6 +37,7 @@ scenery 200 scenery: shown
 heaven 100 heaven: shown
 marks 100 marks: drawn
 settings 100 settings: asked for
+edges 160 edges: taken off
 sea 100 sea: rolled
 flat 100 flat: drawn
 material 100 material: worn

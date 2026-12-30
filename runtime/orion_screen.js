@@ -419,7 +419,9 @@ function screenCard(device, adapter, canvas, canWait, write) {
   // How much of the four around a place is no nearer than what is asked about.
   const past = device.createSampler({ magFilter: 'linear', minFilter: 'linear', compare: 'less-equal' });
   // For `layers`: it goes on for ever, between the smaller versions, and sees well at a slant.
-  const round = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: 8 });
+  const goesRound = (most) => device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', maxAnisotropy: most });
+  const rounds = { 8: goesRound(8) };
+  let round = rounds[8];
   const gifts = [];
   let context = null, encoder = null, pass = null, counting = null, passTarget = 0, target = 0, clear = null, fresh = false, once = false, passFlat = false, screen = null, part = null;
   // `shadow` is what the card is to have in `ring`, and all before `sent` is there already.
@@ -685,7 +687,7 @@ struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apar
         const binding = Number(slot), sampler = text.match(new RegExp(`@binding\\(${slot}\\) var (smooth_|round_|past_)`))?.[1];
         entries[binding] = { binding, visibility: visibility | (entries[binding]?.visibility || 0) };
         if (what) entries[binding].buffer = { type: what === '<uniform>' ? 'uniform' : what.includes('write') ? 'storage' : 'read-only-storage' };
-        else if (sampler) Object.assign(entries[binding], { sampler: sampler === 'past_' ? { type: 'comparison' } : {}, which: { round_: round, past_: past }[sampler] || smooth });
+        else if (sampler) Object.assign(entries[binding], { sampler: sampler === 'past_' ? { type: 'comparison' } : {}, which: { past_: past }[sampler] || smooth, round: sampler === 'round_' });
         else if (text.includes(`@binding(${slot}) var b${slot}: texture_depth_2d`)) entries[binding].texture = { sampleType: 'depth' };
         // One that is only read pixel by pixel may be a picture of how deep something is.
         else if (stages.every(([it]) => !it.includes(`textureSampleLevel(b${slot},`)) && !text.includes(`@binding(${slot}) var b${slot}: texture_2d_array`)) entries[binding].texture = { sampleType: 'unfilterable-float' };
@@ -703,12 +705,19 @@ struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apar
     for (const e of it.entries) if (!e.sampler) name += gifts[e.binding].name;
     let group = groups.get(name);
     if (!group) {
-      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? e.which : e.buffer?.type === 'uniform' ? oneOf(gifts[e.binding].resource) : gifts[e.binding].resource }));
+      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.round ? round : e.sampler ? e.which : e.buffer?.type === 'uniform' ? oneOf(gifts[e.binding].resource) : gifts[e.binding].resource }));
       group = { made: device.createBindGroup({ layout: it.group, entries }), shown };
       groups.set(name, group);
     }
     group.shown = shown;
     return group.made;
+  };
+
+  // The groups that are kept hold the one that was chosen before.
+  const filtering = (most) => {
+    const at = [16, 8, 4, 2].find((n) => most >= n) || 1, before = round;
+    round = rounds[at] ||= goesRound(at);
+    if (round !== before) groups.clear();
   };
 
   // One after the other, each sees what those before it wrote, so they can share a pass.
@@ -1009,6 +1018,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       const made = texture({ size: [width, height, layers], mipLevelCount: levels, format: name, usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING });
       return keep({ kind: 2, number: ++numbers, format: name, side: format < 2 ? 1 : 4, width, height, texture: made, view: made.createView({ dimension: '2d-array' }) });
     },
+    filtering,
     layersFill(id, layer, mipLevel, from, offset, bytesPerRow, top, high) {
       const it = things[id], whole = (side) => Math.ceil(side / it.side) * it.side;
       passEnd();
@@ -2479,6 +2489,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_run: (work, turns) => card.run(work, turns, canWait && !hasPicture),
     card_run_counted: (work, counted) => card.runCounted(work, counted),
     card_forget: (id, again) => card.forget(id, again),
+    card_filtering: (most) => card.filtering(most),
     card_there: (id) => card.there(id),
   };
 
