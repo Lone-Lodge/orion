@@ -57,7 +57,7 @@ draw_scene(edit r, v, append(scene + drawn_face(form, f, head, v, look), drawn_h
   calmly, glad, sad, angry, amazed and doubting. `act_out(edit f, true)` moves the whole face as it was recorded, the mouth too,
   for what is felt: for somebody who talks without being heard. The recordings are by Daniël (MIT), and `LICENSE-acted` must follow
   a game that uses `face`. `make/acted.py` makes `acted.face` of them: only how muscles moved, no picture and no likeness.
-- **`pull(edit f, "smile_left", 0.6)`** pulls one of the 49 muscles in `pull_names` on top of all that. `blink_now` blinks.
+- **`pull_face(edit f, "smile_left", 0.6)`** pulls one of the 49 muscles in `pull_names` on top of all that. `blink_now` blinks.
 
 `live` is only + - * / and sqrt, so faces are the same on every machine and go back with a [`players`](../players) game.
 A `LivingFace` is a value without the form: save it, send it, or keep a column of them.
