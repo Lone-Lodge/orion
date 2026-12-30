@@ -3,6 +3,7 @@
 #
 #   bash tools/orb_test.sh
 #   ONLY="flat ui" bash tools/orb_test.sh    # these orbs
+#   SLICE=2/3 bash tools/orb_test.sh         # the second third of them
 #
 # `example_check.sh` already runs every `example` line, and that covers the
 # one-line claims. It does NOT cover the test functions, and nobody noticed:
@@ -81,6 +82,7 @@ if [ -n "${ONLY:-}" ]; then
     libs=$(for lib in $libs; do case " $ONLY " in (*" $(basename "$(dirname "$lib")") "*) echo "$lib" ;; esac; done)
     [ -n "$libs" ] || { echo "orb tests: none in $ONLY"; exit 0; }
 fi
+[ -z "${SLICE:-}" ] || libs=$(printf '%s\n' $libs | awk -v at="${SLICE%/*}" -v of="${SLICE#*/}" 'NR % of == at % of')
 JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
 fail=0
 printf '%s\n' $libs | xargs -P "$JOBS" -I{} bash -c 'one {}' || fail=1
