@@ -24,6 +24,9 @@ goes round trees by itself. It is evening when one comes down to the town.
 | Tab | R3 | keep an eye on one |
 | 1 | up | ride |
 
+The warden's face is made up, by [`face`](../../orbs/face), and his hair and fur are strands of [`hair`](../../orbs/hair). The licences beside
+`face` (ICT-FaceKit, the skin and the recorded moves) must follow the game.
+
 **F shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
 The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.

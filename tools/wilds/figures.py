@@ -226,8 +226,9 @@ def height(f, P, N, near):
     k = f.kind[part]
     h = np.where(k == "bark", bark_height(P, part, along, turn), 0.)
     m = k == "bone"; h[m] = .002 * rough(P[m], 40, 3)
-    m = k == "fur"; h[m] = .009 * noise(P[m] * [150, 34, 150]) + .004 * noise(P[m] * [320, 80, 320])
-    m = (k == "steel") | (k == "gilt") | (k == "dusk"); h[m] = .0011 * rough(P[m], 30, 2) - .0016 * step(.72, .8, noise(P[m] * 90))
+    m = k == "fur"; h[m] = .004 * noise(P[m] * [150, 34, 150])
+    m = (k == "steel") | (k == "gilt"); h[m] = .0011 * rough(P[m], 30, 2) - .0016 * step(.72, .8, noise(P[m] * 90))
+    m = k == "dusk"; h[m] = .0005 * rough(P[m], 26, 2)
     m = k == "mail"; h[m] = .0022 * np.abs(np.sin(P[m, 1] * 420) * np.sin((P[m, 0] + P[m, 2]) * 420))
     m = (k == "cloth") | (k == "hide"); h[m] = .003 * rough(P[m], 22, 3) + .0008 * noise(P[m] * 260)
     if f.moss > -1:
@@ -267,8 +268,8 @@ def looks(f, P, N, near, open_):
     m = k == "dusk"
     if m.any():
         # Steel that was blued in the fire, worn bright where it is touched.
-        worn = step(.62, .85, big[m] * .5 + small[m] * .55)
-        c[m] = mix(np.array([.105, .12, .15]), np.array([.36, .37, .39]), worn) * (.8 + .4 * small[m, None]); shine[m] = .95 - .15 * worn
+        worn = step(.60, .95, big[m] * .5 + small[m] * .55) * .6
+        c[m] = mix(np.array([.150, .152, .160]), np.array([.34, .34, .35]), worn) * (.88 + .24 * small[m, None]); shine[m] = .86 - .12 * worn
     m = k == "fur"; c[m] = mix(np.array([.035, .028, .024]), np.array([.20, .165, .13]), np.clip(noise(P[m] * [150, 34, 150]) * .9 + .25 * big[m] - .15, 0, 1))
     m = k == "rune"; c[m] = np.array([.30, .72, 1.]); glow[m] = .85
     m = k == "gilt"; c[m] = np.array([.72, .50, .20]) * (.7 + .5 * small[m, None]); shine[m] = .95
@@ -480,7 +481,7 @@ def warden(library):
     h, w, b, c, n, e = (f.at(k) for k in ("hips", "waist", "belly", "chest", "neck", "head"))
     ahead = (0, 0, 1)
     ring = lambda p, x, z, bone, thick, kind, tilt=0, many=13: f.add(kind, .004, [(bone, p + [x * np.sin(a), tilt * np.cos(a), z * np.cos(a)], thick, thick) for a in np.linspace(0, 6.283, many)])
-    f.add("mail", .02, [("hips", h + [0, -.05, 0], .148, .110), ("waist", w, .138, .102), ("belly", b, .150, .112), ("chest", c, .168, .120), ("chest", c + [0, .12, 0], .145, .096), ("neck", n, .066, .066), ("head", e, .062, .066)], ahead)
+    f.add("mail", .02, [("hips", h + [0, -.05, 0], .148, .110), ("waist", w, .138, .102), ("belly", b, .150, .112), ("chest", c, .168, .120), ("chest", c + [0, .12, 0], .145, .096), ("neck", n + [0, -.02, 0], .066, .066)], ahead)
     # A coat with long tails, one before and one behind each leg, so that the legs go free.
     f.add("cloth", .012, [("waist", w + [0, .02, 0], .147, .110), ("hips", h + [0, .02, 0], .160, .120), ("hips", h + [0, -.08, .004], .178, .138)], ahead)
     for side in (1, -1):
@@ -506,24 +507,15 @@ def warden(library):
     f.add("hide", .004, [("hips", h + [-.155, .03, .07], .015, .015), ("hips", h + [-.165, -.09, .085], .014, .014)]); f.add("gilt", .003, [("hips", h + [-.150, .085, .064], .010, .010), ("hips", h + [-.154, .045, .069], .014, .014)])
     # A strap over the breast that holds the sheath on the back.
     f.add("hide", .003, [("chest", c + [.135, .125, .06], .017, .008), ("chest", c + [.06, .06, .160], .018, .008), ("belly", c + [-.06, -.05, .152], .018, .008), ("waist", w + [-.14, .03, .06], .017, .008)], (.2, .3, 1))
-    # A mantle of fur over the shoulders, higher on the left.
+    # What a mantle of fur grows on, higher on the left. The hairs themselves grow in the game (`visage.or`).
     for i, a in enumerate(np.linspace(-2.75, 2.75, 21)):
         top = n + [.085 * np.sin(a), .035, -.012 - .078 * np.cos(a)]
-        low = n + [(.205 + .015 * f.r.uniform(-1, 1)) * np.sin(a), -.085 + .035 * np.sin(a) + .02 * f.r.uniform(-1, 1), -.015 - .165 * np.cos(a)]
+        low = n + [.200 * np.sin(a), -.070 + .035 * np.sin(a), -.015 - .160 * np.cos(a)]
         mid = (top + low) / 2 + [.02 * np.sin(a), .040, -.02 * np.cos(a)]
-        f.add("fur", .012, [("neck", top, .022, .022), ("chest", mid, .036, .032), ("chest", low, .018, .016)])
+        f.add("fur", .012, [("neck", top, .020, .020), ("chest", mid, .032, .028), ("chest", low, .020, .016)])
     # A hood that lies on the back of the neck, and a scarf.
     f.add("cloth", .015, [("neck", n + [-.09, .045, .03], .026, .026), ("neck", n + [-.075, .05, -.06], .034, .034), ("neck", n + [0, .045, -.105], .046, .042), ("neck", n + [.075, .05, -.06], .034, .034), ("neck", n + [.09, .045, .03], .026, .026)])
     ring(n + [0, .055, .010], .078, .084, "neck", .020, "cloth", .012)
-    # The helmet: a round skull that is drawn out over the neck, and a visor like the bow of a ship.
-    f.add("dusk", .012, [("head", e + [0, .02, .0], .086, .100), ("head", e + [0, .09, .004], .100, .118), ("head", e + [0, .15, .0], .098, .116), ("head", e + [0, .20, -.012], .080, .092), ("head", e + [0, .235, -.022], .038, .044)], ahead)
-    f.add("dusk", .010, [("head", e + [0, .05, -.10], .070, .030), ("head", e + [0, .02, -.145], .058, .020), ("head", e + [0, .0, -.185], .030, .010)], (0, 1, .5))
-    f.add("dusk", .006, [("head", e + [0, .150, .108], .007, .016), ("head", e + [0, .215, .060], .008, .016), ("head", e + [0, .250, -.02], .008, .016), ("head", e + [0, .215, -.095], .007, .016), ("head", e + [0, .12, -.13], .006, .012)], (0, .7, .7))
-    f.both("dusk", .006, [("head", e + [.0, .035, .165], .030, .012), ("head", e + [.045, .035, .138], .040, .012), ("head", e + [.088, .04, .075], .040, .012), ("head", e + [.100, .05, .01], .028, .012)], (.55, 0, .8))
-    f.add("dusk", .010, [("head", e + [0, .070, .160], .008, .010), ("head", e + [0, .02, .176], .009, .012), ("head", e + [0, -.035, .150], .008, .012)], ahead)
-    f.both("dark", .001, [("head", e + [.010, .097, .142], .0065, .010), ("head", e + [.048, .100, .124], .0075, .010), ("head", e + [.082, .104, .084], .0055, .010)])
-    f.both("gilt", .002, [("head", e + [.006, .117, .140], .004, .004), ("head", e + [.045, .121, .124], .0045, .0045), ("head", e + [.086, .124, .078], .0045, .0045), ("head", e + [.104, .125, .0], .004, .004)])
-    for x in (.026, .042, .058): f.both("dark", .0005, [("head", e + [x, .052, .165 - x * .62], .0028, .006), ("head", e + [x, .016, .163 - x * .62], .0028, .006)])
     a, fo, hn, g, k = (f.at(x) for x in ("arm_l", "fore_l", "hand_l", "grip_l", "curl_l"))
     f.both("mail", .02, [("chest", c + [.10, .13, -.01], .066, .066), ("shoulder_l", a + [-.02, 0, 0], .070, .066), ("arm_l", f.between("arm_l", "fore_l", .5), .054, .054), ("fore_l", fo, .046, .046), ("fore_l", f.between("fore_l", "hand_l", .5), .042, .042), ("hand_l", hn, .032, .032)])
     # Four broad plates on the left shoulder and three small ones on the right.
@@ -592,7 +584,7 @@ MADE = {
     "king": (king, 30000, 2048, .0105, {"stand": "Idle_Loop", "walk": "Zombie_Walk_Fwd_Loop", "slam": "Sword_Attack", "sweep": "Zombie_Scratch", "throw": "OverhandThrow", "call": "Spell_Simple_Shoot", "hit": "Hit_Chest", "die": "Death01"},
              {"waist": .04, "belly": .06, "chest": .08, "neck": -.08, "head": -.14}),
     "knight": (knight, 15000, 2048, .0058, {"stand": "Sword_Idle", "guard": "Idle_Shield_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "charge": "Sprint_Loop", "cut": "Sword_Attack", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "combo": "Sword_Regular_Combo", "heavy": "Sword_Heavy_Combo", "bash": "Shield_OneShot", "block": "Sword_Block", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01", "cast": "Spell_Simple_Shoot", "aim": "Spell_Simple_Idle_Loop"}, {}),
-    "warden": (warden, 26000, 2048, .0052, {"stand": "Sword_Idle", "rests": "Idle_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "sprint": "Sprint_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack",
+    "warden": (warden, 34000, 4096, .0046, {"stand": "Sword_Idle", "rests": "Idle_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "sprint": "Sprint_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack",
         "sweeps": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "guard": "Sword_Block", "roll": "Roll", "aim": "Spell_Simple_Enter", "cast": "Spell_Simple_Shoot", "throw": "OverhandThrow", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "rise": "LayToIdle", "die": "Death01"}, {}),
 }
 

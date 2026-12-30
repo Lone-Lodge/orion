@@ -27,6 +27,9 @@ the button in the header folds it away. What is in the hand stays there.
 - **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
 - **Timeline**, from the orb [`travel`](../travel/README.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
 - **Ask AI**, from the orb [`helper`](../helper/README.md): write what you wish for, and an AI changes the scene while you watch.
+- **Views**: `From above`, `From the front`, `From the side` and `Free view` are pictures of the scene beside the game's. Press and pull things in any of them;
+  the right button and the wheel turn and move that view. They cost nothing while they are away, and rest while nothing moves.
+- **Layouts**, the grid at the top, or Space: `Four views`, `Animate`, and how you set the desk yourself, kept under a name for every game.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.

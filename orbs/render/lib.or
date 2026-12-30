@@ -1,7 +1,7 @@
 # render - 3D on the graphics card: models by the thousand, sun, sky, lamps, shadows
 # and materials.
 #
-#   new_render  draw_scene  view  move_picture  use_upscaler  upscaler_asked  show_between
+#   new_render  draw_scene  view  move_picture  SideView  show_beside  picture_beside  times_beside  use_upscaler  upscaler_asked  show_between
 #   Model  model  fine_model  Copy  copy  Copies  copies  ball_round  named  with_numbers  coarser  near_and_far  in_steps  leafy  steadied  Material  matte  grass
 #   Mixed  mixed  mixed_over  as_kind  first_face  own_paint
 #   Eye  eye_at  eye_round  look_through  eye_in_use  sharpen_at  tone_with  picture_drawn  at_hour  hour_in_use  hour_of  hour_seen  way_to  Daylight  day  Lamp  stands_still
@@ -228,7 +228,8 @@ public define named(name: text, lists: list of Copies) -> list of Copies:
 
 # The same lists with a number for each item, in the order of the items, that it keeps as long as it is there. Then items may
 # come and go and change places in a list, and how each of them moves is still known. Without numbers the first is the
-# first, and when there is one more or one less nobody knows how any of them moved.
+# first, and when there is one more or one less nobody knows how any of them moved. What an item has in a list of `more`
+# it has to find by what it says itself, and not by its place among the items.
 public define with_numbers(numbers: list of number, lists: list of Copies) -> list of Copies:
     example length(with_numbers([], [])) is 0
     require all(lists, (c: Copies) -> truth: length(numbers) is c.items.count)
@@ -2330,7 +2331,7 @@ define off_line(on: Vec2, aside: Vec2, here: Vec3, air: Air, depths: Picture) ->
     one = vec2(on.x + aside.x, on.y + aside.y)
     two = vec2(one.x + aside.x, one.y + aside.y)
     long = abs(max(away_at(depths, one, air), 0.001) - here.z)
-    # Beside the edge of the picture there is no second one, and the length of the step has to do.
+    # SideView the edge of the picture there is no second one, and the length of the step has to do.
     if is_outside(two): return long
     missed_by(one, two, here, air, depths) + long * 0.25
 
@@ -4421,11 +4422,13 @@ type Edges: on: truth, were: truth, tried: truth, wait: number, waits: number
 # they are of pictures from before. `wide` and `high` is the window. `tried` says that more light has just come back.
 # Fewer pixels that did not help are given back, and no more are taken the next `holds` times, `held` of them at first.
 # `fell` is the level it had when a picture took all of `fell_took`, or -1.
-type Pace: wide: number, high: number, sum: f32, told: number, gains: list of f32, from: number, was: f32, fresh: number, late: number, good: number, tried: truth, waits: number, holds: number, held: number, fell: number, fell_took: f32
+# `climbs` is the level where it began to try whether finer pixels cost anything at all, or -1, and `foot_took` what a picture took
+# there. It is not tried again before `rest` choices, `rests` of them the next time.
+type Pace: wide: number, high: number, sum: f32, told: number, gains: list of f32, from: number, was: f32, fresh: number, late: number, good: number, tried: truth, waits: number, holds: number, held: number, fell: number, fell_took: f32, climbs: number, foot_took: f32, rest: number, rests: number
 
 define new_pace() -> Pace:
     gains = loop i in 1 until length(levels): collect 0.5 + 0.5 * pow(levels[i] / levels[i - 1], 2)
-    Pace{wide: 0, high: 0, sum: 0, told: 0, gains: gains, from: -1, was: 0, fresh: 0, late: 0, good: 0, tried: false, waits: 8, holds: 0, held: 8, fell: -1, fell_took: 0}
+    Pace{wide: 0, high: 0, sum: 0, told: 0, gains: gains, from: -1, was: 0, fresh: 0, late: 0, good: 0, tried: false, waits: 8, holds: 0, held: 8, fell: -1, fell_took: 0, climbs: -1, foot_took: 0, rest: 0, rests: 16}
 
 new_edges = Edges{on: true, were: true, tried: false, wait: 0, waits: 100}
 
@@ -4611,7 +4614,7 @@ define fit_window(edit r: Render, v: View):
         top = first_level(r, v, 4200000)
         r.level = min(first_level(r, v, to_whole(before)), top)
         r.highest = max(top, whole_level)
-    r.pace = Pace{..p, wide: v.width, high: v.height, sum: 0, told: 0, from: -1, fresh: 1, late: 0, good: 0, holds: 0, fell: -1}
+    r.pace = Pace{..p, wide: v.width, high: v.height, sum: 0, told: 0, from: -1, fresh: 1, late: 0, good: 0, holds: 0, fell: -1, climbs: -1, rest: 0}
 
 # As many pixels as the card has time for. It knows before it gets finer what that would take, from the last time it was
 # there, so it does not go up and down between two of them. What the program takes, a land being laid out or a page that was
@@ -4639,9 +4642,12 @@ define choose_by_card(edit r: Render, card: f32, wish: number):
         p.fresh -= 1
         r.pace = p
         return
+    p.rest = max(p.rest - 1, 0)
+    if p.climbs >= 0:
+        climbed(edit r, p, took)
+        return
     if p.from > r.level:
-        fewer = pow(levels[p.from] / levels[r.level], 2)
-        if p.was / took < 1 + (fewer - 1) * 0.12:
+        if not pixels_cost(p.from, p.was, r.level, took):
             # Another program has the card, or corners take the time. A coarse picture that is as late is only worse.
             r.level = p.from
             p.from = -1
@@ -4681,6 +4687,11 @@ define choose_by_card(edit r: Render, card: f32, wish: number):
         if p.tried:
             take_effort(edit r, less_than(r.effort))
             p.waits = min(p.waits * 2, 1000)
+        else if r.level is 0 and p.rest is 0 and r.highest > 0:
+            # As late as this with the fewest pixels: they may have been given up for something that is over, or for nothing.
+            p.climbs = 0
+            p.foot_took = took
+            r.level = 1
         else if r.level > 0:
             p.from = r.level
             p.was = took
@@ -4705,6 +4716,26 @@ define choose_by_card(edit r: Render, card: f32, wish: number):
         p.fresh = 1
         p.good = 0
     else if p.tried and p.late is 0: p.tried = false
+    r.pace = p
+
+# Whether a picture that took `finer` ms at level `a` and `coarser` at `b` was later for its pixels, and not for something else.
+define pixels_cost(a: number, finer: f32, b: number, coarser: f32) -> truth: finer / coarser >= 1 + (pow(levels[a] / levels[b], 2) - 1) * 0.12
+
+# A step up from the coarsest level is taken for as long as it costs nothing, and the last is taken back where it does.
+define climbed(edit r: Render, was: Pace, took: f32):
+    edit p = was
+    p.fresh = 1
+    p.late = 0
+    p.good = 0
+    if not pixels_cost(r.level, took, p.climbs, p.foot_took) and r.level < min(r.highest, whole_level): r.level += 1
+    else:
+        if pixels_cost(r.level, took, p.climbs, p.foot_took): r.level -= 1
+        else: p.was = took
+        p.holds = p.held
+        p.rest = p.rests
+        p.rests = min(p.rests * 2, 1000)
+        p.climbs = -1
+        p.fell = -1
     r.pace = p
 
 # On a telephone less than this is seen as squares.
@@ -5506,11 +5537,12 @@ define test_an_item_is_found_again_by_its_number():
 define order_anew(edit r: Render, m: Mover, c: Copies, places: list of i32):
     loop what in m.asks:
         key = m.name + what
-        if what is "corners" or not has(r.trail, key): continue
+        # An item says itself where its own is in the other lists, and it did so before too.
+        if what is not "items" or not has(r.trail, key): continue
         old: Given = r.trail[key]
         # Others may read the same copy. `remember` gives it back.
         r.trail["{key} {old.id}"] = old
-        if what is "items" and length(places) > 0 and old.bytes is c.items.bytes and c.items.bytes % 4 is 0:
+        if length(places) > 0 and old.bytes is c.items.bytes and c.items.bytes % 4 is 0:
             to = room_like(c.items)
             words = c.items.bytes // 4
             compute(r.ordering, [Given{..to, bytes: 4, count: to.count * words}, Given{..old, bytes: 4, count: old.count * words}, Given{..c.items, bytes: 4, count: c.items.count * words}, data(places)])
@@ -5822,6 +5854,93 @@ public define picture_of(edit r: Render, v: View, lists: list of Copies) -> mayb
     tone_with(mood)
     made
 
+# --- The same things seen from elsewhere at the same time ---
+
+# A view beside the game's own, by a `name` of its own: so many pixels, and the eye. One that is `busy` follows at once, as while a hand pulls in it.
+public type SideView: name: text, width: number, height: number, eye: Eye, busy: truth
+
+# What is kept of one. `owed` is that something has moved since it was drawn, `age` how many seconds ago that was, and `again` how many times it is
+# still drawn though nothing moves: what is made while the game goes on, as a look, may come a bit after.
+type BesideKept: made: list of Pictures, width: number, height: number, before: list of Air, seen: maybe Given, asked: SideView, light: Daylight, age: f32, owed: truth, again: number, drawn: number
+
+type BesideAll: render: Render, rooms: table of BesideKept
+
+# So many seconds pass at the least between two pictures of a view where things move by themselves.
+beside_rests = 0.1
+beside_again = [2, 0.7, 0.25]
+
+# For a tool: from here on these are drawn too, of what `draw_scene` was given last, each on a picture of its own. A view is drawn anew only when its eye or something in it
+# has moved, never more than one in the same picture of the game, and with simpler light. `[]` gives back what they took.
+public define show_beside(asks: list of SideView):
+    # no example: changes what is drawn next - proven by tests/screen/side_view.or
+    if length(asks) is 0 and not slot_has("render:beside"): return
+    slot_set("render:beside", asks)
+    if length(asks) is 0: slot_set("render:beside kept", beside_none())
+
+# The view by its name, or none as long as it has not been drawn.
+public define picture_beside(name: text) -> maybe Given:
+    example picture_beside("above") is none
+    all = beside_all()
+    if length(all) is 0 or not has(all[0].rooms, name): return none
+    all[0].rooms[name].seen
+
+# How many times it has been drawn: another number is another picture.
+public define times_beside(name: text) -> number:
+    example times_beside("above") is 0
+    all = beside_all()
+    if length(all) is 0 or not has(all[0].rooms, name) then 0 else all[0].rooms[name].drawn
+
+define beside_none() -> list of BesideAll: []
+define beside_all() -> list of BesideAll: slot_get("render:beside kept", beside_none())
+
+# How long one of them can wait, below 0 when there is nothing new to see in it. The one that has waited longest beyond that is next.
+define beside_waits(k: BesideKept, ask: SideView) -> f32:
+    if k.seen is none or k.asked.eye is not ask.eye or k.asked.width is not ask.width or k.asked.height is not ask.height: return 1000 + k.age
+    if k.owed: return if ask.busy then 1 + k.age else k.age - beside_rests
+    if k.again > 0 then k.age - beside_again[k.again - 1] else -1
+
+define other_light(a: Daylight, b: Daylight) -> truth:
+    distance(a.sun, b.sun) > 0.01 or distance(a.sunlight, b.sunlight) > 0.03 or distance(a.above, b.above) > 0.03 or abs(a.bright - b.bright) > 0.03
+
+define draw_beside(r: Render, v: View, lists: list of Copies):
+    asks: list of SideView = slot_get("render:beside")
+    if length(asks) is 0: return
+    were = beside_all()
+    slot_set("render:beside kept", beside_none())
+    edit all = if length(were) > 0 then were[0] else BesideAll{render: new_render(1.5, Effort{..simple(), open: true, glow: true}), rooms: {}}
+    moves = any(r.lit_by.kept, (k: KeptList) -> truth: k.quiet is 0)
+    edit rooms: table of BesideKept = {}
+    edit next = ""
+    edit longest: f32 = 0
+    loop ask in asks where ask.width > 0 and ask.height > 0:
+        edit k = get_or(all.rooms, ask.name, BesideKept{made: [], width: 0, height: 0, before: [], seen: none, asked: ask, light: v.light, age: 0, owed: true, again: 0, drawn: 0})
+        k.age += v.step
+        if moves or other_light(k.light, v.light): k.owed = true
+        waits = beside_waits(k, ask)
+        if waits >= longest:
+            longest = waits
+            next = ask.name
+        rooms[ask.name] = k
+    all.rooms = rooms
+    loop ask in asks where ask.name is next and has(rooms, next):
+        edit k = rooms[next]
+        edit side = all.render
+        # Each has room of its own on the card, so that nothing is laid out anew when they take turns.
+        side.made = k.made
+        side.width = k.width
+        side.height = k.height
+        side.before = k.before
+        side.heaven = r.heaven
+        side.marks = r.marks
+        side.mood = r.mood
+        # A picture by itself, with whole shadows, and clear however far off the eye stands.
+        k.seen = picture_of(edit side, View{..v, width: ask.width, height: ask.height, dense: 1, step: 0, eye: ask.eye, light: Daylight{..v.light, haze: 0, fog: max(v.light.fog, 4000)}}, lists)
+        was_owed = k.owed or k.asked.eye is not ask.eye or k.drawn is 0
+        k = BesideKept{..k, made: side.made, width: side.width, height: side.height, before: side.before, asked: ask, light: v.light, age: 0, owed: false, again: if was_owed then length(beside_again) else k.again - 1, drawn: k.drawn + 1}
+        all.render = side
+        all.rooms[next] = k
+    slot_set("render:beside kept", [all])
+
 # Draws everything in `all`, in its order, on what `draw_on` was last told or the window.
 # What one sees through comes last.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -5979,6 +6098,7 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
     if chosen().between and not r.aside: scene_is_drawn()
     if gathers(r, v): remember(edit r, all)
     r.before = [air]
+    if not r.aside and slot_has("render:beside"): draw_beside(r, v, lists)
 
 # The order they are drawn in: first what is solid, then what hides all behind it, and last what one sees through. Else a
 # bird that comes before the grass in the list would make smoke of the grass.
@@ -7999,6 +8119,21 @@ define test_a_card_that_others_use_keeps_its_pixels():
     require r.level is top
     _ = paced(edit r, v, 4, 14, 4000)
     require r.level < top
+
+# Bramblewick on an RTX 3050: half the pixels each way were left from when it was made, and it took 17 ms with them as without.
+define test_pixels_given_up_for_nothing_come_back():
+    v = View{..morning(), width: 2223, height: 1264, dense: 1, step: 1 / 55}
+    edit r = a_render()
+    _ = paced(edit r, v, 48, 3, 90)
+    require r.level is 0
+    p = paced(edit r, v, 17, 0.1, 8000)
+    require r.level is whole_level and p.changes < 16
+    fine = loop l in p.levels_had where l is whole_level: collect l
+    require length(fine) > 7000
+    # Where they do cost, it tries seldom, and goes back at once.
+    edit slow = a_render()
+    late = loop l in paced(edit slow, v, 14, 8, 40000).levels_had where l > 0: collect l
+    require slow.level is 0 and length(late) < 3000
 
 define test_a_larger_window_keeps_the_pixels_it_had():
     small = View{..morning(), width: 900, height: 600, step: 1 / 60}

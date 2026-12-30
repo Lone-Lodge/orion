@@ -11,7 +11,8 @@ if not is_here(level): note_pending()       # in every picture, for as long as i
 | | |
 |---|---|
 | `note_pending(count)` | so many things were asked for and are not there |
-| `pending_now()` | what has been told since it was begun |
+| `note_working(count)` | the same for what is being made right now: it comes, however long it takes |
+| `pending_now()` `working_now()` | what has been told since it was begun, and how much of it is being made |
 | `pending_from(count)` | begins anew |
 
 What makes a picture faster and not better is nothing to wait for: `was = pending_now()` before it, and `pending_from(was)` after.

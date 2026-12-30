@@ -61,7 +61,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 | `radio` `tabs` | `options` `pick` `sends` |
 | `field` `long_field` `date_field` | `written` `sends`, `says`, and for the first two `most` letters and a `hint`, for the second `rows` |
 | `bar` `ring` | `value` from 0 to 1, `says` |
-| `spinner` `divider` `space` `gap` `patch` | nothing |
+| `spinner` `divider` `space` `gap` `patch` `trace` | nothing |
 | `panel` `slot` | a box with parts in it |
 | `column` `row` `grid` `tiles` `side_by_side` | parts in order: `gap`, `across` for a grid, `least` for the last two |
 | `list` | a name, and one part with an `each`: a list that scrolls, `tall` with rows of `row_tall`. Only the rows that are seen are made, so there may be ten thousand |
@@ -220,7 +220,7 @@ draw_ui(edit g.ui, s)
 | to set | `slider` `slider_between` `amount` `stepper` `date_field` `colour_field` |
 | to write in | `field` `long_field`, made more of with `hinted` `secret_field` `locked_field` `field_fault` `on_enter` |
 | that open | `menu_button` `opens_menu` `menu_bar` `foldout` `popup` `toast` |
-| to look at | `title` `words` `flowing` `copyable` `spelled` `icon` `bar` `ring` `spinner` `image` `patch` `divider` |
+| to look at | `title` `words` `flowing` `copyable` `spelled` `icon` `bar` `ring` `spinner` `image` `patch` `trace` `divider` |
 | to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `split_view` `sideways` `padded` `in_shape` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` `branch` `region` |
 | the same, a little different | `off` `tip` `aligned` `spread_out` `in_bold` `right_sided` `cut_after` `toned` `tinted` `over_picture` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `drop_beside` `ready_to_write` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `starred` `shows` |
 
