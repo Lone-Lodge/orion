@@ -22,7 +22,8 @@ draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses), swayi
   it wet, and white on what faces up. `swaying` bends it in the wind too, `ground_copies` is
   the land with its puddles, ash and snow, and `meadow` takes the tufts of `grass`.
 - **What is trodden is seen**: `follow_tracks(edit seen, edit t)` once a picture, with the `Tracks` of [`tracks`](../tracks), before
-  anything is drawn. The ground takes prints, the lawn lies down, and flowers and tufts said to be `tender(seen, c)` give way.
+  anything is drawn. The ground takes prints, the lawn lies down, and flowers and tufts said to be `tender(seen, c)` give way,
+  wither late in autumn and lie under snow. `outside` and `rocky` take prints where snow lies on them.
   `rocky` is `outside` for rock: it splits along flat sides, with cracks, lichen and moss.
 - **For `swaying`** a model stands on y 0, and `on` of its corners says how much it bends and
   trembles: `vec2(1, 0)` for a trunk, `vec2(1, 1)` for leaves.

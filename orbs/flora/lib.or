@@ -1046,8 +1046,11 @@ public define flecks_of(g: Grown, across: number, trunk: truth = true) -> Mesh:
     edit out = Mesh{corners: [], faces: []}
     # The trunk is as it is: a fleck of no size is not spread out.
     if trunk:
-        loop c in g.trunk[1].corners: out.corners = append(out.corners, Corner{..c, on: vec2(-1, 0)})
-        loop f in g.trunk[1].faces: out.faces = append(out.faces, f)
+        # The card takes three corners at a time, so each face has its own.
+        loop f in g.trunk[1].faces:
+            first = length(out.corners)
+            loop n in [f.a, f.b, f.c]: out.corners = append(out.corners, Corner{..g.trunk[1].corners[n], on: vec2(-1, 0)})
+            out.faces = append(out.faces, Face{a: first, b: first + 1, c: first + 2})
     edit l = Luck{at: 7}
     loop c in all:
         much = c.leaf + c.bark
@@ -1434,10 +1437,25 @@ define stand_far(corner: number, item: number, corners: list of PackedCorner, it
     turned = c.at.x * 40 + c.at.y * 23 + corner % 3 * 2.0943951
     middle = add(add(it.at, own), far_sway(own, it, blown))
     aside = blown.clears.w > 0 and distance(air.eye, blown.eye) < 0.05 and own_chance(c.on.x) < cleared(add(it.at, own), blown.eye, blown.clears)
-    size = if aside or is_gone(c.on.x, blown) then 0 else c.on.y * it.size.x * blown.up
-    place = add(middle, add(scale(side, cos(turned) * size), scale(over, sin(turned) * size)))
-    s = Surface{at: vec4(0, 0, 0, 1), place: place, facing: turn(it.turned, c.facing), paint: it.paint, on: c.on, own: own, deep: 0, across: vec3(0, 0, 0), turned: it.turned}
+    gone = is_gone(c.on.x, blown)
+    size = if aside then 0 else c.on.y * it.size.x * blown.up
+    # What is bark, or was behind leaves that have fallen, is twigs: long and thin, out and up from the trunk. The trunk itself has no size.
+    twigs = c.on.x < 0 or gone
+    spread = if twigs then twig_at(corner % 3, own, side, over, size * (if gone then 0.42 else 1)) else add(scale(side, cos(turned) * size), scale(over, sin(turned) * size))
+    place = add(middle, spread)
+    s = Surface{at: vec4(0, 0, 0, 1), place: place, facing: turn(it.turned, c.facing), paint: it.paint, on: if gone then vec2(-1, c.on.y) else c.on, own: own, deep: 0, across: vec3(0, 0, 0), turned: it.turned}
     put_at(under_sky(s, it, own, air, blown), place, air)
+
+# A corner of a fleck of twigs, thinner than one of leaves that is `size` large. `own` is where it is, from the foot of the tree.
+define twig_at(corner: number, own: Vec3, side: Vec3, over: Vec3, size: f32) -> Vec3:
+    if size <= 0: return vec3(0, 0, 0)
+    out = norm(vec3(own.x, magnitude(vec3(own.x, 0, own.z)) * 0.7 + 0.05, own.z))
+    along = vec2(dot(out, side), dot(out, over))
+    way = norm(add(scale(side, along.x), scale(over, along.y + 0.001)))
+    across = add(scale(side, 0 - dot(way, over)), scale(over, dot(way, side)))
+    long = size * 2.4
+    if corner is 0: return scale(way, long)
+    add(scale(way, 0 - long * 0.6), scale(across, if corner is 1 then size * 0.27 else 0 - size * 0.27))
 
 # A colour in a style: calmer, and on its way to that of the sun or of the shade, as light or dark as it was. Petals and
 # fruit, that do not age as leaves do, keep the most of their own.
@@ -1479,6 +1497,11 @@ snow_white = Vec3{x: 0.8, y: 0.85, z: 0.92}
 define snowed(c: Vec3, up: f32, at: Vec3, blown: Blown) -> Vec3:
     if blown.snow <= 0: return c
     mix(c, snow_white, soft(0, 0.4, up * 0.8 + (noise(scale(at, 3.1)) - 0.5) * 0.7 - 1.05 + blown.snow * 0.95) * min(blown.snow * 6, 1))
+
+# A tree with a colour of its own has it in its leaves, and only a little of it in its bark.
+define bark_paint(c: Vec3) -> Vec3:
+    grey = c.x * 0.3 + c.y * 0.59 + c.z * 0.11
+    mix(vec3(grey, grey, grey), c, 0.25)
 
 define is_gone(on: f32, blown: Blown) -> truth:
     if on < 0: return false
@@ -1597,7 +1620,7 @@ define facing_with(plain: Vec3, right: Vec3, below: Vec3, high_right: f32, high_
 define paint_near(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
     plain_one = s.on.x < -1.5
-    hue = if bark then times(s.paint, hue_of(s.on.x, tints, blown)) else times(s.paint, styled(hue_of(s.on.x, tints, blown), s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown))
+    hue = if bark then times(if plain_one then s.paint else bark_paint(s.paint), hue_of(s.on.x, tints, blown)) else times(s.paint, styled(hue_of(s.on.x, tints, blown), s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown))
     t = tints[to_whole(floor(max(s.on.x, 0)))]
     chance = s.on.x - floor(s.on.x)
     right = vec3(change_across(s.place.x), change_across(s.place.y), change_across(s.place.z))
@@ -1637,9 +1660,11 @@ define furrowed3(c: Vec4) -> Vec3: vec3(c.x, c.y, c.z)
 define paint_far(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
     own_hue = hue_of(s.on.x, tints, blown)
-    colour = scale(times(s.paint, if bark then own_hue else styled(own_hue, s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown)), if bark then 1 - 0.2 * blown.furrows else 0.8)
+    colour = scale(times(if bark then bark_paint(s.paint) else s.paint, if bark then own_hue else styled(own_hue, s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown)), if bark then 1 - 0.2 * blown.furrows else 0.8)
     t = tints[to_whole(floor(max(s.on.x, 0)))]
-    k = Skin{colour: snowed(colour, norm(s.facing).y, s.place, blown), facing: norm(s.facing), rough: 0.7, metal: 0, glow: if bark then 0 else t.glow}
+    # Snow lies on a twig in a thin row, and what is seen from the side is bark.
+    up = norm(s.facing).y - (if bark and s.on.y > 0 then 0.55 else 0)
+    k = Skin{colour: snowed(colour, up, s.place, blown), facing: norm(s.facing), rough: 0.7, metal: 0, glow: if bark then 0 else t.glow}
     light = lit_leaf(k, s, through_leaf(s, colour, t.ages, air), air, lamps, near_shade, far_shade, lamp_shade, open)
     in_mist(finished(add(light, sun_round(k, air, blown.soft)), s.place, air), s.place, air, mist_picture)
 
@@ -1781,6 +1806,8 @@ define test_flecks_fill_the_crown():
         collect sum
     require covers[1] > covers[0] * 0.5 and covers[1] < covers[0] * 1.5
     loop c in fine.corners: require c.at.y > -0.4 and c.at.y < 3
+    # The card takes three corners at a time, the trunk's too.
+    loop i, f in fine.faces: require f.a is i * 3 and f.b is i * 3 + 1 and f.c is i * 3 + 2
 
 # A painted plant is the same kind drawn otherwise: as high, with its leaves out where they are seen, and round.
 define test_a_painted_tree_has_round_crowns():

@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Splashes in every game** - who walks, runs or falls into water with `use adventure` throws it up and is heard, with no line of its own.
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
@@ -1334,6 +1335,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
   its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
+- **Winter holds together** - a bare wood far off has trunks and twigs and not loose triangles, the sky is as grey as the snowfall under it, the sea freezes after
+  the lakes and no waves go under ice, flowers lie under the snow, and feet leave prints in snow on stones.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.
