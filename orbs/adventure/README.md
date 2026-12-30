@@ -113,7 +113,7 @@ thing hero:
 ```
 
 **A blow or a wave while it walks**: `send(edit world, PlayMove{to: hero, move: "sword/Slash"})` has it do a movement of its model or of the folder `moves` once, with all of
-the body when it stands and with what is above the legs when it is on its way. `moves = "wave"` on it in the scene does it over and over.
+the body when it stands and with what is above the legs when it is on its way. `moves = "wave"` on it in the scene does it over and over. It lets go while the figure falls, climbs, slides or swims.
 
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 
