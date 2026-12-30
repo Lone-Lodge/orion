@@ -2683,8 +2683,9 @@ public type PlacedEffect: name: text, much: maybe f32, size: maybe f32, high: ma
 # place with a sound of its own, see the orb `ambience`.
 public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, moves: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, locked: maybe truth, seen_to: maybe f32, painted: maybe Painted, plant: maybe Growing, effect: maybe PlacedEffect, line: maybe MasonLine, goes: maybe Travel, looks_at: maybe Vec3, lasts: maybe f32, scene: maybe text, mix: maybe Strip, mix_mood: maybe f32, sound_zone: maybe SoundZone, own: maybe own
 
-# Where one is that `move_thing` has moved, from what it stands under. `turns` is false for one that nobody has said a turn of.
-public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
+# Where one is that `move_thing` has moved, from what it stands under. `turns` is false for one that nobody has said a turn of. `lies` is how
+# one that has been knocked over lies, before it is turned.
+public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth, lies: Quat = Quat{x: 0, y: 0, z: 0, w: 1}
 
 # The things of a scene in a game: who they are and what each has now. It is data, so it can be saved, sent and
 # taken back in time. `said` is what the scene gave those that the game has changed, `moved` where `move_thing` has put
@@ -2947,14 +2948,25 @@ define change_goer given own (edit t: Things<own>, id: Id, asked: Has<own>, was:
 # no example: changes what it is given - proven by test_what_is_moved_is_as_what_is_changed
 public define move_thing given own (edit t: Things<own>, id: Id, to: Vec3, turned: maybe f32 = none):
     if not exists(t.who, id): return
-    first = not has_part(t.moved, t.who, id)
-    was = if first then moved_as(has_now(t, id)) else t.moved.items[id.slot]
-    now = Moved{..was, at: to, turned: said(turned, was.turned), turns: was.turns or turned is not none}
+    was = moved_now(t, id)
+    stand_as(edit t, id, was, Moved{..was, at: to, turned: said(turned, was.turned), turns: was.turns or turned is not none})
+
+define moved_now given own (t: Things<own>, id: Id) -> Moved: if has_part(t.moved, t.who, id) then t.moved.items[id.slot] else moved_as(has_now(t, id))
+
+define stand_as given own (edit t: Things<own>, id: Id, was: Moved, now: Moved):
     if now is was: return
+    first = not has_part(t.moved, t.who, id)
     if first and not has_part(t.said, t.who, id) and not is_made(t, id): put(edit t.said, t.who, id, has_now(t, id))
     put(edit t.moved, t.who, id, now)
     if first: goes_loose(edit t, id)
     stamp_place(edit t, id, now)
+
+# Lays a thing down as it has fallen, whichever side is up: `turned` and `tilted` are what the scene says, and this comes before them.
+# no example: changes what it is given - proven by test_a_thing_lies_as_it_fell
+public define lay_thing given own (edit t: Things<own>, id: Id, lies: Quat):
+    if not exists(t.who, id): return
+    was = moved_now(t, id)
+    stand_as(edit t, id, was, Moved{..was, lies: lies})
 
 # Lets what has a way in the scene go on it for `step` seconds: say it in every step of the game. The way begins where the scene has the thing.
 # no example: changes what it is given - proven by test_a_thing_goes_its_way
@@ -2998,7 +3010,8 @@ define stamp_place given own (edit t: Things<own>, id: Id, m: Moved):
 define place_mark(before: u32, m: Moved) -> u32:
     from = mixed_in(mixed_in(mixed_in(before, fine_part(m.at.x)), fine_part(m.at.y)), fine_part(m.at.z))
     turned = mixed_in(mixed_in(from, fine_part(m.turned)), fine_part(m.tilted))
-    mixed_in(mixed_in(mixed_in(turned, fine_part(m.size.x)), fine_part(m.size.y)), fine_part(m.size.z))
+    sized = mixed_in(mixed_in(mixed_in(turned, fine_part(m.size.x)), fine_part(m.size.y)), fine_part(m.size.z))
+    if m.lies.w is 1 then sized else mixed_in(mixed_in(mixed_in(mixed_in(sized, fine_part(m.lies.x)), fine_part(m.lies.y)), fine_part(m.lies.z)), fine_part(m.lies.w))
 
 # A number for each eighth of a millimetre.
 define fine_part(x: f32) -> u32: if abs(x) < 1000000000000 then (to_whole(x * 8192) & 4294967295) as u32 else 0
@@ -3074,7 +3087,8 @@ define said given item (it: maybe item, other: item) -> item:
         none then other
 
 define stands_in(above: Where, it: Moved) -> Where:
-    by = if it.turned is 0 and it.tilted is 0 then quat_none() else quat_times(part_turn(vec3(0, 1, 0), it.turned), part_turn(vec3(1, 0, 0), it.tilted))
+    stands = if it.turned is 0 and it.tilted is 0 then quat_none() else quat_times(part_turn(vec3(0, 1, 0), it.turned), part_turn(vec3(1, 0, 0), it.tilted))
+    by = if it.lies.w is 1 then stands else quat_times(stands, it.lies)
     Where{at: add(above.at, turn(above.turned, times(it.at, above.size))), turned: quat_times(above.turned, by), size: times(above.size, it.size)}
 
 middle_of_all = Where{at: Vec3{x: 0, y: 0, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 1, y: 1, z: 1}}
@@ -3915,6 +3929,7 @@ define take_model(edit w: Shown, name: text, bytes: text) -> truth:
     choose read_glb(bytes):
         ok(g) then:
             w.models[name] = whole_mesh(g, at_rest(g))
+            keep_model_mesh(name, w.models[name])
             w.from_files[name] = on_card(g)
             if length(g.movements) + length(g.grips) > 0:
                 edit all = movers_there()
@@ -4390,6 +4405,21 @@ define model_held(path: text) -> maybe HeldModel:
 public define model_there(name: text) -> maybe Glb:
     example model_there("nothing of that name") is none
     all = movers_there()
+    if has(all, name) then some(all[name]) else none
+
+define no_meshes() -> table of Mesh: {}
+
+# What `model_mesh` answers for a name, for a model that is no file: a game that makes one, or a test without a window.
+# no example: changes what the program knows - proven by tools/whole_test.sh
+public define keep_model_mesh(name: text, mesh: Mesh):
+    edit all = slot_get("engine:model meshes", no_meshes())
+    all[name] = mesh
+    slot_set("engine:model meshes", all)
+
+# All of the file `name` in `models` as one mesh, as it was made, for who is to walk into it. It is there when the model is.
+public define model_mesh(name: text) -> maybe Mesh:
+    example model_mesh("nothing of that name") is none
+    all = slot_get("engine:model meshes", no_meshes())
     if has(all, name) then some(all[name]) else none
 
 # Those of a model from a file that move as it says, each as far into its movement as it is. Empty when nobody of them moves, and then they are drawn as
@@ -5218,6 +5248,17 @@ define test_the_same_ways_give_the_same_marks():
             require stamp_of(a, id) is not stamp_of(t, id) and stamp_of(a, id).spot_no is not 0
         none then:
             require false
+
+define test_a_thing_lies_as_it_fell():
+    edit t: Things<EngineTestOwn> = new_things()
+    stand_things(edit t, engine_test_scene("thing crate:\n    at = (1, 2, 3)\n    turned = 0.25\n"))
+    crate = t.named["crate"]
+    before = t
+    lay_thing(edit t, crate, part_turn(vec3(0, 0, 1), 0.25))
+    up = turn(place_in(t, crate).turned, vec3(1, 0, 0))
+    require up.y > 0.99 and place_in(t, crate).at is vec3(1, 2, 3) and stamp_of(t, crate).spot_no is not stamp_of(before, crate).spot_no
+    move_thing(edit t, crate, vec3(5, 0, 0))
+    require turn(place_in(t, crate).turned, vec3(1, 0, 0)).y > 0.99
 
 define test_what_is_moved_is_as_what_is_changed():
     edit t: Things<EngineTestOwn> = new_things()
