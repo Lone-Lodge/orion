@@ -70,6 +70,15 @@ static unsigned char *heap_base = NULL;
 static int heap_ready = 0;     /* the heap is open, and nobody asks where memory goes */
 static size_t heap_blocks = 0; /* reserved */
 static size_t heap_used = 0;   /* no block at or past this one is in use */
+/* Where values lie, for the program itself: a word that is not among the `orion_heap_span` bytes
+ * from `orion_heap_low` on is no value, and most numbers are passed over so without a call. In a
+ * page that is what is in use, for a number may well be as small as an address is there. */
+unsigned long long orion_heap_low = 0, orion_heap_span = 0;
+#if defined(__wasm__)
+#define heap_reach() ((void)(orion_heap_span = (unsigned long long)heap_used << BLOCK_SHIFT))
+#else
+#define heap_reach() ((void)0)
+#endif
 static size_t heap_first = 0;  /* no block before this one is free */
 static size_t heap_idle = 0;   /* free blocks with pages */
 static size_t heap_lent = 0;   /* blocks with pages */
@@ -173,14 +182,14 @@ static void note_change(heap_head *cell, int change) {
 static inline int from_before(const heap_head *h) {
     return THREADS_LIVE && __atomic_load_n(&h->far, __ATOMIC_RELAXED) != heap_loop;
 }
-static inline void count_up(heap_head *h) {
-    if (!THREADS_LIVE) h->count++;
-    else if (from_before(h)) note_change(h, 1);
+/* Apart, so that a program without threads need not make room for what they take. */
+__attribute__((noinline)) static void count_up_shared(heap_head *h) {
+    if (from_before(h)) note_change(h, 1);
     else if (!__atomic_load_n(&h->count, __ATOMIC_RELAXED)) h->count = 1;
     else __atomic_add_fetch(&h->count, 1, __ATOMIC_RELAXED);
 }
-static inline unsigned int count_down(heap_head *h) {
-    if (!THREADS_LIVE) return --h->count;
+static inline void count_up(heap_head *h) { if (THREADS_LIVE) count_up_shared(h); else h->count++; }
+__attribute__((noinline)) static unsigned int count_down_shared(heap_head *h) {
     if (from_before(h)) {
         note_change(h, -1);
         return 1;
@@ -188,6 +197,7 @@ static inline unsigned int count_down(heap_head *h) {
     if (__atomic_load_n(&h->count, __ATOMIC_ACQUIRE) == 1) return h->count = 0;
     return __atomic_sub_fetch(&h->count, 1, __ATOMIC_ACQ_REL);
 }
+static inline unsigned int count_down(heap_head *h) { return THREADS_LIVE ? count_down_shared(h) : --h->count; }
 
 #if !defined(__wasm__)
 /* orion_takes.c sets the first, and is told of what large values do. */
@@ -266,6 +276,7 @@ static void info_grow(size_t want) {
     heap_info = moved;
     info_room = room;
     heap_used = at + count;
+    heap_reach();
     moved[at].state = BLOCK_LARGE;
     moved[at].live = moved[at].next = (unsigned int)count;
     for (size_t i = 0; i < count; i++) {
@@ -290,6 +301,7 @@ static void heap_open(void) {
 #if defined(__wasm__)
     heap_base = (unsigned char *)(((size_t)&__heap_base + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1));
     heap_blocks = 65536 - ((size_t)heap_base >> BLOCK_SHIFT);
+    orion_heap_low = (unsigned long long)(uintptr_t)heap_base;
     info_grow(1);
 #else
     size_t reserve = (size_t)1 << 40, table = 0;
@@ -303,6 +315,8 @@ static void heap_open(void) {
     if (!all) heap_out_of_memory();
     heap_info = (heap_block *)all;
     heap_base = (unsigned char *)(((uintptr_t)all + table + BLOCK_SIZE - 1) & ~(uintptr_t)(BLOCK_SIZE - 1));
+    orion_heap_low = (unsigned long long)(uintptr_t)heap_base;
+    orion_heap_span = (unsigned long long)heap_blocks << BLOCK_SHIFT;
 #endif
 }
 
@@ -345,6 +359,7 @@ static size_t blocks_take(size_t count, size_t fill) {
         if (!os_commit(heap_info + heap_used, (end - heap_used) * sizeof *heap_info)) heap_out_of_memory();
 #endif
         heap_used = end;
+        heap_reach();
     }
     for (size_t i = b; i < end; i++)
         if (heap_info[i].committed) heap_idle--;
@@ -493,6 +508,7 @@ static int large_stretch(size_t b, size_t span) {
         if (!os_commit(heap_info + heap_used, (end - heap_used) * sizeof *heap_info)) return 0;
 #endif
         heap_used = end;
+        heap_reach();
     }
     for (size_t i = had; i < end; i++) {
         if (heap_info[i].committed) heap_idle--;
@@ -636,6 +652,28 @@ static inline heap_head *value_at(long long word) {
     return cell;
 }
 
+/* The same for a word that is surely an address: of a value, of something constant, or 0. Then
+ * where it lies says which, and no size has to be looked up. In front of a text lies its length,
+ * so what would be its kind there is 0, or 1 past 4 GB. In a page C's own memory lies among the
+ * values, and an address may point into the middle of it. */
+#if defined(__wasm__)
+#define value_known value_at
+#else
+static inline heap_head *value_known(long long word) {
+    if ((unsigned long long)word - (unsigned long long)(uintptr_t)heap_base >= (unsigned long long)heap_used << BLOCK_SHIFT) return NULL;
+    heap_head *cell = (heap_head *)(uintptr_t)word - 1;
+    if (cell->kind <= KIND_TEXT) cell -= 2;
+#if defined(ORION_HEAP_CHECK)
+    if (cell != value_at(word)) {
+        fflush(stdout);
+        fprintf(stderr, "orion: what was taken for the address of a value is none\n");
+        abort();
+    }
+#endif
+    return cell;
+}
+#endif
+
 /* ---- Giving back ---- */
 static inline heap_head *waiting_after(const heap_head *cell) {
     size_t at = ((size_t)cell->count | (size_t)((unsigned long long)cell->far << 32)) << 4;
@@ -656,6 +694,11 @@ static inline void value_done(heap_head *cell, heap_head **waiting) {
 
 static inline void value_drop(long long word, heap_head **waiting) {
     heap_head *cell = value_at(word);
+    if (cell && count_down(cell) == 0) value_done(cell, waiting);
+}
+/* The same for one that is written down as held. */
+static inline void value_drop_known(long long word, heap_head **waiting) {
+    heap_head *cell = value_known(word);
     if (cell && count_down(cell) == 0) value_done(cell, waiting);
 }
 
@@ -711,10 +754,11 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
         heap_head *cell = *waiting;
         long long *at = (long long *)(cell + 1);
         if (cell->kind == KIND_LIST) {
-            const long long *held = cell->holds == HOLDS_APART ? (const long long *)(uintptr_t)*list_apart(at) : at + 2;
+            int apart = cell->holds == HOLDS_APART;
+            const long long *held = apart ? (const long long *)(uintptr_t)*list_apart(at) : at + 2;
             while (at[1] > 0 && *waiting == cell && words-- > 0) {
                 at[1]--;
-                value_drop(held[at[1]], waiting);
+                if (apart) value_drop_known(held[at[1]], waiting); else value_drop(held[at[1]], waiting);
             }
             if (at[1] > 0 || *waiting != cell) continue;
             if (cell->holds == HOLDS_APART) plain_free(*list_apart(at));
@@ -723,8 +767,8 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
             while (cell->holds && at[2] > 0 && *waiting == cell && words > 0) {
                 words -= 2;
                 at[2]--;
-                if (table_holds(at, at[2] * 2)) value_drop(entries[at[2] * 2], waiting);
-                if (table_holds(at, at[2] * 2 + 1)) value_drop(entries[at[2] * 2 + 1], waiting);
+                if (table_holds(at, at[2] * 2)) value_drop_known(entries[at[2] * 2], waiting);
+                if (table_holds(at, at[2] * 2 + 1)) value_drop_known(entries[at[2] * 2 + 1], waiting);
             }
             if (*waiting != cell || (cell->holds && at[2] > 0)) continue;
             plain_free(at[0]);
@@ -760,7 +804,7 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
             *waiting = waiting_after(cell);
             for (long long k = 0; k < count; k++)
                 for (unsigned long long left = bits[k]; left; left &= left - 1, words--)
-                    value_drop(at[k * 64 + __builtin_ctzll(left)], waiting);
+                    value_drop_known(at[k * 64 + __builtin_ctzll(left)], waiting);
             words--;
             cell_free(cell);
             continue;
@@ -787,15 +831,15 @@ long long orion_hold_sure(long long word) {
 static long long hold_in(const void *home, long long word) {
     return word == (long long)(uintptr_t)home ? 0 : orion_hold_sure(word);
 }
-/* The same for one that whoever puts it there has held. */
-static int taken_in(const void *home, long long word) {
-    heap_head *cell = value_at(word);
+/* The same for one that whoever puts it there has held, whose head is `cell`. */
+static int taken_in(const void *home, long long word, heap_head *cell) {
     if (cell && word == (long long)(uintptr_t)home) count_down(cell);
     return cell && word != (long long)(uintptr_t)home;
 }
 /* The same for one that arrives held, if it is a value. */
 long long orion_held(long long word) { return value_at(word) ? word : 0; }
 
+void orion_drop_last(heap_head *cell);
 /* The last holder of `cell` let go. */
 static inline void value_end(heap_head *cell, heap_head **waiting) {
     value_done(cell, waiting);
@@ -805,11 +849,17 @@ static inline void value_end(heap_head *cell, heap_head **waiting) {
 /* The same while several threads run. */
 void orion_drop_shared(heap_head *cell) { if (count_down(cell) == 0) value_end(cell, THREADS_LIVE ? &own_waiting : &heap_waiting); }
 
-void orion_drop(long long word) {
-    heap_head *cell = value_at(word);
+static void cell_drop(heap_head *cell) {
     if (!cell) return;
     if (THREADS_LIVE) orion_drop_shared(cell);
-    else if (--cell->count == 0) value_end(cell, &heap_waiting);
+    else if (--cell->count == 0) orion_drop_last(cell);
+}
+void orion_drop(long long word) { cell_drop(value_at(word)); }
+/* What the compiler calls for a word that it knows is an address, or 0. */
+void orion_drop_known(long long word) { cell_drop(value_known(word)); }
+void orion_hold_known(long long word) {
+    heap_head *cell = value_known(word);
+    if (cell) count_up(cell);
 }
 
 /* The same by its head, for a count that is 1. Of a value from before the loop
@@ -842,7 +892,18 @@ void orion_keep_field(void *home, long long at, long long word) {
 }
 /* The same where the one who held `word` puts it there and lets go. */
 void orion_keep_field_taken(void *home, long long at, long long word) {
-    if (taken_in(home, word)) field_mark(home, at, 1);
+    if (taken_in(home, word, value_at(word))) field_mark(home, at, 1);
+}
+
+/* The same two for a word that is known to be an address. */
+void orion_keep_field_known(void *home, long long at, long long word) {
+    heap_head *cell = value_known(word);
+    if (!cell) return;
+    count_up(cell);
+    field_mark(home, at, 1);
+}
+void orion_keep_field_taken_known(void *home, long long at, long long word) {
+    if (taken_in(home, word, value_known(word))) field_mark(home, at, 1);
 }
 
 /* ---- New values ---- */
@@ -1115,14 +1176,16 @@ static heap_head *head_of(const void *value) { return (heap_head *)(uintptr_t)va
 static void list_holds(long long *list, long long at, long long word);
 
 /* `list`, a value of ours, now ends in `word`, and all its items are values. */
-void orion_keep(void *list, long long word) {
-    heap_head *cell = value_at(word);
+static void keep_cell(void *list, long long word, heap_head *cell) {
     if (!cell) return;
     count_up(cell);
     heap_head *head = head_of(list);
     if (head->holds == HOLDS_APART) list_holds((long long *)list, ((long long *)list)[1] - 1, word);
     else if (!head->holds) head->holds = HOLDS_ALL; /* written once: turns of a loop share it */
 }
+
+void orion_keep(void *list, long long word) { keep_cell(list, word, value_at(word)); }
+void orion_keep_known(void *list, long long word) { keep_cell(list, word, value_known(word)); }
 
 /* A list of words with room for `room` of those `list` holds apart. */
 static long long *apart_new(const long long *list, long long room) {
@@ -1166,17 +1229,21 @@ void orion_keep_word_at(void *at_list, long long at, long long word) {
 void orion_keep_word(void *list, long long word) { orion_keep_word_at(list, ((long long *)list)[1] - 1, word); }
 
 /* The last item is `word`, and the one who held it lets go. `sure` when it is no number. */
-void orion_keep_last(void *at_list, long long word, long long sure) {
-    long long *list = (long long *)at_list;
-    if (!taken_in(list, word)) return;
+static void keep_last(long long *list, long long word, long long sure, heap_head *value) {
+    if (!taken_in(list, word, value)) return;
     heap_head *cell = head_of(list);
     if (cell->holds == HOLDS_ALL) return;
     if (sure && cell->holds == HOLDS_NONE) cell->holds = HOLDS_ALL;
     else list_holds(list, list[1] - 1, word);
 }
+void orion_keep_last(void *list, long long word, long long sure) { keep_last((long long *)list, word, sure, value_at(word)); }
+void orion_keep_last_known(void *list, long long word, long long sure) { keep_last((long long *)list, word, sure, value_known(word)); }
 /* The same for item `at` of a new list. */
 void orion_keep_last_at(void *list, long long at, long long word) {
-    if (taken_in(list, word)) list_holds((long long *)list, at, word);
+    if (taken_in(list, word, value_at(word))) list_holds((long long *)list, at, word);
+}
+void orion_keep_last_at_known(void *list, long long at, long long word) {
+    if (taken_in(list, word, value_known(word))) list_holds((long long *)list, at, word);
 }
 
 /* While several threads run, another may be reading the list as it is. What is
@@ -1820,9 +1887,13 @@ long long orion_table_find_number(const void *map, long long key) {
             if (entries[i * 2] == key) return i;
         return -1;
     }
-    long long hash = number_hash(key), found;
+    long long hash = number_hash(key), found = table[6];
+    if (found && found >> 32 == hash && entries[((found & 0xffffffff) - 1) * 2] == key) return (found & 0xffffffff) - 1;
     for (long long at = hash & table[4]; (found = index[at]); at = (at + 1) & table[4])
-        if (found >> 32 == hash && entries[((found & 0xffffffff) - 1) * 2] == key) return (found & 0xffffffff) - 1;
+        if (found >> 32 == hash && entries[((found & 0xffffffff) - 1) * 2] == key) {
+            if (!THREADS_LIVE) ((long long *)(uintptr_t)table)[6] = found;
+            return (found & 0xffffffff) - 1;
+        }
     return -1;
 }
 
