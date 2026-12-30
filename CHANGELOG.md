@@ -18,6 +18,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   325 figures and a town in two levels with its fair in low winter sun: a stage, stalls full of goods, shingle roofs with snow and icicles. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
   The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
   of its own in place of the scene.
+- **Barrels, crates and baskets are pushed** - the orb `jostle`: what stands loose in a large place is reckoned with only where somebody is, and is pushed by who plays, a horse and the people
+  there. Darkwood's town has 65 of them.
 - **Wolves go round one** - in Darkwood the pack comes back from its hunt and circles who rides or walks slowly, nine metres off, stops now and then and gives way when one rides at it.
 - **People who do things with each other** - the orb `company`: they haggle over a table and hand over the fish and the coin, have it weighed, talk in rings of up to five, sit
   and drink together, and listen and clap to who plays. Who does what in which order is lines of text (`market.company`), and what each trade does by the hour is another
