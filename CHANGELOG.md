@@ -1334,6 +1334,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
   its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
+- **No dark bands before one who runs** - where the light from round about was not worked out yet the ground was nearly black, in bands and patches with steps.
+  It is as light as under the sky there until it is known.
+- **A stop on the card takes no pixels** - one picture that the card held for seconds made all the picture coarse and then fine again, seen as trees that flicker.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.
