@@ -27,6 +27,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   gets them inside. What somebody saved there is never written over. The orb `convert`.
 - **The next start after a change is at once too** - `orbit run` begins with the last version that ran, and when only a scene or a `.ui` was changed with the one before, while the
   new one is built: 0.1 s, before 20 to 28 s for the 3D template.
+- **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
 - **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
   The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
