@@ -937,6 +937,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **Against the light one still sees** - the eye that gets used to the light (`Render.pupil`) lets what is much stronger than the most of the picture, as the sky behind a
+  castle, count less.
 - **Lamps shine into skin** - what `lit_skin` and `skin_look` draw lets the light of lamps in as it does the sun's: the edge of a shadow on skin, wax or
   jade is soft and takes the colour of what is inside.
 - **Hills of rock** - where the land of `vista` is too steep for grass it has cracks and swellings, grey here and warmer there, and no longer a pattern as in
