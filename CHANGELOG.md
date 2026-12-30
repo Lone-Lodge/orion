@@ -33,6 +33,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `is_open(handle)` in `file` and `net` was called `ok`, which took the word from every `result` in a program with `use file`.
 - `other then f(other)`, last in a `choose` on a type with cases, names all that no arm before it took.
 - `loop 3:` and `loop 3 times:` are refused with the right words.
+- `lookup(t, key)` gives a `maybe`: `lookup(prices, "tea") or 0`, `if let some(p) = lookup(prices, "tea"):`.
 - `max(xs)` and `sort_by(xs, (x): x.age)` are refused with the right word, `max_of` and `sort_by_key`.
 - `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with
   the bits of a fraction; so did `map_values` on every table of fractions.
