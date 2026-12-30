@@ -67,6 +67,7 @@ typedef struct {
 } heap_head;
 
 static unsigned char *heap_base = NULL;
+static int heap_ready = 0;     /* the heap is open, and nobody asks where memory goes */
 static size_t heap_blocks = 0; /* reserved */
 static size_t heap_used = 0;   /* no block at or past this one is in use */
 static size_t heap_first = 0;  /* no block before this one is free */
@@ -187,6 +188,16 @@ static inline unsigned int count_down(heap_head *h) {
     if (__atomic_load_n(&h->count, __ATOMIC_ACQUIRE) == 1) return h->count = 0;
     return __atomic_sub_fetch(&h->count, 1, __ATOMIC_ACQ_REL);
 }
+
+#if !defined(__wasm__)
+/* orion_takes.c sets the first, and is told of what large values do. */
+static heap_head *(*heap_asks)(size_t size, size_t room) = NULL;
+static void take_given(size_t block);
+static void take_grew(size_t block, long long size);
+#define TOLD(of) do { if (heap_asks) of; } while (0)
+#else
+#define TOLD(of) ((void)0)
+#endif
 
 /* ---- What the system lends us ---- */
 #if defined(__wasm__)
@@ -507,6 +518,7 @@ static int large_widen(heap_head *cell, size_t size) {
         info->live = (unsigned int)fill;
     }
     blocks_leave();
+    if (fits) TOLD(take_grew(b, (long long)size));
     return fits;
 }
 
@@ -527,6 +539,7 @@ static void cell_give(heap_head *cell) {
     info->live -= info->state == BLOCK_SMALL;
 #else
     if (info->state == BLOCK_LARGE) {
+        TOLD(take_given(b));
         blocks_back(b, info->next);
         return;
     }
@@ -860,7 +873,16 @@ __attribute__((noinline)) static heap_head *own_take(size_t size, size_t room) {
 
 static heap_head *heap_take(size_t size, size_t room) {
     if (THREADS_LIVE) return own_take(size, room);
-    if (!heap_base) heap_open();
+    if (!heap_ready) {
+        if (!heap_base) heap_open();
+#if !defined(__wasm__)
+        heap_ready = !heap_asks;
+        heap_head *noted = heap_asks ? heap_asks(size, room) : NULL;
+        if (noted) return noted;
+#else
+        heap_ready = 1;
+#endif
+    }
     if (heap_waiting) heap_tidy(&heap_waiting, TIDY_FOR(size));
     return size > HEAP_SMALL ? large_take(size, room) : small_take(class_of[(size + 15) / 16]);
 }

@@ -72,5 +72,27 @@ sed 's/DRAWN/3000000/' "$work/hitch.or" > "$work/game.or"
 (cd "$work" && ../../dist/orbit.exe compare game.or > compared.txt 2>&1) || true
 says '^  draw .*\+[0-9]+ %  game.or:14:' compared.txt
 if sed -n '/^what is measured/,/^$/p' "$work/compared.txt" | grep -q "find paths"; then echo "  record: FAIL what did not change is told"; cat "$work/compared.txt"; fail=1; fi
+# What holds the memory, what only grows, and what each picture takes and leaves.
+cat > "$work/holds.or" <<'OR'
+define make_trail(n: number) -> list of number: loop i in 0 until n: collect i * 2
+
+define howl(n: number) -> number: length(loop i in 0 until n: collect "wolf {i} howls at the moon")
+
+define main() -> number:
+    kept = make_trail(4000000)
+    edit pack: list of list of number = []
+    edit said = 0
+    loop turn in 0 until 1000:
+        pack = append(pack, make_trail(3000))
+        said += howl(2000)
+        log_turn()
+    said + length(kept) + length(pack) - 6001000
+OR
+(cd "$work" && ../../dist/orbit.exe run --record holds.or > holds.txt 2>&1) || { echo "  record: FAIL what is noted breaks the program"; fail=1; }
+if grep -q "where the program was" "$work/holds.txt"; then
+    says '^ +(3[0-9]|4[0-9])\.[0-9]+ MB +make_trail +holds.or:1$' holds.txt
+    says '^ +(5|6)[0-9]\.[0-9]+ MB +\+[34][0-9]\.[0-9]+  make_trail +holds.or:1$' holds.txt
+    says '^ +0\.[1-9][0-9]? MB +howl +holds.or:3$' holds.txt
+fi
 [ "$fail" = 0 ] && echo "  record: ok"
 exit "$fail"

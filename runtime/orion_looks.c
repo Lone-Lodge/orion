@@ -29,9 +29,12 @@ static DWORD WINAPI looks_go(LPVOID unused) {
     DWORD64 size = head->OptionalHeader.SizeOfImage;
     FILETIME a, b, kernel, user;
     unsigned long long was = 0;
-    timeBeginPeriod(1);
+    HANDLE each = CreateWaitableTimerExW(NULL, NULL, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     while (looks_on) {
-        Sleep(1);
+        LARGE_INTEGER due;
+        due.QuadPart = -10000;
+        if (each && SetWaitableTimer(each, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(each, INFINITE);
+        else Sleep(1);
         /* No time of its own since the last look: it waits. The clock for that is coarse, so only after some looks. */
         static int still;
         unsigned long long now = 0;
@@ -147,6 +150,8 @@ static int looks_begin(void) {
 }
 #endif
 
+#include "orion_takes.c"
+
 typedef struct { unsigned long long key; const look_seen *is; unsigned picture; long long times; } look_way_seen;
 static void looks_write(void) {
     const char *path = getenv("ORION_LOOKS");
@@ -182,6 +187,7 @@ static void looks_write(void) {
         for (int k = 0; k < ways[i].is->count; k++) fprintf(f, " %x", ways[i].is->at[k]);
         fputc('\n', f);
     }
+    takes_write(f);
     fclose(f);
     free(ways);
 }
@@ -192,6 +198,7 @@ __attribute__((constructor)) static void looks_from_start(void) {
     if (!looks) return;
     looks_on = 1;
     if (!looks_begin()) looks_on = 0;
+    takes_begin();
     atexit(looks_write);
 }
 #endif

@@ -2149,11 +2149,11 @@ define tell_looks(noted: text, measured: text):
     edit seen: table of truth = {}
     loop i in 2 until length(rows):
         words = split(rows[i], " ")
-        loop k in 3 until length(words): seen[words[k]] = true
+        loop k in (if words[0] is "memory" then 4 else 3) until length(words): seen[words[k]] = true
     stands = stands_at(rows[0], map_keys(seen))
     if length(stands) is 0: return
     eprint("\nwhere the program was, looked at {all} times, one each ms" + (if waits > 0 then "; in {percent(waits, all)} of them it waited" else ""))
-    rest = part(rows, 2, length(rows))
+    rest = keep(part(rows, 2, length(rows)), (r: text) -> truth: not starts_with(r, "memory ") and not starts_with(r, "held "))
     # What each function takes of a picture goes with what the program measured itself.
     said = if file_exists(measured) then read_file(measured) else ""
     pictures = max(row_number(said, "pictures"), 1)
@@ -2171,11 +2171,57 @@ define tell_looks(noted: text, measured: text):
         words = split(row, " ")
         if length(words) > 1 and words[0] is not "0": slow[words[0]] = get_or(slow, words[0], 0) + to_whole(words[1] as number)
         if length(words) > 2 and words[2] is "1": slept[words[0]] = get_or(slept, words[0], 0) + to_whole(words[1] as number)
-    loop picture in keep(sort_by(map_keys(slow), (a: text, b: text) -> truth: slow[a] > slow[b]), (p: text) -> truth: slow[p] >= 3):
+    longest = keep(sort_by(map_keys(slow), (a: text, b: text) -> truth: slow[a] > slow[b]), (p: text) -> truth: slow[p] >= 3)
+    loop picture in part(longest, 0, min(3, length(longest))):
         waited = get_or(slept, picture, 0)
         eprint("\npicture {picture}, looked at {slow[picture]} times" + (if waited > 0 then ", and in {waited} of them it waited" else ""))
         told_looks(rest, stands, to_whole(picture as number), slow[picture], 3, false)
         if waited * 10 > slow[picture]: told_looks(rest, stands, to_whole(picture as number), slow[picture], 2, true)
+    tell_takes(rows, stands)
+
+# Which lines hold the memory, and which take and leave it in every picture.
+define tell_takes(rows: list of text, stands: table of list of Stand):
+    edit held: table of Took = {}
+    edit pictures = 0
+    edit early = 0
+    loop row in rows:
+        words = split(row, " ")
+        if words[0] is "held" and length(words) > 2:
+            pictures = to_whole(words[1] as number)
+            early = to_whole(words[2] as number)
+        if words[0] is not "memory" or length(words) < 5: continue
+        way = loop k in 4 until length(words):
+            loop s in get_or(stands, words[k], []): collect s
+        if length(way) is 0: continue
+        key = "{way[0].name}\t{way[0].at}\t{way_said(way)}"
+        if not has(held, key): held[key] = Took{name: way[0].name, at: way[0].at, from: way_said(way), now: 0, grew: 0, taken: 0}
+        held[key].now += to_whole(words[1] as number)
+        held[key].grew += to_whole(words[2] as number)
+        held[key].taken += to_whole(words[3] as number)
+    all = map_values(held)
+    edit now = 0
+    loop t in all: now += t.now
+    # One in half a megabyte is noted, so less than some of those says nothing.
+    holders = keep(sort_by(all, (a: Took, b: Took) -> truth: a.now > b.now), (t: Took) -> truth: t.now >= 2 * MB and t.now * 100 >= now)
+    if length(holders) > 0:
+        eprint("\nwhat holds the memory, {in_mb(now)} MB" + (if early > 0 then ", and what it grew since picture {early}" else ""))
+        loop t in part(holders, 0, min(12, length(holders))):
+            grew = if t.grew >= 2 * MB then "+" + in_mb(t.grew) else ""
+            eprint("  {pad_left(in_mb(t.now), 9, " ")} MB {pad_left(grew, 9, " ")}  {pad_right(t.name, 30, " ")} {t.at}")
+            if t.from is not "": eprint(c_dim("                          from {t.from}"))
+    if pictures < 30: return
+    takers = keep(sort_by(all, (a: Took, b: Took) -> truth: a.taken - a.now > b.taken - b.now), (t: Took) -> truth: t.taken - t.now >= pictures * 10000 and t.taken - t.now >= 8 * MB)
+    if length(takers) is 0: return
+    eprint("\nwhat is taken and given back, for each picture")
+    loop t in part(takers, 0, min(8, length(takers))):
+        eprint("  {pad_left(in_mb((t.taken - t.now) // pictures), 9, " ")} MB            {pad_right(t.name, 30, " ")} {t.at}")
+        if t.from is not "": eprint(c_dim("                          from {t.from}"))
+
+type Took: name: text, at: text, from: text, now: number, grew: number, taken: number
+MB = 1048576
+define in_mb(bytes: number) -> text:
+    hundredths = bytes * 100 // MB
+    "{hundredths // 100}.{pad_left("{hundredths % 100}", 2, "0")}"
 
 define percent(n: number, all: number) -> text:
     tenths = n * 1000 // max(all, 1)

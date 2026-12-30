@@ -149,6 +149,9 @@ static void watch_memory(void) {
 double rec_memory(void) { return (double)(heap_lent - heap_idle) * BLOCK_SIZE; }
 /* A picture is done: gpu_show says so, and a program without a window with `log_turn`. Its value is which one it was. */
 static long long turns_recorded;
+#if !defined(__wasm__)
+static void takes_picture(long long turn);
+#endif
 long long rec_turns(void) { return turns_recorded; }
 
 /* ---- Pictures that took too long ----
@@ -160,7 +163,7 @@ long long rec_turns(void) { return turns_recorded; }
 #define WARM 10
 typedef struct { int name; double own; } hitch_part;
 typedef struct { long long number; double ms, second; int count; hitch_part parts[PARTS]; } hitch;
-static struct { unsigned jars[JARS]; long long count, slow; double longest; unsigned long long last; hitch worst[HITCHES]; int hitches; } pictures_took;
+static struct { unsigned jars[JARS]; long long count; double longest; unsigned long long last; hitch worst[HITCHES]; int hitches; } pictures_took;
 static const double jar_of_most = 1.05;
 /* The time that `part` of all pictures were done within. */
 static double took_within(double part) {
@@ -192,6 +195,7 @@ static int own_times(const ring *r, unsigned long long from, unsigned long long 
     }
     return count;
 }
+static int is_slow(double ms, double usual) { return ms >= usual * 1.5 && ms >= usual + 0.5; }
 static void picture_took(ring *r) {
     unsigned long long end = r->count, now = r->all[(end - 1) % RING].at, last = pictures_took.last;
     pictures_took.last = now;
@@ -202,8 +206,8 @@ static void picture_took(ring *r) {
     pictures_took.jars[jar]++;
     pictures_took.count++;
     if (ms > pictures_took.longest) pictures_took.longest = ms;
-    if (pictures_took.count < 20 || ms < took_within(0.5) * 1.5 || ms < took_within(0.5) + 0.5) return;
-    pictures_took.slow++;
+    /* What is usual is not known among the first ones, so those are kept too, and asked again when it is told. */
+    if (pictures_took.count >= 20 && !is_slow(ms, took_within(0.5))) return;
     if (pictures_took.hitches == HITCHES) {
         for (int i = 1; i < HITCHES; i++) if (pictures_took.worst[i].ms < pictures_took.worst[at].ms) at = i;
         if (pictures_took.worst[at].ms >= ms) return;
@@ -232,6 +236,9 @@ long long rec_turn(void) {
     if (turns_recorded % 30 == 0) rec_number("memory, MB", rec_memory() / 1048576.0);
     happens(HAPPENED_PICTURE, 0, (double)++turns_recorded);
     picture_took(my_ring);
+#if !defined(__wasm__) && !defined(__APPLE__) && !defined(__ANDROID__) && (defined(__x86_64__) || defined(__aarch64__))
+    takes_picture(turns_recorded);
+#endif
     return 0;
 }
 
@@ -490,15 +497,22 @@ static void pile_words(pile *p, const char *text, size_t wide) {
 }
 /* How even the pictures were, and for the worst of them what took longer than it does. */
 static void say_hitches(pile *p) {
-    if (pictures_took.count < 20) return;
+    if (pictures_took.count < 20) { pictures_took.hitches = 0; return; }
     static const struct { const char *is; double part; } marks[] = {{"half within ", 0.5}, {"  19 of 20 ", 0.95}, {"  99 of 100 ", 0.99}, {"  longest ", 1}};
     double usual = took_within(0.5);
     pile_say(p, "\npictures, ms: ");
     for (int i = 0; i < 4; i++) pile_say(p, marks[i].is), pile_number(p, took_within(marks[i].part), 2, 0);
     pile_say(p, "\n");
-    if (!pictures_took.hitches) return;
-    pile_number(p, (double)pictures_took.slow, 0, 0);
-    pile_say(p, pictures_took.slow == 1 ? " took half as long again or more\n" : " of them took half as long again or more. The worst\n");
+    long long slow = 0;
+    double jar = 0.01;
+    int kept = 0;
+    for (int i = 0; i < JARS; i++, jar *= jar_of_most) if (is_slow(jar, usual)) slow += pictures_took.jars[i];
+    for (int i = 0; i < pictures_took.hitches; i++) if (is_slow(pictures_took.worst[i].ms, usual)) pictures_took.worst[kept++] = pictures_took.worst[i];
+    pictures_took.hitches = kept;
+    if (!kept) return;
+    if (slow < kept) slow = kept;
+    pile_number(p, (double)slow, 0, 0);
+    pile_say(p, slow == 1 ? " took half as long again or more\n" : " of them took half as long again or more. The worst\n");
     /* What each name takes in the pictures that are as they should be. */
     double *normal = (double *)calloc(NAMES, sizeof *normal);
     hitch_part *parts = (hitch_part *)malloc(256 * sizeof *parts);

@@ -31,7 +31,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
   the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
 - **Which picture stood still, and why** - `orbit run --record` says how even the pictures were and what took the time in the worst of them, with file and line. It looks at
-  the program a thousand times a second, so the functions that take the time are told with nothing written in the code, and what it waits for. `orbit compare` holds
+  the program a thousand times a second, so the functions that take the time are told with nothing written in the code, and what it waits for. It says which lines hold the memory, what only grows, and what is taken and left in each picture. `orbit compare` holds
   the last two runs beside each other and says only what changed. A `measure` that lay last in another made all that came after count as a part of it, and no longer does.
 - **A stop says the whole way there** - when a program stops by a mistake or reaches for memory that is not its own, `orbit run` says each function it came
   through and on what line. A game that was handed out writes only addresses in its log and its fault report, and `orbit way last.save` turns them into functions and lines

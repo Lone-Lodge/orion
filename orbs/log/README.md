@@ -76,6 +76,15 @@ Nothing need be written in the code to see which functions take the time: on Win
 each function is told with the line that has the most of it (as near as a call or a check in it says), how it was come to, the same for each of the worst pictures, and
 what the program waited for. Ctrl+C ends a run as if it ended by itself.
 
+The same run says which lines hold the memory, how much more each holds than long before, which is what a leak looks like when everything has an owner, and what is
+taken and given back in every picture. Large values are noted each one, small ones one in each half megabyte, so little is too little to be told of.
+
+```
+what holds the memory, 93.93 MB, and what it grew since picture 360
+      61.87 MB    +39.37  make_trail                     wolves.or:1
+                          from main wolves.or:10
+```
+
 `orbit run --record` keeps the numbers of the run before (`game.measured.before`), and after a change `orbit compare game.or` says what became
 slower or faster and where it is written. What differs no more than one picture does from another is left out.
 
