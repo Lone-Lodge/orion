@@ -44,7 +44,9 @@ the stand costs.
 | `worlds.or` `sites.or` | lands, trees, towns and models, `makes` |
 | `sounding.or` `scenes/show.tune` | what is heard, `sings` |
 | `playing.or` `matches.or` | what is played, `games` |
-| `wonders.or` | the great thing of a room, `wonder`: the cradle, the wall that dances, the invaders |
+| `wonders.or` | the great thing of a room, `wonder`: the cradle, the pool one stirs by walking, the wall that dances, the invaders |
+| `doors.or` | the doors between the rooms, `leaf`: they slide open for one who comes |
+| `rooms_heard.or` `scenes/rooms.tune` | steps by what the floor is made of, the doors, and what each room sounds like by itself |
 | `recipes.or` | the materials, each a few lines run on the card, for [`material`](../../orbs/material) |
 
 There is no `main`: a thing in a scene has components, as `plays = tower`, and a system runs for each thing that has those it asks for.

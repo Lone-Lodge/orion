@@ -15,3 +15,5 @@ cp tools/setup_stub.or tools/setup_ui.html "$to/tools/"
 cp CHANGELOG.md "$to/"
 # The few orbs that every program is made with, so that a first one needs no net.
 dist/orion.exe templates/windowless/start.or orbs orbs | tr -d '\r' | sed -n 's/^ORB //p' | while read -r orb; do cp -r "orbs/$orb" "$to/orbs/"; done
+# Which Orion it is, for `orbit version` and the projects that are made with it.
+sed -n 's|.*/v||p' "$to/outlines/from" > "$to/version"

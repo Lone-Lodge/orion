@@ -37,7 +37,7 @@ static double exact_ms(void) {
 #endif
 
 /* ---- The tree ---- */
-#define NODES 4096
+#define NODES 40000
 #define DEEP 256
 #define ORBS 64
 #define PICTURES 120
