@@ -25,7 +25,16 @@ define main() -> number:
     far((x: number) -> number: middle(x), 5)
 OR
 "$ORBIT" run prog.or > said.txt 2>&1; [ $? = 70 ] || fail "it should stop with 70" said.txt
+cat > small.or <<'OR'
+define worth(xs: list of number, at: number) -> number: xs[at]
+define pick(xs: list of number, day: number) -> number: worth(xs, day * 2)
+define main() -> number:
+    a = pick([3, 1, 2], 1)
+    a + pick([3, 1, 2], 4)
+OR
+"$ORBIT" run small.or > small.txt 2>&1
 grep -q "  in   " said.txt || { echo "  SKIP the way to a stop: no llvm-symbolizer and no addr2line"; exit 0; }
+grep -q "from main .*small.or:5$" small.txt || fail "what is worked out beforehand has no way" small.txt
 for row in "in   inner .*prog.or:3$" "from middle .*prog.or:7$" "from far .*prog.or:9$" "from main .*prog.or:12$"; do
     grep -q "$row" said.txt || fail "the way lacks \`$row\`" said.txt
 done
