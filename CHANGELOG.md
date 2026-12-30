@@ -16,6 +16,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   325 figures and a town at dusk. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
   The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
   of its own in place of the scene.
+- **Several movements at once** - `moves = "dance + wave on left arm at 0.5"` lays them on each other, for all of the body or a part of it, each as much as one says, and one goes softly
+  over into the next. The window Animate has a row for each. Models from Blender do it too, with `on bone Tail`.
+- **Curves for movements made by hand** - Curves in the window Animate shows how a hand, a foot or the head goes from star to star: pull a star up, down or along, pull how steep it is
+  there (Ctrl for one side), or say straight or still. The figure follows at once. `ui` has `trace`, a line through many places.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
   burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
@@ -336,6 +340,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A thousand things under one** - one of a thousand in a group is pulled as if it stood alone: only its own lines are read again. A picture took 102 ms and takes 19, undo 70 and now 26.
 - **Values in files are read and written faster** - what the compiler says of a type is looked through once and not for each value. A thousand things that are undone together: 508 ms and now 105, and the hitch when a hand lets go of them 540 and now 138.
 - **A thousand things pulled at once** - 80 ms a picture and now 45, in a page: a number is put in the place of another without reading the file around it, and a page reads a decimal itself in place of asking the browser.
+- **A pull costs what is pulled, not what the scene holds** - one thing among 10,000 in the editor, in a finished page: 14.4 ms a picture and now 4 to 5. The scene's
+  text is compared 16 bytes at a time and never copied for it, the names are looked through only when one is another, and only the boxes of what moved are worked out.
+  A thousand things at once: 48 ms and now about 4. The one in the hand is written in each picture, the others are only seen where they
+  will stand, and are written when the hand lets go. The panes are written anew ten times a second while the hand pulls.
+  One thing with a thousand under it: 36 to 49 ms and now about 5.
 - **Numbers become text 50 times faster** - one with a few decimals is written from its digits, the same as before: 40 ns where it was 2,000. Saved games, scenes and `"{x}"` have it.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
@@ -1303,6 +1312,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
+  the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
+- **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
+  its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
+- **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.
