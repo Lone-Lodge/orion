@@ -82,7 +82,8 @@ limit() {
 judge() {
     sed "s/^/  $1: /" "$2" | cut -c1-400
     if grep -q SKIP "$2"; then return; fi
-    grep -qE 'FAIL|Validation|orion:' "$2" && fail=1
+    # A newer layer says that it has another name for the switch below. It heeds this one, and older ones know no other.
+    grep -v 'VALIDATION-SETTINGS' "$2" | grep -qE 'FAIL|Validation|orion:' && fail=1
     grep -q "$3" "$2" || { echo "  $1: FAIL it ended before \"$3\""; fail=1; }
 }
 
