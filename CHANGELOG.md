@@ -1194,6 +1194,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **Mirrors without steps** - what a pane or a lake mirrors from outside of the picture ends softly and slantwise, and no longer as a stair of blocks. The panes of
   Bramblewick are a little bent, as old glass is.
+- **The 2D template lagged** - its wind was unpacked anew for every picture. The recordings of `wilds` and `orchestra` are now read the first time one asks and
+  then kept, with `kept_recording(name, bytes)` in `sound`, and both templates are among the games whose work `speed_test` counts.
 - **No dotted line where a lake meets a cliff** - foam thinner than a pixel is drawn as wide as one and as much fainter.
 - A large game could not be built for the web on Windows, "The command line is too long": the parts it is linked from are named in a file.
 - `orbit package linux web` made both in the same folder, and one took away what the other was making.

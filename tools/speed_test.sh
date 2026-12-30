@@ -16,17 +16,21 @@ command -v wasm-ld > /dev/null || { echo "  SKIP no wasm-ld here"; exit 0; }
 writes=""
 names=""
 for word in "$@"; do if [ "$word" = --write ]; then writes=--write; else names="$names $word"; fi; done
-names="${names:-apples stress showcase things bramblewick greenhouse}"
+names="${names:-apples stress showcase things bramblewick greenhouse template2d template3d}"
 
+# What a template is copied from. Both are named here, so that a change in one runs this.
+begins() { case "$1" in template2d) echo templates/2d ;; template3d) echo templates/3d ;; esac; }
 export ROOT work
+export -f begins
 for name in $names; do
-    [ -d "tests/speed/$name" ] || [ -d "examples/$name" ] || [ -d "games/$name" ] || { echo "  FAIL no example is called $name"; exit 1; }
+    [ -d "tests/speed/$name" ] || [ -d "examples/$name" ] || [ -d "games/$name" ] || [ -n "$(begins "$name")" ] || { echo "  FAIL no example is called $name"; exit 1; }
 done
 # With the editor in them, as while one works. Quick builds: what is counted is the same, and clang takes most of the time otherwise.
 build() {
     rm -rf "${work:?}/$1"
     mkdir -p "$work/$1"
-    cp -R "$(ls -d "tests/speed/$1" "examples/$1" "games/$1" 2>/dev/null | head -1)"/. "$work/$1"
+    cp -R "$(ls -d "tests/speed/$1" "examples/$1" "games/$1" $(begins "$1") 2>/dev/null | head -1)"/. "$work/$1"
+    if [ -n "$(begins "$1")" ]; then mv "$work/$1/start.or" "$work/$1/$1.or"; fi
     # The game is what is counted, and not the menu that comes before it.
     if [ -f "$work/$1/game.config" ]; then
         grep -v '^ *first = "menu"' "$work/$1/game.config" > "$work/$1/plain" || true
