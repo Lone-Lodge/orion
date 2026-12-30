@@ -3,7 +3,7 @@
 #   Glb  read_glb  model_in  whole_mesh  box_of
 #   Stance  at_rest  stance  mix_stance  held_at  movement_names  movement_length
 #           add_movement  shape_names  with_shape
-#   Acting  not_acting  acts  moves_said  move_once  has_movement  idles_in  bones_at  movement_drawn
+#   Acting  not_acting  acts  moves_said  MoveLayer  layers_said  layers_written  move_once  has_movement  idles_in  bones_at  movement_drawn
 #   GlbModel  on_card  copies_of  Actor  actor  actors_of
 #
 #   fox = model_in(embed "fox.glb")
@@ -733,7 +733,10 @@ public define stance(g: Glb, name: text, seconds: f32, once = false) -> Stance:
 
 # Somebody who goes from one movement over into another. `off` is how far it was from the new one when that began, and it is less for each
 # moment: nothing is mixed that lies in the past, so it can be told something else in the middle of a change.
-public type Acting: says: text, since: f32, nth: number, round: f32, turned: f32, off: list of NodePlace, last: Stance, clock: f32
+public type Acting: says: text, since: f32, nth: number, round: f32, turned: f32, off: list of NodePlace, last: Stance, clock: f32, over: list of ActingOver = []
+
+# One movement that lies on another: `much` is how far it has come in, and `holds` which nodes it has.
+type ActingOver: on: text, share: f32, much: f32, now: Acting, holds: list of truth
 
 # Somebody who has done nothing yet.
 public define not_acting() -> Acting:
@@ -743,17 +746,70 @@ public define not_acting() -> Acting:
 # So long it takes to go over into another movement.
 goes_over_in = 0.25
 
-# The movements in "Attack, Idle", in their order. What stands after `#` is only there to say the same again.
+# What `on` can say: the parts of a body on two legs.
+public body_areas = ["upper body", "arms", "left arm", "right arm", "head", "legs"]
+
+# One of the movements in "dance + wave on left arm at 0.5", where each lies on those before it: what is done one after the other in it, which part of the
+# body does it, "" for all of it, and how much of it is seen. In a model with other limbs `on` is a bone and all that hangs in it, as "bone Tail".
+public type MoveLayer: says: text, on: text = "", much: f32 = 1
+
+public define layers_said(says: text) -> list of MoveLayer:
+    example layers_said("dance + wave, idle on left arm at 0.5") is [MoveLayer{says: "dance"}, MoveLayer{says: "wave, idle", on: "left arm", much: 0.5}]
+    example layers_said("Sit on chair") is [MoveLayer{says: "Sit on chair"}]
+    loop one in split(says, "+"): collect layer_said(trim(one))
+
+define layer_said(one: text) -> MoveLayer:
+    edit out = MoveLayer{says: one}
+    ats = split(out.says, " at ")
+    choose trim(ats[length(ats) - 1]) as result number:
+        ok(x) then:
+            if length(ats) > 1 and x >= 0 and x <= 1:
+                out.much = x
+                out.says = trim(join(part(ats, 0, length(ats) - 1), " at "))
+        error(_why) then _ = 0
+    ons = split(out.says, " on ")
+    on = trim(ons[length(ons) - 1])
+    if length(ons) > 1 and (has(body_areas, on) or starts_with(on, "bone ")):
+        out.on = on
+        out.says = trim(join(part(ons, 0, length(ons) - 1), " on "))
+    out
+
+# As a scene has it.
+public define layers_written(all: list of MoveLayer) -> text:
+    example layers_written(layers_said("dance + wave on head at 0.5")) is "dance + wave on head at 0.5"
+    join(loop l in all: collect l.says + (if l.on is "" then "" else " on {l.on}") + (if l.much >= 1 then "" else " at {round(l.much * 100) / 100}"), " + ")
+
+# The movements in "Attack, Idle", in their order, and in "Walk + Wave" those of each layer. What stands after `#` is only there to say the same again.
 public define moves_said(says: text) -> list of text:
     example moves_said("Attack#2, Idle") is ["Attack", "Idle"]
-    names = loop one in split(says, ","): collect trim(split(one, "#")[0])
-    loop name in names where name is not "": collect name
+    example moves_said("Walk + Wave on arms") is ["Walk", "Wave"]
+    edit out: list of text = []
+    loop l in layers_said(says):
+        loop one in split(l.says, ","):
+            name = trim(split(one, "#")[0])
+            if name is not "": out = append(out, name)
+    out
 
-# `says` with a movement done once before what it says last: "Hit#1, Idle". Said again it is another text, so it is done again.
+# `says` with a movement done once before what it says last: "Hit#1, Idle". Said again it is another text, so it is done again. What lies on it goes on
+# meanwhile, and a movement that says which part does it, "wave on left arm", is laid on the others.
 public define move_once(says: text, name: text) -> text:
     example move_once("Idle", "Hit") is "Hit#1, Idle"
     example move_once("", "Hit") is "Hit#1, idle"
     example move_once("Hit#1, Idle", "Hit") is "Hit#2, Idle"
+    example move_once("Run + Wave on arms", "Hit") is "Hit#1, Run + Wave on arms"
+    example move_once("Run", "Hit on arms") is "Run + Hit#1, idle on arms"
+    edit all = layers_said(says)
+    new = layer_said(name)
+    edit nth = 0
+    if new.on is not "":
+        nth = length(all)
+        loop i, l in all where i > 0 and l.on is new.on: nth = i
+        if nth is length(all): all = append(all, MoveLayer{..new, says: ""})
+    all[nth].says = once_in(all[nth].says, new.says)
+    if new.on is not "": all[nth].much = new.much
+    layers_written(all)
+
+define once_in(says: text, name: text) -> text:
     before = split(says, ",")
     marked = split(before[0], "#")
     again = if length(marked) > 1 and trim(marked[1]) is "1" then "2" else "1"
@@ -786,7 +842,72 @@ define acting_at(g: Glb, names: list of text, into: f32) -> ActingAt:
 # How it is held when the clock says `clock` and it is told `says`: "Walk", or "Attack, Idle" for one that is done once before the other, or
 # "Fall, stay" for one that stays as it ended. "idle" is what is called so in the file. It goes over softly when it is told something else. A name that is not there is left out.
 # no example: changes what it is given - proven by test_it_goes_softly_from_one_movement_to_another
-public define acts(edit a: Acting, g: Glb, says: text, clock: f32) -> Stance:
+# In "Walk + Wave on arms" each lies on those before it; `holds` tells which nodes are in "arms".
+public define acts(edit a: Acting, g: Glb, says: text, clock: f32, holds: function(Glb, text) -> list of truth = below_bone) -> Stance:
+    all = layers_said(says)
+    step = clock - a.clock
+    edit out = acts_alone(edit a, g, all[0].says, clock)
+    if length(all) is 1 and length(a.over) is 0: return out
+    # One is the same as before when it is on the same part, the first there of those that are left.
+    edit was = a.over
+    edit over: list of ActingOver = []
+    loop i, l in all where i > 0:
+        edit its = ActingOver{on: l.on, share: l.much, much: 0, now: not_acting(), holds: []}
+        edit nth = -1
+        loop k, o in was where nth < 0 and o.on is l.on: nth = k
+        if nth >= 0:
+            its = was[nth]
+            was = part(was, 0, nth) + part(was, nth + 1, length(was))
+        else if l.on is not "": its.holds = holds(g, l.on)
+        its.share += (l.much - its.share) * (if step >= 0 and step < 1 then min(step / goes_over_in, 1) else 1)
+        out = lies_over(edit its, g, l.says, clock, step, true, out)
+        over = append(over, its)
+    # What is not said any longer goes away softly.
+    loop o in was:
+        edit its = o
+        out = lies_over(edit its, g, its.now.says, clock, step, false, out)
+        if its.much > 0: over = append(over, its)
+    a.over = over
+    out
+
+define lies_over(edit o: ActingOver, g: Glb, says: text, clock: f32, step: f32, is_said: truth, under: Stance) -> Stance:
+    # It is over when it comes to `idle`, and is held as it ended while it goes away.
+    edit names: list of text = []
+    edit ends = false
+    loop one in split(says, ","):
+        name = trim(split(one, "#")[0])
+        if name is "idle" and not has_movement(g, name): ends = true
+        if not ends and (name is "stay" or has_movement(g, name)): names = append(names, one)
+    if length(names) is 0 or trim(names[0]) is "stay":
+        o.much = 0
+        return under
+    top = acts_alone(edit o.now, g, if ends then "{join(names, ",")}, stay" else join(names, ","), clock)
+    edit left = clock - o.now.since
+    if ends: loop one in names: left -= movement_length(g, trim(split(one, "#")[0]))
+    is_on = is_said and (not ends or left < 0)
+    # One that has not been seen for long, or whose time was drawn, is as it should be at once.
+    by = if step >= 0 and step < 1 then step / goes_over_in else 1
+    o.much = clamp(o.much + (if is_on then by else 0 - by), 0, 1)
+    much = o.much * o.much * (3 - 2 * o.much) * o.share
+    if much <= 0: return under
+    whole = mix_stance(under, top, much)
+    if length(o.holds) is 0: return whole
+    Stance{places: loop i, p in under.places: collect if i < length(o.holds) and o.holds[i] then whole.places[i] else p, shapes: under.shapes}
+
+# "bone Tail": that bone and all that hangs in it. Nothing when there is none of that name.
+# no example: wants a model - proven by test_movements_lie_on_each_other
+public define below_bone(g: Glb, on: text) -> list of truth:
+    name = if starts_with(on, "bone ") then trim(part(on, 5, length(on))) else on
+    below_nodes(g, loop i, n in g.nodes where n.name is name: collect i)
+
+# These nodes and all that hangs in them.
+public define below_nodes(g: Glb, nodes: list of number) -> list of truth:
+    example below_nodes(Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}, []) is []
+    edit out: list of truth = []
+    loop i, n in g.nodes: out = append(out, has(nodes, i) or n.under >= 0 and n.under < i and out[n.under])
+    out
+
+define acts_alone(edit a: Acting, g: Glb, says: text, clock: f32) -> Stance:
     said = loop name in moves_said(says): collect if name is "idle" and not has_movement(g, name) then (if idles_in(g) is "" then "stay" else idles_in(g)) else name
     edit names = loop name in said where name is "stay" or has_movement(g, name): collect name
     if length(names) > 0 and names[0] is "stay": names = []
@@ -1560,3 +1681,36 @@ define test_a_small_picture_shows_how_it_is_held():
     drawn = movement_drawn(g, "Up", 32)
     # A line from top to bottom in the middle, and nothing beside it.
     require length(drawn) is 1024 and drawn[16 * 32 + 16] >> 24 > 200 and drawn[5 * 32 + 16] >> 24 > 200 and drawn[16 * 32 + 5] >> 24 is 0
+
+define test_movements_lie_on_each_other():
+    choose read_glb(test_flat_glb("", "")):
+        error(_why) then require false
+        ok(read) then:
+            edit g = read
+            plain = NodePlace{at: vec3(0, 0, 0), turned: quat_none(), size: vec3(1, 1, 1)}
+            g.nodes = [GlbNode{name: "Hips", under: -1, rest: plain}, GlbNode{name: "Tail", under: 0, rest: plain}, GlbNode{name: "Tip", under: 1, rest: plain}]
+            g.movements = []
+            held = (x: f32) -> Stance: Stance{places: loop _n in g.nodes: collect NodePlace{..plain, at: vec3(x, 0, 0)}, shapes: []}
+            add_movement(edit g, "Walk", [held(1), held(1)], 1)
+            add_movement(edit g, "Wag", [held(3), held(3)], 1)
+            edit a = not_acting()
+            along = (s: Stance) -> list of f32: loop p in s.places: collect round(p.at.x * 100) / 100
+            both = "Walk + Wag on bone Tail at 0.5"
+            _ = acts(edit a, g, "Walk", 0)
+            # It comes in softly, and lies on that bone and what hangs in it.
+            require along(acts(edit a, g, both, 0.01))[1] < 1.1
+            loop i in 1 to 10: _ = acts(edit a, g, both, i * 0.1)
+            require along(acts(edit a, g, both, 1.1)) is [1, 2, 2]
+            # It goes away as softly.
+            going = along(acts(edit a, g, "Walk", 1.15))[1]
+            require going > 1.5 and going < 2
+            loop i in 12 to 16: _ = acts(edit a, g, "Walk", i * 0.1)
+            require along(acts(edit a, g, "Walk", 1.7)) is [1, 1, 1] and length(a.over) is 0
+            # Once, over what goes on: a second of it, and then away.
+            once = move_once("Walk", "Wag on bone Tail")
+            require once is "Walk + Wag#1, idle on bone Tail"
+            edit most: f32 = 0
+            loop i in 18 to 26: most = max(most, along(acts(edit a, g, once, i * 0.1))[2])
+            require most is 3
+            loop i in 27 to 32: _ = acts(edit a, g, once, i * 0.1)
+            require along(acts(edit a, g, once, 3.3)) is [1, 1, 1]
