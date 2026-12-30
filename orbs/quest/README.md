@@ -44,8 +44,9 @@ loop fault in stuck_quests(book, {"wolf slain": 2, "key": 0}): print_line(fault)
 does all that a player could do, in every order there is, and tells of a quest that can never be
 begun, never be done, or be begun so that it never ends, with the shortest way there. Say how many
 there are of what the world has only a few of; there is plenty of the rest. What one quest gives
-another is counted. Nothing is taken from the player and no time goes, so it does not see what is
-lost by that. Put it in a test: `require stuck_quests(book, there_is) is []`.
+another is counted, and one whose `needs` hold begins at once, as in a game. What it tells of is surely
+stuck. That it tells of nothing holds as long as nobody takes what the player has: a talk or a trade
+that does, and time that runs out, it does not see. Put it in a test: `require stuck_quests(book, there_is) is []`.
 
 ## In a game
 
