@@ -471,6 +471,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   four numbers are reckoned at a time.
 - **`p.xs = append(p.xs, v)` two and a half times as fast** - a list in a record is written in where it lies, when nobody else has it, and a list or a record that is handed on
   with `edit` costs next to nothing. All that is born, sent and gathered goes that way: 100,000 things are born in 15 ms, before 25, and gone in 3, before 7.
+- **What moves goes three times as fast on a core** - a loop such as `at[i] = add(at[i], scale(speed[i], dt))` goes through x, y and z as one row of numbers, four at a time.
+  And a loop that takes 0.05 ms or more is shared by all cores, before 0.1. 100,000 things move in 0.08 ms, before 0.12.
 - **`when life is added`, `when life is removed`** - a system that runs once for each thing that gets a component, or that had one, with what it
   had. Each system is measured under its own name in F12. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.

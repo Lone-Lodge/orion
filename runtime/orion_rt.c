@@ -2488,7 +2488,7 @@ long long orion_par_in_place(void *closure, long long low, long long high) {
 #if defined(__wasm__)
 long long orion_par_short(void *closure, long long low, long long high) { return orion_par_range(closure, low, high); }
 #else
-#define PAR_LITTLE 100000.0 /* nanoseconds */
+#define PAR_LITTLE 50000.0 /* nanoseconds. Shared by four, a loop of 60 takes 36 */
 long long orion_par_short(void *closure, long long low, long long high) {
     /* By the code of the turn: how long one of them took. */
     static struct { long long code; double turn; } known[256];
