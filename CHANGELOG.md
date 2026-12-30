@@ -12,7 +12,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
 - **Graphics settings as other games have them** - Low, Medium, High and Epic, and each part by itself: anti-aliasing (off, FXAA, MSAA 4x, TAA), texture filtering, textures,
-  the sharpness of shadows, lamps with shadows, detail far off, grass and effects. A game has its own row with one line, `quality("crowd", low: 0.3, medium: 0.6, epic: 1.5)`,
+  the sharpness of shadows and reflections, lamps with shadows, detail far off, grass and effects. A game has its own row with one line, `quality("crowd", low: 0.3, medium: 0.6, epic: 1.5)`,
   that says what each level gives. In `game.config` the levels are now called `low`, `medium`, `high` and `epic`, before `simple`, `middle` and `full`.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer

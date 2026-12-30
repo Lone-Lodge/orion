@@ -167,7 +167,7 @@ many = to_whole(400 * quality("crowd", low: 0.3, medium: 0.6, epic: 1.5, hint: "
 ```
 
 1 is as it was made and what High has. The row "Crowd" comes in the menu by itself, under Picture and Quality, goes with the level, and can be chosen alone.
-Ask once a picture, and not once for each thing. The engine's own rows are made so too: the sharpness of shadows, lamps with shadows, detail far off,
+Ask once a picture, and not once for each thing. The engine's own rows are made so too: the sharpness of shadows and reflections, lamps with shadows, detail far off,
 grass, effects and textures, each only in a game that has such a thing. `game.config` says what a game begins with: `level = "medium"` and `parts = {"crowd": "low"}`.
 
 What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
