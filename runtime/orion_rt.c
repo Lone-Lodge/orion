@@ -4254,6 +4254,30 @@ static void pack_bytes(const void *from, size_t n) {
     packing.used += n;
 }
 
+/* `source` with `now` in the place of what stands from `from` until `upto`, copied once. */
+const char *text_with(const char *source, long long from, long long upto, const char *now) {
+    long long n = orion_tlen_c(source), more = orion_tlen_c(now);
+    char *out = orion_text_alloc(from + more + n - upto);
+    memcpy(out, source, (size_t)from);
+    memcpy(out + from, now, (size_t)more);
+    memcpy(out + from + more, source + upto, (size_t)(n - upto));
+    return out;
+}
+
+/* How far two texts are the same from the first, and from the last down to `from`. Large steps first: memcmp reads many bytes at a time. */
+long long text_same_first(const char *a, const char *b) {
+    long long na = orion_tlen_c(a), nb = orion_tlen_c(b), least = na < nb ? na : nb, same = 0;
+    for (long long step = 4096; step; step /= 8)
+        while (same + step <= least && memcmp(a + same, b + same, (size_t)step) == 0) same += step;
+    return same;
+}
+long long text_same_last(const char *a, const char *b, long long from) {
+    long long na = orion_tlen_c(a), nb = orion_tlen_c(b), least = (na < nb ? na : nb) - from, same = 0;
+    for (long long step = 4096; step; step /= 8)
+        while (same + step <= least && memcmp(a + na - same - step, b + nb - same - step, (size_t)step) == 0) same += step;
+    return same;
+}
+
 long long config_begin(const char *shape) {
     unsigned long long head[2] = {pack_hash(shape, (size_t)orion_tlen_c(shape)), 0};
     packing.used = 0;
