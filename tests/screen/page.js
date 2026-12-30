@@ -27,6 +27,8 @@ server.listen(0, '127.0.0.1', async () => {
   // A shader made at once holds up all of the browser; those made side by side do not.
   // A program that shows no window has nothing to draw meanwhile, so its looks for smooth edges may be.
   await page.addInitScript(() => {
+    globalThis.visits = [];
+    globalThis.open = (address, _to, how) => { globalThis.visits.push(`${address} ${how}`); return null; };
     globalThis.madeAtOnce = 0;
     let turns = false;
     const soon = globalThis.requestAnimationFrame;
@@ -166,6 +168,10 @@ server.listen(0, '127.0.0.1', async () => {
       }).map((cut) => `${shaderName(text)} without ${cut}`));
     });
     if (broken.length) console.log(`FAIL ${broken.length} shaders break when a part is left out: ${broken.slice(0, 3).join(', ')}`);
+  }
+  if (name === 'window') {
+    const visits = await page.evaluate(() => globalThis.visits);
+    if (!visits.length || visits.some((it) => it !== 'https://a.test/mods?id=7 noopener,noreferrer')) console.log(`FAIL other pages opened: ${visits}`);
   }
   await browser.close();
   server.close();

@@ -19,6 +19,8 @@ draw_scene(edit r, view, scenery(v) + woods_in(edit woods, eye.from, wind))
 - **Nothing pops up.** `woods_changed` says where the land became another. New trees shoot up and
   swing back a little, and those that are gone sink away. What the land has from the beginning
   stands there at once.
+- **One walks round a trunk and through a bush.** `trunks_near` answers with bodies for `physics` near a place, as `things_under` in
+  [`adventure`](../adventure) wants them, and `woods_in(.., nudges: nudges_in(t))` lets the leaves go aside.
 - **The hand does not wait.** Where trees stand is found out on another core, a few squares of 64
   metres at a time, those nearest the middle first.
 
@@ -27,7 +29,7 @@ draw_scene(edit r, view, scenery(v) + woods_in(edit woods, eye.from, wind))
 | what stands for what | `Kind` `leafy_kinds` `tree_kinds` `leave_to` |
 | each picture | `Woodland` `new_woodland` `follow_woods` `woods_in` |
 | when the land is shaped | `woods_changed` |
-| what stands where | `trees_on` `trees_in` `is_wooded` |
+| what stands where | `trees_on` `trees_in` `is_wooded` `trunks_near` |
 | for things of your own | `springs_up` |
 
 ## What it does not do
