@@ -79,6 +79,9 @@ title fallen:
 - **Not everything is done in every step**: `every 0.5 seconds` spreads the things over the steps, and `when life changes` waits for it.
 - **Facts** are numbers by name that all parts of a game share: `send(edit world, Note{name: "bell rung"})` adds one, and `fact(facts, "bell rung")` with `facts: Facts`
   reads it. Rules, quests, talks and bags go by the same ones, so they need not know of each other.
+- **Each system is measured** under its own name, `system burn`: F12 and `orbit worst` say which of them takes the time.
+- **What comes and goes is heard**: `when life is added` runs once for each thing that gets a life, born with it or given it later, and
+  `when life is removed` once for each that had one, with what it had, also when the thing itself is gone. That one reads `life` and no other component.
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,

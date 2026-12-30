@@ -452,7 +452,7 @@ Ett system körs för varje sak som har det som står inom parentesen, och ser b
 | `foes: all(at, life)` | alla som har dessa: `rows_in(foes)`, `near(foes, at, 12)` |
 | `edit world` | `send(edit world, Hurt{...})` `spawn(edit world, Entity{...})` `destroy(edit world, me)` `add_components(edit world, me, Entity{...})` |
 
-Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `after other`, `on server`, eller `-> list of Copies` och liknande för
+Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `when life is added`, `when life is removed`, `after other`, `on server`, eller `-> list of Copies` och liknande för
 det som bara visar något. Efter en komponents typ kan det stå `only owner` eller `only server`.
 
 Det som står på skärmen skrivs i egna filer, som `ui/score.ui` bredvid spelet. De är med för att de ligger där:
