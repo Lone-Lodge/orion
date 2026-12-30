@@ -87,6 +87,7 @@ void PAGE(card_draw_counted)(int look, int counted);
 int PAGE(card_run)(int work, int turns);
 void PAGE(card_run_counted)(int work, int counted);
 void PAGE(card_forget)(int id, int again);
+void PAGE(card_filtering)(int most);
 int PAGE(card_there)(int id);
 
 static const char *page_text(int (*asked)(char *, int)) {
@@ -278,6 +279,7 @@ i64 gpu_prompt(i64 how) { return 0; }
 /* The browser shows them in step. */
 i64 gpu_in_step(i64 on) { return 0; }
 i64 gpu_memory(i64 all) { return 0; }
+i64 gpu_filtering(i64 most) { page_card_filtering((int)most); return 1; }
 i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }

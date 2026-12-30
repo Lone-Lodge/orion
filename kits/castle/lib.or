@@ -514,6 +514,53 @@ define last_ones(by_hand: list of Hole, round: f32) -> list of Hole:
 # A place in the world as the frame sees it.
 define seen_from(f: Frame, at: Vec3) -> Vec3: turn(quat_back(f.turned), sub(at, f.at))
 
+# Whether what wears that is a room or a door to it, and not of all that is seen from outside.
+public define is_of_room(wears: text) -> truth:
+    example is_of_room("room, rough 0.2")
+    starts_with(wears, "room")
+
+# What stands still of all the rooms there are.
+public define castle_rooms(built: list of Built) -> list of Part:
+    example length(castle_rooms([])) is 0
+    edit out: list of Part = []
+    loop b in built where b.line.kind is "hall": out = out + keep(b.all.parts, (q: Part): is_of_room(q.wears) and not starts_with(q.kind, "door "))
+    out
+
+# The leaf of a door that can be opened: its boards and what sits on them, where it hangs, how wide and high it is, and its way out.
+public type DoorLeaf: line: number, parts: list of Part, hinge: Vec3, middle: Vec3, wide: f32, high: f32, turned: Quat
+
+# The doors of all that is built that have a room behind them. A tower has none yet, and its door is only seen.
+public define castle_doors(built: list of Built) -> list of DoorLeaf:
+    example length(castle_doors([])) is 0
+    edit out: list of DoorLeaf = []
+    loop b in built where b.line.kind is "hall" and any(b.all.parts, (q: Part): q.kind is "room floor"):
+        edit boards: list of Part = []
+        loop q in b.all.parts:
+            if q.kind is "door leaf" or q.kind is "door iron": boards = append(boards, q)
+            else if length(boards) > 0:
+                out = append(out, leaf_of(b.line.id, boards))
+                boards = []
+        if length(boards) > 0: out = append(out, leaf_of(b.line.id, boards))
+    out
+
+define leaf_of(line: number, parts: list of Part) -> DoorLeaf:
+    planks = keep(parts, (q: Part): q.kind is "door leaf")
+    first = planks[0]
+    final = planks[length(planks) - 1]
+    foot = first.at.y - first.size.y / 2
+    aside = turn(first.turned, vec3(1, 0, 0))
+    edit high: f32 = 0
+    loop q in planks: high = max(high, q.size.y)
+    hinge = sub(first.at, scale(aside, first.size.x / 2))
+    middle = scale(add(first.at, final.at), 0.5)
+    DoorLeaf{line: line, parts: parts, hinge: vec3(hinge.x, foot, hinge.z), middle: vec3(middle.x, foot, middle.z), wide: distance(vec3(first.at.x, 0, first.at.z), vec3(final.at.x, 0, final.at.z)) + first.size.x, high: high, turned: first.turned}
+
+# Its parts when it stands `open`, 0 to 1: it goes in, about its hinges.
+public define leaf_open(d: DoorLeaf, open: f32) -> list of Shown:
+    # no example: takes a page to write out - proven by test_a_hall_with_a_door_has_a_room
+    way = quat_about(vec3(0, 1, 0), open * 1.75)
+    loop q in d.parts: collect Shown{at: add(d.hinge, turn(way, sub(q.at, d.hinge))), turned: quat_times(way, q.turned), size: q.size, paint: q.paint}
+
 # A leaf of boards in a door, under its arch, with iron over it and a ring to pull. The frame is that of the wall.
 define leaf_in(f: Frame, h: Hole) -> list of Part:
     w = moved_frame(f, vec3(h.far, h.sill, 0 - window_deep + 0.04))
@@ -528,8 +575,9 @@ define leaf_in(f: Frame, h: Hole) -> list of Part:
         n = base + k
         board = laid(w, n, vec3(x, tall / 2, 0), vec3(each - 0.02, tall, 0.12), Form.block, scale(f.dress.paint, 0.86 + 0.28 * luck(f, n, 4)), of: "paint")
         out = append(out, Part{..board, kind: "door leaf"})
-    loop i, y in [0.28, 0.82]: out = append(out, laid(w, base + 20 + i, vec3(0 - h.half * 0.2, h.spring * y, 0.08), vec3(h.half * 1.5, 0.08, 0.05), Form.block, iron))
-    out = append(out, laid(w, base + 24, vec3(h.half * 0.66, h.spring * 0.55, 0.1), vec3(0.13, 0.13, 0.08), Form.stone, gold))
+    with_it = (q: Part) -> Part: Part{..q, kind: "door iron"}
+    loop i, y in [0.28, 0.82]: out = append(out, with_it(laid(w, base + 20 + i, vec3(0 - h.half * 0.2, h.spring * y, 0.08), vec3(h.half * 1.5, 0.08, 0.05), Form.block, iron)))
+    out = append(out, with_it(laid(w, base + 24, vec3(h.half * 0.66, h.spring * 0.55, 0.1), vec3(0.13, 0.13, 0.08), Form.block, gold)))
     # A step before it.
     append(out, laid(w, base + 25, vec3(0, 0.02, 0.62), vec3(h.half * 2 + 0.7, 0.24, 0.9), Form.stone, trim_paint(f, base + 25), of: "stone"))
 
@@ -876,15 +924,21 @@ define hall(site: Site, p: Part) -> list of Part:
     puts = put_on_sides(site, sides)
     is_plain = is_bare(site.line)
     out = out + hung_on_sides(puts, sides)
+    # One who puts a door in it gets a room behind it, with its floor over all the ground there is under it.
+    has_room = long > 4 and wide > 4 and not is_torn(site.line) and any(puts, (o: OnSide): o.put.kind is "door")
+    floor_at = door + 0.05
+    edit cut: list of list of Hole = []
     loop side in [0, 1]:
         own = Frame{..sides[side].frame, seed: numbered(p, 10 + side)}
         every = loop k in 0 until (if is_plain then 0 else bay_count): collect Hole{far: 0.6 + (k + 0.5) * bay, sill: sill, half: window_half, spring: window_up, pointed: true, leaf: false}
-        by_hand = last_ones(loop h in opened_on(site, puts, side, long, min(bay / 2 - 0.55, 1.2), foot, high - 0.5): collect between_piers(h, bay, bay_count), 0)
+        by_hand = last_ones(loop h in opened_on(site, puts, side, long, min(bay / 2 - 0.55, 1.2), foot, high - 0.5): collect on_floor(between_piers(h, bay, bay_count), has_room, floor_at), 0)
         holes = making_room(every, by_hand, 0) + by_hand
+        cut = append(cut, holes)
         out = out + wall_face(own, long, high, 0, holes)
+        if has_room: out = out + steps_to(own, by_hand)
         loop h in holes: out = out + window_in(own, h)
         loop k in 0 to bay_count: out = out + buttress(moved_frame(own, vec3(0.6 + k * bay, 0, 0)), high * 0.93, 600000 + k * 100)
-        out = out + ledge(own, long, high - 0.12, 300000) + ledge(own, long, sill - 0.55, 301000)
+        out = out + ledge(own, long, high - 0.12, 300000) + ledge(own, long, sill - 0.55, 301000, by_hand)
         # Little arches under the eaves.
         loop k in 0 until fitted(long, 0.9):
             n = 302000 + k
@@ -898,21 +952,107 @@ define hall(site: Site, p: Part) -> list of Part:
             t: f32 = 0.2
             out = out + dormer(Frame{..moved_frame(own, vec3(0.6 + (k + 1) * bay, high + t * rise, 0.1 - t * wide / 2)), seed: numbered(p, 60 + k + side * 20)}, 0.55)
     loop end in [0, 1]:
-        by_hand = last_ones(loop h in opened_on(site, puts, 2 + end, wide, 1.4, foot, high + rise * 0.86): collect under_slopes(h, wide, high, rise), 0)
+        by_hand = last_ones(loop h in opened_on(site, puts, 2 + end, wide, 1.4, foot, high + rise * 0.86): collect on_floor(under_slopes(h, wide, high, rise), has_room, floor_at), 0)
+        cut = append(cut, gable_holes(wide, high, rise, door, tall, by_hand, is_plain))
+        if has_room: out = out + steps_to(Frame{..sides[2 + end].frame, seed: numbered(p, 34 + end)}, by_hand)
         out = out + gable(Frame{..sides[2 + end].frame, seed: numbered(p, 30 + end)}, wide, high, rise, door, tall, by_hand, is_plain)
     # What is inside, so that nobody sees through.
-    out = out + fill(site, f, 1, vec3(long / 2, high / 2, 0), vec3(long - 0.8, high, wide - 0.8))
+    if has_room:
+        loop i, side in sides: out = out + inner_wall(Frame{..side.frame, seed: numbered(p, 90 + i)}, side.long, floor_at, high, cut[i])
+        out = out + room_in(Frame{..f, seed: numbered(p, 95)}, long, wide, floor_at, high)
+    else: out = out + fill(site, f, 1, vec3(long / 2, high / 2, 0), vec3(long - 0.8, high, wide - 0.8))
     out = append(out, laid(f, 2, vec3(long / 2, high + rise * 0.47, 0), vec3(long - 0.5, rise * 0.94, wide * 0.95), Form.wedge, scale(f.dress.roof, 0.5), of: "roof"))
     # The ridge, with a crest.
     loop k in 0 until fitted(long, 0.7):
         each = long / fitted(long, 0.7)
         out = append(out, laid(f, 700000 + k, vec3((k + 0.5) * each, high + rise + 0.24, 0), vec3(each * 0.97, 0.26, 0.3), Form.stone, scale(slate_paint(f, 700000 + k), 1.15), of: "roof"))
         if k % 2 is 0: out = append(out, laid(f, 710000 + k, vec3((k + 0.5) * each, high + rise + 0.5, 0), vec3(0.14, 0.4, 0.1), Form.cone, gold))
+    if not has_room: return out
+    # The room and its doors are told by what they wear, so that they can be drawn by themselves.
+    loop q in out: collect if starts_with(q.kind, "door ") or starts_with(q.kind, "room ") then Part{..q, wears: if q.wears is "" then "room" else "room, {q.wears}"} else q
+
+# A door of a room stands on its floor, also where the ground is lower.
+define on_floor(h: Hole, has_room: truth, floor_at: f32) -> Hole:
+    if h.leaf and has_room then Hole{..h, sill: floor_at, half: max(h.half, 0.6)} else h
+
+# From the ground, as deep as anybody has to, up to each door.
+define steps_to(f: Frame, holes: list of Hole) -> list of Part:
+    edit out: list of Part = []
+    loop h in holes where h.leaf and h.sill > 0.95:
+        # The ground lies 0.6 over the foot at the least, and what is under it is not seen.
+        count = min(to_whole((h.sill - 0.6) / 0.2), 9)
+        loop k in 0 until count:
+            top = h.sill - 0.1 - k * 0.2
+            out = append(out, Part{..laid(f, 810000 + to_whole(h.far * 7) * 10 + k, vec3(h.far, top / 2, 0.85 + k * 0.36), vec3(h.half * 2 + 0.9, top, 0.4), Form.block, trim_paint(f, k), of: "stone"), kind: "room step"})
     out
 
-define ledge(f: Frame, long: f32, y: f32, base: number) -> list of Part:
+plaster = vec3(0.66, 0.60, 0.50)
+boards_paint = vec3(0.34, 0.23, 0.14)
+
+# The inside of a wall, from the floor to the eaves, with a place for each opening.
+define inner_wall(f: Frame, long: f32, low: f32, high: f32, holes: list of Hole) -> list of Part:
+    edit edges: list of f32 = [0.42, long - 0.42]
+    loop h in holes: edges = edges + [h.far - h.half - 0.04, h.far + h.half + 0.04]
+    at = sorted(keep(edges, (x: f32): x > 0.41 and x < long - 0.41))
+    edit out: list of Part = []
+    edit n = 0
+    loop i in 0 until length(at) - 1:
+        a = at[i]
+        b = at[i + 1]
+        if b - a < 0.02: continue
+        # What is left of it from the floor and up.
+        edit left: list of Vec2 = [vec2(low, high)]
+        loop h in holes where h.far - h.half - 0.04 < (a + b) / 2 and h.far + h.half + 0.04 > (a + b) / 2:
+            from = if h.leaf then low else h.sill - 0.04
+            edit now: list of Vec2 = []
+            loop s in left:
+                if from - s.x > 0.03: now = append(now, vec2(s.x, min(s.y, from)))
+                if s.y - top_of(h) > 0.03: now = append(now, vec2(max(s.x, top_of(h)), s.y))
+            left = now
+        loop s in left:
+            if s.y - s.x > 0.03: out = append(out, Part{..laid(f, 800000 + n, vec3((a + b) / 2, (s.x + s.y) / 2, -0.52), vec3(b - a, s.y - s.x, 0.22), Form.block, plaster), kind: "room wall"})
+            n += 1
+    # The sky through the glass, for who is in there.
+    loop i, h in holes where not h.leaf:
+        full = top_of(h) - h.sill
+        out = append(out, Part{..laid(f, 805000 + i, vec3(h.far, h.sill + full / 2, -0.44), vec3(h.half * 2 + 0.06, full, 0.03), Form.block, vec3(0.86, 0.92, 0.98)), kind: "room light"})
+    out
+
+# A floor of boards with a carpet, beams under the roof, a long table with benches, and light.
+define room_in(f: Frame, long: f32, wide: f32, low: f32, high: f32) -> list of Part:
+    put = (n: number, at: Vec3, size: Vec3, paint: Vec3) -> Part: Part{..laid(f, n, at, size, Form.block, paint), kind: "room thing"}
+    edit out = [Part{..laid(f, 1, vec3(long / 2, low / 2, 0), vec3(long - 0.5, low, wide - 0.5), Form.block, boards_paint), kind: "room floor"}]
+    out = append(out, put(2, vec3(long / 2, low + 0.01, 0), vec3(long - 2.4, 0.03, min(wide * 0.3, 2.4)), scale(f.dress.paint, 0.8)))
+    count = fitted(long - 1.2, 3.5)
+    loop k in 1 until count: out = append(out, put(10 + k, vec3(0.6 + k * (long - 1.2) / count, high - 0.2, 0), vec3(0.3, 0.4, wide - 1.1), boards_paint))
+    # Along the wall behind, so that there is a way in from the other three sides.
+    if long > 7 and wide > 6:
+        table_long = min(long - 5, 7)
+        z = 0 - wide / 2 + 2
+        out = append(out, put(30, vec3(long / 2, low + 0.8, z), vec3(table_long, 0.1, 1), scale(boards_paint, 1.5)))
+        loop side in [-1, 1]:
+            out = append(out, put(32 + side, vec3(long / 2 + side * (table_long / 2 - 0.4), low + 0.38, z), vec3(0.14, 0.76, 0.8), scale(boards_paint, 1.3)))
+            out = append(out, put(36 + side, vec3(long / 2, low + 0.45, z + side * 0.85), vec3(table_long - 0.3, 0.09, 0.34), scale(boards_paint, 1.4)))
+            loop end in [-1, 1]: out = append(out, put(40 + side * 3 + end, vec3(long / 2 + end * (table_long / 2 - 0.6), low + 0.2, z + side * 0.85), vec3(0.1, 0.42, 0.3), scale(boards_paint, 1.3)))
+    # A lantern on a chain, one for each seven metres.
+    lights = fitted(long, 7)
+    loop k in 0 until lights:
+        x = (k + 0.5) * long / lights
+        hangs = high - low - 3.4
+        y = high - hangs
+        out = append(out, put(50 + k * 4, vec3(x, high - hangs / 2, 0), vec3(0.05, hangs, 0.05), iron))
+        out = append(out, Part{..put(51 + k * 4, vec3(x, y - 0.2, 0), vec3(0.34, 0.4, 0.34), vec3(1, 0.8, 0.45)), kind: "lamp"})
+        out = append(out, put(52 + k * 4, vec3(x, y + 0.04, 0), vec3(0.46, 0.08, 0.46), iron))
+        out = append(out, put(53 + k * 4, vec3(x, y - 0.44, 0), vec3(0.42, 0.08, 0.42), iron))
+    out
+
+# A band along a wall, broken where an opening is.
+define ledge(f: Frame, long: f32, y: f32, base: number, holes: list of Hole = []) -> list of Part:
     count = fitted(long, 1.1)
-    loop k in 0 until count: collect laid(f, base + k, vec3((k + 0.5) * long / count, y, 0.02), vec3(long / count * 1.0, 0.24, 0.5), Form.stone, trim_paint(f, base + k), of: "stone")
+    edit out: list of Part = []
+    loop k in 0 until count:
+        loop s in left_of(holes, k * long / count, (k + 1) * long / count, y): out = append(out, laid(f, base + k, vec3((s.x + s.y) / 2, y, 0.02), vec3(s.y - s.x, 0.24, 0.5), Form.stone, trim_paint(f, base + k), of: "stone"))
+    out
 
 # A pier against a wall, that gets thinner in two steps and ends in a small spire.
 define buttress(f: Frame, high: f32, base: number) -> list of Part:
@@ -931,7 +1071,7 @@ define buttress(f: Frame, high: f32, base: number) -> list of Part:
     out = append(out, laid(f, base + 71, vec3(0, high + 1.35, 0.22), vec3(0.62, 1.3, 0.62), Form.cone, scale(f.dress.roof, 1.1), of: "roof"))
     append(out, laid(f, base + 72, vec3(0, high + 2.05, 0.22), vec3(0.14, 0.4, 0.14), Form.cone, gold))
 
-define gable(f: Frame, wide: f32, high: f32, rise: f32, door: f32, tall: f32, by_hand: list of Hole, is_plain: truth) -> list of Part:
+define gable_holes(wide: f32, high: f32, rise: f32, door: f32, tall: f32, by_hand: list of Hole, is_plain: truth) -> list of Hole:
     half = min(wide * 0.17, 1.5)
     sill = door + tall * 0.3
     great = Hole{far: wide / 2, sill: sill, half: half, spring: max(tall * 0.72 - half * 1.732, 1.2), pointed: true, leaf: false}
@@ -940,7 +1080,10 @@ define gable(f: Frame, wide: f32, high: f32, rise: f32, door: f32, tall: f32, by
     sides = if wide > 6.5 then [Hole{far: wide * 0.17, sill: sill + 0.4, half: 0.36, spring: tall * 0.36, pointed: true, leaf: false}, Hole{far: wide * 0.83, sill: sill + 0.4, half: 0.36, spring: tall * 0.36, pointed: true, leaf: false}] else []
     # A round window is a round arch over an arch turned round, near enough: its ring hides the rest.
     eye = Hole{far: wide / 2, sill: rose_at - rose * 0.8, half: rose * 0.92, spring: rose * 0.8, pointed: false, leaf: false}
-    holes = making_room(if is_plain then [] else sides + [great, eye], by_hand, 0) + by_hand
+    making_room(if is_plain then [] else sides + [great, eye], by_hand, 0) + by_hand
+
+define gable(f: Frame, wide: f32, high: f32, rise: f32, door: f32, tall: f32, by_hand: list of Hole, is_plain: truth) -> list of Part:
+    holes = gable_holes(wide, high, rise, door, tall, by_hand, is_plain)
     edit out = wall_face(f, wide, high, rise + 0.3, holes)
     loop h in holes: out = out + window_in(f, h)
     # Stones that lie along the slopes, and a point on top.
@@ -1198,7 +1341,12 @@ public define castle_solid(kind: text, p: Part) -> maybe Part:
         out = turn(p.turned, vec3(0, 0, window_deep + 0.06))
         return some(Part{..p, kind: "glass", at: add(p.at, out), size: vec3(p.size.x, p.size.y, 0.14)})
     if p.kind is "door leaf": return some(Part{..p, at: add(p.at, turn(p.turned, vec3(0, 0, window_deep))), size: vec3(p.size.x, p.size.y, 0.14)})
-    if p.kind is "lamp": return some(p)
+    if p.kind is "lamp" or p.kind is "room step": return some(p)
+    # The wall of a room is met as thick as it is, stones and all, and its floor goes out over the sill.
+    if p.kind is "room wall": return some(Part{..p, at: add(p.at, turn(p.turned, vec3(0, 0, 0.205))), size: vec3(p.size.x, p.size.y, 0.63)})
+    if p.kind is "room floor": return some(Part{..p, size: vec3(p.size.x + 0.5, p.size.y, p.size.z + 0.5)})
+    if p.kind is "room thing": return if p.size.x * p.size.z > 0.8 and p.size.y > 0.05 and p.size.y < 0.3 then some(p) else none
+    if p.kind is "door iron" or p.kind is "room light": return none
     if p.kind is "slit": return none
     # The inside of a roof is its tiles to a hand.
     if (p.form is Form.cone or p.form is Form.wedge) and p.size.x * p.size.y * p.size.z > 8: return some(Part{..p, kind: "tile"})
@@ -1454,6 +1602,30 @@ define test_a_door_goes_down_to_the_ground():
         found = boards(fit(l, "door", vec3(0, 3, 8), 1, flat_ground))
         require length(found) > 2 and length(boards(l)) is 0
         loop p in found: require abs(p.at.y - p.size.y / 2 - 2) < 0.1
+
+define test_a_hall_with_a_door_has_a_room():
+    hall = draw_castle(1, "hall", [vec3(-8, 0, 0), vec3(8, 0, 0)])
+    require length(castle_doors(build([hall], flat_ground, castle_kit))) is 0
+    built = build([fit(hall, "door", vec3(1, 3, 4), 1, flat_ground)], flat_ground, castle_kit)
+    doors = castle_doors(built)
+    require length(doors) is 1 and doors[0].wide > 1.1 and doors[0].high > 1.9
+    # A part that has become others is no longer there.
+    solids = loop i, p in built[0].all.parts where not built[0].all.done[i] and p.kind is not "door leaf": collect castle_solid("hall", p)
+    stops = (at: Vec3) -> truth: any(solids, (s: maybe Part) -> truth:
+        choose s:
+            some(q) then
+                off = turn(quat_back(q.turned), sub(at, q.at))
+                abs(off.x) < q.size.x / 2 and abs(off.y) < q.size.y / 2 and abs(off.z) < q.size.z / 2
+            none then false)
+    in_door = doors[0].middle
+    # From outside, through the door and to the middle, at the height of a knee and of a head: and a floor under it, and walls beside.
+    loop up in [0.4, 1.6]:
+        loop k in 0 until 8: require not stops(vec3(in_door.x, in_door.y + up, 6 - k * 0.7))
+        require stops(vec3(in_door.x + 2.2, in_door.y + up, 3.8))
+    require stops(vec3(in_door.x, in_door.y - 0.2, 1))
+    shut = leaf_open(doors[0], 0)
+    swung = leaf_open(doors[0], 1)
+    require distance(shut[0].at, doors[0].parts[0].at) < 0.01 and swung[length(swung) - 1].at.z < shut[length(shut) - 1].at.z - 0.4
 
 define test_a_road_opens_a_wall():
     wall = draw_castle(1, "rampart", [vec3(0, 0, 0), vec3(12, 0, 0)])
