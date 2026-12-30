@@ -19,6 +19,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
   of its own in place of the scene.
 - **Wolves go round one** - in Darkwood the pack comes back from its hunt and circles who rides or walks slowly, nine metres off, stops now and then and gives way when one rides at it.
+- **People who do things with each other** - the orb `company`: they haggle over a table and hand over the fish and the coin, have it weighed, talk in rings of up to five, sit
+  and drink together, and listen and clap to who plays. Who does what in which order is lines of text (`market.company`), and what each trade does by the hour is another
+  (`town.trades`): a seller calls somebody over, and at night they go home and in by the door. They turn their heads to whom they talk with, their hands reach
+  what they take (`Heed` in `extras`), they look at and greet who comes by, stop at a drawn sword, and seek a roof when it rains. In the towns of `fair` and in Darkwood.
 - **What one walks straight through is told** - a thing with `form` or `model` larger than half a metre that says nothing of `solid` is named once in the console, in a game with `walks = true`.
   `solid = false` says that it is meant.
 - **Darkwood is heard** - wind and birds in the wood, the fountain and the fires in the town, and steps and hooves after what is trodden on: stone, earth, leaves or grass.

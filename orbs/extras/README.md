@@ -20,6 +20,8 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 - **Six finenesses**, made when the program starts: as made, a quarter and a sixteenth of the triangles, and from
   32 metres the whole outfit as one thing. `crowd(.., fine: 0.6)` goes over nearer by, for a telephone.
 - **Held by somebody else**: `held_one(f, one, bones, eye)` draws one person whose bones you place yourself, one `Mat4` for each bone.
+- **Who minds something**: `bent_to(glb, e, "talk_1", "wait_4", heed)` turns the head to what a `Heed` says it sees, and puts its hands where they are to be, with
+  fingers that close and a back that helps. It costs a hundredth of a millisecond or two a person: for those close by, drawn with `held_ones`.
 - **Eight colours each.** `dye` says which of them a garment has: 0 is skin and 1 is hair, the rest are for you.
 - **`over` is how far out a garment is worn.** The outer is seen, also where cloth moves so that the inner is
   a few millimetres farther out.
@@ -30,7 +32,8 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 |---|---|
 | made once | `folk_of` `move_of` `move_seconds` |
 | one of them | `extra` `dye_of` `now_does` `moved_on` |
-| to draw | `crowd` `held_one` |
+| to draw | `crowd` `held_one` `held_ones` |
+| who minds something | `no_heed` `heed_mixed` `bent_to` |
 
 ## How the model is to be made
 

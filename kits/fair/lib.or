@@ -20,11 +20,11 @@ use patchwork (cut_model)
 use render
 use shape
 use shader
-use throng (Floor, Spot, floor_among, floor_over, no_floor)
+use throng (Floor, Spot, floor_among, floor_over, no_floor, under_roofs)
 
 # `spots` is where people do something: `sit`, `buy`, `sell`, `watch`, `play`, `talk` or `carry`. `floor` is
 # where one can walk, as `new_throng` takes it.
-public type Fair: copies: list of Copies, spots: list of Spot, floor: Floor, triangles: number
+public type Fair: copies: list of Copies, spots: list of Spot, floor: Floor, triangles: number, wares: list of Ware
 
 # About how many seconds each takes: who sells or plays stays.
 define stay_of(does: text) -> f32: if does is "sell" or does is "play" then -1 else if does is "buy" then 14 else if does is "carry" then 2 else 50
@@ -151,9 +151,6 @@ public define fair_materials(snow: f32 = 1) -> list of Source:
 # What is built, in the frame of the thing that is being put together: `at` and `turned` say
 # where that stands. Everything is laid down in it.
 type Site: mesh: Mesh, m: Materials, at: Vec3, turned: f32, seed: number, count: number, wares: list of Ware = []
-
-# What is for sale somewhere: `at` is the middle of the top of a box or a basket of it, for hands that take of it.
-public type Ware: at: Vec3, what: text
 
 define chance(edit s: Site) -> f32:
     s.count += 1
@@ -332,6 +329,17 @@ define bench(edit s: Site, edit spots: list of Spot, at: Vec3, turned: f32, long
     loop side in [1, -1]: block(edit s, "timber", add(at, turn(q, vec3(side * (long / 2 - 0.2), 0.2, 0))), vec3(0.08, 0.42, 0.3), q)
     loop i in 0 until to_whole(long / 0.7):
         spots = append(spots, spot_at(s, add(at, turn(q, vec3((i + 0.5) * 0.7 - long / 2, 0, 0.05))), turn(q, vec3(0, 0, 1)), "sit", 0.47))
+
+# Two before each other, and every third time a ring of three to five.
+define those_who_talk(edit s: Site, p: Vec3, i: number) -> list of Spot:
+    if i % 3 is not 0:
+        off = scale(norm(vec3(between(edit s, -1, 1), 0, between(edit s, -1, 1.1))), 0.45)
+        return [spot_at(s, add(p, off), norm(scale(off, -1)), "talk"), spot_at(s, sub(p, off), norm(off), "talk")]
+    ring = 3 + i % 2 + i % 5 // 3
+    loop k in 0 until ring:
+        b = k / ring * 6.2831853 + between(edit s, -0.15, 0.15)
+        to = vec3(sin(b), 0, cos(b))
+        collect spot_at(s, add(p, scale(to, 0.42 + ring * 0.09)), scale(to, -1), "talk")
 
 define spot_at(s: Site, at: Vec3, ahead: Vec3, does: text, high: f32 = 0) -> Spot:
     p = in_world(s, at)
@@ -707,13 +715,12 @@ public define fair(m: Materials, seed: number, around: f32 = 160) -> Fair:
         a = between(edit s, 0, 6.28)
         r = between(edit s, 10.6, 12)
         p = vec3(cos(a) * r, 0, sin(a) * r)
-        off = scale(norm(vec3(between(edit s, -1, 1), 0, between(edit s, -1, 1.1))), 0.45)
-        spots = append(append(spots, spot_at(s, add(p, off), norm(scale(off, -1)), "talk")), spot_at(s, sub(p, off), norm(off), "talk"))
+        spots = spots + those_who_talk(edit s, p, i)
     loop i in 0 until 8:
         p = vec3(1 + between(edit s, -1.2, 1.2), 0, -12 - i * 1.6)
         spots = append(spots, spot_at(s, p, vec3(0, 0, if i % 2 is 0 then 1 else -1), "carry"))
     whole = cut_model(s.mesh)
-    Fair{copies: [wearing(copies(whole, keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)], spots: apart_from_each_other(spots), floor: floor_among(s.mesh, vec3(-26, 0, -30), vec3(26, 0, 26), 0.4), triangles: length(s.mesh.faces)}
+    Fair{copies: [wearing(copies(whole, keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)], spots: under_roofs(apart_from_each_other(spots), s.mesh), floor: floor_among(s.mesh, vec3(-26, 0, -30), vec3(26, 0, 26), 0.4), triangles: length(s.mesh.faces), wares: s.wares}
 
 # Two who do different things may have been given the same bit of ground.
 define apart_from_each_other(spots: list of Spot) -> list of Spot:
@@ -1119,6 +1126,7 @@ define home(edit s: Site, edit spots: list of Spot, edit lamps: list of Flame, h
             loop k in 0 until to_whole(low / 0.46): block(edit s, "wall stone", vec3(side * (half - 0.12), 0.23 + k * 0.46, front - 0.12), vec3(if k % 2 is 0 then 0.62 else 0.42, 0.44, if k % 2 is 0 then 0.42 else 0.62))
         block(edit s, "wall stone", vec3(0, 0.12, front + 0.03), vec3(h.wide, 0.5, 0.2))
         front_door(edit s, vec3(door, 0, front + 0.02), trim, if h.kind is "stone" then "wall stone" else "timber", h.trade, edit lamps)
+        spots = append(spots, Spot{..spot_at(s, vec3(door, 0, front + 0.75), vec3(0, 0, -1), "home"), stay: 40, inside: true})
         many = if h.wide > 7 then 2 else 1
         loop i in 0 until many:
             x = 0 - door * (if many is 1 then 0.45 else 0.75 - i * 0.62)
@@ -1655,8 +1663,7 @@ public define burgh(m: Materials, seed: number) -> Burgh:
         r = between(edit s, 5.4, 10.5)
         up_there = i % 4 is 3
         p = if up_there then vec3(between(edit s, -10, 12), upper_town, between(edit s, 21.8, 25.5)) else vec3(1 + cos(a) * r, 0, sin(a) * r - 1)
-        off = scale(norm(vec3(between(edit s, -1, 1), 0, between(edit s, -1, 1.1))), 0.45)
-        spots = append(append(spots, spot_at(s, add(p, off), norm(scale(off, -1)), "talk")), spot_at(s, sub(p, off), norm(off), "talk"))
+        spots = spots + those_who_talk(edit s, p, i)
     loop p in [vec3(1, 0, -30), vec3(0, 0, -22), vec3(2.4, 0, -16), vec3(-22, 0, 14), vec3(23, 0, 14), vec3(-30, 0, 0), vec3(31, 0, 8), vec3(-24, 0, 40), vec3(24, 0, 40), vec3(-29, 0, -12), vec3(9, 0, 23), vec3(-8, 0, 23)]:
         spots = append(spots, spot_at(s, p, vec3(0, 0, 1), "carry"))
     # Who looks out over the square from the terrace.
@@ -1669,7 +1676,7 @@ public define burgh(m: Materials, seed: number) -> Burgh:
     whole = (mesh: Mesh) -> Copies: wearing(copies(cut_model(mesh), there, matte), m)
     # The houses nearest to somebody that far from the middle are fifty metres closer: there it is a pixel or less that is gone.
     steps = in_steps([Copies{..whole(s.mesh), until: 120}, Copies{..whole(without_small(s.mesh, 0.08)), from: 120, until: 230}, Copies{..whole(without_small(s.mesh, 0.2)), from: 230}])
-    Burgh{copies: steps, spots: on_its_ground(apart_from_each_other(spots)), floor: f, lamps: loop l in lamps where not l.open: collect l.at, fires: loop l in lamps where l.open: collect l.at, wares: s.wares}
+    Burgh{copies: steps, spots: under_roofs(on_its_ground(apart_from_each_other(spots)), s.mesh), floor: f, lamps: loop l in lamps where not l.open: collect l.at, fires: (loop l in lamps where l.open: collect l.at), wares: s.wares}
 
 # Everybody on the ground where they are, up in the town as down at the square.
 define on_its_ground(spots: list of Spot) -> list of Spot: loop p in spots: collect Spot{..p, at: vec3(p.at.x, town_high(p.at.x, p.at.z), p.at.z)}
