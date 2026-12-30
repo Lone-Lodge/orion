@@ -52,7 +52,7 @@ define main():
 | | |
 |---|---|
 | `data(xs)` | a list for this picture only |
-| `one(x)` | one record for this picture only |
+| `one(x)` | one record for this picture only. A shader reads it as fast as a number of its own, up to 16 KB, so what is the same for all it draws belongs here and not in a list |
 | `keep_data(xs)` | a list that stays on the card; `replace_data` changes it, `write_data` a part of it |
 | `breathe()` | within something that takes long: a picture of the loading screen or the first menu, if it is time for one. `keep_data`, `picture`, `look` and `work` do it by themselves |
 | `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |

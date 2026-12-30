@@ -49,7 +49,7 @@ way. E takes and lets go, F throws. C crouches, and stands up again, and at a ru
 - **`those = things_under(edit a, those, things)`** is the same for what stands about in a large land, as trees: `things` says which bodies
   there are near a place, and only those near the figure are in the world.
 - **`leaves_tracks(edit t, edit soles, a, ground)`**, in each picture, lets everybody leave tracks in the grass, the snow and the sand of
-  [`tracks`](../tracks). `soles` is what `new_soles()` began.
+  [`tracks`](../tracks). `soles` is what `new_walk_treads()` began.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
   [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
@@ -111,6 +111,11 @@ thing hero:
     walks = true
     layer = "blue"
 ```
+
+Its steps are heard, recorded and never two alike in a row, softer when it steals along and harder when it runs or comes down from a jump. `underfoot = "wood"` on a
+thing that is `solid` says what it sounds like to walk on, by the names of `material_of` in [`sound`](../sound/README.md); without it, it is stone, and the land is grass
+(`WalkSteps.ground`). Whoever lays a ground of its own writes `Footing.on`, as the kit `terrace` does. They are in the group `steps` of the mixer, and `WalkSteps.loud = 0` is
+for a game with steps of its own. Who has no such system asks `steps_heard`.
 
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 

@@ -1,0 +1,89 @@
+# thuds - footsteps and blows as they were recorded, on what `material_of` in `sound` knows by name.
+#
+#   step_on   a foot on something: grass, stone, wood, snow, a carpet, metal, and gravel, mud and water with what lies loose there
+#   hit_on    something struck: wood, metal, glass, stone, earth, flesh
+#
+#   _ = play_at(edit ears, step_on("grass", steps), at, 0.5, "steps")
+#
+# 180 kB in the program. See README.md.
+
+use sound
+
+# The groups in the file, in the order they lie in it. `tools/thuds.py` has the same.
+groups = ["grass", "stone", "wood", "snow", "carpet", "plate", "wood light", "wood medium", "wood heavy", "metal light", "metal medium", "metal heavy", "glass light", "glass medium", "glass heavy", "mining", "soft medium", "soft heavy", "punch medium", "punch heavy", "plank"]
+
+define all_of_them() -> Recording:
+    if not slot_has("thuds:all"): slot_set("thuds:all", recording_in(embed "assets/thuds.ogg"))
+    slot_get("thuds:all", Recording{left: [], right: [], rate: 44100, packed: []})
+
+# Another of the group each turn, and at a pitch of its own, so that no two in a row are the same.
+define one_in(group: text, turn: number, slow: f32) -> Sound:
+    all = all_of_them()
+    edit which: list of number = []
+    loop i, key in all.keys:
+        if groups[key.pitch as number - 1] is group: which = append(which, i)
+    # By steps that go round all of them, and in another order the next time round.
+    count = length(which)
+    round = turn // count
+    recorded_by(piece_of(all, which[(turn * 2 + round) % count]), vary(0.94 * slow, 1.06 * slow, turn))
+
+# What a foot falls on, as the group that is nearest it. What nobody knows is stone, as in `material_of`.
+define ground_named(on: text) -> text:
+    choose on:
+        "grass" | "earth" | "leaves" | "sand" | "mud" | "moss" | "gravel" then "grass"
+        "wood" | "planks" then "wood"
+        "snow" then "snow"
+        "carpet" | "cloth" then "carpet"
+        "metal" | "iron" | "tin" then "plate"
+        _ then "stone"
+
+# One step on it. `hard` is 0.3 when one steals along, 1 for a walk and 2 for a run or when one comes down from a jump.
+# `turn` counts the steps, so that the next is another one.
+public define step_on(on: text, turn: number, hard: f32 = 1) -> Sound:
+    example lasts(step_on("grass", 3)) > 0.1 is true
+    group = ground_named(on)
+    soft = clamp(hard, 0.1, 3)
+    # Who runs comes down with more of the body.
+    foot = louder(one_in(group, turn, if hard > 1.4 then 0.93 else 1), 0.55 + 0.45 * soft)
+    edit out = if hard > 1.4 then blend([foot, louder(low_pass(one_in("soft medium", turn, 1), 300), 0.25 * (soft - 1))]) else if hard < 0.6 then low_pass(foot, 2500) else foot
+    what = material_of(on)
+    # What lies loose there, and what is wet, is heard over it.
+    if on is "gravel" or on is "sand" or on is "leaves" or what.wet > 0.3: out = blend([louder(out, 0.6), louder(footstep(what, soft), 0.6)])
+    louder(out, sqrt(soft))
+
+# Something struck. `hard` is 0.3 for a tap, 1 for a good knock and 2 for a blow that breaks things. "flesh" is somebody who is hit.
+public define hit_on(on: text, turn: number, hard: f32 = 1) -> Sound:
+    example lasts(hit_on("wood", 0)) > 0.1 is true
+    size = if hard < 0.6 then "light" else if hard < 1.4 then "medium" else "heavy"
+    group = choose on:
+        "wood" | "planks" then "wood {size}"
+        "metal" | "iron" | "tin" then "metal {size}"
+        "glass" | "ice" then "glass {size}"
+        "flesh" then if size is "heavy" then "punch heavy" else "punch medium"
+        "grass" | "earth" | "leaves" | "sand" | "mud" | "moss" | "snow" | "carpet" | "cloth" then if size is "heavy" then "soft heavy" else "soft medium"
+        _ then "mining"
+    louder(one_in(group, turn, 1), sqrt(clamp(hard, 0.1, 3)))
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_every_group_is_in_the_file():
+    all = all_of_them()
+    loop i, name in groups:
+        mine = keep(all.keys, (k: Key) -> truth: k.pitch as number is i + 1)
+        require length(mine) >= 3
+
+define test_no_two_steps_in_a_row_are_the_same():
+    loop on in ["grass", "stone", "wood", "snow", "gravel", "water", "metal", "carpet"]:
+        loop turn in 0 until 12:
+            one = samples_of(step_on(on, turn), 0.2)
+            require one is not samples_of(step_on(on, turn + 1), 0.2)
+            require any(one, (x: f32) -> truth: abs(x) > 0.03)
+
+define test_who_runs_is_heard_more():
+    loop on in ["grass", "stone", "wood"]:
+        require strength_of(step_on(on, 1, 2)) > strength_of(step_on(on, 1, 1)) * 1.2 and strength_of(step_on(on, 1, 1)) > strength_of(step_on(on, 1, 0.3)) * 1.2
+
+define strength_of(s: Sound) -> f32:
+    edit all: f32 = 0
+    loop x in samples_of(s, 0.3): all += x * x
+    sqrt(all)
