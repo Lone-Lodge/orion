@@ -50,6 +50,7 @@ No `main`: components, events and systems (`docs/ENGINE.md`), the world in `scen
 
 ## Gotchas
 - A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
+- A function that takes an `edit` is a value: `f: function(edit World)`, called `f(edit w)`; written on the spot, `(edit w: World): w.n += 1`.
 - `c.last = grow(edit c)` keeps what `grow` changed in `c`. `n = f(edit n)` and
   `g(n, f(edit n))` are refused: take the answer in a name first.
 - Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
