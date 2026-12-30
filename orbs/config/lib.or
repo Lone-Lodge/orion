@@ -736,7 +736,17 @@ type ConfigMember: name: text, types: list of text
 # among the choices of what may be left out, and `owned` what a record's `own` has, or nothing.
 type ConfigShape: whole: text, records: table of list of ConfigMember, choices: table of list of ConfigMember, called: table of list of text = {}, nones: table of number = {}, owned: table of list of text = {}
 
+# What the compiler says of a type is read once: a game has some tens of them, and one that is changed in the editor is read and written in each picture.
 define shape_from(source: text) -> ConfigShape:
+    known: table of ConfigShape = {}
+    edit shapes = slot_get("config:shapes", known)
+    if has(shapes, source): return shapes[source]
+    shape = shape_read(source)
+    shapes[source] = shape
+    slot_set("config:shapes", shapes)
+    shape
+
+define shape_read(source: text) -> ConfigShape:
     edit records: table of list of ConfigMember = {}
     edit choices: table of list of ConfigMember = {}
     edit whole = ""
@@ -1224,6 +1234,71 @@ define in_its_block(source: text, thing: text, does: function(text) -> result te
                 ok(new) then ok(config_piece(source, 0, from) + new + config_piece(source, upto, bytes_count(source)))
                 error(_why) then does(source)
 
+# The same for a value, which is also found among a thousand things that lie under one: `does` then has the one it is in, below the first lines of those
+# it is under. What cannot be done with those lines is done with all of the thing at the edge.
+define in_its_lines(source: text, thing: text, does: function(text) -> result text) -> result text:
+    names = dotted(thing)
+    if length(names) < 2 or bytes_count(source) < long_file: return in_its_block(source, thing, does)
+    choose lines_under(source, names):
+        none then in_its_block(source, thing, does)
+        some(it) then
+            choose does(it.above + config_piece(source, it.from, it.upto)):
+                error(_why) then in_its_block(source, thing, does)
+                ok(new) then
+                    if not starts_with(new, it.above): in_its_block(source, thing, does)
+                    else ok(config_piece(source, 0, it.from) + config_piece(new, bytes_count(it.above), bytes_count(new)) + config_piece(source, it.upto, bytes_count(source)))
+
+# Where the lines of a thing under others are, and the first line of each it is under, so that the two together are a file that says only that thing.
+# `is_plain` when those above are made from no template, for then nothing in them says anything about it.
+type ConfigUnder: above: text, from: number, upto: number, is_plain: truth
+
+define lines_under(source: text, names: list of text) -> maybe ConfigUnder:
+    choose block_of(source, names[0]):
+        none then none
+        some(where) then
+            edit from, upto = where
+            edit above = ""
+            edit is_plain = true
+            loop i in 1 until length(names):
+                is_plain = is_plain and edge_words(source, line_inset(source, from))[0] is "thing"
+                end = line_end(source, from)
+                above = above + config_piece(source, from, end)
+                choose part_under(source, end, upto, names[i], -1):
+                    none then: return none
+                    some(it) then:
+                        from = it.from
+                        upto = it.upto
+            some(ConfigUnder{above: above, from: from, upto: upto, is_plain: is_plain})
+
+type ConfigPart: name: text, from: number, upto: number
+
+# The thing called `name`, or the one that has the byte `at` in it, among those whose lines lie outermost from `from` to `upto`.
+define part_under(source: text, from: number, upto: number, name: text, at: number) -> maybe ConfigPart:
+    edit inset = -1
+    edit found = ConfigPart{name: "", from: -1, upto: upto}
+    edit line = from
+    loop:
+        if line >= upto: break
+        first = line_inset(source, line)
+        if first < upto and is_letter(byte_at(source, first)):
+            if inset < 0: inset = first - line
+            if first - line is inset:
+                if found.from >= 0 and (at < 0 or at < line): return some(ConfigPart{..found, upto: line})
+                words = edge_words(source, first)
+                is_thing = words[1] is not "" and not has(["template", "use", "change", "remove"], words[0])
+                found.from = if is_thing and (at >= 0 or words[1] is name) then line else -1
+                found.name = words[1]
+        line = line_end(source, line)
+    if found.from < 0 or at >= upto then none else some(found)
+
+# The first byte of a line that is no space.
+define line_inset(source: text, line: number) -> number:
+    edit at = line
+    loop:
+        if at >= bytes_count(source) or byte_at(source, at) is not 32: break
+        at += 1
+    at
+
 # Where the lines of a thing at the edge begin, and where those of the next do.
 define block_of(source: text, name: text) -> maybe (number, number):
     size = bytes_count(source)
@@ -1238,6 +1313,29 @@ define block_of(source: text, name: text) -> maybe (number, number):
             if words[1] is name and words[0] is not "template" and words[0] is not "use": found = at
         at = line_end(source, at)
     if found < 0 then none else some((found, size))
+
+# The lines of one thing at the edge of a file, down to where the next begins, and its name. What nobody can change by its name, as a template, has none.
+public type ConfigBlock: name: text, lines: text
+
+# A file in the pieces that each say one thing, for who changes many of them at once: each is a small file of its own to `change_config` and the others,
+# and all of them one after the other are the file again.
+public define blocks_of_config(source: text) -> list of ConfigBlock:
+    example (loop b in blocks_of_config("# Hi\nthing a:\n    at = 1\ntemplate b\n"): collect b.name) is ["", "a", ""]
+    size = bytes_count(source)
+    edit out: list of ConfigBlock = []
+    edit name = ""
+    edit from = 0
+    edit at = 0
+    loop:
+        if at >= size: break
+        if is_letter(byte_at(source, at)):
+            if at > from: out = append(out, ConfigBlock{name: name, lines: config_piece(source, from, at)})
+            words = edge_words(source, at)
+            name = if words[0] is "template" or words[0] is "use" then "" else words[1]
+            from = at
+        at = line_end(source, at)
+    if size > from: out = append(out, ConfigBlock{name: name, lines: config_piece(source, from, size)})
+    out
 
 # The two first words of a line at the edge, as `thing hall`.
 define edge_words(source: text, from: number) -> list of text:
@@ -1280,6 +1378,44 @@ public define config_change(before: text, after: text) -> maybe ConfigChange:
     are = edge_names(now)
     if were is none or are is none: return none
     some(ConfigChange{was: was, now: now, were: or_none(were), are: or_none(are), is_first: from is 0})
+
+# What is another in one thing that lies under others, when that is all: its path, and a file of its own that says it, below the first lines of those it is under.
+public type ConfigInside: path: text, now: text
+
+# Finds it, for who has a thousand things under one and changes one of them. Nothing where `config_change` is what to ask.
+public define config_inside(c: ConfigChange) -> maybe ConfigInside:
+    example config_inside(ConfigChange{was: "thing a:\n    at = 1\n    thing b:\n        at = 2\n", now: "thing a:\n    at = 1\n    thing b:\n        at = 3\n", were: ["a"], are: ["a"], is_first: true}) is some(ConfigInside{path: "a.b", now: "thing a:\n    thing b:\n        at = 3\n"})
+    example config_inside(ConfigChange{was: "thing a:\n    at = 1\n", now: "thing a:\n    at = 2\n", were: ["a"], are: ["a"], is_first: true}) is none
+    if length(c.were) is not 1 or c.were is not c.are: return none
+    at = same_first(c.was, c.now)
+    # What stands above the first thing, as a word about it, goes with neither.
+    edit names = c.were
+    choose lines_under(c.was, names):
+        none then: return none
+        some(whole) then:
+            edit from = whole.from
+            edit upto = whole.upto
+            loop:
+                end = line_end(c.was, from)
+                if at < end: break
+                choose part_under(c.was, end, upto, "", at):
+                    none then: break
+                    some(it) then:
+                        if at < line_end(c.was, it.from): break
+                        names = append(names, it.name)
+                        from = it.from
+                        upto = it.upto
+    if length(names) < 2: return none
+    choose lines_under(c.was, names):
+        none then none
+        some(was) then
+            choose lines_under(c.now, names):
+                none then none
+                some(now) then
+                    if not was.is_plain or was.above is not now.above or was.from is not now.from: return none
+                    if config_piece(c.was, 0, was.from) is not config_piece(c.now, 0, now.from): return none
+                    if config_piece(c.was, was.upto, bytes_count(c.was)) is not config_piece(c.now, now.upto, bytes_count(c.now)): return none
+                    some(ConfigInside{path: join(names, "."), now: now.above + config_piece(c.now, now.from, now.upto)})
 
 # How many bytes two texts have the same from the first. A piece at a time, since a scene of ten thousand things is a million of them.
 define same_first(a: text, b: text) -> number:
@@ -1330,7 +1466,7 @@ define edge_names(source: text) -> maybe list of text:
 public define change_config(source: text, thing: text, field: text, value: text) -> result text:
     example change_config("speed = 2", "", "speed", "3") is ok("speed = 3")
     example change_config("wall north", "north", "height", "3") is ok("wall north:\n    height = 3\n")
-    in_its_block(source, thing, (some_of_it: text) -> result text: change_whole(some_of_it, thing, field, value))
+    in_its_lines(source, thing, (some_of_it: text) -> result text: change_whole(some_of_it, thing, field, value))
 
 define change_whole(source: text, thing: text, field: text, value: text) -> result text:
     whole = try read_to_change(source)
@@ -1590,6 +1726,31 @@ define test_one_thing_in_a_long_file_is_changed_as_in_a_short_one():
                     some(c) then require c.were is [split_name(path)] and c.are is c.were and index_of_bytes(c.now, "9") > 0
     require change_config(long, "t900", "at", "9") is change_whole(long, "t900", "at", "9")
     require config_change(long, long + "box last\n") is some(ConfigChange{was: "thing t399:\n    at = 399\n    # said here\n    box lid:\n        at = 2\n\n", now: "thing t399:\n    at = 399\n    # said here\n    box lid:\n        at = 2\n\nbox last\n", were: ["t399"], are: ["t399", "last"], is_first: false})
+
+define test_one_of_many_things_under_another_is_changed_by_itself():
+    edit long = "# Many\nthing wood:\n    at = 1\n    light:\n        reach = 2\n"
+    loop i in 0 until 300: long = "{long}\n    # said here\n    thing t{i}:\n        at = {i}\n        box lid:\n            at = 2\n"
+    long = long + "thing last\n"
+    loop path in ["wood.t0", "wood.t7", "wood.t299", "wood.t7.lid"]:
+        loop field in ["at", "up", "light.reach"]: require change_config(long, path, field, "9") is change_whole(long, path, field, "9")
+        choose change_config(long, path, "at", "9"):
+            error(_why) then require false
+            ok(new) then
+                choose config_change(long, new):
+                    none then require false
+                    some(c) then
+                        choose config_inside(c):
+                            none then require false
+                            some(it) then require it.path is path and starts_with(it.now, "thing wood:\n    thing t") and bytes_count(it.now) < 160 and contains(it.now, "at = 9")
+    # What is wrong is told as before, and what is not one thing by itself is not taken for it.
+    require change_config(long, "wood.t900", "at", "9") is change_whole(long, "wood.t900", "at", "9")
+    require change_config(long, "wood", "at", "9") is change_whole(long, "wood", "at", "9")
+    of_it = (new: text) -> maybe ConfigInside: choose config_change(long, new):
+        none then none
+        some(c) then config_inside(c)
+    require of_it(replace(long, "    at = 1\n    light", "    at = 3\n    light")) is none
+    require of_it(replace(long, "thing t7:", "thing t7b:")) is none
+    require of_it(replace(replace(long, "at = 7\n", "at = 8\n"), "at = 9\n", "at = 8\n")) is none
 
 define split_name(path: text) -> text: dotted(path)[0]
 

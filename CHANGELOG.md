@@ -164,9 +164,22 @@ versions follow [Semantic Versioning](https://semver.org/).
   wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
 - **The Library in games that draw by themselves** - Bramblewick has towers, halls, walls and houses to drag in, and the Material panel has its
   pictures there too. Undo in the editor goes on with the game's own steps when it has none left (`editor_undoes`), and says nothing in red.
+- **Faster hands in the editor** - Shift and pull chooses all in a frame, digits typed while one pulls say just how far, Esc puts it back, and Ctrl D goes on as far as the last copy was moved.
+- **A template from a thing** - Template in the ring round it, and Change all gives what one of them says to every other of its kind.
+- **A finished game from the editor** - for Windows, the web or Android, from the search or the ring under Space, made beside the game that goes on.
+- **A scene is never half written** - what the editor changes comes in the file all at once, so a program or a computer that stops in the middle leaves the scene as it was before. While the hand pulls it is
+  written twice a second and not in each picture.
 - **Large scenes in the editor** - a thing is pulled among ten thousand without a hitch (one picture took 830 ms and takes 27, and undo 550 and now 27, on the same machine): only what was
   changed is read, compared and stood anew. The open editor lays its tools out ten times a second when nobody touches them, which halves what a picture costs.
 - **Comparing costs less** - two long texts are compared where they lie, `starts_with` and `ends_with` read no more than they have to, and `x is none` asks only which of the two `x` is.
+- **Forms by their pictures** - the ring that Space opens shows a ball, a box, a block and a tube as they look, and no longer three alike.
+- **Down on the ground, also on a hill** - what is pulled in the editor follows the slope, and End, or Set down in the ring, puts each of what is chosen on what is under it. Ctrl A
+  chooses all, and Ctrl Shift A all that are alike.
+- **A thousand things at once** - moved, copied, grouped or removed together in the editor, the scene is read once and not once for each: a thousand took 11.8 s and take half a second,
+  and a picture while they are all pulled took as long and takes 0.13 s.
+- **A thousand things under one** - one of a thousand in a group is pulled as if it stood alone: only its own lines are read again. A picture took 102 ms and takes 19, undo 70 and now 26.
+- **Values in files are read and written faster** - what the compiler says of a type is looked through once and not for each value. A thousand things that are undone together: 508 ms and now 105, and the hitch when a hand lets go of them 540 and now 138.
+- **Numbers become text 50 times faster** - one with a few decimals is written from its digits, the same as before: 40 ns where it was 2,000. Saved games, scenes and `"{x}"` have it.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and

@@ -241,13 +241,44 @@ long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
  * anybody writes. Every precision that round-trips is tried and the shortest
  * STRING wins; for ten that is `10`, for 1e20 it is `1e+20`. A whole number below 1e15
  * is written with all its digits, as anybody would: 100000, never `1e+05`. */
+static void digits_text(char *out, int minus, long long digits, int decimals) {
+    char back[24];
+    int n = 0;
+    while (digits > 0 || n <= decimals) {
+        back[n++] = (char)('0' + digits % 10);
+        digits /= 10;
+    }
+    if (minus) *out++ = '-';
+    while (n > 0) {
+        *out++ = back[--n];
+        if (n == decimals && n > 0) *out++ = '.';
+    }
+    *out = 0;
+}
+
 static void shortest_text(char *out, double v, int most, int narrow) {
     char buf[40];
     /* Most are whole. Their digits are the answer, as long as they are kept exactly. */
     if (v > -1e15 && v < 1e15 && v == (double)(long long)v && (!narrow || (v > -16777216 && v < 16777216))) {
         long long whole = (long long)v;
         if (whole != 0 || 1 / v > 0) {
-            snprintf(out, 40, "%lld", whole);
+            digits_text(out, whole < 0, whole < 0 ? -whole : whole, 0);
+            return;
+        }
+    }
+    /* Nearly all the others have a few decimals. A whole number below 2^53 through a small power of ten is rounded once, just as
+     * `strtod` rounds the same decimal, so the first that reads back is the shortest. One that lies halfway between two is left to the slow way. */
+    double size = v < 0 ? -v : v;
+    if (size >= 0.001 && size < 1e6) {
+        double ten = 1;
+        for (int decimals = 1; decimals <= 6; decimals++) {
+            ten *= 10;
+            double scaled = size * ten;
+            long long digits = (long long)(scaled + 0.5);
+            double back = (double)digits / ten, off = scaled - (double)digits;
+            if (narrow ? (float)back != (float)size : back != size) continue;
+            if (off > 0.49 || off < -0.49) break;
+            digits_text(out, v < 0, digits, decimals);
             return;
         }
     }
