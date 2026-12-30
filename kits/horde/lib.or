@@ -1,7 +1,7 @@
 # horde - a battle by the hundred: knights hold a line against rotlings, creatures of roots with embers inside, and their king.
 #
 #   Battle  battle  begins_anew  BattleStage  fight_on  fighters  learn_battle  burns
-#   band  made_larger  all_fallen  guest_at  drops_guest  cuts  chills  frozen_now  foes_near  Foe  GuestStruck                    one who plays is in it too
+#   band  made_larger  all_fallen  guest_at  drops_guest  wolves_in  cuts  chills  frozen_now  foes_near  Foe  GuestStruck                    one who plays is in it too
 #
 #   edit fight = battle(at, from, ground, knights: 60, rotlings: 260)
 #   fight_on(edit fight, ground, 1 / 60)
@@ -18,8 +18,8 @@ use math
 use render (Copies)
 use vfx
 
-# Robbers and brutes are people who belong to neither host, and go for the guest alone. `guest` is whoever plays: the game says where it is, and what it does.
-public type Side: knight, caster, rotling, king, guest, robber, brute
+# Robbers and brutes are people who belong to neither host, and go for the guest alone. A wolf has no figure here: whoever draws it asks `wolves_in`. `guest` is whoever plays: the game says where it is, and what it does.
+public type Side: knight, caster, rotling, king, guest, robber, brute, wolf
 
 # `waits` is to stand with one's own until the wave that one is in begins.
 public type Doing: goes, strikes, reels, lies, waits
@@ -96,6 +96,7 @@ public define battle(at: Vec3, from: Vec3, ground: function(Vec3) -> f32, knight
         "caster": moves_in(men, "aim", "walk", "run", ["cast"], "hit", "thrown"),
         "rotling": moves_in(rot, "stand", "walk", "run", ["claw", "hook", "hook"], "hit", "thrown"),
         "king": moves_in(kings, "stand", "walk", "walk", ["slam", "sweep", "slam"], "hit", "hit"),
+        "wolf": Moves{stand: 0, walk: 0, run: 0, blows: [Blow{move: 0, hits: 0.3, winds: 0.7, harm: 9}], reels: 0, thrown: 0, dies: 0, rests: 0, blocks: 0},
         "robber": moves_of_people(robbers, [Blow{move: move_of(robbers, "cut_a"), hits: 0.24, winds: 0.62, harm: 10}, Blow{move: move_of(robbers, "cut_b"), hits: 0.28, winds: 0.56, harm: 10}, Blow{move: move_of(robbers, "chop"), hits: 0.44, winds: 0.86, harm: 16}]),
         "brute": moves_of_people(brutes, [Blow{move: move_of(brutes, "chop"), hits: 0.44, winds: 1.15, harm: 30}, Blow{move: move_of(brutes, "cut_c"), hits: 0.62, winds: 1.0, harm: 22}])}}
     begins_anew(edit b, ground, rages)
@@ -253,12 +254,14 @@ define one_there(b: Battle, side: Side, n: number, post: Vec3, ahead: Vec3, grou
         king then 1.5
         brute then 2.3
         robber then 3.5 + 0.5 * dice(n, 12)
+        wolf then 7 + dice(n, 12)
         _ then 3.2
     life = choose side:
         rotling then 1.5
         king then king_life
         robber then 6
         brute then 16
+        wolf then 3
         _ then 12
     Fighter{side: side, look: look, doing: goes, until: 0, lands: -1, foe: -1, push: vec3(0, 0, 0), post: at, life: life, speed: speed}
 
@@ -271,6 +274,7 @@ define moves_for(b: Battle, side: Side) -> Moves:
         guest then b.moves["knight"]
         robber then b.moves["robber"]
         brute then b.moves["brute"]
+        wolf then b.moves["wolf"]
 
 define folk_for(b: Battle, side: Side) -> Folk:
     choose side:
@@ -283,13 +287,20 @@ define folk_for(b: Battle, side: Side) -> Folk:
 define is_robber(s: Side) -> truth: s is Side.robber or s is Side.brute
 
 # Whoever goes for the guest a few at a time, and waits round it for its turn.
-define comes_in_turn(s: Side) -> truth: s is Side.rotling or is_robber(s)
+define comes_in_turn(s: Side) -> truth: s is Side.rotling or s is Side.wolf or is_robber(s)
 
 define is_man(s: Side) -> truth: s is Side.knight or s is Side.caster or s is Side.guest
 
 define are_foes(a: Side, b: Side) -> truth: is_man(a) is not is_man(b)
 
 define wide_of(side: Side) -> f32: if side is Side.king then 1.7 else 0.42
+
+# A wolf leaps from so far off, and bites who is within so much when it comes down.
+leaps_from = 3.9
+bites_within = 1.5
+
+# How far from the guest those stand who wait for their turn.
+define waits_by(side: Side) -> f32: if side is Side.wolf then 5.6 else waits_at
 
 # How near it has to be to strike.
 define reach_of(side: Side) -> f32:
@@ -300,6 +311,7 @@ define reach_of(side: Side) -> f32:
         king then 3.4
         robber then 1.75
         brute then 2.2
+        wolf then leaps_from
         guest then 0
 
 # The nearest foe, and which way those who stand too close push.
@@ -423,6 +435,8 @@ define wound(u: f32) -> f32:
     down = clamp((u - 0.74) / 0.26, 0, 1)
     0.6 * up * (2 - up) + 0.4 * down * down
 
+# So late in it a wolf leaves the ground.
+leaps_at = 0.66
 # So late in it whoever plays is warned, and it turns after them no longer.
 warns_at = 0.6
 
@@ -430,11 +444,13 @@ warns_at = 0.6
 define winds_up(edit b: Battle, edit f: Fighter, m: Moves, now: f32, dt: f32):
     u = clamp((now - f.began) / f.winds, 0, 1)
     f.look.at_does = wound(u) * m.blows[f.blow].hits
+    # A wolf is off the ground for the last of it, and goes straight on whether one stands there still or not.
+    if f.side is Side.wolf and u >= leaps_at and (b.guest < 0 or distance(f.look.at, b.all[b.guest].look.at) > 0.95): f.look.at = add(f.look.at, scale(vec3(sin(f.look.way), 0, cos(f.look.way)), (leaps_from - 0.7) / ((1 - leaps_at) * f.winds) * dt))
     if u < warns_at and b.guest >= 0: faces(edit f, sub(b.all[b.guest].look.at, f.look.at), dt)
     else if (now - dt - f.began) / f.winds < warns_at:
         large = f.side is Side.king
         ahead = vec3(sin(f.look.way), 0, cos(f.look.way))
-        b.happened = append(b.happened, Happened{what: "warns", at: add(f.look.at, add(scale(ahead, 0.25), vec3(0, if large then 3.4 else 1.55, 0))), way: vec3(0, 0, 0), wide: if large then 2.2 else 1, when: b.time})
+        b.happened = append(b.happened, Happened{what: "warns", at: add(f.look.at, add(scale(ahead, 0.25), vec3(0, if large then 3.4 else if f.side is Side.wolf then 0.75 else 1.55, 0))), way: vec3(0, 0, 0), wide: if large then 2.2 else 1, when: b.time})
 
 define comes_back(edit b: Battle, edit f: Fighter, i: number, ground: function(Vec3) -> f32):
     b.fallen += 1
@@ -460,6 +476,12 @@ define walks_on(edit b: Battle, edit f: Fighter, i: number, m: Moves, folk: Folk
             # Knights hold the line, and go for what comes near it.
             if f.side is not Side.knight or far < 4.5: goal = o.look.at
             else: has_foe = false
+    # When half the pack lies there, the rest of it wants no more.
+    if f.side is Side.wolf and b.guest >= 0 and pack_breaks(b):
+        off = sub(f.look.at, b.all[b.guest].look.at)
+        away = norm(vec3(off.x, 0, off.z))
+        has_foe = false
+        goal = if magnitude(vec3(off.x, 0, off.z)) < 60 then add(f.look.at, scale(away, 20)) else f.look.at
     # Who has nobody to go for yet comes down on the line, and stands behind those who fight there until there is room.
     if f.side is Side.rotling and not has_foe:
         off = sub(f.look.at, b.at)
@@ -468,12 +490,13 @@ define walks_on(edit b: Battle, edit f: Fighter, i: number, m: Moves, folk: Folk
     if f.side is Side.king and b.stage is not BattleStage.waylays: goal = if dot(sub(f.look.at, b.at), b.from) > 3.2 then add(b.at, scale(b.from, 3)) else f.look.at
     way = sub(goal, f.look.at)
     flat = vec3(way.x, 0, way.z)
-    if has_foe and f.foe is b.guest and comes_in_turn(f.side) and far < waits_at and (b.at_guest >= strike_together or dice(b.steps // 40, i) < 0.35):
+    if has_foe and f.foe is b.guest and comes_in_turn(f.side) and far < waits_by(f.side) and (b.at_guest >= strike_together or dice(b.steps // 40, i) < 0.35):
         # Its turn has not come: it goes round, near enough to leap in.
         faces(edit f, way, dt)
         out = scale(flat, 1 / max(far, 0.1))
         round = vec3(out.z, 0, 0 - out.x)
-        goes = add(add(scale(round, if i % 2 is 0 then 0.8 else -0.8), scale(out, clamp(far - waits_at + 0.6, -1.6, 0.8))), scale(f.push, 1.2))
+        steals = if f.side is Side.wolf then 2.6 else 0.8
+        goes = add(add(scale(round, if i % 2 is 0 then steals else 0 - steals), scale(out, clamp(far - waits_by(f.side) + 0.6, -1.6, 0.8))), scale(f.push, 1.2))
         f.look.at = on_land(add(f.look.at, scale(goes, dt)), ground)
         f.look = moved_on(now_does(f.look, m.walk, dice(i, 23)), dt)
         return
@@ -515,6 +538,22 @@ define walks_on(edit b: Battle, edit f: Fighter, i: number, m: Moves, folk: Folk
     foot = (if f.side is Side.king then 0.85 else 3.4) * f.look.size
     f.look = moved_on(now_does(f.look, does, dice(i, 23) * 0.9), dt, speed / foot)
 
+define pack_breaks(b: Battle) -> truth:
+    all = sum(loop f in b.all where f.side is Side.wolf: collect 1)
+    fallen = sum(loop f in b.all where f.side is Side.wolf and f.doing is lies: collect 1)
+    fallen * 2 >= all
+
+# A wolf as whoever draws it has to know it: where it is and looks, how far it lifts off the ground, whether it crouches, and since when it has lain.
+public type WolfSeen: at: Vec3, ahead: Vec3, lifts: f32, crouches: f32, lies: f32
+
+# no example: needs a graphics card - proven by games/darkwood
+public define wolves_in(b: Battle) -> list of WolfSeen:
+    loop f in b.all where f.side is Side.wolf:
+        u = if f.doing is strikes and f.lands >= 0 and f.winds > 0 then clamp((b.time - f.began) / f.winds, 0, 1) else 0
+        up = clamp((u - leaps_at) / (1 - leaps_at), 0, 1)
+        lies_for = if f.doing is lies then max(b.time - (f.until - bodies_lie), 0.01) else 0
+        collect WolfSeen{at: f.look.at, ahead: vec3(sin(f.look.way), 0, cos(f.look.way)), lifts: 2.2 * up * (1 - up), crouches: clamp(u * 3, 0, 1) * (if up > 0 then 0 else 1), lies: lies_for}
+
 define on_land(p: Vec3, ground: function(Vec3) -> f32) -> Vec3: vec3(p.x, ground(p), p.z)
 
 define blow_lands(edit b: Battle, f: Fighter, i: number):
@@ -535,6 +574,7 @@ define blow_lands(edit b: Battle, f: Fighter, i: number):
         far = distance(from, o.look.at)
         b.bolts = append(b.bolts, Bolt{from: from, to: add(o.look.at, vec3(0, 0.2, 0)), begins: b.time, ends: b.time + 0.35 + far / 19})
         return
+    if f.side is Side.wolf and distance(o.look.at, f.look.at) > bites_within: return
     if o.doing is lies or distance(o.look.at, f.look.at) > reach_of(f.side) + (if o.side is Side.king then 2.2 else 0.7): return
     if f.foe is b.guest:
         # Whether it goes in is for the game to say.
@@ -556,7 +596,7 @@ define hurts(edit b: Battle, k: number, much: f32, way: Vec3, throws: truth):
         o.doing = lies
         o.lands = -1
         o.look = does_once(o.look, m.dies)
-        o.until = b.time + (if is_robber(o.side) then 90 else 5.5) + 2 * dice(k + b.steps, 25)
+        o.until = b.time + (if is_robber(o.side) or o.side is Side.wolf then bodies_lie else 5.5 + 2 * dice(k + b.steps, 25))
         if o.side is Side.rotling: b.happened = append(b.happened, Happened{what: "rot_falls", at: o.look.at, way: way, wide: 1, when: b.time})
     else if throws or dice(k + b.steps, 26) < 0.35:
         does = if throws then m.thrown else m.reels
@@ -578,6 +618,8 @@ strikes_in = 0.45
 stands_open = 1.1
 # People meet a light blow with their own blade so often, and so often it does not stop them. A heavy one goes through, and is what a brute gives way for.
 blocks_often = 0.3
+# Who was of flesh lies where they fell for so long.
+bodies_lie = 90
 stands_firm = 0.3
 heavy_harm = 2.5
 
@@ -609,7 +651,7 @@ public define foes_near(b: Battle, at: Vec3, ahead: Vec3, reach: f32, wide: f32 
         if far - wide_of(o.side) > reach: continue
         # Who stands quite close is before one whatever the angle.
         if far > 0.7 and wide < 6.28 and dot(scale(to, 1 / far), ahead) < cos(min(wide * 0.5 + 0.35 / far, 3.14)): continue
-        collect Foe{who: k, at: o.look.at, falls: false, frozen: b.time < o.cold, large: o.side is Side.king, bleeds: is_robber(o.side)}
+        collect Foe{who: k, at: o.look.at, falls: false, frozen: b.time < o.cold, large: o.side is Side.king, bleeds: is_robber(o.side) or o.side is Side.wolf}
 
 # What a foe is called, for what is said of it on the screen.
 # no example: needs a graphics card - proven by games/darkwood
@@ -618,6 +660,7 @@ public define foe_kind(b: Battle, who: number) -> text:
         king then "The Root King"
         robber then "Road robber"
         brute then "Brute"
+        wolf then "Wolf"
         _ then "Rotling"
 
 # A blade goes through all these: each loses `harm`, and is flung `flings` metres a second away from `from`. Who is hit always reels, and `throws` has
