@@ -581,16 +581,20 @@ public type ConfigLine: where: text, value: text
 public define config_lines(source: text) -> result list of ConfigLine:
     example config_lines("a = 1\nremove b") is ok([ConfigLine{where: "a", value: "1"}, ConfigLine{where: "b", value: ""}])
     whole = try read_file_text(source, "")
-    ok(lines_in(source, whole, ""))
-
-define lines_in(source: text, s: ConfigSaid, path: text) -> list of ConfigLine:
-    if s.like is "remove": return [ConfigLine{where: path, value: ""}]
-    if s.kind is not said_block and s.kind is not said_table: return [ConfigLine{where: path, value: config_piece(source, s.from, s.upto)}]
-    start = if path is "" then "" else "{path}."
     edit out: list of ConfigLine = []
-    loop i, name in s.names: out = out + lines_in(source, s.items[i], start + name)
-    loop t in s.things: out = out + lines_in(source, t, start + t.word)
-    out
+    tell_lines(edit out, source, whole, "")
+    ok(out)
+
+define tell_lines(edit out: list of ConfigLine, source: text, s: ConfigSaid, path: text):
+    if s.like is "remove":
+        out = append(out, ConfigLine{where: path, value: ""})
+        return
+    if s.kind is not said_block and s.kind is not said_table:
+        out = append(out, ConfigLine{where: path, value: config_piece(source, s.from, s.upto)})
+        return
+    start = if path is "" then "" else "{path}."
+    loop i, name in s.names: tell_lines(edit out, source, s.items[i], start + name)
+    loop t in s.things: tell_lines(edit out, source, t, start + t.word)
 
 # --- Templates ---
 
@@ -728,7 +732,9 @@ define flat_things(edit out: ConfigFlat, things: list of ConfigSaid, path: text,
 # for its choices and ` type` for what one holds.
 
 type ConfigMember: name: text, types: list of text
-type ConfigShape: whole: text, records: table of list of ConfigMember, choices: table of list of ConfigMember
+# What is asked of each value is worked out once: `called` is what the fields of a record are called, `nones` where `none` stands
+# among the choices of what may be left out, and `owned` what a record's `own` has, or nothing.
+type ConfigShape: whole: text, records: table of list of ConfigMember, choices: table of list of ConfigMember, called: table of list of text = {}, nones: table of number = {}, owned: table of list of text = {}
 
 define shape_from(source: text) -> ConfigShape:
     edit records: table of list of ConfigMember = {}
@@ -773,7 +779,22 @@ define shape_from(source: text) -> ConfigShape:
     if name is not "":
         if is_choice: choices = set(choices, name, members)
         else: records = set(records, name, members)
-    ConfigShape{whole: whole, records: records, choices: choices}
+    known(ConfigShape{whole: whole, records: records, choices: choices})
+
+define known(shape: ConfigShape) -> ConfigShape:
+    edit out = shape
+    loop name, members in shape.records: out.called[name] = member_names(members)
+    loop name, members in shape.choices:
+        if type_name(name) is "Option": out.nones[name] = tag_of(members, "None")
+    loop name, members in shape.records: out.owned[name] = names_in_own(out, members)
+    out
+
+define names_in_own(shape: ConfigShape, members: list of ConfigMember) -> list of text:
+    loop m in members:
+        if m.name is "own" and is_maybe(shape, m.types[0]):
+            loop some_type in shape.choices[m.types[0]]:
+                if length(some_type.types) is 1 and has(shape.records, some_type.types[0]): return member_names(shape.records[some_type.types[0]])
+    []
 
 define after(whole: text, start: text) -> text:
     if starts_with_bytes(whole, start) then config_piece(whole, bytes_count(start), bytes_count(whole)) else ""
@@ -949,17 +970,13 @@ define field_said(s: ConfigSaid, name: text, index: number) -> list of ConfigSai
     if s.kind is said_over then field_said(s.things[0], name, index) else []
 
 # What a record has not itself but its `own` has is said without `own.`: `life = 3` in a thing is `own.life = 3`.
-define with_own_apart(shape: ConfigShape, s: ConfigSaid, members: list of ConfigMember) -> ConfigSaid:
+define with_own_apart(shape: ConfigShape, s: ConfigSaid, t: text) -> ConfigSaid:
     if s.kind is not said_block and s.kind is not said_over: return s
-    edit mine: list of text = []
-    loop m in members:
-        if m.name is "own" and is_maybe(shape, m.types[0]):
-            loop some_type in shape.choices[m.types[0]]:
-                if length(some_type.types) is 1 and has(shape.records, some_type.types[0]): mine = member_names(shape.records[some_type.types[0]])
+    mine = shape.owned[t]
     if length(mine) is 0: return s
-    names = member_names(members)
+    names = shape.called[t]
     edit out = s
-    if s.kind is said_over: out.things[0] = with_own_apart(shape, s.things[0], members)
+    if s.kind is said_over: out.things[0] = with_own_apart(shape, s.things[0], t)
     if not any(s.names, (name: text) -> truth: not has(names, name) and has(mine, name)): return out
     edit own = ConfigSaid{..s, kind: said_block, names: [], items: [], things: []}
     out.names = []
@@ -980,7 +997,8 @@ define with_own_apart(shape: ConfigShape, s: ConfigSaid, members: list of Config
 
 define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: text) -> text:
     members = shape.records[t]
-    s = with_own_apart(shape, given_said, members)
+    s = with_own_apart(shape, given_said, t)
+    called = shape.called[t]
     plain = s.kind is said_call and s.word is ""
     if not plain and s.kind is not said_block and s.kind is not said_over:
         return told(s, "`{what}` is {spoken_type(t)}, and this is {spoken(s)}")
@@ -989,7 +1007,7 @@ define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: tex
     if s.kind is said_over and s.things[0].kind is not said_call and s.things[0].kind is not said_over:
         return told(s, "`{what}` was {spoken(s.things[0])}, so there is nothing to change a part of")
     loop i, name in s.names:
-        if name is not "" and not has(member_names(members), name):
+        if name is not "" and not has(called, name):
             return told(s.items[i], "a `{type_name(t)}` has no `{name}`{known_words(member_names(members))}")
     loop i, m in members:
         given = field_said(s, m.name, i)
@@ -997,12 +1015,12 @@ define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: tex
             why = put_value(shape, given[0], m.types[0], m.name)
             if why is not "": return why
         else if is_maybe(shape, m.types[0]):
-            _ = config_put(tag_of(shape.choices[m.types[0]], "None"), 4)
+            _ = config_put(shape.nones[m.types[0]], 4)
         else:
             return told(s, "{if what is "the text" then what else "`{what}`"} has no `{m.name}`, which is {spoken_type(m.types[0])}")
     ""
 
-define is_maybe(shape: ConfigShape, t: text) -> truth: has(shape.choices, t) and type_name(t) is "Option"
+define is_maybe(shape: ConfigShape, t: text) -> truth: has(shape.nones, t)
 
 define tag_of(members: list of ConfigMember, name: text) -> number:
     edit out = -1
@@ -1014,7 +1032,7 @@ define put_choice(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> tex
     members = shape.choices[t]
     if is_maybe(shape, t):
         if s.kind is said_word and s.word is "none":
-            _ = config_put(tag_of(members, "None"), 4)
+            _ = config_put(shape.nones[t], 4)
             return ""
         some_at = tag_of(members, "Some")
         _ = config_put(some_at, 4)
