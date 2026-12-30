@@ -1,0 +1,320 @@
+# bulwark - the wall round a town: hewn stone, teeth, buttresses, round towers with roofs of slate and a gatehouse.
+#
+#   Bulwark                 its corners, where the gate is, and how high it is
+#   bulwark_materials       the stone and the slate, after `fair_materials` and `vale_materials`
+#   bulwark                 all of it as one model
+#   bulwark_feet  WallFoot  what one can not go through
+#   gate_torches            where fires hang by the gate
+#
+# See README.md.
+
+use gpu
+use material
+use math
+use patchwork (cut_model)
+use render
+use shape
+use shader
+
+# `corners` go round with the outside to the right of who walks there. The gate is on the way from the first to the second, and
+# `high` is up to where one walks on it.
+public type Bulwark: corners: list of Vec3, gate_at: Vec3, high: f32 = 7
+
+# From `a` to `b`, `thick` metres to each side and `high` metres high.
+public type WallFoot: a: Vec3, b: Vec3, thick: f32, high: f32
+
+unit = Vec3{x: 1, y: 1, z: 1}
+up = Vec3{x: 0, y: 1, z: 0}
+half_turn = 3.14159265
+
+# It goes so far down into the ground, for ground that is not level.
+deep = 5.0
+# Half as wide as the way through the gate, and how high its sides are before it bends.
+way_in = 2.5
+way_high = 3.3
+# Half as long as the gatehouse is through.
+gate_deep = 2.9
+# How far out from the middle of the gate its towers stand, and how wide they are to each side.
+gate_towers = 5.3
+gate_round = 2.5
+corner_round = 3.1
+
+# --- What it is made of ---
+
+# Hewn blocks in rows, each its own grey, with their edges knocked off and old lime between.
+define ashlar(at: Vec2) -> Grain:
+    b = bricks(bent(at, 7, 0.006), 4, 8, 0.5, 0.22)
+    fine = grit(at, 170)
+    pits = clouds(at, 38)
+    streaks = clouds(vec2(at.x, at.y * 0.25), 9)
+    own = shades(b.chance * 0.7 + pits * 0.3, vec3(0.25, 0.235, 0.21), vec3(0.37, 0.345, 0.305), vec3(0.47, 0.43, 0.37))
+    face = 1 - pow(1 - clamp(b.edge * 34, 0, 1), 3)
+    stone = grain(scale(own, (0.72 + 0.28 * fine) * (0.8 + 0.2 * face) * (0.82 + 0.3 * streaks)), face * 0.026 + b.other * 0.012 + pits * 0.012 + fine * 0.003, 0.82 + 0.1 * fine)
+    lime = grain(scale(vec3(0.33, 0.30, 0.255), 0.65 + 0.4 * fine), pits * 0.006 + fine * 0.002, 0.95)
+    over(lime, stone, soft_step(0.004, 0.011, b.edge))
+
+define make_ashlar(i: number, edit out: list of Grain, sheet: Swatch): out[i] = ashlar(spot_of(i, sheet))
+
+# Slates that lie over each other, thick at their lower ends.
+define slates(at: Vec2) -> Grain:
+    b = bricks(at, 8, 12, 0.5, 0.05)
+    fine = grit(at, 60, 210)
+    own = shades(b.chance, vec3(0.075, 0.09, 0.105), vec3(0.125, 0.14, 0.155), vec3(0.19, 0.185, 0.19))
+    gap = soft_step(0.0015, 0.005, b.edge)
+    grain(scale(own, (0.7 + 0.45 * fine) * (0.35 + 0.65 * gap)), gap * (0.008 + 0.03 * b.on.y + 0.008 * b.other) + fine * 0.002, 0.5 + 0.25 * fine)
+
+define make_slates(i: number, edit out: list of Grain, sheet: Swatch): out[i] = slates(spot_of(i, sheet))
+
+# To put after `fair_materials()` and `vale_materials()`, which have the moss, snow, timber, iron and cloth.
+# no example: needs a graphics card - proven by games/darkwood
+public define bulwark_materials(snow: f32 = 1) -> list of Source:
+    [
+        recipe("ashlar", shader_of(make_ashlar), 3.4, varied: 0.3), recipe("bare slate", shader_of(make_slates), 2.6, varied: 0.2),
+        layered("mossy ashlar", "ashlar", "moss", Cover{..cover_all, amount: 0.36, up: 0.25, patchy: 1.3, hollow: 0.7, edge: 0.14}),
+        layered("wall stone", "mossy ashlar", "snow", Cover{..cover_all, amount: 0.3 * snow, up: 0.8, patchy: 1.2, hollow: 0.5, edge: 0.12}),
+        layered("mossy slate", "bare slate", "moss", Cover{..cover_all, amount: 0.3, up: 0.1, patchy: 1.6, hollow: 0.8, edge: 0.1}),
+        layered("slate", "mossy slate", "snow", Cover{..cover_all, amount: 0.34 * snow, up: 0.5, patchy: 1.4, hollow: 0.5, edge: 0.14}),
+        plain("lit pane", vec3(1, 0.62, 0.28), 0.5, glow: 1.6)
+    ]
+
+# --- Building ---
+
+# What is built so far, in the frame of the piece that is put together: out is x, along is z.
+type Yard: mesh: Mesh, m: Materials, at: Vec3, turned: Quat
+
+define lay(edit y: Yard, mesh: Mesh, of: text, at: Vec3, turned: Quat = quat_none()):
+    join_mesh(edit y.mesh, covered(place_mesh(mesh, mat_place(add(y.at, turn(y.turned, at)), quat_times(y.turned, turned), unit)), y.m, of))
+
+define block(edit y: Yard, of: text, at: Vec3, size: Vec3, turned: Quat = quat_none()): lay(edit y, stone_mesh(size, min(size.x, min(size.y, size.z)) * 0.14), of, at, turned)
+
+define chance_of(i: number, k: number) -> f32:
+    h = wrapped((i * 73856093 + k * 19349663 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65536
+
+# The teeth along an edge, from `from` to `to` along z, `out` from the middle: a low wall, and blocks with a lid on it.
+define teeth(edit y: Yard, out: f32, from: f32, to: f32, floor_at: f32):
+    long = to - from
+    many = max(to_whole(long / 1.9 + 0.5), 1)
+    block(edit y, "wall stone", vec3(out, floor_at + 0.42, (from + to) / 2), vec3(0.46, 0.84, long))
+    loop i in 0 until many:
+        z = from + (i + 0.5) * long / many
+        block(edit y, "wall stone", vec3(out, floor_at + 1.32, z), vec3(0.46, 1.0, 1.12))
+        block(edit y, "wall stone", vec3(out, floor_at + 1.88, z), vec3(0.64, 0.14, 1.24))
+
+# Stones that stick out and carry what is over them.
+define corbels(edit y: Yard, out: f32, from: f32, to: f32, top: f32):
+    many = max(to_whole((to - from) / 0.95 + 0.5), 1)
+    loop i in 0 until many:
+        z = from + (i + 0.5) * (to - from) / many
+        block(edit y, "wall stone", vec3(out, top - 0.18, z), vec3(0.62, 0.36, 0.34))
+        block(edit y, "wall stone", vec3(out - 0.12, top - 0.5, z), vec3(0.38, 0.32, 0.3))
+
+# A slit to shoot through, seen from outside: dark, with a frame of its own stones.
+define slit(edit y: Yard, out: f32, at: f32, z: f32, lit: truth = false):
+    block(edit y, if lit then "lit pane" else "dark", vec3(out + 0.015, at, z), vec3(0.05, 1.25, if lit then 0.3 else 0.16))
+    loop side in [1.0, -1.0]: block(edit y, "wall stone", vec3(out + 0.02, at, z + side * 0.24), vec3(0.16, 1.5, 0.22))
+    block(edit y, "wall stone", vec3(out + 0.04, at + 0.78, z), vec3(0.2, 0.22, 0.8))
+    block(edit y, "wall stone", vec3(out + 0.04, at - 0.78, z), vec3(0.24, 0.18, 0.76))
+
+# How far out the face of the wall is, so high up: it leans in from its foot.
+define face_at(high: f32, y: f32) -> f32: if y < 1.9 then 1.55 - 0.45 * max(y, 0) / 1.9 else 1.05 - 0.13 * (y - 1.9) / max(high - 1.9, 0.1)
+
+# From `from` to `to` along z.
+define stretch(edit y: Yard, high: f32, from: f32, to: f32, turn_no: number):
+    long = to - from
+    # The outline is seen along z, from the outside over the top.
+    outline = [vec2(1.55, 0 - deep), vec2(1.55, 0.1), vec2(1.1, 1.9), vec2(1.05, 1.9), vec2(0.92, high), vec2(-0.95, high), vec2(-0.95, 0 - deep), vec2(1.55, 0 - deep)]
+    lay(edit y, sweep(outline, straight([vec3(0, 0, to), vec3(0, 0, from)])), "wall stone", vec3(0, 0, 0))
+    # A row of stones that sticks out over the foot.
+    block(edit y, "wall stone", vec3(1.06, 2.0, (from + to) / 2), vec3(0.24, 0.2, long))
+    teeth(edit y, 1.16, from, to, high)
+    corbels(edit y, 1.12, from, to, high)
+    block(edit y, "wall stone", vec3(-0.85, high + 0.3, (from + to) / 2), vec3(0.3, 0.6, long))
+    # Buttresses in three steps, with slits between.
+    bays = max(to_whole(long / 6.5 + 0.5), 1)
+    loop i in 0 until bays:
+        z = from + (i + 0.5) * long / bays
+        slit(edit y, face_at(high, 4.4), 4.4, z)
+        if i > 0:
+            z_too = from + i * long / bays
+            block(edit y, "wall stone", vec3(1.35, 0.4, z_too), vec3(1.5, 3.4, 1.25))
+            block(edit y, "wall stone", vec3(1.2, 3.0, z_too), vec3(1.1, 2.4, 1.05))
+            block(edit y, "wall stone", vec3(1.05, 5.0, z_too), vec3(0.75, 2.0, 0.85))
+            loop step in [vec3(1.42, 2.16, 1.4), vec3(1.26, 4.26, 1.18), vec3(1.08, 6.04, 0.98)]: block(edit y, "wall stone", vec3(step.x, step.y, z_too), vec3(1.42 - step.y * 0.13, 0.16, step.z), quat_about(vec3(0, 0, 1), -0.3))
+    # A stone here and there that sits farther out than the others.
+    loop k in 0 until to_whole(long * 1.4):
+        at = 2.4 + 0.425 * to_whole(chance_of(k, turn_no) * 9)
+        if at < high - 1: block(edit y, "wall stone", vec3(face_at(high, at) - 0.12, at + 0.21, from + long * chance_of(k, turn_no + 31)), vec3(0.34, 0.4, 0.55 + 0.4 * chance_of(k, turn_no + 57)))
+
+# A round tower with its foot at `at`. With a roof it is a house up there, and else one stands behind teeth.
+define tower(edit y: Yard, at: Vec3, round: f32, high: f32, roofed: truth, no: number):
+    lay(edit y, lathe([vec2(round + 0.85, 0 - deep), vec2(round + 0.85, 0.1), vec2(round + 0.22, 2.2), vec2(round + 0.34, 2.24), vec2(round + 0.34, 2.46), vec2(round + 0.14, 2.52), vec2(round, high * 0.62), vec2(round + 0.12, high * 0.62 + 0.04), vec2(round + 0.12, high * 0.62 + 0.24), vec2(round, high * 0.62 + 0.28), vec2(round - 0.04, high - 0.75), vec2(round + 0.52, high - 0.1), vec2(round + 0.52, high + 0.8), vec2(round + 0.06, high + 0.8), vec2(round + 0.06, high), vec2(0, high)], 28), "wall stone", at)
+    ring = to_whole((round + 0.3) * 2 * half_turn / 1.75 + 0.5)
+    loop i in 0 until ring:
+        a = quat_about(up, i / ring * 2 * half_turn)
+        out = (far: f32, h: f32) -> Vec3: add(at, turn(a, vec3(far, h, 0)))
+        block(edit y, "wall stone", out(round + 0.29, high + 1.24), vec3(0.46, 0.92, 1.0), a)
+        if not roofed: block(edit y, "wall stone", out(round + 0.29, high + 1.77), vec3(0.62, 0.14, 1.12), a)
+        loop part in [0.0, 0.5]:
+            b = quat_about(up, (i + part) / ring * 2 * half_turn)
+            block(edit y, "wall stone", add(at, turn(b, vec3(round + 0.22, high - 0.42, 0))), vec3(0.6, 0.36, 0.3), b)
+    loop i in 0 until 6:
+        a = quat_about(up, (i + 0.3) / 6 * 2 * half_turn)
+        level = if i % 2 is 0 then high * 0.42 else high * 0.76
+        was = Yard{..y, at: add(y.at, turn(y.turned, at)), turned: quat_times(y.turned, a)}
+        edit own = was
+        slit(edit own, round + 0.02, level, 0, lit: chance_of(i, no) < 0.4)
+        y.mesh = own.mesh
+    if not roofed: return
+    eaves = high + 2.15
+    # Timber between the teeth and the roof, and the ends of the rafters.
+    lay(edit y, lathe([vec2(round - 0.1, high), vec2(round - 0.1, eaves + 0.3)], 20), "timber down", at)
+    loop i in 0 until 16:
+        a = quat_about(up, i / 16 * 2 * half_turn)
+        lay(edit y, box_mesh(vec3(1.9, 0.16, 0.16)), "timber", add(at, turn(a, vec3(round + 0.1, eaves + 0.12, 0))), quat_times(a, quat_about(vec3(0, 0, 1), -0.32)))
+    tall = round * 2.5
+    lay(edit y, lathe([vec2(0, eaves), vec2(round + 1.05, eaves - 0.12), vec2(round + 1.08, eaves), vec2(round * 0.78, eaves + tall * 0.26), vec2(round * 0.40, eaves + tall * 0.62), vec2(0.09, eaves + tall)], 24), "slate", at)
+    lay(edit y, lathe([vec2(0.11, 0), vec2(0.05, 0.3), vec2(0.05, 0.7), vec2(0.15, 0.82), vec2(0.15, 0.92), vec2(0.03, 1.05), vec2(0.02, 2.3)], 8), "iron", add(at, vec3(0, eaves + tall - 0.1, 0)))
+    pennant(edit y, add(at, vec3(0, eaves + tall + 1.75, 0)), if no % 2 is 0 then "red cloth" else "teal cloth")
+
+# A small flag that the wind has hold of, two-tongued.
+define pennant(edit y: Yard, at: Vec3, of: text):
+    edit m = new_mesh()
+    loop side in [1.0, -1.0]:
+        first = length(m.corners)
+        loop i in 0 to 8:
+            t = i / 8
+            wave = sin(t * 7) * 0.14 * t
+            loop k in 0 to 2:
+                high = (k - 1) * 0.32 * (1 - 0.45 * t)
+                x = t * 1.5 - (if k is 1 then 0.4 * t * t else 0)
+                m.corners = append(m.corners, Corner{at: vec3(x, high, wave + side * 0.006), facing: norm(vec3(0 - cos(t * 7) * 0.6 * side, 0, side)), on: vec2(x, high)})
+        loop i in 0 until 8:
+            loop k in 0 until 2:
+                a = first + i * 3 + k
+                m.faces = append(m.faces, if side > 0 then Face{a: a, b: a + 3, c: a + 4} else Face{a: a, b: a + 4, c: a + 3})
+                m.faces = append(m.faces, if side > 0 then Face{a: a, b: a + 4, c: a + 1} else Face{a: a, b: a + 1, c: a + 4})
+    lay(edit y, m, of, at, quat_about(up, 0.6))
+
+# A long cloth that hangs down a wall in folds, with a point below. It hangs `out` from the middle.
+define banner(edit y: Yard, at: Vec3, wide: f32, long: f32, of: text):
+    edit m = new_mesh()
+    loop i in 0 to 12:
+        s = i / 12 - 0.5
+        fold = 0.05 * sin(s * 19) + 0.03 * sin(s * 43)
+        below = 0 - long * (1 - 0.18 * abs(s) * 2)
+        loop k in 0 to 4:
+            t = k / 4
+            m.corners = append(m.corners, Corner{at: vec3(0.05 + fold * (0.25 + 0.75 * t) + 0.12 * t * t, below * t, s * wide), facing: norm(vec3(1, 0.05, 0 - 0.95 * cos(s * 19) * (0.25 + 0.75 * t))), on: vec2(s * wide, below * t)})
+    loop i in 0 until 12:
+        loop k in 0 until 4:
+            a = i * 5 + k
+            m.faces = append(m.faces, Face{a: a, b: a + 1, c: a + 6})
+            m.faces = append(m.faces, Face{a: a, b: a + 6, c: a + 5})
+    lay(edit y, m, of, at)
+    lay(edit y, box_mesh(vec3(0.09, 0.09, wide + 0.4)), "timber", add(at, vec3(0.06, 0.03, 0)))
+
+define gatehouse(edit y: Yard, high: f32):
+    # The body, with the way through it: an outline from the front, laid down along x.
+    half: f32 = 4.4
+    body = high + 1.6
+    edit line = [vec3(0 - half, 0, deep), vec3(0 - way_in, 0, deep), vec3(0 - way_in, 0, 0 - way_high)]
+    loop k in 1 until 14: line = append(line, vec3(0 - cos(k * half_turn / 14) * way_in, 0, 0 - way_high - sin(k * half_turn / 14) * way_in))
+    line = line + [vec3(way_in, 0, 0 - way_high), vec3(way_in, 0, deep), vec3(half, 0, deep), vec3(half, 0, 0 - body), vec3(0 - half, 0, 0 - body)]
+    # From lying to standing, and then so that its front is the way out.
+    stands = quat_times(quat_about(up, half_turn / 2), quat_about(vec3(1, 0, 0), half_turn / 2))
+    lay(edit y, raise(line, gate_deep * 2), "wall stone", turn(stands, vec3(0, 0 - gate_deep, 0)), stands)
+    # Two rows of stones round the arch, outside and inside.
+    loop side in [1.0, -1.0]:
+        loop k in 0 to 16:
+            a = k * half_turn / 16
+            wide: f32 = if k is 8 then 0.74 else 0.5
+            block(edit y, "wall stone", vec3(side * (gate_deep + 0.07), way_high + sin(a) * (way_in + 0.27), cos(a) * (way_in + 0.27)), vec3(0.3, 0.52, wide), quat_about(vec3(1, 0, 0), half_turn / 2 - a))
+        loop k in 0 until 7: loop end in [1.0, -1.0]: block(edit y, "wall stone", vec3(side * (gate_deep + 0.05), 0.24 + k * 0.47, end * (way_in + 0.24)), vec3(0.28, 0.44, if k % 2 is 0 then 0.6 else 0.42))
+    # The iron that is let down in front of the way, half up.
+    loop k in 0 to 9:
+        z = (k / 9 - 0.5) * (way_in * 2 - 0.2)
+        lay(edit y, box_mesh(vec3(0.09, 2.6, 0.09)), "iron", vec3(gate_deep - 0.7, 4.75, z))
+        lay(edit y, lathe([vec2(0, -0.3), vec2(0.075, 0)], 4), "iron", vec3(gate_deep - 0.7, 3.46, z))
+    loop h in [3.75, 4.3, 4.85, 5.4]: lay(edit y, box_mesh(vec3(0.06, 0.08, way_in * 2 - 0.1)), "iron", vec3(gate_deep - 0.7, h, 0))
+    # Two leaves of oak with bands of iron, thrown open against the sides.
+    loop side in [1.0, -1.0]:
+        lay(edit y, box_mesh(vec3(2.35, 3.5, 0.14)), "timber down", vec3(0.4, 1.78, side * (way_in - 0.16)))
+        loop h in [0.6, 1.8, 3.0]: lay(edit y, box_mesh(vec3(2.38, 0.14, 0.2)), "iron", vec3(0.4, h, side * (way_in - 0.16)))
+    # Over the way: what one could pour down between, and teeth.
+    corbels(edit y, gate_deep + 0.22, 0 - half + 1.2, half - 1.2, body - 0.02)
+    teeth(edit y, gate_deep + 0.3, 0 - half + 1.4, half - 1.4, body)
+    teeth(edit y, 0 - gate_deep + 0.1, 0 - half, half, body)
+    block(edit y, "wall stone", vec3(gate_deep + 0.06, body - 1.55, 0), vec3(0.24, 0.2, 5.6))
+    loop z in [-0.95, 0.95]: slit(edit y, gate_deep, body - 2.55 + 0.35, z * 1.6, lit: true)
+    loop side in [1.0, -1.0]:
+        at = vec3(1.1, 0, side * gate_towers)
+        tower(edit y, at, gate_round, high + 4.6, true, if side > 0 then 2 else 5)
+        banner(edit y, vec3(1.1 + gate_round + 0.1, high + 1.6, side * gate_towers), 1.35, 4.6, "red cloth")
+
+# Which way is out from the stretch from `a` to `b`, and so how it is turned.
+define turned_out(a: Vec3, b: Vec3) -> Quat:
+    way = norm(vec3(b.x - a.x, 0, b.z - a.z))
+    quat_about(up, atan2(0 - way.x, 0 - way.z))
+
+# All of it as one model.
+# no example: needs a graphics card - proven by games/darkwood
+public define bulwark(w: Bulwark, m: Materials) -> Copies:
+    edit y = Yard{mesh: new_mesh(), m: m, at: vec3(0, 0, 0), turned: quat_none()}
+    many = length(w.corners)
+    loop i, a in w.corners:
+        b = w.corners[(i + 1) % many]
+        y.at = scale(add(a, b), 0.5)
+        y.turned = turned_out(a, b)
+        half = distance(a, b) / 2
+        if i is 0:
+            # The gate, and what is left of the stretch on both sides of it.
+            aside = turn(quat_back(y.turned), sub(w.gate_at, y.at)).z
+            loop part in [vec2(0 - half, aside - gate_towers), vec2(aside + gate_towers, half)]: if part.y - part.x > 1: stretch(edit y, w.high, part.x, part.y, i)
+            y.at = w.gate_at
+            gatehouse(edit y, w.high)
+        else: stretch(edit y, w.high, 0 - half, half, i)
+        y.at = a
+        tower(edit y, vec3(0, 0, 0), corner_round, w.high + 2.6 + 1.4 * chance_of(i, 5), i % 2 is 0, i)
+    wearing(copies(cut_model(y.mesh), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)
+
+# What one can not go through: the stretches, the towers, and the two sides of the gate.
+public define bulwark_feet(w: Bulwark) -> list of WallFoot:
+    example length(bulwark_feet(Bulwark{corners: [vec3(9, 0, -9), vec3(-9, 0, -9), vec3(-9, 0, 9), vec3(9, 0, 9)], gate_at: vec3(0, 0, -9)})) is 13
+    many = length(w.corners)
+    edit out: list of WallFoot = []
+    loop i, a in w.corners:
+        b = w.corners[(i + 1) % many]
+        out = append(out, WallFoot{a: a, b: a, thick: corner_round + 0.6, high: w.high + 3})
+        if i > 0:
+            out = append(out, WallFoot{a: a, b: b, thick: 1.3, high: w.high + 2})
+            continue
+        way = norm(sub(b, a))
+        through = turn(turned_out(a, b), vec3(1, 0, 0))
+        loop end, side in [a, b]:
+            to = add(w.gate_at, scale(way, (if end is 0 then -1 else 1) * gate_towers))
+            out = append(out, WallFoot{a: side, b: to, thick: 1.3, high: w.high + 2})
+            out = append(out, WallFoot{a: add(to, scale(through, 1.1)), b: add(to, scale(through, 1.1)), thick: gate_round + 0.6, high: w.high + 5})
+            jamb = add(w.gate_at, scale(way, (if end is 0 then -1 else 1) * (way_in + 1)))
+            out = append(out, WallFoot{a: add(jamb, scale(through, 1 - gate_deep)), b: add(jamb, scale(through, gate_deep - 1)), thick: 1, high: w.high + 2})
+    out
+
+# Where fires hang on both sides of the gate, outside and under the arch.
+public define gate_torches(w: Bulwark) -> list of Vec3:
+    example length(gate_torches(Bulwark{corners: [vec3(9, 0, -9), vec3(-9, 0, -9), vec3(0, 0, 9)], gate_at: vec3(0, 0, -9)})) is 4
+    turned = turned_out(w.corners[0], w.corners[1])
+    loop p in [vec3(gate_deep + 0.75, 2.9, way_in + 0.55), vec3(gate_deep + 0.75, 2.9, 0 - way_in - 0.55), vec3(0 - gate_deep - 0.5, 2.9, way_in + 0.5), vec3(0 - gate_deep - 0.5, 2.9, 0 - way_in - 0.5)]: collect add(w.gate_at, turn(turned, p))
+
+define test_the_way_in_is_free():
+    ring = Bulwark{corners: [vec3(14, 0, -36), vec3(-14, 0, -36), vec3(-30, 0, 0), vec3(0, 0, 30), vec3(30, 0, 0)], gate_at: vec3(1, 0, -36)}
+    # The first stretch faces away from the middle.
+    require dot(turn(turned_out(ring.corners[0], ring.corners[1]), vec3(1, 0, 0)), vec3(0, 0, -1)) > 0.99
+    loop i in 0 until length(ring.corners):
+        a = ring.corners[i]
+        b = ring.corners[(i + 1) % length(ring.corners)]
+        require dot(turn(turned_out(a, b), vec3(1, 0, 0)), add(a, b)) > 0
+    loop f in bulwark_feet(ring):
+        loop n in 0 to 10:
+            p = mix(f.a, f.b, n / 10)
+            require abs(p.x - 1) > f.thick + 1.4 or abs(p.z + 36) > f.thick + 5

@@ -19,4 +19,18 @@ draw_scene(edit r, v, square.copies)
   what there is to do on the eight round the one in the middle, for thousands of people.
 - **The same `seed` gives the same square**, with other goods and planks for another.
 
-`examples/fair` shows it, with a wood round it.
+## A town with streets
+
+```orion
+edit m = new_materials(1024, fair_materials(0) + vale_materials(0) + bulwark_materials(0) + town_materials(0))
+load_materials(edit m)
+town = burgh(m, 7)
+draw_scene(edit r, v, [bulwark(ring, m)] + town.copies)
+```
+
+- **`burgh` is a whole town in two levels**: a street from the gate, a square with a fountain and a market, lanes along the wall, and stairs
+  and two climbing streets to the upper town with its hall and bell tower. One can go into the inn, the hall and the smithy.
+- **`town_high` is how high its ground is**, `town_middle` and `town_round` where it lies. `homes` is every house of it.
+- `lamps` is where lanterns hang and `fires` where it burns in a hearth. Their light is the game's.
+
+It stands in `games/darkwood`, inside the wall of [`bulwark`](../bulwark).

@@ -21,6 +21,7 @@ draw_scene(edit r, seen.view, seen.copies)
   round trees and people by itself.
 - `wildwood_stand(edit w, -196, 5)` puts one on one's feet instead, and `wildwood_walks(edit w, WoodWalker{at: .., eye: ..}, dt)` lets the world go on round who walks there.
   `wood_ground` and `wildwood_firm` are the land and what stands firm on it, for [`adventure`](../../orbs/adventure/README.md).
+- `wood_place("bell ringer")` is a place that stays where it is when the rest is made over, for what a game puts there.
 - `new_wildwood(coarse: true)` has smaller pictures and fewer plants. `people` and `foes` are how many there are.
-- It is made of [`oldwood`](../oldwood/README.md), [`vale`](../vale/README.md), [`fair`](../fair/README.md), [`villagers`](../villagers/README.md),
+- It is made of [`oldwood`](../oldwood/README.md), [`vale`](../vale/README.md), [`fair`](../fair/README.md), [`bulwark`](../bulwark/README.md), [`villagers`](../villagers/README.md),
   [`saddled`](../saddled/README.md), [`wildlife`](../wildlife/README.md) and [`horde`](../horde/README.md).
