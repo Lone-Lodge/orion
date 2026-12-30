@@ -49,6 +49,8 @@ case $tag in win) tag_said=windows ;; macos) tag_said=mac ;; *) tag_said=linux ;
 [ -x "$exe" ] || { cat said.txt; fail "no program at $exe"; }
 [ "$(cd / && "$WORK/$exe" say | tr -d '\r')" = "the first level" ] || fail "the program does not find its file from another folder"
 grep -qa "orion bridge " "$exe" && fail "the program can be reached by \`orbit ask\`"
+licences="$(dirname "$exe")/licences.txt"; [ $tag != macos ] || licences="$(dirname "$exe")/../Resources/licences.txt"
+grep -q "==== Orion: LICENSE ====" "$licences" && ! grep -q "==== face" "$licences" || fail "the licences of what it is made with, and only those, do not go along"
 if [ $tag = win ]; then
     [ -f dist/boat-2.0-setup.exe ] || fail "no setup exe"
 else
@@ -94,6 +96,7 @@ const self = { fetch: async () => 'outside' }, location = { href: 'file:///games
 new Function('self', 'location', page.match(/<script>([^]*?)<\/script>/)[1])(self, location);
 (async () => {
   is(await (await self.fetch('levels/deep/one.txt')).text() === 'the first level\n', 'the level is not in the page');
+  is((await (await self.fetch('licences.txt')).text()).includes('==== Orion: LICENSE ===='), 'the licences are not in the page');
   is(WebAssembly.validate(await (await self.fetch('main.wasm')).arrayBuffer()), 'the program is not in the page');
   is(await self.fetch('other.txt') === 'outside', 'what is not in the page is not asked for outside');
 })();
@@ -120,6 +123,12 @@ else
         "$newest/zipalign" -c 4 $app || fail "what is in the app does not lie even"
     fi
 fi
+
+# What an orb brings of somebody else's asks to be named, and is.
+mkdir spoken; printf 'define main(): print_line("{length(people_habits().takes)}")\n' > spoken/spoken.or
+"$ORBIT" package spoken/spoken.or $tag_said > said.txt 2>&1
+found="$(find spoken/dist -name licences.txt | head -1)"
+[ -n "$found" ] && grep -q "mocap.cs.cmu.edu" "$found" || { cat said.txt; fail "those who made the recordings in it are not thanked"; }
 
 # Again with nothing changed it is there at once, and a level that is changed or an archive that is gone is seen.
 "$ORBIT" package $tag_said > /dev/null 2>&1; again="$("$ORBIT" package $tag_said 2>&1)"; echo "$again" > said.txt

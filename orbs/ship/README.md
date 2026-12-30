@@ -39,6 +39,10 @@ held    = "wide"            # or "tall", for a game that a phone does not turn
   gets a plain one.
 - **When a packaged game stops by a mistake** on Windows, a box says why, and everything it
   printed is in `%LOCALAPPDATA%\boat\log.txt`.
+- **No files and lines of yours are in it.** Where it stops it says a number, `at #3f2a9c1b-12`, and `orbit way` with the report, the log
+  or only that number says which file and line it was. What the numbers stand for is in `dist/kept`: keep it, and do not hand it out.
+- **`licences.txt` goes along**, with the licences and thanks of Orion and of each orb the game is made of. `read_file("licences.txt")` has it, to
+  show in the game. An orb with somebody else's work in it has a file named `LICENSE`, `NOTICE` or `.OFL.` in it or in its `assets`, and no more is needed.
 - **Nothing is signed with a name.** Windows warns about a program from someone it does not
   know ("More info", "Run anyway"), and a Mac wants it opened from its settings the first
   time. Taking that away takes a certificate or a developer account.
