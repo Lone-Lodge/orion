@@ -15,6 +15,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   when one paints outside it. The orb `tile_brush`, for any game that reads its ground as `rows`.
 - **Things in the plane that go by themselves** - *Draw its way* in the ring round a thing, also in 3D: draw the curve in the picture, and it goes along it, faster or slower as its
   stops stand on the line of time. *Stand on it* makes a part a lift that takes the runner along (`goes` in `flat`, `solid` in `tiles`).
+- **`ages["Bo"] or 0`** - what is missing in a table or a list is what stands after `or`, worked out only when it is needed: `seen[word] = (seen[word] or 0) + 1`.
+  Several in a row are asked in turn. It stopped the program before.
 - **Pictures that bend in 2D** - `bends` on a thing: cloth that hangs, a flag that waves, a tree that sways from its foot, and with `hangs` a scarf that goes with the neck of
   the one who runs. *Bend* and *Cloth* in the rings. The orb `swing` is how they swing, and `bent_along` in `flat` draws any picture along a line.
 - **Fire, smoke, rain and snow in 2D** - `effect = (name: "fire")` in the scene, or *Effects* in the rings, with eleven ready ones, and one's own as data. What glows lights what is round
@@ -1067,6 +1069,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The compiler looked away from what came out of a table (`ages["Bo"]` for a text), from what a function without a name answers (`f: () -> text = (): 3`), and
   from a truth or a choice where a number is wanted, and the other way round. Of 7,560 small programs with a value of the wrong kind in 12 places,
   1 in 8 got through; now 1 in 60, and nothing in the engine or its games had to change.
+- A truth or a choice in arithmetic (`true + 3`, `Red * 2`, `-done`, `xs[found]`) and a text in `abs`, `min`, `max` or `clamp` are refused. They were counted with as
+  whatever number they lay as. `if done then 1 else 0` counts a truth, and `Red as number` gives a choice's place.
+- What is wrong in a hole, `"{hits + nme}"`, is shown where it stands and not where the text begins, and each hole of a line has its own error. So does a stop
+  while the program runs.
+- `7 or 100` is refused. It gave 7, and `0 or 100` gave 100, though a 0 is not missing. `or` goes after a truth, a `maybe` or a `result`.
 - A `main` that ends with `require` ends with 0, and not with the name that was given just above it.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.

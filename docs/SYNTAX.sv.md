@@ -51,7 +51,7 @@ En table vars värden verkligen skiljer sig vägrar också, och hänvisar till
 
 **En nyckel som saknas stoppar programmet**, precis som ett index utanför en lista: `t[k]`,
 `get(t, k)`, `get_int`, `get_map` och `get_list` hittar aldrig på ett värde. Fråga `has(t, k)` först, eller säg vad som gäller i stället
-med `get_or(t, k, 0)`.
+med `t[k] or 0`. Det går likadant med en lista: `xs[9] or 0`. I en tabell med sanningar är `t[k] or x` ett vanligt `or`; där heter det `get_or(t, k, false)`.
 
 En text är tecken, inte bytes. `length("räksmörgås")` är 10, `bytes_count` är 13, och
 `part(s, index_of(s, "ö"), index_of(s, "ö") + 1)` ger `"ö"`. Det var byte överallt förut,

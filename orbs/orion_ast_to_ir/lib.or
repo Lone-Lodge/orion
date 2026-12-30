@@ -1580,6 +1580,8 @@ define as_key(prior: ConvResult, node: table) -> ConvResult:
     if kind is "truth" or is_real_ir(kind) or has_parts(kind) or is_enum_type(kind) or is_fn_type(kind) then ast_cast_to_text(prior, node) else prior
 
 define demote_number_index(prior: ConvResult, node: table) -> ConvResult:
+    if prior.id >= 0 and is_said_word(get_value_type(prior.function, prior.id)):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a `{friendly_type(get_value_type(prior.function, prior.id))}` is no number")
     if is_real_ir(get_value_type(prior.function, prior.id)):
         pr_dm = ir_fn_push(prior.function, ir_placed(ir_fptosi(prior.id), otir_place(node)))
         ConvResult{function: pr_dm.function, scope: prior.scope, id: pr_dm.id}
@@ -1758,7 +1760,7 @@ define read_from_slot(node: table, t: text) -> table:
 # zero, so only a truth may stand there.
 define refuse_non_truth(fn_value: IRFn, id: number, word: text, node: table):
     t = get_value_type(fn_value, id)
-    if is_real_ir(t) or (is_ptr_ir_type(t) and not is_unreliable_ptr(fn_value, id)) or (t is "i64" and is_sure_number(fn_value, id)):
+    if is_real_ir(t) or is_enum_type(t) or (is_ptr_ir_type(t) and not is_unreliable_ptr(fn_value, id)) or (t is "i64" and is_sure_number(fn_value, id)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{word}` needs a truth, and this is a `{friendly_type(t)}`")
 
 define spoken_op(op: text) -> text:
@@ -2535,12 +2537,12 @@ define quoted_source() -> text:
 # Arithmetic on a pointer reached clang, which answered about line 6123 of a
 # file nobody wrote.
 define refuse_non_number(node: table, op: text, side: text, ty: text):
-    if not is_number_ir(ty):
+    if not is_number_ir(ty) or is_said_word(ty):
         line = if has(node, "line") then get_int(node, "line") else 0
         col = if has(node, "col") then get_int(node, "col") else 0
         shown = friendly_type(ty)
-        what = if ty is "text" then "a text" else if is_ptr_ir_type(ty) and shown is not "" then "a `{shown}`" else "not a number"
-        compile_error("orion: ERROR at {otir_where(line, col)} - `{op}` needs numbers, and its {side} side is {what}{if shown is "Vec3" and has(words_for_places, op) then "; for a `Vec3` it is `{words_for_places[op]}`" else ""}")
+        what = if ty is "text" then "a text" else if (is_ptr_ir_type(ty) or is_said_word(ty)) and shown is not "" then "a `{shown}`" else "not a number"
+        compile_error("orion: ERROR at {otir_where(line, col)} - `{op}` needs numbers, and its {side} side is {what}{if shown is "Vec3" and has(words_for_places, op) then "; for a `Vec3` it is `{words_for_places[op]}`" else if ty is "truth" then "; write `if .. then 1 else 0` to count it" else ""}")
 
 # `+` joins two texts or adds two numbers. A text and a number used to become a
 # text, so `"5" + 3` was `53` and nobody had said so.
@@ -2576,11 +2578,10 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # exponentially on left-associative `a or b or c…` chains.
         or_left_r = ast_expr_to_ir(fn_value, scope, get(node, "left"))
         or_fn = or_left_r.function
-        # `x or default` gives the value itself, so more than a truth will do.
-        # Anything but a whole word is always there: nothing to fall back from.
+        # A number, a text or a list is always there: nothing to fall back from.
         or_type = get_value_type(or_fn, or_left_r.id)
-        if is_real_ir(or_type) or (is_ptr_ir_type(or_type) and not is_unreliable_ptr(or_fn, or_left_r.id)):
-            compile_error("orion: ERROR at {otir_where(dfv_line(get(node, "left")), dfv_col(get(node, "left")))} - `or` needs a truth or a whole number before it, and this is a `{friendly_type(or_type)}`")
+        if is_real_ir(or_type) or (or_type is "i64" and is_sure_number(or_fn, or_left_r.id)) or (is_ptr_ir_type(or_type) and not is_unreliable_ptr(or_fn, or_left_r.id)):
+            compile_error("orion: ERROR at {otir_where(dfv_line(get(node, "left")), dfv_col(get(node, "left")))} - `or` needs a truth, or something that may be missing, before it, and this is a `{friendly_type(or_type)}`")
         or_n = length(or_fn.instructions)
         or_tmp = "__or_tmp_{or_n}"
         or_scope = scope_bind(or_left_r.scope, or_tmp, or_left_r.id)
@@ -3985,7 +3986,7 @@ define refuse_operand(fn_value: IRFn, id: number, kind: number, callee: text, no
         return
     if t is "void" or t is "ptr" or is_fn_type(t) or is_dynamic_read(fn_value, id, true) or (t is "i64" and not is_sure_number(fn_value, id)):
         return
-    fits = if kind is 78 then not is_ptr_ir_type(t) else if kind is 84 then t is "text" else if kind is 76 then is_list_type(t) else is_map_type(t)
+    fits = if kind is 78 then not is_ptr_ir_type(t) and (callee is "as number" or not is_said_word(t)) else if kind is 84 then t is "text" else if kind is 76 then is_list_type(t) else is_map_type(t)
     if not fits:
         wants = if kind is 78 then "a number" else if kind is 84 then "a text" else if kind is 76 then "a list" else "a table"
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` needs {wants} here, and this is a `{friendly_type(t)}`")
@@ -5124,7 +5125,7 @@ define ast_unary_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     operand_r = ast_expr_to_ir(fn_value, scope, if op is "not" then as_truth(get(node, "operand")) else get(node, "operand"))
     if op is "neg" or op is "bnot":
         operand_type = get_value_type(operand_r.function, operand_r.id)
-        if is_ptr_ir_type(operand_type):
+        if is_ptr_ir_type(operand_type) or is_said_word(operand_type):
             sign = if op is "neg" then "-" else "~"
             operand = get_map(node, "operand")
             compile_error("orion: ERROR at {otir_where(dfv_line(operand), dfv_col(operand))} - `{sign}` needs a number, and this is a `{friendly_type(operand_type)}`")
@@ -6571,6 +6572,9 @@ define is_of_a_type_variable(callee: text, index: number) -> truth:
     names: text = slot_get(otir_k1("gen", base), "")
     says is not "" and has(split_csv(names), says)
 
+define follows_its_number(callee: text, index: number) -> truth:
+    is_of_a_type_variable(callee, index) and slot_get(otir_k1("gen", slot_get(otir_k1("instcallee", callee), callee)), "") is follow_word()
+
 # Call-arg pointer-subtype guard (direct calls only - a closure
 # callee has no registered param types). Same rule as the return and
 # rebind guards: a reliably-shaped arg of one concrete pointer kind
@@ -6610,6 +6614,10 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
         return ir_fn_push(fn_value, ir_fptosi(value_id))
     if wants_reals(fn_value, value_id, want):
         return list_as_real(fn_value, value_id, want, node)
+    # A function that is made for each kind of number it is given is still given numbers.
+    if follows_its_number(callee_g, index) and (is_said_word(got) or type_kind(got) is not "" and not is_number_ir(got)) and not is_dynamic_read(fn_value, value_id, true):
+        at = argument_at(node, index, callee_g)
+        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} is a `{friendly_type(got)}` but the parameter is declared `number`")
     # What a type variable got from the arguments together is told where the answer gets its type.
     if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)) and not is_of_a_type_variable(callee_g, index):
         arg_node = argument_at(node, index, callee_g)
@@ -7867,13 +7875,17 @@ define value_clashes(fn_value: IRFn, value_id: number, want: text, want_sure: tr
     got = get_value_type(fn_value, value_id)
     if is_signed_fn(want) or (is_signed_fn(got) and (want_sure or want is not "i64")):
         return signatures_differ(want, got) or answers_clash(want, got)
-    # A function that is made here answers a number, when its type tells of no other thing.
-    if storage_is_ptr(fn_answer(want)) and got is "fn" and value_id >= 0 and fn_value.instructions[value_id].op is "make_closure": return true
+    # A function that is made here answers a number, when its type tells of no other thing. One that says what it
+    # answers is asked by `refuse_misfits`, and one that does not know what it takes by who calls it.
+    if storage_is_ptr(fn_answer(want)) and got is "fn" and value_id >= 0 and fn_value.instructions[value_id].op is "make_closure" and answers_unsaid(fn_value.instructions[value_id].name): return true
     if is_dynamic_read(fn_value, value_id, true):
         return false
     # `f = (): 3` says nothing of its answer, which is then a number, a truth or a choice, and never a text.
     if got is "i64" and value_id >= 0 and is_ptr_ir_type(want) and type_kind(want) is not "" and says_nothing(fn_value.instructions[value_id]): return true
     types_clash(want, want_sure, get_value_type(fn_value, value_id), is_sure_number(fn_value, value_id))
+
+define answers_unsaid(name: text) -> truth:
+    slot_has(otir_k1("decl", name)) and not slot_has(otir_k2("untold", name, "0")) and has(get_map(slot_get(otir_k1("decl", name)), "ret"), "unsaid")
 
 define says_nothing(inst: Inst) -> truth:
     if inst.op is not "call" or not slot_has(otir_k1("decl", inst.name)) or slot_has(otir_k1("gen", inst.name)): return false
@@ -15179,11 +15191,13 @@ define owner_block(block: table, names: table) -> Placed:
 
 # `find(name) or nobody`: what a `maybe` or a `result` holds, or what stands after `or`. With one
 # of the same kind after it the answer is one too, so that `a or b or 0` asks each in turn.
-define owner_or(node: table, names: table) -> Placed:
+define owner_or(said_so: table, names: table) -> Placed:
+    node = asked_in_turn(said_so)
     left = owner_in(get_map(node, "left"), names)
     choice = get_or(left.t, "name", "")
     if get(left.t, "kind") is not "Named" or not otir_core_enum(choice):
         right = owner_in(get_map(node, "right"), names)
+        if may_be_missing(left): return Placed{n: found_or(left.n, right.n, node, owner_in(get_map(left.n, "object"), names).t), t: left.t}
         return Placed{n: set(set(node, "left", left.n), "right", right.n), t: owner_same([left.t, right.t])}
     held = num_held_type(left.t)
     right = owner_in(said(get_map(node, "right"), held), names)
@@ -15202,6 +15216,39 @@ define owner_or(node: table, names: table) -> Placed:
     ]
     t = if again then (if lacks_held(left.t) then right.t else left.t) else if get(held, "kind") is "" then right.t else held
     Placed{n: {"kind": "Match", "scrutinee": left.n, "arms": arms, "line": line, "col": col}, t: t}
+
+# `a[k] or b[k] or 0` is `a[k] or (b[k] or 0)`, so that each has something after it.
+define asked_in_turn(node: table) -> table:
+    first = get_map(node, "left")
+    if get(first, "kind") is not "Binary" or get(first, "op") is not "or": return node
+    edit most = first
+    loop:
+        if get(most, "kind") is not "Binary" or get(most, "op") is not "or": break
+        most = get_map(most, "left")
+    if get(most, "kind") is not "Index": return node
+    asked_in_turn(set(first, "right", set(set(node, "left", get_map(first, "right")), "right", get_map(node, "right"))))
+
+# `ages[name] or 0`: what stands at a place in a list or a table may be missing. A truth there is a question itself.
+define may_be_missing(left: Placed) -> truth:
+    kind = get(left.t, "kind")
+    get(left.n, "kind") is "Index" and kind is not "" and not (kind is "Named" and (get_or(left.t, "name", "") is "" or get(left.t, "name") is "truth"))
+
+# What stands after `or` is worked out when it is needed; what only reads is as good before.
+define found_or(place: table, other: table, node: table, held_in: table) -> table:
+    line = dfv_line(node)
+    col = dfv_col(node)
+    holder = get_map(place, "object")
+    index = get_map(place, "index")
+    kind = get(other, "kind")
+    if is_simple_read(other) or kind is "ListLit" and length(get_list(other, "items")) is 0:
+        return {"kind": "Call", "callee": "get_or", "args": [holder, index, other], "line": line, "col": col}
+    if not is_simple_read(holder) or not is_simple_read(index): return set(set(node, "left", place), "right", other)
+    if get(held_in, "kind") is not "List":
+        return sc_if("or", {"kind": "Call", "callee": "has", "args": [holder, index], "line": line, "col": col}, place, other, node)
+    count = {"kind": "Call", "callee": "length", "args": [holder], "line": line, "col": col}
+    below = {"kind": "Binary", "op": "<", "left": index, "right": count, "line": line, "col": col}
+    begun = {"kind": "Binary", "op": ">=", "left": index, "right": {"kind": "Int", "value": "0", "line": line, "col": col}, "line": line, "col": col}
+    sc_if("or", {"kind": "Binary", "op": "and", "left": begun, "right": below, "line": line, "col": col}, place, other, node)
 
 define owner_in(node: table, names: table) -> Placed:
     kind = get_or(node, "kind", "")
