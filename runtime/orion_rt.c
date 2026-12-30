@@ -1116,6 +1116,43 @@ long long orion_require_real(long long c, const char *where, double left, double
     orion_require_fell(where, a, b);
     return c;
 }
+/* `type Month = 1 to 12` was given 13. */
+static int config_refused(const char *asked, const char *given);
+static void orion_require_is_fell(const char *where, const char *asked, const char *given) {
+    if (config_refused(asked, given)) return;
+    trap_enter();
+    fflush(stdout);
+    STOP_SAY(stderr, "orion: %s is no %s, at %s\n", given, asked, where);
+    orion_trail_note_trap();
+    fflush(stderr);
+    exit(70);
+}
+long long orion_require_is(long long c, const char *where, const char *asked) {
+    if (!c) orion_require_is_fell(where, asked, "this");
+    return c;
+}
+long long orion_require_is_whole(long long c, const char *where, const char *asked, long long given) {
+    char a[32];
+    if (c) return c;
+    snprintf(a, sizeof a, "%lld", given);
+    orion_require_is_fell(where, asked, a);
+    return c;
+}
+long long orion_require_is_real(long long c, const char *where, const char *asked, double given) {
+    char a[40];
+    if (c) return c;
+    orion_f64_text_into(a, given);
+    orion_require_is_fell(where, asked, a);
+    return c;
+}
+long long orion_require_is_text(long long c, const char *where, const char *asked, const char *given) {
+    if (c) return c;
+    size_t n = strlen(given) + 3;
+    char *said = malloc(n);
+    if (said) snprintf(said, n, "\"%s\"", given);
+    orion_require_is_fell(where, asked, said ? said : given);
+    return c;
+}
 long long orion_ensure_at(long long c, const char *where) {
     if (!c) orion_contract_fail("ensure", where);
     return c;
@@ -4230,6 +4267,37 @@ const char *page_wire_next(long long line) { (void)line; return orion_text_empty
 #define PACK_HEAD 24
 static ORION_TLS struct { char *bytes; size_t used, room; } packing;
 static ORION_TLS struct { const unsigned char *at, *end; int broken; long long held; } unpacking;
+/* While a text is read `as result Game`, a field that is not what its type asks for is an error and no stop. */
+static ORION_TLS struct { int on; char *why; } softly;
+static int config_refused(const char *asked, const char *given) {
+    if (!softly.on) return 0;
+    if (!softly.why) {
+        size_t n = strlen(asked) + strlen(given) + 8;
+        softly.why = malloc(n);
+        if (softly.why) snprintf(softly.why, n, "%s is no %s", given, asked);
+    }
+    unpacking.broken = 1;
+    return 1;
+}
+long long config_softly(void) {
+    if (!softly.on) {
+        free(softly.why);
+        softly.why = NULL;
+    }
+    softly.on++;
+    return 0;
+}
+const char *config_why(void) {
+    const char *said = orion_text_from_c(softly.why ? softly.why : "this was packed, and does not hold what it should");
+    free(softly.why);
+    softly.why = NULL;
+    return said;
+}
+/* What was refused since `config_softly`, for orbs/mirror, or "". */
+const char *config_refusal(void) {
+    if (softly.on) softly.on--;
+    return softly.why ? config_why() : orion_text_empty();
+}
 
 static unsigned long long pack_hash(const char *bytes, size_t n) {
     unsigned long long hash = 14695981039346656037ULL, word;
@@ -4349,6 +4417,7 @@ const char *config_take_text(void) {
     return out;
 }
 long long config_done(void) {
+    if (softly.on) softly.on--;
     pack_let_go();
     return !unpacking.broken && unpacking.at == unpacking.end;
 }

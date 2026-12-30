@@ -173,6 +173,7 @@ define held_types(t: text) -> [text]:
 
 # A type variable's slot is a word: a whole number, or the bits of a real.
 define made_of(name: text, held: [text]) -> text:
+    if name is "Result" and length(held) is 1: return made_of(name, [held[0], "text"])
     edit known = false
     edit inner = ""
     loop i in 0 until length(held):
@@ -896,6 +897,9 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                     current_fn = retype_slot(current_fn, er.id, ann_ir)
                 if not is_signed_fn(ann_ir) and not is_signed_fn(got_ir) and value_clashes(current_fn, er.id, ann_ir, not slot_has(otir_k1("gen", current_fn.name))):
                     compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{name}` is declared `{friendly_beside(ann_ir, got_ir)}` but is given `{friendly_beside(got_ir, ann_ir)}`")
+                if has(dtchk, "asks"):
+                    current_fn = asked_of(ConvResult{..er, function: current_fn}, asks_of(dtchk), stmt).function
+                    er = ConvResult{..er, function: current_fn}
             # If this is MutLet (fresh mut binding): alloca + store + bind as mut.
             # Else if it's LetOrAssign on an existing mut var: just store.
             # Else: regular SSA-style bind (immutable shadowing).
@@ -911,6 +915,10 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                     er = ConvResult{function: current_fn, scope: current_scope, id: real.id}
                 pr_alloca = ir_fn_push(current_fn, if has(stmt, "decl_type") or get(get_map(stmt, "value"), "kind") is "Cast" then ir_declared_alloca(value_type) else ir_alloca(value_type))
                 ptr_id = pr_alloca.id
+                if has(stmt, "decl_type") and has(get_map(stmt, "decl_type"), "asks"): slot_set(otir_k2("nameasks", current_fn.name, "{ptr_id}"), asks_of(get_map(stmt, "decl_type")))
+                # `f(edit m: Month)` goes on with a name of its own for `m`.
+                if get(get_map(stmt, "value"), "kind") is "Ident" and get(get_map(stmt, "value"), "name") is name and slot_has(otir_k2("nameasks", current_fn.name, name)):
+                    slot_set(otir_k2("nameasks", current_fn.name, "{ptr_id}"), slot_get(otir_k2("nameasks", current_fn.name, name)))
                 pr_store = ir_fn_push(pr_alloca.function, ir_store(ptr_id, er.id))
                 current_fn = pr_store.function
                 current_scope = scope_bind_mut_inplace(current_scope, name, ptr_id)
@@ -981,6 +989,7 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                         if length(current_scope.loop_headers) > 0 and not slot_has(otir_k1("gen", current_fn.name)) and read_too_early(current_fn, ptr_id, slot_type, met):
                             compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{name}` is read in this loop before it is known to be a `{friendly_type(met)}`; say so where it is born: `edit {name}: {friendly_type(met)} = ...`")
                         current_fn = retype_slot(current_fn, ptr_id, met)
+                    if slot_has(otir_k2("nameasks", current_fn.name, "{ptr_id}")): current_fn = asked_of(ConvResult{..er, function: current_fn}, slot_get(otir_k2("nameasks", current_fn.name, "{ptr_id}")), stmt).function
                     pr_store = ir_fn_push(current_fn, ir_store(ptr_id, er.id))
                     current_fn = pr_store.function
                     last_id = pr_store.id
@@ -1082,7 +1091,7 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                 compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - function `{friendly_fn_name(current_fn.name)}` is declared to return `{friendly_beside(current_fn.return_type, get_value_type(current_fn, er.id))}` but this returns `{friendly_beside(get_value_type(current_fn, er.id), current_fn.return_type)}`")
             met = coerce_to_elem(ConvResult{function: current_fn, scope: current_scope, id: er.id}, current_fn.return_type, stmt)
             ret_id = met.id
-            pr_ret = ir_fn_push(met.function, ir_return(ret_id))
+            pr_ret = ir_fn_push(asked_of(met, slot_get(otir_k1("answerasks", current_fn.name), ""), stmt).function, ir_return(ret_id))
             current_fn = pr_ret.function
             last_id = ret_id
         if already_done is 0 and is_match_stmt:
@@ -2356,6 +2365,13 @@ define has_answer_field(gives: table) -> truth:
     name: text = get(get_list(gives, "fields")[0], "name")
     length(name) > 2 and part(name, length(name) - 2, length(name)) is "__"
 
+# The type of that answer.
+define answer_beside(scope: Scope, gives: table) -> text:
+    if get(gives, "kind") is not "StructCons" or not has_answer_field(gives): return ""
+    parts = parse_data_spec(scope_lookup_data_spec(scope, get(gives, "name")))
+    at = find_field_index(parts, get(get_list(gives, "fields")[0], "name"))
+    if at < 0 then "" else field_type_at(parts, at)
+
 define choice_alone(t: text) -> text:
     split_once(t, 60)[0]
 
@@ -2367,14 +2383,37 @@ define hands_on_another(held: text, wanted: text) -> text:
 
 # `find_account(id)?` in a function that answers `result number`: what failed is a `result Account`, and only its
 # error goes on. A `none` is one of any type.
-define failed_anew(tmp: ConvResult, node: table) -> ConvResult:
+define failed_anew(tmp: ConvResult, wanted: text, node: table) -> ConvResult:
     held = get_value_type(tmp.function, tmp.id)
     line = dfv_line(node)
     col = dfv_col(node)
     if starts_text(held, "struct:Option"): return ast_expr_to_ir(tmp.function, tmp.scope, {"kind": "Ident", "name": "None", "line": line, "col": col})
     if not starts_text(held, "struct:Result"): return tmp
-    why = ir_fn_push(tmp.function, ir_field_load(tmp.id, 1, "text"))
-    ast_expr_to_ir(why.function, scope_bind(tmp.scope, "?why", why.id), {"kind": "Call", "callee": "Err", "args": append([], {"kind": "Ident", "name": "?why", "line": line, "col": col}), "line": line, "col": col})
+    mine = error_type(held)
+    asked = if starts_text(wanted, "struct:Result") and wanted is not "struct:Result" then error_type(wanted) else mine
+    why = ir_fn_push(tmp.function, ir_field_load(tmp.id, 1, mine))
+    name = {"kind": "Ident", "name": "?why", "line": line, "col": col}
+    holder = if asked is mine or asked is "text" then "" else error_that_holds(tmp.scope, asked, mine)
+    if asked is not mine and asked is not "text" and holder is "":
+        compile_error("orion: ERROR at {otir_where(line, col)} - `?` hands on a `{friendly_type(mine)}` as the error, and this function fails with a `{friendly_type(asked)}`; give that one a case for it, `failed({friendly_type(mine)})`, or say in a `choose` which it is")
+    handed = if asked is mine then name else if holder is "" then {"kind": "Call", "callee": "__shown", "args": append([], name), "line": line, "col": col} else {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": declared_name(asked)}, "method": holder, "args": append([], name), "line": line, "col": col}
+    ast_expr_to_ir(why.function, scope_bind(tmp.scope, "?why", why.id), {"kind": "Call", "callee": "Err", "args": append([], handed), "line": line, "col": col})
+
+# What an error of the `result` type `t` is.
+define error_type(t: text) -> text:
+    held = held_types(t)
+    if length(held) < 2 or held[1] is "_" then "text" else held[1]
+
+# The one case of the choice `asked` that holds a `mine` and nothing else, or "".
+define error_that_holds(scope: Scope, asked: text, mine: text) -> text:
+    name = declared_name(asked)
+    edit found = ""
+    loop variant in split_csv(enum_variant_csv(scope, name)):
+        types = payload_types_in(scope, name, variant, asked)
+        if length(types) is 1 and types[0] is mine:
+            if found is not "": return ""
+            found = variant
+    found
 
 # The next value of the type `t` out of what is being unpacked.
 define taken_to_ir(fn_value: IRFn, scope: Scope, t: text, node: table) -> ConvResult:
@@ -2420,6 +2459,10 @@ define refuse_no_data(scope: Scope, t: text, node: table) -> truth:
 
 # The words that stand only in what is made above, and in `config`.
 define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table], node: table) -> ConvResult:
+    if callee is "__asks_words":
+        said = ir_fn_push(fn_value, ir_const_str(asks_in_words(get(args[0], "value"))))
+        return ConvResult{function: said.function, scope: scope, id: said.id}
+    if callee is "__asks_if": return is_met(ast_expr_to_ir(fn_value, scope, args[1]), get(args[0], "value"), node)
     if callee is "__take":
         return taken_to_ir(fn_value, scope, get(args[0], "value"), node)
     if callee is "__none":
@@ -2434,7 +2477,7 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
             ids = append(ids, held.id)
         callee_name = get(args[0], "value")
         checked = callee_name is "config_packed"
-        return call_made(held, if checked then otir_mangle("config", callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" then "text" else "i64")
+        return call_made(held, if checked then otir_mangle("config", callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" or callee_name is "config_why" then "text" else "i64")
     if callee is "__real":
         want = get(args[0], "value")
         one = ast_expr_to_ir(fn_value, scope, args[1])
@@ -2703,7 +2746,7 @@ define read_as_to_ir(inner: ConvResult, t: text, node: table) -> ConvResult:
 
 define read_shaped(inner: ConvResult, t: text, shape_says: text, node: table) -> ConvResult:
     shape = ir_fn_push(inner.function, ir_const_str(shape_says))
-    source = "define read(a: text, shape: text, _like: number) -> number:\n    choose __call(\"config_packed\", a, shape):\n        ok(p) then\n            _ = __call(\"config_open\", p, shape)\n            value = __take(\"{t}\")\n            if __call(\"config_done\") is 1: ok(value)\n            else: error(\"this was packed, and does not hold what it should\")\n        error(why) then error(why)\n"
+    source = "define read(a: text, shape: text, _like: number) -> number:\n    choose __call(\"config_packed\", a, shape):\n        ok(p) then\n            _ = __call(\"config_open\", p, shape)\n            _ = __call(\"config_softly\")\n            value = __take(\"{t}\")\n            if __call(\"config_done\") is 1: ok(value)\n            else: error(__call(\"config_why\"))\n        error(why) then error(why)\n"
     name = made_fn("read", ["text", "text", t], source, node)
     answer = made_of("Result", [t])
     slot_set(otir_k1("maderet", name), answer)
@@ -3697,7 +3740,135 @@ define alias_spelt_out(node: table) -> table:
     spelt = apart_in_type(slot_get(otir_k1("apartalias", name)), [])
     slot_set("apart:orb", orb)
     slot_set(otir_k1("aliasopen", name), 0)
-    if get(spelt, "kind") is "Named" and not has(spelt, "args") then node else spelt
+    if slot_has(otir_k1("asking", name)):
+        return set(set(set(spelt, "asks", if has(spelt, "asks") then "{get(spelt, "asks")}|{name}" else name), "line", dfv_line(node)), "col", dfv_col(node))
+    if get(spelt, "kind") is "Named" and not has(spelt, "args") and not has(spelt, "asks") then node else spelt
+
+# ---- types with a condition, `type Month = 1 to 12` ----
+#
+# A name for a type with something to ask of each value. Where such a type is written
+# stands the type itself, and `asks` on it names what to ask, `Month|Summer` for one made
+# from another. The question is asked where a value gets the type: of what a function is
+# given and answers with, a name, a field and `as`. What it asks is a function that no
+# program has: its body is put in where it is asked, so that it is settled when the
+# program is built wherever that can be done, as a `require` is.
+
+define asks_of(node: table) -> text: get_or(node, "asks", "")
+
+define asks_in_words(asks: text) -> text:
+    edit out = ""
+    loop name in split(asks, "|"):
+        said: text = slot_get(otir_k1("asking", asked_name(name)))
+        out = if out is "" then "`{spoken_names(asked_name(name))}`, which {said}" else "{out} and {said}"
+    out
+
+# `maybe Month` asks `?Month`: of what is there, when something is.
+define asked_name(name: text) -> text: if starts_text(name, "?") then text_after(name, 1) else name
+
+define asks_function(name: text) -> text: "__asks_{asked_name(name)}"
+
+# What a value is to be before anything is asked of it.
+define asks_from(name: text) -> text: if slot_has(otir_k1("asksreal", asks_function(name))) then "f64" else ast_type_to_ir(slot_get(otir_k1("asksfrom", asks_function(name))))
+
+# Does the value `id` meet what `name` asks?
+define is_met(given: ConvResult, name: text, node: table) -> ConvResult:
+    if starts_text(name, "?"):
+        # A `result` has its error where a `maybe` has nothing.
+        t = get_value_type(given.function, given.id)
+        one = if contains(t, "<") and not contains(t, "_") then t else made_of(if starts_text(t, "struct:Result") then "Result" else "Option", [asks_from(name)])
+        source = "define meets(a) -> truth:\n    choose a:\n        {if starts_text(one, "struct:Result") then "ok" else "some"}(v) then __asks_if(\"{asked_name(name)}\", v)\n        _ then true\n"
+        return call_made(given, made_fn("meets", [one, name], source, node), [given.id], "truth")
+    key = asks_function(name)
+    here: text = slot_get("otir:curorb", "")
+    slot_set("otir:curorb", slot_get(otir_k1("asksorb", key)) as text)
+    bare = Scope{..given.scope, names: part([""], 0, 0), ids: part([0], 0, 0), mut_flags: part([0], 0, 0)}
+    body: table = slot_get(otir_k1("asksbody", key))
+    held = ast_value_to_ir(given.function, scope_bind(bare, "value", given.id), as_truth(body))
+    refuse_non_truth(held.function, held.id, "where", get_map(get_list(body, "stmts")[0], "expr"))
+    slot_set("otir:curorb", here)
+    ConvResult{function: held.function, scope: given.scope, id: held.id}
+
+# `text as result Month` and `number as result Month`: an error for what does not meet it.
+define as_asked_to_ir(given: ConvResult, asks: text, node: table) -> ConvResult:
+    of = asked_name(split(asks, "|")[0])
+    from = asks_from(of)
+    t = get_value_type(given.function, given.id)
+    answer = made_of("Result", [from])
+    is_read = starts_text(t, "struct:Result")
+    if not is_read and value_clashes(given.function, given.id, from, true):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a `{friendly_type(t)}` cannot be a {asks_in_words(asks)}")
+        return given
+    if not is_read and from is "i64" and is_real_ir(t):
+        refuse_fraction("{asks_in_words(asks)},", node)
+        return given
+    fits = if is_read or not is_real_ir(from) then PushResult{function: given.function, id: given.id} else as_real(given.function, given.id, from)
+    edit asked = ""
+    loop name in split(asks, "|"): asked = "{asked}{if asked is "" then "" else " and "}__asks_if(\"{asked_name(name)}\", v)"
+    indent = if is_read then "            " else "    "
+    tell = "{indent}if {asked}: ok(v)\n{indent}else: error(__joined([__shown(v), \" is no \", __asks_words(\"{asks}\")]))\n"
+    source = if is_read then "define kept(a) -> number:\n    choose a:\n        ok(v) then\n{tell}        error(why) then error(why)\n" else "define kept(v) -> number:\n{tell}"
+    name = made_fn("kept", [if is_read then answer else from, asks], source, node)
+    slot_set(otir_k1("maderet", name), answer)
+    call_made(ConvResult{function: fits.function, scope: given.scope, id: fits.id}, name, [fits.id], answer)
+
+# What `d` asks, as a function.
+define asking_function(d: table, name: text) -> table:
+    line = dfv_line(d)
+    from = apart_in_type(get_map(d, "target"), [])
+    # Whether a `number` has fractions is settled for each function; a type has no say in it.
+    if get_or(from, "name", "") is "number" or get_or(from, "name", "") is "f64": slot_set(otir_k1("asksreal", asks_function(name)), 1)
+    of_value = {"name": "value", "type": from, "line": line, "col": dfv_col(d)}
+    body = {"kind": "Block", "stmts": append([], {"kind": "ExprStmt", "expr": apart_in(get_map(d, "asks"), ["value"]), "line": line})}
+    {"kind": "Fn", "name": asks_function(name), "generics": part([""], 0, 0), "params": append([], of_value), "ret": {"kind": "Named", "name": "truth"}, "body": body, "uses": "", "defers": 0, "edits": 0, "line": line, "col": dfv_col(d)}
+
+# Puts those functions away, for `asked_of` to find.
+define without_asking(decls: [table]) -> [table]:
+    edit orb = ""
+    edit out = part(decls, 0, 0)
+    loop d in decls:
+        if get(d, "kind") is "OrbMark": orb = get(d, "name")
+        if get(d, "kind") is "Fn" and starts_text(get(d, "name"), "__asks_"):
+            slot_set(otir_k1("asksbody", get(d, "name")), get_map(d, "body"))
+            slot_set(otir_k1("asksorb", get(d, "name")), orb)
+            slot_set(otir_k1("asksfrom", get(d, "name")), get_map(get_list(d, "params")[0], "type"))
+        else:
+            out = append(out, d)
+    out
+
+# The value `given`, with what `asks` names asked of it.
+define asked_of(given: ConvResult, asks: text, node: table) -> ConvResult: asked_for(given, asks, node, false)
+
+# `handed` when it is what the function is given, which is for the one who calls to see to.
+define asked_for(given: ConvResult, asks: text, node: table, handed: truth) -> ConvResult:
+    if asks is "" or given.id < 0 or is_block_terminated(given.function) is 1: return given
+    # Another type altogether is told of already.
+    from = if starts_text(asks, "?") then get_value_type(given.function, given.id) else asks_from(split(asks, "|")[0])
+    if value_clashes(given.function, given.id, from, true): return given
+    if from is "i64" and is_real_ir(get_value_type(given.function, given.id)):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {asks_in_words(asks)}, is a whole number, and this may have a fraction; round it, or write the type with fractions, `0.0 to 1.0`")
+        return given
+    # What is read out of a text says which field it is, and where the program asked for it.
+    is_made = starts_text(given.function.name, "made__")
+    where = if is_made then slot_get(otir_k1("instat", given.function.name)) as text else otir_where(dfv_line(node), dfv_col(node))
+    words = "{asks_in_words(asks)}{if is_made and has(node, "name") then ", in `{get(node, "name")}`" else ""}"
+    slot_set(otir_k1("asksat", where), words)
+    if handed: slot_set(otir_k1("asksgiven", where), 1)
+    edit current = given.function
+    loop name in split(asks, "|"):
+        held = is_met(ConvResult{..given, function: current}, name, node)
+        stands = ir_fn_push(held.function, ir_const_str(where))
+        said = ir_fn_push(stands.function, ir_const_str(words))
+        t = get_value_type(said.function, given.id)
+        shown = if is_real_ir(t) then as_real(said.function, given.id, "f64") else PushResult{function: said.function, id: given.id}
+        kind = if is_real_ir(t) then "_real" else if t is "text" then "_text" else if is_number_ir(t) then "_whole" else ""
+        asking = ir_call("orion_require_is{kind}", [held.id, stands.id, said.id] + (if kind is "" then [] else [shown.id]), "i64")
+        current = ir_fn_push(shown.function, if handed then asking else Inst{..asking, lhs: dfv_line(node), rhs: dfv_col(node)}).function
+    ConvResult{function: current, scope: given.scope, id: given.id}
+
+# A list, a table or a choice would take any value later on.
+define refuse_asking_within(node: table):
+    if has(node, "asks"):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {asks_in_words(asks_of(node))}, cannot be asked of what lies in something else; write the plain type here, or give the whole a condition with `where`")
 
 define apart_types(nodes: [table], hidden: [text]) -> [table]:
     edit out = part(nodes, 0, 0)
@@ -3713,12 +3884,20 @@ define apart_in_type(node: table, hidden: [text]) -> table:
             out = set(out, "name", if has(node, "from") then apart_given_type(get(node, "name"), get(node, "from"), node) else apart_type(get(node, "name"), slot_get("apart:orb"), node))
         if has(node, "args"):
             out = set(out, "args", apart_types(get_list(node, "args"), hidden))
+            of = get_list(out, "args")
+            if (get(node, "name") is "Option" or get(node, "name") is "Result") and has(of[0], "asks") and not starts_text(asks_of(of[0]), "?"):
+                out = set(set(out, "asks", "?{replace(asks_of(of[0]), "|", "|?")}"), "args", set(of, 0, map_remove(of[0], "asks")))
+                loop i in 1 until length(of): refuse_asking_within(of[i])
+            else:
+                loop one in of: refuse_asking_within(one)
         else if not has(hidden, get(node, "name")):
             return alias_spelt_out(out)
     if kind is "List":
         out = set(out, "elem", apart_in_type(get_map(node, "elem"), hidden))
+        refuse_asking_within(get_map(out, "elem"))
     if kind is "TupleType":
         out = set(out, "elems", apart_types(get_list(node, "elems"), hidden))
+        loop one in get_list(out, "elems"): refuse_asking_within(one)
     if kind is "FnType":
         out = set(set(out, "params", apart_types(get_list(node, "params"), hidden)), "ret", apart_in_type(get_map(node, "ret"), hidden))
     out
@@ -3927,6 +4106,9 @@ define apart_decl(d: table, orb: text) -> table:
     if kind is "Fn" or kind is "ExternFn":
         out = set(out, "params", apart_params(get_list(d, "params"), hidden))
         if has(d, "ret"): out = set(out, "ret", apart_in_type(get_map(d, "ret"), hidden))
+        if kind is "ExternFn":
+            loop p in get_list(out, "params"): refuse_asking_within(get_map(p, "type"))
+            if has(out, "ret"): refuse_asking_within(get_map(out, "ret"))
     if kind is "Fn" and length(apart_owners("fn", get(d, "name"))) > 1:
         out = set(out, "name", apart_name(get(d, "name"), orb))
     if kind is "Data":
@@ -3939,6 +4121,7 @@ define apart_decl(d: table, orb: text) -> table:
         edit variants: [table] = []
         loop v in get_list(d, "variants"):
             variants = append(variants, if has(v, "payload") then set(v, "payload", apart_types(get_list(v, "payload"), hidden)) else v)
+            loop one in get_list(variants[length(variants) - 1], "payload"): refuse_asking_within(one)
         out = set(out, "variants", variants)
     if (kind is "Data" or kind is "Enum" or kind is "TypeAlias") and length(apart_owners("type", get(d, "name"))) > 1:
         out = set(out, "name", apart_name(get(d, "name"), orb))
@@ -3987,6 +4170,9 @@ define apart_pass(program: table) -> table:
             name = if length(apart_owners("type", get(d, "name"))) > 1 then apart_name(get(d, "name"), orb) else get(d, "name")
             slot_set(otir_k1("apartalias", name), target)
             slot_set(otir_k1("apartaliasorb", name), orb)
+            if has(d, "asks"):
+                slot_set(otir_k1("asking", name), get(d, "said"))
+                slot_set(otir_k1("apartany", ""), 1)
             if get(target, "kind") is not "Named" or has(target, "args"): slot_set(otir_k1("apartany", ""), 1)
     if not slot_has(otir_k1("apartany", "")) and not slot_has("psr:says_orb"):
         return program
@@ -3999,6 +4185,7 @@ define apart_pass(program: table) -> table:
         slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
         made = apart_decl(d, orb)
         out = append(out, made)
+        if get(d, "kind") is "TypeAlias" and has(d, "asks"): out = append(out, asking_function(d, get(made, "name")))
         if get(d, "kind") is "Data":
             loop f in default_functions(made):
                 slot_set(otir_k1("defaultat", get(f, "name")), otir_mangle(orb, get(f, "name")))
@@ -4432,7 +4619,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if get_value_type(shown.function, shown.id) is "text":
             return call_made(shown, made_fn("text", ["text"], quoted_source(), node), [shown.id], "text")
         return ast_cast_to_text(shown, node)
-    if callee is "__take" or callee is "__none" or callee is "__real" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
+    if callee is "__asks_if" or callee is "__asks_words" or callee is "__take" or callee is "__none" or callee is "__real" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape":
         return data_word_to_ir(fn_value, scope, callee, args, node)
     if callee is "__seen" or callee is "__look" or callee is "__told" or callee is "__changed" or callee is "__read":
         return inside_word_to_ir(fn_value, scope, callee, args, node)
@@ -5552,7 +5739,10 @@ define arms_said(scope: Scope, arms: [table], scrut_type: text) -> [table]:
         types = if of_enum is "" then part([""], 0, 0) else payload_types_in(scope, of_enum, get(arm, "pattern"), scrut_type)
         edit said = part([""], 0, 0)
         loop i, one in binds: said = append(said, if i < length(types) then slot_said(scope, one, types[i]) else one)
-        loop one in said:
+        loop i, one in said:
+            # `error(gone)`, where the error is another choice, would take every error there is.
+            if i < length(types) and not is_nested_binding(one) and one is not "_" and types[i] is not "truth" and length(cases_of(scope, types[i])) > 0 and variant_enum_of(scope, one) is not "":
+                compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - `{one}` is a case of `{spoken_names(variant_enum_of(scope, one))}`, and what lies here is a `{friendly_type(types[i])}`")
             loop name in nested_names(one):
                 if name is "true" or name is "false":
                     compile_error("orion: ERROR at {otir_where(dfv_line(arm), dfv_col(arm))} - `{name}` stands where no truth lies in this pattern")
@@ -5606,9 +5796,24 @@ define variants_left(scope: Scope, arms: [table], en: text, in_type: text) -> te
         types = payload_types_in(scope, en, variant, in_type)
         its = loop arm in arms where get(arm, "pattern") is variant: collect arm
         if otir_covered_variants_of(scope, its, variant, types) is 0:
-            left = append(left, if length(its) > 0 then "every `{variant}`" else "`{variant}`")
+            left = if length(its) is 0 then append(left, "`{spoken_side(variant)}`") else left + cases_left(scope, its, variant, types)
     last = length(left) - 1
     if last < 1 then join(left, "") else "{join(part(left, 0, last), ", ")} or {left[last]}"
+
+# Which `error(..)` is left, when some of them have an arm: "`error(too_poor(..))`".
+define cases_left(scope: Scope, its: [table], variant: text, types: [text]) -> [text]:
+    edit out: [text] = []
+    word = spoken_side(variant)
+    if length(types) is 1:
+        loop inner in cases_of(scope, types[0]):
+            held = if types[0] is "truth" then part([""], 0, 0) else payload_types_in(scope, declared_name(types[0]), inner, types[0])
+            edit rows: [[text]] = []
+            loop arm in its where not has(arm, "guard"):
+                bound = get_text_list(arm, "bindings")
+                if length(bound) is 1 and not is_nested_binding(bound[0]): rows = append(rows, (loop _ in held: collect "_"))
+                else if length(bound) is 1 and nested_binding_variant(bound[0]) is inner and length(nested_binding_names(bound[0])) is length(held): rows = append(rows, nested_binding_names(bound[0]))
+            if not rows_take_all(scope, rows, held): out = append(out, "`{word}({inner}{if length(held) > 0 then "(..)" else ""})`")
+    if length(out) > 0 then out else ["every `{word}`"]
 
 # Numbers, texts, truths and pairs: is something left that no arm takes?
 define refuse_what_is_left(scope: Scope, arms: [table], scrutinee: text, node: table):
@@ -6285,9 +6490,11 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                     decl_name = "{decl_name}{single}"
         # Search provided fields for decl_name.
         edit matched_id = 0 - 1
+        edit given_as = node
         loop pi in 0 until n_provided:
             prov = fields[pi]
             if get(prov, "name") is decl_name and matched_id is (0 - 1):
+                given_as = prov
                 val_r = ast_value_to_ir(current_fn, current_scope, get(prov, "value"))
                 current_fn = val_r.function
                 current_scope = val_r.scope
@@ -6338,6 +6545,8 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                     src = get(prov, "src")
                 if has(prov, "holds") and value_clashes(current_fn, matched_id, get(prov, "holds"), false):
                     compile_error("orion: ERROR at {otir_where(get_int(node, "line"), 0)} - `{get(prov, "variant")}` holds a `{friendly_beside(get(prov, "holds"), fld_val_ty)}` here, got a `{friendly_beside(fld_val_ty, get(prov, "holds"))}`")
+        if matched_id >= 0 and slot_has(otir_k2("fieldasks", struct_name, decl_name)):
+            current_fn = asked_of(ConvResult{function: current_fn, scope: current_scope, id: matched_id}, slot_get(otir_k2("fieldasks", struct_name, decl_name)), if dfv_line(given_as) > 0 then given_as else node).function
         if matched_id is (0 - 1):
             # Field not written explicitly: `{..source, ...}` reads it from the
             # spread source (`source.field`).
@@ -6434,7 +6643,8 @@ define part_back_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if not fits:
         made = {"kind": "StructCons", "name": "", "fields": [{"name": field, "value": args[1], "line": dfv_line(node), "col": dfv_col(node)}], "spread": args[0], "line": dfv_line(node), "col": dfv_col(node)}
         return ast_struct_cons_to_ir(fn_value, scope, made)
-    lent = lend_to_ir(value.function, value.id)
+    asked = asked_of(value, slot_get(otir_k2("fieldasks", strip_struct_prefix(owner_type), field), ""), node)
+    lent = lend_to_ir(asked.function, value.id)
     back = ir_fn_push(lent.function, ir_field_back(owner.id, at, lent.id, length(parts), owner_type))
     ConvResult{function: back.function, scope: value.scope, id: back.id}
 
@@ -6875,6 +7085,14 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
     PushResult{function: fn_value, id: value_id}
 
 define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    asked = asks_of(get_map(node, "type"))
+    if asked is "": return plain_cast_to_ir(fn_value, scope, node)
+    if not starts_text(asked, "?"): return asked_of(plain_cast_to_ir(fn_value, scope, node), asked, node)
+    given = ast_value_to_ir(fn_value, scope, get_map(node, "expr"))
+    if get_value_type(given.function, given.id) is "text" and asks_from(asked) is not "text": return as_asked_to_ir(plain_cast_to_ir(fn_value, scope, node), asked, node)
+    as_asked_to_ir(given, asked, node)
+
+define plain_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     tn = get_map(node, "type")
     from = get_map(node, "expr")
     wants_data = get(tn, "kind") is not "Named" or has(tn, "args")
@@ -6912,7 +7130,7 @@ define ast_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if is_real_ir(src):
                 pr = ir_fn_push(inner.function, ir_placed(ir_fptosi(inner.id), otir_place(node)))
                 base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
-            if src is "text" and sized_width(tname) > 0:
+            if src is "text" and (sized_width(tname) > 0 or (tname is "int" and has(tn, "asks"))):
                 pr = text_as_number(inner.function, inner.id, "i64", node)
                 base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
             # Then narrow to a sized target's width (native ints are i64) - the
@@ -7577,7 +7795,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         edit failed_id = tmp_id
         gives_more = has(node, "gives") and get_or(get_map(node, "gives"), "name", "") is not "?failed"
         if gives_more:
-            failed = failed_anew(ConvResult{function: cur_fn, scope: inner_r.scope, id: tmp_id}, node)
+            failed = failed_anew(ConvResult{function: cur_fn, scope: inner_r.scope, id: tmp_id}, answer_beside(inner_r.scope, get_map(node, "gives")), node)
             slot_set("otir:handing on", 1)
             gives = ast_expr_to_ir(failed.function, scope_bind(inner_r.scope, "?failed", failed.id), get_map(node, "gives"))
             slot_set("otir:handing on", 0)
@@ -7585,7 +7803,13 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             cur_fn = gives.function
             failed_id = gives.id
         else if contains(fn_value.name, "lambda_"): slot_set("otir:handed on", append(slot_get("otir:handed on", []), {"held": get_value_type(cur_fn, tmp_id), "line": dfv_line(node), "col": dfv_col(node), "id": fn_value.name}))
-        else if not slot_has(otir_k1("gen", fn_value.name)): refuse_handing_on(cur_fn, tmp_id, fn_value.return_type, node)
+        else if not slot_has(otir_k1("gen", fn_value.name)):
+            refuse_handing_on(cur_fn, tmp_id, fn_value.return_type, node)
+            held_here = get_value_type(cur_fn, tmp_id)
+            if starts_text(held_here, "struct:Result") and starts_text(fn_value.return_type, "struct:Result<") and error_type(held_here) is not error_type(fn_value.return_type):
+                failed = failed_anew(ConvResult{function: cur_fn, scope: inner_r.scope, id: tmp_id}, fn_value.return_type, node)
+                cur_fn = failed.function
+                failed_id = failed.id
         pr_ret = ir_fn_push(cur_fn, ir_return(failed_id))
         cur_fn = pr_ret.function
         # Continue block - unwrap the success payload (field 1). Type it from
@@ -7865,6 +8089,8 @@ define payload_types_in(scope: Scope, enum_name: text, variant: text, in_type: t
     edit types = part([""], 0, 0)
     loop i in 0 until length(erased):
         types = append(types, member_type("{enum_name}${variant}", i, erased[i], in_type))
+    # An error that nothing says the type of is a text.
+    if enum_name is "Result" and variant is "Err" and length(types) is 1 and (length(held_types(in_type)) < 2 or held_types(in_type)[1] is "_"): return ["text"]
     types
 
 # Is this IR type pointer-shaped in the emitted module? (An i64 slot holding a
@@ -8445,7 +8671,10 @@ define friendly_with(t: text, whole: text) -> text:
         if length(held) is 0:
             return name
         if name is "Option" or name is "Result":
-            return (if name is "Option" then "maybe " else "result ") + friendly_with(held[0], whole)
+            fails = if length(held) is 2 and held[1] is not "text" and held[1] is not "_" then " or {friendly_with(held[1], whole)}" else ""
+            if fails is not "" or length(held) is 2 and held[1] is "text":
+                if held[0] is "_": return "error({friendly_with(held[1], whole)})"
+            return (if name is "Option" then "maybe " else "result ") + friendly_with(held[0], whole) + fails
         edit inner = ""
         loop h in held:
             inner = inner + (if inner is "" then "" else ", ") + friendly_with(h, whole)
@@ -8701,6 +8930,12 @@ define ast_type_to_ir_with_scope(type_node: table, scope: Scope) -> text:
                             refuse_unknown_type(type_node, name)
                         if is_struct then written_type(name, type_node) else "i64"
 
+# The last line of a function, or the function where the line is not known.
+define last_line_of(body: table, ast_fn: table) -> table:
+    stmts = get_list(body, "stmts")
+    last = stmts[length(stmts) - 1]
+    if dfv_line(last) > 0 then last else ast_fn
+
 public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     name = get(ast_fn, "name")
     # Where this fn was declared, for the whole-program checks below. Without it
@@ -8753,6 +8988,13 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             slot_set("otir:fnparam_takes:" + param_name, said_to_take(param_type_node, initial_scope))
             # Declared return type, for the call-site return-type propagation.
             slot_set("otir:fnparam_ret:" + param_name, ast_type_to_ir_with_scope(get_map(param_type_node, "ret"), initial_scope))
+    # What each is to meet, asked when all have their place.
+    loop index in 0 until n_params:
+        asks = asks_of(get_map(params[index], "type"))
+        if asks is not "":
+            slot_set(otir_k2("nameasks", name, get(params[index], "name")), asks)
+            fn_value = asked_for(ConvResult{function: fn_value, scope: scope, id: scope_lookup(scope, get(params[index], "name"))}, asks, if has(params[index], "line") then params[index] else ast_fn, true).function
+    if has(ret_type_node, "asks"): slot_set(otir_k1("answerasks", name), asks_of(ret_type_node))
     slot_set("fn:at:{fn_value.name}", otir_where(fn_at_line, fn_at_col))
     slot_set("fn:line:{fn_value.name}", fn_at_line)
     slot_set("fn:said:{fn_value.name}", "`{friendly_fn_name(name)}` at {otir_where(fn_at_line, fn_at_col)}")
@@ -8843,7 +9085,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             de_rt = ir_fn_push(tail_fn, ir_fptosi(tail_id))
             tail_fn = de_rt.function
             tail_id = de_rt.id
-        ret_result = ir_fn_push(tail_fn, ir_return(tail_id))
+        ret_result = ir_fn_push(asked_of(ConvResult{function: tail_fn, scope: scope, id: tail_id}, asks_of(ret_type_node), if get(body, "kind") is "Block" then last_line_of(body, ast_fn) else ast_fn).function, ir_return(tail_id))
         ret_result.function
     else:
         body_result.function
@@ -15183,7 +15425,20 @@ define is_told_pair(t: table) -> truth:
 
 # A core type whose held type is not known yet: `none`, `error(m)`.
 define lacks_held(t: table) -> truth:
-    get(t, "kind") is "Named" and otir_core_enum(get_or(t, "name", "")) and not has(t, "args")
+    get(t, "kind") is "Named" and otir_core_enum(get_or(t, "name", "")) and (not has(t, "args") or get(get_list(t, "args")[0], "kind") is "")
+
+# A `result` of what is known of its two sides: an error is a text until something says another.
+define result_told(known: [table]) -> table:
+    held = get(known[0], "kind") is not ""
+    if get(known[1], "kind") is "": return if held then owner_as("Result", [known[0], set(plain_type("text"), "guess", 1)]) else plain_type("Result")
+    if held or get_or(known[1], "name", "") is not "text" then owner_as("Result", known) else plain_type("Result")
+
+# `ok(3)` does not say what an error is, and `error(sold_out)` not what there is when it goes well: together they do.
+define both_sides(a: table, b: table) -> table:
+    if get_or(a, "name", "") is not "Result" or get_or(b, "name", "") is not "Result" or not has(a, "args") or not has(b, "args"): return if lacks_held(a) then b else a
+    mine = get_list(a, "args")
+    other = get_list(b, "args")
+    owner_as("Result", [if get(mine[0], "kind") is "" then other[0] else mine[0], if has(mine[1], "guess") then other[1] else mine[1]])
 
 # `Tool` of something that nothing has told yet.
 define tells_half(t: table) -> truth:
@@ -15195,10 +15450,7 @@ define same_answer(a: table, b: table) -> table:
     if not is_told(a) or not is_told(b):
         return untold_type()
     if get(a, "kind") is "Named" and get(b, "kind") is "Named" and get_or(a, "name", "") is get_or(b, "name", ""):
-        if lacks_held(a):
-            return b
-        if lacks_held(b):
-            return a
+        if lacks_held(a) or lacks_held(b) or get(a, "name") is "Result" and type_src_text(num_held_type(a)) is type_src_text(num_held_type(b)): return both_sides(a, b)
     if type_src_text(a) is type_src_text(b) then a else untold_type()
 
 # A declaration by its name, or a node with no kind when there is none or two.
@@ -15223,6 +15475,8 @@ define built_type(decl: table, types: [table], values: [table], fn_decl: table, 
                 held = answer_type(values[i], fn_decl, depth)
         if is_told(held) and not lacks_held(held):
             args = append(args, held)
+        else if get(decl, "name") is "Result": args = append(args, untold_type())
+    if get(decl, "name") is "Result": return result_told(args)
     if length(args) is length(gens):
         return set(plain_type(get(decl, "name")), "args", args)
     if otir_core_enum(get(decl, "name")) then plain_type(get(decl, "name")) else untold_type()
@@ -15584,6 +15838,7 @@ define owner_variant(name: text, given: [table]) -> table:
     decl = declared_as("variantof", spoken_declared(name))
     if get(decl, "kind") is not "Enum": return untold_type()
     known = owner_solved(decl, owner_payload(decl, spoken_declared(name)), given)
+    if get(decl, "name") is "Result": return result_told(known)
     loop one in known:
         if get(one, "kind") is "": return plain_type(get(decl, "name"))
     owner_as(get(decl, "name"), known)
@@ -16017,7 +16272,7 @@ define owner_or(said_so: table, names: table) -> Placed:
         {"pattern": word, "pat_kind": "ident", "bindings": [name], "body": there, "line": line, "col": col},
         {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": right.n, "line": line, "col": col}
     ]
-    t = if blames then {"kind": "Named", "name": "Result", "args": append([], held)} else if again then (if lacks_held(left.t) then right.t else left.t) else if get(held, "kind") is "" then right.t else held
+    t = if blames then {"kind": "Named", "name": "Result", "args": [held, if has(right.t, "args") and length(get_list(right.t, "args")) is 2 then get_list(right.t, "args")[1] else plain_type("text")]} else if again then (if lacks_held(left.t) then right.t else left.t) else if get(held, "kind") is "" then right.t else held
     Placed{n: {"kind": "Match", "scrutinee": left.n, "arms": arms, "line": line, "col": col}, t: t}
 
 # `a[k] or b[k] or 0` is `a[k] or (b[k] or 0)`, so that each has something after it.
@@ -16187,7 +16442,7 @@ define owner_in(node: table, names: table) -> Placed:
 define owner_same(types: [table]) -> table:
     edit found = untold_type()
     loop t in types:
-        if get(found, "kind") is "" or lacks_held(found): found = t
+        found = if get(found, "kind") is "" then t else if get(t, "kind") is "Named" and (lacks_held(found) or get_or(found, "name", "") is "Result" and get_or(t, "name", "") is "Result") then both_sides(found, t) else found
     found
 
 define owner_cons(node: table, names: table) -> Placed:
@@ -16609,13 +16864,18 @@ define is_read_after(insts: list of Inst, at: number, reads: table of number) ->
         if kinds >= 8 and has(inst.args, at): return true
     false
 
+define asks_broken(fault: Fault, asked: text) -> text:
+    name = if contains(fault.callee, "lambda_") then "this function" else "`{friendly_fn_name(fault.callee)}`"
+    if fault.callee is "" then "this is no {asked}" else if slot_has(otir_k1("asksgiven", fault.at)) then "{name} takes a {asked}, and is given what is not" else "with this, {name} has what is no {asked}, at {fault.at}"
+
 # A function made for several types says the same fault once for each.
 define refuse_sure_faults(module: IRModule):
     edit told: table of number = {}
     loop fault in (if slot_has("again:on") then sure_faults_after(module.functions, touched()) else sure_faults(module.functions)):
         breaks = fault.callee is not ""
         at = if breaks then otir_where(fault.line, fault.col) else fault.at
-        why = if breaks then "`{friendly_fn_name(fault.callee)}` has a `require` at {fault.at} that this call never meets" else fault.why
+        asked = slot_get(otir_k1("asksat", fault.at), "")
+        why = if asked is not "" then asks_broken(fault, asked) else if breaks then "`{friendly_fn_name(fault.callee)}` has a `require` at {fault.at} that this call never meets" else fault.why
         if not has(told, at):
             told[at] = 1
             compile_error("orion: ERROR at {at} - {why}")
@@ -16631,7 +16891,10 @@ define refuse_unproven(module: IRModule):
         if slot_has(otir_k1("proven", from)):
             loop fault in open_questions(module.functions, [f.name]):
                 at = if fault.at is not "" then fault.at else (if fault.line > 0 then otir_where(fault.line, fault.col) else slot_get(otir_k1("proven at", from)))
-                why = if fault.callee is "" then fault.why else replace(fault.why, "NAME", friendly_fn_name(fault.callee))
+                broken = split(fault.why, "asks for with `require` at ")
+                asked = slot_get(otir_k1("asksat", if length(broken) is 2 then broken[1] else fault.at), "")
+                spoken = friendly_fn_name(fault.callee)
+                why = if asked is not "" then "nothing here says that this {if fault.callee is "" then "is" else "call gives `{spoken}`"} a {asked}" else if fault.callee is "" then fault.why else replace(fault.why, "NAME", spoken)
                 if not has(told, at):
                     told[at] = 1
                     compile_error("orion: ERROR at {at} - `{friendly_fn_name(f.name)}` is `proven`, but {why}")
@@ -17222,6 +17485,7 @@ define program_to_ir(program: table) -> IRModule:
         loop sy_i in 0 until n_synth:
             working_decls = append(working_decls, synth_decls[sy_i])
         decls = working_decls
+    decls = without_asking(decls)
     total = length(decls)
     # Pass 1a: collect Data decls and Enum decls first. Pass 1b uses them so
     # fn ret types like `-> Inst` correctly become "struct:Inst" not "i64",
@@ -17247,6 +17511,7 @@ define program_to_ir(program: table) -> IRModule:
                 fld_name = get(fld, "name")
                 fld_type = ast_type_to_ir(get(fld, "type"))
                 note_member_source(decl, struct_name, fi, get(fld, "type"))
+                if has(get_map(fld, "type"), "asks"): slot_set(otir_k2("fieldasks", struct_name, fld_name), asks_of(get_map(fld, "type")))
                 if fld_type is "i64" and (type_src_text(get(fld, "type")) is "int" or type_src_text(get(fld, "type")) is "number"): slot_set(otir_k2("numberfield", struct_name, "{fi}"), 1)
                 if get(get_map(fld, "type"), "kind") is "FnType" and has(decl, "generics"):
                     slot_set(otir_k2("answersrc", struct_name, "{fi}"), type_src_text(get_map(get_map(fld, "type"), "ret")))
