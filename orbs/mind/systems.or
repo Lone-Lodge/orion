@@ -1,0 +1,121 @@
+# --- Figures that see, remember, choose and act, for a game of components ---
+# What has `mind = "wolf"` in the scene is led by the mind of that name in the `.minds` files beside the program, goes by the `.rules` of
+# `ability`, and finds its way with `path` when it has a `walk_speed`. The files are read again when they are saved while the game runs.
+# The compiler puts this in a program that uses `mind` and has no `main`.
+use ability
+use config
+use log
+use math
+use option
+use path
+use ui
+use ui_live (file_followed)
+use world
+
+component mind: text
+# Places of its own, for `own("home")` in the `.minds`: `places = {"home": [(0, 0, 0)], "round": [(4, 0, 0), (9, 0, 5)]}`.
+component places: table of list of Vec3
+# Those with the same band act together. Its first word is the band in the `.minds`: "pack" and "pack north" are two packs.
+component band: text
+
+# Something that is heard, for a `notice` with `loud`. What the rules `tell` is heard without this.
+event MakeSound: word: text, at: Vec3, by: maybe Id = none, loud: f32 = 0
+
+# `fault` is what is wrong with the minds as they are saved now. Until it is mended the ones before hold.
+singleton Thinking: minds: Minds = new_minds(), book: MindBook = no_minds(), files: table of text = {}, rules: table of text = {}, fault: text = "", scene: text = "start", bands: table of number = {}, left: table of LeftMinds = {}, is_read: truth = false
+type LeftMinds: minds: Minds, bands: table of number
+
+define minds_files() -> table of text:
+    edit all: table of text = {}
+    all["EACH_FILE.minds"] = file_followed("FOLLOWED_FROM", "EACH_FILE.minds", embed "EACH_FILE.minds")
+    all
+
+# What lies behind what somebody does now, a line for each step: "wants `eat` for the sheep".
+public define thoughts(thinking: Thinking, rules: Rules, id: Id, name: function(Id) -> text) -> list of text:
+    loop r in reasons_for(thinking.minds, thinking.book, id): collect reason_words(thinking.book, rules.book, r, name)
+
+system minds_are_read(edit thinking: Thinking, rules: Rules, place: Place, now) after rules_go:
+    if thinking.scene is not place.scene:
+        thinking.left[thinking.scene] = LeftMinds{minds: thinking.minds, bands: thinking.bands}
+        there = get_or(thinking.left, place.scene, LeftMinds{minds: new_minds(), bands: {}})
+        thinking.minds = there.minds
+        thinking.bands = there.bands
+        thinking.scene = place.scene
+    if thinking.is_read and now.step % 6 is not 0 and thinking.rules is rules.files: return
+    files = minds_files()
+    if thinking.is_read and files is thinking.files and thinking.rules is rules.files: return
+    thinking.files = files
+    thinking.rules = rules.files
+    thinking.is_read = true
+    choose read_minds(texts_as_one(files), rules.book):
+        ok(book) then:
+            change_minds(edit thinking.minds, thinking.book, book)
+            loop scene in keys(thinking.left): change_minds(edit thinking.left[scene].minds, thinking.book, book)
+            thinking.book = book
+            thinking.fault = ""
+        error(why) then:
+            thinking.fault = why
+            log_error("the minds: {why}")
+
+# The rules are about everybody who has a mind.
+system minds_have_rules(_mind, maybe states, me, edit world): if states is none: add_components(edit world, me, Entity{states: some([])})
+
+system minds_are_given(at, maybe turned, mind, _states, maybe places, maybe band, me, edit thinking: Thinking, who: World) after minds_are_read:
+    if not has_part(thinking.minds.all, who, me):
+        if not has(minds_there(thinking.book), mind): return
+        give_mind(edit thinking.minds, thinking.book, who, me, mind)
+        loop name, stops in unwrap_or(places, {}): give_places(edit thinking.minds, me, name, stops)
+        choose band:
+            some(which) then:
+                sort = split(which, " ")[0]
+                if has(bands_there(thinking.book), sort):
+                    if not has(thinking.bands, which): thinking.bands[which] = new_band(edit thinking.minds, thinking.book, sort)
+                    join_band(edit thinking.minds, thinking.bands[which], me)
+                else: log_warn("a thing has the band `{which}`, and no `.minds` file has `{sort}`")
+            none then _ = 0
+        # Looks about when it comes, wherever it is turned.
+        _ = at
+    thinking.minds.all.items[me.slot].facing = faces_to(unwrap_or(turned, 0))
+
+# Another mind than it had, as when it is changed in the editor.
+system minds_are_changed(mind, me, edit thinking: Thinking, who: World) when mind changes after minds_are_given:
+    if has_part(thinking.minds.all, who, me) and mind_called(thinking.minds, thinking.book, me) is not mind and has(minds_there(thinking.book), mind): give_mind(edit thinking.minds, thinking.book, who, me, mind)
+
+system minds_think(edit thinking: Thinking, edit rules: Rules, ways: Ways, who: World, all_at: column(at), now) after minds_are_changed:
+    if now.seconds <= 0: return
+    land = ways.land
+    clear = (a: Vec3, b: Vec3) -> truth: is_clear(land, who, vec3(a.x, a.y + 0.5, a.z), vec3(b.x, b.y + 0.5, b.z))
+    ground = (from: Vec3, to: Vec3) -> maybe Vec3: if land.laid > 0 and land.map.made then foot_at(land.map, from, to) else some(to)
+    think(edit thinking.minds, thinking.book, edit rules.fx, rules.book, who, spots3(all_at), clear, now.seconds, ground)
+
+# Where it means to go, it goes, and stands still when it is near enough. With a number `speed` in the rules it goes as fast as that says.
+system minds_walk(at, _mind, edit walk_speed, maybe on_foot, me, rules: Rules, thinking: Thinking, who: World, edit world) after minds_think:
+    if not has_part(thinking.minds.all, who, me): return
+    if has(rules.book.number_names, "speed"): walk_speed = amount(rules, me, "speed")
+    it = thinking.minds.all.items[me.slot]
+    here = spot3(at)
+    is_on_its_way = choose on_foot:
+        some(foot) then not foot.is_there
+        none then false
+    if it.doing is goes and distance(here, it.goes_to) > it.within:
+        goal = unwrap_or(goal_of(on_foot), vec3(100000, 0, 0))
+        if not is_on_its_way or distance(goal, it.goes_to) > 0.4: send(edit world, GoTo{to: me, place: it.goes_to})
+    else if is_on_its_way and it.doing is not rests: send(edit world, StopWalking{to: me})
+
+# There is no way there: it thinks of something else for a while.
+system minds_give_up(it: Arrived, _mind, me, edit thinking: Thinking, who: World):
+    if not it.reaches and has_part(thinking.minds.all, who, me): cannot_reach(edit thinking.minds, me)
+
+system minds_hear(it: MakeSound, edit thinking: Thinking): make_sound(edit thinking.minds, thinking.book, it.word, it.at, unwrap_or(it.by, Id{slot: 0, turn: 0}), it.loud)
+
+# What lies behind what the one that F3 shows does now.
+system thoughts_seen(watched: Watched, thinking: Thinking, rules: Rules, who: World) -> list of Part:
+    choose watched.who:
+        none then []
+        some(id) then:
+            if not has_part(thinking.minds.all, who, id): return []
+            lines = thoughts(thinking, rules, id, (other: Id) -> text: called(rules, other))
+            [pinned(ui.Edge.bottom_right, panel([toned(words("{thinking.minds.all.items[id.slot].doing}"), accent_tint)] + loop line in lines: collect small(words(replace(line, "`", "")))))]
+
+# The minds in the ring of the editor. Whoever gets one can walk.
+define mind_deeds(g: Game) -> list of PlayDeed: loop name in minds_there(g.thinking.book): collect PlayDeed{name: said_large(name), kind: "Thinks as", values: {"mind": "\"{name}\"", "walk_speed": "2"}, sign: "visible"}

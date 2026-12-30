@@ -47,6 +47,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
   there is a key in the move, on a line of time. Moves are mixed, so that who runs waves meanwhile. The orb `poser`, for any figure of `cutout`.
+- **Every game keeps a report when it stops by a mistake** - a game made with `engine` writes why, and the way there, beside the player's saved games. The next start says once
+  that it stopped and where the file is. Nothing is sent anywhere, and nothing of the game or what was typed is in it. `orbit way` reads it with file and line.
 - **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
   what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
@@ -81,6 +83,18 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
+- **Rules, minds, bags, quests and talks with a line of `use`** - `use ability`, `mind`, `path`, `inventory`, `quest` and `dialogue` in a game of components: `states = ["wolf"]`, `mind = "wolf"`, `walk_speed`,
+  `carries`, `pickup`, `holds_goods` and `talks` in the scene, and `.rules`, `.minds`, `.goods`, `.quests` and `.talks` beside the program, in space and in the plane. They know of each other by the facts of the game (`Note`, `fact`), and
+  are read again when they are saved while the game runs. F3 under `orbit run` shows what a figure is, wants and has just been through, and F4 the next.
+  The ring of the editor has them too: a mind, a state, a team, goods or a talk for the thing that is chosen, while the game runs.
+- **People who walk** - `use character` and `character = 1.75` on a thing in the scene is somebody on two legs who goes where the thing goes, led by a mind, a path or the game, with
+  steps, lean and turns from how fast it moves and feet that do not slide. With `ragdoll = 8` its body falls when the thing is destroyed, as it went, and lies there eight seconds.
+- **A list of names beside the whole orb** - `use option (is_some)` and `use option` in one file show all of `option`; before, the list hid the rest, so what one feature of a
+  game asked for by name could stop another from building.
+- **What a game's own component is changed to in the editor or the scene holds at once** - it was kept from before until the game began anew.
+- **Abilities can more** - `cast_time`, `charges` and `look` of an ability, what is cast can be broken off, and the rules can `spawn`, `destroy` and `note`. A `lower` in a want goes by where a number began when it has no `most`.
+- **Hundreds who think cost less** - in a throng a mind looks at the eight nearest and at the others by turns: 300 who see, choose and walk among 600 take 2.5 ms a step in the cloud, a third less than before.
+- **All of a component in a system** - `places: column(at)` and `who: World`, for an orb that steps all things in one go.
 - **Text that knows its keys** - `says = "Press [jump] to leap"` in a `ui/*.ui` draws the key that jumps now: a key of the keyboard, a button of the mouse
   or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
 - **Signs over things in the world** - `over = it.at` in a `ui/*.ui` hangs a part over a thing, in 3D and in the plane, and `stays = true` keeps it at the
