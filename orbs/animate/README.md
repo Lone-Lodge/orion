@@ -7,7 +7,7 @@ then on. A game with [`adventure`](../adventure/README.md) has the tool by itsel
 - **Pull a part**: hands, feet, elbows, knees, hips. A hand or a foot that comes near a wall lies flat on it; **Ctrl** lets it go past. **Shift** turns
   it instead of moving it. The head and the back are only turned.
 - **Pull the line of time** to see how it moved in the last seconds, and stop where it is wrong.
-- **Moves** in the ring shows a move on the spot, over and over: walk, run, jump, swim. What is known only where it is done, as to climb,
+- **Watch** in the ring shows a move on the spot, over and over: walk, run, jump, swim. What is known only where it is done, as to climb,
   is done in the game, and the line goes back to it.
 - **Only here** makes what is pulled so just at that moment of the move, and a star on the line says where. Without it, it is so all through the move.
 - **Both sides** gives the other hand or foot the same, half a stride later.
@@ -15,6 +15,25 @@ then on. A game with [`adventure`](../adventure/README.md) has the tool by itsel
 - What is pulled is one change to undo, with **Ctrl Z**. **As it was** takes away all that was put right about a part in a move.
 
 It is written as `posture` on the thing in the scene, which [`posture`](../posture/README.md) describes, so an AI can write it as well.
+
+## The window
+
+**Animate** at the lower edge shows the figure by itself on a floor of its own while the game goes on: who is chosen, or the first who walks.
+Its moves are in a row beside it, with the line of time over them. A pull beside it turns it and the wheel brings it nearer, and a hand,
+a foot or another part is pulled there as in the game, but past what stands in its way. In a game with nobody who walks it is the engine's own
+figure, to look at moves with.
+
+## A move of your own
+
+**New move** in the window makes one by hand, from what is seen just then: the engine's walk, a recording, or somebody who stands.
+
+- **Pull the line** to a moment and then a hand, a foot, a knee or the head. That is a key, and a star on the line. A part goes softly from key to key and never past them, and
+  after the last back to the first. **Pull a star** to have it earlier or later.
+- **Seconds** makes all of it longer or shorter, **Goes on top of** changes what lies under it, and a hand that was pulled can be closed. **Both sides** gives the other hand or foot
+  the same key. **Undo**, **Redo** and Ctrl Z are for the move while it is shown.
+- **Says here** has the game told something at that moment, as "hit" when a sword strikes: `system struck(it: MoveSays)` hears `it.from` and `it.says`.
+- It lies in `moves/my move.move`, as text an AI can write too, and whoever has two legs can do it: it is in the ring round them, and `moves = "my move"` or
+  `PlayMove` has them do it. See [`movebook`](../movebook/README.md).
 
 ## In a game of your own
 
@@ -30,6 +49,7 @@ Then `animate_tool` among the game's `editor_tools()`. Without the editor open i
 |---|---|
 | the tool | `animate_tool` |
 | each picture | `animated` `FigureMet` |
+| by itself | `figure_alone` |
 
 ## Watch out for
 
