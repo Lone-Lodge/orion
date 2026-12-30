@@ -2,13 +2,14 @@
 
 What each part of a game takes of a picture, on the card and in the program. A tool on the desk of [`editor`](../editor/README.md).
 
-A game on [`engine`](../engine/README.md) has it by itself while it is worked on. **60** and **120** say how many pictures a second
-you want: the first line tells what there is to spare, or how much too much it is, and each part has a line under it as
-long as its share of the time there is. What alone takes a quarter of that is yellow.
+A game on [`engine`](../engine/README.md) has it by itself while it is worked on. It says first whether the game holds **60** and **120**
+pictures a second, and with how much to spare. Press one of them, and the line under each part is as long as its share of the time
+there is for such a picture. What alone takes a quarter of that is yellow.
 
 - **The program** is every `measure "name":` in it, those that lie in another moved in, and every system of the game by its name.
   So what you want to see is one line of your own: [`log`](../log/README.md) tells how.
-- **The card** is each look and each work by itself, the longest first. A Mac tells nothing.
+- **The card** is told in groups, as Light, Shadows and Water, the dearest first. Press one to see the shaders in it. Which shader is in which group
+  is in `passes.told`; one that is not there comes under Other. **Between the works** is what the card took besides, as when one work waits for another. A Mac tells nothing.
 - F12, Worst, has the same with the file and line of each ([`blame`](../blame/README.md)).
 - It measures only while somebody looks at it, so it costs nothing when it is put away.
 
