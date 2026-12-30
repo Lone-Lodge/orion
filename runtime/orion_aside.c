@@ -653,6 +653,14 @@ long long aside_most(void) {
 #endif
 }
 
+long long aside_can_wait(void) {
+#if defined(__wasm__)
+    return 0;
+#else
+    return !aside_here && aside_threads() > 0;
+#endif
+}
+
 /* The number of a job is its place among the jobs and its turn, so that a job whose answer has been taken is never mistaken
  * for one that got its place after it. */
 #define JOB_BITS 20

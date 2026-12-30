@@ -83,7 +83,7 @@ function orionSpeakers() {
       if (!audio || audio.state !== 'running') return Math.round(Math.min(gone, 100) * RATE / 1000);
       // A page with uneven turns is kept farther ahead, so that it need not crackle.
       if (end && end < audio.currentTime) lead = Math.min(lead + 0.01, 0.2);
-      return Math.max(0, Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE));
+      return Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE);
     },
     play: (samples) => {
       if (!audio || audio.state !== 'running') return;
