@@ -1,0 +1,52 @@
+# Is a pull request written as a CL (tools/cl.sh)? Asked again when only its words change. What
+# `#Perf` asks for is measured here too, and holds up no merge.
+
+name: cl
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: cl-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: { contents: read }
+
+jobs:
+  words:
+    runs-on: ubuntu-latest
+    outputs: { perf: '${{ steps.read.outputs.perf }}' }
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 2 }
+      - id: read
+        env: { TITLE: '${{ github.event.pull_request.title }}', TEXT: '${{ github.event.pull_request.body }}' }
+        run: |
+          bash tools/cl.sh check "$TITLE" "$TEXT"
+          if bash tools/cl.sh tags "$TEXT" | grep -qx '#Perf'; then echo perf=yes >> "$GITHUB_OUTPUT"; fi
+
+  measure:
+    needs: words
+    if: needs.words.outputs.perf == 'yes'
+    strategy: { matrix: { when: [before, after] } }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { ref: "${{ matrix.when == 'before' && github.event.pull_request.base.sha || github.sha }}" }
+      - uses: ./.github/actions/packages
+      - run: bash tools/bootstrap.sh --no-tests
+      - run: bash tools/speed_test.sh --write && cp tools/speed.txt ${{ matrix.when }}.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: 'speed-${{ matrix.when }}', path: '${{ matrix.when }}.txt', retention-days: 3 }
+
+  slower:
+    needs: measure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { pattern: speed-*, merge-multiple: true }
+      - run: bash tools/slower.sh before.txt after.txt | tee -a "$GITHUB_STEP_SUMMARY"
