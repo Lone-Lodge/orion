@@ -1,0 +1,217 @@
+# peaks - mountains far off round a valley, with snow, clouds between them and castles on the crags.
+#
+#   Range                   where the valley is, from where the sun shines and which way it is open
+#   peaks  Peaks            the mountains, made once
+#   peaks_seen              them in this picture
+#   peak_high               how high it is at a place
+#
+# See README.md.
+
+use gpu
+use math
+use render
+use shape
+use shader
+
+# `middle` is the middle of the valley, `sun` the way to the sun, and `open` the way one sees farthest.
+public type Range: middle: Vec3, sun: Vec3, open: Vec3 = Vec3{x: 0, y: 0, z: 1}
+
+public type Peaks: model: Model, look: Look, at: Given
+
+# The first of them stands so far from the middle, and the last.
+begins = 1150.0
+ends = 7600.0
+# How many corners there are round, and from the first to the last.
+round_it = 720
+out_from = 46
+half_turn = 3.14159265
+
+define eased(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# 1 on a crest and 0 in a gully.
+define crest(x: f32, z: f32, wide: f32, no: f32) -> f32: 1 - abs(2 * noise(vec3(x / wide, no, z / wide)) - 1)
+
+# How high the mountains are at `x`, `z` in the world, in metres over the valley.
+public define peak_high(r: Range, x: f32, z: f32) -> f32:
+    example peak_high(Range{middle: vec3(0, 0, 0), sun: vec3(0, 1, 0)}, 10, 10) < 0 is true
+    dx = x - r.middle.x
+    dz = z - r.middle.z
+    far = max(sqrt(dx * dx + dz * dz), 1)
+    along = (dx * r.open.x + dz * r.open.z) / far
+    # Down the valley the ridges give way to each other.
+    way = eased(0.72, 0.97, along)
+    foot = eased(begins + 250 + 1500 * way, 3700 + 1900 * way, far)
+    if foot <= 0: return -160
+    bx = x + 340 * (noise(vec3(x / 900, 31, z / 900)) - 0.5)
+    bz = z + 340 * (noise(vec3(x / 900, 47, z / 900)) - 0.5)
+    first = crest(bx, bz, 1500, 3)
+    second = crest(bx, bz, 610, 11)
+    third = crest(bx, bz, 240, 17)
+    fourth = crest(x, z, 96, 23)
+    massif = pow(first, 1.7) * (0.45 + 0.9 * noise(vec3(x / 2300, 5, z / 2300)))
+    # Needles stand on the highest crests.
+    needles = eased(0.5, 0.95, massif) * pow(third, 3) * 420
+    -160 + foot * (250 + 1500 * massif + 520 * second * second * (0.35 + massif) + 190 * third * (0.3 + second) + 62 * fourth + needles)
+
+# How much of the sun gets there past the mountains between: 0 to 1.
+define past_the_others(r: Range, at: Vec3) -> f32:
+    edit lets: f32 = 1
+    edit far: f32 = 60
+    loop _i in 0 until 14:
+        p = add(at, scale(r.sun, far))
+        lets = min(lets, clamp(0.5 + (p.y - peak_high(r, p.x, p.z)) / (far * 0.07 + 12), 0, 1))
+        if lets <= 0: return 0
+        far = far * 1.34
+    lets
+
+define mountains(r: Range) -> Mesh:
+    edit m = new_mesh()
+    row = round_it + 1
+    loop k in 0 until out_from:
+        far = begins * pow(ends / begins, k / (out_from - 1))
+        loop i in 0 to round_it:
+            a = i / round_it * 2 * half_turn
+            x = r.middle.x + sin(a) * far
+            z = r.middle.z + cos(a) * far
+            y = peak_high(r, x, z)
+            d = 14.0
+            facing = norm(vec3(y - peak_high(r, x + d, z), d, y - peak_high(r, x, z + d)))
+            m.corners = append(m.corners, Corner{at: vec3(x, y, z), facing: facing, on: vec2(past_the_others(r, vec3(x, y, z)), 0)})
+    loop k in 0 until out_from - 1:
+        loop i in 0 until round_it:
+            a = k * row + i
+            b = a + row
+            m.faces = append(m.faces, Face{a: a, b: b, c: b + 1})
+            m.faces = append(m.faces, Face{a: a, b: b + 1, c: a + 1})
+    m
+
+# --- Castles ---
+
+# The highest place there is near `at`.
+define crag(r: Range, at: Vec3) -> Vec3:
+    edit best = vec3(at.x, peak_high(r, at.x, at.z), at.z)
+    loop i in 0 until 26:
+        loop k in 0 until 26:
+            x = at.x + (i - 13) * 16
+            z = at.z + (k - 13) * 16
+            y = peak_high(r, x, z)
+            if y > best.y: best = vec3(x, y, z)
+    best
+
+define stands(edit m: Mesh, mesh: Mesh, at: Vec3, built: f32, lit: f32):
+    edit it = place_mesh(mesh, mat_place(at, quat_none(), vec3(1, 1, 1)))
+    loop i in 0 until length(it.corners): it.corners[i].on = vec2(lit, built)
+    join_mesh(edit m, it)
+
+# A tower that grows out of the rock, wider where it carries its floor of teeth, with a roof as a needle.
+define spire(edit m: Mesh, at: Vec3, wide: f32, high: f32, roof: f32, lit: f32):
+    stands(edit m, lathe([vec2(wide * 1.5, -90), vec2(wide * 1.12, 0), vec2(wide, high * 0.5), vec2(wide * 0.94, high * 0.9), vec2(wide * 1.28, high * 0.95), vec2(wide * 1.28, high), vec2(0, high)], 9), at, 1, lit)
+    if roof > 0: stands(edit m, lathe([vec2(wide * 1.32, high), vec2(wide * 0.62, high + roof * 0.4), vec2(0, high + roof)], 9), at, 2, lit)
+
+# A keep and its towers down along the crag, each lower than the one before.
+define castle(edit m: Mesh, r: Range, near: Vec3, size: f32):
+    top = crag(r, near)
+    lit = past_the_others(r, add(top, vec3(0, 60 * size, 0)))
+    aside = norm(cross(vec3(0, 1, 0), sub(vec3(r.middle.x, 0, r.middle.z), vec3(top.x, 0, top.z))))
+    spire(edit m, add(top, vec3(0, -14, 0)), 13 * size, 118 * size, 74 * size, lit)
+    spire(edit m, add(top, add(scale(aside, 25 * size), vec3(0, -26, 0))), 8 * size, 104 * size, 52 * size, lit)
+    loop i, one in [vec3(-34, 78, 11), vec3(-62, 60, 8), vec3(52, 70, 10), vec3(84, 44, 9), vec3(-92, 40, 10)]:
+        p = add(top, scale(aside, one.x * size))
+        y = max(peak_high(r, p.x, p.z), top.y - 110 * size)
+        spire(edit m, vec3(p.x, y - 10, p.z), one.z * size, one.y * size, if i is 3 then 0 else 44 * size, lit)
+        # A wall from the keep and down to it.
+        from = add(top, vec3(0, 34 * size, 0))
+        to = vec3(p.x, y + one.y * size * 0.5, p.z)
+        middle = scale(add(from, to), 0.5)
+        long = sqrt((to.x - from.x) * (to.x - from.x) + (to.z - from.z) * (to.z - from.z))
+        turned = place_mesh(box_mesh(vec3(long, 86 * size, 7 * size)), mat_place(vec3(0, -30 * size, 0), quat_about(vec3(0, 1, 0), 0 - atan2(to.z - from.z, to.x - from.x)), vec3(1, 1, 1)))
+        stands(edit m, turned, middle, 1, lit)
+
+# --- What the card draws ---
+
+# All of it is drawn between these, in metres from the eye.
+drawn_from = 640.0
+drawn_until = 880.0
+
+define stand_far(corner: number, _item: number, corners: list of PackedCorner, faces: list of Face, air: Air) -> Surface:
+    face = faces[corner // 3]
+    which = corner % 3
+    c = unpacked_corner(corners[to_whole(if which is 0 then face.a else if which is 1 then face.b else face.c)])
+    way = sub(c.at, air.eye)
+    away = max(magnitude(way), 1)
+    place = add(air.eye, scale(way, (drawn_from + (drawn_until - drawn_from) * min(away / 9000, 1)) / away))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{at: at, place: place, facing: c.facing, paint: vec3(1, 1, 1), on: c.on, own: c.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+# Mist that lies at the feet of the mountains and drifts among them: how much of it there is at a place.
+define cloud_among(p: Vec3, time: f32) -> f32:
+    q = vec3(p.x / 620 + time * 0.004, p.y / 260, p.z / 620)
+    n = noise(q) * 0.55 + noise(vec3(q.x * 2.7, q.y * 2.3, q.z * 2.7)) * 0.29 + noise(vec3(q.x * 6.9, q.y * 5.1, q.z * 6.9)) * 0.16
+    # A sea of it below, and banks that hang here and there higher up.
+    sea = soft_step(250, 0, p.y + (n - 0.5) * 620)
+    bank = soft_step(0.55, 0.74, n) * soft_step(1000, 480, p.y) * 0.8
+    max(sea, bank)
+
+define paint_far(s: Surface, air: Air) -> Vec4:
+    p = s.own
+    way = norm(sub(p, air.eye))
+    away = magnitude(sub(p, air.eye))
+    # What is smaller than a corner: ribs and gullies that run down the slope, and cracks in the rock.
+    a = noise_slope(vec3(p.x / 92, p.y / 300, p.z / 92))
+    b = noise_slope(vec3(p.x / 31, p.y / 95, p.z / 31))
+    c = noise_slope(scale(p, 1.0 / 11))
+    built = s.on.y > 0.5
+    fine = soft_step(5200, 1500, away)
+    rib = abs(2 * a.w - 1)
+    side = if a.w > 0.5 then 1.0 else -1.0
+    rough = add(add(scale(vec3(a.x, a.y * 0.3, a.z), 1.5 * side), scale(vec3(b.x, b.y * 0.3, b.z), 0.8)), scale(vec3(c.x, c.y, c.z), 0.5 * fine))
+    facing = norm(sub(s.facing, scale(rough, if built then 0.06 else 0.6)))
+    # Rock in beds, the lower slopes grown with firs, and snow in the gullies and on every ledge that can hold it.
+    beds = 0.7 + 0.6 * noise(vec3(p.x / 190, (p.y + 40 * b.w) / 17, p.z / 190))
+    rock = scale(mix(vec3(0.06, 0.063, 0.075), vec3(0.17, 0.145, 0.125), b.w * b.w), beds * (0.55 + 0.75 * rib))
+    firs = soft_step(0.34, 0.5, s.facing.y + (b.w - 0.5) * 0.3) * soft_step(560, 330, p.y + (a.w - 0.5) * 300)
+    grown = mix(rock, scale(vec3(0.016, 0.03, 0.026), 0.4 + 1.2 * c.w), firs)
+    holds = s.facing.y * 0.85 + (0.5 - rib) * 0.5 + (b.w - 0.5) * 0.35 + (p.y - 700) / 2600
+    snow = soft_step(0.6, 0.74, holds) * soft_step(260, 620, p.y + (a.w - 0.5) * 260)
+    ground = mix(grown, vec3(0.6, 0.66, 0.74), snow)
+    colour = if s.on.y > 1.5 then vec3(0.035, 0.05, 0.08) else if built then scale(vec3(0.15, 0.14, 0.135), 0.7 + 0.6 * c.w) else ground
+    sun = max(dot(facing, air.sun), 0) * s.on.x
+    up = 0.5 + 0.5 * facing.y
+    light = add(scale(air.sunlight, sun * 0.8), add(scale(air.above, up * 1.1), scale(air.horizon, 0.1)))
+    lit_up = times(colour, light)
+    # The air between is blue, warmer towards the sun, and thickest low down.
+    toward = max(dot(way, air.sun), 0)
+    blue = add(add(times(air.above, vec3(0.85, 1.2, 1.35)), scale(air.horizon, 0.1)), scale(air.sunlight, 0.006 + 0.045 * pow(toward, 6)))
+    thick = away / 6200 * exp(0 - max(p.y, 0) / 1300)
+    hazed = mix(blue, lit_up, exp(0 - thick))
+    cloud = cloud_among(p, air.time)
+    white = add(add(scale(air.above, 1.1), scale(air.horizon, 0.5)), scale(air.sunlight, 0.02 + 0.07 * pow(toward, 4) + 0.045 * s.on.x))
+    seen = mix(hazed, mix(white, blue, clamp(away / 9000, 0, 0.75)), cloud * 0.92)
+    vec4(seen.x, seen.y, seen.z, 1)
+
+# --- To use ---
+
+# no example: needs a graphics card - proven by games/darkwood
+public define peaks(r: Range) -> Peaks:
+    edit m = mountains(r)
+    # Down the valley on each side of the way out of it, and one behind.
+    aside = cross(vec3(0, 1, 0), r.open)
+    loop one in [vec3(3300, 900, 1.5), vec3(2500, -1500, 1.15), vec3(4600, -350, 1.9), vec3(-2300, 700, 1.1)]:
+        castle(edit m, r, add(r.middle, add(scale(r.open, one.x), scale(aside, one.y))), one.z)
+    Peaks{model: model(m), look: own_form(shader_of(stand_far), shader_of(paint_far), moves: []), at: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])}
+
+# no example: needs a graphics card - proven by games/darkwood
+public define peaks_seen(p: Peaks) -> Copies: Copies{..copies(p.model, p.at, Material{rough: 1, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(p.look), shade: false, stays: true}
+
+define test_the_valley_is_low_and_the_mountains_high():
+    r = Range{middle: vec3(0, 0, 0), sun: norm(vec3(0.5, 0.4, 0.2))}
+    edit top: f32 = 0
+    loop i in 0 until 60:
+        loop k in 0 until 10: top = max(top, peak_high(r, sin(i * 0.105) * (2600 + 200 * k), cos(i * 0.105) * (2600 + 200 * k)))
+    require top > 900 and peak_high(r, 400, 300) < 0
+
+define test_a_crag_is_no_lower_than_where_one_looked():
+    r = Range{middle: vec3(0, 0, 0), sun: norm(vec3(0.5, 0.4, 0.2))}
+    require crag(r, vec3(2500, 0, 300)).y >= peak_high(r, 2500, 300)

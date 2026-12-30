@@ -24,5 +24,5 @@ draw_scene(edit r, seen.view, seen.copies)
 - `wood_underfoot(at)` is what one treads on there, and `w.treads` where the hooves came down since somebody emptied it.
 - `wood_place("bell ringer")` is a place that stays where it is when the rest is made over, for what a game puts there.
 - `new_wildwood(coarse: true)` has smaller pictures and fewer plants. `people` and `foes` are how many there are.
-- It is made of [`oldwood`](../oldwood/README.md), [`vale`](../vale/README.md), [`fair`](../fair/README.md), [`bulwark`](../bulwark/README.md), [`villagers`](../villagers/README.md),
+- It is made of [`oldwood`](../oldwood/README.md), [`peaks`](../peaks/README.md), [`vale`](../vale/README.md), [`fair`](../fair/README.md), [`bulwark`](../bulwark/README.md), [`villagers`](../villagers/README.md),
   [`saddled`](../saddled/README.md), [`wildlife`](../wildlife/README.md) and [`horde`](../horde/README.md).
