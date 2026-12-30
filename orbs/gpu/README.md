@@ -54,6 +54,7 @@ define main():
 | `data(xs)` | a list for this picture only |
 | `one(x)` | one record for this picture only. A shader reads it as fast as a number of its own, up to 16 KB, so what is the same for all it draws belongs here and not in a list |
 | `keep_data(xs)` | a list that stays on the card; `replace_data` changes it, `write_data` a part of it |
+| `breathe()` | within something that takes long: a picture of the loading screen or the first menu, if it is time for one. `keep_data`, `picture`, `look` and `work` do it by themselves |
 | `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back, `copy_part(from, from_x, from_y, w, h, to, x, y)` moves a part of one to another |
 | `keep_to(room)` | for a tool beside a program: all that goes on the screen lies in a part of it, a `ScreenRoom` in pixels, until `keep_to(whole_screen())`. `screen_in(room, s)` is the screen as the program is to see it |

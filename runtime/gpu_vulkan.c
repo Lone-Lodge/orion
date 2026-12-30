@@ -759,8 +759,11 @@ static void list_copy_to(unsigned char *to, const void *list, VkDeviceSize bytes
  * back to one that these commands were given: then there is made more room. */
 static gift *lent;
 static i64 lent_room, lent_next;
+static int has_lent;
+static double shown_at;
 i64 gpu_lend(const void *list) {
     gift g;
+    has_lent = 1;
     VkDeviceSize bytes = list_bytes(list);
     list_copy_to(lend(bytes, &g), list, bytes);
     if (lent_now == lent_room) {
@@ -1762,6 +1765,7 @@ static int swapchain_make(void) {
 
 /* A new picture begins, as large as the window. */
 i64 gpu_begin(i64 w, i64 h) {
+    has_lent = 0;
     thing *t = thing_at(screen_picture);
     if (w > 0 && h > 0 && (t->width != w || t->height != h)) {
         pass_end();
@@ -1782,11 +1786,19 @@ i64 gpu_begin(i64 w, i64 h) {
 
 /* The picture is done: onto the window with it. */
 static void show_picture(void);
+/* Whether it is time for a picture of something else, and one can be made here: nothing is half drawn, and nothing lent that would be gone after it. */
+i64 gpu_may_rest(void) { return target == screen_picture && !has_lent && ms_now() - shown_at > 20; }
+i64 gpu_step_aside(void) { return 0; }
+i64 gpu_step_back(i64 w, i64 h) { return gpu_begin(w, h); }
+/* Here the screen sets the pace, and nothing is made beside the program. */
+i64 gpu_rest(i64 ms) { (void)ms; return 1; }
+i64 gpu_coming(i64 id) { (void)id; return 0; }
 static int is_let_be;
 /* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     TIMED(handing, show_picture());
+    shown_at = ms_now();
     marked(MARK_SHOWN);
     is_let_be = 0;
     turn_done();
