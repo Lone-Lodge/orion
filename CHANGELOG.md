@@ -17,6 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   stops stand on the line of time. *Stand on it* makes a part a lift that takes the runner along (`goes` in `flat`, `solid` in `tiles`).
 - **A tuple in a case** - `if let some((x, rest)) = pop(s):`, also in `choose` and `loop let`, with values in it: `step((0, y)) then`. `if let` and `loop let` take every
   pattern that `choose` does: `if let some(3 to 5) = n:`.
+- Tuples stand in order, `(1, "a") < (1, "b")`, so one is a key to sort by: `sort_by_key(players, (p): (0 - p.score, p.name))`.
 - `"12" as maybe number`: some number, or none when the text is no number. `sort_by_key(players, (p): p.name)` in `iter`, and `letter_code("a")` and `letter_from(97)` in `text`.
 - **`ages["Bo"] or 0`** - what is missing in a table or a list is what stands after `or`, worked out only when it is needed: `seen[word] = (seen[word] or 0) + 1`.
   Several in a row are asked in turn. It stopped the program before.
@@ -1076,6 +1077,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   whatever number they lay as. `if done then 1 else 0` counts a truth, and `Red as number` gives a choice's place.
 - What is wrong in a hole, `"{hits + nme}"`, is shown where it stands and not where the text begins, and each hole of a line has its own error. So does a stop
   while the program runs.
+- A number with a fraction taken out of two cases at once, `some(num(v)) then lit(v)`, was refused as a whole number, and so were `[(5, "e"), (4.5, "d")]` in a loop. A lambda whose parameter is
+  `list of ..`, handed on beside text, stopped the compiler.
 - One fault gives one error: what only follows from it is not said. A program with eight faults of the kind one makes coming from Python gave 16 errors, now 8, and each says how it
   is written here: `[x for x in xs]`, `xs[1:3]`, `a if b else c`, `f"{x}"`, `"%d" % x`, `[0] * n`, `while`, `edit` before a field, `round(x, 2)`, `to_lower`, `pi` without `use num`.
 - `7 or 100` is refused. It gave 7, and `0 or 100` gave 100, though a 0 is not missing. `or` goes after a truth, a `maybe` or a `result`.

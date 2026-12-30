@@ -403,7 +403,7 @@ other_words = {
     "bytes_to_text": "text_of", "bytes_length": "bytes_count", "bytes_slice": "bytes_part", "map": "each", "filter": "keep",
     "reduce": "combine", "fold": "combine", "sort": "sorted", "to_lower": "lower", "to_upper": "upper", "lowercase": "lower", "uppercase": "upper",
     "toLowerCase": "lower", "toUpperCase": "upper", "strip": "trim", "substring": "part", "substr": "part", "startsWith": "starts_with", "endsWith": "ends_with",
-    "indexOf": "index_of", "sleep": "sleep_ms", "ord": "letter_code", "chr": "letter_from", "input": "read_line", "readline": "read_line", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
+    "indexOf": "index_of", "xor": "a ^ b", "sleep": "sleep_ms", "ord": "letter_code", "chr": "letter_from", "input": "read_line", "readline": "read_line", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
 
 other_values = {
     "null": "write `none`, in a `maybe`", "nil": "write `none`, in a `maybe`", "None": "write `none`", "undefined": "write `none`, in a `maybe`",
@@ -934,7 +934,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     if nm_hit is not 0 and (writes_item or not has(stmt, "ia")) and not slot_has(par_note(stmt)):
                         rbl = if has(stmt, "line") then get_int(stmt, "line") else 0
                         rbc = if has(stmt, "col") then get_int(stmt, "col") else 0
-                        compile_error("orion: ERROR at {otir_where(rbl, rbc)} - `{subst_spoken_name(name)}` cannot change; write `edit {subst_spoken_name(name)} = ...` where it is born, or give the new value a name of its own")
+                        compile_error("orion: ERROR at {otir_where(rbl, rbc)} - {if slot_has(otir_k2("keeps", friendly_fn_name(current_fn.name), name)) then "`{subst_spoken_name(name)}` is born outside this function, which has a copy of it as it was; answer with the new value, or keep it in what the function is given, `(edit s: State): ..`" else "`{subst_spoken_name(name)}` cannot change; write `edit {subst_spoken_name(name)} = ...` where it is born, or give the new value a name of its own"}")
                     # `x: T = e` - the ANNOTATION decides the type. It used to be
                     # parsed and dropped here, so `ys: [text] = get_list(m, k)`
                     # looked like it fixed the element type and did nothing (the
@@ -1870,6 +1870,31 @@ define parts_same_to_ir(sides: ConvResult, op: text, left: number, right: number
     other = ir_fn_push(no.function, ir_icmp_eq(same.id, no.id))
     ConvResult{function: other.function, scope: same.scope, id: other.id}
 
+# `(3, "a") < (3, "b")`: the first place where they differ tells, so a tuple is a key to sort by.
+define stands_in_order(t: text) -> truth:
+    if not is_tuple_type(t): return false
+    loop one in tuple_types(t):
+        if not (one is "text" or is_number_ir(one) and not is_said_word(one) or stands_in_order(one)): return false
+    true
+
+define tuple_order_to_ir(sides: ConvResult, op: text, left: number, right: number, node: table) -> ConvResult:
+    left_type = get_value_type(sides.function, left)
+    right_type = get_value_type(sides.function, right)
+    if length(tuple_types(left_type)) is not length(tuple_types(right_type)) or types_clash(as_whole(left_type), is_sure_number(sides.function, left), as_whole(right_type), is_sure_number(sides.function, right)):
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{op}` cannot compare `{friendly_beside(left_type, right_type)}` with `{friendly_beside(right_type, left_type)}`")
+        return ConvResult{function: sides.function, scope: sides.scope, id: left}
+    # `a > b` is `b < a`, and `a <= b` is not `b < a`.
+    turned = op is ">" or op is "<="
+    types = if turned then [right_type, left_type] else [left_type, right_type]
+    edit source = "define less(a, b) -> truth:\n"
+    loop i in 0 until length(tuple_types(left_type)):
+        source = "{source}    if a._{i} < b._{i}: return true\n    if b._{i} < a._{i}: return false\n"
+    less = call_made(sides, made_fn("less", types, "{source}    false\n", node), if turned then [right, left] else [left, right], "truth")
+    if op is "<" or op is ">": return less
+    no = ir_fn_push(less.function, ir_iconst_typed(0, "truth"))
+    other = ir_fn_push(no.function, ir_icmp_eq(less.id, no.id))
+    ConvResult{function: other.function, scope: less.scope, id: other.id}
+
 # `x is none` asks only which of the two `x` is, so no `none` is made to hold beside it.
 define is_none_to_ir(left: ConvResult, op: text) -> ConvResult:
     tag = ir_fn_push(left.function, ir_field_load(left.id, 0, "i64"))
@@ -2619,6 +2644,8 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         refuse_mixed_plus(right_result.function, left_result.id, right_result.id, node)
     if (op is "==" or op is "!=") and has_parts(left_type) and has_parts(right_type):
         return parts_same_to_ir(right_result, op, left_result.id, right_result.id, node)
+    if is_eq_op and op is not "==" and op is not "!=" and stands_in_order(left_type) and stands_in_order(right_type):
+        return tuple_order_to_ir(right_result, op, left_result.id, right_result.id, node)
     if is_eq_op:
         refuse_comparison(right_result.function, op, left_result.id, right_result.id, node)
     if either_float:
@@ -4105,7 +4132,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if bmin > 0 and length(args) < bmin:
         ba_line = if has(node, "line") then get_int(node, "line") else 0
         ba_col = if has(node, "col") then get_int(node, "col") else 0
-        compile_error("orion: ERROR at {otir_where(ba_line, ba_col)} - `{callee}` takes {bmin} argument(s), got {length(args)}")
+        compile_error("orion: ERROR at {otir_where(ba_line, ba_col)} - `{callee}` takes {bmin} argument(s), got {length(args)}{if length(args) is 1 and (callee is "min" or callee is "max") then "; of a list it is `{callee}_by(xs, (x): x)`" else ""}")
         pr_bad = ir_fn_push(fn_value, ir_iconst(0))
         return ConvResult{function: pr_bad.function, scope: scope, id: pr_bad.id}
     if length(args) is 1 and callee_g is otir_mangle("iter", "in_order"):
@@ -8080,7 +8107,7 @@ define answers_another(name: text, wanted: text, given: text) -> text:
     if slot_has(otir_k1("defaultof", friendly_fn_name(name))):
         field: text = slot_get(otir_k1("defaultof", friendly_fn_name(name)))
         return "{field} is a `{friendly_beside(wanted, given)}`, and what stands after its `=` is a `{friendly_beside(given, wanted)}`"
-    if contains(name, "__nlambda_"): return "this function answers a `{friendly_beside(given, wanted)}`, and a `{friendly_beside(wanted, given)}` is wanted of it here"
+    if contains(name, "lambda_"): return "this function answers a `{friendly_beside(given, wanted)}`, and a `{friendly_beside(wanted, given)}` is wanted of it here"
     "function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(wanted, given)}` but its body returns `{friendly_beside(given, wanted)}`"
 
 define friendly_fn_name(n: text) -> text:
@@ -10023,7 +10050,7 @@ define nlam_is_text(node: table, lam: table) -> truth:
             return true
         at = if kind is "Ident" then tv_slot(get_text_list(lam, "params"), get(one, "name")) else 0 - 1
         if at >= 0:
-            return has(lam, "param_types") and get(get_list(lam, "param_types")[at], "name") is "text"
+            return has(lam, "param_types") and get_or(get_list(lam, "param_types")[at], "name", "") is "text"
         if num_type_of(one, slot_get("otir:lamfn")) is "text":
             return true
     false
@@ -10073,6 +10100,7 @@ define nlam_synth(lam: table, synth_name: text) -> table:
         # Slots 0/1 are the fn-ptr and the is_lambda flag.
         cap_slot = 2 + ci
         at_call = {"kind": "Call", "callee": "at", "args": [{"kind": "Ident", "name": "__env"}, {"kind": "Int", "value": "{cap_slot}"}]}
+        slot_set(otir_k2("keeps", friendly_fn_name("prog" + synth_name), caps[ci]), 1)
         synth_stmts = append(synth_stmts, {"kind": if upp_contains_name(written, caps[ci]) then "MutLet" else "LetOrAssign", "name": caps[ci], "value": at_call})
     # A lambda inside this one is lifted out of it, and reads what it needs from
     # what this one captured.
@@ -13621,14 +13649,7 @@ define num_scan_expr(given: table, fn_name: text):
             bnds = if has(arm, "bindings") then get_list(arm, "bindings") else []
             loop bi in 0 until length(bnds):
                 num_note_kind(fn_name, bnds[bi], false)
-                if slot_has(num_k_vpay(get(arm, "pattern"), bi)):
-                    num_mark(num_k_var(fn_name, bnds[bi]))
-                bound = {"kind": "Ident", "name": bnds[bi]}
-                if slot_has(num_k_known("payheld", get(arm, "pattern"), "{bi}")):
-                    num_agree(bound, fn_name, num_k_in(num_k_vpay(get(arm, "pattern"), bi), 1), 0)
-                if slot_has(num_k_known("payfn", get(arm, "pattern"), "{bi}")):
-                    num_mark(num_k_note("fnp", fn_name, bnds[bi]))
-                    num_one_signature(num_name_site(fn_name, bnds[bi]), num_kept_site(num_k_vpay(get(arm, "pattern"), bi)))
+                num_bind_payload(get(arm, "pattern"), bi, bnds[bi], fn_name)
                 level = num_wrap_level(get(arm, "pattern"), bi)
                 if is_nested_binding(bnds[bi]):
                     loop sub in nested_names(bnds[bi]):
@@ -13643,6 +13664,20 @@ define num_scan_expr(given: table, fn_name: text):
                     if level is 0 and slot_has(num_k_note("keepsfns", "", "")):
                         num_hold_fn(num_name_site(fn_name, bnds[bi]), {"kind": "Index", "object": get_map(node, "scrutinee"), "index": {"kind": "Int", "value": "0"}}, fn_name)
                     num_carry_tv(fn_name, bnds[bi], get_map(node, "scrutinee"), 1 - level)
+
+# What place `bi` of the case `variant` holds is given the name `name`, or taken apart by one more pattern.
+define num_bind_payload(variant: text, bi: number, name: text, fn_name: text):
+    if is_nested_binding(name):
+        loop i, sub in nested_binding_names(name): num_bind_payload(nested_binding_variant(name), i, sub, fn_name)
+        return
+    num_note_kind(fn_name, name, false)
+    if slot_has(num_k_vpay(variant, bi)):
+        num_mark(num_k_var(fn_name, name))
+    if slot_has(num_k_known("payheld", variant, "{bi}")):
+        num_agree({"kind": "Ident", "name": name}, fn_name, num_k_in(num_k_vpay(variant, bi), 1), 0)
+    if slot_has(num_k_known("payfn", variant, "{bi}")):
+        num_mark(num_k_note("fnp", fn_name, name))
+        num_one_signature(num_name_site(fn_name, name), num_kept_site(num_k_vpay(variant, bi)))
 
 # Every `number` parameter in the program, by position and by name, so a call
 # site can say which one its argument reached.
