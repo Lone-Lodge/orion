@@ -7,21 +7,60 @@ use rules (Line)
 use physics (Body, Space, box, fixed, new_space, piece, ray, standing)
 use render (Copies, Copy, Eye)
 use steer (Action, Steer, action)
-use terrain (Terrain, ground_at, high_at, new_terrain)
+use terrain (Nature, Terrain, draw_land, ground_at, high_at, new_terrain, usual_nature, with_lines)
 use telling
 use guarding
-use woodland (tree_kinds, trunks_near)
+use seasons (ice_holds)
+use climate (ice_thick)
+use weather (Land, Patch, new_land, snow_deep)
+use woodland (is_in_leaves, tree_kinds, trunks_near)
 use world
 
 # Who goes about in the castle. `was` is how it was a step ago, `made` which building the walls are, `walls` who they are in the world, and
 # `shows` whether one sees what the guards see. `steps` are its last ones, `stepped` how many there have been in all, and `soles` how its feet were.
-public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id, folk: list of Goer, guards: Guards, shows: truth, steps: list of Stepped = [], stepped: number = 0, soles: Soles = Soles{}
+public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id, folk: list of Goer, guards: Guards, shows: truth, steps: list of Stepped = [], stepped: number = 0, soles: Soles = Soles{}, iced: number = 0
+
+# What the weather has made of the land: how much ice there is and how many leaves lie, and the snow at each place where there is a `ground`.
+public type Outside: ice: f32 = 0, litter: f32 = 0, ground: maybe Land = none
 
 # Somebody of the castle among those who walk: `id` is the line it comes of, `by` the places it goes round by, and `next` the one it is on its way to.
 public type Goer: id: number, who: Id, by: list of Vec3, next: number, back: truth, rests: f32
 
 # How high the ground, or the water over it, is where somebody is.
-define wet_at(land: Terrain, p: Vec3) -> f32: ground_at(land, p).water
+# Ice that holds has no water over it.
+define wet_at(land: Terrain, ice: f32, p: Vec3) -> f32:
+    g = ground_at(land, p)
+    if ice_bears(ice, g.water, g.water - g.high) then g.high else g.water
+
+# Whether one who walks can stand on the ice there.
+define ice_bears(ice: f32, water: f32, deep: f32) -> truth:
+    deep > 0.03 and ice_holds(ice_thick(ice, water, deep), 80)
+
+# How high it is firm: the ground, or the ice over it.
+define firm_at(land: Terrain, ice: f32, p: Vec3) -> f32:
+    if ice < 0.01: return high_at(land, p)
+    g = ground_at(land, p)
+    if ice_bears(ice, g.water, g.water - g.high) then g.water else g.high
+
+# What a foot comes down on, by the names of `material_of` in `sound`.
+define underfoot(land: Terrain, out: Outside, at: Vec3) -> text:
+    g = ground_at(land, at)
+    if g.water > g.high + 0.03: return if at.y > g.water - 0.12 and ice_bears(out.ice, g.water, g.water - g.high) then "ice" else "water"
+    # What stands over the land somebody has built.
+    if at.y > g.high + 0.12: return "stone"
+    snowy = choose out.ground:
+        some(it) then snow_deep(it, at) > 0.015
+        none then false
+    if snowy: return "snow"
+    if g.paved > 0.5: return "stone"
+    e: f32 = 0.5
+    steep = magnitude(vec3(high_at(land, add(at, vec3(e, 0, 0))) - g.high, 0, high_at(land, add(at, vec3(0, 0, e))) - g.high)) / e
+    if steep > 1: return "stone"
+    if g.high - g.water < 1.3 and g.high < 1.3: return "sand"
+    if out.litter > 0.3 and is_under_trees(land, at): return "leaves"
+    "grass"
+
+define is_under_trees(land: Terrain, at: Vec3) -> truth: length(trunks_near(land, tree_kinds(), at, 4)) > 0
 
 public define walk_actions() -> list of Action:
     example length(walk_actions()) is 6
@@ -214,25 +253,34 @@ public define folk_standing(lines: list of Line, land: Terrain) -> list of Copie
     if length(crowd.figures.items) is 0 then [] else crowd_seen(crowd, new_column(), who)
 
 # A step of it.
-public define walk_on_step(edit w: Walk, hands: Steer, land: Terrain, dt: f32):
+public define walk_on_step(edit w: Walk, hands: Steer, land: Terrain, dt: f32, out: Outside = Outside{}):
     # no example: changes what it is given - proven by test_one_walks_into_a_wall_and_not_through_it
     w.was = w.now
     edit a = w.now
-    w.near = ground_under(edit a, w.near, (p: Vec3) -> f32: high_at(land, p))
+    # Ice has grown or gone, and what is firm is asked anew.
+    iced = to_whole(out.ice * 50)
+    if iced is not w.iced:
+        w.iced = iced
+        w.near = choose w.near:
+            some(b) then some(GroundNear{..b, at: vec3(1000000, 0, 0)})
+            none then none
+    w.near = ground_under(edit a, w.near, (p: Vec3) -> f32: firm_at(land, out.ice, p))
     w.trunks = things_under(edit a, w.trunks, (p: Vec3) -> list of Body: trunks_near(land, tree_kinds(), p, 10))
-    water_at(edit a, wet_at(land, walker_at(w)))
+    water_at(edit a, wet_at(land, out.ice, walker_at(w)))
     guards_go(edit w, edit a, land, dt)
     folk_go(edit w, edit a, dt)
-    go_by(edit a, hands, dt, (p: Vec3) -> f32: high_at(land, p))
+    go_by(edit a, hands, dt, (p: Vec3) -> f32: firm_at(land, out.ice, p))
     w.now = a
     edit soles = w.soles
     came = steps_heard(edit soles, a, dt)
     w.soles = soles
     loop s in came:
-        # On the land it is grass or a cobbled road, and what stands over it somebody has built.
-        g = ground_at(land, s.at)
-        w.steps = append(part(w.steps, max(0, length(w.steps) - 7), length(w.steps)), Stepped{..s, on: if g.water > g.high + 0.03 then "water" else if s.at.y > g.high + 0.12 or g.paved > 0.5 then "stone" else "grass"})
-        w.stepped += 1
+        on = underfoot(land, out, s.at)
+        # A bush that one goes through is heard as well.
+        all = if on is not "water" and is_in_leaves(land, tree_kinds(), s.at) then [on, "leaves"] else [on]
+        loop what in all:
+            w.steps = append(part(w.steps, max(0, length(w.steps) - 7), length(w.steps)), Stepped{..s, on: what})
+            w.stepped += 1
 
 public define walker_at(w: Walk) -> Vec3:
     # no example: needs a land - proven by test_one_walks_into_a_wall_and_not_through_it
@@ -307,6 +355,35 @@ define test_one_walks_into_a_wall_and_not_through_it():
     with_walls(edit w, new_column(), new_space(vec3(0, -10, 0)), 2)
     loop _i in 0 until 400: walk_on_step(edit w, ahead, land, 1 / 60)
     require walker_at(w).z > 8
+
+define test_ice_that_holds_is_walked_on():
+    # A lake in a high land, with nothing round it.
+    low = new_terrain(3, Nature{..usual_nature(), sea: -40})
+    land = with_lines(low, [Line{..draw_land(1, "lake", [vec3(-30, 0, -30), vec3(30, 0, -30), vec3(30, 0, 30), vec3(-30, 0, 30)]), high: 4}])
+    g = ground_at(land, vec3(0, 0, 0))
+    require g.water > g.high + 1 and g.water > 1
+    ahead = Steer{go: vec2(0, 1), look: vec2(0, 0), fast: false, down: []}
+    loop frozen in [true, false]:
+        out = Outside{ice: if frozen then 0.5 else 0}
+        edit w = walk_from(vec3(0, g.water + 0.1, 0), vec3(0, 0, 1), land, new_column(), new_space(vec3(0, -10, 0)), 1)
+        loop _i in 0 until 300: walk_on_step(edit w, ahead, land, 1 / 60, out)
+        require (abs(walker_at(w).y - g.water) < 0.15) is frozen
+        require any(w.steps, (s: Stepped) -> truth: s.on is "ice") is frozen
+        # It melts, and one is in the water.
+        if frozen:
+            loop _i in 0 until 200: walk_on_step(edit w, ahead, land, 1 / 60)
+            require walker_at(w).y < g.water - 0.5
+
+define test_each_ground_has_its_sound():
+    land = new_terrain(3)
+    at = on_ground_of(land, vec3(0, 0, 0))
+    require underfoot(land, Outside{}, at) is "grass" and underfoot(land, Outside{}, add(at, vec3(0, 3, 0))) is "stone"
+    white = new_land(loop _i in 0 until 16: collect 0, 4, 2)
+    edit snowed = white
+    snowed.patches = loop q in white.patches: collect Patch{..q, snow: 0.1}
+    require underfoot(land, Outside{ground: some(snowed)}, at) is "snow"
+
+define on_ground_of(land: Terrain, p: Vec3) -> Vec3: vec3(p.x, high_at(land, p), p.z)
 
 define test_somebody_goes_round_and_waits_for_one():
     land = new_terrain(3)
