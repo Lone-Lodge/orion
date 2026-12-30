@@ -6,16 +6,17 @@ use camera (Behind, on_foot)
 use doors (Swing, swing_heard, swing_leaf, swing_on)
 use math
 use editor (Tool, Worked)
-use engine (hold_model, model_there, told_to_do, want_moves)
-use glb (Glb, GlbNode, has_movement, movement_length)
+use engine (hold_model, model_mesh, model_there, told_to_do, want_moves)
+use glb (Glb, GlbNode, box_of, has_movement, movement_length)
 use log
 use mannequin (Stand)
 use motion (Build, Figure, Pose, person, tall)
 use movebook (ActsNow, acts_nothing, acts_on, model_move_held, move_held, move_lasts, over_it, stood_at)
-use physics (Body, BodyLayers, Meeting, Piece, all_but, ball, body, box, climbed_layer, figures_layer, fixed, layers_of, meetings, new_body_layers, things_layer)
+use physics (Body, BodyLayers, Piece, Shape, all_but, ball, body, box, climbed_layer, figures_layer, fixed, land, layers_of, meetings, new_body_layers, things_layer)
 use posture (Posture, PostureWorn, no_posture, not_worn, worn_on)
 use puppet (Rig, build_of, puppet, rig_of)
 use render (Copies)
+use shape (Mesh)
 use steer (Steer)
 use thuds (hit_on, step_on, thuds_ahead)
 use widgets (Held, Setting)
@@ -78,7 +79,7 @@ define body_worn(name: text) -> maybe Rig:
             found
 
 # The figure and all that is solid about it. `stood` is what of the scene is in its world. `wears` is the model it is, and `build` how that is built. `at` is where the figure was after its last step.
-singleton Walk: adventure: maybe Adventure = none, wears: text = "", build: Build = person(1.75), before: maybe Adventure = none, stood: list of StoodThing = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
+singleton Walk: adventure: maybe Adventure = none, wears: text = "", build: Build = person(1.75), before: maybe Adventure = none, stood: list of StoodThing = [], shapes: table of Shape = {}, walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
 
 # Its steps. `ground` is what the land sounds like, and `loud` how much of it is heard: a game may set both.
 singleton WalkSteps: ground: text = "grass", loud: f32 = 1, soles: Soles = Soles{}, count: number = 0
@@ -122,14 +123,27 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
         loop other in rows_in(open) where other.id is it.id: lets = layers_of(edit layers, other.lets_through)
         edit group = things_layer
         loop other in rows_in(rocks) where other.id is it.id and other.climbable: group = things_layer + climbed_layer
-        told = append(told, StoodThing{id: it.id, body: Body{..fixed(box(it.extent), it.at), group: group, turned: turned_up(it.turned), meets: all_but(lets)}})
-    loop it in rows_in(lies_loose) where it.extent.x > 0:
+        edit of = ""
+        edit large = vec3(1, 1, 1)
+        if it.extent.x <= 0:
+            loop other in rows_in(looks) where other.id is it.id: of = other.model
+            loop other in rows_in(sizes) where other.id is it.id: large = other.size
+            # One that has no form and whose model has not come yet is nothing to walk into.
+            if model_mesh(of) is none: continue
+        told = append(told, StoodThing{id: it.id, told_at: it.at, model: of, large: large, body: Body{..fixed(box(it.extent), it.at), group: group, turned: turned_up(it.turned), meets: all_but(lets)}})
+    loop it in rows_in(lies_loose):
         edit round = false
         loop other in rows_in(faces) where other.id is it.id: round = is_ball(view.things, other.look)
-        shape = if round then ball(it.extent.x / 2) else box(it.extent)
+        edit room = ModelRoomed{middle: vec3(0, 0, 0), size: it.extent}
+        if it.extent.x <= 0:
+            loop other in rows_in(looks) where other.id is it.id: room = room_of_model(other.model)
+            loop other in rows_in(sizes) where other.id is it.id: room = ModelRoomed{middle: times(room.middle, other.size), size: times(room.size, other.size)}
+            if room.size.x <= 0: continue
         edit turned = turned_up(it.turned)
         loop other in rows_in(laid) where other.id is it.id: turned = quat_times(turned, other.lies)
-        told = append(told, StoodThing{id: it.id, body: Body{..body(shape, it.at), mass: max(it.loose, 0.1), turned: turned, bounce: if round then 0.4 else 0}})
+        shape = if round then ball(room.size.x / 2) else box(room.size)
+        there = Body{..body(shape, add(it.at, turn(turned, room.middle))), mass: max(it.loose, 0.1), turned: turned, bounce: if round then 0.4 else 0}
+        told = append(told, StoodThing{id: it.id, told_at: it.at, middle: room.middle, body: there})
     # A name that is spelled wrong would let nobody through, and say nothing.
     if length(layers.names) > max(known, length(walk.layers.names)):
         loop name in part(layers.names, known, length(layers.names)): log_warn("lets_through = \"{name}\", but nobody has layer = \"{name}\"")
@@ -147,6 +161,7 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
             walk.adventure = some(a)
             walk.land = none
             walk.stood = []
+            walk.shapes = {}
             walk.own = own
             walk.walls = firm.pieces
             walk.at = some(walker.at)
@@ -183,18 +198,48 @@ define stand_them(edit walk: Walk, told: list of StoodThing):
                 if i >= 0 and is_as_it_stood(walk.stood[i], it):
                     stays[i] = true
                     out = append(out, StoodThing{..it, there: walk.stood[i].there})
-                else: out = append(out, StoodThing{..it, there: add_body(edit a, it.body)})
+                else: out = append(out, StoodThing{..it, there: add_body(edit a, if it.model is "" then it.body else as_its_model(edit walk.shapes, edit a, it))})
             loop i, it in walk.stood where not stays[i]: _ = remove(edit a.who, it.there)
             walk.stood = out
             walk.adventure = some(a)
 
 # What lies loose is where the world has it, however it is turned.
 define is_as_it_stood(was: StoodThing, now: StoodThing) -> truth:
-    if now.body.mass is 0: return was.body is now.body
-    was.body.mass is now.body.mass and was.body.shape is now.body.shape and was.body.at is now.body.at
+    if now.body.mass is 0: return was.body is now.body and was.model is now.model and was.large is now.large
+    was.body.mass is now.body.mass and was.body.shape is now.body.shape and was.told_at is now.told_at
 
-# Something of the scene in the world of who walks: `id` is who it is in the game, `there` in that world, and `body` how it was told.
-type StoodThing: id: Id, body: Body, there: Id = Id{slot: 0, turn: 0}
+# A model is as firm as it looks: every side of it, so one goes in under the branches of a tree and is stopped by its trunk. One shape is made for
+# each model and size, however many stand there.
+define as_its_model(edit shapes: table of Shape, edit a: Adventure, it: StoodThing) -> Body:
+    choose model_mesh(it.model):
+        none then it.body
+        some(mesh) then:
+            if length(mesh.faces) is 0: return it.body
+            key = "{it.model} {length(mesh.corners)} {length(mesh.faces)} {it.large}"
+            if not has(shapes, key): shapes[key] = shape_of_mesh(edit a.space, mesh, it.large)
+            shape = shapes[key]
+            Body{..it.body, shape: shape, at: add(it.told_at, turn(it.body.turned, shape.middle))}
+
+define shape_of_mesh(edit space: Space, mesh: Mesh, large: Vec3) -> Shape:
+    edit threes: list of number = []
+    loop f in mesh.faces:
+        threes = append(threes, f.a as number)
+        threes = append(threes, f.b as number)
+        threes = append(threes, f.c as number)
+    land(edit space, loop c in mesh.corners: collect times(c.at, large), threes)
+
+# How large a model is, for one that lies loose: it falls and rolls as a box.
+type ModelRoomed: middle: Vec3, size: Vec3
+define room_of_model(name: text) -> ModelRoomed:
+    choose model_mesh(name):
+        none then ModelRoomed{middle: vec3(0, 0, 0), size: vec3(0, 0, 0)}
+        some(mesh) then:
+            b = box_of(mesh)
+            ModelRoomed{middle: scale(add(b.low, b.high), 0.5), size: sub(b.high, b.low)}
+
+# Something of the scene in the world of who walks: `id` is who it is in the game, `there` in that world, `body` how it was told, and `told_at` where the
+# scene had it then. `model` is the file it is as firm as, so many times as `large`, and `middle` the middle of a loose one from where it stands.
+type StoodThing: id: Id, body: Body, told_at: Vec3, model: text = "", large: Vec3 = vec3(1, 1, 1), middle: Vec3 = vec3(0, 0, 0), there: Id = Id{slot: 0, turn: 0}
 
 system walk_about(edit at, _walks, hands, edit walk: Walk, edit view: View, wants: WalkView, now) after ground_is_felt:
     choose walk.adventure:
@@ -249,11 +294,12 @@ system loose_things_go(loose, edit at, edit turned, maybe lies, me, edit walk: W
         some(a) then:
             loop i, it in walk.stood where it.id is me and has_part(a.bodies, a.who, it.there):
                 b = a.bodies.items[it.there.slot]
-                if b.at is at and lies is some(b.turned): return
+                now_at = sub(b.at, turn(b.turned, it.middle))
+                if now_at is at and lies is some(b.turned): return
                 # The game has put it elsewhere, and it is told of that the next time.
-                if it.body.at is not at: return
-                at = b.at
-                walk.stood[i].body.at = b.at
+                if it.told_at is not at: return
+                at = now_at
+                walk.stood[i].told_at = now_at
                 turned = 0
                 add_components(edit world, me, Entity{lies: some(b.turned)})
 

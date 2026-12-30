@@ -137,6 +137,9 @@ thing crate:                    # falls, slides when one walks into it, is taken
     loose = 12                  # kilos; it can lift some twenty
 ```
 
+**A model is as firm as it looks**: `solid = true` beside `model = "rock"` stops who walks at every side of it, and lets them in under the branches of a tree.
+One that is `loose` falls and rolls as the box round it.
+
 Both are heard, by `underfoot` or else as wood. A thing with `form = ball(0.2)` rolls. A door is as wide as its form and hangs by the edge at the low end of it:
 see [`doors`](../doors). What is `solid` may be moved, come and go while somebody stands there.
 
