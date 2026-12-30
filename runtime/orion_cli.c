@@ -2335,6 +2335,14 @@ long long own_window_gone(void) { return 0; }
  * itself back with setup_section (manifest/html) and setup_extract (the zip).
  * Lengths are little-endian, written a byte at a time - no struct games. */
 #define SETUP_MAGIC "ORBSETUP"
+/* An app may be larger than the 2 GB that `long` holds on Windows. */
+#ifdef _WIN32
+#define setup_seek _fseeki64
+#define setup_tell _ftelli64
+#else
+#define setup_seek fseeko
+#define setup_tell ftello
+#endif
 
 static void setup_put_u64(FILE *f, unsigned long long v) {
     for (int i = 0; i < 8; i++) fputc((int)((v >> (8 * i)) & 0xff), f);
@@ -2388,9 +2396,9 @@ static FILE *setup_open_self(long long *zip_off, long long *zip_len,
     if (!me[0]) return NULL;
     f = fopen(me, "rb");
     if (!f) return NULL;
-    if (fseek(f, -32, SEEK_END) != 0 || fread(tail, 1, 32, f) != 32 ||
+    if (setup_seek(f, -32, SEEK_END) != 0 || fread(tail, 1, 32, f) != 32 ||
         memcmp(tail + 24, SETUP_MAGIC, 8) != 0) { fclose(f); return NULL; }
-    end = ftell(f) - 32;
+    end = setup_tell(f) - 32;
     *zip_len = (long long)setup_get_u64(tail);
     *man_len = (long long)setup_get_u64(tail + 8);
     *html_len = (long long)setup_get_u64(tail + 16);
@@ -2399,6 +2407,36 @@ static FILE *setup_open_self(long long *zip_off, long long *zip_len,
     *zip_off = *man_off - *zip_len;
     if (*zip_off < 0) { fclose(f); return NULL; }
     return f;
+}
+/* This exe without the zip it carries, for the uninstaller: what it needs of
+ * itself is the manifest and the page, and not the app once more. */
+long long setup_bare(const char *dest) {
+    long long zo, zl, mo, ml, ho, hl, left[2], from[2];
+    FILE *f = setup_open_self(&zo, &zl, &mo, &ml, &ho, &hl), *out;
+    char buf[65536];
+    if (!f) return -1;
+    out = fopen(dest, "wb");
+    if (!out) { fclose(f); return -1; }
+    from[0] = 0; left[0] = zo;
+    from[1] = mo; left[1] = ml + hl;
+    for (int i = 0; i < 2; i++) {
+        if (setup_seek(f, from[i], SEEK_SET) != 0) goto bad;
+        while (left[i] > 0) {
+            size_t n = left[i] > (long long)sizeof buf ? sizeof buf : (size_t)left[i];
+            if (fread(buf, 1, n, f) != n || fwrite(buf, 1, n, out) != n) goto bad;
+            left[i] -= (long long)n;
+        }
+    }
+    setup_put_u64(out, 0);
+    setup_put_u64(out, (unsigned long long)ml);
+    setup_put_u64(out, (unsigned long long)hl);
+    fwrite(SETUP_MAGIC, 1, 8, out);
+    fclose(f);
+    return fclose(out) == 0 ? 0 : -1;
+bad:
+    fclose(f);
+    fclose(out);
+    return -1;
 }
 /* The manifest (which 0) or the ui page (which 1), "" when this exe carries
  * no payload - which is how the stub knows it was run bare. */
@@ -2411,7 +2449,7 @@ const char *setup_section(long long which) {
     off = which == 0 ? mo : ho;
     len = which == 0 ? ml : hl;
     buf = (char *)malloc((size_t)len + 1);
-    if (!buf || fseek(f, (long)off, SEEK_SET) != 0 ||
+    if (!buf || setup_seek(f, off, SEEK_SET) != 0 ||
         fread(buf, 1, (size_t)len, f) != (size_t)len) {
         free(buf); fclose(f); return orion_text_from_c("");
     }
@@ -2429,7 +2467,7 @@ long long setup_extract(const char *dest) {
     FILE *out;
     if (!f) return -1;
     out = fopen(dest, "wb");
-    if (!out || fseek(f, (long)zo, SEEK_SET) != 0) { if (out) fclose(out); fclose(f); return -1; }
+    if (!out || setup_seek(f, zo, SEEK_SET) != 0) { if (out) fclose(out); fclose(f); return -1; }
     left = zl;
     while (left > 0) {
         size_t want = left > (long long)sizeof buf ? sizeof buf : (size_t)left;
