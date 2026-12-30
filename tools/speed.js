@@ -83,6 +83,11 @@ const counting = () => dull({ dispatchWorkgroups: (across, down = 1) => { sent.t
 
 // What the program has on the card, by what it asks of the card and not by what the page has written down.
 const onCard = new Map(), PIXEL = { rgba16float: 8, rgba8unorm: 4, 'rgba8unorm-srgb': 4, depth32float: 4 };
+// A browser takes a part of a list only where it begins a whole number of 256 bytes in, and else the whole picture is black on NVIDIA.
+const mayBegin = ({ entries }) => {
+  for (const { binding, resource } of entries) if (resource?.offset % 256) throw new Error(`a shader is given a part of a list that begins at byte ${resource.offset}, as its binding ${binding}`);
+  return dull();
+};
 const bytesOf = ({ size, format }) => (size.length ? size.reduce((all, side) => all * side, PIXEL[format] || 1) : size);
 
 function fakeDevice() {
@@ -94,7 +99,7 @@ function fakeDevice() {
   return dull({
     limits: { maxTextureDimension2D: 8192 }, features: new Set(), lost: new Promise(nothing),
     createCommandEncoder: () => dull({ beginComputePass: counting }),
-    createBuffer: made('buffer'), createTexture: made('texture'),
+    createBuffer: made('buffer'), createTexture: made('texture'), createBindGroup: mayBegin,
     createRenderPipelineAsync: async () => dull(), createComputePipelineAsync: async () => dull(),
     queue: { writeBuffer: nothing, writeTexture: nothing, submit: () => { sent.most = Math.max(sent.most, sent.turns); sent.turns = 0; }, onSubmittedWorkDone: async () => {} },
   });

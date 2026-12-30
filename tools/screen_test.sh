@@ -120,6 +120,14 @@ while read -r name most last; do
 done <<< "$DRAWN"
 unset VK_LAYER_ENABLES
 
+# What NVIDIA's card refuses in a page is refused on every card.
+if ! grep -q SKIP "$work/card.txt" 2>/dev/null; then
+    build between || exit 1
+    limit 60 "$work/between" > "$work/between.txt" 2>&1
+    if grep -q "taken 63 7 7 72" "$work/between.txt" && grep -q "begins at byte 272" "$work/between.txt" && ! grep -q "taken between" "$work/between.txt"; then echo "  card, between: ok   a part that begins between two places is refused"
+    else sed 's/^/  card, between: FAIL /' "$work/between.txt"; fail=1; fi
+fi
+
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
     Xvfb :87 -noreset -screen 0 800x600x24 > /dev/null 2>&1 &
     x=$!
