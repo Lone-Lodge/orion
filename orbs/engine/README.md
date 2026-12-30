@@ -92,6 +92,10 @@ each thing with an `at` and a `size`. One that wants to say it better gives `sig
 start_game(Engine{...}, tools: [wolves_tool()])
 ```
 
+**In the plane.** `plays_in_plane()` before the start says that the game is flat. The editor then leaves out what is only for a room (materials, the brush,
+views from above and from the side), its free eye goes straight before the picture, and `view_in_plane(at, high)` says where that looks. `sights_in_plane(at, high, boxes)`
+makes the `sights`. A game without `main` that uses `flat` has all of it done.
+
 `tools` are the game's own, beside the engine's. In a finished game there is none of it.
 
 A game that keeps its things in a way of its own, and changes them by its own hand, says them with `told`. It gets the scene as it is written and
