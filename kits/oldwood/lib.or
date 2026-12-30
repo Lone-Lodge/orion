@@ -4,7 +4,7 @@
 #   Oldwood  oldwood  load_more  timber  oldwood_of            brings it in
 #   wood_round                             what stands around the eye, for `draw_scene`
 #   FarFirs  far_firs  firs_from           firs so far off that nobody sees their twigs
-#   stand  Lying  lying  wood_floor          what one places by hand, and the ground itself
+#   stand  Lying  lying  wood_floor  wood_crag   what one places by hand, the ground itself, and rock
 #   on_slope  wood_light  wood_fog  stem_near  stems_round
 #
 #   edit w = oldwood()
@@ -295,7 +295,7 @@ define paint_wood(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Laye
             lump = mossy(s.place, sides, bumps)
             facing = norm(add(facing, scale(vec3(lump.x * 2 - 1, 0, 1 - lump.y * 2), moss * 1.5 * max(sides.y, 0))))
             rough = rough + (0.95 - rough) * moss
-    if blown.snow > 0 and not leaf and s.facing.y > 0.2:
+    if blown.snow > 0 and not leaf and s.facing.y > 0.2 and s.paint.z > 0:
         lies = soft(0, 0.05, facing.y * 0.12 - 0.08 - 0.3 * soft(0.3, 0.12, s.own.y) + snow_left(s.place) - 0.95 + 0.5 * blown.snow)
         colour = mix(colour, vec3(0.5, 0.56, 0.64), lies)
         rough = rough + (0.8 - rough) * lies
@@ -667,8 +667,8 @@ public define stand(edit w: Oldwood, name: text, x: f32, z: f32, size: f32, high
     w.shown = []
 
 # A thing that lies on the ground, `up` metres over it: `log_a`, `log_b`, `stump_a`, `stump_b`, `roots_a` and `rock_a` to
-# `rock_e`. `turn` is in radians. It leans as the ground does, or with its far end `tips` radians up.
-public type Lying: name: text, x: f32, z: f32, turn: f32, size: f32, up: f32, tips: maybe f32 = none
+# `rock_e`. `turn` is in radians. It leans as the ground does, or with its far end `tips` radians up. What is `dry` lies under a roof, and has no snow on it.
+public type Lying: name: text, x: f32, z: f32, turn: f32, size: f32, up: f32, tips: maybe f32 = none, dry: truth = false
 
 # All that lies at a place, for `draw_scene`, one list for each kind of thing. Make it once.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -686,7 +686,7 @@ public define lying(w: Oldwood, things: list of Lying, high: function(f32, f32) 
 define laid(t: Lying, i: number, high: function(f32, f32) -> f32) -> Copy:
     round = quat_about(vec3(0, 1, 0), t.turn)
     tone = 0.15 + 0.55 * luck(i, 31)
-    c = Copy{at: vec3(t.x, high(t.x, t.z) + t.up, t.z), turned: round, size: vec3(t.size, t.size, t.size), paint: vec3(tone, tone, tone)}
+    c = Copy{at: vec3(t.x, high(t.x, t.z) + t.up, t.z), turned: round, size: vec3(t.size, t.size, t.size), paint: vec3(tone, tone, if t.dry then 0 else tone)}
     choose t.tips:
         some(much) then Copy{..c, turned: quat_times(round, quat_about(vec3(0, 0, 1), much))}
         none then on_slope(c, high)
@@ -695,6 +695,59 @@ define laid(t: Lying, i: number, high: function(f32, f32) -> f32) -> Copy:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define wood_floor(w: Oldwood, c: Copies) -> Copies:
     Copies{..c, look: some(own_look(shader_of(paint_ground), cut: true)), more: {"tints": w.materials.tints, "bumps": w.materials.bumps}}
+
+# Living rock, with moss where it faces up and snow in patches. `c` is a model in the places it stands, with how it faces.
+# no example: needs a graphics card - proven by games/darkwood
+public define wood_crag(w: Oldwood, c: Copies) -> Copies:
+    Copies{..c, look: some(own_look(shader_of(paint_crag))), more: {"tints": w.materials.tints, "bumps": w.materials.bumps, "blown": keep_data([Blown{way: w.way, time: 0, snow: w.snow}])}}
+
+define paint_crag(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    sides = norm(s.facing)
+    pixel = max(magnitude(right_of(p)), magnitude(down_of(p)))
+    # It lies in beds that lean, and each bed is its own grey.
+    a = noise_slope(vec3(p.x * 0.7, p.y * 1.1, p.z * 0.7))
+    beds = p.y * 1.7 + p.x * 0.35 + a.w * 2.2
+    bed = floor(beds)
+    into = beds - bed
+    b = noise_slope(scale(p, 3.1))
+    c = noise_slope(scale(p, 9.7))
+    d = noise_slope(scale(p, 31))
+    fine = soft(0.03, 0.008, pixel)
+    middle = soft(0.1, 0.025, pixel)
+    # Cracks: where a noise goes through its middle, and between the beds.
+    split = soft(0.05, 0.0, abs(a.w - 0.5) - 0.01) * soft(0.3, 0.5, b.w)
+    joint = soft(0.12, 0.0, into) * soft(0.35, 0.6, b.w + 0.2 * a.w)
+    crack = max(split, joint) * soft(0.16, 0.04, pixel)
+    grain = 0.55 + 0.5 * b.w + (0.7 * (c.w - 0.5)) * middle + (0.6 * (d.w - 0.5)) * fine
+    edit colour = scale(mix(vec3(0.15, 0.125, 0.1), vec3(0.24, 0.225, 0.21), noise(vec3(bed * 7.3, 2, p.z * 0.2))), grain * (1 - 0.75 * crack))
+    # Rust runs down from the cracks, and lichen lies in pale spots.
+    rust = soft(0.52, 0.78, noise(vec3(p.x * 1.3, p.y * 0.22, p.z * 1.3)))
+    colour = mix(colour, times(colour, vec3(1.35, 0.85, 0.5)), rust * 0.6)
+    lichen = soft(0.6, 0.7, c.w * 0.5 + b.w * 0.5) * middle
+    colour = mix(colour, vec3(0.27, 0.27, 0.2), lichen * 0.45)
+    lean = add(scale(vec3(a.x, a.y, a.z), 0.16), add(scale(vec3(b.x, b.y, b.z), 0.2), add(scale(vec3(c.x, c.y, c.z), 0.17 * middle), scale(vec3(d.x, d.y, d.z), 0.12 * fine))))
+    edit facing = norm(sub(sides, lean))
+    # Water seeps down inside, and there it is dark and shines.
+    inside = 1 - soft(0.0, 0.35, s.on.y)
+    wet = inside * soft(0.5, 0.66, noise(vec3(p.x * 0.9, p.y * 0.16, p.z * 0.9)))
+    colour = scale(colour, 1 - 0.45 * wet)
+    edit rough = 0.88 - 0.5 * wet
+    moss = soft(0.42, 0.72, facing.y * 0.6 + noise(scale(p, 1.3)) * 0.55 + 0.2 * b.w - 0.35 * inside)
+    if moss > 0:
+        m = mossy(p, sides, tints)
+        lump = mossy(p, sides, bumps)
+        colour = mix(colour, scale(vec3(m.x * 0.22, m.y * 0.29, m.z * 0.2), min(0.35 + 3.2 * m.y, 1.6)), moss * 0.9)
+        facing = norm(add(facing, scale(vec3(lump.x * 2 - 1, 0, 1 - lump.y * 2), moss * 1.5 * max(sides.y, 0))))
+        rough = rough + (0.95 - rough) * moss
+    if blown.snow > 0 and sides.y > 0.15 and inside <= 0:
+        lies = soft(0, 0.05, facing.y * 0.3 - 0.2 + snow_left(p) - 0.95 + 0.5 * blown.snow)
+        colour = mix(colour, vec3(0.5, 0.56, 0.64), lies)
+        rough = rough + (0.8 - rough) * lies
+    # What the ground outside throws in under the roof, most near the mouths.
+    thrown_in = inside * (0.03 + 0.25 * pow(abs(s.on.x * 2 - 1), 3)) * (0.7 - 0.3 * facing.y)
+    light = lit(Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    finished(add(light, scale(times(colour, air.horizon), thrown_in)), p, air)
 
 even = Vec3{x: 1, y: 1, z: 1}
 
