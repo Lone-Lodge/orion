@@ -86,6 +86,9 @@ recording somebody is in, and where.
    half of it in a tenth of a second (`fades_in`).
 3. **Feet that stand.** A foot that stands in the recording stands still in the world, as high as
    the ground is there. The leg bends to reach it, and the hips come down when it cannot.
+   The recording knows where a foot will land next, so the ground there is felt while it is still in the air: it goes over the
+   edge of a stair, comes down with its whole sole on a step, and lies along a slope. Steps are as long as the speed
+   asks for, and shorter up a hill. The body leans into the hill, and into a bend by how fast it runs.
 4. **Weight.** What is heavy does not stop at once: the hips glide on over a jump between
    recordings.
 5. **Rest.** Who has nowhere to go stands as [`motion`](../motion) says, on feet that stay where they are: people in
@@ -96,11 +99,15 @@ recording somebody is in, and where.
 It goes where the recording goes, drawn softly towards its `Figure`, and is never more than
 about a fifth of its height from it. Who has fallen is left to `motion` until it stands.
 
+The head goes before the feet: it looks where the figure is about to go, and `mime_looks` tells it to look somewhere else, as at
+who talks or where the camera points. The breast follows a quarter of the way.
+
 ## How long it takes
 
 With nine minutes to choose from (the mirrored ones too): 500 figures 11.6 ms a step on four
-cores of a cloud machine, `walk` too. `looks_every = 0.2` makes the search half as dear.
+cores of a cloud machine, `walk` too. One alone takes 0.02 ms, and on real stairs, with a ray for each place it feels, some
+tenths of a millisecond with all its physics. `looks_every = 0.2` makes the search half as dear.
 
 ## Left out
 
-Four legs, hands that hold something, stairs and climbing as such, and what two do together.
+Four legs, hands that hold something, climbing as such, and what two do together.

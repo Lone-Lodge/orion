@@ -113,7 +113,7 @@ const PANEL_SECTIONS = [
     { label: "Play", cli: "native / web", icon: "play", command: "orion.play", tip: "Run the project on the chosen target (Orion: choose play target switches)" },
     { label: "Run", cli: "orbit run", icon: "play", command: "orion.run", tip: "Compile and run the project" },
     { label: "Test", cli: "orbit test", icon: "beaker", command: "orion.test", tip: "Every test_* in the entry file, fail-fast" },
-    { label: "Debug", cli: "orbit debug", icon: "bug", command: "orion.debug", tip: "Run with the call trail: crashes and require traps say how you got there" },
+    { label: "Debug", cli: "orbit debug", icon: "bug", command: "orion.debug", tip: "Stop at a line, go on step by step, and see what every name is" },
     { label: "Format", cli: "orbit fmt", icon: "braces", command: "orion.fmt", tip: "Format the sources in place" },
   ]},
   { title: "Verify", rows: [
@@ -343,6 +343,7 @@ function playWeb(folder, output, scriptArgs) {
 }
 
 function activate(context) {
+  require("./debug.js").start(vscode, context, () => vscode.workspace.getConfiguration("orion").get("orbit.path") || "orbit");
   const command = findServer(context);
 
   const serverOptions = {
@@ -500,7 +501,7 @@ function activate(context) {
       await context.workspaceState.update("orion.playTarget", target.id);
       updatePlayStatus();
     }),
-    vscode.commands.registerCommand("orion.debug", () => runOrbit("Orbit", "debug")),
+    vscode.commands.registerCommand("orion.debug", () => vscode.commands.executeCommand("workbench.action.debug.start")),
     vscode.commands.registerCommand("orion.shot", () => runOrbit("Orbit", "shot")),
     vscode.commands.registerCommand("orion.dev", () => runOrbit("Orbit", "dev")),
     vscode.commands.registerCommand("orion.package", () => runOrbit("Orbit", "package")),

@@ -245,13 +245,44 @@ long long orion_tlen_c(const char *p) { return ((const long long *)p)[-1]; }
  * anybody writes. Every precision that round-trips is tried and the shortest
  * STRING wins; for ten that is `10`, for 1e20 it is `1e+20`. A whole number below 1e15
  * is written with all its digits, as anybody would: 100000, never `1e+05`. */
+static void digits_text(char *out, int minus, long long digits, int decimals) {
+    char back[24];
+    int n = 0;
+    while (digits > 0 || n <= decimals) {
+        back[n++] = (char)('0' + digits % 10);
+        digits /= 10;
+    }
+    if (minus) *out++ = '-';
+    while (n > 0) {
+        *out++ = back[--n];
+        if (n == decimals && n > 0) *out++ = '.';
+    }
+    *out = 0;
+}
+
 static void shortest_text(char *out, double v, int most, int narrow) {
     char buf[40];
     /* Most are whole. Their digits are the answer, as long as they are kept exactly. */
     if (v > -1e15 && v < 1e15 && v == (double)(long long)v && (!narrow || (v > -16777216 && v < 16777216))) {
         long long whole = (long long)v;
         if (whole != 0 || 1 / v > 0) {
-            snprintf(out, 40, "%lld", whole);
+            digits_text(out, whole < 0, whole < 0 ? -whole : whole, 0);
+            return;
+        }
+    }
+    /* Nearly all the others have a few decimals. A whole number below 2^53 through a small power of ten is rounded once, just as
+     * `strtod` rounds the same decimal, so the first that reads back is the shortest. One that lies halfway between two is left to the slow way. */
+    double size = v < 0 ? -v : v;
+    if (size >= 0.001 && size < 1e6) {
+        double ten = 1;
+        for (int decimals = 1; decimals <= 6; decimals++) {
+            ten *= 10;
+            double scaled = size * ten;
+            long long digits = (long long)(scaled + 0.5);
+            double back = (double)digits / ten, off = scaled - (double)digits;
+            if (narrow ? (float)back != (float)size : back != size) continue;
+            if (off > 0.49 || off < -0.49) break;
+            digits_text(out, v < 0, digits, decimals);
             return;
         }
     }
@@ -946,186 +977,6 @@ static long long orion_rt_slot(void *p, long long i) {
     return ((long long *)p)[2 + i];
 }
 
-/* ---- debugger v1: the call trail + breakpoint --------------------------
- * A `--trace` build (orbit debug) prefixes every user define with
- * orion_trace_enter(name), a ring of the last 64 entered functions. It is
- * printed newest-first wherever execution stops surprised: a crash, a
- * require/index trap, or a breakpoint() the program placed itself. The
- * names are string constants in the binary - storing the pointer is the
- * whole cost of a hop, so a traced run stays fast enough to be usable. */
-#define ORION_TRAIL_N 64
-static const char *orion_trail_name[ORION_TRAIL_N];
-static long long orion_trail_seq = 0;
-
-/* ORION_TRACE_LOG=path: a traced build also APPENDS every entered define
- * to that file - the full run as a timeline, not just the last 64. A
- * debugger UI reads it and lets you walk the execution afterwards.
- * Buffered; flushed every 256 hops and at breakpoints/traps/exit. */
-static FILE *orion_trace_f = NULL;
-static int orion_trace_f_tried = 0;
-static long long orion_trace_flush_ctr = 0;
-
-static void orion_trace_close(void) { if (orion_trace_f) fflush(orion_trace_f); }
-
-/* ORION_BREAK_AT=fn1,fn2: a traced build breaks at those defines' ENTRY -
- * source-level breakpoints from a debugger UI, no breakpoint() in code. */
-static const char *orion_break_at = NULL;
-static int orion_break_at_tried = 0;
-static int orion_dbg_n; /* watch-kartan, definierad nedan */
-static long long orion_call_depth; /* definierad nedan */
-long long orion_breakpoint(const char *where);
-
-long long orion_trace_enter(const char *name) {
-    orion_call_depth++;
-    orion_dbg_n = 0; /* ny funktion - watch-kartan börjar om */
-    orion_trail_name[(int)(orion_trail_seq % ORION_TRAIL_N)] = name;
-    orion_trail_seq++;
-    if (!orion_trace_f_tried) {
-        orion_trace_f_tried = 1;
-        const char *p = getenv("ORION_TRACE_LOG");
-        if (p && p[0]) { orion_trace_f = fopen(p, "w"); if (orion_trace_f) atexit(orion_trace_close); }
-    }
-    if (orion_trace_f) {
-        fputs(name, orion_trace_f);
-        fputc('\n', orion_trace_f);
-        if ((++orion_trace_flush_ctr & 255) == 0) fflush(orion_trace_f);
-    }
-    if (!orion_break_at_tried) {
-        orion_break_at_tried = 1;
-        const char *q = getenv("ORION_BREAK_AT");
-        if (q && q[0]) orion_break_at = q;
-    }
-    if (orion_break_at) {
-        size_t nl = strlen(name);
-        const char *s = orion_break_at;
-        while (*s) {
-            const char *e = strchr(s, ',');
-            size_t len = e ? (size_t)(e - s) : strlen(s);
-            if (len == nl && strncmp(s, name, nl) == 0) { orion_breakpoint(name); break; }
-            s = e ? e + 1 : s + len;
-        }
-    }
-    return 0;
-}
-
-/* ---- radnivå: orion_line("fil:rad:kol") före varje sats i --trace ----
- * ORION_BREAK_AT tar fil:rad-poster ("src/main.or:12") utöver define-
- * namn; matchning är prefix fram till satsens kolondel. Pausprotokollet
- * på stdin-pipen: tom rad/c = fortsätt, s = stega (pausa vid nästa
- * sats), q = avsluta 70. Kostar bara i debugbyggen. */
-static int orion_step_mode = 0; /* 0 kör, 1 stega in, 2 över, 3 ut */
-static long long orion_call_depth = 0;
-static long long orion_step_depth = 0;
-
-/* Emittern lägger denna före varje ret i --trace-byggen - djupräknaren
- * bakom stega över (n) och stega ut (o). */
-long long orion_trace_exit(void) {
-    if (orion_call_depth > 0) orion_call_depth--;
-    return 0;
-}
-
-/* Databrytpunkt: ORION_BREAK_SLOT=namn1,namn2 pausar vid slot_set på de
- * nycklarna - "vem skrev den här sloten?" med trail + lokaler. Anropet
- * ligger före varje slot_set i --trace-byggen; utan env kostar det en
- * cache:ad getenv + en pekarkoll per skrivning. */
-static const char *orion_break_slot = NULL;
-static int orion_break_slot_tried = 0;
-static void orion_dbg_pause(const char *where);
-long long orion_trail_print(void);
-
-long long orion_slot_watch(const char *key) {
-    if (!orion_break_slot_tried) {
-        orion_break_slot_tried = 1;
-        const char *q = getenv("ORION_BREAK_SLOT");
-        if (q && q[0]) orion_break_slot = q;
-    }
-    if (!orion_break_slot || !key) return 0;
-    size_t kl = strlen(key);
-    const char *s = orion_break_slot;
-    while (*s) {
-        const char *e = strchr(s, ',');
-        size_t len = e ? (size_t)(e - s) : strlen(s);
-        if (len == kl && strncmp(s, key, kl) == 0) {
-            fprintf(stderr, "[orion] slot `%s` skrivs har\n", key);
-            orion_trail_print();
-            orion_dbg_pause(key);
-            break;
-        }
-        s = e ? e + 1 : s + len;
-    }
-    return 0;
-}
-
-/* ---- watch v1: kompilatorn instrumenterar tilldelningar i --trace med
- * orion_dbg_i/orion_dbg_t; runtimen håller namn->värde för AKTUELL
- * funktion (nollas vid varje entré) och skriver dem vid varje paus. */
-#define ORION_DBG_N 48
-static const char *orion_dbg_name[ORION_DBG_N];
-static long long orion_dbg_ival[ORION_DBG_N];
-static const char *orion_dbg_tval[ORION_DBG_N];
-static int orion_dbg_kind[ORION_DBG_N]; /* 0 = tal, 1 = text */
-static int orion_dbg_n = 0;
-
-static int orion_dbg_slot(const char *name) {
-    for (int i = 0; i < orion_dbg_n; i++)
-        if (orion_dbg_name[i] == name || strcmp(orion_dbg_name[i], name) == 0) return i;
-    if (orion_dbg_n < ORION_DBG_N) { orion_dbg_name[orion_dbg_n] = name; return orion_dbg_n++; }
-    return -1;
-}
-long long orion_dbg_i(const char *name, long long v) {
-    int i = orion_dbg_slot(name);
-    if (i >= 0) { orion_dbg_kind[i] = 0; orion_dbg_ival[i] = v; }
-    /* tidsresan: vardet in i sparloggen ("=namn=3") sa skrubbning
-     * efterat visar variablerna, inte bara platsen */
-    if (orion_trace_f) {
-        fprintf(orion_trace_f, "=%s=%lld\n", name, v);
-        if ((++orion_trace_flush_ctr & 255) == 0) fflush(orion_trace_f);
-    }
-    return v;
-}
-long long orion_dbg_t(const char *name, const char *v) {
-    int i = orion_dbg_slot(name);
-    if (i >= 0) { orion_dbg_kind[i] = 1; orion_dbg_tval[i] = v; }
-    if (orion_trace_f) {
-        fprintf(orion_trace_f, "=%s=\"%.40s\"\n", name, v ? v : "");
-        if ((++orion_trace_flush_ctr & 255) == 0) fflush(orion_trace_f);
-    }
-    return 0;
-}
-static void orion_dbg_locals_print(void) {
-    if (orion_dbg_n == 0) return;
-    fprintf(stderr, "[orion] locals:");
-    for (int i = 0; i < orion_dbg_n; i++) {
-        if (orion_dbg_kind[i] == 0) fprintf(stderr, " %s=%lld", orion_dbg_name[i], orion_dbg_ival[i]);
-        else {
-            const char *t = orion_dbg_tval[i] ? orion_dbg_tval[i] : "";
-            fprintf(stderr, " %s=\"%.40s%s\"", orion_dbg_name[i], t, strlen(t) > 40 ? "…" : "");
-        }
-    }
-    fputc('\n', stderr);
-}
-
-static void orion_dbg_pause(const char *where) {
-    fflush(stdout);
-    if (orion_trace_f) fflush(orion_trace_f);
-    fprintf(stderr, "[orion] paused at %s\n", where);
-    orion_dbg_locals_print();
-    fflush(stderr);
-#ifdef _WIN32
-    int interactive = _isatty(_fileno(stdin));
-#else
-    int interactive = isatty(0);
-#endif
-    const char *bw = getenv("ORION_BREAK_WAIT");
-    if (!interactive && !(bw && bw[0] == '1')) { orion_step_mode = 0; return; }
-    int c = fgetc(stdin);
-    int cmd = c;
-    while (c != '\n' && c != EOF) c = fgetc(stdin);
-    if (cmd == 'q') exit(70);
-    orion_step_mode = (cmd == 's') ? 1 : (cmd == 'n') ? 2 : (cmd == 'o') ? 3 : 0;
-    orion_step_depth = orion_call_depth;
-}
-
 /* ---- which lines have run ----------------------------------------------
  * With ORION_COVERS=<file> set, the compiler puts covers_ran("file:line:col")
  * at every place, and the program adds each place that is not there yet to
@@ -1205,119 +1056,7 @@ long long covers_drawn(const char *place) {
 }
 #endif
 
-static const char *orion_last_line = NULL; /* senaste satsen - trapparnas plats */
-
-long long orion_line(const char *where) {
-    orion_last_line = where;
-    if (orion_trace_f) {
-        fputc('@', orion_trace_f);
-        fputs(where, orion_trace_f);
-        fputc('\n', orion_trace_f);
-        if ((++orion_trace_flush_ctr & 255) == 0) fflush(orion_trace_f);
-    }
-    if (orion_step_mode == 1
-        || (orion_step_mode == 2 && orion_call_depth <= orion_step_depth)
-        || (orion_step_mode == 3 && orion_call_depth < orion_step_depth)) {
-        orion_dbg_pause(where);
-        return 0;
-    }
-    if (!orion_break_at_tried) {
-        orion_break_at_tried = 1;
-        const char *q = getenv("ORION_BREAK_AT");
-        if (q && q[0]) orion_break_at = q;
-    }
-    if (orion_break_at) {
-        const char *s = orion_break_at;
-        while (*s) {
-            const char *e = strchr(s, ',');
-            size_t len = e ? (size_t)(e - s) : strlen(s);
-            if (len > 0 && strncmp(s, where, len) == 0 && (where[len] == ':' || where[len] == 0)) {
-                orion_dbg_pause(where);
-                break;
-            }
-            s = e ? e + 1 : s + len;
-        }
-    }
-    return 0;
-}
-
-/* ---- effektinspelning: deterministisk replay -------------------------
- * ORION_RECORD=fil skriver varje effekts SVAR till loggen;
- * ORION_REPLAY=fil laser dem i samma ordning I STALLET for att utfora
- * effekten - exakt samma korning igen, hur manga ganger som helst.
- * Osynk (annan kodvag an inspelningen) stoppar hogljutt. Ytan v1:
- * klocka (now/time_now_ms/monotonic_ms), env_get, file_read, filmeta
- * (mtime/size/exists/is_dir) samt file_write som no-op vid replay.
- * Sockets/processer ingar INTE i v1 - de gar live aven under replay. */
-#if defined(__wasm__)
-int orion_fx_replaying(void) { return 0; }
-long long orion_fx_i64(const char *tag, long long live) { (void)tag; return live; }
-const char *orion_fx_text(const char *tag, const char *(*live)(const char *), const char *arg) {
-    (void)tag;
-    return live(arg);
-}
-#else
-FILE *orion_fx_rec = NULL;
-FILE *orion_fx_rep = NULL;
-static int orion_fx_tried = 0;
-static void orion_fx_init(void) {
-    if (orion_fx_tried) return;
-    /* bara TRACADE binarer spelar in/av: orbit sjalv (otracad) laser
-     * hundratals filer at kompileringen och far inte hamna i loggen -
-     * i en tracad binar har main() redan stampat trailen fore forsta
-     * programniva-effekten, sa gransen ar exakt ratt. */
-    if (orion_trail_seq == 0) return;
-    orion_fx_tried = 1;
-    const char *r = getenv("ORION_RECORD");
-    if (r && r[0]) orion_fx_rec = fopen(r, "wb");
-    const char *p = getenv("ORION_REPLAY");
-    if (p && p[0]) orion_fx_rep = fopen(p, "rb");
-}
-static void orion_fx_desync(const char *tag) {
-    fprintf(stderr, "[orion] replay ur synk vid `%s` - loggen ar fran en annan korning/kodvag\n", tag);
-    exit(70);
-}
-long long orion_fx_i64(const char *tag, long long live) {
-    orion_fx_init();
-    if (orion_fx_rep) {
-        char t[64];
-        long long v;
-        if (fscanf(orion_fx_rep, "%63s %lld ", t, &v) != 2 || strcmp(t, tag) != 0) orion_fx_desync(tag);
-        return v;
-    }
-    if (orion_fx_rec) fprintf(orion_fx_rec, "%s %lld\n", tag, live);
-    return live;
-}
-int orion_fx_replaying(void) { orion_fx_init(); return orion_fx_rep != NULL; }
-/* text-effekt: "tag len\nbytes\n". live kors ALDRIG under replay. */
-const char *orion_fx_text(const char *tag, const char *(*live)(const char *), const char *arg) {
-    orion_fx_init();
-    if (orion_fx_rep) {
-        char t[64];
-        long long len;
-        if (fscanf(orion_fx_rep, "%63s %lld", t, &len) != 2 || strcmp(t, tag) != 0 || len < 0) orion_fx_desync(tag);
-        fgetc(orion_fx_rep); /* radbrytningen */
-        char *p = orion_text_alloc(len);
-        if ((long long)fread(p, 1, (size_t)len, orion_fx_rep) != len) orion_fx_desync(tag);
-        fgetc(orion_fx_rep);
-        p[len] = 0;
-        return p;
-    }
-    const char *v = live(arg);
-    if (orion_fx_rec) {
-        long long len = orion_tlen_c(v);
-        fprintf(orion_fx_rec, "%s %lld\n", tag, len);
-        fwrite(v, 1, (size_t)len, orion_fx_rec);
-        fputc('\n', orion_fx_rec);
-    }
-    return v;
-}
-#endif
-
-/* Kontrakten: require/ensure trappar med sin PLATS ("fil:rad") och
- * lokalerna (tracade byggen) - felet forklarar sig sjalvt. Gamla
- * enrads-versionerna bodde som IR i emittern; en seed fran fore
- * flytten definierar dem sjalv, sa inga kollisioner. */
+/* `require` and `ensure` stop the program and say their place. */
 long long orion_trail_note_trap(void);
 
 static void orion_contract_fail(const char *kind, const char *where) {
@@ -1377,11 +1116,10 @@ long long orion_ensure_at(long long c, const char *where) {
     return c;
 }
 
-/* file_read/file_write bodde som handskriven IR i emittern - flyttade
- * hit for att kunna spelas in/av (och for att C ar lattare att aga).
- * Beteendeidentiska: "rb"/"wb", "" vid oppningsfel, 1/0 fran write. */
+/* "" for a file that cannot be read, 0 for one that cannot be written. */
 static FILE *file_to_read(const char *path);
-static const char *orion_file_read_live(const char *path) {
+/* weak: the seed's compiler defines these two by itself. */
+__attribute__((weak)) const char *orion_file_read(const char *path) {
     FILE *fp = file_to_read(path);
     if (!fp) return orion_text_empty();
     /* A folder opens on Linux and says it is as long as a number can be. */
@@ -1418,18 +1156,11 @@ const char *host_lines_of(const char *path, const char *heads) {
     return lines_from(held, (long long)got, heads);
 }
 
-/* weak under EN generation: en seed-kompilator fran fore flytten bar
- * annu definitionerna som IR - weak later den lanka; nya kompilatorer
- * deklarerar bara och far C-varianterna. Kan tas bort nasta arv. */
-__attribute__((weak)) const char *orion_file_read(const char *path) {
-    return orion_fx_text("fr", orion_file_read_live, path);
-}
 /* 1 only when every byte reached the disk. fwrite's count and fclose's
  * result were both discarded, so a full disk or a failed flush answered
  * "written" - and a caller that stores content under the hash of what it
  * MEANT to write then has a truncated file under a valid name. */
 __attribute__((weak)) long long orion_file_write(const char *path, const char *content) {
-    if (orion_fx_replaying()) return 1; /* replay ror aldrig disken */
     FILE *fp = fopen(path, "wb");
     if (!fp) return 0;
     size_t want = (size_t)orion_tlen_c(content);
@@ -1438,43 +1169,19 @@ __attribute__((weak)) long long orion_file_write(const char *path, const char *c
     return (put == want && closed == 0) ? 1 : 0;
 }
 
-/* Swimlanes: schemalaggaren loggar taskbyten ("~id") i sparloggen sa
- * tidslinjen kan visa VILKEN task varje steg tillhor. Bara vid byte. */
-static long long orion_trace_last_task = -2;
-static void orion_trace_task(long long id) {
-    if (!orion_trace_f || id == orion_trace_last_task) return;
-    orion_trace_last_task = id;
-    fprintf(orion_trace_f, "~%lld\n", id);
-}
-
-/* Newest-first, to stderr. Quiet when the program was not built with
- * --trace (an untraced binary never enters anything). */
-long long orion_trail_print(void) {
-    if (orion_trail_seq == 0) return 0;
-    long long n = orion_trail_seq < ORION_TRAIL_N ? orion_trail_seq : ORION_TRAIL_N;
-    fprintf(stderr, "[orion] last %lld call(s), newest first:\n", n);
-    for (long long k = 1; k <= n; k++) {
-        const char *nm = orion_trail_name[(int)((orion_trail_seq - k) % ORION_TRAIL_N)];
-        fprintf(stderr, "[orion]   %s\n", nm ? nm : "?");
-    }
-    return n;
-}
-
-/* The require/ensure/index traps call this before exit(70). Post mortem:
- * trailen, LOKALERNA (watch-kartan ar fylld i --trace-byggen) och en
- * flushad sparlogg - debuggerns tidslinje oppnar pa kraschogonblicket. */
-long long orion_trail_note_trap(void) {
+/* Where every stop goes by: `orbit debug` and F5 in an editor break here. */
+#ifndef __wasm__
+static void way_note(void *context);
+#endif
+__attribute__((noinline)) long long orion_trail_note_trap(void) {
     trap_enter();
     fflush(stdout);
-    if (orion_trace_f) fflush(orion_trace_f);
-    /* tracade byggen vet SENASTE SATSEN - index-trappar m.fl. far en
-     * plats utan att varje at() behover bara en strang */
-    if (orion_last_line) fprintf(stderr, "[orion]   at %s\n", orion_last_line);
-    long long n = orion_trail_print();
-    orion_dbg_locals_print();
     fflush(stderr);
+#ifndef __wasm__
+    way_note(NULL);
+#endif
     has_failed();
-    return n;
+    return 0;
 }
 
 #if !defined(__wasm__)
@@ -1491,6 +1198,8 @@ long long orion_trail_note_trap(void) {
 #endif
 /* For who has to know that the program stops where no exit() is: shipped.c. */
 void (*orion_stopping)(void) = NULL;
+static int self_exe(char *path, size_t room);
+#include "orion_way.c"
 #include "orion_stack.c"
 #endif
 
@@ -1547,24 +1256,19 @@ void orion_no_key_ik(long long key) { orion_no_key_ik_at(key, NULL); }
 #endif
 
 /* breakpoint() - stop here, on purpose. Prints where (the enclosing
- * function) and the trail, then waits on stdin: Enter continues, q quits
- * with 70. When stdin is not a terminal (a gate, a pipe) it reports and
+ * function), then waits on stdin: Enter continues, q quits with 70. In `orbit debug` the
+ * debugger stops here instead. When stdin is not a terminal (a gate, a pipe) it reports and
  * continues, so a forgotten breakpoint never hangs a script. */
 long long orion_breakpoint(const char *where) {
     fflush(stdout);
-    if (orion_trace_f) fflush(orion_trace_f);
     fprintf(stderr, "[orion] breakpoint in `%s`\n", where);
-    orion_trail_print();
     fflush(stderr);
 #ifdef _WIN32
     int interactive = _isatty(_fileno(stdin));
 #else
     int interactive = isatty(0);
 #endif
-    /* ORION_BREAK_WAIT=1: wait on a PIPED stdin too - a debugger UI on the
-     * other end sends the continue line (that is the whole protocol). */
-    const char *bw = getenv("ORION_BREAK_WAIT");
-    if (!interactive && !(bw && bw[0] == '1')) {
+    if (!interactive) {
         fprintf(stderr, "[orion]   (stdin is not a terminal - continuing)\n");
         return 0;
     }
@@ -1712,10 +1416,6 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
     crash_line("[orion] FATAL: %s  (0x%lx)  at %s",
                orion_exc_name(info->ExceptionRecord->ExceptionCode),
                (unsigned long)info->ExceptionRecord->ExceptionCode, sym);
-    /* The --trace call trail, when there is one. An untraced binary has
-     * nothing to show - say HOW to get it instead of showing nothing. */
-    if (orion_trail_print() == 0)
-        crash_line("[orion]   (no call trail in this build - rerun with `orbit debug` to see the last calls)");
     /* Backtrace: scan the crashed thread's stack for return addresses
      * inside our module, symbolized inline. No dbghelp, always works. */
     if (info->ContextRecord) {
@@ -1821,6 +1521,7 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
         }
     }
     snprintf(stop_words, sizeof stop_words, "%s at %s", orion_exc_name(info->ExceptionRecord->ExceptionCode), sym);
+    way_note(info->ContextRecord);
     has_failed();
     if (orion_stopping) orion_stopping();
     return EXCEPTION_CONTINUE_SEARCH; /* still crash, still WER */
@@ -2250,8 +1951,7 @@ long long host_os(void) { return 1; }
  * runs where and when is not promised; at least two run at the same time where
  * the system has threads, so one turn may wait for another.
  *
- * There is ONE loop at a time: a loop inside a turn runs in place. So does all
- * of it in a --trace build, where the debugger follows one thread. */
+ * There is ONE loop at a time: a loop inside a turn runs in place. */
 typedef long long (*par_turn)(void *what, long long from, long long end);
 static ORION_TLS int par_inside = 0;
 
@@ -2319,6 +2019,7 @@ static int thread_start(void *(*entry)(void *)) {
 static long long core_count(void) { return (long long)sysconf(_SC_NPROCESSORS_ONLN); }
 #endif
 
+static void look_at_me(void); /* orion_looks.c */
 static long long nanoseconds(void) {
 #if defined(_WIN32)
     static LARGE_INTEGER freq;
@@ -2403,6 +2104,7 @@ static void helper_main(void) {
     long long seen = 0;
     int me = __atomic_add_fetch(&par_met, 1, __ATOMIC_RELAXED), looks = PAR_LOOKS;
     orion_stack_guard();
+    look_at_me();
     par_inside = 1;
     for (;;) {
         int look = 0, slept = 0;
@@ -2438,7 +2140,7 @@ static void helper_main(void) {
 }
 
 static long long par_turns(par_turn turn, void *what, long long count) {
-    if (par_inside || count < 2 || orion_trail_seq) return turns_in_place(turn, what, count);
+    if (par_inside || count < 2) return turns_in_place(turn, what, count);
     if (par_helpers < 0) {
         long long want = core_count() - 1;
         par_helpers = 0;
@@ -2721,6 +2423,7 @@ static long long orion_call_one(void *clos, long long arg) {
 /* One turn of a window's loop: `turn` is a closure that the window has kept. */
 long long orion_call_turn(void *turn, long long arg) { return value_let_go(orion_call_one(turn, arg)); }
 #include "record.c"
+#include "orion_looks.c"
 #include "dials.c"
 #include "orion_aside.c"
 
@@ -2747,6 +2450,33 @@ long long orion_par_range(void *closure, long long low, long long high) {
     return par_turns(range_turn, &work, high > low ? high - low : 0);
 }
 
+/* How many of a stretch have what a column holds, for the systems of a game: 0 for none, 1 for some and 2 for all.
+ * The stretch reaches past the end where the last is not whole. */
+long long stretch_held(void *turns, void *now, long long from, long long until) {
+    long long *mine = (long long *)turns, *all = (long long *)now;
+    if (!mine || !all || from < 0) return 0;
+    long long end = mine[1] < all[1] ? mine[1] : all[1];
+    if (end > until) end = until;
+    if (from >= end) return 0;
+    if (list_shape(mine) != SHAPE_U32 || list_shape(all) != SHAPE_U32) { /* written out by hand, not packed */
+        long long held = 0;
+        for (long long i = from; i < end; i++) held += orion_list_item(mine, i) == orion_list_item(all, i);
+        return held == 0 ? 0 : held == until - from ? 2 : 1;
+    }
+    const unsigned int *a = (const unsigned int *)(mine + 2) + from, *b = (const unsigned int *)(all + 2) + from;
+    long long n = end - from;
+    if (a[0] == b[0] && end == until && memcmp(a, b, (size_t)n * sizeof *a) == 0) return 2;
+    unsigned int same = 0;
+    for (long long i = 0; i < n; i++) same += a[i] == b[i];
+    return same > 0;
+}
+
+/* The turns one after another, here, as a plain loop. */
+long long orion_par_in_place(void *closure, long long low, long long high) {
+    range_work work = {closure, low};
+    return high > low ? range_turn(&work, 0, high - low) : 0;
+}
+
 /* The same for turns that wait for nobody. Waking the other threads and counting for
  * several takes longer than a short loop does, so a loop that had little to do the
  * last time takes its turns one by one, here. The answer is the same. */
@@ -2758,7 +2488,7 @@ long long orion_par_short(void *closure, long long low, long long high) {
     /* By the code of the turn: how long one of them took. */
     static struct { long long code; double turn; } known[256];
     long long count = high > low ? high - low : 0;
-    if (par_inside || count < 2 || orion_trail_seq) return orion_par_range(closure, low, high);
+    if (par_inside || count < 2) return orion_par_range(closure, low, high);
     long long code = orion_rt_slot(closure, 0);
     unsigned int at_code = (unsigned int)((unsigned long long)code * 0x9E3779B97F4A7C15ULL >> 56);
     int here = known[at_code].code == code && known[at_code].turn * (double)count < PAR_LITTLE;
@@ -3609,9 +3339,7 @@ static long long orion_sched_drive(int until_idx) {
             if (orion_tasks[i].state != 1) continue;
             orion_task_current = i;
             orion_tasks[i].state = 2;
-            orion_trace_task(i);
             SwitchToFiber(orion_tasks[i].stack_ctx);
-            orion_trace_task(-1);
             orion_task_current = -1;
             ran = 1;
             switches++;
@@ -3889,9 +3617,7 @@ long long orion_task_pump(void) {
          * `SwitchToFiber` is a Windows API: Linux and macOS could not build
          * the runtime at all. Each branch is the one its own driver uses. */
 #ifdef _WIN32
-        orion_trace_task(i);
         SwitchToFiber(orion_tasks[i].stack_ctx);
-        orion_trace_task(-1);
 #else
         task_switch(&orion_sched_ctx, &orion_task_ctx[i]);
 #endif
@@ -4672,6 +4398,9 @@ PAGE(int, host_jpg, (const char *bytes, int n, unsigned *to, int width, int heig
 long long save_put(const char *name, const char *bytes) {
     return host_save_put(name, (int)strlen(name), bytes, (int)orion_tlen_c(bytes));
 }
+/* A page only hands it to the browser, which writes it on its own time. */
+long long save_put_late(const char *name, const char *bytes) { return save_put(name, bytes); }
+const char *save_get_old(const char *name) { (void)name; return orion_text_empty(); }
 long long save_has(const char *name) { return host_save_size(name, (int)strlen(name)) >= 0; }
 /* The page holds what it was asked the size of until it is fetched. */
 static const char *save_fetch(int size) {
@@ -4707,11 +4436,21 @@ void *jpg_by_browser(const char *bytes, long long width, long long height) {
 #include <direct.h>
 #define save_mkdir(path) _mkdir(path)
 #define save_sync(file) _commit(_fileno(file))
-#define save_replace(from, to) MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+/* What was there is kept beside it, as `old`: a disk or a cloud can hurt a file that was written whole. */
+static int save_replace(const char *fresh, const char *path, const char *old) {
+    if (ReplaceFileA(path, fresh, old, REPLACEFILE_WRITE_THROUGH | REPLACEFILE_IGNORE_MERGE_ERRORS, NULL, NULL)) return 1;
+    return MoveFileExA(fresh, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
 #else
 #define save_mkdir(path) mkdir(path, 0755)
 #define save_sync(file) fsync(fileno(file))
-#define save_replace(from, to) (rename(from, to) == 0)
+/* What was there is kept beside it, as `old`: a disk or a cloud can hurt a file that was written whole.
+ * There is never a moment without one of them. */
+static int save_replace(const char *fresh, const char *path, const char *old) {
+    remove(old);
+    if (link(path, old) != 0) { /* the first there is, or a disk that knows no links */ }
+    return rename(fresh, path) == 0;
+}
 #endif
 #define SAVE_PATH 4096
 
@@ -4738,40 +4477,125 @@ static int save_path(char *out, const char *name, const char *end) {
     int n = snprintf(out, SAVE_PATH, "%s/%s%s", root, name, end);
     return n > 0 && n < SAVE_PATH;
 }
-long long save_put(const char *name, const char *bytes) {
-    char path[SAVE_PATH], fresh[SAVE_PATH];
-    if (orion_fx_replaying()) return 1;
-    if (!save_path(path, name, ".save") || !save_path(fresh, name, ".new")) return 0;
+static int save_write(const char *name, const char *bytes, size_t size) {
+    char path[SAVE_PATH], fresh[SAVE_PATH], old[SAVE_PATH];
+    if (!save_path(path, name, ".save") || !save_path(fresh, name, ".new") || !save_path(old, name, ".old")) return 0;
     for (char *p = path + 1; *p; p++)
         if (*p == '/' || *p == '\\') { char was = *p; *p = 0; (void)save_mkdir(path); *p = was; }
     FILE *file = fopen(fresh, "wb");
     if (!file) return 0;
-    size_t size = (size_t)orion_tlen_c(bytes);
     int whole = fwrite(bytes, 1, size, file) == size && fflush(file) == 0 && save_sync(file) == 0;
     whole = fclose(file) == 0 && whole;
-    if (whole && save_replace(fresh, path)) return 1;
+    if (whole && save_replace(fresh, path, old)) return 1;
     remove(fresh);
     return 0;
 }
-long long save_has(const char *name) {
+
+/* Saves on their way to the disk while the game goes on: a slow disk takes many pictures to say that it has them.
+ * They are written one at a time in the order they came, and one that waits is taken over by the next under its name.
+ * Whoever asks for anything else of the saves waits until all are there, and so does the end of the program. */
+typedef struct save_late { struct save_late *next; char *bytes; size_t size; char name[]; } save_late;
+static save_late *late_first;
+static int late_busy, late_threads, late_failed;
+static thread_lock late_lock = THREAD_LOCK_NEW;
+static thread_signal late_asked = THREAD_SIGNAL_NEW, late_done = THREAD_SIGNAL_NEW;
+static void late_main(void) {
+    lock_take(&late_lock);
+    for (;;) {
+        while (!late_first) signal_wait(&late_asked, &late_lock);
+        save_late *one = late_first;
+        late_first = one->next;
+        late_busy = 1;
+        lock_give(&late_lock);
+        int is_kept = save_write(one->name, one->bytes, one->size);
+        free(one->bytes);
+        free(one);
+        lock_take(&late_lock);
+        late_failed = !is_kept;
+        late_busy = 0;
+        if (!late_first) signal_send(&late_done);
+    }
+}
+#if defined(_WIN32)
+static DWORD WINAPI late_entry(LPVOID none) { (void)none; late_main(); return 0; }
+#else
+static void *late_entry(void *none) { late_main(); return none; }
+#endif
+static void save_settle(void) {
+    if (!late_threads) return;
+    lock_take(&late_lock);
+    while (late_first || late_busy) signal_wait(&late_done, &late_lock);
+    lock_give(&late_lock);
+}
+long long save_put(const char *name, const char *bytes) {
+    save_settle();
+    return save_write(name, bytes, (size_t)orion_tlen_c(bytes));
+}
+/* 0 when the one before it did not come to the disk; this one is tried all the same. */
+long long save_put_late(const char *name, const char *bytes) {
+    size_t size = (size_t)orion_tlen_c(bytes), n = strlen(name) + 1;
+    char *copy = (char *)malloc(size + 1);
+    save_late *one = copy ? (save_late *)malloc(sizeof *one + n) : NULL;
+    if (!late_threads && one && thread_start(late_entry)) {
+        late_threads = 1;
+        atexit(save_settle);
+    }
+    if (!one || !late_threads) {
+        free(copy);
+        free(one);
+        return save_put(name, bytes);
+    }
+    memcpy(copy, bytes, size);
+    memcpy(one->name, name, n);
+    one->next = NULL;
+    one->bytes = copy;
+    one->size = size;
+    lock_take(&late_lock);
+    int was_kept = !late_failed;
+    late_failed = 0;
+    save_late **at = &late_first;
+    while (*at && strcmp((*at)->name, name)) at = &(*at)->next;
+    if (*at) {
+        free((*at)->bytes);
+        (*at)->bytes = copy;
+        (*at)->size = size;
+        free(one);
+    } else *at = one;
+    signal_send(&late_asked);
+    lock_give(&late_lock);
+    return was_kept;
+}
+static int save_is_there(const char *name, const char *end) {
     char path[SAVE_PATH];
-    FILE *file = !orion_fx_replaying() && save_path(path, name, ".save") ? fopen(path, "rb") : NULL;
+    FILE *file = save_path(path, name, end) ? fopen(path, "rb") : NULL;
     if (file) fclose(file);
-    return orion_fx_i64("sh", file != NULL);
+    return file != NULL;
 }
-static const char *save_get_live(const char *name) {
-    char path[SAVE_PATH];
-    return save_path(path, name, ".save") ? orion_file_read_live(path) : orion_text_empty();
+long long save_has(const char *name) {
+    save_settle();
+    return save_is_there(name, ".save") || save_is_there(name, ".old");
 }
-const char *save_get(const char *name) { return orion_fx_text("sg", save_get_live, name); }
-static const char *save_names_live(const char *game) {
+const char *save_get(const char *name) {
     char path[SAVE_PATH];
+    save_settle();
+    return save_path(path, name, ".save") ? orion_file_read(path) : orion_text_empty();
+}
+/* The one before the last, for when that is hurt. */
+const char *save_get_old(const char *name) {
+    char path[SAVE_PATH];
+    save_settle();
+    return save_path(path, name, ".old") ? orion_file_read(path) : orion_text_empty();
+}
+const char *save_names(const char *game) {
+    char path[SAVE_PATH];
+    save_settle();
     return save_path(path, game, "") ? orion_dir_list(path) : orion_text_empty();
 }
-const char *save_names(const char *game) { return orion_fx_text("sn", save_names_live, game); }
 long long save_drop(const char *name) {
     char path[SAVE_PATH];
-    if (!orion_fx_replaying() && save_path(path, name, ".save")) remove(path);
+    save_settle();
+    if (save_path(path, name, ".save")) remove(path);
+    if (save_path(path, name, ".old")) remove(path);
     return 0;
 }
 const char *save_folder(void) {
@@ -4835,7 +4659,7 @@ static void folder_walk(folder_found *f, const char *folder, const char *inside,
     closedir(all);
 #endif
 }
-static const char *folder_files_live(const char *folder) {
+const char *folder_files(const char *folder) {
     folder_found f = { (char *)malloc(1024), 0, 1024, 0 };
     if (!f.out) return orion_text_empty();
     folder_walk(&f, folder, "", 0);
@@ -4845,14 +4669,13 @@ static const char *folder_files_live(const char *folder) {
     free(f.out);
     return out;
 }
-const char *folder_files(const char *folder) { return orion_fx_text("ff", folder_files_live, folder); }
 
 static int folder_is_there(const char *path) {
     struct stat st;
     return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
 }
 /* The folder of that name beside the program, or where it was started, or "". */
-static const char *folder_beside_live(const char *name) {
+const char *folder_beside(const char *name) {
     char path[SAVE_PATH];
     if (!self_exe(path, sizeof path)) path[0] = 0;
     int n = (int)strlen(path);
@@ -4860,7 +4683,6 @@ static const char *folder_beside_live(const char *name) {
     if (n > 0 && n < SAVE_PATH && snprintf(path + n, sizeof path - (size_t)n, "%s", name) < SAVE_PATH - n && folder_is_there(path)) return orion_text_from_c(path);
     return folder_is_there(name) ? orion_text_from_c(name) : orion_text_empty();
 }
-const char *folder_beside(const char *name) { return orion_fx_text("fb", folder_beside_live, name); }
 /* What was let go of over the window, as the window tells it (window_win.c), told as a page tells it. */
 typedef struct given_file { struct given_file *next; char path[]; } given_file;
 static given_file *given_first, *given_last;
@@ -5043,12 +4865,9 @@ long long tcp_accept_wait(long long listener, long long ms) {
 
 /* Value of an environment variable, "" when unset. Here rather than in
  * orion_cli.c because GUI builds link only this file and still need it. */
-static const char *env_get_live(const char *name) {
+const char *env_get(const char *name) {
     const char *v = getenv(name);
     return orion_text_from_c(v ? v : "");
-}
-const char *env_get(const char *name) {
-    return orion_fx_text("env", env_get_live, name);
 }
 
 /* The last thing a program does; `answer` is what its main returned. With

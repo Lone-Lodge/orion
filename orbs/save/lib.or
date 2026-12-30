@@ -1,6 +1,6 @@
 # save - a whole game kept under a name, and opened again, by a newer version too.
 #
-#   save_game  load_game  saved_games  has_saved_game  remove_saved_game  saves_folder
+#   save_game  save_soon  load_game  opened_older  saved_games  has_saved_game  remove_saved_game  saves_folder
 #   saved_bytes  from_saved  carried_over
 #
 #   choose save_game("Island/evening", game): ...
@@ -9,7 +9,9 @@
 # See README.md.
 
 external define save_put(name: text, bytes: text) -> int
+external define save_put_late(name: text, bytes: text) -> int
 external define save_get(name: text) -> text
+external define save_get_old(name: text) -> text
 external define save_has(name: text) -> int
 external define save_names(game: text) -> text
 external define save_drop(name: text) -> int
@@ -30,18 +32,34 @@ external define save_check(packed: text, shape: text) -> int
 # not open is not written over: it is set aside first, as "Island/evening (not opened 1)".
 # no example: writes a file - proven by test_a_game_is_kept
 public define save_game given item (name: text, game: item) -> result truth uses files:
+    place = try ready_place(name)
+    if save_put(place, saved_bytes(game)) is 1 then ok(true) else not_saved(name)
+
+# The same without waiting for the disk, for what is saved by itself while somebody plays: a slow disk can take longer than
+# a picture is shown. All else that is asked of saved games waits until it is there, and so does the end of the program. If it did
+# not come there the next one tells, for the disk has not answered yet.
+# no example: writes a file - proven by test_a_game_is_kept_while_the_game_goes_on
+public define save_soon given item (name: text, game: item) -> result truth uses files:
+    place = try ready_place(name)
+    if save_put_late(place, saved_bytes(game)) is 1 then ok(true) else not_saved(name)
+
+# Where to write it, when one that could not be opened has been set aside.
+define ready_place(name: text) -> result text uses files:
     place = try save_place(name)
     if slot_get(not_opened(place), false):
         if not set_aside(name, place): return error("`{name}` was not saved: there is one already that could not be opened, and no room to set it aside")
         slot_set(not_opened(place), false)
-    if save_put(place, saved_bytes(game)) is 1: return ok(true)
+    ok(place)
+
+define not_saved(name: text) -> result truth uses files:
     folder = save_folder()
     if folder is "": error("`{name}` was not saved: the browser has no room left, or keeps nothing for this page")
     else: error("`{name}` was not saved: the disk is full, or nothing may be written in {folder}")
 
 # The game that was kept. `fresh` is a new game: it says what a field has that the saved
 # game is too old to know of. `changes` says the same for what there are many of, and what
-# has another name now: "Monster.hunger = 0.5", "Monster.health was hp".
+# has another name now: "Monster.hunger = 0.5", "Monster.health was hp". If the disk has hurt it,
+# the one saved before it is opened instead.
 # no example: reads a file - proven by test_a_game_is_kept
 public define load_game given item (name: text, fresh: item, changes: list of text) -> result item uses files:
     place = try save_place(name)
@@ -49,10 +67,24 @@ public define load_game given item (name: text, fresh: item, changes: list of te
     choose from_saved(save_get(place), fresh, changes):
         ok(game) then:
             slot_set(not_opened(place), false)
+            slot_set("save:older {place}", false)
             ok(game)
         error(why) then:
             slot_set(not_opened(place), true)
+            if why is hurt_save or why is no_save:
+                choose from_saved(save_get_old(place), fresh, changes):
+                    ok(game) then:
+                        slot_set("save:older {place}", true)
+                        return ok(game)
+                    error(_older) then _ = 0
             error("`{name}`: {why}")
+
+# Whether what `load_game` opened was the one saved before the last, for a game that tells its player so.
+public define opened_older(name: text) -> truth:
+    example opened_older("Orion example/none") is false
+    choose save_place(name):
+        ok(place) then slot_get("save:older {place}", false)
+        error(_why) then false
 
 define not_opened(place: text) -> text: "save:not opened {place}"
 
@@ -80,9 +112,11 @@ public define saved_games(game: text) -> list of text uses files:
     edit out: list of text = []
     if game is "" or contains(game, "/"): return out
     loop file in split(save_names(plain_name(game)), "\n"):
-        size = bytes_count(file) - 5
-        if size > 0 and save_piece(file, size, size + 5) is ".save":
-            out = append(out, "{game}/{spoken_name(save_piece(file, 0, size))}")
+        loop end in [".save", ".old"]:
+            size = bytes_count(file) - bytes_count(end)
+            if size > 0 and save_piece(file, size, bytes_count(file)) is end:
+                name = "{game}/{spoken_name(save_piece(file, 0, size))}"
+                if not has(out, name): out = append(out, name)
     sorted(out)
 
 # no example: removes a file - proven by test_a_game_is_kept
@@ -387,25 +421,27 @@ define pass_by(edit r: SaveReader, id: number, deep: number):
 # --- From the old shape to the new ---
 
 # The bytes of a saved game packed as the program has its types now.
+hurt_save = "this saved game has been cut or changed"
+no_save = "this is no saved game"
+
 define moved(bytes: text, shape_text: text, fresh: text, changes: list of text, always: truth) -> result text:
     head = bytes_count(save_mark)
     if bytes_count(bytes) < head or save_piece(bytes, 0, head) is not save_mark:
         if bytes_count(bytes) >= 11 and save_piece(bytes, 0, 11) is "orion save ":
             return error("this saved game has an unsupported version at byte 11")
-        return error("this is no saved game")
+        return error(no_save)
     edit from = head
     edit size = 0
     loop:
         if from >= bytes_count(bytes) or from > head + 9 or byte_at(bytes, from) < 48 or byte_at(bytes, from) > 57: break
         size = size * 10 + byte_at(bytes, from) - 48
         from += 1
-    hurt = "this saved game has been cut or changed"
-    if from is head or from >= bytes_count(bytes) or byte_at(bytes, from) is not 10: return error(hurt)
+    if from is head or from >= bytes_count(bytes) or byte_at(bytes, from) is not 10: return error(hurt_save)
     from += 1
-    if size > 1048576 or from + size > bytes_count(bytes): return error(hurt)
+    if size > 1048576 or from + size > bytes_count(bytes): return error(hurt_save)
     old_text = save_piece(bytes, from, from + size)
     packed = save_piece(bytes, from + size, bytes_count(bytes))
-    if save_check(packed, old_text) is 0: return error(hurt)
+    if save_check(packed, old_text) is 0: return error(hurt_save)
     new = save_shape(shape_text)
     if new.why is not "": return error("the type of the game {new.why}")
     edit m = SaveMove{old: save_reader(packed, packed_head, SaveShape{types: [], known: {}, why: ""}), fresh: save_reader(fresh, packed_head, new), same: [], given: {}, once: {}, always: always, why: ""}
@@ -413,10 +449,10 @@ define moved(bytes: text, shape_text: text, fresh: text, changes: list of text, 
         why = take_change(edit m, change, shape_text)
         if why is not "": return error("in `{change}`: {why}")
     old = save_shape(old_text)
-    if old.why is not "" or length(old.types) is 0: return error(hurt)
+    if old.why is not "" or length(old.types) is 0: return error(hurt_save)
     m.old.shape = old
     pass_by(edit m.old, 0, 0)
-    if m.old.lost or m.old.at is not bytes_count(packed): return error(hurt)
+    if m.old.lost or m.old.at is not bytes_count(packed): return error(hurt_save)
     m.old.at = packed_head
     if old_text is shape_text: return ok(packed)
     # A field that has become something else may be as in the new game, but then all of this would be that and nothing kept.
@@ -425,7 +461,7 @@ define moved(bytes: text, shape_text: text, fresh: text, changes: list of text, 
     _ = save_begin(shape_text)
     move(edit m, 0, 0, packed_head, "the game", 0)
     out = save_end()
-    if m.old.lost: return error(hurt)
+    if m.old.lost: return error(hurt_save)
     if m.why is "" then ok(out) else error(m.why)
 
 # `Monster.hunger = 0.5` or `Monster.health was hp`; answers what is wrong with it.
@@ -752,6 +788,41 @@ define test_a_game_is_kept():
             require false
         error(why) then
             require contains(why, "is no name for a saved game")
+
+define test_a_game_is_kept_while_the_game_goes_on():
+    name = "Orion test soon/castle"
+    loop x in 1 to 30: require is_ok(save_soon(name, [SaveTestSpot{x: x, y: 2}]))
+    # Whoever opens it waits for the last.
+    choose load_game(name, [SaveTestSpot{x: 0, y: 0}], []):
+        ok(kept) then
+            require kept[0].x is 30
+        error(why) then
+            require why is ""
+    remove_saved_game(name)
+    require saved_games("Orion test soon") is []
+
+define test_the_one_before_is_opened_when_the_disk_has_hurt_the_last():
+    if saves_folder() is "": return
+    name = "Orion test hurt/castle"
+    file = "{saves_folder()}/Orion test hurt/castle.save"
+    fresh = [SaveTestSpot{x: 0, y: 0}]
+    loop bytes in ["", text_of(loop _i in 0 until 64: collect 0), "orion save 1\n5\nabc"]:
+        loop other in saved_games("Orion test hurt"): remove_saved_game(other)
+        require is_ok(save_game(name, [SaveTestSpot{x: 1, y: 2}])) and is_ok(save_game(name, [SaveTestSpot{x: 3, y: 4}]))
+        _ = write_file(file, bytes)
+        choose load_game(name, fresh, []):
+            ok(kept) then
+                require kept[0].x is 1 and opened_older(name)
+            error(why) then
+                require why is ""
+        # The hurt one is set aside, and the next holds.
+        require is_ok(save_game(name, [SaveTestSpot{x: 5, y: 6}]))
+        choose load_game(name, fresh, []):
+            ok(kept) then
+                require kept[0].x is 5 and not opened_older(name)
+            error(why) then
+                require why is ""
+    loop other in saved_games("Orion test hurt"): remove_saved_game(other)
 
 # The game was made anew when its save did not open, and is saved by itself a little later.
 define test_a_game_that_could_not_be_opened_is_not_written_over():

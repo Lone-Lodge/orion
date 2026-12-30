@@ -563,7 +563,9 @@ function screenCard(device, adapter, canvas, canWait, write) {
     device.queue.writeBuffer(buffer, from, items);
     tally.now.bytes += items.length;
   };
-  const bufferOf = (bytes) => weighed(device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), bytes || 256);
+  // One thing is read four numbers at a time, also at its end.
+  const to16 = (bytes) => Math.ceil(bytes / 16) * 16;
+  const bufferOf = (bytes) => weighed(device.createBuffer({ size: to16(bytes || 256), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.UNIFORM | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), to16(bytes || 256));
   const lend = (items) => {
     const bytes = items.length || 256, room = Math.ceil(bytes / 256) * 256;
     // A buffer for all that is lent for one picture; the next picture writes it anew.
@@ -574,7 +576,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
         lentSend();
         outgrown.push(ring.buffer);
       }
-      ring = { number: ++numbers, buffer: weighed(device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }), size) };
+      ring = { number: ++numbers, buffer: weighed(device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), size) };
       shadow = new Uint8Array(size);
       used = sent = 0;
     }
@@ -679,10 +681,10 @@ struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apar
   const layoutOf = (stages) => {
     const entries = {};
     for (const [text, visibility] of stages) {
-      for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>)? /g)) {
+      for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>|<uniform>)? /g)) {
         const binding = Number(slot), sampler = text.match(new RegExp(`@binding\\(${slot}\\) var (smooth_|round_|past_)`))?.[1];
         entries[binding] = { binding, visibility: visibility | (entries[binding]?.visibility || 0) };
-        if (what) entries[binding].buffer = { type: what.includes('write') ? 'storage' : 'read-only-storage' };
+        if (what) entries[binding].buffer = { type: what === '<uniform>' ? 'uniform' : what.includes('write') ? 'storage' : 'read-only-storage' };
         else if (sampler) Object.assign(entries[binding], { sampler: sampler === 'past_' ? { type: 'comparison' } : {}, which: { round_: round, past_: past }[sampler] || smooth });
         else if (text.includes(`@binding(${slot}) var b${slot}: texture_depth_2d`)) entries[binding].texture = { sampleType: 'depth' };
         // One that is only read pixel by pixel may be a picture of how deep something is.
@@ -693,13 +695,15 @@ struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apar
     const list = Object.values(entries), group = device.createBindGroupLayout({ entries: list });
     return { entries: list, group, layout: device.createPipelineLayout({ bindGroupLayouts: [group] }) };
   };
+  // Of a list given as one thing only the first is read, and there is not room for more than so much of it.
+  const oneOf = (it) => ({ ...it, size: Math.min(to16(it.size), 16384) });
   // The same things are given picture after picture, so the groups of them are kept for a while.
   const giftsSet = (it) => {
     let name = `${it.number}`;
     for (const e of it.entries) if (!e.sampler) name += gifts[e.binding].name;
     let group = groups.get(name);
     if (!group) {
-      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? e.which : gifts[e.binding].resource }));
+      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? e.which : e.buffer?.type === 'uniform' ? oneOf(gifts[e.binding].resource) : gifts[e.binding].resource }));
       group = { made: device.createBindGroup({ layout: it.group, entries }), shown };
       groups.set(name, group);
     }
@@ -954,7 +958,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       return keep(it);
     },
     room(size) {
-      const bytes = Math.max(size, 256), at = rested.findIndex((it) => it.buffer.size === bytes);
+      const bytes = Math.max(size, 256), at = rested.findIndex((it) => it.buffer.size === to16(bytes));
       return keep(at < 0 ? { kind: 1, number: ++numbers, buffer: bufferOf(bytes), bytes } : { ...rested.splice(at, 1)[0], bytes });
     },
     // A list that lies in a part of another, for the card to write and read.
@@ -1032,6 +1036,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       copy.destroy();
       return out;
     },
+    isPicture: (id) => thing(id).kind === 2,
     // `how` is LOOK_DEEP and the others of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
@@ -2403,6 +2408,12 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_read: canWait ? new WebAssembly.Suspending(read) : (id, at, n) => {
       const items = card.readNow(id, n);
       if (items) return bytes(at, items.length).set(items);
+      // A photo that comes out empty is no reason to end a game. Numbers that are wrong are.
+      if (card.isPicture(id)) {
+        if (!card.saidEmpty) write('orion: this browser hides what is painted, so a picture read back here is empty\n', false);
+        card.saidEmpty = true;
+        return bytes(at, n).fill(0);
+      }
       write('orion: this browser cannot wait for the graphics card, so what is on it cannot be read back here\n', true);
       throw new OrionExit(1);
     },

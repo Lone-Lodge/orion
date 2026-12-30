@@ -1,51 +1,62 @@
 # setup_stub.or - the installer behind every `orbit package` setup exe.
 #
 # The stub alone does nothing: `orbit package` sews the app's zip, a small
-# manifest (name/version/publisher/exe) and setup_ui.html onto the end of
-# this program's own exe (os orb: stitch_setup), and THAT file is what ships.
-# Run, it reads itself back and becomes the app's installer: one small
-# frameless window in the app's own look - the same Edge --app + local
-# server pattern folio uses - that installs per user, no admin:
+# manifest and setup_ui.html onto the end of this program's own exe (os orb:
+# stitch_setup), and THAT file is what ships. Run, it reads itself back and
+# becomes the app's installer: one small frameless window in the app's own
+# look that installs per user, no admin:
 #
-#     %LOCALAPPDATA%\Programs\<name>\        the app, unpacked
-#     Start menu \ <name>.lnk                the shortcut
+#     %LOCALAPPDATA%\Programs\<name>\        the app, unpacked, or the folder that was chosen
+#     Start menu \ <title>.lnk               the shortcut
 #     HKCU ...\Uninstall\<name>              the Apps & features row
-#     <dir>\uninstall.exe                    this same exe, copied in
+#     <dir>\uninstall.exe                    this same exe, without what it carries
+#     <dir>\installed.txt                    which files it put there
 #
 # Uninstall is the same window in reverse: uninstall.exe relaunches itself
-# from TEMP (a program cannot delete the folder it runs from), takes the
-# three things above away, and the person's own files are never touched.
+# from TEMP (a program cannot delete the folder it runs from) and takes away
+# the files in installed.txt and nothing else. A folder that somebody has put
+# something in stays, whatever folder it is.
+#
+#     boat-1.0-setup.exe --silent [--to=C:/games/boat]     without a window, for who installs many
+#     uninstall.exe --uninstall --silent
+#
+# The window is a page that this program serves to itself. It is told a secret
+# word, and nobody who does not know it is answered.
 use net
+use rand (secure_token)
+use ship (read_zip)
 
 # The manifest is flat "key=value" lines - read one.
 define setting(manifest: text, key: text) -> text:
-    edit found = ""
     loop line in split(manifest, "\n"):
-        kv = split(line, "=")
-        if length(kv) is 2 and kv[0] is key and found is "":
-            found = kv[1]
-    found
+        if starts_with(line, key + "="): return part(line, length(key) + 1, length(line))
+    ""
+
+# The files it puts there, as `levels/one.txt`.
+define files_of(manifest: text) -> list of text:
+    loop line in split(replace(manifest, "\r", ""), "\n") where starts_with(line, "file="): collect part(line, 5, length(line))
+
+define said(english: text, swedish: text) -> text: if slot_get("setup:lang", "en") is "sv" then swedish else english
 
 # Where the app lives (or will), Windows-style for the registry and the
 # shortcut, forward-slashed for JSON and our own fs calls.
 define install_dir() -> text = slot_get("setup:dir")
 define win_dir() -> text = replace(install_dir(), "/", "\\")
 define registry_key() -> text = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + slot_get("setup:name")
-define shortcut_path() -> text = env("APPDATA") + "\\Microsoft\\Windows\\Start Menu\\Programs\\" + slot_get("setup:name") + ".lnk"
 
-define ui(_req: request) -> response:
-    page(setup_page())
+# The title as a file may be called.
+define file_title() -> text:
+    edit out: text = slot_get("setup:title")
+    loop sign in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"]: out = replace(out, sign, "")
+    trim(out)
 
-define info(_req: request) -> response:
-    name = slot_get("setup:name")
-    version = slot_get("setup:version")
-    publisher = slot_get("setup:publisher")
-    mode = slot_get("setup:mode")
-    dest = replace(install_dir(), "\\", "/")
-    json_of("\{\"name\":\"{name}\",\"version\":\"{version}\",\"publisher\":\"{publisher}\",\"mode\":\"{mode}\",\"dest\":\"{dest}\"\}")
+define shortcut_path() -> text = env("APPDATA") + "\\Microsoft\\Windows\\Start Menu\\Programs\\" + file_title() + ".lnk"
+define desktop_path() -> text = env("USERPROFILE") + "\\Desktop\\" + file_title() + ".lnk"
 
-define ok_json() -> response = json_of("\{\"ok\":true\}")
-define err_json(msg: text) -> response = json_of("\{\"ok\":false,\"error\":\"{msg}\"\}")
+# Words between ' and ' for PowerShell.
+define quoted_for_shell(t: text) -> text: "'" + replace(t, "'", "''") + "'"
+
+define shell_does(script: text) -> truth: run_command_quiet("powershell", ["-NoProfile", "-Command", script]) is 0
 
 # Everything under the install dir, in kilobytes - the Apps & features size.
 define dir_size(dir: text) -> number uses files:
@@ -58,32 +69,53 @@ define dir_size(dir: text) -> number uses files:
             total = total + dir_size("{dir}/{sub}")
     total
 
+define has_files(dir: text) -> truth uses files:
+    any(list_dir(dir), (f: text) -> truth: f is not "") or any(list_dirs(dir), (d: text) -> truth: d is not "" and has_files("{dir}/{d}"))
+
 # --- the three install steps + the one uninstall step -------------------
 # Each is its own request so the page can tick them off one by one; each
-# answers ok or a message a person can act on.
+# answers "" or a message a person can act on.
 
-define step_unpack() -> response uses files, net, console:
-    name = slot_get("setup:name")
-    root = env("LOCALAPPDATA") + "/Programs"
-    _ = mkdir_all(root)
-    tmpzip = env("TEMP") + "/{name}-payload.zip"
+define unpack() -> text uses files, console:
+    title = slot_get("setup:title")
+    dir = install_dir()
+    files = files_of(slot_get("setup:manifest"))
+    # What the version before had and this one has not.
+    loop f in split(replace(read_file(dir + "/installed.txt"), "\r", ""), "\n") where f is not "" and not has(files, f) and not is_outside(f): _ = remove_file("{dir}/{f}")
+    _ = mkdir_all(dir)
+    tmpzip = "{env("TEMP")}/{slot_get("setup:name")}-payload.zip"
     _ = remove_file(tmpzip)
     if unpack_setup(tmpzip) is not 0:
-        return err_json("den här exe:n bär ingen app - den är en bar stub")
-    rc = run_command_quiet("C:/Windows/System32/tar.exe", ["-x", "-f", tmpzip, "-C", root])
+        return said("this file has no app in it; fetch it again", "den här filen har ingen app i sig; hämta den igen")
+    opened = run_command_quiet("C:/Windows/System32/tar.exe", ["-x", "-f", tmpzip, "-C", dir, "--strip-components", "1"]) is 0 or unpacked_here(tmpzip, dir)
     _ = remove_file(tmpzip)
-    if rc is not 0:
-        return err_json("kunde inte packa upp - stäng {name} om den är igång och försök igen")
-    # the uninstaller is this very exe, payload and all, copied in
-    _ = copy_file(program_path(), install_dir() + "/uninstall.exe")
-    ok_json()
+    if not opened: return said("could not unpack - close {title} if it is running, and try again", "kunde inte packa upp - stäng {title} om den är igång och försök igen")
+    loop f in files:
+        if not file_exists("{dir}/{f}"): return said("{f} did not get there; is the disk full?", "{f} kom inte dit; är disken full?")
+    if write_uninstaller("{dir}/uninstall.exe") is not 0 or write_file("{dir}/installed.txt", join(files, "\n")) is 0:
+        return said("could not write in {dir}", "kunde inte skriva i {dir}")
+    ""
 
-define step_shortcut() -> response uses files, net, console:
-    exe = win_dir() + "\\" + slot_get("setup:exe")
-    script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('" + shortcut_path() + "'); $s.TargetPath='" + exe + "'; $s.WorkingDirectory='" + win_dir() + "'; $s.Save()"
-    if run_command_quiet("powershell", ["-NoProfile", "-Command", script]) is not 0:
-        return err_json("kunde inte lägga genvägen i Start-menyn")
-    ok_json()
+# On a Windows that has no tar.
+define unpacked_here(zip: text, dir: text) -> truth uses files:
+    choose read_zip(read_file(zip), 2000000000):
+        error(_why) then false
+        ok(held) then
+            edit good = true
+            loop path in keys(held):
+                to = "{dir}/{part(path, index_of(path, "/") + 1, length(path))}"
+                _ = mkdir_all(path_parent(to))
+                if write_file(to, held[path]) is 0 and length(held[path]) > 0: good = false
+            good
+
+# Whether a path leads out of the folder: then it is none of ours.
+define is_outside(path: text) -> truth: contains("/{replace(path, "\\", "/")}/", "/../") or contains(path, ":") or starts_with(path, "/")
+
+define shortcut_at(lnk: text) -> truth uses console:
+    shell_does("$s=(New-Object -ComObject WScript.Shell).CreateShortcut({quoted_for_shell(lnk)}); $s.TargetPath={quoted_for_shell(win_dir() + "\\" + slot_get("setup:exe"))}; $s.WorkingDirectory={quoted_for_shell(win_dir())}; $s.Save()")
+
+define shortcut() -> text uses files, console:
+    if shortcut_at(shortcut_path()) then "" else said("could not put a shortcut in the Start menu", "kunde inte lägga genvägen i Start-menyn")
 
 # The dir (install-dir-relative) the manifest asks onto the user PATH -
 # "" for a plain app, "dist" for a CLI toolchain. Both directions go
@@ -95,80 +127,110 @@ define path_dir() -> text:
 
 define path_add() -> truth uses console:
     d = path_dir()
-    if d is "":
-        return true
-    script = "$d='" + d + "'; $c=[Environment]::GetEnvironmentVariable('Path','User'); if (($c -split ';') -notcontains $d) \{ [Environment]::SetEnvironmentVariable('Path', ($c.TrimEnd(';') + ';' + $d), 'User') \}"
-    run_command_quiet("powershell", ["-NoProfile", "-Command", script]) is 0
+    d is "" or shell_does("$d={quoted_for_shell(d)}; $c=[Environment]::GetEnvironmentVariable('Path','User'); if (($c -split ';') -notcontains $d) \{ [Environment]::SetEnvironmentVariable('Path', ($c.TrimEnd(';') + ';' + $d), 'User') \}")
 
 define path_remove() -> truth uses console:
     d = path_dir()
-    if d is "":
-        return true
-    script = "$d='" + d + "'; $c=[Environment]::GetEnvironmentVariable('Path','User'); $n=(($c -split ';') | Where-Object \{ $_ -ne $d -and $_ -ne '' \}) -join ';'; [Environment]::SetEnvironmentVariable('Path', $n, 'User')"
-    run_command_quiet("powershell", ["-NoProfile", "-Command", script]) is 0
+    d is "" or shell_does("$d={quoted_for_shell(d)}; $c=[Environment]::GetEnvironmentVariable('Path','User'); $n=(($c -split ';') | Where-Object \{ $_ -ne $d -and $_ -ne '' \}) -join ';'; [Environment]::SetEnvironmentVariable('Path', $n, 'User')")
 
-# A shortcut on the desktop too, when asked for.
-define step_desktop() -> response uses files, net, console:
-    exe = win_dir() + "\\" + slot_get("setup:exe")
-    lnk = env("USERPROFILE") + "\\Desktop\\" + slot_get("setup:name") + ".lnk"
-    script = "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('" + lnk + "'); $s.TargetPath='" + exe + "'; $s.WorkingDirectory='" + win_dir() + "'; $s.Save()"
-    _ = run_command_quiet("powershell", ["-NoProfile", "-Command", script])
-    ok_json()
-
-# The folder dialog, and the chosen dir - the page asks before installing.
-define pick(_req: request) -> response uses files, console:
-    script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Var ska appen bo?'; if ($d.ShowDialog() -eq 'OK') \{ $d.SelectedPath \}"
-    out = trim(capture_stdout("powershell", ["-NoProfile", "-STA", "-Command", script]))
-    json_of("\{\"path\":\"" + replace(replace(out, "\\", "/"), "\"", "") + "\"\}")
-
-define setdir(req: request) -> response uses files:
-    p = replace(trim(query_of(req, "path")), "\\", "/")
-    if p is "" or index_of(p, ":/") < 0:
-        return err_json("ange en hel sokvag, t.ex. C:/Program/dots")
-    slot_set("setup:dir", p)
-    ok_json()
-
-define step_register() -> response uses files, net, console:
+define register() -> text uses files, console:
     key = registry_key()
-    name = slot_get("setup:name")
-    wrote = registry_write_text(key, "DisplayName", name)
+    wrote = registry_write_text(key, "DisplayName", slot_get("setup:title"))
     _ = registry_write_text(key, "DisplayVersion", slot_get("setup:version"))
     _ = registry_write_text(key, "Publisher", slot_get("setup:publisher"))
     _ = registry_write_text(key, "InstallLocation", win_dir())
     _ = registry_write_text(key, "DisplayIcon", win_dir() + "\\" + slot_get("setup:exe"))
     _ = registry_write_text(key, "UninstallString", "\"" + win_dir() + "\\uninstall.exe\" --uninstall")
+    _ = registry_write_text(key, "QuietUninstallString", "\"" + win_dir() + "\\uninstall.exe\" --uninstall --silent")
     _ = registry_write_number(key, "NoModify", 1)
     _ = registry_write_number(key, "NoRepair", 1)
     _ = registry_write_number(key, "EstimatedSize", dir_size(install_dir()) // 1024)
     if wrote is not 0:
-        return err_json("kunde inte skriva registerposten")
-    if not path_add():
-        return err_json("kunde inte lägga till i PATH")
-    ok_json()
+        return said("could not write it among the installed apps", "kunde inte skriva registerposten")
+    if path_add() then "" else said("could not add it to PATH", "kunde inte lägga till i PATH")
 
-define step_remove() -> response uses files, net, console:
-    name = slot_get("setup:name")
-    if remove_tree(install_dir()) is not 0:
-        return err_json("stäng {name} först och försök igen")
+define take_away() -> text uses files, console, clock:
+    dir = install_dir()
+    title = slot_get("setup:title")
+    # Only a folder that this program has put something in, and only what it put there.
+    if not file_exists(dir + "/installed.txt"): return said("there is no installed.txt in {dir}, so nothing was taken away", "det finns ingen installed.txt i {dir}, så inget togs bort")
+    exe = "{dir}/{replace(slot_get("setup:exe"), "\\", "/")}"
+    _ = remove_file(exe)
+    if file_exists(exe): return said("close {title} first, and try again", "stäng {title} först och försök igen")
+    loop f in split(replace(read_file(dir + "/installed.txt"), "\r", ""), "\n") where f is not "" and not is_outside(f): _ = remove_file("{dir}/{f}")
+    # The one that started this is on its way out.
+    loop _i in 0 until 50:
+        _ = remove_file(dir + "/uninstall.exe")
+        if not file_exists(dir + "/uninstall.exe"): break
+        sleep_ms(100)
+    _ = remove_file(dir + "/installed.txt")
+    clear_empty(dir)
     _ = remove_file(replace(shortcut_path(), "\\", "/"))
+    _ = remove_file(replace(desktop_path(), "\\", "/"))
     _ = registry_remove(registry_key())
     _ = path_remove()
-    ok_json()
+    ""
 
-define step(req: request) -> response uses files, net, console:
-    if query_of(req, "do") is "desktop":
-        return step_desktop()
+# Folders with no file in them, or in any folder below.
+define clear_empty(dir: text) uses files:
+    if not has_files(dir): _ = remove_tree(dir)
+    else: loop d in list_dirs(dir) where d is not "": clear_empty("{dir}/{d}")
+
+# --- the window -------------------
+
+define as_answer(why: text) -> response:
+    if why is "" then json_of("\{\"ok\":true\}") else json_of("\{\"ok\":false,\"error\":{in_json(why)}\}")
+
+define in_json(t: text) -> text: "\"{replace(replace(t, "\\", "/"), "\"", "\\\"")}\""
+
+# Only the page of our own window knows the word.
+define is_ours(req: request) -> truth:
+    if query_of(req, "lang") is not "": slot_set("setup:lang", query_of(req, "lang"))
+    query_of(req, "k") is slot_get("setup:word")
+
+define ui(req: request) -> response: if is_ours(req) then page(setup_page()) else page("")
+
+define info(req: request) -> response:
+    if not is_ours(req): return as_answer("?")
+    json_of("\{\"name\":{in_json(slot_get("setup:title"))},\"folder\":{in_json(slot_get("setup:name"))},\"version\":{in_json(slot_get("setup:version"))},\"publisher\":{in_json(slot_get("setup:publisher"))},\"mode\":{in_json(slot_get("setup:mode"))},\"dest\":{in_json(install_dir())}\}")
+
+# The folder dialog, and the chosen dir - the page asks before installing.
+define pick(req: request) -> response uses files, console:
+    if not is_ours(req): return as_answer("?")
+    asks = quoted_for_shell(said("Where is it to live?", "Var ska appen bo?"))
+    out = trim(capture_stdout("powershell", ["-NoProfile", "-STA", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = {asks}; if ($d.ShowDialog() -eq 'OK') \{ $d.SelectedPath \}"]))
+    json_of("\{\"path\":{in_json(out)}\}")
+
+define setdir(req: request) -> response uses files:
+    if not is_ours(req): return as_answer("?")
+    as_answer(put_in(query_of(req, "path")))
+
+# In a folder where there is something else already it gets one of its own.
+define put_in(asked: text) -> text uses files:
+    edit p = replace(trim(asked), "\\", "/")
+    loop while ends_with(p, "/"): p = part(p, 0, length(p) - 1)
+    if index_of(p + "/", ":/") is not 1 or contains(p + "/", "/../"):
+        return said("say a whole path, as C:/Games/dots", "ange en hel sökväg, t.ex. C:/Spel/dots")
+    slot_set("setup:dir", if has_files(p) and not file_exists(p + "/installed.txt") then "{p}/{slot_get("setup:name")}" else p)
+    ""
+
+define step(req: request) -> response uses files, net, console, clock:
+    if not is_ours(req): return as_answer("?")
     what = query_of(req, "do")
     choose:
-        what is "unpack" then step_unpack()
-        what is "shortcut" then step_shortcut()
-        what is "register" then step_register()
-        what is "remove" then step_remove()
-        else err_json("okänt steg")
+        what is "unpack" then as_answer(unpack())
+        what is "shortcut" then as_answer(shortcut())
+        what is "desktop" then
+            _ = shortcut_at(desktop_path())
+            as_answer("")
+        what is "register" then as_answer(register())
+        what is "remove" then as_answer(take_away())
+        else as_answer(said("there is no such step", "okänt steg"))
 
-define launch(_req: request) -> response uses files, net, console:
+define launch(req: request) -> response uses files, net, console:
+    if not is_ours(req): return as_answer("?")
     _ = start_command(install_dir() + "/" + slot_get("setup:exe"), [])
-    ok_json()
+    as_answer("")
 
 define do_window(title: text, what: text, v: number, t: number) -> truth:
     choose:
@@ -179,8 +241,18 @@ define do_window(title: text, what: text, v: number, t: number) -> truth:
         else false
 
 define window_api(req: request) -> response:
+    if not is_ours(req): return as_answer("?")
     done = do_window(query_of(req, "title"), query_of(req, "do"), int_from_text(query_of(req, "v")), int_from_text(query_of(req, "t")))
     if done then json_of("\{\"ok\":true\}") else json_of("\{\"ok\":false\}")
+
+# Without a window: what went wrong is said, and is the code it ends with.
+define silently(steps: list of function() -> text) -> number:
+    loop one in steps:
+        why = one()
+        if why is not "":
+            print_line(why)
+            return 1
+    0
 
 define main() -> number:
     manifest = setup_manifest()
@@ -188,11 +260,15 @@ define main() -> number:
         print_line("setup_stub: bare - `orbit package` stitches an app onto this")
         return 1
     name = setting(manifest, "name")
+    slot_set("setup:manifest", manifest)
     slot_set("setup:name", name)
+    slot_set("setup:title", if setting(manifest, "title") is "" then name else setting(manifest, "title"))
     slot_set("setup:version", setting(manifest, "version"))
     slot_set("setup:publisher", setting(manifest, "publisher"))
     slot_set("setup:exe", replace(setting(manifest, "exe"), "/", "\\"))
     slot_set("setup:path", setting(manifest, "path"))
+    slot_set("setup:word", secure_token(16))
+    is_silent = has(arguments(), "--silent")
     first = if arg_count() > 1 then arg(1) else ""
     # uninstall.exe cannot delete the folder it runs from, so it hands the
     # job to a copy of itself in TEMP and steps aside
@@ -200,14 +276,25 @@ define main() -> number:
         temp_copy = env("TEMP") + "/{name}-uninstall.exe"
         _ = remove_file(temp_copy)
         _ = copy_file(program_path(), temp_copy)
-        _ = start_command(temp_copy, ["--uninstall-from", path_parent(program_path())])
+        _ = start_command(temp_copy, ["--uninstall-from", path_parent(replace(program_path(), "\\", "/"))] + (if is_silent then ["--silent"] else []))
         return 0
     if first is "--uninstall-from":
         slot_set("setup:mode", "remove")
-        slot_set("setup:dir", arg(2))
+        slot_set("setup:dir", replace(arg(2), "\\", "/"))
+        if is_silent: return silently([() -> text: take_away()])
     else:
         slot_set("setup:mode", "install")
-        slot_set("setup:dir", env("LOCALAPPDATA") + "/Programs/" + name)
+        slot_set("setup:dir", replace(env("LOCALAPPDATA"), "\\", "/") + "/Programs/" + name)
+        loop a in arguments() where starts_with(a, "--to="):
+            why = put_in(part(a, 5, length(a)))
+            if why is not "":
+                print_line(why)
+                return 1
+        # An app without a shortcut is there all the same.
+        if is_silent:
+            code = silently([() -> text: unpack(), () -> text: register()])
+            if code is 0: _ = shortcut()
+            return code
     routes = [route{method: "GET", path: "/", handler: ui}, route{method: "GET", path: "/api/info", handler: info}, route{method: "GET", path: "/api/step", handler: step}, route{method: "GET", path: "/api/launch", handler: launch}, route{method: "GET", path: "/api/window", handler: window_api}, route{method: "GET", path: "/api/pick", handler: pick}, route{method: "GET", path: "/api/setdir", handler: setdir}]
     edit srv = serve(0)
     if not is_open(srv):
@@ -220,6 +307,6 @@ define main() -> number:
     _ = mkdir_all(env("TEMP") + "/orion-webview")
     _ = run_command_quiet("C:/Windows/System32/tar.exe", ["-x", "-f", boot_zip, "-C", env("TEMP") + "/orion-webview", "--strip-components", "1", "{name}/WebView2Loader.dll"])
     _ = remove_file(boot_zip)
-    _ = open_app_window("http://127.0.0.1:{local_port(srv)}/", "{name} setup", 380, 540)
+    _ = open_app_window("http://127.0.0.1:{local_port(srv)}/?k={slot_get("setup:word")}", "{slot_get("setup:title")} setup", 380, 540)
     run_until_interrupted(srv, routes, "")
     0

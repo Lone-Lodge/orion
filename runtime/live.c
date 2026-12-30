@@ -91,11 +91,21 @@ long long live_leave(void) { return 0; }
 void __orion_sleep_ms(long long ms);
 long long orion_file_write(const char *path, const char *bytes);
 
-/* The file is there first when all of it is. */
+#if defined(_WIN32)
+/* C's own rename does not take the place of a file that is there. */
+__declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to, unsigned long how);
+#define REPLACE(from, to) (MoveFileExA(from, to, 1) != 0)
+#else
+#define REPLACE(from, to) (rename(from, to) == 0)
+#endif
+
+/* The file is there first when all of it is, and until then the one before it is whole. */
 long long live_hand(const char *path, const char *bytes) {
     char part[1024];
     if ((size_t)snprintf(part, sizeof part, "%s.part", path) >= sizeof part) return 0;
-    return orion_file_write(part, bytes) && rename(part, path) == 0;
+    if (orion_file_write(part, bytes) && REPLACE(part, path)) return 1;
+    remove(part);
+    return 0;
 }
 long long live_wait(void) { __orion_sleep_ms(2); return 1; }
 /* The folder that the program runs in, for whoever asks from another one. */

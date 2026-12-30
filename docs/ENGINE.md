@@ -68,7 +68,7 @@ title fallen:
 | `score: Score` | a singleton, `edit score: Score` to change it |
 | `it: Fell` | an event: the system runs when it is sent, and not in every step |
 | `foes: all(at, life)` | all that have these. `rows_in(foes)` goes through them, `near(foes, at, 12)` those within twelve metres |
-| `edit world` | `send`, `spawn`, `destroy` and `add_components` |
+| `edit world` | `send`, `spawn`, `destroy`, `add_components` and `remove_component(edit world, me, poison)` |
 
 - **A system changes its own thing and nothing else.** What is to happen to another is an event to it. So two systems are never
   in each other's way, and it is seen in the first line what each of them can change.
@@ -76,6 +76,9 @@ title fallen:
 - **The order** is as it is written in a file. Between files the one that changes a component goes before the one that reads it,
   and after that they go in the order of `use`. `after fell` says it where that is not enough.
 - **Not everything is done in every step**: `every 0.5 seconds` spreads the things over the steps, and `when life changes` waits for it.
+- **Each system is measured** under its own name, `system burn`: F12 and `orbit worst` say which of them takes the time.
+- **What comes and goes is heard**: `when life is added` runs once for each thing that gets a life, born with it or given it later, and
+  `when life is removed` once for each that had one, with what it had, also when the thing itself is gone. That one reads `life` and no other component.
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
@@ -223,16 +226,20 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `heroes.rules` | numbers and abilities as text, beside the code they belong to |
 | `scenes/` | places, as `.scene` |
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
-| `models/` | `.glb` out of Blender: `model = "lantern"` in a scene looks like `models/lantern.glb` |
-| `sounds/` | `.wav`, when the game has its own |
+| `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |
+| `sounds/` | `.wav` and `.ogg`, when the game has its own. An `.mp3`, `.flac` or `.m4a` is made into an `.ogg` with Blender |
 | `game.config` | the window, the sound and other settings the game begins with. `first = "menu"` shows the menu while the world is made |
-| `Orbit.toml` | the name and version, which orbs it needs, how a phone holds it |
+| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it |
 
 With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same folder:
 
 - What another file is to use is marked `public`. The rest is the file's own.
 - What the game calls something goes before what an orb calls the same.
 - A file may not be called what an orb is called. The compiler says so.
+
+Several people work on it with `git`: a new project has a `.gitignore`, and changes to the same scene are joined
+[thing by thing](../orbs/merge/README.md). On a computer without a screen `orbit test` and `orbit package` do the same as elsewhere, so a server
+can test each change and make the finished game.
 
 ## What others do, and what we do
 
@@ -250,7 +257,16 @@ What comes of the game being one value:
 - **What is shown lies between two steps.** `now.part` is how big a part of the way this picture is. So a screen with 120 pictures a second shows 120
   different ones, though there are sixty steps.
 
+## How fast it goes
+
+- **A system goes on all cores by itself** when it changes only the components of its own thing. What it sends, spawns, adds, removes and
+  destroys is laid together in the order of the things, so the answer is the same on one core, on all of them and on the web. One that
+  changes a singleton goes from thing to thing, and so does one that says something to the rest of the program: `log`, a slot, a file.
+  So count with an event, or let a system of its own count, where there are thousands.
+- **What few have costs little**: places in the world where nobody has all that a system asks for are passed by 256 at a time.
+- **`all(..)` is gathered once** and given to every system that asks for the same components, until something in it has changed. Ask for no more than is read.
+- **Events of one kind are heard together**, and so are many that are spawned at once.
+
 ## Not there yet
 
-- Systems go one after another. Which of them could go at the same time can be seen from what
-  they read and change, and the compiler is to do that itself.
+- Two systems do not go at the same time as each other: each of them goes on all cores instead.

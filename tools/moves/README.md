@@ -17,6 +17,7 @@ mkdir /tmp/moves && cp tools/moves/pack.or /tmp/moves    # and the three files
 cd /tmp/moves && <orion>/dist/orbit.exe run pack.or
 cp person.moves <orion>/orbs/motion/
 cd <orion> && dist/orbit.exe run tools/moves/stride.or    # writes the strides into it, and needs none of the files
+dist/orbit.exe run tools/moves/rise.or -- <folder>        # and how they get up, out of 140_01.bvh and 140_09.bvh
 ```
 
 It prints `first`, `count` and `rate` of every move: they are the `Move`s in `orbs/motion/lib.or`.

@@ -152,6 +152,15 @@ for kind in "" 3d 2d; do
     game="game$kind"
     ( cd "$work" && "$ORBIT" new "$game" $kind && cd "$game" && "$ORBIT" build && "$ORBIT" web --quick && [ -f "$game.wasm" ] ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game (${kind:-empty}) is not built"; cat "$work/said.txt"; fail=$((fail + 1)); }
 done
+# The second new game is the first with another name, and begins without being built. Its own code is what counts once there is some.
+# No screen here, so that it ends by itself.
+if [ "$(uname -s)" = Linux ]; then
+    ( cd "$work" && "$ORBIT" new first && cd first && "$ORBIT" build --live ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game is not built to be worked on"; cat "$work/said.txt"; fail=$((fail + 1)); }
+    ( cd "$work" && "$ORBIT" new second && cd second && DISPLAY= WAYLAND_DISPLAY= timeout 60 "$ORBIT" run ) > "$work/said.txt" 2>&1 || true
+    if [ ! -f "$work/second/build/second_cli.exe" ] || grep -q compiled "$work/said.txt"; then echo "  FAIL  a second new game is built all over again"; cat "$work/said.txt"; fail=$((fail + 1)); fi
+    echo 'define wrong() -> number: "text"' >> "$work/second/second.or"
+    if ( cd "$work/second" && DISPLAY= WAYLAND_DISPLAY= timeout 60 "$ORBIT" run ) > "$work/said.txt" 2>&1 || ! grep -q "ERROR at second.or" "$work/said.txt"; then echo "  FAIL  a new game that is changed goes on as it began"; cat "$work/said.txt"; fail=$((fail + 1)); fi
+fi
 if ( cd "$work" && "$ORBIT" new game 3d > /dev/null 2>&1 ); then echo "  FAIL  a new game was laid over another"; fail=$((fail + 1)); fi
 if ( cd "$work" && "$ORBIT" new other 4d > /dev/null 2>&1 ) || [ -d "$work/other" ]; then echo "  FAIL  a game began from what is not there"; fail=$((fail + 1)); fi
 away "$work"

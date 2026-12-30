@@ -185,15 +185,45 @@ public define weathered(k: Skin, wet: f32, snow: f32, grain: f32) -> Skin:
     dark = 1 - wet * 0.45 * k.rough
     Skin{..k, colour: mix(scale(k.colour, dark), snow_white, white), rough: between(k.rough * (1 - wet * 0.45), 0.92, white), glow: k.glow * (1 - white), metal: k.metal * (1 - white)}
 
+# Rock that has been outside for long: flat sides where pieces have come off, cracks, lichen on what the sun gets to and
+# moss on top. What is smaller than a pixel is let go of.
+define paint_rock(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now) -> Vec4:
+    seen = pixel_wide(s.place, air)
+    up = norm(s.facing)
+    large = noise_slope(scale(s.own, 0.7))
+    middle = slanted(scale(s.own, 3.1))
+    small = slanted(scale(s.own, 13))
+    close = close_grain(s.own, seen)
+    to_middle = soft(0.7, 0.2, seen * 3.1)
+    to_small = soft(0.7, 0.2, seen * 13)
+    # It splits along three ways, here and there, and what is on one side of a crack leans a little otherwise than the other.
+    bent = (large.w - 0.5) * 1.5 + (middle.w - 0.5) * 0.14 + (small.w - 0.5) * 0.02
+    split = split_rock(s.own, bent, seen)
+    crack = split.w * soft(0.07, 0.015, seen) * soft(0.3, 0.55, middle.w * 0.5 + large.w * 0.5)
+    sides = vec3(split.x, split.y, split.z)
+    grain = (large.w - 0.5) * 0.35 + (middle.w - 0.5) * 0.3 * to_middle + (small.w - 0.5) * 0.4 * to_small + close.w * 0.5
+    slope = add(scale(vec3(middle.x, middle.y, middle.z), 0.16 * to_middle), add(scale(vec3(small.x, small.y, small.z), 0.13 * to_small), add(scale(sides, 0.55 * to_middle), scale(vec3(close.x, close.y, close.z), 0.2))))
+    facing = uneven(up, turn(s.turned, slope), 1)
+    bare = scale(mix(s.paint, times(s.paint, vec3(1.14, 1, 0.84)), soft(0.35, 0.75, large.w)), (1 + grain) * (1 - 0.62 * crack))
+    # Lichen grows in round spots with an uneven edge.
+    spots = soft(0.6, 0.76, large.w * 0.3 + middle.w * 0.35 + small.w * 0.4) * soft(-0.2, 0.5, up.y) * (1 - crack)
+    pale = mix(vec3(0.36, 0.38, 0.27), vec3(0.4, 0.31, 0.13), soft(0.55, 0.75, large.w))
+    old = mix(bare, scale(pale, 0.8 + 0.5 * small.w), spots * 0.5)
+    moss = soft(0.72, 0.95, up.y + (large.w - 0.5) * 0.5 + (middle.w - 0.5) * 0.35 + crack * 0.2)
+    grown = mix(old, scale(vec3(0.1, 0.16, 0.035), 0.6 + 0.8 * small.w), moss * 0.85)
+    k = Skin{colour: grown, facing: facing, rough: clamp(material.rough + grain * 0.2 + moss * 0.1, 0.3, 1), metal: 0, glow: material.glow}
+    finished(lit(weathered(k, now.on_wet, now.on_snow, middle.w), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
 # As `render` draws what has no look of its own, and then the weather on it.
 define paint_outside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now) -> Vec4:
     coarse = noise_slope(scale(s.own, material.fine))
     small = noise(scale(s.own, material.fine * 3.7))
     grain = coarse.w * 0.6 + small * 0.4
-    grains = distance(s.place, air.eye) * air.lens.y * 0.002 * material.fine
-    slope = scale(vec3(coarse.x, coarse.y, coarse.z), 0.7 * soft(0.7, 0.2, grains))
+    seen = pixel_wide(s.place, air)
+    close = close_grain(s.own, seen)
+    slope = add(scale(vec3(coarse.x, coarse.y, coarse.z), 0.7 * soft(0.7, 0.2, seen * material.fine)), vec3(close.x, close.y, close.z))
     facing = uneven(norm(s.facing), turn(s.turned, slope), material.grain * 0.5)
-    k = Skin{colour: scale(s.paint, 1 + (grain - 0.5) * 2 * material.grain), facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
+    k = Skin{colour: scale(s.paint, 1 + (grain + close.w - 0.5) * 2 * material.grain), facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
     dusty = Skin{..k, colour: mix(k.colour, dust_paint, now.on_sand * soft(0.2, 0.8, k.facing.y + (coarse.w - 0.5) * 0.5) * 0.7)}
     finished(lit(weathered(dusty, now.on_wet, now.on_snow, coarse.w), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
@@ -290,13 +320,17 @@ public define ground_lit_as(under: Skin, g: Patch, s: Surface, air: Air, lamps: 
     way = norm(sub(p, air.eye))
     after = sub(way, scale(c.skin.facing, 2 * dot(c.skin.facing, way)))
     edit there = sky(after, air)
-    if c.water > 0.05: there = mix(there, mirrored(p, after, air, depths, before, before_air, blocks), c.water)
+    there = in_puddles(there, c.water, p, after, air, depths, before, before_air, blocks)
     edit light = lit_with(c.skin, s, there, air, lamps, near_shade, far_shade, lamp_shade, open)
     # Against dark ground still water shows the sky more than a clean mirror would.
     light = add(light, scale(there, c.water * (0.16 - 0.1 * now.falls)))
     # Embers at the edge of what burns.
     if c.embers > 0: light = add(light, scale(vec3(2.6, 0.55, 0.06), c.embers))
     finished(light, p, air)
+
+# What `water` that stands on the ground mirrors, over `there`, that is the sky alone.
+define in_puddles(there: Vec3, water: f32, p: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
+    if water > 0.05 then mix(there, mirrored(p, way, air, depths, before, before_air, blocks), water) else there
 
 # The ground with what lies on it, how much of it is water, and how much glows.
 type Covered: skin: Skin, water: f32, embers: f32
@@ -311,11 +345,25 @@ define any_covered(patches: list of Patch, now: Now) -> truth:
         if is_covered(g, now): return true
     false
 
+# Whether water stands anywhere so high that it mirrors. In frost what is left of it sinks for ever and is never quite gone.
+define any_pool(patches: list of Patch) -> truth:
+    loop g in patches:
+        if g.pool > pool_shows: return true
+    false
+
+# So little water that `covered` answers less than the 0.05 where `in_puddles` begins to mirror, however low the noise is.
+pool_shows = 0.02
+
 # For `Copies.idle` of a look of your own that ends in `ground_lit`: what paints snow, puddles, leaves, sand and ash has
 # nothing to do while none lies anywhere.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define idle_ground(seen: Scenery) -> list of text:
-    if any(seen.lies, (lies: truth) -> truth: lies) then [] else ["covered"]
+    idle_for_ground(any(seen.lies, (lies: truth) -> truth: lies), any(seen.pools, (stands: truth) -> truth: stands))
+
+# What a puddle mirrors is followed through the picture, and a card keeps room for that in every pixel of the ground, so it is
+# left out also where there is snow or leaves but no water stands anywhere.
+define idle_for_ground(lies: truth, stands: truth) -> list of text:
+    if not lies then ["covered", "in_puddles"] else if not stands then ["in_puddles"] else []
 
 define covered(under: Skin, g: Patch, p: Vec3, air: Air, patches: list of Patch, now: Now) -> Covered:
     broad = noise(scale(p, 0.3))
@@ -553,11 +601,11 @@ define bow_paint(s: Whole, depths: Picture, air: Air, now: Now) -> Vec4:
 # A flash of lightning: its pieces, and how many seconds are left of it.
 type Bolt: pieces: list of Copy, at: Vec3, left: f32
 
-type Looks: ground: Look, outside: Look, swaying: Look, meadow: Look, bow: Look, lawn: Look, lake: Look
+type Looks: ground: Look, outside: Look, rock: maybe Look, rock_cut: maybe Look, swaying: Look, meadow: Look, bow: Look, lawn: Look, lake: Look
 
 # What is kept from one picture to the next. `drops` and `flakes` are how many are born in a
 # second when it falls as hardest, and may be changed: fewer for a slow card. `year` is what `follow_year` was told last.
-public type Scenery: patches: Given, now: Now, rain: number, snow: number, drops: number, flakes: number, bolts: list of Bolt, piece: Model, looks: Looks, part: f32, struck: number, one_more: Given, bow: f32, band: number, lies: list of truth, year: Year, grit: number, leaf: number
+public type Scenery: patches: Given, now: Now, rain: number, snow: number, drops: number, flakes: number, bolts: list of Bolt, piece: Model, looks: Looks, part: f32, struck: number, one_more: Given, bow: f32, band: number, lies: list of truth, pools: list of truth, year: Year, grit: number, leaf: number
 
 bolt_time = 0.45
 
@@ -574,9 +622,9 @@ public define new_scenery(edit fx: Vfx, land: Land) -> Scenery:
     leaf = add_effect(edit fx, own_effect("leaf", shader_of(leaf_on), look(shader_of(leaf_corner), shader_of(leaf_paint), onto: Onto.bright), 2048))
     year = Year{..new_year(), ice: 0, litter: 0, fresh: 0, turned: 0, bare: 0}
     Scenery{patches: keep_data(land.patches), year: year, grit: grit, leaf: leaf, now: now_of(new_sky(), land, year), rain: rain, snow: snow, drops: 7500, flakes: 1600, bolts: [], piece: model(box_mesh(vec3(1, 1, 1))),
-        looks: Looks{ground: look(shader_of(stand_ground), shader_of(paint_ground), deep: true, onto: Onto.bright, held: true), outside: own_look(shader_of(paint_outside)), swaying: look(shader_of(stand_swaying), shader_of(paint_outside), deep: true, onto: Onto.bright, held: true), meadow: look(shader_of(stand_meadow), shader_of(paint_meadow), deep: true, onto: Onto.bright, held: true), bow: look(shader_of(bow_corner), shader_of(bow_paint), light: true, onto: Onto.bright),
+        looks: Looks{ground: look(shader_of(stand_ground), shader_of(paint_ground), deep: true, onto: Onto.bright, held: true), outside: own_look(shader_of(paint_outside)), rock: none, rock_cut: none, swaying: look(shader_of(stand_swaying), shader_of(paint_outside), deep: true, onto: Onto.bright, held: true), meadow: look(shader_of(stand_meadow), shader_of(paint_meadow), deep: true, onto: Onto.bright, held: true), bow: look(shader_of(bow_corner), shader_of(bow_paint), light: true, onto: Onto.bright),
             lawn: own_form(shader_of(stand_lawn), shader_of(paint_lawn), clear: true), lake: own_look(shader_of(lake_lit))},
-        part: 0, struck: 0, one_more: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), bow: 0, band: 0, lies: [true, true, true, true]}
+        part: 0, struck: 0, one_more: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))]), bow: 0, band: 0, lies: [true, true, true, true], pools: [true, true, true, true]}
 
 # The ground as a mesh, with a corner for each place of `land`, that goes on flat as far as
 # one sees.
@@ -628,6 +676,22 @@ public define ground_copies(seen: Scenery, c: Copies) -> Copies:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define outside(seen: Scenery, c: Copies) -> Copies:
     with_look(c, seen.looks.outside, seen)
+
+# The same for rock, that shows its cracks, its lichen and its moss. The model may be a `fine_model`. A game without rock
+# never has to wait for these looks, so they are made the first time.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define rocky(edit seen: Scenery, c: Copies) -> Copies:
+    if c.model.cut is not none:
+        l = choose seen.looks.rock_cut:
+            some(made) then made
+            none then own_look(shader_of(paint_rock), cut: true)
+        seen.looks.rock_cut = some(l)
+        return with_look(c, l, seen)
+    l = choose seen.looks.rock:
+        some(made) then made
+        none then own_look(shader_of(paint_rock))
+    seen.looks.rock = some(l)
+    with_look(c, l, seen)
 
 # The same for what bends in the wind. The model stands on y 0, and in `on` of its corners x
 # is how much it bends and y how much it trembles: 1 and 1 for leaves.
@@ -822,6 +886,7 @@ public define show_weather(edit seen: Scenery, edit fx: Vfx, sky: Sky, land: Lan
     if v.step is 0 or seen.patches.count is not length(land.patches):
         seen.patches = replace_data(seen.patches, land.patches)
         seen.lies = [true, true, true, true]
+        seen.pools = [true, true, true, true]
     else:
         # A fourth for each picture: the ground dries and turns white slowly.
         seen.band = (seen.band + 1) % 4
@@ -830,6 +895,7 @@ public define show_weather(edit seen: Scenery, edit fx: Vfx, sky: Sky, land: Lan
         its = part(land.patches, from, min(from + band, length(land.patches)))
         write_data(seen.patches, from, its)
         seen.lies[seen.band] = any_covered(its, seen.now)
+        seen.pools[seen.band] = any_pool(its)
     fx.wind = sky.wind
     step = min(v.step, 0.0334)
     # Drops hang in the air for a while when the rain is over, and that is when the sun is out.
@@ -907,6 +973,11 @@ define test_a_flash_goes_all_the_way_down():
         low = min(low, distance(end, at))
     require low < 0.3
     require flicker(bolt_time) is 1 and flicker(0) is 0
+
+define test_snow_without_puddles_does_not_make_room_for_mirrors():
+    require idle_for_ground(false, false) is ["covered", "in_puddles"] and idle_for_ground(true, false) is ["in_puddles"] and idle_for_ground(true, true) is []
+    require any_pool([new_patch, Patch{..new_patch, pool: 0.03}]) and not any_pool([new_patch, Patch{..new_patch, pool: pool_shows}])
+    require soft(0, 0.22, pool_shows * 1.25) < 0.05
 
 define test_snow_lies_on_what_faces_up():
     k = Skin{colour: vec3(0.2, 0.1, 0.1), facing: vec3(0, 1, 0), rough: 0.9, metal: 0, glow: 0}
