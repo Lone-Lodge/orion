@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
   `move("flinch")` in a rule has the one who is hit do something too.
+- **Animals in a game** - `use wildlife` and `animal = "wolf"` on a thing in the scene is a wolf, a stag or a hind of bone and muscle that goes where the thing goes.
+  It bites with `move = "bite"`, flinches with `move("flinch")`, and falls on its side when it is no more.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
   burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on

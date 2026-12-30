@@ -198,6 +198,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`ability`](../orbs/ability) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program |
 | [`mind`](../orbs/mind) | `mind`: figures that see, remember, choose and act, by the `.minds`; takes in `ability` and `path` |
 | [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
+| [`wildlife`](../kits/wildlife) | `animal = "wolf"`, `"stag"` or `"hind"`: a body on four legs that goes where the thing goes, bites and flinches; `lies_dead = 8` lets it lie on its side when the thing is destroyed |
 | [`path`](../orbs/path) | `walk_speed`, and `GoTo` finds the way round what is `solid` |
 | [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
 | [`quest`](../orbs/quest) | quests by the `.quests`, that follow the facts of the game |
