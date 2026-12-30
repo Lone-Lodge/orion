@@ -52,6 +52,19 @@ In a page it happens when somebody presses the next time, for a browser allows i
 `window_rests()` is true in the last three, and then how long a picture takes says nothing of the card. A page has no turns at all
 while it is not seen. Measure with `ORION_AWAKE=1` where the window may lie behind others: then only `window_at_most` holds.
 
+**Windows beside the first**, for tools, also on another screen. On Windows and Linux; a page, a telephone and so far a Mac have one
+window, and `has_windows_beside()` says so.
+
+```orion
+choose window_beside("Library", 1400, 100, 420, 440):          # where on the screens, in pixels
+    some(n) then beside = n                                    # draw in it with `show_beside_window(n, sheet)` in `gpu`
+    none then beside = 0
+if window_place(beside) is none: window_beside_ends(beside)    # somebody closed it
+```
+
+What is done in one comes in the same `Screen` as everything else, as if the window lay far to the right of the first: x is counted from
+`window_place(n)`'s `from`. So there is one hand and one place to write, and what is held can go from one window to another, after `window_carries(true)`.
+
 **A top of its own**: a program can draw the window's top row in place of the system's.
 
 ```orion
