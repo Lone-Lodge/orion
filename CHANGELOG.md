@@ -222,6 +222,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A walk begins without a stop** - `walk_ahead` in `adventure` makes the body and the moves of who walks on another core, and `thuds_ahead` in `thuds`
   the sounds of the steps. In Bramblewick P held up a picture for 480 ms and the first step on foot one for 45, counted in the cloud. A footprint copies the rows it
   presses and no longer the whole net of 8 MB.
+- **What has no moss is not searched for it** - `by_cells`, `marks_come` and `marked_side` in `render` make two lists of what stands still, and the one that nothing
+  of `Render.marks` lies on is drawn with a shader that does not look for any. 48,000 of the 57,000 stones of the castle in Bramblewick are in it.
 - **A course among old arches** - `orbit new x 2d` begins with a course of light stone and moss, the Orion figure, stars to take and a ring to reach.
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
