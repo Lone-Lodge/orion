@@ -56,6 +56,12 @@ The engine's [`editor`](../editor/README.md) is made of the same pieces, `look_a
 In a loop of your own, call `look_inside` once a picture before the steps, with the bridge, and give
 the game the screen it answers; call `draw_inspector` when all else is drawn.
 
+## In the plane
+
+`Sights{..., in_plane: true}` is a game in the plane, seen straight from before with all that stands in it at z 0. Then there are two arrows and a square to
+pull, one ring to turn by, no tilt, and places and sizes are written with two numbers. `ThingBox.goes` is below 1 for what lies far behind and goes by
+slower: it stays under the hand all the same. Where several lie over one another a press takes the smallest, and what is far behind last.
+
 ## Watch out for
 
 - **In a game that is handed over there is nothing to open**, as there is no bridge. A page of

@@ -7,6 +7,8 @@
 #   Layer    sprites  tile_map  haze  backdrop    TileKind  Grid
 #   Scope    scope  scope_wide  under  on_screen  glide  kept_within  jolt
 #   Flat     new_flat  draw_flat
+#   PlaneLamp     PlaneShade  lamps_and_shades  with_mean_air
+#   Bent     bent_along  bent_sprites  ends_of  HeldBy
 #
 # A picture is a list of layers from the back to the front, and each layer is one draw,
 # whatever it holds. What glows and what throws a shadow is said by the sprite itself, and
@@ -298,10 +300,11 @@ public type TileKind: shape: u32, sorts: u32, fill: u32, over: f32, glow: f32, s
 # Where a map lies: its lower left corner, how wide a tile is, and how many there are.
 public type Grid: at: Vec2, size: f32, across: number, down: number
 
-type LayerSort: many, map, air, sky
+type LayerSort: many, map, air, sky, bent
 
 # One draw. `far` is how far behind it lies: 0 in the plane, 1 so far away that it stands still
 # when the eye goes. `lit` is how much it takes of the light, 0 shows it as it is drawn.
+# With -1 it is as it is drawn too, as by day, and a lamp makes it brighter but nothing makes it darker.
 # `in_light` says whether it glows and throws shadows; what is far away should not.
 public type Layer: sort: LayerSort, what: Given, count: number, grid: Grid, kinds: list of TileKind, far: f32, lit: f32, in_light: truth, tint: Vec4, sharp: f32
 
@@ -314,6 +317,40 @@ define layer_of(sort: LayerSort, what: Given, count: number) -> Layer:
 # no example: takes what lies on a graphics card - proven by tools/screen_test.sh
 public define sprites(given: Given) -> Layer:
     layer_of(many, given, given.count)
+
+# The side of a picture that is held while the rest of it bends.
+public type HeldBy: at_top, at_right, at_bottom, at_left
+
+# A picture along a line: from where it is `held`, by the middle of that side, softly through eight points to the middle of the side across from it. `wide` is
+# how wide it is across the line, and below 0 it is seen as in a mirror. See `bent_along`.
+public type Bent: look: u32, held: u32, since: f32, glow: f32, solid: f32, wide: f32, tint: Vec4, ab: Vec4, cd: Vec4, ef: Vec4, gh: Vec4
+
+# A sprite that bends along eight points, the first where it is held: a flag, hair, a tail. The orb `swing` lets them swing.
+public define bent_along(s: Sprite, points: list of Vec2, held: HeldBy) -> Bent:
+    require length(points) is 8
+    pair = (i: number) -> Vec4: vec4(points[i].x, points[i].y, points[i + 1].x, points[i + 1].y)
+    lies = choose held:
+        at_top then 0
+        at_right then 1
+        at_bottom then 2
+        at_left then 3
+    across = abs(if lies % 2 is 0 then s.size.x else s.size.y)
+    Bent{look: s.look, held: lies as u32, since: s.since, glow: s.glow, solid: s.solid, wide: if s.size.x * s.size.y < 0 then 0 - across else across, tint: s.tint, ab: pair(0), cd: pair(2), ef: pair(4), gh: pair(6)}
+
+# Where a sprite is held, and where the other end of it is when it does not bend.
+public define ends_of(s: Sprite, held: HeldBy) -> (Vec2, Vec2):
+    example ends_of(sprite(0, vec2(2, 3), vec2(1, 4)), at_top) is (vec2(2, 5), vec2(2, 1))
+    half = choose held:
+        at_top then vec2(0, s.size.y / 2)
+        at_right then vec2(s.size.x / 2, 0)
+        at_bottom then vec2(0, 0 - s.size.y / 2)
+        at_left then vec2(0 - s.size.x / 2, 0)
+    way = rot2(half, s.turned)
+    (add2(s.at, way), sub2(s.at, way))
+
+# `bent_sprites(data(xs))`: pictures that bend, in their order.
+# no example: takes what lies on a graphics card - proven by tools/screen_test.sh
+public define bent_sprites(given: Given) -> Layer: layer_of(bent, given, given.count)
 
 # A map: `cells` is a kept list of `u32`, a number for each tile from the lower left corner, row by
 # row, where 0 is nothing and 1 the first of `kinds`. It costs the same however large it is.
@@ -329,6 +366,29 @@ nothing_given = Given{id: 0, shape: "list", bytes: 0, count: 0, width: 0, height
 # no example: a layer has no value to show - proven by tools/screen_test.sh
 public define haze(amount: f32, tint: Vec3 = vec3(1, 1, 1), drifts: f32 = 0.5) -> Layer:
     Layer{..layer_of(air, nothing_given, 1), tint: vec4(tint.x, tint.y, tint.z, amount), in_light: false, sharp: drifts}
+
+# Light that nobody sees the lamp of: `strong` is how much light it gives, however `wide` it is, and the wider the softer its shadows.
+public type PlaneLamp: at: Vec2, wide: f32, strong: f32, colour: Vec3
+# And what stops light without being seen: a box that stops `much` for each metre, 3 as a bush and 30 as stone.
+public type PlaneShade: at: Vec2, size: Vec2, turned: f32, much: f32
+
+# A layer that is only light and shadow, over a picture that is drawn some other way.
+# no example: takes what lies on a graphics card - proven by tools/screen_test.sh
+public define lamps_and_shades(f: Flat, lamps: list of PlaneLamp, shades: list of PlaneShade) -> Layer:
+    stops = loop it in shades: collect Sprite{..sprite(f.square, it.at, it.size), turned: it.turned, solid: it.much}
+    gives = loop it in lamps:
+        wide = max(0.02, it.wide)
+        collect Sprite{..sprite(f.disc, it.at, vec2(wide, wide)), glow: it.strong / wide, tint: vec4(it.colour.x, it.colour.y, it.colour.z, 1)}
+    Layer{..sprites(data(stops + gives)), tint: vec4(1, 1, 1, 0)}
+
+# A layer far behind takes no light from what stands here, but it is no brighter than the sky: the mean of the air, beside what it was drawn for.
+# no example: takes what lies on a graphics card - proven by templates/2d
+public define with_mean_air(l: Layer, air: Air, drawn_for: Air) -> Layer:
+    share = (a: f32, b: f32) -> f32: clamp(a / max(0.01, b), 0, 1.5)
+    mean = (a: Air) -> Vec3: scale(add(a.up, a.side), 0.5)
+    now = mean(air)
+    was = mean(drawn_for)
+    Layer{..l, tint: vec4(l.tint.x * share(now.x, was.x), l.tint.y * share(now.y, was.y), l.tint.z * share(now.z, was.z), l.tint.w)}
 
 # The sky as `Air` says it is, with its sun.
 # no example: a layer has no value to show - proven by tools/screen_test.sh
@@ -399,9 +459,9 @@ public define jolt(edit c: Scope, much: f32):
 # from what it meets, `wind` how strong it blows and which way. `cells` is how many cells
 # of light there are from top to bottom of what is seen. `fine` is how many of the screen's pixels are
 # drawn each way, 1 all of them; 0 lets it find out by itself what the card has time for.
-public type Flat: air: Air, bounce: f32, wind: f32, cells: number, fine: f32, pace: Pace, small: maybe Given, exposure: f32, shine: Shine, atlas: Given, relief: Given, cuts: Given, moves: Given, sharp: truth, tools: Tools
+public type Flat: air: Air, bounce: f32, wind: f32, cells: number, fine: f32, pace: Pace, small: maybe Given, exposure: f32, shine: Shine, atlas: Given, relief: Given, cuts: Given, moves: Given, sharp: truth, tools: Tools, disc: number, square: number
 
-type Tools: seen: Look, stops: Look, glows: Look, tiles: Look, tile_stops: Look, tile_glows: Look, haze: Look, sky: Look, stretch: Look
+type Tools: bent_seen: Look, bent_stops: Look, bent_glows: Look, seen: Look, stops: Look, glows: Look, tiles: Look, tile_stops: Look, tile_glows: Look, haze: Look, sky: Look, stretch: Look
 
 # How it has gone lately: which of `levels` it draws on, how many pictures came late or in time,
 # and whether it has already tried to go up again.
@@ -438,9 +498,15 @@ type Sheen: at: Vec4, on: Vec2, place: Vec2
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_flat(sheet: Sheet) -> Flat:
-    require length(sheet.drawings) > 0
-    p = laid_out(sheet.drawings, sheet.strips)
+    edit all_of = sheet
+    # What lamps and shades that are not seen look like to the light.
+    disc = add_drawing(edit all_of, "flat:disc", painted(16, 16, (x: f32, y: f32) -> Paint: Paint{colour: vec4(1, 1, 1, clamp((0.5 - distance2(vec2(x, y), vec2(0.5, 0.5))) * 8, 0, 1)), glow: 1}))
+    square = add_drawing(edit all_of, "flat:square", painted(4, 4, (_x: f32, _y: f32) -> Paint: Paint{colour: vec4(0, 0, 0, 1), glow: 0}))
+    p = laid_out(all_of.drawings, all_of.strips)
     tools = Tools{
+        bent_seen: look(shader_of(bend_seen), shader_of(paint_seen)),
+        bent_stops: look(shader_of(bend_stops), shader_of(paint_stops)),
+        bent_glows: look(shader_of(bend_glows), shader_of(paint_glows), light: true),
         seen: look(shader_of(sprite_seen), shader_of(paint_seen)),
         stops: look(shader_of(sprite_stops), shader_of(paint_stops)),
         glows: look(shader_of(sprite_glows), shader_of(paint_glows), light: true),
@@ -450,7 +516,7 @@ public define new_flat(sheet: Sheet) -> Flat:
         haze: look(shader_of(all_over), shader_of(haze_seen)),
         sky: look(shader_of(all_over), shader_of(sky_seen)),
         stretch: look(shader_of(all_over), shader_of(stretched), plain: true)}
-    Flat{air: Air{..dark_air(), up: vec3(0.25, 0.3, 0.4), side: vec3(0.3, 0.3, 0.32), down: vec3(0.05, 0.05, 0.05)}, bounce: 0.7, wind: 0.3, cells: 200, fine: 0, pace: Pace{level: -1, late: 0, good: 0, tried: false}, small: none, exposure: 1, shine: new_shine(), atlas: picture(p.side, p.high, p.colours), relief: picture(p.side, p.high, p.relief), cuts: keep_data(p.cuts), moves: keep_data(sheet.moves), sharp: sheet.sharp, tools: tools}
+    Flat{air: Air{..dark_air(), up: vec3(0.25, 0.3, 0.4), side: vec3(0.3, 0.3, 0.32), down: vec3(0.05, 0.05, 0.05)}, bounce: 0.7, wind: 0.3, cells: 200, fine: 0, pace: Pace{level: -1, late: 0, good: 0, tried: false}, small: none, exposure: 1, shine: new_shine(), atlas: picture(p.side, p.high, p.colours), relief: picture(p.side, p.high, p.relief), cuts: keep_data(p.cuts), moves: keep_data(all_of.moves), sharp: sheet.sharp, tools: tools, disc: disc, square: square}
 
 # Draws the layers from the first to the last on the screen, or on the picture `on`. `time` is what
 # all that moves by itself goes by. What was there before is painted over.
@@ -475,18 +541,22 @@ public define draw_flat(edit f: Flat, c: Scope, s: Screen, time: number, layers:
         overs = append(overs, one(Over{far: l.far, lit: l.lit, more: l.sharp, tint: l.tint, grid: vec4(g.at.x, g.at.y, g.across, g.down), size: g.size, many: g.across as i32}))
         kinds = append(kinds, if l.sort is map then data(l.kinds) else nothing_given)
     # Where nothing takes the light, none is worked out.
-    if any(layers, (l: Layer) -> truth: l.lit > 0 and l.count > 0 and l.sort is not sky):
+    if any(layers, (l: Layer) -> truth: l.lit is not 0 and l.count > 0 and l.sort is not sky):
         shine_begin(f.shine)
         loop i, l in layers:
             if l.in_light and l.count > 0:
                 if l.sort is many:
                     draw(f.tools.stops, 6, l.count, [l.what, f.moves, f.cuts, seen, overs[i], f.atlas, f.shine.lit])
+                if l.sort is bent:
+                    draw(f.tools.bent_stops, 6 * bend_strips, l.count, [l.what, f.moves, f.cuts, seen, overs[i], f.atlas, f.shine.lit])
                 if l.sort is map:
                     draw(f.tools.tile_stops, 3, 1, [seen, l.what, kinds[i], f.moves, f.cuts, overs[i], f.atlas, f.shine.lit])
         loop i, l in layers:
             if l.in_light and l.count > 0:
                 if l.sort is many:
                     draw(f.tools.glows, 6, l.count, [l.what, f.moves, f.cuts, seen, overs[i], f.atlas, f.relief])
+                if l.sort is bent:
+                    draw(f.tools.bent_glows, 6 * bend_strips, l.count, [l.what, f.moves, f.cuts, seen, overs[i], f.atlas, f.relief])
                 if l.sort is map and glowing(l.kinds):
                     draw(f.tools.tile_glows, 3, 1, [seen, l.what, kinds[i], f.moves, f.cuts, overs[i], f.atlas, f.relief])
         shine_spread(edit f.shine, f.air)
@@ -496,9 +566,11 @@ public define draw_flat(edit f: Flat, c: Scope, s: Screen, time: number, layers:
         none then draw_on_screen()
     background(vec4(0, 0, 0, 1))
     loop i, l in layers:
-        if l.count > 0:
+        # What is as clear as air is only there for the light.
+        if l.count > 0 and l.tint.w > 0:
             choose l.sort:
                 many then draw(f.tools.seen, 6, l.count, [l.what, f.moves, f.cuts, seen, overs[i], f.atlas, f.relief, f.shine.lit, f.shine.way])
+                bent then draw(f.tools.bent_seen, 6 * bend_strips, l.count, [l.what, f.moves, f.cuts, seen, overs[i], f.atlas, f.relief, f.shine.lit, f.shine.way])
                 map then draw(f.tools.tiles, 3, 1, [seen, l.what, kinds[i], f.moves, f.cuts, overs[i], f.atlas, f.relief, f.shine.lit, f.shine.way])
                 air then draw(f.tools.haze, 3, 1, [seen, overs[i], f.shine.lit, f.shine.way])
                 sky then draw(f.tools.sky, 3, 1, [seen, overs[i]])
@@ -594,6 +666,104 @@ define sprite_glows(corner: number, item: number, sprites: list of Sprite, moves
     much = if small then s.glow * abs(s.size.x * s.size.y) / cell else s.glow * cell
     spot_of(s, k, c, at, where, cell, vec4(much * s.tint.w, if small then 1 else 0, c.x, c.y))
 
+# --- What bends ---
+
+# How many pieces a picture that bends is drawn in along its line.
+bend_strips = 16
+
+define bend_point(b: Bent, i: number) -> Vec2:
+    if i <= 0: return vec2(b.ab.x, b.ab.y)
+    if i is 1: return vec2(b.ab.z, b.ab.w)
+    if i is 2: return vec2(b.cd.x, b.cd.y)
+    if i is 3: return vec2(b.cd.z, b.cd.w)
+    if i is 4: return vec2(b.ef.x, b.ef.y)
+    if i is 5: return vec2(b.ef.z, b.ef.w)
+    if i is 6: return vec2(b.gh.x, b.gh.y)
+    vec2(b.gh.z, b.gh.w)
+
+# Softly through the points, `share` from 0 to 1.
+define bend_at(b: Bent, share: f32) -> Vec2:
+    far = clamp(share, 0, 1) * 7
+    i = min(to_whole(floor(far)), 6)
+    t = far - i
+    p1 = bend_point(b, i)
+    p2 = bend_point(b, i + 1)
+    # Beyond the ends it goes straight on.
+    p0 = if i is 0 then sub2(scale2(p1, 2), p2) else bend_point(b, i - 1)
+    p3 = if i is 6 then sub2(scale2(p2, 2), p1) else bend_point(b, i + 2)
+    a = scale2(p1, 2)
+    e = scale2(sub2(p2, p0), t)
+    f = scale2(sub2(add2(scale2(p0, 2), scale2(p2, 4)), add2(scale2(p1, 5), p3)), t * t)
+    g = scale2(sub2(add2(scale2(p1, 3), p3), add2(p0, scale2(p2, 3))), t * t * t)
+    scale2(add2(add2(a, e), add2(f, g)), 0.5)
+
+define bend_way(b: Bent, share: f32) -> Vec2:
+    way = sub2(bend_at(b, share + 0.02), bend_at(b, share - 0.02))
+    scale2(way, 1 / max(magnitude2(way), 0.00001))
+
+# A corner of one of its pieces, on the drawing.
+define bend_corner(b: Bent, corner: number) -> Vec2:
+    c = square_corner(corner % 6)
+    along = (corner // 6 + c.x * 0.5 + 0.5) / bend_strips * 2 - 1
+    if to_whole(b.held) % 2 is 0 then vec2(c.y, along) else vec2(along, c.y)
+
+define bend_cut(b: Bent, moves: list of Moves, cuts: list of Cut, time: f32) -> Cut:
+    s = Sprite{at: vec2(0, 0), size: vec2(1, 1), turned: 0, look: b.look, since: b.since, glow: 0, solid: 0, bend: 0, tint: b.tint}
+    cut_now(s, moves, cuts, time)
+
+# How far along the line a corner is.
+define bend_share(b: Bent, q: Vec2) -> f32:
+    side = to_whole(b.held)
+    if side is 0: return 0.5 - q.y * 0.5
+    if side is 1: return 0.5 - q.x * 0.5
+    if side is 2: return 0.5 + q.y * 0.5
+    0.5 + q.x * 0.5
+
+define bend_place(b: Bent, q: Vec2) -> Vec2:
+    share = bend_share(b, q)
+    way = bend_way(b, share)
+    side = to_whole(b.held)
+    aside = if side is 0 then q.x else if side is 1 then 0 - q.y else if side is 2 then 0 - q.x else q.y
+    add2(bend_at(b, share), scale2(vec2(0 - way.y, way.x), aside * b.wide * 0.5))
+
+define bend_spot(b: Bent, k: Cut, c: Vec2, q: Vec2, place: Vec2, at: Vec4, dot: f32, more: Vec4) -> Spot:
+    way = bend_way(b, bend_share(b, q))
+    turns: f32 = if b.wide < 0 then -1 else 1
+    aside = scale2(vec2(0 - way.y, way.x), turns)
+    back = scale2(way, -1)
+    side = to_whole(b.held)
+    right = if side is 0 then aside else if side is 1 then back else if side is 2 then scale2(aside, -1) else way
+    up = if side is 0 then back else if side is 1 then scale2(aside, -1) else if side is 2 then way else aside
+    # As fine as it is across the line.
+    pixels = if side % 2 is 0 then k.across / max(abs(b.wide) * (k.upto.x - k.low.x), 0.0001) else k.down / max(abs(b.wide) * (k.upto.y - k.low.y), 0.0001)
+    Spot{at: at, on: vec2(k.x + (c.x * 0.5 + 0.5) * k.wide, k.y + (0.5 - c.y * 0.5) * k.high), place: place, tint: b.tint, right: right, up: up, cut: vec4(k.x, k.y, k.x + k.wide, k.y + k.high), texel: vec4(k.wide / k.across, k.high / k.down, pixels * 2 * dot, 0), more: more}
+
+define bend_seen(corner: number, item: number, bends: list of Bent, moves: list of Moves, cuts: list of Cut, seen: Seen, over: Over) -> Spot:
+    b = bends[item]
+    c = bend_corner(b, corner)
+    k = bend_cut(b, moves, cuts, seen.time)
+    q = corner_in(k, c)
+    at = add2(bend_place(b, q), scale2(seen.at, over.far))
+    bend_spot(b, k, c, q, at, on_view(at, seen), seen.dot, vec4(b.glow, 0, 0, 0))
+
+define bend_stops(corner: number, item: number, bends: list of Bent, moves: list of Moves, cuts: list of Cut, seen: Seen, over: Over) -> Spot:
+    b = bends[item]
+    c = bend_corner(b, corner)
+    k = bend_cut(b, moves, cuts, seen.time)
+    q = corner_in(k, c)
+    at = add2(bend_place(b, q), scale2(seen.at, over.far))
+    where = if b.solid > 0 then on_cells(at, seen.now) else nowhere
+    bend_spot(b, k, c, q, at, where, seen.now.cell, vec4(1 - exp(0 - b.solid * seen.now.cell), 0, 0, 0))
+
+define bend_glows(corner: number, item: number, bends: list of Bent, moves: list of Moves, cuts: list of Cut, seen: Seen, over: Over) -> Spot:
+    b = bends[item]
+    c = bend_corner(b, corner)
+    k = bend_cut(b, moves, cuts, seen.time)
+    q = corner_in(k, c)
+    at = add2(bend_place(b, q), scale2(seen.at, over.far))
+    where = if b.glow > 0 then on_cells(at, seen.now) else nowhere
+    bend_spot(b, k, c, q, at, where, seen.now.cell, vec4(b.glow * seen.now.cell * b.tint.w, 0, 0, 0))
+
 # A pixel of a drawing at `u`, `v`: `texels` is how many of its pixels go on one of the screen.
 # Many of them are taken four and four, and few with clean edges if the sheet is `sharp`.
 define taken(atlas: Picture, u: f32, v: f32, cut: Vec4, texel: Vec4, sharp: f32) -> Vec4:
@@ -623,16 +793,20 @@ define squared(u: f32, texel: f32, wide: f32) -> f32:
 define shown(x: f32) -> f32:
     if x < 0.6 then x else 1 - 0.4 * exp((0.6 - x) / 0.4)
 
+# A colour as it was drawn, and what a lamp gives beyond the light of the day.
+define by_day(c: f32, light: f32) -> f32:
+    c + (1 - c) * (1 - exp(0 - c * max(light - 1, 0)))
+
 # A lamp is seen in its own colour, and not in the light it gives: what it lights up tells how
 # strong it is.
 define shown_as(c: Vec3, light: Vec3, lit: f32, strong: f32, exposure: f32, w: f32) -> Vec4:
     # A layer that takes no light is shown in the very colours it was drawn with.
-    if lit <= 0 and strong <= 0: return vec4(c.x * exposure, c.y * exposure, c.z * exposure, w)
+    if lit <= 0 and strong <= 0: return vec4(by_day(c.x, light.x * (0 - lit)) * exposure, by_day(c.y, light.y * (0 - lit)) * exposure, by_day(c.z, light.z * (0 - lit)) * exposure, w)
     glow = strong / (1 + strong * 0.6)
     lit_up = exposure / (1 + strong)
-    r = c.x * ((light.x * lit + 1 - lit) * lit_up + glow)
-    g = c.y * ((light.y * lit + 1 - lit) * lit_up + glow)
-    b = c.z * ((light.z * lit + 1 - lit) * lit_up + glow)
+    r = c.x * ((light.x * max(lit, 0) + 1 - max(lit, 0)) * lit_up + glow)
+    g = c.y * ((light.y * max(lit, 0) + 1 - max(lit, 0)) * lit_up + glow)
+    b = c.z * ((light.z * max(lit, 0) + 1 - max(lit, 0)) * lit_up + glow)
     # What is far too bright in one colour turns white, as in a camera.
     over = max(max(max(r, g), b) - 1, 0) * 0.12
     vec4(shown(r + over), shown(g + over), shown(b + over), w)
@@ -870,3 +1044,22 @@ define test_relief():
     require r[10 * 20 + 4] as number % 256 < 100
     require r[4 * 20 + 10] as number // 256 % 256 > 150
     require abs(r[10 * 20 + 10] as number % 256 - 128) < 24
+
+define test_a_lamp_by_day_makes_nothing_darker():
+    require by_day(0.5, 0.2) is 0.5 and by_day(0.5, 4) > 0.8 and by_day(0.5, 4) < 1
+
+define test_a_picture_that_bends_goes_through_its_points():
+    # Held at the top and hanging straight down it is as a sprite of the same size.
+    s = sprite(0, vec2(2, 3), vec2(1, 7))
+    hangs = loop i in 0 to 7: collect vec2(2, 6.5 - i)
+    b = bent_along(s, hangs, at_top)
+    require distance2(bend_place(b, vec2(1, 1)), vec2(2.5, 6.5)) < 0.001 and distance2(bend_place(b, vec2(-1, -1)), vec2(1.5, -0.5)) < 0.001
+    # And so it is by its other sides.
+    loop held in [at_right, at_bottom, at_left]:
+        (from, to) = ends_of(s, held)
+        one = bent_along(s, (loop i in 0 to 7: collect mix2(from, to, i / 7)), held)
+        require distance2(bend_place(one, vec2(1, 1)), vec2(2.5, 6.5)) < 0.001 and distance2(bend_place(one, vec2(-1, 1)), vec2(1.5, 6.5)) < 0.001
+    # In a mirror its right is to the left.
+    turned = bent_along(Sprite{..s, size: vec2(-1, 7)}, hangs, at_top)
+    require distance2(bend_place(turned, vec2(1, 1)), vec2(1.5, 6.5)) < 0.001
+    require distance2(bend_at(b, 3 / 7), hangs[3]) < 0.001
