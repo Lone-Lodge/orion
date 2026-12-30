@@ -6,7 +6,12 @@ enum { WAY_MOST = 48 };
 /* "1a2b3 4c5d6", nearest first, counted from where the program begins. One that `orbit package` made says
  * first which it is, "is-3f2a9c81d0e4", as the maker keeps it under. */
 char orion_way[24 + WAY_MOST * 17 + 1];
+#if defined(__APPLE__)
+/* A Mac's linker wants every name to be somewhere, so an empty one gives way to that of `orbit package`. */
+__attribute__((weak)) const char orion_build[13] = "";
+#else
 extern const char orion_build[] __attribute__((weak));
+#endif
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -88,7 +93,7 @@ static void way_walk(void *context) {
 static void way_note(void *context) {
     static int noted;
     if (noted++) return;
-    if (orion_build) snprintf(orion_way, sizeof orion_way, "is-%.16s", orion_build);
+    if (orion_build && orion_build[0]) snprintf(orion_way, sizeof orion_way, "is-%.16s", orion_build);
     way_walk(context);
     const char *to = getenv("ORION_WAY");
     if (to && to[0]) {
