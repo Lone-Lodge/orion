@@ -44,12 +44,40 @@ static int look_is_me(look_one *it, DWORD64 *room) {
     __atomic_store_n(&it->thread, me, __ATOMIC_RELEASE);
     return 1;
 }
+/* A dll may be let go of while the way through it is followed, and what is read of it is not there any more. Then the look
+ * ends where it was, and only for the thread that looks: a fault in the program is still the program's. */
+static CONTEXT look_safe;
+static DWORD look_thread;
+static int volatile look_follows, look_fell, look_found;
+static LONG WINAPI look_falls(EXCEPTION_POINTERS *info) {
+    if (GetCurrentThreadId() != look_thread || !look_follows || info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    look_follows = 0;
+    look_fell = 1;
+    *info->ContextRecord = look_safe;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+static __attribute__((noinline)) void look_follow(CONTEXT *c, DWORD64 size, unsigned *at) {
+    int exact = 1;
+    for (int i = 0; i < 256 && look_found < LOOK_DEEP && c->Rip; i++) {
+        DWORD64 image = 0, frame = 0;
+        void *data = NULL;
+        if (c->Rsp < (DWORD64)look_copy || c->Rsp + 8 > look_copy_ends) break;
+        if (c->Rip >= looks_base && c->Rip < looks_base + size) {
+            at[look_found] = (unsigned)(c->Rip - looks_base - (exact ? 0 : 1));
+            look_found = look_found + 1;
+        }
+        PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(c->Rip, &image, NULL);
+        if (entry) RtlVirtualUnwind(0, image, c->Rip, entry, c, &data, &frame, NULL);
+        else if (i == 0) { c->Rip = *(DWORD64 *)c->Rsp; c->Rsp += 8; }
+        else break;
+        exact = 0;
+    }
+}
 /* Where a thread stands. While it stands still nothing may ask for memory or a lock, since it may be the one that holds it:
  * `RtlLookupFunctionEntry` waits for a lock that is taken while a dll is loaded, and then neither would ever go on. So its
  * stack is copied, it goes on, and the way is followed in the copy, where what pointed into the stack points into the copy. */
 static int look_way_of(const look_one *of, DWORD64 size, unsigned *at) {
     CONTEXT c;
-    int count = 0, exact = 1;
     size_t words = 0;
     c.ContextFlags = CONTEXT_FULL;
     if (SuspendThread(of->thread) == (DWORD)-1) return 0;
@@ -63,20 +91,16 @@ static int look_way_of(const look_one *of, DWORD64 size, unsigned *at) {
     DWORD64 from = c.Rsp, moved = (DWORD64)look_copy - from, *own = &c.Rax;
     for (size_t i = 0; i < words; i++) if (look_copy[i] - from < of->ends - from) look_copy[i] += moved;
     for (int i = 0; i < 16; i++) if (own[i] - from < of->ends - from) own[i] += moved; /* Rax to R15 */
-    for (int i = 0; i < 256 && count < LOOK_DEEP && c.Rip; i++) {
-        DWORD64 image = 0, frame = 0;
-        void *data = NULL;
-        if (c.Rsp < (DWORD64)look_copy || c.Rsp + 8 > look_copy_ends) break;
-        if (c.Rip >= looks_base && c.Rip < looks_base + size) at[count++] = (unsigned)(c.Rip - looks_base - (exact ? 0 : 1));
-        PRUNTIME_FUNCTION entry = RtlLookupFunctionEntry(c.Rip, &image, NULL);
-        if (entry) RtlVirtualUnwind(0, image, c.Rip, entry, &c, &data, &frame, NULL);
-        else if (i == 0) { c.Rip = *(DWORD64 *)c.Rsp; c.Rsp += 8; }
-        else break;
-        exact = 0;
+    look_found = look_fell = 0;
+    RtlCaptureContext(&look_safe); /* here it goes on after a fault */
+    if (!look_fell) {
+        look_follows = 1;
+        look_follow(&c, size, at);
+        look_follows = 0;
     }
     /* A shorter stack next time leaves what was here after it. */
     memset(look_copy, 0, words * 8);
-    return count;
+    return look_found;
 }
 static DWORD WINAPI looks_go(LPVOID unused) {
     (void)unused;
@@ -85,6 +109,8 @@ static DWORD WINAPI looks_go(LPVOID unused) {
     FILETIME a, b, kernel, user;
     unsigned long long was = 0;
     int still = 0, turn = 0;
+    look_thread = GetCurrentThreadId();
+    AddVectoredExceptionHandler(1, look_falls);
     HANDLE each = CreateWaitableTimerExW(NULL, NULL, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
     while (looks_on) {
         LARGE_INTEGER due;
