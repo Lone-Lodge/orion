@@ -3132,12 +3132,9 @@ define coerce_f64(r: ConvResult) -> ConvResult:
         ConvResult{function: pr.function, scope: r.scope, id: pr.id}
 
 define text_list_has(xs: [text], needle: text) -> truth:
-    n = length(xs)
-    edit found = false
-    loop i in 0 until n:
-        if xs[i] is needle:
-            found = true
-    found
+    loop x in xs:
+        if x is needle: return true
+    false
 
 # Payload slot count for a variant: "" = 0, else csv entries.
 define variant_payload_count(scope: Scope, enum_name: text, variant: text) -> number:
@@ -3527,6 +3524,8 @@ define const_values(seen: [table]) -> [table]: loop one in seen: collect get_map
 # everywhere; of several, its own comes first, then those of the orbs it uses.
 define consts_seen_by(orb: text, all: [table]) -> [table]:
     edit out: [table] = []
+    # An orb gives many values and is asked about once.
+    edit sees: table of truth = {}
     loop one in all:
         name = get(one, "name")
         if has(one, "seen") or get(one, "orb") is orb:
@@ -3538,7 +3537,10 @@ define consts_seen_by(orb: text, all: [table]) -> [table]:
             continue
         else if length(const_owners(name)) is 1:
             out = append(out, one)
-        else if not has(const_owners(name), orb) and otir_sees(orb, get(one, "orb")):
+        else if not has(const_owners(name), orb):
+            from = get(one, "orb")
+            if not has(sees, from): sees[from] = otir_sees(orb, from)
+            if not sees[from]: continue
             edit value = get_map(one, "value")
             loop other in const_owners(name):
                 if other is not get(one, "orb") and otir_sees(orb, other) and is_own_file(other) is is_own_file(get(one, "orb")):
@@ -14139,7 +14141,6 @@ define num_learnt(key: text):
     parts = split_bytes(key, 58)
     asked = "num:asked:{parts[1]}:{num_whose(parts, 3)}"
     if slot_has(asked):
-        names: list of text = slot_get(asked)
         # What a name of its own is seen with is noted where it is given, before it is read.
         kind = parts[2]
         # One seen with something else before and with a number now is read anew.
@@ -14149,12 +14150,9 @@ define num_learnt(key: text):
         # it is handed and what it answers.
         is_inner = (kind is "v" or kind is "e") and parts[3] is not "" and parts[3] is not "num" and parts[4] is not "" and
             slot_has(num_k_known("isfn", "", parts[3])) and not slot_has(num_k_known("own", parts[3], parts[4]))
-        loop name in names:
+        loop i in 1 to slot_get_number(asked):
+            name = slot_get("{asked}:{i}")
             if name is not own and (not is_inner or name is parts[3]): slot_set("num:again:{name}", 1)
-
-define num_is_asked(owner: text) -> truth:
-    now: table of number = slot_get("num:asked now")
-    has(now, owner)
 
 # The function that is gone through asks about something of `owner`, a function, a type or
 # a field.
@@ -14163,21 +14161,21 @@ define num_ask(owner: text):
     if asking is "" or slot_get("num:asked last", "") is owner:
         return
     slot_set("num:asked last", owner)
-    if num_is_asked(owner): return
-    edit now: table of number = slot_get("num:asked now")
-    slot_set("num:asked now", 0)
-    now[owner] = 1
-    slot_set("num:asked now", now)
+    # Which turn asked last, under each owner: a table of what this turn has asked was copied
+    # for every one that was put in.
+    turn = slot_get_number("num:turn")
+    asked_at = "num:asked at:{owner}"
+    if slot_int_or_zero(asked_at) is turn: return
+    slot_set(asked_at, turn)
     first = num_whose(split_bytes(owner, 58), 0)
     once = "{asking}::{first}"
     if not slot_has(once):
         slot_set(once, 1)
         key = "num:asked:{slot_int_or_zero("num:runs")}:{first}"
-        edit names: list of text = if slot_has(key) then slot_get(key) else []
-        # Let go of there, so that it grows where it lies.
-        slot_set(key, 0)
-        names = append(names, slot_get("num:asking name"))
-        slot_set(key, names)
+        # Each under a number of its own: a list was copied for every one put in.
+        at = slot_int_or_zero(key) + 1
+        slot_set(key, at)
+        slot_set("{key}:{at}", slot_get("num:asking name"))
 
 # An operator that answers yes or no, whatever it is asked about.
 define num_is_truth_op(op: text) -> truth:
@@ -16746,8 +16744,7 @@ define num_pass(program: table) -> table:
                 slot_set("num:asking", "num:asks:{slot_int_or_zero("num:runs")}:{get_or(d, "name", "")}")
                 slot_set("num:asking name", get_or(d, "name", ""))
                 slot_set("num:asked last", "")
-                none_yet: table of number = {}
-                slot_set("num:asked now", none_yet)
+                slot_set("num:turn", slot_int_or_zero("num:turn") + 1)
             # Without fractions all that is left to learn is what a handed
             # function is called with (`fttype`, `fttv`).
             if get(d, "kind") is "Fn" and (not num_none() or slot_has(num_k_known("takesfn", get(d, "name"), ""))):
