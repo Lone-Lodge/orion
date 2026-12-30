@@ -9,8 +9,8 @@
 // node speed.js game.wasm --held [--laps 24] set_way,1 set_way,2: does the one and the other over and over, and fails when it
 // goes on taking memory. tools/memory_test.sh does that.
 //
-// node speed.js game.wasm --play [--pictures 6000] [--seed 1] [--rest 1800] [--computer]: plays it as one who presses this and that, and
-// fails when it stops, or takes more and more memory once it is left alone. tools/play_test.sh does that.
+// node speed.js game.wasm --play [--pictures 6000] [--seed 1] [--rest 1800] [--computer]: plays it as one who presses this and that, or
+// with --edits as one who builds in its editor, and fails when it stops, or takes more and more memory once it is left alone. tools/play_test.sh does that.
 //
 // The page's own code runs here (runtime/orion_screen.js), on a card that does nothing. So the
 // counts are the same on every computer, and they are what decides, also for the program's own work: its instructions are
@@ -164,7 +164,7 @@ async function openPage(file, first, counts) {
     crypto: { getRandomValues: (bytes) => bytes.fill(7) },
     fetch: async (name) => { const at = path.join(path.dirname(file), name); return { ok: fs.existsSync(at), arrayBuffer: async () => new Uint8Array(fs.readFileSync(at)).buffer }; },
     navigator: { language: 'en', userAgent: '', gpu: { requestAdapter: async () => dull({ limits: {}, features: new Set(), info: {}, requestDevice: async () => fakeDevice() }) } },
-    document: { ...element(), body: element(), documentElement: { lang: 'en' }, createElement: element, hasFocus: () => true, activeElement: canvas },
+    document: { ...element(), body: element(), documentElement: { lang: 'en' }, createElement: element, execCommand: () => true, hasFocus: () => true, activeElement: canvas },
     requestAnimationFrame: (then) => next.push(then),
     GPUBufferUsage: flags, GPUTextureUsage: flags, GPUShaderStage: flags, GPUMapMode: flags,
   };
@@ -418,8 +418,82 @@ async function held(file, given) {
 }
 
 // Somebody who does this and that without a thought: the same for the same seed. What a hand can do is some pictures long.
-function hands(page, seed) {
+// One who builds in the editor with a mouse and without a thought: presses, pulls, turns the view, rings, keys with Ctrl. The hand often
+// lets go in the picture it moved in, as it does where a picture takes long.
+function edited(page, state) {
+  const lot = () => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state / 2 ** 32; };
+  const among = (all) => all[Math.floor(lot() * all.length)], said = [], held = { ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+  const says = (text) => { said.push(text); if (said.length > 14) said.shift(); };
+  // Half of all is done in the middle, where the things and the rings are.
+  const spot = () => (lot() < 0.5 ? { x: WIDE * (0.35 + lot() * 0.3), y: HIGH * (0.35 + lot() * 0.3) } : { x: lot() * WIDE, y: lot() * HIGH });
+  const pointer = (what, at, button) => page.does(what, { offsetX: at.x, offsetY: at.y, clientX: at.x, clientY: at.y, pointerId: 1, pointerType: 'mouse', isPrimary: true, button, movementX: 0, movementY: 0 });
+  const key = (what, code) => page.does(what, { code, key: code.startsWith('Key') ? code.slice(3).toLowerCase() : code.startsWith('Digit') ? code.slice(5) : code === 'Space' ? ' ' : code, ...held });
+  const place = ({ x, y }) => `${Math.round(x)},${Math.round(y)}`;
+  const begun = [];
+  let at = spot(), picture = 0;
+  const pull = () => {
+    const button = lot() < 0.8 ? 0 : 2, from = spot(), to = spot(), long = Math.floor(lot() * 20), quick = lot() < 0.4;
+    says(`${button ? 'right ' : ''}${place(from)} to ${place(to)} in ${long}`);
+    return (i) => {
+      if (i === 0) { pointer('pointermove', from, button); pointer('pointerdown', from, button); return true; }
+      const part = Math.min(1, i / Math.max(1, long));
+      at = { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part };
+      if (i <= long || quick) pointer('pointermove', at, button);
+      if (i < long || (i === long && !quick)) return true;
+      pointer('pointerup', at, button);
+      return false;
+    };
+  };
+  const press = () => {
+    const button = lot() < 0.75 ? 0 : 2, there = lot() < 0.3 ? at : spot();
+    says(`${button ? 'right ' : ''}${place(there)}`);
+    return (i) => { if (i === 0) { pointer('pointermove', there, button); pointer('pointerdown', there, button); return true; } pointer('pointerup', there, button); return false; };
+  };
+  const type = () => {
+    const code = among(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Space', 'Space', 'Escape', 'Tab', 'F1', 'F2', 'KeyE', 'KeyQ', 'KeyF', 'Digit1', 'Digit5', 'Minus', 'Enter', 'Delete', 'End', 'KeyC']), long = 1 + Math.floor(lot() * 25);
+    says(`${code} for ${long}`);
+    return (i) => { if (i === 0) key('keydown', code); if (i === long) key('keyup', code); return i < long; };
+  };
+  const command = () => {
+    const code = among(['KeyZ', 'KeyZ', 'KeyZ', 'KeyY', 'KeyD', 'KeyA', 'KeyC', 'KeyV', 'KeyX', 'KeyG']);
+    says(`Ctrl ${code}`);
+    return (i) => {
+      if (i === 0) { held.ctrlKey = true; key('keydown', 'ControlLeft'); key('keydown', code); return true; }
+      key('keyup', code); held.ctrlKey = false; key('keyup', 'ControlLeft');
+      return false;
+    };
+  };
+  const other = () => {
+    if (lot() < 0.8) { const deltaY = lot() < 0.5 ? 100 : -100; says(`wheel ${deltaY}`); return () => { page.does('wheel', { deltaX: 0, deltaY, deltaMode: 0, offsetX: at.x, offsetY: at.y, clientX: at.x, clientY: at.y }); return false; }; }
+    const wide = 0.3 + lot(), high = 0.3 + lot();
+    says(`window ${wide.toFixed(2)} x ${high.toFixed(2)}`);
+    return () => { page.size(wide, high); return false; };
+  };
+  return {
+    said,
+    turn() {
+      picture++;
+      // The first picture a menu could be over, and then the editor.
+      if (picture === 120) key('keydown', 'Enter');
+      if (picture === 124) key('keyup', 'Enter');
+      if (picture === 200) key('keydown', 'F1');
+      if (picture === 204) key('keyup', 'F1');
+      if (picture < 260) return 1000 / 60;
+      // A key may be held while the hand does something else: one walks with the ring open.
+      if (begun.length < 1 || (begun.length < 2 && lot() < 0.06)) {
+        const what = lot(), is_free = !begun.some((b) => b.hand);
+        const hand = is_free && what < 0.6;
+        begun.push({ hand, i: 0, does: hand ? (what < 0.32 ? press() : pull()) : what < 0.8 ? type() : what < 0.93 ? command() : other() });
+      }
+      for (const b of [...begun]) if (!b.does(b.i++)) begun.splice(begun.indexOf(b), 1);
+      return lot() < 0.05 ? 180 : 1000 / 60;
+    },
+  };
+}
+
+function hands(page, seed, edits) {
   let state = seed >>> 0 || 1;
+  if (edits) return edited(page, state);
   const lot = () => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; state >>>= 0; return state / 2 ** 32; };
   const among = (all) => all[Math.floor(lot() * all.length)];
   const KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'Tab', 'Escape', 'F1', 'F2', 'KeyE', 'KeyZ', 'Digit1', 'Digit2', 'ShiftLeft', 'Delete'];
@@ -484,7 +558,8 @@ function hands(page, seed) {
 // does anything. One that is closed from its own menu is opened again.
 async function played(file, given) {
   const option = (name, other) => { const at = given.indexOf(name); return at < 0 ? other : Number(given.splice(at, 2)[1]); };
-  if (given.includes('--computer')) onComputer();
+  const edits = given.includes('--edits');
+  if (edits || given.includes('--computer')) onComputer();
   const pictures = option('--pictures', 6000), seed = option('--seed', 1), rest = option('--rest', 1800), name = path.basename(file, '.wasm');
   let count = 0, opened = 0, page = null, hand = null, longest = 0, alone = 0, worst = 0;
   const stops = (why) => { throw new Error(`${name} stopped at picture ${alone} of the ${opened}. time it was opened, seed ${seed}: ${why}\n       before that: ${hand.said.join(', ')}`); };
@@ -494,7 +569,7 @@ async function played(file, given) {
     if (page.wrong()) stops(page.wrong());
     longest = Math.max(longest, alone);
   };
-  const open = async () => { page = await openPage(file); alone = 0; hand = hands(page, seed + opened++); };
+  const open = async () => { page = await openPage(file); alone = 0; hand = hands(page, seed + opened++, edits); };
   await open();
   const floor = [];
   while (count++ < pictures) {
