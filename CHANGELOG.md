@@ -35,6 +35,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **An orb from somebody else reaches only what you allow** - `orbit add` asks before it takes one in: files, the net, other programs, the rest of the computer, or
+  C code that nobody can check. The answer stands under `[allow]` in Orbit.toml. The compiler follows everything the orb calls and makes no program when it reaches more, and
+  `orbit update` asks again when a new version wants more. Before, an orb had all that the program has.
 - **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
   one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
 - **Types with a condition** - `type Month = 1 to 12`, `type Share = 0.0 to 1.0`, `type Name = text where length(value) > 0`. A value that is not one is stopped when the program is
