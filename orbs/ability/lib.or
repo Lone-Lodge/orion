@@ -1,10 +1,11 @@
 # ability - what one can do to another, and what then happens, as rules in a text.
 #
-#   Book  read_book  book_of
-#   Effects  new_effects  take_part  put_on  take_off  alter_by  change_book
-#   amount_of  is_in  states_of  taking_part
-#   Aim  Answer  can_use  use_ability  cooling  shots_flying  land_shot
-#   run_effects  Happening  Sort  news  why
+#   Book  read_book  book_of  no_book
+#   Effects  new_effects  take_part  put_on  take_off  alter_by  alter_from  change_book
+#   amount_of  share_of  is_in  states_of  taking_part
+#   Aim  Answer  can_use  use_ability  cooling  ready_in  charges_left  shots_flying  land_shot
+#   casting_now  InHand  break_off  part_kept  PartKept  StateKept  take_part_as
+#   run_effects  Happening  Sort  news  why  about_what
 #
 #   book = read_book(file_read("magic.rules"))
 #   take_part(edit fx, book, who, goblin, 2, ["goblin"])
@@ -16,6 +17,7 @@
 
 use config
 use math
+use option (unwrap_or)
 use scene
 use world
 
@@ -32,10 +34,10 @@ public type Whom: me, them, near(f32)
 
 public type Side: anyone, friends, foes
 
-public type Deed: alter(text, f32), give(text), take(text), shove(f32), cast(text), tell(text)
+public type RuleDeed: alter(text, f32), give(text), take(text), shove(f32), cast(text), tell(text), spawn(text), destroy, note(text, f32)
 
 # All that a thing in a book can say. What belongs to which kind is in the README.
-public type Entry: sort: Kind, start: maybe f32, least: maybe f32, most: maybe f32, up_to: maybe text, grows: maybe f32, lasts: maybe f32, stacks: maybe f32, marks: maybe list of text, times: maybe table of f32, plus: maybe table of f32, takes: maybe table of f32, blocks: maybe list of text, ends: maybe list of text, cost: maybe table of f32, wait: maybe f32, reach: maybe f32, flies: maybe f32, wide: maybe f32, when: maybe Moment, who: maybe Whom, side: maybe Side, chance: maybe f32, by: maybe text, needs: maybe list of text, unless: maybe list of text, only: maybe list of text, spares: maybe list of text, do: maybe list of Deed
+public type Entry: sort: Kind, start: maybe f32, least: maybe f32, most: maybe f32, up_to: maybe text, grows: maybe f32, lasts: maybe f32, stacks: maybe f32, marks: maybe list of text, times: maybe table of f32, plus: maybe table of f32, takes: maybe table of f32, blocks: maybe list of text, ends: maybe list of text, cost: maybe table of f32, wait: maybe f32, reach: maybe f32, flies: maybe f32, wide: maybe f32, cast_time: maybe f32, charges: maybe f32, look: maybe text, when: maybe Moment, who: maybe Whom, side: maybe Side, chance: maybe f32, by: maybe text, needs: maybe list of text, unless: maybe list of text, only: maybe list of text, spares: maybe list of text, do: maybe list of RuleDeed
 
 # --- A book ---
 # Names are looked up once, when the book is made. After that everything is places in
@@ -48,7 +50,7 @@ type Span: from: u32, upto: u32
 
 type State: lasts: f32, stacks: f32, marks: Span, mods: Span, takes: Span, blocks: Span, ends: Span, rules: Span
 
-type Skill: wait: f32, reach: f32, flies: f32, wide: f32, side: Side, marks: Span, cost: Span, needs: Span, unless: Span, rules: Span
+type Skill: cast_time: f32, charges: f32, look: text, wait: f32, reach: f32, flies: f32, wide: f32, side: Side, marks: Span, cost: Span, needs: Span, unless: Span, rules: Span
 
 type Trigger: when_used, at_first, at_last, ticks, gets_mark, loses_number, runs_empty
 
@@ -57,7 +59,7 @@ type WhomSort: to_me, to_them, to_near
 # `on` is the state or the ability it stands in, `marks` are that one's.
 type Rule: trigger: Trigger, gap: f32, about: number, whom: WhomSort, far: f32, side: Side, chance: f32, by: number, marks: Span, needs: Span, unless: Span, only: Span, spares: Span, deeds: Span
 
-type DeedSort: do_alter, do_give, do_take, do_push, do_cast, do_tell
+type DeedSort: do_alter, do_give, do_take, do_push, do_cast, do_tell, do_spawn, do_destroy, do_note
 
 public type Act: sort: DeedSort, what: number, amount: f32
 
@@ -86,6 +88,15 @@ public define read_book(source: text) -> result Book:
         error(why) then error(why)
 
 type Maker: book: Book, why: text
+
+# The states that are for ever unless somebody takes them: what one is, and not what happens to one.
+public define lasting_states(book: Book) -> list of text:
+    example length(lasting_states(no_book())) is 0
+    loop i, name in book.state_names where book.states[i].lasts >= for_ever: collect name
+
+public define no_book() -> Book:
+    example length(no_book().rules) is 0
+    empty_book()
 
 define empty_book() -> Book:
     Book{number_names: [], state_names: [], ability_names: [], mark_names: [], rule_names: [], words: [], counts: [], states: [], skills: [], rules: [], acts: [], mods: [], pairs: [], marks: []}
@@ -150,7 +161,7 @@ define kind_word(k: Kind) -> text:
 # Every number that is written there.
 define numbers_in(e: Entry) -> list of f32:
     edit out: list of f32 = []
-    loop one in [e.start, e.least, e.most, e.grows, e.lasts, e.stacks, e.wait, e.reach, e.flies, e.wide, e.chance]:
+    loop one in [e.start, e.least, e.most, e.grows, e.lasts, e.stacks, e.wait, e.reach, e.flies, e.wide, e.cast_time, e.charges, e.chance]:
         choose one:
             some(x) then out = append(out, x)
             none then 0
@@ -168,6 +179,7 @@ define numbers_in(e: Entry) -> list of f32:
                 choose deed:
                     alter(_name, by) then out = append(out, by)
                     shove(speed) then out = append(out, speed)
+                    note(_name, by) then out = append(out, by)
                     _ then 0
         none then 0
     out
@@ -209,6 +221,9 @@ define not_for(e: Entry) -> text:
         if e.reach is not none: return "reach"
         if e.flies is not none: return "flies"
         if e.wide is not none: return "wide"
+        if e.cast_time is not none: return "cast_time"
+        if e.charges is not none: return "charges"
+        if e.look is not none: return "look"
     if not r and e.when is not none: return "when"
     if not r and not a:
         if e.who is not none: return "who"
@@ -291,7 +306,7 @@ define add_entry(edit m: Maker, scene: Scene<Entry>, at: number):
     side = choose e.side:
         some(found) then found
         none then Side.anyone
-    m.book.skills = append(m.book.skills, Skill{wait: real_or(e.wait, 0), reach: real_or(e.reach, for_ever), flies: real_or(e.flies, 0), wide: real_or(e.wide, 0), side: side, marks: marks, cost: cost, needs: needs, unless: unless, rules: rules})
+    m.book.skills = append(m.book.skills, Skill{cast_time: max(0, real_or(e.cast_time, 0)), charges: max(1, floor(real_or(e.charges, 1))), look: unwrap_or(e.look, ""), wait: max(0, real_or(e.wait, 0)), reach: real_or(e.reach, for_ever), flies: real_or(e.flies, 0), wide: real_or(e.wide, 0), side: side, marks: marks, cost: cost, needs: needs, unless: unless, rules: rules})
 
 define add_rule(edit m: Maker, path: text, e: Entry, marks: Span, in_ability: truth):
     edit trigger = Trigger.when_used
@@ -349,7 +364,7 @@ define add_rule(edit m: Maker, path: text, e: Entry, marks: Span, in_ability: tr
     m.book.rule_names = append(m.book.rule_names, path)
     m.book.rules = append(m.book.rules, Rule{trigger: trigger, gap: gap, about: about, whom: whom, far: far, side: side, chance: real_or(e.chance, 1), by: by, marks: marks, needs: needs, unless: unless, only: only, spares: spares, deeds: Span{from: from, upto: length(m.book.acts)}})
 
-define add_act(edit m: Maker, path: text, d: Deed):
+define add_act(edit m: Maker, path: text, d: RuleDeed):
     act = choose d:
         alter(name, by) then Act{sort: DeedSort.do_alter, what: find(edit m, m.book.number_names, name, path, "number"), amount: by}
         give(name) then Act{sort: DeedSort.do_give, what: find(edit m, m.book.state_names, name, path, "state"), amount: 0}
@@ -359,13 +374,17 @@ define add_act(edit m: Maker, path: text, d: Deed):
             Act{sort: DeedSort.do_take, what: max(at, 0), amount: 0}
         shove(speed) then Act{sort: DeedSort.do_push, what: 0, amount: speed}
         cast(name) then Act{sort: DeedSort.do_cast, what: find(edit m, m.book.ability_names, name, path, "ability"), amount: 0}
-        tell(word) then
-            edit at = place_in(m.book.words, word)
-            if at < 0:
-                at = length(m.book.words)
-                m.book.words = append(m.book.words, word)
-            Act{sort: DeedSort.do_tell, what: at, amount: 0}
+        tell(word) then Act{sort: DeedSort.do_tell, what: word_number(edit m, word), amount: 0}
+        spawn(name) then Act{sort: DeedSort.do_spawn, what: word_number(edit m, name), amount: 0}
+        destroy then Act{sort: DeedSort.do_destroy, what: 0, amount: 0}
+        note(name, by) then Act{sort: DeedSort.do_note, what: word_number(edit m, name), amount: by}
     m.book.acts = append(m.book.acts, act)
+
+define word_number(edit m: Maker, word: text) -> number:
+    at = place_in(m.book.words, word)
+    if at >= 0: return at
+    m.book.words = append(m.book.words, word)
+    length(m.book.words) - 1
 
 # --- Who is in what ---
 
@@ -376,7 +395,7 @@ type Active: state: u32, on: Id, by: Id, stacks: f32, age: f32, left: f32, next:
 # What flies to where it is aimed. `to` follows `them` as long as they are there.
 public type Shot: ability: number, by: Id, them: Id, from: Vec3, at: Vec3, to: Vec3, because: number
 
-public type Sort: used, began, ended, changed, pushed, told, landed, cut_off
+public type Sort: used, began, ended, changed, pushed, told, landed, cut_off, begins_cast, broken_off, spawned, destroyed, noted
 
 # Something that happened. `what` is the ability, the state, the number or the word it is
 # about, `rule` the rule that did it and `because` the `serial` of what led to that; -1 is
@@ -386,9 +405,12 @@ public type Happening: serial: number, because: number, sort: Sort, what: number
 # A rule that is to be done. `depth` is how many led to it in the same moment.
 type Due: rule: number, me: Id, them: Id, at: Vec3, stacks: f32, because: number, depth: number
 
+# An ability that somebody has begun and that is not done yet. `turn` 0 is nobody.
+type Casting: ability: number, by: Id, them: Id, to: Vec3, left: f32, because: number
+
 # All that changes while the game runs. It is a value, so it can be kept and gone back to.
 # `amounts` has one for each number of the book, for each place in the world.
-public type Effects: turns: list of u32, sides: list of number, heads: list of u32, amounts: list of f32, times: list of f32, plus: list of f32, ready_at: list of number, active: list of Active, free: list of u32, shots: list of Shot, due: list of Due, happened: list of Happening, serial: number, seen: number, new_from: number, clock: number, steps: number, numbers: number, skills: number
+public type Effects: turns: list of u32, sides: list of number, heads: list of u32, amounts: list of f32, times: list of f32, plus: list of f32, ready_at: list of number, active: list of Active, free: list of u32, shots: list of Shot, casting: list of Casting, due: list of Due, happened: list of Happening, serial: number, seen: number, new_from: number, clock: number, steps: number, numbers: number, skills: number
 
 # What is remembered for `why`, at least. Twice as much is kept before the oldest go.
 remembered = 4096
@@ -403,7 +425,7 @@ most_worth = 1000000000000.0
 
 public define new_effects() -> Effects:
     example length(news(new_effects())) is 0
-    Effects{turns: [], sides: [], heads: [], amounts: [], times: [], plus: [], ready_at: [], active: [], free: [], shots: [], due: [], happened: [], serial: 0, seen: 0, new_from: 0, clock: 0, steps: 0, numbers: 0, skills: 0}
+    Effects{turns: [], sides: [], heads: [], amounts: [], times: [], plus: [], ready_at: [], active: [], free: [], shots: [], casting: [], due: [], happened: [], serial: 0, seen: 0, new_from: 0, clock: 0, steps: 0, numbers: 0, skills: 0}
 
 nobody = Id{slot: 0, turn: 0}
 
@@ -453,6 +475,7 @@ define forget(edit fx: Effects, slot: number):
         at = next
     fx.heads[slot] = 0
     fx.turns[slot] = 0
+    if length(fx.casting) > 0: fx.casting = keep(fx.casting, (c: Casting) -> truth: c.by.slot is not slot)
 
 define state_at(book: Book, name: text) -> number:
     at = place_in(book.state_names, name)
@@ -479,6 +502,14 @@ public define alter_by(edit fx: Effects, book: Book, id: Id, number: text, by: f
     require at >= 0
     if is_part(fx, id): alter_number(edit fx, book, at, by, id, id, vec3(0, 0, 0), -1, -1, 0)
 
+# The same, when it is somebody else's doing.
+# no example: changes what it is given - proven by test_what_comes_and_goes_is_told
+public define alter_from(edit fx: Effects, book: Book, id: Id, number: text, by: f32, from: Id):
+    at = place_in(book.number_names, number)
+    # The book has no such number.
+    require at >= 0
+    if is_part(fx, id): alter_number(edit fx, book, at, by, id, from, vec3(0, 0, 0), -1, -1, 0)
+
 # What a number is worth now, with all that the states make of it.
 # no example: needs a book - proven by test_numbers_and_what_changes_them
 public define amount_of(fx: Effects, book: Book, id: Id, number: text) -> f32:
@@ -494,6 +525,16 @@ define worth(fx: Effects, slot: number, number: number) -> f32:
 define top_of(fx: Effects, book: Book, slot: number, number: number) -> f32:
     c = book.counts[number]
     if c.up_to < 0 then c.most else min(c.most, worth(fx, slot, c.up_to))
+
+# How much there is between the least and the most it can be, from 0 to 1. A number without a top is measured by what it began with.
+# no example: needs a book - proven by test_numbers_and_what_changes_them
+public define share_of(fx: Effects, book: Book, id: Id, number: text) -> f32:
+    at = place_in(book.number_names, number)
+    if at < 0 or not is_part(fx, id): return 0
+    top = top_of(fx, book, id.slot, at)
+    whole = if top >= for_ever then book.counts[at].start else top
+    least = book.counts[at].least
+    if whole <= least then 0 else clamp((worth(fx, id.slot, at) - least) / (whole - least), 0, 1)
 
 # Is it in a state that is called this or has the mark?
 # no example: needs a book - proven by test_fire_burns_spreads_and_goes_out
@@ -573,8 +614,9 @@ public define why(fx: Effects, serial: number) -> list of Happening:
 public type Aim: at_me, at_one(Id), at_place(Vec3)
 
 # Can it be used? `waits` says how many seconds, `short_of` which number, `too_far` how many
-# metres too far, `held_back` the state that stops it and `needs` the one that is missing.
-public type Answer: ready, waits(f32), short_of(text), too_far(f32), held_back(text), lacking(text), not_here
+# metres too far, `held_back` the state that stops it `lacking` the one that is missing, and
+# `casts` how many seconds it is still busy with another one.
+public type Answer: ready, waits(f32), short_of(text), too_far(f32), held_back(text), lacking(text), not_here, casts(f32)
 
 define aimed_at(at: Column<Vec3>, world: World, id: Id, aim: Aim) -> Vec3:
     here = spot_of(at, world, id, vec3(0, 0, 0))
@@ -597,7 +639,8 @@ public define can_use(fx: Effects, book: Book, world: World, at: Column<Vec3>, i
     if missing >= 0: return lacking(book.mark_names[missing])
     loop i in (skill.unless.from as number) until (skill.unless.upto as number):
         if has_mark(fx, book, id.slot, book.marks[i] as number): return held_back(book.mark_names[book.marks[i]])
-    left = fx.ready_at[id.slot * fx.skills + k] - fx.clock
+    loop c in fx.casting: if c.by is id: return casts(c.left)
+    left = ready_in(fx, book, id, k)
     if left > 0.000001: return waits(left)
     loop i in (skill.cost.from as number) until (skill.cost.upto as number):
         c = book.pairs[i]
@@ -606,8 +649,39 @@ public define can_use(fx: Effects, book: Book, world: World, at: Column<Vec3>, i
     if far > skill.reach: return too_far(far - skill.reach)
     ready
 
+# Seconds until ability number `k` can be used again, whatever else stops it. With `charges` the wait of each comes after the other's,
+# and one can use it as long as there is one left.
+# no example: needs a book - proven by test_charges_come_back_one_by_one
+public define ready_in(fx: Effects, book: Book, id: Id, k: number) -> number:
+    max(0.0, fx.ready_at[id.slot * fx.skills + k] - fx.clock - (book.skills[k].charges - 1) * book.skills[k].wait)
+
+# How many times it can be used before one has to wait.
+# no example: needs a book - proven by test_charges_come_back_one_by_one
+public define charges_left(fx: Effects, book: Book, id: Id, ability: text) -> number:
+    k = place_in(book.ability_names, ability)
+    if k < 0 or not is_part(fx, id): return 0
+    skill = book.skills[k]
+    if skill.wait <= 0: return to_whole(skill.charges)
+    owed = max(0.0, fx.ready_at[id.slot * fx.skills + k] - fx.clock) / skill.wait
+    max(0, to_whole(floor(skill.charges - owed + 0.00001)))
+
+# What somebody is in the middle of using, and how much of it is done, from 0 to 1. "" is nothing.
+public type InHand: ability: text, done: f32
+# no example: needs a book - proven by test_what_takes_time_can_be_broken_off
+public define casting_now(fx: Effects, book: Book, id: Id) -> InHand:
+    loop c in fx.casting: if c.by is id: return InHand{ability: book.ability_names[c.ability], done: clamp(1 - c.left / max(0.001, book.skills[c.ability].cast_time), 0, 1)}
+    InHand{ability: "", done: 0}
+
+# Nothing comes of what it was in the middle of: it was struck, or moved. What it cost is spent.
+# no example: changes what it is given - proven by test_what_takes_time_can_be_broken_off
+public define break_off(edit fx: Effects, id: Id):
+    was = fx.casting
+    fx.casting = keep(was, (c: Casting) -> truth: c.by is not id)
+    if length(was) is length(fx.casting): return
+    loop c in was where c.by is id: _ = happen(edit fx, Happening{serial: 0, because: c.because, sort: Sort.broken_off, what: c.ability, rule: -1, on: id, by: id, amount: c.left, at: c.to, way: vec3(0, 0, 0)})
+
 # Uses it if it can be used, and answers as `can_use`. What it does comes in the next step,
-# or when the shot is there.
+# when its `cast_time` is over or when the shot is there.
 # no example: needs a book and a world - proven by test_an_ability_costs_waits_and_reaches
 public define use_ability(edit fx: Effects, book: Book, world: World, at: Column<Vec3>, id: Id, ability: text, aim: Aim) -> Answer:
     answer = can_use(fx, book, world, at, id, ability, aim)
@@ -620,12 +694,14 @@ public define use_ability(edit fx: Effects, book: Book, world: World, at: Column
         at_me then id
         at_one(other) then other
         at_place(_p) then nobody
-    serial = happen(edit fx, Happening{serial: 0, because: -1, sort: Sort.used, what: k, rule: -1, on: them, by: id, amount: 0, at: to, way: vec3(0, 0, 0)})
+    serial = happen(edit fx, Happening{serial: 0, because: -1, sort: if skill.cast_time > 0 then Sort.begins_cast else Sort.used, what: k, rule: -1, on: them, by: id, amount: 0, at: to, way: vec3(0, 0, 0)})
     loop i in (skill.cost.from as number) until (skill.cost.upto as number):
         c = book.pairs[i]
         alter_number(edit fx, book, c.what as number, 0 - c.amount, id, id, here, -1, serial, 0)
-    fx.ready_at[id.slot * fx.skills + k] = fx.clock + skill.wait
-    let_go(edit fx, book, k, id, them, here, to, serial, 0)
+    i = id.slot * fx.skills + k
+    fx.ready_at[i] = max(fx.ready_at[i], fx.clock) + skill.wait
+    if skill.cast_time > 0: fx.casting = append(fx.casting, Casting{ability: k, by: id, them: them, to: to, left: skill.cast_time, because: serial})
+    else: let_go(edit fx, book, k, id, them, here, to, serial, 0)
     answer
 
 # The ability does what it does now, or flies there first.
@@ -642,7 +718,7 @@ define let_go(edit fx: Effects, book: Book, ability: number, by: Id, them: Id, f
 public define cooling(fx: Effects, book: Book, id: Id, ability: text) -> f32:
     k = place_in(book.ability_names, ability)
     if k < 0 or not is_part(fx, id) or book.skills[k].wait <= 0: return 0
-    clamp((fx.ready_at[id.slot * fx.skills + k] - fx.clock) / book.skills[k].wait, 0, 1)
+    clamp(ready_in(fx, book, id, k) / book.skills[k].wait, 0, 1)
 
 # What is on its way, to draw.
 public define shots_flying(fx: Effects) -> list of Shot:
@@ -833,10 +909,11 @@ define do_rule(edit fx: Effects, book: Book, world: World, at: Column<Vec3>, edi
     # A word is told even when it hits nobody: the ground shows where it struck.
     if nobody_yet and (r.whom is WhomSort.to_near or r.whom is WhomSort.to_them and not is_part(fx, due.them)):
         loop i in (r.deeds.from as number) until (r.deeds.upto as number):
-            if book.acts[i].sort is DeedSort.do_tell: tell_word(edit fx, book.acts[i].what, due, nobody, middle)
+            if book.acts[i].sort is DeedSort.do_tell: tell_word(edit fx, Sort.told, book.acts[i].what, due, nobody, middle)
+            if book.acts[i].sort is DeedSort.do_spawn: tell_word(edit fx, Sort.spawned, book.acts[i].what, due, nobody, middle)
 
-define tell_word(edit fx: Effects, word: number, due: Due, on: Id, at: Vec3):
-    _ = happen(edit fx, Happening{serial: 0, because: due.because, sort: Sort.told, what: word, rule: due.rule, on: on, by: due.me, amount: due.stacks, at: at, way: vec3(0, 0, 0)})
+define tell_word(edit fx: Effects, sort: Sort, word: number, due: Due, on: Id, at: Vec3):
+    _ = happen(edit fx, Happening{serial: 0, because: due.because, sort: sort, what: word, rule: due.rule, on: on, by: due.me, amount: due.stacks, at: at, way: vec3(0, 0, 0)})
 
 define push_from(r: Rule, at: Column<Vec3>, world: World, me: Id, middle: Vec3) -> Vec3:
     if r.whom is WhomSort.to_near: return middle
@@ -865,7 +942,12 @@ define do_deeds(edit fx: Effects, book: Book, r: Rule, due: Due, id: Id, at: Col
                 let_go(edit fx, book, act.what, due.me, id, spot_of(at, world, due.me, middle), here, serial, due.depth)
             do_tell then
                 # Once for all that it hits, where it struck.
-                if first or r.whom is not WhomSort.to_near: tell_word(edit fx, act.what, due, id, told_at(r, middle, here))
+                if first or r.whom is not WhomSort.to_near: tell_word(edit fx, Sort.told, act.what, due, id, told_at(r, middle, here))
+
+            do_spawn then
+                if first or r.whom is not WhomSort.to_near: tell_word(edit fx, Sort.spawned, act.what, due, id, told_at(r, middle, here))
+            do_note then _ = happen(edit fx, Happening{serial: 0, because: due.because, sort: Sort.noted, what: act.what, rule: due.rule, on: id, by: due.me, amount: act.amount * power, at: here, way: vec3(0, 0, 0)})
+            do_destroy then _ = happen(edit fx, Happening{serial: 0, because: due.because, sort: Sort.destroyed, what: -1, rule: due.rule, on: id, by: due.me, amount: 0, at: here, way: vec3(0, 0, 0)})
 
 # --- Who is near ---
 # Everybody sorted by the square they stand in, made the first time in a step that somebody
@@ -970,6 +1052,7 @@ public define run_effects(edit fx: Effects, book: Book, world: World, at: Column
     loop slot, turn in fx.turns:
         if turn is not 0 and not exists(world, Id{slot: slot, turn: turn}): forget(edit fx, slot)
     grow(edit fx, book, dt)
+    if length(fx.casting) > 0: cast_on(edit fx, book, world, at, dt)
     fly(edit fx, book, world, at, edit grid, dt)
     age(edit fx, book, dt)
     # Those that came by themselves are all done, and so many more.
@@ -984,6 +1067,22 @@ public define run_effects(edit fx: Effects, book: Book, world: World, at: Column
         i += 1
     fx.due = []
     fx.seen = fx.serial
+
+# Those who are in the middle of an ability come on with it, or have got a mark that stops them.
+define cast_on(edit fx: Effects, book: Book, world: World, at: Column<Vec3>, dt: f32):
+    was = fx.casting
+    fx.casting = []
+    loop c in was:
+        if not taking_part(fx, world, c.by): continue
+        skill = book.skills[c.ability]
+        here = spot_of(at, world, c.by, vec3(0, 0, 0))
+        to = spot_of(at, world, c.them, c.to)
+        if has_any(fx, book, c.by.slot, skill.unless):
+            _ = happen(edit fx, Happening{serial: 0, because: c.because, sort: Sort.broken_off, what: c.ability, rule: -1, on: c.by, by: c.by, amount: c.left, at: here, way: vec3(0, 0, 0)})
+        else if c.left - dt > 0.0001: fx.casting = append(fx.casting, Casting{..c, left: c.left - dt, to: to})
+        else:
+            serial = happen(edit fx, Happening{serial: 0, because: c.because, sort: Sort.used, what: c.ability, rule: -1, on: c.them, by: c.by, amount: 0, at: to, way: vec3(0, 0, 0)})
+            let_go(edit fx, book, c.ability, c.by, c.them, here, to, serial, 0)
 
 # What comes by itself, as mana. Nobody is told of it.
 define grow(edit fx: Effects, book: Book, dt: f32):
@@ -1088,6 +1187,7 @@ public define change_book(edit fx: Effects, old: Book, new: Book):
         at = place_in(new.ability_names, old.ability_names[s.ability])
         if at >= 0: shots = append(shots, Shot{..s, ability: at, because: -1})
     fx.shots = shots
+    fx.casting = loop c in before.casting where place_in(new.ability_names, old.ability_names[c.ability]) >= 0: collect Casting{..c, ability: place_in(new.ability_names, old.ability_names[c.ability]), because: -1}
     fx.active = []
     fx.free = []
     loop slot in 0 until length(fx.turns):
@@ -1109,7 +1209,54 @@ public define change_book(edit fx: Effects, old: Book, new: Book):
         fx.heads[slot] = first as u32
         weigh(edit fx, new, slot)
 
+# --- From one world to another ---
+
+# All that the rules know of one, by name: to go along to another scene, or to be kept in a file.
+public type PartKept: side: number, amounts: table of f32, ready: table of f32, states: list of StateKept
+public type StateKept: name: text, stacks: f32, age: f32, left: f32
+
+# no example: needs a book and a world - proven by test_one_goes_along_to_another_world
+public define part_kept(fx: Effects, book: Book, id: Id) -> PartKept:
+    if not is_part(fx, id): return PartKept{side: 0, amounts: {}, ready: {}, states: []}
+    edit out = PartKept{side: fx.sides[id.slot], amounts: {}, ready: {}, states: []}
+    loop i, name in book.number_names: out.amounts[name] = fx.amounts[id.slot * fx.numbers + i]
+    loop i, name in book.ability_names:
+        left = fx.ready_at[id.slot * fx.skills + i] - fx.clock
+        if left > 0: out.ready[name] = left as f32
+    edit walk = fx.heads[id.slot] as number
+    loop:
+        if walk is 0: break
+        a = fx.active[walk - 1]
+        # The first it got first.
+        out.states = [StateKept{name: book.state_names[a.state - 1], stacks: a.stacks, age: a.age, left: a.left}] + out.states
+        walk = a.next as number
+    out
+
+# It is as it was kept, and nothing begins anew. What the book no longer has is left out.
+# no example: changes what it is given - proven by test_one_goes_along_to_another_world
+public define take_part_as(edit fx: Effects, book: Book, world: World, id: Id, was: PartKept):
+    take_part(edit fx, book, world, id, was.side, [])
+    loop i, name in book.number_names: if has(was.amounts, name): fx.amounts[id.slot * fx.numbers + i] = was.amounts[name]
+    loop i, name in book.ability_names: if has(was.ready, name): fx.ready_at[id.slot * fx.skills + i] = fx.clock + was.ready[name]
+    loop s in was.states:
+        state = place_in(book.state_names, s.name)
+        if state < 0: continue
+        fx.active = append(fx.active, Active{state: state + 1, on: id, by: id, stacks: min(s.stacks, book.states[state].stacks), age: s.age, left: min(s.left, book.states[state].lasts), next: fx.heads[id.slot], because: -1})
+        fx.heads[id.slot] = length(fx.active)
+    weigh(edit fx, book, id.slot)
+
 # --- Told in words ---
+
+# What it is about, by name: the state, the number, the ability or the word. "" for a push and for what is gone.
+# no example: needs steps - proven by test_what_comes_and_goes_is_told
+public define about_what(book: Book, h: Happening) -> text:
+    choose h.sort:
+        used | landed | begins_cast | broken_off then book.ability_names[h.what]
+        began | ended then book.state_names[h.what]
+        changed then book.number_names[h.what]
+        told | spawned | noted then book.words[h.what]
+        cut_off then book.rule_names[h.what]
+        pushed | destroyed then ""
 
 # A happening as a line to read, as an answer to somebody who asks why, a player or an AI.
 # `name` says what an object is called.
@@ -1126,6 +1273,11 @@ public define in_words(book: Book, h: Happening, name: function(Id) -> text) -> 
         pushed then "{on} was pushed{rule}"
         told then "`{book.words[h.what]}`{rule}"
         landed then "`{book.ability_names[h.what]}` from {by} hit {if h.on.turn is 0 then "the ground" else on}"
+        begins_cast then "{by} began `{book.ability_names[h.what]}`{rule}"
+        broken_off then "{by} was stopped in the middle of `{book.ability_names[h.what]}`"
+        spawned then "`{book.words[h.what]}` came{rule}"
+        destroyed then "{on} is gone{rule}"
+        noted then "`{book.words[h.what]}` was noted{rule}"
         cut_off then "`{book.rule_names[h.what]}` was stopped: rules set each other off without end"
 
 # --- Tests ---
@@ -1464,3 +1616,84 @@ define test_rejected_casts_do_not_spend_mana():
     require remove(edit t.who, target)
     require use_ability(edit t.fx, t.book, t.who, t.at, a, "fireball", at_one(target)) is not_here
     require near_to(amount_of(t.fx, t.book, a, "mana"), 10)
+
+define test_casting(more: text) -> AbilityTest:
+    edit t = test_line([0, 5])
+    t.book = must_read("number health:\n    start = 50\nstate person\nstate stunned:\n    lasts = 1\nability slam:\n{more}    do = [alter(\"health\", -10)]\n")
+    t.fx = new_effects()
+    loop id in t.ids: take_part(edit t.fx, t.book, t.who, id, 1, ["person"])
+    t
+
+define test_what_takes_time_can_be_broken_off():
+    edit t = test_casting("    cast_time = 1\n    unless = [\"stunned\"]\n")
+    a = t.ids[0]
+    b = t.ids[1]
+    require use_ability(edit t.fx, t.book, t.who, t.at, a, "slam", at_one(b)) is ready
+    go(edit t, 0.5)
+    require amount_of(t.fx, t.book, b, "health") is 50 and near_to(casting_now(t.fx, t.book, a).done, 0.5) and casting_now(t.fx, t.book, a).ability is "slam"
+    require is_busy(can_use(t.fx, t.book, t.who, t.at, a, "slam", at_one(b)))
+    go(edit t, 0.7)
+    require amount_of(t.fx, t.book, b, "health") is 40 and casting_now(t.fx, t.book, a).ability is ""
+    # What `unless` says stops it also after it has begun, and so does the game.
+    loop is_struck in [true, false]:
+        _ = use_ability(edit t.fx, t.book, t.who, t.at, a, "slam", at_one(b))
+        go(edit t, 0.3)
+        if is_struck: put_on(edit t.fx, t.book, t.who, a, "stunned", b)
+        else: break_off(edit t.fx, a)
+        go(edit t, 2)
+        require amount_of(t.fx, t.book, b, "health") is 40
+
+define is_busy(answer: Answer) -> truth:
+    choose answer:
+        casts(left) then left > 0.4 and left < 0.6
+        _ then false
+
+define test_charges_come_back_one_by_one():
+    edit t = test_casting("    wait = 2\n    charges = 2\n")
+    a = t.ids[0]
+    b = t.ids[1]
+    require charges_left(t.fx, t.book, a, "slam") is 2
+    require use_ability(edit t.fx, t.book, t.who, t.at, a, "slam", at_one(b)) is ready
+    require charges_left(t.fx, t.book, a, "slam") is 1 and cooling(t.fx, t.book, a, "slam") is 0
+    require use_ability(edit t.fx, t.book, t.who, t.at, a, "slam", at_one(b)) is ready
+    require charges_left(t.fx, t.book, a, "slam") is 0 and use_ability(edit t.fx, t.book, t.who, t.at, a, "slam", at_one(b)) is not ready
+    go(edit t, 2.1)
+    require charges_left(t.fx, t.book, a, "slam") is 1
+    go(edit t, 2)
+    require charges_left(t.fx, t.book, a, "slam") is 2
+
+define test_what_comes_and_goes_is_told():
+    edit t = test_casting("    look = \"arrow\"\n    who = near(9)\n")
+    book = must_read("number health:\n    start = 5\nstate wolf:\n    rule dies:\n        when = empty(\"health\")\n        do = [spawn(\"coin\"), note(\"wolf slain\", 1), destroy]\n")
+    t.book = book
+    t.fx = new_effects()
+    take_part(edit t.fx, book, t.who, t.ids[1], 1, ["wolf"])
+    alter_from(edit t.fx, book, t.ids[1], "health", -9, t.ids[0])
+    run_effects(edit t.fx, book, t.who, t.at, 0.1)
+    told = keep(news(t.fx), (h: Happening) -> truth: h.sort is Sort.spawned or h.sort is Sort.destroyed)
+    require any(news(t.fx), (h: Happening) -> truth: h.sort is Sort.noted and about_what(book, h) is "wolf slain" and h.amount is 1)
+    require length(told) is 2 and about_what(book, told[0]) is "coin" and told[1].on is t.ids[1] and near_to(told[0].at.x, 5)
+
+define test_one_goes_along_to_another_world():
+    edit t = test_casting("    wait = 9\n")
+    a = t.ids[0]
+    put_on(edit t.fx, t.book, t.who, a, "stunned", a)
+    alter_by(edit t.fx, t.book, a, "health", -20)
+    _ = use_ability(edit t.fx, t.book, t.who, t.at, a, "slam", at_me)
+    kept = part_kept(t.fx, t.book, a)
+    edit fx = new_effects()
+    edit who = new_world()
+    _ = create(edit who)
+    id = create(edit who)
+    take_part_as(edit fx, t.book, who, id, kept)
+    require amount_of(fx, t.book, id, "health") is 30 and states_of(fx, t.book, id) is ["stunned", "person"] and near_to(cooling(fx, t.book, id, "slam"), 1)
+
+define test_a_book_of_two_files():
+    book = choose read_book(texts_as_one({"b.rules": "ability bite:\n    do = [alter(\"health\", -1)]", "a.rules": "number health"})):
+        ok(both) then both
+        error(_why) then empty_book()
+    require book.ability_names is ["bite"] and book.number_names is ["health"]
+    why = choose read_book(texts_as_one({"a.rules": "number health", "b.rules": "ability bite:\n    reech = 2"})):
+        ok(_book) then ""
+        error(said) then said
+    require contains(why, "b.rules:2")
