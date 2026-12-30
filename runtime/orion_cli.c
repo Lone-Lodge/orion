@@ -623,16 +623,6 @@ const char *exe_path(void) {
     return orion_text_from_c(buf);
 }
 
-/* Format a float with a fixed number of decimals - the one formatting ask
- * to_text cannot answer. Decimals clamped to 0..17. */
-const char *fmt_float(double x, long long decimals) {
-    static _Thread_local char buf[64];
-    if (decimals < 0) decimals = 0;
-    if (decimals > 17) decimals = 17;
-    snprintf(buf, sizeof buf, "%.*f", (int)decimals, x);
-    return orion_text_from_c(buf);
-}
-
 /* ---- sha256 (FIPS 180-4), dependency-free ----
  * The stdlib's content hash: checksums, cache keys, integrity. Proven by
  * the FIPS test vectors in the encoding orb's example lines. */

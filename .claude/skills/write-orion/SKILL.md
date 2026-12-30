@@ -66,7 +66,8 @@ No `main`: components, events and systems (`docs/ENGINE.md`), the world in `scen
 - `u8`, `u32` … beside a `number` gives a `number`; beside a number written out it goes
   round at its own width. `edit d = b` for a `u8` `b` takes only what a `u8` holds: write
   `edit d: number = b`.
-- `+` takes two numbers, two texts or two lists: `"{x}{y}"` for a mix.
+- `+` takes two numbers, two texts or two lists: `"{x}{y}"` for a mix. `"{x:.2}"` is two decimals,
+  `"{x:>8}"` eight letters wide (`<` left, `^` middle), `"{m:02}"` zeros before.
 - `is`, `"{x}"` and `has(xs, v)` work on lists, tables and your own types, by what is
   inside. A generic function is made anew for each type it is given.
 - `proven define` is refused until the compiler sees that nothing in it can stop. The

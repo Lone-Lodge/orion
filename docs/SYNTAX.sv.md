@@ -322,7 +322,9 @@ define work() -> text:
   det. Bara det som håller en funktion, och en bar `table`, vägras.
 - Allt utom funktioner kan skrivas ut, och ser ut som det skrivs i ett program:
   `"{[1, 2]}"` är `[1, 2]`, `"{p}"` är `Point{x: 1, name: "a"}`.
-- Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`.
+- Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`. Efter ett kolon står hur värdet formas:
+  `"{x:.2}"` två decimaler, `"{x:8}"` minst åtta tecken brett (tal till höger, annat till vänster),
+  `"{x:<8}"`, `"{x:>8}"` och `"{x:^8}"` väljer sida, `"{m:02}"` nollor före. `"{x:8.2}"` är båda.
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
   Svaret följer anropet: `min(3, 5)` är ett heltal även om någon annan skriver `min(0.5, 1)`.

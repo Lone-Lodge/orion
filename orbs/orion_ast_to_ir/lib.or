@@ -4429,7 +4429,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         pr = ir_fn_push(arg_r.function, ir_print_raw(arg_r.id))
         result = ConvResult{function: pr.function, scope: arg_r.scope, id: pr.id}
     if is_to_text:
-        result = ast_cast_to_text(ast_expr_to_ir(fn_value, scope, args[0]), node)
+        result = if has(node, "shape") then shaped_text(ast_expr_to_ir(fn_value, scope, args[0]), node) else ast_cast_to_text(ast_expr_to_ir(fn_value, scope, args[0]), node)
     is_at = callee is "at"
     is_len = callee is "length"
     is_get = callee is "get"
@@ -6530,6 +6530,30 @@ define otir_mask_to(fn_in: IRFn, id: number, tname: text) -> PushResult:
 # `x as text` has to CONVERT. It used to fall through to the sized-integer
 # mask below, which left an i64 that merely PRINTED like text: `length(i as
 # text)` was refused as an int, and `3.5 as text` answered "3".
+# `"{x:>8.2}"`: a value as text with so many decimals, and at least so many letters wide.
+define shaped_text(inner: ConvResult, node: table) -> ConvResult:
+    shape = get_map(node, "shape")
+    kind = get_value_type(inner.function, inner.id)
+    is_a_number = is_real_ir(kind) or (is_whole_ir(kind) and kind is not "truth")
+    edit said = inner
+    if get_int(shape, "decimals") >= 0:
+        if not is_a_number:
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `.{get_int(shape, "decimals")}` says how many decimals a number is written with, and this is a `{friendly_type(kind)}`")
+            return inner
+        wide = as_real(inner.function, inner.id, "f64")
+        many = ir_fn_push(wide.function, ir_iconst(get_int(shape, "decimals")))
+        told = ir_fn_push(many.function, ir_call("orion_with_decimals", [wide.id, many.id], "text"))
+        said = ConvResult{function: told.function, scope: inner.scope, id: told.id}
+    else: said = ast_cast_to_text(inner, node)
+    if get_int(shape, "width") is 0: return said
+    # Numbers stand to the right, one under the other, and the rest to the left.
+    how = if get_int(shape, "how") < 0 then (if is_a_number then 1 else 0) else get_int(shape, "how")
+    if how is 3 and not is_a_number: compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - zeros are put before a number, and this is a `{friendly_type(kind)}`; `\{..:>{get_int(shape, "width")}}` puts it to the right")
+    width = ir_fn_push(said.function, ir_iconst(get_int(shape, "width")))
+    side = ir_fn_push(width.function, ir_iconst(how))
+    out = ir_fn_push(side.function, ir_call("orion_wide", [said.id, width.id, side.id], "text"))
+    ConvResult{function: out.function, scope: inner.scope, id: out.id}
+
 define ast_cast_to_text(inner: ConvResult, node: table) -> ConvResult:
     if get_value_type(inner.function, inner.id) is "i64":
         note_answer_read(inner.function, inner.id, "i64")
