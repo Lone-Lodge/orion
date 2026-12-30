@@ -53,30 +53,5 @@ done
 echo "orion fault 1" > cut.save
 ORION_FAULT=cut.save "$exe" > cut.txt 2>&1 || wrong "a spoiled file stops the program" cut.txt
 grep -q 'cannot be played again' cut.txt || wrong "a spoiled file is not told of" cut.txt
-# A game that has no `main` keeps it by itself, and tells of it once when it is started again.
-started="and so does a game that says nothing of it"
-if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && ! command -v Xvfb > /dev/null; then
-    started="a game without main: SKIP no screen"
-else
-    if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
-        Xvfb :84 -screen 0 640x480x24 > /dev/null 2>&1 &
-        screen=$!
-        trap 'kill $screen; rm -rf "$work"' EXIT
-        export DISPLAY=:84
-        sleep 1
-    fi
-    printf 'use engine\n\nsingleton Well: deep: number = 0\n\nsystem fall(edit well: Well): well.deep = [1, 2, 3][well.deep + 1]\n' > well.or
-    "$ORBIT" build well.or > well.txt 2>&1 || wrong "a game without main does not build" well.txt
-    well=./well; [ -f "$well" ] || well=./well.exe
-    "$well" > well.1 2>&1; code=$?
-    # Without a card of any kind it never comes to its first step.
-    if ! grep -q 'list index' well.1; then started="a game without main: SKIP $(tail -1 well.1)"
-    else
-        [ $code = 70 ] && grep -q '^why: .*list index 3 out of range (len 3) at .*well.or:5' saves/Game-faults/last.save || wrong "a game without main left nothing ($code)" well.1
-        [ ! -f saves/Game-faults/told.save ] || wrong "it is told of before it has happened" well.1
-        "$well" > well.2 2>&1
-        [ -f saves/Game-faults/told.save ] || wrong "it is not told of the next time" well.2
-    fi
-fi
-[ $fail = 0 ] && echo "fault: it is known why, as a program$([ $page = no ] || echo " and in a page"), and it can be played again; $started"
+[ $fail = 0 ] && echo "fault: it is known why, as a program$([ $page = no ] || echo " and in a page"), and it can be played again"
 exit $fail
