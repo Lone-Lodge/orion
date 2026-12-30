@@ -25,8 +25,8 @@ const ROOT = path.join(__dirname, '..'), SAVED = path.join(__dirname, 'speed.txt
 let SCALE = 2.8, WIDE = 1080 / SCALE, HIGH = 1988 / SCALE;
 // The other one that a game is played on. `render` gives it more to draw.
 const onComputer = () => { SCALE = 1; WIDE = 1600; HIGH = 900; };
-// Shadows, blocks of light and how fine it is drawn settle over some seconds.
-const WARM = 300, PICTURES = 60;
+// Shadows, blocks of light and how fine it is drawn settle over some seconds, and then the light rests.
+const WARM = 720, PICTURES = 60;
 // A card that keeps up, and one that is late: it is not to be given more to do for that.
 const RATES = [60, 26];
 
@@ -65,7 +65,8 @@ const COUNTS = {
   draws: 'drawings', triangles: 'triangles that nothing culls', runs: 'computations', turns: 'turns of computing',
   passes: 'pictures drawn on', bytes: 'bytes sent to the card',
 };
-// What `engine` draws is as few drawings as a list written by hand, but for one or two.
+// What `engine` draws is as few drawings as a list written by hand, but for three: its material mirrors, and that asks for how
+// deep it all is and for the picture before, made smaller.
 const ALIKE = { things: 'things_hand' };
 // What one is to add to the other, which would drown in the work of the game itself.
 const ADDS = { showcase_editor: 'showcase' };
@@ -365,7 +366,7 @@ async function games(folder, given, writes) {
       }
     }
   }
-  for (const [name, hand] of Object.entries(ALIKE)) if (drawn[name] > drawn[hand] + 2) {
+  for (const [name, hand] of Object.entries(ALIKE)) if (drawn[name] > drawn[hand] + 3) {
     console.log(`  FAIL ${name}: ${short(drawn[name])} drawings a picture, and the same by hand is ${short(drawn[hand])}`);
     wrong++;
   }
