@@ -219,6 +219,11 @@ type Planes: xx: f32, xy: f32, xz: f32, xw: f32, yy: f32, yz: f32, yw: f32, zz: 
 # A step that costs this many times what the steps before it did is a bad one: it takes a ledge or a corner away.
 dear = 3.0
 
+# Whether so many triangles leave no piece with next to nothing in it: the card works through a whole one, however few there are.
+define none_near_empty(count: number) -> truth: (count + in_a_piece - 1) % in_a_piece >= in_a_piece // 4
+
+most_at_once = 16
+
 no_planes = Planes{xx: 0, xy: 0, xz: 0, xw: 0, yy: 0, yz: 0, yw: 0, zz: 0, zw: 0, ww: 0, area: 0}
 
 define plane_through(p: Vec3, n: Vec3, area: f32) -> Planes:
@@ -239,7 +244,7 @@ type Move: cost: f32, from: i32, onto: i32
 # The same surface with about half as many triangles. Places are only ever put on other
 # places, so there are no new corners. What `shared` says is left alone: others need it.
 # With `bends` there is one for each corner, and loose bits are kept as they are.
-define make_coarser(faces: list of Face, corners: list of Corner, place: list of i32, shared: list of u8, bends: list of Bend) -> Coarse:
+define make_coarser(faces: list of Face, corners: list of Corner, place: list of i32, shared: list of u8, bends: list of Bend, last = false) -> Coarse:
     # Its own short numbers, for the corners and for the places they are in.
     edit size = 64
     loop:
@@ -342,7 +347,7 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
         loop rank, m_now in order:
             if left <= goal or (rank > 8 and rank > length(order) // 2 and done > 0): break
             m = moves[m_now]
-            if left < enough and m.cost > 0.00000001 + dear * spent / max(taken, 1): break
+            if left < enough and none_near_empty(left) and m.cost > 0.00000001 + dear * spent / max(taken, 1): break
             s: number = m.from
             o: number = m.onto
             if touched[s] or touched[o]: continue
@@ -385,9 +390,11 @@ define make_coarser(faces: list of Face, corners: list of Corner, place: list of
             taken += 1
             spent += m.cost
         if done is 0:
-            if seams_too or left < enough: break
+            if seams_too or left < enough and none_near_empty(left): break
             seams_too = true
             continue
+        # One move at a time would not get there. Far off a seam that goes is better than a model that stays.
+        if last and done * 20 < length(moves): seams_too = true
         edit kept: list of i32 = []
         loop t in 0 until length(tris) // 3:
             a = tris[t * 3]
@@ -790,17 +797,18 @@ public define in_pieces(m: Mesh) -> Detail:
     edit now: list of i32 = up_to(length(d.pieces))
     edit owner: list of i32 = up_to(length(m.corners))
     edit shared: list of u8 = loop _c in m.corners: collect 0 as u8
+    edit in_group = 4
     loop level in 1 until 40:
         if length(now) < 2: break
         order = put_in_fours(d, now, place)
-        groups = (length(now) + 3) // 4
+        groups = (length(now) + in_group - 1) // in_group
         loop i in 0 until length(owner):
             owner[i] = -1
             shared[i] = 0
         edit work: list of list of Face = []
         loop g in 0 until groups:
             edit faces: list of Face = []
-            loop k in g * 4 until min(g * 4 + 4, length(now)):
+            loop k in g * in_group until min((g + 1) * in_group, length(now)):
                 piece: number = now[order[k]]
                 loop f in piece * in_a_piece until piece * in_a_piece + (d.pieces[piece].count as number): faces = append(faces, d.faces[f])
             loop f in faces:
@@ -810,13 +818,14 @@ public define in_pieces(m: Mesh) -> Detail:
                     else if owner[s] is not g: shared[s] = 1
             work = append(work, faces)
         edit made: list of Coarse = loop _g in 0 until groups: collect Coarse{faces: [], off: 0, corners: [], place: []}
-        loop parallel g in 0 until groups: made[g] = make_coarser(work[g], d.corners, place, shared, [])
+        all_at_once = in_group > 4
+        loop parallel g in 0 until groups: made[g] = make_coarser(work[g], d.corners, place, shared, [], all_at_once)
         edit after: list of i32 = []
         edit better = false
         had = length(d.corners)
         edit new_place: list of i32 = []
         loop g in 0 until groups:
-            mine: list of i32 = loop k in g * 4 until min(g * 4 + 4, length(now)): collect now[order[k]]
+            mine: list of i32 = loop k in g * in_group until min((g + 1) * in_group, length(now)): collect now[order[k]]
             if length(made[g].faces) * 10 > length(work[g]) * 8 or length(made[g].faces) is 0:
                 # They get other neighbours next time.
                 after = after + mine
@@ -844,7 +853,10 @@ public define in_pieces(m: Mesh) -> Detail:
             place = place + new_place
             owner = up_to(length(place))
             shared = loop _c in place: collect 0 as u8
-        if not better and level > 4: break
+        if better: continue
+        # The last few hold each other fast by the edges they share. All at once they share none.
+        if in_group is 4 and length(now) <= most_at_once: in_group = most_at_once
+        else if level > 4: break
     d
 
 # --- What bends ---
@@ -1385,7 +1397,8 @@ define test_all_sizes_are_one_piece_far_off():
 # What is for far away is the same from there, in fewer pieces.
 define test_for_afar_is_the_same_from_afar():
     d = in_pieces(bumpy(32))
-    eye = vec3(0, 0, 12)
+    # Ten metres and more from the ball around the whole, which is wider than the thing itself.
+    eye = vec3(0, 0, 13)
     chosen = pieces_for(d, eye, 0.004)
     small = for_afar(d, 0.04)
     require length(small.pieces) < length(d.pieces)
