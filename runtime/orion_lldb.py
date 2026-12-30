@@ -339,7 +339,8 @@ def side(frame, said):
 def drive(debugger):
     """Runs the program that ORION_DEBUG tells of, and says what stood where it stopped."""
     asked = json.loads(os.environ["ORION_DEBUG"])
-    out = sys.stdout
+    # A file of our own, written line by line: `sys.stdout` belongs to lldb here, and what waited in it was lost at times.
+    out = open(os.dup(1), "w", buffering=1, encoding="utf-8", errors="replace")
     debugger.SetAsync(False)
     # What lldb itself says of a program that begins and ends is not asked for.
     debugger.SetOutputFile(lldb.SBFile.Create(open(os.devnull, "w")))
