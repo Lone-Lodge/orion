@@ -63,6 +63,12 @@ void *memcpy(void *to, const void *from, size_t n) { return __builtin_memcpy(to,
 void *memset(void *to, int byte, size_t n) { return __builtin_memset(to, byte, n); }
 int memcmp(const void *a, const void *b, size_t n) {
     const unsigned char *x = a, *y = b;
+    /* Sixteen at a time as long as they are the same: a page may read from any place. */
+    typedef long long wide __attribute__((vector_size(16), aligned(1), may_alias));
+    for (; n >= 16; n -= 16, x += 16, y += 16) {
+        wide other = *(const wide *)x ^ *(const wide *)y;
+        if (other[0] | other[1]) break;
+    }
     for (; n; n--, x++, y++)
         if (*x != *y) return *x - *y;
     return 0;
