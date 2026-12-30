@@ -19,7 +19,9 @@ use inspect (Sights, line_in_picture, signs_in_picture, way_under)
 use log (log_warn)
 use math
 use scene
+use icons (tool_sign)
 use signs (pull_signs)
+use toolbelt (ToolKind, ToolSign)
 use ui
 use window
 
@@ -37,14 +39,17 @@ public type TravelHow: round_and_round, back_and_forth, just_once
 # Where it is now, from the place it has in the scene. `turned` is none when the way says nothing of it.
 public type Travelled: at: Vec3, turned: maybe f32
 
-# Where one that goes this way is, `clock` seconds after the game began. It goes softly through its stops, and stands still between two
-# that are in the same place.
-public define travel_at(t: Travel, clock: f32) -> Travelled:
+# Where one that goes this way is, `since` seconds after the game began. It goes softly through its stops, and stands still between two
+# that are in the same place. In a game `in_plane` one that goes `ahead` turns its right side to where it is going.
+public define travel_at(t: Travel, since: number, in_plane = false) -> Travelled:
     example travel_at(Travel{over: 4, how: some(back_and_forth), ahead: none, stops: [TravelStop{when: 0, at: vec3(0, 0, 0), turned: none}, TravelStop{when: 4, at: vec3(8, 0, 0), turned: none}]}, 6).at is vec3(4, 0, 0)
     if length(t.stops) is 0 or t.over <= 0: return Travelled{at: vec3(0, 0, 0), turned: none}
+    # Only how far it is into this round is worked out in few digits, or it would go in jerks after some hours.
+    round = t.over * 2
+    clock: f32 = if how_of(t) is just_once then min(since, round) else since - floor(since / round) * round
     on = time_on(t, clock)
     at = place_on(t, on)
-    if goes_ahead(t): return Travelled{at: at, turned: some(turned_ahead(t, clock))}
+    if goes_ahead(t): return Travelled{at: at, turned: some(turned_ahead(t, clock, in_plane))}
     Travelled{at: at, turned: turned_on(t, on)}
 
 define how_of(t: Travel) -> TravelHow:
@@ -124,11 +129,13 @@ define said_turn(s: TravelStop) -> f32:
         none then 0
 
 # Parts of a turn that take what looks along -z to where it goes. While it waits it looks as it did when it came.
-define turned_ahead(t: Travel, clock: f32) -> f32:
+define turned_ahead(t: Travel, clock: f32, in_plane: truth) -> f32:
     loop k in 0 until 40:
         at = clock - k * 0.1
         way = sub(place_on(t, time_on(t, at + 0.05)), place_on(t, time_on(t, at - 0.05)))
-        if way.x * way.x + way.z * way.z > 0.000001: return atan2(0 - way.x, 0 - way.z) / (2 * pi)
+        if in_plane:
+            if way.x * way.x + way.y * way.y > 0.000001: return atan2(way.y, way.x) / (2 * pi)
+        else if way.x * way.x + way.z * way.z > 0.000001: return atan2(0 - way.x, 0 - way.z) / (2 * pi)
     0
 
 # How far apart the hand's way and the way through the stops may be.
@@ -207,7 +214,8 @@ public define travel_told(now: f32): slot_set("travel:clock", TravelClock{now: n
 # --- The tool ---
 
 # One that goes, or could: where in the world it has its place in the scene, and how that which it stands under is `turned` and how large it is.
-public type Traveller: path: text, at: Vec3, turned: Quat, size: Vec3, goes: maybe Travel
+# Its way is seen `middle` from its place, and begins there when the hand begins within `reach` metres of it.
+public type Traveller: path: text, at: Vec3, turned: Quat, size: Vec3, goes: maybe Travel, middle: Vec3 = Vec3{x: 0, y: 0, z: 0}, reach: f32 = 0.8
 
 # What the tool has to know of the game: all that goes, one thing by its path, and what a look meets that is not that thing.
 public type TravelGround: all: function() -> list of Traveller, stands: function(text) -> maybe Traveller, meets: function(Vec3, Vec3, text) -> maybe Vec3
@@ -232,7 +240,16 @@ define travel_state() -> TravelNow:
 public define travel_tool given game, parts (_live: Bridge<game, parts>, ground: TravelGround) -> Tool<game, parts>:
     # no example: needs a running game - proven by test_a_way_is_drawn_and_is_in_the_file
     made: Tool<game, parts> = tool("Timeline", ToolSide.under_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<TravelWish>: travel_shown(w.desk, ground, room.x), (w: Worked<game, parts>, did: Did<TravelWish>) -> Worked<game, parts>: travel_did(w, did, ground))
-    Tool{..made, hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: drawn_by(w, s, ground))}
+    Tool{..made, hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: drawn_by(w, s, ground)),
+        about: (w: Worked<game, parts>, within: text) -> list of ToolKind: (if within is not "" or stood(ground, w.desk.inside.chosen) is none then [] else [ToolKind{name: "Draw its way", sign: tool_sign("path tool"), paint: vec3(0.6, 0.62, 0.78), tools: [ToolSign{name: "Draw its way", sign: tool_sign("path tool")}]}]),
+        does: (w: Worked<game, parts>, _name: text) -> Worked<game, parts>: takes_pen(w)}
+
+# The pen for the way of what is chosen, from the ring round it.
+define takes_pen given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
+    edit w = before
+    w.desk.hand = "Timeline"
+    w.desk.holds = "Draw its way"
+    w
 
 strip_tall = 26
 
@@ -415,9 +432,9 @@ define way_as_text(t: Travel) -> text: replace(replace(write_value(t), ", turned
 near_stop = 16
 
 # Where a stop is in the world, and the other way.
-define in_world(one: Traveller, at: Vec3) -> Vec3: add(one.at, turn(one.turned, times(at, one.size)))
+define in_world(one: Traveller, at: Vec3) -> Vec3: add(add(one.at, one.middle), turn(one.turned, times(at, one.size)))
 define in_scene(one: Traveller, p: Vec3) -> Vec3:
-    d = turn(quat_back(one.turned), sub(p, one.at))
+    d = turn(quat_back(one.turned), sub(p, add(one.at, one.middle)))
     vec3(hundredth(d.x / one.size.x), hundredth(d.y / one.size.y), hundredth(d.z / one.size.z))
 
 # What a look meets that is not the thing itself, and level ground at 0 where there is nothing.
@@ -470,14 +487,17 @@ define with_pen given game, parts (before: Worked<game, parts>, s: Screen, groun
                 some(met) then:
                     at = add(met, vec3(0, lift, 0))
                     # Where it stands is where it begins, if the hand begins there.
-                    first = if distance(at, one.at) < 0.8 then one.at else at
+                    begins = add(one.at, one.middle)
+                    first = if distance(at, begins) < one.reach then begins else at
                     if now.pulls >= 0: now.points = [at]
                     else if length(now.points) is 0: now.points = [first]
                     else if distance(now.points[length(now.points) - 1], at) > 0.05: now.points = append(now.points, at)
         if e.what is "mouse_up" and e.key is "mouse_left" and now.is_down:
             is_done = true
             now.is_down = false
-    new = way_held(one, t, now)
+    held = way_held(one, t, now)
+    # A picture is not to be turned over: in the plane it looks ahead only when one says so.
+    new = if told.in_plane and length(t.stops) is 0 then Travel{..held, ahead: none} else held
     if is_done: now = TravelNow{..now, points: [], pulls: -1}
     slot_set("travel:now", now)
     if is_done and new is not t then with_way(before, one.path, new) else before
@@ -534,6 +554,8 @@ define test_it_goes_softly_through_its_stops_and_round():
         b = travel_at(ring, (i + 1) * 0.02).at
         # Neither a leap nor a halt, also where it is home again.
         require distance(a, b) < 0.15 and distance(a, b) > 0.03
+    # After a day it is still where it ought to be, to the millimetre.
+    loop i in 0 until 40: require distance(travel_at(ring, 86400 + i / 60).at, travel_at(ring, i / 60).at) < 0.001
     require distance(travel_at(ring, 5).at, vec3(4, 0, 0)) < 0.01
     require distance(travel_at(test_way(just_once), 100).at, vec3(0, 0, 4)) < 0.01
     require distance(travel_at(Travel{..test_way(back_and_forth), over: 3}, 5).at, vec3(4, 0, 0)) < 0.01
@@ -666,3 +688,9 @@ define test_the_line_is_pulled_and_time_goes_there():
     require shown_clock() is 3
     travel_told(3.1)
     require abs(shown_clock() - 3.1) < 0.001
+
+define test_in_the_plane_it_turns_to_where_it_goes():
+    up = Travel{over: 4, how: some(just_once), ahead: some(true), stops: [TravelStop{when: 0, at: vec3(0, 0, 0), turned: none}, TravelStop{when: 4, at: vec3(0, 8, 0), turned: none}]}
+    choose travel_at(up, 2, in_plane: true).turned:
+        some(t) then require abs(t - 0.25) < 0.001
+        none then require false

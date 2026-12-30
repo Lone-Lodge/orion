@@ -32,7 +32,8 @@ static unsigned long long exact_ns(void) {
 /* ---- What happened ---- */
 enum { HAPPENED_IN = 1, HAPPENED_OUT, HAPPENED_NUMBER, HAPPENED_PICTURE };
 typedef struct { unsigned long long at; double value; int kind, name; } happened;
-#define RING (1 << 16) /* a mebibyte and a half for each thread that measures */
+/* A mebibyte and a half for each thread that measures, and where all of it is recorded from the start 24: some minutes of a game. */
+static unsigned RING = 1 << 16;
 typedef struct ring { happened *all; unsigned long long count; int number; struct ring *next; } ring;
 static ring *rings;
 static ORION_TLS ring *my_ring;
@@ -148,12 +149,96 @@ static void watch_memory(void) {
 double rec_memory(void) { return (double)(heap_lent - heap_idle) * BLOCK_SIZE; }
 /* A picture is done: gpu_show says so, and a program without a window with `log_turn`. Its value is which one it was. */
 static long long turns_recorded;
+#if !defined(__wasm__)
+static void takes_picture(long long turn);
+#endif
 long long rec_turns(void) { return turns_recorded; }
+
+/* ---- Pictures that took too long ----
+ * How long each picture took goes in a jar of its size, a twentieth wide, for all of the time that is recorded, and what the worst of
+ * them did is kept, for the ring goes round. The first pictures make things ready and are left out. */
+#define JARS 320
+#define HITCHES 8
+#define PARTS 48
+#define WARM 10
+typedef struct { int name; double own; } hitch_part;
+typedef struct { long long number; double ms, second; int count; hitch_part parts[PARTS]; } hitch;
+static struct { unsigned jars[JARS]; long long count; double longest; unsigned long long last; hitch worst[HITCHES]; int hitches; } pictures_took;
+static const double jar_of_most = 1.05;
+/* The time that `part` of all pictures were done within. */
+static double took_within(double part) {
+    long long want = (long long)((double)pictures_took.count * part + 0.5), had = 0;
+    if (want < 1) want = 1;
+    if (want >= pictures_took.count) return pictures_took.longest;
+    double ms = 0.01;
+    for (int i = 0; i < JARS; i++, ms *= jar_of_most) if ((had += pictures_took.jars[i]) >= want) return ms < pictures_took.longest ? ms : pictures_took.longest;
+    return pictures_took.longest;
+}
+/* What each name took by itself, without what was measured in it, from `from` until `end` in the ring. */
+static int own_times(const ring *r, unsigned long long from, unsigned long long end, hitch_part *parts, int room) {
+    int open[128], deep = 0, count = 0;
+    unsigned long long since = 0;
+    for (unsigned long long i = from; i < end; i++) {
+        const happened *it = &r->all[i % RING];
+        if (it->kind != HAPPENED_IN && it->kind != HAPPENED_OUT) continue;
+        if (deep > 0 && deep <= 128 && open[deep - 1] >= 0) parts[open[deep - 1]].own += (double)(it->at - since) / 1e6;
+        since = it->at;
+        if (it->kind == HAPPENED_OUT) { if (deep) deep--; continue; }
+        int at = 0;
+        while (at < count && parts[at].name != it->name) at++;
+        if (at == count) {
+            if (count == room) at = -1;
+            else parts[count++] = (hitch_part){it->name, 0};
+        }
+        if (deep < 128) open[deep] = at;
+        deep++;
+    }
+    return count;
+}
+static int is_slow(double ms, double usual) { return ms >= usual * 1.5 && ms >= usual + 0.5; }
+static void picture_took(ring *r) {
+    unsigned long long end = r->count, now = r->all[(end - 1) % RING].at, last = pictures_took.last;
+    pictures_took.last = now;
+    if (!last || last < recorded_from || turns_recorded <= WARM) return;
+    double ms = (double)(now - last) / 1e6, top = 0.01;
+    int jar = 0, at = 0;
+    while (top < ms && jar < JARS - 1) top *= jar_of_most, jar++;
+    pictures_took.jars[jar]++;
+    pictures_took.count++;
+    if (ms > pictures_took.longest) pictures_took.longest = ms;
+    /* What is usual is not known among the first ones, so those are kept too, and asked again when it is told. */
+    if (pictures_took.count >= 20 && !is_slow(ms, took_within(0.5))) return;
+    if (pictures_took.hitches == HITCHES) {
+        for (int i = 1; i < HITCHES; i++) if (pictures_took.worst[i].ms < pictures_took.worst[at].ms) at = i;
+        if (pictures_took.worst[at].ms >= ms) return;
+    } else at = pictures_took.hitches++;
+    hitch *h = &pictures_took.worst[at];
+    unsigned long long from = end - 1, least = end > RING ? end - RING : 0;
+    while (from > least && r->all[(from - 1) % RING].kind != HAPPENED_PICTURE) from--;
+    memset(h, 0, sizeof *h);
+    h->number = turns_recorded;
+    h->ms = ms;
+    h->second = (double)(last - recorded_from) / 1e9;
+    h->count = own_times(r, from, end, h->parts, PARTS);
+}
+#ifndef __wasm__
+#include <signal.h>
+/* Ctrl+C ends a run that is recorded as it ends by itself, at the next picture, or nothing would be told. The second time it is over. */
+static int volatile record_over;
+static void record_ends(int sig) { record_over = 1; signal(sig, SIG_DFL); }
+#endif
 long long rec_turn(void) {
     watch_memory();
     if (!recording) return 0;
+#ifndef __wasm__
+    if (record_over) exit(0);
+#endif
     if (turns_recorded % 30 == 0) rec_number("memory, MB", rec_memory() / 1048576.0);
     happens(HAPPENED_PICTURE, 0, (double)++turns_recorded);
+    picture_took(my_ring);
+#if !defined(__wasm__) && !defined(__APPLE__) && !defined(__ANDROID__) && (defined(__x86_64__) || defined(__aarch64__))
+    takes_picture(turns_recorded);
+#endif
     return 0;
 }
 
@@ -405,6 +490,86 @@ static void say_spans(pile *p, spans *s, int parent, int in, double pictures) {
         if (in < 12) say_spans(p, s, most, in + 1, pictures);
     }
 }
+static void pile_words(pile *p, const char *text, size_t wide) {
+    size_t from = p->count;
+    pile_say(p, text);
+    while (p->count - from < wide) pile_say(p, " ");
+}
+/* How even the pictures were, and for the worst of them what took longer than it does. */
+static void say_hitches(pile *p) {
+    if (pictures_took.count < 20) { pictures_took.hitches = 0; return; }
+    static const struct { const char *is; double part; } marks[] = {{"half within ", 0.5}, {"  19 of 20 ", 0.95}, {"  99 of 100 ", 0.99}, {"  longest ", 1}};
+    double usual = took_within(0.5);
+    pile_say(p, "\npictures, ms: ");
+    for (int i = 0; i < 4; i++) pile_say(p, marks[i].is), pile_number(p, took_within(marks[i].part), 2, 0);
+    pile_say(p, "\n");
+    long long slow = 0;
+    double jar = 0.01;
+    int kept = 0;
+    for (int i = 0; i < JARS; i++, jar *= jar_of_most) if (is_slow(jar, usual)) slow += pictures_took.jars[i];
+    for (int i = 0; i < pictures_took.hitches; i++) if (is_slow(pictures_took.worst[i].ms, usual)) pictures_took.worst[kept++] = pictures_took.worst[i];
+    pictures_took.hitches = kept;
+    if (!kept) return;
+    if (slow < kept) slow = kept;
+    pile_number(p, (double)slow, 0, 0);
+    pile_say(p, slow == 1 ? " took half as long again or more\n" : " of them took half as long again or more. The worst\n");
+    /* What each name takes in the pictures that are as they should be. */
+    double *normal = (double *)calloc(NAMES, sizeof *normal);
+    hitch_part *parts = (hitch_part *)malloc(256 * sizeof *parts);
+    long long pictures = 0;
+    for (ring *r = rings; r; r = r->next) {
+        unsigned long long i = ring_begin(r), n = r->count, from = 0, was = 0;
+        for (; i < n; i++) {
+            const happened *it = &r->all[i % RING];
+            if (it->kind != HAPPENED_PICTURE) continue;
+            if (from && (double)(it->at - was) / 1e6 < usual * 1.5 && it->value > WARM) {
+                int count = own_times(r, from, i, parts, 256);
+                for (int k = 0; k < count; k++) normal[parts[k].name] += parts[k].own;
+                pictures++;
+            }
+            from = i + 1;
+            was = it->at;
+        }
+    }
+    for (int told = 0; told < pictures_took.hitches; told++) {
+        hitch *h = NULL;
+        for (int i = 0; i < pictures_took.hitches; i++) if (pictures_took.worst[i].ms > 0 && (!h || pictures_took.worst[i].ms > h->ms)) h = &pictures_took.worst[i];
+        double more = h->ms - usual, found = 0;
+        pile_number(p, h->ms, 2, 10);
+        pile_say(p, " ms  picture ");
+        pile_number(p, (double)h->number, 0, 0);
+        pile_say(p, ", at ");
+        pile_number(p, h->second, 1, 0);
+        pile_say(p, " s\n");
+        for (int row = 0; row < 3; row++) {
+            int most = -1;
+            double best = more / 10;
+            for (int i = 0; i < h->count; i++) {
+                double over = h->parts[i].own - (pictures ? normal[h->parts[i].name] / (double)pictures : 0);
+                if (over > best) best = over, most = i;
+            }
+            if (most < 0) break;
+            int name = h->parts[most].name;
+            pile_say(p, "              ");
+            pile_number(p, best, 2, 8);
+            pile_say(p, " more in ");
+            pile_words(p, record_names[name], record_places[name] ? 28 : 0);
+            if (record_places[name]) pile_say(p, " "), pile_say(p, record_places[name]);
+            pile_say(p, "\n");
+            found += best;
+            h->parts[most].own -= best * 2; /* told */
+        }
+        if (more - found > more / 4) {
+            pile_say(p, "              ");
+            pile_number(p, more - found, 2, 8);
+            pile_say(p, " more where nothing is measured\n");
+        }
+        h->ms = -h->ms;
+    }
+    for (int i = 0; i < pictures_took.hitches; i++) pictures_took.worst[i].ms = -pictures_took.worst[i].ms;
+    free(normal);
+    free(parts);
+}
 static const char *record_text(void) {
     static pile p;
     p.count = 0;
@@ -456,6 +621,7 @@ static const char *record_text(void) {
         pile_say(&p, "       all   longest     times\n");
         say_spans(&p, &s, 0, 0, pictures ? (double)pictures : 1);
     }
+    say_hitches(&p);
     int numbers = 0;
     for (int i = 1; i < record_name_count; i++) if (many[i]) {
         size_t from;
@@ -690,7 +856,7 @@ static void record_file(pile *file) {
 
 /* ---- What a program and a page ask ---- */
 long long rec_on(long long on) {
-    if (on && !recording) recorded_from = exact_ns();
+    if (on && !recording) recorded_from = exact_ns(), memset(&pictures_took, 0, sizeof pictures_took);
     recording = on != 0;
     return 0;
 }
@@ -747,6 +913,57 @@ static pile page_file;
 const char *orion_page_file(void) { record_file(&page_file); return page_file.all; }
 int orion_page_file_size(void) { return (int)page_file.count; }
 #else
+/* The same for `orbit compare`, which holds two runs beside each other: a row for the pictures and for each name, with what it takes by
+ * itself in the middle picture, and where the middle half of all pictures lie, so that a chance is not taken for a change. */
+static int first_less(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
+static void measured_row(FILE *f, const char *kind, const char *name, float *all, long long count, const char *place) {
+    qsort(all, (size_t)count, sizeof *all, first_less);
+    fprintf(f, "%s\t%s\t%.5f\t%.5f\t%.5f\t%s\n", kind, name, all[count / 2], all[count / 4], all[count * 3 / 4], place);
+}
+static void record_measured(const char *path) {
+    ring *r = rings;
+    long long pictures = 0, at = 0;
+    for (ring *one = rings; one; one = one->next) {
+        long long found = 0;
+        for (unsigned long long i = ring_begin(one); i < one->count; i++) found += one->all[i % RING].kind == HAPPENED_PICTURE;
+        if (found > pictures) pictures = found, r = one;
+    }
+    FILE *f = pictures > 1 ? fopen(path, "wb") : NULL;
+    if (!f) return;
+    int names = record_name_count;
+    float *took = (float *)calloc((size_t)pictures * (size_t)names, sizeof *took);
+    double *sum = (double *)calloc((size_t)names, sizeof *sum);
+    long long *many = (long long *)calloc((size_t)names, sizeof *many);
+    hitch_part *parts = (hitch_part *)malloc(1024 * sizeof *parts);
+    unsigned long long from = 0, was = 0;
+    for (unsigned long long i = ring_begin(r); took && i < r->count; i++) {
+        const happened *it = &r->all[i % RING];
+        if (it->kind == HAPPENED_NUMBER) sum[it->name] += it->value, many[it->name]++;
+        if (it->kind != HAPPENED_PICTURE) continue;
+        if (from && it->value > WARM) {
+            int count = own_times(r, from, i, parts, 1024);
+            took[at] = (float)((double)(it->at - was) / 1e6);
+            for (int k = 0; k < count; k++) took[(long long)parts[k].name * pictures + at] = (float)parts[k].own;
+            at++;
+        }
+        from = i + 1;
+        was = it->at;
+    }
+    if (took && at) {
+        fprintf(f, "pictures\t%lld\n", turns_recorded);
+        measured_row(f, "picture", "a picture", took, at, "");
+        fprintf(f, "worst\t1 picture in 20\t%.5f\nworst\t1 picture in 100\t%.5f\nworst\tthe longest\t%.5f\n", took_within(0.95), took_within(0.99), pictures_took.longest);
+        for (int name = 1; name < names; name++) {
+            float *all = took + (long long)name * pictures;
+            long long k = 0;
+            while (k < at && all[k] == 0) k++;
+            if (k < at) measured_row(f, "measure", record_names[name], all, at, record_places[name] ? record_places[name] : "");
+            if (many[name]) fprintf(f, "number\t%s\t%.5f\n", record_names[name], sum[name] / (double)many[name]);
+        }
+    }
+    fclose(f);
+    free(took); free(sum); free(many); free(parts);
+}
 /* `orbit run --record`: ORION_RECORD is the file, and all is recorded from the start to the end. */
 static void record_at_end(void) {
     const char *path = getenv("ORION_RECORD");
@@ -755,11 +972,16 @@ static void record_at_end(void) {
     fprintf(stderr, "%s", record_text());
     if (rec_save(path)) fprintf(stderr, "\nthe whole recording is in %s: open it at ui.perfetto.dev\n", path);
     else fprintf(stderr, "\norion: %s could not be written\n", path);
+    const char *measured = getenv("ORION_MEASURED");
+    if (measured && *measured) record_measured(measured);
 }
 __attribute__((constructor)) static void record_from_start(void) {
     const char *path = getenv("ORION_RECORD");
     if (!path || !*path) return;
+    RING = 1 << 20;
     rec_on(1);
+    signal(SIGINT, record_ends);
+    signal(SIGTERM, record_ends);
     atexit(record_at_end);
 }
 #endif

@@ -83,7 +83,7 @@ function orionSpeakers() {
       if (!audio || audio.state !== 'running') return Math.round(Math.min(gone, 100) * RATE / 1000);
       // A page with uneven turns is kept farther ahead, so that it need not crackle.
       if (end && end < audio.currentTime) lead = Math.min(lead + 0.01, 0.2);
-      return Math.max(0, Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE));
+      return Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE);
     },
     play: (samples) => {
       if (!audio || audio.state !== 'running') return;
@@ -296,6 +296,8 @@ function orionGiven() {
 // compiled; without it, or where there are no workers, the program does the work itself.
 function orionAside(host) {
   const helpers = [];
+  // The one that remembers: it does all that is asked of it, and is never sent away.
+  let own = null;
   let source = null, most = Math.min(Math.max((globalThis.navigator?.hardwareConcurrency || 2) - 1, 1), 3);
   // The program does what a helper did not manage, and says what is wrong if it is the work.
   const lose = (helper) => {
@@ -316,7 +318,7 @@ function orionAside(host) {
       helper.worker.postMessage({ sheet: number, words, length, shape }, [words]);
     }
   };
-  const open = () => {
+  const open = (stays) => {
     source ??= URL.createObjectURL(new Blob([
       [OrionExit, realText, textReal, deepest, orionSpeakers, orionOutside, orionSaves, orionGiven, orionAside, orionBeside, orionHost, orionHelper].map(String).join('\n'), '\norionHelper();',
     ], { type: 'text/javascript' }));
@@ -333,6 +335,7 @@ function orionAside(host) {
       new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
       if (host.exports.aside_came(at, turn, place, words.byteLength / 8)) for (const [number, crate] of crates) host.crates.set(number, new Uint8Array(crate));
       // Its memory never becomes smaller, so one that has had nothing to do for a while makes room for another.
+      if (stays) return;
       clearTimeout(helper.rests);
       helper.rests = setTimeout(() => {
         if (helper.jobs.length) return;
@@ -341,16 +344,16 @@ function orionAside(host) {
       }, 20000);
     };
     helper.worker.postMessage({ module: host.module, home: host.beside.home });
-    helpers.push(helper);
+    if (!stays) helpers.push(helper);
     return helper;
   };
   return {
-    begin: (at, turn, from, count, sheets, sheetCount) => {
+    begin: (at, turn, stays, from, count, sheets, sheetCount) => {
       if (!host.module || typeof Worker === 'undefined') return 0;
       if (at < 0 || !most) return most;
       try {
-        let helper = helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
-        if (!helper || (helper.jobs.length && helpers.length < most)) helper = open();
+        let helper = stays ? own ??= open(true) : helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
+        if (!stays && (!helper || (helper.jobs.length && helpers.length < most))) helper = open();
         give(helper, numbers(sheets, sheetCount));
         const words = host.memory.buffer.slice(from, from + count * 8);
         helper.worker.postMessage({ at, turn, words }, [words]);
@@ -359,9 +362,9 @@ function orionAside(host) {
       } catch { most = 0; return 0; }
     },
     forget: (number) => {
-      for (const helper of helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
+      for (const helper of own ? [...helpers, own] : helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
     },
-    close: () => helpers.splice(0).forEach((helper) => { clearTimeout(helper.rests); helper.worker.terminate(); }),
+    close: () => helpers.splice(0).concat(own ?? []).forEach((helper) => { clearTimeout(helper.rests); helper.worker.terminate(); }),
   };
 }
 
@@ -482,13 +485,16 @@ function orionOutside(speakers) {
     say: (i, bytes) => { const socket = lines[i]?.socket; if (socket?.readyState === 1) socket.send(new TextDecoder().decode(bytes)); },
     shut: (i) => { if (lines[i]) { lines[i].socket.onmessage = null; lines[i].socket.close(); lines[i] = null; } },
     // `keepalive` lets a small one arrive although the page is closed.
-    post: (url, heads, body) => {
+    ask: (method, url, heads, body, longest) => {
       const job = { status: -1, answer: new Uint8Array(0) };
       const headers = heads.split('\n').filter(Boolean).map((head) => [head.slice(0, head.indexOf(':')), head.slice(head.indexOf(':') + 1).trim()]);
       const done = (status, answer) => { job.status = status; job.answer = answer; };
       (async () => {
-        const answer = await fetch(url, body.length ? { method: 'POST', headers, body, keepalive: body.length < 60000 } : { headers });
-        done(answer.status, new Uint8Array(await answer.arrayBuffer()));
+        const answer = await fetch(url, method === 'GET' ? { headers } : { method, headers, body, keepalive: body.length < 60000 });
+        if (Number(answer.headers.get('content-length')) > longest) throw new Error('the answer is too large');
+        const came = new Uint8Array(await answer.arrayBuffer());
+        if (came.length > longest) throw new Error('the answer is too large');
+        done(answer.status, came);
       })().catch((why) => done(0, new TextEncoder().encode(String(why.message || why))));
       return at(jobs, job);
     },
@@ -643,7 +649,7 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
     host_out_take: (i, to) => { const came = outside.take(i); bytes(to, came.length).set(came); },
     host_out_say: (i, at, n) => outside.say(i, bytes(at, n)),
     host_out_shut: outside.shut,
-    host_out_post: (url, un, heads, hn, body, bn) => outside.post(word(url, un), word(heads, hn), bytes(body, bn).slice()),
+    host_out_ask: (way, wn, url, un, heads, hn, body, bn, most) => outside.ask(word(way, wn), word(url, un), word(heads, hn), bytes(body, bn).slice(), most),
     host_out_share: (name, nn, kind, kn, words, wn, at, n) => outside.share(word(name, nn), word(kind, kn), word(words, wn), bytes(at, n).slice()),
     host_out_shared: outside.shared,
     host_out_clip: outside.clip,

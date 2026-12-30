@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -50,6 +50,7 @@ mini 100 mini: painted
 miniature 100 miniature: drawn
 inspect 100 inspect: drawn
 editor 100 editor: drawn
+preview 100 preview: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
 ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused"
@@ -81,7 +82,8 @@ limit() {
 judge() {
     sed "s/^/  $1: /" "$2" | cut -c1-400
     if grep -q SKIP "$2"; then return; fi
-    grep -qE 'FAIL|Validation|orion:' "$2" && fail=1
+    # A newer layer says that it has another name for the switch below. It heeds this one, and older ones know no other.
+    grep -v 'VALIDATION-SETTINGS' "$2" | grep -qE 'FAIL|Validation|orion:' && fail=1
     grep -q "$3" "$2" || { echo "  $1: FAIL it ended before \"$3\""; fail=1; }
 }
 
@@ -96,7 +98,8 @@ for name in $ALL; do
     case "$name" in aside|refused) ;; *) ! asked "$name" || echo "$name" ;; esac
 done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
-# Vulkan checks every call when its layer is there.
+# Vulkan checks every call when its layer is there, and for some of them that nothing begins before what it
+# reads is written. That takes as long again, or five times as long where much is drawn.
 layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 [ -n "$layers" ] && export ORION_GPU_CHECK=1
 
@@ -105,9 +108,14 @@ export ORION_AWAKE=1
 
 while read -r name most last; do
     asked "$name" || continue
+    case "$name" in
+        card|vfx|stream|water|glass|trail|marks|sea|upscale) export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT ;;
+        *) unset VK_LAYER_ENABLES ;;
+    esac
     limit "$most" "$work/$name" > "$work/$name.txt" 2>&1 < /dev/null
     judge "$name" "$work/$name.txt" "$last"
 done <<< "$DRAWN"
+unset VK_LAYER_ENABLES
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
     Xvfb :87 -noreset -screen 0 800x600x24 > /dev/null 2>&1 &
@@ -129,6 +137,7 @@ else
     build own_top || exit 1
     limit 60 "$work/own_top" > "$work/own_top.txt" 2>&1
     judge "own top" "$work/own_top.txt" "top:"
+    grep -q "hears that it closes" "$work/own_top.txt" || { echo "  own top: FAIL it closed without telling the program"; fail=1; }
     case "$(uname -s)" in MINGW* | MSYS*) grep -q "its own, and maximised" "$work/own_top.txt" || { echo "  own top: FAIL Windows did not maximise it"; fail=1; };; esac
     # A card that is lost: the program begins anew.
     real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"

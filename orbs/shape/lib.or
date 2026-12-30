@@ -524,7 +524,7 @@ public define stone_mesh(size: Vec3, cut: f32) -> Mesh:
 public define rock_mesh(seed: number) -> Mesh:
     example rock_mesh(3) is rock_mesh(3)
     example length(rock_mesh(3).faces) > 20
-    lot = (n: number) -> f32: (wrapped((seed * 7919 + n) * 2654435761 + 12345) & 4294967295) // 65536 / 65536
+    lot = rock_lot(seed)
     x = vec3(0.5, 0, 0)
     y = vec3(0, 0.5, 0)
     z = vec3(0, 0, 0.5)
@@ -537,12 +537,74 @@ public define rock_mesh(seed: number) -> Mesh:
             sides = append(sides, [sub(sub(out, u), v), sub(add(out, u), v), add(add(out, u), v), add(sub(out, u), v)])
     # One for each corner and four more, so that no two edges are alike.
     loop k in 0 until 12:
-        way = vec3((if k % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4)), (if k // 2 % 2 is 0 then 1 else -1) * (0.25 + lot(k * 4 + 1)), (if k // 4 % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4 + 2)))
-        sides = cut_off(sides, norm(way), 0.44 + 0.16 * lot(k * 4 + 3))
+        sides = cut_off(sides, rock_cut(lot, k), rock_far(lot, k))
     edit m = new_mesh()
     loop side in sides:
         loop i in 2 until length(side): put_three(edit m, side[0], side[i - 1], side[i])
     m
+
+define rock_lot(seed: number) -> (number) -> f32: (n: number) -> f32: (wrapped((seed * 7919 + n) * 2654435761 + 12345) & 4294967295) // 65536 / 65536
+
+# The way a plane that cuts a rock faces, and how far out it lies.
+define rock_cut(lot: (number) -> f32, k: number) -> Vec3:
+    norm(vec3((if k % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4)), (if k // 2 % 2 is 0 then 1 else -1) * (0.25 + lot(k * 4 + 1)), (if k // 4 % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4 + 2))))
+
+define rock_far(lot: (number) -> f32, k: number) -> f32: 0.44 + 0.16 * lot(k * 4 + 3)
+
+# The same rock as `rock_mesh(seed)`, as years have left it: its edges are worn round, pieces have come off along
+# ledges, and no side is quite flat. Each of its six sides is `fine` times `fine` squares, for `in_pieces` in the orb `detail`.
+public define worn_rock_mesh(seed: number, fine = 56) -> Mesh:
+    example length(worn_rock_mesh(3, 4).faces) is 192
+    example worn_rock_mesh(3, 4) is worn_rock_mesh(3, 4)
+    lot = rock_lot(seed)
+    edit planes: list of Vec3 = []
+    loop way in [vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)]: planes = planes + [scale(way, 2), scale(way, -2)]
+    loop k in 0 until 12: planes = append(planes, scale(rock_cut(lot, k), 1 / rock_far(lot, k)))
+    edit m = new_mesh()
+    loop a in [[vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)], [vec3(0, 1, 0), vec3(0, 0, 1), vec3(1, 0, 0)], [vec3(0, 0, 1), vec3(1, 0, 0), vec3(0, 1, 0)]]:
+        loop s in [-1, 1]:
+            first = length(m.corners)
+            loop i in 0 until (fine + 1) * (fine + 1):
+                # Even steps along the ball rather than along the box round it.
+                u = tan((i % (fine + 1) / fine - 0.5) * 1.5707963)
+                v = tan((i // (fine + 1) / fine - 0.5) * 1.5707963)
+                d = norm(add(scale(a[0], s), add(scale(a[1], u * s), scale(a[2], v))))
+                side = norm(cross(d, a[2]))
+                down = cross(d, side)
+                here = scale(d, worn_out(d, planes, seed))
+                one = sub(worn_at(norm(add(d, scale(side, 0.02))), planes, seed), here)
+                other = sub(worn_at(norm(add(d, scale(down, 0.02))), planes, seed), here)
+                m.corners = append(m.corners, Corner{at: here, facing: norm(cross(one, other)), on: vec2(i % (fine + 1) / fine, i // (fine + 1) / fine)})
+            loop i in 0 until fine * fine:
+                p = first + i // fine * (fine + 1) + i % fine
+                m.faces = m.faces + [Face{a: p as u32, b: (p + 1) as u32, c: (p + fine + 2) as u32}, Face{a: p as u32, b: (p + fine + 2) as u32, c: (p + fine + 1) as u32}]
+    m
+
+define worn_at(d: Vec3, planes: list of Vec3, seed: number) -> Vec3: scale(d, worn_out(d, planes, seed))
+
+# How far out a rock goes along `d`: to the nearest of its planes, each as its way through how far out it lies.
+define worn_out(d: Vec3, planes: list of Vec3, seed: number) -> f32:
+    edit sum: f32 = 0
+    loop p in planes:
+        near = max(dot(d, p), 0)
+        n = near * near * near * near
+        sum += n * n * n * n * n * n * n
+    out = 1 / pow(sum, 1 / 28)
+    # Pieces have come off along three ways, and each step stands a little farther in or out than the next.
+    here = scale(d, out)
+    edit more: f32 = 0
+    loop k, way in [vec3(0.36, 0.86, 0.36), vec3(-0.8, 0.3, 0.52), vec3(0.45, -0.3, 0.84)]:
+        x = dot(here, way) * (2.6 + k * 0.9) + seed * 0.37 + sin(dot(here, vec3(3, 5, 4)) + k) * 0.35
+        n = floor(x)
+        part = clamp((x - n - 0.8) / 0.2, 0, 1)
+        one = step_of(n + k * 31)
+        more += one + (step_of(n + 1 + k * 31) - one) * part * part * (3 - 2 * part) - 0.5
+    waves = sin(here.x * 7 + here.y * 5 + seed) * sin(here.z * 6 - here.y * 4) * 0.012
+    out * (1 + more * 0.075 + waves)
+
+define step_of(n: f32) -> f32:
+    x = sin(n * 12.9898) * 43758.547
+    x - floor(x)
 
 # What is left of a body with flat sides, none of them hollow, when all that lies further out than `far` along `way` is gone.
 define cut_off(sides: list of list of Vec3, way: Vec3, far: f32) -> list of list of Vec3:

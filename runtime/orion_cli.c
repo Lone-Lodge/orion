@@ -29,7 +29,6 @@
  * returned `const char*` isn't a real Text and `==` against a literal fails. */
 extern const char *orion_text_from_c(const char *s);
 /* effektinspelningen (orion_rt.c): spela in/av programnivans effekter */
-extern long long orion_fx_i64(const char *tag, long long live);
 /* textens EGEN langd (orion_rt.c), inte strlen: binart innehall bar NUL */
 extern long long orion_tlen_c(const char *p);
 
@@ -157,29 +156,34 @@ long long file_readonly(const char *path, long long on) {
 
 long long file_exists(const char *path) {
     DWORD a = GetFileAttributesA(path);
-    return orion_fx_i64("fe", (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0);
+    return (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
 }
 long long is_dir(const char *path) {
     DWORD a = GetFileAttributesA(path);
-    return orion_fx_i64("fd", (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0);
+    return (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
 }
 long long is_file(const char *path) { return file_exists(path); }
 
 /* Milliseconds since boot - the test runner times compiles with now()/elapsed. */
-long long now(void) { return orion_fx_i64("now", (long long)GetTickCount64()); }
+long long now(void) { return (long long)GetTickCount64(); }
 
 long long file_size(const char *path) {
     WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return orion_fx_i64("fs", -1);
-    return orion_fx_i64("fs", ((long long)d.nFileSizeHigh << 32) | (long long)d.nFileSizeLow);
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return -1;
+    return ((long long)d.nFileSizeHigh << 32) | (long long)d.nFileSizeLow;
 }
 
+static int leads_to_a_whole_disk(const char *path);
+
 /* Delete a directory and everything under it. Returns 0 when the directory
- * is gone. Clears read-only bits first - a fetched git checkout marks its
+ * is gone. A folder that is a link goes, and what it leads to stays. Clears read-only bits first - a fetched git checkout marks its
  * object files read-only, and DeleteFileA refuses those. */
 long long fs_remove_tree(const char *path) {
     char pat[4096];
     WIN32_FIND_DATAA fd;
+    if (leads_to_a_whole_disk(path)) return -1;
+    DWORD kind = GetFileAttributesA(path);
+    if (kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_REPARSE_POINT)) return RemoveDirectoryA(path) ? 0 : -1;
     snprintf(pat, sizeof(pat), "%s\\*", path);
     HANDLE h = FindFirstFileA(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) {
@@ -204,10 +208,10 @@ long long fs_remove_tree(const char *path) {
  * file cannot be read - a watcher treats that as "changed". */
 long long file_mtime(const char *path) {
     WIN32_FILE_ATTRIBUTE_DATA d;
-    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return orion_fx_i64("fm", -1);
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &d)) return -1;
     long long t = ((long long)d.ftLastWriteTime.dwHighDateTime << 32) |
                   (long long)d.ftLastWriteTime.dwLowDateTime;
-    return orion_fx_i64("fm", t / 10000); /* 100ns ticks -> ms */
+    return t / 10000; /* 100ns ticks -> ms */
 }
 
 /* Run a command and capture its output as one string (static buffer;
@@ -305,46 +309,49 @@ long long file_readonly(const char *path, long long on) {
 }
 long long file_exists(const char *path) {
     struct stat st;
-    return orion_fx_i64("fe", (stat(path, &st) == 0 && S_ISREG(st.st_mode)) ? 1 : 0);
+    return (stat(path, &st) == 0 && S_ISREG(st.st_mode)) ? 1 : 0;
 }
 long long is_dir(const char *path) {
     struct stat st;
-    return orion_fx_i64("fd", (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0);
+    return (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
 }
 long long is_file(const char *path) { return file_exists(path); }
 
 long long now(void) {
     struct timeval tv;
     gettimeofday(&tv, NULL);
-    return orion_fx_i64("now", (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000);
+    return (long long)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
 long long file_size(const char *path) {
     struct stat st;
-    return orion_fx_i64("fs", stat(path, &st) == 0 ? (long long)st.st_size : -1);
+    return stat(path, &st) == 0 ? (long long)st.st_size : -1;
 }
 
 /* Last-write time in milliseconds. Only comparisons and deltas are
  * meaningful (the epoch differs from Windows). -1 if unreadable. */
 long long file_mtime(const char *path) {
     struct stat st;
-    if (stat(path, &st) != 0) return orion_fx_i64("fm", -1);
+    if (stat(path, &st) != 0) return -1;
     /* st_mtime is SECONDS. This function promises milliseconds, and a
      * caller that asks "has the file changed since I looked" gets a whole
      * second of blindness from it: rune's stat cache missed an edit made in
      * the same second that kept the same size, and only Linux showed it.
      * st_mtim carries the nanoseconds; macOS spells it st_mtimespec. */
 #if defined(__APPLE__)
-    return orion_fx_i64("fm", (long long)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000);
+    return (long long)st.st_mtimespec.tv_sec * 1000 + st.st_mtimespec.tv_nsec / 1000000;
 #else
-    return orion_fx_i64("fm", (long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000);
+    return (long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000;
 #endif
 }
 
 #include <dirent.h>
 
+static int leads_to_a_whole_disk(const char *path);
+
 /* Delete a directory and everything under it. 0 when it is gone. */
 long long fs_remove_tree(const char *path) {
+    if (leads_to_a_whole_disk(path)) return -1;
     DIR *d = opendir(path);
     if (d) {
         struct dirent *e;
@@ -441,7 +448,7 @@ long long *entropy_bytes(long long n) {
 
 /* Unix time in seconds, and strftime-formatting of one - the floor a date
  * orb builds on. `local` 1 = the machine's timezone, 0 = UTC. */
-long long unix_now(void) { return orion_fx_i64("unow", (long long)time(NULL)); }
+long long unix_now(void) { return (long long)time(NULL); }
 
 /* Calendar parts (UTC) -> unix seconds. -1 on an impossible date. */
 long long time_from_parts(long long y, long long mo, long long d,
@@ -2327,6 +2334,14 @@ long long own_window_gone(void) { return 0; }
  * itself back with setup_section (manifest/html) and setup_extract (the zip).
  * Lengths are little-endian, written a byte at a time - no struct games. */
 #define SETUP_MAGIC "ORBSETUP"
+/* An app may be larger than the 2 GB that `long` holds on Windows. */
+#ifdef _WIN32
+#define setup_seek _fseeki64
+#define setup_tell _ftelli64
+#else
+#define setup_seek fseeko
+#define setup_tell ftello
+#endif
 
 static void setup_put_u64(FILE *f, unsigned long long v) {
     for (int i = 0; i < 8; i++) fputc((int)((v >> (8 * i)) & 0xff), f);
@@ -2380,9 +2395,9 @@ static FILE *setup_open_self(long long *zip_off, long long *zip_len,
     if (!me[0]) return NULL;
     f = fopen(me, "rb");
     if (!f) return NULL;
-    if (fseek(f, -32, SEEK_END) != 0 || fread(tail, 1, 32, f) != 32 ||
+    if (setup_seek(f, -32, SEEK_END) != 0 || fread(tail, 1, 32, f) != 32 ||
         memcmp(tail + 24, SETUP_MAGIC, 8) != 0) { fclose(f); return NULL; }
-    end = ftell(f) - 32;
+    end = setup_tell(f) - 32;
     *zip_len = (long long)setup_get_u64(tail);
     *man_len = (long long)setup_get_u64(tail + 8);
     *html_len = (long long)setup_get_u64(tail + 16);
@@ -2391,6 +2406,36 @@ static FILE *setup_open_self(long long *zip_off, long long *zip_len,
     *zip_off = *man_off - *zip_len;
     if (*zip_off < 0) { fclose(f); return NULL; }
     return f;
+}
+/* This exe without the zip it carries, for the uninstaller: what it needs of
+ * itself is the manifest and the page, and not the app once more. */
+long long setup_bare(const char *dest) {
+    long long zo, zl, mo, ml, ho, hl, left[2], from[2];
+    FILE *f = setup_open_self(&zo, &zl, &mo, &ml, &ho, &hl), *out;
+    char buf[65536];
+    if (!f) return -1;
+    out = fopen(dest, "wb");
+    if (!out) { fclose(f); return -1; }
+    from[0] = 0; left[0] = zo;
+    from[1] = mo; left[1] = ml + hl;
+    for (int i = 0; i < 2; i++) {
+        if (setup_seek(f, from[i], SEEK_SET) != 0) goto bad;
+        while (left[i] > 0) {
+            size_t n = left[i] > (long long)sizeof buf ? sizeof buf : (size_t)left[i];
+            if (fread(buf, 1, n, f) != n || fwrite(buf, 1, n, out) != n) goto bad;
+            left[i] -= (long long)n;
+        }
+    }
+    setup_put_u64(out, 0);
+    setup_put_u64(out, (unsigned long long)ml);
+    setup_put_u64(out, (unsigned long long)hl);
+    fwrite(SETUP_MAGIC, 1, 8, out);
+    fclose(f);
+    return fclose(out) == 0 ? 0 : -1;
+bad:
+    fclose(f);
+    fclose(out);
+    return -1;
 }
 /* The manifest (which 0) or the ui page (which 1), "" when this exe carries
  * no payload - which is how the stub knows it was run bare. */
@@ -2403,7 +2448,7 @@ const char *setup_section(long long which) {
     off = which == 0 ? mo : ho;
     len = which == 0 ? ml : hl;
     buf = (char *)malloc((size_t)len + 1);
-    if (!buf || fseek(f, (long)off, SEEK_SET) != 0 ||
+    if (!buf || setup_seek(f, off, SEEK_SET) != 0 ||
         fread(buf, 1, (size_t)len, f) != (size_t)len) {
         free(buf); fclose(f); return orion_text_from_c("");
     }
@@ -2421,7 +2466,7 @@ long long setup_extract(const char *dest) {
     FILE *out;
     if (!f) return -1;
     out = fopen(dest, "wb");
-    if (!out || fseek(f, (long)zo, SEEK_SET) != 0) { if (out) fclose(out); fclose(f); return -1; }
+    if (!out || setup_seek(f, zo, SEEK_SET) != 0) { if (out) fclose(out); fclose(f); return -1; }
     left = zl;
     while (left > 0) {
         size_t want = left > (long long)sizeof buf ? sizeof buf : (size_t)left;
@@ -2512,3 +2557,14 @@ long long env_put(const char *name, const char *value) {
     return setenv(name, value, 1);
 #endif
 }
+
+/* True for a path that names no folder of its own: "", "/", "C:\\", "." and "../..". Windows looks for "\\*" when it is
+ * told of "", and that is all there is on the disk. */
+static int leads_to_a_whole_disk(const char *path) {
+    if (path[0] && path[1] == ':') path += 2;
+    while (*path == '/' || *path == '\\' || *path == '.') path++;
+    return *path == 0;
+}
+
+/* The same question for a test, which must not find out by asking for the disk to be deleted. */
+long long fs_is_a_whole_disk(const char *path) { return leads_to_a_whole_disk(path); }

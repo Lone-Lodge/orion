@@ -85,7 +85,7 @@ public type Known: turn: u32, acts: truth, joint: Joint, pulled: Pull
 # What a joint pushes `b` with, and `a` the other way: at its place, in turning, and along
 # the way it can go: its spring, its drive and its two ends. `hard` and `twisted` are what
 # all of it comes to, in newtons and newton metres.
-public type Pull: line: Vec3, turning: Vec3, spring: f32, driven: f32, low_end: f32, high_end: f32, hard: f32, twisted: f32
+public type Pull: line: Vec3, turning: Vec3, spring: f32, driven: f32, low_end: f32, high_end: f32, hard: f32, twisted: f32, unsure: f32
 # A joint that holds two bodies now, by their slots.
 public type Tie: joint: u32, a: u32, b: u32
 public type Leaf: slot: u32, part: u32
@@ -942,7 +942,7 @@ public define spring(bodies: Column<Body>, a: Id, b: Id, at_a: Vec3, at_b: Vec3,
     j = rope(bodies, a, b, at_a, at_b)
     Joint{..j, to: endless, goal: j.to, stiff: stiff, calm: calm}
 
-no_pull = Pull{line: Vec3{x: 0, y: 0, z: 0}, turning: Vec3{x: 0, y: 0, z: 0}, spring: 0, driven: 0, low_end: 0, high_end: 0, hard: 0, twisted: 0}
+no_pull = Pull{line: Vec3{x: 0, y: 0, z: 0}, turning: Vec3{x: 0, y: 0, z: 0}, spring: 0, driven: 0, low_end: 0, high_end: 0, hard: 0, twisted: 0, unsure: 1}
 
 # Which joints hold somebody now? Those they are about wake when one comes, goes or is
 # changed. Answers whether who may meet whom is another than before.
@@ -2702,15 +2702,21 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
     hard = least_of(30, 0.25 / h)
     loose_soft = soft_of(hard, h)
     stiff_soft = soft_of(2 * hard, h)
+    # Many joined at once, or something light between what is heavy, take many looks to agree. If they begin with all they had to
+    # pull with the last time, and are sent back faster than they agree, each part of a step gives them more speed than the one
+    # before, out of nothing. They stay calm when as much is let go as they are sent back by.
+    let_go = 1.1 * h * stiff_soft.rate
     loop _part in 0 until parts_of_step:
         loop k in 0 until n: paces[k] = fallen(paces[k], bodies[all.slots[first + k]], gravity, h)
-        pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, true)
+        begun = pulls
+        pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, true, let_go)
         as_before(edit paces, ready, grips, pushes)
-        pull_all(edit pulls, edit paces, bonds, eases, h, stiff_soft, false)
+        pull_all(edit pulls, edit paces, bonds, eases, h, stiff_soft, false, 1)
         press(edit paces, edit grips, edit pushes, ready, 1 / h, loose_soft, stiff_soft)
         loop k in 0 until length(paces): paces[k] = gone_on(held_in(paces[k], h), h)
         # Once more, without the speed that only was there to open a gap.
-        pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, false)
+        pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, false, 1)
+        loop k in 0 until length(pulls): pulls[k].unsure = unsure_of(pulls[k], begun[k])
         press(edit paces, edit grips, edit pushes, ready, 1 / h, no_soft, no_soft)
     if ready.bounces: throw_back(edit paces, edit grips, ready)
     # The last look can give more than the most there is, and the next step begins with it.
@@ -3439,15 +3445,16 @@ define end_push(had: f32, room: f32, speed: f32, mass: f32, h: f32, soft: Slack)
     most_of(had - mass * soft.mass * (speed + soft.rate * room) - soft.had * had, 0)
 
 # One look at every joint, from where the two are by now. The first in a part of a step is
-# `again`: they start with what they had to pull with the last time.
-define pull_all(edit pulls: list of Pull, edit paces: list of Pace, bonds: list of Bond, eases: list of Ease, h: f32, soft: Slack, again: truth):
+# `again`: they start with what they had to pull with the last time, but for a little: `kept` of it.
+define pull_all(edit pulls: list of Pull, edit paces: list of Pace, bonds: list of Bond, eases: list of Ease, h: f32, soft: Slack, again: truth, let_go: f32):
     loop k in 0 until length(bonds):
         na = bonds[k].a
         nb = bonds[k].b
         j = bonds[k].j
         ea = eases[na]
         eb = eases[nb]
-        p = pulls[k]
+        had = pulls[k]
+        p = if again then less_of(had, 1 - let_go * had.unsure) else had
         qa = swung_by(bonds[k].qa, paces[na].swung)
         qb = swung_by(bonds[k].qb, paces[nb].swung)
         ra = turn(qa, j.at_a)
@@ -3546,7 +3553,7 @@ define pull_all(edit pulls: list of Pull, edit paces: list of Pace, bonds: list 
                 q = quat_times(qb, quat_back(quat_times(qa, j.rest)))
                 by = if q.w < 0 then 0 - 2.0 else 2.0
                 off = Vec3{x: q.x * by, y: q.y * by, z: q.z * by}
-                more = sub(scale(spread_times(hard_to_turn(ea, eb), add(sub(f.wb, f.wa), scale(off, soft.rate))), 0 - soft.mass), scale(turning, soft.had))
+                more = sub(scale(spread_times(hard_to_turn(ea, eb), add(sub(f.wb, f.wa), sent_back(off, soft.rate))), 0 - soft.mass), scale(turning, soft.had))
                 f = flow_turned(f, more, ea, eb)
                 turning = add(turning, more)
             if slides:
@@ -3559,16 +3566,38 @@ define pull_all(edit pulls: list of Pull, edit paces: list of Pace, bonds: list 
                 line = add(line, add(scale(u, add_u), scale(v, add_v)))
             else if j.kind is not rope_kind:
                 speed_off = sub(velocity(f.vb, f.wb, rb), velocity(f.va, f.wa, ra))
-                more = sub(scale(spread_times(hard_to_move(ea, eb, ra, rb), add(speed_off, scale(d, soft.rate))), 0 - soft.mass), scale(line, soft.had))
+                more = sub(scale(spread_times(hard_to_move(ea, eb, ra, rb), add(speed_off, sent_back(d, soft.rate))), 0 - soft.mass), scale(line, soft.had))
                 f = flow_after(f, more, ra, rb, ea, eb)
                 line = add(line, more)
             free_push = scale(n, spring_push + low_end - high_end + (if j.kind is wheel_kind then 0 else driven))
             pulls[k] = Pull{
                 line: line, turning: turning, spring: spring_push, driven: driven, low_end: low_end, high_end: high_end,
-                hard: magnitude(if turns then line else add(line, free_push)) / h, twisted: magnitude(if turns then add(turning, free_push) else turning) / h
+                hard: magnitude(if turns then line else add(line, free_push)) / h, twisted: magnitude(if turns then add(turning, free_push) else turning) / h, unsure: had.unsure
             }
         paces[na] = Pace{..paces[na], v: f.va, w: f.wa}
         paces[nb] = Pace{..paces[nb], v: f.vb, w: f.wb}
+
+define unsure_of(now: Pull, was: Pull) -> f32:
+    a = nth_off(now.line, was.line)
+    b = nth_off(now.turning, was.turning)
+    # Its square, so that one who only settles lets next to nothing go.
+    most = most_of(a, b)
+    least_of(60 * most * most, 1)
+
+define nth_off(now: Vec3, was: Vec3) -> f32:
+    size = magnitude(now)
+    if size > 0.000001 then magnitude(sub(now, was)) / size else 0
+
+define less_of(p: Pull, kept: f32) -> Pull:
+    Pull{..p, line: scale(p.line, kept), turning: scale(p.turning, kept), spring: p.spring * kept, driven: p.driven * kept, low_end: p.low_end * kept, high_end: p.high_end * kept}
+
+# What has come apart goes back no faster than this, in metres or radians a second: a joint that was pulled far off
+# would throw the two past each other.
+most_sent_back = 4.0
+
+define sent_back(off: Vec3, rate: f32) -> Vec3:
+    fast = rate * magnitude(off)
+    scale(off, if fast > most_sent_back then rate * most_sent_back / fast else rate)
 
 define turned_mass(ea: Ease, eb: Ease, way: Vec3) -> f32:
     k = dot(way, spread_times(ea.turn, way)) + dot(way, spread_times(eb.turn, way))
@@ -4335,6 +4364,27 @@ define test_a_wild_joint_calms_down():
         run_for(edit s, 1)
         fast = max(fast, max(magnitude(now_is(s, upper).speed), magnitude(now_is(s, lower).speed)))
     require fast < 60 and distance(now_is(s, upper).at, now_is(s, lower).at) < 0.5
+
+define thrown_spot(edit d: number, low: f32, high: f32) -> Vec3:
+    x = thrown_number(edit d, low, high)
+    y = thrown_number(edit d, low, high)
+    vec3(x, y, thrown_number(edit d, low, high))
+
+define thrown_number(edit d: number, low: f32, high: f32) -> f32:
+    d = wrapped(d * 6364136223846793005 + 1442695040888963407)
+    low + (high - low) * ((d >> 33 & 1073741823) % 100001) / 100000
+
+define test_many_joined_get_no_speed_from_nothing():
+    # A row of pieces of all weights, welded far from where they are, with nothing that pulls at them.
+    edit s = bare(vec3(0, 0, 0))
+    edit r = 1377909
+    ids = loop _i in 0 until 8:
+        wide = thrown_spot(edit r, 0.1, 1)
+        at = thrown_spot(edit r, -4, 4)
+        collect added(edit s, Body{..body(box(wide), at), speed: vec3(1, -1, 0), meets: 0})
+    loop i in 0 until 7: _ = tied(edit s, weld(s.bodies, ids[i], ids[i + 1], thrown_spot(edit r, -4, 4)))
+    run_for(edit s, 300)
+    loop id in ids: require magnitude(now_is(s, id).speed) < 2
 
 define test_joints_can_be_turned_back_too():
     edit s = bare(vec3(0, -9.8, 0))

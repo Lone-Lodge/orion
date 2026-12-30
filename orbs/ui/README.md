@@ -77,6 +77,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 | `hidden` | it is not there while this is so |
 | `each = item in bag.items` | one for each, `where` some of them. `each = i, item in ...` counts too, `each = i in 0 until 3` only counts |
 | `at` | for what stands outermost: where on the screen, `top_left` `top` `top_right` `left` `centre` `right` `bottom_left` `bottom` `bottom_right`, with `margin` to the edge |
+| `over` `above` `stays` | for what stands outermost, instead of `at`: it hangs over a thing in the world, `above` metres up, at the size words have. With `stays` it stands at the edge of the picture while the thing is outside it |
 | `takes` | for what stands outermost: `mouse`, which is then free to point with and does not go to the game, or `all`, so that the keys do not either. Escape is its `back`. On a pad both take all. It is given back when the part is gone. A `menu` always takes all |
 | `wide` `size` `grow` | how much room it takes |
 | `tone` | `quiet` `accent` `good` `bad` `warning`, colours of the theme. `colour` is one of your own |
@@ -88,6 +89,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 |---|---|
 | `bold` | `title` `words` `spelled` |
 | `align` | `panel` `column` `row`: where what is in it stands |
+| `action` | `button` `card` `slot`: it is pressed with what does that action, and shows it |
 | `key` `pad` `hold` | `button` `card` `slot`: the key and the button of a pad that press it, and for how many seconds |
 | `drags` | the same: it can be dragged, and this is what is dragged, as `drags = item.name`. With keys and a pad it is picked up and put down |
 | `drops` | the same, and `panel`: the event of what is dropped there. It has a `dragged: text` that says what it was |
@@ -113,6 +115,35 @@ row belt:
         drops = PutOn{slot: i}
         words:
             says = name
+```
+
+**A sign over a thing** is a part with `over`, one for each thing with `each`, in 3D and in the plane:
+
+```
+panel goal:
+    each = it in all(goal, at)
+    over = it.at
+    above = 2.4
+    stays = true
+    words:
+        says = "The ring"
+```
+
+**On a large screen** a game's words are larger by themselves, so that they look alike on 1600x900 and on 4K (`fit_of`). The player's own
+"Size of words" comes on top of it.
+
+**Sounds** come by themselves in a game of the engine: pointing, pressing, sliding, opening and shutting, from the orb [`buttons`](../buttons/README.md).
+What a game does in its own way it says with `hear_in_ui("press")`, and `heard_in_ui()` is what there is to be heard since the last time.
+
+**What one presses** is said by the name of the action, and not by a key: `[jump]` in the text of `words` is the key that jumps, drawn as
+it looks on the keyboard, the mouse or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways,
+`[sideways]` left and right. With fingers there is none. `action = "jump"` on a `button`, `card` or `slot` has it pressed with that key too:
+
+```
+panel how:
+    at = bottom
+    words:
+        says = "[go] walk     [jump] jump     hold [feed] to light a beacon"
 ```
 
 **A template** is a part to use again, in all the files of `ui`. What is said where it is used goes before what the template says:
@@ -267,7 +298,7 @@ makes only the rows that are seen, so ten thousand cost as much as ten. `show_ro
 **Numbers without ends**: `amount("x", at.x, move_x, step: 0.1)` is dragged sideways, or pressed
 and written in; `did.value` either way.
 
-**Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place`, and
+**Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place` and `did.on` when the press began, with `turns: true` the wheel in `did.value` too, and
 `layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`.
 
 **A rectangle over the game**: `screen([...], sweeps: true)`, and `swept(ui)` tells from where to

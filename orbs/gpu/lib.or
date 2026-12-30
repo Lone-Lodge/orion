@@ -1,6 +1,6 @@
 # gpu - drawing and counting on the graphics card, with shaders written in Orion.
 #
-#   show  show_meanwhile  no_picture  card_start  card_name  in_page  card_stop  Speed  PassTime  LookTime  speed  card_took  place_of_shader
+#   show  show_meanwhile  keep_showing  keep_showing_on  breathe  end_meanwhile  wait_for_look  rehearse  begins_no_more  no_picture  card_start  card_name  in_page  card_stop  Speed  PassTime  LookTime  speed  card_took  place_of_shader
 #   look  look_without  is_made  is_work_made  draw  Amount  draw_counted  background  draw_on  draw_over  draw_on_part  draw_on_screen
 #   ScreenRoom  whole_screen  keep_to  lend_screen  screen_in
 #   work  compute  Turns  turns_for  compute_counted  part_of_list
@@ -32,6 +32,11 @@ external define gpu_took() -> int
 external define gpu_begin(width: int, height: int)
 external define gpu_show()
 external define gpu_let_be()
+external define gpu_may_rest() -> int
+external define gpu_step_aside()
+external define gpu_step_back(width: int, height: int)
+external define gpu_rest(ms: int) -> int
+external define gpu_coming(id: int) -> int
 external define gpu_lend(items: list) -> int
 external define gpu_buffer(items: list) -> int
 external define gpu_room(bytes: int) -> int
@@ -121,24 +126,109 @@ public define show given state (title: text, width: number, height: number, star
             lay_no_tools(title, start)
             opened = gpu_open(1, screen.width, screen.height)
             if opened is 0: _ = stop_with(gpu_says())
-            slot_set("gpu:state", Held{it: start(screen)})
             slot_set("gpu:screen", screen)
+            slot_set("gpu:state", Held{it: start(screen)})
             window_loop((_turn: number) -> number: one_picture(frame))
         error(why) then:
             _ = stop_with(why)
 
 # A picture in the middle of long work in `start`, so that the window is not empty meanwhile. `drawing` draws it, and what it
-# answers is not used. A page has none: nothing is seen there until the program has let go of it.
+# answers is not used. The answer is whether it was seen: not every browser can show one before the program has let go of it.
 # no example: opens a window - proven by tools/screen_test.sh
-public define show_meanwhile(drawing: function(Screen) -> truth):
-    if in_page(): return
-    screen = screen_now(none)
-    slot_set("gpu:picture", picture_now() + 1)
+public define show_meanwhile(drawing: function(Screen) -> truth) -> truth:
+    last: Screen = slot_get("gpu:screen")
+    screen = screen_now(some(last))
+    slot_set("gpu:screen", screen)
+    shown_beside(drawing, screen)
+
+# It is none of the game's own pictures, for those are counted, and what the game was at goes on after it.
+define shown_beside(drawing: function(Screen) -> truth, screen: Screen) -> truth:
+    before = picture_now()
+    n = slot_get("gpu:meanwhiles", 1000000) + 1
+    slot_set("gpu:meanwhiles", n)
+    slot_set("gpu:picture", n)
+    lent: ScreenRoom = slot_get("gpu:lent", whole_screen())
+    room: ScreenRoom = slot_get("gpu:room", whole_screen())
+    slot_set("gpu:lent", whole_screen())
     slot_set("gpu:room", whole_screen())
+    gpu_step_aside()
     gpu_begin(screen.width, screen.height)
     _ = drawing(screen)
     gpu_show()
-    gpu_begin(screen.width, screen.height)
+    is_seen = gpu_rest(0) is 1
+    gpu_step_back(screen.width, screen.height)
+    slot_set("gpu:picture", before)
+    slot_set("gpu:lent", lent)
+    slot_set("gpu:room", room)
+    is_seen
+
+# What to show for as long as a game is made ready. It is drawn anew many times a second: each time `breathe` is called, and that `keep_data`,
+# `picture`, `look` and `work` do by themselves. `end_meanwhile` ends it.
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define keep_showing(drawing: function(Screen) -> truth):
+    if not show_meanwhile(drawing): return
+    slot_set("gpu:meanwhile", [Meanwhile{draws: () -> truth: show_meanwhile(drawing)}])
+    slot_set("gpu:begins", true)
+
+# The same in the middle of the pictures of a game that has begun and is not in sight yet. Whoever draws hears what is done, for the game's own
+# next picture does not. Nothing comes of it where `keep_showing` could not show anything.
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define keep_showing_on(drawing: function(Screen) -> truth):
+    if slot_get("gpu:begins", false): slot_set("gpu:meanwhile", [Meanwhile{draws: () -> truth: show_meanwhile(drawing)}])
+
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define end_meanwhile():
+    if slot_has("gpu:meanwhile"): slot_set("gpu:meanwhile", nobody_waits())
+
+type Meanwhile: draws: function() -> truth
+
+define nobody_waits() -> list of Meanwhile: []
+
+# Call it now and then in work that takes long as a game begins: what is shown meanwhile moves on. It costs nothing otherwise.
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define breathe():
+    if not slot_has("gpu:meanwhile"): return
+    all: list of Meanwhile = slot_get("gpu:meanwhile")
+    if length(all) is 0 or is_aside(): return
+    may = gpu_may_rest()
+    if may is 2: _ = gpu_rest(0)
+    if may is not 1: return
+    # What it draws with is made too, and does not breathe in its turn.
+    slot_set("gpu:meanwhile", nobody_waits())
+    draws: function() -> truth = all[0].draws
+    _ = draws()
+    slot_set("gpu:meanwhile", all)
+
+# Waits for a look before anything is drawn that it goes on, as a game begins: in the middle of drawing nothing else can be shown.
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define wait_for_look(l: Look): wait_for_shader(l.id)
+
+# The browser is making the shader, and what is shown meanwhile moves on until it is there.
+define wait_for_shader(id: number):
+    if not slot_get("gpu:begins", false): return
+    if rehearses():
+        _ = gpu_coming(id)
+        return
+    loop while gpu_coming(id) is 1:
+        breathe()
+        _ = gpu_rest(4)
+
+# A picture that is gone through and not drawn, for the browser to hear which shaders the first one takes: those are made first, side by side. All else that comes of
+# it is to be let go of, so it changes nothing. Only where `keep_showing` shows something, and then the answer is true.
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define rehearse(on: truth) -> truth:
+    is_on = on and in_page() and slot_get("gpu:begins", false)
+    slot_set("gpu:rehearses", is_on)
+    is_on
+
+define rehearses() -> truth: slot_get("gpu:rehearses", false)
+
+# The game is in sight, so from here on nothing is waited for.
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define begins_no_more():
+    if not slot_get("gpu:begins", false): return
+    slot_set("gpu:begins", false)
+    _ = gpu_rest(-1)
 
 # Nothing is drawn this time, as the window is not seen: what it shows is left as it is, and not made black.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -204,7 +294,13 @@ define one_picture given state (frame: function(state, Screen) -> state) -> numb
     measure "the card is told": gpu_show()
     # What is measured is told for each picture.
     log_turn()
+    if slot_get("gpu:ends", false): window_close()
     0
+
+# Ends the program when this picture is done, as when its window is closed. Nothing happens in a page: there the browser decides.
+# no example: needs a window - proven by tools/screen_test.sh
+public define end_show():
+    if not in_page(): slot_set("gpu:ends", true)
 
 # The card without a window: for pictures that are read back, for counting, for tests.
 # The error says why there is none.
@@ -301,7 +397,7 @@ public define card_stop():
 
 define shapes_of(inputs: list of ShaderInput) -> text:
     edit out = ""
-    loop i in inputs: out = "{out}{if i.deep then "d" else if i.shape is "picture" then "p" else if i.shape is "layers" then "l" else "b"}"
+    loop i in inputs: out = "{out}{if i.deep then "d" else if i.shape is "picture" then "p" else if i.shape is "layers" then "l" else if i.writes then "w" else if is_steady(i) then "u" else "b"}"
     out
 
 define fitted(shaders: list of Shader) -> list of ShaderInput:
@@ -341,6 +437,9 @@ public define look(corners: text, pixels: text, deep = false, light = false, pla
     key = "{how} {corners} {pixels}"
     edit known: Known = slot_get("gpu:known", nothing_known)
     if has(known.looks, key): return known.looks[key]
+    # Something else may be drawn there, with looks of its own.
+    breathe()
+    known = slot_get("gpu:known", nothing_known)
     c = read_shader(corners)
     p = read_shader(pixels)
     if c.stage is not "vertex" or p.stage is not "pixel":
@@ -377,6 +476,8 @@ define barer_made(l: Look, less: text, waits: truth) -> number:
     key = "{how} {l.shaders[0]} {less}"
     edit known: Known = slot_get("gpu:known", nothing_known)
     if not has(known.barer, key):
+        breathe()
+        known = slot_get("gpu:known", nothing_known)
         written = look_written(key, read_shader(l.shaders[0]), read_shader(less), l.inputs, how >= 32, how + (if waits then 0 else 64), l)
         known.barer[key] = if is_aside() then shaders_noted("barer", written) else written_made(written)
         slot_set("gpu:known", known)
@@ -404,6 +505,8 @@ define spoken_stage(stage: text) -> text:
 public define work(turns: text) -> Work:
     edit known: Known = slot_get("gpu:known", nothing_known)
     if has(known.works, turns): return known.works[turns]
+    breathe()
+    known = slot_get("gpu:known", nothing_known)
     s = read_shader(turns)
     place_noted(s)
     if s.stage is not "compute":
@@ -424,7 +527,7 @@ define picture_now() -> number: slot_get("gpu:picture", 0)
 # Whether a game goes on, so that what is new may come some pictures later and nobody waits for it. One that begins
 # has all in its first pictures, and so has a film or a still (`wait_always` in the orb `soon`).
 # no example: needs a window - proven by tests/screen/coming.js
-public define goes_on_without() -> truth: picture_now() >= 30 and not slot_get("soon:waits", false)
+public define goes_on_without() -> truth: (picture_now() >= 30 or slot_get("gpu:begins", false)) and not slot_get("soon:waits", false)
 
 # What is lent has a number below 0 that says in which picture, above the 32 bits the card's own
 # number takes: the card uses those anew, so a list kept too long would be read as another.
@@ -461,6 +564,7 @@ public define one given item (value: item) -> Given:
 public define keep_data given item (items: list of item) -> Given:
     if is_aside(): return noted(Noted{..nothing_noted, what: "list", bytes: list_item_bytes(items), count: length(items), crate: aside_crate(next_noted(), items)})
     needs_card()
+    breathe()
     kept_list(gpu_buffer(items), list_item_bytes(items), length(items), none)
 
 # The same with room for `count` items like those of `like`, for the card to write in: nothing is
@@ -524,6 +628,7 @@ public define picture(width: number, height: number, pixels: list of u32) -> Giv
     require width > 0 and height > 0
     require length(pixels) is 0 or length(pixels) is width * height
     if is_aside(): return noted(Noted{..nothing_noted, what: "picture", bytes: 4, width: to_whole(width), height: to_whole(height), words: as_words(pixels)})
+    breathe()
     id = picture_made(width, height, pixels)
     Given{id: id, shape: "picture", bytes: 4, count: to_whole(width) * to_whole(height), width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
 
@@ -933,7 +1038,10 @@ define asked(inputs: list of ShaderInput) -> text:
 public define draw(l: Look, corners: number, items: number, given: list of Given):
     require corners % 3 is 0
     hand_over(l.name, l.inputs, given)
-    if corners > 0 and items > 0: gpu_draw(l.id, corners, items)
+    if corners > 0 and items > 0:
+        wait_for_shader(l.id)
+        if rehearses(): return
+        gpu_draw(l.id, corners, items)
 
 # How much to draw, when the card itself has counted it: a work writes one of these in a kept
 # list. `first_corner` and `first_item` are 0.
@@ -946,6 +1054,8 @@ public define draw_counted(l: Look, counted: Given, given: list of Given):
     refuse_gone(counted, "list")
     if counted.bytes is not 16: _ = stop_with("`draw_counted` takes a kept list of one `Amount`, and it was given items of {counted.bytes} bytes")
     hand_over(l.name, l.inputs, given)
+    wait_for_shader(l.id)
+    if rehearses(): return
     gpu_draw_counted(l.id, counted.id)
 
 # Everything in this colour, before something is drawn on it. Black without it. `once` is for a
@@ -984,6 +1094,8 @@ public define copy_part(from: Given, from_x: number, from_y: number, width: numb
     if from.shape is not to.shape: _ = stop_with("a part of {spoken_shape(from.shape)} cannot go on {spoken_shape(to.shape)}")
     require from_x >= 0 and from_y >= 0 and x >= 0 and y >= 0 and width > 0 and height > 0
     require from_x + width <= from.width and from_y + height <= from.height and x + width <= to.width and y + height <= to.height
+    wait_for_shader(from.id)
+    if rehearses(): return
     gpu_picture_part(to.id, x, y, from.id, from_x, from_y, width, height)
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -1031,7 +1143,10 @@ public define compute(w: Work, given: list of Given):
     edit turns = 0 - 1
     loop i, input in w.inputs:
         if turns < 0 and input.writes: turns = given[i].count
-    if turns > 0: gpu_run(w.id, turns)
+    if turns > 0:
+        wait_for_shader(w.id)
+        if rehearses(): return
+        gpu_run(w.id, turns)
 
 # How many turns to take, when the card itself has counted them: a work writes one of these in
 # a kept list, as `turns_for` says it. It is counted in rows of groups of 64 turns.
@@ -1052,4 +1167,6 @@ public define compute_counted(w: Work, counted: Given, given: list of Given):
     refuse_gone(counted, "list")
     if counted.bytes is not 12: _ = stop_with("`compute_counted` takes a kept list of one `Turns`, and it was given items of {counted.bytes} bytes")
     hand_over(w.name, w.inputs, given)
+    wait_for_shader(w.id)
+    if rehearses(): return
     gpu_run_counted(w.id, counted.id)

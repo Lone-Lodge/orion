@@ -22,6 +22,8 @@ the button in the header folds it away. What is in the hand stays there.
 - **Library**, from the orb [`library`](../library/README.md): pictures of the models and materials the game has, to press or to drag in.
 - **Material**, from the orb [`coating`](../coating/README.md): fourteen ready-made surfaces, colour, roughness, metal, glow and glass, for the chosen thing.
 - **Brush**, from the orb [`brush`](../brush/README.md): moss, mud, cracks and paint, painted by hand on what stands there.
+- **Mixer**, from the orb [`mixer`](../mixer/README.md): how loud each group of sounds is and what it goes through, and moods as combat or under water.
+- **Sound places**, from the orb [`ambience`](../ambience/README.md): a box pulled over the ground, with a sound, a ring and a mood of its own.
 - **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
 - **Timeline**, from the orb [`travel`](../travel/README.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
 - **Ask AI**, from the orb [`helper`](../helper/README.md): write what you wish for, and an AI changes the scene while you watch.
@@ -41,17 +43,28 @@ eye is to the next run.
 
 Whoever asks over the bridge, as an AI, has the same: `play`, `rewind`, `eye harbour.lamp`, `eye above`, `eye front`, `eye side`, `eye 0 2 8 0 1 0`, `eye game`.
 
+**Several scenes at once** ([`tabs`](../tabs/README.md)): beside the game's name stand those that are open, and the arrow after them has the others, a new one, and what can be
+done with this one. They are in the ring that Space opens too, and **Ctrl Tab** goes to the next. Each has its own changes to undo, its own chosen thing and its own view, and what is
+copied in one is pasted in another. Only the one you see is drawn. The others rest where they were left, but for those that **go on when you leave them**.
+
 **The magnet** in the header lets what is pulled go in steps: so many centimetres, so many degrees, each set beside it. So does what is let go from the Library, and what is pasted. What stands on
 something also lies close to the side of what it comes near, as a chest to a wall. **Ctrl** has it the other way while one pulls.
 
-Press with **Shift**, in the picture or in the tree, to choose several. For a finger there is a tick under the tree: while it is lit each press takes one more.
+Press with **Shift**, in the picture or in the tree, to choose several, or pull with Shift for a frame round them. For a finger there is a tick under the tree: while it is lit each press takes one more.
 
 **A press on a thing in the picture** opens a ring round the hand with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the tools
 have for just that thing, as another style for a wall. **Ask AI** in it is a field right there, where "this" is the thing. The ring is in nobody's way: a pull in the middle takes the thing
-along, and it goes when the hand does. The right button without a pull opens it for all that are chosen.
+along, and it goes when the hand does. How far it has gone is by the hand, and digits typed while one pulls say just how far: metres along an arrow, degrees round a
+ring, how long a side is to be. Esc puts it back. The right button without a pull opens it for all that are chosen.
 
 **Space** opens a ring with all there is to take, round the mouse and in every game: the empty hand, the pens of what the game builds with, the brush, things to put right there, and the
 editor's own. What is taken is in the hand whether its tool is on the desk or not, and Esc puts it down.
+
+**Template** in the ring makes a template of the thing, so that many can be made from it. When one of them is changed, **Change all** gives the change to every other;
+where each stands is its own. Both are in the menu of the tree too.
+
+**A finished game** is made while one goes on: *Finished game for Windows*, *for the web* or *for Android* in the search or under Space, under `orbit run`. It is `orbit package`, and
+where it lies is said when it is ready.
 
 **Tab** puts everything away but the picture, and brings it back. The rings, the keys and F2 work as before.
 
@@ -60,7 +73,7 @@ The **right button** on a thing in the tree brings up what can be done with it: 
 everything. What is hidden has a shut eye in the tree, to press on. Pull a row to put it before or after another, where the line shows, or on another to have it in that one: it stands where it stood in the world.
 What is put in a thing goes with it when that is moved. A game that finds a thing by its name has to be told the new one itself.
 
-Keys go to the thing that is chosen, when nobody writes in a field: **Delete**, **Ctrl D** for one more beside it, **Ctrl C, X, V** (what
+Keys go to the thing that is chosen, when nobody writes in a field: **Delete**, **Ctrl D** for one more, as far on as the last copy was moved, so that a fence or a stair is that key a few times, **Ctrl C, X, V** (what
 is copied is the thing as text, so it can be pasted in another game or in a mail), **Alt** and pull for a copy, **Ctrl Z** and **Ctrl Y**,
 **F** to go to it, **End** for down on what is under, **H** to hide it, arrows and page up and down for a bit at a time, and **Esc** to let
 go of it. The tool Keys, in the list of tools, has them all. With nothing chosen they are the game's.
@@ -106,7 +119,13 @@ beside those there are.
 | `deed_pull(name, kind, least, most, now, would)` | the same with a value: `now(w, path)` is what it is, and `would(w, path, value)` what comes of another |
 | `deed_done(name, kind, does)` | what is not written in the scene and not seen before: `does(w, on)` gives the changed `w`. To take a pen in the hand, or to stop a figure. With `needs: false` it does not need a thing, and with `pull: some(DeedPull{..})` it is done for each value while the hand pulls |
 
-All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own.
+All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own. A colour as `"#a05a3c"` is a sign too, and so is a picture:
+`picture_sign("oak", sheet)` from [`toolbelt`](../toolbelt/README.md). Make the picture in `deeds(w)` of `with_deeds`, once: there is no graphics card yet when
+the tools are listed.
+
+**A window beside the ring** shows by itself what the deed gives while it is pointed at, on a ball, on a floor, as it moves:
+`with_preview(deed_values("Oak", ..), (w, on) -> Showing: in_studio(..))`, see [`preview`](../preview/README.md). The same window stands among the
+parts of a panel with `preview(name, shows, wide, tall, word)`, where a pull turns it.
 
 **A value is pulled** to the side: press in the ring, pull, and let go where it is right. A press without a pull lets it follow the hand until the next press. Esc or the right button has it as it was.
 
@@ -155,9 +174,10 @@ its `systems.or`, as [`nursery`](../nursery/README.md) does.
 | | |
 |---|---|
 | a tool | `tool` `Tool` `ToolSide` (`left_side`, `right_side`, `under_side`) `Worked` |
-| what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
+| what it can do | `deed_values` `deed_number` `deed_there` `deed` `deed_pull` `deed_done` `with_preview` `with_deeds` `quick` `value_there` `Deed` `DeedAt` `DeedPull` |
 | what helps it | `sign_button` a sign to press, `kept_note` and `with_note` `with_new_thing` `place_let_go` `thing_let_go` what it remembers while the program runs |
 | the engine's own | `engine_tools` `scene_tool` `values_tool` `dials_tool` `time_tool` `changes_tool` `console_tool` |
+| several scenes | `SceneTab` `SceneDo` `DeskSeat` `desk_seat` `take_seat`, for the orb `tabs` |
 | in a loop of your own | `Desk` `new_desk` `edit_turn` `draw_desk` `show_editor`, `Flying` `flies_at` `flies_fov` `flies_near` for the free camera in `desk.flies` |
 
 A part of a tool that is made with `drag` can be let go over the game. The tool hears of it as of a press, with what it was in

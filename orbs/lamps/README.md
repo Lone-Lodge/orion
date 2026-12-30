@@ -21,6 +21,8 @@ define paint_moss(s: Surface, lamps: list of Lamp, lamp_shade: Picture) -> Vec4:
 - **It is the land that is divided, not the picture.** Three squares lie round the eye, 32 by 32 cells
   each, of 4, 16 and 64 metres. A cell has a list of the lamps that reach into it. The same lists do for the
   eye, for mirrors, for mist and for the blocks that light bounces on, which look from other places.
+- **Lamps that lie together get a square of their own.** When all they reach fits in 128 metres, the smallest cells lie
+  round them wherever the eye is. A castle seen from the other shore asks one or two lamps a place, and the land round it none.
 - **All of it is one list**, since a page lets a shader read only eight. After each lamp comes what its
   shadow is like, and then its shape.
 - **Other things can be divided the same way** with `divided`: how far each of them reaches, and three records of
@@ -33,9 +35,9 @@ define paint_moss(s: Surface, lamps: list of Lamp, lamp_shade: Picture) -> Vec4:
 | | |
 |---|---|
 | a lamp | `Lamp` `Beam` `spot` `shining_panel` |
-| on the card | `lay_lamps` `divided` `lamp_records` `shape_of_beam` `same_squares` |
+| on the card | `lay_lamps` `divided` `lamp_records` `shape_of_beam` `same_squares` `lie_anywhere` |
 | in a shader | `lamps_at` `lamp_number` `near_lamp` `aimed_at` `closest_on` |
-| shadows | `lamp_worth` `most_worth` `face_ahead` `seen_by_lamp` `on_a_face` |
+| shadows | `lamp_worth` `most_worth` `face_ahead` `seen_by_lamp` `on_a_face` `deep_on_a_face` `metres_on_a_face` |
 
 ## What it does not do
 

@@ -31,8 +31,20 @@ the hills, the clouds and the dark plants in the front.
 
 All that a runner of [`tiles`](../../orbs/tiles) `can` has its move here, with dust under it and light after a dash. From high up it rolls.
 
+Its steps are heard as its feet come down, moss under `#` and stone under `%`: `steps.loud`, `steps.moss` and `steps.stone` of `WalkSteps` say how
+loud and on what, by the names of [`thuds`](../../orbs/thuds).
+
 `crate = true` is a crate to push. `hero.runs.says = "celebrate"` with `for_long` in seconds makes who runs do one of the moves of
 [`cutout`](../../orbs/cutout).
+
+**In the editor**, F1: Space, *Parts* has every part to put out, and the ring on one has *Large*, *Mirror* and *Far behind*. All of it is seen in
+the game while it is pointed at.
+
+**The figure is posed in the game**: *Pose* in the ring round it. Pull a hand and the arm follows, and there is a key in the move. `moves` and `mixes` on
+its thing in the scene hold what was done, see [`poser`](../../orbs/poser/README.md).
+
+The ground is `rows` of text in the scene: `#` is stone with moss on it, `%` bare stone and `.` air. *Ground* in the ring on Space paints them by hand, see
+[`tile_brush`](../../orbs/tile_brush/README.md).
 
 ## By hand
 

@@ -439,15 +439,36 @@ function screenCard(device, adapter, canvas, canWait, write) {
   // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits,
   // but not for a look that the program asks for with `made`: it draws without it until it is there.
   // A game that goes on makes what is new ahead or asks for it, so from the 30th picture nothing is waited for.
-  let making = [];
+  // `goesOn` is when something else is shown meanwhile, so that nobody has to.
+  let making = [], goesOn = false, shownAt = 0, asideFrom = null, isSeen = false;
   const smoothOn = new Set(), samePixels = new Map();
+  // The browser makes as many at a time as the machine has cores, and in the order they came. So no more than that are handed to it, and what
+  // somebody waits for goes before the rest, the largest first, for the last of those is what all is held up by. Once a game is in sight the rest is made a little at a time.
+  const queue = [], cores = Math.max(2, (navigator.hardwareConcurrency || 4) - 1);
+  let atWork = 0;
+  const handOut = () => {
+    while (queue.length && atWork < (isSeen ? 2 : cores)) {
+      let first = 0;
+      queue.forEach(({ it }, i) => { if (it.isWanted && (!queue[first].it.isWanted || it.size > queue[first].it.size)) first = i; });
+      atWork++;
+      queue.splice(first, 1)[0].go();
+    }
+  };
+  const inTurn = (it, make) => new Promise((go) => { queue.push({ it, go }); handOut(); }).then(make).finally(() => { atWork--; handOut(); });
+  const wanted = (it) => {
+    if (it.isWanted) return;
+    it.isWanted = true;
+    if (it.behind) wanted(it.behind);
+    handOut();
+  };
   const begin = (it, kind, make) => {
     if (!canWait && !turning) { (it.putOff ||= []).push([kind, make]); return; }   // drawn with at once, long before it would be there
-    const made = async () => { it.made[kind] = await make(); };
+    const made = async () => { it.made[kind] = await inTurn(it, make); };
     // The same pixels are asked for by many looks, and the browser remembers what it has made, but not what it is making.
     const before = it.pixels && samePixels.get(it.pixels);
-    const done = (before ? before.then(made) : made()).catch((e) => (e.reason === 'internal' ? { it, kind, made } : null));
-    if (it.pixels && !before) samePixels.set(it.pixels, done);
+    if (before) it.behind = before.it;
+    const done = (before ? before.done.then(made) : made()).catch((e) => (e.reason === 'internal' ? { it, kind, made } : null));
+    if (it.pixels && !before) samePixels.set(it.pixels, { it, done });
     making.push({ it, done });
     it.coming = (it.coming || 0) + 1;
     // Also when it is refused, or what it belongs to would never be drawn. What gets one more try is still coming.
@@ -542,7 +563,9 @@ function screenCard(device, adapter, canvas, canWait, write) {
     device.queue.writeBuffer(buffer, from, items);
     tally.now.bytes += items.length;
   };
-  const bufferOf = (bytes) => weighed(device.createBuffer({ size: bytes || 256, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), bytes || 256);
+  // One thing is read four numbers at a time, also at its end.
+  const to16 = (bytes) => Math.ceil(bytes / 16) * 16;
+  const bufferOf = (bytes) => weighed(device.createBuffer({ size: to16(bytes || 256), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.UNIFORM | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }), to16(bytes || 256));
   const lend = (items) => {
     const bytes = items.length || 256, room = Math.ceil(bytes / 256) * 256;
     // A buffer for all that is lent for one picture; the next picture writes it anew.
@@ -553,7 +576,7 @@ function screenCard(device, adapter, canvas, canWait, write) {
         lentSend();
         outgrown.push(ring.buffer);
       }
-      ring = { number: ++numbers, buffer: weighed(device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }), size) };
+      ring = { number: ++numbers, buffer: weighed(device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), size) };
       shadow = new Uint8Array(size);
       used = sent = 0;
     }
@@ -658,10 +681,10 @@ struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apar
   const layoutOf = (stages) => {
     const entries = {};
     for (const [text, visibility] of stages) {
-      for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>)? /g)) {
+      for (const [, slot, what] of text.matchAll(/@binding\((\d+)\) var(<storage, read(?:_write)?>|<uniform>)? /g)) {
         const binding = Number(slot), sampler = text.match(new RegExp(`@binding\\(${slot}\\) var (smooth_|round_|past_)`))?.[1];
         entries[binding] = { binding, visibility: visibility | (entries[binding]?.visibility || 0) };
-        if (what) entries[binding].buffer = { type: what.includes('write') ? 'storage' : 'read-only-storage' };
+        if (what) entries[binding].buffer = { type: what === '<uniform>' ? 'uniform' : what.includes('write') ? 'storage' : 'read-only-storage' };
         else if (sampler) Object.assign(entries[binding], { sampler: sampler === 'past_' ? { type: 'comparison' } : {}, which: { round_: round, past_: past }[sampler] || smooth });
         else if (text.includes(`@binding(${slot}) var b${slot}: texture_depth_2d`)) entries[binding].texture = { sampleType: 'depth' };
         // One that is only read pixel by pixel may be a picture of how deep something is.
@@ -672,13 +695,15 @@ struct Spot { @builtin(position) at: vec4f, @location(0) @interpolate(flat) apar
     const list = Object.values(entries), group = device.createBindGroupLayout({ entries: list });
     return { entries: list, group, layout: device.createPipelineLayout({ bindGroupLayouts: [group] }) };
   };
+  // Of a list given as one thing only the first is read, and there is not room for more than so much of it.
+  const oneOf = (it) => ({ ...it, size: Math.min(to16(it.size), 16384) });
   // The same things are given picture after picture, so the groups of them are kept for a while.
   const giftsSet = (it) => {
     let name = `${it.number}`;
     for (const e of it.entries) if (!e.sampler) name += gifts[e.binding].name;
     let group = groups.get(name);
     if (!group) {
-      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? e.which : gifts[e.binding].resource }));
+      const entries = it.entries.map((e) => ({ binding: e.binding, resource: e.sampler ? e.which : e.buffer?.type === 'uniform' ? oneOf(gifts[e.binding].resource) : gifts[e.binding].resource }));
       group = { made: device.createBindGroup({ layout: it.group, entries }), shown };
       groups.set(name, group);
     }
@@ -859,13 +884,17 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
         const size = [Math.min(to.width, screen.width), Math.min(to.height, screen.height)];
         commands().copyTextureToTexture({ texture: screen.texture }, { texture: to }, size);
       }
-      done.push(...outgrown, ...rested.map((it) => it.buffer));
-      outgrown = [];
-      rested = [];
+      if (!asideFrom) {
+        done.push(...outgrown, ...rested.map((it) => it.buffer));
+        outgrown = [];
+        rested = [];
+      }
       send();
       told();
-      lent = [];
-      used = sent = 0;
+      if (!asideFrom) {
+        lent = [];
+        used = sent = 0;
+      }
       if (shown === 30) makeTheRest();
       if (++shown % 32 === 0) for (const [name, group] of groups) if (group.shown < shown - 32) groups.delete(name);
       behind++;
@@ -885,6 +914,24 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     late: () => behind > 1,
     // The page shows one picture after the other from here on.
     turns() { turning = true; },
+    goesOn() { goesOn = true; },
+    seen() {
+      isSeen = true;
+      return 1;
+    },
+    rested() { shownAt = performance.now(); },
+    // Whether it is time for a picture of something else: 1, or 2 when the card has enough to do and the browser is only to be let in.
+    mayRest: () => (pass && thing(passTarget).deepGone === 2 || performance.now() - shownAt < 20 ? 0 : behind < 2 ? 1 : 2),
+    // In the middle of a picture another is drawn and shown, and the first goes on where it was. What it has lent stays.
+    stepAside() {
+      passEnd();
+      asideFrom = { target, part, clear, fresh, once, gifts: gifts.slice() };
+    },
+    stepBack() {
+      ({ target, part, clear, fresh, once } = asideFrom);
+      gifts.splice(0, gifts.length, ...asideFrom.gifts);
+      asideFrom = null;
+    },
     whenDone: (then) => { waits = then; },
     tally,
     clock,
@@ -911,7 +958,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       return keep(it);
     },
     room(size) {
-      const bytes = Math.max(size, 256), at = rested.findIndex((it) => it.buffer.size === bytes);
+      const bytes = Math.max(size, 256), at = rested.findIndex((it) => it.buffer.size === to16(bytes));
       return keep(at < 0 ? { kind: 1, number: ++numbers, buffer: bufferOf(bytes), bytes } : { ...rested.splice(at, 1)[0], bytes });
     },
     // A list that lies in a part of another, for the card to write and read.
@@ -989,10 +1036,11 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       copy.destroy();
       return out;
     },
+    isPicture: (id) => thing(id).kind === 2,
     // `how` is LOOK_DEEP and the others of runtime/screen.h.
     look(corners, pixels, how) {
       const deep = how & 1, behind = how & 2 ? 'one' : 'one-minus-src-alpha';
-      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), pixels, ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]), made: {}, refused: {} };
+      const it = { kind: 3, number: ++numbers, name: shaderName(pixels), pixels, size: pixels.length, ...layoutOf([[corners, GPUShaderStage.VERTEX], [pixels, GPUShaderStage.FRAGMENT]]), made: {}, refused: {} };
       places.set(it.name, shaderPlace(pixels));
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
@@ -1040,13 +1088,13 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
           it.left++;
           // Nobody waits for a look that has another in its place.
           if (how & 128 && canWait) (it.held ||= []).push([`${format} ${flat}`, make]);
-          else if (how & 64) make().then((one) => { it.made[`${format} ${flat}`] = one; }, () => {});
+          else if (how & 64) inTurn(it, make).then((one) => { it.made[`${format} ${flat}`] = one; }, () => {});
           else begin(it, `${format} ${flat}`, make);
         }
       return keep(it);
     },
     work(turns) {
-      const it = { kind: 4, number: ++numbers, name: shaderName(turns), ...layoutOf([[turns, GPUShaderStage.COMPUTE]]), made: {}, refused: {} };
+      const it = { kind: 4, number: ++numbers, name: shaderName(turns), size: turns.length, ...layoutOf([[turns, GPUShaderStage.COMPUTE]]), made: {}, refused: {} };
       places.set(it.name, shaderPlace(turns));
       // `i` is counted from the first turn of the slice.
       const code = `${turns.replace(/let i = i32\(([^;]*)\);/, 'let i = i32($1 + first_turn);')}\n@group(1) @binding(0) var<uniform> first_turn: u32;\n`;
@@ -1055,11 +1103,22 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       begin(it, 'work', () => device.createComputePipelineAsync(plan));
       return keep(it);
     },
+    // Whether it is still being made ready. What went wrong gets its one more try now, for somebody waits.
+    coming(id) {
+      const it = shaderOf(id);
+      wanted(it);
+      this.unheld(it);
+      if (it.coming > 0 && !it.isWaited) {
+        it.isWaited = true;
+        this.readyFor(id, it);
+      }
+      return it.coming > 0 ? 1 : 0;
+    },
     // Begins what a look held back until somebody asks for it.
     unheld(it) { for (const [kind, make] of it.held?.splice(0) || []) begin(it, kind, make); },
     // Whether one thing is made ready, or else when it is. What is not used yet goes on being made beside it.
-    readyFor(id) {
-      const it = shaderOf(id);
+    readyFor(id, it = shaderOf(id)) {
+      wanted(it);
       this.unheld(it);
       const mine = making.filter((one) => one.it === it);
       if (!mine.length) return null;
@@ -1069,7 +1128,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     async shadersReady() {
       const all = making;
       making = [];
-      const ahead = ({ it }) => it.isAsked || shown >= 30, waited = all.filter((one) => !ahead(one)), rest = all.filter(ahead);
+      const ahead = ({ it }) => it.isAsked || goesOn || shown >= 30, waited = all.filter((one) => !ahead(one)), rest = all.filter(ahead);
       for (const { done } of rest) done.then((refused) => refused && tryAgain(refused));
       for (const refused of await Promise.all(waited.map(({ done }) => done))) if (refused) await tryAgain(refused);
     },
@@ -1112,6 +1171,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     made(id) {
       const it = things[id];
       if (it.stands) return it.left === 0 ? 1 : 0;
+      wanted(it);
       this.unheld(it);
       it.isAsked = turning;
       if (it.isAsked && !it.coming && it.deep && !it.usual) for (const format of smoothOn) it.smooth(format);
@@ -2111,6 +2171,10 @@ async function orionStarted(canvas, wasm, tell, carrier, first, cover) {
   const begin = async () => {
     const mine = program = await screenProgram(canvas, code, write, carrier);
     mine.stopped = stopped;
+    mine.seen = () => {
+      cover.done();
+      orionMeter.seenAt = performance.now();
+    };
     const said = await mine.start(first);
     now = last = said.exports;
     give = said.give;
@@ -2154,7 +2218,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   // with it later. Not every browser can yet.
   const hasBeside = WebAssembly.Module.imports(module).some((i) => i.name === 'host_beside');
   const waits = asked.has('card_read') || asked.has('card_ready') || hasBeside, canWait = 'Suspending' in WebAssembly;
-  let hasPicture = false, waited = 0, pictured = null, says = cardMissing(), card = null, exports = null, guarded = null, open = false, left = false, failed = null, meterAsks = null;
+  let hasPicture = false, pictureCame = false, isShown = false, waited = 0, pictured = null, says = cardMissing(), card = null, exports = null, guarded = null, open = false, left = false, failed = null, meterAsks = null;
 
   // The card can only be waited for before the program begins.
   if (asked.has('card_open') && navigator.gpu) {
@@ -2243,6 +2307,30 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     window_most: (a_second) => { most = a_second; },
     window_ease: (a_second) => { eased = a_second; },
     window_rests: () => (eased > 0 && (most <= 0 || eased < most) ? 1 : 0),
+    // A picture that is drawn in the middle of long work is seen, and what is done to it heard. A page that is not looked at gets no pictures,
+    // and goes on all the same.
+    window_rest: canWait ? new WebAssembly.Suspending(async (ms) => {
+      if (ms < 0) return card.seen();
+      if (ms) return new Promise((done) => { setTimeout(() => done(1), ms); });
+      if (!isShown) {
+        isShown = true;
+        card.goesOn();
+        program.seen?.();
+      }
+      const since = performance.now();
+      // Only for as long as the browser has something of its own to do: what it shows it takes when the screen is ready for it.
+      await new Promise((done) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => { port1.close(); done(); };
+        port2.postMessage(0);
+      });
+      page.pads();
+      page.fit();
+      page.begin();
+      card.rested();
+      orionMeter.lent = (orionMeter.lent || 0) + performance.now() - since;
+      return 1;
+    }) : () => 0,
     window_run: () => { card?.turns(); soon(turn); },
     window_close: () => { open = false; left = true; page.close(); },
     event_next: () => page.next(),
@@ -2320,6 +2408,12 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_read: canWait ? new WebAssembly.Suspending(read) : (id, at, n) => {
       const items = card.readNow(id, n);
       if (items) return bytes(at, items.length).set(items);
+      // A photo that comes out empty is no reason to end a game. Numbers that are wrong are.
+      if (card.isPicture(id)) {
+        if (!card.saidEmpty) write('orion: this browser hides what is painted, so a picture read back here is empty\n', false);
+        card.saidEmpty = true;
+        return bytes(at, n).fill(0);
+      }
       write('orion: this browser cannot wait for the graphics card, so what is on it cannot be read back here\n', true);
       throw new OrionExit(1);
     },
@@ -2368,6 +2462,10 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     card_target: (id) => card.target(id),
     card_fresh: () => card.fresh(),
     card_made: (id) => card.made(id),
+    card_coming: (id) => card.coming(id),
+    card_may_rest: () => card.mayRest(),
+    card_step_aside: () => card.stepAside(),
+    card_step_back: () => card.stepBack(),
     card_part: (x, y, width, height) => card.part(x, y, width, height),
     card_draw: (look, corners, items) => card.draw(look, corners, items),
     card_draw_counted: (look, counted) => card.drawCounted(look, counted),
@@ -2388,7 +2486,8 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
   };
   const firstPicture = new Promise((done) => {
     pictured = () => {
-      if (hasBeside && !hasPicture) {
+      if (hasBeside && !pictureCame) {
+        pictureCame = true;
         const all = new Uint8Array(exports.memory.buffer), from = exports.orion_beside_paths();
         host.beside.all(new TextDecoder().decode(all.subarray(from, all.indexOf(0, from))).split('\n'));
       }
@@ -2481,6 +2580,8 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       };
       if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10, meterAsks);
       const code = await call('main');
+      // Something is seen already, so the first picture of the game itself waits for nothing either.
+      if (isShown) hasPicture = true;
       if (open && first) first(guarded, host.give);
       if (open) await firstPicture;
       if (card && canvas.dataset.meter !== undefined) orionSends.begin(orionMeter, guarded);

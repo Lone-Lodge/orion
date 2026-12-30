@@ -28,7 +28,7 @@ It goes softly through its stops. Two of them in the same place are a wait. As t
 
 ## Timeline
 
-The tool on the editor's desk. Choose a thing, press **Draw its way** and draw in the picture. It keeps its height over what it goes
+The tool on the editor's desk. Choose a thing, press **Draw its way** there or in the ring round it, and draw in the picture. It keeps its height over what it goes
 over, and a line that ends where it began goes round. While the pen is in the hand the stops can be pulled about in the picture.
 
 In the tool the stops are stars on a line of time. Pull one to another time, and the thing goes faster on one side of it and slower
@@ -42,6 +42,9 @@ game stands still. Whatever else goes in the scene has a line of its own below, 
 | to make one | `travel_drawn` from places, `travel_timed` with another speed |
 | the tool | `travel_tool` `TravelGround` `Traveller`, `travel_seen` for the way in the picture |
 | the time | `travel_clock` `TravelClock` `travel_told` |
+
+In the plane a game with [`flat`](../flat/README.md) has all of this by itself. The way goes through the middle of the picture, the last number of each `at` is 0,
+and nothing is turned until one asks for `ahead`, which turns its right side to where it goes.
 
 ## Watch out for
 

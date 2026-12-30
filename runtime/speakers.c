@@ -344,7 +344,7 @@ static void begin(void) {
 }
 #endif
 
-/* How many frames to make now. */
+/* How many frames to make now, less than none when there are more than enough. */
 i64 spk_wanted(void) {
     static int begun;
     static i64 last, first;
@@ -371,7 +371,7 @@ i64 spk_wanted(void) {
     unsigned enough = (unsigned)((apart < 120 ? apart : 120) * 2 * (RATE / 1000));
     if (enough < lead) enough = lead;
     unsigned ahead = made - __atomic_load_n(&taken, __ATOMIC_ACQUIRE);
-    return ahead < enough ? enough - ahead : 0;
+    return (i64)enough - (i64)ahead;
 }
 
 /* `list` is a `list of f32`: left and right in turn. */

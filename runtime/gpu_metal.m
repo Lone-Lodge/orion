@@ -660,11 +660,20 @@ i64 gpu_begin(i64 w, i64 h) {
     }
 }
 
+/* Whether it is time for a picture of something else, and one can be made here: nothing is half drawn, and nothing lent that would be gone after it. */
+static double shown_at;
+i64 gpu_may_rest(void) { return target_id == 0 && !lent.count && CACurrentMediaTime() - shown_at > 0.02; }
+i64 gpu_step_aside(void) { return 0; }
+i64 gpu_step_back(i64 w, i64 h) { return gpu_begin(w, h); }
+/* Here the screen sets the pace, and nothing is made beside the program. */
+i64 gpu_rest(i64 ms) { (void)ms; return 1; }
+i64 gpu_coming(i64 id) { (void)id; return 0; }
 static int is_let_be;
 /* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     @autoreleasepool {
+        shown_at = CACurrentMediaTime();
         target = screen;
         part[2] = 0, part[0] = part[1] = 0;
         if (clear_wanted) pass_begin();
