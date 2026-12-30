@@ -246,6 +246,24 @@ public define ball_round(m: Mesh) -> Vec4:
     middle = mix(low, high, 0.5)
     vec4(middle.x, middle.y, middle.z, distance(low, high) * 0.5)
 
+# The same lists, where all that is in them lies round these places and none reaches farther than `room` from its own. Say it for what moves about, as
+# people and animals: a list that is nowhere near is then not drawn for a lamp, nor for the sun. One that says it by itself keeps what it says.
+public define lying_at(lists: list of Copies, places: list of Vec3, room: f32) -> list of Copies:
+    if length(places) is 0: return lists
+    edit low = places[0]
+    edit high = low
+    loop p in places:
+        low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+        high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+    middle = mix(low, high, 0.5)
+    ball = vec4(middle.x, middle.y, middle.z, distance(low, high) * 0.5 + room)
+    loop c in lists: collect if c.within.w > 0 then c else Copies{..c, within: ball}
+
+nothing_given = Given{id: 0, shape: "", bytes: 0, count: 0, width: 0, height: 0, kept: none}
+define test_a_list_says_where_it_lies():
+    list_of = (at: list of Vec3) -> Vec4: lying_at([copies(Model{corners: nothing_given, faces: nothing_given, count: 0, reach: 1, cut: none}, nothing_given, matte)], at, 2)[0].within
+    require list_of([vec3(0, 0, 0), vec3(6, 0, 0)]) is vec4(3, 0, 0, 5) and list_of([]).w <= 0
+
 # The same things as `c`, for leaves, straw and what else is thin and has gaps between: light
 # that goes from thing to thing gets by in part, and lights them on both sides.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -4384,8 +4402,9 @@ public type Render: aside: truth, has_shown: table of truth, lit_before: maybe G
 # `all` lamps of this picture, how they lie on the card, `sent`, and the eye they were laid round. What their shadows are is in
 # `shade`, four `slots` in a row and six faces in each; `still` is the same of what stands still only,
 # and `rough` room to draw one lamp's faces in. `kept` is what is known of each list of things
-# from picture to picture, and `standing` which of them stood still when `still` was drawn.
-type LitBy: whole: list of Lamp, marks: list of SurfaceMark, marks_placed: list of SurfaceMark, laid: list of Lamp, marks_eye: Vec3, all: list of Lamp, given: Given, sent: list of Lamp, placed: list of Lamp, eye: Vec3, shade: Given, still: Given, rough: Given, slots: list of Slot, kept: list of KeptList, standing: number
+# from picture to picture, and `standing` which of them stood still when `still` was drawn. `known` is how long
+# each lamp has been there.
+type LitBy: whole: list of Lamp, marks: list of SurfaceMark, marks_placed: list of SurfaceMark, laid: list of Lamp, marks_eye: Vec3, all: list of Lamp, given: Given, sent: list of Lamp, placed: list of Lamp, eye: Vec3, shade: Given, still: Given, rough: Given, slots: list of Slot, kept: list of KeptList, standing: number, known: list of KnownLamp
 
 # A lamp with shadows: which it is, where it stood and how far it reached when they were drawn,
 # how `strong` they are, since they come and go softly, and which faces are `left` to draw, a bit for each.
@@ -6345,7 +6364,7 @@ define blocks_look(edit r: Render, c: Copies, eye: Vec3) -> Look:
 
 # A cell of no size says that there are none, and a face of no size that there are no shadows.
 define no_lamps(given: Given, no_depth: Given) -> LitBy:
-    LitBy{whole: [], marks: [], marks_placed: [], laid: [], marks_eye: vec3(0, 0, 0), all: [], given: given, sent: [], placed: [], eye: vec3(0, 0, 0), shade: no_depth, still: no_depth, rough: no_depth, slots: [], kept: [], standing: 0}
+    LitBy{whole: [], marks: [], marks_placed: [], laid: [], marks_eye: vec3(0, 0, 0), all: [], given: given, sent: [], placed: [], eye: vec3(0, 0, 0), shade: no_depth, still: no_depth, rough: no_depth, slots: [], kept: [], standing: 0, known: []}
 
 # Whether a list is as it was: the same things, the same model, and nothing written in what it
 # reads. What a program hands over with `data` is new for each picture, and moves. A look
@@ -6418,6 +6437,8 @@ define faces_now(r: Render, v: View) -> number:
     if v.step is 0 then 1000 else if r.dense or level_of(r) < 2 then 1 else 6
 
 all_faces = 63
+# So many times something is drawn in a picture for the shadows of lamps, about.
+lamp_draws = 240
 
 # The lamps for this picture, and the shadows of those that matter most.
 define keep_lamps(edit r: Render, v: View, air: Air, all: list of Copies):
@@ -6427,7 +6448,7 @@ define keep_lamps(edit r: Render, v: View, air: Air, all: list of Copies):
             # Marks without a lamp borrow a picture of nothing as their shadows.
             loop g in [r.lit_by.given, r.lit_by.shade, r.lit_by.still, r.lit_by.rough]: if g.id is not r.no_depth.id: forget(g)
             # Which lists stood still is known for this picture already, and is asked for later in it.
-            r.lit_by = LitBy{..no_lamps(keep_data([no_shadow]), r.no_depth), kept: r.lit_by.kept}
+            r.lit_by = LitBy{..no_lamps(keep_data([no_shadow]), r.no_depth), kept: r.lit_by.kept, known: [nobody_known]}
         return
     if length(r.lit_by.all) + length(r.lit_by.slots) > 0:
         choose_slots(edit r, v, air)
@@ -6439,6 +6460,8 @@ define keep_lamps(edit r: Render, v: View, air: Air, all: list of Copies):
 define choose_slots(edit r: Render, v: View, air: Air):
     edit w = r.lit_by
     all = w.all
+    # Those that are there from the first picture have been there all the time.
+    w.known = if length(w.known) is 0 or v.step is 0 then (loop l in all: collect KnownLamp{at: l.at, age: known_after}) else known_now(w.known, all, v.step)
     if length(w.slots) is 0:
         many = lamp_slots(r)
         size = face_pixels(r)
@@ -6451,7 +6474,7 @@ define choose_slots(edit r: Render, v: View, air: Air):
         if s.lamp >= 0:
             n = lamp_close_to(all, s.lamp, s.now)
             w.slots[k] = Slot{..s, lamp: n, now: if n < 0 then s.now else all[n].at}
-    edit worths = loop l in all: collect lamp_worth(l, v.eye.from, air.ahead)
+    edit worths = loop i, l in all: collect if w.known[i].age < known_after then 0 else lamp_worth(l, v.eye.from, air.ahead)
     loop s in w.slots:
         if s.lamp >= 0: worths[s.lamp] = worths[s.lamp] * 1.5
     best = most_worth(worths, min(length(w.slots), r.shaded_lamps))
@@ -6470,6 +6493,33 @@ define choose_slots(edit r: Render, v: View, air: Air):
                     w.slots[k] = Slot{..no_slot(), lamp: n, now: all[n].at, at: all[n].at, reach: all[n].reach, left: all_faces}
                     break
     r.lit_by = w
+
+# A flash is over before its shadows have come forth, and to draw them six ways costs as much as for a lantern that hangs there all night. So a
+# lamp has none before it has been there for so many seconds.
+known_after = 0.4
+type KnownLamp: at: Vec3, age: f32
+# When the last lamp has gone out the next one is new all the same.
+nobody_known = KnownLamp{at: vec3(0, -100000, 0), age: 0}
+
+define known_now(was: list of KnownLamp, all: list of Lamp, step: f32) -> list of KnownLamp: loop i, l in all:
+    n = if i < length(was) and distance(was[i].at, l.at) < 0.6 then i else first_known(was, l.at)
+    collect KnownLamp{at: l.at, age: if n < 0 then 0 else min(was[n].age + step, known_after)}
+
+define first_known(was: list of KnownLamp, at: Vec3) -> number:
+    loop i, k in was: if distance(k.at, at) < 0.6: return i
+    -1
+
+define test_a_flash_is_gone_before_its_shadows_are_drawn():
+    lantern = Lamp{at: vec3(0, 2, 0), reach: 6, colour: vec3(5, 4, 2)}
+    edit known = [KnownLamp{at: lantern.at, age: known_after}]
+    loop i in 0 until 60:
+        # Each flash is somewhere else after a quarter of a second, and comes before the lantern in the list.
+        known = known_now(known, [Lamp{at: vec3(5 + i // 15 * 3, 1, 0), reach: 9, colour: vec3(9, 6, 3)}, lantern], 0.0166667)
+        require known[0].age < known_after and known[1].age >= known_after
+    # One that is lit and carried about has them soon.
+    edit new: list of KnownLamp = []
+    loop i in 0 until 30: new = known_now(new, [Lamp{at: vec3(i * 0.1, 1, 0), reach: 6, colour: vec3(5, 4, 2)}], 0.0166667)
+    require new[0].age >= known_after
 
 define no_slot() -> Slot: Slot{lamp: -1, now: vec3(0, 0, 0), at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0, old: 0, busy: 0, due: 0}
 
@@ -6528,8 +6578,13 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
     if standing is not r.lit_by.standing or v.step is 0:
         r.lit_by.slots = loop s in r.lit_by.slots: collect if s.lamp >= 0 then Slot{..s, left: all_faces} else s
         r.lit_by.standing = standing
-    few = faces_now(r, v) is 1
-    follow = if v.step is 0 then to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, 1000) else to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, if few then 1 else 4)
+    # For each way a lamp looks every list that moves is drawn once more, so where many do only some lamps have their turn.
+    edit near_by = 1
+    loop q in r.lit_by.slots:
+        if q.lamp >= 0: near_by = max(near_by, length(keep(moving, (c: Copies) -> truth: c.items.count > 0 and c.from < 30 and (c.within.w <= 0 or distance(q.at, vec3(c.within.x, c.within.y, c.within.z)) < q.reach + c.within.w))))
+    turns = clamp(lamp_draws // (6 * near_by), 1, 4)
+    few = faces_now(r, v) is 1 or turns is 1
+    follow = if v.step is 0 then to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, 1000) else to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, if few then 1 else max(turns // 2, 1))
     loop k in follow:
         s = r.lit_by.slots[k]
         l = r.lit_by.all[s.lamp]
@@ -6557,7 +6612,7 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
         worths = append(worths, if (now | s.busy | s.due) is 0 or s.lamp < 0 or has(follow, k) then 0 else (0.001 + lamp_worth(r.lit_by.all[s.lamp], v.eye.from, air.ahead)) * old)
     # A computer has time for four, also when it is late: they are small pictures of few things. With one of them in a picture
     # the shadows in a street came up to eight pictures after those who threw them.
-    loop k in most_worth(worths, if r.dense then 1 else 4):
+    loop k in most_worth(worths, if r.dense then 1 else max(turns - length(follow), 1)):
         s = r.lit_by.slots[k]
         # Where much moves a telephone takes a few of them at a time.
         due = if s.due is 0 then busy[k] | s.busy else s.due
