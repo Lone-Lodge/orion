@@ -347,12 +347,12 @@ left_ear = 1
 right_ear = 2
 
 # The recording in the bytes of a .wav or an .ogg file. One that is wrong is told in the log, with the
-# line that asked for it, and is silent.
-public define recording_in(bytes: text, at: text = caller()) -> Recording uses console:
+# line that asked for it, and is silent. `whole` unpacks a long one too: ten times the room, and a tenth of the work while it is heard.
+public define recording_in(bytes: text, at: text = caller(), whole = false) -> Recording uses console:
     example lasts(recorded(recording_in(""))) is 0
     is_ogg = bytes_count(bytes) > 4 and byte_at(bytes, 0) is 79 and byte_at(bytes, 1) is 103
     choose if is_ogg then read_squeezed(bytes) else read_wav(bytes):
-        ok(take) then take
+        ok(take) then if whole and length(take.packed) > 0 then unpacked(take.packed[0]) else take
         error(why) then:
             log_warn(why, place: at)
             Recording{left: [], right: [], rate: rate_of_sound, packed: []}
@@ -2722,7 +2722,7 @@ define groups_mixed(edit x: Mixing, edit lefts: list of f32, edit rights: list o
         gone_through(edit bus, x.plans[i].uses, x.now[i], bus.pushed)
         added(edit lefts, bus.lefts, 1)
         added(edit rights, bus.rights, 1)
-        added(edit sent, bus.sent, x.now[i].room * x.now[0].room)
+        if x.now[i].room > 0: added(edit sent, bus.sent, x.now[i].room * x.now[0].room)
         all_are(edit bus.lefts, 0)
         all_are(edit bus.rights, 0)
         all_are(edit bus.sent, 0)
@@ -2760,11 +2760,11 @@ define gone_through(edit bus: Bus, uses: Uses, set: Set, pushed: f32):
     if uses.high:
         passed_on(edit bus.lefts, edit bus.kept, 0, set.high_pass, false)
         passed_on(edit bus.rights, edit bus.kept, 2, set.high_pass, false)
-        passed_on(edit bus.sent, edit bus.kept, 4, set.high_pass, false)
+        if set.room > 0: passed_on(edit bus.sent, edit bus.kept, 4, set.high_pass, false)
     if uses.low:
         passed_on(edit bus.lefts, edit bus.kept, 6, set.low_pass, true)
         passed_on(edit bus.rights, edit bus.kept, 8, set.low_pass, true)
-        passed_on(edit bus.sent, edit bus.kept, 10, set.low_pass, true)
+        if set.room > 0: passed_on(edit bus.sent, edit bus.kept, 10, set.low_pass, true)
     if uses.compress: evened(edit bus, set.compress, pushed)
     if uses.echo:
         if length(bus.line_left) is 0:
@@ -3454,16 +3454,23 @@ define sways(clock: number, w: number) -> f32:
 # What comes back along one way, a little duller each time. Says how far the dulling got. It is read `off` samples
 # ahead of the oldest one, and `more` for each sample.
 define come_back(edit out: list of f32, lines: list of f32, begins: number, from: number, way: number, was: f32, clear: f32, off: f32, more: f32) -> f32:
+    # It moves less than a tenth of a sample in a block, so which two it is between is asked once.
+    whole = to_whole(off)
+    edit past: f32 = off - whole
     edit low = was
-    loop i in 0 until block_length:
-        ahead = off + more * i
-        whole = to_whole(ahead)
-        past = ahead - whole
-        edit place = from + i + whole
-        if place >= way: place -= way
-        after = if place + 1 is way then 0 else place + 1
-        x = lines[begins + place]
-        low += (x + (lines[begins + after] - x) * past - low) * clear
+    edit at = from + whole
+    if at >= way: at -= way
+    # Up to where the line begins again, and the rest one by one.
+    straight = min(block_length, way - 1 - at)
+    loop i in 0 until straight:
+        x = lines[begins + at + i]
+        low += (x + (lines[begins + at + i + 1] - x) * past - low) * clear
+        past += more
+        out[i] = low
+    loop i in max(straight, 0) until block_length:
+        x = lines[begins + (at + i) % way]
+        low += (x + (lines[begins + (at + i + 1) % way] - x) * past - low) * clear
+        past += more
         out[i] = low
     low
 
