@@ -55,6 +55,12 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **All of a component in a system** - `places: column(at)` and `who: World`, for an orb that steps all things in one go.
 - **Text that knows its keys** - `says = "Press [jump] to leap"` in a `ui/*.ui` draws the key that jumps now: a key of the keyboard, a button of the mouse
   or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
+- **Signs over things in the world** - `over = it.at` in a `ui/*.ui` hangs a part over a thing, in 3D and in the plane, and `stays = true` keeps it at the
+  edge of the picture while the thing is outside it.
+- **Words as large on every screen** - on a screen larger than 1600x900 menus, words and the loading screen grow with it; at 4K they were less than half the size.
+- **Menus are heard** - a tick where one points, a click for a press, a step for each notch of a slider, two tones for a switch (the orb `buttons`), turned
+  up and down as a group of its own. "Read the menus aloud" has our own voice say what one comes to, in Swedish or English.
+- **Quit** stands in the menu of every game on a computer. What is played is kept first.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
@@ -99,6 +105,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A slide** - crouch at a run and the figure goes on along the ground on its behind, faster down a slope, and ends crouched or at a run.
 - **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
   head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
+- **Figures move as heavy bodies on real ground** - a foot knows the ground where it is to land and goes over the edge of a stair, where it slid
+  1.5 metres a second through it (now 0.2). Steps grow with the speed, the body leans into hills and bends, and a foot that is far off in a turn is
+  lifted there. Jumps and landings go on from how the limbs went: the worst jerk was 37 cm in a step and is 22. Who falls
+  puts out its hands, and gets up as recorded people do from the back and the face. The head turns before the feet, and
+  `mime_looks` tells it where to look. `held_as` in `hero` is now `held_softly`.
+- **Weight when it sets off and brakes** (`mimic`): the body leans ahead as it gets up speed and back as it slows.
+- **Over an edge it bears on its hands** (`hero`): the hands press on the edge, one foot is put down on it and the body rises over that foot. It used to go half a metre above the edge with its hands in the air.
 - **Crouching and sliding under something low is calm** - where a slide ended, the figure was crouched twice and its head jumped 80 cm in one
   picture, and its head went into the front of a low roof. It now slides in, stays crouched while there is no room, ducks where the roof slopes
   down, and is stopped where not even a crouched body fits. A way through a `terrace` is round for who walks as it is for the eye.

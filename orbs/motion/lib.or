@@ -6,7 +6,8 @@
 #   skeletons  bones  bone_count  Bone
 #   footfalls  new_treads  Treads  Tread, to hear who walks
 #   pose_of  mix_pose  leaned  lowered  tall  rest_pose  Pose  Limb  joints_of  bone_at  feet_of
-#   Move  move_at  move_stand  move_walk  move_run  move_sprint  move_carry  move_jump  move_leap  move_fall  move_land  move_over  move_swim  move_float
+#   Move  move_at  move_stand  move_walk  move_run  move_sprint  move_carry  move_jump  move_leap  move_fall  move_land  move_over  move_swim  move_float  move_rise_back  move_rise_face
+#   Passing  no_passing  passing_over  passed_on, to go over from one way of being held to another without a jerk
 #   placed  on_its_feet  pose_mirrored, to hold a figure as in a move
 #   walk_alone  Walked  limb_to, for those that somebody else moves
 #
@@ -94,8 +95,9 @@ above = Vec3{x: 0, y: 1, z: 0}
 no_turn = Quat{x: 0, y: 0, z: 0, w: 1}
 nobody = Id{slot: 0, turn: 0}
 gravity = 9.81
-# Seconds to get up, for a man.
-rising = 1.5
+# Seconds to get up, for a man, and for a large dog.
+rising = 2.6
+rising_on_four = 1.5
 
 # Somebody on two legs, `high` metres tall. `stout` is 1 for most.
 public define person(high: f32, stout: f32 = 1) -> Build:
@@ -332,7 +334,7 @@ define body_on(f: Figure, o: Feet, dt: f32, eager: f32) -> Figure:
     long = leg_length(b)
     pace = sqrt(gravity * long)
     quick = sqrt(0.93 / long)
-    up = if f.up < 1 then small_of(1, f.up + dt * quick / rising) else f.up
+    up = if f.up < 1 then small_of(1, f.up + dt * quick / (if b.legs is 4 then rising_on_four else rising)) else f.up
 
     # It turns first and goes then, so that a new way becomes a bend and not a corner.
     asked = if up < 1 then origin else level(f.wish)
@@ -482,6 +484,9 @@ public move_land = Move{first: 200, count: 40, rate: 30}
 public move_over = Move{first: 240, count: 21, rate: 30}
 public move_swim = Move{first: 261, count: 21, rate: 15}
 public move_float = Move{first: 282, count: 34, rate: 10}
+# Up from where one lies, on one's back and on one's face, until one stands.
+public move_rise_back = Move{first: 316, count: 67, rate: 15}
+public move_rise_face = Move{first: 383, count: 52, rate: 15}
 
 define all_moves() -> text: embed "person.moves"
 
@@ -604,7 +609,8 @@ define upper_pose(f: Figure) -> Pose:
             goes = if gait.run < 1 then mix_pose(goes, calmer, gait.run) else calmer
         p = if strides < 1 then mix_pose(p, goes, strides) else goes
     it = placed(p, f)
-    if f.up >= 1: return it
+    # How people get up is a recording: see `risen`.
+    if f.up >= 1 or b.legs is 2: return it
     # On the way up from the ground it is bent.
     squats = 1 - soft(f.up * 2 - 1)
     bend = quat_about_side(f.ahead, squats * 0.8)
@@ -860,6 +866,100 @@ define mixed(a: Pose, b: Pose, place: f32, body: f32, arms: f32, legs: f32) -> P
         leg_left: limb_between(a.leg_left, b.leg_left, legs), leg_right: limb_between(a.leg_right, b.leg_right, legs)
     }
 
+# What is left of how somebody was held before it went over to something else: for its place and each of its 15 turns
+# how far off it still is, and how fast that changes. Nothing when it has gone over. `young` is in the first step.
+public type Passing: offs: list of Vec3, speeds: list of Vec3, young: truth
+
+public define no_passing() -> Passing:
+    example length(no_passing().offs) is 0
+    Passing{offs: [], speeds: [], young: false}
+
+# Somebody who was held as `last`, and as `before` a step earlier, is to be held as `to` from now on: its limbs go on as they
+# went and come over to that, as heavy as they are. `at` and `ahead` are where it is and looks.
+# no example: wants poses in a row - proven by test_who_goes_over_to_something_else_does_so_without_a_jerk
+public define passing_over(last: Pose, before: Pose, last_at: Vec3, before_at: Vec3, to: Pose, at: Vec3, ahead: Vec3, dt: f32) -> Passing:
+    was = parts_of(last, last_at, ahead)
+    earlier = parts_of(before, before_at, ahead)
+    now = parts_of(to, at, ahead)
+    edit offs: list of Vec3 = []
+    edit speeds: list of Vec3 = []
+    loop i in 0 until 16:
+        # The body goes on as it went in the world: who lands goes on down into the knees.
+        went = if i is 0 then turn(quat_back(facing(ahead)), sub(sub(last.at, before.at), sub(at, last_at))) else turned_off(was[i].q, earlier[i].q)
+        # Faster than anybody moves is a fault that was, and not to go on with.
+        fast = if i is 0 then no_faster(scale(went, 0.6 / dt), 5) else no_faster(scale(went, 1 / dt), 7)
+        offs = append(offs, add(if i is 0 then sub(was[i].v, now[i].v) else turned_off(was[i].q, now[i].q), scale(fast, dt)))
+        speeds = append(speeds, fast)
+    Passing{offs: offs, speeds: speeds, young: true}
+
+define no_faster(v: Vec3, most: f32) -> Vec3:
+    long = magnitude(v)
+    if long > most then scale(v, most / long) else v
+
+# A place or a turn, as seen from where somebody is.
+type Part: v: Vec3, q: Quat
+
+# The turn about the upright that takes z to `ahead`.
+define facing(ahead: Vec3) -> Quat:
+    w = 1 + ahead.z
+    if w < 0.0001 then Quat{x: 0, y: 1, z: 0, w: 0} else quat_norm(Quat{x: 0, y: ahead.x, z: 0, w: w})
+
+define parts_of(p: Pose, at: Vec3, ahead: Vec3) -> list of Part:
+    back = quat_back(facing(ahead))
+    edit out = [Part{v: turn(back, sub(p.at, at)), q: quat_none()}]
+    loop q in [p.hips, p.chest, p.head, p.arm_left.upper, p.arm_left.lower, p.arm_left.tip, p.arm_right.upper, p.arm_right.lower, p.arm_right.tip, p.leg_left.upper, p.leg_left.lower, p.leg_left.tip, p.leg_right.upper, p.leg_right.lower, p.leg_right.tip]:
+        out = append(out, Part{v: origin, q: quat_times(back, q)})
+    out
+
+# How `a` is turned from `b`, as twice the vector of the turn: about the angle, as long as it is small.
+define turned_off(a: Quat, b: Quat) -> Vec3:
+    q = quat_times(a, quat_back(b))
+    s: f32 = if q.w < 0 then -2 else 2
+    Vec3{x: q.x * s, y: q.y * s, z: q.z * s}
+
+define turned_on(v: Vec3) -> Quat:
+    x = v.x * 0.5
+    y = v.y * 0.5
+    z = v.z * 0.5
+    left = 1 - x * x - y * y - z * z
+    quat_norm(Quat{x: x, y: y, z: z, w: if left > 0 then sqrt(left) else 0})
+
+# The pose `to` with what is left of the old one laid on it, a step of `dt` on. `last` is how it was held a step ago. Half of what
+# differed is gone after about `half` seconds.
+# no example: wants poses in a row - proven by test_who_goes_over_to_something_else_does_so_without_a_jerk
+public define passed_on(edit w: Passing, to: Pose, last: Pose, last_at: Vec3, at: Vec3, ahead: Vec3, dt: f32, half: f32 = 0.08, first: truth = false) -> Pose:
+    if length(w.offs) is 0: return to
+    now = parts_of(to, at, ahead)
+    if not first:
+        if w.young:
+            # How fast that goes by itself which it goes over to is seen first now.
+            was = parts_of(last, last_at, ahead)
+            loop i in 1 until 16:
+                goes = no_faster(scale(turned_off(now[i].q, quat_times(quat_back(turned_on(w.offs[i])), was[i].q)), 1 / dt), 12)
+                w.speeds[i] = sub(w.speeds[i], no_faster(goes, 7))
+                # What went faster than that did not go but was somewhere else at once.
+                w.offs[i] = add(turned_off(was[i].q, now[i].q), scale(goes, dt))
+            w.young = false
+        # As a door that shuts by itself, without a swing.
+        y = 1.3862944 / half
+        # 1 / e to the power of y * dt, the same on every machine.
+        x = y * dt
+        left = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+        edit most: f32 = 0
+        loop i in 0 until 16:
+            push = add(w.speeds[i], scale(w.offs[i], y))
+            w.offs[i] = scale(add(w.offs[i], scale(push, dt)), left)
+            w.speeds[i] = scale(sub(w.speeds[i], scale(push, y * dt)), left)
+            most = large_of(most, magnitude(w.offs[i]))
+        if most < 0.002: w = no_passing()
+        if length(w.offs) is 0: return to
+    way = facing(ahead)
+    laid = (i: number, q: Quat) -> Quat: quat_norm(quat_times(way, quat_times(turned_on(w.offs[i]), now[i].q)))
+    limb = (i: number, l: Limb) -> Limb: Limb{..l, upper: laid(i, l.upper), lower: laid(i + 1, l.lower), tip: laid(i + 2, l.tip)}
+    Pose{
+        ..to, at: add(to.at, turn(way, w.offs[0])), hips: laid(1, to.hips), chest: laid(2, to.chest), head: laid(3, to.head),
+        arm_left: limb(4, to.arm_left), arm_right: limb(7, to.arm_right), leg_left: limb(10, to.leg_left), leg_right: limb(13, to.leg_right)}
+
 # The same with the body leaning about as far as it should, whatever it did: the chest `leans` to
 # `ahead` from straight up, 0.1 for a tenth of its height, and the hips half as far. What it differed
 # from that stays a little, as life in it, but never more than `most`. The arms go with the chest.
@@ -1035,7 +1135,7 @@ public define catch_up(edit crowd: Crowd, edit bodies: Column<Body>, edit space:
                     crowd.figures.items[slot] = g
                     if felt > crowd.falls_at * sqrt(f.build.high / 1.75) and not f.firm: falls = append(falls, Id{slot: slot, turn: world.turns[slot]})
     loop id in falls: fall(edit crowd, edit bodies, edit space, edit world, id)
-    look_after(edit crowd, bodies, edit world, dt)
+    look_after(edit crowd, edit bodies, edit world, dt)
 
 # Less than this, metres a second, is only somebody in the way.
 least_felt = 0.5
@@ -1121,7 +1221,7 @@ define limb_falls(edit bodies: Column<Body>, edit space: Space, edit world: Worl
     Two{upper: upper, lower: lower}
 
 # Those who lie: one that is still, and has been for long enough, gets up.
-define look_after(edit crowd: Crowd, bodies: Column<Body>, edit world: World, dt: f32):
+define look_after(edit crowd: Crowd, edit bodies: Column<Body>, edit world: World, dt: f32):
     loop slot in 0 until length(crowd.downs.items):
         if crowd.downs.turns[slot] is world.turns[slot]:
             f = crowd.figures.items[slot]
@@ -1134,20 +1234,65 @@ define look_after(edit crowd: Crowd, bodies: Column<Body>, edit world: World, dt
                 crowd.downs.items[slot] = d
                 if crowd.lies_for >= 0 and (d.still > crowd.lies_for or d.since > crowd.lies_for + 8):
                     get_up(edit crowd, bodies, edit world, Id{slot: slot, turn: world.turns[slot]})
+                else if crowd.lies_for >= 0 and f.build.legs is 2: braces(edit bodies, d, dt)
             else if f.up >= 1: take_out(edit crowd.downs, Id{slot: slot, turn: world.turns[slot]})
+
+# Who falls and will get up again does not fall as a sack: the hands reach for the ground where it is about to land, the head
+# is held away from it and the legs are drawn in, and in the air the arms go round. All of it as hard as it goes fast, so
+# that one who lies is limp. The bodies stay bodies: this only turns them, and what they meet turns them too.
+define braces(edit bodies: Column<Body>, d: Down, dt: f32):
+    chest = bodies.items[d.chest.slot]
+    hips = bodies.items[d.hips.slot]
+    fast = magnitude(chest.speed)
+    tense = clamp(large_of((fast - 0.7) / 1.3, 1 - d.since / 0.7), 0, 1)
+    if tense <= 0: return
+    front = turn(chest.turned, Vec3{x: 0, y: 0, z: 1})
+    spine = turn(chest.turned, above)
+    left = turn(chest.turned, Vec3{x: 1, y: 0, z: 0})
+    # Where it lands is where it leans and where it goes.
+    lands = norm(add(level(scale(chest.speed, 0.5)), level(spine)))
+    on_back = clamp(0.5 - dot(front, lands), 0, 1)
+    down = Vec3{x: 0, y: -1, z: 0}
+    drops = clamp((0 - chest.speed.y - 3.5) / 2, 0, 1)
+    loop side in [1.0, -1.0]:
+        arm = if side > 0 then d.arm_left else d.arm_right
+        leg = if side > 0 then d.leg_left else d.leg_right
+        out = scale(left, side)
+        reach = norm(add(add(scale(lands, 0.75), scale(down, 0.8)), add(scale(out, 0.4), scale(front, 0.25))))
+        swing = wave(rest_of(d.since * 1.3 + side * 0.15))
+        flail = norm(add(add(out, scale(front, 0.7 * swing)), scale(spine, 0.45 * wave(rest_of(d.since * 1.3 + side * 0.15 + 0.25)))))
+        upper = norm(mix(reach, flail, drops * 0.8))
+        strives(edit bodies, arm.upper, upper, tense, dt)
+        strives(edit bodies, arm.lower, norm(add(upper, add(scale(down, 0.5), scale(front, 0.35)))), tense, dt)
+        thigh = norm(add(scale(turn(hips.turned, above), -1), scale(turn(hips.turned, Vec3{x: 0, y: 0, z: 1}), 0.25 + 0.6 * on_back + 0.3 * drops * swing)))
+        strives(edit bodies, leg.upper, thigh, tense * 0.5, dt)
+        strives(edit bodies, leg.lower, norm(sub(thigh, scale(turn(hips.turned, Vec3{x: 0, y: 0, z: 1}), 0.7))), tense * 0.5, dt)
+    # The chin to the chest on the way backwards, and the face away from the ground on the way forward.
+    strives(edit bodies, d.head, scale(norm(add(spine, Vec3{x: 0, y: 0.8, z: 0})), -1), tense, dt)
+
+# Turns a part of a body, that hangs down from its joint, towards a way, as a muscle does.
+define strives(edit bodies: Column<Body>, id: Id, way: Vec3, tense: f32, dt: f32):
+    x = bodies.items[id.slot]
+    now = turn(x.turned, Vec3{x: 0, y: -1, z: 0})
+    # What it turns about its own length is no matter.
+    spins = sub(x.spin, scale(now, dot(x.spin, now)))
+    more = sub(scale(cross(now, way), 170), scale(spins, 14))
+    bodies.items[id.slot].spin = add(x.spin, scale(more, tense * small_of(dt, 0.03)))
 
 define get_up(edit crowd: Crowd, bodies: Column<Body>, edit world: World, id: Id):
     f = crowd.figures.items[id.slot]
     edit d = crowd.downs.items[id.slot]
     p = pose_lying(f, d, bodies)
     d.lies = p
-    # On its back it sits up towards its feet, and on its face it rises towards its head.
-    along = level(turn(p.chest, if f.build.legs is 4 then Vec3{x: 0, y: 0, z: 1} else above))
-    on_back = f.build.legs is 2 and turn(p.chest, Vec3{x: 0, y: 0, z: 1}).y > 0
-    way = norm(if on_back then scale(along, -1) else along)
-    ahead = if way is origin then f.ahead else way
+    # People lie then as the recording begins, and stand where that ends.
+    four = f.build.legs is 4
+    along = norm(level(turn(p.chest, if four then Vec3{x: 0, y: 0, z: 1} else above)))
+    begins = move_at(rises_by(p), 0)
+    lay = if four then Vec3{x: 0, y: 0, z: 1} else norm(level(turn(begins.chest, above)))
+    way = Vec3{x: along.x * lay.z - along.z * lay.x, y: 0, z: along.z * lay.z + along.x * lay.x}
+    ahead = if along is origin then f.ahead else norm(way)
     under = trunk_of(f.build).hips.z * 0.5
-    at = add(p.at, scale(ahead, if on_back then 0.22 * f.build.high else 0.0))
+    at = if four then p.at else sub(p.at, scale(turn(upright(above, ahead), begins.at), leg_length(f.build)))
     g = Figure{..f, up: 0, age: 0, ahead: ahead, look: ahead, at: Vec3{x: at.x, y: p.at.y - under, z: at.z}, rise: p.at.y - under, slope: 0, speed: origin, goes: false}
     crowd.figures.items[id.slot] = g
     crowd.downs.items[id.slot] = d
@@ -1178,8 +1323,14 @@ define pose_now(f: Figure, o: Feet, downs: Column<Down>, posed: Column<Pose>, wo
 define risen(p: Pose, f: Figure, downs: Column<Down>, world: World, id: Id) -> Pose:
     if f.up >= 1 or not has_part(downs, world, id): return p
     u = f.up
+    lies = downs.items[id.slot].lies
     # The legs are drawn in first, then the body comes up over them.
-    mixed(downs.items[id.slot].lies, p, soft(u / 0.55), soft(u / 0.6), soft(u / 0.5), soft(u / 0.4))
+    if f.build.legs is 4: return mixed(lies, p, soft(u / 0.55), soft(u / 0.6), soft(u / 0.5), soft(u / 0.4))
+    # Limp limbs find their strength first, and then it goes as when somebody got up.
+    rises = placed(move_at(rises_by(lies), large_of(0, u - 0.05) / 0.95), f)
+    mix_pose(mix_pose(lies, rises, soft(u / 0.18)), p, soft((u - 0.88) / 0.12))
+
+define rises_by(lies: Pose) -> Move: if turn(lies.chest, Vec3{x: 0, y: 0, z: 1}).y > 0 then move_rise_back else move_rise_face
 
 # --- What to draw ---
 
@@ -1482,6 +1633,52 @@ define test_a_hit_throws_somebody_who_gets_up():
     require f.up is 1 and population(y.who) is 3
     require length(ids(y.who)) is 3 and not has_part(y.crowd.downs, y.who, Id{slot: 1, turn: 1})
     require skeletons(y.crowd, y.bodies, y.who).poses[1].at.y > 0.8
+
+# On their hands on the way up, and thrown forward or backward the hands are down before the breast is.
+define test_who_falls_catches_itself_and_gets_up_by_the_side_it_lies_on():
+    loop speed in [4.0, -2.5]:
+        edit y = yard_of(Figure{..figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)), firm: true})
+        goes_on(edit y, 5)
+        y.crowd.figures.items[1].speed = vec3(0, 0, speed)
+        fall(edit y.crowd, edit y.bodies, edit y.space, edit y.who, Id{slot: 1, turn: 1})
+        edit before = false
+        edit steps = 0
+        loop while y.crowd.figures.items[1].up < 0 and steps < 900:
+            goes_on(edit y, 1)
+            steps += 1
+            if y.crowd.figures.items[1].up < 0:
+                p = skeletons(y.crowd, y.bodies, y.who)
+                if small_of(p.joints[1].wrist_left.y, p.joints[1].wrist_right.y) < 0.2 and p.joints[1].shoulders.y > 0.35: before = true
+        require before and steps < 900
+        lies = y.crowd.downs.items[1].lies
+        require (turn(lies.chest, vec3(0, 0, 1)).y > 0) is (speed < 0)
+        # Nothing jumps, and the way up goes by the hands and the knees.
+        edit was = skeletons(y.crowd, y.bodies, y.who).joints[1]
+        edit leans = false
+        loop while y.crowd.figures.items[1].up < 1:
+            goes_on(edit y, 1)
+            j = skeletons(y.crowd, y.bodies, y.who).joints[1]
+            require distance(j.knee_left, was.knee_left) < 0.13 and distance(j.head, was.head) < 0.13 and distance(j.ankle_right, was.ankle_right) < 0.13
+            if j.shoulders.y > 0.35 and small_of(j.wrist_left.y, j.wrist_right.y) < 0.12: leans = true
+            was = j
+        require leans and was.head.y > 1.35
+
+define test_who_goes_over_to_something_else_does_so_without_a_jerk():
+    at = vec3(1, 0, 2)
+    ahead = vec3(0, 0, 1)
+    held = (angle: f32) -> Pose: Pose{..rest_pose(vec3(1, 1, 2)), leg_left: Limb{upper: nod(angle), lower: nod(angle), tip: quat_none()}}
+    # The leg swings two radians a second, and is then asked to be still somewhere else.
+    edit before = held(0)
+    edit last = held(2 / 60)
+    still = held(-0.8)
+    edit w = passing_over(last, before, at, at, still, at, ahead, 1 / 60)
+    knee = (p: Pose) -> f32: joints_of(person(1.75), p).knee_left.z
+    loop i in 0 until 60:
+        now = passed_on(edit w, still, last, at, at, ahead, 1 / 60, first: i is 0)
+        require abs(knee(now) - 2 * knee(last) + knee(before)) < 0.045
+        before = last
+        last = now
+    require length(w.offs) is 0 and abs(knee(last) - knee(still)) < 0.002
 
 define test_who_is_firm_staggers_and_falls_only_when_told():
     edit y = yard_of(Figure{..figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)), firm: true})
