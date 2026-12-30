@@ -383,6 +383,7 @@ define usage():
     eprint("  update [name]               " + c_dim("refetch package(s) at their ref's newest commit, move the lock"))
     eprint("  fmt                         " + c_dim("format the sources in place"))
     eprint("  package [file.or] [system]  " + c_dim("the finished program for Windows, the web and this system, in dist/, and for `android`; --beside lays the large files of a page in a folder beside it, fetched after the first picture, and --live keeps the editor in it"))
+    eprint("  version                     " + c_dim("which Orion this is"))
     eprint("  setup <name> <ver> <zip>    " + c_dim("a setup exe from any zip; [path-subdir] joins the user PATH"))
     eprint("")
     eprint(c_bold("  projects and games"))
@@ -418,6 +419,109 @@ define templates() -> list of Template:
         Template{name: "3d", program: embed "../templates/3d/start.or", scene: embed "../templates/3d/scenes/start.scene", config: embed "../templates/3d/game.config", project: embed "../templates/3d/Orbit.toml", more: [TemplateFile{path: "stars.or", content: embed "../templates/3d/stars.or"}, TemplateFile{path: "ui/stars.ui", content: embed "../templates/3d/ui/stars.ui"}, TemplateFile{path: "models/bush.glb", content: embed "../templates/3d/models/bush.glb"}, TemplateFile{path: "models/cloud.glb", content: embed "../templates/3d/models/cloud.glb"}, TemplateFile{path: "models/flower.glb", content: embed "../templates/3d/models/flower.glb"}, TemplateFile{path: "models/plant.glb", content: embed "../templates/3d/models/plant.glb"}, TemplateFile{path: "models/ring.glb", content: embed "../templates/3d/models/ring.glb"}, TemplateFile{path: "models/rock.glb", content: embed "../templates/3d/models/rock.glb"}, TemplateFile{path: "models/star.glb", content: embed "../templates/3d/models/star.glb"}, TemplateFile{path: "models/tree.glb", content: embed "../templates/3d/models/tree.glb"}]},
         Template{name: "2d", program: embed "../templates/2d/start.or", scene: embed "../templates/2d/scenes/start.scene", config: embed "../templates/2d/game.config", project: embed "../templates/2d/Orbit.toml", more: [TemplateFile{path: "stars.or", content: embed "../templates/2d/stars.or"}, TemplateFile{path: "ui/stars.ui", content: embed "../templates/2d/ui/stars.ui"}, TemplateFile{path: "goal.or", content: embed "../templates/2d/goal.or"}, TemplateFile{path: "ui/goal.ui", content: embed "../templates/2d/ui/goal.ui"}, TemplateFile{path: "ui/keys.ui", content: embed "../templates/2d/ui/keys.ui"}]}]
 
+# What `orbit` makes, and no one else has use of.
+ignored_by_git = "/build/\n/dist/\n/orbs_pkg/\n*.times.txt\n*.trace\n"
+
+# Text has the same line ends on every computer, and what is not text is never joined line by line.
+# Scenes and what is on the screen are joined by `cmd_merge`.
+held_by_git = "* text=auto eol=lf\n*.scene merge=orion\n*.ui merge=orion\n*.glb binary\n*.png binary\n*.jpg binary\n*.wav binary\n*.ogg binary\n*.ttf binary\n"
+
+# git asks each computer what `merge=orion` is, so a project that says it has it told in its own .git/config, once.
+define tell_git():
+    if not is_file(".gitattributes") or not is_file(".git/config") or not contains(read_file(".gitattributes"), "merge=orion"): return
+    driver = "'{replace(host_self_exe(), "\\", "/")}' __merge %O %A %B"
+    if contains(read_file(".git/config"), driver): return
+    if run_command_quiet("git", ["config", "merge.orion.driver", driver]) is 0: eprint(c_dim("  git joins changes to the same scene thing by thing from now on (merge.orion in .git/config)"))
+
+# `orbit __merge before ours theirs`, as git asks for it: the answer goes in `ours`, and 1 says that something is left to choose.
+define cmd_merge():
+    done = merge_text(read_file(arg(2)), read_file(arg(3)), read_file(arg(4)))
+    write_or_stop(arg(3), done.text)
+    if done.clashes > 0: exit_with(1)
+
+# Which Orion this is: an installed one has it in a file. "" for one that is built from its source.
+define orion_version() -> text: trim(read_file(path_parent(self_dist_dir()) + "/version"))
+
+define cmd_version():
+    print_line(if orion_version() is "" then "Orion, built from its source in {path_parent(self_dist_dir())}" else "Orion {orion_version()}")
+
+# A project says which Orion it was last made with, so that nobody wonders why it does not build with another.
+define say_other_version(asked: text):
+    if asked is not "" and orion_version() is not "" and asked is not orion_version(): eprint("orbit: this project says it is for Orion {asked}, and this is {orion_version()}. When it works here, write `orion = \"{orion_version()}\"` in Orbit.toml")
+
+# What a new game called `name` begins with.
+define begun_with(from: Template, name: text) -> list of TemplateFile:
+    edit files = [
+        TemplateFile{path: "Orbit.toml", content: replace(replace(from.project, "\"start\"", "\"{name}\""), "My game", name) + (if orion_version() is "" then "" else "orion = \"{orion_version()}\"\n")},
+        TemplateFile{path: "{name}.or", content: replace(from.program, "My game", name)}
+    ] + from.more
+    if from.scene is not "": files = files + [TemplateFile{path: "scenes/start.scene", content: from.scene}, TemplateFile{path: "game.config", content: from.config}]
+    files
+
+# --- A new game begins at once ---
+# Until something is written in it, a new game is the template with another name, and the program is the same for all of them. So
+# the first that is built is kept (dist/rtcache/ready), the next one starts with it, and the name is told in the environment.
+# Its own is built when something in it is changed.
+
+# The template that the project here still is, or "". With `but_scenes` also when something is moved in its scene.
+define untouched(but_scenes: truth) -> text:
+    if not is_file("Orbit.toml"): return ""
+    name = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "")
+    there = loop f in all_below(".") where not starts_with(last_part(f), "."): part(f, 2, length(f))
+    loop t in templates() where t.scene is not "":
+        files = begun_with(t, name)
+        if length(files) is length(there) and all(files, (f: TemplateFile) -> truth: has(there, f.path) and (read_file(f.path) is f.content or (but_scenes and is_followed(f.path)))): return t.name
+    ""
+
+# What the ready one is made of besides the template.
+define ready_of(template: text, compiler: text, runtime: text, dirs: [text]) -> text:
+    # Where orbs are fetched they come and go, but which they are is said in the outlines.
+    lines = loop dir in with_kits(if is_dir(outlines()) then [outlines()] else dirs): join(loop file in all_below(dir): "{modified_at(file)} {file_size(file)} {file}", "\n")
+    sha256_hex("{template} {modified_at(host_self_exe())} {modified_at(compiler)} {size_of(compiler)}\n{nb_rt_newest(runtime)}\n{join(only_used() + its_tools(), " ")}\n{join(lines, "\n")}")
+
+define ready_program(template: text, runtime: text) -> text: "{path_parent(runtime)}/dist/rtcache/ready/{template}{if os_kind() is 0 then ".exe" else ""}"
+
+# What a new game was built to, kept for the next one.
+define keep_ready(exe: text, compiler: text, runtime: text, dirs: [text]):
+    template = untouched(false)
+    if template is "": return
+    ready = ready_program(template, runtime)
+    made_of = ready_of(template, compiler, runtime, dirs)
+    if read_file(ready + ".of") is made_of: return
+    mkdir_all(path_parent(ready))
+    _ = remove_file(ready + ".of")
+    # Under another name first: a game may be starting with the old one.
+    if copy_file(exe, ready + ".new") is not 0 or move_path(ready + ".new", ready) is not 0: return
+    if os_kind() is not 0: _ = run_command_quiet("chmod", ["+x", ready])
+    _ = write_file(ready + ".of", made_of)
+
+define begun_ready(exe: text, compiler: text, runtime: text, dirs: [text], but_scenes: truth) -> truth:
+    template = untouched(but_scenes)
+    if template is "" or read_file(ready_program(template, runtime) + ".of") is not ready_of(template, compiler, runtime, dirs): return false
+    if copy_file(ready_program(template, runtime), exe) is not 0: return false
+    if os_kind() is not 0: _ = run_command_quiet("chmod", ["+x", exe])
+    lines = nb_lines(read_file("Orbit.toml"))
+    name = nb_setting(lines, "name", "")
+    _ = env_put("ORION_NAME", name)
+    _ = env_put("ORION_TITLE", nb_setting(lines, "title", name))
+    slot_set("orbit:follows", if slot_has("orbit:stays") then "{slot_get("orbit:stays")}/1 0" else "same")
+    true
+
+# `orbit __ready`: a program for each template that has none, made in a project of its own that is taken away again.
+define cmd_ready():
+    runtime = default_runtime()
+    slot_set("orbit:live", 1)
+    loop t in templates() where t.scene is not "" and read_file(ready_program(t.name, runtime) + ".of") is not ready_of(t.name, default_compiler(), runtime, [default_orbs()]):
+        room = "{path_parent(ready_program(t.name, runtime))}/making-{t.name}"
+        _ = remove_tree(room)
+        mkdir_all(room)
+        # Its name is for those who read of a fault in the template itself.
+        if run_command(program_path(), ["new", "{room}/start", t.name]) is 0:
+            job = start_command_to_file_in("{room}/start", program_path(), ["build", "--live"], "{room}/said")
+            loop: if finished_within(job, 1000): break
+            _ = command_result(job)
+        _ = remove_tree(room)
+
 define cmd_new():
     folder = first_param()
     asked = if second_param() is "" then "empty" else lower(second_param())
@@ -430,16 +534,13 @@ define cmd_new():
         if contains(name, sign): die("orbit: a name cannot have `{sign}` in it")
     from = chosen[0]
     has_window = from.scene is not ""
-    mkdir_all(if has_window then folder + "/scenes" else folder)
+    mkdir_all(folder)
     if has_window: mkdir_all(folder + "/ui")
-    write_or_stop("{folder}/Orbit.toml", replace(replace(from.project, "\"start\"", "\"{name}\""), "My game", name))
-    write_or_stop("{folder}/{name}.or", replace(from.program, "My game", name))
-    loop file in from.more:
-        if contains(file.path, "models/"): mkdir_all(folder + "/models")
+    loop file in begun_with(from, name):
+        mkdir_all(path_parent("{folder}/{file.path}"))
         write_or_stop("{folder}/{file.path}", file.content)
-    if has_window:
-        write_or_stop("{folder}/scenes/start.scene", from.scene)
-        write_or_stop("{folder}/game.config", from.config)
+    write_or_stop("{folder}/.gitignore", ignored_by_git)
+    write_or_stop("{folder}/.gitattributes", held_by_git)
     print_line("created `{folder}`")
     print_line("  {name}.or{part("                  ", 0, 18 - length(name))}{if has_window then "the game" else "the program"}")
     loop file in from.more: print_line("  {file.path}{part("                     ", 0, 21 - length(file.path))}{if starts_with(file.path, "ui/") then "what is on the screen" else if starts_with(file.path, "models/") then "a model from Blender" else "a part of it: take its `use` line away, and it is gone"}")
@@ -969,6 +1070,8 @@ define code_stamps(path: text) -> text:
         out = "{sha256_hex(read_file(manifest))}:{if file_exists(config) then sha256_hex(read_file(config)) else ""}\n"
     loop dir in append(with_kits(dirs), beside):
         loop file in scan_tree(dir) where ends_with(file, ".or") or ends_with(file, ".ui") or (contains(replace(file, "\\", "/"), "/ui/") and (ends_with(file, ".png") or ends_with(file, ".jpg"))): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
+    # A sound, a picture or a typeface that the program has in it (`embed`), saved anew.
+    if file_exists(manifest): loop file in all_below(beside) where any([".wav", ".ogg", ".png", ".jpg", ".ttf"], (e: text) -> truth: ends_with(lower(file), e)) and not contains(replace(file, "\\", "/"), "/ui/"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
     out
 
 # --- The compiler that stays ---
@@ -983,6 +1086,11 @@ define stay_room(folder: text) -> text: split(read_file("{folder}/now") + "\n", 
 
 # `args` are the source, what is to be written, and the rest. Outside of `orbit run` it only compiles.
 define compiled(compiler: text, args: list of text) -> truth:
+    # What the compiler writes is the same for every system, so the second one that is packaged has it already.
+    if packaged_to() is not "" and not has(args, "--web"):
+        kept = path_parent(packaged_to()) + "/program.ir"
+        if is_file(kept): return copy_file(kept, args[1]) is 0
+        return run_command(compiler, args) is 0 and copy_file(args[1], kept) is 0
     if not slot_has("orbit:stays"): return run_command(compiler, args) is 0
     folder: text = slot_get("orbit:stays")
     made_by = sha256_hex(join([compiler, "{size_of(compiler)} {modified_at(compiler)}", args[0]] + part(args, 2, length(args)), "\n"))
@@ -1115,6 +1223,13 @@ define run_to_file(cmd: text, args: list of text, said: text) -> number:
         if finished_within(job, 1000): return command_result(job)
     1
 
+# `orbit __warm <folder> file.or`: what a build does before a program is run, for one that ran without it.
+define cmd_warm():
+    slot_set("orbit:live", 1)
+    slot_set("orbit:warm", 1)
+    slot_set("orbit:stays", first_param())
+    if cli_build(arg(3)) is "": exit_with(1)
+
 # Somebody still wants it. It ends when it has not heard that for a while.
 define stay_wanted(folder: text):
     room = stay_room(folder)
@@ -1136,15 +1251,15 @@ const LARGE = 3000000
 
 # The same words for clang, with a large program given as objects that are made here: in parts
 # (orbs/orion_split), on all cores, and those that were made before are taken as they are. After
-# a change in a game that is one part of twenty. The words are unchanged for a small program, for
-# one that is packaged, which clang sees the whole of, and when a part cannot be made.
+# a change in a game that is one part of twenty. The words are unchanged for a small program,
+# and when a part cannot be made.
 define in_parts(clang: text, args: list of text) -> list of text:
     edit program = ""
     edit flags: list of text = ["-c", "-Wno-override-module"]
     loop a in args:
         if ends_with(a, ".ll"): program = a
         else if is_for_parts(a): flags = append(flags, a)
-    if program is "" or packaged_to() is not "" or slot_has("orbit:page packaged") or size_of(program) < LARGE: return args
+    if program is "" or size_of(program) < LARGE: return args
     kept = path_parent(default_runtime()) + "/dist/rtcache/parts"
     mkdir_all(kept)
     forget_old(kept)
@@ -1228,6 +1343,7 @@ define two_versions(ll: text, link_args: list of text) -> text:
         args = in_parts(nb_clang(), args)
         if run_command(nb_clang(), args) is not 0: return ""
         write_or_stop("{stem}.{kind}", exe)
+        if kind is "good" and slot_has("orbit:seen"): _ = write_file("{stem}.seen", slot_get("orbit:seen"))
         if kind is "quick": note_base(nb_clang(), args, ll, link_args)
     _ = remove_file("{ll}.quick.ll")
     _ = remove_file(ll)
@@ -1383,6 +1499,35 @@ define teach(folder: text, edit read_ms: f64):
         names: list of text = if name is "" then [] else [name]
         if start_command_to_file(program_path(), ["learn"] + names + ["--while={folder}/reads"], "{folder}/reads.said") < 0: follow_say(c_red("the documentation could not be opened"))
 
+# The last version that ran is what the next `orbit run` starts with, when nothing is changed until then.
+define keep_last(exe: text, last: text, stem: text):
+    if not file_exists(stem + ".seen") or not file_exists(last) or not file_exists("Orbit.toml"): return
+    said = split(read_file(stem + ".seen"), "\n")
+    note = nb_note_path(nb_setting(nb_lines(read_file("Orbit.toml")), "runtime", default_runtime()), exe)
+    _ = remove_file(note + ".same")
+    if move_path(last, exe) is not 0: return
+    mkdir_all(path_parent(note))
+    _ = write_file(note, nb_note("beside", exe))
+    _ = write_file(note + ".same", "{said[0]}\nbeside\nfollows\n{said[1]}")
+
+# A model or a sound that is put in its folder, or saved anew, while the game runs. It is taken in once it has stood still for a second.
+type FilesSeen: seen: text, tried: text, looked_ms: f64, job: number
+
+define look_at_brought(edit m: FilesSeen, folder: text):
+    if monotonic_ms() - m.looked_ms < 1000 or not (is_dir("models") or is_dir("sounds")): return
+    m.looked_ms = monotonic_ms()
+    if m.job >= 0:
+        if not finished_within(m.job, 0): return
+        _ = command_result(m.job)
+        m.job = -1
+        said = trim(read_file("{folder}/files.said"))
+        if said is not "": eprint(said)
+    now = files_as_they_are("models") + "\n" + files_as_they_are("sounds")
+    if now is m.seen and now is not m.tried and "{read_file("build/models.seen")}\n{read_file("build/sounds.seen")}" is not now:
+        m.job = start_command_to_file(program_path(), ["__files"], "{folder}/files.said")
+        m.tried = now
+    m.seen = now
+
 define run_and_follow(path: text, exe: text, args: list of text) -> number:
     folder = follow_folder(path)
     is_quick = slot_has("orbit:first")
@@ -1390,17 +1535,27 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
         _ = remove_tree(folder)
         mkdir_all(folder)
     edit now_is = start_version(exe, 1, folder, args)
+    # Only for a program that was `begun_ready`: what is built from now on has its own.
+    loop told in ["ORION_NAME", "ORION_TITLE"]: _ = env_put(told, "")
     edit next: maybe Version = none
     edit code = beside(path, folder, "__beside", slot_get("orbit:follows"))
     if is_quick:
         code.stem = slot_get("orbit:first")
         code.build = start_command_to_file(program_path(), ["__finish", code.stem], "{code.stem}.said")
+    # Nothing had changed, so it runs already. The compiler goes through the program meanwhile, to be ready for a change.
+    # One that is over at once has no use of that.
+    edit is_cold = slot_has("orbit:same")
+    edit files = FilesSeen{seen: "", tried: "", looked_ms: 0, job: -1}
+    begun = monotonic_ms()
     edit wrong = ""
     edit number = 1
     edit seen_ms = 0.0
     edit read_ms = 0.0
     loop:
         is_over = has_ended(folder, edit now_is, 100)
+        if is_cold and not is_over and monotonic_ms() - begun > 500:
+            is_cold = false
+            code.base = start_command_to_file(program_path(), ["__warm", stay_folder(folder), path], "{folder}/warm.said")
         teach(folder, edit read_ms)
         choose next:
             some(new) then
@@ -1425,14 +1580,17 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
                 else if is_over and not file_exists("{folder}/state.{new.number}"):
                     # The window was closed, or the program ended by itself.
                     _ = stop_command(new.job)
+                    if code.base >= 0: _ = stop_command(code.base)
                     code_of = command_result(now_is.job)
                     say_it_ended(folder, now_is, code_of)
                     return code_of
             none then
                 if is_over:
                     give_up(edit code)
+                    if code.base >= 0: _ = stop_command(code.base)
                     code_of = command_result(now_is.job)
                     say_it_ended(folder, now_is, code_of)
+                    if now_is.exe is follow_exe(code.stem, "good"): keep_last("build/{cli_name(path)}.exe", now_is.exe, code.stem)
                     return code_of
                 if length(code.ready) > 0:
                     number += 1
@@ -1440,6 +1598,7 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
                     next = some(start_version(code.ready[0], number, folder, args))
                     code.ready = part(code.ready, 1, length(code.ready))
         look_at_code(edit code)
+        look_at_brought(edit files, folder)
         if code.wrong is not wrong:
             wrong = code.wrong
             if wrong is not "":
@@ -1803,11 +1962,11 @@ define cmd_phone():
     if is_app:
         if android_clang() is "": die("orbit: an app for Android takes Android's own tools, the NDK, with ANDROID_NDK_HOME set to where they are: https://developer.android.com/ndk/downloads")
         p = package_of(path)
-        mkdir_all(p.out + "/.work")
+        mkdir_all(p.work)
         slot_set("orbit:for", 3)
         package_app(p)
         slot_set("orbit:for", os_kind())
-        _ = remove_tree(p.out + "/.work")
+        _ = remove_tree(p.work)
         desk.app = "{p.out}/{p.name}-{p.version}.apk"
     openssl = openssl_here()
     certificate = if is_app then "" else phone_certificate(openssl)
@@ -1959,6 +2118,8 @@ define cmd_launch():
             slot_set("orbit:res", exe + ".res")
         if cli_build(path) is "": exit_with(1)
         write_or_stop(noted, made_from)
+    # In an installed Orion, whose orbs do not change, what a new game begins with is made while one looks around.
+    if is_dir(outlines()): _ = start_command_to_file(program_path(), ["__ready"], "{root}/dist/launcher/ready.said")
     exit_with(run_command(exe, loop f in args_after(2): collect f))
 
 # `orbit learn [orb or orb.name]`: the documentation of this Orion in the browser, from this computer
@@ -2106,7 +2267,7 @@ define webview_project() -> truth:
     found
 
 # `is_project` when what is made is the project here, and not a file that happens to lie in it.
-type Package: is_project: truth, path: text, name: text, title: text, version: text, publisher: text, out: text, icon: text, png: text, assets: list of text, held: text
+type Package: is_project: truth, path: text, name: text, title: text, version: text, publisher: text, out: text, icon: text, png: text, assets: list of text, held: text, work: text
 
 define uses_identity(path: text) -> truth:
     # Look for the reserved paths, independent of spacing around embed.
@@ -2124,13 +2285,14 @@ define prepare_identity(path: text):
     name = nb_setting(lines, "name", last_part(path_drop_or(path)))
     folder = beside + "/build"
     mkdir_all(folder)
-    write_or_stop(folder + "/orbit.name", name)
-    write_or_stop(folder + "/orbit.title", nb_setting(lines, "title", name))
     config = beside + "/game.config"
-    write_or_stop(folder + "/orbit.game.config", if file_exists(config) then read_file(config) else "# No game defaults")
+    # Another build may be reading them, so what is right already is let be.
+    loop made in [["name", name], ["title", nb_setting(lines, "title", name)], ["game.config", if file_exists(config) then read_file(config) else "# No game defaults"]]:
+        at = "{folder}/orbit.{made[0]}"
+        if not file_exists(at) or read_file(at) is not made[1]: write_or_stop(at, made[1])
 
 define package_of(path: text) -> Package:
-    is_project = file_exists("Orbit.toml") and starts_with(replace(path, "\\", "/"), "src/")
+    is_project = file_exists("Orbit.toml") and replace(path, "\\", "/") is main_file()
     beside = path_parent(path)
     said = if is_project then "Orbit.toml" else beside + "/Orbit.toml"
     lines = if file_exists(said) then nb_lines(read_file(said)) else []
@@ -2144,16 +2306,28 @@ define package_of(path: text) -> Package:
     held = nb_setting(lines, "held", "")
     if held is not "" and held is not "wide" and held is not "tall": die("orbit: `held` is \"wide\" or \"tall\", not `{held}`")
     named = loop a in split(nb_setting(lines, "assets", ""), " ") where a is not "": a
-    # What `model = "fox"` in a scene reads.
-    assets = if is_dir("models") and not has(named, "models") then append(named, "models") else named
+    # What `model = "fox"` in a scene reads, and the sounds that are not in the program already.
+    assets = named + read_by_games("models", [".glb"], named) + read_by_games("sounds", [".wav", ".ogg"], named)
     loop a in assets:
         if not is_dir(a) and not is_file(a): die("orbit: no such asset `{a}`")
     Package{
         is_project: is_project, path: path, name: name, title: nb_setting(lines, "title", if uses_identity(path) then name else page_title(beside, name)),
         version: nb_setting(lines, "version", if is_project then "0.0.0" else "1.0"),
         publisher: nb_setting(lines, "publisher", ""), out: if is_project then "dist" else beside + "/dist",
-        icon: icon, png: if is_png then icon else drawn, assets: assets, held: held
+        icon: icon, png: if is_png then icon else drawn, assets: assets, held: held,
+        # The page is made beside the programs, in a room of its own.
+        work: (if is_project then "dist" else beside + "/dist") + (if list_contains(args_after(2), "--told") then "/.work-web" else "/.work")
     }
+
+# The files of a folder that a game reads while it runs. What they were made from, as a .blend, stays at home.
+define read_by_games(folder: text, ends: list of text, named: list of text) -> list of text:
+    if not is_dir(folder) or has(named, folder) or is_embedded(folder): return []
+    found = loop f in all_below(folder) where any(ends, (e: text) -> truth: ends_with(lower(f), e)): f
+    found
+
+# Whether the project's own files have what is in `folder` in the program itself.
+define is_embedded(folder: text) -> truth:
+    any(list_dir("."), (f: text) -> truth: ends_with(f, ".or") and contains(read_file(f), "embed \"{folder}/"))
 
 # What the program's own page calls it, when it has one.
 define page_title(beside: text, name: text) -> text:
@@ -2161,10 +2335,134 @@ define page_title(beside: text, name: text) -> text:
     from = split(page, "<title>")
     if length(from) < 2 then name else split(from[1], "</title>")[0]
 
+# --- Files from others ---
+# The game reads .glb, .ogg and .wav. What else lies in `models` and `sounds` is made into one of those beside it: a .gltf and an .obj
+# here (`convert`), and what Blender opens by Blender. `.made` in the folder says which ones that is, for a file that somebody saved
+# there is never written over.
+#
+#     <file> <what it was, as sha256> <what it became>
+
+by_convert = [".gltf", ".obj"]
+by_blender = [".fbx", ".blend", ".stl", ".ply"]
+sounds_by_blender = [".mp3", ".flac", ".m4a", ".aif", ".aiff"]
+
+define end_of(file: text) -> text:
+    parts = split(last_part(file), ".")
+    if length(parts) < 2 then "" else "." + lower(parts[length(parts) - 1])
+
+# What is in the folder, and when it was written.
+define bring_all(): loop folder in ["models", "sounds"]: bring_in(folder)
+
+# Makes what is new or changed since it was made, and says what cannot be made and why.
+define bring_in(folder: text):
+    if not is_dir(folder): return
+    seen = "build/{folder}.seen"
+    now = files_as_they_are(folder)
+    if read_file(seen) is now: return
+    edit made: table of text = {}
+    loop line in split(replace(read_file("{folder}/.made"), "\r", ""), "\n") where line is not "": made[split(line, "\t")[0]] = line
+    before = made
+    edit is_new = false
+    edit is_all = true
+    loop file in all_below(folder):
+        kind = end_of(file)
+        name = part(file, length(folder) + 1, length(file))
+        beside = path_parent(file)
+        near = (f: text) -> text: read_file("{beside}/{f}")
+        # One whose pictures lie outside gets them inside, and stays where it is.
+        if kind is ".glb":
+            whole = read_file(file)
+            if not contains(whole, "\"uri\"") or length(files_beside(file, whole, near)) is 0: continue
+            choose to_glb(file, whole, near):
+                ok(all) then
+                    write_or_stop(file, all)
+                    follow_say("{file} has its pictures inside now")
+                    is_new = true
+                error(why) then
+                    is_all = false
+                    follow_say(c_red("{file}: ") + why)
+            continue
+        is_model = has(by_convert, kind) or has(by_blender, kind)
+        if not is_model and not has(sounds_by_blender, kind): continue
+        target = "{part(file, 0, length(file) - length(kind))}{if is_model then ".glb" else ".ogg"}"
+        source = read_file(file)
+        what = sha256_hex(join([source] + (if has(by_convert, kind) then (loop f in files_beside(file, source, near): near(f)) else []), "\n"))
+        said = split(get_or(made, name, ""), "\t")
+        if is_file(target):
+            is_ours = length(said) is 3 and said[2] is sha256_hex(read_file(target))
+            if not is_ours or said[1] is what: continue
+        why = if has(by_convert, kind) then converted(file, source, near, target) else blended(file, target)
+        if why is not "":
+            is_all = false
+            follow_say(c_red("{file} is not taken in: ") + why)
+            continue
+        made[name] = "{name}\t{what}\t{sha256_hex(read_file(target))}"
+        is_new = true
+        follow_say("{file} is {target}")
+    if made is not before: write_or_stop("{folder}/.made", join(sorted(loop name in keys(made): made[name]), "\n") + "\n")
+    mkdir_all("build")
+    # Somebody may fetch Blender, or the picture that was not there, so what went wrong is tried again.
+    _ = write_file(seen, if not is_all then "" else if is_new then files_as_they_are(folder) else now)
+
+define converted(file: text, source: text, near: function(text) -> text, target: text) -> text:
+    choose to_glb(file, source, near):
+        ok(all) then
+            write_or_stop(target, all)
+            ""
+        error(why) then why
+
+# Blender as it is found on each system, the newest one, or what ORION_BLENDER says.
+define blender() -> text:
+    if env("ORION_BLENDER") is not "": return env("ORION_BLENDER")
+    if os_kind() is 2 and is_file("/Applications/Blender.app/Contents/MacOS/Blender"): return "/Applications/Blender.app/Contents/MacOS/Blender"
+    if os_kind() is 0:
+        homes = "C:/Program Files/Blender Foundation"
+        found = sorted(loop d in list_dirs(homes) where is_file("{homes}/{d}/blender.exe"): collect "{homes}/{d}/blender.exe")
+        if length(found) > 0: return found[length(found) - 1]
+    if run_command_quiet("blender", ["--version"]) is 0 then "blender" else ""
+
+define blended(file: text, target: text) -> text:
+    program = blender()
+    if program is "": return "that takes Blender, which is free (https://www.blender.org), or save it as {end_of(target)}. ORION_BLENDER can say where it is"
+    kind = end_of(file)
+    opens = if kind is ".fbx" then "bpy.ops.import_scene.fbx(filepath=f)" else if kind is ".stl" then "bpy.ops.wm.stl_import(filepath=f)" else "bpy.ops.wm.ply_import(filepath=f)"
+    # With its own settings off, so that it is the same on every computer. Curves and what is mirrored become as they are seen.
+    # On one line: `cmd` on Windows takes no more.
+    script = "import bpy, sys; f, t = sys.argv[-2:]; " + (if has(sounds_by_blender, kind) then "import aud; aud.Sound(f).write(t, 0, 0, 0, aud.CONTAINER_OGG, aud.CODEC_VORBIS, 192000)" else (if kind is ".blend" then "" else "bpy.ops.wm.read_factory_settings(use_empty=True); {opens}; ") + "bpy.ops.export_scene.gltf(filepath=t, export_format='GLB', export_apply=True)")
+    opened = if kind is ".blend" then [file] else []
+    new = "{target}.new{end_of(target)}"
+    _ = remove_file(new)
+    said = capture_output_in(".", program, ["--background", "--factory-startup", "--disable-autoexec"] + opened + ["--python-exit-code", "1", "--python-expr", script, "--", file, new])
+    if not is_file(new):
+        lines = loop line in split(said, "\n") where contains(line, "Error"): collect trim(line)
+        return "Blender says: {if length(lines) > 0 then lines[length(lines) - 1] else "nothing"}"
+    _ = remove_file(target)
+    if move_path(new, target) is 0 then "" else "{target} could not be written"
+
+# A misspelled `model` in a scene is an empty place in the finished game, and nobody is told there. So it is told here.
+# A name that the program or an orb of it writes is one that they make themselves.
+define say_missing_models(path: text):
+    if not is_dir(path_parent(path) + "/scenes"): return
+    edit known: table of truth = {}
+    edit written = ""
+    loop file in all_below(path_parent(path)):
+        if ends_with(lower(file), ".glb"): known[path_drop_end(last_part(file))] = true
+        if ends_with(file, ".or"): written = written + read_file(file)
+    loop file in all_below(path_parent(path) + "/scenes") where ends_with(file, ".scene"):
+        loop i, line in split(replace(read_file(file), "\r", ""), "\n"):
+            if not starts_with(trim(line), "model = \""): continue
+            name = split(line, "\"")[1]
+            if has(known, name) or contains(written, "\"{name}\""): continue
+            if any(with_kits([default_orbs()]), (dir: text) -> truth: any(split(host_subdirs(dir), "\n"), (orb: text) -> truth: orb is not "" and contains(read_file("{dir}/{orb}/lib.or") + read_file("{dir}/{orb}/systems.or"), "\"{name}\""))): continue
+            known[name] = true
+            print_line("{c_red("not there: ")}{file}:{i + 1} has the model `{name}`, and there is no models/{name}.glb")
+
+define path_drop_end(file: text) -> text: part(file, 0, length(file) - 4)
+
 define cmd_package():
     said = args_after(2)
     paths = loop a in said where ends_with(a, ".or"): a
-    systems = loop a in said where not ends_with(a, ".or") and not has(["--beside", "--live", "--state"], a): a
+    systems = loop a in said where not ends_with(a, ".or") and not has(["--beside", "--live", "--state", "--if-any", "--told"], a): a
     loop a in systems:
         if not has(["windows", "linux", "mac", "web", "android"], a): die("usage: orbit package [file.or] [windows] [linux] [mac] [web] [android] [--beside] [--live]")
     # A page may be handed to somebody to try the editor in. A program would answer whoever asks it.
@@ -2173,13 +2471,26 @@ define cmd_package():
     path = if length(paths) > 0 then paths[0] else main_file()
     if not file_exists(path): die("orbit: no such file `{path}`")
     p = package_of(path)
-    mkdir_all(p.out + "/.work")
+    if not has(said, "--told"): say_missing_models(path)
     here = ["windows", "linux", "mac"][os_kind()]
     # Without being asked it makes all it can, and says what it could not.
     all = length(systems) is 0
     loop system in ["windows", "linux", "mac"]:
         if has(systems, system) and system is not here and system is not "windows":
             die("orbit: a program for {system} is made on {system}")
+    # The page is another program for the compiler, and has nothing to wait for.
+    prepare_identity(path)
+    # Nothing is made again of what is the same as last time.
+    note = "{p.out}/.{p.name}.same"
+    made_of = if p.is_project and not has(said, "--told") then all_in_package(p, said) else ""
+    if made_of is not "" and file_exists(note) and read_file(note) is "{made_of}\n{packaged_files(p)}":
+        loop f in list_dir(p.out) where starts_with(f, "{p.name}-"): print_line("{c_bold("{p.out}/{f}")} {c_green("ok")}{c_dim(", nothing has changed")}")
+        return
+    _ = remove_file(note)
+    _ = remove_tree(p.work)
+    mkdir_all(p.work)
+    page_too = all or (has(systems, "web") and length(systems) > 1)
+    page = if page_too then start_command_to_file(program_path(), ["package", path, "web", "--told"] + (loop a in said where a is "--beside": a) + (if all then ["--if-any"] else []), p.out + "/.page.said") else -1
     if all or has(systems, here): package_program(p)
     if here is not "windows" and (all or has(systems, "windows")):
         if has_mingw():
@@ -2188,13 +2499,41 @@ define cmd_package():
             slot_set("orbit:for", os_kind())
         else if all: print_line(c_dim("(not for Windows: that takes mingw-w64 and lld here, or a Windows machine)"))
         else: die("orbit: making a Windows program here takes mingw-w64 and lld")
-    if all or has(systems, "web"): package_page(p, not all)
+    if not page_too and has(systems, "web"): package_page(p, not has(said, "--if-any"))
     if has(systems, "android"):
         if android_clang() is "": die("orbit: an app for Android takes Android's own tools, the NDK, with ANDROID_NDK_HOME set to where they are: https://developer.android.com/ndk/downloads")
         slot_set("orbit:for", 3)
         package_app(p)
         slot_set("orbit:for", os_kind())
-    _ = remove_tree(p.out + "/.work")
+    _ = remove_tree(p.work)
+    if page_too:
+        loop:
+            if finished_within(page, 1000): break
+        told = trim(read_file(p.out + "/.page.said"))
+        _ = remove_file(p.out + "/.page.said")
+        if told is not "": print_line(told)
+        if command_result(page) is not 0: exit_with(1)
+    if made_of is not "" and all_in_package(p, said) is made_of: write_or_stop(note, "{made_of}\n{packaged_files(p)}")
+
+# All that a package is made of, "" when some of it lies where nobody looks.
+define all_in_package(p: Package, said: list of text) -> text:
+    lines = nb_lines(read_file("Orbit.toml"))
+    runtime = nb_setting(lines, "runtime", default_runtime())
+    tools = path_parent(self_dist_dir()) + "/tools"
+    code = all_that_goes_in(p.path, nb_setting(lines, "compiler", default_compiler()), runtime, nb_orb_dirs(lines))
+    if code is "" or any(p.assets, (a: text) -> truth: contains(a, "..") or contains(a, ":") or starts_with(a, "/")): return ""
+    # Steam and those who make the cards have files of their own, which their folder is asked for.
+    others = loop name in ["ORION_STEAM", "ORION_UPSCALERS"] where env(name) is not "": files_as_they_are(env(name))
+    itself = "{modified_at(program_path())} {loop f in ["setup_stub.or", "setup_ui.html"]: modified_at("{tools}/{f}")}"
+    sha256_hex(join([code, join(said, " "), itself, "{has_mingw()}", files_as_they_are(runtime), files_as_they_are("models"), files_as_they_are("sounds")] + others, "\n"))
+
+define files_as_they_are(folder: text) -> text: join(loop f in all_below(folder): "{modified_at(f)} {file_size(f)} {f}", "\n")
+
+# What lies there of it now. Somebody may have taken some of it away.
+define packaged_files(p: Package) -> text:
+    beside = loop f in list_dir(p.out) where starts_with(f, "{p.name}-"): "{p.out}/{f}"
+    folders = loop d in list_dirs(p.out) where d is p.name or starts_with(d, "{p.name}-"): files_as_they_are("{p.out}/{d}")
+    sha256_hex(join((loop f in beside where is_file(f): "{modified_at(f)} {file_size(f)} {f}") + folders, "\n"))
 
 # Its C library is all that clang lacks.
 define has_mingw() -> truth: run_command_quiet("x86_64-w64-mingw32-gcc", ["--version"]) is 0 and run_command_quiet("ld.lld", ["--version"]) is 0
@@ -2203,10 +2542,10 @@ define package_program(p: Package):
     system = target_os()
     folder = "{p.out}/{p.name}{if crossing() then "-win" else ""}"
     _ = remove_tree(folder)
-    built = "{p.out}/.work/{p.name}{if system is 0 then ".exe" else ""}"
+    built = "{p.work}/{p.name}{if system is 0 then ".exe" else ""}"
     if system is 0:
-        write_or_stop(p.out + "/.work/icon.res", windows_resource(p.icon, if crossing() then read_file(default_runtime() + "/orion.manifest") else ""))
-        slot_set("orbit:res", p.out + "/.work/icon.res")
+        write_or_stop(p.work + "/icon.res", windows_resource(p.icon, if crossing() then read_file(default_runtime() + "/orion.manifest") else "", windows_facts(p.name, p.title, p.version, p.publisher)))
+        slot_set("orbit:res", p.work + "/icon.res")
     slot_set("orbit:package", built)
     if cli_build(p.path) is "": exit_with(1)
     app = "{folder}/{p.title}.app"
@@ -2220,7 +2559,7 @@ define package_program(p: Package):
     beside = if system is 2 then contents + "/Resources" else folder
     mkdir_all(beside)
     loop a in p.assets: copy_asset(a, beside)
-    if is_dir(p.out + "/.work/beside"): copy_tree(p.out + "/.work/beside", beside + "/beside")
+    if is_dir(p.work + "/beside"): copy_tree(p.work + "/beside", beside + "/beside")
     if system is 2:
         write_or_stop(contents + "/Info.plist", mac_facts(p.name, p.title, p.version))
         write_or_stop(beside + "/icon.icns", mac_icon(p.png))
@@ -2238,9 +2577,9 @@ define package_program(p: Package):
         print_line(c_dim("(no archive - tar not available; ship the folder)"))
         return
     print_line(c_bold(zipped) + " " + c_green("ok"))
-    if os_kind() is 0 and p.is_project:
+    if system is 0 and p.is_project:
         mkdir_all("build")
-        setup = build_setup(p.name, p.version, p.publisher, slot_get("orbit:res"), zipped, "", "")
+        setup = build_setup(p.name, p.title, p.version, p.publisher, p.png, slot_get("orbit:res"), zipped, "", "")
         print_line(if setup is "" then c_dim("(no setup exe - the zip is still complete)") else c_bold(setup) + " " + c_green("ok"))
 
 # Valve's own library goes beside a game that uses Steam: from the SDK that ORION_STEAM names, or
@@ -2272,7 +2611,7 @@ define lay_upscalers(from: text, folder: text):
 
 # An app for Android, in one .apk that a phone installs when it is opened there.
 define package_app(p: Package):
-    built = "{p.out}/.work/lib{p.name}.so"
+    built = "{p.work}/lib{p.name}.so"
     slot_set("orbit:package", built)
     if cli_build(p.path) is "": exit_with(1)
     slot_set("orbit:package", "")
@@ -2282,7 +2621,7 @@ define package_app(p: Package):
         ShipFile{path: "lib/{if android_cpu() is "aarch64" then "arm64-v8a" else android_cpu()}/lib{p.name}.so", body: read_file(built), runs: false}]
     edit read: list of ShipFile = []
     loop a in p.assets: read = read + files_in(a, a, "")
-    if is_dir(p.out + "/.work/beside"): read = read + files_in(p.out + "/.work/beside", "beside", "")
+    if is_dir(p.work + "/beside"): read = read + files_in(p.work + "/beside", "beside", "")
     if length(read) > 0:
         edit told = ""
         edit sums = ""
@@ -2309,7 +2648,7 @@ define signed_app(p: Package, apk: text) -> text:
         _ = run_command_quiet(openssl_here(), ["req", "-x509", "-newkey", "rsa:2048", "-sha256", "-nodes", "-days", "20000", "-subj", "/CN=Orion", "-keyout", key, "-out", folder + "/certificate.pem"])
         if os_kind() is not 0: _ = run_command_quiet("chmod", ["600", key])
         print_line(c_dim("(a new key to sign apps with: {key}. Keep it: a phone takes a new version only from the same one)"))
-    work = p.out + "/.work"
+    work = p.work
     openssl(["x509", "-in", folder + "/certificate.pem", "-outform", "DER", "-out", work + "/certificate"])
     openssl(["pkey", "-in", key, "-pubout", "-outform", "DER", "-out", work + "/public"])
     signed = apk_to_sign(apk, read_file(work + "/certificate"))
@@ -2334,7 +2673,7 @@ define package_page(p: Package, asked: truth):
     beside = path_parent(p.path)
     own = beside + "/index.html"
     name = last_part(path_drop_or(p.path))
-    wasm = "{p.out}/.work/{name}.wasm"
+    wasm = "{p.work}/{name}.wasm"
     slot_set("orbit:page packaged", 1)
     choose build_web(p.path, wasm):
         error(why) then:
@@ -2351,7 +2690,7 @@ define package_page(p: Package, asked: truth):
             _ = remove_tree(folder)
             mkdir_all(folder)
             # What is to come later is not in the page, or it would have to come first.
-            if is_dir(p.out + "/.work/beside"): copy_tree(p.out + "/.work/beside", folder + "/beside")
+            if is_dir(p.work + "/beside"): copy_tree(p.work + "/beside", folder + "/beside")
             write_or_stop(folder + "/index.html", one_page(page, read_file(runtime + "/orion_kept.js"), scripts_of(page, beside, runtime), files, p.title))
             write_or_stop(folder + "/page.webmanifest", page_facts(p.title, held: p.held))
             write_or_stop(folder + "/keeper.js", "const NAME = {quoted("orion " + p.name)};\n{read_file(runtime + "/orion_keeper.js")}")
@@ -2385,8 +2724,8 @@ define files_in(from: text, to: text, program: text) -> list of ShipFile:
 # setup_ui.html are sewn onto the exe's tail (os orb: stitch_setup) - a single
 # file that is both installer and cargo. The stub installs per user (folder,
 # Start-menu shortcut, Apps & features row) and carries its own uninstall.
-define build_setup(name: text, version: text, publisher: text, res: text, zipped: text, path_sub: text, exe_rel: text) -> text:
-    if os_kind() is not 0:
+define build_setup(name: text, title: text, version: text, publisher: text, png: text, res: text, zipped: text, path_sub: text, exe_rel: text) -> text:
+    if os_kind() is not 0 and not (crossing() and has_mingw()):
         return ""
     root = path_parent(self_dist_dir())
     stub_src = root + "/tools/setup_stub.or"
@@ -2403,31 +2742,31 @@ define build_setup(name: text, version: text, publisher: text, res: text, zipped
     edit link_args = [ll, runtime + "/orion_rt.c", runtime + "/orion_cli.c", runtime + "/net_min.c", "-O2"]
     if res is not "":
         link_args = append(link_args, res)
-    link_args = append(link_args, "-Xlinker")
-    link_args = append(link_args, "/SUBSYSTEM:WINDOWS")
-    link_args = append(link_args, "-Xlinker")
-    link_args = append(link_args, "/ENTRY:mainCRTStartup")
-    link_args = append(link_args, "-Xlinker")
-    link_args = append(link_args, "/STACK:67108864")
-    link_args = append(link_args, "-Xlinker")
-    link_args = append(link_args, "-MANIFEST:EMBED")
-    link_args = append(link_args, "-Xlinker")
-    link_args = append(link_args, "-MANIFESTINPUT:" + runtime + "/orion.manifest")
+    if crossing():
+        link_args = link_args + ["--target=x86_64-w64-mingw32", "-D_WIN32_WINNT=0x0A00", "-DNTDDI_VERSION=0x0A000006", "-Wno-ignored-pragmas", "-Wno-override-module", "-fuse-ld=lld", "-static", "-mwindows", "-Wl,-s", "-Wl,--stack,67108864"]
+        link_args = link_args + ["-lws2_32", "-luser32", "-lgdi32", "-lole32", "-lshell32", "-ladvapi32"]
+    else:
+        loop one in ["/SUBSYSTEM:WINDOWS", "/ENTRY:mainCRTStartup", "/STACK:67108864", "-MANIFEST:EMBED", "-MANIFESTINPUT:" + runtime + "/orion.manifest"]:
+            link_args = link_args + ["-Xlinker", one]
     link_args = append(link_args, "-o")
     link_args = append(link_args, stub_exe)
-    if run_command(nb_clang(), link_args) is not 0:
+    if run_command(target_clang(), link_args) is not 0:
         return ""
     _ = remove_file(ll)
     exe_line = if exe_rel is "" then name + ".exe" else exe_rel
-    edit manifest = "name=" + name + "\nversion=" + version + "\npublisher=" + publisher + "\nexe=" + exe_line + "\n"
+    edit manifest = "name=" + name + "\ntitle=" + title + "\nversion=" + version + "\npublisher=" + publisher + "\nexe=" + exe_line + "\n"
     # `path=` asks the stub to put <install-dir>/<path_sub> on the user
     # PATH (and take it off again at uninstall) - a CLI toolchain's whole
     # reason to have an installer.
     if path_sub is not "":
         manifest = manifest + "path=" + path_sub + "\n"
+    # What it lays there is what it takes away again, and nothing else.
+    loop path in names_in_zip(read_file(zipped)): manifest = "{manifest}file={part(path, index_of(path, "/") + 1, length(path))}\n"
     out = "dist/" + name + "-" + version + "-setup.exe"
     remove_file(out)
-    if stitch_setup(stub_exe, zipped, manifest, ui_html, out) is not 0:
+    page = "build/setup_ui.html"
+    write_or_stop(page, if png is "" then read_file(ui_html) else replace(read_file(ui_html), "'ICON'", "'data:image/png;base64,{base64_encode(bytes_of(png))}'"))
+    if stitch_setup(stub_exe, zipped, manifest, page, out) is not 0:
         return ""
     out
 
@@ -2438,6 +2777,7 @@ define build_setup(name: text, version: text, publisher: text, res: text, zipped
 # to <name>.exe). This is how the orion toolchain itself ships
 # (tools/package_toolchain.sh) - the same stub every app installer uses.
 define cmd_setup():
+    slot_set("orbit:for", 0)
     name = first_param()
     version = second_param()
     zip_path = if arg_count() < 5 then "" else arg(4)
@@ -2449,7 +2789,7 @@ define cmd_setup():
         die("orbit setup: no such zip `" + zip_path + "`")
     mkdir_all("build")
     mkdir_all("dist")
-    setup = build_setup(name, version, "", "", zip_path, path_sub, exe_rel)
+    setup = build_setup(name, name, version, "", "", "", zip_path, path_sub, exe_rel)
     if length(setup) > 0:
         print_line(c_bold(setup) + " " + c_green("ok"))
     else:
@@ -3072,6 +3412,7 @@ define build_native(variant: text) -> text:
 # cubsy, the bundle smoke all do). 64MB stack: `orbit run` on the compiler
 # bundle recurses deep; harmless for small programs.
 define cli_build(path: text) -> text:
+    tell_git()
     # Another `orbit` may be building the same program: it goes first, and what it made is kept.
     note = nb_note_path(default_runtime(), cli_name(path))
     mkdir_all(path_parent(note))
@@ -3100,6 +3441,37 @@ define retarget(ll: text):
     txt = replace(txt, "datalayout = \"e-m:w", "datalayout = \"e-m:" + mangle)
     txt = replace(txt, "triple = \"x86_64-pc-windows-msvc19.44.35209\"", "triple = \"" + triple + "\"")
     write_or_stop(ll, txt)
+
+# All that a build of this project reads, by when each file was written and how large it is: its folder, the orbs, the
+# compiler and the runtime. "" when it takes in files from outside, which are not looked at.
+define all_that_goes_in(path: text, compiler: text, runtime: text, dirs: [text], is_code: truth = false) -> text:
+    head = "{path}\n{compiler} {modified_at(compiler)} {size_of(compiler)}\n{nb_rt_newest(runtime)}\n{join(only_used() + its_tools(), " ")} {is_live()} {is_timed()} {is_named()} {slot_has("orbit:trace") and slot_get_number("orbit:trace") is 1}\n"
+    loop file in all_below("."):
+        if ends_with(file, ".or"):
+            source = read_file(file)
+            if contains(source, "\"../") or contains(source, "embed \"/") or contains(source, "beside \"/"): return ""
+    # The models and sounds of a game are read while it runs.
+    read = loop folder in ["models", "sounds"] where not is_embedded(folder): "./{folder}/"
+    own = loop file in all_below(".") where not any(read, (folder: text) -> truth: starts_with(file, folder)): if is_code and is_followed(file) then file else "{modified_at(file)} {file_size(file)} {file}"
+    lines = (loop dir in with_kits(dirs): join(loop file in all_below(dir): "{modified_at(file)} {file_size(file)} {file}", "\n")) + [join(own, "\n")]
+    sha256_hex("{head}{join(lines, "\n")}")
+
+# A program that is worked on reads these when it begins, whatever it was built from.
+define is_followed(file: text) -> truth: ends_with(file, ".scene") or ends_with(file, ".ui")
+
+# Every file in a folder and below it, but not what is made there.
+define all_below(dir: text) -> [text]:
+    edit out = loop f in list_dir(dir) where f is not "": "{dir}/{f}"
+    loop d in list_dirs(dir) where d is not "" and not has(["build", "dist", "node_modules", "target"], d) and not starts_with(d, "."): out = out + all_below("{dir}/{d}")
+    out
+
+# Whether `exe` was made of just this, and nobody has touched it since.
+define is_same(same: text, seen: text, exe: text, line: number = 0) -> truth:
+    if not file_exists(same) or not file_exists(exe): return false
+    told = split(read_file(same), "\n")
+    if line >= length(told) or told[line] is not seen or read_file(replace(same, ".same", "")) is not nb_note(told[1], exe): return false
+    if told[2] is "follows": slot_set("orbit:follows", if slot_has("orbit:stays") then "{slot_get("orbit:stays")}/1 0" else "same")
+    true
 
 define cli_built(path: text) -> text:
     # STANDALONE: one .or file, no project around it. Everything Orbit.toml
@@ -3144,6 +3516,7 @@ define cli_built(path: text) -> text:
         ll = "build/" + cli_name(path) + ".ll"
         exe = "build/" + cli_name(path) + ".exe"
         dirs = nb_orb_dirs(lines)
+        say_other_version(nb_setting(lines, "orion", ""))
         # `link = "vendor/sqlite3.c vendor/other.o"` - extra sources/objects
         # the project links, space-separated, project-relative. The door to
         # the C ecosystem: vendor a C file, declare externs, wrap an orb.
@@ -3159,6 +3532,23 @@ define cli_built(path: text) -> text:
         exe = beside
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
+    seen = if standalone or packaged or extra_link is not "" or slot_has("orbit:beside") or slot_has("orbit:warm") then "" else all_that_goes_in(path, compiler, runtime, dirs)
+    if slot_has("orbit:beside") and not standalone and extra_link is "": slot_set("orbit:seen", "{all_that_goes_in(path, compiler, runtime, dirs)}\n{all_that_goes_in(path, compiler, runtime, dirs, true)}")
+    same = "{nb_note_path(runtime, exe)}.same"
+    if seen is not "" and is_same(same, seen, exe):
+        slot_set("orbit:same", 1)
+        if is_live(): keep_ready(exe, compiler, runtime, dirs)
+        return exe
+    # `orbit build` hands over a program, and that has its own name in it.
+    if seen is not "" and slot_has("orbit:hurry"):
+        if begun_ready(exe, compiler, runtime, dirs, false):
+            slot_set("orbit:same", 1)
+            return exe
+        # Only what stands in its scenes or on its screen is other than it was: it runs at once, and is built anew meanwhile.
+        if is_same(same, all_that_goes_in(path, compiler, runtime, dirs, true), exe, 3) or begun_ready(exe, compiler, runtime, dirs, true):
+            slot_set("orbit:stamps", "")
+            slot_set("orbit:follows", "older")
+            return exe
     fetch_what_lacks(path, compiler, dirs)
     prepare_identity(path)
     edit compile_args = [path, ll] + only_used() + its_tools()
@@ -3232,6 +3622,7 @@ define cli_built(path: text) -> text:
     # looking for WinMain.
     if packaged and crossing():
         link_args = append(link_args, "-mwindows")
+    if packaged and target_os() is 1: link_args = append(link_args, "-Wl,-s")
     if packaged and os_kind() is 0:
         link_args = append(link_args, "-Xlinker")
         link_args = append(link_args, "/SUBSYSTEM:WINDOWS")
@@ -3253,7 +3644,12 @@ define cli_built(path: text) -> text:
         return two_versions(ll, link_args)
     made_from = nb_made_from(runtime, ll, link_args, extra_link)
     note = nb_note_path(runtime, exe)
-    kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
+    # What lies beside a program is laid there when it is built, and what was written meanwhile may not be in it.
+    if seen is not "" and made_from is not "" and not contains(said_ll, "\n; beside ") and all_that_goes_in(path, compiler, runtime, dirs) is seen:
+        mkdir_all(path_parent(note))
+        write_or_stop(same, join([seen, made_from, if slot_has("orbit:follows") then "follows" else "", all_that_goes_in(path, compiler, runtime, dirs, true)], "\n"))
+    # While one that was `begun_ready` runs, only what a change of it needs is made.
+    kept = slot_has("orbit:warm") or (made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe))
     if not kept:
         # Only one with a bridge goes on from where it was when the fast one takes over.
         if slot_has("orbit:hurry") and made_from is not "" and contains(said_ll, "@live_on"):
@@ -3263,6 +3659,7 @@ define cli_built(path: text) -> text:
         if made_from is not "":
             mkdir_all(path_parent(note))
             write_or_stop(note, nb_note(made_from, exe))
+            if is_live() and seen is not "": keep_ready(exe, compiler, runtime, dirs)
     if kept and slot_has("orbit:base"):
         # It runs at once, and its parts are made meanwhile.
         if os_kind() is not 2 and size_of(ll) >= LARGE and move_path(ll, slot_get("orbit:stays") + "/base.ll") is 0: ask_base(nb_clang(), ll, link_args)
@@ -3377,6 +3774,9 @@ define __os_orbit_test_keeping(path: text, keep: truth) -> number:
                     failed = failed + 1
                 if not keep:
                     remove_file(driver)
+    if total is 0 and is_whole:
+        print_line("no tests yet: write `define test_it():` with a `require` in any file of the game")
+        return 0
     if total is 0:
         exe2 = cli_build(path)
         if exe2 is "":
@@ -3569,6 +3969,7 @@ define cmd_shot():
 
 public define main():
     command = verb()
+    if has(["run", "build", "web"], command) or (command is "package" and not has(arguments, "--told")): if file_exists("Orbit.toml"): bring_all()
     if command is "new":
         cmd_new()
     else:
@@ -3590,6 +3991,16 @@ public define main():
             cmd_web()
         else if command is "debug":
             cmd_debug()
+        else if command is "version" or command is "--version":
+            cmd_version()
+        else if command is "__merge":
+            cmd_merge()
+        else if command is "__files":
+            bring_all()
+        else if command is "__ready":
+            cmd_ready()
+        else if command is "__warm":
+            cmd_warm()
         else if command is "__base":
             cmd_base()
         else if command is "__beside":

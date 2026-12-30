@@ -6,6 +6,19 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Models and sounds as others hand them out** - put a `.gltf` with its files, an `.obj`, an `.fbx`, a `.blend`, a `.stl` or a `.ply` in `models`, or an `.mp3`, `.flac` or `.m4a` in
+  `sounds`, also while the game runs, and it is a `.glb` or an `.ogg` beside it at once, and anew when it is saved anew. The first two take nothing else, the rest Blender on the computer. A `.glb` whose pictures lie outside
+  gets them inside. What somebody saved there is never written over. The orb `convert`.
+- **The next start after a change is at once too** - `orbit run` begins with the last version that ran, and when only a scene or a `.ui` was changed with the one before, while the
+  new one is built: 0.1 s, before 20 to 28 s for the 3D template.
+- **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
+  that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
+  installed Orion builds the templates while one looks around.
+- **An installer that takes away only its own** - the setup exe of a game keeps a list of what it laid there, and uninstalling removes that and nothing else;
+  before, it removed the whole folder, whatever folder one had chosen. It has the game's icon and name, speaks English or Swedish, can be made on Linux
+  too, and runs without its window with `--silent --to=C:/Games/boat`.
+- **Sounds and pictures change while the game runs** - a `.wav`, `.ogg`, `.png`, `.jpg` or `.ttf` that is saved in the project is heard and seen at once under `orbit run`.
 - **The editor in 2D games** - F1 in a game in the plane takes hold of what stands in the picture: press it, pull it, turn it, size it, copy it and take it back, with the same
   ring as in 3D. The 2D template puts out trees, arches and stones from the ring on Space, and they are seen in the game before they are let go. What
   lies far behind stays under the hand though it goes by slower.
@@ -32,6 +45,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A mixer for the sound** - a thing in the scene with `mix` says how loud a group of sounds is and what it goes through: filters, a compressor, an echo and a
   reverb of its own. `mix_mood` makes one that is there for a while, as combat, the menu or under water, and one glides into the other. The tool Mixer in the
   editor has a line and a meter for each group. `PlaySound` and `playing` take a `group`.
+- **Two who build the same scene** - git joins `.scene` and `.ui` files thing by thing in a project that `orbit new` made: one moves a house, another paints it,
+  both put in new ones, and all of it is there. Only what both gave another value is left to choose. It is the orb `merge`.
+- **A project says which Orion it is for** - `orion = "..."` in `Orbit.toml`, and another one says so when it builds it. `orbit version` tells which this is.
 - **A runner that can more** - `can = ["double jump", "wall", "dash", "slide", "ledge"]` in the scene: a somersault in the air, down along a wall and off it, a dash, a
   slide in under what is low, and a hand on an edge and up (`move_about` in `tiles`). The Orion figure in the plane has a move for each, and the 2D template a place.
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
@@ -953,6 +969,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Large games compile in little more than half the time** - Orion Showcase in 24 seconds instead of 41, Greenhouse in 17
   instead of 28. What comes out is the same to the byte. The compiler went through each function close to seven times to find
   where fractions are, copied every word it had read for each orb, and asked about hundreds of values for every function.
+- **What has not changed is not built** - `orbit build` and `orbit run` see by the files that nothing is new. The 3D template opens in 0.06 s, not in
+  24 s, and the compiler gets ready for the first change meanwhile.
+- **A finished game in a fifth of the time** - `orbit package` compiles once for all systems and gives clang the parts that a build has made already:
+  Linux, Windows and the web in 2 minutes and not in 9, and the game is as fast.
+- **What a finished game takes along** - the sounds in `sounds` as well as the models, and never what they were made from. A `model` in a scene that is
+  nowhere is told with file and line, and Windows shows the game's name, version and maker.
+- **A new project is ready for git** - `orbit new` writes a `.gitignore` and a `.gitattributes`.
 - **`sorted` takes only the list**, numbers or texts, smallest first. An order of one's own is `sort_by(xs, (a, b): a.far < b.far)`,
   and the type `order_of` is gone. `max_by` and `min_by` of an empty list stop the program, as `max_of` does.
 - **`sound_dial`** - a value turned in a sound was called `dial`, which is now what is turned in a program.
@@ -1048,11 +1071,15 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - A large game could not be built for the web on Windows, "The command line is too long": the parts it is linked from are named in a file.
+- `orbit package linux web` made both in the same folder, and one took away what the other was making.
+- `ok(x) then` in a `choose` was refused in a program that uses `net` or `file`, which have a function called `ok`.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
+- **A new project gives a setup exe on Windows** - only one with its program in `src/` did, which is not how `orbit new` makes them.
+- **`orbit test` in a game without tests** says so at once. It built the game and opened its window.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
   one in its middle took that one's colour whole: a dot on every roof edge, elsewhere in each picture. `gather_over` in `render` now asks more of
   what lies around, and believes one drawn pixel less the fewer there are.
