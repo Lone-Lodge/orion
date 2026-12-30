@@ -34,11 +34,11 @@ is another material by the same recipe.
 | --- | --- |
 | `grit` `clouds` `ridges` | noise from 0 to 1: one size, five on each other, sharp ridges. `clouds(at, 2, 40)` is drawn out: wood |
 | `bent` | the place pushed a little to and fro, so that what is drawn there gets uneven |
-| `bricks` `stones` | the `Piece` at a place: how far to its `edge`, where `on` it, and a `chance` of its own |
+| `bricks` `stones` | the `PatternPiece` at a place: how far to its `edge`, where `on` it, and a `chance` of its own |
 | `weave` | the `Thread` on top in linen, twill or satin, and how high it is there |
 | `soft_step` `shades` | an edge out of a number, and a colour out of three |
 | `over` | one painted on another, as much as a number says: rust on iron |
-| `piled` | two in the same place, where the higher is seen: sand between cobbles |
+| `piled_grain` | two in the same place, where the higher is seen: sand between cobbles |
 
 All of them go round, so the sheet lies beside itself without a seam: count with whole numbers, and an even number of
 rows where each other is moved.

@@ -46,7 +46,7 @@ flying = effects_drawn(edit e, view) # last of what is drawn
 
 | | |
 |---|---|
-| what burns | `Effects` `new_effects` `play_effects` `goes_round` |
+| what burns | `Effects` `new_effect_things` `play_effects` `goes_round` |
 | what is in the scene | `effects_in` `EffectAt` |
 | what is seen once | `Burst` `play_bursts` |
 | what is drawn | `lamps_of_effects` `effects_drawn` |

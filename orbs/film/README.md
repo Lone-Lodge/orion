@@ -11,7 +11,7 @@ edit t = tell_film(embed "road.film" as Film)
 
 # In every turn:
 tell_on(edit t, s.step)
-place = place_in(t, "mara")                 # where she is to be, what she does
+place = film_place(t, "mara")                 # where she is to be, what she does
 sound_film(edit t, edit speakers, sounds)   # `sounds` makes a sound out of its name
 choose film_eye(edit c, t, names, actors, clear, s.step):
     some(it) then show(it)
@@ -85,18 +85,18 @@ as it. The file is read by [`config`](../config), so what is misspelled is told 
 | | |
 |---|---|
 | time | `tell_film` `tell_on` `is_told` `go_to` `skip_ahead` `begins_at` |
-| what is on | `place_in` `wish_to` `lines_now` `mouth_of` `dial_now` `cues_now` `film_eye` `sound_film` |
-| choices | `asked` `take_way` `play_done` `stood_at` `fact_now` |
-| to work on it | `change_film` `with_lines` `film_script` `film_faults` `every_end` |
+| what is on | `film_place` `wish_to` `lines_now` `mouth_of` `dial_now` `cues_now` `film_eye` `sound_film` |
+| choices | `film_asks` `take_way` `play_done` `film_stands` `fact_now` |
+| to work on it | `change_film` `film_with_lines` `film_script` `film_faults` `every_end` |
 
 - **A `Telling` is a value.** Everything is worked out from the text and what was chosen.
   Keep an old one and a choice is undone; save it and the film goes on from there.
 - **`go_to` drags the time** back and forth, up to where somebody has yet to choose.
 - **`change_film` takes a new text** in the middle of the film, and it goes on in the same moment
   with the same choices.
-- **`with_lines`** gives the film in another language, with the length of each recording, and `change_film` takes it
+- **`film_with_lines`** gives the film in another language, with the length of each recording, and `change_film` takes it
   up in the middle of a line. The words come from [`language`](../language), by the names that stand in `says`.
-- **`stood_at`** tells where the game has taken the one who is played. Say it in every turn
+- **`film_stands`** tells where the game has taken the one who is played. Say it in every turn
   of the played part, and the film goes on from there.
 - **`film_faults`** finds what is well written but wrong: a way to a scene that is not there,
   somebody who is never put anywhere, a scene nobody can come to. **`every_end`** tries all

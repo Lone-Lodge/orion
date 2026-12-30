@@ -38,7 +38,7 @@ The numbers in it are in metres and seconds and may be changed at any time.
 - **It comes down faster than it went up**, or it would feel as if it floats.
 - **Thin floors**: bodies whose `group` has a bit in `thin` are gone up through and stood on, and let go of with
   `drop`.
-- **`can` is what more it can**: `can_do(["double jump", "wall", "dash", "slide", "ledge"])`, and `move_about` with `Wants` in place of `run_and_jump`:
+- **`can` is what more it can**: `can_from(["double jump", "wall", "dash", "slide", "ledge"])`, and `move_about` with `Wants` in place of `run_and_jump`:
   - `double jump`: once more in the air. A press just before it lands is the next jump instead.
   - `wall`: slowly down a wall it is steered against, and off it with a jump, from wall to wall up between two.
   - `dash`: three metres straight ahead, on the ground and once in the air. A jump out of it goes far.
@@ -60,4 +60,4 @@ it, such as [`arches`](../../kits/arches) or [`lampwood`](../../kits/lampwood). 
 |---|---|
 | maps | `new_tiles` `tiles_from` `tiles_as_text` `tile_there` `set_tile` `tile_under` `tile_middle` |
 | ground | `new_bedrock` `lay_bedrock` |
-| who runs | `new_runner` `put_runner` `run_and_jump` `feet_of` `height_now`, and with more moves `move_about` `Wants` `Can` `can_do` `Doing` |
+| who runs | `new_runner` `put_runner` `run_and_jump` `runner_feet` `height_now`, and with more moves `move_about` `Wants` `Can` `can_from` `RunnerDoing` |
