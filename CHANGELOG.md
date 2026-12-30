@@ -25,7 +25,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Two names for one list or table are the same without a look at what is in it.
 - A value in a text is shaped where it stands: `"{x:.2}"` two decimals, `"{name:10}{n:>8.1}"` columns, `"{h:02}:{m:02}"` a clock.
   `with_decimals` works in a web page, which it did not, and writes large numbers whole.
-- A list is taken apart in a `choose`: `[] then`, `["go", way] then`, `[first, ..rest] then`, and in `if let` and `loop let`.
+- A list is taken apart in a `choose`: `[] then`, `["go", way] then`, `[first, ..rest] then`, and in `if let` and `loop let`. A place
+  may be a pattern of its own, `[((x, y), steps), ..rest] then`.
 - `split(word, "")` gives the letters.
 - `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with
   the bits of a fraction; so did `map_values` on every table of fractions.
