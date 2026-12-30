@@ -1,7 +1,9 @@
 # The castle in the engine's editor. What is drawn by hand here is a list of lines, and the editor works on things in a scene: this is the
 # way between the two. A tower drawn with the castle's own pen is a thing in the tree, and one that is pulled, turned or removed there is
 # so in the castle.
+use editor (WouldBe)
 use engine
+use bridge (BridgeValue)
 use inspect (ThingBox, thing_box)
 use library (Good, GoodKind)
 use mason (MasonLine)
@@ -35,6 +37,68 @@ define line_on(h: Has<Vec3>, l: MasonLine, id: number, was: Line) -> Line:
         ..was, id: id, kind: l.kind, points: loop p in l.points: collect place(p), high: or_so(l.high, was.high) * size.y, wide: or_so(l.wide, was.wide) * (size.x + size.z) / 2, stiff: or_so(l.stiff, was.stiff),
         lift: or_so(l.lift, max(0, at.y)), seed: or_so(l.seed, id), style: or_so(l.style, {}), shape: or_so(l.shape, {}), fittings: loop f in or_so(l.fittings, []): collect Fitting{..f, at: place(f.at)}
     }
+
+# --- What burns and smokes ---
+
+# A fire in the castle is a line as well, of one point, so that it is kept, undone and handed on with all the rest. What else it has is written in its `style`.
+public effect_kind = "effect"
+
+define line_of_effect(h: Has<Vec3>, id: number) -> Line:
+    Line{..drawn(id, effect_kind, [or_so(h.at, vec3(0, 0, 0))]), style: {"has": write_config(Has{..h, at: none})}}
+
+define effect_has(l: Line) -> Has<Vec3>:
+    choose get_or(l.style, "has", "") as result Has<Vec3>:
+        ok(h) then Has{..h, at: some(l.points[0])}
+        error(_why) then Has{..nothing_had(), at: some(l.points[0])}
+
+# Those of the lines as things, where each is seen as it would be while one points at something else for it in the ring. `was` is what this gave last.
+public type Burning: lines: list of Line, things: Things<Vec3>
+
+public define burning(was: Burning, lines: list of Line) -> Burning:
+    mine = keep(lines, (l: Line) -> truth: l.kind is effect_kind)
+    if mine is was.lines: return was
+    k = known()
+    edit things = was.things
+    all = loop l in mine:
+        edit path = "effect_{l.id}"
+        loop name, id in k.number where id is l.id: path = name
+        collect Thing{path: path, under: -1, has: effect_has(l)}
+    stand_things(edit things, Scene{things: all})
+    Burning{lines: mine, things: things}
+
+# A box round each, to press it in the picture.
+define effect_boxes(lines: list of Line) -> list of ThingBox:
+    k = known()
+    loop path, id in k.number: loop l in lines where l.id is id and l.kind is effect_kind and length(l.points) > 0:
+        size = scale(or_so(effect_has(l).size, vec3(1, 1, 1)), 1.4)
+        collect thing_box(path, add(l.points[0], vec3(0, size.y / 2, 0)), size)
+
+# How a line would look while one points at another surface or style for it in the ring, or nothing when nobody does. Where it stands
+# is not taken: a line is moved by its points, and those are the scene's.
+public define style_pointed_at(lines: list of Line) -> maybe Line:
+    if not slot_has("engine:would"): return none
+    held: maybe WouldBe = slot_get("engine:would")
+    path = choose held:
+        some(what) then:
+            choose what:
+                would_change(on, _values) then on
+                would_add(_written, _at) then ""
+                would_wear(_on, _name) then ""
+        none then ""
+    k = known()
+    if path is "" or not has(k.number, path): return none
+    loop l in lines where l.id is k.number[path] and l.kind is not effect_kind and length(l.points) > 0:
+        edit alone: Things<Vec3> = new_things()
+        stand_things(edit alone, Scene{things: [Thing{path: path, under: -1, has: thing_has(l, nothing_had())}]})
+        choose thing_named(alone, path):
+            none then return none
+            some(id) then:
+                choose has_now(as_it_would_be(alone), id).line:
+                    none then return none
+                    some(m) then:
+                        style = or_so(m.style, {})
+                        return if style is l.style then none else some(Line{..l, style: style})
+    none
 
 # --- And back ---
 
@@ -95,7 +159,15 @@ public define lines_after(scene: Scene<Has<Vec3> >, lines: list of Line, next: n
     edit now = next
     loop t in scene.things:
         choose t.has.line:
-            none then _ = 0
+            none then:
+                if t.has.effect is not none and t.under < 0 and not or_so(t.has.hidden, false):
+                    if not has(k.number, t.path):
+                        k.number[t.path] = now
+                        now += 1
+                    id = k.number[t.path]
+                    made = line_of_effect(t.has, id)
+                    if not any(lines, (o: Line) -> truth: o.id is id): new_ones = append(new_ones, made)
+                    else: there["{id}"] = made
             some(l) then:
                 if length(l.points) > 0 and not or_so(t.has.hidden, false):
                     if not has(k.number, t.path):
@@ -130,7 +202,15 @@ public define scene_after(scene: Scene<Has<Vec3> >, lines: list of Line) -> mayb
         edit h = t.has
         edit is_gone = under is -2
         choose t.has.line:
-            none then _ = 0
+            none then:
+                if t.has.effect is not none and t.under < 0 and not or_so(t.has.hidden, false):
+                    id = "{get_or(k.number, t.path, 0)}"
+                    if not has(by_number, id): is_gone = true
+                    else:
+                        seen[id] = true
+                        if line_of_effect(t.has, by_number[id].id) is not by_number[id]:
+                            h = effect_has(by_number[id])
+                            is_new = true
             some(l) then:
                 if not or_so(t.has.hidden, false):
                     id = "{get_or(k.number, t.path, 0)}"
@@ -153,7 +233,7 @@ public define scene_after(scene: Scene<Has<Vec3> >, lines: list of Line) -> mayb
         path = "{join(split(l.kind, " "), "_")}_{l.id}"
         k.number[path] = l.id
         k.turned[path] = 0
-        things = append(things, Thing{path: path, under: -1, has: thing_has(l, nothing_had())})
+        things = append(things, Thing{path: path, under: -1, has: if l.kind is effect_kind then effect_has(l) else thing_has(l, nothing_had())})
     if not is_new: return none
     slot_set("castle:known", k)
     some(Scene{things: things})
@@ -173,11 +253,11 @@ public define castle_good(name: text, l: Line) -> Good:
 type Boxed: stamp: text, boxes: list of ThingBox
 
 # A box round all that is built of each line, for one who presses in the picture. `made` is a number that changes when something is built. The land has none: one would never get past it.
-public define castle_boxes(built: list of Built, made: number) -> list of ThingBox:
+public define castle_boxes(built: list of Built, made: number, lines: list of Line = []) -> list of ThingBox:
     k = known()
     stamp = "{made} {length(k.number)}"
     was = slot_get("castle:boxed", Boxed{stamp: "", boxes: []})
-    if was.stamp is stamp: return was.boxes
+    if was.stamp is stamp: return was.boxes + effect_boxes(lines)
     edit out: list of ThingBox = []
     loop path, id in k.number:
         loop b in built where b.line.id is id:
@@ -196,7 +276,7 @@ public define castle_boxes(built: list of Built, made: number) -> list of ThingB
                 top = vec3(max(top.x, at.x + half.x), max(top.y, at.y + half.y), max(top.z, at.z + half.z))
             if low.x < top.x: out = append(out, ThingBox{..thing_box(path, turn(turned, scale(add(low, top), 0.5)), sub(top, low)), turned: turned})
     slot_set("castle:boxed", Boxed{stamp: stamp, boxes: out})
-    out
+    out + effect_boxes(lines)
 
 public define edited_id(path: text) -> number: get_or(known().number, path, 0)
 
@@ -245,3 +325,33 @@ define test_the_castle_is_things_and_the_things_a_castle():
             choose scene_after(Scene{things: [moved.things[0], copy]}, [twins[1]]):
                 none then require false
                 some(left) then require (loop o in left.things: collect o.path) is ["wall_8"]
+
+define test_a_fire_is_a_line_and_a_thing():
+    slot_set("castle:known", Known{number: {}, turned: {}})
+    lines = edited_test_lines()
+    choose "thing hearth:\n    at = (3, 2, 1)\n    size = (2, 2, 2)\n    effect = (name: \"fire\", parts: \{\"smoke\": 0\})\n" as result Scene<Has<Vec3> >:
+        error(why) then require why is ""
+        ok(scene) then:
+            now, next = lines_after(scene, [], 10)
+            require length(now) is 1 and now[0].kind is effect_kind and now[0].points[0] is vec3(3, 2, 1) and next is 11
+            require scene_after(scene, now) is none and lines_after(scene, now, 11) is (now, 11)
+            require length(effect_boxes(now)) is 1
+            require length(burning(Burning{lines: [], things: new_things()}, now + lines).lines) is 1
+            # Undone in the castle it is gone from the scene, and done again it is there as it was.
+            slot_set("castle:known", Known{number: {}, turned: {}})
+            choose scene_after(Scene{things: []}, now):
+                none then require false
+                some(again) then require again.things[0].has is scene.things[0].has
+
+define test_a_surface_is_seen_on_the_castle_while_one_points():
+    slot_set("castle:known", Known{number: {"tower": 7}, turned: {}})
+    l = Line{..drawn(7, "wall", [vec3(0, 0, 0), vec3(8, 0, 0)]), style: {"roof": "red"}}
+    require style_pointed_at([l]) is none
+    slot_set("engine:would", some(would_change("tower", [BridgeValue{field: "line.style", value: "\{\"roof\": \"blue\"\}"}])))
+    choose style_pointed_at([l]):
+        none then require false
+        some(seen) then require seen.style is {"roof": "blue"} and seen.points is l.points
+    # What is pointed at elsewhere leaves the castle as it is.
+    slot_set("engine:would", some(would_change("hearth", [BridgeValue{field: "size", value: "(2, 2, 2)"}])))
+    require style_pointed_at([l]) is none
+    slot_set("engine:would", none)

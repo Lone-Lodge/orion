@@ -2,12 +2,14 @@
 # The compiler puts this last in a program that uses `engine` and has no `main`. What the program says
 # itself is left out here, so all of this is what holds where the game says nothing.
 use editor (Tool)
+use glb (move_once)
 use loading (LoadingScreen, orion_loading)
 use mason (MasonLaid, has_masonry)
 use math
 use material (Source)
 use mixer (mixer_turn)
 use ambience (ambience_turn)
+use movebook (ActsNow, acts_nothing, acts_on, acts_said)
 use physics (Piece)
 use render (Copies, Daylight, Eye, Lamp, use_effort, view)
 use scene
@@ -47,6 +49,9 @@ define figure_tools() -> list of Tool<OrionGame, Has<Own> >: []
 type WayToBegin: name: text, sends: list of Event
 define ways_to_begin() -> list of WayToBegin: []
 
+# Pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu`.
+define menu_places() -> list of MenuPlace: []
+
 # What is seen while the game is loaded.
 define loading_screen() -> LoadingScreen: orion_loading()
 
@@ -64,7 +69,7 @@ kept_as = ""
 type Stop: name: text, sends: list of Event, seconds: f32, moves: list of Event
 define stops() -> list of Stop: []
 
-scene_words = ["size", "form", "model", "words", "paint", "coat", "wears", "glass", "skin", "light", "scene", "sky", "hidden", "locked", "seen_to", "painted", "plant", "line", "goes", "looks_at", "mix", "mix_mood", "sound_zone", "own"]
+scene_words = ["size", "form", "model", "moves", "words", "paint", "coat", "wears", "glass", "skin", "light", "scene", "sky", "hidden", "locked", "seen_to", "painted", "plant", "effect", "line", "goes", "looks_at", "mix", "mix_mood", "sound_zone", "own"]
 
 # Where a thing is in the world, and how it is turned: 1 is all the way round.
 component at: Vec3 only engine
@@ -81,9 +86,19 @@ component coat: Coat only engine
 component glass: Pane only engine
 component light: Shines only engine
 component words: Lettering only engine
+# How many times as large as it was made, where the scene says it.
+component size: Vec3 only engine
+# The file in `models` that it looks like, without its end.
+component model: text only engine
+# Which movements of its model it does: "Walk", or "Attack, Idle" for one that is done once before the other.
+component moves: text only engine
+# How far into them it is, for what they say.
+component moves_now: ActsNow only engine
 component hidden: truth only engine
 # What grows there, for a game that uses the orb `garden`, and the sky that the whole scene stands under.
 component plant: Growing only engine
+# What burns, smokes or shines there, for a game that uses the orb `effects`.
+component effect: PlacedEffect only engine
 component sky: Sky only engine
 # The one it stands under in the scene, or the nearest above that which has components.
 component under: Id only engine
@@ -94,6 +109,11 @@ component player: number
 # Goes to another scene when the step is over. `with` comes along, and is put at the thing called `at`. The scene one leaves is as
 # it was when one comes back, and what is `singleton` is the same in all of them.
 event Enter: scene: text, with: list of Id = [], at: text = ""
+
+# It does a movement of its model once, and then goes on with what it did.
+event PlayMove: to: Id, move: text
+# A movement has come to where it says something, as "hit". Made in Animate, or `says` in `moves/name.move`.
+event MoveSays: from: Id, says: text
 
 # Sounds once, from a place or from nowhere. `group` is what it is mixed with, as "steps".
 event PlaySound: sound: Sound, at: maybe Vec3 = none, loud: f32 = 1, group: text = ""
@@ -129,6 +149,24 @@ system orion_ends(edit lasts, me, now, edit world):
 system orion_goes(it: Enter, edit place: Place): place.going = some(it)
 
 system orion_reads(it: ReadScene, edit place: Place): place.reads = some(it)
+system orion_play_move(it: PlayMove, _look, maybe moves, me, edit world):
+    was = choose moves:
+        some(says) then says
+        none then ""
+    add_components(edit world, me, Entity{moves: some(move_once(was, it.move))})
+
+system orion_moves_begin(moves, maybe moves_now, me, edit world):
+    if moves_now is none and moves is not "": add_components(edit world, me, Entity{moves_now: some(acts_nothing())})
+
+system orion_moves_say(moves, edit moves_now, maybe model, me, now, edit world) after orion_moves_begin:
+    was = moves_now
+    wears = choose model:
+        some(name) then name
+        none then ""
+    lasts = (name: text) -> f32: move_takes(wears, name)
+    moves_now = acts_on(was, moves, now.seconds, lasts)
+    loop says in acts_said(was, moves_now, lasts): send(edit world, MoveSays{from: me, says: says})
+
 system orion_sounds(it: PlaySound, edit sounds: Sounds):
     sounds.once = append(part(sounds.once, max(0, length(sounds.once) - 15), length(sounds.once)), it)
     sounds.count += 1
@@ -141,7 +179,7 @@ system orion_no_settings(_place: Place) -> list of Setting: []
 
 type OrionScene: game: Game, things: Things<Own>, said: table of maybe Own, pairs: list of engine.Pair, looks: OrionLooks, read: table of Scene<Has<Own> >
 # How all of them looked when things and components were last the same.
-type OrionLooks: paint: Column<Vec3>, coat: Column<Coat>, glass: Column<Pane>, light: Column<Shines>, words: Column<Lettering>, hidden: Column<truth>, plant: Column<Growing>, sky: Column<Sky>
+type OrionLooks: paint: Column<Vec3>, coat: Column<Coat>, glass: Column<Pane>, light: Column<Shines>, words: Column<Lettering>, moves: Column<text>, model: Column<text>, size: Column<Vec3>, hidden: Column<truth>, plant: Column<Growing>, effect: Column<PlacedEffect>, sky: Column<Sky>
 type OrionGame: now: OrionScene, left: table of OrionScene
 
 define orion_scenes() -> table of Scene<Has<Own> >:
@@ -194,7 +232,7 @@ define orion_meet(edit s: OrionScene):
 # What the scene says of how a thing looks, how large it is and what it stands under, as components.
 define orion_looks(s: OrionScene, thing: Id) -> Entity:
     has = looks_of(s.things, thing)
-    Entity{extent: some(extent_of(s.things, thing)), paint: has.paint, coat: has.coat, glass: has.glass, light: has.light, words: has.words, hidden: has.hidden, plant: has.plant, sky: has.sky, under: orion_above(s, thing)}
+    Entity{extent: some(extent_of(s.things, thing)), paint: has.paint, coat: has.coat, glass: has.glass, light: has.light, words: has.words, moves: has.moves, model: has.model, size: has.size, hidden: has.hidden, plant: has.plant, effect: has.effect, sky: has.sky, under: orion_above(s, thing)}
 
 define orion_above(s: OrionScene, thing: Id) -> maybe Id:
     edit at = thing
@@ -205,7 +243,7 @@ define orion_above(s: OrionScene, thing: Id) -> maybe Id:
         at = above
     none
 
-define orion_looks_now(g: Game) -> OrionLooks: OrionLooks{paint: g.paint, coat: g.coat, glass: g.glass, light: g.light, words: g.words, hidden: g.hidden, plant: g.plant, sky: g.sky}
+define orion_looks_now(g: Game) -> OrionLooks: OrionLooks{paint: g.paint, coat: g.coat, glass: g.glass, light: g.light, words: g.words, moves: g.moves, model: g.model, size: g.size, hidden: g.hidden, plant: g.plant, effect: g.effect, sky: g.sky}
 
 # What the game has changed of how something looks, its thing in the scene has.
 define orion_dress(edit s: OrionScene):
@@ -217,13 +255,17 @@ define orion_dress(edit s: OrionScene):
     orion_differs(edit other, now.glass, s.looks.glass)
     orion_differs(edit other, now.light, s.looks.light)
     orion_differs(edit other, now.words, s.looks.words)
+    orion_differs(edit other, now.moves, s.looks.moves)
+    orion_differs(edit other, now.model, s.looks.model)
+    orion_differs(edit other, now.size, s.looks.size)
     orion_differs(edit other, now.hidden, s.looks.hidden)
     orion_differs(edit other, now.plant, s.looks.plant)
+    orion_differs(edit other, now.effect, s.looks.effect)
     orion_differs(edit other, now.sky, s.looks.sky)
     loop p in s.pairs where other[p.who.slot]:
         was = looks_of(s.things, p.thing)
-        to = Has{..was, paint: maybe_part(s.game.paint, s.game.who, p.who), coat: maybe_part(s.game.coat, s.game.who, p.who), glass: maybe_part(s.game.glass, s.game.who, p.who), light: maybe_part(s.game.light, s.game.who, p.who), words: maybe_part(s.game.words, s.game.who, p.who), hidden: maybe_part(s.game.hidden, s.game.who, p.who), plant: maybe_part(s.game.plant, s.game.who, p.who), sky: maybe_part(s.game.sky, s.game.who, p.who)}
-        if to is not was: change_thing(edit s.things, p.thing, Has{..has_now(s.things, p.thing), paint: to.paint, coat: to.coat, glass: to.glass, light: to.light, words: to.words, hidden: to.hidden, plant: to.plant, sky: to.sky})
+        to = Has{..was, paint: maybe_part(s.game.paint, s.game.who, p.who), coat: maybe_part(s.game.coat, s.game.who, p.who), glass: maybe_part(s.game.glass, s.game.who, p.who), light: maybe_part(s.game.light, s.game.who, p.who), words: maybe_part(s.game.words, s.game.who, p.who), moves: maybe_part(s.game.moves, s.game.who, p.who), model: maybe_part(s.game.model, s.game.who, p.who), size: maybe_part(s.game.size, s.game.who, p.who), hidden: maybe_part(s.game.hidden, s.game.who, p.who), plant: maybe_part(s.game.plant, s.game.who, p.who), effect: maybe_part(s.game.effect, s.game.who, p.who), sky: maybe_part(s.game.sky, s.game.who, p.who)}
+        if to is not was: change_thing(edit s.things, p.thing, Has{..has_now(s.things, p.thing), paint: to.paint, coat: to.coat, glass: to.glass, light: to.light, words: to.words, moves: to.moves, model: to.model, size: to.size, hidden: to.hidden, plant: to.plant, effect: to.effect, sky: to.sky})
     s.looks = now
 
 # Marks the places where a column is not as it was.
@@ -397,11 +439,11 @@ define orion_draw(see: Sight<OrionGame>, before: Stage<Shown>) -> Stage<Shown>:
     sky = sky_of(s.things)
     bright = s.game.view.bright
     s.game.view.step = see.screen.step
+    s.game.view.things = some(s.things)
     lit = every_lamp(s.game)
     seen = view(see.screen, eye, Daylight{..sky, bright: sky.bright * bright}, shown.lamps + lit)
     s.game.view.seen = some(seen)
     tell_seen(seen_with(seen.eye.from, seen.eye.at, seen.eye.fov, lean: seen.eye.lean, drawn: if s.game.now.part < 1 then clock else s.game.now.clock, clock: s.game.now.clock))
-    s.game.view.things = some(s.things)
     if not stage.unseen: show_things(edit shown, s.things, see.screen, eye, also: every_copies(s.game), bright: bright, lit: lit)
     play_out(edit stage.speakers, every_playing(s.game), eye)
     count = s.game.sounds.count
@@ -425,7 +467,7 @@ define main():
     steps_are(steps_a_second)
     e = orion_engine()
     if length(arguments) > 1 and (arguments[1] is "still" or arguments[1] is "flaws"): orion_looked_at(e)
-    else: start_game(e, tools: editor_tools() + figure_tools(), preferences: orion_named("ORION_NAME", embed "build/orbit.name"), begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled), has_now: orion_has_now)
+    else: start_game(e, tools: editor_tools() + figure_tools(), preferences: orion_named("ORION_NAME", embed "build/orbit.name"), begins: orion_begins(), loading: loading_screen(), changes: kept_changes(), brings: (g: OrionGame) -> list of widgets.Setting: every_setting(g.now.game), settles: some(orion_settled), has_now: orion_has_now, places: menu_places())
 
 define orion_settled(before: OrionGame, name: text, written: text) -> OrionGame:
     edit g = before

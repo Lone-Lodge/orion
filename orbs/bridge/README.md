@@ -95,7 +95,7 @@ can ask, and web pages that try are hung up on.
 | templates from things | `make_template` `give_to_template` `template_of` |
 | what has changed | `changes_of` `SceneChange` `agree_to` `agree_to_all` `put_back` `show_before` |
 | what a thing has | `values_of` |
-| what can be added | `templates_of` `can_stand` |
+| what can be added | `templates_of` `template_values` `add_template` `can_stand` |
 | what stands a scene | `stands_now` `BridgeStands`: which of its things are others than in the edition before |
 | questions | `asked` `answer` `ask_game` `last_answer` `ask_bridge` |
 | an AI let in by the program | `ask_for_helper` `helper_answers` `as_one_change` |

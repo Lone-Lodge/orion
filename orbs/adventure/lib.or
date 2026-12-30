@@ -3,8 +3,8 @@
 #   Adventure  new_adventure  figure_actions
 #   go_on, once for each picture; go_by, for a game that reads what is held itself
 #   figure_models, once, and figure_copies, `eye` and `copy_of_body`, to draw it
-#   add_body  add_walls  ground_under  walk_on  water_at  begin_again  lift_all  who_goes
-#   move_now  firm_there                              # for what puts right how it is held
+#   add_body  add_walls  ground_under  things_under  leaves_tracks  new_walk_treads  walk_on  water_at  begin_again  lift_all  who_goes
+#   move_now  firm_there  needs_its_hands             # for what puts right how it is held
 #   act_begins  act_begins_at  act_ends  acting                    # kneel, sit, greet and more
 #
 #   edit a = new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))], vec3(0, 0, 0))
@@ -25,6 +25,7 @@ use physics
 use posture (MoveMoment, stride_share)
 use render
 use steer
+use tracks
 use window
 use world
 
@@ -68,7 +69,7 @@ shell = vec3(0.74, 0.725, 0.69)
 
 # A figure at `at` with its feet, that looks the way `looks`, among things of `physics` that stand
 # there or lie about.
-public define new_adventure(things: list of Body, at: Vec3, actions: list of Action = figure_actions(), looks: Vec3 = vec3(0, 0, 1)) -> Adventure:
+public define new_adventure(things: list of Body, at: Vec3, actions: list of Action = figure_actions(), looks: Vec3 = vec3(0, 0, 1), build: Build = person(1.75)) -> Adventure:
     example is_some(who_goes(new_adventure([], vec3(0, 0, 0))))
     ahead = norm(vec3(looks.x, 0, looks.z))
     # Read now, and not in the middle of the first step.
@@ -81,7 +82,7 @@ public define new_adventure(things: list of Body, at: Vec3, actions: list of Act
     edit crowd = new_crowd()
     edit heroes: Column<Hero> = new_column()
     id = create(edit who)
-    put(edit crowd.figures, who, id, figure(person(1.75), at, ahead, shell))
+    put(edit crowd.figures, who, id, figure(build, at, ahead, shell))
     put(edit heroes, who, id, new_hero())
     # Behind it, and a little from above.
     camera = Camera{..new_camera(), turned: turned_to(ahead), tilt: 0.26}
@@ -183,6 +184,58 @@ public define ground_under(edit a: Adventure, before: maybe GroundNear, ground: 
         none then
             shape = hills(edit a.space, high(), ground_across, 1)
             some(GroundNear{id: add_body(edit a, fixed(shape, middle)), shape: shape, at: middle})
+
+# Where each foot was the last time, the left one and the right one of each figure, and where it left its latest print.
+public type WalkTreads: was: list of Vec3, left: list of Vec3
+
+public define new_walk_treads() -> WalkTreads:
+    example length(new_walk_treads().was) is 0
+    WalkTreads{was: [], left: []}
+
+# Everybody in `crowd` leaves tracks for this picture: grass and leaves give way to them, and each foot that stands leaves a print. `ground` is how high
+# the land is, for who is in the air or up on a roof treads on nothing that grows. `soles` is what `new_walk_treads` began.
+# no example: changes what it is given - proven by test_who_walks_leaves_tracks
+public define leaves_tracks(edit t: Tracks, edit soles: WalkTreads, a: Adventure, ground: function(Vec3) -> f32):
+    all = skeletons(a.crowd, a.bodies, a.who)
+    loop:
+        if length(soles.was) >= length(all.joints) * 2: break
+        soles.was = append(soles.was, vec3(0, -10000, 0))
+        soles.left = append(soles.left, vec3(0, -10000, 0))
+    loop slot, f in a.crowd.figures.items:
+        if slot >= length(a.who.turns) or a.crowd.figures.turns[slot] is not a.who.turns[slot] or abs(f.at.y - ground(f.at)) > 0.5: continue
+        goes_by(edit t, slot, f.at, 0.17 * f.build.high * f.build.stout, f.build.high)
+        long = f.build.high * 0.165
+        quick = sqrt(f.speed.x * f.speed.x + f.speed.z * f.speed.z)
+        ankles = [all.joints[slot].ankle_left, all.joints[slot].ankle_right]
+        both = soles.was[slot * 2] is ankles[0] and soles.was[slot * 2 + 1] is ankles[1]
+        # Nobody has moved since the last picture, and which foot stands is not seen.
+        if both and quick > 0.1: continue
+        loop side, ankle in ankles:
+            n = slot * 2 + side
+            went = distance(ankle, soles.was[n])
+            soles.was[n] = ankle
+            # The one that stands is low and still, while the rest of the body goes on.
+            if ankle.y - ground(ankle) - f.build.sole < f.build.high * 0.035 and went < 0.002 + quick * 0.005 and distance(ankle, soles.left[n]) > long * 0.7:
+                soles.left[n] = ankle
+                steps_on(edit t, vec3(ankle.x, ankle.y - f.build.sole, ankle.z), f.ahead, long, clamp(0.7 + quick * 0.07, 0.7, 1))
+
+# Who stands firm about the figure now, and where that was asked.
+public type ThingsNear: ids: list of Id, at: Vec3
+
+# Makes what stands about the figure firm, however much there is in the whole land: trees, posts, stones. `things` says which bodies there are near a
+# place, and is asked again when the figure has gone `goes` metres. Call it before `go_on`, with what it answered the last time: `none` the first time.
+# no example: changes what it is given - proven by test_a_tree_is_firm_wherever_one_goes
+public define things_under(edit a: Adventure, before: maybe ThingsNear, things: function(Vec3) -> list of Body, goes: f32 = 5) -> maybe ThingsNear:
+    if not has_part(a.crowd.figures, a.who, a.id): return before
+    at = a.crowd.figures.items[a.id.slot].at
+    choose before:
+        some(b) then
+            if distance(flat_place(b.at), flat_place(at)) < goes: return before
+            loop id in b.ids: _ = remove(edit a.who, id)
+        none then _ = 0
+    some(ThingsNear{ids: loop b in things(at): collect add_body(edit a, b), at: at})
+
+define flat_place(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
 
 type LandTold: ground: function(Vec3) -> f32
 
@@ -440,6 +493,14 @@ public define copy_of_body(a: Adventure, id: Id, paint: Vec3) -> Copy:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define figure_models(body: Manne = orion_body()) -> Mannes: mannes_on_card(body)
 
+# How the one who is steered is to stand in this picture, a `part` of the way from the step before to this one, for a game that draws it itself. None when it is
+# not to be seen, as when one looks through its eyes.
+# no example: wants a step before - proven by test_the_one_who_is_steered_stands_as_in_the_picture
+public define walker_seen(was: Adventure, a: Adventure, part: f32 = 1) -> maybe Stand:
+    if a.inside: return none
+    loop s in figures_between(was, a, part) where s.place is to_whole(a.id.slot): return some(s)
+    none
+
 # Everybody in `crowd`, as mannequins in their own colours. Who looks through its eyes sees
 # its arms and legs, but not the inside of its head.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -449,10 +510,10 @@ public define figure_copies(a: Adventure, models: Mannes) -> list of Copies:
 # The same with Orion's own body, put on the card the first time it is asked for, a `part` of the way from the step before to this one.
 # `held` is asked how each of them is to stand, last of all: for what is put right in a figure's moves, as `held_so` in `posture` does.
 # no example: needs a graphics card - proven by templates/3d
-public define figures_seen(was: Adventure, a: Adventure, part: f32 = 1, held: function(Stand) -> Stand = as_it_stands) -> list of Copies:
+public define figures_seen(was: Adventure, a: Adventure, part: f32 = 1, held: function(Stand) -> Stand = as_it_stands, without: maybe number = none) -> list of Copies:
     if not slot_has("adventure:models"): slot_set("adventure:models", [figure_models()])
     models: list of Mannes = slot_get("adventure:models")
-    drawn_mannes(models[0], loop s in figures_between(was, a, part): collect held(s))
+    drawn_mannes(models[0], loop s in figures_between(was, a, part) where without is not some(s.place): collect held(s))
 
 define as_it_stands(s: Stand) -> Stand: s
 
@@ -481,6 +542,12 @@ define on_foot_now(h: Hero, f: Figure, stride: f32) -> MoveMoment:
     if h.dips > 0.05 and h.since < 0.5: return MoveMoment{move: "land", share: h.since * 2}
     if fast < 0.2: return MoveMoment{move: if f.low > 0.5 then "crouch" else "stand", share: 0}
     MoveMoment{move: if f.low > 0.5 then "sneak" else if fast < 2.3 then "walk" else if fast < 6 then "run" else "sprint", share: stride}
+
+# Who falls, gets up, climbs, slides or swims needs its hands for that, and what it was told to do waits.
+public define needs_its_hands(a: Adventure) -> truth:
+    example not needs_its_hands(new_adventure([], vec3(0, 0, 0)))
+    h = a.heroes.items[a.id.slot]
+    a.crowd.figures.items[a.id.slot].up < 1 or is_climbing(h) or is_sliding(h) or is_swimming(h)
 
 # What a look meets of what the figure can stand on or touch, the figure itself left out: where, and which way it faces there.
 # no example: needs a step of `physics` - proven by test_a_look_meets_the_floor_and_not_the_figure
@@ -515,6 +582,17 @@ define is_at_its_face(a: Adventure) -> truth:
 
 define on_floor(things: list of Body) -> Adventure:
     new_adventure([fixed(box(vec3(60, 2, 60)), vec3(0, -1, 0))] + things, vec3(0, 0, 0))
+
+define test_the_one_who_is_steered_stands_as_in_the_picture():
+    edit a = on_floor([])
+    require is_some(walker_seen(a, a))
+    a.inside = true
+    require walker_seen(a, a) is none
+    # One of another build goes on legs of its own.
+    small = new_adventure([], vec3(0, 0, 0), build: person(1.2))
+    choose who_goes(small):
+        some(f) then: require abs(f.build.high - 1.2) < 0.001
+        none then require false
 
 define test_a_look_meets_the_floor_and_not_the_figure():
     edit a = on_floor([])
@@ -734,6 +812,33 @@ define test_a_land_is_firm_wherever_one_goes():
     _ = ground_under(edit a, near, slope)
     require abs(place_of(a).y - 8) < 0.1
 
+define test_a_tree_is_firm_wherever_one_goes():
+    trees = (at: Vec3) -> list of Body: loop k in 0 until 8 where abs(k * -6 - 6 - at.z) < 10: collect fixed(capsule(0.4, 4), vec3(0, 2, k * -6 - 6))
+    edit a = on_floor([])
+    a.looks = vec3(0, 0, -1)
+    begin_again(edit a, vec3(0, 0, 0), vec3(0, 0, -1))
+    edit near: maybe ThingsNear = none
+    loop _i in 0 until 300:
+        near = things_under(edit a, near, trees)
+        held_for(edit a, ["w"], 1)
+    # It has stopped at the first, and only those near it are in the world.
+    require place_of(a).z > -6 and length(a.bodies.items) < 6
+
+define test_who_walks_leaves_tracks():
+    edit a = on_floor([])
+    edit t = new_tracks()
+    edit feet = new_walk_treads()
+    from = place_of(a)
+    loop _i in 0 until 180:
+        held_for(edit a, ["w"], 1)
+        leaves_tracks(edit t, edit feet, a, flat_ground)
+        tracks_on(edit t, 1 / 60)
+    to = place_of(a)
+    require distance(from, to) > 2 and lain_at(t, mix(from, to, 0.6)) > 0.6 and lain_at(t, add(mix(from, to, 0.6), vec3(2, 0, 0))) is 0
+    # A foot for each step, and not one for each picture.
+    require length(t.latest) > 3 and length(t.latest) < 20
+    require sunk_at(t, t.latest[1].at) > 0.6
+
 # How far off an ankle or a knee is at most from where it would have been, had it gone on as it went: in one step.
 define worst_jerk(edit a: Adventure, down: list of text, steps: number) -> f32:
     joints = (b: Adventure) -> Joints: joints_of(person(1.75), b.crowd.held.items[b.id.slot])
@@ -762,6 +867,20 @@ define test_who_runs_round_a_bend_leans_into_it():
         if i >= 60 and i < 120: straight += leans(a) / 60
         if i >= 180: round += leans(a) / 80
     require abs(straight) < 0.06 and abs(round) > 0.15
+
+# What it is told to do over its walk waits while it climbs or falls.
+define test_who_climbs_or_falls_has_no_hands_for_anything_else():
+    edit a = on_floor([fixed(box(vec3(6, 1, 6)), vec3(0, 0.5, 6))])
+    held_for(edit a, ["w"], 60)
+    require not needs_its_hands(a)
+    held_for(edit a, ["w", "space"], 15)
+    edit busy = 0
+    loop _i in 0 until 90:
+        held_for(edit a, ["w"], 1)
+        if needs_its_hands(a): busy += 1
+    require busy > 10 and not needs_its_hands(a)
+    fall(edit a.crowd, edit a.bodies, edit a.space, edit a.who, a.id)
+    require needs_its_hands(a)
 
 # How far the chest leans ahead, on average over 20 steps with some keys held.
 define mean_lean(edit a: Adventure, down: list of text) -> f32:

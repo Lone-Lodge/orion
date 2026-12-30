@@ -3,6 +3,7 @@
 #   Glb  read_glb  model_in  whole_mesh  box_of
 #   Stance  at_rest  stance  mix_stance  held_at  movement_names  movement_length
 #           add_movement  shape_names  with_shape
+#   Acting  not_acting  acts  moves_said  move_once  has_movement  idles_in  bones_at  movement_drawn
 #   GlbModel  on_card  copies_of  Actor  actor  actors_of
 #
 #   fox = model_in(embed "fox.glb")
@@ -728,6 +729,98 @@ public define stance(g: Glb, name: text, seconds: f32, once = false) -> Stance:
             is_shaped then p
     Stance{places: places, shapes: shapes}
 
+# --- What it is told to do ---
+
+# Somebody who goes from one movement over into another. `off` is how far it was from the new one when that began, and it is less for each
+# moment: nothing is mixed that lies in the past, so it can be told something else in the middle of a change.
+public type Acting: says: text, since: f32, nth: number, round: f32, turned: f32, off: list of NodePlace, last: Stance, clock: f32
+
+# Somebody who has done nothing yet.
+public define not_acting() -> Acting:
+    example not_acting().says is ""
+    Acting{says: "", since: 0, nth: 0, round: 0, turned: -1000, off: [], last: Stance{places: [], shapes: []}, clock: -1000}
+
+# So long it takes to go over into another movement.
+goes_over_in = 0.25
+
+# The movements in "Attack, Idle", in their order. What stands after `#` is only there to say the same again.
+public define moves_said(says: text) -> list of text:
+    example moves_said("Attack#2, Idle") is ["Attack", "Idle"]
+    names = loop one in split(says, ","): collect trim(split(one, "#")[0])
+    loop name in names where name is not "": collect name
+
+# `says` with a movement done once before what it says last: "Hit#1, Idle". Said again it is another text, so it is done again.
+public define move_once(says: text, name: text) -> text:
+    example move_once("Idle", "Hit") is "Hit#1, Idle"
+    example move_once("", "Hit") is "Hit#1, idle"
+    example move_once("Hit#1, Idle", "Hit") is "Hit#2, Idle"
+    before = split(says, ",")
+    marked = split(before[0], "#")
+    again = if length(marked) > 1 and trim(marked[1]) is "1" then "2" else "1"
+    goes_on = trim(split(before[length(before) - 1], "#")[0])
+    if goes_on is "" then "{name}#{again}, idle" else "{name}#{again}, {goes_on}"
+
+public define has_movement(g: Glb, name: text) -> truth:
+    example has_movement(Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}, "Run") is false
+    any(g.movements, (m: Movement) -> truth: m.name is name)
+
+# What it does by itself when it is told nothing: the movement that is called idle, or "".
+public define idles_in(g: Glb) -> text:
+    example idles_in(Glb{parts: [], nodes: [], grips: [], shapes: [], movements: [], images: []}) is ""
+    loop m in g.movements where contains(lower(m.name), "idle"): return m.name
+    ""
+
+type ActingAt: nth: number, name: text, seconds: f32, round: f32, once: truth
+
+# Which of the movements it is in, and how far into it. "stay" last is no movement: the one before it stays as it ended.
+define acting_at(g: Glb, names: list of text, into: f32) -> ActingAt:
+    edit left = max(into, 0)
+    last = length(names) - 1
+    loop i, name in names:
+        long = movement_length(g, name)
+        if i is last: return ActingAt{nth: i, name: name, seconds: left, round: if long > 0 then floor(left / long) else 0, once: false}
+        if left < long or i + 1 is last and names[last] is "stay": return ActingAt{nth: i, name: name, seconds: left, round: 0, once: true}
+        left -= long
+    ActingAt{nth: 0, name: "", seconds: 0, round: 0, once: true}
+
+# How it is held when the clock says `clock` and it is told `says`: "Walk", or "Attack, Idle" for one that is done once before the other, or
+# "Fall, stay" for one that stays as it ended. "idle" is what is called so in the file. It goes over softly when it is told something else. A name that is not there is left out.
+# no example: changes what it is given - proven by test_it_goes_softly_from_one_movement_to_another
+public define acts(edit a: Acting, g: Glb, says: text, clock: f32) -> Stance:
+    said = loop name in moves_said(says): collect if name is "idle" and not has_movement(g, name) then (if idles_in(g) is "" then "stay" else idles_in(g)) else name
+    edit names = loop name in said where name is "stay" or has_movement(g, name): collect name
+    if length(names) > 0 and names[0] is "stay": names = []
+    # It is somebody new, time was drawn back, or it has not been seen for long.
+    begins = a.clock < -999 or clock < a.clock - 0.001 or clock > a.clock + 1
+    if says is not a.says or a.clock < -999:
+        a.since = clock
+        a.says = says
+        a.nth = -1
+    if clock < a.since: a.since = clock
+    now = acting_at(g, names, clock - a.since)
+    to = if now.name is "" then at_rest(g) else stance(g, now.name, now.seconds, once: now.once)
+    if begins: a.off = []
+    else if (now.nth is not a.nth or now.round is not a.round) and length(a.last.places) is length(to.places):
+        a.off = loop i, p in to.places: collect way_off(a.last.places[i], p)
+        a.turned = clock
+    a.nth = now.nth
+    a.round = now.round
+    a.clock = clock
+    part = clamp((clock - a.turned) / goes_over_in, 0, 1)
+    left = 1 - part * part * (3 - 2 * part)
+    if left <= 0: a.off = []
+    out = if length(a.off) is length(to.places) then Stance{..to, places: loop i, p in to.places: collect led_off(p, a.off[i], left)} else to
+    a.last = out
+    out
+
+# From `to` to `was`, as something to lay on `to`.
+define way_off(was: NodePlace, to: NodePlace) -> NodePlace:
+    q = quat_times(was.turned, quat_back(to.turned))
+    NodePlace{at: sub(was.at, to.at), turned: if q.w < 0 then Quat{x: 0 - q.x, y: 0 - q.y, z: 0 - q.z, w: 0 - q.w} else q, size: sub(was.size, to.size)}
+
+define led_off(p: NodePlace, off: NodePlace, much: f32) -> NodePlace:
+    NodePlace{at: add(p.at, scale(off.at, much)), turned: quat_times(quat_mix(quat_none(), off.turned, much), p.turned), size: add(p.size, scale(off.size, much))}
+
 define value_at(t: Track, seconds: f32) -> Vec4:
     count = length(t.times)
     # Halve until the two times around it are left.
@@ -796,6 +889,55 @@ public define held_at(g: Glb, s: Stance, name: text) -> Mat4:
     if length(g.nodes) is 0: return mat_none()
     _ = stop_with("there is nothing called `{name}` in this model; it has {loop n in g.nodes: collect n.name}")
     mat_none()
+
+public type GlbBone: from: Vec3, to: Vec3
+
+# From where to where each bone goes in the model when it is held like that: from the joint it hangs in to its own. For a line drawing of how somebody is held.
+# no example: wants a file - proven by test_a_small_picture_shows_how_it_is_held
+public define bones_at(g: Glb, s: Stance) -> list of GlbBone:
+    places = places_in(g, s)
+    edit holds = loop _n in g.nodes: collect length(g.grips) is 0
+    loop grip in g.grips: holds[grip.node] = true
+    loop i, n in g.nodes where n.under >= 0 and holds[i] and holds[n.under]: collect GlbBone{from: mat_point(places[n.under], vec3(0, 0, 0)), to: mat_point(places[i], vec3(0, 0, 0))}
+
+# A small picture of the moment in a movement that tells the most of it, drawn as lines, `side` pixels each way, for `picture`.
+# no example: wants a file - proven by test_a_small_picture_shows_how_it_is_held
+public define movement_drawn(g: Glb, name: text, side: number) -> list of u32:
+    long = movement_length(g, name)
+    first = bones_at(g, stance(g, if idles_in(g) is "" then name else idles_in(g), 0))
+    edit bones = bones_at(g, stance(g, name, 0))
+    edit most: f32 = -1
+    loop k in 0 until 8:
+        there = bones_at(g, stance(g, name, long * k / 8))
+        edit far: f32 = 0
+        loop i, b in there: far += distance(b.to, first[i].to)
+        if far > most:
+            most = far
+            bones = there
+    # Seen from a little to the side, so that arms and legs that go ahead are seen too.
+    flat = (p: Vec3) -> Vec2: vec2(p.x * 0.78 + p.z * 0.62, 0 - p.y)
+    edit low = vec2(1000000, 1000000)
+    edit high = vec2(-1000000, -1000000)
+    loop b in bones:
+        loop p in [flat(b.from), flat(b.to)]:
+            low = vec2(min(low.x, p.x), min(low.y, p.y))
+            high = vec2(max(high.x, p.x), max(high.y, p.y))
+    edit covered: list of f32 = loop _i in 0 until side * side: collect 0
+    fits = (side * 0.8) / max(max(high.x - low.x, high.y - low.y), 0.0001)
+    on = (p: Vec2) -> Vec2: vec2((p.x - (low.x + high.x) / 2) * fits + side / 2, (p.y - (low.y + high.y) / 2) * fits + side / 2)
+    thick = side / 26
+    loop b in bones:
+        from = on(flat(b.from))
+        to = on(flat(b.to))
+        along = sub2(to, from)
+        long2 = max(dot2(along, along), 0.0001)
+        loop y in max(to_whole(min(from.y, to.y) - thick - 1), 0) until min(to_whole(max(from.y, to.y) + thick + 2), side):
+            loop x in max(to_whole(min(from.x, to.x) - thick - 1), 0) until min(to_whole(max(from.x, to.x) + thick + 2), side):
+                p = vec2(x + 0.5, y + 0.5)
+                part = clamp(dot2(sub2(p, from), along) / long2, 0, 1)
+                off = distance2(p, add2(from, scale2(along, part)))
+                covered[y * side + x] = max(covered[y * side + x], clamp(thick + 0.5 - off, 0, 1))
+    loop much in covered: collect 0xE6EEF2 | to_whole(much * 255) << 24
 
 # What each bone does to the corners it holds when the model is held like that, in the order of
 # `grips`: for one who bends the corners themselves.
@@ -1374,3 +1516,47 @@ define test_a_picture_is_laid_as_it_says():
             require abs(at.x - 0.5) < 0.001 and abs(at.y + 0.5) < 0.001
         error(why) then:
             require why is ""
+
+define test_it_goes_softly_from_one_movement_to_another():
+    choose read_glb(test_flat_glb("", "")):
+        error(_why) then require false
+        ok(read) then:
+            edit g = read
+            held = (x: f32) -> Stance: Stance{places: loop n in read.nodes: collect NodePlace{..n.rest, at: vec3(x, 0, 0)}, shapes: []}
+            add_movement(edit g, "Idle", [held(0), held(0)], 1)
+            add_movement(edit g, "Hit", [held(1), held(2)], 1)
+            edit a = not_acting()
+            along = (s: Stance) -> f32: s.places[0].at.x
+            first = acts(edit a, g, "Idle", 5)
+            require along(first) is 0
+            # The first moment of the new one is where the old one was, and then it is all the new one.
+            begun = acts(edit a, g, "Hit, Idle", 5.01)
+            require abs(along(begun)) < 0.001
+            midway = acts(edit a, g, "Hit, Idle", 5.12)
+            require along(midway) > 0.2 and along(midway) < 0.9
+            there = acts(edit a, g, "Hit, Idle", 5.51)
+            require abs(along(there) - 1.5) < 0.001
+            # It is done once, and goes on into the other as softly.
+            ends = acts(edit a, g, "Hit, Idle", 6)
+            goes_on = acts(edit a, g, "Hit, Idle", 6.02)
+            require abs(along(goes_on) - along(ends)) < 0.05
+            idles = acts(edit a, g, "Hit, Idle", 6.5)
+            require along(idles) is 0
+            # Said again with another mark it is done again.
+            _ = acts(edit a, g, move_once("Hit, Idle", "Hit"), 6.6)
+            again = acts(edit a, g, move_once("Hit, Idle", "Hit"), 7)
+            require along(again) > 1
+            _ = acts(edit a, g, "Hit, stay", 7.1)
+            stays = acts(edit a, g, "Hit, stay", 12)
+            require along(stays) is 2
+            nowhere = acts(edit a, g, "Fly", 14)
+            require along(nowhere) is 0
+
+define test_a_small_picture_shows_how_it_is_held():
+    node = (under: number, at: Vec3) -> GlbNode: GlbNode{name: "", under: under, rest: NodePlace{at: at, turned: quat_none(), size: vec3(1, 1, 1)}}
+    edit g = Glb{parts: [], nodes: [node(-1, vec3(0, 0, 0)), node(0, vec3(0, 1, 0)), node(1, vec3(0, 1, 0))], grips: [], shapes: [], movements: [], images: []}
+    add_movement(edit g, "Up", [at_rest(g), at_rest(g)], 1)
+    require length(bones_at(g, at_rest(g))) is 2 and test_near(bones_at(g, at_rest(g))[1].to, vec3(0, 2, 0))
+    drawn = movement_drawn(g, "Up", 32)
+    # A line from top to bottom in the middle, and nothing beside it.
+    require length(drawn) is 1024 and drawn[16 * 32 + 16] >> 24 > 200 and drawn[5 * 32 + 16] >> 24 > 200 and drawn[16 * 32 + 5] >> 24 is 0

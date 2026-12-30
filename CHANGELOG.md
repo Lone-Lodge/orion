@@ -6,6 +6,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
+  until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
+  `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
+- **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
+- **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
+  burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
+  the ground), with `bends`. Smoke shades the ground, and a lamp may fly with a part (`go`, `along`, `falls`). `burst` has a flash, a wave, glowing soot, a skirt of dust and clods that trail smoke, `splash` a crown and a pillar, and `torch`, `embers`, `magic`, `muzzle` and `firework` are there from the start.
+- **Fire, smoke and surfaces from the ring** - press a thing in the editor while the game runs, and point: the ball is gold, the fire is violet, and a
+  press writes it in the scene. `effect = (name: "fire", high: 1.4, tint: (0.1, 0.35, 1))` puts any effect of `vfx` in a scene (`use effects`), its height, glow, colour and
+  each part of it changed while it burns. A window beside the ring shows the surface on a ball and the effect burning by itself. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template. The castle's walls, roofs and banners each have a ring of surfaces, and wear what one points at before it is pressed.
+  In Bramblewick the walls, roofs and banners of the castle take gold, polished stone or light as well.
 - **Models and sounds as others hand them out** - put a `.gltf` with its files, an `.obj`, an `.fbx`, a `.blend`, a `.stl` or a `.ply` in `models`, or an `.mp3`, `.flac` or `.m4a` in
   `sounds`, also while the game runs, and it is a `.glb` or an `.ogg` beside it at once, and anew when it is saved anew. The first two take nothing else, the rest Blender on the computer. A `.glb` whose pictures lie outside
   gets them inside. What somebody saved there is never written over. The orb `convert`.
@@ -151,6 +162,17 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A figure's moves are mended in the picture** - press a figure in the editor of a game with `adventure` and take Pose. Time stands still, also at what was seen before the
   editor was opened, and hands, feet, elbows, knees, hips and head are pulled right. A hand by a ledge takes hold of its edge, or lies flat on a wall. Something of one
   move is mixed in another. It is `posture` on the thing in the scene, and one change to undo (`animate`, and `posture` for a game with figures of its own).
+- **Models from Blender move in the game** - every action in a `.glb` is a movement by its name: `moves = "Walk"` on the thing in the scene, `"Attack, Idle"` for one that is
+  done once before the other, and `PlayMove{to: wolf, move: "Attack"}` in a system. From one to another it goes softly. In the editor they are in the ring round the thing, each a
+  small picture of itself, and the thing does what is pointed at. A ring with more than it has room for has them in rows.
+- **One's own figure from Blender is the one that is steered** - `model = "knight"` on the one who walks, and it stands, runs, jumps, climbs and slides by all the moves of the
+  engine, on arms and legs of its own length and with its fingers over the edge. No skeleton of a certain kind and nothing to set up (`build_of` in `puppet`).
+- **Recordings in a folder, for every body** - put `wave.bvh` or `sword.glb` in `moves` and `moves = "sword/Slash"` has anybody on two legs do it, on arms and legs of their
+  own length: models, the engine's own figure and the one who is steered, who walks on meanwhile. They are in the ring, and one let go over the game is there at once (`movebook`).
+- **A move made by hand** - New move in Animate: pull the line of time, pull a hand, and it is a key. Keys are pulled along the line, and the way between them is soft. It can lie on top
+  of a walk or a recording, and everybody on two legs can do it. It is text in `moves/name.move`, and it can tell the game when a sword strikes or a foot is set down: `MoveSays`. A window that shows a thing by itself no longer stops the game when it is made wider.
+- **A window where a figure plays its moves** - Animate in the editor shows the figure by itself, with all its moves to press, the line of time, and hands and feet to
+  pull. A game with nobody who walks, as Bramblewick, has the engine's own figure there.
 - **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is
   called what it is in the code, and its shaders show the lines of Orion. A game built as usual has none of it.
 - **A shoulder to the wall** - who is steered on into a wall at a walk sneaks along it with a hand on it, until it is steered away.
@@ -182,6 +204,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   the ring that Space opens and in the search. It is seen in the game while one points at it, and numbers are pulled out of the ring with the hand. F2 opens all of the editor.
 - **Several scenes open at once** - as tabs in the editor, each with its own changes to undo and its own view. The ones that are not seen rest or go on, and what
   is copied in one is pasted in another (`tabs`).
+- **A page for mods in every game's menu** - `mod_page` of the orb `modmenu` is where the player turns mods on and off, chooses which holds where two
+  change the same thing, and finds more in every place the game knows. A game gives it in one line, `menu_places()`, and any orb can bring a page
+  to the menu the same way. What the player has built can be given away there, as a file to a friend or to a place such as mod.io, with a photo of it.
+- **Mods may hold code, in a locked box** - the orb `lockbox` runs rules that a stranger has written, in a small Orion that is read as text. They reach
+  only what the game lends them by name, never files or the net, and always come to an end: each run has so many steps, and long texts and lists
+  cost by their length. What goes wrong has not been, and the line is told.
 - **The open editor takes half as much of a picture** - rows and boxes are worked out anew only for what has changed.
 - **See it by itself** - a tool can show a thing in a window of its own while the game goes on, turned with the hand and brought nearer with the
   wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
@@ -202,6 +230,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   and a picture while they are all pulled took as long and takes 0.13 s.
 - **A thousand things under one** - one of a thousand in a group is pulled as if it stood alone: only its own lines are read again. A picture took 102 ms and takes 19, undo 70 and now 26.
 - **Values in files are read and written faster** - what the compiler says of a type is looked through once and not for each value. A thousand things that are undone together: 508 ms and now 105, and the hitch when a hand lets go of them 540 and now 138.
+- **A thousand things pulled at once** - 80 ms a picture and now 45, in a page: a number is put in the place of another without reading the file around it, and a page reads a decimal itself in place of asking the browser.
 - **Numbers become text 50 times faster** - one with a few decimals is written from its digits, the same as before: 40 ns where it was 2,000. Saved games, scenes and `"{x}"` have it.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
@@ -1252,6 +1281,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   how far the pen goes.
 - **`get_or` reads fractions out of a list in a table** - `get_or(begins, "x", [])` on a `table of list of number` gave whole
   numbers of nineteen digits when the list had been given a fraction, and compared wrongly, without an error.
+- **`try` in a function with an `edit` parameter** - it may again send on the error of a `result` that holds something else than the function's own.
 - **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
   `contains` and most of what is built in.
 - **`remove_tree` can no longer take a whole disk** - on Windows an empty path went through the root of the drive and deleted what lay there. A path

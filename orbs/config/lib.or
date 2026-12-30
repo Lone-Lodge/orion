@@ -1466,7 +1466,63 @@ define edge_names(source: text) -> maybe list of text:
 public define change_config(source: text, thing: text, field: text, value: text) -> result text:
     example change_config("speed = 2", "", "speed", "3") is ok("speed = 3")
     example change_config("wall north", "north", "height", "3") is ok("wall north:\n    height = 3\n")
-    in_its_lines(source, thing, (some_of_it: text) -> result text: change_whole(some_of_it, thing, field, value))
+    in_its_lines(source, thing, (some_of_it: text) -> result text: change_here(some_of_it, thing, field, value))
+
+define change_here(source: text, thing: text, field: text, value: text) -> result text:
+    choose other_numbers(source, thing, field, value):
+        some(new) then ok(new)
+        none then change_whole(source, thing, field, value)
+
+# Numbers in the place of numbers, as when a hand pulls a thousand things: what is around them is as it was, so nothing has to be read to know that it
+# still is a file. Nothing when it is more than that.
+define other_numbers(source: text, thing: text, field: text, value: text) -> maybe text:
+    if thing is "" or contains(field, ".") or numbers_upto(value, 0) is not bytes_count(value): return none
+    choose lines_under(source, dotted(thing)):
+        none then none
+        some(it) then
+            begins = "{field} = "
+            edit inset = -1
+            edit line = line_end(source, it.from)
+            loop:
+                if line >= it.upto: return none
+                first = line_inset(source, line)
+                if first < it.upto and is_letter(byte_at(source, first)):
+                    if inset < 0: inset = first - line
+                    if first - line is inset and config_piece(source, first, min(it.upto, first + bytes_count(begins))) is begins: break
+                line = line_end(source, line)
+            from = line + inset + bytes_count(begins)
+            upto = numbers_upto(source, from)
+            if upto < 0: return none
+            after = line_inset(source, upto)
+            if after < bytes_count(source) and not has([10, 13, 35], byte_at(source, after)): return none
+            some(config_piece(source, 0, from) + value + config_piece(source, upto, bytes_count(source)))
+
+# Where a number that begins at `from` ends, or some of them in brackets, as `(1, 0.5, -2)`; -1 when something else stands there.
+define numbers_upto(source: text, from: number) -> number:
+    size = bytes_count(source)
+    if from >= size or byte_at(source, from) is not 40: return number_upto(source, from)
+    edit at = from + 1
+    loop:
+        at = number_upto(source, at)
+        if at < 0 or at >= size: return -1
+        if byte_at(source, at) is 41: return at + 1
+        if byte_at(source, at) is not 44: return -1
+        at = line_inset(source, at + 1)
+
+define number_upto(source: text, from: number) -> number:
+    start = if from < bytes_count(source) and byte_at(source, from) is 45 then from + 1 else from
+    whole = digits_upto(source, start)
+    if whole is start: return -1
+    if whole >= bytes_count(source) or byte_at(source, whole) is not 46: return whole
+    upto = digits_upto(source, whole + 1)
+    if upto is whole + 1 then -1 else upto
+
+define digits_upto(source: text, from: number) -> number:
+    edit at = from
+    loop:
+        if at >= bytes_count(source) or not is_digit(byte_at(source, at)): break
+        at += 1
+    at
 
 define change_whole(source: text, thing: text, field: text, value: text) -> result text:
     whole = try read_to_change(source)
@@ -1751,6 +1807,14 @@ define test_one_of_many_things_under_another_is_changed_by_itself():
     require of_it(replace(long, "    at = 1\n    light", "    at = 3\n    light")) is none
     require of_it(replace(long, "thing t7:", "thing t7b:")) is none
     require of_it(replace(replace(long, "at = 7\n", "at = 8\n"), "at = 9\n", "at = 8\n")) is none
+
+define test_numbers_in_the_place_of_numbers_are_changed_as_all_else():
+    source = "# a\nthing a:\n    at = (1, 2.5, -3)   # here\n    up = 2\r\n    far = 1e-7\n    name = \"up = 3\"\n    light:\n        up = 7\n    thing b:\n        up = 4"
+    loop path in ["a", "a.b"]:
+        loop field in ["at", "up", "far", "name", "light", "light.up", "none"]:
+            loop value in ["3", "-0.25", "(0, -1, 2.5)", "1e3", "(1,2)", "(1, )", "(1", "1.", "-", "", "3 4", "\"x\"", "3\n", "()"]: require change_config(source, path, field, value) is change_whole(source, path, field, value)
+    require other_numbers(source, "a", "at", "(1, 2, 3)") is not none and other_numbers(source, "a.b", "up", "-5") is not none
+    require other_numbers(source, "a", "up", "5") is some(replace(source, "up = 2", "up = 5")) and other_numbers(source, "a", "far", "5") is none
 
 define split_name(path: text) -> text: dotted(path)[0]
 
