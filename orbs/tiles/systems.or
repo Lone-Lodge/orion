@@ -14,12 +14,17 @@ component crate: truth
 component can: list of text
 # The ground, half a metre for each sign: . is air, # and % are ground of the first and the second kind.
 component rows: list of text
+# A thing one can stand on and not go through, so large in metres, and with its middle so far from the place of the thing. One that goes by
+# itself, see `goes`, is a lift: who stands on it goes along.
+type Block: size: Vec2, middle: maybe Vec2
+component solid: Block
 
 const TILE = 0.5
 
 # The ground as bodies of `physics`. `loose` says which thing of the game a body is, `hero` is who runs, and `feet` where.
-type Loose: who: Id, body: Id
-type TileLand: who: World, bodies: Column<Body>, space: Space, hero: Runner, map: Tiles, rows: list of text, loose: list of Loose, began: Vec2, feet: Vec2
+type Loose: who: Id, body: Id, at: Vec2, began: Vec2
+type Solid: who: Id, body: Id, block: Block, at: Vec2
+type TileLand: who: World, bodies: Column<Body>, space: Space, hero: Runner, map: Tiles, rows: list of text, loose: list of Loose, solids: list of Solid, began: Vec2, feet: Vec2
 singleton Ground: land: maybe TileLand = none
 
 define hero_body(w: TileLand) -> Body: w.bodies.items[w.hero.id.slot]
@@ -31,11 +36,11 @@ system ground_is_laid(edit ground: Ground, edit view: View, lands: all(rows), ru
             some(before) then before.rows is land.rows and (loop it in before.loose: collect it.who) is loose
             none then false
         if is_same: return
-        edit new = TileLand{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -24, 0)), hero: Runner{..new_runner(), high: 1.25, wide: 0.6}, map: tiles_from(land.rows, ".#%"), rows: land.rows, loose: [], began: vec2(0, 0), feet: vec2(0, 0)}
+        edit new = TileLand{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -24, 0)), hero: Runner{..new_runner(), high: 1.25, wide: 0.6}, map: tiles_from(land.rows, ".#%"), rows: land.rows, loose: [], solids: [], began: vec2(0, 0), feet: vec2(0, 0)}
         loop it in rows_in(crates):
             id = create(edit new.who)
             put(edit new.bodies, new.who, id, Body{..body(rect(0.9, 0.9), vec3(it.at.x, it.at.y, 0)), mass: 12, grip: 0.6})
-            new.loose = append(new.loose, Loose{who: it.id, body: id})
+            new.loose = append(new.loose, Loose{who: it.id, body: id, at: it.at, began: it.at})
         edit rock = new_bedrock(vec2(0, 0), TILE, [false, true, true])
         _ = lay_bedrock(edit rock, new.map, edit new.bodies, edit new.who)
         loop runner in rows_in(runners):
@@ -47,7 +52,38 @@ system ground_is_laid(edit ground: Ground, edit view: View, lands: all(rows), ru
             if ground.land is none: view.at = runner.at
         ground.land = some(new)
 
-system run_about(edit at, _runs, maybe can, hands, edit ground: Ground, edit view: View, now) after ground_is_laid:
+# What is `solid` stands where the thing is, and has the speed that takes it there.
+system solids_stand(edit ground: Ground, now, blocks: all(at, solid)) after ground_is_laid:
+    choose ground.land:
+        some(before) then:
+            edit w = before
+            edit left: list of Solid = []
+            loop one in rows_in(blocks):
+                middle = choose one.solid.middle:
+                    some(m) then m
+                    none then vec2(0, 0)
+                at = add2(one.at, middle)
+                edit known: maybe Solid = none
+                loop it in w.solids: if it.who is one.id and it.block is one.solid: known = some(it)
+                choose known:
+                    some(it) then:
+                        way = sub2(at, it.at)
+                        # What is put somewhere else by hand is there at once.
+                        jumps = now.seconds <= 0 or magnitude2(way) > 1
+                        speed = if jumps then vec3(0, 0, 0) else vec3(way.x / now.seconds, way.y / now.seconds, 0)
+                        from = if jumps then at else it.at
+                        w.bodies.items[it.body.slot] = Body{..w.bodies.items[it.body.slot], at: vec3(from.x, from.y, 0), speed: speed, spin: vec3(0, 0, 0)}
+                        left = append(left, Solid{..it, at: at})
+                    none then:
+                        id = create(edit w.who)
+                        put(edit w.bodies, w.who, id, fixed(rect(max(0.05, one.solid.size.x), max(0.05, one.solid.size.y)), vec3(at.x, at.y, 0)))
+                        left = append(left, Solid{who: one.id, body: id, block: one.solid, at: at})
+            loop it in w.solids: if not any(left, (l: Solid) -> truth: l.body is it.body): _ = remove(edit w.who, it.body)
+            w.solids = left
+            ground.land = some(w)
+        none then _ = 0
+
+system run_about(edit at, _runs, maybe can, hands, edit ground: Ground, edit view: View, now) after solids_stand:
     choose ground.land:
         some(before) then:
             edit w = before
@@ -74,12 +110,42 @@ system run_about(edit at, _runs, maybe can, hands, edit ground: Ground, edit vie
 system crates_can_turn(_crate, maybe turned, me, edit world) after ground_is_laid:
     if not is_some(turned): add_components(edit world, me, Entity{turned: some(0)})
 
-system crates_follow(edit at, edit turned, _crate, me, ground: Ground) after run_about:
+system crates_follow(edit at, edit turned, _crate, me, edit ground: Ground) after run_about:
     choose ground.land:
-        some(w) then:
-            loop it in w.loose:
+        some(before) then:
+            edit w = before
+            loop i, it in before.loose:
                 if it.who is me:
                     b = w.bodies.items[it.body.slot]
-                    at = vec2(b.at.x, b.at.y)
-                    turned = 2 * atan2(b.turned.z, b.turned.w) / 6.2831855
+                    is_moved = at is not it.at
+                    if is_moved: w.loose[i].began = at
+                    # Something else has moved it, as a hand in the editor. One that falls out of the world is back where it stood.
+                    if is_moved or b.at.y < -5:
+                        at = w.loose[i].began
+                        w.bodies.items[it.body.slot] = Body{..b, at: vec3(at.x, at.y, 0), turned: quat_none(), speed: vec3(0, 0, 0), spin: vec3(0, 0, 0), still: 0}
+                        turned = 0
+                    else:
+                        at = vec2(b.at.x, b.at.y)
+                        turned = 2 * atan2(b.turned.z, b.turned.w) / 6.2831855
+                    w.loose[i].at = at
+            ground.land = some(w)
         none then _ = 0
+
+# What *Physics shapes* in the editor shows: the ground, what is loose, and who runs. A game in the plane that has other bodies than these has one of its own.
+define orion_bodies(g: Game) -> list of (text, list of Vec2):
+    edit out: list of (text, list of Vec2) = []
+    choose g.ground.land:
+        none then _ = 0
+        some(w) then loop slot in 0 until length(w.bodies.items) where w.bodies.turns[slot] is not 0:
+            id = Id{slot: slot, turn: w.bodies.turns[slot]}
+            if not has_part(w.bodies, w.who, id): continue
+            b = w.bodies.items[slot]
+            sort = if b.ghost then "place" else if id is w.hero.id then "runs" else if b.mass > 0 then "loose" else "still"
+            x = b.shape.wide.x
+            y = b.shape.wide.y
+            out = append(out, (sort, loop c in [vec3(-x, -y, 0), vec3(x, -y, 0), vec3(x, y, 0), vec3(-x, y, 0)]: collect body_corner(b, c)))
+    out
+
+define body_corner(b: Body, c: Vec3) -> Vec2:
+    at = add(b.at, turn(b.turned, c))
+    vec2(at.x, at.y)
