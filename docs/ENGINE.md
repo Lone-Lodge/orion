@@ -180,7 +180,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `mouse = locked` | the mouse turns the view; without it, it is `free` to point with |
 | `modes = [...]` | what one does for a while, each with actions and a mouse of its own |
 | `kept_as = "Coins"` | the game is kept by that name when one leaves it, and goes on the next time |
-| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu |
+| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu. Escape opens it, Start on a pad, and for whoever plays with fingers a small button |
 | `steps_a_second = 60` | how often the systems run |
 | `materials()` | what the things of the scene can be made of |
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
