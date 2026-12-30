@@ -1,7 +1,9 @@
 # cutout - figures in the plane, cut out in pieces that turn at their joints.
 #
 #   Cutout   cutout_from  add_cutout  orion_figure
-#   CutoutPose  pose_in  mixed_poses  sole_under
+#   CutoutPose  pose_in  mixed_poses  sole_under  stood_pose
+#   CutoutKeys  CutoutMix  shares_of  keys_of  key_of  with_moves  figure_with    its moves, and how they are changed
+#   CutoutJoint  joints_of  bone_tip  bones_under  pulled_pose    a hand is pulled, and the arm follows
 #   Acting   new_acting  act_on
 #   cutout_sprites
 #
@@ -17,13 +19,16 @@ use svg
 
 public type CutoutBone: name: text, on: text, art: text, at: Vec2, shade: f32
 public type CutoutSole: bone: text, at: Vec2
-public type CutoutKeys: lasts: f32, again: truth, planted: truth, keys: list of table of f32
-public type CutoutFile: high: f32, hip: f32, sharp: f32, bones: list of CutoutBone, soles: list of CutoutSole, moves: table of CutoutKeys
+# `at` is when each key comes, 0 at the beginning of the move and 1 at its end. Without it they are spread evenly.
+public type CutoutKeys: lasts: f32, again: truth, planted: truth, keys: list of table of f32, at: maybe list of f32 = none
+# In `move`, the bone `from` and all that hangs on it does as in the move `with`, by `much` from 0 to 1. With `from` "" all of it does.
+public type CutoutMix: move: text, with: text, from: text, much: f32
+public type CutoutFile: high: f32, hip: f32, sharp: f32, bones: list of CutoutBone, soles: list of CutoutSole, moves: table of CutoutKeys, mixes: maybe list of CutoutMix = none
 
 # How a figure stands: how high its root is lifted, and how each bone is turned, in degrees and in the order they are drawn.
 public type CutoutPose: up: f32, turns: list of f32
 
-type CutoutMove: lasts: f32, again: truth, planted: truth, keys: list of CutoutPose
+type CutoutMove: lasts: f32, again: truth, planted: truth, keys: list of CutoutPose, at: list of f32
 
 # A piece on the sheet: where its middle is from its joint, and how large it is.
 type CutoutPiece: look: number, middle: Vec2, size: Vec2
@@ -31,7 +36,7 @@ type CutoutPiece: look: number, middle: Vec2, size: Vec2
 type CutoutSpot: bone: number, at: Vec2
 
 # A figure to show. `order` has each bone after the one it hangs on, and `on` which that is, -1 for the root.
-public type Cutout: high: f32, hip: f32, bones: list of CutoutBone, on: list of number, order: list of number, soles: list of CutoutSpot, moves: table of CutoutMove, art: table of Svg, pieces: list of CutoutPiece
+public type Cutout: high: f32, hip: f32, bones: list of CutoutBone, on: list of number, order: list of number, soles: list of CutoutSpot, moves: table of CutoutMove, mixes: list of CutoutMix, art: table of Svg, pieces: list of CutoutPiece
 
 # `art` has the text of a .svg file for each `art` that a bone names.
 public define cutout_from(file: CutoutFile, art: table of text) -> result Cutout:
@@ -50,12 +55,6 @@ public define cutout_from(file: CutoutFile, art: table of text) -> result Cutout
     loop s in file.soles:
         if not has(names, s.bone): return error("there is no bone `{s.bone}` to stand on")
         soles = append(soles, CutoutSpot{bone: place_of(names, s.bone), at: s.at})
-    edit moves: table of CutoutMove = {}
-    loop name, m in file.moves:
-        if length(m.keys) is 0 or m.lasts <= 0: return error("`{name}` has no keys or no time")
-        loop key in m.keys:
-            loop bone, _turn in key: if bone is not "up" and not has(names, bone): return error("`{name}` turns `{bone}`, and there is no such bone")
-        moves[name] = CutoutMove{lasts: m.lasts, again: m.again, planted: m.planted, keys: loop key in m.keys: collect CutoutPose{up: get_or(key, "up", 0), turns: loop n in names: collect get_or(key, n, 0)}}
     edit drawn: table of Svg = {}
     loop b in file.bones:
         if has(drawn, b.art): continue
@@ -64,7 +63,75 @@ public define cutout_from(file: CutoutFile, art: table of text) -> result Cutout
             ok(it) then:
                 drawn[b.art] = it
             error(why) then return error("{b.art}: {why}")
-    ok(Cutout{high: file.high, hip: file.hip, bones: file.bones, on: on, order: order, soles: soles, moves: moves, art: drawn, pieces: []})
+    mixes: list of CutoutMix = choose file.mixes:
+        some(it) then it
+        none then []
+    with_moves(Cutout{high: file.high, hip: file.hip, bones: file.bones, on: on, order: order, soles: soles, moves: {}, mixes: [], art: drawn, pieces: []}, file.moves, mixes)
+
+# The figure with these moves as well, or instead of its own of the same name, and with these mixes.
+public define with_moves(figure: Cutout, more: table of CutoutKeys, mixes: list of CutoutMix = []) -> result Cutout:
+    example is_ok(with_moves(orion_figure(), {}))
+    names = loop b in figure.bones: collect b.name
+    edit out = figure
+    loop name, m in more:
+        count = length(m.keys)
+        if count is 0 or m.lasts <= 0: return error("`{name}` has no keys or no time")
+        at = shares_of(m)
+        if length(at) is not count: return error("`{name}` has {count} keys and says when {length(at)} of them come")
+        loop i, share in at: if share < 0 or share > 1 or i > 0 and share <= at[i - 1]: return error("`at` in `{name}` is to go up from 0 to 1")
+        loop key in m.keys:
+            loop bone, _turn in key: if bone is not "up" and not has(names, bone): return error("`{name}` turns `{bone}`, and there is no such bone")
+        out.moves[name] = CutoutMove{lasts: m.lasts, again: m.again, planted: m.planted, at: at, keys: loop key in m.keys: collect CutoutPose{up: get_or(key, "up", 0), turns: loop n in names: collect get_or(key, n, 0)}}
+    loop m in mixes:
+        if not has(out.moves, m.move) or not has(out.moves, m.with): return error("there is no move `{if has(out.moves, m.move) then m.with else m.move}` to mix")
+        if m.from is not "" and not has(names, m.from): return error("there is no bone `{m.from}` to mix from")
+    if length(mixes) > 0: out.mixes = mixes
+    ok(out)
+
+# When each key of a move comes, from 0 to 1, also where it is not said.
+public define shares_of(m: CutoutKeys) -> list of f32:
+    example shares_of(keys_of(orion_figure(), "walk")) is [0, 0.25, 0.5, 0.75]
+    choose m.at:
+        some(at) then at
+        none then evenly(length(m.keys), m.again)
+
+# When the keys of a move come that does not say it: one that begins anew has as long from its last key to its first.
+define evenly(count: number, again: truth) -> list of f32:
+    loop i in 0 until count: collect if again then i / count else i / max(1, count - 1)
+
+# The same as `with_moves` for a game that asks in every step: it is worked out only when something was said anew. `path` is whose it is.
+public define figure_with(path: text, figure: Cutout, more: table of CutoutKeys, mixes: list of CutoutMix) -> Cutout:
+    # no example: keeps what it worked out - proven by test_moves_said_elsewhere_are_the_figures
+    if length(more) is 0 and length(mixes) is 0: return figure
+    if slot_has("cutout:{path}"):
+        was: CutoutChanged = slot_get("cutout:{path}")
+        if was.more is more and was.mixes is mixes: return Cutout{..was.figure, pieces: figure.pieces}
+    changed = choose with_moves(figure, more, mixes):
+        ok(it) then it
+        error(why) then:
+            log_warn(why)
+            figure
+    slot_set("cutout:{path}", CutoutChanged{more: more, mixes: mixes, figure: changed})
+    changed
+
+type CutoutChanged: more: table of CutoutKeys, mixes: list of CutoutMix, figure: Cutout
+
+# A move as a file says it.
+public define keys_of(figure: Cutout, move: text) -> CutoutKeys:
+    example length(keys_of(orion_figure(), "walk").keys) is 4
+    require has(figure.moves, move)
+    m = figure.moves[move]
+    CutoutKeys{lasts: m.lasts, again: m.again, planted: m.planted, keys: loop pose in m.keys: collect key_of(figure, pose), at: if m.at is evenly(length(m.at), m.again) then none else some(m.at)}
+
+# A pose as a file says it, in tenths of a degree.
+public define key_of(figure: Cutout, pose: CutoutPose) -> table of f32:
+    example key_of(orion_figure(), pose_in(orion_figure(), "fall", 0))["up"] is 3
+    edit out: table of f32 = {}
+    if tenth(pose.up) is not 0: out["up"] = tenth(pose.up)
+    loop i, b in figure.bones: if tenth(pose.turns[i]) is not 0: out[b.name] = tenth(pose.turns[i])
+    out
+
+define tenth(x: f32) -> f32: round(x * 10) / 10
 
 define place_of(names: list of text, name: text) -> number:
     loop i, n in names: if n is name: return i
@@ -78,7 +145,7 @@ public define orion_figure() -> Cutout:
         ok(figure) then figure
         error(why) then:
             log_error(why)
-            Cutout{high: 1, hip: 0, bones: [], on: [], order: [], soles: [], moves: {}, art: {}, pieces: []}
+            Cutout{high: 1, hip: 0, bones: [], on: [], order: [], soles: [], moves: {}, mixes: [], art: {}, pieces: []}
 
 # Puts its pieces on the sheet that the game draws from: once, before `new_flat`. `name` goes before the names of its pieces.
 public define add_cutout(edit sheet: Sheet, edit figure: Cutout, name: text):
@@ -96,19 +163,52 @@ public define pose_in(figure: Cutout, move: text, time: f32) -> CutoutPose:
     example pose_in(orion_figure(), "idle", 0).up is 0
     require has(figure.moves, move)
     m = figure.moves[move]
+    along = if m.again then time / m.lasts - floor(time / m.lasts) else clamp(time / m.lasts, 0, 1)
+    edit pose = keyed(m, along)
+    loop mix in figure.mixes where mix.move is move:
+        other = keyed(figure.moves[mix.with], along)
+        if mix.from is "": pose = mixed_poses(pose, other, mix.much)
+        else: loop i in 0 until length(pose.turns) where hangs_on(figure, i, mix.from): pose.turns[i] += (other.turns[i] - pose.turns[i]) * mix.much
+    pose
+
+define hangs_on(figure: Cutout, bone: number, from: text) -> truth:
+    edit i = bone
+    loop while i >= 0:
+        if figure.bones[i].name is from: return true
+        i = figure.on[i]
+    false
+
+# `along` is how far on in the move, from 0 to 1.
+define keyed(m: CutoutMove, along: f32) -> CutoutPose:
     count = length(m.keys)
-    along = if m.again then (time / m.lasts - floor(time / m.lasts)) * count else clamp(time / m.lasts, 0, 1) * (count - 1)
-    first = min(to_whole(floor(along)), count - 1)
-    t = along - first
+    edit first = -1
+    loop i in 0 until count: if m.at[i] <= along: first = i
+    if not m.again and (first < 0 or first is count - 1): return m.keys[max(0, first)]
     key = (i: number) -> CutoutPose: m.keys[if m.again then (i + count) % count else clamp(i, 0, count - 1)]
     a = key(first - 1)
     b = key(first)
     c = key(first + 1)
     d = key(first + 2)
-    CutoutPose{up: bowed(a.up, b.up, c.up, d.up, t), turns: loop i in 0 until length(b.turns): collect bowed(a.turns[i], b.turns[i], c.turns[i], d.turns[i], t)}
+    before = when_key(m, first - 1)
+    from = when_key(m, first)
+    to = when_key(m, first + 1)
+    after = when_key(m, first + 2)
+    t = (along - from) / (to - from)
+    into = (to - from) / (to - before)
+    out_of = (to - from) / (after - from)
+    CutoutPose{up: bowed(b.up, c.up, (c.up - a.up) * into, (d.up - b.up) * out_of, t), turns: loop i in 0 until length(b.turns): collect bowed(b.turns[i], c.turns[i], (c.turns[i] - a.turns[i]) * into, (d.turns[i] - b.turns[i]) * out_of, t)}
 
-define bowed(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32:
-    b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+# When a key comes, also one before the first and after the last: in the round before or after, or as far off as the two that are nearest to it.
+define when_key(m: CutoutMove, i: number) -> f32:
+    count = length(m.at)
+    if m.again: return m.at[(i + count) % count] + (if i < 0 then -1 else i // count)
+    if i < 0: return 2 * m.at[0] - m.at[1]
+    if i >= count: return 2 * m.at[count - 1] - m.at[count - 2]
+    m.at[i]
+
+# From `b` to `c`, on its way with `leaves` and `comes`.
+define bowed(b: f32, c: f32, leaves: f32, comes: f32, t: f32) -> f32:
+    b + t * (leaves + t * (3 * (c - b) - 2 * leaves - comes + t * (2 * (b - c) + leaves + comes)))
 
 # What lies between two poses: 0 is the first of them.
 public define mixed_poses(a: CutoutPose, b: CutoutPose, share: f32) -> CutoutPose:
@@ -116,10 +216,11 @@ public define mixed_poses(a: CutoutPose, b: CutoutPose, share: f32) -> CutoutPos
     require length(a.turns) is length(b.turns)
     CutoutPose{up: a.up + (b.up - a.up) * share, turns: loop i in 0 until length(a.turns): collect a.turns[i] + (b.turns[i] - a.turns[i]) * share}
 
-type CutoutJoint: at: Vec2, turn: f32
+public type CutoutJoint: at: Vec2, turn: f32
 
 # Where each joint is from the root, and how it is turned, in radians. y goes down.
-define joints_of(figure: Cutout, pose: CutoutPose) -> list of CutoutJoint:
+public define joints_of(figure: Cutout, pose: CutoutPose) -> list of CutoutJoint:
+    example length(joints_of(orion_figure(), pose_in(orion_figure(), "idle", 0))) is 15
     edit out = loop b in figure.bones: collect CutoutJoint{at: b.at, turn: 0}
     loop i in figure.order:
         own = pose.turns[i] * 3.14159265 / 180
@@ -136,6 +237,97 @@ public define sole_under(figure: Cutout, pose: CutoutPose) -> f32:
     edit lowest: f32 = 0 - figure.high
     loop s in figure.soles: lowest = max(lowest, joints[s.bone].at.y + rot2(s.at, joints[s.bone].turn).y)
     figure.hip + pose.up - lowest
+
+# As `pose_in`, with no sole in the ground, and the lowest of them on it when the move is `planted`.
+public define stood_pose(figure: Cutout, move: text, time: f32) -> CutoutPose:
+    example abs(sole_under(orion_figure(), stood_pose(orion_figure(), "crouch", 0.4))) < 0.001
+    edit pose = pose_in(figure, move, time)
+    low = sole_under(figure, pose)
+    if figure.moves[move].planted or low < 0: pose.up -= low
+    pose
+
+# --- Pulled by hand ---
+
+# Where a bone ends: as far beyond the middle of its piece as that is from its joint.
+public define bone_tip(figure: Cutout, joints: list of CutoutJoint, bone: number) -> Vec2:
+    # no example: needs its pieces on a sheet - proven by test_a_hand_is_pulled_and_the_arm_follows
+    add2(joints[bone].at, rot2(scale2(figure.pieces[bone].middle, 2), joints[bone].turn))
+
+# The bones at a place, at most `near` from it, the one that is meant first: what is nearest, and before that what is nearest to the eye.
+public define bones_under(figure: Cutout, pose: CutoutPose, at: Vec2, near: f32) -> list of number:
+    # no example: needs its pieces on a sheet - proven by test_a_hand_is_pulled_and_the_arm_follows
+    joints = joints_of(figure, pose)
+    far = loop i in 0 until length(figure.bones):
+        a = joints[i].at
+        way = sub2(bone_tip(figure, joints, i), a)
+        share = clamp(dot2(sub2(at, a), way) / max(0.001, dot2(way, way)), 0, 1)
+        collect distance2(at, add2(a, scale2(way, share)))
+    there = loop i in 0 until length(far) where far[i] <= near: collect i
+    # What lies behind counts as a little farther off.
+    counts = (i: number) -> f32: far[i] + figure.bones[i].shade * near - i * 0.01
+    sort_by(there, (a: number, b: number) -> truth: counts(a) < counts(b))
+
+define is_end(figure: Cutout, bone: number) -> truth: not has(figure.on, bone)
+
+# The pose with a bone pulled `from` a place `to` another, as `joints_of` counts them. A hand or a foot, or whatever ends a limb of three, goes there and
+# the limb follows, bent the way it always bends. What hangs on the root and carries nothing, as the hips, lifts all of it, and
+# with `planted` the soles stay where they are. Everything else turns about its joint, as the ends do with `turns`.
+public define pulled_pose(figure: Cutout, pose: CutoutPose, bone: number, from: Vec2, to: Vec2, planted: truth = true, turns: truth = false) -> CutoutPose:
+    # no example: needs its pieces on a sheet - proven by test_a_hand_is_pulled_and_the_arm_follows
+    joints = joints_of(figure, pose)
+    edit out = pose
+    if not turns and is_end(figure, bone):
+        if is_limb(figure, bone): return reached(figure, pose, joints, bone, add2(joints[bone].at, sub2(to, from)))
+        if figure.on[bone] < 0:
+            lifted = from.y - to.y
+            out.up += lifted
+            edit done: list of number = []
+            if planted: loop s in figure.soles where is_limb(figure, s.bone) and not has(done, s.bone):
+                done = append(done, s.bone)
+                out = reached(figure, out, joints, s.bone, add2(joints[s.bone].at, vec2(0, lifted)))
+            return out
+    a = sub2(from, joints[bone].at)
+    b = sub2(to, joints[bone].at)
+    if magnitude2(a) < 0.5 or magnitude2(b) < 0.5: return pose
+    out.turns[bone] = nearest_turn(pose.turns[bone] + degrees(atan2(a.x * b.y - a.y * b.x, dot2(a, b))), pose.turns[bone])
+    out
+
+define is_limb(figure: Cutout, bone: number) -> truth: figure.on[bone] >= 0 and figure.on[figure.on[bone]] >= 0
+
+define degrees(radians: f32) -> f32: radians * 57.29578
+
+define nearest_turn(turn: f32, before: f32) -> f32: turn - 360 * round((turn - before) / 360)
+
+# The two bones that `bone` hangs on, turned so that it comes `to` a place, or as near as they reach. It is itself turned as before.
+define reached(figure: Cutout, pose: CutoutPose, joints: list of CutoutJoint, bone: number, to: Vec2) -> CutoutPose:
+    lower = figure.on[bone]
+    upper = figure.on[lower]
+    first = figure.bones[lower].at
+    second = figure.bones[bone].at
+    long = magnitude2(first)
+    short = magnitude2(second)
+    way = sub2(to, joints[upper].at)
+    # Never quite straight, so that it knows which way to bend.
+    far = clamp(magnitude2(way), abs(long - short) * 1.001 + 0.001, (long + short) * 0.9999)
+    begins = atan2(second.y, second.x) - atan2(first.y, first.x)
+    now = pose.turns[lower] / 57.29578 + begins
+    bends: f32 = if abs(now) > 0.1 then now else bends_way(figure, lower)
+    straight = clamp((far * far - long * long - short * short) / (2 * long * short), -1, 1)
+    bend = atan2(sqrt(max(0, 1 - straight * straight)), straight) * (if bends < 0 then -1 else 1)
+    above = atan2(way.y, way.x) - atan2(short * sin(bend), long + short * cos(bend)) - atan2(first.y, first.x)
+    below = above + bend - begins
+    edit out = pose
+    under = if figure.on[upper] < 0 then 0 else joints[figure.on[upper]].turn
+    out.turns[upper] = nearest_turn(degrees(above - under), pose.turns[upper])
+    out.turns[lower] = nearest_turn(degrees(bend - begins), pose.turns[lower])
+    out.turns[bone] = nearest_turn(degrees(joints[bone].turn - below), pose.turns[bone])
+    out
+
+# Which way a joint bends in all the moves: a knee one way and an elbow the other.
+define bends_way(figure: Cutout, bone: number) -> f32:
+    edit sum: f32 = 0
+    loop _name, m in figure.moves: loop key in m.keys: sum += key.turns[bone]
+    sum
 
 # --- Going from one move to another ---
 
@@ -159,9 +351,7 @@ public define act_on(edit a: Acting, figure: Cutout, move: text, step: f32, pace
         a.since = 0
     else: a.time += step * pace
     a.since += step
-    edit pose = pose_in(figure, move, a.time)
-    low = sole_under(figure, pose)
-    if figure.moves[move].planted or low < 0: pose.up -= low
+    pose = stood_pose(figure, move, a.time)
     share = if blends > 0 then clamp(a.since / blends, 0, 1) else 1
     a.pose = choose a.from:
         some(before) then some(mixed_poses(before, pose, share * share * (3 - 2 * share)))
@@ -243,3 +433,44 @@ define test_what_is_wrong_in_a_figure_is_told():
     require not is_ok(cutout_from(file, {}))
     require not is_ok(cutout_from(CutoutFile{..file, bones: [bone, CutoutBone{..bone, name: "b", on: "a"}]}, {}))
     require not is_ok(cutout_from(CutoutFile{..file, bones: [CutoutBone{..bone, on: ""}]}, {}))
+
+define test_a_hand_is_pulled_and_the_arm_follows():
+    edit figure = orion_figure()
+    edit sheet = new_sheet()
+    add_cutout(edit sheet, edit figure, "orion")
+    named = (name: text) -> number: place_of(loop b in figure.bones: collect b.name, name)
+    pose = pose_in(figure, "idle", 0)
+    joints = joints_of(figure, pose)
+    hand = named("near_hand")
+    require bones_under(figure, pose, bone_tip(figure, joints, hand), 6)[0] is hand
+    from = joints[hand].at
+    to = add2(from, vec2(9, -12))
+    up_there = pulled_pose(figure, pose, hand, from, to)
+    after = joints_of(figure, up_there)
+    require distance2(after[hand].at, to) < 0.05 and abs(after[hand].turn - joints[hand].turn) < 0.001
+    # The elbow bends as elbows do, and nothing else has moved.
+    require up_there.turns[named("near_forearm")] < -20 and up_there.turns[named("far_forearm")] is pose.turns[named("far_forearm")]
+    # Farther than it reaches, it points there.
+    far = joints_of(figure, pulled_pose(figure, pose, hand, from, vec2(200, -23)))
+    require far[hand].at.x > 20 and abs(distance2(far[hand].at, far[named("near_upper_arm")].at) - 25) < 0.1
+    # The hips go down and the feet stand where they stood, so the knees bend.
+    low = pulled_pose(figure, pose, named("pelvis"), vec2(0, 0), vec2(0, 10))
+    require low.up is pose.up - 10 and abs(sole_under(figure, low) - sole_under(figure, pose)) < 0.1 and low.turns[named("near_shin")] > 40
+    # A head only turns.
+    head = named("head")
+    nods = pulled_pose(figure, pose, head, add2(joints[head].at, vec2(0, -10)), add2(joints[head].at, vec2(10, 0)))
+    require abs(nods.turns[head] - pose.turns[head] - 90) < 0.01
+
+define test_moves_said_elsewhere_are_the_figures():
+    figure = orion_figure()
+    wave = CutoutKeys{lasts: 1, again: true, planted: true, keys: [{}, {"near_upper_arm": -160}], at: some([0, 0.25])}
+    waves = figure_with("test", figure, {"wave": wave}, [CutoutMix{move: "run", with: "wave", from: "near_upper_arm", much: 1}])
+    require keys_of(waves, "wave") is wave
+    arm = place_of(loop b in figure.bones: collect b.name, "near_upper_arm")
+    # A key comes when it says, and the way back is three times as long as the way there.
+    require pose_in(waves, "wave", 0.25).turns[arm] is -160 and pose_in(waves, "wave", 1).turns[arm] is 0 and pose_in(waves, "wave", 0.5).turns[arm] < -80
+    # Who runs waves meanwhile, and the legs run.
+    runs = pose_in(waves, "run", 0.125)
+    require runs.turns[arm] is -160 and runs.turns[0] is pose_in(figure, "run", 0.125).turns[0]
+    require figure_with("test", figure, {}, []).mixes is []
+    require not is_ok(with_moves(figure, {"wave": CutoutKeys{..wave, at: some([0.5, 0.25])}})) and not is_ok(with_moves(figure, {}, [CutoutMix{move: "run", with: "nothing", from: "", much: 1}]))

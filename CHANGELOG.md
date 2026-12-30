@@ -6,6 +6,23 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **The editor in 2D games** - F1 in a game in the plane takes hold of what stands in the picture: press it, pull it, turn it, size it, copy it and take it back, with the same
+  ring as in 3D. The 2D template puts out trees, arches and stones from the ring on Space, and they are seen in the game before they are let go. What
+  lies far behind stays under the hand though it goes by slower.
+- **Light by hand in 2D** - `light`, `casts` and `air` on things in a scene in the plane: lamps that need no picture, shadows of what is there or of a shade nobody sees, and the time of
+  the day. *Light* and *Hour* in the editor's rings put them there, and the 2D template goes from day to night at a press.
+- **Ground painted with a brush** - *Ground* in the ring on Space paints moss, bare stone or air in the 2D template while it runs, tile by tile or a box at a time, and the map grows
+  when one paints outside it. The orb `tile_brush`, for any game that reads its ground as `rows`.
+- **Things in the plane that go by themselves** - *Draw its way* in the ring round a thing, also in 3D: draw the curve in the picture, and it goes along it, faster or slower as its
+  stops stand on the line of time. *Stand on it* makes a part a lift that takes the runner along (`goes` in `flat`, `solid` in `tiles`).
+- **Pictures that bend in 2D** - `bends` on a thing: cloth that hangs, a flag that waves, a tree that sways from its foot, and with `hangs` a scarf that goes with the neck of
+  the one who runs. *Bend* and *Cloth* in the rings. The orb `swing` is how they swing, and `bent_along` in `flat` draws any picture along a line.
+- **Fire, smoke, rain and snow in 2D** - `effect = (name: "fire")` in the scene, or *Effects* in the rings, with eleven ready ones, and one's own as data. What glows lights what is round
+  it, and `PlayEffect` plays one once. The orb `particles`. *Physics shapes* in the ring draws what the game really meets with over the picture.
+- **Aseprite files and sprite sheets** - `pictures()` in a 2D game names `.aseprite` files, sheets in rows and sheets with a .json from Aseprite or TexturePacker. Tags are
+  moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
+- **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
+  there is a key in the move, on a line of time. Moves are mixed, so that who runs waves meanwhile. The orb `poser`, for any figure of `cutout`.
 - **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
   what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
 - **Places that sound** - Sound places in the editor: pull a box over the ground, and choose what is heard in there (wind, rain, drips, a brook, a shore, fire, crickets, birds, a hum, or a
@@ -30,6 +47,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
   mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
   the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
+- **The menu is there at once** - with `first = "menu"` in `game.config` a game shows Orion's mark and then its name and menu, and the world is made ready
+  behind them. The menu moves all the while, and who plays before all is there waits only for what is left. The shaders the
+  first picture needs are made first. The templates, Bramblewick and Showcase begin so.
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
@@ -117,6 +137,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
 - **The Library in games that draw by themselves** - Bramblewick has towers, halls, walls and houses to drag in, and the Material panel has its
   pictures there too. Undo in the editor goes on with the game's own steps when it has none left (`editor_undoes`), and says nothing in red.
+- **Large scenes in the editor** - a thing is pulled among ten thousand without a hitch (one picture took 830 ms and takes 27, and undo 550 and now 27, on the same machine): only what was
+  changed is read, compared and stood anew. The open editor lays its tools out ten times a second when nobody touches them, which halves what a picture costs.
+- **Comparing costs less** - two long texts are compared where they lie, `starts_with` and `ends_with` read no more than they have to, and `x is none` asks only which of the two `x` is.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
@@ -918,6 +941,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **More pixels at a time in houses and ground** - the light of `render` keeps fewer numbers for each pixel while it works, so a card has room for more of
+  them at once: a quarter less at night and a sixth less by day, as Mesa counts it. The light is the same.
+- **Lit windows cost less at night** - lamps that lie together get a square of cells of their own, wherever the eye is, and what a place asks
+  first is read at once instead of twice. In a trial with 40 lamps 300 metres away a place asks 1.4 of them and not 15.6, with the same light.
 - **Stones far off are plain boxes** - what is built with `mason` is drawn with 12 triangles a stone instead of 44 from 60 metres on, where the bevel
   is thinner than a pixel, and so are most of its shadows.
 - **A small change of the code is in the running game sooner** - `orbit run` read the program's own files again for each file in it, and
@@ -933,6 +960,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
   through, `solid:` corners that answer a `Surface`. `gone_from` is gone, `own_going` takes the same corners as the look,
   `write_deep` takes `told`, `write_going` takes `air`. `hair_look`, `fur_look` and `new_paint` answer a `Look`.
+- **Values are counted faster** - where the compiler knows that a word is an address, or 0, the running program no longer looks up what
+  size of value lies there, and a number is seen to be no value without a call. A tree of small values takes a fifth less time and sorting
+  a million numbers a third less.
+- **Tables with numbers for keys** - a table that began as `{0: 0}` had its keys as texts, and wrote out a number for every read and write. Its keys
+  are numbers now, `{-1: "a"}` is allowed, and the key asked for last is remembered as it is for texts: counting three million numbers
+  goes from 0.52 to 0.11 s.
 - **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
   the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
 - **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
@@ -1014,6 +1047,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A large game could not be built for the web on Windows, "The command line is too long": the parts it is linked from are named in a file.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
@@ -1024,6 +1058,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   what lies around, and believes one drawn pixel less the fewer there are.
 - **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
   something thin that this picture missed, and kept it for some pictures.
+- **Many joined bodies hold together** - chains, rings and welded pieces at sharp angles could take speed out of nothing and fly off at hundreds
+  of metres a second. `physics` now lets go of what a joint was held with as far as the joint is unsure. Beams sag no more than before, at the same speed.
+- **A save that is hurt costs one save, not the game** - the one before the last is kept beside it, `load_game` opens that when the last cannot be read,
+  and `opened_older` says so. `save_soon` leaves the wait for the disk to another thread: 0 ms in place of 61 on a slow disk.
+- **Sound in places costs a third** - water, wind and birds (`bed` in `ambience`) are made once on another core and played again and again, and the eight
+  strongest are heard at a time. Bramblewick had 31 at once, and they were more work than all else in the picture.
+- **A photo does not end the game** - in a browser that hides what is painted the picture comes out empty, and the game goes on.
+- **A window that is closed gives the program one picture more** - it hears `close` while it still runs, and can save.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **Games load fewer orbs** - a function a program has from C is its own name, and no longer brings an orb that has one like it. Every game had

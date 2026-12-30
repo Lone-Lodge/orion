@@ -49,6 +49,15 @@ $name"*) return 0 ;; esac; done
         case " $ONLY" in *" ${1%_test} "*) return 0 ;; esac
         return 1
     }
+    # Whether an orb was changed that says how things look. Most of what flickered came with one of these.
+    draws() {
+        local name
+        for name in render gpu shader vista climate heaven turf flora scenery sea woodland beams flat shine tiles flaws engine; do
+            case " $ONLY" in *" $name "*) return 0 ;; esac
+        done
+        case "$files" in *games/bramblewick/*) return 0 ;; esac
+        return 1
+    }
     # What a gate builds is in tests/, or is a program in the gate itself that says `use`.
     builds_reached() {
         local word
@@ -76,7 +85,9 @@ $name"*) return 0 ;; esac; done
                 about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue
                     # A few are one gate. Many take a quarter of an hour on Linux, and are cut as all are.
                     [ "$(echo $SCREENS | wc -w)" -gt 6 ] || slices="${slices/ screen_test/}"; } ;;
-            value_check|count_test|speed_test|play_test|flaws_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
+            # They look at whole games, so what they see comes from all that draws.
+            flaws_test|blinks_test) about "$gate" || draws || continue ;;
+            value_check|count_test|speed_test|play_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
             docs_check|orb_shapes) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
@@ -128,15 +139,17 @@ weight() {
         reached:*) echo $((10 + $(echo $REACHED | wc -w) / 3)) ;;
         example_check|orb_test) [ -n "$touched" ] && echo 40 || echo 250 ;;
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
-        speed_test) echo 250 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
-        play_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 1 ;;
+        speed_test) [ "$(uname -s)" = Linux ] && echo 120 || echo 230 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
+        play_test) [ "$(uname -s)" = Linux ] && echo 320 || echo 1 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
         screen_test) echo 60 ;;
-        screen_test:*) [ "$(uname -s)" = Linux ] && echo 280 || echo 70 ;;
+        screen_test:*) [ "$(uname -s)" = Linux ] && echo 340 || echo 70 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
-        flaws_test) [ "$(uname -s)" = Linux ] && echo 200 || echo 60 ;;
-        project_test) echo 160 ;; project_identity_test) echo 90 ;; learn_test) [ -n "$touched" ] && echo 30 || echo 90 ;;
-        bridge_test|memory_test) echo 45 ;; first_game_test|orb_shapes|negative_test|combo_test|lsp_test|wire_test) echo 30 ;;
+        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 310 || echo 700; } ;;
+        flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
+        project_test) echo 160 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
+        whole_test|games_test) echo 270 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
+        bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|orb_shapes|negative_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac
 }
