@@ -1293,6 +1293,11 @@ define kept_to_edges(plain: Vec4, s: Surface, air: Air, open: Picture, x: f32, y
         side = right_of(air.ahead, air.lean)
         top = cross(side, air.ahead)
         flat_on = dot(s.facing, out)
+        # How much a way through the picture leans to the surface, here and for each pixel to the side and down: numbers
+        # and not ways, since a card that has to keep more for each pixel works on fewer of them at a time.
+        leans_here = flat_on / away
+        leans_side = dot(s.facing, side) * 2 * air.lens.x / open.width
+        leans_down = 0 - dot(s.facing, top) * 2 * air.lens.y / open.height
         edit sum = vec4(0, 0, 0, 0)
         edit weight: f32 = 0
         loop i in 0 until 4:
@@ -1300,8 +1305,7 @@ define kept_to_edges(plain: Vec4, s: Surface, air: Air, open: Picture, x: f32, y
             b = floor(y) + i // 2
             c = pixel_at(open, to_whole(clamp(a, 0, open.width - 1)), to_whole(clamp(b, 0, open.height - 1)))
             # How far away the surface would be there, if it went on as it is here.
-            along = add(scale(out, 1 / away), add(scale(side, (a - x) * 2 * air.lens.x / open.width), scale(top, (y - b) * 2 * air.lens.y / open.height)))
-            leans = dot(s.facing, along)
+            leans = leans_here + (a - x) * leans_side + (b - y) * leans_down
             there = if abs(leans) < 0.001 then away else clamp(flat_on / leans, away * 0.9, away * 1.1)
             off = (abs(c.w) - there) / (0.004 + away * 0.002)
             w = max(1 - abs(x - a), 0.01) * max(1 - abs(y - b), 0.01) / (0.001 + off * off) * lies_alike(c.w, s.facing)
@@ -1336,9 +1340,10 @@ define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, open: Picture) -> V
     add(add(even, shine), scale(k.colour, k.glow))
 
 define lit_by_lamps(k: Skin, s: Surface, air: Air, lamps: list of Lamp, lamp_shade: Picture) -> Vec3:
-    back = towards_eye(k, s, air)
     edit sum = vec3(0, 0, 0)
     near = lamps_at(s.place, lamps)
+    if near.count is 0: return sum
+    back = towards_eye(k, s, air)
     loop i in 0 until near.count:
         n = lamp_number(near, i, lamps)
         l = lamps[n]
@@ -1352,10 +1357,11 @@ define lit_by_lamps(k: Skin, s: Surface, air: Air, lamps: list of Lamp, lamp_sha
                 fade = 1 - pow(away / l.reach, 4)
                 strong = fade * fade / (away * away + 0.25) * aimed_at(l, shape, s.place)
                 if strong > 0.0001:
-                    light = scale(l.colour, strong * lamp_gets_to(s.place, s.facing, lamps[n + 1], lamp_shade))
                     soft = scale(k.colour, (1 - k.metal) * dot(k.facing, way))
                     seen_in = norm(sub(closest_on(l, shape, s.place, sub(scale(k.facing, 2 * dot(k.facing, back)), back)), s.place))
-                    sum = add(sum, times(add(soft, shine_of(k, seen_in, back)), light))
+                    # What it gives is worked out before its shadow is looked up, so that a card has three numbers to keep meanwhile.
+                    gives = times(add(soft, shine_of(k, seen_in, back)), scale(l.colour, strong))
+                    sum = add(sum, scale(gives, lamp_gets_to(s.place, s.facing, lamps[n + 1], lamp_shade)))
     sum
 
 # How much of a lamp's light gets to a place, 0 to 1, past what stands between. `its` is what
@@ -6018,8 +6024,8 @@ define eye_look(r: Render, c: Copies) -> Look:
 define ask_leaner(edit r: Render, all: list of Copies, s: Sight, v: View):
     marked = marked_now(r.marks)
     idle = idle_now(r, s, if r.bounce > 0 then grid_across * 8 else 0, v.lamps)
-    loop c in all:
-        _ = barer_look(edit r, eye_look(r, c), idle_of(r, c, idle, marked, v.eye.from))
+    asked = loop c in all: collect barer_look(edit r, eye_look(r, c), idle_of(r, c, idle, marked, v.eye.from))
+    loop l in asked: wait_for_look(l)
 
 type ToLean: look: Look, names: list of text
 
@@ -6366,7 +6372,7 @@ define draw_seen(edit r: Render, v: View, air: Air, s: Slot, faces: list of numb
 define send_lamps(edit r: Render, v: View):
     edit w = r.lit_by
     many = length(w.all)
-    edit same = length(w.placed) is many and length(w.whole) > 0 and same_squares(w.eye, v.eye.from)
+    edit same = length(w.placed) is many and length(w.whole) > 0 and (same_squares(w.eye, v.eye.from) or lie_anywhere(w.placed))
     if same:
         loop i, l in w.all:
             old = w.placed[i]
