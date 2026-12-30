@@ -768,6 +768,7 @@ static void list_copy_to(unsigned char *to, const void *list, VkDeviceSize bytes
 static gift *lent;
 static i64 lent_room, lent_next;
 static int has_lent;
+static int rehearsing, lent_before; /* a picture is gone through and not drawn, and whether something was lent when that began */
 static double shown_at;
 i64 gpu_lend(const void *list) {
     gift g;
@@ -1180,8 +1181,8 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
 
 /* The driver takes up to a second for a shader it has not seen, and a game has a hundred.
  * They are made on threads of their own while the program goes on, and waited for when they
- * are used. One that nobody has begun by then is made by the one who waits. */
-struct making { thing of; int bright, begun, done; VkResult said; VkPipeline made; making *next; };
+ * are used. One that nobody has begun by then is made by the one who waits, and one that is `wanted` goes before the rest. */
+struct making { thing of; int bright, begun, done, wanted; VkResult said; VkPipeline made; making *next; };
 #define MAKERS 8
 static making *making_first, *making_last;
 static int makers, making_ends;
@@ -1192,6 +1193,7 @@ static CONDITION_VARIABLE making_news = CONDITION_VARIABLE_INIT;
 #define MAKING_LOCK() AcquireSRWLockExclusive(&making_lock)
 #define MAKING_GIVE() ReleaseSRWLockExclusive(&making_lock)
 #define MAKING_WAIT() SleepConditionVariableSRW(&making_news, &making_lock, INFINITE, 0)
+#define MAKING_WAIT_MS(ms) SleepConditionVariableSRW(&making_news, &making_lock, (DWORD)(ms), 0)
 #define MAKING_TELL() WakeAllConditionVariable(&making_news)
 #else
 static pthread_t maker[MAKERS];
@@ -1201,7 +1203,25 @@ static pthread_cond_t making_news = PTHREAD_COND_INITIALIZER;
 #define MAKING_GIVE() pthread_mutex_unlock(&making_lock)
 #define MAKING_WAIT() pthread_cond_wait(&making_news, &making_lock)
 #define MAKING_TELL() pthread_cond_broadcast(&making_news)
+#define MAKING_WAIT_MS(ms) making_wait_ms(ms)
+static void making_wait_ms(i64 ms) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += (long)(ms % 1000) * 1000000;
+    until.tv_sec += (time_t)(ms / 1000) + until.tv_nsec / 1000000000;
+    until.tv_nsec %= 1000000000;
+    pthread_cond_timedwait(&making_news, &making_lock, &until);
+}
 #endif
+
+/* Out of the row, with the lock. */
+static void making_leaves(making *it) {
+    making **at = &making_first, *before = NULL;
+    while (*at && *at != it) before = *at, at = &before->next;
+    if (!*at) return;
+    *at = it->next;
+    if (making_last == it) making_last = before;
+}
 
 /* With the lock, which is given back meanwhile. */
 static void pipeline_make(making *it) {
@@ -1228,7 +1248,12 @@ static void *maker_works(void *unused) {
             MAKING_WAIT();
             continue;
         }
-        making_first = it->next;
+        for (making *other = it; other; other = other->next)
+            if (other->wanted && !other->begun) {
+                it = other;
+                break;
+            }
+        making_leaves(it);
         if (!it->begun) pipeline_make(it);
     }
     MAKING_GIVE();
@@ -1302,12 +1327,7 @@ static void pipeline_end(making *it) {
     if (!it) return;
     MAKING_LOCK();
     /* Nobody has to make it any longer. */
-    making **at = &making_first, *before = NULL;
-    while (*at && *at != it) before = *at, at = &before->next;
-    if (*at) {
-        *at = it->next;
-        if (making_last == it) making_last = before;
-    }
+    making_leaves(it);
     while (it->begun && !it->done) MAKING_WAIT();
     MAKING_GIVE();
     if (it->made) pvkDestroyPipeline(device, it->made, NULL);
@@ -1444,6 +1464,7 @@ static int pass_begin(int flat) {
 }
 
 i64 gpu_clear(double r, double g, double b, double a, i64 once) {
+    if (rehearsing) return 0;
     clear_colour[0] = (float)r, clear_colour[1] = (float)g, clear_colour[2] = (float)b, clear_colour[3] = (float)a;
     clear_wanted = 1;
     once_wanted = once != 0;
@@ -1816,12 +1837,78 @@ i64 gpu_begin(i64 w, i64 h) {
 /* The picture is done: onto the window with it. */
 static void show_picture(void);
 /* Whether it is time for a picture of something else, and one can be made here: nothing is half drawn, and nothing lent that would be gone after it. */
-i64 gpu_may_rest(void) { return target == screen_picture && !has_lent && ms_now() - shown_at > 20; }
-i64 gpu_step_aside(void) { return 0; }
-i64 gpu_step_back(i64 w, i64 h) { return gpu_begin(w, h); }
-/* Here the screen sets the pace, and nothing is made beside the program. */
-i64 gpu_rest(i64 ms) { (void)ms; return 1; }
-i64 gpu_coming(i64 id) { (void)id; return 0; }
+static int may_stand_aside(void) { return rehearsing ? !lent_before : target == screen_picture && !has_lent; }
+i64 gpu_may_rest(void) { return may_stand_aside() && ms_now() - shown_at > 20; }
+static struct { gift gifts[32]; i64 given[32], target; int rehearsing, has_lent; } aside;
+i64 gpu_step_aside(void) {
+    memcpy(aside.gifts, gifts, sizeof gifts);
+    memcpy(aside.given, given, sizeof given);
+    aside.target = target;
+    aside.rehearsing = rehearsing;
+    aside.has_lent = has_lent;
+    rehearsing = 0;
+    return 0;
+}
+i64 gpu_step_back(i64 w, i64 h) {
+    gpu_begin(w, h);
+    memcpy(gifts, aside.gifts, sizeof gifts);
+    memcpy(given, aside.given, sizeof given);
+    target = aside.target;
+    rehearsing = aside.rehearsing;
+    has_lent = aside.has_lent;
+    return 0;
+}
+/* Here the screen sets the pace of what is shown. With `ms` it waits so long, or until one more shader is there. */
+i64 gpu_rest(i64 ms) {
+    if (ms <= 0) return 1;
+    MAKING_LOCK();
+    MAKING_WAIT_MS(ms);
+    MAKING_GIVE();
+    return 1;
+}
+
+/* What a picture that is gone through will draw with. */
+static struct { i64 id; int kind; } rehearsed[1024];
+static int rehearsed_count;
+static int kind_comes(i64 id, int kind) {
+    thing *t = thing_at(id);
+    if (t->kind != THING_LOOK && t->kind != THING_WORK) return 0;
+    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind);
+    making *it = t->pipelines[kind];
+    MAKING_LOCK();
+    it->wanted = 1;
+    int comes = !it->done;
+    MAKING_GIVE();
+    return comes;
+}
+
+/* Whether a shader is being made that is to be used now, on what is drawn on now. One that is only gone through is noted, and `id` below 0
+ * asks for all of those. Where nothing else can be shown meanwhile the answer is no: the one who draws waits by itself. */
+i64 gpu_coming(i64 id) {
+    int comes = 0;
+    if (id < 0) {
+        for (int i = 0; i < rehearsed_count; i++) comes |= kind_comes(rehearsed[i].id, rehearsed[i].kind);
+        return comes;
+    }
+    if (!may_stand_aside()) return 0;
+    thing *t = thing_at(id), *on = thing_at(target);
+    if (t->kind != THING_LOOK && t->kind != THING_WORK) return 0;
+    int alone = t->kind == THING_LOOK && on->bright == DEEP_ALONE;
+    if (alone && !(t->how & LOOK_DEEP)) return 0;
+    int kind = t->kind == THING_WORK ? 0 : alone ? ON_DEPTH : on->bright + (on->smooth ? 4 : t->how & LOOK_DEEP ? 0 : 2);
+    comes = kind_comes(id, kind);
+    if (!rehearsing) return comes;
+    if (comes && rehearsed_count < (int)(sizeof rehearsed / sizeof *rehearsed)) rehearsed[rehearsed_count].id = id, rehearsed[rehearsed_count++].kind = kind;
+    return 0;
+}
+
+/* A picture is gone through and not drawn, or that is over: then what it asked for is to be waited for, with `gpu_coming(-1)`. */
+i64 gpu_rehearse(i64 on) {
+    if (on) rehearsed_count = 0, lent_before = has_lent;
+    else has_lent = lent_before, target = screen_picture;
+    rehearsing = on != 0;
+    return 1;
+}
 static int is_let_be;
 /* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }

@@ -14,6 +14,7 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 |---|---|
 | make | `Sod` `turf` `regrown` `forget_turf` `blades_in` |
 | while a hand pulls | `regrow` `regrow_on` `is_regrown` |
+| in a land without an end | `grass_follows` |
 | draw | `growing` |
 | a look of your own | `growing_as` `stand_blade` `paint_blade` |
 
@@ -48,6 +49,9 @@ laid on the card when it comes, a few pictures later. Changes that lie on top of
 regrow(edit field, low, top)                                # for each change
 regrow_on(edit field, land, grass_on)                       # in every picture: grass_on(land, at) -> Sod
 ```
+
+`grass_follows(edit field, at)` in every picture, before `regrow_on`, takes the grass along with who walks. It wants a field
+that is a whole number of patches of four metres wide.
 
 ## Good to know
 

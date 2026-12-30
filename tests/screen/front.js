@@ -41,7 +41,7 @@ inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
   }
   // By hand in one browser, and in the other with the one key that is enough, for Play is chosen from the start.
   if (cannotWait) {
-    await page.mouse.move(480 * 0.27, 300 * 0.57);
+    await page.mouse.move(480 * 0.27, 300 * 0.5);
     await page.waitForTimeout(200);
     await page.mouse.down();
     await page.waitForTimeout(120);
