@@ -7,20 +7,36 @@ use math
 use motion
 use option
 use path
-use physics (Body)
+use physics
 use render (Copies)
 use world
 
 component character: f32
+# How many seconds its body lies there when the thing is no more: it falls as it went, over what is `solid`.
+component ragdoll: f32
 
 # Everybody as they are, and as they were a step ago.
-singleton Characters: crowd: Crowd = new_crowd(), was: Crowd = new_crowd(), scene: text = ""
+singleton Characters: crowd: Crowd = new_crowd(), was: Crowd = new_crowd(), scene: text = "", falls: Column<f32> = new_column(), fallen: Fallen = Fallen{}, lay: Fallen = Fallen{}
 
-system characters_begin(edit characters: Characters, place: Place) after walkers_walk:
+system characters_begin(edit characters: Characters, place: Place, who: World, solids: all(at, turned, extent, solid), now) after walkers_walk:
     if characters.scene is not place.scene: characters = Characters{scene: place.scene}
     characters.was = characters.crowd
+    characters.lay = characters.fallen
+    lies_on(edit characters.fallen, now.seconds)
+    # A place that nobody had has turn 0.
+    loop slot, turn in characters.falls.turns:
+        if turn > 0 and characters.falls.items[slot] > 0 and turn is not who.turns[slot]:
+            it = Walked{figure: characters.crowd.figures.items[slot], feet: characters.crowd.feet.items[slot]}
+            near = loop s in rows_in(solids) where s.solid and distance(s.at, it.figure.at) < magnitude(s.extent) / 2 + 4: collect Body{..fixed(box(s.extent), s.at), turned: quat_about(vec3(0, 1, 0), s.turned * 6.2831855)}
+            falls_down(edit characters.fallen, it, near + ground_under(it.figure.at, near), characters.falls.items[slot])
+            characters.falls.items[slot] = 0
 
-system characters_go(at, turned, character, maybe paint, me, edit characters: Characters, ways: Ways, who: World, now) after characters_begin:
+# Is nothing `solid` under the feet? Then it was the land, and that is flat enough where somebody lies.
+define ground_under(at: Vec3, near: list of Body) -> list of Body:
+    if any(near, (b: Body) -> truth: abs(b.at.y + b.shape.size.y / 2 - at.y) < 0.3 and abs(b.at.x - at.x) < b.shape.size.x / 2 and abs(b.at.z - at.z) < b.shape.size.z / 2): return []
+    [fixed(box(vec3(12, 2, 12)), vec3(at.x, at.y - 1, at.z))]
+
+system characters_go(at, turned, character, maybe paint, maybe ragdoll, me, edit characters: Characters, ways: Ways, who: World, now) after characters_begin:
     if now.seconds <= 0: return
     ground = (p: Vec3) -> f32: if ways.land.laid > 0 and ways.land.map.made then height_at(ways.land.map, p, at.y) else at.y
     there = has_part(characters.crowd.figures, who, me)
@@ -28,17 +44,18 @@ system characters_go(at, turned, character, maybe paint, me, edit characters: Ch
     now_is = goes_with(before, at, turned, ground, now.seconds)
     put(edit characters.crowd.figures, who, me, now_is.figure)
     put(edit characters.crowd.feet, who, me, now_is.feet)
+    put(edit characters.falls, who, me, unwrap_or(ragdoll, 0))
 
 system characters_seen(characters: Characters, who: World, now) -> list of Copies:
-    if length(characters.crowd.figures.items) is 0: return []
+    if length(characters.crowd.figures.items) is 0 and population(characters.fallen.who) is 0: return []
     # The same body on the card as the one who is steered has.
     if not slot_has("adventure:models"): slot_set("adventure:models", [mannes_on_card(orion_body())])
     models: list of Mannes = slot_get("adventure:models")
-    drawn_mannes(models[0], stands_between(characters.was, characters.crowd, who, now.part))
+    drawn_mannes(models[0], stands_between(stands_in(characters.was, new_column(), who), stands_in(characters.crowd, new_column(), who), now.part) +
+        stands_between(stands_in(characters.lay.crowd, characters.lay.bodies, characters.lay.who), stands_in(characters.fallen.crowd, characters.fallen.bodies, characters.fallen.who), now.part))
 
-define stands_between(was: Crowd, is_now: Crowd, who: World, part: f32) -> list of Stand:
-    nobody_fell: Column<Body> = new_column()
-    after = crowd_stands(is_now, who, skeletons(is_now, nobody_fell, who), none)
-    before = crowd_stands(was, who, skeletons(was, nobody_fell, who), none)
+define stands_in(crowd: Crowd, bodies: Column<Body>, who: World) -> list of Stand: crowd_stands(crowd, who, skeletons(crowd, bodies, who), none)
+
+define stands_between(before: list of Stand, after: list of Stand, part: f32) -> list of Stand:
     if part >= 1 or length(before) is not length(after): return after
     loop i, s in after: collect if distance(before[i].pose.at, s.pose.at) > 1 then s else Stand{..s, pose: mix_pose(before[i].pose, s.pose, part)}

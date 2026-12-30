@@ -46,7 +46,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   are read again when they are saved while the game runs. F3 under `orbit run` shows what a figure is, wants and has just been through, and F4 the next.
   The ring of the editor has them too: a mind, a state, a team, goods or a talk for the thing that is chosen, while the game runs.
 - **People who walk** - `use character` and `character = 1.75` on a thing in the scene is somebody on two legs who goes where the thing goes, led by a mind, a path or the game, with
-  steps, lean and turns from how fast it moves and feet that do not slide.
+  steps, lean and turns from how fast it moves and feet that do not slide. With `ragdoll = 8` its body falls when the thing is destroyed, as it went, and lies there eight seconds.
 - **A list of names beside the whole orb** - `use option (is_some)` and `use option` in one file show all of `option`; before, the list hid the rest, so what one feature of a
   game asked for by name could stop another from building.
 - **What a game's own component is changed to in the editor or the scene holds at once** - it was kept from before until the game began anew.
