@@ -937,11 +937,15 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **Lamps shine into skin** - what `lit_skin` and `skin_look` draw lets the light of lamps in as it does the sun's: the edge of a shadow on skin, wax or
+  jade is soft and takes the colour of what is inside.
+- **Hills of rock** - where the land of `vista` is too steep for grass it has cracks and swellings, grey here and warmer there, and no longer a pattern as in
+  woven cloth. `split_rock` in `render` is the same for a look of your own.
 - **Work on the card goes side by side** - a `compute` waits for those before it only when it reads what they wrote, or writes what they read. In Bramblewick more
   than half of the waits are gone. The screen tests ask Vulkan's own layer whether anything begins too early.
 - **Small shine keeps still, and rough metal is as light as it is** - where the way a surface faces changes much from one pixel to the next, `lit` takes it as rougher, so
   wet stone and thin edges do not glitter as the eye moves. Light that is thrown about in the pits of a rough metal comes out again.
-- **Moonlight instead of blue** - night and dusk in `heaven` and `skydial` are nearer to grey, as a night looks to the eye.
+- **Moonlight instead of blue** - night and dusk in `heaven` and `skydial` are nearer to grey, as a night looks to the eye, also in games with the plain sky of `render`. A sunset lays less rose on what it does not reach.
 - **More pixels at a time in houses and ground** - the light of `render` keeps fewer numbers for each pixel while it works, so a card has room for more of
   them at once: a quarter less at night and a sixth less by day, as Mesa counts it. The light is the same.
 - **Lit windows cost less at night** - lamps that lie together get a square of cells of their own, wherever the eye is, and what a place asks
@@ -961,6 +965,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `Copies.depth` and `Copies.went` are only for what has holes. `moves:` names what changes, `clear: true` what one sees
   through, `solid:` corners that answer a `Surface`. `gone_from` is gone, `own_going` takes the same corners as the look,
   `write_deep` takes `told`, `write_going` takes `air`. `hair_look`, `fur_look` and `new_paint` answer a `Look`.
+- **Values are counted faster** - where the compiler knows that a word is an address, or 0, the running program no longer looks up what
+  size of value lies there, and a number is seen to be no value without a call. A tree of small values takes a fifth less time and sorting
+  a million numbers a third less.
+- **Tables with numbers for keys** - a table that began as `{0: 0}` had its keys as texts, and wrote out a number for every read and write. Its keys
+  are numbers now, `{-1: "a"}` is allowed, and the key asked for last is remembered as it is for texts: counting three million numbers
+  goes from 0.52 to 0.11 s.
 - **`physics` keeps up with Rapier** in large heaps: 8,000 boxes 28 -> 10 ms a step on four cores, 8,000 balls 18 -> 6, with
   the same sums on one core, on all of them and in a page. What touches is kept from step to step, and nearly all of a step is shared.
 - **Small records are given to functions and handed back without memory**, `f32` parameters stay 32 bits, and the threads of
@@ -1042,6 +1052,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **No dotted line where a lake meets a cliff** - foam thinner than a pixel is drawn as wide as one and as much fainter.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **A picture of layers is whole before it is read** - what drew with `layers` right after a part of it was laid in could begin too early on a fast card, and
