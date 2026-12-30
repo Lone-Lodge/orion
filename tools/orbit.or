@@ -1167,7 +1167,7 @@ define in_parts(clang: text, args: list of text) -> list of text:
         write_or_stop("{program}.empty.ll", "")
         if run_command_quiet(clang, without + ["-c", "{program}.empty.ll", "-o", "{program}.empty.o"]) is 0: flags = flags + without
         loop end in ["ll", "o"]: _ = remove_file("{program}.empty.{end}")
-    how = sha256_hex(join(flags, " ") + capture_stdout(clang, ["--version"]))
+    how = sha256_hex(join(flags, " ") + (if slot_has("orbit:record") then "record" else "") + capture_stdout(clang, ["--version"]))
     edit objects: list of text = []
     edit going: list of Making = []
     slot_set("orbit:part failed", 0)
@@ -1192,7 +1192,7 @@ define in_parts(clang: text, args: list of text) -> list of text:
 define is_placed(program: text) -> truth: contains(read_file(program), "\n    ;fn ")
 
 define noted_well(ir: text, told: table of text) -> text:
-    if is_debugged() then with_debug(ir, told, cwd(), target_os() is 0) else if contains(ir, "\n    ;fn ") then with_places(ir, cwd(), target_os() is 0) else ir
+    if is_debugged() then with_debug(ir, told, cwd(), target_os() is 0) else if contains(ir, "\n    ;fn ") then with_places(ir, cwd(), target_os() is 0, slot_has("orbit:record")) else ir
 
 # What a part knows of types is in it as names only, and a type that is changed changes what is made of the part.
 define types_of(ir: text, told: table of text) -> text:
@@ -2049,13 +2049,20 @@ define way_short(place: text) -> text:
 define way_read(exe: text, addresses: text) -> list of Stand:
     tool = way_tool()
     if tool is "" or not file_exists(exe): return []
-    asked = loop a in split(addresses, " ") where a is not "": "0x{a}"
+    keep(way_rows(tool, exe, loop a in split(addresses, " ") where a is not "": a), (s) -> truth: s.times > 0)
+
+# One row with no `times` for each address, and after it the functions that stand there, the innermost first.
+define way_rows(tool: text, exe: text, addresses: list of text) -> list of Stand:
+    asked = loop a in addresses: "0x{a}"
     how = if contains(last_part(tool), "addr2line") then ["-a", "-f", "-i", "-e", exe] else ["--output-style=GNU", "-a", "-f", "-i", "--obj={exe}"] + (if target_os() is 0 then ["--relative-address"] else [])
     rows = split(replace(capture_stdout(tool, how + asked), "\r", ""), "\n")
     edit found: list of Stand = []
     edit i = 0
-    loop while i + 1 < length(rows):
-        if starts_with(rows[i], "0x"): i += 1
+    loop while i < length(rows):
+        if starts_with(rows[i], "0x"):
+            found = append(found, Stand{name: "", at: "", times: 0})
+            i += 1
+        else if i + 1 >= length(rows): break
         else:
             place = split(rows[i + 1], " (")[0]
             cut = last_place(place, ":")
@@ -2070,6 +2077,85 @@ define way_name(name: text) -> text:
     if name is "orion_main": return "main"
     words = split(split(split(name, "$")[0], "__in_")[0], "__")
     if contains(name, "lambda_") then "(a function written there)" else words[length(words) - 1]
+
+# Where a program was when it was looked at, as runtime/orion_looks.c wrote it down: what takes the time, and what was
+# done in the pictures that took too long.
+type Looked: name: text, at: text, own: number, all: number
+
+define tell_looks(noted: text):
+    rows = split(noted, "\n")
+    if length(rows) < 3: return
+    counts = split(rows[1], " ")
+    all = to_whole(counts[0] as number)
+    waits = to_whole(counts[1] as number)
+    if all is 0: return
+    edit seen: table of truth = {}
+    loop i in 2 until length(rows):
+        words = split(rows[i], " ")
+        loop k in 2 until length(words): seen[words[k]] = true
+    stands = stands_at(rows[0], map_keys(seen))
+    if length(stands) is 0: return
+    eprint("\nwhere the program was, looked at {all} times, one each ms" + (if waits > 0 then "; in {percent(waits, all)} of them it waited" else ""))
+    rest = part(rows, 2, length(rows))
+    told_looks(rest, stands, -1, all - waits, 12)
+    edit slow: table of number = {}
+    loop row in rest:
+        words = split(row, " ")
+        if length(words) > 1 and words[0] is not "0": slow[words[0]] = get_or(slow, words[0], 0) + to_whole(words[1] as number)
+    loop picture in sort_by(map_keys(slow), (a: text, b: text) -> truth: slow[a] > slow[b]):
+        eprint("\npicture {picture}, looked at {slow[picture]} times")
+        told_looks(rest, stands, to_whole(picture as number), slow[picture], 3)
+
+define percent(n: number, all: number) -> text: pad_left("{(n * 1000 // max(all, 1)) / 10}", 5, " ") + " %"
+
+# The functions with the most time of their own, of all pictures (-1) or of one.
+define told_looks(rows: list of text, stands: table of list of Stand, picture: number, all: number, most: number):
+    edit found: table of Looked = {}
+    loop row in rows:
+        words = split(row, " ")
+        if length(words) < 3 or (picture >= 0 and words[0] is not "{picture}"): continue
+        times = to_whole(words[1] as number)
+        edit first = true
+        edit met: table of truth = {}
+        loop k in 2 until length(words):
+            loop s in get_or(stands, words[k], []):
+                if first:
+                    # Each line of its own, for the time is in lines.
+                    key = "{s.name}\t{s.at}"
+                    if not has(found, key): found[key] = Looked{name: s.name, at: s.at, own: 0, all: 0}
+                    found[key].own += times
+                    first = false
+                if not has(met, s.name):
+                    met[s.name] = true
+                    if not has(found, s.name): found[s.name] = Looked{name: s.name, at: "", own: 0, all: 0}
+                    found[s.name].all += times
+    edit functions: table of Looked = {}
+    loop key, f in found:
+        if f.at is "": continue
+        if not has(functions, f.name): functions[f.name] = Looked{name: f.name, at: f.at, own: 0, all: found[f.name].all}
+        # The line that has the most of it speaks for the function.
+        if f.own > get_or(found, "{f.name}\t{functions[f.name].at}", f).own: functions[f.name].at = f.at
+        functions[f.name].own += f.own
+    if picture < 0: eprint("   itself  with all it calls")
+    loop i, name in sort_by(map_keys(functions), (a: text, b: text) -> truth: functions[a].own > functions[b].own):
+        f = functions[name]
+        if i >= most or f.own * 100 < all: break
+        eprint("  {percent(f.own, all)}  {percent(f.all, all)}  {pad_right(name, 30, " ")} {f.at}")
+
+# What stands at each address, asked for some thousands at a time, for a command has only so much room.
+define stands_at(exe: text, addresses: list of text) -> table of list of Stand:
+    edit found: table of list of Stand = {}
+    tool = way_tool()
+    if tool is "" or not file_exists(exe): return found
+    edit from = 0
+    loop while from < length(addresses):
+        some_of = part(addresses, from, min(from + 1500, length(addresses)))
+        from += 1500
+        edit now = 0 - 1
+        loop s in way_rows(tool, exe, some_of):
+            if s.times is 0: now += 1
+            else if now >= 0 and now < length(some_of): found[some_of[now]] = append(get_or(found, some_of[now], []), s)
+    found
 
 define from_here(path: text) -> text:
     here = cwd() + "/"
@@ -3375,7 +3461,8 @@ define cli_built(path: text) -> text:
         ll = "{beside}.ll"
         exe = beside
     # Beside the usual one, which then need not be made again.
-    if is_debugged() and not packaged: exe = (if ends_with(exe, ".exe") then part(exe, 0, length(exe) - 4) else exe) + "_debug" + (if ends_with(exe, ".exe") then ".exe" else "")
+    beside_it = if is_debugged() then "_debug" else if slot_has("orbit:record") then "_record" else ""
+    if beside_it is not "" and not packaged: exe = (if ends_with(exe, ".exe") then part(exe, 0, length(exe) - 4) else exe) + beside_it + (if ends_with(exe, ".exe") then ".exe" else "")
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
     fetch_what_lacks(path, compiler, dirs)
@@ -3552,12 +3639,18 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
         _ = env_put("ORION_TIMES", kept)
         eprint(c_dim("what each picture's time goes to is in {kept}, new every other second"))
     if is_named(): eprint(c_dim("for NVIDIA Nsight Graphics: start {exe} from there, and everything has its name from the code"))
-    if slot_has("orbit:record"): _ = env_put("ORION_RECORD", "{path_drop_or(path)}.trace")
+    looks = "{exe}.looks"
+    if slot_has("orbit:record"):
+        _ = env_put("ORION_RECORD", "{path_drop_or(path)}.trace")
+        if has_places(): _ = env_put("ORION_LOOKS", looks)
     if env("ORION_LAUNCHER") is not "": eprint("orbit: it runs")
     way = "{exe}.way"
     _ = remove_file(way)
     _ = env_put("ORION_WAY", way)
     code = if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
+    if file_exists(looks):
+        tell_looks(read_file(looks))
+        _ = remove_file(looks)
     if file_exists(way):
         tell_way(read_file(way))
         _ = remove_file(way)

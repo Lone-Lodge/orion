@@ -1,0 +1,188 @@
+/* orion_looks.c - where a program is, looked at a thousand times a second. Part of orion_rt.c.
+ *
+ * `orbit run --record` hands over ORION_LOOKS, a file. A thread of its own asks where the program's first thread is, with
+ * the way there (orion_way.c), and nothing has to be written in the program for it. The same way seen again is counted, for all of the
+ * time and for each picture that took too long (record.c). `orbit` reads the file and says functions and lines.
+ * A thread that waits, for the card or a file, is not woken by it: that is counted as waiting. */
+#if !defined(__wasm__) && !defined(__APPLE__) && !defined(__ANDROID__) && (defined(__x86_64__) || defined(__aarch64__))
+enum { LOOK_DEEP = 40, LOOK_ROOM = 1 << 17 };
+typedef struct { unsigned at[LOOK_DEEP]; unsigned char count, waits; unsigned picture; } look_seen;
+static look_seen *looks;
+static unsigned long long volatile looks_count;
+static int volatile looks_on, looks_ended;
+static uintptr_t looks_base;
+
+static void look_noted(const unsigned *at, int count, int waits) {
+    look_seen *it = &looks[looks_count % LOOK_ROOM];
+    it->count = (unsigned char)count;
+    it->waits = (unsigned char)waits;
+    it->picture = (unsigned)turns_recorded + 1;
+    if (count) memcpy(it->at, at, (size_t)count * sizeof *at);
+    looks_count++;
+}
+
+#if defined(_WIN32)
+static HANDLE looks_at;
+static DWORD WINAPI looks_go(LPVOID unused) {
+    (void)unused;
+    IMAGE_NT_HEADERS *head = (IMAGE_NT_HEADERS *)(looks_base + (uintptr_t)((IMAGE_DOS_HEADER *)looks_base)->e_lfanew);
+    DWORD64 size = head->OptionalHeader.SizeOfImage;
+    FILETIME a, b, kernel, user;
+    unsigned long long was = 0;
+    timeBeginPeriod(1);
+    while (looks_on) {
+        Sleep(1);
+        /* No time of its own since the last look: it waits. The clock for that is coarse, so only after some looks. */
+        static int still;
+        unsigned long long now = 0;
+        if (GetThreadTimes(looks_at, &a, &b, &kernel, &user))
+            now = ((unsigned long long)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) + ((unsigned long long)user.dwHighDateTime << 32 | user.dwLowDateTime);
+        still = now == was ? still + 1 : 0;
+        was = now;
+        CONTEXT c;
+        unsigned at[LOOK_DEEP];
+        int count = 0;
+        c.ContextFlags = CONTEXT_FULL;
+        if (SuspendThread(looks_at) == (DWORD)-1) break;
+        /* Nothing here may ask for memory or a lock: the thread that stands still may hold it. */
+        if (GetThreadContext(looks_at, &c)) {
+            int exact = 1;
+            for (int i = 0; i < 256 && count < LOOK_DEEP && c.Rip; i++) {
+                DWORD64 image = 0, frame = 0;
+                void *data = NULL;
+                if (c.Rip >= looks_base && c.Rip < looks_base + size) at[count++] = (unsigned)(c.Rip - looks_base - (exact ? 0 : 1));
+                PRUNTIME_FUNCTION of = RtlLookupFunctionEntry(c.Rip, &image, NULL);
+                if (of) RtlVirtualUnwind(0, image, c.Rip, of, &c, &data, &frame, NULL);
+                else if (i == 0) { c.Rip = *(DWORD64 *)c.Rsp; c.Rsp += 8; }
+                else break;
+                exact = 0;
+            }
+        }
+        ResumeThread(looks_at);
+        look_noted(at, count, still > 16);
+    }
+    looks_ended = 1;
+    return 0;
+}
+static int looks_begin(void) {
+    looks_base = (uintptr_t)GetModuleHandleW(NULL);
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &looks_at, 0, FALSE, DUPLICATE_SAME_ACCESS)) return 0;
+    HANDLE t = CreateThread(NULL, 0, looks_go, NULL, 0, NULL);
+    if (t) SetThreadPriority(t, THREAD_PRIORITY_TIME_CRITICAL);
+    return t != NULL;
+}
+#else
+#include <errno.h>
+#include <sys/syscall.h>
+#include <fcntl.h>
+static pid_t looks_at;
+static int volatile look_asked;
+typedef struct { unsigned at[LOOK_DEEP]; int count; } look_way;
+static _Unwind_Reason_Code look_step(struct _Unwind_Context *c, void *into) {
+    look_way *w = (look_way *)into;
+    int exact = 0;
+    uintptr_t at = _Unwind_GetIPInfo(c, &exact);
+    if (at > looks_base && at < WAY_ENDS) w->at[w->count++] = (unsigned)(at - looks_base - (exact ? 0 : 1));
+    return w->count < LOOK_DEEP ? _URC_NO_REASON : _URC_END_OF_STACK;
+}
+static void look_here(int sig, siginfo_t *info, void *context) {
+    (void)sig; (void)info; (void)context;
+    int was = errno;
+    look_way w = {{0}, 0};
+    if (look_asked) {
+        _Unwind_Backtrace(look_step, &w);
+        /* The first is this function. */
+        if (w.count > 1) look_noted(w.at + 1, w.count - 1, 0);
+        look_asked = 0;
+    }
+    errno = was;
+}
+static void *looks_go(void *unused) {
+    (void)unused;
+    char path[64], said[512];
+    snprintf(path, sizeof path, "/proc/self/task/%d/stat", (int)looks_at);
+    int file = open(path, O_RDONLY | O_CLOEXEC), waited = 0;
+    struct timespec each = {0, 1000000};
+    while (looks_on) {
+        nanosleep(&each, NULL);
+        if (look_asked && ++waited < 50) continue;
+        waited = 0;
+        ssize_t n = file < 0 ? 0 : pread(file, said, sizeof said - 1, 0);
+        said[n > 0 ? n : 0] = 0;
+        char *state = strrchr(said, ')');
+        if (state && state[1] == ' ' && state[2] != 'R') { look_noted(NULL, 0, 1); continue; }
+        look_asked = 1;
+        syscall(SYS_tgkill, getpid(), looks_at, SIGPROF);
+    }
+    if (file >= 0) close(file);
+    looks_ended = 1;
+    return NULL;
+}
+static int looks_begin(void) {
+    struct sigaction act;
+    pthread_t t;
+    looks_base = way_base();
+    looks_at = (pid_t)syscall(SYS_gettid);
+    memset(&act, 0, sizeof act);
+    act.sa_sigaction = look_here;
+    act.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGPROF, &act, NULL);
+    /* The first time it reads its tables, and asks for memory. */
+    look_way w = {{0}, 0};
+    _Unwind_Backtrace(look_step, &w);
+    if (pthread_create(&t, NULL, looks_go, NULL)) return 0;
+    pthread_detach(t);
+    return 1;
+}
+#endif
+
+typedef struct { unsigned long long key; const look_seen *is; unsigned picture; long long times; } look_way_seen;
+static void looks_write(void) {
+    const char *path = getenv("ORION_LOOKS");
+    char exe[4096];
+    if (!looks_on) return;
+    looks_on = 0;
+    for (int i = 0; i < 100 && !looks_ended; i++) __orion_sleep_ms(1);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    enum { WAYS = 1 << 18 };
+    look_way_seen *ways = (look_way_seen *)calloc(WAYS, sizeof *ways);
+    long long waits = 0, all = 0;
+    unsigned long long n = looks_count;
+    for (unsigned long long i = n > LOOK_ROOM ? n - LOOK_ROOM : 0; i < n; i++) {
+        const look_seen *it = &looks[i % LOOK_ROOM];
+        unsigned slow = 0;
+        all++;
+        waits += it->waits;
+        for (int k = 0; k < pictures_took.hitches; k++) if (pictures_took.worst[k].number == it->picture) slow = it->picture;
+        /* What the program waited for matters only where it held a picture up. */
+        if (it->waits && !slow) continue;
+        unsigned long long key = 14695981039346656037ull + slow;
+        for (int k = 0; k < it->count; k++) key = (key ^ it->at[k]) * 1099511628211ull;
+        size_t cell = (size_t)(key % WAYS);
+        for (int tries = 0; tries < 64 && ways[cell].times && ways[cell].key != key; tries++) cell = (cell + 1) % WAYS;
+        if (ways[cell].times && ways[cell].key != key) continue;
+        ways[cell].key = key;
+        ways[cell].is = it;
+        ways[cell].picture = slow;
+        ways[cell].times++;
+    }
+    fprintf(f, "%s\n%lld %lld\n", self_exe(exe, sizeof exe) ? exe : "", all, waits);
+    for (size_t i = 0; i < WAYS; i++) if (ways[i].times) {
+        fprintf(f, "%u %lld", ways[i].picture, ways[i].times);
+        for (int k = 0; k < ways[i].is->count; k++) fprintf(f, " %x", ways[i].is->at[k]);
+        fputc('\n', f);
+    }
+    fclose(f);
+    free(ways);
+}
+__attribute__((constructor)) static void looks_from_start(void) {
+    const char *path = getenv("ORION_LOOKS");
+    if (!path || !*path) return;
+    looks = (look_seen *)calloc(LOOK_ROOM, sizeof *looks);
+    if (!looks) return;
+    looks_on = 1;
+    if (!looks_begin()) looks_on = 0;
+    atexit(looks_write);
+}
+#endif
