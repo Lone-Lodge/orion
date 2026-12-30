@@ -39,6 +39,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The arms of a `choose` may stand on one line, `choose way: up then down, down then up`.
 - A function written for any type is handed on by its name, `each(rows, max_of)`; `each(rows, (r): r[0])` where `rows` holds fractions, and
   `combine(words, [], (t, w): append(t, w))` without a written type.
+- `combine(names, Leaf, put)` where `Leaf` is a case of a type of your own learns what the tree holds; the names came out as numbers.
 - `find_where(users, (u): u.id is 3) or error("no such user")` makes a `result` of a `maybe`.
 - `?` where the function cannot answer with the failure is an error; it gave a random number, or a crash. In a function with `edit` it hands
   on the error of a `result` of another type.
