@@ -171,6 +171,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
 | `ways_to_begin()` | what is under "New" in the menu: `[WayToBegin{name: "Winter", sends: [send(Season{at: 2})]}]` |
 | `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/loading/README.md) |
+| `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/modmenu/README.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
@@ -193,6 +194,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
+| [`effects`](../orbs/effects) | `effect` in the scene burns, smokes or sprays |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
 | [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |

@@ -21,6 +21,8 @@ draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses), swayi
 - **What stands outside is said to be outside**: `outside(seen, c)` takes any `Copies` and makes
   it wet, and white on what faces up. `swaying` bends it in the wind too, `ground_copies` is
   the land with its puddles, ash and snow, and `meadow` takes the tufts of `grass`.
+- **What is trodden is seen**: `follow_tracks(edit seen, edit t)` once a picture, with the `Tracks` of [`tracks`](../tracks), before
+  anything is drawn. The ground takes prints, the lawn lies down, and flowers and tufts said to be `tender(seen, c)` give way.
   `rocky` is `outside` for rock: it splits along flat sides, with cracks, lichen and moss.
 - **For `swaying`** a model stands on y 0, and `on` of its corners says how much it bends and
   trembles: `vec2(1, 0)` for a trunk, `vec2(1, 1)` for leaves.
@@ -42,7 +44,7 @@ draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses), swayi
 | for a program | `new_scenery` `show_weather` `follow_year` `let_fall` `splash` |
 | the light | `sky_light` `sky_fog` `flash_lamps` |
 | with real clouds | `sky_over` `light_over` |
-| what is drawn | `ground_mesh` `ground_copies` `outside` `rocky` `swaying` `meadow` `lawn` `lake_mesh` `lake_copies` |
+| what is drawn | `ground_mesh` `ground_copies` `outside` `rocky` `swaying` `tender` `follow_tracks` `meadow` `lawn` `lake_mesh` `lake_copies` |
 | in a look of your own | `in_weather` `Now` `ground_there` `ground_lit` `ground_lit_as` `idle_ground` `lake_lit` `grass_now` `gust_there` `snow_cover` `weathered` |
 
 A look of your own asks for `patches: list of Patch` and `now: Now`, which `in_weather(seen, c)` gives it,

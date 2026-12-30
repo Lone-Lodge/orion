@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -14,6 +14,7 @@ cd "$(dirname "$0")/.."
 DRAWN="card 100 can grow
 render 400 render: drawn
 vfx 200 vfx: flown
+effects 100 effects: burnt
 glb 100 glb: drawn
 models 100 models: come
 extras 100 extras: drawn
@@ -51,6 +52,7 @@ miniature 100 miniature: drawn
 inspect 100 inspect: drawn
 editor 100 editor: drawn
 preview 100 preview: drawn
+effect_window 100 effect_window: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
 ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused"

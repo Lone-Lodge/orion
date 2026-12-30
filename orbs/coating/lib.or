@@ -1,20 +1,25 @@
-# coating - what a surface is like: gold, rubber, glass or a colour of one's own, on the thing that is chosen.
+# coating - what a surface is like: gold, rubber, glass or a colour of one's own, on the thing that is chosen, from the ring round it or on the desk.
 #
 #   coating_tool
 #   coating_asks  show_coatings, for what draws the game
+#   PartCoated  coat_parts, for a game whose lines have parts, as walls and a roof
 #
 # `engine` has it by itself. See README.md.
 
 use bridge
-use editor (Tool, ToolSide, Worked, WouldBe, new_desk, thing_let_go, tool)
+use editor (Deed, DeedAt, Tool, ToolSide, Worked, WouldBe, deed, deed_done, deed_pull, new_desk, thing_let_go, tool, with_deeds, with_preview)
 use gpu
-use inspect (all_chosen)
+use inspect (all_chosen, thing_under)
 use library (lit_in_studio, on_screen_colour)
 use material (Paving)
+use log
 use math
+use preview
 use scene
 use shader
+use toolbelt (picture_sign)
 use ui
+use window (Screen)
 
 # --- The ready-made ---
 
@@ -51,17 +56,17 @@ define write_vec(c: Vec3) -> text: "({c.x}, {c.y}, {c.z})"
 # --- Pictures of them ---
 
 type CoatingBall: place: Vec4, on: Vec2
-type CoatingSeen: paint: Vec3, rough: f32, metal: f32, glow: f32, clear: f32
+type CoatingSeen: paint: Vec3, rough: f32, metal: f32, glow: f32, clear: f32, wide: f32 = 1
 
 ball_side = 128
 
 # Whether the tool was looked at and has pictures left to make. What draws the game asks, and then calls `show_coatings`.
 public define coating_asks() -> truth:
     example coating_asks() is false
-    if not slot_has("coating:asks"): return false
-    asks: truth = slot_get("coating:asks")
+    asks = slot_get("coating:asks", false)
     if asks: slot_set("coating:asks", false)
-    asks and length(balls_now()) < length(readymades())
+    # A ring is made once and stands, so all of them are to be there before it.
+    (asks or slot_get("coating:ring", false)) and length(balls_now()) < length(readymades())
 
 define balls_now() -> list of Given:
     if not slot_has("coating:balls"): return []
@@ -71,8 +76,7 @@ define balls_now() -> list of Given:
 # Draws one picture of a ready-made surface at a time, before the game's own.
 # no example: needs a graphics card - proven by tests/screen/editor.or
 public define show_coatings():
-    if not slot_has("coating:pen"): slot_set("coating:pen", look(shader_of(coating_corner), shader_of(coating_pixel), onto: Onto.usual))
-    pen: Look = slot_get("coating:pen")
+    pen = coating_pen()
     # In a page a look is made while the game goes on.
     if not is_made(pen): return
     balls = balls_now()
@@ -84,10 +88,32 @@ public define show_coatings():
         none then vec3(0.42, 0.42, 0.42)
     made = picture(ball_side, ball_side, [])
     draw_on(made)
-    background(coating_ground, once: true)
+    # Nothing round it, for it lies on the desk and on the round signs of a ring.
+    background(vec4(coating_ground.x, coating_ground.y, coating_ground.z, 0), once: true)
     draw(pen, 3, 1, [one(CoatingSeen{paint: if r.kind is waxy_kind then vec3(0.7, 0.55, 0.35) else paint, rough: r.rough, metal: r.metal, glow: r.glow, clear: if r.kind is clear_kind then 1 else if r.kind is frosted_kind then 0.5 else 0})])
     draw_on_screen()
     slot_set("coating:balls", append(balls, made))
+
+define coating_pen() -> Look:
+    if not slot_has("coating:pen"): slot_set("coating:pen", look(shader_of(coating_corner), shader_of(coating_pixel), onto: Onto.usual))
+    pen: Look = slot_get("coating:pen")
+    pen
+
+# One surface on a ball as large as the window it is in.
+define ball_showing(as: CoatingSeen) -> Showing: showing((r: PreviewRoom) -> maybe Given: ball_drawn(as, r))
+
+define ball_drawn(as: CoatingSeen, r: PreviewRoom) -> maybe Given:
+    pen = coating_pen()
+    if not is_made(pen): return none
+    # Each window has a picture that is drawn on again.
+    name = "coating:in {r.name} {r.width} {r.height}"
+    if not slot_has(name): slot_set(name, picture(r.width, r.height, []))
+    on: Given = slot_get(name)
+    draw_on(on)
+    background(coating_ground, once: true)
+    draw(pen, 3, 1, [one(CoatingSeen{..as, wide: r.width / r.height})])
+    draw_on_screen()
+    some(on)
 
 coating_ground = Vec4{x: 0.095, y: 0.095, z: 0.095, w: 1}
 
@@ -97,9 +123,11 @@ define coating_corner(corner: number, _item: number) -> CoatingBall:
     CoatingBall{place: vec4(x, y, 0.5, 1), on: vec2(x * 1.12, y * 1.12)}
 
 define coating_pixel(s: CoatingBall, seen: CoatingSeen) -> Vec4:
-    away = magnitude2(s.on)
+    # The window may be wider than it is high, and the ball is round.
+    on = vec2(s.on.x * seen.wide, s.on.y)
+    away = magnitude2(on)
     far = min(away, 0.998)
-    facing = norm(vec3(s.on.x, s.on.y, sqrt(max(1 - far * far, 0.0001))))
+    facing = norm(vec3(on.x, on.y, sqrt(max(1 - far * far, 0.0001))))
     whole = add(lit_in_studio(Paving{colour: seen.paint, lean: vec2(0, 0), high: 0.5, rough: seen.rough, metal: seen.metal}, facing), scale(seen.paint, min(seen.glow, 2)))
     # Glass is seen by what it throws back and by its edge, and lets the rest through: clear that is dark, and frosted like milk.
     thrown = lit_in_studio(Paving{colour: vec3(0, 0, 0), lean: vec2(0, 0), high: 0.5, rough: max(seen.rough, 0.08), metal: 0}, facing)
@@ -112,7 +140,7 @@ define coating_pixel(s: CoatingBall, seen: CoatingSeen) -> Vec4:
 
 # --- The tool ---
 
-type CoatingWish: take_ready(number), take_colour(number), pull_hue, pull_strength, pull_light, pull_value(text), take_off
+type CoatingWish: take_ready(number), take_for_part(text, number), take_colour(number), pull_hue, pull_strength, pull_light, pull_value(text), take_off, look_round
 
 # What the sliders of the colour were set to, and for which colour, since grey has no hue to read back.
 type CoatingHue: hue: f32, strength: f32, light: f32, gave: text
@@ -120,17 +148,268 @@ type CoatingHue: hue: f32, strength: f32, light: f32, gave: text
 # Press one of the ready-made, or drag it onto something in the picture, where it is seen while it is held. Then change what it is made of.
 public define coating_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
     # no example: needs a running game - proven by test_a_thing_becomes_gold_and_is_changed
+    # Its signs in the ring are the balls, so they are drawn as soon as the editor is opened.
+    slot_set("coating:ring", true)
     made: Tool<game, parts> = tool("Material", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<CoatingWish>: coating_shown(w.desk.inside.chosen, coating_values(w), w.desk.inside.said_wrong, room.x), (w: Worked<game, parts>, did: Did<CoatingWish>) -> Worked<game, parts>: coating_did(w, did))
-    Tool{..made, would: (w: Worked<game, parts>, held: text) -> maybe WouldBe: coating_would(w.desk.inside.chosen, thing_let_go(w.desk), held)}
+    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: if w.desk.aside is "Material" then as_text(coating_beside(coating_values(w), w.desk.aside_at, s)) else []
+    full = Tool{..made, would: (w: Worked<game, parts>, held: text) -> maybe WouldBe: coating_would(values_at(w, thing_let_go(w.desk)), thing_let_go(w.desk), held), over: some(beside),
+        did: (w: Worked<game, parts>, _room: Vec2, dids: list of Did<text>) -> Worked<game, parts>: coating_heard(w, dids), hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: coated_by(w, s))}
+    with_deeds(full, (w: Worked<game, parts>) -> list of Deed<game, parts>: coating_deeds(w))
 
-define coating_values given game, parts (w: Worked<game, parts>) -> list of BridgeValue:
-    loop t in w.live.scene.things where t.path is w.desk.inside.chosen: return values_of(t.has)
+define as_text(all: list of Part<CoatingWish>) -> list of Part<text>: loop p in all: collect heard_as(p, (one: CoatingWish) -> text: "{one}")
+
+# The same words are on the desk and beside the thing, so they are known by what they say.
+define coating_heard given game, parts (before: Worked<game, parts>, dids: list of Did<text>) -> Worked<game, parts>:
+    edit w = before
+    edit all: list of CoatingWish = [pull_hue, pull_strength, pull_light, take_off, look_round] + (loop f in ["glass.rough", "glass.splits"]: collect pull_value(f)) + (loop p in coating_pulls: collect pull_value(p.field))
+    loop i, _r in readymades(): all = append(all, take_ready(i))
+    loop i, _c in coating_colours: all = append(all, take_colour(i))
+    loop p in parts_in(coating_values(before)): loop i in -1 until length(readymades()): all = append(all, take_for_part(p.part, i))
+    loop d in dids: loop one in all where "{one}" is d.what:
+        carried = if length(d.carried) > 0 then [one] else []
+        w = coating_did(w, Did{what: one, name: d.name, value: d.value, on: d.on, pick: d.pick, written: d.written, carried: carried, place: d.place})
+    w
+
+# How wide it is beside a thing, in the designer's pixels.
+beside_wide = 270
+
+define coating_beside(values: list of BridgeValue, at: Vec2, s: Screen) -> list of Part<CoatingWish>:
+    unit = max(0.25, s.scale)
+    half = (beside_wide / 2 + 8) * unit
+    inside = large_ball(values, beside_wide - 20) + coating_sliders(values, beside_wide - 20)
+    [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y + 60 * unit, 60 * unit, max(60 * unit, s.height - 20 * unit)), Part{..panel(inside, wide: beside_wide), pad: 10, gap: 6})]
+
+# --- In the rings ---
+
+type CoatingPull: name: text, sign: text, field: text, otherwise: f32, most: f32
+
+coating_pulls = [CoatingPull{name: "Rough", sign: "grid", field: "coat.rough", otherwise: 0.85, most: 1}, CoatingPull{name: "Metal", sign: "sphere", field: "coat.metal", otherwise: 0, most: 1}, CoatingPull{name: "Glow", sign: "light", field: "coat.glow", otherwise: 0, most: 10}, CoatingPull{name: "Grain", sign: "dust", field: "coat.grain", otherwise: 0, most: 1}]
+colour_names = ["White", "Grey", "Black", "Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Violet"]
+
+# A surface is told by its colour where it has one.
+define sign_of(r: Readymade) -> text:
+    choose r.paint:
+        some(c) then written_colour(c)
+        none then if is_clear(r.kind) then "orb" else if r.glow > 0 then "light" else "material"
+
+define written_colour(c: Vec3) -> text: colour_text(on_screen(c))
+
+define put_name(name: text) -> text: "{upper(part(name, 0, 1))}{part(name, 1, length(name))}"
+
+define has_surface(values: list of BridgeValue) -> truth: any(["form", "model", "words"], (f: text) -> truth: said_as(values, f) is not "" or has_any(values, f))
+
+surface_fields = ["wears", "coat", "glass", "skin", "paint"]
+
+# All that the surface of one thing is, to lay it on another: what it does not have is taken away there too.
+define surface_in(values: list of BridgeValue) -> list of BridgeValue:
+    own = keep(values, (v: BridgeValue) -> truth: any(surface_fields, (f: text) -> truth: v.field is f or starts_with(v.field, f + ".")))
+    (loop f in surface_fields where not any(own, (v: BridgeValue) -> truth: v.field is f): collect BridgeValue{field: f, value: "none"}) + own
+
+# The templates of the scene that say how a surface is: those one has kept, and others.
+define own_surfaces given game, parts (w: Worked<game, parts>) -> list of (text, list of BridgeValue):
+    loop name in templates_of(w.live):
+        values = template_values(w.live, name)
+        if has_surface(values) and any(["wears", "coat", "glass", "skin"], (f: text) -> truth: has_any(values, f)): collect (name, surface_in(values))
+
+define with_sign given game, parts (d: Deed<game, parts>, sign: text) -> Deed<game, parts>: if starts_with(sign, "#") or starts_with(sign, "@") then Deed{..d, sign: sign} else d
+
+define can_wear given game, parts (w: Worked<game, parts>, path: text) -> truth: has_surface(values_at(w, path))
+
+define wears given game, parts (name: text, kind: text, values: list of BridgeValue, sign: text) -> Deed<game, parts>:
+    with_sign(deed(name, kind, (_w: Worked<game, parts>, path: text) -> maybe WouldBe: some(would_change(path, values)), sign: sign, fits: (w: Worked<game, parts>, path: text) -> truth: can_wear(w, path)), sign)
+
+# Seen in the game while one only points at it, and written by a press.
+define coating_deeds given game, parts (w: Worked<game, parts>) -> list of Deed<game, parts>:
+    loop d in bare_deeds(w): collect if has(["Material", "Own", "Colour", "Finish"], d.kind) or is_of_part(d.kind) then with_ball(d) else d
+
+# --- What is built of parts ---
+
+# A part of a line that can have a surface of its own: what `style` of the line calls it, and the name of its ring.
+public type PartCoated: part: text, ring: text
+
+# Says which parts there are for each kind of line, "hall" or "rampart". Then the ring round such a thing has one ring for each part, with the
+# ready-made surfaces, and writes `style` in the line: the colour as the look of the part, and `rough 0.2, metal 1` as its "stone surface".
+public define coat_parts(parts: function(text) -> list of PartCoated):
+    # no example: takes a function to keep - proven by test_a_roof_becomes_gold
+    slot_set("coating:parts", parts)
+
+define parts_in(values: list of BridgeValue) -> list of PartCoated:
+    kind = replace(said_as(values, "line.kind"), "\"", "")
+    if kind is "" or not slot_has("coating:parts"): return []
+    parts: function(text) -> list of PartCoated = slot_get("coating:parts")
+    parts(kind)
+
+part_rings = ["Walls", "Roof", "Banners"]
+
+define is_of_part(ring: text) -> truth: has(part_rings, ring)
+
+define style_in(values: list of BridgeValue) -> table of text:
+    choose said_as(values, "line.style") as result table of text:
+        ok(style) then style
+        error(_why) then {}
+
+# The part with this surface. Without one it is again as it was built.
+define part_values(values: list of BridgeValue, part: text, r: maybe Readymade) -> list of BridgeValue:
+    style = style_in(values)
+    edit out: table of text = {}
+    is_own = starts_with(get_or(style, part, ""), "(")
+    loop k, v in style:
+        if k is "{part} surface" or k is part and (is_own and r is none): continue
+        out[k] = v
+    choose r:
+        some(one) then:
+            out["{part} surface"] = surface_words(one)
+            choose one.paint:
+                some(c) then out[part] = write_vec(c)
+                none then: if is_own: out = without(out, part)
+        none then _ = 0
+    lines = loop k, v in out: collect "\"{k}\": \"{v}\""
+    [BridgeValue{field: "line.style", value: if length(lines) is 0 then "none" else "\{{join(lines, ", ")}\}"}]
+
+define without(style: table of text, name: text) -> table of text:
+    edit out: table of text = {}
+    loop k, v in style where k is not name: out[k] = v
+    out
+
+define surface_words(r: Readymade) -> text:
+    edit out = ["rough {r.rough}"]
+    if r.metal > 0: out = append(out, "metal {r.metal}")
+    if r.glow > 0: out = append(out, "glow {r.glow}")
+    join(out, ", ")
+
+define part_deeds given game, parts (all: list of PartCoated) -> list of Deed<game, parts>:
+    balls = balls_now()
+    edit out: list of Deed<game, parts> = []
+    loop p in all:
+        name = p.part
+        # What one sees through, and wax, is not for a wall.
+        loop i, r in readymades() where r.kind is solid_kind:
+            would = (w: Worked<game, parts>, path: text) -> maybe WouldBe: some(would_change(path, part_values(values_at(w, path), name, some(r))))
+            sign = if i < length(balls) then picture_sign("coating {r.name}", balls[i]) else sign_of(r)
+            out = append(out, with_sign(deed("{p.ring}: {r.name}", p.ring, would, sign: sign), sign))
+        out = append(out, deed("{p.ring}: as it was", p.ring, (w: Worked<game, parts>, path: text) -> maybe WouldBe: some(would_change(path, part_values(values_at(w, path), name, none))), sign: "revert"))
+    out
+
+# How it looks on a ball: what `would` writes in the style, of the part whose ring it is.
+define part_as_ball(values: list of BridgeValue, name: text) -> maybe CoatingSeen:
+    loop r in readymades() where ends_with(name, ": {r.name}"): return some(CoatingSeen{paint: or_grey(r.paint), rough: r.rough, metal: r.metal, glow: r.glow, clear: 0})
+    if length(values) is 0 then none else some(CoatingSeen{paint: or_grey(none), rough: 0.85, metal: 0, glow: 0, clear: 0})
+
+define or_grey(paint: maybe Vec3) -> Vec3:
+    choose paint:
+        some(c) then c
+        none then vec3(0.42, 0.42, 0.42)
+
+# --- The window ---
+
+# With a window beside the ring, where the surface of the thing is seen on a ball as this would make it.
+define with_ball given game, parts (d: Deed<game, parts>) -> Deed<game, parts>:
+    would: function(Worked<game, parts>, DeedAt) -> maybe WouldBe = d.would
+    if is_of_part(d.kind):
+        name = d.name
+        return with_preview(d, (w: Worked<game, parts>, on: DeedAt) -> Showing: ball_or_none(part_as_ball(values_at(w, on.path), name)))
+    with_preview(d, (w: Worked<game, parts>, on: DeedAt) -> Showing: ball_or_none(seen_as_ball(values_seen(values_at(w, on.path), on.path, would(w, on)))))
+
+define ball_or_none(as: maybe CoatingSeen) -> Showing:
+    choose as:
+        some(seen) then ball_showing(seen)
+        none then showing((_r: PreviewRoom) -> maybe Given: none)
+
+define bare_deeds given game, parts (w: Worked<game, parts>) -> list of Deed<game, parts>:
+    built = parts_in(coating_values(w))
+    if length(built) > 0: return part_deeds(built)
+    # The signs in the ring are the balls themselves, as soon as they are drawn.
+    balls = balls_now()
+    edit out: list of Deed<game, parts> = loop i, r in readymades(): collect wears(put_name(r.name), "Material", values_in(r), if i < length(balls) then picture_sign("coating {r.name}", balls[i]) else sign_of(r))
+    loop (name, values) in own_surfaces(w): out = append(out, wears(put_name(replace(name, "_", " ")), "Own", values, if has_any(values, "paint") then written_colour(paint_in(values)) else "material"))
+    loop i, c in coating_colours: out = append(out, wears(colour_names[i], "Colour", [BridgeValue{field: "paint", value: write_vec(c)}], written_colour(c)))
+    loop p in coating_pulls:
+        field = p.field
+        other = p.otherwise
+        now = (w: Worked<game, parts>, path: text) -> f32: number_as(values_at(w, path), field, other)
+        would = (_w: Worked<game, parts>, path: text, x: f32) -> maybe WouldBe: some(would_change(path, [BridgeValue{field: "glass", value: "none"}, BridgeValue{field: field, value: "{round(x * 100) / 100}"}]))
+        out = append(out, deed_pull(p.name, "Finish", 0, p.most, now, would, sign: p.sign, fits: (w: Worked<game, parts>, path: text) -> truth: can_wear(w, path)))
+    out = append(out, deed_done("All of it", "Finish", (w: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: with_sliders(w), sign: "dials", fits: (w: Worked<game, parts>, path: text) -> truth: can_wear(w, path)))
+    out = append(out, deed_done("Material brush", "Material", (w: Worked<game, parts>, on: DeedAt) -> Worked<game, parts>: with_pen(w, on.path), sign: "brush", fits: (w: Worked<game, parts>, path: text) -> truth: can_wear(w, path)))
+    append(out, deed_done("Keep material", "Keep", (w: Worked<game, parts>, on: DeedAt) -> Worked<game, parts>: surface_kept(w, on.path), sign: "keep", fits: (w: Worked<game, parts>, path: text) -> truth: can_wear(w, path)))
+
+define with_sliders given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
+    edit w = before
+    w.desk.aside = "Material"
+    w
+
+# Writes the surface as a template, a ball that wears it: it is then among the things to put out, in the library, and in the ring for any other thing.
+define surface_kept given game, parts (before: Worked<game, parts>, path: text) -> Worked<game, parts>:
+    edit w = before
+    edit live = w.live
+    lines = loop v in surface_in(values_at(before, path)) where v.value is not "none": collect "{v.field} = {v.value}"
+    choose add_template(edit live, "my_material", "form = ball(0.5)\n{join(lines, "\n")}"):
+        ok(name) then:
+            w.desk.inside.said_wrong = ""
+            log_info("Kept as {name}: it is in the ring of every thing, under Own")
+        error(why) then w.desk.inside.said_wrong = why
+    w.live = live
+    w
+
+# --- One surface on many things ---
+
+# What the hand lays on what it presses or is pulled over, and which thing had it last.
+type CoatingPen: values: list of BridgeValue, is_down: truth, last: text, stroke: number
+
+define pen_now() -> CoatingPen:
+    if not slot_has("coating:held"): return CoatingPen{values: [], is_down: false, last: "", stroke: 0}
+    pen: CoatingPen = slot_get("coating:held")
+    pen
+
+define with_pen given game, parts (before: Worked<game, parts>, path: text) -> Worked<game, parts>:
+    edit w = before
+    slot_set("coating:held", CoatingPen{..pen_now(), values: surface_in(values_at(before, path)), is_down: false, last: ""})
+    w.desk.hand = "Material"
+    w
+
+# What is under the hand is seen with it, and a press or a pull over things lays it on them: one pull is one change to undo. Esc puts it away.
+define coated_by given game, parts (before: Worked<game, parts>, s: Screen) -> Worked<game, parts>:
+    edit w = before
+    edit pen = pen_now()
+    if length(pen.values) is 0: return w
+    loop e in s.events:
+        if e.what is "mouse_down" and e.key is "mouse_left": pen = CoatingPen{..pen, is_down: true, last: "", stroke: pen.stroke + 1}
+        if pen.is_down and has(["mouse_down", "mouse_move"], e.what):
+            under = thing_under(w.desk.told, s, vec2(e.x, e.y))
+            if under is not "" and under is not pen.last and has_surface(values_at(w, under)):
+                w = laid_on(w, under, pen.values, "material {pen.stroke}")
+                pen.last = under
+        if e.what is "mouse_up" and e.key is "mouse_left": pen.is_down = false
+    under = thing_under(w.desk.told, s, vec2(s.mouse_x, s.mouse_y))
+    w.desk.would = if not pen.is_down and under is not "" and has_surface(values_at(w, under)) then some(would_change(under, pen.values)) else none
+    slot_set("coating:held", pen)
+    w
+
+# On one thing, without choosing it.
+define laid_on given game, parts (before: Worked<game, parts>, path: text, values: list of BridgeValue, about: text) -> Worked<game, parts>:
+    edit w = before
+    edit live = w.live
+    choose change_values(edit live, path, values, about):
+        ok(_) then w.desk.inside.said_wrong = ""
+        error(why) then w.desk.inside.said_wrong = why
+    w.live = live
+    w
+
+define values_at given game, parts (w: Worked<game, parts>, path: text) -> list of BridgeValue:
+    loop t in w.live.scene.things where t.path is path: return values_of(t.has)
     []
 
-define coating_would(_chosen: text, under: text, held: text) -> maybe WouldBe:
+define coating_values given game, parts (w: Worked<game, parts>) -> list of BridgeValue: values_at(w, w.desk.inside.chosen)
+
+# What a ball that is let go on a thing says of it: for what is built it is the first of its parts, the walls.
+define ready_values(there: list of BridgeValue, r: Readymade) -> list of BridgeValue:
+    built = parts_in(there)
+    if length(built) is 0 then values_in(r) else if r.kind is solid_kind then part_values(there, built[0].part, some(r)) else []
+
+define coating_would(there: list of BridgeValue, under: text, held: text) -> maybe WouldBe:
     if under is "": return none
     loop i, r in readymades():
-        if held is "{take_ready(i)}": return some(would_change(under, values_in(r)))
+        if held is "{take_ready(i)}": return some(would_change(under, ready_values(there, r)))
     none
 
 define said_as(values: list of BridgeValue, field: text) -> text:
@@ -155,6 +434,8 @@ coating_colours = [Vec3{x: 0.9, y: 0.9, z: 0.88}, Vec3{x: 0.2, y: 0.2, z: 0.2}, 
 define coating_shown(chosen: text, values: list of BridgeValue, wrong: text, wide: f32) -> list of Part<CoatingWish>:
     slot_set("coating:asks", true)
     balls = balls_now()
+    built = parts_in(values)
+    if length(built) > 0: return parts_shown(built, wrong, wide)
     # With their names while there is room for them, and small above the sliders.
     is_small = chosen is not ""
     across = max(3, to_whole(floor(wide / (if is_small then 42 else 58))))
@@ -167,7 +448,45 @@ define coating_shown(chosen: text, values: list of BridgeValue, wrong: text, wid
     if not is_small: out = append(out, small(toned(words("Choose a thing, or drag one of these onto it"), quiet_tint)))
     if wrong is not "" and is_small: out = append(out, small(toned(words(wrong), bad_tint)))
     out = append(out, grid(across, tiles, gap: 0))
-    if is_small then out + coating_sliders(values, wide) else out
+    if is_small then large_ball(values, wide) + out + coating_sliders(values, wide) else out
+
+# What is built has the ready-made once for each of its parts.
+define parts_shown(built: list of PartCoated, wrong: text, wide: f32) -> list of Part<CoatingWish>:
+    balls = balls_now()
+    across = max(3, to_whole(floor(wide / 42)))
+    side = floor(wide / across) - 6
+    edit out: list of Part<CoatingWish> = if wrong is "" then [] else [small(toned(words(wrong), bad_tint))]
+    loop p in built:
+        name = p.part
+        out = append(out, small(words(p.ring)))
+        tiles = loop i, r in readymades() where r.kind is solid_kind:
+            seen: Part<CoatingWish> = if i < length(balls) then image(balls[i], side, side) else gap(side)
+            collect tip(Part{..quiet(card([seen], take_for_part(name, i))), pad: 3, gap: 2}, r.name)
+        out = append(append(out, grid(across, tiles, gap: 0)), button("As it was", take_for_part(name, -1)))
+    out
+
+# How the surface with these values looks on a ball. A material of the game has a surface of its own, and is not seen so.
+define seen_as_ball(values: list of BridgeValue) -> maybe CoatingSeen:
+    if has_any(values, "wears"): return none
+    rough = if has_any(values, "glass") then number_as(values, "glass.rough", 0) else number_as(values, "coat.rough", 0.85)
+    some(CoatingSeen{paint: paint_in(values), rough: rough, metal: number_as(values, "coat.metal", 0), glow: number_as(values, "coat.glow", 0), clear: if not has_any(values, "glass") then 0 else if rough > 0.1 then 0.5 else 1})
+
+# With what one points at in the ring laid over it.
+define values_seen(values: list of BridgeValue, path: text, would: maybe WouldBe) -> list of BridgeValue:
+    choose would:
+        some(would_change(to, new)) then:
+            if to is not path: return values
+            edit out = values
+            loop v in new:
+                out = keep(out, (o: BridgeValue) -> truth: o.field is not v.field and not starts_with(o.field, v.field + "."))
+                if v.value is not "none": out = append(out, v)
+            out
+        _ then values
+
+define large_ball(values: list of BridgeValue, wide: f32) -> list of Part<CoatingWish>:
+    choose seen_as_ball(values):
+        some(as) then [preview("surface", ball_showing(as), wide, 150, look_round)]
+        none then []
 
 define coating_sliders(values: list of BridgeValue, _wide: f32) -> list of Part<CoatingWish>:
     paint = paint_in(values)
@@ -186,18 +505,39 @@ define coating_did given game, parts (w: Worked<game, parts>, did: Did<CoatingWi
     chosen = w.desk.inside.chosen
     h = hue_now(paint_in(coating_values(w)))
     choose did.what:
-        take_ready(i) then with_coating(w, if length(did.carried) > 0 then thing_let_go(w.desk) else chosen, values_in(readymades()[i]), "")
+        take_ready(i) then:
+            path = if length(did.carried) > 0 then thing_let_go(w.desk) else chosen
+            with_coating(w, path, ready_values(values_at(w, path), readymades()[i]), "")
+        take_for_part(part, i) then with_part_coated(w, part, if i < 0 then none else some(readymades()[i]))
         take_colour(i) then with_coating(w, chosen, [BridgeValue{field: "paint", value: write_vec(coating_colours[i])}], "")
         pull_hue then with_hue(w, CoatingHue{..h, hue: did.value})
         pull_strength then with_hue(w, CoatingHue{..h, strength: did.value})
         pull_light then with_hue(w, CoatingHue{..h, light: did.value})
         pull_value(field) then with_coating(w, chosen, [BridgeValue{field: field, value: "{round(did.value * 100) / 100}"}], "{chosen} {field}")
         take_off then with_coating(w, chosen, [BridgeValue{field: "wears", value: "none"}], "")
+        look_round then:
+            preview_did("surface", did)
+            w
 
 define with_hue given game, parts (w: Worked<game, parts>, h: CoatingHue) -> Worked<game, parts>:
     c = colour_of_hue(h)
     slot_set("coating:hue", CoatingHue{..h, gave: write_vec(c)})
     with_coating(w, w.desk.inside.chosen, [BridgeValue{field: "paint", value: write_vec(c)}], "{w.desk.inside.chosen} paint")
+
+# Each that is chosen keeps the rest of its own style.
+define with_part_coated given game, parts (before: Worked<game, parts>, part: text, r: maybe Readymade) -> Worked<game, parts>:
+    edit w = before
+    edit live = w.live
+    edit steps: list of BridgeStep = []
+    loop path in all_chosen(w.desk.inside):
+        there = values_at(before, path)
+        if any(parts_in(there), (p: PartCoated) -> truth: p.part is part): steps = append(steps, step_values(path, part_values(there, part, r)))
+    if length(steps) > 0:
+        choose change_all(edit live, steps, ""):
+            ok(_) then w.desk.inside.said_wrong = ""
+            error(why) then w.desk.inside.said_wrong = why
+    w.live = live
+    w
 
 define with_coating given game, parts (w: Worked<game, parts>, path: text, values: list of BridgeValue, about: text) -> Worked<game, parts>:
     edit out = w
@@ -249,7 +589,7 @@ define part_of_hue(h: CoatingHue, off: f32) -> f32:
 
 type CoatingTestCoat: rough: maybe f32, metal: maybe f32, glow: maybe f32, grain: maybe f32
 type CoatingTestPane: rough: maybe f32, splits: maybe f32
-type CoatingTestHas: paint: maybe Vec3, coat: maybe CoatingTestCoat, wears: maybe text, glass: maybe CoatingTestPane, skin: maybe truth
+type CoatingTestHas: form: maybe text, paint: maybe Vec3, coat: maybe CoatingTestCoat, wears: maybe text, glass: maybe CoatingTestPane, skin: maybe truth
 type CoatingTestGame: scene: Scene<CoatingTestHas>
 
 define coating_test_met(edit w: Worked<CoatingTestGame, CoatingTestHas>):
@@ -282,7 +622,7 @@ define test_a_thing_becomes_gold_and_is_changed():
     glass = coating_test_at(all, (r: Readymade) -> truth: r.name is "glass")
     w = coating_did(w, coating_test_did(take_ready(glass), 0))
     require has_any(coating_values(w), "glass") and not has_any(coating_values(w), "coat")
-    require coating_would("", "cup", "{take_ready(gold)}") is some(would_change("cup", values_in(all[gold]))) and coating_would("cup", "", "{take_ready(gold)}") is none
+    require coating_would([], "cup", "{take_ready(gold)}") is some(would_change("cup", values_in(all[gold]))) and coating_would([], "", "{take_ready(gold)}") is none
 
 define test_all_that_is_chosen_becomes_gold():
     edit live: Bridge<CoatingTestGame, CoatingTestHas> = open_bridge("", 0)
@@ -308,6 +648,25 @@ define coating_test_at(all: list of Readymade, test: function(Readymade) -> trut
         if test(r): return i
     -1
 
+define test_a_surface_is_kept_and_laid_on_others():
+    edit live: Bridge<CoatingTestGame, CoatingTestHas> = open_bridge("", 0)
+    require live.is_on
+    give_text(edit live, "thing cup:\n    form = \"ball\"\n    paint = (1, 0, 0)\n    coat.metal = 1\nthing plate:\n    form = \"box\"\n    glass.rough = 0.5\nthing eye\n")
+    edit w = Worked{game: CoatingTestGame{scene: Scene{things: []}}, live: live, desk: new_desk("nobody has this title")}
+    coating_test_met(edit w)
+    names = loop d in coating_deeds(w): collect "{d.kind}: {d.name}"
+    require has(names, "Material: Gold") and has(names, "Colour: Red") and has(names, "Finish: Rough") and length(colour_names) is length(coating_colours)
+    require has_surface(values_at(w, "cup")) and not has_surface(values_at(w, "eye"))
+    before = bridge_text(w.live)
+    w = laid_on(w, "plate", surface_in(values_at(w, "cup")), "material 1")
+    require not has_any(values_at(w, "plate"), "glass") and number_as(values_at(w, "plate"), "coat.metal", 0) is 1 and paint_in(values_at(w, "plate")) is vec3(1, 0, 0)
+    edit back = w.live
+    _ = undo_change(edit back)
+    require bridge_text(back) is before
+    w.live = back
+    w = with_pen(w, "cup")
+    require w.desk.hand is "Material" and length(pen_now().values) is 6
+
 define test_a_colour_is_the_same_after_its_sliders():
     loop c in coating_colours: require distance(colour_of_hue(hue_in(c)), c) < 0.004
     # Grey has no hue of its own, so the slider remembers it.
@@ -316,5 +675,40 @@ define test_a_colour_is_the_same_after_its_sliders():
     require hue_now(colour_of_hue(grey)).hue is 0.6
 
 define test_there_is_a_tile_for_each():
-    require length(coating_shown("", [], "", 300)) is 2 and length(coating_shown("cup", [], "", 300)) is 9
+    require length(coating_shown("", [], "", 300)) is 2 and length(coating_shown("cup", [], "", 300)) is 10
+    slot_set("coating:ring", false)
     require coating_asks() and not coating_asks()
+    slot_set("coating:ring", true)
+    require coating_asks() and coating_asks()
+    slot_set("coating:ring", false)
+
+define test_the_large_ball_is_what_one_points_at():
+    gold = [BridgeValue{field: "coat.metal", value: "1"}, BridgeValue{field: "coat.rough", value: "0.2"}]
+    glass = some(would_change("cup", [BridgeValue{field: "coat", value: "none"}, BridgeValue{field: "glass.rough", value: "0"}]))
+    choose seen_as_ball(values_seen(gold, "cup", none)):
+        some(as) then: require as.metal is 1 and as.clear is 0
+        none then require false
+    choose seen_as_ball(values_seen(gold, "cup", glass)):
+        some(as) then: require as.metal is 0 and as.clear is 1
+        none then require false
+    require seen_as_ball(values_seen(gold, "table", glass)) is seen_as_ball(gold)
+    # With a surface of the game's own there is no ball.
+    require length(large_ball([BridgeValue{field: "wears", value: "\"oak\""}], 300)) is 0
+
+define test_a_roof_becomes_gold():
+    tower = [BridgeValue{field: "line.kind", value: "\"spire\""}, BridgeValue{field: "line.style", value: "\{\"stone\": \"dark\", \"roof\": \"red\"\}"}]
+    require length(parts_in(tower)) is 0
+    coat_parts((kind: text) -> list of PartCoated: if kind is "spire" then [PartCoated{part: "roof", ring: "Roof"}] else [])
+    require length(parts_in(tower)) is 1
+    gold = (loop r in readymades() where r.name is "gold": collect r)[0]
+    plastic = (loop r in readymades() where r.name is "plastic": collect r)[0]
+    worn = style_in(part_values(tower, "roof", some(gold)))
+    require worn["stone"] is "dark" and starts_with(worn["roof"], "(") and contains(worn["roof surface"], "metal 1")
+    # One without a colour of its own leaves that of the roof, and none at all is a roof as it was built.
+    require style_in(part_values(tower, "roof", some(plastic)))["roof"] is "red"
+    require length(coating_shown("tower", tower, "", 300)) is 3
+    choose coating_would(tower, "tower", "{take_ready(0)}"):
+        some(would_change(_path, values)) then require has(style_in(values), "roof surface")
+        _ then require false
+    is_gold = [tower[0]] + part_values(tower, "roof", some(gold))
+    require style_in(part_values(is_gold, "roof", none)) is {"stone": "dark"}
