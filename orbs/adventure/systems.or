@@ -5,11 +5,15 @@ use animate (FigureMet, animate_tool, animated)
 use camera (Behind, on_foot)
 use math
 use editor (Tool, Worked)
+use engine (hold_model, model_there, told_to_do, want_moves)
+use glb (Glb, GlbNode, has_movement, movement_length)
 use log
 use mannequin (Stand)
-use motion (tall)
+use motion (Build, Figure, Pose, person, tall)
+use movebook (ActsNow, acts_nothing, acts_on, model_move_held, move_held, move_lasts, over_it, stood_at)
 use physics (Body, BodyLayers, Piece, all_but, box, climbed_layer, figures_layer, fixed, layers_of, new_body_layers, things_layer)
 use posture (Posture, PostureWorn, no_posture, not_worn, worn_on)
+use puppet (Rig, build_of, puppet, rig_of)
 use render (Copies)
 use steer (Steer)
 use thuds (step_on)
@@ -38,10 +42,34 @@ component underfoot: text
 component posture: Posture
 
 # Which thing of the scene walks, what is put right in its moves, and where in them it is.
-singleton WalkPosture: path: text = "", how: Posture = no_posture, worn: PostureWorn = not_worn
+singleton WalkPosture: path: text = "", how: Posture = no_posture, worn: PostureWorn = not_worn, acts: ActsNow = acts_nothing(), legs: f32 = 1, free: f32 = 1, step: f32 = 0
 
-# The figure and all that is solid about it. `stood` is what it was made of, and `at` where the figure was after its last step.
-singleton Walk: adventure: maybe Adventure = none, before: maybe Adventure = none, stood: list of Body = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
+# A body of one's own, out of a file in `models`: how it is held is worked out once, and again when the file is saved.
+type WornBody: name: text, nodes: list of GlbNode, rig: maybe Rig
+
+define no_bodies() -> list of WornBody: []
+
+# `size = (1.2, 1.2, 1.2)` in the scene is somebody a fifth taller than in Blender.
+define sized(rig: Rig, size: f32) -> Build:
+    as_made = build_of(rig)
+    if size is 1 then as_made else build_of(rig, as_made.high * size)
+
+define body_worn(name: text) -> maybe Rig:
+    if name is "": return none
+    choose model_there(name):
+        none then none
+        some(g) then:
+            loop kept in slot_get("adventure:worn", no_bodies()) where kept.name is name and kept.nodes is g.nodes: return kept.rig
+            found = choose rig_of(g):
+                ok(rig) then some(rig)
+                error(why) then:
+                    log_warn("`{name}` cannot walk: {why}. The figure is drawn as it is without a model")
+                    none
+            slot_set("adventure:worn", append(keep(slot_get("adventure:worn", no_bodies()), (b: WornBody) -> truth: b.name is not name), WornBody{name: name, nodes: g.nodes, rig: found}))
+            found
+
+# The figure and all that is solid about it. `wears` is the model it is, and `build` how that is built. `stood` is what it was made of, and `at` where the figure was after its last step.
+singleton Walk: adventure: maybe Adventure = none, wears: text = "", build: Build = person(1.75), before: maybe Adventure = none, stood: list of Body = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
 
 # Its steps. `ground` is what the land sounds like, and `loud` how much of it is heard: a game may set both.
 singleton WalkSteps: ground: text = "grass", loud: f32 = 1, soles: Soles = Soles{}, count: number = 0
@@ -59,12 +87,23 @@ system walk_settings(it: WalkView) -> list of Setting:
         Setting{name: "walkview.follows", says: "Turns along by itself", hint: "The view swings in behind the one who walks when nobody turns it.", group: "Camera/On foot", also: "Accessibility", held: a_switch(it.follows)}
     ]
 
-system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), walkers: all(at, walks), layered: all(layer), open: all(lets_through), rocks: all(climbable)) every 0.25 seconds:
+system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), walkers: all(at, walks), layered: all(layer), looks: all(model), sizes: all(size), open: all(lets_through), rocks: all(climbable)) every 0.25 seconds:
     edit layers = walk.layers
     edit own = figures_layer
     loop walker in rows_in(walkers):
         own = figures_layer
         loop it in rows_in(layered) where it.id is walker.id: own = layers_of(edit layers, it.layer)
+    edit wears = ""
+    edit build = person(1.75)
+    loop walker in rows_in(walkers):
+        loop it in rows_in(looks) where it.id is walker.id:
+            edit tall_of: f32 = 1
+            loop other in rows_in(sizes) where other.id is walker.id: tall_of = other.size.y
+            choose body_worn(it.model):
+                some(rig) then:
+                    wears = it.model
+                    build = sized(rig, tall_of)
+                none then _ = 0
     known = length(layers.names)
     stood = loop it in rows_in(solids) where it.solid:
         edit lets: u32 = 0
@@ -76,9 +115,9 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
     if length(layers.names) > max(known, length(walk.layers.names)):
         loop name in part(layers.names, known, length(layers.names)): log_warn("lets_through = \"{name}\", but nobody has layer = \"{name}\"")
     walk.layers = layers
-    if stood is not walk.stood or own is not walk.own or firm.pieces is not walk.walls or walk.adventure is none:
+    if stood is not walk.stood or own is not walk.own or firm.pieces is not walk.walls or walk.adventure is none or build is not walk.build:
         loop walker in rows_in(walkers):
-            edit a = new_adventure(stood, walker.at, looks: vec3(0, 0, -1))
+            edit a = new_adventure(stood, walker.at, looks: vec3(0, 0, -1), build: build)
             if length(firm.pieces) > 0: _ = add_walls(edit a, firm.pieces)
             choose walk.adventure:
                 some(before) then:
@@ -92,6 +131,8 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
             walk.own = own
             walk.walls = firm.pieces
             walk.at = some(walker.at)
+    walk.wears = wears
+    walk.build = build
 
 system walk_about(edit at, _walks, hands, edit walk: Walk, edit view: View, wants: WalkView, now) after ground_is_felt:
     choose walk.adventure:
@@ -136,14 +177,26 @@ define stands_on(p: Vec3, at: Vec3, extent: Vec3, turned: f32) -> truth:
     own = turn(quat_about(vec3(0, 1, 0), 0 - turned * 6.2831855), sub(p, at))
     abs(own.x) <= extent.x / 2 + 0.1 and abs(own.z) <= extent.z / 2 + 0.1
 
-system walk_is_held(edit held: WalkPosture, walk: Walk, walkers: all(look, walks), put_right: all(posture), now) after walk_about:
+system walk_is_held(edit held: WalkPosture, walk: Walk, walkers: all(look, walks), put_right: all(posture), told: all(moves), now) after walk_about:
+    edit says = ""
     loop walker in rows_in(walkers):
         held.path = walker.look
         held.how = no_posture
         loop it in rows_in(put_right) where it.id is walker.id: held.how = it.posture
+        loop it in rows_in(told) where it.id is walker.id: says = it.moves
+    # In the editor a movement is seen while it is pointed at.
+    if in_editor() and held.path is not "": says = told_to_do(held.path)
+    want_moves(says)
+    worn = if walk.wears is "" then none else model_there(walk.wears)
+    held.step = now.seconds
+    held.acts = acts_on(held.acts, says, now.seconds, (name: text) -> f32: lasts_in(worn, name))
     choose walk.adventure:
         some(a) then:
             held.worn = worn_on(held.worn, move_now(a), now.seconds)
+            # Who stands does it with all of the body, and who is on the way or in the air with what is above the legs.
+            stands = move_now(a).move is "stand"
+            held.legs = clamp(held.legs + (if stands then now.seconds else 0 - now.seconds) / 0.25, 0, 1)
+            held.free = freer(held.free, needs_its_hands(a), now.seconds)
         none then _ = 0
 
 system walkers_seen(walk: Walk, held: WalkPosture, view: View, now) -> list of Copies:
@@ -152,15 +205,50 @@ system walkers_seen(walk: Walk, held: WalkPosture, view: View, now) -> list of C
             was = choose walk.before:
                 some(b) then b
                 none then a
-            figures_seen(was, a, now.part, (s: Stand) -> Stand: walker_held(a, held, view.step, s))
+            choose body_worn(walk.wears):
+                none then figures_seen(was, a, now.part, (s: Stand) -> Stand: walker_held(a, held, walk.wears, view.step, now.part, s))
+                some(rig) then:
+                    seen = choose walker_seen(was, a, now.part):
+                        some(s) then some(puppet(rig, s.build, walker_held(a, held, walk.wears, view.step, now.part, s).pose))
+                        none then none
+                    hold_model(held.path, seen)
+                    figures_seen(was, a, now.part, without: some(to_whole(a.id.slot)))
         none then []
 
-define walker_held(a: Adventure, held: WalkPosture, step: f32, s: Stand) -> Stand:
+define lasts_in(worn: maybe Glb, name: text) -> f32:
+    choose worn:
+        some(g) then if has_movement(g, name) then movement_length(g, name) else move_lasts(name)
+        none then move_lasts(name)
+
+# It lets go of what it does in a tenth of a second, and goes back to it in a third.
+define freer(free: f32, busy: truth, step: f32) -> f32: clamp(free + (if busy then 0 - step / 0.1 else step / 0.3), 0, 1)
+
+# What it does over how it walks, a `part` of the way from the step before to this one.
+define acting_over(held: WalkPosture, wears: text, f: Figure, part: f32, p: Pose) -> Pose:
+    if held.acts.much * held.free <= 0: return p
+    into = max(held.acts.into - (1 - part) * held.step, 0)
+    choose doing_now(held.acts, wears, into, f.build):
+        some(other) then over_it(p, stood_at(other, f), held.acts.much * held.free, held.legs)
+        none then p
+
+# Out of the model it wears when that has such a movement, and else out of the folder `moves`.
+define doing_now(acts: ActsNow, wears: text, into: f32, b: Build) -> maybe Pose:
+    if wears is not "":
+        choose model_there(wears):
+            some(g) then:
+                if has_movement(g, acts.name):
+                    return choose body_worn(wears):
+                        some(rig) then some(model_move_held(g, rig, acts.name, into, b, once: acts.once, in_place: true))
+                        none then none
+            none then _ = 0
+    move_held(acts.name, into, b, once: acts.once, in_place: true)
+
+define walker_held(a: Adventure, held: WalkPosture, wears: text, step: f32, part: f32, s: Stand) -> Stand:
     if s.place is not to_whole(a.id.slot): return s
     f = a.crowd.figures.items[a.id.slot]
     if in_editor(): takes_room(held.path, add(f.at, vec3(0, tall(f) / 2, 0)), vec3(0.6, tall(f), 0.5), quat_about(vec3(0, 1, 0), atan2(f.ahead.x, f.ahead.z)))
     meets = (from: Vec3, way: Vec3) -> maybe FigureMet: met_as_firm(a, from, way)
-    Stand{..s, pose: animated(held.path, f, s.pose, held.how, held.worn, in_editor(), step, meets, remembers: has_editor())}
+    Stand{..s, pose: animated(held.path, f, acting_over(held, wears, f, part, s.pose), held.how, held.worn, in_editor(), step, meets, remembers: has_editor())}
 
 define met_as_firm(a: Adventure, from: Vec3, way: Vec3) -> maybe FigureMet:
     choose firm_there(a, from, way):

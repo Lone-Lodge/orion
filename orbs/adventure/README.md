@@ -46,6 +46,10 @@ way. E takes and lets go, F throws. C crouches, and stands up again, and at a ru
   thing that costs no more than one body.
 - **`near = ground_under(edit a, near, ground)`**, before `go_on`, makes a land firm however large it is: `ground` says how
   high it is in a place, a few squares go along with the figure, and who is under the land is put on it. `none` the first time.
+- **`those = things_under(edit a, those, things)`** is the same for what stands about in a large land, as trees: `things` says which bodies
+  there are near a place, and only those near the figure are in the world.
+- **`leaves_tracks(edit t, edit soles, a, ground)`**, in each picture, lets everybody leave tracks in the grass, the snow and the sand of
+  [`tracks`](../tracks). `soles` is what `new_walk_treads()` began.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
   [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
@@ -91,6 +95,10 @@ a good place to begin from.
 `use adventure` in a game without `main` is enough. In the scene, `walks = true` with `player = 1` is the figure one steers, and `solid = true` is
 something to stand on and go round, as large as its `form`. The camera follows by itself. It is in [`systems.or`](systems.or).
 
+**A body of your own**: put `knight.glb` in the folder `models`, and `model = "knight"` on the one who walks. It stands, runs, jumps, climbs and slides as the figure that comes with
+the engine, on legs and arms of its own length, as long as it has two of each with bones in them. It is as large as in Blender, or as `size` says. No skeleton of a
+certain kind is needed: names as Mixamo, Blender, Unreal and most others write them are understood, and the console says what is missing.
+
 A land that is no thing in the scene, but a mesh of your own, is told of in `before_start()`: `walk_on(high_at)`, with a function that says how high
 it is in a place. Without that it is only seen, and one walks through it.
 
@@ -107,6 +115,9 @@ thing hero:
     walks = true
     layer = "blue"
 ```
+
+**A blow or a wave while it walks**: `send(edit world, PlayMove{to: hero, move: "sword/Slash"})` has it do a movement of its model or of the folder `moves` once, with all of
+the body when it stands and with what is above the legs when it is on its way. `moves = "wave"` on it in the scene does it over and over. It lets go while the figure falls, climbs, slides or swims.
 
 Its steps are heard, recorded and never two alike in a row, softer when it steals along and harder when it runs or comes down from a jump. `underfoot = "wood"` on a
 thing that is `solid` says what it sounds like to walk on, by the names of `material_of` in [`sound`](../sound/README.md); without it, it is stone, and the land is grass

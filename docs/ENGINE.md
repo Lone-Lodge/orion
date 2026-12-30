@@ -87,6 +87,7 @@ title fallen:
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
 - A place with a sound of its own, as a cave or a brook, is `sound_zone = (size: (8, 3, 8), bed: "drips", room: 2.4)` on a thing: [`ambience`](../orbs/ambience/README.md).
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
+- **What a model from Blender does** is `edit moves`, the name of a movement in its file, and `send(edit world, PlayMove{to: wolf, move: "Attack"})` has it do one once. Recordings in the folder `moves`, `.bvh` or `.glb`, are for every body on two legs: `moves = "sword/Slash"`, and one made by hand in Animate is `moves/name.move`.
 - **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
 - **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
   What one can do is said once: `actions = [action("jump", ["space", "south"], "Jump")]`.
@@ -170,6 +171,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
 | `ways_to_begin()` | what is under "New" in the menu: `[WayToBegin{name: "Winter", sends: [send(Season{at: 2})]}]` |
 | `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/loading/README.md) |
+| `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/modmenu/README.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
@@ -192,6 +194,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
+| [`effects`](../orbs/effects) | `effect` in the scene burns, smokes or sprays |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
 | [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |

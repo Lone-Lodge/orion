@@ -157,8 +157,10 @@ define point(edit b: Toolbelt, s: Screen, p: Vec2, kinds: list of ToolKind):
     angle = atan2(p.y - mid.y, p.x - mid.x)
     tools = kinds[b.kind].tools
     if length(tools) > 1 and out > (near_by(kinds) + 0.5) * step:
-        edit least = half_turn / far_by(kinds)
-        loop i, t in tools:
+        # With several rows it is the nearest of them that is pointed in.
+        row = clamp(round((out / step - far_by(kinds)) / row_high), 0, row_of(kinds, length(tools) - 1).row)
+        edit least = half_turn / row_by(kinds, row)
+        loop i, t in tools where row_of(kinds, i).row is row:
             off = abs(turned_from(angle, tool_angle(kinds, b.kind, i)))
             if off < least:
                 least = off
@@ -187,14 +189,37 @@ define far_by(kinds: list of ToolKind) -> f32: near_by(kinds) + 1.06
 
 define is_deep(kinds: list of ToolKind) -> truth: any(kinds, (k: ToolKind) -> truth: length(k.tools) > 1)
 
-define all_by(kinds: list of ToolKind) -> f32: if is_deep(kinds) then far_by(kinds) + 0.5 else near_by(kinds) + 0.5
+# Where there are more tools than a ring has room for, the rest stand in another row outside it.
+type ToolRow: row: number, first: number, room: number
+
+row_high = 1.04
+
+define row_by(kinds: list of ToolKind, row: number) -> f32: far_by(kinds) + row * row_high
+
+define row_of(kinds: list of ToolKind, i: number) -> ToolRow:
+    edit row = 0
+    edit first = 0
+    loop:
+        has_room = to_whole(2 * half_turn * row_by(kinds, row))
+        if i < first + has_room: return ToolRow{row: row, first: first, room: has_room}
+        first += has_room
+        row += 1
+
+define rows_in_ring(kinds: list of ToolKind) -> number:
+    edit most = 0
+    loop k in kinds where length(k.tools) > 1: most = max(most, row_of(kinds, length(k.tools) - 1).row)
+    most
+
+define all_by(kinds: list of ToolKind) -> f32: if is_deep(kinds) then row_by(kinds, rows_in_ring(kinds)) + 0.5 else near_by(kinds) + 0.5
 
 # The first stands at the top and the others follow the clock, always in the same place, so that the hand learns the way.
 define kind_angle(kinds: list of ToolKind, i: number) -> f32: (i / length(kinds) - 0.25) * 2 * half_turn
 
 # The tools of a kind stand outside it, as many to each side.
 define tool_angle(kinds: list of ToolKind, kind: number, i: number) -> f32:
-    kind_angle(kinds, kind) + (i - (length(kinds[kind].tools) - 1) * 0.5) * 1.0 / far_by(kinds)
+    its = row_of(kinds, i)
+    in_row = min(its.room, length(kinds[kind].tools) - its.first)
+    kind_angle(kinds, kind) + (i - its.first - (in_row - 1) * 0.5) * 1.0 / row_by(kinds, its.row)
 
 define is_in_ring(b: Toolbelt, s: Screen, p: Vec2, beside: f32) -> truth: distance2(p, middle_of(b, s)) <= all_by(b.kinds) * step_of(b, s) + beside
 
@@ -219,7 +244,7 @@ define middle_of(b: Toolbelt, s: Screen) -> Vec2:
 # Where one stands, in pixels: its middle in x and y, and how wide and high it is.
 define kind_box(b: Toolbelt, s: Screen, kinds: list of ToolKind, i: number) -> Vec4: box_at(b, s, kind_angle(kinds, i), near_by(kinds))
 
-define tool_box(b: Toolbelt, s: Screen, kinds: list of ToolKind, i: number) -> Vec4: box_at(b, s, tool_angle(kinds, b.kind, i), far_by(kinds))
+define tool_box(b: Toolbelt, s: Screen, kinds: list of ToolKind, i: number) -> Vec4: box_at(b, s, tool_angle(kinds, b.kind, i), row_by(kinds, row_of(kinds, i).row))
 
 define box_at(b: Toolbelt, s: Screen, angle: f32, out: f32) -> Vec4:
     mid = middle_of(b, s)
@@ -424,6 +449,21 @@ define test_the_way_from_the_middle_points():
         box = tool_box(b, s, kinds, i)
         point(edit b, s, vec2(box.x, box.y), kinds)
         require b.over is kinds[1].tools[i].name
+
+define test_more_tools_than_a_ring_has_room_for_stand_in_rows():
+    many = loop i in 0 until 50: collect ToolSign{name: "Move {i}", sign: "figure"}
+    edit kinds = some_kinds()
+    kinds[1].tools = many
+    edit b = new_toolbelt(kinds, "Pull")
+    s = at_with(400, 300, 1, [did_key("key_down", "space")])
+    _ = belt_turn(edit b, s)
+    b.kind = 1
+    boxes = loop i in 0 until 50: collect tool_box(b, s, kinds, i)
+    loop i, box in boxes:
+        require is_inside(box)
+        loop k in 0 until i: require distance2(vec2(box.x, box.y), vec2(boxes[k].x, boxes[k].y)) > box.z * 0.9
+        point(edit b, s, vec2(box.x, box.y), kinds)
+        require b.over is "Move {i}"
 
 define test_a_loose_ring_is_in_nobodys_way():
     edit b = new_toolbelt(some_kinds())
