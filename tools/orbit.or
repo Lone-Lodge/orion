@@ -800,8 +800,9 @@ define web_ir(path: text, ll: text, folder: text) -> result truth:
     # A page has no environment to ask, so the asking is built in.
     if env("ORION_LEAKS") is not "":
         compile_args = append(compile_args, "--leaks")
-    if slot_has("orbit:page packaged"): compile_args = append(compile_args, "--shipped")
+    if slot_has("orbit:page packaged"): compile_args = append(compile_args, shipped_as(path))
     if not compiled(places.compiler, compile_args + only_used() + its_tools() + places.dirs): return error("orbit: `{path}` does not compile for a web page")
+    keep_told(ll)
     lay_beside(ll, folder)
     if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
     if list_contains(args_after(2), "--beside"): write_or_stop(ll, with_large_beside(read_file(ll), folder))
@@ -2929,6 +2930,7 @@ define cmd_package():
     path = if length(paths) > 0 then paths[0] else main_file()
     if not file_exists(path): die("orbit: no such file `{path}`")
     p = package_of(path)
+    slot_set("orbit:kept in", p.out)
     if not has(said, "--told"): say_missing_models(path)
     here = ["windows", "linux", "mac"][os_kind()]
     # Without being asked it makes all it can, and says what it could not.
@@ -3009,18 +3011,76 @@ define keep_places(p: Package, built: text):
     loop i, name in others:
         if i >= 10: _ = remove_tree("{all}/{name}")
 
+# What the compiler is told of a program that is handed out. One that is packaged says no files and lines of ours but numbers,
+# `#3f2a9c-12`: which package it is of, and which place. A page with its tools in it is for somebody to work in, and says all.
+define shipped_as(path: text) -> text:
+    if not slot_has("orbit:kept in") or is_live(): return "--shipped"
+    places = web_places()
+    # The same code is the same program, so that a new version of only a picture is a small one to fetch.
+    code = all_that_goes_in(path, places.compiler, places.runtime, places.dirs, true)
+    made_of = if code is "" then "{now()} {monotonic_ms()}" else code
+    slot_set("orbit:told as", part(sha256_hex("{made_of} {path} {slot_has("orbit:page packaged")} {target_os()}"), 0, 8))
+    "--shipped={slot_get("orbit:told as")}"
+
+# What the numbers of the program just compiled into `ll` stand for, kept by the maker. Those of the forty newest are.
+define keep_told(ll: text):
+    if not slot_has("orbit:told as") or not file_exists("{ll}.places"): return
+    folder = "{slot_get("orbit:kept in")}/kept/places"
+    mkdir_all(folder)
+    file_copy_or_die("{ll}.places", "{folder}/{slot_get("orbit:told as")}.txt")
+    all = sort_by(loop name in list_dir(folder) where ends_with(name, ".txt"): collect name, (a, b): modified_at("{folder}/{a}") > modified_at("{folder}/{b}"))
+    loop i, name in all:
+        if i >= 40: _ = remove_file("{folder}/{name}")
+
+kept_folders = ["dist/kept", "kept", "../kept", "build/dist/kept"]
+
+# `said` with files and lines where it has numbers for them, those that something is kept of here.
+define places_said(said: text) -> text:
+    pieces = split(said, "#")
+    edit out = [pieces[0]]
+    edit known: table of [text] = {}
+    loop i in 1 until length(pieces):
+        words = split(pieces[i], "-")
+        id = words[0]
+        if length(words) > 1 and length(id) is 8 and not contains(id, "/") and not contains(id, "."):
+            if not has(known, id):
+                edit rows: [text] = []
+                loop folder in kept_folders:
+                    if is_file("{folder}/places/{id}.txt"): rows = split(read_file("{folder}/places/{id}.txt"), "\n")
+                known[id] = rows
+            digits = leading_digits(words[1])
+            n = if digits is "" then 0 else to_whole(digits as number)
+            if n > 0 and n < length(known[id]):
+                out = append(out, "{known[id][n - 1]}{part(pieces[i], 9 + length(digits), length(pieces[i]))}")
+                continue
+        out = append(out, "#{pieces[i]}")
+    join(out, "")
+
+define leading_digits(t: text) -> text:
+    example leading_digits("12, and") is "12"
+    edit n = 0
+    loop while n < min(length(t), 9) and contains("0123456789", part(t, n, n + 1)): n += 1
+    part(t, 0, n)
+
 # `orbit way [file or words]`: what a player sent, a fault report, a log or only its line of addresses, as functions and lines.
 define cmd_way():
     said = args_after(2)
     if length(said) is 0: die("usage: orbit way <last.save, log.txt or the line `is-3f2a9c81d0e4 1a2b 3c4d`>, where the game was packaged")
-    whole = if is_file(said[0]) then read_file(said[0]) else join(said, " ")
+    told = if is_file(said[0]) then read_file(said[0]) else join(said, " ")
+    whole = places_said(told)
     begins = index_of(whole, "is-")
     row = if begins < 0 then "" else split(replace(part(whole, begins, min(length(whole), begins + 1000)), "\r", "\n"), "\n")[0]
     words = split(row, " ")
-    if length(words) < 2 or length(words[0]) < 15: die("orbit: there is no way in it, a line with `is-` and addresses")
+    if length(words) < 2 or length(words[0]) < 15:
+        # A page and a Mac have no addresses, and still say where.
+        if whole is not told:
+            was = split(told, "\n")
+            loop i, line in split(whole, "\n") where line is not was[i]: print_line(trim(line))
+            return
+        die("orbit: there is no way in it, a line with `is-` and addresses")
     id = part(words[0], 3, 15)
     edit kept = ""
-    loop all in ["dist/kept", "kept", "../kept", "build/dist/kept"]:
+    loop all in kept_folders:
         if is_file("{all}/{id}/what.txt"): kept = "{all}/{id}"
     if kept is "": die("orbit: nothing is kept of the program {id}. `orbit package` keeps the ten newest of each game in dist/kept, and this is asked for beside `dist`")
     edit why = ""
@@ -3062,6 +3122,7 @@ define package_program(p: Package):
     mkdir_all(beside)
     loop a in p.assets: copy_asset(a, beside)
     if is_dir(p.work + "/beside"): copy_tree(p.work + "/beside", beside + "/beside")
+    write_or_stop(beside + "/licences.txt", licences_of(p.path))
     if system is 2:
         write_or_stop(contents + "/Info.plist", mac_facts(p.name, p.title, p.version))
         write_or_stop(beside + "/icon.icns", mac_icon(p.png))
@@ -3083,6 +3144,28 @@ define package_program(p: Package):
         mkdir_all("build")
         setup = build_setup(p.name, p.title, p.version, p.publisher, p.png, slot_get("orbit:res"), zipped, "", "")
         print_line(if setup is "" then c_dim("(no setup exe - the zip is still complete)") else c_bold(setup) + " " + c_green("ok"))
+
+# The licences and thanks that have to go with the program at `path`: Orion's own, and what lies with each orb it is made of,
+# in the orb or its `assets`. A new orb with somebody's font or recordings in it only has to have their file there.
+define licences_of(path: text) -> text:
+    places = web_places()
+    root = path_parent(default_runtime())
+    edit out = ["What this is made with, and what those who made it ask for."]
+    loop file in ["NOTICE", "LICENSE"]: if is_file("{root}/{file}"): out = append(out, headed("Orion", file, "{root}/{file}"))
+    dirs = with_kits(places.dirs)
+    loop name in sorted(orbs_said(capture_stdout(places.compiler, [path, "orbs"] + dirs))):
+        homes = loop dir in dirs where is_file("{dir}/{name}/lib.or"): "{dir}/{name}"
+        if length(homes) is 0: continue
+        loop folder in [homes[0], homes[0] + "/assets"]:
+            if not is_dir(folder): continue
+            loop file in sorted(list_dir(folder)) where is_licence(file): out = append(out, headed(name, file, "{folder}/{file}"))
+    join(out, "\n\n") + "\n"
+
+define headed(whose: text, file: text, path: text) -> text: "==== {whose}: {file} ====\n\n{trim(replace(read_file(path), "\r", ""))}"
+
+define is_licence(file: text) -> truth:
+    example is_licence("Cinzel.OFL.txt")
+    contains(file, "LICENSE") or contains(file, "NOTICE") or contains(file, ".OFL.")
 
 # Valve's own library goes beside a game that uses Steam: from the SDK that ORION_STEAM names, or
 # from beside the program. The game runs without it too, but then without Steam.
@@ -3124,6 +3207,7 @@ define package_app(p: Package):
     edit read: list of ShipFile = []
     loop a in p.assets: read = read + files_in(a, a, "")
     if is_dir(p.work + "/beside"): read = read + files_in(p.work + "/beside", "beside", "")
+    read = append(read, ShipFile{path: "licences.txt", body: licences_of(p.path), runs: false})
     if length(read) > 0:
         edit told = ""
         edit sums = ""
@@ -3188,6 +3272,8 @@ define package_page(p: Package, asked: truth):
             page = if file_exists(own) then read_file(own) else replace(plain_page(runtime, name), "<title>{name}<", "<title>{p.title}<")
             edit files = [ShipFile{path: name + ".wasm", body: read_file(wasm), runs: false}]
             loop a in p.assets: files = files + files_in(a, a, "")
+            licences = licences_of(p.path)
+            files = append(files, ShipFile{path: "licences.txt", body: licences, runs: false})
             folder = "{p.out}/{p.name}-web"
             _ = remove_tree(folder)
             mkdir_all(folder)
@@ -3197,6 +3283,7 @@ define package_page(p: Package, asked: truth):
             write_or_stop(folder + "/page.webmanifest", page_facts(p.title, held: p.held))
             write_or_stop(folder + "/keeper.js", "const NAME = {quoted("orion " + p.name)};\n{read_file(runtime + "/orion_keeper.js")}")
             write_or_stop(folder + "/icon.png", p.png)
+            write_or_stop(folder + "/licences.txt", licences)
             print_line(c_bold(folder + "/index.html") + " " + c_green("ok"))
             zipped = "{p.out}/{p.name}-{p.version}-web.zip"
             write_or_stop(zipped, zip_of(files_in(folder, p.name, "")))
@@ -3526,6 +3613,10 @@ define pkg_fetch(name: text, url: text, ref: text) -> text:
             return ""
     pkg_head(dir)
 
+# An orb is code, and code may do all that a program may. Said before it is fetched, each time something new comes.
+define say_theirs(name: text, url: text):
+    eprint("{c_red("not ours: ")}`{name}` from {url} is somebody else's code. It can do all that you can on this computer, also when it is only tested: read it, or trust who made it")
+
 define short_commit(commit: text) -> text:
     bs = bytes_of(commit)
     if length(bs) > 9 then text_of(bytes_part(bs, 0, 9)) else commit
@@ -3553,6 +3644,7 @@ define cmd_get():
         if not list_contains(seen, name):
             seen = append(seen, name)
             check_package(name, url)
+            if not is_dir("orbs_pkg/" + name): say_theirs(name, url)
             commit = pkg_fetch(name, url, ref)
             if commit is "":
                 eprint(c_red("orbit: could not fetch `" + name + "` from " + url))
@@ -4067,8 +4159,9 @@ define cli_built(path: text) -> text:
         compile_args = append(compile_args, "--quiet")
     if is_debugged(): compile_args = compile_args + (if slot_has("orbit:deep") then ["--debug", "--deep"] else ["--debug"])
     else if has_places(): compile_args = append(compile_args, "--places")
-    if packaged: compile_args = append(compile_args, "--shipped")
+    if packaged: compile_args = append(compile_args, shipped_as(path))
     if not compiled(compiler, compile_args): return ""
+    keep_told(ll)
     lay_beside(ll, path_parent(exe))
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
     # retarget the .ll before clang, else it won't link.
