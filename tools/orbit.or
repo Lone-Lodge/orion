@@ -463,14 +463,14 @@ define begun_with(from: Template, name: text) -> list of TemplateFile:
 # the first that is built is kept (dist/rtcache/ready), the next one starts with it, and the name is told in the environment.
 # Its own is built when something in it is changed.
 
-# The template that the project here still is, or "".
-define untouched() -> text:
+# The template that the project here still is, or "". With `but_scenes` also when something is moved in its scene.
+define untouched(but_scenes: truth) -> text:
     if not is_file("Orbit.toml"): return ""
     name = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "")
     there = loop f in all_below(".") where not starts_with(last_part(f), "."): part(f, 2, length(f))
     loop t in templates() where t.scene is not "":
         files = begun_with(t, name)
-        if length(files) is length(there) and all(files, (f: TemplateFile) -> truth: has(there, f.path) and read_file(f.path) is f.content): return t.name
+        if length(files) is length(there) and all(files, (f: TemplateFile) -> truth: has(there, f.path) and (read_file(f.path) is f.content or (but_scenes and is_followed(f.path)))): return t.name
     ""
 
 # What the ready one is made of besides the template.
@@ -483,7 +483,7 @@ define ready_program(template: text, runtime: text) -> text: "{path_parent(runti
 
 # What a new game was built to, kept for the next one.
 define keep_ready(exe: text, compiler: text, runtime: text, dirs: [text]):
-    template = untouched()
+    template = untouched(false)
     if template is "": return
     ready = ready_program(template, runtime)
     made_of = ready_of(template, compiler, runtime, dirs)
@@ -495,8 +495,8 @@ define keep_ready(exe: text, compiler: text, runtime: text, dirs: [text]):
     if os_kind() is not 0: _ = run_command_quiet("chmod", ["+x", ready])
     _ = write_file(ready + ".of", made_of)
 
-define begun_ready(exe: text, compiler: text, runtime: text, dirs: [text]) -> truth:
-    template = untouched()
+define begun_ready(exe: text, compiler: text, runtime: text, dirs: [text], but_scenes: truth) -> truth:
+    template = untouched(but_scenes)
     if template is "" or read_file(ready_program(template, runtime) + ".of") is not ready_of(template, compiler, runtime, dirs): return false
     if copy_file(ready_program(template, runtime), exe) is not 0: return false
     if os_kind() is not 0: _ = run_command_quiet("chmod", ["+x", exe])
@@ -1343,6 +1343,7 @@ define two_versions(ll: text, link_args: list of text) -> text:
         args = in_parts(nb_clang(), args)
         if run_command(nb_clang(), args) is not 0: return ""
         write_or_stop("{stem}.{kind}", exe)
+        if kind is "good" and slot_has("orbit:seen"): _ = write_file("{stem}.seen", slot_get("orbit:seen"))
         if kind is "quick": note_base(nb_clang(), args, ll, link_args)
     _ = remove_file("{ll}.quick.ll")
     _ = remove_file(ll)
@@ -1498,6 +1499,17 @@ define teach(folder: text, edit read_ms: f64):
         names: list of text = if name is "" then [] else [name]
         if start_command_to_file(program_path(), ["learn"] + names + ["--while={folder}/reads"], "{folder}/reads.said") < 0: follow_say(c_red("the documentation could not be opened"))
 
+# The last version that ran is what the next `orbit run` starts with, when nothing is changed until then.
+define keep_last(exe: text, last: text, stem: text):
+    if not file_exists(stem + ".seen") or not file_exists(last) or not file_exists("Orbit.toml"): return
+    said = split(read_file(stem + ".seen"), "\n")
+    note = nb_note_path(nb_setting(nb_lines(read_file("Orbit.toml")), "runtime", default_runtime()), exe)
+    _ = remove_file(note + ".same")
+    if move_path(last, exe) is not 0: return
+    mkdir_all(path_parent(note))
+    _ = write_file(note, nb_note("beside", exe))
+    _ = write_file(note + ".same", "{said[0]}\nbeside\nfollows\n{said[1]}")
+
 define run_and_follow(path: text, exe: text, args: list of text) -> number:
     folder = follow_folder(path)
     is_quick = slot_has("orbit:first")
@@ -1559,6 +1571,7 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
                     if code.base >= 0: _ = stop_command(code.base)
                     code_of = command_result(now_is.job)
                     say_it_ended(folder, now_is, code_of)
+                    if now_is.exe is follow_exe(code.stem, "good"): keep_last("build/{cli_name(path)}.exe", now_is.exe, code.stem)
                     return code_of
                 if length(code.ready) > 0:
                     number += 1
@@ -3279,14 +3292,20 @@ define retarget(ll: text):
 
 # All that a build of this project reads, by when each file was written and how large it is: its folder, the orbs, the
 # compiler and the runtime. "" when it takes in files from outside, which are not looked at.
-define all_that_goes_in(path: text, compiler: text, runtime: text, dirs: [text]) -> text:
+define all_that_goes_in(path: text, compiler: text, runtime: text, dirs: [text], is_code: truth = false) -> text:
     head = "{path}\n{compiler} {modified_at(compiler)} {size_of(compiler)}\n{nb_rt_newest(runtime)}\n{join(only_used() + its_tools(), " ")} {is_live()} {is_timed()} {is_named()} {slot_has("orbit:trace") and slot_get_number("orbit:trace") is 1}\n"
     loop file in all_below("."):
         if ends_with(file, ".or"):
             source = read_file(file)
             if contains(source, "\"../") or contains(source, "embed \"/") or contains(source, "beside \"/"): return ""
-    lines = loop dir in with_kits(dirs) + ["."]: join(loop file in all_below(dir): "{modified_at(file)} {file_size(file)} {file}", "\n")
+    # The models and sounds of a game are read while it runs.
+    read = loop folder in ["models", "sounds"] where not is_embedded(folder): "./{folder}/"
+    own = loop file in all_below(".") where not any(read, (folder: text) -> truth: starts_with(file, folder)): if is_code and is_followed(file) then file else "{modified_at(file)} {file_size(file)} {file}"
+    lines = (loop dir in with_kits(dirs): join(loop file in all_below(dir): "{modified_at(file)} {file_size(file)} {file}", "\n")) + [join(own, "\n")]
     sha256_hex("{head}{join(lines, "\n")}")
+
+# A program that is worked on reads these when it begins, whatever it was built from.
+define is_followed(file: text) -> truth: ends_with(file, ".scene") or ends_with(file, ".ui")
 
 # Every file in a folder and below it, but not what is made there.
 define all_below(dir: text) -> [text]:
@@ -3295,10 +3314,10 @@ define all_below(dir: text) -> [text]:
     out
 
 # Whether `exe` was made of just this, and nobody has touched it since.
-define is_same(same: text, seen: text, exe: text) -> truth:
+define is_same(same: text, seen: text, exe: text, line: number = 0) -> truth:
     if not file_exists(same) or not file_exists(exe): return false
     told = split(read_file(same), "\n")
-    if told[0] is not seen or read_file(replace(same, ".same", "")) is not nb_note(told[1], exe): return false
+    if line >= length(told) or told[line] is not seen or read_file(replace(same, ".same", "")) is not nb_note(told[1], exe): return false
     if told[2] is "follows": slot_set("orbit:follows", if slot_has("orbit:stays") then "{slot_get("orbit:stays")}/1 0" else "same")
     true
 
@@ -3362,15 +3381,22 @@ define cli_built(path: text) -> text:
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
     seen = if standalone or packaged or extra_link is not "" or slot_has("orbit:beside") or slot_has("orbit:warm") then "" else all_that_goes_in(path, compiler, runtime, dirs)
+    if slot_has("orbit:beside") and not standalone and extra_link is "": slot_set("orbit:seen", "{all_that_goes_in(path, compiler, runtime, dirs)}\n{all_that_goes_in(path, compiler, runtime, dirs, true)}")
     same = "{nb_note_path(runtime, exe)}.same"
     if seen is not "" and is_same(same, seen, exe):
         slot_set("orbit:same", 1)
         if is_live(): keep_ready(exe, compiler, runtime, dirs)
         return exe
     # `orbit build` hands over a program, and that has its own name in it.
-    if seen is not "" and slot_has("orbit:hurry") and begun_ready(exe, compiler, runtime, dirs):
-        slot_set("orbit:same", 1)
-        return exe
+    if seen is not "" and slot_has("orbit:hurry"):
+        if begun_ready(exe, compiler, runtime, dirs, false):
+            slot_set("orbit:same", 1)
+            return exe
+        # Only what stands in its scenes or on its screen is other than it was: it runs at once, and is built anew meanwhile.
+        if is_same(same, all_that_goes_in(path, compiler, runtime, dirs, true), exe, 3) or begun_ready(exe, compiler, runtime, dirs, true):
+            slot_set("orbit:stamps", "")
+            slot_set("orbit:follows", "older")
+            return exe
     fetch_what_lacks(path, compiler, dirs)
     prepare_identity(path)
     edit compile_args = [path, ll] + only_used() + its_tools()
@@ -3469,7 +3495,7 @@ define cli_built(path: text) -> text:
     # What lies beside a program is laid there when it is built, and what was written meanwhile may not be in it.
     if seen is not "" and made_from is not "" and not contains(said_ll, "\n; beside ") and all_that_goes_in(path, compiler, runtime, dirs) is seen:
         mkdir_all(path_parent(note))
-        write_or_stop(same, join([seen, made_from, if slot_has("orbit:follows") then "follows" else ""], "\n"))
+        write_or_stop(same, join([seen, made_from, if slot_has("orbit:follows") then "follows" else "", all_that_goes_in(path, compiler, runtime, dirs, true)], "\n"))
     # While one that was `begun_ready` runs, only what a change of it needs is made.
     kept = slot_has("orbit:warm") or (made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe))
     if not kept:
