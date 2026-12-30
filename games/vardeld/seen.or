@@ -140,6 +140,39 @@ define foe_seen(art: OrionArt, f: Foe, at: Vec2, clock: f32, mare: Mare) -> Spri
 define behind_her(s: Sprite, f: Foe, way: Vec2) -> Sprite:
     if f.brood is not Brood.mare or way.y < 0 or way.y > 4 or abs(way.x) > 1.8 then s else Sprite{..s, tint: vec4(s.tint.x, s.tint.y, s.tint.z, 0.55)}
 
+# What is tall and stands before him fades, so that one never fights behind a tree.
+define seen_through(s: Sprite, foot: f32, him: Vec2) -> Sprite:
+    example seen_through(sprite(0, vec2(0, 1), vec2(2, 3)), 0, vec2(0, 1)).tint.w < 0.5
+    example seen_through(sprite(0, vec2(0, 1), vec2(2, 3)), 0, vec2(0, -1)).tint.w is 1
+    if him.y <= foot: return s
+    # Half of him is over his feet. It goes over from one to the other as he walks in behind.
+    beside = abs(him.x - s.at.x) - abs(s.size.x) * 0.36
+    above = him.y + 0.3 - (s.at.y + abs(s.size.y) * 0.4)
+    near = clamp(1 - max(beside, above) / 0.7, 0, 1) * clamp((him.y - foot) / 0.25, 0, 1)
+    Sprite{..s, tint: vec4(s.tint.x, s.tint.y, s.tint.z, s.tint.w * (1 - 0.62 * near))}
+
+# A spark at the edge of the picture shows the way to a beacon that can be lit: the nearest one, and all of them when the fire is low.
+define ways_shown(art: OrionArt, g: Game, half: Vec2, clock: f32) -> list of Sprite:
+    if g.night.hour is not goes or g.mare.here: return []
+    edit out: list of Sprite = []
+    edit nearest: f32 = 999
+    loop slot, b in g.beacon.items where is_ready(g, slot): nearest = min(nearest, distance2(g.at.items[slot], g.keeper.at) + b.rests)
+    loop slot, b in g.beacon.items where is_ready(g, slot):
+        way = sub2(g.at.items[slot], g.view.at)
+        if abs(way.x) < half.x and abs(way.y) < half.y: continue
+        if distance2(g.at.items[slot], g.keeper.at) > nearest + 0.01 and not is_low(g.fire): continue
+        edge = scale2(way, min(half.x / max(abs(way.x), 0.001), half.y / max(abs(way.y), 0.001)))
+        at = add2(g.view.at, edge)
+        tint = fire_of(b.which)
+        beats = 0.75 + 0.25 * sin(clock * 3)
+        out = append(out, Sprite{..sprite(art.soft, at, vec2(1.5, 1.5)), tint: vec4(tint.x, tint.y, tint.z, 0.5 * beats)})
+        out = append(out, Sprite{..sprite(picture_named("bolt"), at, vec2(1.1, 0.55)), turned: atan2(way.y, way.x), tint: vec4(tint.x, tint.y, tint.z, beats)})
+    out
+
+define is_ready(g: Game, slot: number) -> truth:
+    id = Id{slot: slot, turn: g.beacon.turns[slot]}
+    exists(g.who, id) and has_part(g.beacon, g.who, id) and g.beacon.items[slot].rests <= 0
+
 define flames_at(art: OrionArt, at: Vec2, large: f32, tint: Vec4, seed: f32) -> list of Sprite:
     flame = art.shapes["flame"].first
     loop k in 0 until 3:
@@ -178,7 +211,7 @@ public define night_layers(edit art: OrionArt, g: Game, s: Screen) -> list of La
     edit air: list of Sprite = []
     loop p in g.heath.props:
         if p.wide < 0 or not is_seen(p.at): continue
-        stands = append(stands, Stands{foot: p.at.y, seen: standing(art.shapes[p.look], p.at, p.large)})
+        stands = append(stands, Stands{foot: p.at.y, seen: seen_through(standing(art.shapes[p.look], p.at, p.large), p.at.y, g.keeper.at)})
         wide = if p.wide > 0 then p.wide * 2 else 0.8
         shades = append(shades, shade(art, p.at, wide * 1.7, dark: 0.6))
         if p.wide > 0: lamps = append(lamps, foot(art, p.at, wide * (if p.wide > 0.6 then 0.5 else 0.8), 6))
@@ -292,12 +325,14 @@ public define night_layers(edit art: OrionArt, g: Game, s: Screen) -> list of La
         if p.lights > 0: lamps = append(lamps, lamp(art, at, max(0.25, min(p.size.x, 2.2) * 0.45), p.lights * (1 - gone) * min(1, p.tint.w * 1.5), p.tint))
     # What each blow took, digit by digit.
     loop n in g.numbers.all:
-        if not is_seen(n.at): continue
+        # Nothing is counted behind the gifts one chooses among.
+        if not is_seen(n.at) or g.night.hour is chooses: continue
         shows = min(1, n.left / 0.3)
         high: f32 = (if n.big then 0.62 else 0.44) * (1 + 0.5 * max(0, n.left / told_for - 0.8) * 5)
         tint = if n.big then vec4(1, 0.8, 0.36, shows) else vec4(1, 1, 1, shows)
         t = "{n.much}"
         loop i in 0 until length(t): air = append(air, Sprite{..sprite(art.digits + (part(t, i, i + 1) as number), vec2(n.at.x + (i - (length(t) - 1) / 2) * high * 0.5, n.at.y), vec2(high * 0.667, high)), tint: tint})
+    air = air + ways_shown(art, g, vec2(view.high * 0.5 * s.width / max(s.height, 1) - 1.1, view.high * 0.5 - 1.5), clock)
     stands = sort_by(stands, (a: Stands, b: Stands) -> truth: a.foot > b.foot)
     seen = loop it in stands: collect it.seen
     earth = TileKind{shape: art.edges as u32, sorts: 1, fill: art.earth as u32, over: 4.7, glow: 0, solid: 0, tint: vec4(1, 1, 1, 1)}

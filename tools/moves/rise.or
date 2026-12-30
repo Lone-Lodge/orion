@@ -1,0 +1,122 @@
+# Puts how real people get up into `orbs/motion/person.moves`, after what stands there: once off their back and once off
+# their face, out of recordings that were made for just that. See README.md for where they come from, and how it is run.
+
+use bvh
+use math
+use mimic
+use motion
+
+# From which thirtieth of a second to which of a recording is taken.
+type Taken: name: text, file: text, from: number, to: number, move: Move
+
+wanted = [Taken{name: "back", file: "140_09", from: 28, to: 134, move: move_rise_back}, Taken{name: "face", file: "140_01", from: 56, to: 132, move: move_rise_face}]
+
+# How many poses at the end go over into how one stands.
+over = 26
+
+up = vec3(0, 1, 0)
+
+define opened(folder: text, name: text) -> list of Pose:
+    choose read_bvh(name, file_read("{folder}/{name}.bvh")):
+        ok(g) then recordings_in(g, person(1.75))[0].poses
+        error(why) then stop_with("{name}: {why}")
+
+define turned_by(p: Pose, way: Quat) -> Pose:
+    t = (l: Limb) -> Limb: Limb{..l, upper: quat_times(way, l.upper), lower: quat_times(way, l.lower), tip: quat_times(way, l.tip)}
+    Pose{..p, at: turn(way, p.at), hips: quat_times(way, p.hips), chest: quat_times(way, p.chest), head: quat_times(way, p.head), arm_left: t(p.arm_left), arm_right: t(p.arm_right), leg_left: t(p.leg_left), leg_right: t(p.leg_right)}
+
+# How far the trunk has to come up to lie on the floor and not in it.
+define sunk(b: Build, p: Pose) -> f32:
+    j = joints_of(b, p)
+    max(max(max(0.1 - p.at.y, 0.13 - 0.5 * (j.arm_left.y + j.arm_right.y)), max(0.08 - j.head.y, 0.1 - j.waist.y)), 0)
+
+# A limb with neither of its ends in the floor.
+define freed(joint: Vec3, middle: Vec3, end: Vec3, l: Limb, long: f32, low: f32, mid_least: f32, least: f32, knee: truth) -> Limb:
+    if middle.y >= mid_least and end.y >= least: return l
+    to = vec3(end.x, max(end.y, least), end.z)
+    bends = add(sub(middle, mix(joint, to, 0.5)), vec3(0, max(mid_least - middle.y, 0) * 3, 0))
+    limb_to(joint, to, norm(bends), long, low, l.tip, knee)
+
+define lifted(b: Build, p: Pose, by: f32) -> Pose:
+    q = Pose{..p, at: add(p.at, vec3(0, by, 0))}
+    j = joints_of(b, q)
+    Pose{
+        ..q, arm_left: freed(j.arm_left, j.elbow_left, j.wrist_left, q.arm_left, b.arm, b.forearm, 0.05, 0.05, false),
+        arm_right: freed(j.arm_right, j.elbow_right, j.wrist_right, q.arm_right, b.arm, b.forearm, 0.05, 0.05, false),
+        leg_left: freed(j.leg_left, j.knee_left, j.ankle_left, q.leg_left, b.thigh, b.shin, 0.06, b.sole, true),
+        leg_right: freed(j.leg_right, j.knee_right, j.ankle_right, q.leg_right, b.thigh, b.shin, 0.06, b.sole, true)}
+
+define softly(x: f32) -> f32:
+    t = clamp(x, 0, 1)
+    t * t * (3 - 2 * t)
+
+define stepped(from: Vec3, to: Vec3, share: f32) -> Vec3:
+    off = sub(to, from)
+    add(mix(from, to, share), vec3(0, 4 * share * (1 - share) * min(0.06, 0.35 * sqrt(off.x * off.x + off.z * off.z)), 0))
+
+define legged(b: Build, p: Pose, from: Pose, to: Pose, first: f32, last: f32) -> Pose:
+    a = joints_of(b, from)
+    z = joints_of(b, to)
+    j = joints_of(b, p)
+    knee = norm(add(vec3(0, 0, 1), sub(j.knee_left, mix(j.leg_left, j.ankle_left, 0.5))))
+    knee_right = norm(add(vec3(0, 0, 1), sub(j.knee_right, mix(j.leg_right, j.ankle_right, 0.5))))
+    Pose{
+        ..p, leg_left: limb_to(j.leg_left, stepped(a.ankle_left, z.ankle_left, first), knee, b.thigh, b.shin, quat_mix(from.leg_left.tip, to.leg_left.tip, first)),
+        leg_right: limb_to(j.leg_right, stepped(a.ankle_right, z.ankle_right, last), knee_right, b.thigh, b.shin, quat_mix(from.leg_right.tip, to.leg_right.tip, last))}
+
+define risen(folder: text, t: Taken) -> list of Pose:
+    b = person(1.75)
+    all = opened(folder, t.file)
+    # It ends over its feet, and looks along z.
+    last = all[t.to]
+    ahead = turn(last.hips, vec3(0, 0, 1))
+    way = quat_about(up, 0 - atan2(ahead.x, ahead.z))
+    j = joints_of(b, last)
+    middle = scale(add(j.ankle_left, j.ankle_right), 0.5)
+    taken = loop p in part(all, t.from, t.to + over + 1): collect turned_by(Pose{..p, at: sub(p.at, vec3(middle.x, 0, middle.z))}, way)
+    needs = loop p in taken: collect sunk(b, p)
+    edit out: list of Pose = []
+    loop i, p in taken:
+        edit by: f32 = 0
+        loop k in max(i - 4, 0) to min(i + 4, length(needs) - 1): by += needs[k] / (min(i + 4, length(needs) - 1) - max(i - 4, 0) + 1)
+        out = append(out, lifted(b, p, max(by, needs[i])))
+    long = leg_length(b)
+    stands = move_at(move_stand, 0)
+    rest = Pose{..stands, at: scale(stands.at, long)}
+    begins = length(out) - over - 1
+    from = out[begins]
+    loop i in begins until length(out):
+        x = (i - begins) / over
+        # The recording goes on for a little while the body comes up.
+        body = mix_pose(out[i], rest, softly(x))
+        out[i] = legged(b, body, from, rest, softly(x * 1.8), softly(x * 1.8 - 0.8))
+    out
+
+define put_whole(edit out: list of number, x: f32, most: f32):
+    n = to_whole(floor(clamp(x * most, -32767, 32767) + 0.5))
+    whole = if n < 0 then n + 65536 else n
+    out = append(out, whole % 256)
+    out = append(out, whole // 256)
+
+define put_pose(edit out: list of number, p: Pose, leg: f32):
+    loop x in [p.at.x, p.at.y, p.at.z]: put_whole(edit out, x / leg, 8192)
+    edit turns = [p.hips, p.chest, p.head]
+    loop l in [p.arm_left, p.arm_right, p.leg_left, p.leg_right]: turns = turns + [l.upper, l.lower, l.tip]
+    loop q in turns:
+        loop x in [q.x, q.y, q.z, q.w]: put_whole(edit out, x, 32767)
+
+define main() -> number:
+    folder = if length(arguments()) > 1 then arguments()[1] else "."
+    file = "orbs/motion/person.moves"
+    old = file_read(file)
+    edit out: list of number = loop i in 0 until move_rise_back.first * 126: collect byte_at(old, i)
+    loop t in wanted:
+        if length(out) is not t.move.first * 126: stop_with("{t.name} is to begin at {length(out) / 126}")
+        poses = risen(folder, t)
+        edit count = 0
+        loop i in 0 until length(poses) by 2:
+            put_pose(edit out, poses[i], leg_length(person(1.75)))
+            count += 1
+        print_line("{t.name}: first {t.move.first}, count {count}, 15 a second")
+    if file_write(file, text_of(out)) is 0: stop_with("could not write {file}")
+    0

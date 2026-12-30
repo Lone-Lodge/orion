@@ -69,7 +69,7 @@ define otir_where(line: number, col: number) -> text:
         chunk_at = slot_get_number("src:map:{i}:at")
         if chunk_at <= line and chunk_at > best_at:
             best_at = chunk_at
-            best_path = slot_get("src:map:{i}:path")
+            best_path = slot_get(if slot_has("src:map:{i}:said") then "src:map:{i}:said" else "src:map:{i}:path")
         if chunk_at > line and chunk_at < next_at:
             next_at = chunk_at
     if best_path is "":
@@ -644,7 +644,7 @@ define cut_to_name(fn_value: IRFn, id: number, slot_id: number, name: text, stmt
     slot = fn_value.instructions[slot_id]
     held = slot.type_text
     # An `edit` parameter is declared where the function is.
-    declared = slot.name is "declared" or fn_value.instructions[fn_value.instructions[slot_id + 1].lhs].op is "param"
+    declared = starts_text(slot.name, "declared") or fn_value.instructions[fn_value.instructions[slot_id + 1].lhs].op is "param"
     given = get_value_type(fn_value, id)
     value = get_map(stmt, "value")
     if not is_whole_ir(given) or given is held or is_written_in(value, held) or (sized_width(given) > 0 and sized_width(given) < sized_width(held)):
@@ -709,6 +709,77 @@ define note_place(place: text, edit out: list of text):
     if place is not "" and not has(out, place): out = append(out, place)
 
 define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    if not debugs(): return block_to_ir(fn_value, scope, node, "")
+    outer = slot_int_or_zero("debug:room")
+    slot_set("debug:rooms", slot_int_or_zero("debug:rooms") + 1)
+    slot_set("debug:room", slot_int_or_zero("debug:rooms"))
+    made = block_to_ir(fn_value, scope, node, "{slot_int_or_zero("debug:rooms")}|{outer}")
+    slot_set("debug:room", outer)
+    made
+
+# --- What a debugger is told (`--debug`) ---
+#
+# Each line says where it stands and in which block, and each name what it stands for, in
+# instructions of their own: `debug_at` and `debug_name`. A name is told of when the line that gave
+# it is done, for only then is there a value. orion_emit_llvm writes them as notes in the program,
+# and orion_debug makes of those what debuggers read.
+
+define told_to_debugger(fn_value: IRFn, scope: Scope, stmt: table, room: text) -> IRFn:
+    if is_block_terminated(fn_value) is not 0: return fn_value
+    edit f = fn_value
+    # `edit w: Wolf` begins with a line of the compiler's own, and the `w` meant is the one after it.
+    if get(stmt, "kind") is "MutLet" and get(get_map(stmt, "value"), "kind") is "Ident":
+        given: text = get(get_map(stmt, "value"), "name")
+        if given is get(stmt, "name"): return f
+    # The first line of a function finds what it was given.
+    ours = if slot_has("debug:begun:{f.name}") then "" else "arg"
+    slot_set("debug:begun:{f.name}", 1)
+    edit seen: table of truth = {}
+    loop i in length(scope.names) - 1 to 0 by -1:
+        name = scope.names[i]
+        id = scope.ids[i]
+        # The innermost of a name is the one it stands for, and what the compiler named is nobody's.
+        if id < 0 or id >= length(f.instructions) or has(seen, name) or starts_text(name, "__"): continue
+        seen[name] = true
+        known = "debug:told:{f.name}:{id}"
+        if slot_has(known): continue
+        slot_set(known, 1)
+        t = f.instructions[id].type_text
+        note_debug_type(scope, t)
+        if scope.mut_flags[i] is 1:
+            if f.instructions[id].op is "alloca": f.instructions[id].name = "{f.instructions[id].name}={name}|{room}|{ours}"
+        else if t is not "void" and t is not "": f = ir_fn_push(f, Inst{op: "debug_name", type_text: "void", value: id, lhs: 0, rhs: 0, name: "{t}|{name}|{room}|{ours}", args: []}).function
+    at = first_place(stmt)
+    if at is 0: return f
+    ir_fn_push(f, Inst{op: "debug_at", type_text: "void", value: 0, lhs: 0, rhs: 0, name: "{otir_where(at // 4096, at % 4096)}|{room}", args: []}).function
+
+# What each type that is met holds, once: `struct:Wolf` and its fields, or its ways and what each has.
+define note_debug_type(scope: Scope, t: text):
+    if is_list_type(t): return note_debug_type(scope, extract_list_elem(t))
+    if is_map_type(t) and t is not "map" and t is not "dyn": return note_debug_type(scope, extract_map_val(t))
+    if not has_parts(t) and not is_enum_type(t) or slot_has("debug:type:{t}"): return
+    slot_set("debug:type:{t}", 1)
+    name = declared_name(t)
+    edit line = "{t}\t{spoken_names(friendly_type(t))}"
+    variants = split_csv(enum_variant_csv(scope, name))
+    if length(variants) > 0:
+        line = line + "\tways"
+        loop variant in variants:
+            line = "{line}\t{variant}"
+            loop one in payload_types_in(scope, name, variant, t):
+                line = "{line}|{one}"
+                note_debug_type(scope, one)
+    else:
+        line = line + "\tfields"
+        names = field_names(scope, t)
+        loop i, one in part_types(scope, t):
+            line = "{line}\t{names[i]}|{one}"
+            note_debug_type(scope, one)
+    edit lines: list of text = if slot_has("debug:types") then slot_get("debug:types") else []
+    lines = append(lines, line)
+    slot_set("debug:types", lines)
+
+define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> ConvResult:
     stmts = get_list(node, "stmts")
     total_stmts = length(stmts)
     edit current_fn = fn_value
@@ -728,13 +799,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         stmt = if index is total_stmts - 1 then marked_as(stmts[index], node) else unread(stmts[index])
         stmt_kind = get(stmt, "kind")
         note_here(stmt)
-        # --trace: varje sats rapporterar sig ("fil:rad:kol") - radnivå-
-        # breakpoints och stegning i debuggern. Bara i debugbyggen.
-        if slot_int_or_zero("drv:trace") is 1 and has(stmt, "line") and stmt_kind is not "Example":
-            ln_s = ir_fn_push(current_fn, ir_const_str(otir_where(get_int(stmt, "line"), 1)))
-            current_fn = ln_s.function
-            ln_c = ir_fn_push(current_fn, ir_call("orion_line", [ln_s.id], "i64"))
-            current_fn = ln_c.function
+        if debugs() and stmt_kind is not "Example": current_fn = told_to_debugger(current_fn, current_scope, stmt, room)
         if stmt_kind is not "Example":
             current_fn = told_it_ran(current_fn, place_of_line(stmt))
         is_expr = stmt_kind is "ExprStmt"
@@ -785,16 +850,6 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             current_fn = er.function
             current_scope = er.scope
             refuse_builtin_name(name, get_value_type(current_fn, er.id), dfv_line(stmt), dfv_col(stmt))
-            # --trace: tilldelningen rapporterar sitt varde (watch v1) -
-            # tal/truth via orion_dbg_i, text via orion_dbg_t. Debugbyggen.
-            if slot_int_or_zero("drv:trace") is 1:
-                dbg_ft = friendly_type(get_value_type(current_fn, er.id))
-                if dbg_ft is "int" or dbg_ft is "truth" or dbg_ft is "text":
-                    dn = ir_fn_push(current_fn, ir_const_str(name))
-                    current_fn = dn.function
-                    dbg_fn = if dbg_ft is "text" then "orion_dbg_t" else "orion_dbg_i"
-                    dc = ir_fn_push(current_fn, ir_call(dbg_fn, [dn.id, er.id], "i64"))
-                    current_fn = dc.function
             # A literal that does not fit its declared sized type is a compile
             # error; `as` remains the deliberate wrap.
             if has(stmt, "decl_type"):
@@ -1530,7 +1585,7 @@ define refuse_wider(value: ConvResult, list_id: number, node: table):
     if get(node, "kind") is "Int":
         return
     list = value.function.instructions[list_id]
-    if list.op is not "load" or value.function.instructions[list.value].op is not "alloca" or value.function.instructions[list.value].name is "declared":
+    if list.op is not "load" or value.function.instructions[list.value].op is not "alloca" or starts_text(value.function.instructions[list.value].name, "declared"):
         return
     first = first_stored(value.function, list.value)
     if first >= 0 and value.function.instructions[first].op is "list_lit":
@@ -4900,12 +4955,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         val_node = args[1]
         key_r = ast_expr_to_ir(fn_value, scope, key_node)
         val_r = ast_expr_to_ir(key_r.function, key_r.scope, val_node)
-        # --trace: databrytpunkt - runtimen pausar om nyckeln matchar
-        # ORION_BREAK_SLOT ("vem skrev den har sloten?").
         edit sw_fn = val_r.function
-        if slot_get_number("drv:trace") is 1:
-            sw = ir_fn_push(sw_fn, ir_call("orion_slot_watch", [key_r.id], "i64"))
-            sw_fn = sw.function
         # A REAL value goes in as its bits: the slot is one 64-bit word and so
         # is a double. `slot_get_number` reads it back the same way round.
         edit sv_id = val_r.id
@@ -5513,7 +5563,8 @@ define spoken_arms(scope: Scope, arms: [table]) -> [table]:
         edit fixed = arm
         if get(arm, "pat_kind") is "ident":
             pv = get(arm, "pattern")
-            if spoken_core_enum(scope, pv) is not "":
+            # An arm takes a value apart and calls nothing: the `ok` of `net` or `file` is not what is meant.
+            if spoken_declared(pv) is not pv and variant_enum_of(scope, pv) is "" and variant_enum_where(scope, spoken_declared(pv), true) is not "":
                 fixed = set(set(arm, "pattern", spoken_declared(pv)), "core_variant", 1)
         out = append(out, fixed)
     out
@@ -6699,10 +6750,10 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
     if known is not "":
         straight = straight_call(out, known, held_id, ids, scope)
         if register_kind(straight.type_text) is register_kind(answer):
-            pr = ir_fn_push(out, Inst{..straight, type_text: answer})
+            pr = ir_fn_push(out, Inst{..straight, type_text: answer, lhs: dfv_line(node), rhs: dfv_col(node)})
             slot_set(otir_k2("straight", out.name, "{pr.id}"), held_id)
             return ConvResult{function: pr.function, scope: scope, id: pr.id}
-    pr = ir_fn_push(out, ir_closure_call(held_id, ids, answer, "called{length(out.instructions)}"))
+    pr = ir_fn_push(out, Inst{..ir_closure_call(held_id, ids, answer, "called{length(out.instructions)}"), lhs: dfv_line(node), rhs: dfv_col(node)})
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
 # The function that value `id` is, when that is known: its name after a `1` for a
@@ -7717,7 +7768,7 @@ define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
         return length(inst.args) > 1 and is_sure_number(fn_value, inst.args[1])
     # A binding is as sure as the value it was born with.
     if op is "load" and fn_value.instructions[inst.value].op is "alloca":
-        return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, first_stored(fn_value, inst.value)) or (holds_words(inst.type_text) and is_filled_with_numbers(fn_value, inst.value))
+        return starts_text(fn_value.instructions[inst.value].name, "declared") or is_sure_number(fn_value, first_stored(fn_value, inst.value)) or (holds_words(inst.type_text) and is_filled_with_numbers(fn_value, inst.value))
     if not holds_words(inst.type_text):
         return false
     if op is "list_slice":
@@ -7887,7 +7938,7 @@ define is_dynamic_read(fn_value: IRFn, value_id: number, by_table: truth) -> tru
             (inst.lhs < value_id and is_dynamic_read(fn_value, inst.lhs, by_table)) or (inst.rhs < value_id and is_dynamic_read(fn_value, inst.rhs, by_table))
         # What a binding or a list was given by such a read is no better known.
         else if op is "load" and fn_value.instructions[inst.value].op is "alloca":
-            fn_value.instructions[inst.value].name is not "declared" and is_dynamic_read(fn_value, first_stored(fn_value, inst.value), by_table)
+            not starts_text(fn_value.instructions[inst.value].name, "declared") and is_dynamic_read(fn_value, first_stored(fn_value, inst.value), by_table)
         else if op is "list_lit" and length(inst.args) > 0:
             is_dynamic_read(fn_value, inst.args[0], by_table)
         else if op is "list_push" or op is "list_at" or op is "list_slice":
@@ -8330,15 +8381,9 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             # Declared return type, for the call-site return-type propagation.
             slot_set("otir:fnparam_ret:" + param_name, ast_type_to_ir_with_scope(get_map(param_type_node, "ret"), initial_scope))
     slot_set("fn:at:{fn_value.name}", otir_where(fn_at_line, fn_at_col))
+    slot_set("fn:line:{fn_value.name}", fn_at_line)
     slot_set("fn:said:{fn_value.name}", "`{friendly_fn_name(name)}` at {otir_where(fn_at_line, fn_at_col)}")
-    # --trace (orbit debug): prefix the body with a call-trail entry, so a
-    # crash, a trap or a breakpoint can say how execution got there. Off by
-    # default - one runtime call per function entry is not free.
-    if slot_int_or_zero("drv:trace") is 1:
-        tr_s = ir_fn_push(fn_value, ir_const_str(friendly_fn_name(name)))
-        fn_value = tr_s.function
-        tr_c = ir_fn_push(fn_value, ir_call("orion_trace_enter", [tr_s.id], "i64"))
-        fn_value = tr_c.function
+    if debugs(): slot_set("debug:room", 0)
     body = get(ast_fn, "body")
     # A block-form fn with zero statements means the body was empty in source
     # (a forgotten body) OR a mis-parse swallowed it (e.g. a keyword used as a
@@ -11843,6 +11888,10 @@ define own_block(block: table, how: text, self: text) -> table:
 #
 # They run at the same time, so the answer is the same every time only if a turn
 # writes nothing but its own place, `xs[i]`, and never reads another turn's.
+#
+# A turn may have a stretch of its own as well, `loop i in turn * 256 until (turn + 1) * 256`:
+# whatever number stands there, no two turns meet. A place is told as "i|" for a turn's own
+# number, and as "i|256" in such a stretch.
 
 define par_note(node: table) -> text:
     otir_k2("parwrite", "{dfv_line(node)}", "{dfv_col(node)}")
@@ -11853,15 +11902,55 @@ define par_refuse(node: table, why: text):
 define par_is_name(node: table, name: text) -> truth:
     get(node, "kind") is "Ident" and get(node, "name") is name
 
-# `place` is the loop's variable, or "" when it does not number the turns.
-define par_write(s: table, near: [text], place: text) -> truth:
+define par_var(place: text) -> text: if place is "" then "" else split(place, "|")[0]
+
+# Which of the places `node` is, or "".
+define par_place(node: table, places: [text]) -> text:
+    loop place in places: if par_is_name(node, par_var(place)): return place
+    ""
+
+# The places inside a loop: its variable hides one of the same name, and may walk a stretch of the turn's own.
+# `mine` are the names born in this turn, which can be another number in each.
+define par_inside(node: table, places: [text], mine: [text]) -> [text]:
+    kind = get(node, "kind")
+    if kind is not "ForRange" and kind is not "ForIn": return places
+    names = if has(node, "index_var") then [get(node, "var"), get(node, "index_var")] else [get(node, "var")]
+    edit out = keep(places, (place: text) -> truth: not upp_contains_name(names, par_var(place)))
+    if kind is "ForIn" or get_int(node, "inclusive") is 1 or own_gives(get_map(node, "body"), names[0]): return out
+    loop place in places:
+        if ends_with(place, "|"):
+            many = par_stretch(node, par_var(place), mine)
+            if many is not "" and not upp_contains_name(names, par_var(place)): out = append(out, "{names[0]}|{many}")
+    out
+
+# The `k` of `loop i in turn * k until (turn + 1) * k`, or "".
+define par_stretch(node: table, turn: text, mine: [text]) -> text:
+    low = get_map(node, "low")
+    high = get_map(node, "high")
+    if get(low, "kind") is not "Binary" or get(high, "kind") is not "Binary" or get(low, "op") is not "*" or get(high, "op") is not "*": return ""
+    many = par_same_all_along(get_map(low, "right"), mine)
+    next = get_map(high, "left")
+    if many is "" or many is not par_same_all_along(get_map(high, "right"), mine) or not par_is_name(get_map(low, "left"), turn): return ""
+    if get(next, "kind") is not "Binary" or get(next, "op") is not "+" or not par_is_name(get_map(next, "left"), turn): return ""
+    one = get_map(next, "right")
+    if get(one, "kind") is "Int" and get(one, "value") is "1" then many else ""
+
+# A number written out, or a name from outside the turns.
+define par_same_all_along(node: table, mine: [text]) -> text:
+    if get(node, "kind") is "Int": return get(node, "value")
+    if get(node, "kind") is "Ident" and not upp_contains_name(mine, get(node, "name")): return get(node, "name")
+    ""
+
+# `places` are the numbers that are this turn's own. Answers the one that is written, or "".
+define par_write(s: table, near: [text], places: [text]) -> text:
     name = get(s, "name")
-    if place is not "" and has(s, "ia") and upp_contains_name(near, name):
-        if par_is_name(get_list(get_map(s, "value"), "args")[1], place):
-            return true
+    if has(s, "ia") and upp_contains_name(near, name):
+        found = par_place(get_list(get_map(s, "value"), "args")[1], places)
+        if found is not "": return found
+    place = if length(places) is 0 then "" else par_var(places[0])
     advice = if place is "" then "loop over the places, `loop parallel i in 0 until length(xs)`, and write `xs[i] = ...`" else "write `xs[{place}] = ...` to a list with a place for every turn, and gather after the loop"
     par_refuse(s, "the turns of a parallel loop run at the same time, and `{name}` is shared by them: {advice}")
-    false
+    ""
 
 define par_leaves(node: table, in_loop: truth):
     kind = get(node, "kind")
@@ -11875,21 +11964,27 @@ define par_leaves(node: table, in_loop: truth):
         loop kid in own_kids(node, "read", "read"):
             par_leaves(kid.n, in_loop or kind is "Loop" or kind is "ForRange" or kind is "ForIn")
 
-define par_reads(node: table, name: text, place: text):
+# Is `name` read anywhere but at `place`? `places` are those that hold here.
+define par_reads(node: table, name: text, place: text, places: [text], mine: [text]):
     kind = get(node, "kind")
+    # What walks the places also inside of it.
+    if kind is "ForRange" or kind is "ForIn":
+        loop kid in own_kids(node, "read", "read"):
+            par_reads(kid.n, name, place, par_inside(node, places, mine), own_join(mine, if has(node, "index_var") then [get(node, "var"), get(node, "index_var")] else own_binds(node)))
+        return
     if par_is_name(node, name):
-        par_refuse(node, "another turn of this parallel loop may be writing `{name}` now: a turn reads only its own place, `{name}[{place}]`; for the values from before the loop, keep them first: `before = {name}`")
-    else if kind is "Index" and par_is_name(get_map(node, "object"), name) and par_is_name(get_map(node, "index"), place):
+        par_refuse(node, "another turn of this parallel loop may be writing `{name}` now: a turn reads only its own place, `{name}[{par_var(place)}]`; for the values from before the loop, keep them first: `before = {name}`")
+    else if kind is "Index" and par_is_name(get_map(node, "object"), name) and par_place(get_map(node, "index"), places) is place:
         return
     else if kind is "Call" and get(node, "callee") is "length" and par_is_name(get_list(node, "args")[0], name):
         return
     else if kind is "LetOrAssign" and has(node, "ia") and get(node, "name") is name:
-        par_reads(get_list(get_map(node, "value"), "args")[2], name, place)
+        par_reads(get_list(get_map(node, "value"), "args")[2], name, place, places, mine)
     else if kind is "Lambda":
-        par_reads(get_map(node, "body"), name, place)
+        par_reads(get_map(node, "body"), name, place, places, mine)
     else:
         loop kid in own_kids(node, "read", "read"):
-            par_reads(kid.n, name, place)
+            par_reads(kid.n, name, place, places, own_join(mine, own_binds(node)))
 
 define par_in(node: table) -> truth:
     if own_is_leaf(node):
@@ -11902,20 +11997,28 @@ define par_in(node: table) -> truth:
     false
 
 # `mine` are the names born in this turn, `near` those of the function or turn
-# that runs the loop, `far` those further out. Answers the lists written.
-define par_scan(node: table, far: [text], near: [text], mine: [text], place: text) -> [text]:
+# that runs the loop, `far` those further out. Answers the lists written, each with
+# the place it is written at: "xs|i|256".
+define par_scan(node: table, far: [text], near: [text], mine: [text], places: [text]) -> [text]:
     kind = get(node, "kind")
     if kind is "Lambda":
         if not has(node, "par"):
-            return par_scan(get_map(node, "body"), [], [], own_join(own_join(far, near), own_join(mine, get_text_list(node, "params"))), "")
+            return par_scan(get_map(node, "body"), [], [], own_join(own_join(far, near), own_join(mine, get_text_list(node, "params"))), [])
         walk = get_list(get_map(node, "body"), "stmts")[0]
         body = get_map(walk, "body")
         par_leaves(body, false)
         var = get(walk, "var")
         # The values of a list do not number the turns: two of them can be equal.
-        own_place = if get(walk, "kind") is "ForIn" or own_gives(body, var) then "" else var
-        loop name in par_scan(body, own_join(far, near), own_join(mine, [var]), [], own_place):
-            par_reads(body, name, own_place)
+        own_places = if get(walk, "kind") is "ForIn" or own_gives(body, var) then part([var], 0, 0) else ["{var}|"]
+        edit at: table of text = {}
+        loop one in par_scan(body, own_join(far, near), own_join(mine, [var]), [], own_places):
+            name = split(one, "|")[0]
+            place = part(one, length(name) + 1, length(one))
+            if has(at, name):
+                if at[name] is not place: par_refuse(node, "the turns of a parallel loop run at the same time, and this one writes `{name}` at two kinds of place, `{par_var(at[name])}` and `{par_var(place)}`, where turns can meet: write it at one of them")
+                continue
+            at[name] = place
+            par_reads(body, name, place, own_places, [])
         return []
     edit out: [text] = []
     edit born = own_join(mine, own_binds(node))
@@ -11923,13 +12026,14 @@ define par_scan(node: table, far: [text], near: [text], mine: [text], place: tex
         born = own_join(born, [get(node, "index_var")])
     if kind is "LetOrAssign" and not upp_contains_name(mine, get(node, "name")):
         if upp_contains_name(near, get(node, "name")) or upp_contains_name(far, get(node, "name")):
-            is_own_place = par_write(node, near, place)
-            slot_set(par_note(node), if is_own_place then 1 else 0)
-            if is_own_place:
-                out = append(out, get(node, "name"))
+            own_place = par_write(node, near, places)
+            slot_set(par_note(node), if own_place is "" then 0 else 1)
+            if own_place is not "":
+                out = append(out, "{get(node, "name")}|{own_place}")
+    inside = par_inside(node, places, mine)
     loop kid in own_kids(node, "read", "read"):
         part_node = kid.n
-        out = own_join(out, par_scan(part_node, far, near, born, place))
+        out = own_join(out, par_scan(part_node, far, near, born, inside))
         if kind is "Block" and (get(part_node, "kind") is "MutLet" or get(part_node, "kind") is "LetOrAssign"):
             name = get(part_node, "name")
             if get(part_node, "kind") is "MutLet" or not (upp_contains_name(near, name) or upp_contains_name(far, name)):
@@ -11949,7 +12053,7 @@ define own_pass(program: table) -> table:
     loop d in decls:
         if get(d, "kind") is "Fn":
             if slot_has(otir_k1("anypar", "")) and par_in(get_map(d, "body")):
-                _ = par_scan(get_map(d, "body"), [], [], own_param_names(d), "")
+                _ = par_scan(get_map(d, "body"), [], [], own_param_names(d), [])
             own_find_unkept(get_map(d, "body"))
             if get_or(get_map(d, "ret"), "name", "") is "__nothing" or has(d, "read_off"):
                 own_unkept(get_map(d, "body"))

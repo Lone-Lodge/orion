@@ -28,6 +28,9 @@ The one who makes it plays it again, also what comes from a page or another kind
 ORION_FAULT=fault-1.save orbit run island.or
 ```
 
+`orbit way fault-1.save` says where in the code it was, function by function, when it was asked for beside the `dist` that
+the game was packaged in: the report has only addresses, and `orbit package` keeps what they mean in `dist/kept`.
+
 - **It is for a step that is a function**: the game before and what happened gives the game after. That is
   how `play`, `players` and `tester` have it too. What a step fetches from elsewhere is not in the report.
 - **Nothing is sent by itself.** It is kept on the player's computer until the game asks them.

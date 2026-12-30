@@ -3,7 +3,7 @@
 #   people_habits  people_who_act                   # real people, ready to use
 #   Habits  new_habits  learn  habit_seconds
 #   Recording  recordings_in  learn_all  learn_acts  packed  unpacked
-#   Mimes   new_mimes  mime  mime_take  mime_ends  take_called  begins_at  mimed  mime_shows
+#   Mimes   new_mimes  mime  mime_looks  mime_take  mime_ends  take_called  begins_at  mimed  mime_shows
 #
 #   moves = people_habits()                         # or new_habits, and learn from a Glb
 #   ...
@@ -31,8 +31,11 @@ use world
 # where one stays in it and `faces` how one looks there, for who began at 0 and looked along z.
 public type Take: name: text, first: number, count: number, mirrored: truth, asked: truth, from: number, to: number, arms: truth, there: Vec3, faces: Vec3
 
-# How somebody who moves so goes on, as seen from itself: metres and radians a second.
-type Going: along: Vec3, turns: f32, left_down: truth, right_down: truth, left: number
+# How somebody who moves so goes on, as seen from itself: metres and radians a second. For each foot, where its
+# ball comes down the next time it stands and how many moments until then, -1 when the recording ends before, and
+# how many since it stood.
+type Going: along: Vec3, turns: f32, left_down: truth, right_down: truth, left: number, next_left: Landing, next_right: Landing
+type Landing: at: Vec3, until: number, since: number
 
 # All that is learnt, for somebody built like `build`, `rate` stances a second. In `poses`
 # everybody stands at 0 and looks along z. `traits` are the `trait_count` numbers that a
@@ -312,6 +315,14 @@ define keep_take(edit m: Habits, r: Recording, mirrored: truth):
         right = append(right, j.ankle_right)
         balls_left = append(balls_left, ball_of(m.build, j.ankle_left, p.leg_left.tip))
         balls_right = append(balls_right, ball_of(m.build, j.ankle_right, p.leg_right.tip))
+    # The faster somebody goes, the more a foot that stands rolls.
+    slows = loop i in 0 until count: collect max(m.build.high * 0.22, magnitude(sub(ways[min(i, count - 2) + 1], ways[min(i, count - 2)])) * rate * 0.24)
+    downs_left = loop i in 0 until count: collect stands(balls_left, i, slows[i], m.build.high)
+    downs_right = loop i in 0 until count: collect stands(balls_right, i, slows[i], m.build.high)
+    comes_left = comes_down(balls_left, downs_left, ways, aheads)
+    comes_right = comes_down(balls_right, downs_right, ways, aheads)
+    next_left = landings(balls_left, downs_left, ways, aheads, if comes_left.until > 0 then comes_left else mirrored_step(comes_right))
+    next_right = landings(balls_right, downs_right, ways, aheads, if comes_right.until > 0 then comes_right else mirrored_step(comes_left))
     # Beyond the end it goes on as it did.
     speed_out = scale(sub(ways[count - 1], ways[max(count - 7, 0)]), 1 / min(count - 1, 6))
     loop i in 0 until count:
@@ -319,11 +330,9 @@ define keep_take(edit m: Habits, r: Recording, mirrored: truth):
         at = min(i, count - 2)
         along = scale(turn(back, sub(ways[at + 1], ways[at])), rate)
         turned = turn(quat_back(turn_to(aheads[at])), aheads[at + 1])
-        # The faster somebody goes, the more a foot that stands rolls.
-        slow = max(m.build.high * 0.22, magnitude(along) * 0.24)
         goings = append(goings, Going{
             along: along, turns: atan2(turned.x, turned.z) * rate, left: count - 1 - i,
-            left_down: stands(balls_left, i, slow, m.build.high), right_down: stands(balls_right, i, slow, m.build.high)})
+            left_down: downs_left[i], right_down: downs_right[i], next_left: next_left[i], next_right: next_right[i]})
         m.fastest = max(m.fastest, magnitude(along))
         loop v in [turn(back, sub(left[i], ways[i])), turn(back, sub(right[i], ways[i])), speed_at(left, i, back), speed_at(right, i, back), speed_at(loop p in part(poses, max(i - 1, 0), min(i + 2, count)): collect p.at, if i is 0 then 0 else 1, back)]:
             raw = append(raw, v.x)
@@ -345,6 +354,47 @@ define keep_take(edit m: Habits, r: Recording, mirrored: truth):
     m.goings = m.goings + goings
     m.raw = m.raw + raw
     m.takes = append(m.takes, Take{name: r.name, first: first, count: count, mirrored: mirrored, asked: false, from: r.from, to: r.to, arms: r.arms, there: turn(began, sub(ways[stays], ways[0])), faces: turn(began, aheads[stays])})
+
+# Where a foot comes down next, as seen from where the body is at each moment.
+# After the last of them in a recording it comes down as it `mostly` does.
+define landings(balls: list of Vec3, downs: list of truth, ways: list of Vec3, aheads: list of Vec3, mostly: Landing) -> list of Landing:
+    count = length(balls)
+    edit nexts: list of number = loop _i in 0 until count: collect -1
+    edit next = -1
+    loop i in 0 until count:
+        k = count - 1 - i
+        if downs[k]: next = k
+        nexts[k] = next
+    edit since = 0
+    edit out: list of Landing = []
+    loop i in 0 until count:
+        since = if downs[i] then 0 else since + 1
+        n = nexts[i]
+        out = append(out, if n < 0 then after_last(mostly, since, scale(flat(turn(quat_back(turn_to(aheads[i])), sub(ways[min(i + 1, count - 1)], ways[max(min(i, count - 2), 0)]))), 1)) else Landing{at: flat(turn(quat_back(turn_to(aheads[i])), sub(balls[n], ways[i]))), until: n - i, since: since})
+    out
+
+define after_last(mostly: Landing, since: number, along: Vec3) -> Landing:
+    if mostly.until <= 0: return Landing{at: origin, until: -1, since: since}
+    until = max(mostly.until - since, 1)
+    Landing{at: add(mostly.at, scale(along, until)), until: until, since: since}
+
+# Where from the body a foot comes down in a recording, in the mean, and how many moments it is in the air, 0 when it never is.
+define comes_down(balls: list of Vec3, downs: list of truth, ways: list of Vec3, aheads: list of Vec3) -> Landing:
+    edit sum = origin
+    edit times = 0
+    edit long = 0
+    edit since = -1
+    loop i in 0 until length(balls):
+        if downs[i]:
+            if since > 3:
+                sum = add(sum, flat(turn(quat_back(turn_to(aheads[i])), sub(balls[i], ways[i]))))
+                times += 1
+                long += since
+            since = 0
+        else if since >= 0: since += 1
+    if times is 0 then Landing{at: origin, until: 0, since: 0} else Landing{at: scale(sum, 1 / times), until: long // times, since: 0}
+
+define mirrored_step(l: Landing) -> Landing: Landing{..l, at: Vec3{x: 0 - l.at.x, y: 0, z: l.at.z}}
 
 define speed_at(xs: list of Vec3, i: number, back: Quat) -> Vec3:
     a = max(i - 1, 0)
@@ -413,7 +463,17 @@ define weigh(edit m: Habits):
 
 # A foot that stands: `at` is where its ball stands, and `off` how far it is from where the
 # recording has it. `spent` is a foot that was let go before the recording lifted it.
-type Hold: at: Vec3, off: Vec3, held: truth, spent: truth
+# `floor` is how high the ground under it is taken to be: on its way from one step of a stair to the next it goes from
+# `from` to `to`, `over` more between them for what it has to be lifted over, and comes down `aside` from where the
+# recording would, for there it stands well. `up` is which way the ground faces, on its way to `to_up`. That is `planned` for
+# a landing at `lands`. `near` is how much of the weight it is about to take, 0 to 1, and `moves` how far it is held from where
+# the recording has it, in all. `line` is the floor as it is for the body, evenly from the one to the other.
+# `swings` is how far it is on its way in the air, 0 to 1, and 0 on the ground.
+type Hold: at: Vec3, off: Vec3, held: truth, spent: truth, floor: f32, from: f32, to: f32, over: f32, aside: Vec3, up: Vec3, to_up: Vec3, planned: truth, lands: Vec3, near: f32, moves: Vec3, line: f32, swings: f32
+
+define hold_at(high: f32) -> Hold:
+    y = Vec3{x: 0, y: 1, z: 0}
+    Hold{at: origin, off: origin, held: false, spent: false, floor: high, from: high, to: high, over: 0, aside: origin, up: y, to_up: y, planned: false, lands: origin, near: 0, moves: origin, line: high, swings: 0}
 
 # One figure: where it is and looks, which moment it is in and how far on the way to the next,
 # and where it was before it jumped there, -1 when it did not just now. `glides` is the speed it still
@@ -422,8 +482,11 @@ type Hold: at: Vec3, off: Vec3, held: truth, spent: truth
 # -1 there when it does not. Who `rises` goes to `stays_to` at once, and on from there. `arms` is the moment that its arms are in when they do something of their own, -1
 # when they do not, `arms_end` the last of them, and `arms_share` how much of that is seen. `stands` is how
 # far it has come from the recording to standing at rest, 0 to 1, with the left foot `left_first` or the right, and it
-# `leaves` in the step when it goes on from there.
-type Mime: at: Vec3, ahead: Vec3, frame: number, share: f32, was: number, was_share: f32, wait: f32, wish: Vec3, glides: Vec3, foot_left: Hold, foot_right: Hold, sinks: f32, bound: truth, asks: number, fresh: truth, stays_from: number, stays_to: number, rises: truth, arms: f32, arms_end: f32, arms_share: f32, stands: f32, left_first: truth, leaves: truth
+# `leaves` in the step when it goes on from there. `stride` is how long its steps are beside the recording's, for how fast
+# it goes and how `steep` the ground is that way, metres up for each on, and `drifts` how fast it goes otherwise than its feet do.
+# `to_see` is where `mime_looks` said, and `gaze` how far to the side (y) and down (x) its head is turned for that, in radians.
+# `banks` is how far it leans to its left for the bend it is in, and `braces` how far ahead as it gets up speed, or back as it brakes.
+type Mime: at: Vec3, ahead: Vec3, frame: number, share: f32, was: number, was_share: f32, wait: f32, wish: Vec3, glides: Vec3, foot_left: Hold, foot_right: Hold, sinks: f32, bound: truth, asks: number, fresh: truth, stays_from: number, stays_to: number, rises: truth, arms: f32, arms_end: f32, arms_share: f32, stands: f32, left_first: truth, leaves: truth, stride: f32, steep: f32, drifts: Vec3, quick: f32, fast: f32, to_see: Vec3, gaze: Loose, banks: f32, braces: f32
 
 # What differs from the recording since the last jump, and how fast that changes.
 type Loose: off: Vec3, speed: Vec3
@@ -452,9 +515,9 @@ public define mime(edit all: Mimes, m: Habits, crowd: Crowd, who: World, ground:
     figures = crowd.figures.items
     loop:
         if length(all.mimes) >= length(figures): break
-        hold = Hold{at: origin, off: origin, held: false, spent: false}
+        hold = hold_at(0)
         all.turns = append(all.turns, 0)
-        all.mimes = append(all.mimes, Mime{at: origin, ahead: ahead_z, frame: 0, share: 0, was: -1, was_share: 0, wait: 0, wish: origin, glides: origin, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true, stays_from: -1, stays_to: -1, rises: false, arms: -1, arms_end: 0, arms_share: 0, stands: 0, left_first: false, leaves: false})
+        all.mimes = append(all.mimes, Mime{at: origin, ahead: ahead_z, frame: 0, share: 0, was: -1, was_share: 0, wait: 0, wish: origin, glides: origin, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true, stays_from: -1, stays_to: -1, rises: false, arms: -1, arms_end: 0, arms_share: 0, stands: 0, left_first: false, leaves: false, stride: 1, steep: 0, drifts: origin, quick: 1, fast: 0, to_see: origin, gaze: tight(), banks: 0, braces: 0})
         all.highs = append(all.highs, none_high())
         all.lows = append(all.lows, none_low())
         all.poses = append(all.poses, rest_pose(origin))
@@ -470,6 +533,7 @@ public define mime(edit all: Mimes, m: Habits, crowd: Crowd, who: World, ground:
     hold_all(edit all.mimes, all.turns, m, all.poses, figures, ground, dt)
     stand_all(edit all.poses, all.turns, all.mimes, figures)
     rest_all(edit all.poses, all.turns, all.mimes, crowd)
+    gaze_all(edit all.poses, all.turns, edit all.mimes, figures, dt)
     arms_all(edit all.poses, all.turns, edit all.mimes, m, dt)
 
 # --- 1: which moment ---
@@ -567,7 +631,7 @@ define share_of(b: Build, m: Habits) -> f32: leg_length(b) / leg_length(m.build)
 better = 0.9
 
 define chosen(was: Mime, m: Habits, f: Figure, every: f32, dt: f32) -> Mime:
-    if was.fresh: return begun(m, f, every)
+    if was.fresh: return Mime{..begun(m, f, every), to_see: was.to_see, gaze: was.gaze}
     edit o = was
     o.was = -1
     o.leaves = false
@@ -582,8 +646,21 @@ define chosen(was: Mime, m: Habits, f: Figure, every: f32, dt: f32) -> Mime:
     g = Going{..going, along: scale(going.along, share)}
     data = magnitude(g.along)
     fast = magnitude(f.speed)
-    pace: f32 = if data > 0.5 and fast > 0.5 and not o.bound then clamp(fast / data, 0.85, 1.2) else 1.0
-    o = moved_on(o, g, f, pace, dt)
+    warps = data > 0.5 and fast > 0.4 and not o.bound
+    # Steps as long as its speed asks for, and shorter on a stair or a steep hill, where it takes more of them.
+    long = if warps then clamp(sqrt(fast / data), 0.7, 1.15) * (1 - 0.45 * clamp(abs(o.steep) * 1.3 - 0.15, 0, 0.8)) else 1.0
+    o.stride += (long - o.stride) * (1 - exp(-8 * dt))
+    pace: f32 = if warps then clamp(fast / data / o.stride, 0.8, 1.7) else 1.0
+    o.quick = pace
+    along = dot(f.speed, f.ahead)
+    gains = (along - o.fast) / max(dt, 0.0001) / 9.81
+    o.braces += (clamp(0.5 * gains, -0.35, 0.2) - o.braces) * (1 - exp(-7 * dt))
+    o.fast = along
+    faced = o.ahead
+    o = moved_on(o, g, f, pace * o.stride, dt)
+    # As far as what pulls it out of the bend asks for, or rather less than half of that: the hips take the rest.
+    pulls = fast * side_of(faced, o.ahead) / max(dt, 0.0001) / 9.81
+    o.banks += (clamp(0.42 * pulls, -0.21, 0.21) - o.banks) * (1 - exp(-5 * dt))
     on = o.share + dt * rate * pace
     whole = min(to_whole(floor(on)), g.left)
     o.share = on - floor(on)
@@ -615,12 +692,12 @@ define chosen(was: Mime, m: Habits, f: Figure, every: f32, dt: f32) -> Mime:
         o.frame = found
         o.share = 0
         # What is heavy does not stop at once.
-        o.glides = add(o.glides, scale(turn(turn_to(o.ahead), sub(scale(going.along, pace), m.goings[found].along)), share))
+        o.glides = add(o.glides, scale(turn(turn_to(o.ahead), sub(scale(going.along, pace * o.stride), m.goings[found].along)), share))
     o
 
 # From where it stood it goes on in a recording again, with the feet where they are.
 define set_off(o: Mime, f: Figure) -> Mime:
-    hold = Hold{at: origin, off: origin, held: false, spent: false}
+    hold = hold_at(f.rise)
     Mime{..o, at: Vec3{x: f.at.x, y: f.rise, z: f.at.z}, ahead: f.ahead, glides: origin, foot_left: hold, foot_right: hold, sinks: 0, wait: 0, stands: 0, leaves: true}
 
 # Has it nowhere to go, and come to rest?
@@ -631,15 +708,19 @@ define nowhere_to_go(f: Figure) -> truth: magnitude(flat(f.wish)) < 0.05
 comes_to_rest = 0.7
 
 define begun(m: Habits, f: Figure, every: f32) -> Mime:
-    hold = Hold{at: origin, off: origin, held: false, spent: false}
-    begins = Mime{at: Vec3{x: f.at.x, y: f.rise, z: f.at.z}, ahead: f.ahead, frame: 0, share: 0, was: -1, was_share: 0, wait: every, wish: f.wish, glides: origin, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true, stays_from: -1, stays_to: -1, rises: false, arms: -1, arms_end: 0, arms_share: 0, stands: 0, left_first: false, leaves: false}
+    hold = hold_at(f.rise)
+    begins = Mime{at: Vec3{x: f.at.x, y: f.rise, z: f.at.z}, ahead: f.ahead, frame: 0, share: 0, was: -1, was_share: 0, wait: every, wish: f.wish, glides: origin, foot_left: hold, foot_right: hold, sinks: 0, bound: false, asks: -1, fresh: true, stays_from: -1, stays_to: -1, rises: false, arms: -1, arms_end: 0, arms_share: 0, stands: 0, left_first: false, leaves: false, stride: 1, steep: 0, drifts: origin, quick: 1, fast: 0, to_see: origin, gaze: tight(), banks: 0, braces: 0}
     Mime{..begins, frame: nearest(m, asked_of(begins, m, f), 15, -99, far_off, 6)}
 
 # Where the recording takes it, drawn softly towards where the figure is. The feet are held
 # still later, so this may not be much more than what the feet can hide.
 define moved_on(o: Mime, g: Going, f: Figure, pace: f32, dt: f32) -> Mime:
     edit at = add(o.at, scale(add(scale(turn(turn_to(o.ahead), g.along), pace), o.glides), dt))
-    if o.bound: return Mime{..o, at: Vec3{x: at.x, y: f.rise, z: at.z}, ahead: norm(flat(turn(turn_to(o.ahead), turn(quat_about(Vec3{x: 0, y: 1, z: 0}, g.turns * dt), ahead_z))))}
+    # As high as what its own two feet are on, or are on their way to.
+    level = clamp((o.foot_left.line + o.foot_right.line) * 0.5, f.at.y - 0.2 * f.build.high, f.at.y + 0.2 * f.build.high)
+    rising = o.at.y + o.steep * dot(flat(f.speed), o.ahead) * dt
+    high = rising + (level - rising) * (1 - exp(-10 * dt))
+    if o.bound: return Mime{..o, at: Vec3{x: at.x, y: high, z: at.z}, ahead: norm(flat(turn(turn_to(o.ahead), turn(quat_about(Vec3{x: 0, y: 1, z: 0}, g.turns * dt), ahead_z))))}
     behind = flat(sub(f.at, at))
     far = magnitude(behind)
     most = max(0.5 * magnitude(g.along), 0.2) * dt
@@ -647,11 +728,15 @@ define moved_on(o: Mime, g: Going, f: Figure, pace: f32, dt: f32) -> Mime:
     # Who is thrown about by others is not left behind.
     leash = 0.2 * f.build.high
     if far > leash: at = add(at, scale(behind, (far - leash) / far))
+    # What it goes otherwise than the recording does, its feet do not know of.
+    goes = scale(sub(at, o.at), 1 / dt)
+    own = scale(turn(turn_to(o.ahead), g.along), pace)
+    drifts = mix(o.drifts, flat(sub(goes, own)), 1 - exp(-10 * dt))
     way = turn(turn_to(o.ahead), turn(quat_about(Vec3{x: 0, y: 1, z: 0}, g.turns * dt), ahead_z))
     off = turn(quat_back(turn_to(way)), flat(f.ahead))
     angle = atan2(off.x, off.z)
     turns = clamp(angle * (1 - exp(-4 * dt)), (0 - 1.5 - abs(g.turns) * 0.5) * dt, (1.5 + abs(g.turns) * 0.5) * dt)
-    Mime{..o, at: Vec3{x: at.x, y: f.rise, z: at.z}, ahead: norm(flat(turn(quat_about(Vec3{x: 0, y: 1, z: 0}, turns), way)))}
+    Mime{..o, drifts: drifts, at: Vec3{x: at.x, y: high, z: at.z}, ahead: norm(flat(turn(quat_about(Vec3{x: 0, y: 1, z: 0}, turns), way)))}
 
 # --- 2: without a jump to be seen ---
 
@@ -752,38 +837,188 @@ define loosen_all(edit highs: list of LooseHigh, edit lows: list of LooseLow, tu
 
 define loose_limb(l: Loose3, q: Limb) -> Limb: Limb{upper: loosely(l.upper, q.upper), lower: loosely(l.lower, q.lower), tip: loosely(l.tip, q.tip)}
 
-define held_now(o: Mime, high: LooseHigh, low: LooseLow, m: Habits, share: f32) -> Pose:
+define held_now(o: Mime, high: LooseHigh, low: LooseLow, m: Habits, share: f32, side: f32) -> Pose:
     p = mix_pose(m.poses[o.frame], m.poses[after(m, o.frame)], o.share)
     q = Pose{
         at: scale(add(p.at, high.hips_at.off), share), hips: loosely(high.hips, p.hips), chest: loosely(high.chest, p.chest), head: loosely(high.head, p.head), wag: 0,
         arm_left: loose_limb(high.arm_left, p.arm_left), arm_right: loose_limb(high.arm_right, p.arm_right), leg_left: loose_limb(low.leg_left, p.leg_left), leg_right: loose_limb(low.leg_right, p.leg_right)}
-    pose_put(q, o.at, turn_to(o.ahead))
+    pose_put(banked(tilted(q, 0.22 * o.steep + (if o.bound then 0.0 else o.braces)), side), o.at, turn_to(o.ahead))
+
+# Into a bend as on a bicycle, for who looks along z: the whole body about the ground under it, to the left by an angle. The head
+# stays more upright, and the feet lie flat.
+define banked(p: Pose, angle: f32) -> Pose:
+    if abs(angle) < 0.004: return p
+    z = Vec3{x: 0, y: 0, z: 1}
+    whole = quat_about(z, 0 - angle)
+    leg = (l: Limb) -> Limb: Limb{..l, upper: quat_times(whole, l.upper), lower: quat_times(whole, l.lower)}
+    Pose{
+        ..p, at: turn(whole, p.at), hips: quat_times(quat_about(z, -0.6 * angle), p.hips), chest: quat_times(whole, p.chest), head: quat_times(quat_about(z, -0.35 * angle), p.head),
+        arm_left: limb_by(whole, p.arm_left), arm_right: limb_by(whole, p.arm_right), leg_left: leg(p.leg_left), leg_right: leg(p.leg_right)}
+
+# The body bent into a hill, or a little back on the way down, for who looks along z: the chest the whole angle and the hips a third.
+define tilted(p: Pose, angle: f32) -> Pose:
+    if abs(angle) < 0.002: return p
+    a = if angle > 0 then angle * 1.4 else angle * 0.6
+    x = Vec3{x: 1, y: 0, z: 0}
+    whole = quat_about(x, a)
+    arm = quat_about(x, a * 0.7)
+    Pose{..p, hips: quat_times(quat_about(x, a / 3), p.hips), chest: quat_times(whole, p.chest), head: quat_times(quat_about(x, a * 0.35), p.head), arm_left: limb_by(arm, p.arm_left), arm_right: limb_by(arm, p.arm_right)}
+
+define limb_by(q: Quat, l: Limb) -> Limb: Limb{..l, upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
 
 define pose_all(edit poses: list of Pose, turns: list of u32, mimes: list of Mime, highs: list of LooseHigh, lows: list of LooseLow, m: Habits, figures: list of Figure):
     loop parallel i in 0 until length(mimes):
-        if turns[i] > 0: poses[i] = held_now(mimes[i], highs[i], lows[i], m, share_of(figures[i].build, m))
+        if turns[i] > 0: poses[i] = held_now(mimes[i], highs[i], lows[i], m, share_of(figures[i].build, m), if mimes[i].bound or mimes[i].stands > 0 then 0 else mimes[i].banks)
 
 # --- 3: feet that stand ---
 
 # Where the ball of a foot should be is where it first stood, until the recording lifts it or
-# the leg cannot reach it any more.
-define hold_on(h: Hold, down: truth, ball: Vec3, o: Mime, b: Build, ground: function(Vec3) -> f32, dt: f32) -> Hold:
-    edit off = h.off
-    edit at = h.at
-    edit held = h.held
-    if held: off = Vec3{x: at.x - ball.x, y: off.y, z: at.z - ball.z}
-    edit spent = h.spent and down
-    if held and magnitude(flat(off)) > 0.13 * b.high:
-        held = false
-        spent = down
-    else if down and not held and not spent:
-        at = add(ball, off)
-        held = true
-    if not down: held = false
-    if not held: off = Vec3{x: off.x * exp(-12 * dt), y: off.y, z: off.z * exp(-12 * dt)}
+# the leg cannot reach it any more. In the air it is on its way to where it comes down next, `until` seconds from now and
+# `since` seconds after it was lifted: the recording knows where that is, and so the ground there is felt before it gets there.
+define hold_on(h: Hold, down: truth, ball: Vec3, o: Mime, b: Build, ground: function(Vec3) -> f32, lands: Vec3, until: f32, since: f32, dt: f32) -> Hold:
+    edit n = h
+    if n.held: n.off = Vec3{x: n.at.x - ball.x, y: n.off.y, z: n.at.z - ball.z}
+    n.spent = n.spent and down
+    n.swings = 0
+    if n.held and magnitude(flat(n.off)) > 0.13 * b.high:
+        n.held = false
+        n.spent = down
+    else if down and not n.held and not n.spent:
+        n.at = add(ball, n.off)
+        n.held = true
+        if not n.planned: n.to_up = footing(ground, n.at, o.ahead, b).up
+    if not down: n.held = false
+    edit goes_to = origin
+    edit floor = n.floor
+    edit line = n.floor
+    if n.held:
+        floor = ground(Vec3{x: n.at.x, y: n.floor, z: n.at.z})
+        n.from = n.floor
+        n.planned = false
+        n.near = 1
+    else if until < 0 or down:
+        floor = ground(Vec3{x: ball.x + n.off.x, y: n.floor, z: ball.z + n.off.z})
+        n.from = n.floor
+        n.planned = false
+        n.near = 0
+    else:
+        share = clamp(since / max(since + until, 0.001), 0, 1)
+        n.swings = share
+        if not n.planned or distance(flat(n.lands), flat(lands)) > 0.04 * b.high: n = planned(n, add(ball, n.off), lands, share, o, b, ground)
+        line = n.from + (n.to - n.from) * share
+        floor = n.from + (n.to - n.from) * rises_at(n.to - n.from, share) + n.over * 4 * share * (1 - share)
+        goes_to = scale(add(n.aside, shortened(scale(o.drifts, 0.5 * stands_for(o)), 0.1 * b.high)), softly(share))
+        n.near = softly(share * 2 - 1)
+    n.floor += (floor - n.floor) * (1 - exp(-30 * dt))
+    n.line += (line - n.line) * (1 - exp(-20 * dt))
+    if not n.held:
+        kept = exp((if n.near > 0 then -22 else -12) * dt)
+        n.off = Vec3{x: goes_to.x + (n.off.x - goes_to.x) * kept, y: 0, z: goes_to.z + (n.off.z - goes_to.z) * kept}
+        # Who let go of its place while it still stands takes a small step to the next, and does not slide there.
+        if n.spent and magnitude(flat(n.off)) < 0.02 * b.high: n.spent = false
+    # Nor does one that has far to go to where the recording has it: it is up at once, and then goes.
+    strays = min(0.35 * magnitude(flat(n.off)), 0.03 * b.high)
+    hops = if n.spent then strays else if n.held or down then 0.0 else strays * clamp(since / 0.05, 0, 1)
     # As high over the ground there as the recording has it over a floor.
-    low = max(ball.y - o.at.y, 0) + ground(add(ball, off)) - ball.y
-    Hold{at: at, off: Vec3{x: off.x, y: off.y + (low - off.y) * (1 - exp(-20 * dt)), z: off.z}, held: held, spent: spent}
+    # While it goes over from one recording to another a foot in the air could drag along the ground.
+    lifted = max(max(ball.y - o.at.y, 0), max(hops, 0.08 * b.high * n.swings * (1 - n.swings)))
+    # What the recording lifts it is enough over most, and only the rest is added. It never goes under what it is over just now.
+    if not n.held and not down:
+        there = Vec3{x: ball.x + n.off.x, y: n.floor, z: ball.z + n.off.z}
+        n.floor = max(n.floor, max(ground(there), ground(add(there, scale(o.ahead, 0.4 * b.foot)))) - max(lifted, clears * b.high))
+    n.off = Vec3{x: n.off.x, y: (if n.held then n.floor + lifted else max(n.line + lifted, n.floor + min(lifted, clears * b.high))) - ball.y, z: n.off.z}
+    n.up = norm(mix(n.up, if n.held or n.near > 0 then n.to_up else n.up, 1 - exp(-16 * dt)))
+    n
+
+# About how long a foot stands, in seconds: shorter the faster it goes.
+define stands_for(o: Mime) -> f32: 0.7 / (1 + 0.5 * abs(o.fast))
+
+define shortened(v: Vec3, most: f32) -> Vec3:
+    long = magnitude(v)
+    if long > most then scale(v, most / long) else v
+
+# How far over an edge a foot goes, of its height.
+clears = 0.025
+
+# A foot goes up early and comes down late, or it would meet the edge between.
+define rises_at(up: f32, share: f32) -> f32: if up > 0 then softly(share / 0.6) else softly((share - 0.35) / 0.65)
+
+# How the ground is at a place for a foot that points along `ahead`: how high, which way it faces, and how badly the foot
+# stands there, 0 for well: with an edge before its toes or behind its heel, or little under its ball.
+type Footing: high: f32, up: Vec3, badly: f32
+
+define footing(ground: function(Vec3) -> f32, at: Vec3, ahead: Vec3, b: Build) -> Footing:
+    toe = 0.45 * b.foot
+    heel = 0.75 * b.foot
+    high = ground(at)
+    before = ground(add(at, scale(ahead, toe)))
+    behind = ground(sub(at, scale(ahead, heel)))
+    y = Vec3{x: 0, y: 1, z: 0}
+    # Even ground, however steep, is what goes on as straight behind as before.
+    if abs((before - high) / toe - (high - behind) / heel) > 0.25:
+        under = ground(add(at, scale(ahead, 0.15 * b.foot)))
+        return Footing{high: high, up: y, badly: (if before > high + 0.03 then 0.6 else if before < high - 0.05 then 0.06 else 0.0) + (if behind > high + 0.03 then 0.6 else 0.0) + (if abs(under - high) > 0.05 then 1.0 else 0.0)}
+    side = Vec3{x: ahead.z, y: 0, z: 0 - ahead.x}
+    wide = 0.06
+    left = ground(add(at, scale(side, wide)))
+    right = ground(sub(at, scale(side, wide)))
+    along = (before - behind) / (toe + heel)
+    across = if abs(left + right - 2 * high) < 0.02 then (left - right) / (2 * wide) else 0.0
+    Footing{high: high, up: norm(sub(sub(y, scale(ahead, along)), scale(side, across))), badly: 0}
+
+# How far from where the recording would put a foot it looks for a better place, along the way it points.
+tries = [0.03, -0.03, 0.06, -0.06, 0.09, -0.09, 0.12, -0.12, 0.16, -0.16, 0.2]
+
+define planned(h: Hold, from: Vec3, lands: Vec3, share: f32, o: Mime, b: Build, ground: function(Vec3) -> f32) -> Hold:
+    edit best = footing(ground, lands, o.ahead, b)
+    edit aside = origin
+    if best.badly > 0:
+        edit least = best.badly
+        loop far in tries:
+            if abs(far) >= least: break
+            there = footing(ground, add(lands, scale(o.ahead, far * b.high / 1.75)), o.ahead, b)
+            if there.badly + abs(far) < least:
+                least = there.badly + abs(far)
+                best = there
+                aside = scale(o.ahead, far * b.high / 1.75)
+    # What lies between, and how much higher it has to go for that.
+    to = add(lands, aside)
+    edit over: f32 = 0
+    loop k in 1 to 5:
+        x: f32 = k / 6
+        # So far on it is by then, if it is half way there already.
+        on = share + (1 - share) * x
+        p = mix(from, to, x)
+        high = max(ground(p), ground(add(p, scale(o.ahead, 0.45 * b.foot))))
+        needs = high - h.from - (best.high - h.from) * rises_at(best.high - h.from, on)
+        # On the way down it is held back instead, by what it is over just then.
+        if on < (if best.high > h.from then 0.85 else 0.6): over = max(over, needs / (4 * on * (1 - on)))
+    Hold{..h, to: best.high, over: min(over, 0.2 * b.high), aside: aside, to_up: best.up, planned: true, lands: lands}
+
+# How steep the ground is the way it goes, over about a step.
+define steep_at(o: Mime, ground: function(Vec3) -> f32, b: Build) -> f32:
+    far = 0.3 * b.high
+    before = add(o.at, scale(o.ahead, far))
+    behind = sub(o.at, scale(o.ahead, 0.5 * far))
+    clamp((ground(before) - ground(behind)) / (1.5 * far), -1, 1)
+
+define hold_foot(h: Hold, down: truth, ball: Vec3, next: Landing, o: Mime, b: Build, m: Habits, ground: function(Vec3) -> f32, dt: f32) -> Hold:
+    until = if next.until < 0 then -1.0 else max(next.until - o.share, 0) / rate / max(o.quick, 0.5)
+    # What it drifts on the way there, and half of what it will while it stands on that foot.
+    lands = add(add(o.at, scale(turn(turn_to(o.ahead), next.at), share_of(b, m))), scale(o.drifts, max(until, 0)))
+    there = strided(ball, o)
+    n = hold_on(h, down, there, o, b, ground, strided(Vec3{x: lands.x, y: ball.y, z: lands.z}, o), until, (next.since + o.share) / rate, dt)
+    Hold{..n, moves: add(sub(there, ball), n.off)}
+
+# A place beside the body as it is with longer or shorter steps than the recording's.
+define strided(p: Vec3, o: Mime) -> Vec3:
+    far = dot(sub(p, o.at), o.ahead)
+    add(p, scale(o.ahead, far * (o.stride - 1)))
+
+# Where the ankle is when the foot is laid along the ground, with its ball where it was.
+define ankle_on(ankle: Vec3, tip: Quat, h: Hold, b: Build) -> Vec3:
+    ball = ball_of(b, ankle, tip)
+    add(ball, turn(turn_between(Vec3{x: 0, y: 1, z: 0}, h.up), sub(ankle, ball)))
 
 define hold_all(edit mimes: list of Mime, turns: list of u32, m: Habits, poses: list of Pose, figures: list of Figure, ground: function(Vec3) -> f32, dt: f32):
     loop parallel i in 0 until length(mimes):
@@ -793,12 +1028,13 @@ define hold_all(edit mimes: list of Mime, turns: list of u32, m: Habits, poses: 
             p = poses[i]
             j = joints_of(b, p)
             g = m.goings[o.frame]
-            l = hold_on(o.foot_left, g.left_down, ball_of(b, j.ankle_left, p.leg_left.tip), o, b, ground, dt)
-            r = hold_on(o.foot_right, g.right_down, ball_of(b, j.ankle_right, p.leg_right.tip), o, b, ground, dt)
+            l = hold_foot(o.foot_left, g.left_down, ball_of(b, j.ankle_left, p.leg_left.tip), g.next_left, o, b, m, ground, dt)
+            r = hold_foot(o.foot_right, g.right_down, ball_of(b, j.ankle_right, p.leg_right.tip), g.next_right, o, b, m, ground, dt)
+            slope = steep_at(o, ground, b)
             # On the way down a stair, or with a long step, the hips come after: with a step on a floor only a little.
-            most = min(0.025 * b.high + max(0 - min(l.off.y, r.off.y), 0), 0.06 * b.high)
-            low = min(max(max(too_far(j.leg_left, j.ankle_left, l, b), too_far(j.leg_right, j.ankle_right, r, b)), 0), most)
-            mimes[i] = Mime{..o, fresh: false, foot_left: l, foot_right: r, sinks: o.sinks + (low - o.sinks) * (1 - exp((if low > o.sinks then -10 else -5) * dt))}
+            most = min(0.025 * b.high + max(0 - min(l.off.y, r.off.y), 0), 0.12 * b.high)
+            low = min(max(max(too_far(j.leg_left, ankle_on(j.ankle_left, p.leg_left.tip, l, b), l, b), too_far(j.leg_right, ankle_on(j.ankle_right, p.leg_right.tip, r, b), r, b)), 0), most)
+            mimes[i] = Mime{..o, fresh: false, foot_left: l, foot_right: r, steep: o.steep + (slope - o.steep) * (1 - exp(-7 * dt)), sinks: o.sinks + (low - o.sinks) * (1 - exp((if low > o.sinks then -10 else -5) * dt))}
 
 # The shortest turn from one way to another.
 define turn_between(a: Vec3, b: Vec3) -> Quat:
@@ -806,12 +1042,16 @@ define turn_between(a: Vec3, b: Vec3) -> Quat:
     quat_norm(Quat{x: around.x, y: around.y, z: around.z, w: 1 + dot(a, b)})
 
 # The leg bent so that the ankle comes `off` from where it was, with the knee as before to the side.
-define leg_moved(l: Limb, joint: Vec3, knee: Vec3, ankle: Vec3, off: Vec3, b: Build) -> Limb:
-    way = sub(add(ankle, off), joint)
-    long = clamp(magnitude(way), 0.3 * (b.thigh + b.shin), 0.998 * (b.thigh + b.shin))
+define leg_moved(l: Limb, hips: Quat, joint: Vec3, knee: Vec3, ankle: Vec3, off: Vec3, b: Build) -> Limb:
+    edit way = sub(add(ankle, off), joint)
+    # No foot comes up as high as the hips.
+    way.y = min(way.y, -0.25 * (b.thigh + b.shin))
+    long = clamp(magnitude(way), 0.36 * (b.thigh + b.shin), 0.998 * (b.thigh + b.shin))
     along = norm(way)
-    # The whole leg is turned first: beside a leg that has moved, the knee could be on the wrong side.
-    swung = turn_between(norm(sub(ankle, joint)), along)
+    # The whole leg is turned first: beside a leg that has moved, the knee could be on the wrong side. It is turned by
+    # way of a leg that hangs straight down from the hips, or a foot that comes up high could take the knee round.
+    hangs = turn(hips, Vec3{x: 0, y: -1, z: 0})
+    swung = quat_times(turn_between(hangs, along), quat_back(turn_between(hangs, norm(sub(ankle, joint)))))
     front = turn(l.upper, ahead_z)
     out = turn(swung, add(sub(knee, joint), scale(front, 0.3 * b.thigh)))
     side = norm(sub(out, scale(along, dot(out, along))))
@@ -824,10 +1064,10 @@ define leg_moved(l: Limb, joint: Vec3, knee: Vec3, ankle: Vec3, off: Vec3, b: Bu
 
 # How much lower the hips must be for a foot that stands to be reached.
 define too_far(joint: Vec3, ankle: Vec3, h: Hold, b: Build) -> f32:
-    if not h.held: return 0
-    way = sub(joint, add(ankle, h.off))
+    if h.near <= 0: return 0
+    way = sub(joint, add(ankle, h.moves))
     long = 0.998 * (b.thigh + b.shin)
-    way.y - sqrt(max(long * long - way.x * way.x - way.z * way.z, 0))
+    (way.y - sqrt(max(long * long - way.x * way.x - way.z * way.z, 0))) * h.near
 
 define stand_all(edit poses: list of Pose, turns: list of u32, mimes: list of Mime, figures: list of Figure):
     loop parallel i in 0 until length(mimes):
@@ -838,9 +1078,12 @@ define stand_all(edit poses: list of Pose, turns: list of u32, mimes: list of Mi
             low = mimes[i].sinks
             p = Pose{..poses[i], at: sub(poses[i].at, Vec3{x: 0, y: low, z: 0})}
             j = joints_of(b, p)
-            poses[i] = Pose{
-                ..p, leg_left: leg_moved(p.leg_left, j.leg_left, j.knee_left, j.ankle_left, add(l.off, Vec3{x: 0, y: low, z: 0}), b),
-                leg_right: leg_moved(p.leg_right, j.leg_right, j.knee_right, j.ankle_right, add(r.off, Vec3{x: 0, y: low, z: 0}), b)}
+            poses[i] = Pose{..p, leg_left: leg_on(p.leg_left, p.hips, j.leg_left, j.knee_left, j.ankle_left, l, low, b), leg_right: leg_on(p.leg_right, p.hips, j.leg_right, j.knee_right, j.ankle_right, r, low, b)}
+
+# The leg with its foot where it is held, laid along the ground there. The body has come `low` down.
+define leg_on(l: Limb, hips: Quat, joint: Vec3, knee: Vec3, ankle: Vec3, h: Hold, low: f32, b: Build) -> Limb:
+    off = add(sub(ankle_on(ankle, l.tip, h, b), ankle), add(h.moves, Vec3{x: 0, y: low, z: 0}))
+    Limb{..leg_moved(l, hips, joint, knee, ankle, off, b), tip: quat_norm(quat_times(turn_between(Vec3{x: 0, y: 1, z: 0}, h.up), l.tip))}
 
 # Who has nowhere to go stands as `motion` says: at ease on feet that stay where they are. What was in the
 # recording goes over to that, and each foot takes one small step to its place, one after the other.
@@ -863,8 +1106,51 @@ define on_the_way(from: Pose, to: Pose, o: Mime, b: Build) -> Pose:
     left = if o.left_first then first else last
     right = if o.left_first then last else first
     Pose{
-        ..p, leg_left: Limb{..leg_moved(p.leg_left, j.leg_left, j.knee_left, j.ankle_left, sub(stepped(was.ankle_left, then_at.ankle_left, left), j.ankle_left), b), tip: quat_mix(from.leg_left.tip, to.leg_left.tip, left)},
-        leg_right: Limb{..leg_moved(p.leg_right, j.leg_right, j.knee_right, j.ankle_right, sub(stepped(was.ankle_right, then_at.ankle_right, right), j.ankle_right), b), tip: quat_mix(from.leg_right.tip, to.leg_right.tip, right)}}
+        ..p, leg_left: Limb{..leg_moved(p.leg_left, p.hips, j.leg_left, j.knee_left, j.ankle_left, sub(stepped(was.ankle_left, then_at.ankle_left, left), j.ankle_left), b), tip: quat_mix(from.leg_left.tip, to.leg_left.tip, left)},
+        leg_right: Limb{..leg_moved(p.leg_right, p.hips, j.leg_right, j.knee_right, j.ankle_right, sub(stepped(was.ankle_right, then_at.ankle_right, right), j.ankle_right), b), tip: quat_mix(from.leg_right.tip, to.leg_right.tip, right)}}
+
+# The head is ahead of the feet: it looks where it is about to go, or where it was told to, and the breast follows some of the
+# way. Laid on what the recording does with it.
+define gaze_all(edit poses: list of Pose, turns: list of u32, edit mimes: list of Mime, figures: list of Figure, dt: f32):
+    loop parallel i in 0 until length(mimes):
+        if turns[i] > 0:
+            mimes[i] = Mime{..mimes[i], gaze: gazing(mimes[i], figures[i], dt)}
+            poses[i] = gazed(poses[i], mimes[i].gaze.off)
+
+define gazing(o: Mime, f: Figure, dt: f32) -> Loose:
+    goes = min(magnitude(flat(f.wish)), 1)
+    leads = if goes > 0.1 then 0.7 * clamp(side_of(o.ahead, f.wish), -1.2, 1.2) else 0.0
+    edit sees: f32 = 0
+    edit nods: f32 = 0
+    if o.to_see is not origin:
+        angle = side_of(o.ahead, o.to_see)
+        # What is behind its back it does not look for.
+        fades = 1 - softly((abs(angle) - 1.9) / 0.6)
+        sees = clamp(angle, -1.15, 1.15) * fades
+        nods = clamp(0 - o.to_see.y, -0.5, 0.5) * fades
+    to = if o.bound then origin else Vec3{x: nods * (1 - 0.6 * goes), y: leads * goes + sees * (1 - 0.7 * goes), z: 0}
+    left = faded(Loose{off: sub(o.gaze.off, to), speed: o.gaze.speed}, 0.12, dt)
+    Loose{off: add(left.off, to), speed: left.speed}
+
+# How far to the side a way is from another, in radians, to the left.
+define side_of(ahead: Vec3, way: Vec3) -> f32:
+    off = turn(quat_back(turn_to(ahead)), flat(way))
+    atan2(off.x, off.z)
+
+define gazed(p: Pose, off: Vec3) -> Pose:
+    if abs(off.x) + abs(off.y) < 0.002: return p
+    y = Vec3{x: 0, y: 1, z: 0}
+    trunk = quat_about(y, 0.25 * off.y)
+    head = quat_times(quat_about(y, off.y), p.head)
+    side = turn(head, Vec3{x: 1, y: 0, z: 0})
+    Pose{..p, chest: quat_times(trunk, p.chest), head: quat_times(quat_about(norm(side), off.x), head), arm_left: limb_by(trunk, p.arm_left), arm_right: limb_by(trunk, p.arm_right)}
+
+# Where somebody looks from now on, as a way in the world: at who talks, or where a camera points. Its head and shoulders turn as
+# far as a neck does. `vec3(0, 0, 0)` is to look where it goes, which it does by itself.
+# no example: needs recordings - proven by test_the_head_goes_before_the_feet
+public define mime_looks(edit all: Mimes, id: Id, way: Vec3):
+    slot = to_whole(id.slot)
+    if slot < length(all.mimes) and all.turns[slot] is id.turn: all.mimes[slot].to_see = way
 
 define softly(x: f32) -> f32:
     t = clamp(x, 0, 1)
@@ -1034,6 +1320,21 @@ define test_a_figure_goes_where_it_should():
     s = mime_shows(t.mimes, t.habits, t.id)
     require distance(s.at, t.crowd.figures.items[0].at) < 0.35 and s.at.x > 3
     require s.ahead.x > 0.9 and magnitude(s.speed) > 1
+
+define test_the_head_goes_before_the_feet():
+    edit t = a_trial(0)
+    loop _i in 0 until 90: goes_on(edit t, vec3(0, 0, 0))
+    # Told to look to its left it turns the head there and stays where it is, and what is behind it is let be.
+    faces = (p: Pose) -> f32: turn(p.head, vec3(0, 0, 1)).x
+    before = faces(t.mimes.poses[0])
+    mime_looks(edit t.mimes, t.id, vec3(1, 0, 0.6))
+    goes_on(edit t, vec3(0, 0, 0))
+    require faces(t.mimes.poses[0]) - before < 0.1
+    loop _i in 0 until 60: goes_on(edit t, vec3(0, 0, 0))
+    require faces(t.mimes.poses[0]) - before > 0.6 and t.mimes.mimes[0].ahead.z > 0.95
+    mime_looks(edit t.mimes, t.id, vec3(0.1, 0, -1))
+    loop _i in 0 until 60: goes_on(edit t, vec3(0, 0, 0))
+    require abs(faces(t.mimes.poses[0]) - before) < 0.1
 
 define test_what_cannot_be_learnt_is_told():
     edit h = new_habits(person(1.8))
