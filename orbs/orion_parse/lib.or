@@ -304,11 +304,12 @@ define psr_parse_arm_body(tokens: [table], position: number, arm_col: number) ->
 
 # What stands in `wolf(n, 3, some(x))` from past its `(`. A bare name is that name (`some(x)`), one followed by `(` is a
 # pattern in the pattern (`some(ok(x))`), written "@Variant:n1,n2", and in parentheses one further in, so that `binds` stays
-# a flat [text] like in every other arm, and a value is a name of its own that is asked about. Answers {binds, asks, why, next}.
+# a flat [text] like in every other arm, and a value is a name of its own that is asked about. Answers {binds, asks, tuples, why, next}.
 define psr_slots(tokens: [table], position: number, is_inner: truth) -> table:
     edit cursor = position
     edit binds = part([""], 0, 0)
     edit asks: [table] = []
+    edit tuples: [table] = []
     edit why = ""
     loop:
         kind = psr_peek_kind(tokens, cursor)
@@ -322,12 +323,21 @@ define psr_slots(tokens: [table], position: number, is_inner: truth) -> table:
             inner = psr_slots(tokens, cursor + 2, true)
             if why is "": why = get(inner, "why")
             asks = asks + get_list(inner, "asks")
+            tuples = tuples + get_list(inner, "tuples")
             held = "@{word}:{join(get_text_list(inner, "binds"), ",")}"
             binds = append(binds, if is_inner then "({held})" else held)
             cursor = get_int(inner, "next")
         else if kind is "ident":
             binds = append(binds, word)
             cursor += 1
+        else if psr_is_symbol(tokens, cursor, "("):
+            # `some((x, rest))`: the tuple gets a name, and is taken apart in the arm.
+            one = psr_whole_pattern(tokens, cursor)
+            if why is "": why = get(one, "why")
+            name = "__tp_{psr_lambda_nr()}"
+            binds = append(binds, name)
+            tuples = append(tuples, set(one, "held", name))
+            cursor = get_int(one, "next")
         else:
             one = psr_pattern(tokens, cursor)
             if why is "": why = get(one, "why")
@@ -350,11 +360,11 @@ define psr_slots(tokens: [table], position: number, is_inner: truth) -> table:
             loop:
                 if psr_is_symbol(tokens, cursor, ")") or psr_peek_kind(tokens, cursor) is "newline" or psr_peek_kind(tokens, cursor) is "eof": break
                 cursor += 1
-    {"binds": binds, "asks": asks, "why": why, "next": cursor}
+    {"binds": binds, "asks": asks, "tuples": tuples, "why": why, "next": cursor}
 
 # The pattern `found` asks for what its slots do too.
 define psr_with_slots(found: table, slots: table) -> table:
-    edit out = found
+    edit out = if length(get_list(slots, "tuples")) > 0 then set(found, "tuples", get_list(slots, "tuples")) else found
     loop one in get_list(slots, "asks"): out = set(out, "asks", if has(out, "asks") then psr_both(get_map(out, "asks"), one, get_int(one, "line"), get_int(one, "col")) else one)
     out
 
@@ -409,6 +419,7 @@ define psr_places(tokens: [table], position: number) -> table:
             slots = psr_slots(tokens, cursor + 1, false)
             binds = get_text_list(slots, "binds")
             if get(slots, "why") is not "": why = get(slots, "why")
+            if length(get_list(slots, "tuples")) > 0: why = "a tuple in a case in a tuple is one too many; take what lies deeper apart in the arm"
             found = psr_with_slots(found, slots)
             cursor = get_int(slots, "next")
         else if get(found, "kind") is "symbol":
@@ -505,8 +516,32 @@ define psr_whole_pattern(tokens: [table], position: number) -> table:
         cursor = get_int(slots, "next")
     {"first": first_pat, "value": if is_tuple then "tuple" else get(first_pat, "value"), "kind": if is_tuple then "tuple" else get(first_pat, "kind"), "names": names, "places": places, "why": why, "next": cursor, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
 
+# The arm of `if let pattern = ..` and `loop let pattern = ..`.
+define psr_let_arm(one: table, body: table) -> table:
+    wrong = {"kind": "Error", "why": get(one, "why"), "line": get_int(one, "line"), "col": get_int(one, "col")}
+    psr_arm_of(one, if get(one, "why") is "" then body else wrong, {}, false)
+
+define psr_without_tuples(first: table) -> table:
+    edit out = {"kind": get(first, "kind"), "value": get(first, "value"), "why": get(first, "why"), "next": get_int(first, "next")}
+    if has(first, "asks"): out = set(out, "asks", get_map(first, "asks"))
+    out
+
 # The arm for one pattern. Those with a `|` between them get the same body.
 define psr_arm_of(one: table, body: table, guard: table, has_guard: truth) -> table:
+    first = get_map(one, "first")
+    if has(first, "tuples"):
+        inner = get_list(first, "tuples")
+        less = set(one, "first", set(first, "tuples", part(inner, 1, length(inner))))
+        if length(inner) is 0: return psr_arm_of(set(one, "first", psr_without_tuples(first)), body, guard, has_guard)
+        within = psr_arm_of(inner[0], body, {}, false)
+        held = {"kind": "Ident", "name": get(inner[0], "held"), "line": get_int(one, "line"), "col": get_int(one, "col")}
+        opened = {"kind": "Match", "scrutinee": held, "arms": [within], "known": 1, "line": get_int(one, "line"), "col": get_int(one, "col")}
+        if not has_guard and not has(within, "guard"): return psr_arm_of(less, opened, guard, false)
+        yes = {"kind": "Int", "value": "1", "truth": 1}
+        no = {"kind": "Int", "value": "0", "truth": 1}
+        asked = psr_arm_of(inner[0], if has_guard then guard else yes, {}, false)
+        other = {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": no}
+        return psr_arm_of(less, opened, {"kind": "Match", "scrutinee": held, "arms": [asked, other], "line": get_int(one, "line"), "col": get_int(one, "col")}, true)
     edit arm = {"pattern": get(one, "value"), "pat_kind": get(one, "kind"), "bindings": get_text_list(one, "names"), "body": body, "line": get_int(one, "line"), "col": get_int(one, "col")}
     if has_guard:
         arm = set(arm, "guard", guard)
@@ -1748,6 +1783,32 @@ define psr_past_close(tokens: [table], position: number) -> number:
     cursor
 
 # `[ expr, expr, ... ]` - list literal. Trailing comma optional.
+# Where `xs[a:b]` or `xs[a..b]` ends, or -1 when what stands from `[` is an index.
+define psr_slice_end(tokens: [table], position: number) -> number:
+    end = psr_closed_at(tokens, position)
+    if end < 0: return end
+    edit depth = 0
+    loop i in position until end:
+        if psr_peek_kind(tokens, i) is not "symbol": continue
+        sign = psr_peek_value(tokens, i)
+        if sign is "(" or sign is "[" or sign is "\{": depth += 1
+        if sign is ")" or sign is "]" or sign is "\}": depth = depth - 1
+        if depth is 1 and (sign is ":" or sign is "." and (psr_is_symbol(tokens, i + 1, ".") or psr_peek_kind(tokens, i + 1) is not "ident") or sign is ".." or sign is "..="): return end
+    0 - 1
+
+# Where what opens at `position` is closed on its own line, or -1.
+define psr_closed_at(tokens: [table], position: number) -> number:
+    edit depth = 0
+    edit at = position
+    loop:
+        kind = psr_peek_kind(tokens, at)
+        if kind is "eof" or kind is "newline": return 0 - 1
+        sign = if kind is "symbol" then psr_peek_value(tokens, at) else ""
+        if sign is "(" or sign is "[" or sign is "\{": depth += 1
+        if sign is ")" or sign is "]" or sign is "\}": depth = depth - 1
+        if depth is 0: return at
+        at += 1
+
 define psr_parse_list_literal(tokens: [table], position: number) -> table:
     edit cursor = position + 1
     edit items = []
@@ -1766,8 +1827,12 @@ define psr_parse_list_literal(tokens: [table], position: number) -> table:
         if is_eof:
             break
         item_result = psr_parse_expr(tokens, cursor)
-        items = append(items, psr_item_node(tokens, item_result))
         cursor = get_int(item_result, "next")
+        closed = if psr_peek_kind(tokens, cursor) is "ident" and psr_peek_value(tokens, cursor) is "for" then psr_closed_at(tokens, position) else 0 - 1
+        if closed > 0:
+            name = psr_peek_value(tokens, cursor + 1)
+            return {"node": {"kind": "Error", "why": "a list made of another is a loop that collects: `loop {name} in xs: collect ..`, or `loop {name} in xs where ..: collect ..`", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}, "next": closed + 1}
+        items = append(items, psr_item_node(tokens, item_result))
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
             cursor += 1
         if cursor is before:
@@ -1932,6 +1997,9 @@ define psr_parse_call(tokens: [table], position: number, callee_name: text) -> t
             arg_result = psr_parse_arg(tokens, cursor)
             args = append(args, psr_item_node(tokens, arg_result))
             cursor = get_int(arg_result, "next")
+            # What follows a fault within the brackets is no argument.
+            closed = if get(args[length(args) - 1], "kind") is "Error" then psr_closed_at(tokens, position + 1) else 0
+            if closed > cursor: cursor = closed
         if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ",":
             cursor += 1
         if cursor is before_arg:
@@ -2115,6 +2183,9 @@ define psr_parse_postfix(tokens: [table], position: number, current_node: table)
             # an unstamped node made that error read `at line 0:0`.
             br_line = psr_peek_line(tokens, cursor)
             br_col = psr_peek_col(tokens, cursor)
+            sliced = psr_slice_end(tokens, cursor)
+            if sliced > 0:
+                return {"node": {"kind": "Error", "why": "a piece of a list or a text is `part(xs, from, until)`, and all from some place on `part(xs, from, length(xs))`", "line": br_line, "col": br_col}, "next": sliced + 1}
             idx_result = psr_parse_expr(tokens, cursor + 1)
             cursor = get_int(idx_result, "next")
             # Expect `]`
@@ -2156,7 +2227,7 @@ define psr_parse_postfix(tokens: [table], position: number, current_node: table)
             if as_word is "int" or as_word is "float":
                 node = {"kind": "Error", "why": "`as {as_word}` is retired; write `to_whole(x)` for a whole, `to_real(x)` for a real, `x as number` to read a number out of a text", "line": as_line, "col": as_col}
             else:
-                node = {"kind": "Cast", "expr": node, "type": as_named, "line": as_line, "col": as_col}
+                node = psr_cast(node, as_named, as_line, as_col)
             cursor = get_int(as_type, "next")
         if not is_dot and not is_lbracket and not is_question and not is_as and not is_called:
             break
@@ -2682,17 +2753,33 @@ define psr_said_otherwise(tokens: [table], position: number) -> text:
     found = psr_peek_value(tokens, position)
     before = if position > 0 then psr_peek_value(tokens, position - 1) else ""
     if psr_peek_kind(tokens, position) is "ident":
-        if found is "in" then "is it there? is asked with `has(xs, value)`" else if before is "while" then "write `loop while` and the question" else if before is "elif" then "write `else if`" else if found is "else" then "`else` belongs to an `if`; what a `maybe` holds, or 0, is `option.unwrap_or(x, 0)`" else if (found is "until" or found is "to") then "a piece of a list or a text is `part(xs, from, until)`; `{found}` belongs in `loop i in 0 {found} n:` and in a pattern" else ""
+        if found is "if" and before is not "else" then "a choice between two values is `if a then b else c`" else if found is "in" then "is it there? is asked with `has(xs, value)`" else if before is "while" then "write `loop while` and the question" else if before is "elif" then "write `else if`" else if found is "else" then "`else` belongs to an `if`; what a `maybe` holds, or 0, is `option.unwrap_or(x, 0)`" else if (found is "until" or found is "to") then "a piece of a list or a text is `part(xs, from, until)`; `{found}` belongs in `loop i in 0 {found} n:` and in a pattern" else ""
     else if psr_peek_kind(tokens, position) is "symbol":
         if before is "?" or found is "?" then "a choice between two values is `if a then b else c`" else if found is "*" and before is "*" then "`pow(a, b)` raises a number" else if found is "!" then "write `not`" else if found is ";" then "a line ends where it ends; take the `;` away" else if (found is "+" and before is "+") or (found is "-" and before is "-") then "write `x {found}= 1`" else if found is "&" and before is "&" then "write `and`" else if found is "|" and before is "|" then "write `or`" else if before is "while" then "write `loop while` and the question" else ""
+    else if psr_peek_kind(tokens, position) is "str" and before is "f": "a text needs nothing before it to hold values: `\"\{x\}\"`"
     else if before is "?": "a choice between two values is `if a then b else c`"
     else if before is "while" or before is "elif": if before is "while" then "write `loop while` and the question" else "write `else if`"
     else: ""
+
+# `word as T`. As `maybe T` it is what `as result T` gives, without the why.
+define psr_cast(value: table, wanted: table, line: number, col: number) -> table:
+    if get(wanted, "kind") is not "Named" or get(wanted, "name") is not "Option" or not has(wanted, "args"):
+        return {"kind": "Cast", "expr": value, "type": wanted, "line": line, "col": col}
+    name = "__as_{psr_lambda_nr()}"
+    read = {"kind": "Cast", "expr": value, "type": set(wanted, "name", "Result"), "line": line, "col": col}
+    held = {"kind": "Ident", "name": name, "line": line, "col": col}
+    some = {"kind": "Call", "callee": "some", "args": [held], "line": line, "col": col}
+    arms = [
+        {"pattern": "ok", "pat_kind": "ident", "bindings": [name], "body": some, "line": line, "col": col},
+        {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": {"kind": "Ident", "name": "none", "line": line, "col": col}, "line": line, "col": col}
+    ]
+    {"kind": "Match", "scrutinee": read, "arms": arms, "line": line, "col": col}
 
 # How a line that begins as in another language is written here, or "". The lines under it go with it.
 define psr_foreign_line(tokens: [table], position: number) -> text:
     word = psr_peek_value(tokens, position)
     if psr_peek_kind(tokens, position) is not "ident": return ""
+    if word is "while" and (psr_peek_kind(tokens, position + 1) is not "symbol" or psr_is_symbol(tokens, position + 1, "(")): return "write `loop while` and the question"
     then_word = psr_peek_kind(tokens, position + 1) is "ident" and psr_peek_line(tokens, position + 1) is psr_peek_line(tokens, position)
     if not then_word: return ""
     after = psr_peek_value(tokens, position + 1)
@@ -2734,7 +2821,8 @@ define psr_item_node(tokens: [table], parsed: table) -> table:
     if ends or get(node, "kind") is "Error":
         node
     else:
-        {"kind": "Error", "why": if kind is "error" then found else "`{found}` comes after a complete value: a `,` or the closing bracket goes before it", "line": psr_peek_line(tokens, after), "col": psr_peek_col(tokens, after)}
+        said = psr_said_otherwise(tokens, after)
+        {"kind": "Error", "why": if kind is "error" then found else if said is not "" then said else "`{found}` comes after a complete value: a `,` or the closing bracket goes before it", "line": psr_peek_line(tokens, after), "col": psr_peek_col(tokens, after)}
 
 # The first bracket that is never closed by its own partner, or -1.
 public define psr_unclosed(tokens: [table]) -> number:
@@ -3304,24 +3392,8 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             cursor = get_int(match_result, "next")
         if is_if_let:
             # `if let Pat(binds) = expr:` [`else:`] -> two-arm match.
-            il_pat = psr_peek_value(tokens, cursor + 2)
-            il_pat_kind = psr_peek_kind(tokens, cursor + 2)
-            edit il_cursor = cursor + 3
-            il_binds = part([""], 0, 0)
-            edit il_bind_list = il_binds
-            if psr_peek_kind(tokens, il_cursor) is "symbol" and psr_peek_value(tokens, il_cursor) is "(":
-                il_cursor = il_cursor + 1
-                loop:
-                    bk = psr_peek_kind(tokens, il_cursor)
-                    bv = psr_peek_value(tokens, il_cursor)
-                    if bk is "symbol" and bv is ")":
-                        il_cursor = il_cursor + 1
-                        break
-                    if bk is "eof":
-                        break
-                    if bk is "ident":
-                        il_bind_list = append(il_bind_list, bv)
-                    il_cursor = il_cursor + 1
+            il_pat = psr_whole_pattern(tokens, cursor + 2)
+            edit il_cursor = get_int(il_pat, "next")
             if psr_peek_kind(tokens, il_cursor) is "symbol" and psr_peek_value(tokens, il_cursor) is "=":
                 il_cursor = il_cursor + 1
             il_scrut = psr_parse_expr(tokens, il_cursor)
@@ -3342,7 +3414,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                 el_body_r = psr_parse_body_at(tokens, el_cursor, el_body_col)
                 il_else_body = get_map(el_body_r, "node")
                 il_cursor = get_int(el_body_r, "next")
-            il_arm1 = {"pattern": il_pat, "pat_kind": il_pat_kind, "bindings": il_bind_list, "body": get_map(il_body_r, "node")}
+            il_arm1 = psr_let_arm(il_pat, get_map(il_body_r, "node"))
             il_arm2 = {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": il_else_body}
             edit il_arms = part([il_arm1], 0, 0)
             il_arms = append(il_arms, il_arm1)
@@ -3351,24 +3423,8 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             cursor = il_cursor
         if is_loop_let:
             # `loop let Pat(binds) = expr:` -> `loop: choose expr: Pat -> body; _ -> break`.
-            ll_pat = psr_peek_value(tokens, cursor + 2)
-            ll_pat_kind = psr_peek_kind(tokens, cursor + 2)
-            edit ll_cursor = cursor + 3
-            ll_binds = part([""], 0, 0)
-            edit ll_bind_list = ll_binds
-            if psr_peek_kind(tokens, ll_cursor) is "symbol" and psr_peek_value(tokens, ll_cursor) is "(":
-                ll_cursor = ll_cursor + 1
-                loop:
-                    lbk = psr_peek_kind(tokens, ll_cursor)
-                    lbv = psr_peek_value(tokens, ll_cursor)
-                    if lbk is "symbol" and lbv is ")":
-                        ll_cursor = ll_cursor + 1
-                        break
-                    if lbk is "eof":
-                        break
-                    if lbk is "ident":
-                        ll_bind_list = append(ll_bind_list, lbv)
-                    ll_cursor = ll_cursor + 1
+            ll_pat = psr_whole_pattern(tokens, cursor + 2)
+            edit ll_cursor = get_int(ll_pat, "next")
             if psr_peek_kind(tokens, ll_cursor) is "symbol" and psr_peek_value(tokens, ll_cursor) is "=":
                 ll_cursor = ll_cursor + 1
             ll_scrut = psr_parse_expr(tokens, ll_cursor)
@@ -3382,7 +3438,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             # arm simply breaks out of the loop.
             ll_brk = {"kind": "Break"}
             ll_break_body = {"kind": "Block", "stmts": append(part([ll_brk], 0, 0), ll_brk)}
-            ll_arm1 = {"pattern": ll_pat, "pat_kind": ll_pat_kind, "bindings": ll_bind_list, "body": get_map(ll_body_r, "node")}
+            ll_arm1 = psr_let_arm(ll_pat, get_map(ll_body_r, "node"))
             ll_arm2 = {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": ll_break_body}
             edit ll_arms = part([ll_arm1], 0, 0)
             ll_arms = append(ll_arms, ll_arm1)
@@ -3629,7 +3685,11 @@ define psr_parse_data(tokens: [table], position: number) -> table:
         if is_break:
             break
         if is_ident_case:
-            field_name = value_here
+            # `edit money: number`, as a parameter is written.
+            is_marked = psr_peek_kind(tokens, cursor + 1) is "ident" and psr_is_symbol(tokens, cursor + 2, ":")
+            if is_marked: cursor += 1
+            field_name = psr_peek_value(tokens, cursor)
+            marked = {"kind": "Error", "why": "a field is written `{field_name}: ..`, without `{value_here}`; it can change when the name that holds the whole is born with `edit`", "line": psr_peek_line(tokens, cursor - 1), "col": psr_peek_col(tokens, cursor - 1)}
             cursor = cursor + 1
             colon_kind = psr_peek_kind(tokens, cursor)
             colon_val = psr_peek_value(tokens, cursor)
@@ -3642,7 +3702,7 @@ define psr_parse_data(tokens: [table], position: number) -> table:
                 field_list = append(field_list, {"name": field_name, "type": get_map(type_result, "node"), "default": get_map(given, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
                 cursor = get_int(given, "next")
             else:
-                field_list = append(field_list, {"name": field_name, "type": get_map(type_result, "node")})
+                field_list = append(field_list, if is_marked then {"name": field_name, "type": get_map(type_result, "node"), "wrong": marked} else {"name": field_name, "type": get_map(type_result, "node")})
             comma_kind = psr_peek_kind(tokens, cursor)
             comma_val = psr_peek_value(tokens, cursor)
             if comma_kind is "symbol" and comma_val is ",":

@@ -311,7 +311,7 @@ define work() -> text:
 ## Builtins (ingen `use`)
 
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
-- Ordning: `sorted(xs)` för tal och texter, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
+- Ordning: `sorted(xs)` för tal och texter, `sort_by_key(players, (p): p.hp)` efter något hos var och en, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
   `max_by(players, (p): p.hp)` och `min_by`.
 - Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`.
 - `read_line()` svarar med nästa rad som någon skriver, `some(rad)`, eller `none` när det är slut. På en sida alltid `none`.

@@ -401,7 +401,9 @@ define scope_lookup_fn_ret(scope: Scope, fn_name: text) -> text:
 other_words = {
     "len": "length", "size": "length", "slice": "part", "to_int": "to_whole", "to_float": "to_real", "bytes_from_text": "bytes_of",
     "bytes_to_text": "text_of", "bytes_length": "bytes_count", "bytes_slice": "bytes_part", "map": "each", "filter": "keep",
-    "reduce": "combine", "sort": "sorted", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
+    "reduce": "combine", "fold": "combine", "sort": "sorted", "to_lower": "lower", "to_upper": "upper", "lowercase": "lower", "uppercase": "upper",
+    "toLowerCase": "lower", "toUpperCase": "upper", "strip": "trim", "substring": "part", "substr": "part", "startsWith": "starts_with", "endsWith": "ends_with",
+    "indexOf": "index_of", "sleep": "sleep_ms", "ord": "letter_code", "chr": "letter_from", "input": "read_line", "readline": "read_line", "println": "print_line", "printf": "print", "assert_eq": "assert", "assert_true": "assert", "assert_text_eq": "assert"}
 
 other_values = {
     "null": "write `none`, in a `maybe`", "nil": "write `none`, in a `maybe`", "None": "write `none`", "undefined": "write `none`, in a `maybe`",
@@ -553,9 +555,13 @@ define parse_int(text: text) -> number:
 # width and carry the type - so `x: u8 = 200` then `x + 100` wraps (44,
 # not 300) instead of drifting off as plain i64.
 define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: table) -> ConvResult:
+    before = told_so_far()
     base = ast_value_to_ir(fn_in, scope_in, value_node)
     if not has(stmt, "decl_type"):
-        return base
+        if told_so_far() is before: return base
+        # What went wrong here is said once, and not of every use of the name.
+        any = ir_fn_push(base.function, Inst{..ir_iconst(0), type_text: "_"})
+        return ConvResult{function: any.function, scope: base.scope, id: any.id}
     dt = get_map(stmt, "decl_type")
     dtn = if get(dt, "kind") is "Named" then get(dt, "name") else ""
     if dtn is "f32":
@@ -1416,7 +1422,8 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 # A function that is handed on is not fetched from its orb, as one that is called.
                 orbs: text = if close is "" then slot_get("expby:{name}", "") else ""
                 meant = if has(other_values, name) then other_values[name] else ""
-                hint = if meant is not "" then "is not a word here; {meant}" else if scope_has_enum(scope, name) then "is a type; a case of it is written by its name alone, `{split_csv(enum_variant_csv(scope, name))[0]}`" else if close is not "" then "is not declared here; did you mean `{close}`?" else if orbs is "" then "is not declared here" else "is not declared here; there is a function of that name in `{split(orbs, " ")[0]}`: write `use {split(orbs, " ")[0]} ({name})`"
+                valued: text = slot_get("expval:{name}", "")
+                hint = if meant is not "" then "is not a word here; {meant}" else if valued is not "" then "needs a `use`; it is a value in `{split(valued, " ")[0]}`, so write `use {split(valued, " ")[0]}` at the top" else if scope_has_enum(scope, name) then "is a type; a case of it is written by its name alone, `{split_csv(enum_variant_csv(scope, name))[0]}`" else if close is not "" then "is not declared here; did you mean `{close}`?" else if orbs is "" then "is not declared here" else "is not declared here; there is a function of that name in `{split(orbs, " ")[0]}`: write `use {split(orbs, " ")[0]} ({name})`"
                 compile_error("orion: ERROR at {otir_where(line, col)} - `{name}` {hint}")
             pr = ir_fn_push(fn_value, ir_iconst(0))
             result = ConvResult{function: pr.function, scope: scope, id: pr.id}
@@ -2542,7 +2549,7 @@ define refuse_non_number(node: table, op: text, side: text, ty: text):
         col = if has(node, "col") then get_int(node, "col") else 0
         shown = friendly_type(ty)
         what = if ty is "text" then "a text" else if (is_ptr_ir_type(ty) or is_said_word(ty)) and shown is not "" then "a `{shown}`" else "not a number"
-        compile_error("orion: ERROR at {otir_where(line, col)} - `{op}` needs numbers, and its {side} side is {what}{if shown is "Vec3" and has(words_for_places, op) then "; for a `Vec3` it is `{words_for_places[op]}`" else if ty is "truth" then "; write `if .. then 1 else 0` to count it" else ""}")
+        compile_error("orion: ERROR at {otir_where(line, col)} - `{op}` needs numbers, and its {side} side is {what}{if shown is "Vec3" and has(words_for_places, op) then "; for a `Vec3` it is `{words_for_places[op]}`" else if ty is "truth" then "; write `if .. then 1 else 0` to count it" else if op is "%" and ty is "text" then "; what goes in a text is written in it, `\"\{x\}\"`" else if op is "*" and is_list_type(ty) then "; many of one thing is `loop _ in 0 until n: collect x`" else ""}")
 
 # `+` joins two texts or adds two numbers. A text and a number used to become a
 # text, so `"5" + 3` was `53` and nobody had said so.
@@ -3980,6 +3987,7 @@ define refuse_operand(fn_value: IRFn, id: number, kind: number, callee: text, no
         refuse_operand(fn_value, fn_value.instructions[id].value, kind, callee, node)
         return
     t = get_value_type(fn_value, id)
+    if t is "_": return
     # Where the machine is handed a number, a function is refused by clang, and so is a fraction as a key.
     if (kind is 78 and is_fn_type(t)) or (kind is 84 and is_real_ir(t)):
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` needs {if kind is 78 then "a number" else "a text"} here, and this is a `{friendly_type(t)}`")
@@ -4112,7 +4120,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     takes_none = callee is "monotonic_ms" or callee is "time_now_ms" or callee is "argc"
     bmax = if callee is "slot_get" or callee is "slot_get_number" or callee is "slot_get_real" then 2 else if callee is "resume" or bmin < 0 then 0 else bmin
     if (bmax > 0 or takes_none) and length(args) > bmax:
-        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` takes {bmax} argument(s), got {length(args)}")
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` takes {bmax} argument(s), got {length(args)}{if callee is "round" and length(args) is 2 then "; a number written with so many decimals is `with_decimals(x, 2)`" else ""}")
     # Named-argument reorder + default fill: `f(y: 3, x: 5)` → positional
     # order via the `otir:param:<fn>:<name>` slots; any slot the call never
     # fills takes its parameter's recorded default (`otir:pdefault:<fn>:<i>`).
@@ -7043,6 +7051,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             ix_bare = " (say it at the binding: `edit m: table of number = \{\}`, or `table of text` / `table of table`)"
             compile_error("orion: ERROR at {otir_where(ix_line, ix_col)} - this table's values are not known to be one type, so `t[k]` cannot know what it reads - use `get_int` / `get_map` / `get_list` / `get` to say which{ix_bare}")
         refuse_index(key_r.function, obj_r.id, key_r.id, node)
+        if get_value_type(key_r.function, obj_r.id) is "_" and told_so_far() > 0:
+            any = ir_fn_push(key_r.function, Inst{..ir_iconst(0), type_text: "_"})
+            return ConvResult{function: any.function, scope: key_r.scope, id: any.id}
         if is_map_type(obj_type):
             get_type = extract_map_val(obj_type)
             pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(obj_r.id, key_r.id, get_type), otir_place(node)))
@@ -7404,6 +7415,7 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # A parser Error may carry its own explanation (`why`); that is more
         # specific than the generic "not valid here" and wins.
         why = if has(node, "why") then get(node, "why") else ""
+        if kind is "Error": told_in_words(otir_where(line, col))
         if kind is "Error" and why is not "":
             compile_error("orion: ERROR at {otir_where(line, col)} - {why}")
         if kind is "Error" and why is "":
@@ -7415,7 +7427,8 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             compile_error("orion: ERROR at {otir_where(line, col)} - {what}{hint}")
         if kind is not "Error":
             compile_error("orion: ERROR at {otir_where(line, col)} - unhandled AST node kind `{kind}` (emit iconst 0 as fallback)")
-        pr_fallback = ir_fn_push(fn_value, ir_iconst(0))
+        # Of any type, so that nothing is said of what it is used for.
+        pr_fallback = ir_fn_push(fn_value, Inst{..ir_iconst(0), type_text: "_"})
         result = ConvResult{function: pr_fallback.function, scope: scope, id: pr_fallback.id}
     result
 
@@ -8067,6 +8080,7 @@ define answers_another(name: text, wanted: text, given: text) -> text:
     if slot_has(otir_k1("defaultof", friendly_fn_name(name))):
         field: text = slot_get(otir_k1("defaultof", friendly_fn_name(name)))
         return "{field} is a `{friendly_beside(wanted, given)}`, and what stands after its `=` is a `{friendly_beside(given, wanted)}`"
+    if contains(name, "__nlambda_"): return "this function answers a `{friendly_beside(given, wanted)}`, and a `{friendly_beside(wanted, given)}` is wanted of it here"
     "function `{friendly_fn_name(name)}` is declared to return `{friendly_beside(wanted, given)}` but its body returns `{friendly_beside(given, wanted)}`"
 
 define friendly_fn_name(n: text) -> text:
@@ -15957,6 +15971,8 @@ define register_fn(decl: table, orb_of: text, edit sig_scope: Scope):
         bi_line = if has(decl, "line") then get_int(decl, "line") else 0
         bi_col = if has(decl, "col") then get_int(decl, "col") else 0
         compile_error("orion: ERROR at {otir_where(bi_line, bi_col)} - `{fn_raw}` is a builtin; a define cannot take its name - calls would go to the builtin, not here")
+        # What is said of the calls would be said of the builtin.
+        slot_set("err:quiet", 1)
     slot_set(otir_k1("fnseen", fn_name), 1)
     _ = otir_bind_tyvars(decl, "")
     ret_type = ast_type_to_ir_with_scope(get(decl, "ret"), sig_scope)
@@ -16389,6 +16405,9 @@ define program_to_ir(program: table) -> IRModule:
             # Bind generic type vars so `T` in a field type lowers to i64.
             _ = otir_bind_tyvars(decl, "")
             data_fields = get_list(decl, "fields")
+            loop f in data_fields where has(f, "wrong"):
+                wrong = get_map(f, "wrong")
+                compile_error("orion: ERROR at {otir_where(get_int(wrong, "line"), get_int(wrong, "col"))} - {get(wrong, "why")}")
             n_df = length(data_fields)
             edit spec = ""
             loop fi in 0 until n_df:
