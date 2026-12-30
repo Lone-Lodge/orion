@@ -3,6 +3,23 @@
 What somebody carries, wears, makes, finds, buys and sells. The things are a text; a bag is a
 value that `save` keeps as it is. It shows nothing: `widgets` does.
 
+## In a game of components
+
+`use inventory`, and the things are the `.goods` files beside the program.
+
+```
+thing hero:
+    carries = 12                # a bag with so many places
+thing coin:
+    pickup = {"coin": 1}        # goes into the bag of whoever has `carries` and comes near
+thing chest:
+    holds_goods = {"oil": 2}    # into the bag of whoever presses `use` beside it
+    finds = "cellar"            # or a `find` of the file, once
+```
+
+`PutGoods` `Make` `Buy` `Wear` `Undress` `OpenChest` are sent, `Got` `Worn` `NoRoom` are heard. What the player carries are facts by the names of the
+goods, so a quest or a talk asks for them, and what they give goes into the bag. With `ability` a worn thing `puts` its states.
+
 ## Try it without a window
 
 Save this as `check.or` and run `orbit run check.or`.
