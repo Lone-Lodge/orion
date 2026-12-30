@@ -6,6 +6,7 @@
 #
 # `engine` has it by itself. See README.md.
 
+use aside (Job, aside, brought)
 use bridge
 use editor (Desk, Tool, ToolSide, Worked, new_desk, tool)
 use inspect (Sights, line_in_picture, way_under)
@@ -46,7 +47,7 @@ define size_of(p: ZonePlace) -> Vec3: times(p.zone.size, p.scaled)
 define zone_of(p: ZonePlace) -> Zone:
     size = size_of(p)
     name = text_in(p.zone.bed, "")
-    bed = if name is "" then [] else sound_called(name)
+    bed = if name is "" then [] else bed_called(name)
     room = if p.zone.room is none then none else some(Rings{seconds: max(0.05, number_in(p.zone.room, 1)), wet: number_in(p.zone.wet, usual_wet), dull: 0.5})
     Zone{..zone_at(p.path, add(p.at, turn(p.turned, vec3(0, size.y / 2, 0))), size), turned: p.turned, soft: number_in(p.zone.soft, usual_soft), bed: bed, loud: number_in(p.zone.loud, usual_loud), room: room, group: text_in(p.zone.group, "places")}
 
@@ -111,12 +112,74 @@ define sound_called(name: text) -> list of Sound:
     loop b in ready: if b.name is name: return [b.sound]
     []
 
+# --- Heard for hours, worked out once ---
+#
+# A castle has some twenty of these around it, and to work out each anew all the time took more than all else the game does. So a
+# while of each is kept, made on another core, and is played again and again. Until it is there it is worked out as it goes.
+
+kept_seconds = 20
+seam_seconds = 1
+# None of them has anything over 8,000 a second.
+kept_rate = 16000
+
+# `job` is there while it is made, and `sound` when it is.
+type KeptBed: job: list of Job<list of i16>, sound: list of Sound
+
+no_bed = KeptBed{job: [], sound: []}
+
+define kept_beds() -> table of KeptBed: slot_get("ambience:kept", no_kept())
+define no_kept() -> table of KeptBed: {}
+
+# The sound that is heard in a place, with nothing in the list where nobody knows the name.
+define bed_called(name: text) -> list of Sound:
+    all = sound_called(name)
+    if length(all) is 0 or has(more_sounds(), name): return all
+    edit kept = kept_beds()
+    edit it = if has(kept, name) then kept[name] else no_bed
+    if length(it.sound) > 0: return it.sound
+    if length(it.job) is 0:
+        it.job = [aside(bed_kept, name)]
+        kept[name] = it
+        slot_set("ambience:kept", kept)
+    all
+
+# Takes in those that are made by now, and says how many there are.
+define beds_come() -> number:
+    edit kept = kept_beds()
+    edit count = 0
+    loop name, it in kept_beds():
+        if length(it.job) > 0:
+            choose brought(it.job[0]):
+                some(samples) then:
+                    kept[name] = KeptBed{job: [], sound: [looped(Recording{left: samples, right: [], rate: kept_rate, packed: []})]}
+                    slot_set("ambience:kept", kept)
+                    count += 1
+                none then _ = 0
+        else: count += 1
+    count
+
+# A while of it for one ear. Its end goes over into what came before its beginning, so that nobody hears where it begins again.
+define bed_kept(name: text) -> list of i16:
+    edit out: list of i16 = []
+    each = rate_of_sound // kept_rate
+    seam = seam_seconds * kept_rate
+    many = kept_seconds * kept_rate
+    loop sound in sound_called(name):
+        made = samples_of(sound, kept_seconds + seam_seconds)
+        mean_at = (i: number) -> f32: (made[i * each] + made[i * each + 1] + made[i * each + 2]) / 3
+        loop i in seam until many + seam:
+            # Both are as strong together as one is by itself.
+            over: f32 = max(0, (i - many) / seam)
+            x = if over > 0 then mean_at(i) * sqrt(1 - over) + mean_at(i - many) * sqrt(over) else mean_at(i)
+            out = append(out, to_whole(round(clamp(x, -1, 1) * 32767)) as i16)
+    out
+
 # --- Once a picture ---
 
 # What the speakers and the tool tell each other: where the zones are, the moods there are, and how far in one is in each.
-type AmbienceNow: places: list of ZonePlace, zones: list of Zone, moods: list of text, much: list of f32
+type AmbienceNow: places: list of ZonePlace, zones: list of Zone, moods: list of text, much: list of f32, beds: number
 
-nowhere = AmbienceNow{places: [], zones: [], moods: [], much: []}
+nowhere = AmbienceNow{places: [], zones: [], moods: [], much: [], beds: 0}
 
 define ambience_now() -> AmbienceNow: slot_get("ambience:now", nowhere)
 
@@ -126,10 +189,12 @@ define ambience_now() -> AmbienceNow: slot_get("ambience:now", nowhere)
 public define ambience_turn(edit s: Speakers, places: list of ZonePlace):
     edit now = ambience_now()
     if length(places) is 0 and length(now.places) is 0: return
-    # The sounds are written anew only when the scene says something else.
-    if places is not now.places: now.zones = loop p in places: collect zone_of(p)
+    # The sounds are written anew only when the scene says something else, or one that is kept has come.
+    beds = beds_come()
+    if places is not now.places or beds is not now.beds: now.zones = loop p in places: collect zone_of(p)
     hear_zones(edit s, now.zones)
     now.places = places
+    now.beds = beds
     now.moods = loop m in mixer_now(s).moods: collect m.name
     now.much = loop z in now.zones: collect much_inside(z, s.ear)
     edit moods: list of text = []
@@ -415,6 +480,36 @@ define test_every_sound_is_there_and_none_too_loud():
             most = max(most, abs(x))
         mean = sqrt(all / length(out))
         require mean > 0.005 and mean < 0.25 and most < 0.99
+
+define test_what_is_kept_sounds_as_what_it_was_made_of():
+    loop name in ["brook", "robin"]:
+        kept = bed_kept(name)
+        require length(kept) is kept_seconds * kept_rate
+        was = samples_of(sound_called(name)[0], kept_seconds)
+        edit strong: f32 = 0
+        loop x in was: strong += x * x
+        edit now: f32 = 0
+        edit step: f32 = 0
+        loop i, x in kept:
+            now += (x / 32767) * (x / 32767)
+            if i > 0: step = max(step, abs(x - kept[i - 1]) / 32767)
+        part = sqrt(now / length(kept)) / sqrt(strong / length(was))
+        require part > 0.75 and part < 1.25
+        # Where it begins again is no larger step than there are in it.
+        require abs(kept[0] - kept[length(kept) - 1]) / 32767 <= step
+
+define test_a_place_goes_over_to_what_is_kept():
+    slot_set("ambience:now", nowhere)
+    slot_set("ambience:kept", no_kept())
+    edit s = new_speakers()
+    listen_from(edit s, vec3(0, 1, 0), vec3(1, 0, 0))
+    places = [zone_test_place(vec3(0, 0, 0), SoundZone{..zone_test(vec3(6, 4, 6)), bed: some("wind")})]
+    ambience_turn(edit s, places)
+    require length(ambience_now().zones[0].bed[0].takes) is 0
+    loop while ambience_now().beds is 0: ambience_turn(edit s, places)
+    require length(ambience_now().zones[0].bed[0].takes) is 1
+    _ = heard(edit s, 48000)
+    require zone_test_strong(edit s) > 0.003
 
 define test_a_game_has_sounds_of_its_own():
     ambience_sounds({"market": tone(300)})
