@@ -6,6 +6,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
+  that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
+  installed Orion builds the templates while one looks around.
 - **An installer that takes away only its own** - the setup exe of a game keeps a list of what it laid there, and uninstalling removes that and nothing else;
   before, it removed the whole folder, whatever folder one had chosen. It has the game's icon and name, speaks English or Swedish, can be made on Linux
   too, and runs without its window with `--silent --to=C:/Games/boat`.
@@ -1021,6 +1024,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- `orbit package linux web` made both in the same folder, and one took away what the other was making.
 - `ok(x) then` in a `choose` was refused in a program that uses `net` or `file`, which have a function called `ok`.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.

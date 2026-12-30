@@ -449,6 +449,79 @@ define cmd_version():
 define say_other_version(asked: text):
     if asked is not "" and orion_version() is not "" and asked is not orion_version(): eprint("orbit: this project says it is for Orion {asked}, and this is {orion_version()}. When it works here, write `orion = \"{orion_version()}\"` in Orbit.toml")
 
+# What a new game called `name` begins with.
+define begun_with(from: Template, name: text) -> list of TemplateFile:
+    edit files = [
+        TemplateFile{path: "Orbit.toml", content: replace(replace(from.project, "\"start\"", "\"{name}\""), "My game", name) + (if orion_version() is "" then "" else "orion = \"{orion_version()}\"\n")},
+        TemplateFile{path: "{name}.or", content: replace(from.program, "My game", name)}
+    ] + from.more
+    if from.scene is not "": files = files + [TemplateFile{path: "scenes/start.scene", content: from.scene}, TemplateFile{path: "game.config", content: from.config}]
+    files
+
+# --- A new game begins at once ---
+# Until something is written in it, a new game is the template with another name, and the program is the same for all of them. So
+# the first that is built is kept (dist/rtcache/ready), the next one starts with it, and the name is told in the environment.
+# Its own is built when something in it is changed.
+
+# The template that the project here still is, or "".
+define untouched() -> text:
+    if not is_file("Orbit.toml"): return ""
+    name = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "")
+    there = loop f in all_below(".") where not starts_with(last_part(f), "."): part(f, 2, length(f))
+    loop t in templates() where t.scene is not "":
+        files = begun_with(t, name)
+        if length(files) is length(there) and all(files, (f: TemplateFile) -> truth: has(there, f.path) and read_file(f.path) is f.content): return t.name
+    ""
+
+# What the ready one is made of besides the template.
+define ready_of(template: text, compiler: text, runtime: text, dirs: [text]) -> text:
+    # Where orbs are fetched they come and go, but which they are is said in the outlines.
+    lines = loop dir in with_kits(if is_dir(outlines()) then [outlines()] else dirs): join(loop file in all_below(dir): "{modified_at(file)} {file_size(file)} {file}", "\n")
+    sha256_hex("{template} {modified_at(host_self_exe())} {modified_at(compiler)} {size_of(compiler)}\n{nb_rt_newest(runtime)}\n{join(only_used() + its_tools(), " ")}\n{join(lines, "\n")}")
+
+define ready_program(template: text, runtime: text) -> text: "{path_parent(runtime)}/dist/rtcache/ready/{template}{if os_kind() is 0 then ".exe" else ""}"
+
+# What a new game was built to, kept for the next one.
+define keep_ready(exe: text, compiler: text, runtime: text, dirs: [text]):
+    template = untouched()
+    if template is "": return
+    ready = ready_program(template, runtime)
+    made_of = ready_of(template, compiler, runtime, dirs)
+    if read_file(ready + ".of") is made_of: return
+    mkdir_all(path_parent(ready))
+    _ = remove_file(ready + ".of")
+    # Under another name first: a game may be starting with the old one.
+    if copy_file(exe, ready + ".new") is not 0 or move_path(ready + ".new", ready) is not 0: return
+    if os_kind() is not 0: _ = run_command_quiet("chmod", ["+x", ready])
+    _ = write_file(ready + ".of", made_of)
+
+define begun_ready(exe: text, compiler: text, runtime: text, dirs: [text]) -> truth:
+    template = untouched()
+    if template is "" or read_file(ready_program(template, runtime) + ".of") is not ready_of(template, compiler, runtime, dirs): return false
+    if copy_file(ready_program(template, runtime), exe) is not 0: return false
+    if os_kind() is not 0: _ = run_command_quiet("chmod", ["+x", exe])
+    lines = nb_lines(read_file("Orbit.toml"))
+    name = nb_setting(lines, "name", "")
+    _ = env_put("ORION_NAME", name)
+    _ = env_put("ORION_TITLE", nb_setting(lines, "title", name))
+    slot_set("orbit:follows", if slot_has("orbit:stays") then "{slot_get("orbit:stays")}/1 0" else "same")
+    true
+
+# `orbit __ready`: a program for each template that has none, made in a project of its own that is taken away again.
+define cmd_ready():
+    runtime = default_runtime()
+    slot_set("orbit:live", 1)
+    loop t in templates() where t.scene is not "" and read_file(ready_program(t.name, runtime) + ".of") is not ready_of(t.name, default_compiler(), runtime, [default_orbs()]):
+        room = "{path_parent(ready_program(t.name, runtime))}/making-{t.name}"
+        _ = remove_tree(room)
+        mkdir_all(room)
+        # Its name is for those who read of a fault in the template itself.
+        if run_command(program_path(), ["new", "{room}/start", t.name]) is 0:
+            job = start_command_to_file_in("{room}/start", program_path(), ["build", "--live"], "{room}/said")
+            loop: if finished_within(job, 1000): break
+            _ = command_result(job)
+        _ = remove_tree(room)
+
 define cmd_new():
     folder = first_param()
     asked = if second_param() is "" then "empty" else lower(second_param())
@@ -461,16 +534,11 @@ define cmd_new():
         if contains(name, sign): die("orbit: a name cannot have `{sign}` in it")
     from = chosen[0]
     has_window = from.scene is not ""
-    mkdir_all(if has_window then folder + "/scenes" else folder)
+    mkdir_all(folder)
     if has_window: mkdir_all(folder + "/ui")
-    write_or_stop("{folder}/Orbit.toml", replace(replace(from.project, "\"start\"", "\"{name}\""), "My game", name) + (if orion_version() is "" then "" else "orion = \"{orion_version()}\"\n"))
-    write_or_stop("{folder}/{name}.or", replace(from.program, "My game", name))
-    loop file in from.more:
-        if contains(file.path, "models/"): mkdir_all(folder + "/models")
+    loop file in begun_with(from, name):
+        mkdir_all(path_parent("{folder}/{file.path}"))
         write_or_stop("{folder}/{file.path}", file.content)
-    if has_window:
-        write_or_stop("{folder}/scenes/start.scene", from.scene)
-        write_or_stop("{folder}/game.config", from.config)
     write_or_stop("{folder}/.gitignore", ignored_by_git)
     write_or_stop("{folder}/.gitattributes", held_by_git)
     print_line("created `{folder}`")
@@ -1433,6 +1501,8 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
         _ = remove_tree(folder)
         mkdir_all(folder)
     edit now_is = start_version(exe, 1, folder, args)
+    # Only for a program that was `begun_ready`: what is built from now on has its own.
+    loop told in ["ORION_NAME", "ORION_TITLE"]: _ = env_put(told, "")
     edit next: maybe Version = none
     edit code = beside(path, folder, "__beside", slot_get("orbit:follows"))
     if is_quick:
@@ -2011,6 +2081,8 @@ define cmd_launch():
             slot_set("orbit:res", exe + ".res")
         if cli_build(path) is "": exit_with(1)
         write_or_stop(noted, made_from)
+    # In an installed Orion, whose orbs do not change, what a new game begins with is made while one looks around.
+    if is_dir(outlines()): _ = start_command_to_file(program_path(), ["__ready"], "{root}/dist/launcher/ready.said")
     exit_with(run_command(exe, loop f in args_after(2): collect f))
 
 # `orbit learn [orb or orb.name]`: the documentation of this Orion in the browser, from this computer
@@ -3289,6 +3361,11 @@ define cli_built(path: text) -> text:
     same = "{nb_note_path(runtime, exe)}.same"
     if seen is not "" and is_same(same, seen, exe):
         slot_set("orbit:same", 1)
+        if is_live(): keep_ready(exe, compiler, runtime, dirs)
+        return exe
+    # `orbit build` hands over a program, and that has its own name in it.
+    if seen is not "" and slot_has("orbit:hurry") and begun_ready(exe, compiler, runtime, dirs):
+        slot_set("orbit:same", 1)
         return exe
     fetch_what_lacks(path, compiler, dirs)
     prepare_identity(path)
@@ -3389,7 +3466,8 @@ define cli_built(path: text) -> text:
     if seen is not "" and made_from is not "" and not contains(said_ll, "\n; beside ") and all_that_goes_in(path, compiler, runtime, dirs) is seen:
         mkdir_all(path_parent(note))
         write_or_stop(same, join([seen, made_from, if slot_has("orbit:follows") then "follows" else ""], "\n"))
-    kept = made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe)
+    # While one that was `begun_ready` runs, only what a change of it needs is made.
+    kept = slot_has("orbit:warm") or (made_from is not "" and file_exists(exe) and file_exists(note) and read_file(note) is nb_note(made_from, exe))
     if not kept:
         # Only one with a bridge goes on from where it was when the fast one takes over.
         if slot_has("orbit:hurry") and made_from is not "" and contains(said_ll, "@live_on"):
@@ -3399,6 +3477,7 @@ define cli_built(path: text) -> text:
         if made_from is not "":
             mkdir_all(path_parent(note))
             write_or_stop(note, nb_note(made_from, exe))
+            if is_live() and seen is not "": keep_ready(exe, compiler, runtime, dirs)
     if kept and slot_has("orbit:base"):
         # It runs at once, and its parts are made meanwhile.
         if os_kind() is not 2 and size_of(ll) >= LARGE and move_path(ll, slot_get("orbit:stays") + "/base.ll") is 0: ask_base(nb_clang(), ll, link_args)
@@ -3733,6 +3812,8 @@ public define main():
             cmd_version()
         else if command is "__merge":
             cmd_merge()
+        else if command is "__ready":
+            cmd_ready()
         else if command is "__warm":
             cmd_warm()
         else if command is "__base":
