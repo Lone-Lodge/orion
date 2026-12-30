@@ -118,6 +118,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Large scenes in the editor** - a thing is pulled among ten thousand without a hitch (one picture took 830 ms and takes 27, and undo 550 and now 27, on the same machine): only what was
   changed is read, compared and stood anew. The open editor lays its tools out ten times a second when nobody touches them, which halves what a picture costs.
 - **Comparing costs less** - two long texts are compared where they lie, `starts_with` and `ends_with` read no more than they have to, and `x is none` asks only which of the two `x` is.
+- **Forms by their pictures** - the ring that Space opens shows a ball, a box, a block and a tube as they look, and no longer three alike.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
