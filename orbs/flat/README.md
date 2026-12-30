@@ -93,3 +93,38 @@ scene is drawn. `singleton View` is what one sees: `view.at` and `view.high`. A 
 | `edit pace: Pace` | `pace.speed = 0.3` is slow motion and 0 stands still; `pace.holds = 0.05` stops the game for a moment, as when a blow lands |
 | `view.shaken = 0.3` | the picture shakes by so many metres, and calms down by itself |
 | `stops()` | places for `orbit run -- still 1280 720 out_` and `orbit run -- flaws`, as in `engine` |
+
+**The editor**, F1, takes hold of all that has a place in the scene: press it, pull it, turn it, size it, copy it, and put out new things from the ring on Space.
+What is pulled is seen in the game at once and written in the scene's file. A thing in another goes with it. `editor_tools()` is a game's own tools,
+`kit_tools()` those of a kit, and a kit whose things are not seen as `at` and `size` say defines `orion_room`, the room a thing takes in the picture.
+
+**Light by hand.** Three more components, and *Light* and *Hour* in the rings of the editor write them:
+
+```
+thing lamp:
+    at = (6, 4.5)
+    light = (colour: (1, 0.72, 0.4), strong: 60, wide: 0.3)     # needs no picture. The wider, the softer its shadows
+thing shade:
+    at = (7, 3.4)
+    size = (2, 0.3)
+    casts = 30                                                   # stops light, seen or not: 3 is a bush, 30 is stone
+thing hour:
+    air = (up: (0.07, 0.09, 0.19), side: (0.09, 0.12, 0.23), sun: (0.14, 0.2, 0.36), sun_at: (0.45, 0.9))
+```
+
+A thing goes by itself with `goes = (over: 6, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])`, which *Draw its way* in the ring round it writes, see [`travel`](../travel/README.md).
+
+The game's own pictures are the files that `pictures()` names, `.png` and `.aseprite`, see [`aseprite`](../aseprite/README.md).
+
+Fire, smoke and rain are `effect = (name: "fire")` in the scene, see [`particles`](../particles/README.md). A game that keeps a
+sheet of its own gives it to `with_pictures` first, `keep_sheet(with_pictures(sheet))`, and has these and the files of `pictures()` too. *Physics shapes* in the ring shows what the game meets with: a kit or a game tells it in
+`orion_bodies`, as `tiles` does.
+
+A picture bends with `bends = (held: at_top)`: cloth and hair are held `at_top`, a flag `at_left`, and a tree or a tuft of grass `at_bottom`. `stiff` is 0 for cloth and 1 for a
+board, `heavy` how much of the weight it feels and `light` how much of the wind. `hangs = (on: "hero", bone: "head", by: (0, 0.1))` lets it go with another thing, and with a bone
+of it where the kit has an `orion_grip`. *Bend* in the ring round the thing sets all of it, and [`swing`](../swing/README.md) moves it. In a loop of your own it is `bent_along(sprite, points,
+held)` in a layer of `bent_sprites`.
+
+What `air` does not say is as the game or its kit has it. A kit that draws its pictures in their very colours gives its layers
+`lit: orion_lit_by(g)`, as `arches` does: 0 when the scene says nothing of light, 1 when it has an `air`, and -1 when it has lamps but no `air`, which is by day. Then a lamp
+makes what is near it brighter and nothing becomes darker. In a loop of your own it is `lamps_and_shades(f, lamps, shades)`, a layer that is only light.
