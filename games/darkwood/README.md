@@ -36,7 +36,7 @@ fires by the path and meet light blows with their own blade, a brute gives way f
 them have fallen. In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
 
 **What one hears.** Each place has an air of its own, and one goes softly over into the next: the sough of the firs and small birds in the wood, open wind
-on the look-out, crickets at dusk, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
+on the look-out, wind and crows over the snow, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
 what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
 ([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
 
