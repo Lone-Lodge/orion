@@ -10,7 +10,8 @@ use wildwood
 use engine
 use math
 use render (Effort, Render)
-use steer (action, mode)
+use steer (Steer, action, mode)
+use window (Screen)
 use world
 
 modes = [
@@ -27,14 +28,15 @@ event ToFilm: at: f32 = 0
 event ToRide: z: f32 = -520
 
 # `at` is how far into the film it is, in seconds. `z` is where one was last put in the saddle, and `times` how many times one was.
-singleton Outing: film: truth = false, at: f32 = 0, z: f32 = -520, times: number = 0, since: f32 = 0, reins: WoodReins = WoodReins{}
+# `was` are the reins of the step before.
+singleton Outing: film: truth = false, at: f32 = 0, z: f32 = -520, times: number = 0, since: f32 = 0, reins: WoodReins = WoodReins{}, was: WoodReins = WoodReins{}
 
 system film_begins(it: ToFilm, edit outing: Outing, edit doing: Doing):
     outing = Outing{..outing, film: true, at: it.at, since: 0}
     doing.now = "film"
 
 system ride_begins(it: ToRide, edit outing: Outing, edit doing: Doing):
-    outing = Outing{..outing, film: false, z: it.z, times: outing.times + 1, since: 0, reins: reins_at(it.z)}
+    outing = Outing{..outing, film: false, z: it.z, times: outing.times + 1, since: 0, reins: reins_at(it.z), was: reins_at(it.z)}
     doing.now = "ride"
 
 system chooses(hands, edit world):
@@ -48,6 +50,7 @@ system goes(hands, edit outing: Outing, now):
     if outing.film: outing.at = (outing.at + now.seconds) % wildwood_long
     else:
         r = outing.reins
+        outing.was = r
         outing.reins = WoodReins{go: hands.go, turned: r.turned - hands.look.x, tilt: clamp(r.tilt - hands.look.y, -0.35, 1.1), fast: hands.fast}
 
 define ways_to_begin() -> list of WayToBegin: [WayToBegin{name: "The film", sends: [send(ToFilm{})]}]
@@ -85,24 +88,30 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
     keep_here("darkwood", nothing)
     edit w = made[0]
     made = []
-    goes_with(edit w, g.outing, g.now.clock)
+    goes_with(edit w, g.outing, g.now)
     out = wildwood_seen(edit w, edit r, seen)
     keep_here("darkwood", [w])
     some(OwnPicture{seen: out.view, copies: out.copies})
 
-# The world as far on as the game is.
-define goes_with(edit w: Wildwood, outing: Outing, clock: f32):
+# The world as far on as the picture is, which lies between two steps of the game.
+define goes_with(edit w: Wildwood, outing: Outing, now: Now):
+    behind = (1 - now.part) * now.seconds
+    if outing.film:
+        edit left = outing.at - behind - w.time
+        if left < 1 - wildwood_long: left += wildwood_long
+        # A film that is begun elsewhere goes there first.
+        if w.reins is not none or left > 1 or left < -0.1: wildwood_to(edit w, max(outing.at - behind, 0))
+        else: loop _i in 0 until to_whole(ceil(left / 0.1)): wildwood_on(edit w, left / ceil(left / 0.1))
+        return
+    clock = now.clock - behind
     step = clock - slot_get("darkwood:clock", clock)
     slot_set("darkwood:clock", clock)
-    if outing.film:
-        # A film that is begun elsewhere goes there first, and one shown in even steps is never more than a picture behind.
-        if w.reins is not none or abs(outing.at - w.time) > 1: wildwood_to(edit w, outing.at)
-        else if step > 0: wildwood_on(edit w, min(step, 0.1))
-        return
     if w.reins is none or slot_get("darkwood:times", -1) is not outing.times:
         slot_set("darkwood:times", outing.times)
         wildwood_ride(edit w, outing.z)
-    if step > 0: wildwood_rides(edit w, outing.reins, min(step, 0.1))
+    turned = outing.was.turned + (outing.reins.turned - outing.was.turned) * now.part
+    tilt = outing.was.tilt + (outing.reins.tilt - outing.was.tilt) * now.part
+    if step > 0: wildwood_rides(edit w, WoodReins{..outing.reins, turned: turned, tilt: tilt}, min(step, 0.1))
 
 # --- Tests ---
 
@@ -114,3 +123,21 @@ define test_one_goes_from_the_ride_to_the_film_and_back():
     require there.now.game.outing.film and there.now.game.outing.at is 41 and there.now.game.doing.now is "film"
     back = goes_on(e, orion_sent(there, [send(ToRide{z: -58})]), 0.1)
     require not back.now.game.outing.film and back.now.game.outing.z is -58 and back.now.game.doing.now is "ride"
+
+# With W held and the mouse turned, for `seconds`. The first step hears `key` as well.
+define with_keys(g: OrionGame, key: text, seconds: f32) -> OrionGame:
+    e = orion_engine()
+    s = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit now = g
+    loop i in 0 until to_whole(seconds * 60):
+        now = run_systems(e.systems, now, Turn{hands: Steer{go: vec2(0, 1), look: vec2(0.01, 0), fast: true, down: []}, began: if i is 0 then [key] else [], did: [], step: 1 / 60, screen: s})
+    now
+
+define test_the_keys_are_heard():
+    slot_set("darkwood:made", true)
+    first = first_stood(orion_engine())
+    rides = with_keys(first, "town", 0.5).now.game.outing
+    require rides.z is -58 and rides.reins.go.y is 1 and rides.reins.fast and rides.reins.turned < reins_at(-58).turned - 0.2
+    film = with_keys(first, "film", 2).now.game.outing
+    # It goes on, and does not begin again.
+    require film.film and film.at > 1.9 and film.at < 2.1
