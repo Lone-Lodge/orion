@@ -97,7 +97,8 @@ for name in $ALL; do
     case "$name" in aside|refused) ;; *) ! asked "$name" || echo "$name" ;; esac
 done | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'build {}' || exit 1
 
-# Vulkan checks every call when its layer is there.
+# Vulkan checks every call when its layer is there, and for some of them that nothing begins before what it
+# reads is written. That takes as long again, or five times as long where much is drawn.
 layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 [ -n "$layers" ] && export ORION_GPU_CHECK=1
 
@@ -106,9 +107,14 @@ export ORION_AWAKE=1
 
 while read -r name most last; do
     asked "$name" || continue
+    case "$name" in
+        card|vfx|stream|water|glass|trail|marks|sea|upscale) export VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT ;;
+        *) unset VK_LAYER_ENABLES ;;
+    esac
     limit "$most" "$work/$name" > "$work/$name.txt" 2>&1 < /dev/null
     judge "$name" "$work/$name.txt" "$last"
 done <<< "$DRAWN"
+unset VK_LAYER_ENABLES
 
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && command -v Xvfb > /dev/null; then
     Xvfb :87 -noreset -screen 0 800x600x24 > /dev/null 2>&1 &
