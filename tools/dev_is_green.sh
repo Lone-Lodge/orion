@@ -14,7 +14,7 @@ for run in $(gh api "$runs" --jq '.workflow_runs[].id'); do
         "success success ") echo "dev is green: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"; exit 0 ;;
         *failure*)
             echo "dev is RED: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
-            case "${1:-}" in "!Update Mend dev"*) echo "this one mends it"; exit 0 ;; esac
+            case "${1:-}" in "!Update Mend dev"*|"!Update CL-"*" Mend dev"*) echo "this one mends it"; exit 0 ;; esac
             bash "$(dirname "$0")/cl.sh" tags "${2:-}" | grep -q '^#Undo CL-' && { echo "this one takes something back"; exit 0; }
             echo "Mend it, or take back what broke it, in a pull request whose title begins with \"!Update Mend dev\" or that has the tag #Undo."
             exit 1 ;;

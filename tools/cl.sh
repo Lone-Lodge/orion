@@ -7,7 +7,7 @@
 #
 #   #Build
 #
-# The title of the pull request is the first line, without the number. The points and the tags
+# The title of the pull request is the first line, with the number or without. The points and the tags
 # stand first in its text, before any heading.
 #
 #   bash tools/cl.sh check "title" "text"   # is it written so, and is the version what its tag says?
@@ -21,6 +21,7 @@ cd "$(dirname "$0")/.."
 REPO="${GITHUB_REPOSITORY:-Lone-Lodge/orion}"
 
 die() { echo "cl: $*" >&2; exit 1; }
+plain() { printf '%s\n' "$1" | sed -E 's/^(![A-Za-z]+) CL-[0-9]+ /\1 /'; }
 top() { printf '%s\n' "$1" | tr -d '\r' | sed '/^## /,$d'; }
 points() { top "$1" | grep -E '^- [^[]' || true; }
 tags() { top "$1" | grep -E '^#[A-Za-z][A-Za-z0-9]*( CL-[0-9]+)?( +#[A-Za-z][A-Za-z0-9]*( CL-[0-9]+)?)*[[:space:]]*$' | sed 's/ *#/\
@@ -40,9 +41,9 @@ raised() {
 }
 
 check() {
-    local title="$1" said tag kind="" was now
+    local title said tag kind="" was now
+    title="$(plain "$1")"
     printf '%s\n' "$title" | grep -qE '^!(Add|Update|Del) [^a-z ]' || die "the title begins with !Add, !Update or !Del, then a capital letter: $title"
-    printf '%s\n' "$title" | grep -qE '^![A-Za-z]+ CL-' && die "the title has no number, it is put there at the merge: $title"
     [ "${#title}" -le 72 ] || die "the title is ${#title} characters, 72 is the most: $title"
     case "$title" in *.) die "the title ends without a full stop: $title" ;; esac
     said="$(tags "$2")"
@@ -73,6 +74,7 @@ asked() { gh api "repos/$REPO/pulls/$1" --jq "$2"; }
 message() {
     local title text found
     title="$(asked "$1" .title)" && text="$(asked "$1" '.body // ""')" || die "no pull request $1"
+    title="$(plain "$title")"
     echo "${title%% *} CL-$1 ${title#* }"
     found="$(points "$text")"; [ -z "$found" ] || printf '\n%s\n' "$found"
     found="$(tags "$text")"; [ -z "$found" ] || printf '\n%s\n' "$(printf '%s\n' "$found" | tr '\n' ' ' | sed 's/ $//')"

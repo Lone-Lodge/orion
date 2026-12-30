@@ -26,7 +26,8 @@ refuses "ivy that climbs"
 refuses "!Fix Climbing ivy"
 refuses "!Add climbing ivy"
 refuses "!Add Climbing ivy."
-refuses "!Add CL-4 Climbing ivy"
+takes "!Add CL-4 Climbing ivy"
+refuses "!Add CL-4 climbing ivy"
 refuses "!Add Climbing ivy that goes on for so long that nobody who reads the list sees the end"
 refuses "!Del Old examples" "#Undo"
 refuses "!Add Climbing ivy" "#Minor"
@@ -38,10 +39,11 @@ is "a word with # in a line is no tag" "" "$(bash tools/cl.sh tags "it mends #Bu
 
 cat > bin/gh <<'END'
 #!/usr/bin/env bash
-case "$*" in *title*) echo "!Update Fix black menu" ;; *body*) printf '%s\n' "$TEXT" ;; esac
+case "$*" in *title*) echo "${SAID:-!Update Fix black menu}" ;; *body*) printf '%s\n' "$TEXT" ;; esac
 END
 chmod +x bin/gh
 is "the words of the commit" $'!Update CL-494 Fix black menu\n\n- One point\n- Another\n\n#Build #Undo CL-7' "$(TEXT="$text" PATH="$work/bin:$PATH" bash tools/cl.sh message 494)"
+is "a number in the title is not said twice" "!Update CL-494 Fix black menu" "$(SAID="!Update CL-494 Fix black menu" TEXT="" PATH="$work/bin:$PATH" bash tools/cl.sh message 494)"
 is "a commit without points or tags" "!Update CL-494 Fix black menu" "$(TEXT="" PATH="$work/bin:$PATH" bash tools/cl.sh message 494)"
 
 echo one > thing; git add thing; git commit -qm "!Add CL-7 Thing"; git update-ref refs/remotes/origin/dev HEAD

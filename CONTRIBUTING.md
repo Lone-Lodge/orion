@@ -83,7 +83,7 @@ A pull request goes into `dev` as one commit, and its number is the CL number:
 ```
 
 - **`!Add`, `!Update` or `!Del`**, then a short clear title: a capital letter first, no full stop, 72
-  characters at most. The pull request has the same title without the number.
+  characters at most. The pull request has the same title, with the number or without.
 - **A few short points** when there is more to say: what it is or why, not how. Leave them out otherwise.
 - **Tags last**, if any. Put points and tags first in the pull request's text, before any heading.
 

@@ -25,6 +25,7 @@ good=success,success bad=failure,success
 asked in "a word" $good $bad $bad
 asked out "a word" $bad $good $good
 asked in "!Update Mend dev: a word" $bad $good $good
+asked in "!Update CL-9 Mend dev: a word" $bad $good $good
 asked in "!Del A word" $bad $good $good "#Undo CL-12"
 asked out "!Del A word" $bad $good $good "takes back #Undo CL-12"
 # The newest goes on: with one answer, with none, or red already.
