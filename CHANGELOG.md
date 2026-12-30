@@ -16,6 +16,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   325 figures and a town in two levels at dusk. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
   The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
   of its own in place of the scene.
+- **People who do things with each other** - the orb `company`: they haggle over a table and hand over the fish and the coin, have it weighed, talk in rings of up to five, sit
+  and drink together, and listen and clap to who plays. Who does what in which order is lines of text (`market.company`), and what each trade does by the hour is another
+  (`town.trades`): a seller calls somebody over, and at night they go home and in by the door. They turn their heads to whom they talk with, their hands reach
+  what they take (`Heed` in `extras`), they look at and greet who comes by, stop at a drawn sword, and seek a roof when it rains. In the towns of `fair` and in Darkwood.
 - **Darkwood is heard** - wind and birds in the wood, the fountain and the fires in the town, and steps and hooves after what is trodden on: stone, earth, leaves or grass.
   `hoof_on` in `thuds`; a game with `own_picture` is heard from where its own picture is seen.
 - **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.

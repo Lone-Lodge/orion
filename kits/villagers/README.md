@@ -20,6 +20,9 @@ draw_scene(edit r, view, houses + all_dressed(v, eye.from))
   `sit` `talk` `play` `carry` `dance`. [`fair`](../fair) has both `floor` and `spots`.
 - **Sixteen faces, twenty-nine clothes, eight colours each.** `one_dressed(v, n, man)` is always the same for the same `n`.
 - **Whoever plays is a `Guest`**: `w.guests = [Guest{at: .., ahead: .., wide: 0.4}]`. They look at it and step out of its way.
+- **They do things with each other** when a [`company`](../../orbs/company) is told of them: `take_trades(v, edit c)`, and each step
+  `keep_company(edit c, t, edit w, dt, hour)` before `go_about(.., some(c))`. Those within twelve metres turn their heads, reach, and hold a fish, a coin, a loaf
+  or a pair of scales.
 - **To have one do something**: `told_to(edit v, nearest_one(t, at, 3), "point")`. They can `stand` `wait_1` (to 4)
   `talk_1` (to 4) `listen_1` `listen_2` `offer_1` `offer_2` `take` `knead` `arms` `no`
   `nod` `point` `pick` `call` `drink` `dance` `clap` `cheer` `offer` `lute` `flute` `drum`, and `sit` and what goes with it.

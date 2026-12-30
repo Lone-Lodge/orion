@@ -1,8 +1,8 @@
 # extras - crowds: thousands of clothed people, no two alike, each doing something of its own.
 #
 #   Folk  folk_of  Garment  Outfit  move_of  move_seconds
-#   Extra  extra  now_does  moved_on  crowd  held_one
-#   Heed  no_heed  heed_mixed  Bent  bent_to  held_ones
+#   Extra  extra  now_does  moved_on  crowd  held_one  held_ones
+#   Heed  no_heed  heed_mixed  Bent  bent_to
 #
 #   men = folk_of(model_in(embed "male.glb"), [Outfit{wears: [Garment{part: "shirt", dye: 2, over: 1}, ..]}, ..])
 #   edit one = extra(men, vec3(0, 0, 0), "walk")
@@ -508,7 +508,7 @@ public type Bent: held: list of Mat4, left: Vec3, right: Vec3
 public define bent_to(g: Glb, e: Extra, does: text, was: text, h: Heed) -> Bent:
     now = stance(g, does, e.at_does, e.ends)
     s = if e.share >= 1 then now else mix_stance(stance(g, was, e.at_was, e.ended), now, e.share)
-    edit k = Skeleton{nodes: g.nodes, turns: (loop p in s.places: collect p.turned), offs: (loop p in s.places: collect p.at), at: [], turned: []}
+    edit k = Skeleton{nodes: g.nodes, turns: (loop p in s.places: collect p.turned), offs: (loop p in s.places: collect p.at), at: [], turned: [], moved: (loop _n in g.nodes: collect 0), times: 0}
     stands_so(edit k)
     leans_to(edit k, "l", inward(e, h.left), h.lefts)
     leans_to(edit k, "r", inward(e, h.right), h.rights)
@@ -518,8 +518,8 @@ public define bent_to(g: Glb, e: Extra, does: text, was: text, h: Heed) -> Bent:
     held = loop grip in g.grips: collect mat_times(mat_place(k.at[grip.node], k.turned[grip.node], s.places[grip.node].size), grip.back)
     Bent{held: held, left: outward(e, palm_of(k, "l")), right: outward(e, palm_of(k, "r"))}
 
-# Every node's own turn and place in what it hangs under, and in the model.
-type Skeleton: nodes: list of GlbNode, turns: list of Quat, offs: list of Vec3, at: list of Vec3, turned: list of Quat
+# Every node's own turn and place in what it hangs under, and in the model. `moved` is the last of the `times` it went along with something.
+type Skeleton: nodes: list of GlbNode, turns: list of Quat, offs: list of Vec3, at: list of Vec3, turned: list of Quat, moved: list of number, times: number
 
 define stands_so(edit k: Skeleton):
     edit at: list of Vec3 = []
@@ -543,7 +543,17 @@ define joint_of(k: Skeleton, name: text) -> number:
 define turn_bone(edit k: Skeleton, i: number, by: Quat):
     over = if k.nodes[i].under < 0 then quat_none() else k.turned[k.nodes[i].under]
     k.turns[i] = quat_norm(quat_times(quat_back(over), quat_times(by, quat_times(over, k.turns[i]))))
-    stands_so(edit k)
+    hangs_so(edit k, i)
+
+# Only the bone `from` and what hangs in it: an arm that reaches turns many times, and the legs stand as they stood.
+define hangs_so(edit k: Skeleton, from: number):
+    k.times += 1
+    loop i in from until length(k.nodes):
+        under = k.nodes[i].under
+        if i is not from and (under < 0 or k.moved[under] is not k.times): continue
+        k.moved[i] = k.times
+        k.at[i] = if under < 0 then k.offs[i] else add(k.at[under], turn(k.turned[under], k.offs[i]))
+        k.turned[i] = if under < 0 then k.turns[i] else quat_times(k.turned[under], k.turns[i])
 
 # From the world to the model and back.
 define inward(e: Extra, p: Vec3) -> Vec3: scale(round_up(sub(p, e.at), 0 - sin(e.way), cos(e.way)), 1 / e.size)
@@ -552,9 +562,8 @@ define outward(e: Extra, p: Vec3) -> Vec3: add(e.at, scale(round_up(p, sin(e.way
 # The palm is a little out from the wrist, on the way to the fingers.
 palm_off = 0.085
 
-define palm_of(k: Skeleton, side: text) -> Vec3:
-    hand = joint_of(k, "hand_{side}")
-    add(k.at[hand], scale(norm(sub(k.at[joint_of(k, "grip_{side}")], k.at[hand])), palm_off))
+define palm_of(k: Skeleton, side: text) -> Vec3: palm_at(k, joint_of(k, "hand_{side}"), joint_of(k, "grip_{side}"))
+define palm_at(k: Skeleton, hand: number, grip: number) -> Vec3: add(k.at[hand], scale(norm(sub(k.at[grip], k.at[hand])), palm_off))
 
 # What an arm cannot reach the back does: it bends at the waist, and the shoulder comes forward.
 define leans_to(edit k: Skeleton, side: text, to: Vec3, much: f32):
@@ -615,11 +624,12 @@ define arm_goes(edit k: Skeleton, side: text, to: Vec3, much: f32, holds: f32):
     hand = joint_of(k, "hand_{side}")
     if much > 0:
         # The hand goes on along the forearm, as when one takes something.
+        grip = joint_of(k, "grip_{side}")
         k.turns[hand] = quat_mix(k.turns[hand], quat_none(), much * 0.7)
-        stands_so(edit k)
-        palm = palm_of(k, side)
+        hangs_so(edit k, hand)
+        palm = palm_at(k, hand, grip)
         loop _i in 0 until 5:
-            goal = add(k.at[hand], sub(mix(palm, to, much), palm_of(k, side)))
+            goal = add(k.at[hand], sub(mix(palm, to, much), palm_at(k, hand, grip)))
             from = k.at[upper]
             a = distance(from, k.at[lower])
             b = distance(k.at[lower], k.at[hand])
