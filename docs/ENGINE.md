@@ -206,6 +206,9 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
 | [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
 
+With these orbs the ring of the editor has the states, minds, goods and talks of the game for the thing one points at, and F3 shows what the nearest figure is, wants and has
+just been through (F4: the next). An orb of your own puts what it has there with a `define state_deeds(g: Game) -> list of PlayDeed` as `ability` does. A finished game has neither.
+
 What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says while
 `in_editor()` what room each thing takes, and then it can be picked, framed and pulled: `takes_room(it.look, middle, size, turned)`.
 
