@@ -8,7 +8,7 @@ it goes with any figure, any world and any way to steer.
 edit c = new_camera()
 
 # In every picture:
-who = Actor{at: feet, face: ahead, high: 1.62, speed: speed}
+who = Filmed{at: feet, face: ahead, high: 1.62, speed: speed}
 way = way_on_ground(edit c, stick.x, stick.y)              # where to walk
 eye = from_behind(edit c, who, look.x, look.y, clear, s.step)
 draw_scene(edit r, view(s, eye, day(9)), scene)
@@ -20,17 +20,17 @@ with some `wide`, and `(_a: Vec3, _b: Vec3, far: f32) -> f32: far` where nothing
 
 | | |
 |---|---|
-| one who is looked at | `Actor` |
+| one who is looked at | `Filmed` |
 | to play | `through_eyes` `from_behind` (`on_foot`, `over_shoulder`) `from_above` (`over_the_land`, `look_over`) `way_on_ground` |
 | to tell | `shot_still` `shot_from` `shot_rail` `shot_close` `shot_over` `shot_two` `shot_round` `filmed` |
 | who chooses | `choose_shot`, or a film: `cut_to` `play_film` `film_length` |
-| for all | `glide` `quake` |
+| for all | `glide_camera` `quake` |
 | by phone | `hold_phone` `phone_again` `new_take` `record` `hand_at` |
 
 ## To play
 
 - **`from_behind` is never inside a wall.** It comes nearer at once and goes back slowly, and with a wall right behind it, it goes up. `clear` must not be stopped by `who`: ask `physics` for a `ray` in `camera_layer`.
-- **From one camera to another**: `glide(edit c, 0.8)`, and the next one comes softly.
+- **From one camera to another**: `glide_camera(edit c, 0.8)`, and the next one comes softly.
 - **It is as fast with 30 pictures a second as with 240.**
 - **`from_above`** is for a game of many. A small `fov` far away looks as if nothing got
   smaller with distance.
@@ -71,7 +71,7 @@ the cut. A stick that is held through a cut goes on the way it went.
 `deviceorientation`, and works with every camera here. How the phone was held first is
 straight ahead. It is how the phone is turned, not where it is moved: phones do not know that.
 
-A `Take` keeps how the camera was held: `record` in every picture, and later
+A `CameraTake` keeps how the camera was held: `record` in every picture, and later
 `c.hand = hand_at(take, at)`. It is a value to print into a file or change.
 
 ## What it does not do

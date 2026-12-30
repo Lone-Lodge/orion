@@ -21,10 +21,10 @@ all = dressed(street_setting([vec3(0, 0, 0), vec3(40, 0, 0)], 7), props, rules, 
 | `across` | hangs in pieces on a line from wall to wall |
 | `on the ground` | lies where one may tread on it |
 
-- **A place** - `street_setting` from a line and how wide it is, `room_setting` from a ring and its doors. Or make a `Setting` of
+- **A place** - `street_setting` from a line and how wide it is, `room_setting` from a ring and its doors. Or make a `Surroundings` of
   its own `walls`, what is `kept` free, the `lanes` where one walks, and what is `given` and stands there already: a stall that is
   given gets goods on it and crates beside it.
-- **What comes out** - a list of `Placed`: a name, where, how it is turned and how large. Everything is laid out on y 0. In a hilly
+- **What comes out** - a list of `PlacedProp`: a name, where, how it is turned and how large. Everything is laid out on y 0. In a hilly
   land, lift each by how high the ground is at its `foot`, and it stands with what is on top of it.
 - **Little by little** - `new_dressing` and `dress_more` do one wall at a time. A town of 70 houses is about 200 of them, each
   under a millisecond.

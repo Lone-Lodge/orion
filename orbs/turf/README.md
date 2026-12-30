@@ -7,7 +7,7 @@ themselves, where it draws them, and moves them in the wind.
 ```orion
 sods = loop n in 0 until 257 * 257: collect Sod{ground: .., high: 0.4, paint: vec3(0.3, 0.5, 0.15)}
 edit field = turf(sods, 257, 4, vec2(-512, -512))          # 257 in a row, 4 metres apart, from this corner
-draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
+draw_scene(edit r, v, append(growing_turf(edit field, v.eye.from), ground))
 ```
 
 | | |
@@ -15,12 +15,12 @@ draw_scene(edit r, v, append(growing(edit field, v.eye.from), ground))
 | make | `Sod` `turf` `regrown` `forget_turf` `blades_in` |
 | while a hand pulls | `regrow` `regrow_on` `is_regrown` |
 | in a land without an end | `grass_follows` |
-| draw | `growing` |
+| draw | `growing_turf` |
 | a look of your own | `growing_as` `stand_blade` `paint_blade` |
 
 ## How it works
 
-- There is an item for each patch of 4 by 4 metres where something grows. `growing` finds those
+- There is an item for each patch of 4 by 4 metres where something grows. `growing_turf` finds those
   near the eye, anew when it has gone 4 metres, and the card leaves out what is not seen. A patch has 4,096 blades, 256 on a square metre.
 - Three and a half metres off the card begins to leave blades out, one at a time: twice as far away there
   are less than half as many, and each is twice as wide. So the ground is as covered as
@@ -55,9 +55,9 @@ that is a whole number of patches of four metres wide.
 
 ## Good to know
 
-- `growing(edit field, eye, trodden: some(seen.tracks))` lies down where somebody has gone: `seen` is the `Scenery` that
+- `growing_turf(edit field, eye, trodden: some(seen.tracks))` lies down where somebody has gone: `seen` is the `Scenery` that
   `follow_tracks` was told of, or give it `tracks_given(edit t)` of [`tracks`](../tracks) yourself.
-- `growing(edit field, eye, much: 0.6)` is fewer and wider blades, for a phone. `wind: 0` is still.
+- `growing_turf(edit field, eye, much: 0.6)` is fewer and wider blades, for a phone. `wind: 0` is still.
 - The last of the grass is gone at `far` metres, 300 to begin with: give the ground the
   colour of the grass.
 - The ground should have its corners where the sods are, or blades stand over it or in it.

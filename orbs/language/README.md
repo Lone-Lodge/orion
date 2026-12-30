@@ -79,7 +79,7 @@ for 47 languages, in `assets/languages.txt`. A language that is not there counts
 |---|---|
 | begin | `languages` `add_language` `choose_language` `best_language` `computer_language` `language_names` `language_tags` |
 | say | `say` `say_named` `number_in` `date_in` `goes_left` |
-| hear | `heard` `heard_named` `recordings` `voice_language` `subtitle_at` |
+| hear | `line_heard` `heard_named` `recordings` `voice_language` `subtitle_at` |
 | look after | `line_faults` `file_faults` `letters_of` `stretched` |
 
 - **Without a wish** `languages` takes the language of the computer or the browser, or the nearest the game has.
