@@ -177,7 +177,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/modmenu/README.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
-| `own_picture(edit r, g, seen)` | what is drawn in place of the scene: `some(OwnPicture{seen: view, copies: rows})` for a world with a sky and fog of its own, as the film in the showcase |
+| `own_picture(edit r, g, seen)` | what is drawn in place of the scene: `some(OwnPicture{seen: view, copies: rows})` for a world with a sky and fog of its own, as `games/darkwood` does |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
 
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but

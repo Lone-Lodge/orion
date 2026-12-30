@@ -15,4 +15,4 @@ draw_scene(edit r, v, drawn_mount(m, look, v, hands, feet))
 - **The reins go to `hands` and the stirrups to `feet`**, and hang by themselves when nobody holds them.
 - `share` in `dress_mount` is how much of the hair there is: 0.35 is right for a phone.
 
-`examples/showcase` rides it.
+In `games/darkwood` one rides there.

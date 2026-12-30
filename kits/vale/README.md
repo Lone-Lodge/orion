@@ -17,4 +17,4 @@ draw_scene(edit r, v, [vale_ground(m), vale_stones(m), vale_fence(m)] + square.c
 - **`vale_solids` is what one can not go through** in `physics`, and `floor_walls` makes the same of the floor of a town.
 - `vale_hearth` is wood laid for a fire in a ring of stones.
 
-`examples/showcase` rides through it.
+In `games/darkwood` one rides there.

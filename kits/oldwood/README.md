@@ -20,7 +20,7 @@ draw_scene(edit r, v, [ground] + wood_round(edit w, v.eye.from, v.time, high_at,
 | light | `wood_light` `wood_fog` |
 | a look of your own | `stand_tree` `stand_plant` `Blown` |
 
-`examples/showcase` is a small place with a mound of bushes, a log and red flowers.
+The world [`wildwood`](../wildwood/README.md) has it all round.
 
 ## How it works
 
