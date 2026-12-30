@@ -40,6 +40,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A function written for any type is handed on by its name, `each(rows, max_of)`; `each(rows, (r): r[0])` where `rows` holds fractions, and
   `combine(words, [], (t, w): append(t, w))` without a written type.
 - `combine(names, Leaf, put)` where `Leaf` is a case of a type of your own learns what the tree holds; the names came out as numbers.
+- `sum(each(cards, (c): c.value))` was 1.5e-323 where another sum in the program had fractions; it is 3.
+- `xs[i mod 2] = v` wrote to `xs[i]`; what stands after the place is an error, and `mod` and `div` are answered with `%` and `//`.
 - `find_where(users, (u): u.id is 3) or error("no such user")` makes a `result` of a `maybe`.
 - `?` where the function cannot answer with the failure is an error; it gave a random number, or a crash. In a function with `edit` it hands
   on the error of a `result` of another type.
