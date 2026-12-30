@@ -1,7 +1,7 @@
 # render - 3D on the graphics card: models by the thousand, sun, sky, lamps, shadows
 # and materials.
 #
-#   new_render  draw_scene  view  move_picture  use_upscaler  upscaler_asked  show_between
+#   new_render  draw_scene  view  move_picture  SideView  show_beside  picture_beside  times_beside  use_upscaler  upscaler_asked  show_between
 #   Model  model  fine_model  Copy  copy  Copies  copies  ball_round  named  with_numbers  coarser  near_and_far  in_steps  leafy  steadied  Material  matte  grass
 #   Mixed  mixed  mixed_over  as_kind  first_face  own_paint
 #   Eye  eye_at  eye_round  look_through  eye_in_use  sharpen_at  tone_with  picture_drawn  at_hour  hour_in_use  hour_of  hour_seen  way_to  Daylight  day  Lamp  stands_still
@@ -2312,7 +2312,7 @@ define off_line(on: Vec2, aside: Vec2, here: Vec3, air: Air, depths: Picture) ->
     one = vec2(on.x + aside.x, on.y + aside.y)
     two = vec2(one.x + aside.x, one.y + aside.y)
     long = abs(max(away_at(depths, one, air), 0.001) - here.z)
-    # Beside the edge of the picture there is no second one, and the length of the step has to do.
+    # SideView the edge of the picture there is no second one, and the length of the step has to do.
     if is_outside(two): return long
     missed_by(one, two, here, air, depths) + long * 0.25
 
@@ -5803,6 +5803,93 @@ public define picture_of(edit r: Render, v: View, lists: list of Copies) -> mayb
     tone_with(mood)
     made
 
+# --- The same things seen from elsewhere at the same time ---
+
+# A view beside the game's own, by a `name` of its own: so many pixels, and the eye. One that is `busy` follows at once, as while a hand pulls in it.
+public type SideView: name: text, width: number, height: number, eye: Eye, busy: truth
+
+# What is kept of one. `owed` is that something has moved since it was drawn, `age` how many seconds ago that was, and `again` how many times it is
+# still drawn though nothing moves: what is made while the game goes on, as a look, may come a bit after.
+type BesideKept: made: list of Pictures, width: number, height: number, before: list of Air, seen: maybe Given, asked: SideView, light: Daylight, age: f32, owed: truth, again: number, drawn: number
+
+type BesideAll: render: Render, rooms: table of BesideKept
+
+# So many seconds pass at the least between two pictures of a view where things move by themselves.
+beside_rests = 0.1
+beside_again = [2, 0.7, 0.25]
+
+# For a tool: from here on these are drawn too, of what `draw_scene` was given last, each on a picture of its own. A view is drawn anew only when its eye or something in it
+# has moved, never more than one in the same picture of the game, and with simpler light. `[]` gives back what they took.
+public define show_beside(asks: list of SideView):
+    # no example: changes what is drawn next - proven by tests/screen/side_view.or
+    if length(asks) is 0 and not slot_has("render:beside"): return
+    slot_set("render:beside", asks)
+    if length(asks) is 0: slot_set("render:beside kept", beside_none())
+
+# The view by its name, or none as long as it has not been drawn.
+public define picture_beside(name: text) -> maybe Given:
+    example picture_beside("above") is none
+    all = beside_all()
+    if length(all) is 0 or not has(all[0].rooms, name): return none
+    all[0].rooms[name].seen
+
+# How many times it has been drawn: another number is another picture.
+public define times_beside(name: text) -> number:
+    example times_beside("above") is 0
+    all = beside_all()
+    if length(all) is 0 or not has(all[0].rooms, name) then 0 else all[0].rooms[name].drawn
+
+define beside_none() -> list of BesideAll: []
+define beside_all() -> list of BesideAll: slot_get("render:beside kept", beside_none())
+
+# How long one of them can wait, below 0 when there is nothing new to see in it. The one that has waited longest beyond that is next.
+define beside_waits(k: BesideKept, ask: SideView) -> f32:
+    if k.seen is none or k.asked.eye is not ask.eye or k.asked.width is not ask.width or k.asked.height is not ask.height: return 1000 + k.age
+    if k.owed: return if ask.busy then 1 + k.age else k.age - beside_rests
+    if k.again > 0 then k.age - beside_again[k.again - 1] else -1
+
+define other_light(a: Daylight, b: Daylight) -> truth:
+    distance(a.sun, b.sun) > 0.01 or distance(a.sunlight, b.sunlight) > 0.03 or distance(a.above, b.above) > 0.03 or abs(a.bright - b.bright) > 0.03
+
+define draw_beside(r: Render, v: View, lists: list of Copies):
+    asks: list of SideView = slot_get("render:beside")
+    if length(asks) is 0: return
+    were = beside_all()
+    slot_set("render:beside kept", beside_none())
+    edit all = if length(were) > 0 then were[0] else BesideAll{render: new_render(1.5, Effort{..simple(), open: true, glow: true}), rooms: {}}
+    moves = any(r.lit_by.kept, (k: KeptList) -> truth: k.quiet is 0)
+    edit rooms: table of BesideKept = {}
+    edit next = ""
+    edit longest: f32 = 0
+    loop ask in asks where ask.width > 0 and ask.height > 0:
+        edit k = get_or(all.rooms, ask.name, BesideKept{made: [], width: 0, height: 0, before: [], seen: none, asked: ask, light: v.light, age: 0, owed: true, again: 0, drawn: 0})
+        k.age += v.step
+        if moves or other_light(k.light, v.light): k.owed = true
+        waits = beside_waits(k, ask)
+        if waits >= longest:
+            longest = waits
+            next = ask.name
+        rooms[ask.name] = k
+    all.rooms = rooms
+    loop ask in asks where ask.name is next and has(rooms, next):
+        edit k = rooms[next]
+        edit side = all.render
+        # Each has room of its own on the card, so that nothing is laid out anew when they take turns.
+        side.made = k.made
+        side.width = k.width
+        side.height = k.height
+        side.before = k.before
+        side.heaven = r.heaven
+        side.marks = r.marks
+        side.mood = r.mood
+        # A picture by itself, with whole shadows, and clear however far off the eye stands.
+        k.seen = picture_of(edit side, View{..v, width: ask.width, height: ask.height, dense: 1, step: 0, eye: ask.eye, light: Daylight{..v.light, haze: 0, fog: max(v.light.fog, 4000)}}, lists)
+        was_owed = k.owed or k.asked.eye is not ask.eye or k.drawn is 0
+        k = BesideKept{..k, made: side.made, width: side.width, height: side.height, before: side.before, asked: ask, light: v.light, age: 0, owed: false, again: if was_owed then length(beside_again) else k.again - 1, drawn: k.drawn + 1}
+        all.render = side
+        all.rooms[next] = k
+    slot_set("render:beside kept", [all])
+
 # Draws everything in `all`, in its order, on what `draw_on` was last told or the window.
 # What one sees through comes last.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -5960,6 +6047,7 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
     if chosen().between and not r.aside: scene_is_drawn()
     if gathers(r, v): remember(edit r, all)
     r.before = [air]
+    if not r.aside and slot_has("render:beside"): draw_beside(r, v, lists)
 
 # The order they are drawn in: first what is solid, then what hides all behind it, and last what one sees through. Else a
 # bird that comes before the grass in the list would make smoke of the grass.
