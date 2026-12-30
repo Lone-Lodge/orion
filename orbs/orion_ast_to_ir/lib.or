@@ -2268,6 +2268,36 @@ define taken_source(scope: Scope, t: text) -> text:
         body = if v is length(variants) - 1 then "{body}{lines}    {made}\n" else "{body}    if tag is {v}:\n{lines}        return {made}\n"
     body
 
+# `load()?` in a function that answers a number has nowhere to hand the error on to.
+define refuse_handing_on(fn_value: IRFn, id: number, wanted: text, node: table):
+    held = get_value_type(fn_value, id)
+    if choice_alone(held) is not choice_alone(wanted): compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {hands_on_another(held, wanted)}")
+
+# What a function with `edit` gives back: does it hold an answer too?
+define has_answer_field(gives: table) -> truth:
+    name: text = get(get_list(gives, "fields")[0], "name")
+    length(name) > 2 and part(name, length(name) - 2, length(name)) is "__"
+
+define choice_alone(t: text) -> text:
+    split_once(t, 60)[0]
+
+define hands_on_another(held: text, wanted: text) -> text:
+    is_result = starts_text(held, "struct:Result")
+    what = if is_result then "the error" else if starts_text(held, "struct:Option") then "a `none`" else "what is not the first case"
+    fits = if is_result and starts_text(wanted, "struct:Option") then "; make it one with `else none` in a `choose`" else if is_result then "; write what to have instead, `.. or 0`, or let the function answer a `result`" else if starts_text(wanted, "struct:Result") then "; say what is wrong, `(.. or error(\"why\"))?`" else "; write what to have instead, `.. or 0`, or let the function answer a `maybe`"
+    "`?` hands on {what} as the answer, and this function answers {if wanted is "void" or wanted is "__nothing" or wanted is "" then "nothing" else "a `{friendly_type(wanted)}`"}{fits}"
+
+# `find_account(id)?` in a function that answers `result number`: what failed is a `result Account`, and only its
+# error goes on. A `none` is one of any type.
+define failed_anew(tmp: ConvResult, node: table) -> ConvResult:
+    held = get_value_type(tmp.function, tmp.id)
+    line = dfv_line(node)
+    col = dfv_col(node)
+    if starts_text(held, "struct:Option"): return ast_expr_to_ir(tmp.function, tmp.scope, {"kind": "Ident", "name": "None", "line": line, "col": col})
+    if not starts_text(held, "struct:Result"): return tmp
+    why = ir_fn_push(tmp.function, ir_field_load(tmp.id, 1, "text"))
+    ast_expr_to_ir(why.function, scope_bind(tmp.scope, "?why", why.id), {"kind": "Call", "callee": "Err", "args": append([], {"kind": "Ident", "name": "?why", "line": line, "col": col}), "line": line, "col": col})
+
 # The next value of the type `t` out of what is being unpacked.
 define taken_to_ir(fn_value: IRFn, scope: Scope, t: text, node: table) -> ConvResult:
     here = ConvResult{function: fn_value, scope: scope, id: 0}
@@ -6211,7 +6241,8 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                 if not (has(prov, "holds") and is_fn_type(fld_val_ty)) and value_clashes(current_fn, matched_id, decl_field_type, not is_open_source(src, gens)):
                     fc_line = if has(prov, "line") then get_int(prov, "line") else (if has(node, "line") then get_int(node, "line") else 0)
                     fc_col = if has(prov, "col") then get_int(prov, "col") else 0
-                    compile_error("orion: ERROR at {otir_where(fc_line, fc_col)} - field `{decl_name}` of `{struct_name}` is declared `{friendly_beside(decl_field_type, fld_val_ty)}` but got a `{friendly_beside(fld_val_ty, decl_field_type)}`")
+                    if starts_text(struct_name, "__Edits_"): compile_error("orion: ERROR at {otir_where(fc_line, fc_col)} - {if slot_int_or_zero("otir:handing on") is 1 then hands_on_another(fld_val_ty, decl_field_type) else "this function is declared to return `{friendly_beside(decl_field_type, fld_val_ty)}` but this is a `{friendly_beside(fld_val_ty, decl_field_type)}`"}")
+                    else: compile_error("orion: ERROR at {otir_where(fc_line, fc_col)} - field `{decl_name}` of `{struct_name}` is declared `{friendly_beside(decl_field_type, fld_val_ty)}` but got a `{friendly_beside(fld_val_ty, decl_field_type)}`")
                 # A variant's slots are words; what one holds is said beside it.
                 # `i64` there may be a type variable, so it promises nothing.
                 if has(prov, "src"):
@@ -7455,10 +7486,17 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if has(node, "cleanup"):
             cur_fn = ast_block_to_ir(cur_fn, inner_r.scope, get_map(node, "cleanup")).function
         edit failed_id = tmp_id
-        if has(node, "gives"):
-            gives = ast_expr_to_ir(cur_fn, scope_bind(inner_r.scope, "?failed", tmp_id), get_map(node, "gives"))
+        gives_more = has(node, "gives") and get_or(get_map(node, "gives"), "name", "") is not "?failed"
+        if gives_more:
+            failed = failed_anew(ConvResult{function: cur_fn, scope: inner_r.scope, id: tmp_id}, node)
+            slot_set("otir:handing on", 1)
+            gives = ast_expr_to_ir(failed.function, scope_bind(inner_r.scope, "?failed", failed.id), get_map(node, "gives"))
+            slot_set("otir:handing on", 0)
+            if get(get_map(node, "gives"), "kind") is not "StructCons" or not has_answer_field(get_map(node, "gives")): refuse_handing_on(cur_fn, tmp_id, "void", node)
             cur_fn = gives.function
             failed_id = gives.id
+        else if contains(fn_value.name, "lambda_"): slot_set("otir:handed on", append(slot_get("otir:handed on", []), {"held": get_value_type(cur_fn, tmp_id), "line": dfv_line(node), "col": dfv_col(node), "id": fn_value.name}))
+        else if not slot_has(otir_k1("gen", fn_value.name)): refuse_handing_on(cur_fn, tmp_id, fn_value.return_type, node)
         pr_ret = ir_fn_push(cur_fn, ir_return(failed_id))
         cur_fn = pr_ret.function
         # Continue block - unwrap the success payload (field 1). Type it from
@@ -8657,6 +8695,11 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         # called for its effect). There's no declared return to violate, so
         # exempt it - only an EXPLICIT return type is a contract to check.
         ret_undeclared = has(ret_type_node, "name") and get_or(ret_type_node, "name", "") is "__nothing"
+        if slot_has("otir:handed on"):
+            asked: list of table = slot_get("otir:handed on")
+            loop one in asked:
+                if get(one, "id") is name and choice_alone(get(one, "held")) is not choice_alone(rt_body):
+                    compile_error("orion: ERROR at {otir_where(dfv_line(one), dfv_col(one))} - {hands_on_another(get(one, "held"), rt_body)}")
         # A body that gives NO value where one was declared is the sibling of
         # the annotation that lies: `define f() -> number:` whose body ends in
         # a void call, a loop, or an `if` with no else fabricates a 0. Zero is
@@ -15729,14 +15772,16 @@ define owner_or(said_so: table, names: table) -> Placed:
     # A name of its own at each place, for what is known of a name is known in the whole function.
     name = "__or_{line}_{col}_{slot_int_or_zero("owner:ors")}"
     slot_set("owner:ors", slot_int_or_zero("owner:ors") + 1)
+    # `find(id) or error("no such account")` makes a `result` of a `maybe`.
+    blames = choice is "Option" and get(right.n, "kind") is "Call" and spoken_declared(get(right.n, "callee")) is "Err"
     word = if choice is "Option" then "Some" else "Ok"
     value = {"kind": "Ident", "name": name, "line": line, "col": col}
-    there = if again then {"kind": "Call", "callee": word, "args": [value], "line": line, "col": col} else value
+    there = if again or blames then {"kind": "Call", "callee": if blames then "Ok" else word, "args": [value], "line": line, "col": col} else value
     arms = [
         {"pattern": word, "pat_kind": "ident", "bindings": [name], "body": there, "line": line, "col": col},
         {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": right.n, "line": line, "col": col}
     ]
-    t = if again then (if lacks_held(left.t) then right.t else left.t) else if get(held, "kind") is "" then right.t else held
+    t = if blames then {"kind": "Named", "name": "Result", "args": append([], held)} else if again then (if lacks_held(left.t) then right.t else left.t) else if get(held, "kind") is "" then right.t else held
     Placed{n: {"kind": "Match", "scrutinee": left.n, "arms": arms, "line": line, "col": col}, t: t}
 
 # `a[k] or b[k] or 0` is `a[k] or (b[k] or 0)`, so that each has something after it.
