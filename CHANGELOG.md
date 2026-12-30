@@ -41,6 +41,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
   locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
   A person is put out with a press, or goes round by a way that is drawn, and wants something, thanks for it and has something to say.
+  Or they keep guard: they see, doubt, call out, give chase and remember, V on foot shows what each of them sees and knows, and R has one do it another way in the middle of it.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
@@ -134,6 +135,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
 - **The Library in games that draw by themselves** - Bramblewick has towers, halls, walls and houses to drag in, and the Material panel has its
   pictures there too. Undo in the editor goes on with the game's own steps when it has none left (`editor_undoes`), and says nothing in red.
+- **Large scenes in the editor** - a thing is pulled among ten thousand without a hitch (one picture took 830 ms and takes 27, and undo 550 and now 27, on the same machine): only what was
+  changed is read, compared and stood anew. The open editor lays its tools out ten times a second when nobody touches them, which halves what a picture costs.
+- **Comparing costs less** - two long texts are compared where they lie, `starts_with` and `ends_with` read no more than they have to, and `x is none` asks only which of the two `x` is.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
@@ -1041,6 +1045,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A large game could not be built for the web on Windows, "The command line is too long": the parts it is linked from are named in a file.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
@@ -1051,6 +1056,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   what lies around, and believes one drawn pixel less the fewer there are.
 - **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
   something thin that this picture missed, and kept it for some pictures.
+- **Many joined bodies hold together** - chains, rings and welded pieces at sharp angles could take speed out of nothing and fly off at hundreds
+  of metres a second. `physics` now lets go of what a joint was held with as far as the joint is unsure. Beams sag no more than before, at the same speed.
+- **A save that is hurt costs one save, not the game** - the one before the last is kept beside it, `load_game` opens that when the last cannot be read,
+  and `opened_older` says so. `save_soon` leaves the wait for the disk to another thread: 0 ms in place of 61 on a slow disk.
+- **Sound in places costs a third** - water, wind and birds (`bed` in `ambience`) are made once on another core and played again and again, and the eight
+  strongest are heard at a time. Bramblewick had 31 at once, and they were more work than all else in the picture.
+- **A photo does not end the game** - in a browser that hides what is painted the picture comes out empty, and the game goes on.
+- **A window that is closed gives the program one picture more** - it hears `close` while it still runs, and can save.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **Games load fewer orbs** - a function a program has from C is its own name, and no longer brings an orb that has one like it. Every game had

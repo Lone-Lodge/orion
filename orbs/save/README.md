@@ -18,6 +18,10 @@ choose load_game("Island/evening", new_game(), []):
   a function, is refused when the program is built.
 - **A save is whole or not made.** The new file takes the place of the old when all of it is
   on the disk. One that somebody has cut or changed is told as such, and never read halfway.
+- **The one before it is kept too.** If the disk or a cloud has hurt the last, `load_game` opens that one instead, and
+  `opened_older` says so. What was hurt is set aside when the game is saved the next time. Not in a page.
+- **`save_soon` does not wait for the disk**: for what is saved by itself while somebody plays. It is there before anybody
+  opens it, and before the program ends.
 - **Any name will do**, `game/save`, as the one who plays has written it.
 
 ## When the game has changed
@@ -58,7 +62,7 @@ it is worked on: it says 0, `""`, `false` or the first choice where `load_game` 
 
 | | |
 |---|---|
-| files | `save_game` `load_game` `saved_games` `has_saved_game` `remove_saved_game` `saves_folder` |
+| files | `save_game` `save_soon` `load_game` `opened_older` `saved_games` `has_saved_game` `remove_saved_game` `saves_folder` |
 | bytes | `saved_bytes` `from_saved` `carried_over` |
 
 ## Good to know
@@ -68,6 +72,6 @@ it is worked on: it says 0, `""`, `false` or the first choice where `load_game` 
 - In a page all that is smaller than a megabyte shares room for about nine. What is larger goes in the
   browser's database, where there is room for much more: it can be opened a moment after the page has
   started, and `save_game` answers before it is there. A browser that is told to forget does.
-- The program waits for the disk. 100,000 objects, 3.5 MB, take about 10 ms to save, 20 to open, and
+- `save_game` waits for the disk. 100,000 objects, 3.5 MB, take about 10 ms to save, 20 to open, and
   0.8 s the first time after their type has changed (cloud Linux).
 - What `pack` gives is smaller, but is only read by a program with the very same types.

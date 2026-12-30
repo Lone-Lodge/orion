@@ -1,19 +1,21 @@
 # To go into the castle on one's own feet, from where the hand is, and back to building with the same key. What happens there is
 # only so while one is there: the castle that was built stands as it was when one comes back.
-use adventure (Adventure, crowd_seen, GroundNear, ThingsNear, add_body, figures_seen, go_by, ground_under, new_adventure, things_under, water_at, who_goes)
+use adventure (Adventure, begin_again, crowd_seen, GroundNear, ThingsNear, add_body, figures_seen, go_by, ground_under, new_adventure, things_under, water_at, who_goes)
 use math
 use motion (Figure, figure, new_crowd, person, walk)
 use rules (Line)
-use physics (Body, Space, box, fixed, new_space, piece, standing)
-use render (Copies, Eye)
+use physics (Body, Space, box, fixed, new_space, piece, ray, standing)
+use render (Copies, Copy, Eye)
 use steer (Action, Steer, action)
 use terrain (Terrain, ground_at, high_at, new_terrain)
 use telling
+use guarding
 use woodland (tree_kinds, trunks_near)
 use world
 
-# Who goes about in the castle. `was` is how it was a step ago, `made` which building the walls are, and `walls` who they are in the world.
-public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id, folk: list of Goer
+# Who goes about in the castle. `was` is how it was a step ago, `made` which building the walls are, `walls` who they are in the world, and
+# `shows` whether one sees what the guards see.
+public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id, folk: list of Goer, guards: Guards, shows: truth
 
 # Somebody of the castle among those who walk: `id` is the line it comes of, `by` the places it goes round by, and `next` the one it is on its way to.
 public type Goer: id: number, who: Id, by: list of Vec3, next: number, back: truth, rests: f32
@@ -22,14 +24,14 @@ public type Goer: id: number, who: Id, by: list of Vec3, next: number, back: tru
 define wet_at(land: Terrain, p: Vec3) -> f32: ground_at(land, p).water
 
 public define walk_actions() -> list of Action:
-    example length(walk_actions()) is 4
-    [action("use", ["e", "west"], "Use"), action("jump", ["space", "south"], "Jump"), action("crouch", ["c", "east"], ""), action("build", ["p", "start"], "Build")]
+    example length(walk_actions()) is 6
+    [action("use", ["e", "west"], "Use"), action("jump", ["space", "south"], "Jump"), action("crouch", ["c", "east"], ""), action("sights", ["v", "north"], ""), action("change", ["r", "dpad_up"], ""), action("build", ["p", "start"], "Build")]
 
 # Somebody at a place, with the walls of `bodies` round it.
 public define walk_from(at: Vec3, looks: Vec3, land: Terrain, bodies: Column<Body>, space: Space, made: number) -> Walk:
     # no example: needs a land - proven by test_one_walks_into_a_wall_and_not_through_it
     a = new_adventure([], vec3(at.x, max(at.y, high_at(land, at)), at.z), actions: [], looks: looks)
-    edit w = Walk{now: a, was: a, near: none, trunks: none, made: made - 1, walls: none, folk: []}
+    edit w = Walk{now: a, was: a, near: none, trunks: none, made: made - 1, walls: none, folk: [], guards: new_guards(a.who, a.id, a.begins), shows: false}
     with_walls(edit w, bodies, space, made)
     w
 
@@ -62,6 +64,10 @@ define figure_of(l: Line, land: Terrain) -> Figure:
     a = l.points[0]
     figure(person(1.68 + 0.05 * (l.id % 4)), vec3(a.x, high_at(land, a), a.z), norm(sub(l.points[1], a)), folk_paints[l.id % length(folk_paints)])
 
+define place_in(all: list of Id, one: Id) -> number:
+    loop i, id in all where id is one: return i
+    -1
+
 # Everybody who has a place in the castle comes there.
 public define with_folk(edit w: Walk, lines: list of Line, land: Terrain):
     # no example: changes what it is given - proven by test_somebody_goes_round_and_waits_for_one
@@ -70,6 +76,11 @@ public define with_folk(edit w: Walk, lines: list of Line, land: Terrain):
         id = create(edit a.who)
         put(edit a.crowd.figures, a.who, id, figure_of(l, land))
         w.folk = append(w.folk, Goer{id: l.id, who: id, by: if goes_round(l) then l.points else [l.points[0]], next: 0, back: false, rests: 0})
+        if guard_sort(l) is not "":
+            # One who runs over rough ground does not fall over its own feet.
+            a.crowd.figures.items[id.slot].firm = true
+            f = a.crowd.figures.items[id.slot]
+            keeps_guard(edit w.guards, a.who, l.id, id, guard_sort(l), f.at, f.ahead)
     w.now = a
     w.was = a
 
@@ -79,14 +90,94 @@ public define goer_at(w: Walk, id: number) -> maybe Vec3:
     loop g in w.folk where g.id is id and has_part(w.now.crowd.figures, w.now.who, g.who): return some(w.now.crowd.figures.items[g.who.slot].at)
     none
 
-# They go from place to place, to and fro or round, and stop and look at one who comes near.
+# How far it is to a wall that way, and `far` when there is none so near. The land itself is no wall.
+define far_to_wall(w: Walk, a: Adventure, from: Vec3, way: Vec3, far: f32) -> f32:
+    ground = choose w.near:
+        some(g) then some(g.id)
+        none then none
+    choose ray(a.bodies, a.space, a.who, from, way, far, past: ground):
+        some(hit) then if some(hit.id) is w.walls then hit.far else far
+        none then far
+
+# Whether nothing of the castle is between two places, nor a rise in the land.
+define sees_there(w: Walk, a: Adventure, land: Terrain, from: Vec3, to: Vec3) -> truth:
+    way = sub(to, from)
+    far = magnitude(way)
+    if far < 0.01: return true
+    loop k in 1 until 8:
+        p = mix(from, to, k / 8)
+        if high_at(land, p) > p.y: return false
+    far_to_wall(w, a, from, scale(way, 1 / far), far) >= far
+
+# Whether one can walk straight on from place to place: nothing in the way for the knees nor the breast, and no water or cliff.
+define free_way(w: Walk, a: Adventure, land: Terrain, from: Vec3, to: Vec3) -> truth:
+    flat = vec3(to.x - from.x, 0, to.z - from.z)
+    long = magnitude(flat)
+    if long < 0.01: return true
+    edit before = vec3(from.x, high_at(land, from), from.z)
+    steps = 1 + to_whole(long / 1.5)
+    loop k in 1 to steps:
+        p = add(from, scale(flat, k / steps))
+        g = ground_at(land, p)
+        if g.water > g.high + 0.6 or abs(g.high - before.y) > 2.2: return false
+        here = vec3(p.x, g.high, p.z)
+        way = sub(here, before)
+        far = magnitude(way)
+        loop up in [0.6, 1.3]:
+            if far_to_wall(w, a, add(before, vec3(0, up, 0)), scale(way, 1 / far), far) < far: return false
+        before = here
+    true
+
+# The guards look and think, and one who is caught is put out where it came in. What they call out is in `guards.says`.
+define guards_go(edit w: Walk, edit a: Adventure, land: Terrain, dt: f32):
+    if length(w.guards.all) is 0: return
+    figures = a.crowd.figures.items
+    feet = loop g in w.guards.all: collect figures[g.who.slot].at
+    ahead = loop g in w.guards.all: collect figures[g.who.slot].ahead
+    now = w
+    there = a
+    edit guards = w.guards
+    guards_on(edit guards, a.who, walker_at(w), a.crouches, feet, ahead, (p: Vec3, q: Vec3) -> truth: sees_there(now, there, land, p, q), (p: Vec3, q: Vec3) -> truth: free_way(now, there, land, p, q), dt)
+    w.guards = guards
+    if guards.caught: begin_again(edit a, a.begins, a.looks)
+
+# The guard with that line does it another way from now on, and knows all that it knew.
+public define guard_changed(edit w: Walk, l: Line):
+    # no example: changes what it is given - proven by test_a_guard_goes_after_one
+    loop g in w.guards.all where g.id is l.id: keeps_guard(edit w.guards, w.now.who, l.id, g.who, guard_sort(l), g.looks, g.looks)
+
+# The line of the guard that one looks at, or 0.
+public define guard_looked_at(w: Walk) -> number:
+    # no example: needs a land - proven by test_a_guard_goes_after_one
+    way = norm(sub(w.now.eye.at, w.now.eye.from))
+    edit best: f32 = 0.9
+    edit out = 0
+    loop g in w.guards.all:
+        to = sub(add(w.now.crowd.figures.items[g.who.slot].at, vec3(0, 1, 0)), w.now.eye.from)
+        much = dot(norm(to), way)
+        if much > best and magnitude(to) < 60:
+            best = much
+            out = g.id
+    out
+
+# They go from place to place, to and fro or round, and stop and look at one who comes near. A guard has its own reasons.
 define folk_go(edit w: Walk, edit a: Adventure, dt: f32):
     here = walker_at(w)
+    guards = loop g in w.guards.all: collect g.who
     loop i, g in w.folk where has_part(a.crowd.figures, a.who, g.who):
         edit f = a.crowd.figures.items[g.who.slot]
+        n = place_in(guards, g.who)
+        step = if n < 0 then none else guard_step(w.guards, n, f.at)
+        choose step:
+            some(go) then:
+                f.wish = go.wish
+                f.face = go.face
+                a.crowd.figures.items[g.who.slot] = f
+                continue
+            none then _ = 0
         edit now = g
         off = sub(here, f.at)
-        if magnitude(off) < 2.6:
+        if n < 0 and magnitude(off) < 2.6:
             f.wish = vec3(0, 0, 0)
             f.face = norm(vec3(off.x, 0, off.z))
         else if length(g.by) < 2:
@@ -130,6 +221,7 @@ public define walk_on_step(edit w: Walk, hands: Steer, land: Terrain, dt: f32):
     w.near = ground_under(edit a, w.near, (p: Vec3) -> f32: high_at(land, p))
     w.trunks = things_under(edit a, w.trunks, (p: Vec3) -> list of Body: trunks_near(land, tree_kinds(), p, 10))
     water_at(edit a, wet_at(land, walker_at(w)))
+    guards_go(edit w, edit a, land, dt)
     folk_go(edit w, edit a, dt)
     go_by(edit a, hands, dt, (p: Vec3) -> f32: high_at(land, p))
     w.now = a
@@ -139,6 +231,44 @@ public define walker_at(w: Walk) -> Vec3:
     choose who_goes(w.now):
         some(f) then f.at
         none then w.now.begins
+
+sight_paints = {"calm": vec3(0.95, 0.95, 0.9), "doubts": vec3(1, 0.72, 0.2), "sees": vec3(1, 0.2, 0.12)}
+
+# What somebody at `at` sees, as dashes on the ground round it. `far_to` is how far it is to a wall that way.
+public define sight_marks(at: Vec3, ahead: Vec3, sight: GuardSight, paint: Vec3, land: Terrain, far_to: function(Vec3, Vec3, f32) -> f32) -> list of Copy:
+    # no example: needs a land - proven by `bramblewick still guards`
+    from = add(at, vec3(0, 1.6, 0))
+    turned = atan2(ahead.x, ahead.z)
+    count = 28
+    reach = loop k in 0 to count:
+        angle = turned + sight.half * (k * 2 / count - 1)
+        way = vec3(sin(angle), 0, cos(angle))
+        collect add(vec3(at.x, 0, at.z), scale(way, far_to(from, way, sight.far)))
+    dash = (p: Vec3, q: Vec3) -> Copy: laid_dash(land, p, q, paint)
+    edit out = loop k in 0 until count: collect dash(reach[k], reach[k + 1])
+    loop side in [reach[0], reach[count]]:
+        many = 2 + to_whole(distance(side, at) / 1.4)
+        out = out + (loop k in 1 until many: collect dash(mix(vec3(at.x, 0, at.z), side, k / many), mix(vec3(at.x, 0, at.z), side, (k + 0.55) / many)))
+    out
+
+define laid_dash(land: Terrain, p: Vec3, q: Vec3, paint: Vec3) -> Copy:
+    a = vec3(p.x, high_at(land, p) + 0.14, p.z)
+    b = vec3(q.x, high_at(land, q) + 0.14, q.z)
+    way = sub(b, a)
+    long = max(magnitude(way), 0.01)
+    lean = quat_about(vec3(1, 0, 0), 0 - atan2(way.y, magnitude(vec3(way.x, 0, way.z))))
+    Copy{at: mix(a, b, 0.5), turned: quat_times(quat_about(vec3(0, 1, 0), atan2(way.x, way.z)), lean), size: vec3(0.09, 0.05, long * 0.86), paint: paint}
+
+# What all the guards see now, for one who has asked for it.
+public define guards_seen(w: Walk, land: Terrain) -> list of Copy:
+    # no example: needs a land - proven by test_a_guard_goes_after_one
+    edit out: list of Copy = []
+    if not w.shows: return out
+    loop n, g in w.guards.all:
+        f = w.now.crowd.figures.items[g.who.slot]
+        paint = sight_paints[if g.mood is Mood.calm then "calm" else if g.mood is Mood.sees then "sees" else "doubts"]
+        out = out + sight_marks(f.at, f.ahead, guard_sees(w.guards, n), paint, land, (from: Vec3, way: Vec3, far: f32) -> f32: far_to_wall(w, w.now, from, way, far))
+    out
 
 # From where it is seen, a `part` of the way from the step before to this one.
 public define walk_eye(w: Walk, part: f32) -> Eye:
@@ -184,3 +314,23 @@ define test_somebody_goes_round_and_waits_for_one():
                 back = back or far > 15 and p.x < 12
             none then require false
     require far > 15 and far < 17.5 and back
+
+define test_a_guard_goes_after_one():
+    land = new_terrain(3)
+    rut = guard_as(draw_person(7, [vec3(12, 0, 0), vec3(11.7, 0, 0)]), "Keeps watch")
+    edit w = walk_from(vec3(0, 0, 0), vec3(1, 0, 0), land, new_column(), new_space(vec3(0, -10, 0)), 1)
+    with_folk(edit w, [rut], land)
+    still = Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}
+    edit says: list of text = []
+    loop _i in 0 until 240:
+        walk_on_step(edit w, still, land, 1 / 60)
+        loop s in w.guards.says: says = append(says, s.says)
+    require says is ["Is somebody there?", "Who goes there?"] and guard_looked_at(w) is 7 and length(guards_seen(w, land)) is 0
+    w.shows = true
+    require length(guards_seen(w, land)) > 28
+    guard_changed(edit w, guard_next(rut))
+    edit caught = false
+    loop _i in 0 until 300:
+        walk_on_step(edit w, still, land, 1 / 60)
+        caught = caught or w.guards.caught
+    require caught

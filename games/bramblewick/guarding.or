@@ -1,0 +1,407 @@
+# The guards of the castle: what they see, what they remember and what they do about it, with `mind` and `ability`. Which way
+# somebody keeps guard is chosen in the ring and lies in the line as `guards`, and can be changed while one walks there.
+use ability
+use math
+use mind
+use rules (Line, drawn, look_of, styled)
+use toolbelt (ToolKind, ToolSign)
+use icons (tool_sign)
+use world
+use log (log_warn)
+
+# One way of keeping guard: `sort` is its name in guards.minds.
+public type GuardWay: sort: text, says: text, sign: text
+
+public guard_ways = [GuardWay{sort: "watch", says: "Keeps watch", sign: "visible"}, GuardWay{sort: "chase", says: "Gives chase", sign: "focus"}, GuardWay{sort: "call", says: "Calls the others", sign: "audio"}]
+
+# What a guard is about just now.
+public type Mood: calm, doubts, sees, searches, comes
+
+# `id` is the line it comes of, `looks` where it looks at its place, `came_by` the way it has come since it left it, `to` where it is
+# going now, `gave_up` when it has looked where it last saw somebody, and `there` for how long it has looked.
+public type Guard: id: number, who: Id, sort: text, looks: Vec3, mood: Mood, came_by: list of Vec3, to: maybe Vec3, gave_up: truth, there: f32, called: f32
+
+# All of them. `trail` is where the one who walks there has been, `says` what they say just now,
+# and `peace` for how long they let the one be whom they have just caught.
+public type Guards: book: maybe Book, minds: maybe MindBook, fx: Effects, mind: Minds, at: Column<Vec3>, all: list of Guard, guest: Id, trail: list of Vec3, turn: number, says: list of GuardSays, caught: truth, peace: f32
+
+public type GuardSays: id: number, says: text
+
+# Where a guard goes and looks.
+public type GuardStep: wish: Vec3, face: Vec3
+
+eyes_high = 1.6
+
+public define guard_sort(l: Line) -> text:
+    example guard_sort(guard_as(drawn(0, "person", []), "Gives chase")) is "chase"
+    look_of(l, "guards", "")
+
+# With that way of keeping guard, or with none when it is the one it had. Anything else that was chosen leaves it as it is.
+public define guard_as(l: Line, says: text) -> Line:
+    example guard_sort(guard_as(guard_as(drawn(0, "person", []), "Keeps watch"), "Keeps watch")) is ""
+    loop w in guard_ways where w.says is says: return styled(l, "guards", if guard_sort(l) is w.sort then "" else w.sort)
+    l
+
+# The next way of keeping guard after this one, and the first again after the last.
+public define guard_next(l: Line) -> Line:
+    example guard_sort(guard_next(guard_as(drawn(0, "person", []), "Calls the others"))) is "watch"
+    loop i, w in guard_ways where w.sort is guard_sort(l): return styled(l, "guards", guard_ways[(i + 1) % length(guard_ways)].sort)
+    l
+
+# A way of keeping guard, in the words that are in the ring.
+public define guard_words(sort: text) -> text:
+    example guard_words("chase") is "Gives chase"
+    loop w in guard_ways where w.sort is sort: return w.says
+    ""
+
+public define guard_kind(l: Line) -> ToolKind:
+    example length(guard_kind(drawn(0, "person", [])).tools) is 3
+    ToolKind{name: "Guard", sign: tool_sign("visible"), paint: vec3(0.72, 0.36, 0.3), tools: loop w in guard_ways: collect ToolSign{name: w.says, sign: tool_sign(if guard_sort(l) is w.sort then "keep" else w.sign)}}
+
+# --- While one walks there ---
+
+# Nobody yet, and `guest` as the one they look for.
+public define new_guards(world: World, guest: Id, at: Vec3) -> Guards:
+    # no example: needs a world - proven by test_a_guard_sees_and_catches
+    edit g = Guards{book: none, minds: none, fx: new_effects(), mind: new_minds(), at: new_column(), all: [], guest: guest, trail: [at], turn: 0, says: [], caught: false, peace: 0}
+    choose read_book(embed "guards.rules"):
+        ok(book) then:
+            choose read_minds(embed "guards.minds", book):
+                ok(minds) then:
+                    g.book = some(book)
+                    g.minds = some(minds)
+                    put(edit g.at, world, guest, add(at, vec3(0, eyes_high, 0)))
+                    take_part(edit g.fx, book, world, guest, 2, ["guest"])
+                error(why) then log_warn("guards: {why}")
+        error(why) then log_warn("guards: {why}")
+    g
+
+# Somebody keeps guard from now on, or in another way than before and with all it remembers.
+public define keeps_guard(edit g: Guards, world: World, id: number, who: Id, sort: text, at: Vec3, looks: Vec3):
+    # no example: changes what it is given - proven by test_a_guard_changes_its_mind
+    choose (g.book, g.minds):
+        (some(book), some(minds)) then:
+            edit n = -1
+            loop i, s in minds.sorts where s.name is sort: n = i
+            if n < 0: return
+            loop i, one in g.all where one.who is who:
+                g.all[i].sort = sort
+                was = g.mind.all.items[who.slot]
+                g.mind.all.items[who.slot] = Mind{..was, sort: n, want: -1, doing: Doing.rests}
+                return
+            put(edit g.at, world, who, add(at, vec3(0, eyes_high, 0)))
+            take_part(edit g.fx, book, world, who, 1, ["guard"])
+            give_mind(edit g.mind, minds, world, who, sort)
+            g.all = append(g.all, Guard{id: id, who: who, sort: sort, looks: looks, mood: Mood.calm, came_by: [], to: none, gave_up: false, there: 0, called: 0})
+        _ then return
+
+# They have it all behind them, and go back to where they were.
+define forget_all(edit g: Guards, world: World, at: Vec3):
+    edit fresh = new_guards(world, g.guest, at)
+    loop one in g.all:
+        keeps_guard(edit fresh, world, one.id, one.who, one.sort, sub(g.at.items[one.who.slot], vec3(0, eyes_high, 0)), one.looks)
+        fresh.all[length(fresh.all) - 1].came_by = one.came_by
+    fresh.says = g.says
+    g = fresh
+
+# A step for all of them. `feet` and `ahead` are where each of the guards is and looks, in the order of `all`. `clear` is whether one
+# sees from one place to another, and `free` whether one can walk there straight on.
+public define guards_on(edit g: Guards, world: World, guest_at: Vec3, crouches: truth, feet: list of Vec3, ahead: list of Vec3, clear: function(Vec3, Vec3) -> truth, free: function(Vec3, Vec3) -> truth, dt: f32):
+    # no example: changes what it is given - proven by test_a_guard_sees_and_catches
+    g.says = []
+    g.caught = false
+    if length(g.all) is 0: return
+    choose (g.book, g.minds):
+        (some(book), some(minds)) then:
+            g.turn += 1
+            g.peace = max(0, g.peace - dt)
+            put(edit g.at, world, g.guest, add(guest_at, vec3(0, if g.peace > 0 then -1000 else if crouches then 0.9 else eyes_high, 0)))
+            if distance(g.trail[length(g.trail) - 1], guest_at) > 0.7: g.trail = kept_last(append(g.trail, guest_at), 160)
+            loop i, one in g.all:
+                put(edit g.at, world, one.who, add(feet[i], vec3(0, eyes_high, 0)))
+                g.mind.all.items[one.who.slot].facing = ahead[i]
+            run_effects(edit g.fx, book, world, g.at, dt)
+            think(edit g.mind, minds, edit g.fx, book, world, g.at, clear, dt)
+            loop i, before in g.all:
+                edit one = before
+                mood_of(edit one, g.mind, minds, feet[i], dt)
+                if one.mood is not before.mood:
+                    said = words_at(before.mood, one)
+                    if said is not "": g.says = append(g.says, GuardSays{id: one.id, says: said})
+                one.called = max(0, one.called - dt)
+                if one.mood is Mood.sees and one.sort is "call" and one.called <= 0:
+                    one.called = 5
+                    make_sound(edit g.mind, minds, "alarm", add(guest_at, vec3(0, eyes_high, 0)), one.who)
+                # The way back is the way it came.
+                if one.mood is not Mood.calm and (length(one.came_by) is 0 or distance(one.came_by[length(one.came_by) - 1], feet[i]) > 0.7): one.came_by = kept_last(append(one.came_by, feet[i]), 400)
+                if one.mood is Mood.calm and length(one.came_by) > 0 and distance(one.came_by[0], feet[i]) < 0.6: one.came_by = []
+                # Looking for a way takes some time, so it is done five times a second, and not by all at once.
+                if (g.turn + i * 5) % 12 is 0 or one.mood is not before.mood: one.to = way_to(one, g, feet[i], guest_at, free)
+                g.all[i] = one
+            if is_in(g.fx, book, g.guest, "caught"):
+                forget_all(edit g, world, guest_at)
+                g.caught = true
+                g.peace = 6
+        _ then return
+
+define kept_last(xs: list of Vec3, most: number) -> list of Vec3: if length(xs) > most then loop i in 1 until length(xs): collect xs[i] else xs
+
+# What it knows of the one who walks there, or of a call, and has not forgotten.
+define fact_of(m: Minds, mb: MindBook, one: Id, sign: text) -> maybe Fact:
+    loop f in facts_of(m, mb, one) where mb.signs[f.sign].name is sign: return some(f)
+    none
+
+define mood_of(edit one: Guard, m: Minds, mb: MindBook, feet: Vec3, dt: f32):
+    known = fact_of(m, mb, one.who, "stranger")
+    edit mood = Mood.calm
+    edit goal: maybe Vec3 = none
+    choose known:
+        some(f) then:
+            if f.sure < 1: mood = if f.sure > 0.2 then Mood.doubts else Mood.calm
+            else if f.holds and m.clock - f.seen < 1.5:
+                mood = Mood.sees
+                one.gave_up = false
+            else if one.sort is "chase" and not one.gave_up:
+                mood = Mood.searches
+                goal = some(f.at)
+        none then one.gave_up = false
+    if mood is Mood.calm and one.sort is not "call":
+        choose fact_of(m, mb, one.who, "alarm"):
+            some(f) then:
+                if f.holds:
+                    mood = Mood.comes
+                    goal = some(f.at)
+            none then _ = 0
+    # It looks about where it last saw somebody, and then it was nothing.
+    choose goal:
+        some(p) then:
+            if flat_far(p, feet) < 1.6: one.there += dt
+            if one.there > 4 and mood is Mood.searches:
+                one.gave_up = true
+                mood = Mood.calm
+        none then one.there = 0
+    one.mood = mood
+
+define flat_far(a: Vec3, b: Vec3) -> f32: magnitude(vec3(a.x - b.x, 0, a.z - b.z))
+
+define words_at(before: Mood, one: Guard) -> text:
+    choose one.mood:
+        doubts then "Is somebody there?"
+        sees then if one.sort is "chase" then "Stop!" else if one.sort is "call" then "Here! Over here!" else "Who goes there?"
+        searches then "Where did you go?"
+        comes then "I am coming!"
+        calm then if before is Mood.searches then "It was nothing." else ""
+
+# Where to go now, straight on: to what it is after, or else to the last place that one went by on the way there.
+define way_to(one: Guard, g: Guards, feet: Vec3, guest_at: Vec3, free: function(Vec3, Vec3) -> truth) -> maybe Vec3:
+    choose one.mood:
+        doubts then none
+        calm then
+            if length(one.came_by) is 0: return none
+            loop p in one.came_by where free(feet, p): return some(p)
+            some(one.came_by[length(one.came_by) - 1])
+        _ then
+            if one.mood is Mood.sees and one.sort is not "chase": return none
+            goal = choose known_place(one, g):
+                some(p) then vec3(p.x, p.y - eyes_high, p.z)
+                none then guest_at
+            if free(feet, goal): return some(goal)
+            round_it = way_round(feet, goal, free)
+            if round_it is not none: return round_it
+            edit near = 0
+            loop i, p in g.trail:
+                if distance(p, goal) < distance(g.trail[near], goal): near = i
+            loop k in 0 to near:
+                if free(feet, g.trail[near - k]): return some(g.trail[near - k])
+            none
+
+# Beside what is in the way, where both the way there and the way on are free: the shortest of some to each side.
+define way_round(feet: Vec3, goal: Vec3, free: function(Vec3, Vec3) -> truth) -> maybe Vec3:
+    ahead = atan2(goal.x - feet.x, goal.z - feet.z)
+    edit best: maybe Vec3 = none
+    edit least: f32 = 1000
+    loop far in [3, 6, 10]:
+        loop turned in [0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.7, -1.7]:
+            p = add(feet, vec3(sin(ahead + turned) * far, 0, cos(ahead + turned) * far))
+            long = far + flat_far(p, goal)
+            if long < least and free(feet, p) and free(p, goal):
+                least = long
+                best = some(p)
+    best
+
+define known_place(one: Guard, g: Guards) -> maybe Vec3:
+    choose g.minds:
+        none then none
+        some(mb) then
+            choose fact_of(g.mind, mb, one.who, if one.mood is Mood.comes then "alarm" else "stranger"):
+                some(f) then some(f.at)
+                none then none
+
+# How it moves in this step, or none when it goes about its own round.
+public define guard_step(g: Guards, n: number, feet: Vec3) -> maybe GuardStep:
+    # no example: needs a world - proven by test_a_guard_sees_and_catches
+    one = g.all[n]
+    if one.mood is Mood.calm and length(one.came_by) is 0: return none
+    still = vec3(0, 0, 0)
+    towards = choose known_place(one, g):
+        some(p) then norm(vec3(p.x - feet.x, 0, p.z - feet.z))
+        none then still
+    choose one.to:
+        some(p) then
+            off = vec3(p.x - feet.x, 0, p.z - feet.z)
+            if magnitude(off) < 0.5:
+                # Round about, to see if somebody hides there.
+                about = one.there * 2.2
+                return some(GuardStep{wish: still, face: if one.mood is Mood.searches then vec3(sin(about), 0, cos(about)) else if one.mood is Mood.calm then one.looks else towards})
+            fast = if one.mood is Mood.sees then 4.4 else if one.mood is Mood.calm then 1.3 else 2.8
+            some(GuardStep{wish: scale(norm(off), fast), face: still})
+        none then some(GuardStep{wish: still, face: if one.mood is Mood.calm then one.looks else towards})
+
+# What it thinks, for one who wants to know why it does what it does.
+public define guard_thinks(g: Guards, id: number) -> list of text:
+    # no example: needs a world - proven by test_a_guard_sees_and_catches
+    edit out: list of text = []
+    choose g.minds:
+        none then return out
+        some(mb) then:
+            loop one in g.all where one.id is id:
+                choose fact_of(g.mind, mb, one.who, "stranger"):
+                    some(f) then
+                        ago = to_whole(round((g.mind.clock - f.seen) ))
+                        out = append(out, if f.sure < 1 then "Sees somebody, {to_whole(f.sure * 100)} % sure" else if f.holds and ago < 2 then "Sees you" else "Saw you {ago} s ago")
+                    none then out = append(out, "Has seen nobody")
+                out = append(out, does_words(one))
+    out
+
+define does_words(one: Guard) -> text:
+    choose one.mood:
+        calm then if length(one.came_by) > 0 then "Goes back to its place" else "Goes about its round"
+        doubts then "Stops to look"
+        sees then if one.sort is "chase" then "Runs after you" else if one.sort is "call" then "Calls the others" else "Keeps an eye on you"
+        searches then "Looks where it saw you last"
+        comes then "Comes to the one who called"
+
+# How far it sees, along `way` from its place, for one who draws it.
+public define guard_sees(g: Guards, n: number) -> GuardSight:
+    # no example: needs a world - proven by test_a_guard_sees_and_catches
+    choose g.minds:
+        some(mb) then
+            sort = mb.sorts[g.mind.all.items[g.all[n].who.slot].sort]
+            GuardSight{far: sort.sees, half: atan2(sqrt(max(0, 1 - sort.cone * sort.cone)), sort.cone)}
+        none then GuardSight{far: 0, half: 0}
+
+# The same for a way of keeping guard, before anybody walks there.
+public define sight_of(sort: text) -> GuardSight:
+    # no example: reads the text of the guards - proven by test_a_way_of_keeping_guard_has_its_sight
+    edit who = new_world()
+    guest = create(edit who)
+    one = create(edit who)
+    edit all = new_guards(who, guest, vec3(0, 0, 0))
+    keeps_guard(edit all, who, 0, one, sort, vec3(0, 0, 0), vec3(0, 0, 1))
+    if length(all.all) is 0 then GuardSight{far: 0, half: 0} else guard_sees(all, 0)
+
+# Metres, and half of the angle.
+public type GuardSight: far: f32, half: f32
+
+# --- Tests ---
+
+type GuardTest: g: Guards, who: World, feet: list of Vec3, ahead: list of Vec3, guest: Vec3, walls: truth, low: truth, says: list of text, caught: truth
+
+# A wall along x = 5, which ends at z = 6.
+define past_wall(a: Vec3, b: Vec3) -> truth: (a.x - 5) * (b.x - 5) > 0 or a.z + (b.z - a.z) * (5 - a.x) / (b.x - a.x) > 6
+
+define guard_test(sorts: list of text) -> GuardTest:
+    edit who = new_world()
+    guest = create(edit who)
+    at = vec3(40, 0, 0)
+    edit t = GuardTest{g: new_guards(who, guest, at), who: who, feet: [], ahead: [], guest: at, walls: false, low: false, says: [], caught: false}
+    loop i, sort in sorts:
+        id = create(edit t.who)
+        keeps_guard(edit t.g, t.who, i, id, sort, vec3(-i * 14, 0, 0), vec3(1, 0, 0))
+        t.feet = append(t.feet, vec3(-i * 14, 0, 0))
+        t.ahead = append(t.ahead, vec3(1, 0, 0))
+    require length(t.g.all) is length(sorts)
+    t
+
+define guards_run(edit t: GuardTest, seconds: f32):
+    walls = t.walls
+    low = t.low
+    open = (a: Vec3, b: Vec3) -> truth: not walls or past_wall(a, b)
+    over = (a: Vec3, b: Vec3) -> truth: low or not walls or past_wall(a, b)
+    loop _i in 0 until to_whole(seconds * 60):
+        guards_on(edit t.g, t.who, t.guest, false, t.feet, t.ahead, over, open, 1 / 60)
+        if t.g.caught:
+            require not t.caught
+            t.caught = true
+        loop s in t.g.says: t.says = append(t.says, s.says)
+        loop n, feet in t.feet:
+            choose guard_step(t.g, n, feet):
+                some(go) then:
+                    to = add(feet, scale(go.wish, 1 / 60))
+                    require open(feet, to)
+                    t.feet[n] = to
+                    if magnitude(go.wish) > 0.1: t.ahead[n] = norm(go.wish)
+                    else if magnitude(go.face) > 0.1: t.ahead[n] = go.face
+                none then _ = 0
+
+define test_a_guard_sees_and_catches():
+    edit t = guard_test(["chase"])
+    guards_run(edit t, 2)
+    require t.says is [] and guard_thinks(t.g, 0)[0] is "Has seen nobody"
+    # Not sure at once, and behind its back it sees nobody.
+    t.guest = vec3(-9, 0, 0)
+    guards_run(edit t, 3)
+    require t.says is []
+    t.guest = vec3(15, 0, 0)
+    guards_run(edit t, 0.7)
+    require t.says is ["Is somebody there?"] and t.feet[0].x < 0.1
+    guards_run(edit t, 6)
+    require t.says[1] is "Stop!" and t.caught
+    # It lets go for a while, and goes back when there is nobody any more.
+    t.guest = vec3(60, 0, 0)
+    guards_run(edit t, 14)
+    require magnitude(t.feet[0]) < 1 and guard_thinks(t.g, 0) is ["Has seen nobody", "Goes about its round"]
+
+define test_a_guard_looks_where_it_saw_somebody():
+    edit t = guard_test(["chase"])
+    t.walls = true
+    t.guest = vec3(4, 0, 9)
+    t.ahead[0] = norm(vec3(4, 0, 9))
+    # Round the end of the wall and in behind it: the guard follows by the way that was gone, and not through the wall.
+    guards_run(edit t, 1.2)
+    loop p in [vec3(6, 0, 9), vec3(8, 0, 7), vec3(9, 0, 3), vec3(9, 0, 0), vec3(60, 0, 0)]:
+        t.guest = p
+        guards_run(edit t, 0.4)
+    guards_run(edit t, 12)
+    require has(t.says, "Where did you go?") and has(t.says, "It was nothing.") and not t.caught
+    guards_run(edit t, 20)
+    require magnitude(t.feet[0]) < 1
+
+define test_a_guard_goes_round_what_is_in_the_way():
+    edit t = guard_test(["chase"])
+    t.walls = true
+    t.low = true
+    t.guest = vec3(10, 0, 0)
+    guards_run(edit t, 9)
+    require t.caught
+
+define test_a_way_of_keeping_guard_has_its_sight():
+    require sight_of("watch").far is 18 and sight_of("call").far is 24 and sight_of("").far is 0 and abs(sight_of("watch").half - 1.1345) < 0.01
+
+define test_a_guard_calls_the_others():
+    edit t = guard_test(["call", "chase", "watch"])
+    t.guest = vec3(20, 0, 0)
+    guards_run(edit t, 4)
+    require has(t.says, "Here! Over here!") and has(t.says, "I am coming!") and t.feet[0].x < 0.1 and t.feet[1].x > -12 and t.feet[2].x > -26
+
+define test_a_guard_changes_its_mind():
+    edit t = guard_test(["watch"])
+    t.guest = vec3(12, 0, 0)
+    guards_run(edit t, 3)
+    require t.says[length(t.says) - 1] is "Who goes there?" and t.feet[0].x < 0.1 and not t.caught
+    # What it knows it still knows.
+    keeps_guard(edit t.g, t.who, 0, t.g.all[0].who, "chase", t.feet[0], vec3(1, 0, 0))
+    guards_run(edit t, 0.1)
+    require t.g.all[0].mood is Mood.sees
+    guards_run(edit t, 4)
+    require t.caught
