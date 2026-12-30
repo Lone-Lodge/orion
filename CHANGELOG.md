@@ -1352,6 +1352,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The button in the corner is gone while a page has the whole screen**, and a sign over a thing hangs right in a game with a picture of its own.
 - **A wood no longer has all its shadows drawn anew while one moves** - a list that `stays` is rooted whatever bends it, as wind and where one treads.
   In Darkwood the sun's shadows were drawn in all four rings in every picture on horseback.
+- **A new key goes at once, everywhere** - an action that a game has in two modes, as to mount and to get off, changed in one of them only, so the menu showed the old key and
+  two actions had the same. Now it changes in all of them, and the settings menu says who got the old key, which key does two things, and why nothing was changed.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
