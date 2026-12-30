@@ -1,7 +1,7 @@
 # detail - a mesh with any number of triangles, cut in pieces to be drawn as finely as it is
 # seen.
 #
-#   Piece  Detail  in_pieces  crown_in_pieces  for_afar  is_fine_for  pieces_for
+#   Piece  Detail  in_pieces  crown_in_pieces  for_afar  is_fine_for  pieces_for  without_small
 #   Bend  Halved  halved
 #
 # A piece holds at most 128 triangles. Four pieces that lie together are made into two that
@@ -785,6 +785,47 @@ define add_pieces(edit d: Detail, faces: list of Face, made: maybe Ball, off: f3
             none then own
         d.pieces = append(d.pieces, Piece{at: own.at, reach: own.reach, made_at: since.at, made_reach: since.reach, left_at: since.at, left_reach: since.reach, made_off: off, left_off: never, count: count as u32, level: level as u32})
 
+# Cuts a mesh in pieces and leaves them as they are, for what cannot be made coarser without being seen, as a wall of loose
+# stones: the card still leaves out those that nobody sees. It is fast enough for what somebody builds while the game runs.
+public define only_cut(m: Mesh) -> Detail:
+    example length(only_cut(box_mesh(vec3(1, 1, 1))).pieces) is 1
+    edit d = Detail{corners: m.corners, faces: [], pieces: [], slides: []}
+    if length(m.faces) > 0: add_pieces(edit d, m.faces, none, 0, 0)
+    d
+
+# A mesh without the bits that lie loose in it and are thinner than `size` two ways: the planks, rods and stones of a town, that are
+# less than a pixel from afar. `in_pieces` keeps two triangles of each, and here none is left. What hangs together with something
+# larger stays, and so do things that are thin only one way, as a wall. About a tenth of a second for a million corners.
+public define without_small(m: Mesh, size: f32) -> Mesh:
+    example length(without_small(box_mesh(vec3(3, 0.1, 0.1)), 0.2).faces) is 0
+    example length(without_small(box_mesh(vec3(3, 3, 0.1)), 0.2).faces) is 12
+    place = places_of(m.corners)
+    edit root = up_to(length(m.corners))
+    loop f in m.faces:
+        a = root_of(edit root, place[f.a])
+        root[root_of(edit root, place[f.b])] = a as i32
+        root[root_of(edit root, place[f.c])] = a as i32
+    edit low: list of Vec3 = loop c in m.corners: collect c.at
+    edit high = low
+    loop i, c in m.corners:
+        r = root_of(edit root, place[i])
+        low[r] = vec3(min(low[r].x, c.at.x), min(low[r].y, c.at.y), min(low[r].z, c.at.z))
+        high[r] = vec3(max(high[r].x, c.at.x), max(high[r].y, c.at.y), max(high[r].z, c.at.z))
+    edit new_of: list of i32 = loop _c in m.corners: collect -1 as i32
+    edit corners: list of Corner = []
+    edit faces: list of Face = []
+    loop f in m.faces:
+        r = root_of(edit root, place[f.a])
+        wide = sub(high[r], low[r])
+        middle = max(min(wide.x, wide.y), min(max(wide.x, wide.y), wide.z))
+        if middle < size: continue
+        loop id in [f.a as number, f.b as number, f.c as number]:
+            if new_of[id] >= 0: continue
+            new_of[id] = length(corners) as i32
+            corners = append(corners, m.corners[id])
+        faces = append(faces, Face{a: new_of[f.a] as u32, b: new_of[f.b] as u32, c: new_of[f.c] as u32})
+    Mesh{corners: corners, faces: faces}
+
 # Cuts a mesh in pieces, and makes coarser ones of them until there is one left, or none can
 # be made coarser. It takes a while, about a second for a million triangles on every core
 # there is: do it once and keep the answer.
@@ -798,6 +839,8 @@ public define in_pieces(m: Mesh) -> Detail:
     edit owner: list of i32 = up_to(length(m.corners))
     edit shared: list of u8 = loop _c in m.corners: collect 0 as u8
     edit in_group = 4
+    # How many times in a row next to none of them got coarser.
+    edit in_vain = 0
     loop level in 1 until 40:
         if length(now) < 2: break
         order = put_in_fours(d, now, place)
@@ -821,7 +864,7 @@ public define in_pieces(m: Mesh) -> Detail:
         all_at_once = in_group > 4
         loop parallel g in 0 until groups: made[g] = make_coarser(work[g], d.corners, place, shared, [], all_at_once)
         edit after: list of i32 = []
-        edit better = false
+        edit better = 0
         had = length(d.corners)
         edit new_place: list of i32 = []
         loop g in 0 until groups:
@@ -830,7 +873,7 @@ public define in_pieces(m: Mesh) -> Detail:
                 # They get other neighbours next time.
                 after = after + mine
                 continue
-            better = true
+            better += 1
             edit off: f32 = 0
             balls: list of Ball = loop i in mine: collect Ball{at: d.pieces[i].made_at, reach: d.pieces[i].made_reach}
             loop i in mine: off = max(off, d.pieces[i].made_off)
@@ -853,7 +896,10 @@ public define in_pieces(m: Mesh) -> Detail:
             place = place + new_place
             owner = up_to(length(place))
             shared = loop _c in place: collect 0 as u8
-        if better: continue
+        in_vain = if better * 8 < groups then in_vain + 1 else 0
+        # Loose stones and the like hardly get coarser: to go on asking takes seconds and gives a few pieces.
+        if in_vain > 2 and length(now) > most_at_once: break
+        if better > 0: continue
         # The last few hold each other fast by the edges they share. All at once they share none.
         if in_group is 4 and length(now) <= most_at_once: in_group = most_at_once
         else if level > 4: break
@@ -1413,6 +1459,14 @@ define area_of(d: Detail, chosen: list of number) -> f32:
     area
 
 # A straight pipe is made coarser along itself, but not across the place where it bends.
+define test_what_is_large_stays_when_small_bits_go():
+    edit m = box_mesh(vec3(4, 3, 4))
+    join_mesh(edit m, place_mesh(box_mesh(vec3(0.05, 2, 0.05)), mat_place(vec3(9, 0, 0), quat_none(), vec3(1, 1, 1))))
+    left = without_small(m, 0.1)
+    require length(left.faces) is 12 and length(left.corners) is length(box_mesh(vec3(4, 3, 4)).corners)
+    loop c in left.corners: require c.at.x < 3
+    require length(without_small(m, 0.04).faces) is 24
+
 define test_a_knee_keeps_its_corners():
     edit m = new_mesh()
     edit bends: list of Bend = []

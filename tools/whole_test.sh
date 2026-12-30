@@ -9,7 +9,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export ROOT WORK="$ROOT/dist/.whole_test"
 rm -rf "$WORK"; mkdir -p "$WORK"
-games="tests/whole/yard tests/whole/hill tests/whole/course tests/whole/wood examples/ten_coins examples/greenhouse examples/showcase templates/3d"
+games="tests/whole/yard tests/whole/hill tests/whole/course tests/whole/wood tests/whole/room examples/ten_coins examples/greenhouse examples/showcase templates/3d"
 
 try() {
     local name="$(basename "$1")"

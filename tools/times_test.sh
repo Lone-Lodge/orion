@@ -39,7 +39,7 @@ define begin(_s: Screen) -> Mill: Mill{turns: 0, sum: 0}
 define frame(before: Mill, _s: Screen) -> Mill:
     after = sweep(grind(before))
     background(vec4(clamp(after.sum, 0, 1), 0.5, 0, 1))
-    if after.turns > 400: window_close()
+    if after.turns > 800: window_close()
     after
 
 define main(): show("Mill", 64, 48, begin, frame)
