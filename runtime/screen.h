@@ -130,6 +130,15 @@ enum { COMMAND_ALL = 1, COMMAND_COPY, COMMAND_CUT };
  * `deed_names` in orbs/window. */
 enum { DOES_MINIMISE = 1, DOES_MAXIMISE, DOES_CLOSE };
 
+/* Windows beside the program's own, for tools, by numbers from 1. What is done in one is told as if it lay SIDE_STEP pixels
+ * to the right of the one before it, so that there is one hand and one place to write whichever window it is in. */
+#define SIDES 8
+#define SIDE_STEP 16384
+typedef struct { int is_open, shut, x, y, wide, high, hidden; void *handle; } side_window;
+extern side_window orion_sides[SIDES + 1];
+/* What draws in them lets go of one before it is gone. */
+extern void (*orion_side_ends)(int);
+
 /* A key is named after where it sits, as on an American keyboard, so that WASD is
  * under the same fingers everywhere. What it writes comes as EV_TEXT. The numbers are
  * those of `key_names` in orbs/window. */
