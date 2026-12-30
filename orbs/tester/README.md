@@ -10,7 +10,7 @@ t = trial(new_game, one_step, 4, 600, [
 ])
 
 report = play_worlds(t, 0, 1000)
-print_line(in_words(t, report))
+print_line(report_in_words(t, report))
 # the bridge holds: no, not in 4 of 1000 worlds. Soonest in world 17, after 214 steps
 # everybody got across: yes, in all 1000 worlds
 ```
@@ -31,9 +31,9 @@ that plays itself has 1 move. Any value can be a world: a game with bodies in
 |---|---|
 | what to play | `trial` |
 | what to hope for | `always` `in_the_end` `some_time` |
-| many worlds by chance | `play_worlds` `misses` `first_miss` `in_words` `most_that_hold` |
+| many worlds by chance | `play_worlds` `misses` `first_miss` `report_in_words` `most_that_hold` |
 | one world again | `moves_in` `play_way` `replay` `simpler` |
-| all that can be reached | `search_in` `search` `way_to` `dead_ends` |
+| all that can be reached | `search_in` `search` `search_way` `dead_ends` |
 | the same moment in many ways | `futures` `best_future` |
 | goals that are guarded | `new_guard` `keep_watch` `news_in_words` |
 
@@ -60,7 +60,7 @@ search(edit s, 100)
 
 The function says where a world has got to, and those with the same number are taken to be
 about the same. Then `s.found` has for each goal a way to where it was met, or for one that
-should always hold, to where it was missed. `s.places` are all the places, `way_to` the soonest
+should always hold, to where it was missed. `s.places` are all the places, `search_way` the soonest
 way to one, and `dead_ends` those that nobody has come from to the goal, though it was tried:
 the pit one cannot climb out of.
 

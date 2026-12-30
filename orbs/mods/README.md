@@ -60,7 +60,7 @@ for all of them:
 
 ```orion
 loop place in places: if hear_source(edit mods, place, edit told): read_files_again()     # once a picture
-why = share_mod(mods, place, "my castle", facts_of("My castle", by: "Åsa"), {"castles/mine": castle}, picture: png)
+why = share_mod(mods, place, "my castle", mod_facts("My castle", by: "Åsa"), {"castles/mine": castle}, picture: png)
 ```
 
 - What comes from there is a mod like any other, with its number in `item` and the place in `from`. It is the player's to leave where it was got.
@@ -81,7 +81,7 @@ why = share_mod(mods, place, "my castle", facts_of("My castle", by: "Åsa"), {"c
 | read | `mod_text` `mod_file` `mod_files` (all in a folder: more levels, songs, languages) `good_files` (those of them that `faults` in what the game opens finds nothing wrong with) |
 | choose | `switch_mod` `move_mod` `remove_mod` `mod_order` |
 | tell | `mod_notes` `spoken_note` `mod_title` `mod_about` |
-| make | `facts_of` for `mod.config`, and then `pack_mod` for a .zip or `lay_mod` `unpack_mod` for a folder among the saved games |
+| make | `mod_facts` for `mod.config`, and then `pack_mod` for a .zip or `lay_mod` `unpack_mod` for a folder among the saved games |
 
 What the player chose, and what was dropped on the page, is kept with `save` and is there the next time.
 What was decided of a mod that is away for a while holds when it is back. After a change the game asks for its files again. `Mods.all` is the list to show, with `on` and `why`.

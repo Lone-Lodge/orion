@@ -54,7 +54,7 @@ choose move_held("wave", seconds, build, in_place: true):
 | on a model | `lend_move` |
 | made by hand | `MadeMove` `MadeKey` `made_there` `keep_made` `take_made` `forget_moves` `made_as_text` `made_read` |
 | its keys and what it says | `with_said` `with_key` `without_keys` `keys_moved` `key_times` `made_as_long` |
-| how it is held | `made_held` `made_at` `made_under` `move_looked_at` `any_move_seconds` |
+| how it is held | `made_held` `made_move_at` `made_under` `move_looked_at` `any_move_seconds` |
 | over what one does | `acts_on` `acts_said` `acts_nothing` `ActsNow` `over_it` |
 
 ## Watch out for

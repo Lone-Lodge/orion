@@ -26,7 +26,7 @@ draw_scene(edit r, view, scenery(v) + woods_in(edit woods, eye.from, wind))
 
 | | |
 |---|---|
-| what stands for what | `Kind` `leafy_kinds` `tree_kinds` `leave_to` |
+| what stands for what | `TreeKind` `leafy_kinds` `tree_kinds` `leave_to` |
 | each picture | `Woodland` `new_woodland` `follow_woods` `woods_in` |
 | when the land is shaped | `woods_changed` |
 | what stands where | `trees_on` `trees_in` `is_wooded` `trunks_near` |
