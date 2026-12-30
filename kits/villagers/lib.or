@@ -29,7 +29,10 @@ type Villager: man: truth, look: Extra, next: f32, told: truth, goods: i32, pace
 
 # `fine` below 1 makes them coarser nearer by. `near_men` and `near_women` are those that are held bone by bone, each in a place
 # that it keeps, or -1.
-public type Villagers: men: Folk, women: Folk, all: list of Villager, time: f32, turn: number, fine: f32, joints: list of Joint, near_men: list of number, near_women: list of number, things: list of Thing
+public type Villagers: men: Folk, women: Folk, all: list of Villager, time: f32, turn: number, fine: f32, joints: list of Joint, near_men: list of number, near_women: list of number, held_men: list of HeldNear, held_women: list of HeldNear, things: list of Thing
+
+# How one of those near is held, and who it is: so the next in that place is not held as the one before.
+public type HeldNear: who: number, bent: Bent
 
 # What one can have in the hand.
 type Thing: name: text, model: Model, paint: Vec3, lies: Quat
@@ -71,7 +74,7 @@ public define villagers(coarse: truth = false) -> Villagers:
     man = who_stands_with_it(model_in(embed "male.glb"))
     Villagers{
         joints: joints_in(man), men: folk_of(man, men, clothes(men_also), coarse), women: folk_of(who_stands_with_it(model_in(embed "female.glb")), women, clothes(women_also), coarse),
-        all: [], time: 0, turn: 0, fine: if coarse then 0.55 else 1, near_men: nobody_near(), near_women: nobody_near(), things: all_things()}
+        all: [], time: 0, turn: 0, fine: if coarse then 0.55 else 1, near_men: nobody_near(), near_women: nobody_near(), held_men: nobody_held(), held_women: nobody_held(), things: all_things()}
 
 # To stand still with a basket in one's arms: the arms of who walks with it, on somebody who waits.
 define who_stands_with_it(g: Glb) -> Glb:
@@ -201,7 +204,8 @@ public define go_about(edit v: Villagers, t: Throng, w: Works, dt: f32, eye: Vec
         if seldom and far_off(o.at, eye): continue
         p = v.all[i]
         cue = with_others(c, i)
-        heed = heed_mixed(p.heed, heed_of(cue, o.at, eye), min(dt * 6, 1))
+        # Most are too far off for it to be seen what they look at.
+        heed = if minds_something(p.heed) or distance(o.at, eye) < heeds_until then heed_mixed(p.heed, heed_of(cue, o.at, eye), min(dt * 6, 1)) else p.heed
         f = if p.man then v.men else v.women
         names = if p.man then men else women
         # As it has been for a while: who is jostled does not begin to walk and stop again.
@@ -246,6 +250,8 @@ public define go_about(edit v: Villagers, t: Throng, w: Works, dt: f32, eye: Vec
     if v.turn is 0:
         v.near_men = kept_near(v.near_men, v.all, true, eye)
         v.near_women = kept_near(v.near_women, v.all, false, eye)
+    v.held_men = held_now(v, v.men, v.near_men, v.held_men, eye)
+    v.held_women = held_now(v, v.women, v.near_women, v.held_women, eye)
 
 # --- With others ---
 
@@ -311,6 +317,20 @@ define heed_of(cue: maybe Cue, at: Vec3, eye: Vec3) -> Heed:
 near_most = 8
 
 define nobody_near() -> list of number: loop _i in 0 until near_most: collect -1
+define nobody_held() -> list of HeldNear: loop _i in 0 until near_most: collect HeldNear{who: -1, bent: Bent{held: [], left: vec3(0, 0, 0), right: vec3(0, 0, 0)}}
+
+# From here on one is held anew in every other picture only: where one stands is still said in each.
+seldom_held_from = 5.0
+
+define held_now(v: Villagers, f: Folk, who: list of number, before: list of HeldNear, eye: Vec3) -> list of HeldNear:
+    edit out = before
+    loop k in 0 until length(out):
+        i = who[k]
+        if i >= 0:
+            p = v.all[i]
+            if before[k].who is not i or (k + v.turn) % 2 is 0 or distance(p.look.at, eye) < seldom_held_from:
+                out[k] = HeldNear{who: i, bent: bent_to(f.glb, p.look, f.told[p.look.does].name, f.told[p.look.was].name, p.heed)}
+    out
 
 define minds_something(h: Heed) -> truth: h.looks > 0.01 or h.rights > 0.01 or h.lefts > 0.01
 
@@ -396,25 +416,21 @@ public define told_to(edit v: Villagers, who: number, does: text, seconds: f32 =
 public define all_dressed(v: Villagers, eye: Vec3) -> list of Copies:
     men = loop i, p in v.all where p.man and not p.indoors and not has(v.near_men, i): collect p.look
     women = loop i, p in v.all where not p.man and not p.indoors and not has(v.near_women, i): collect p.look
-    near_ones(v, v.men, v.near_men, eye) + near_ones(v, v.women, v.near_women, eye) + crowd(v.men, men, eye, v.fine) + crowd(v.women, women, eye, v.fine)
+    near_ones(v, v.men, v.near_men, v.held_men, eye) + near_ones(v, v.women, v.near_women, v.held_women, eye) + crowd(v.men, men, eye, v.fine) + crowd(v.women, women, eye, v.fine)
 
 # Those near the eye who mind something, with what they have in their hands.
-define near_ones(v: Villagers, f: Folk, who: list of number, eye: Vec3) -> list of Copies:
+define near_ones(v: Villagers, f: Folk, who: list of number, bent: list of HeldNear, eye: Vec3) -> list of Copies:
     edit looks: list of Extra = []
     edit held: list of list of Mat4 = []
     edit out: list of Copies = []
-    edit bent: list of Bent = loop _i in who: collect Bent{held: [], left: vec3(0, 0, 0), right: vec3(0, 0, 0)}
-    loop parallel k in 0 until length(bent):
-        if who[k] >= 0:
-            q = v.all[who[k]]
-            bent[k] = bent_to(f.glb, q.look, f.told[q.look.does].name, f.told[q.look.was].name, q.heed)
     loop k, i in who:
-        if i < 0:
+        # Nobody there, or nobody has said yet how.
+        if i < 0 or length(bent[k].bent.held) is 0:
             looks = append(looks, extra(vec3(0, 0, 0), 0))
             held = append(held, [])
             continue
         p = v.all[i]
-        b = bent[k]
+        b = bent[k].bent
         looks = append(looks, p.look)
         held = append(held, b.held)
         if p.holds is not "":
