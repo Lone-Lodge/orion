@@ -61,9 +61,9 @@ public type WoodReins: go: Vec2 = Vec2{x: 0, y: 0}, turned: f32 = 0, tilt: f32 =
 public type WoodWalker: at: Vec3, eye: Eye
 
 # `time` is where in the film it is. `reins` are there when one rides oneself, and `hunted` is how long the wolves have been at it then.
-# `leaves` is when one wants to get off, and `own_rider` when the game draws who sits in the saddle, held as `pose` says. For `glides` seconds the
+# `fight` is the one whoever plays is in or nearest to, and `others` those at other places. `leaves` is when one wants to get off, and `own_rider` when the game draws who sits in the saddle, held as `pose` says. For `glides` seconds the
 # eye is on its way from `seen_from`.
-public type Wildwood: time: f32, shot: number, ground: list of Copies, town: list of Copies, wood: Oldwood, far_woods: list of Grove, grass: list of Turf, sky: Heaven, fx: Vfx, wild: Wildlife, herd: list of Beast, pack: list of Beast, mount: Mount, look: MountLook, rider: Rider, build: Build, pose: Pose, him: Extra, people: Villagers, walks: Throng, works: Works, fight: Battle, glass: Model, lamps: list of Vec3, fires: list of Vec3, bars: list of Bar, coarse: truth, reins: maybe WoodReins, hunted: f32, afoot: maybe WoodWalker = none, leaves: truth = false, own_rider: truth = false, glides: f32 = 0, seen_from: Eye = eye_at(vec3(0, 0, 0), vec3(0, 0, 1))
+public type Wildwood: time: f32, shot: number, ground: list of Copies, town: list of Copies, wood: Oldwood, far_woods: list of Grove, grass: list of Turf, sky: Heaven, fx: Vfx, wild: Wildlife, herd: list of Beast, pack: list of Beast, mount: Mount, look: MountLook, rider: Rider, build: Build, pose: Pose, him: Extra, people: Villagers, walks: Throng, works: Works, fight: Battle, others: list of Battle, glass: Model, lamps: list of Vec3, fires: list of Vec3, bars: list of Bar, coarse: truth, reins: maybe WoodReins, hunted: f32, afoot: maybe WoodWalker = none, leaves: truth = false, own_rider: truth = false, glides: f32 = 0, seen_from: Eye = eye_at(vec3(0, 0, 0), vec3(0, 0, 1))
 
 define eased_in(low: f32, high: f32, x: f32) -> f32:
     t = clamp((x - low) / (high - low), 0, 1)
@@ -142,9 +142,54 @@ define put_together(c: WildwoodComing, fight: Battle, f: Folk, r: Riding) -> Wil
     edit w = Wildwood{
         time: 0, shot: -1, ground: f.ground, town: f.town, wood: c.wood[0], far_woods: r.far_woods, grass: r.grass, sky: new_heaven(), fx: r.fx, wild: r.wild, herd: [], pack: [],
         mount: r.mount, look: r.look, rider: gets_on(rest_pose(vec3(0, 1, 0))), build: person(1.82), pose: rest_pose(vec3(0, 1, 0)), him: f.him, people: f.people, walks: f.walks, works: f.works,
-        fight: fight, glass: r.glass, lamps: way_lanterns() + f.lamps + gate_torches(town_ring()), fires: f.fires, bars: vale_bars() + wall_bars(), coarse: c.wish.coarse, reins: none, hunted: 0}
+        fight: fight, others: waylayers(fight), glass: r.glass, lamps: way_lanterns() + f.lamps + gate_torches(town_ring()), fires: f.fires, bars: vale_bars() + wall_bars(), coarse: c.wish.coarse, reins: none, hunted: 0}
     begins_shot(edit w, 0)
     w
+
+# Where somebody has made a fire beside the path, and cleared the ground round it.
+camps = [beside_path(-302, 7), beside_path(-112, -8)]
+
+define open_here(x: f32, z: f32) -> f32:
+    example open_here(camps[0].x, camps[0].z) is 1
+    edit free = wood_open(x, z)
+    loop p in camps:
+        dx = x - p.x
+        dz = z - p.z
+        far = sqrt(dx * dx + dz * dz)
+        if far < 14: free = max(free, 1 - eased_in(9, 14, far))
+    free
+
+# Who else waits along the way: robbers at a fire by the path, and a few more with a brute among them farther down.
+define waylayers(like: Battle) -> list of Battle:
+    [band(like, camps[0], scale(path_way(-302), -1), [Side.robber, Side.robber, Side.robber], land_at, fire: true),
+        band(like, camps[1], scale(path_way(-112), -1), [Side.robber, Side.brute, Side.robber, Side.robber], land_at, fire: true)]
+
+# The nearest one becomes the one that is fought. It goes over with some room between, so that it does not change back and forth.
+define nearest_fight(edit w: Wildwood, h: Vec3):
+    edit best = distance(h, w.fight.at) - 8
+    edit nearest = -1
+    loop i, b in w.others:
+        far = distance(h, b.at)
+        if far < best:
+            best = far
+            nearest = i
+    if nearest >= 0: goes_over(edit w, nearest)
+
+define goes_over(edit w: Wildwood, i: number):
+    was = w.fight
+    w.fight = w.others[i]
+    w.others[i] = was
+    drops_guest(edit w.others[i])
+
+# Whether all those who stood at this place have fallen. False where nobody ever did.
+# no example: needs a graphics card - proven by games/darkwood
+public define fallen_at(w: Wildwood, at: Vec3) -> truth:
+    loop b in append(w.others, w.fight): if distance(b.at, at) < 1: return all_fallen(b)
+    false
+
+# The battle in the glade, wherever one was before.
+define to_battle(edit w: Wildwood):
+    loop i, b in w.others: if distance(b.at, line_at()) < 1 and distance(w.fight.at, line_at()) >= 1: goes_over(edit w, i)
 
 # The wall of the town, with its gate where the path comes in. It stands higher behind the upper streets.
 define town_ring() -> Bulwark:
@@ -188,6 +233,9 @@ define begins_shot(edit w: Wildwood, n: number):
     if name is "ride": saddles_at(edit w, -520)
     if name is "look out": saddles_at(edit w, look_out - 6)
     if name is "deer": beasts_come(edit w)
+    # In the film the battle is at its worst, and stays so.
+    if n >= 2 and n < 6: to_battle(edit w)
+    if n is 2 or n > 2 and n < 6 and not w.fight.rages: begins_anew(edit w.fight, land_at, rages: true)
 
 define beasts_come(edit w: Wildwood):
     g = glades()[0]
@@ -279,6 +327,9 @@ public define reins_at(z: f32) -> WoodReins:
 public define wildwood_ride(edit w: Wildwood, z: f32):
     saddles_at(edit w, z)
     w.afoot = none
+    if w.fight.rages:
+        to_battle(edit w)
+        begins_anew(edit w.fight, land_at)
     w.leaves = false
     w.glides = 0
     w.reins = some(reins_at(z))
@@ -317,7 +368,9 @@ define lives_round(edit w: Wildwood, h: Vec3, dt: f32):
     else if w.hunted > 0:
         w.hunted = 0
         beasts_come(edit w)
-    if distance(h, line_at()) < battle_wakes: fight_on(edit w.fight, land_at, dt)
+    nearest_fight(edit w, h)
+    if distance(h, w.fight.at) < battle_wakes: fight_on(edit w.fight, land_at, dt)
+    loop i in 0 until length(w.others): if distance(h, w.others[i].at) < battle_wakes: fight_on(edit w.others[i], land_at, dt)
     if from_town(h) < town_wakes: town_lives(edit w, dt)
 
 # --- To go there on foot ---
@@ -744,7 +797,7 @@ define what_is_near(w: Wildwood) -> Near:
         # Thick in the wood, thin over the open glade and a little of it in the town.
         open = max(1 - eased_in(45, 110, line), 1 - eased_in(70, 140, town))
         return Near{
-            rider: distance(h, w.mount.horse.at) < 90, deer: distance(h, glades()[0].at) < deer_wake, battle: line < battle_wakes, town: town < town_wakes,
+            rider: distance(h, w.mount.horse.at) < 90, deer: distance(h, glades()[0].at) < deer_wake, battle: true, town: town < town_wakes,
             hour: 16 + 1.7 * eased_in(-520, -30, h.z), fog: 0.0045 - 0.002 * open, reach: 130 + 130 * open}
     name = film_shots[w.shot].name
     wooded = name is "ride" or name is "deer"
@@ -772,7 +825,13 @@ public define wildwood_seen(edit w: Wildwood, edit r: Render, v: View) -> WoodSe
         flicker = 0.92 + 0.08 * sin(w.time * (3 + dice(i, 1) * 4) + i)
         if dark > 0.02 and distance(at, eye.from) < 90: lamps = append(lamps, Lamp{at: at, reach: 9, colour: scale(vec3(6.5, 3.2, 1.1), dark * flicker)})
         glasses = append(glasses, copy(at, unit, scale(mix(vec3(0.4, 0.3, 0.2), vec3(1, 0.56, 0.2), dark), 0.3 + 0.7 * dark)))
-    if fights: burns(edit w.fight, edit w.fx)
+    if fights:
+        if distance(w.fight.at, eye.from) < battle_wakes: burns(edit w.fight, edit w.fx)
+        loop i in 0 until length(w.others):
+            if distance(w.others[i].at, eye.from) < battle_wakes:
+                edit b = w.others[i]
+                burns(edit b, edit w.fx)
+                w.others[i] = b
     if in_town: loop at in w.fires where distance(at, eye.from) < 40: fire(edit w.fx, at, 0.5)
     seen = View{..v, eye: eye, light: heaven_light(air), lamps: lamps + lights(w.fx, 8)}
     near_town = from_town(eye.from) < 340
@@ -782,7 +841,7 @@ public define wildwood_seen(edit w: Wildwood, edit r: Render, v: View) -> WoodSe
         loop c in standing(edit g, eye.from, Wind{way: vec3(0.7, 0, 0.35), time: w.time}, near: 40):
             if c.until > wood_ends: scene = append(scene, Copies{..c, from: max(c.from, wood_ends)})
         w.far_woods[i] = g
-    scene = scene + wood_round(edit w.wood, eye.from, w.time, (x: f32, z: f32) -> f32: land_at(vec3(x, 0, z)), wood_open)
+    scene = scene + wood_round(edit w.wood, eye.from, w.time, (x: f32, z: f32) -> f32: land_at(vec3(x, 0, z)), open_here)
     loop i, g in glades():
         if distance(g.at, eye.from) < 260:
             edit t = w.grass[i]
@@ -792,7 +851,8 @@ public define wildwood_seen(edit w: Wildwood, edit r: Render, v: View) -> WoodSe
         scene = scene + named("horse", drawn_mount(w.mount, w.look, seen))
         if w.afoot is none and not w.own_rider: scene = scene + named("rider", held_as(w.people, w.him, w.pose, w.build, eye.from))
     if near.deer: scene = scene + named("deer", drawn_beasts(w.wild, w.herd + w.pack))
-    if fights: scene = scene + named("battle", fighters(w.fight, eye.from))
+    if fights:
+        loop b in append(w.others, w.fight): if distance(b.at, eye.from) < battle_wakes: scene = scene + named("battle", fighters(b, eye.from))
     if in_town: scene = scene + named("town", all_dressed(w.people, eye.from))
     sky = show_heaven(edit w.sky, edit r, seen, air)
     glow = Material{rough: 0.5, metal: 0, glow: 1.2 + 1.8 * dark, grain: 0, fine: 1}
