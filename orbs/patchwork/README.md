@@ -8,25 +8,25 @@ squares of ground are a hundred models. Sewn together they are one.
 
 ```orion
 edit ground = new_patchwork(100, 1300, 2304)      # so many, with at most so many corners and faces
-n = sew(edit ground, mesh, paints)                # one Vec4 for each corner
+n = sew_mesh(edit ground, mesh, paints)                # one Vec4 for each corner
 draw_scene(edit r, v, [sewn(ground, patch_look(shader_of(paint_ground)))])
 rip(edit ground, n)                               # its place is free for the next
 ```
 
 | | |
 |---|---|
-| sew | `new_patchwork` `sew` `rip` `patches_in` |
+| sew | `new_patchwork` `sew_mesh` `rip` `patches_in` |
 | draw | `sewn` `patch_look` `stand_patch` |
 
 ## How it works
 
-- Every patch has a place of the same size in the lists on the card. `sew` writes only that
+- Every patch has a place of the same size in the lists on the card. `sew_mesh` writes only that
   place, and `rip` marks its pieces as nothing to see. When the places run out there is made
   room for twice as many.
 - The faces are laid so that 128 that follow each other lie close together: a piece, as those
   of [`detail`](../detail/README.md). The card asks for each piece if the eye or the sun sees
   it, so what is behind you costs nothing, though it all is one model.
-- What `sew` is given for a corner comes to the look as `paint` and `on.x` of the `Surface`.
+- What `sew_mesh` is given for a corner comes to the look as `paint` and `on.x` of the `Surface`.
 
 ## Good to know
 

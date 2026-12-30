@@ -13,12 +13,12 @@ define frame(it: State, s: Screen) -> State:
     turned = s.time * 6
     tip = vec3(cos(turned) * 1.4, 1.2, sin(turned) * 1.4)
     swing(edit now.trails, "sword", scale(tip, 0.3), tip, light_trail(vec3(2, 5, 9)))
-    draw_scene(edit now.render, v, leave(edit now.trails, v))
+    draw_scene(edit now.render, v, trail_copies(edit now.trails, v))
     now
 ```
 
 - **Say where a thing is, for every picture**, under a name of its own: `swing` for an edge,
-  from the hilt to the point, and `follow` for what flies. When it is not said the trail ends
+  from the hilt to the point, and `trail_follows` for what flies. When it is not said the trail ends
   and fades away, and the next time a new one begins.
 - **An arc and not corners.** The card draws a smooth curve through the places, so a stroke
   that is over in four pictures is still round.
@@ -32,8 +32,8 @@ define frame(it: State, s: Screen) -> State:
 
 | | |
 |---|---|
-| for a program | `new_trails` `leave` `clear_trails` |
-| for every picture | `swing` `follow` |
+| for a program | `new_trails` `trail_copies` `clear_trails` |
+| for every picture | `swing` `trail_follows` |
 | how it looks | `Trail` `light_trail` `smoke_trail` `air_trail` |
 | a world whose middle moves | `move_trails` |
 

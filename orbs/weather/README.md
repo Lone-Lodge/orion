@@ -36,7 +36,7 @@ loop hit in weather_on(edit g.sky, edit g.land, tree_tops, 0.6, 1 / 30):
 | | |
 |---|---|
 | the sky | `new_sky` `bring` `weather_on` `comes_after` |
-| what it is like | `wind_at` `rain_at` `snows` `grey` |
+| what it is like | `wind_at` `rain_at` `snows` `sky_grey` |
 | the ground | `new_land` `leave_bare` `cover_land` `open_land` `fill_lake` `under_tree` `reshape_land` |
 | what it is like there | `patch_at` `snow_deep` `slowed_at` `takes_fire` |
 | what one does to it | `tread` `wet_land` `light_land` |
