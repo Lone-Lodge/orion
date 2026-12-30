@@ -25,6 +25,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - Two names for one list or table are the same without a look at what is in it.
 - A value in a text is shaped where it stands: `"{x:.2}"` two decimals, `"{name:10}{n:>8.1}"` columns, `"{h:02}:{m:02}"` a clock.
   `with_decimals` works in a web page, which it did not, and writes large numbers whole.
+- `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with
+  the bits of a fraction; so did `map_values` on every table of fractions.
+- `sort_by_key(pairs(prices), ((_name, k)): -k)` works for fractions, and so does `choose (a, b)` with `(some(x), some(y)) then`.
 - A type of your own keeps functions, pairs and tables of the type it is given: `Bus<Score>{listeners: []}`, `Cache<number>{seen: {}}`.
 - `iter` has `pairs(t)`, a table as a list to sort or count, `zip(a, b)` and `group_by(xs, key)`. What `map_values(t)` holds is known to
   a function handed on with it, `each(map_values(shop.items), (i): i.price)`.
