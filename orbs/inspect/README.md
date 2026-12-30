@@ -33,8 +33,11 @@ as a house of walls and a roof.
   eye fades out, and while one handle is pulled the others are gone.
 - **Turn** it by its rings, which show how far as a piece of a cake, and **size** it by the small boxes past the arrows, the white one all ways at once. That needs the parts
   `turned` and `tilted`, a part of a whole turn about the way up and the way to its right, and `size`, a `Vec3`.
-- **Values** go by their type: numbers are dragged sideways or written, a colour is seen, and
-  one of several is chosen among them. A part whose name has `colour` or `paint` in it is a colour.
+- **Values** stand in groups, as Place, Light and Surface, that fold. They go by their type: numbers are dragged sideways or written, a turn is
+  in degrees, a colour is seen, a model is chosen by its picture, and one of several among them. A part whose name has `colour` or `paint` in it is a
+  colour. The chain beside a size changes its sides together, the bent arrow has a value as it is by itself, and **Add** lists all that the thing does
+  not have. Names, groups and ends of all this are in [`values.told`](values.told), and what is not there, as a value of the game's own,
+  has its name and its group from the type.
 - **Everything is written in the scene's file**, with [`bridge`](../bridge/README.md): the
   comments stay, a wrong value is refused with the reason, and `Undo` takes back a hundred
   changes. `Keep` writes how the game has it now, as where a boat has sailed.
@@ -47,6 +50,7 @@ It works in a window, in a page and on a telephone, where it takes the lower par
 | | |
 |---|---|
 | a whole game | `play_open` |
+| what a field can be, with pictures | `tell_choices("model", "form", names)`, where `toolbelt` has a picture called `form oak` |
 | what the game tells | `Sights` `ThingBox` `thing_box` `thing_box_round` |
 | in a loop of your own | `Inspector` `new_inspector` `Snaps` `no_snaps` `next_step` `next_turn` `place_in_steps` `look_inside` `draw_inspector` |
 
