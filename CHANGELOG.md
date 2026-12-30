@@ -20,6 +20,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - A function that takes an `edit` is a value like any other: `systems: [function(edit World)]`, `loop system in systems: system(edit w)`,
   `run(edit w, move)`, and one written where it stands, `(edit w: World): w.n += 1`. What it is given is not copied. A list or a
   tuple may be the type of what a lambda takes, `(xs: [number]): length(xs)`.
+- `iter` has `pairs(t)`, a table as a list to sort or count, `zip(a, b)` and `group_by(xs, key)`. What `map_values(t)` holds is known to
+  a function handed on with it, `each(map_values(shop.items), (i): i.price)`.
+- What is wrong with the question of an `if` is told once, and what stands under it is still its block.
 - `(w: W): w.n` handed to what wants a text stopped the program when it ran; now the compiler refuses it. A loop's name that is called
   no longer brings an orb with a function of that name.
 - Tuples stand in order, `(1, "a") < (1, "b")`, so one is a key to sort by: `sort_by_key(players, (p): (0 - p.score, p.name))`.
