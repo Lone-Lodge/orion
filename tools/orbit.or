@@ -1522,7 +1522,7 @@ define look_at_brought(edit m: FilesSeen, folder: text):
         m.job = -1
         said = trim(read_file("{folder}/files.said"))
         if said is not "": eprint(said)
-    now = brought("models") + "\n" + brought("sounds")
+    now = files_as_they_are("models") + "\n" + files_as_they_are("sounds")
     if now is m.seen and now is not m.tried and "{read_file("build/models.seen")}\n{read_file("build/sounds.seen")}" is not now:
         m.job = start_command_to_file(program_path(), ["__files"], "{folder}/files.said")
         m.tried = now
@@ -2351,15 +2351,13 @@ define end_of(file: text) -> text:
     if length(parts) < 2 then "" else "." + lower(parts[length(parts) - 1])
 
 # What is in the folder, and when it was written.
-define brought(folder: text) -> text: join(loop f in all_below(folder): "{modified_at(f)} {file_size(f)} {f}", "\n")
-
 define bring_all(): loop folder in ["models", "sounds"]: bring_in(folder)
 
 # Makes what is new or changed since it was made, and says what cannot be made and why.
 define bring_in(folder: text):
     if not is_dir(folder): return
     seen = "build/{folder}.seen"
-    now = brought(folder)
+    now = files_as_they_are(folder)
     if read_file(seen) is now: return
     edit made: table of text = {}
     loop line in split(replace(read_file("{folder}/.made"), "\r", ""), "\n") where line is not "": made[split(line, "\t")[0]] = line
@@ -2404,7 +2402,7 @@ define bring_in(folder: text):
     if made is not before: write_or_stop("{folder}/.made", join(sorted(loop name in keys(made): made[name]), "\n") + "\n")
     mkdir_all("build")
     # Somebody may fetch Blender, or the picture that was not there, so what went wrong is tried again.
-    _ = write_file(seen, if not is_all then "" else if is_new then brought(folder) else now)
+    _ = write_file(seen, if not is_all then "" else if is_new then files_as_they_are(folder) else now)
 
 define converted(file: text, source: text, near: function(text) -> text, target: text) -> text:
     choose to_glb(file, source, near):
@@ -2474,8 +2472,6 @@ define cmd_package():
     if not file_exists(path): die("orbit: no such file `{path}`")
     p = package_of(path)
     if not has(said, "--told"): say_missing_models(path)
-    _ = remove_tree(p.work)
-    mkdir_all(p.work)
     here = ["windows", "linux", "mac"][os_kind()]
     # Without being asked it makes all it can, and says what it could not.
     all = length(systems) is 0
@@ -2484,6 +2480,15 @@ define cmd_package():
             die("orbit: a program for {system} is made on {system}")
     # The page is another program for the compiler, and has nothing to wait for.
     prepare_identity(path)
+    # Nothing is made again of what is the same as last time.
+    note = "{p.out}/.{p.name}.same"
+    made_of = if p.is_project and not has(said, "--told") then all_in_package(p, said) else ""
+    if made_of is not "" and file_exists(note) and read_file(note) is "{made_of}\n{packaged_files(p)}":
+        loop f in list_dir(p.out) where starts_with(f, "{p.name}-"): print_line("{c_bold("{p.out}/{f}")} {c_green("ok")}{c_dim(", nothing has changed")}")
+        return
+    _ = remove_file(note)
+    _ = remove_tree(p.work)
+    mkdir_all(p.work)
     page_too = all or (has(systems, "web") and length(systems) > 1)
     page = if page_too then start_command_to_file(program_path(), ["package", path, "web", "--told"] + (loop a in said where a is "--beside": a) + (if all then ["--if-any"] else []), p.out + "/.page.said") else -1
     if all or has(systems, here): package_program(p)
@@ -2508,6 +2513,27 @@ define cmd_package():
         _ = remove_file(p.out + "/.page.said")
         if told is not "": print_line(told)
         if command_result(page) is not 0: exit_with(1)
+    if made_of is not "" and all_in_package(p, said) is made_of: write_or_stop(note, "{made_of}\n{packaged_files(p)}")
+
+# All that a package is made of, "" when some of it lies where nobody looks.
+define all_in_package(p: Package, said: list of text) -> text:
+    lines = nb_lines(read_file("Orbit.toml"))
+    runtime = nb_setting(lines, "runtime", default_runtime())
+    tools = path_parent(self_dist_dir()) + "/tools"
+    code = all_that_goes_in(p.path, nb_setting(lines, "compiler", default_compiler()), runtime, nb_orb_dirs(lines))
+    if code is "" or any(p.assets, (a: text) -> truth: contains(a, "..") or contains(a, ":") or starts_with(a, "/")): return ""
+    # Steam and those who make the cards have files of their own, which their folder is asked for.
+    others = loop name in ["ORION_STEAM", "ORION_UPSCALERS"] where env(name) is not "": files_as_they_are(env(name))
+    itself = "{modified_at(program_path())} {loop f in ["setup_stub.or", "setup_ui.html"]: modified_at("{tools}/{f}")}"
+    sha256_hex(join([code, join(said, " "), itself, "{has_mingw()}", files_as_they_are(runtime), files_as_they_are("models"), files_as_they_are("sounds")] + others, "\n"))
+
+define files_as_they_are(folder: text) -> text: join(loop f in all_below(folder): "{modified_at(f)} {file_size(f)} {f}", "\n")
+
+# What lies there of it now. Somebody may have taken some of it away.
+define packaged_files(p: Package) -> text:
+    beside = loop f in list_dir(p.out) where starts_with(f, "{p.name}-"): "{p.out}/{f}"
+    folders = loop d in list_dirs(p.out) where d is p.name or starts_with(d, "{p.name}-"): files_as_they_are("{p.out}/{d}")
+    sha256_hex(join((loop f in beside where is_file(f): "{modified_at(f)} {file_size(f)} {f}") + folders, "\n"))
 
 # Its C library is all that clang lacks.
 define has_mingw() -> truth: run_command_quiet("x86_64-w64-mingw32-gcc", ["--version"]) is 0 and run_command_quiet("ld.lld", ["--version"]) is 0

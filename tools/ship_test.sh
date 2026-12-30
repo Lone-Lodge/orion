@@ -45,6 +45,7 @@ case "$(uname -s)" in
     Darwin) tag=macos; exe="dist/boat/Bo & the boat.app/Contents/MacOS/boat" ;;
     *) tag=linux; exe="dist/boat/boat" ;;
 esac
+case $tag in win) tag_said=windows ;; macos) tag_said=mac ;; *) tag_said=linux ;; esac
 [ -x "$exe" ] || { cat said.txt; fail "no program at $exe"; }
 [ "$(cd / && "$WORK/$exe" say | tr -d '\r')" = "the first level" ] || fail "the program does not find its file from another folder"
 grep -qa "orion bridge " "$exe" && fail "the program can be reached by \`orbit ask\`"
@@ -120,8 +121,18 @@ else
     fi
 fi
 
+# Again with nothing changed it is there at once, and a level that is changed or an archive that is gone is seen.
+"$ORBIT" package $tag_said > /dev/null 2>&1; again="$("$ORBIT" package $tag_said 2>&1)"; echo "$again" > said.txt
+grep -q "nothing has changed" said.txt || { cat said.txt; fail "what is the same is made again"; }
+echo "the second level" > levels/deep/one.txt
+"$ORBIT" package $tag_said > said.txt 2>&1
+[ "$(cd / && "$WORK/$exe" say | tr -d '\r')" = "the second level" ] || { cat said.txt; fail "a changed file is not in the new package"; }
+rm -f dist/boat-2.0-*
+"$ORBIT" package $tag_said > said.txt 2>&1
+[ -n "$(ls dist/boat-2.0-* 2> /dev/null)" ] || { cat said.txt; fail "an archive that was taken away is not made again"; }
+
 # A project as `orbit new` makes it, where the program lies beside Orbit.toml, and which has a scene with a misspelled model.
-(cd "$WORK" && "$ORBIT" new hut windowless > /dev/null && cd hut && mkdir scenes && printf 'thing a:\n    model = "hutt"\n' > scenes/start.scene && "$ORBIT" package $([ $tag = win ] && echo windows || { [ $tag = macos ] && echo mac || echo linux; }) > ../said.txt 2>&1) || { cat said.txt; fail "a new project cannot be packaged"; }
+(cd "$WORK" && "$ORBIT" new hut windowless > /dev/null && cd hut && mkdir scenes && printf 'thing a:\n    model = "hutt"\n' > scenes/start.scene && "$ORBIT" package $tag_said > ../said.txt 2>&1) || { cat said.txt; fail "a new project cannot be packaged"; }
 grep -q "start.scene:2 has the model .hutt." said.txt || { cat said.txt; fail "a misspelled model is not told"; }
 [ $tag != win ] || [ -n "$(ls hut/dist/*-setup.exe 2>/dev/null)" ] || { cat said.txt; fail "no setup exe for a new project"; }
 
