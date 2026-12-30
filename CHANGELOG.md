@@ -30,6 +30,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `split(word, "")` gives the letters.
 - A function of one's own may be called `push`, `get` or `contains` although the language has one: in that file, and in the
   project's files that use it, a call is a call to it.
+- `is_open(handle)` in `file` and `net` was called `ok`, which took the word from every `result` in a program with `use file`.
 - `max(xs)` and `sort_by(xs, (x): x.age)` are refused with the right word, `max_of` and `sort_by_key`.
 - `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with
   the bits of a fraction; so did `map_values` on every table of fractions.
