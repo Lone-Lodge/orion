@@ -34,6 +34,7 @@ use thuds (thuds_ahead)
 use ui (read_out, screen, tell_keys)
 use vfx (learn)
 use sound (Sound)
+use vale (off_path)
 use warden
 use wilds (wild_sounds)
 use window (Screen)
@@ -50,6 +51,7 @@ modes = [
     mode("film", free, [])]
 
 menu_look = folio_look()
+kept_as = "Darkwood"
 
 # The same key goes into the film and out of it.
 actions = [action("film", ["6"], "The film, or ride"), action("bag", ["i"], "The bag"), action("warden page", ["k", "back"], "What the warden has learnt"), action("journal", ["j"], "The journal")]
@@ -185,6 +187,15 @@ system goes(hands, edit outing: Outing, folio: Folio, trading: Trading, now):
         outing.was = r
         outing.reins = WoodReins{go: hands.go, turned: r.turned - hands.look.x, tilt: clamp(r.tilt - hands.look.y, -0.35, 1.1), fast: hands.fast}
 
+# Where one is goes with the game, so that one goes on from there the next time. Not before the picture has put one there.
+system place_is_kept(edit outing: Outing, edit afoot: Afoot) every 1 seconds:
+    if outing.film: return
+    here: Vec3 = slot_get("darkwood:hero", vec3(0, 0, -520))
+    if afoot.goes and slot_get("darkwood:foot times", -1) is afoot.times:
+        afoot.z = here.z
+        afoot.off = off_path(here)
+    if not afoot.goes and slot_get("darkwood:times", -1) is outing.times: outing.z = here.z
+
 define ways_to_begin() -> list of WayToBegin: [WayToBegin{name: "The warden", sends: [send(ToFoot{})]}, WayToBegin{name: "The film", sends: [send(ToFilm{})]}]
 
 # The film in the middle of each of its shots, and a ride from each halt.
@@ -261,7 +272,7 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
                 choose learn(edit w.fx, embed "warden.effects"):
                     ok(_n) then _ = 0
                     error(why) then log_error("warden.effects: {why}")
-    stands_as_kept(edit w, g.spoils.fell)
+    stands_as_kept(edit w, g.spoils)
     gives = warden_gives(g.learning, g.folio, g.spoils, g.wares)
     if length(wardens) > 0 and slot_get("darkwood:learnt", no_gives()) is not gives:
         slot_set("darkwood:learnt", gives)
@@ -301,14 +312,15 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
     keep_here("darkwood", [w])
     some(OwnPicture{seen: out.view, copies: out.copies + it + there})
 
-# A game that begins anew has all its foes, and one that goes on lacks those that had fallen when it was left.
-define stands_as_kept(edit w: Wildwood, fell: list of text):
-    if slot_get("darkwood:anew", false):
-        slot_set("darkwood:anew", false)
-        if slot_get("darkwood:stood", false): wildwood_anew(edit w)
-        loop name in ["darkwood:keeper felled", "trail:gathered", "trail:called", "trail:eskil home"]: slot_set(name, false)
-    else if not slot_get("darkwood:stood", false): loop i, name in camp_names: if has(fell, name): clears_out(edit w, wood_camps()[i])
-    slot_set("darkwood:stood", true)
+# Another game than the one the picture last saw, a new one or one that was kept: all the foes are there again, but for those who had fallen in it.
+define stands_as_kept(edit w: Wildwood, spoils: Spoils):
+    if slot_get("darkwood:game", 0) is spoils.game: return
+    if slot_get("darkwood:game", 0) is not 0: wildwood_anew(edit w)
+    slot_set("darkwood:game", spoils.game)
+    loop i, name in camp_names: if has(spoils.fell, name): clears_out(edit w, wood_camps()[i])
+    loop name in ["darkwood:keeper felled", "trail:gathered", "trail:called", "trail:eskil home"]: slot_set(name, false)
+    # And one stands where one was in it.
+    loop name in ["darkwood:foot times", "darkwood:times"]: slot_set(name, -1)
 
 define no_gives() -> TalentsGive: TalentsGive{times: {}, adds: {}, opens: [], shut: []}
 
@@ -686,3 +698,22 @@ define test_what_runa_is_told_has_something_come_of_it():
         true_one = said_in(true_one, name, [])
     require true_one.now.game.pursuit.goal is "told"
     require fact(said_in(true_one, "runa", []).now.game.facts, "where_they_lie.done") is 1
+
+# One who is in the middle of something and leaves is there the next time.
+define test_the_game_is_kept_as_it_was_left():
+    e = orion_engine()
+    edit g = said_in(stands_there_new(), "board", ["reads.wolves"])
+    slot_set("darkwood:foot times", g.now.game.afoot.times)
+    slot_set("darkwood:hero", vec3(14.5, 0, -100))
+    slot_set("darkwood:camps", ["men below"])
+    g = goes_on(e, g, 1.2)
+    slot_set("darkwood:foot times", -1)
+    choose save_game("Darkwood/kept in a test", g.now.game):
+        error(why) then: require why is ""
+        ok(_yes) then _ = 0
+    choose load_game("Darkwood/kept in a test", first_stood(e).now.game, []):
+        error(why) then: require why is ""
+        ok(back) then:
+            require back.afoot.goes and abs(back.afoot.z + 100) < 0.1 and back.spoils.fell is ["men below"] and back.spoils.game is not 0
+            require quests_now(back.questing.quests) is ["wolves"] and back.folio.packed and count_goods(back.folio.bag, "coin") is 128
+    remove_saved_game("Darkwood/kept in a test")
