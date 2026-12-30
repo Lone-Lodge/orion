@@ -16,6 +16,7 @@ draw_scene(edit r, v, [vale_ground(m), vale_fence(m)] + lying(w, vale_strewn(), 
 - **`way_lanterns` is where lanterns hang** on the posts of `vale_fence`. Their light is the game's.
 - **`vale_bars` is what one can not go through**: rocks, posts, fences, stumps and fallen trunks. `bar_near` asks whether one is close.
 - **`vale_strewn` is what lies there**: rocks, fallen trunks, stumps, and roots along the path, drawn by `lying` of `oldwood`.
+- **`brook` is a brook over the path** at `brook_at`, with stones in it. `brook_over` is how deep it is at a place: who treads there splashes.
 - `vale_hearth` is wood laid for a fire in a ring of stones.
 
 In `games/darkwood` one rides there.
