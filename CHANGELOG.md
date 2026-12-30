@@ -110,6 +110,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
 - **The Library in games that draw by themselves** - Bramblewick has towers, halls, walls and houses to drag in, and the Material panel has its
   pictures there too. Undo in the editor goes on with the game's own steps when it has none left (`editor_undoes`), and says nothing in red.
+- **Faster hands in the editor** - Shift and pull chooses all in a frame, digits typed while one pulls say just how far, Esc puts it back, and Ctrl D goes on as far as the last copy was moved.
+- **A template from a thing** - Template in the ring round it, and Change all gives what one of them says to every other of its kind.
+- **A finished game from the editor** - for Windows, the web or Android, from the search or the ring under Space, made beside the game that goes on.
 - **Large scenes in the editor** - a thing is pulled among ten thousand without a hitch (one picture took 830 ms and takes 27, and undo 550 and now 27, on the same machine): only what was
   changed is read, compared and stood anew. The open editor lays its tools out ten times a second when nobody touches them, which halves what a picture costs.
 - **Comparing costs less** - two long texts are compared where they lie, `starts_with` and `ends_with` read no more than they have to, and `x is none` asks only which of the two `x` is.
