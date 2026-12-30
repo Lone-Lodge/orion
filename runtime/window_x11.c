@@ -81,11 +81,12 @@ static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
 #define HAS_OWN_TOP
+#define HAS_SIDES
 #include "screen_events.h"
 #include "pads.h"
 static int keeps, kept_now, in_front, hidden;
 /* Not every desktop says who is in front, so what is seen goes at full pace. */
-static int wnd_seen(void) { return hidden ? SEEN_NOT : SEEN_FRONT; }
+static int wnd_seen(void) { return hidden && !side_seen() ? SEEN_NOT : SEEN_FRONT; }
 static double wnd_hertz(void) { return 0; }
 static void pads_begin(void);
 
@@ -286,8 +287,78 @@ static void write_key(XInputEvent *in) {
     }
 }
 
+/* ---- Windows beside this one ----
+ * The desktop has the frame of each, moves it between the screens and keeps it over the program's own. */
+static void side_main(int *x, int *y) {
+    XID other;
+    *x = *y = 0;
+    if (display) pXTranslateCoordinates(display, window, pXDefaultRootWindow(display), 0, 0, x, y, &other);
+}
+
+static int side_of(XID which) {
+    for (int i = 1; which != window && i <= SIDES; i++) if (orion_sides[i].is_open && (XID)orion_sides[i].handle == which) return i;
+    return 0;
+}
+
+i64 wnd_side_open(const char *title, i64 x, i64 y, i64 wide, i64 high) {
+    int n = side_free(), all_wide, all_high;
+    if (!display || !n || wide < 1 || high < 1) return 0;
+    all_wide = pXDisplayWidth(display, pXDefaultScreen(display)), all_high = pXDisplayHeight(display, pXDefaultScreen(display));
+    /* All of it is seen, also when the screen it stood on is gone. */
+    if (x + wide > all_wide) x = all_wide - wide;
+    if (y + high > all_high) y = all_high - high;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    XID own = window, w = pXCreateSimpleWindow(display, pXDefaultRootWindow(display), (int)x, (int)y, (unsigned)wide, (unsigned)high, 0, 0, 0);
+    if (!w) return 0;
+    pXSelectInput(display, w, 1 | 2 | 4 | 8 | 64 | (1 << 16) | (1 << 17) | (1 << 21));
+    pXSetWMProtocols(display, w, &delete_message, 1);
+    pXStoreName(display, w, title);
+    pXChangeProperty(display, w, named("_NET_WM_NAME"), named("UTF8_STRING"), 8, 0, (const unsigned char *)title, (int)strlen(title));
+    pXChangeProperty(display, w, 68 /* it belongs to */, 33, 32, 0, (const unsigned char *)&own, 1);
+    XSizeHints hints = {.flags = 1 | 2 | 512, .x = (int)x, .y = (int)y, .wide = (int)wide, .high = (int)high, .gravity = 10};
+    pXSetWMNormalHints(display, w, &hints);
+    pXMapWindow(display, w);
+    pXFlush(display);
+    orion_sides[n] = (side_window){.is_open = 1, .x = (int)x, .y = (int)y, .wide = (int)wide, .high = (int)high, .handle = (void *)w};
+    return n;
+}
+
+i64 wnd_side_shut(i64 which) {
+    if (which < 1 || which > SIDES || !orion_sides[which].is_open) return 0;
+    if (orion_side_ends) orion_side_ends((int)which);
+    if (display) pXDestroyWindow(display, (XID)orion_sides[which].handle), pXFlush(display);
+    orion_sides[which] = (side_window){0};
+    return 1;
+}
+
+/* What is only of the window itself. 1 when that is all. */
+static int side_event(int n, XEvent *e) {
+    side_window *s = &orion_sides[n];
+    XID other;
+    switch (e->type) {
+    case VisibilityNotify: s->hidden = e->seen.state == 2; return 1;
+    case UnmapNotify: s->hidden = 1; return 1;
+    case MapNotify: s->hidden = 0; return 1;
+    case ConfigureNotify:
+        s->wide = e->configure.width, s->high = e->configure.height;
+        pXTranslateCoordinates(display, (XID)s->handle, pXDefaultRootWindow(display), 0, 0, &s->x, &s->y, &other);
+        return 1;
+    case ClientMessage:
+        if ((XID)e->client.data[0] == delete_message) s->shut = 1;
+        return 1;
+    case PropertyNotify: return 1;
+    }
+    return 0;
+}
+
 static void read_event(XEvent *e) {
     XInputEvent *in = &e->input;
+    int n = e->any.window == window ? 0 : side_of(e->any.window);
+    /* One that has just been ended still tells. */
+    if (!n && e->any.window != window && e->type != SelectionRequest && e->type != SelectionNotify) return;
+    if (n && side_event(n, e)) return;
+    if (e->type == KeyPress || e->type == KeyRelease || e->type == ButtonPress || e->type == ButtonRelease || e->type == MotionNotify) side_place(n, &in->x, &in->y);
     switch (e->type) {
     case KeyPress:
         event_add(EV_KEY_DOWN, key_of_scan_x(in->code), in->x, in->y);
@@ -309,14 +380,14 @@ static void read_event(XEvent *e) {
     case ButtonPress:
         if (in->code >= 4 && in->code <= 7)
             event_add(EV_WHEEL, 0, in->code == 6 ? -120 : in->code == 7 ? 120 : 0, in->code == 4 ? 120 : in->code == 5 ? -120 : 0);
-        else if (!pulls(in)) event_add(EV_MOUSE_DOWN, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
+        else if (n || !pulls(in)) event_add(EV_MOUSE_DOWN, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
         break;
     case ButtonRelease:
         if (in->code < 4 || in->code > 7) event_add(EV_MOUSE_UP, in->code == 2 ? 3 : in->code == 3 ? 2 : (int)in->code, in->x, in->y);
         break;
     case MotionNotify:
-        if (kept_now || drags(in)) break;
-        if (top_high > 0) point_at_edge(in->x, in->y);
+        if (kept_now || (!n && drags(in))) break;
+        if (!n && top_high > 0) point_at_edge(in->x, in->y);
         event_add(EV_MOUSE_MOVE, 0, in->x, in->y);
         break;
     case PropertyNotify: if (e->property.name == named("_NET_WM_STATE")) look_at_state(); break;
@@ -701,6 +772,7 @@ i64 wnd_close(void) {
     one_more = 0;
     pads_end();
     if (!display) return 0;
+    for (int i = 1; i <= SIDES; i++) wnd_side_shut(i);
     pXDestroyWindow(display, window);
     pXCloseDisplay(display);
     display = NULL;

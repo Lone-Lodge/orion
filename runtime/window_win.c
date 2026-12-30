@@ -14,6 +14,7 @@ static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
 #define HAS_OWN_TOP
+#define HAS_SIDES
 #include "screen_events.h"
 #include "pads.h"
 
@@ -231,8 +232,10 @@ static int over_frame(HWND w, UINT message, WPARAM hit, LPARAM l) {
     return 1;
 }
 
+static int side_of(HWND which);
 static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     int x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
+    if (message >= WM_MOUSEMOVE && message <= WM_MBUTTONUP) side_place(side_of(w), &x, &y);
     static int buttons;
     static unsigned high;
     switch (message) {
@@ -321,6 +324,103 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         return 0;
     }
     return DefWindowProcW(w, message, wp, l);
+}
+
+static wchar_t *wide_text(const char *t);
+
+/* ---- Windows beside this one ----
+ * Windows has the frame of each, moves it between the screens and keeps it over the program's own, which it is put away with. */
+static void side_main(int *x, int *y) {
+    POINT at = {0, 0};
+    if (window) ClientToScreen(window, &at);
+    *x = at.x, *y = at.y;
+}
+
+static int side_of(HWND which) {
+    for (int i = 1; i <= SIDES; i++) if (orion_sides[i].is_open && orion_sides[i].handle == (void *)which) return i;
+    return 0;
+}
+
+/* Is it one of ours that is typed in? */
+static int is_front(void) {
+    HWND front = GetForegroundWindow();
+    return front == window || side_of(front);
+}
+
+static LRESULT CALLBACK on_side(HWND w, UINT message, WPARAM wp, LPARAM l) {
+    int n = side_of(w), x = GET_X_LPARAM(l), y = GET_Y_LPARAM(l);
+    side_window *s = &orion_sides[n];
+    if (!n) return DefWindowProcW(w, message, wp, l);
+    switch (message) {
+    case WM_CLOSE: s->shut = 1; return 0;
+    case WM_MOVE: s->x = x, s->y = y; return 0;
+    case WM_SIZE:
+        s->hidden = wp == SIZE_MINIMIZED;
+        if (LOWORD(l) && HIWORD(l)) s->wide = LOWORD(l), s->high = HIWORD(l);
+        return 0;
+    case WM_SHOWWINDOW: s->hidden = !wp; break;
+    case WM_DPICHANGED: {
+        RECT *to = (RECT *)l;
+        SetWindowPos(w, NULL, to->left, to->top, to->right - to->left, to->bottom - to->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_PAINT: ValidateRect(w, NULL); return 0;
+    /* What is done with keys and mouse is the same in all of them. A finger comes as a mouse. */
+    case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: case WM_SYSCOMMAND: case WM_CHAR: case WM_ERASEBKGND:
+    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: case WM_SETFOCUS: case WM_KILLFOCUS:
+    case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
+        return on_message(w, message, wp, l);
+    }
+    return DefWindowProcW(w, message, wp, l);
+}
+
+i64 wnd_side_open(const char *title, i64 x, i64 y, i64 wide, i64 high) {
+    static int known;
+    int n = side_free();
+    if (!window || !n || wide < 1 || high < 1) return 0;
+    if (!known++) {
+        WNDCLASSW kind = {0};
+        kind.lpfnWndProc = on_side;
+        kind.hInstance = GetModuleHandleW(NULL);
+        kind.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+        kind.hIcon = LoadIconW(kind.hInstance, MAKEINTRESOURCEW(1));
+        kind.lpszClassName = L"OrionSide";
+        RegisterClassW(&kind);
+    }
+    RECT r = {(LONG)x, (LONG)y, (LONG)(x + wide), (LONG)(y + high)};
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    /* The screen it stood on may be gone: then it comes to the nearest, whole. */
+    POINT title_at = {(r.left + r.right) / 2, (r.top + (LONG)y) / 2};
+    if (!MonitorFromPoint(title_at, MONITOR_DEFAULTTONULL)) {
+        MONITORINFO on = {.cbSize = sizeof on};
+        GetMonitorInfoW(MonitorFromPoint(title_at, MONITOR_DEFAULTTONEAREST), &on);
+        LONG w = r.right - r.left, h = r.bottom - r.top, left = r.left, top = r.top;
+        if (left + w > on.rcWork.right) left = on.rcWork.right - w;
+        if (top + h > on.rcWork.bottom) top = on.rcWork.bottom - h;
+        if (left < on.rcWork.left) left = on.rcWork.left;
+        if (top < on.rcWork.top) top = on.rcWork.top;
+        r = (RECT){left, top, left + w, top + h};
+    }
+    HWND w = CreateWindowExW(0, L"OrionSide", wide_text(title), WS_OVERLAPPEDWINDOW, r.left, r.top, r.right - r.left, r.bottom - r.top, window, NULL, GetModuleHandleW(NULL), NULL);
+    if (!w) return 0;
+    RECT inside;
+    POINT at = {0, 0};
+    GetClientRect(w, &inside);
+    ClientToScreen(w, &at);
+    orion_sides[n] = (side_window){.is_open = 1, .x = at.x, .y = at.y, .wide = inside.right, .high = inside.bottom, .handle = w};
+    ShowWindow(w, SW_SHOWNOACTIVATE);
+    return n;
+}
+
+i64 wnd_side_shut(i64 which) {
+    if (which < 1 || which > SIDES || !orion_sides[which].is_open) return 0;
+    HWND w = orion_sides[which].handle;
+    int was = GetForegroundWindow() == w;
+    if (orion_side_ends) orion_side_ends((int)which);
+    orion_sides[which] = (side_window){0};
+    DestroyWindow(w);
+    if (was && window) SetForegroundWindow(window);
+    return 1;
 }
 
 static wchar_t *wide_text(const char *t) {
@@ -853,10 +953,10 @@ static int wnd_seen(void) {
     static int covered;
     if (!window) return SEEN_FRONT;
     if (IsIconic(window)) return SEEN_NOT;
-    if (GetForegroundWindow() == window) { looked = 0; return SEEN_FRONT; }
+    if (is_front()) { looked = 0; return SEEN_FRONT; }
     ULONGLONG now = GetTickCount64();
     if (now - looked > 250) looked = now, covered = is_covered();
-    return covered ? SEEN_NOT : SEEN_BESIDE;
+    return covered && !side_seen() ? SEEN_NOT : SEEN_BESIDE;
 }
 
 /* That of the screen it stands on: a window may be moved, and a screen set to another. */
@@ -883,7 +983,7 @@ i64 wnd_pump(void) {
         DispatchMessageW(&m);
     }
     /* Nothing is held on a pad while another window is in front. */
-    int front = GetForegroundWindow() == window;
+    int front = is_front();
     pads_of_xinput();
     pads_tell(front);
     look_with_mouse(front);
@@ -894,6 +994,7 @@ i64 wnd_close(void) {
     still_open = 0;
     one_more = 0;
     pads_end();
+    for (int i = 1; i <= SIDES; i++) wnd_side_shut(i);
     if (window) DestroyWindow(window);
     window = NULL;
     return 0;
