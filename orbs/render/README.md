@@ -68,7 +68,8 @@ define main():
 - **`balls`** in `Copies` is for a list that one ball does not fit: several that all of it is in, one for each piece
   of ground for instance. What is left on things with `Render.marks` is then looked for only where some lies, which can
   cost as much as all the light on it. `are_marked(balls)` tells in which some lies, for who wants to make two lists of
-  one: `vista` does so with its ground.
+  one: `vista` does so with its ground. `by_cells(items, model.reach)`
+  makes them of what stands still: `marks_come` in every picture says when to ask `marked_side` for the two lists anew.
 - **`mirrors`** in `Copies` are looks that work out what a level mirror shows as if it lay still, before the picture is drawn: the last
   one at half the size and those before it at an eighth, which it reads as `mirrors_far`. Rays side by side then go the same way, and the
   long way through the blocks is asked for few. `mirrored_in_blocks` answers what is there with how far off it
