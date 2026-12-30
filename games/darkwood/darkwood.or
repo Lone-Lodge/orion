@@ -11,12 +11,14 @@ use engine
 use glb (Movement, model_in)
 use loading (load_again)
 use log (log_error)
+use hud
 use math
 use pending (note_working)
 use puppet (rig_of)
 use render (Copies, Effort, Render)
 use steer (Steer, action, mode)
 use swordplay (read_style, stroke_named)
+use ui (read_out, screen)
 use vfx (learn)
 use warden
 use window (Screen)
@@ -28,8 +30,8 @@ modes = [
         action("town", ["4", "down"], "To the town"), action("warden", ["5", "r3"], "On foot, with the sword"), action("mounts", ["x", "south"], "Get off")]),
     mode("foot", locked, [
         action("light", ["mouse_left", "west"], "Strike"), action("heavy", ["e", "north"], "Strike hard"), action("guard", ["mouse_right", "l1"], "Guard, and turn a blow back"),
-        action("aside", ["space", "south"], "Leap aside, or up where nobody is near"), action("rime", ["q", "l2"], "Rime"), action("thunder", ["r", "r2"], "Thunder"), action("tremor", ["c", "r1"], "Tremor"),
-        action("keep", ["tab", "mouse_middle", "r3"], "Keep an eye on one"), action("mounts", ["x", "left"], "Get on the horse"), action("ride", ["1", "up"], "Ride")]),
+        action("aside", ["space", "south"], "Leap aside, or up where nobody is near"), action("cast", ["r", "r2"], "Do the spell one has ready"), action("wheel", ["q", "l2"], "Hold to choose another spell"),
+        action("keep", ["tab", "mouse_middle", "r3"], "Keep an eye on one"), action("sword", ["h", "down"], "Draw the sword, or put it away"), action("mounts", ["x", "left"], "Get on the horse"), action("ride", ["1", "up"], "Ride")]),
     mode("film", free, [])]
 
 # The same key goes into the film and out of it.
@@ -48,11 +50,11 @@ event ToFoot: z: f32 = -196, off: f32 = 1, here: truth = false
 
 # `at` is how far into the film it is, in seconds. `z` is where one was last put in the saddle, and `times` how many times one was.
 # `was` are the reins of the step before.
-singleton Outing: film: truth = false, at: f32 = 0, z: f32 = -520, times: number = 0, since: f32 = 0, reins: WoodReins = WoodReins{}, was: WoodReins = WoodReins{}, here: truth = false, leaves: truth = false
+singleton Outing: film: truth = false, at: f32 = 0, z: f32 = -520, times: number = 0, since: f32 = 0, reins: WoodReins = WoodReins{}, was: WoodReins = WoodReins{}, calm: f32 = 0, here: truth = false, leaves: truth = false
 
 # Who goes on foot. `asks` is all that was asked for, and the first of them is number `first`: a picture takes those that have come since the last. `look`
 # is how far one has turned, all in all.
-singleton Afoot: goes: truth = false, here: truth = false, mounts: truth = false, by_horse: truth = false, z: f32 = -196, off: f32 = 1, times: number = 0, go: Vec2 = Vec2{x: 0, y: 0}, look: Vec2 = Vec2{x: 0, y: 0}, fast: truth = false, guards: truth = false, asks: list of text = [], first: number = 0, told: WardenTold = WardenTold{life: 1, breath: 1, power: 1, rime: 1, thunder: 1, tremor: 1, felled: 0, down: false, fights: false}
+singleton Afoot: goes: truth = false, here: truth = false, mounts: truth = false, by_horse: truth = false, z: f32 = -196, off: f32 = 1, times: number = 0, go: Vec2 = Vec2{x: 0, y: 0}, look: Vec2 = Vec2{x: 0, y: 0}, fast: truth = false, guards: truth = false, spell: number = 0, wheel: truth = false, points: number = 0, way: Vec2 = Vec2{x: 0, y: 0}, met: text = "", met_for: f32 = 99, has_met: list of text = [], asks: list of text = [], first: number = 0, told: WardenTold = WardenTold{}
 
 system foot_begins(it: ToFoot, edit outing: Outing, edit afoot: Afoot, edit doing: Doing):
     outing = Outing{..outing, film: false, since: 0, leaves: false}
@@ -91,19 +93,43 @@ system chooses(hands, outing: Outing, edit world):
     if presses(hands, "ride"): send(edit world, ToRide{})
     if presses(hands, "warden"): send(edit world, ToFoot{})
 
-what_it_does = ["light", "heavy", "aside", "rime", "thunder", "tremor", "keep"]
+what_it_does = ["light", "heavy", "aside", "sword", "keep"]
 
-system goes_afoot(hands, edit afoot: Afoot, edit world):
+system goes_afoot(hands, edit afoot: Afoot, edit outing: Outing, now, edit world):
     if not afoot.goes or not is_there(): return
-    asked = loop name in what_it_does where presses(hands, name): collect name
+    edit asked = loop name in what_it_does where presses(hands, name): collect name
+    # While the ring is open the hand points in it and not in the world, and letting go of the key chooses.
+    if holds(hands, "wheel"):
+        if not afoot.wheel:
+            afoot.wheel = true
+            afoot.points = afoot.spell
+            afoot.way = vec2(0, 0)
+        afoot.way = no_longer(vec2(afoot.way.x + hands.look.x * 5, afoot.way.y + hands.look.y * 5))
+        afoot.points = spell_towards(afoot.way, afoot.points)
+        asked = []
+    else if afoot.wheel:
+        afoot.wheel = false
+        afoot.spell = afoot.points
+    if presses(hands, "cast") and not afoot.wheel: asked = append(asked, spell_at(afoot.spell).name)
     # Those that are long taken are let go of.
     if length(afoot.asks) > 24:
         afoot.first += length(afoot.asks) - 8
         afoot.asks = loop i in length(afoot.asks) - 8 until length(afoot.asks): collect afoot.asks[i]
-    afoot = Afoot{..afoot, go: hands.go, look: add2(afoot.look, hands.look), fast: hands.fast, guards: holds(hands, "guard"), asks: afoot.asks + asked}
+    afoot = Afoot{..afoot, go: hands.go, look: if afoot.wheel then afoot.look else add2(afoot.look, hands.look), fast: hands.fast, guards: holds(hands, "guard"), asks: afoot.asks + asked}
     afoot.told = slot_get("darkwood:told", afoot.told)
+    outing.calm = if afoot.told.fights or afoot.told.life < 0.98 or length(asked) > 0 or afoot.wheel then 0 else outing.calm + now.seconds
+    afoot.met_for += now.seconds
+    if afoot.told.meets is not "" and not has(afoot.has_met, afoot.told.meets):
+        afoot.has_met = append(afoot.has_met, afoot.told.meets)
+        afoot.met = afoot.told.meets
+        afoot.met_for = 0
     loop s in slot_get("darkwood:heard", nothing_heard()): send(edit world, PlaySound{sound: s.sound, at: some(s.at), loud: s.loud, group: "fight"})
     slot_set("darkwood:heard", nothing_heard())
+
+# So far out that one is quick to turn to another.
+define no_longer(way: Vec2) -> Vec2:
+    far = sqrt(way.x * way.x + way.y * way.y)
+    if far > 1 then vec2(way.x / far, way.y / far) else way
 
 define nothing_heard() -> list of WardenSound: []
 
@@ -204,7 +230,10 @@ define foot_with(edit w: Wildwood, edit wardens: list of Warden, afoot: Afoot, n
         slot_set("darkwood:looked", afoot.look)
         slot_set("darkwood:foot clock", now.clock)
     clock = now.clock - (1 - now.part) * now.seconds
-    dt = clamp(clock - slot_get("darkwood:foot clock", clock), 0, 0.1)
+    # Time nearly stands while one chooses a spell.
+    pace = slot_get("darkwood:pace", 1.0 as f32)
+    slot_set("darkwood:pace", pace + ((if afoot.wheel then 0.12 else 1) - pace) * 0.2)
+    dt = clamp(clock - slot_get("darkwood:foot clock", clock), 0, 0.1) * pace
     slot_set("darkwood:foot clock", clock)
     taken = slot_get("darkwood:asked", 0)
     asks = loop i, name in afoot.asks where afoot.first + i >= taken: collect name
@@ -230,7 +259,7 @@ define foot_with(edit w: Wildwood, edit wardens: list of Warden, afoot: Afoot, n
     go = if afoot.mounts then scale2(vec2(dot(way, vec3(0 - level.z, 0, level.x)), dot(way, level)), min(1 / max(magnitude(way), 0.01), 1)) else afoot.go
     if dt > 0 or length(asks) > 0:
         warden_goes(edit wardens[0], edit w, WardenAsks{go: go, look: sub2(afoot.look, looked), fast: afoot.fast, guards: afoot.guards, asks: asks}, dt)
-    slot_set("darkwood:told", warden_told(wardens[0]))
+    slot_set("darkwood:told", warden_told(wardens[0], w))
     slot_set("darkwood:heard", slot_get("darkwood:heard", nothing_heard()) + warden_sounds(edit wardens[0]))
     true
 
@@ -324,4 +353,25 @@ define test_the_style_and_the_figure_know_each_other():
         error(why) then: require why is ""
         ok(s) then:
             loop k in s.strokes: require any(g.movements, (m: Movement) -> truth: m.name is k.move)
-            require is_some(stroke_named(s, "answer")) and length(loop k in s.strokes where k.asked is not "": collect k.asked) is 6
+            require is_some(stroke_named(s, "answer")) and all(spells, (it: Spell) -> truth: is_some(stroke_named(s, it.name)))
+
+# The ring of spells: the hand points in it while its key is held, and letting go of it chooses.
+define test_a_spell_is_chosen_in_the_ring_and_done_with_one_key():
+    slot_set("darkwood:made", true)
+    e = orion_engine()
+    s = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    begins = orion_sent(first_stood(e), [send(ToFoot{})])
+    open = run_systems(e.systems, begins, Turn{hands: Steer{go: vec2(0, 0), look: vec2(0.2, 0), fast: false, down: ["wheel"]}, began: ["wheel"], did: [], step: 1 / 60, screen: s})
+    require open.now.game.afoot.wheel and open.now.game.afoot.points is not 0
+    # The world does not turn meanwhile.
+    require open.now.game.afoot.look.x is 0
+    shut = with_keys(open, "", 0.05).now.game.afoot
+    require not shut.wheel and shut.spell is open.now.game.afoot.points
+    cast = with_keys(with_keys(open, "", 0.05), "cast", 0.05).now.game.afoot
+    require cast.asks is [spell_at(shut.spell).name]
+
+define test_the_screen_says_how_it_goes():
+    slot_set("darkwood:made", true)
+    begins = with_keys(orion_sent(first_stood(orion_engine()), [send(ToFoot{})]), "", 0.1)
+    seen = read_out(screen(every_part(begins.now.game)))
+    require contains(seen, "Rime") and contains(seen, "Heavy blow")

@@ -126,6 +126,17 @@ thing that is `solid` says what it sounds like to walk on, by the names of `mate
 (`WalkSteps.ground`). Whoever lays a ground of its own writes `Footing.on`, as the kit `terrace` does. They are in the group `steps` of the mixer, and `WalkSteps.loud = 0` is
 for a game with steps of its own. Who has no such system asks `steps_heard`.
 
+Water answers who is in it. `splashes_heard` tells of each step, stroke, fall and rise, with where on the water and how hard:
+
+```
+loop s in splashes_heard(edit wet, a, dt):
+    stirs(edit country.rings, s.at, s.hard, screen.time)      # rings, `sea`
+    splash(edit fx, s.at, s.hard)                             # drops, `vfx`
+    _ = play_at(edit ears, splash_on(turn, s.hard), s.at)     # `thuds`
+```
+
+with `wades` in `sea` in every picture for the wake. `country` is a `Vista`, and `waters(country, screen.time)` draws them.
+
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 
 A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:
