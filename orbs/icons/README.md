@@ -24,7 +24,7 @@ A tool in the editor needs not even that: `tool("Water", right_side, view, did)`
 
 ## The drawings
 
-`library` is Orion's icon library as it was drawn, 96 of them, and `more` what it lacked: what one builds with, a pin and two
+`library` is Orion's icon library as it was drawn, 96 of them, and `more` what it lacked: what one builds with, a pin, a chain, an open lock and two
 arrows. Each is an SVG on a square of 24 with lines 1.7 thick. After a change, or a new one in `more`:
 
 ```sh
