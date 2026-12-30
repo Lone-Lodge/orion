@@ -37,6 +37,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `combine(words, {}, (t: table of number, w): ..)` takes the table's type from the function.
 - A type of one's own may be called `Option` or `Result`; `maybe` and `result` go on as before.
 - The arms of a `choose` may stand on one line, `choose way: up then down, down then up`.
+- A function written for any type is handed on by its name, `each(rows, max_of)`; `each(rows, (r): r[0])` where `rows` holds fractions, and
+  `combine(words, [], (t, w): append(t, w))` without a written type.
 - `find_where(users, (u): u.id is 3)` gives a `maybe`.
 - `max(xs)` and `sort_by(xs, (x): x.age)` are refused with the right word, `max_of` and `sort_by_key`.
 - `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with

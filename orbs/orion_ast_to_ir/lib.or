@@ -7818,7 +7818,10 @@ define otir_call_binds(fn_name: text, fn_value: IRFn, arg_ids: [number], gens: [
 
 # `{}` says nothing of what it will hold, so it is asked last: `combine(words, {}, (t: table of number, w): ..)`.
 define is_bare_empty(fn_value: IRFn, id: number) -> truth:
-    id >= 0 and fn_value.instructions[id].op is "map_lit" and length(fn_value.instructions[id].args) is 0
+    if id < 0 or length(fn_value.instructions[id].args) > 0: return false
+    # A list told what it holds, as in `names: list of text = []`, says so itself.
+    op = fn_value.instructions[id].op
+    op is "map_lit" or op is "list_lit" and is_number_ir(extract_list_elem(get_value_type(fn_value, id)))
 
 define with_bare_empties(fn_name: text, fn_value: IRFn, arg_ids: [number], gens: [text], binds: [text]) -> [text]:
     edit out = binds
@@ -9202,6 +9205,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
             out = set(node, "name", edits_value_name(get(node, "name")))
         else if is_word_as_value(get(node, "name")) and slot_has("subst:owner") and slot_get("subst:owner") is not "" and not slot_has(otir_k2("bound", slot_get("subst:owner"), get(node, "name"))):
             out = word_as_value(node)
+        else if slot_has("subst:owner") and slot_get("subst:owner") is not "" and is_open_fn(get(node, "name")) and not slot_has(otir_k2("bound", slot_get("subst:owner"), get(node, "name"))):
+            out = open_fn_as_value(node)
     if kind is "Lambda" and edits_walked(names) and has(node, "edited"):
         return edits_lambda(node, exprs[0])
     if kind is "Lambda" and edits_walked(names):
@@ -9299,6 +9304,25 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
 define is_word_as_value(name: text) -> truth:
     (name is "print_line" or name is "print" or name is "length" or name is "to_text" or name is "to_whole" or name is "to_real" or name is "bytes_of" or name is "text_of" or name is "map_keys" or name is "map_values") and get_or(declared_as("tdfn", name), "kind", "") is not "Fn"
 
+# `each(lists, max_of)` is `each(lists, (it): max_of(it))` for a function that is written for any type: the lambda
+# learns from where it is handed which one it is for.
+define is_open_fn(name: text) -> truth:
+    if not slot_has(num_k_note("opens", "", name)): return false
+    decl = declared_as("opens", name)
+    if get_or(decl, "kind", "") is not "Fn" or not has(decl, "generics") or length(get_list(decl, "generics")) is 0 or has(decl, "edit_fn"): return false
+    params = get_list(decl, "params")
+    length(params) > 0 and all(params, (p: table) -> truth: has(p, "type") and not has(p, "default") and get(get_map(p, "type"), "kind") is not "FnType" and get(get_map(p, "type"), "kind") is not "Fn")
+
+define open_fn_as_value(node: table) -> table:
+    name = get(node, "name")
+    line = dfv_line(node)
+    col = dfv_col(node)
+    slot_set("psr:lambdas", slot_get_number("psr:lambdas") + 1)
+    names = loop i in 0 until length(get_list(declared_as("opens", name), "params")): collect "it{i}"
+    body = {"kind": "Call", "callee": name, "args": loop n in names: collect {"kind": "Ident", "name": n, "line": line, "col": col}, "line": line, "col": col}
+    types = loop _n in names: collect {"kind": "Named", "name": "int"}
+    {"kind": "Lambda", "nr": slot_get_number("psr:lambdas"), "params": names, "param_types": types, "ret": {"kind": "Named", "name": ""}, "body": body, "line": line, "col": col}
+
 define word_as_value(node: table) -> table:
     name = get(node, "name")
     line = dfv_line(node)
@@ -9332,7 +9356,9 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
         out = set(out, "name", subst_name(get(s, "name"), names, exprs))
         value = if kind is "LetOrAssign" and edits_walked(names) then edits_written_back(get_map(s, "value"), get(s, "name")) else get_map(s, "value")
         calls = if edits_walked(names) then slot_get_number("edits:calls") else 0
-        out = set(out, "value", subst_expr(value, names, exprs))
+        # `f = max_of` is handed to nothing, so nothing tells which type it is for.
+        waits = get(value, "kind") is "Ident" and not has(s, "decl_type") and is_open_fn(get(value, "name"))
+        out = set(out, "value", if waits then value else subst_expr(value, names, exprs))
         if kind is "LetOrAssign" and edits_walked(names) and slot_get_number("edits:calls") > calls:
             refuse_lost_edit(value, get(s, "name"))
         if has(s, "names") and edits_walked(names) and slot_get_number("edits:calls") > calls:
@@ -12847,11 +12873,11 @@ define num_bound_real(callee: text, tv: text, level: number, args: [table], fn_n
         real = if depth is 0 then num_expr_real(arg, fn_name) else num_elem_real(arg, fn_name, depth - 1)
         if real:
             return true
-    loop i in 0 until (if level is 0 and slot_has(num_k_known("takesfn", callee, "")) then length(args) else 0):
+    loop i in 0 until (if slot_has(num_k_known("takesfn", callee, "")) then length(args) else 0):
         pname = num_told(num_k_pname(callee, num_arg_slot(callee, args[i], i)))
         if num_told(num_k_note("answertv", callee, pname)) is tv:
             loop site in num_fn_sites(num_arg_value(args[i]), fn_name):
-                if num_site_real(site, 0 - 1):
+                if (if level is 0 then num_site_real(site, 0 - 1) else slot_has(num_k_in(num_site_elem(site, 0 - 1), level - 1))):
                     return true
     false
 
@@ -13032,7 +13058,7 @@ define num_register_kept(t: table, site: text):
 
 # `node` lands in the list or table asked about at `site`, `depth` levels in.
 define num_keep_fns(node: table, fn_name: text, site: text, depth: number):
-    holders = num_holders(node)
+    holders = num_holders_in(node, fn_name)
     sites = num_sites(holders, fn_name)
     home = num_kept_site(site)
     loop i, one in holders:
@@ -13123,6 +13149,9 @@ define num_join_handed(callee: text, at: number, handed: table, args: [table], f
             tv = num_told(num_k_note("fttv", callee, "{pname}:{j}"))
             if slot_has(num_k_ftpar(callee, pname, j)) or (tv is not "" and num_bound_real(callee, tv, 0, args, fn_name)):
                 num_site_mark(site, j)
+            if tv is not "" and num_takes_a_holder(site, j):
+                loop d in 0 until num_levels():
+                    if num_bound_real(callee, tv, d + 1, args, fn_name): num_mark(num_k_in(num_site_elem(site, j), d))
             if tv is not "" and get(site, "at") is "lambda" and num_keeps_tuples(): num_join_lambda_tuple(callee, tv, get_map(site, "lam"), j, get(site, "owner"), args, fn_name)
             if tv is not "" and get(site, "at") is "name":
                 num_tell(num_k_note("fttv", get(site, "owner"), get(site, "name") + ":{j}"), num_bound_tv(callee, tv, 0, args, fn_name))
@@ -13134,6 +13163,16 @@ define num_join_handed(callee: text, at: number, handed: table, args: [table], f
             num_mark(answer)
         else if slot_has(answer) and num_site_answers(site):
             num_site_mark(site, 0 - 1)
+
+# `each(rows, (r): r[0])`: is what the lambda takes a list, a table or a `maybe`?
+define num_takes_a_holder(site: table, j: number) -> truth:
+    if get(site, "at") is "fn":
+        params = if get(declared_as("tdfn", get(site, "name")), "kind") is "Fn" then get_list(declared_as("tdfn", get(site, "name")), "params") else []
+        return j < length(params) and has(params[j], "type") and get(num_held_type(get_map(params[j], "type")), "kind") is not ""
+    if get(site, "at") is not "lambda" or not has(get_map(site, "lam"), "param_types"): return false
+    lam = get_map(site, "lam")
+    types: [table] = get_list(lam, "param_types")
+    j < length(types) and get(num_held_type(types[j]), "kind") is not ""
 
 # `sort_by_key(rows, ((_name, k)): -k)`: the pairs that the lambda takes are those in `rows`.
 define num_join_lambda_tuple(callee: text, tv: text, lam: table, j: number, owner: text, args: [table], fn_name: text):
@@ -13166,7 +13205,8 @@ define num_settle_lambda(lam: table, fn_name: text) -> table:
         out = set(out, "body", num_real_value(get_map(lam, "body"), fn_name))
     out = set(out, "body", num_real_elems(get_map(out, "body"), fn_name, num_k_in(num_k_lampar(lam, fn_name, 0 - 1), 1)))
     if num_keeps_tuples(): out = set(out, "body", num_real_tuple(get_map(out, "body"), fn_name, num_tuple_at(num_k_lampar(lam, fn_name, 0 - 1))))
-    if has(lam, "ret") and (num_holds_number(get_map(lam, "ret")) or get_or(get_map(lam, "ret"), "kind", "") is "TupleType"):
+    if has(lam, "ret") and get(num_held_type(get_map(lam, "ret")), "kind") is not "": out = set(out, "ret", num_resolve_part(unsettled_within(get_map(lam, "ret")), num_k_lampar(lam, fn_name, 0 - 1)))
+    else if has(lam, "ret") and (num_holds_number(get_map(lam, "ret")) or get_or(get_map(lam, "ret"), "kind", "") is "TupleType"):
         out = set(out, "ret", num_resolve_part(get_map(lam, "ret"), num_k_lampar(lam, fn_name, 0 - 1)))
     if not has(lam, "param_types"):
         return out
@@ -13309,7 +13349,7 @@ define num_join_tuple(node: table, fn_name: text, home: text, depth: number):
     if home is "" or not num_keeps_tuples():
         return
     if depth > 0:
-        holders = num_holders(node)
+        holders = num_holders_in(node, fn_name)
         num_join_held(holders, num_sites(holders, fn_name), fn_name, home, depth)
         return
     loop one in num_answers(node):
@@ -13420,7 +13460,7 @@ define num_answers(node: table) -> [table]:
 define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
     if num_none():
         return false
-    holders = num_holders(node)
+    holders = num_holders_in(node, fn_name)
     sites = num_sites(holders, fn_name)
     num_can_hold(holders, sites, fn_name) and num_holders_real(holders, sites, fn_name, depth)
 
@@ -13443,6 +13483,18 @@ define num_holders(node: table) -> [table]:
         if not (kind is "Int" or kind is "Str" or kind is "Float" or kind is "Binary" or kind is "Unary" or kind is "Cast" and not is_told(num_held_type(get_map(one, "type"))) or kind is "Lambda"):
             out = append(out, one)
     out
+
+# The same, with both sides of `t + x` where one of them is a name that is known to hold fractions.
+define num_holders_in(node: table, fn_name: text) -> [table]:
+    edit out = num_holders(node)
+    loop one in num_answers(node):
+        if get(one, "kind") is "Binary" and get(one, "op") is "+" and (num_name_holds(get_map(one, "left"), fn_name) or num_name_holds(get_map(one, "right"), fn_name)):
+            out = defer_concat(out, defer_concat(num_holders_in(get_map(one, "left"), fn_name), num_holders_in(get_map(one, "right"), fn_name)))
+    out
+
+define num_name_holds(node: table, fn_name: text) -> truth:
+    if get(node, "kind") is "Binary": return get(node, "op") is "+" and (num_name_holds(get_map(node, "left"), fn_name) or num_name_holds(get_map(node, "right"), fn_name))
+    get(node, "kind") is "Ident" and slot_has(num_k_elem(fn_name, get(node, "name")))
 
 define num_sites(holders: [table], fn_name: text) -> [text]:
     edit out = part([""], 0, 0)
@@ -13512,7 +13564,7 @@ define num_mark_elems(node: table, fn_name: text, depth: number):
 # real on either side is real on both. `from` says how far inside `node` the
 # site's own elements sit.
 define num_agree(node: table, fn_name: text, site: text, from: number):
-    holders = num_holders(node)
+    holders = num_holders_in(node, fn_name)
     if length(holders) is 0:
         return
     sites = num_sites(holders, fn_name)
@@ -13964,8 +14016,7 @@ define num_scan_expr(given: table, fn_name: text):
             if has(node, "param_types") and num_is_declared_real(get_or(get_list(node, "param_types")[i], "name", "")):
                 num_real_lambda_param(node, fn_name, i)
         num_scan_expr(get(node, "body"), fn_name)
-        if has(node, "ret"):
-            num_agree(get_map(node, "body"), fn_name, num_k_in(num_k_lampar(node, fn_name, 0 - 1), 1), 0)
+        num_agree(get_map(node, "body"), fn_name, num_k_in(num_k_lampar(node, fn_name, 0 - 1), 1), 0)
         num_join_tuple(get_map(node, "body"), fn_name, num_tuple_at(num_k_lampar(node, fn_name, 0 - 1)), 0)
     if kind is "Block":
         num_scan_block(node, fn_name)
@@ -15245,6 +15296,8 @@ define owner_answer(callee: text, given: [table], names: table) -> table:
         first = if length(given) > 0 then given[0] else untold_type()
         if (callee is "append" or callee is "push" or callee is "__push_inplace") and get(first, "kind") is "" and length(given) > 1 and (is_told(given[1]) or is_told_pair(given[1])):
             return {"kind": "List", "elem": given[1]}
+        if callee is "set" and get(first, "kind") is "" and length(given) is 3 and slot_int_or_zero("owner:filling") is 1 and (is_told(given[2]) or is_told_pair(given[2])):
+            return {"kind": "Named", "name": "table", "args": append([], given[2])}
         return first
     if callee is "slot_get" and length(given) > 1: return given[1]
     if callee is "__interp_join" or callee is "to_text" or callee is "text_of": return plain_type("text")
@@ -15433,8 +15486,36 @@ define owner_handed(nodes: [table], callee: text, before: [table], names: table)
             if is_unsaid_lambda(one) is alone and (alone or holds_unsaid(one)):
                 wants = if callee is "" then before else owner_wants(callee, defer_concat(before, owner_told(out)), names)
                 at = if get(one, "kind") is "NamedArg" then owner_param_at(callee, get(one, "name")) else i + length(before)
-                out[i] = owner_in(if callee is not "" and at >= 0 and at < length(wants) then said(one, wants[at]) else one, names)
+                asked = if callee is not "" and at >= 0 and at < length(wants) then said(one, wants[at]) else one
+                out[i] = owner_in(asked, names)
+                if alone and at >= 0: out[i] = answers_told(out[i], callee, at, asked, names)
     out
+
+# `combine(words, [], (t, w): append(t, w))`: `t` is what the function answers with, and the answer is told by `w`.
+define answers_told(got: Placed, callee: text, at: number, asked: table, names: table) -> Placed:
+    decl = declared_as("tdfn", callee)
+    if get(asked, "kind") is not "Lambda" or get(decl, "kind") is not "Fn" or at >= length(get_list(decl, "params")): return got
+    param = get_list(decl, "params")[at]
+    if not has(param, "type") or get(get_map(param, "type"), "kind") is not "FnType": return got
+    wanted = get_map(param, "type")
+    its = get_or(get_map(wanted, "ret"), "name", "")
+    if its is "" or not upp_contains_name(get_text_list(decl, "generics"), its): return got
+    edit types = get_list(asked, "param_types")
+    edit within = names
+    edit mine: [number] = []
+    takes = get_list(wanted, "params")
+    loop i, name in get_text_list(asked, "params"):
+        within[name] = types[i]
+        if i < length(takes) and get_or(takes[i], "name", "") is its and is_unsaid_param(types[i]):
+            mine = append(mine, i)
+            within[name] = untold_type()
+    if length(mine) is 0: return got
+    slot_set("owner:filling", 1)
+    ret = owner_in(get_map(asked, "body"), within).t
+    slot_set("owner:filling", 0)
+    if get(num_held_type(ret), "kind") is "" or not is_all_told(ret): return got
+    loop i in mine: types[i] = unsettled_within(ret)
+    owner_in(set(asked, "param_types", types), names)
 
 # Is there such a function in `node`, as itself or as a part of the value it makes?
 define holds_unsaid(node: table) -> truth:
@@ -15524,6 +15605,12 @@ define unsettled(t: table) -> table:
     if get(t, "kind") is "TupleType": return set(t, "elems", loop one in get_list(t, "elems"): collect unsettled(one))
     name = get_or(t, "name", "")
     if (name is "int" or name is "float") and not has(t, "said_int") then set(t, "name", "number") else t
+
+# The same for what a list, a table or a `maybe` holds.
+define unsettled_within(t: table) -> table:
+    if get(num_held_type(t), "kind") is "": return unsettled(t)
+    if get(t, "kind") is "List": return set(t, "elem", unsettled_within(get_map(t, "elem")))
+    set(t, "args", loop one in get_list(t, "args"): collect unsettled_within(one))
 
 define is_other_than_number(t: table) -> truth:
     if get(t, "kind") is "" or get(t, "kind") is "Unknown" or lacks_held(t): return false
@@ -16084,7 +16171,10 @@ define num_pass(program: table) -> table:
         if get(d, "kind") is "Enum":
             loop v in get_list(d, "variants"):
                 if length(get_list(v, "payload")) is 0: slot_set(otir_k1("caseword", get(v, "name")), 1)
-    loop d in edits_pass(get_list(program, "decls")):
+    each_way = edits_pass(get_list(program, "decls"))
+    loop d in each_way:
+        if get(d, "kind") is "Fn" and has(d, "generics") and length(get_list(d, "generics")) > 0: note_declared("opens", get(d, "name"), d)
+    loop d in each_way:
         made_by(get_or(d, "name", ""))
         decls = append(decls, num_own_names(d))
     made_by("")
