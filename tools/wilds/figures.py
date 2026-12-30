@@ -599,6 +599,17 @@ def moved(f, libraries, name, bent):
     return at, hips - drift, local
 
 
+def as_jpg(colours, facings):
+    """The two pictures as .jpg, and a third half as wide of what lay in their alphas: red how much it glows, blue how much it is metal
+    and green how rough it is, as glTF has the last two."""
+    from PIL import Image
+    def jpg(x, quality, **more):
+        b = io.BytesIO(); x.save(b, "JPEG", quality=quality, optimize=True, **more); return b.getvalue()
+    glow, metal = (Image.fromarray(x[..., 3]).reduce(2) for x in (colours, facings))
+    rough = metal.point(lambda m: int(255 * (.82 - .5 * m / 255)))
+    return [jpg(Image.fromarray(colours[..., :3]), 88), jpg(Image.fromarray(facings[..., :3]), 78, subsampling=0), jpg(Image.merge("RGB", (glow, rough, metal)), 88, subsampling=0)]
+
+
 def write(out, v, n, uv, t, bones, much, f, moves, pictures):
     blob, views, acc = bytearray(), [], []
 
@@ -621,12 +632,10 @@ def write(out, v, n, uv, t, bones, much, f, moves, pictures):
         lead(0, "translation", hips, "VEC3")
         for i in range(len(NAMES)): lead(i, "rotation", quat(local[:, i]), "VEC4")
         acts.append({"name": name, "samplers": sam, "channels": cha})
-    from PIL import Image
     images = []
-    for x in pictures:
-        b = io.BytesIO(); Image.fromarray(x, "RGBA").save(b, "PNG", optimize=True)
+    for x in as_jpg(*pictures):
         while len(blob) % 4: blob.append(0)
-        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(b.getvalue())}); blob.extend(b.getvalue()); images.append({"bufferView": len(views) - 1, "mimeType": "image/png"})
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(x)}); blob.extend(x); images.append({"bufferView": len(views) - 1, "mimeType": "image/jpeg"})
     nodes = []
     for i, (name, u, _) in enumerate(BONES):
         x = {"name": name, "translation": (f.rest[i] - (f.rest[UP[i]] if u else 0)).tolist()}
@@ -637,8 +646,8 @@ def write(out, v, n, uv, t, bones, much, f, moves, pictures):
     while len(blob) % 4: blob.append(0)
     j = {"asset": {"version": "2.0", "generator": "tools/wilds"}, "scene": 0, "scenes": [{"nodes": [0, len(nodes) - 1]}], "nodes": nodes, "skins": [{"joints": list(range(len(NAMES))), "inverseBindMatrices": skin}],
          "meshes": [{"name": "body", "primitives": [{"attributes": order, "indices": index, "material": 0}]}],
-         "materials": [{"name": "body", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0, "roughnessFactor": .85}, "normalTexture": {"index": 1}}],
-         "textures": [{"source": 0}, {"source": 1}], "images": images, "animations": acts, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": len(blob)}]}
+         "materials": [{"name": "body", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicRoughnessTexture": {"index": 2}, "metallicFactor": 1, "roughnessFactor": 1}, "normalTexture": {"index": 1}}],
+         "textures": [{"source": 0}, {"source": 1}, {"source": 2}], "images": images, "animations": acts, "accessors": acc, "bufferViews": views, "buffers": [{"byteLength": len(blob)}]}
     s = json.dumps(j, separators=(",", ":")).encode(); s += b" " * (-len(s) % 4)
     with open(out, "wb") as o:
         o.write(struct.pack("<4sII", b"glTF", 2, 28 + len(s) + len(blob)) + struct.pack("<I4s", len(s), b"JSON") + s + struct.pack("<I4s", len(blob), b"BIN\0") + blob)
