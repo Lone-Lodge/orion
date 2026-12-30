@@ -3,6 +3,13 @@
 What somebody has set out to do. A quest asks the game for numbers by name, and follows them:
 nobody has to tell it that something happened.
 
+## In a game of components
+
+`use quest`, and the quests are the `.quests` files beside the program. One whose `needs` hold begins by itself, or with `BeginQuest{name}`; the
+goals follow the facts of the game: what the player carries, what a talk or a rule has noted (`note("wolf slain", 1)`), and `Note{name, by}` from a system. What a
+quest `adds` is given to the player. `QuestTold` tells each step, and the first quest stands on the screen until the game says `system quests_seen`
+itself.
+
 ## Try it without a window
 
 Save this as `check.or` and run `orbit run check.or`.

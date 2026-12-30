@@ -3,6 +3,12 @@
 Talks in a text. The one who writes says what suits when; which line is said is found out of
 what the game knows, so there is no tree to keep in one's head.
 
+## In a game of components
+
+`use dialogue`, and the talks are the `.talks` files beside the program. A thing with `talks = "rut"` is talked with by `use` beside it, or with
+`Talk{name: "rut"}`. The lines go by the facts of the game, and what an answer `adds` is a fact, or goods in the bag. The box on the screen is there until the game says
+`system talk_seen` itself; `TalkOn`, `Reply{name}` and `TalkEnds` are what it sends, and `TalkTells{word}` is heard.
+
 ## Try it without a window
 
 Save this as `check.or` and run `orbit run check.or`.
