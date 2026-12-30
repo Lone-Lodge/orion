@@ -3,7 +3,7 @@
 #   Adventure  new_adventure  figure_actions
 #   go_on, once for each picture; go_by, for a game that reads what is held itself
 #   figure_models, once, and figure_copies, `eye` and `copy_of_body`, to draw it
-#   add_body  add_walls  ground_under  things_under  leaves_tracks  new_walk_treads  water_at  begin_again  lift_all  who_goes
+#   add_body  add_walls  ground_under  things_under  leaves_tracks  new_walk_treads  water_at  splashes_heard  begin_again  lift_all  who_goes
 #   walk_on  walk_on_land  land_told  goes_on_land       # a land that says what it is: how high, how wet, what is heard, who stands there
 #   move_now  firm_there  needs_its_hands             # for what puts right how it is held
 #   act_begins  act_begins_at  act_ends  acting                    # kneel, sit, greet and more
@@ -145,6 +145,60 @@ public define steps_heard(edit soles: Soles, a: Adventure, dt: f32) -> list of S
     if soles.stands_left and not was.stands_left: out = append(out, Stepped{at: vec3(soles.left.x, f.at.y, soles.left.z), hard: hard})
     if soles.stands_right and not was.stands_right: out = append(out, Stepped{at: vec3(soles.right.x, f.at.y, soles.right.z), hard: hard})
     if length(out) > 0: soles.since = 0
+    out
+
+# Something the one who is steered did to the water: where on it, how hard, 0.3 for a step and up to 2 for a fall from high up, and
+# whether it went in, came up or took a step or a stroke.
+public type InWater: step, stroke, goes_in, comes_up
+public type Splashed: at: Vec3, hard: f32, how: InWater
+
+# What `splashes_heard` remembers: its feet, how fast it fell, how deep it has been since it came in, whether its head was under, and
+# where in its stroke it was.
+public type Wet: soles: Soles = Soles{}, falls: f32 = 0, deepest: f32 = 0, under: truth = false, stroke: f32 = 0, since: f32 = 1
+
+# What it has done to the water since it was asked last, `dt` seconds ago: to be seen as rings with `stirs` in `sea`, as drops with "splash"
+# in `vfx`, and heard with `splash_on` in `thuds`. How high the water stands is what `water_at` said.
+# no example: changes what it is given - proven by test_water_answers_who_wades_and_swims
+public define splashes_heard(edit w: Wet, a: Adventure, dt: f32) -> list of Splashed:
+    if dt <= 0 or not has_part(a.crowd.figures, a.who, a.id) or not has_part(a.heroes, a.who, a.id): return []
+    f = a.crowd.figures.items[a.id.slot]
+    h = a.heroes.items[a.id.slot]
+    edit soles = w.soles
+    steps = steps_heard(edit soles, a, dt)
+    w.soles = soles
+    was = w
+    w.since = min(was.since + dt, 10)
+    swims = is_swimming(h)
+    w.falls = if h.doing is in_air then max(0 - h.rising, 0) else 0
+    deep = h.water - f.at.y
+    top = vec3(f.at.x, h.water, f.at.z)
+    w.stroke = h.stroke
+    if deep <= 0:
+        w.deepest = 0
+        w.under = false
+        return []
+    edit out: list of Splashed = []
+    # Who falls in is in at once, and a foot that comes down on the bottom after that is not heard.
+    fell = max(was.falls, w.falls)
+    if was.deepest <= 0 and fell > 1.5:
+        out = append(out, Splashed{at: top, hard: clamp(fell / 5, 0.5, 2) * clamp(deep + 0.4, 0.4, 1), how: InWater.goes_in})
+        w.since = 0
+    w.deepest = max(was.deepest, deep)
+    w.under = swims and h.water - f.rise > 0.25
+    if swims:
+        if was.under and not w.under: out = append(out, Splashed{at: top, hard: 0.7, how: InWater.comes_up})
+        # The arms reach the water twice in a stroke, and only at the top of it.
+        if not w.under and h.laid > 0.5 and w.since > 0.4 and floor(h.stroke * 2) is not floor(was.stroke * 2):
+            out = append(out, Splashed{at: add(top, scale(f.ahead, 0.55)), hard: if h.hands.run then 0.55 else 0.35, how: InWater.stroke})
+        return out
+    # It stands up again out of deep water, and that runs off it.
+    if was.deepest > f.build.high * 0.55 and deep < f.build.high * 0.3:
+        out = append(out, Splashed{at: top, hard: 0.6, how: InWater.comes_up})
+        w.deepest = deep
+    if w.since > 0.35:
+        # What is over the knees is pushed along, and does not splash as much.
+        loop s in steps where deep > 0.015:
+            out = append(out, Splashed{at: vec3(s.at.x, h.water, s.at.z), hard: clamp(s.hard * 0.42 * clamp(0.35 + deep * 3, 0.35, 1) * clamp(1.6 - deep, 0.5, 1), 0.12, 1), how: InWater.step})
     out
 
 # Puts one more thing in the world, and answers with who it is.
@@ -1222,6 +1276,38 @@ define test_a_slide_under_a_roof_ends_crouched_and_calmly():
     # It had come to a stand before it, still with the key for running down.
     late = ridden(roof(1.3), vec3(0, 0, 0.6), (i: number) -> Steer: steers(i, true, false), 330)
     require late.at.z > 4.5 and late.deep < 0.035
+
+define goes_wet(edit a: Adventure, edit w: Wet, turns: number, high: f32, ahead: f32, down: list of text) -> list of Splashed:
+    edit all: list of Splashed = []
+    loop _i in 0 until turns:
+        water_at(edit a, high)
+        go_by(edit a, Steer{go: vec2(0, ahead), look: vec2(0, 0), fast: false, down: down}, tick)
+        all = all + splashes_heard(edit w, a, tick)
+    all
+
+define test_water_answers_who_wades_and_swims():
+    edit a = new_adventure([fixed(box(vec3(400, 2, 400)), vec3(0, -1, 0))], vec3(0, 0, 0))
+    edit w = Wet{}
+    count = (all: list of Splashed, how: InWater) -> number: length(keep(all, (s: Splashed) -> truth: s.how is how))
+    # On dry ground there is nothing, and in water to the shins there is one for each step, on top of the water.
+    require length(goes_wet(edit a, edit w, 120, -1, 1, [])) is 0
+    waded = goes_wet(edit a, edit w, 240, 0.25, 1, [])
+    require count(waded, InWater.step) >= 4 and count(waded, InWater.step) <= 12 and count(waded, InWater.stroke) is 0
+    loop s in waded: require s.at.y is 0.25 and s.hard > 0.1 and s.hard < 1
+    require length(goes_wet(edit a, edit w, 180, 0.25, 0, [])) <= 2
+    # A jump into it is one splash, and harder than a step.
+    jumped = goes_wet(edit a, edit w, 8, -1, 0, ["jump"]) + goes_wet(edit a, edit w, 90, 0.25, 0, [])
+    require count(jumped, InWater.goes_in) is 1
+    # Where it swims it is heard at each stroke, and once when it has been down and comes up.
+    _ = goes_wet(edit a, edit w, 700, 4, 0, [])
+    swum = goes_wet(edit a, edit w, 300, 4, 1, [])
+    require count(swum, InWater.stroke) >= 3 and count(swum, InWater.step) is 0
+    dived = goes_wet(edit a, edit w, 150, 4, 0, ["crouch"]) + goes_wet(edit a, edit w, 300, 4, 0, ["jump"])
+    require count(dived, InWater.comes_up) is 1
+    # And out of it again water runs off, once.
+    edit rises: list of Splashed = []
+    loop i in 0 until 400: rises = rises + goes_wet(edit a, edit w, 1, 4 - i * 0.0095, 0, [])
+    require count(rises, InWater.comes_up) is 1
 
 define test_steps_are_heard_as_one_walks():
     edit a = new_adventure([fixed(box(vec3(400, 2, 400)), vec3(0, -1, 0))], vec3(0, 0, 0))

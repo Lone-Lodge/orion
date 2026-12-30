@@ -145,6 +145,17 @@ One that is `loose` falls and rolls as the box round it.
 Both are heard, by `underfoot` or else as wood. A thing with `form = ball(0.2)` rolls. A door is as wide as its form and hangs by the edge at the low end of it:
 see [`hinges`](../hinges). What is `solid` may be moved, come and go while somebody stands there.
 
+Water answers who is in it. `splashes_heard` tells of each step, stroke, fall and rise, with where on the water and how hard:
+
+```
+loop s in splashes_heard(edit wet, a, dt):
+    stirs(edit country.rings, s.at, s.hard, screen.time)      # rings, `sea`
+    splash(edit fx, s.at, s.hard)                             # drops, `vfx`
+    _ = play_at(edit ears, splash_on(turn, s.hard), s.at)     # `thuds`
+```
+
+with `wades` in `sea` in every picture for the wake. `country` is a `Vista`, and `waters(country, screen.time)` draws them.
+
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 
 A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:
