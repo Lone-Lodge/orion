@@ -95,9 +95,20 @@ static unsigned event_first, event_last;
 enum { BY_PAD, BY_FINGER, BY_KEYS };
 static int used_by;
 
+/* Whoever closes the window is told of as an event, and the program gets one picture more to hear it in: a game saves itself
+ * there. */
+static int one_more;
+static __attribute__((unused)) int goes_on(void) {
+    if (still_open) return 1;
+    int more = one_more;
+    one_more = 0;
+    return more;
+}
+
 static screen_event *event_add(int kind, int key, int x, int y) {
     /* `orbit run` says why the program ended. */
     if (kind == EV_CLOSE) {
+        one_more = 1;
         FILE *f = follow_file("closed", 1, "w");
         if (f) fclose(f);
     }
