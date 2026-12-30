@@ -318,6 +318,7 @@ define work() -> text:
 - Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`.
 - `read_line()` svarar med nästa rad som någon skriver, `some(rad)`, eller `none` när det är slut. På en sida alltid `none`.
 - `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
+- `lookup(t, k)` ger `some(värdet)` under nyckeln eller `none`: `lookup(priser, "te") or 0`.
 - `has(t, k)` frågar en table efter en nyckel och `has(xs, v)` en lista efter ett värde.
   `get_or(t, k, d)` och `get_or(xs, i, d)` ger `d` när nyckeln eller platsen inte finns.
 - `is` jämför det som finns inuti: två listor, tabeller eller egna typer är lika när alla delar är
