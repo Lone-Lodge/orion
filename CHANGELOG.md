@@ -1288,6 +1288,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Skin, mist and beams of light on a Mac** - how deep a shadow lies was read a metre wrong there, so the sun shone through a whole head and no beam was cut off by a wall. A window
   there also does what `window_does` says, and `orbit build --nsight` makes shaders that a Mac takes.
 - **Programs link on a Mac, and for Android, again**: what notes who takes memory is not there, and was called all the same.
+- **The first menu moves on while a program makes its shaders** - natively as in a page: the first pictures are gone through without drawing, all their shaders
+  are asked for at once and made side by side, and the menu is drawn meanwhile. Before, the program stood still for one shader at a time the first time it was started.
 - **What has been built is kept for three days**, as was meant: on Linux and Mac it was thrown away after four minutes, so a small change took as long as a new
   program, and two that were built at once could take a part from each other.
 - **`use character` without `use adventure` builds**: a game with a plain `use physics` made the features beside it forget which `box` they had asked for by name.

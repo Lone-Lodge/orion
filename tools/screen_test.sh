@@ -55,7 +55,7 @@ preview 100 preview: drawn
 effect_window 100 effect_window: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
-ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused"
+ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused slow_start"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
@@ -161,6 +161,17 @@ else
     fi
 fi
 
+# A driver that takes long for each shader: what is shown while a game is made ready goes on moving. A card in software
+# makes some of a shader only when it draws, which no game can go round: the first run lets it keep that.
+real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
+if [ "$(uname -s)" = Linux ] && [ -n "${DISPLAY:-}" ] && [ -n "$real" ] && asked slow_start && ! grep -q SKIP "$work/card.txt"; then
+    mkdir -p "$work/slow"
+    cc -shared -fPIC -o "$work/slow/libvulkan.so.1" tests/screen/slow_card.c || exit 1
+    limit 100 "$work/slow_start" > /dev/null 2>&1
+    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" limit 100 "$work/slow_start" > "$work/slow_start.txt" 2>&1
+    judge "slow start" "$work/slow_start.txt" "slow start: moved"
+fi
+
 # A window goes as fast as it is told, and nearly not at all while another covers it. Without a desktop both open in the same corner.
 if [ "$(uname -s)" = Linux ] && [ -n "$x" ] && asked rest && ! grep -q SKIP "$work/card.txt"; then
     env -u ORION_AWAKE bash -c 'limit 60 "$work/rest"' > "$work/rest.txt" 2>&1 &
@@ -180,7 +191,7 @@ fi
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
     for name in $ALL; do
-        case "$name" in ghost|flaws|models) continue ;; esac
+        case "$name" in ghost|flaws|models|slow_start) continue ;; esac
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
