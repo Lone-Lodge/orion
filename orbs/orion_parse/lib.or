@@ -2042,12 +2042,36 @@ define psr_line_begins_with_if(tokens: [table], position: number) -> truth:
 # `if COND then THEN else ELSE` - single-line expression form (the
 # block form `if cond:\n    body\nelse:\n    body` needs the offside
 # layout rules, which a future pass tackles).
+# `if let some(b) = first then b.size else 0`, as a value.
+define psr_parse_if_let(tokens: [table], position: number) -> table:
+    line = psr_peek_line(tokens, position)
+    col = psr_peek_col(tokens, position)
+    pattern = psr_whole_pattern(tokens, position + 2)
+    edit cursor = get_int(pattern, "next")
+    if psr_is_symbol(tokens, cursor, "="): cursor += 1
+    held = psr_parse_expr(tokens, cursor)
+    cursor = get_int(held, "next")
+    in_block = psr_is_symbol(tokens, cursor, ":")
+    if in_block or psr_peek_value(tokens, cursor) is "then": cursor += 1
+    fits = if in_block then psr_parse_body_at(tokens, cursor, psr_peek_col(tokens, cursor)) else if psr_leaves(tokens, cursor) then psr_leaving(tokens, cursor) else psr_parse_expr(tokens, cursor)
+    cursor = get_int(fits, "next")
+    after = psr_skip_newlines(tokens, cursor)
+    if psr_peek_kind(tokens, after) is not "ident" or psr_peek_value(tokens, after) is not "else":
+        return {"node": {"kind": "Error", "why": "an `if let` that gives a value needs an `else`", "line": line, "col": col}, "next": cursor}
+    cursor = after + 1
+    if psr_is_symbol(tokens, cursor, ":"): cursor += 1
+    other = if in_block then psr_parse_body_at(tokens, cursor, psr_peek_col(tokens, cursor)) else if psr_leaves(tokens, cursor) then psr_leaving(tokens, cursor) else psr_parse_expr(tokens, cursor)
+    rest = {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": get_map(other, "node"), "line": line, "col": col}
+    arms = append(append(part([rest], 0, 0), psr_let_arm(pattern, get_map(fits, "node"))), rest)
+    {"node": {"kind": "Match", "scrutinee": get_map(held, "node"), "arms": arms, "line": line, "col": col}, "next": get_int(other, "next")}
+
 define psr_parse_if(tokens: [table], position: number) -> table:
     # We're on `if`.
     # NOTE: adding line/col capture here (if_tok = tokens[position]
     # etc.) made gen1 DROP those statements - an engine-divergence bug
     # between interp-run and native-run compiler. Bisect before
     # reintroducing; see memory notes 2026-07-02.
+    if psr_peek_kind(tokens, position + 1) is "ident" and psr_peek_value(tokens, position + 1) is "let": return psr_parse_if_let(tokens, position)
     cond_result = psr_parse_expr(tokens, position + 1)
     cursor_after_cond = get_int(cond_result, "next")
     # BLOCK form as an EXPRESSION - everything is an expression:
@@ -3655,6 +3679,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                 il_cursor = il_cursor + 1
             il_scrut = psr_parse_expr(tokens, il_cursor)
             il_cursor = get_int(il_scrut, "next")
+            if psr_peek_kind(tokens, il_cursor) is "ident" and psr_peek_value(tokens, il_cursor) is "then":
+                as_value = psr_parse_if_let(tokens, cursor)
+                statements = append(statements, {"kind": "ExprStmt", "expr": get_map(as_value, "node")})
+                cursor = get_int(as_value, "next")
+                continue
             if psr_peek_kind(tokens, il_cursor) is "symbol" and psr_peek_value(tokens, il_cursor) is ":":
                 il_cursor = il_cursor + 1
             il_body_col = psr_peek_col(tokens, il_cursor)
