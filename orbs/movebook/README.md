@@ -34,8 +34,21 @@ keys = [
 With `says = [(when: 0.4, says: "hit")]` the game is told when it comes there: `system struck(it: MoveSays): if it.says is "hit": ...`. For a recording, make a move that goes on top of
 it and has no keys.
 
+A key `goes` "soft" to the next, "straight", or "still" until it is there, and `slopes = [(of: "y", before: 0.8, after: 0.8)]` is how steeply a curve comes to it and leaves it, in a
+second. `of` is `x`, `y`, `z`, `turn x`, `turn y`, `turn z` or `bent`. Nothing said is found by itself. In the editor all of it is pulled in the curves of the window Animate.
+
 `from` is what lies under it: a move of [`posture`](../posture/README.md), or a movement in another file, which is how a recording is put right. `part`, `by`, `turned` and `bent` are
 as in a `PostureTouch`, for somebody 1.75 metres tall. Each part goes softly through its keys, and from the last to the first again.
+
+## Several at once
+
+```
+moves = "dance + wave on left arm at 0.5"
+```
+
+Each lies on those before it. `on` is `upper body`, `arms`, `left arm`, `right arm`, `head` or `legs`, and nothing said is all of the body; `at` is how much of it is seen, 0 to 1. Each goes on
+by itself: "dance + wave, idle on arms" waves once and dances on. `send(edit world, PlayMove{to: me, move: "wave on arms"})` lays one there once. One goes softly over into the next, and what is
+taken away goes as softly. Models from Blender with other limbs do it too, with a bone and all that hangs in it: "Walk + Wag on bone Tail".
 
 ## In a program of your own
 
@@ -48,14 +61,15 @@ choose move_held("wave", seconds, build, in_place: true):
 
 | | |
 |---|---|
-| the files | `take_moves` `take_model_moves` `moves_there` `moves_changed` `file_of_move` |
+| the files | `take_moves` `take_model_moves` `moves_read` `moves_are_read` `moves_there` `moves_changed` `file_of_move` |
 | one movement | `has_move` `move_lasts` `move_found` `MoveFound` |
 | on a figure of `motion` | `move_held` `model_move_held` `stood_at` |
 | on a model | `lend_move` |
 | made by hand | `MadeMove` `MadeKey` `made_there` `keep_made` `take_made` `forget_moves` `made_as_text` `made_read` |
-| its keys and what it says | `with_said` `with_key` `without_keys` `keys_moved` `key_times` `made_as_long` |
+| its keys and what it says | `with_said` `with_key` `without_keys` `keys_moved` `key_times` `made_as_long` `part_keys` |
+| its curves | `key_curves` `key_ways` `curve_at` `key_value` `with_value` `with_way` `with_slope` `slopes_at` `MadeSlope` |
 | how it is held | `made_held` `made_move_at` `made_under` `move_looked_at` `any_move_seconds` |
-| over what one does | `acts_on` `acts_said` `acts_nothing` `ActsNow` `over_it` |
+| over what one does | `acts_on` `acts_said` `acts_nothing` `ActsNow` `over_it` `all_over` `is_acting` |
 
 ## Watch out for
 

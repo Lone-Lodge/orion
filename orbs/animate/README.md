@@ -31,9 +31,16 @@ figure, to look at moves with.
   after the last back to the first. **Pull a star** to have it earlier or later.
 - **Seconds** makes all of it longer or shorter, **Goes on top of** changes what lies under it, and a hand that was pulled can be closed. **Both sides** gives the other hand or foot
   the same key. **Undo**, **Redo** and Ctrl Z are for the move while it is shown.
+- **Curves** opens a graph of how the part goes: **Place**, **Turn** and, for a hand, **Bend**, one coloured line for each way. Pull a star up, down or along, and the figure follows. The chosen one
+  has an end on both sides, for how steep it is there; with Ctrl only one of them is pulled. "To the next star" it goes softly, straight, or is still until then.
 - **Says here** has the game told something at that moment, as "hit" when a sword strikes: `system struck(it: MoveSays)` hears `it.from` and `it.says`.
 - It lies in `moves/my move.move`, as text an AI can write too, and whoever has two legs can do it: it is in the ring round them, and `moves = "my move"` or
   `PlayMove` has them do it. See [`movebook`](../movebook/README.md).
+
+## Several at once
+
+With somebody chosen and **As in the game** lit there is a row for what they do, and **One more on top** lays another there: with all of the body, the arms, one arm, the head or the legs, and as much
+of it as you say. It is `moves = "dance + wave on left arm at 0.5"` in the scene.
 
 ## In a game of your own
 
