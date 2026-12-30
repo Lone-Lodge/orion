@@ -904,6 +904,12 @@ startles = 5.2
 deer_hears = 30.0
 deer_flees = 13.0
 wolf_shuns = 9.0
+# Wolves go round who comes slowly, so far away, when it is this near.
+wolf_ring = 9.0
+wolf_minds = 25.0
+# So long a hunt lasts. Then the deer are away and graze, and the wolves turn back and smell who else is about.
+hunt_lasts = 6.0
+wolf_smells = 110.0
 
 # Who one is to the animals: where, where to in half a second, and how much is heard of it. In the film nobody is there.
 type Comer: at: Vec3, soon: Vec3, loud: f32
@@ -927,6 +933,13 @@ define out_of_way(comes: maybe Comer, at: Vec3, room: f32) -> (f32, Vec3):
             much = clamp((room * who.loud - near) / (room * who.loud) * 2, 0, 1)
             (much, norm(add(add(off, ahead), vec3(0.01, 0, 0))))
 
+# The way that goes round `middle`, in or out to so far from it as `ring`.
+define ring_way(at: Vec3, middle: Vec3, ring: f32) -> Vec3:
+    example distance(ring_way(vec3(9, 0, 0), vec3(0, 0, 0), 9), vec3(0, 0, 1)) < 0.01
+    off = vec3(at.x - middle.x, 0, at.z - middle.z)
+    out = norm(add(off, vec3(0.001, 0, 0)))
+    norm(vec3(out.x * clamp((ring - magnitude(off)) * 0.6, -2.5, 2.5) - out.z, 0, out.z * clamp((ring - magnitude(off)) * 0.6, -2.5, 2.5) + out.x))
+
 define hunts(edit w: Wildwood, since: f32, dt: f32):
     ground = land_at
     comes = who_comes(w)
@@ -935,6 +948,8 @@ define hunts(edit w: Wildwood, since: f32, dt: f32):
         loop b in w.herd:
             (much, _way) = out_of_way(comes, beast_at(w.wild, b), deer_flees)
             if much > 0: w.hunted = startles
+    # In the film they run for as long as one sees them.
+    over = comes is not none and since > startles + hunt_lasts
     loop i in 0 until length(w.herd):
         edit b = w.herd[i]
         starts = startles + 0.7 * dice(i, 34)
@@ -956,7 +971,9 @@ define hunts(edit w: Wildwood, since: f32, dt: f32):
                     if far < 2.4: way = add(way, scale(off, 1.1 / max(far * far, 0.2)))
             (much, out) = out_of_way(comes, at, deer_flees)
             way = add(way, scale(out, 5 * much))
-            fast = 8.2 + 2.4 * dice(i, 37) + 3 * much
+            tired = if over and much <= 0 then clamp((since - startles - hunt_lasts) / 3, 0, 1) else 0
+            fast = (8.2 + 2.4 * dice(i, 37) + 3 * much) * (1 - tired)
+            if tired >= 1 and sin(w.time * 0.7 + i * 1.7) > -0.4: b.body.grazes = min(b.body.grazes + 4.1 * dt, 1)
             move_beast(edit b, w.wild, beast_way(w, at, norm(vec3(way.x, 0, way.z)), fast), fast, ground, dt)
         w.herd[i] = b
     loop i in 0 until length(w.pack):
@@ -965,6 +982,13 @@ define hunts(edit w: Wildwood, since: f32, dt: f32):
         # They steal up, and then they run.
         prey = beast_at(w.wild, w.herd[(i * 2 + 1) % length(w.herd)])
         edit way = norm(vec3(prey.x - at.x, 0, prey.z - at.z))
+        ring = wolf_ring + 2.5 * dice(i, 40)
+        circled = choose comes:
+            some(who) then: if who.loud < 1.15 and distance(at, who.at) < (if over then wolf_smells else wolf_minds) then some(who.at) else none
+            none then none
+        choose circled:
+            some(middle) then way = ring_way(at, middle, ring)
+            none then _ = 0
         loop k, o in w.pack:
             if k is not i:
                 off = sub(at, beast_at(w.wild, o))
@@ -973,7 +997,11 @@ define hunts(edit w: Wildwood, since: f32, dt: f32):
         # Wolves too would rather go round a horse than under it.
         (much, out) = out_of_way(comes, at, wolf_shuns)
         way = add(way, scale(out, 3 * much))
-        fast = if since <= 0 then 0 else if much > 0 then 9 + 3 * much else if since < startles - 0.4 then 1.3 + 0.3 * dice(i, 38) else 9 + 1.2 * dice(i, 39)
+        # Round somebody slow they go at a trot, and one or another stops and looks.
+        round_at = choose circled:
+            some(middle) then: if distance(at, middle) > ring + 4 then 5 else if sin(w.time * 0.6 + i * 2.3) > 0.72 then 0 else 2.3 + 0.5 * dice(i, 41)
+            none then -1
+        fast = if much > 0 then 9 + 3 * much else if round_at >= 0 then round_at else if since <= 0 or over then 0 else if since < startles - 0.4 then 1.3 + 0.3 * dice(i, 38) else 9 + 1.2 * dice(i, 39)
         move_beast(edit b, w.wild, beast_way(w, at, norm(vec3(way.x, 0, way.z)), fast), fast, ground, dt)
         w.pack[i] = b
     keeps_apart(edit w, dt)
