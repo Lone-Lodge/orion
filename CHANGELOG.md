@@ -67,7 +67,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Round things are round in the shade** - bounced and open light took its way from the flat triangles, and drew them as bands on a chest or a
   head. The depth picture now carries which way the model itself faces. A pass of your own that reads `depths` asks `read_seen`.
 - **Figures move as heavy bodies on real ground** - a foot knows the ground where it is to land and goes over the edge of a stair, where it slid
-  1.5 metres a second through it (now 0.2). Steps grow with the speed, the body leans into hills, and a foot that is far off in a turn is
+  1.5 metres a second through it (now 0.2). Steps grow with the speed, the body leans into hills and bends, and a foot that is far off in a turn is
   lifted there. Jumps and landings go on from how the limbs went: the worst jerk was 37 cm in a step and is 22. Who falls
   puts out its hands, and gets up as recorded people do from the back and the face. The head turns before the feet, and
   `mime_looks` tells it where to look. `held_as` in `hero` is now `held_softly`.

@@ -88,7 +88,7 @@ recording somebody is in, and where.
    the ground is there. The leg bends to reach it, and the hips come down when it cannot.
    The recording knows where a foot will land next, so the ground there is felt while it is still in the air: it goes over the
    edge of a stair, comes down with its whole sole on a step, and lies along a slope. Steps are as long as the speed
-   asks for, and shorter up a hill, which the body leans into.
+   asks for, and shorter up a hill. The body leans into the hill, and into a bend by how fast it runs.
 4. **Weight.** What is heavy does not stop at once: the hips glide on over a jump between
    recordings.
 5. **Rest.** Who has nowhere to go stands as [`motion`](../motion) says, on feet that stay where they are: people in
