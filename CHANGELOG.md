@@ -1028,6 +1028,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   the pixels of a house take 22 % less by night and 31 % less by day.
 - **The light asks in an order that leaves less to keep** - the sun first, then the light round about, and the lamps last, laid on the rest; and what lies clear
   over a skin is no turn of a loop. A card like that then has room for 24 groups of pixels at once on houses and ground by night and not 16, and 28 by day and not 20.
+- **Snow without puddles is lighter for the card** - what a puddle mirrors took room in every pixel of the ground as soon as snow, leaves or sand lay anywhere, also where
+  no water stood. Now it is left out until some does. Counted for an RTX 3050 there is room for 20 groups of pixels at once on such ground and not 12.
 - **More pixels at a time in houses and ground** - the light of `render` keeps fewer numbers for each pixel while it works, so a card has room for more of
   them at once: a quarter less at night and a sixth less by day, as Mesa counts it. The light is the same.
 - **Lit windows cost less at night** - lamps that lie together get a square of cells of their own, wherever the eye is, and what a place asks
