@@ -1795,7 +1795,7 @@ long long orion_field_move(long long record, long long at) {
     long long *fields = (long long *)(uintptr_t)record, word = fields[at];
     if (has_holders(value_known(record), 1)) {
         fields[at] = 0;
-        field_mark(fields, at, 0);
+        field_mark(fields, at, 1); /* `orion_part_in` puts a value there again and marks nothing */
         if (THREADS_LIVE) take_over(value_at(word));
     } else orion_hold(word);
     return word;
@@ -1855,16 +1855,23 @@ long long orion_field_back_known(long long record, long long at, long long word,
     return record;
 }
 
+/* `p.xs = append(p.xs, v)` where the program could not see that the list may stay in its field:
+ * others have it or the record, or it has to grow. */
+long long orion_room_taken(long long record, long long at) { return orion_own_held_known(orion_field_move(record, at)); }
+long long orion_room_given(long long record, long long at, long long word, long long count) {
+    orion_lend_known(word);
+    return orion_field_back_known(record, at, word, count);
+}
+
 /* The same with a word that holds nothing: a number, a truth. */
 long long orion_field_put(long long record, long long at, long long word, long long count) {
     long long *fields = (long long *)(uintptr_t)record;
     if (!has_holders(value_known(record), 1)) return (long long)(uintptr_t)field_copy(fields, at, word, count);
-    long long was = field_holds(fields, at) ? fields[at] : 0;
+    int held = field_holds(fields, at);
+    long long was = held ? fields[at] : 0;
     fields[at] = word;
-    if (was) {
-        field_mark(fields, at, 0);
-        orion_drop(was);
-    }
+    if (held) field_mark(fields, at, 0);
+    if (was) orion_drop(was);
     return record;
 }
 
