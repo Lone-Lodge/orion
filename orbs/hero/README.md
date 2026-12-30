@@ -50,7 +50,8 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   `jump` is up and `grab` is down for as long as they are held, and `way` may point there as well. It
   wades slowly where it is shallow, finds its feet by itself, and comes up on a quay or a boat.
 - **It weighs something.** It gathers itself for a jump, and lands softer or deeper by how fast it
-  came down; who lands running runs on.
+  came down; who lands running runs on. From one thing to another its limbs go on as they went and come over softly, as
+  heavy as they are, so that nothing jumps. Up a steep hill it walks slower.
 - **`grab`** lifts the nearest loose thing before it, up to `strength` kilos, and puts it down
   again. What is heavy makes it slow. The load is a body all the while: it stops at walls,
   and is dropped when it gets stuck. **`throws`** throws it where `aim` says, a ball far and a crate less.
