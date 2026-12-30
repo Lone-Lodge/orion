@@ -702,6 +702,15 @@ public define noise_in(grains: Layers, p: Vec3) -> Vec4:
         6 * f.z * (1 - f.z) * (here.y - here.x),
         blend(here.x, here.y, w))
 
+# Only how high the hills are, `noise` looked up: one look at the picture.
+# no example: looks in a picture on the card - proven by test_noise_that_is_looked_up_is_the_same
+public define hills_in(grains: Layers, p: Vec3) -> f32:
+    f = vec3(part_of(p.x), part_of(p.y), part_of(p.z))
+    x = part_of(floor(p.x) / grains_wide) + (0.5 + f.x * f.x * (3 - 2 * f.x)) / grains_wide
+    y = part_of(floor(p.y) / grains_wide) + (0.5 + f.y * f.y * (3 - 2 * f.y)) / grains_wide
+    here = layer_at(grains, to_whole(floor(part_of(floor(p.z) / grains_wide) * grains_wide + 0.5)), x, y, 0, 0, 0, 0)
+    blend(here.x, here.y, f.z * f.z * (3 - 2 * f.z))
+
 define slope_of(kept: f32) -> f32: (kept * 255 - 127) / 127
 
 define chance_in(chances: list of f32, x: number, y: number, z: number) -> f32:
@@ -742,8 +751,13 @@ define test_help_is_taken_where_there_is_some():
 
 define test_noise_that_is_looked_up_is_the_same():
     p = vec3(1.4, 2.25, 9.3)
-    require abs(noise_in(grains_here(), p).w - noise(p)) < 0.005
-    require abs(slanted_in(grains_here(), vec3(1.4, 9.3, 2.25)).w - slanted(vec3(1.4, 9.3, 2.25)).w) < 0.005
+    grains = grains_here()
+    require abs(noise_in(grains, p).w - noise(p)) < 0.005 and abs(hills_in(grains, p) - noise(p)) < 0.005
+    a = slanted_in(grains, turned_back(p))
+    b = slanted(turned_back(p))
+    require abs(a.w - b.w) < 0.005 and distance(vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z)) < 0.05
+    # The grain of what is close by is the same too, whichever way it is found.
+    require close_grain_in(grains, vec3(1, 2, 3), 0.01) is vec4(0, 0, 0, 0)
 
 # As a card has it, for the processor.
 define grains_here() -> Layers:
@@ -1185,6 +1199,59 @@ public define are_marked(balls: list of Vec4) -> list of truth:
     known = slot_has("render:marked")
     lie = slot_get("render:marked", unmarked)
     loop b in balls: collect not known or touches_any(b, lie)
+
+# Things that stand still, in cells `wide` metres across, and in which of them something of `Render.marks` has come to lie.
+public type InCells: items: list of Copy, cell: list of number, balls: list of Vec4, marked: list of truth
+
+# Sorts what stands still by where it is, for `marks_come` and `marked_side`: `reach` is how far the model goes from its middle in size 1, as `Model.reach`.
+public define by_cells(items: list of Copy, reach: f32, wide: f32 = 8) -> InCells:
+    example length(by_cells([], 1).balls) is 0
+    edit number_of: table of number = {}
+    edit low: list of Vec3 = []
+    edit high: list of Vec3 = []
+    edit cell: list of number = []
+    edit last = vec3(0.5, 0, 0)
+    edit n = 0
+    loop c in items:
+        out = reach * max(max(abs(c.size.x), abs(c.size.y)), abs(c.size.z))
+        off = vec3(out, out, out)
+        here = vec3(floor(c.at.x / wide), floor(c.at.y / wide), floor(c.at.z / wide))
+        # The stones of a wall come after each other, so most lie in the cell of the one before.
+        if here is not last:
+            last = here
+            key = "{here.x} {here.y} {here.z}"
+            if not has(number_of, key):
+                number_of[key] = length(low)
+                low = append(low, sub(c.at, off))
+                high = append(high, add(c.at, off))
+            n = number_of[key]
+        low[n] = vec3(min(low[n].x, c.at.x - out), min(low[n].y, c.at.y - out), min(low[n].z, c.at.z - out))
+        high[n] = vec3(max(high[n].x, c.at.x + out), max(high[n].y, c.at.y + out), max(high[n].z, c.at.z + out))
+        cell = append(cell, n)
+    balls = loop n, a in low:
+        middle = scale(add(a, high[n]), 0.5)
+        collect vec4(middle.x, middle.y, middle.z, distance(a, middle))
+    InCells{items: items, cell: cell, balls: balls, marked: loop _b in balls: collect false}
+
+# Whether a mark has come where none lay before, so that what `marked_side` answers is another. A cell that has had one stays among the marked, or the lists
+# would be laid on the card anew each time one goes.
+# no example: needs what has been drawn - proven by test_a_wall_with_a_blot_is_a_list_by_itself
+public define marks_come(edit a: InCells) -> truth:
+    # Before the first picture nobody knows where any lie.
+    if not slot_has("render:marked"): return false
+    edit new = false
+    loop i, it in are_marked(a.balls) where it and not a.marked[i]:
+        a.marked[i] = true
+        new = true
+    new
+
+# Those of them that something may lie on, or those that nothing lies on, and the balls they are in for `Copies.balls`. The second are drawn with a
+# look that does not search for marks, which is close to half of what a wall costs.
+# no example: needs what has been drawn - proven by test_a_wall_with_a_blot_is_a_list_by_itself
+public define marked_side(a: InCells, marked: truth) -> (list of Copy, list of Vec4):
+    some_of = loop i, c in a.items where a.marked[a.cell[i]] is marked: collect c
+    balls = loop i, b in a.balls where a.marked[i] is marked: collect b
+    (some_of, balls)
 
 define touches_any(ball: Vec4, lie: Marked) -> truth:
     if length(lie.balls) is 0 or not are_touching(ball, lie.whole): return false
@@ -1966,10 +2033,23 @@ public define close_grain(own: Vec3, seen: f32) -> Vec4:
     # Each layer lies aslant, and not as the others do, or the squares of the noise would be seen as a weave.
     a = slanted(scale(own, 70))
     b = if small > 0 then slanted(scale(turned_aside(own), 190)) else vec4(0, 0, 0, 0.5)
+    grain_of(a, b, part, small)
+
+define grain_of(a: Vec4, b: Vec4, part: f32, small: f32) -> Vec4:
     # A few small pits rather than as much up as down. In the wide layer they would be the spots of a hide.
     pits = 0 - soft_step(0.42, 0.2, b.w) * 0.3 * small
     back = turned_back(vec3(b.x, b.y, b.z))
     vec4(a.x * 0.25 * part + back.x * 0.35 * small, a.y * 0.25 * part + back.y * 0.35 * small, a.z * 0.25 * part + back.z * 0.35 * small, pits + (a.w - 0.5) * 0.22 * part + (b.w - 0.5) * 0.35 * small)
+
+# `close_grain`, looked up.
+# no example: looks in a picture on the card - proven by test_noise_that_is_looked_up_is_the_same
+public define close_grain_in(grains: Layers, own: Vec3, seen: f32) -> Vec4:
+    part = soft_step(0.5, 0.15, seen * 70)
+    if part <= 0: return vec4(0, 0, 0, 0)
+    small = soft_step(0.5, 0.15, seen * 190)
+    a = slanted_in(grains, scale(own, 70))
+    b = if small > 0 then slanted_in(grains, scale(turned_aside(own), 190)) else vec4(0, 0, 0, 0.5)
+    grain_of(a, b, part, small)
 
 # Noise whose squares do not lie as the axes do.
 public define slanted(p: Vec3) -> Vec4:
@@ -8006,6 +8086,22 @@ define test_a_tool_sees_with_an_eye_of_its_own():
     require lens_for(games, sharp_spot()).by_spot is 1 and lens_for(games, sharp_spot()).spot.y < 1
     sharpen_at(none)
     require lens_for(games, sharp_spot()).by_spot is 0
+
+define test_a_wall_with_a_blot_is_a_list_by_itself():
+    wall = loop i in 0 until 40: collect copy(vec3(i, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))
+    edit a = by_cells(wall, 0.87)
+    require length(a.balls) is 5
+    was = slot_get("render:marked", unmarked)
+    _ = marked_now([mark(vec3(3, 0, 0.5), vec3(0, 0, 1), 0.5, vec3(1, 0, 0))])
+    require marks_come(edit a) and not marks_come(edit a)
+    blotted, near = marked_side(a, true)
+    clear, far = marked_side(a, false)
+    # Marks are looked for eight metres at a time, so the cell beside it is among them.
+    require length(blotted) is 16 and length(clear) is 24 and length(near) is 2 and length(far) is 3
+    # It is gone, and the lists are as they are.
+    _ = marked_now([])
+    require not marks_come(edit a) and marked_side(a, true) is (blotted, near)
+    slot_set("render:marked", was)
 
 define test_marks_are_looked_for_where_they_lie():
     blot = mark(vec3(3, 0, 3), vec3(0, 1, 0), 1, vec3(1, 0, 0))
