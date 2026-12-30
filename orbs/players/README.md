@@ -6,7 +6,7 @@ and a step that makes the next one out of it. The orb lets everybody take the sa
 ```orion
 type Hand: x: f32, z: f32, hops: truth
 
-define stepped(before: Game, moves: list of Move<Hand>) -> Game:
+define stepped(before: Game, moves: list of PlayerMove<Hand>) -> Game:
     edit g = before
     loop m in moves:
         if m.came: add_figure(edit g, m.seat)
@@ -21,7 +21,7 @@ edit w = open_wire(4200)                                 # or wire_to("192.168.1
 # or edit m = invite(4200), and a friend anywhere comes by its code: see orbs/meet
 
 # each turn of the program's loop
-carry(edit w, edit t)
+carry_players(edit w, edit t)
 play_on(edit t, s.step, hand_now(s), stepped)
 draw(t.now)
 ```
@@ -47,7 +47,7 @@ draw(t.now)
 | | |
 |---|---|
 | to begin | `host_game` `join_game` `leave_game` |
-| each turn | `carry` `play_on` |
+| each turn | `carry_players` `play_on` |
 | how it is | `who_plays` `is_waiting` |
 | with a wire of your own | `letters_out` `letter_in` |
 

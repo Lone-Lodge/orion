@@ -65,7 +65,7 @@ town = build(lines_to_build(land), ground_of(land), land_rules(land, town_rules)
 A tile's heights are what `hills` in [`physics`](../physics) takes:
 
 ```orion
-tile = make_tile(land, Place{coarse: 0, i: 0, k: 0})
+tile = make_tile(land, LandPlace{coarse: 0, i: 0, k: 0})
 shape = hills(edit g.space, tile.heights, tile.across, tile.step)
 put(edit g.bodies, g.who, id, fixed(shape, tile.middle))
 ```

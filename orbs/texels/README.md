@@ -5,7 +5,7 @@ packs what it has cooked with it, and [`stream`](../stream/README.md) what it ha
 
 ```orion
 kind = packing_for("colour")                 # "bc7" on a computer, "astc" on a phone, "colour" where neither is
-p = press(kind)
+p = press_pixels(kind)
 sheet = new_layers(kind, 1024, 1024, 1)
 press_level(p, sheet, 0, 0, words, pixel_rows(kind, 1024, 1024))   # `words`: a kept list of pixels, 0xAABBGGRR
 ```

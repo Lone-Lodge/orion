@@ -11,13 +11,13 @@ type Game: who: World, at: Column<Vec3>, light: Column<Light>, placed: Placed<Pa
 
 define stand(edit g: Game, scene: Scene<Parts>):
     place(edit g.who, edit g.placed, scene)
-    fill(edit g.at, g.who, g.placed, (has: Parts) -> maybe Vec3: has.at)
-    fill(edit g.light, g.who, g.placed, (has: Parts) -> maybe Light: has.light)
+    fill_column(edit g.at, g.who, g.placed, (has: Parts) -> maybe Vec3: has.at)
+    fill_column(edit g.light, g.who, g.placed, (has: Parts) -> maybe Light: has.light)
 
 stand(edit g, embed "island.scene" as Scene<Parts>)
 ```
 
-- **The parts are the game's own.** `Parts` is any type; `fill` takes one kind of data
+- **The parts are the game's own.** `Parts` is any type; `fill_column` takes one kind of data
   from it to a column of the world.
 - **A scene can be changed while the game runs.** Call `stand` again with the new one: a
   thing with the same path is the same object, new things are made, and those that are gone
@@ -29,7 +29,7 @@ stand(edit g, embed "island.scene" as Scene<Parts>)
 | | |
 |---|---|
 | types | `Scene` `Thing` `Placed` |
-| in the world | `new_placed` `place` `fill` |
+| in the world | `new_placed` `place` `fill_column` |
 | who is who | `thing_at` `path_of` |
 
 `tests/scene` is a whole program.

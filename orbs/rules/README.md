@@ -39,15 +39,15 @@ parts it becomes. A part whose kind has no rule is finished and is seen.
 Two lines of the same kind need not look the same. Each `Line` carries what somebody has chosen for it, and a rule asks:
 
 - **`bare(line)`** is only walls and roof: its rules leave windows, doors and chimneys to `fit`. A rule asks `is_bare(line)`.
-- **`styled(line, "roof", "slate")`** gives a part of it a look of its own, and `look_of(line, "roof", "red")` reads it.
+- **`styled(line, "roof", "slate")`** gives a part of it a look of its own, and `line_look(line, "roof", "red")` reads it.
   `in_style_of(line, other)` copies all of them from another line.
-- **`shaped(line, "roof", 1.2)`** says how much there is of something, and `shape_of(line, "roof", 0.6)` reads it. A `Handle`
+- **`line_shaped(line, "roof", 1.2)`** says how much there is of something, and `shape_of(line, "roof", 0.6)` reads it. A `Handle`
   is a sign for a hand to pull that with: where it is, which way it goes, and how much a metre gives (`by_handle`).
 - **`fit(line, "window", at, wide, ground)`** puts something on it by hand, and `unfit` takes away what is there. It is kept
   where it was put when the line is pulled or moved: `fitting_place` says where that is now.
 - **A fitting of the kind `"gone"` is a bite.** What was built there is left out, whatever the rules are, and so is what
   would have hung in the air above it. What is left is a ruin.
-- **`carry(line, Carry{..})`** moves and turns a line with all that is on it. `copied(lines, ids, ..)` gives copies of
+- **`carry_line(line, Carry{..})`** moves and turns a line with all that is on it. `copied(lines, ids, ..)` gives copies of
   several, which keep their chance and so look just like those they came from.
 - **`lift`** holds a line above what it stands on, or under it, and `seed` is where its chance begins.
 
@@ -55,8 +55,8 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
 
 | | |
 |---|---|
-| lines | `drawn` `tidy_draw` `pull` `carry` `carried` `copied` `line_near` |
-| one line's own | `styled` `look_of` `bare` `is_bare` `shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
+| lines | `drawn` `tidy_draw` `pull` `carry_line` `carried` `copied` `line_near` |
+| one line's own | `styled` `line_look` `bare` `is_bare` `line_shaped` `shape_of` `Handle` `handle_on` `by_handle` `in_style_of` `fit` `unfit` `fitting_place` |
 | build | `build` `rebuild` `rebuild_held` `rebuild_some` `rebuild_near` `pieces` `swung` `form_mesh` `why` |
 | build on another core | `to_rebuild` `built_of` `with_built` |
 | rules | `with_rule` `grow` |
@@ -75,7 +75,7 @@ Two lines of the same kind need not look the same. Each `Line` carries what some
   itself, and putting it in. `built_of` takes nearly all the time, so let another core do it (`aside(..)`) while a hand pulls.
 - **`rebuild_near` is for more than one can see all of**: what is near the eye is made finely, a few
   lines at a time, and the rest by plainer rules of yours. `minds` says whom a plain line cares about.
-- **A `Shown` is thirteen numbers of 32 bits** (place, turn, size, colour): draw each form
+- **A `ShownPart` is thirteen numbers of 32 bits** (place, turn, size, colour): draw each form
   once with all its pieces. It is also the box that something heavy would hit.
 - **Ask why something is there**: `why(built[0], i)` says
   `post < fence < line 1`.
