@@ -14,6 +14,7 @@ cat > a.or <<'P'
 use helpers
 
 type Place: x: number, y: number
+type House: jobs: table of list of function(number) -> number
 
 const FIRST = 3
 
@@ -22,6 +23,9 @@ define half(x: number) -> number: x / 2
 define grow(edit xs: list of number, by: number):
     loop i in 0 until length(xs): xs[i] += by
 
+define works(edit h: House, at: text):
+    h.jobs[at][0] = (x: number) -> number: x + 2
+
 define pick<T>(xs: list of T, at: number) -> T: xs[at]
 
 define main():
@@ -29,6 +33,9 @@ define main():
     grow(edit xs, FIRST)
     add = (a: number) -> number: a + length(xs)
     p = Place{x: 1, y: 2}
+    edit h = House{jobs: {"hall": [(x: number) -> number: x]}}
+    works(edit h, "hall")
+    print_line("{h.jobs["hall"][0](1)}")
     print_line("{embed "said.txt"} {help_me(4)} {xs[0]} {add(3)} {pick(["a", "b"], 1)} {half(4)} {p.x + p.y}")
 P
 printf '%b\n' 'public define help_me(x: number) -> number: x * 3' > helpers.or
@@ -70,6 +77,7 @@ put 's|x / 2|x / 4|' a.or "x / 4";                   same "a function"
 put 's|FIRST = 3|FIRST = 5|' a.or "FIRST = 5";       same "a constant"
 put 's|x \* 3|x * 7|' helpers.or "x * 7";            same "another file"
 printf goodbye > said.txt;                           same "a file in the program"
+put 's|x + 2|x + 4|' a.or "x + 4";                    same "a function that writes in places where functions are kept"
 grep -q goodbye "out$n.ll" || wrong "the file in the program is the old one"
 put 's|by: number)|by: number, more: number)|; s|xs, FIRST)|xs, FIRST, 2)|; s|+= by|+= by * more|' a.or "FIRST, 2)"
 same "what a function takes"
@@ -78,7 +86,18 @@ put 's|{half(4)}|{shout("hey")}|' a.or 'shout("hey")'; same "a new function, and
 
 put 's|shout("hey")|shout(unheard_of)|' a.or "unheard_of"; ask
 case "$said" in wrong*unheard_of*) ;; *) wrong "a name that is not there: $said" ;; esac
+[ "$(printf '%s' "$said" | grep -c ERROR)" = 1 ] || wrong "one mistake is told of as several: $said"
 put 's|unheard_of|"hey"|' a.or 'shout("hey")';            same "after a mistake"
+
+# `orbit check` a second time asks the one that stayed, and gives back the reader's end at once.
+"$ROOT/dist/orbit.exe" check a.or > one.txt 2>&1 && grep -q "nothing wrong" one.txt || { wrong "check says no"; cat one.txt; }
+cp a.or right.or; sed 's|shout("hey")|shout(3)|' right.or > a.or
+"$ROOT/dist/orbit.exe" check a.or 2>&1 | grep -q ERROR || wrong "check sees no mistake"
+cp right.or a.or
+"$ROOT/dist/orbit.exe" check a.or > two.txt 2>&1 || { wrong "check after a mistake says no"; cat two.txt; }
+[ "$(cat build/a_a_check/1/said.2 build/a_cli_check/1/said.2 2>/dev/null | head -1)" = ok ] || wrong "check did not ask the one that stayed: $(tail -n +1 build/*_check/*/said*)"
+for f in build/*_check/*/; do echo over > "$f/alive"; done
+
 put 's|type Place: x: number|type Place: z: number, x: number|' a.or "z: number"; ask
 case "$said" in no*) ;; *) wrong "a type cannot be changed without compiling the whole: $said" ;; esac
 for _i in $(seq 50); do kill -0 "$stayed" 2>/dev/null || break; sleep 0.1; done
