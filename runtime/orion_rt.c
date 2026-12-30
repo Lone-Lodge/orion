@@ -781,27 +781,32 @@ static int text_number(const char *s, double *real, long long *whole) {
     const char *p = s;
     while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
     const char *start = p;
-    int digits = 0, fraction = 0, wide = 0, neg = *p == '-';
+    int digits = 0, fraction = 0, wide = 0, neg = *p == '-', decimals = 0, power = 0;
+    long long all = 0;   /* every digit, as if there were no point: kept while there are 15 or fewer */
     long long v = 0;   /* counted downwards: the smallest number has no positive twin */
     if (*p == '-' || *p == '+') p++;
     for (; *p >= '0' && *p <= '9'; p++, digits++) {
         int d = *p - '0';
         if (v < (INT64_MIN + d) / 10) wide = 1;
         else v = v * 10 - d;
+        if (digits < 15) all = all * 10 + d;
     }
     if (!neg && v == INT64_MIN) wide = 1;
     else if (!neg) v = -v;
-    if (*p == '.') for (p++, fraction = 1; *p >= '0' && *p <= '9'; p++) digits++;
+    if (*p == '.') for (p++, fraction = 1; *p >= '0' && *p <= '9'; p++, digits++, decimals++) if (digits < 15) all = all * 10 + (*p - '0');
     if (!digits) return 0;
     if (*p == 'e' || *p == 'E') {
-        p++; fraction = 1;
+        p++; fraction = power = 1;
         if (*p == '-' || *p == '+') p++;
         if (*p < '0' || *p > '9') return 0;
         while (*p >= '0' && *p <= '9') p++;
     }
     while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
     if (*p) return 0;
-    *real = strtod(start, NULL);
+    /* Both numbers are kept exactly, so the one division rounds as strtod does. A page has to ask its host for that one. */
+    static const double tens[] = { 1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15 };
+    if (digits <= 15 && !power) *real = neg ? -((double)all / tens[decimals]) : (double)all / tens[decimals];
+    else *real = strtod(start, NULL);
     *whole = v;
     if (!fraction) return wide ? 2 : 1;
     if (*real >= -9223372036854775808.0 && *real < 9223372036854775808.0) {
