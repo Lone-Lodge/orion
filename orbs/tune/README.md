@@ -90,6 +90,7 @@ is played.
 | once, and again and again | `swell(rise, fall)` `beat(seconds, rise, fall)` `told(event, rise, fall)` |
 | at chance, new each time it is played | `vary(low, high)` `one_of(sound, sound, ...)` |
 | recordings | `play(take, speed)` `loop(take, speed)` `grains(take, place, speed, seconds, spread)` |
+| a recorded instrument | `keys(take, fall)` in a part plays its notes, and lets them die in `fall` seconds; eight of them are in the orb `orchestra` |
 | let through | `low_pass(sound, pitch)` `high_pass(sound, pitch)` `band_pass(sound, pitch, narrow)` |
 | that ring | `string(sound, pitch, seconds, soft)` `ring(sound, pitch, seconds)` |
 | done to it | `echo(sound, seconds, keeps)` `later(sound, seconds)` `driven(sound, much)` |
