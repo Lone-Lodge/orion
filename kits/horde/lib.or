@@ -1,0 +1,322 @@
+# horde - a battle by the hundred: knights hold a line against rotlings, creatures of roots with embers inside, and their king.
+#
+#   Battle  battle  fight_on  fighters  learn_battle  burns
+#
+#   edit fight = battle(at, from, ground, knights: 60, rotlings: 260)
+#   fight_on(edit fight, ground, 1 / 60)
+#   burns(edit fight, edit fx)
+#   draw_scene(edit r, v, scene + fighters(fight, v.eye.from))
+#
+# Everybody looks for the nearest foe a few times a second, goes there, and strikes when it is in reach. Who falls comes back at the
+# edge, so there are always as many. The same steps give the same battle, on every computer. See README.md.
+
+use extras
+use glb (model_in)
+use math
+use render (Copies)
+use vfx
+
+type Side: knight, caster, rotling, king
+
+# `waits` until it has something to do.
+type Doing: goes, strikes, reels, lies
+
+# `until` is when it is done with what it does, `lands` when its blow falls, or -1 when it has. `foe` is the number of the one it goes
+# for, or -1, `push` where those too close to it want it, and `post` where it holds.
+type Fighter: side: Side, look: Extra, doing: Doing, until: f32, lands: f32, foe: number, push: Vec3, post: Vec3, life: f32, speed: f32
+
+type Bolt: from: Vec3, to: Vec3, begins: f32, ends: f32
+
+# Something for `burns` to set off.
+type Happened: what: text, at: Vec3, way: Vec3, wide: f32, when: f32
+
+# How each kind moves, by its numbers in `Folk`.
+type Moves: stand: number, walk: number, run: number, blows: list of number, reels: number, thrown: number, dies: number
+
+public type Battle: knights: Folk, rotlings: Folk, kings: Folk, all: list of Fighter, bolts: list of Bolt, happened: list of Happened, fires: list of Vec3, time: f32, steps: number, at: Vec3, from: Vec3, moves: table of Moves, fallen: number
+
+define dice(n: number, turn: number) -> f32:
+    h = wrapped((n * 73856093 + turn * 83492791 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65536
+
+define moves_in(f: Folk, stand: text, walk: text, run: text, blows: list of text, reels: text, thrown: text) -> Moves:
+    Moves{stand: move_of(f, stand), walk: move_of(f, walk), run: move_of(f, run), blows: loop b in blows: collect move_of(f, b), reels: move_of(f, reels), thrown: move_of(f, thrown), dies: move_of(f, "die")}
+
+cloths = [vec3(0.42, 0.07, 0.06), vec3(0.42, 0.07, 0.06), vec3(0.36, 0.09, 0.06), vec3(0.62, 0.50, 0.24)]
+
+# The line stands at `at` and looks `from`, where the horde comes.
+# no example: needs a graphics card - proven by examples/showcase
+public define battle(at: Vec3, from: Vec3, ground: function(Vec3) -> f32, knights: number = 60, rotlings: number = 260, coarse: truth = false) -> Battle:
+    worn = [Outfit{wears: [Garment{part: "body", dye: 2, over: 0}]}]
+    men = folk_of(model_in(embed "knight.glb"), worn, [], coarse)
+    rot = folk_of(model_in(embed "rotling.glb"), worn, [], coarse)
+    kings = folk_of(model_in(embed "king.glb"), worn, [], coarse)
+    ahead = norm(vec3(from.x, 0, from.z))
+    across = vec3(ahead.z, 0, 0 - ahead.x)
+    edit b = Battle{knights: men, rotlings: rot, kings: kings, all: [], bolts: [], happened: [], fires: [], time: 0, steps: 0, at: at, from: ahead, fallen: 0, moves: {
+        "knight": moves_in(men, "stand", "walk", "run", ["cut_a", "cut_b", "cut_c", "cut", "bash"], "hit", "thrown"),
+        "caster": moves_in(men, "aim", "walk", "run", ["cast"], "hit", "thrown"),
+        "rotling": moves_in(rot, "stand", "walk", "run", ["claw", "hook", "hook"], "hit", "thrown"),
+        "king": moves_in(kings, "stand", "walk", "walk", ["slam", "sweep", "slam"], "hit", "hit")}}
+    loop i in 0 until knights:
+        row = i % 3
+        in_row = knights // 3
+        post = add(at, add(scale(across, ((i // 3) - in_row / 2) * 1.7 + (dice(i, 1) - 0.5) * 0.9 + row * 0.6), scale(ahead, 0 - row * 2.1 + (dice(i, 2) - 0.5) * 1.1)))
+        b.all = append(b.all, one_there(b, Side.knight, i, post, ahead, ground))
+    loop i in 0 until 5:
+        post = add(at, add(scale(across, (i - 2) * 6.5), scale(ahead, -9 - 1.5 * dice(i, 3))))
+        b.all = append(b.all, one_there(b, Side.caster, 1000 + i, post, ahead, ground))
+    loop i in 0 until rotlings:
+        far = 5 + 34 * dice(i, 4)
+        post = add(at, add(scale(across, (dice(i, 5) - 0.5) * (30 + far * 0.7)), scale(ahead, far)))
+        b.all = append(b.all, one_there(b, Side.rotling, 2000 + i, post, scale(ahead, -1), ground))
+    b.all = append(b.all, one_there(b, Side.king, 5000, add(at, scale(ahead, 24)), scale(ahead, -1), ground))
+    b.fires = loop i in 0 until 6:
+        p = add(at, add(scale(across, (i - 2.5) * 9 + 4 * dice(i, 6)), scale(ahead, 4 + 16 * dice(i, 7))))
+        collect vec3(p.x, ground(p), p.z)
+    b
+
+define one_there(b: Battle, side: Side, n: number, post: Vec3, ahead: Vec3, ground: function(Vec3) -> f32) -> Fighter:
+    m = moves_for(b, side)
+    at = vec3(post.x, ground(post), post.z)
+    size = choose side:
+        rotling then 0.92 + 0.30 * dice(n, 8)
+        king then 2.5
+        _ then 0.98 + 0.08 * dice(n, 8)
+    look = Extra{..extra(at, m.stand, 0, atan2(ahead.x, ahead.z) + 0.3 * (dice(n, 9) - 0.5)), size: size, at_does: 3 * dice(n, 10), dye_2: dye_of(scale(if side is Side.caster then vec3(0.16, 0.22, 0.42) else cloths[n % 4], 0.8 + 0.4 * dice(n, 11)))}
+    speed = choose side:
+        rotling then 3.0 + 1.6 * dice(n, 12)
+        king then 1.5
+        _ then 3.2
+    life = choose side:
+        rotling then 1.5
+        king then 1000000
+        _ then 12
+    Fighter{side: side, look: look, doing: goes, until: 0, lands: -1, foe: -1, push: vec3(0, 0, 0), post: at, life: life, speed: speed}
+
+define moves_for(b: Battle, side: Side) -> Moves:
+    choose side:
+        knight then b.moves["knight"]
+        caster then b.moves["caster"]
+        rotling then b.moves["rotling"]
+        king then b.moves["king"]
+
+define folk_for(b: Battle, side: Side) -> Folk:
+    choose side:
+        rotling then b.rotlings
+        king then b.kings
+        _ then b.knights
+
+define are_foes(a: Side, b: Side) -> truth: (a is Side.knight or a is Side.caster) is not (b is Side.knight or b is Side.caster)
+
+define wide_of(side: Side) -> f32: if side is Side.king then 1.7 else 0.42
+
+# How near it has to be to strike.
+define reach_of(side: Side) -> f32:
+    choose side:
+        knight then 1.55
+        caster then 24
+        rotling then 1.35
+        king then 3.4
+
+# The nearest foe, and which way those who stand too close push.
+define looks_round(b: Battle, i: number, edit f: Fighter):
+    edit best: f32 = 1600
+    edit foe = -1
+    edit push = vec3(0, 0, 0)
+    own = wide_of(f.side)
+    x = f.look.at.x
+    z = f.look.at.z
+    loop k, o in b.all:
+        if k is i or o.doing is lies: continue
+        dx = x - o.look.at.x
+        dz = z - o.look.at.z
+        far = dx * dx + dz * dz
+        room = own + wide_of(o.side)
+        if far < room * room:
+            d = sqrt(far) + 0.001
+            much = (room - d) / d * (if o.side is Side.king then 3 else 1)
+            push = add(push, vec3(dx * much, 0, dz * much))
+        if far < best and are_foes(f.side, o.side):
+            best = far
+            foe = k
+    f.foe = foe
+    f.push = push
+
+# All that happens in `dt` seconds.
+# no example: needs a graphics card - proven by examples/showcase
+public define fight_on(edit b: Battle, ground: function(Vec3) -> f32, dt: f32):
+    b.time += dt
+    b.steps += 1
+    # What no picture was made of in time is not shown, or many seconds of it would burst at once.
+    if length(b.happened) > 0:
+        since = b.time - 0.1
+        b.happened = keep(b.happened, (h: Happened) -> truth: h.when > since)
+    now = b.time
+    loop i in 0 until length(b.all):
+        edit f = b.all[i]
+        m = moves_for(b, f.side)
+        folk = folk_for(b, f.side)
+        # A tenth of them in each step.
+        if (i + b.steps) % 10 is 0 and f.doing is not lies: looks_round(b, i, edit f)
+        choose f.doing:
+            lies then
+                ends = move_seconds(folk, f.look.does) * 0.97
+                f.look = moved_on(f.look, dt)
+                f.look = Extra{..f.look, at_does: min(f.look.at_does, ends)}
+                # It sinks into the ground, and another comes at the edge.
+                if now > f.until - 1.5: f.look.at = add(f.look.at, vec3(0, -0.45 * dt, 0))
+                if now > f.until: comes_back(edit b, edit f, i, ground)
+            reels then
+                f.look = moved_on(f.look, dt)
+                if now > f.until: f.doing = goes
+            strikes then
+                f.look = moved_on(f.look, dt)
+                if f.lands >= 0 and now >= f.lands:
+                    f.lands = -1
+                    blow_lands(edit b, f, i)
+                if now > f.until: f.doing = goes
+            goes then walks_on(edit b, edit f, i, m, folk, ground, dt)
+        # A blow may have changed it in the meantime.
+        b.all[i] = f
+    edit left: list of Bolt = []
+    loop o in b.bolts:
+        if now < o.ends: left = append(left, o)
+        else:
+            b.happened = append(b.happened, Happened{what: "fire_falls", at: o.to, way: vec3(0, 0, 0), wide: 1.1, when: b.time})
+            bursts(edit b, o.to, 2.7)
+    b.bolts = left
+
+define comes_back(edit b: Battle, edit f: Fighter, i: number, ground: function(Vec3) -> f32):
+    b.fallen += 1
+    n = b.fallen * 7 + i
+    across = vec3(b.from.z, 0, 0 - b.from.x)
+    post = if f.side is Side.rotling then add(b.at, add(scale(across, (dice(n, 5) - 0.5) * 46), scale(b.from, 32 + 9 * dice(n, 4)))) else add(b.at, add(scale(across, (dice(n, 5) - 0.5) * 30), scale(b.from, -13)))
+    f = Fighter{..one_there(b, f.side, i + 2000, post, scale(b.from, if f.side is Side.rotling then -1 else 1), ground), post: if f.side is Side.rotling then post else f.post}
+
+define faces(edit f: Fighter, way: Vec3, dt: f32):
+    off = atan2(way.x, way.z) - f.look.way
+    nearest = off - floor(off / 6.2831853 + 0.5) * 6.2831853
+    f.look.way = f.look.way + clamp(nearest, -7 * dt, 7 * dt)
+
+define walks_on(edit b: Battle, edit f: Fighter, i: number, m: Moves, folk: Folk, ground: function(Vec3) -> f32, dt: f32):
+    edit goal = f.post
+    edit far: f32 = 0
+    edit has_foe = f.foe >= 0
+    if has_foe:
+        o = b.all[f.foe]
+        if o.doing is lies: has_foe = false
+        else:
+            far = distance(vec3(f.look.at.x, 0, f.look.at.z), vec3(o.look.at.x, 0, o.look.at.z)) - (if o.side is Side.king then 1 else 0)
+            # Knights hold the line, and go for what comes near it.
+            if f.side is not Side.knight or far < 4.5: goal = o.look.at
+            else: has_foe = false
+    if f.side is Side.king: goal = if dot(sub(f.look.at, b.at), b.from) > 3.2 then add(b.at, scale(b.from, 3)) else f.look.at
+    way = sub(goal, f.look.at)
+    flat = vec3(way.x, 0, way.z)
+    if has_foe and far < reach_of(f.side) and (f.side is not Side.caster or far > 5):
+        faces(edit f, sub(b.all[f.foe].look.at, f.look.at), dt)
+        if f.side is Side.caster and dice(b.steps, i) > 0.006:
+            f.look = moved_on(now_does(f.look, m.stand), dt)
+            return
+        which = m.blows[to_whole(dice(b.steps + i, 21) * length(m.blows)) % length(m.blows)]
+        long = move_seconds(folk, which)
+        f.look = Extra{..now_does(f.look, which), at_does: 0}
+        f.doing = strikes
+        f.until = b.time + long * 0.96 + 0.25 * dice(b.steps + i, 22)
+        f.lands = b.time + long * 0.45
+        return
+    gone = magnitude(flat)
+    if gone < 0.5 or f.side is Side.caster:
+        # Nothing to do but to stand, and to give room.
+        if f.side is not Side.rotling: faces(edit f, b.from, dt)
+        f.look.at = on_land(add(f.look.at, scale(f.push, 2.5 * dt)), ground)
+        f.look = moved_on(now_does(f.look, m.stand), dt)
+        return
+    speed = if f.side is Side.king then f.speed else if gone > 2.2 then f.speed else f.speed * 0.6
+    way_on = norm(add(scale(flat, 1 / gone), scale(f.push, 1.6)))
+    faces(edit f, way_on, dt)
+    f.look.at = on_land(add(f.look.at, scale(way_on, speed * dt)), ground)
+    # The feet go as fast as the ground does.
+    does = if f.side is Side.king then m.walk else m.run
+    foot = (if f.side is Side.king then 0.85 else 3.4) * f.look.size
+    f.look = moved_on(now_does(f.look, does, dice(i, 23) * 0.9), dt, speed / foot)
+
+define on_land(p: Vec3, ground: function(Vec3) -> f32) -> Vec3: vec3(p.x, ground(p), p.z)
+
+define blow_lands(edit b: Battle, f: Fighter, i: number):
+    ahead = vec3(sin(f.look.way), 0, cos(f.look.way))
+    if f.side is Side.king:
+        there = add(f.look.at, scale(ahead, 2.9))
+        b.happened = append(b.happened, Happened{what: "ground_breaks", at: there, way: vec3(0, 0, 0), wide: 1, when: b.time})
+        loop k in 0 until length(b.all):
+            o = b.all[k]
+            if (o.side is Side.knight) and o.doing is not lies and distance(o.look.at, there) < 2.9: hurts(edit b, k, 5, sub(o.look.at, f.look.at), true)
+        return
+    if f.foe < 0: return
+    o = b.all[f.foe]
+    if f.side is Side.caster:
+        from = add(f.look.at, add(scale(ahead, 0.7), vec3(0, 1.45, 0)))
+        far = distance(from, o.look.at)
+        b.bolts = append(b.bolts, Bolt{from: from, to: add(o.look.at, vec3(0, 0.2, 0)), begins: b.time, ends: b.time + 0.35 + far / 19})
+        return
+    if o.doing is lies or distance(o.look.at, f.look.at) > reach_of(f.side) + (if o.side is Side.king then 2.2 else 0.7): return
+    at = add(mix(f.look.at, o.look.at, 0.62), vec3(0, 1.15 + 0.35 * dice(b.steps, i), 0))
+    if dice(b.steps + i, 24) < 0.3: b.happened = append(b.happened, Happened{what: "sparks", at: at, way: add(scale(ahead, 1.6), vec3(0, 1.5, 0)), wide: 1, when: b.time})
+    hurts(edit b, f.foe, 1, ahead, false)
+
+# `much` is taken from its life, and it reels or falls.
+define hurts(edit b: Battle, k: number, much: f32, way: Vec3, throws: truth):
+    edit o = b.all[k]
+    if o.doing is lies or o.side is Side.king: return
+    m = moves_for(b, o.side)
+    folk = folk_for(b, o.side)
+    o.life -= much
+    if o.life <= 0:
+        o.doing = lies
+        o.lands = -1
+        o.look = Extra{..now_does(o.look, m.dies), at_does: 0}
+        o.until = b.time + 5.5 + 2 * dice(k + b.steps, 25)
+        if o.side is Side.rotling: b.happened = append(b.happened, Happened{what: "rot_falls", at: o.look.at, way: way, wide: 1, when: b.time})
+    else if throws or dice(k + b.steps, 26) < 0.35:
+        does = if throws then m.thrown else m.reels
+        o.doing = reels
+        o.lands = -1
+        o.look = Extra{..now_does(o.look, does), at_does: 0}
+        o.until = b.time + move_seconds(folk, does)
+    b.all[k] = o
+
+define bursts(edit b: Battle, at: Vec3, wide: f32):
+    loop k in 0 until length(b.all):
+        o = b.all[k]
+        if o.side is Side.rotling and o.doing is not lies and distance(o.look.at, at) < wide: hurts(edit b, k, 9, sub(o.look.at, at), true)
+
+# All of them, for `draw_scene`.
+# no example: needs a graphics card - proven by examples/showcase
+public define fighters(b: Battle, eye: Vec3, fine: f32 = 1) -> list of Copies:
+    men = loop f in b.all where f.side is Side.knight or f.side is Side.caster: collect f.look
+    rot = loop f in b.all where f.side is Side.rotling: collect f.look
+    kings = loop f in b.all where f.side is Side.king: collect f.look
+    # A king is large: he is as fine far off as another is near.
+    crowd(b.knights, men, eye, fine) + crowd(b.rotlings, rot, eye, fine) + crowd(b.kings, kings, eye, fine * 3)
+
+# Teaches `fx` what flies in a battle. Once, before the first `burns`.
+# no example: needs a graphics card - proven by examples/showcase
+public define learn_battle(edit fx: Vfx):
+    choose learn(edit fx, embed "horde.effects"):
+        ok(_n) then _ = 0
+        error(why) then stop_with(why)
+    choose vary(edit fx, "fire_falls", "burst", Tuning{glow: 0.55}):
+        ok(_t) then _ = 0
+        error(why) then stop_with(why)
+
+# Fire, sparks and dust of the battle for this picture. `learn_battle` first.
+# no example: needs a graphics card - proven by examples/showcase
+public define burns(edit b: Battle, edit fx: Vfx):
+    loop h in b.happened: set_off(edit fx, h.what, h.at, h.wide, h.way)
+    b.happened = []
+    loop o in b.bolts:
+        t = clamp((b.time - o.begins) / (o.ends - o.begins), 0, 1)
+        keep_up(edit fx, "fire_ball", add(mix(o.from, o.to, t), vec3(0, 5 * t * (1 - t), 0)), 1)
+    loop p in b.fires: fire(edit fx, p, 0.7)
