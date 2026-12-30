@@ -11,6 +11,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
 - **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
+  `move("flinch")` in a rule has the one who is hit do something too.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
   burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
@@ -475,6 +476,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Things are born three times as fast** - `spawn(edit world, Entity{at: some(p), life: some(5)})` lays each component in its place without wrapping it up first: 100,000 things
   with nine components in 25 ms in place of 80. A small function with a variable of its own, as every system that moves something is, stands in the loop that calls it, and
   four numbers are reckoned at a time.
+- **`p.xs = append(p.xs, v)` two and a half times as fast** - a list in a record is written in where it lies, when nobody else has it, and a list or a record that is handed on
+  with `edit` costs next to nothing. All that is born, sent and gathered goes that way: 100,000 things are born in 15 ms, before 25, and gone in 3, before 7.
+- **What moves goes three times as fast on a core** - a loop such as `at[i] = add(at[i], scale(speed[i], dt))` goes through x, y and z as one row of numbers, four at a time.
+  And a loop that takes 0.05 ms or more is shared by all cores, before 0.1. 100,000 things move in 0.08 ms, before 0.12.
 - **`when life is added`, `when life is removed`** - a system that runs once for each thing that gets a component, or that had one, with what it
   had. Each system is measured under its own name in F12. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.

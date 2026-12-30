@@ -11,7 +11,7 @@ printf 'ability howl:\n    doo = [tell("howl")]\n' >> "$work/wrong/wolf.rules"
 line=$(wc -l < "$work/wrong/wolf.rules" | tr -d ' ')
 # What earlier builds have made is kept for three days, also when several are built at once (it was once four minutes).
 parts="$ROOT/dist/rtcache/parts"; mkdir -p "$parts"
-touch -t "$(date +%Y%m%d)0000" "$parts/of_today.o"; touch -t 202001010000 "$parts/of_long_ago.o"
+touch -t "$(date +%Y%m%d)0000" "$parts/of_today_$$.o"; touch -t 202001010000 "$parts/of_long_ago_$$.o"
 tried() { (cd "$work/$1" && "$ROOT/dist/orbit.exe" test "$2.or" > "$work/$1.txt" 2>&1; echo $? > "$work/$1.code"); }
 tried errand errand & tried blow blow & tried plane plane & tried wrong plane & wait
 fail=0
@@ -21,7 +21,7 @@ for game in errand plane blow; do
 done
 if [ "$(cat "$work/wrong.code")" != 0 ] && grep -q "wolf.rules:$line:.*doo" "$work/wrong.txt"; then echo "  ok    a wrong word is told where it is"
 else echo "  FAIL  a wrong word in wolf.rules line $line"; cat "$work/wrong.txt"; fail=1; fi
-if [ -f "$parts/of_today.o" ] && [ ! -f "$parts/of_long_ago.o" ]; then echo "  ok    what was built today is kept, and what is old is not"
+if [ -f "$parts/of_today_$$.o" ] && [ ! -f "$parts/of_long_ago_$$.o" ]; then echo "  ok    what was built today is kept, and what is old is not"
 else echo "  FAIL  what was built today is gone, or what is old is kept"; fail=1; fi
-rm -f "$parts/of_today.o"
+rm -f "$parts/of_today_$$.o"
 exit "$fail"

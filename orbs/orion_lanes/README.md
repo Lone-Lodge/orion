@@ -44,6 +44,11 @@ it lies when the record and the list belong to `b` alone, which `orion_lanes_own
 runtime tells. A loop with such questions first asks if it has 8 turns, since fewer are
 over sooner than the questions.
 
+`at[i] = add(at[i], scale(speed[i], dt))` does the same with x, y and z, which lie in a row. When every
+number of a record is made alike, of its own place in the other records and of what stays the same, the copy
+is one loop over all the numbers (`as_a_row`): three times as fast, as nothing is sorted into four x, four y and
+four z first. The records must hold `f32` only, as many of them in each list, and all be read at `i`.
+
 Every other loop is left as it is. So is an `xs[2 * i]` or `xs[js[i]]` in the copy: it
 asks for its place as before, but not for what the list is made of, and then the loop is quicker but goes one item at a time. A sum of `f32` or `number`
 does too, since adding in another order gives another answer.
