@@ -74,6 +74,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `[a, b] = split(..)` and `if some(x) = ..` are answered with how it is written.
 - A whole game compiles in about seven eighths of the time (Vårdeld 27.8 s, now 23.8): the search for the numbers with fractions goes one round less over every function.
 - `if let some(x) = word then length(x) else 0` gives a value. A pair with a fraction comes out of a `maybe (text, number)`.
+- One new line in a game no longer compiles the whole engine again: what the compiler makes by itself is named by where it stands and not in turn, so the finished parts of `ui`, `editor` and the rest are used as they are, by other games too.
 - A function written for several types is kept once where the copies are the same instructions: a large game is a tenth to a fourth less program.
 - `define main(words: list of text)` is given the words the program was started with. It built and crashed.
 - `find_where(users, (u): u.id is 3) or error("no such user")` makes a `result` of a `maybe`.

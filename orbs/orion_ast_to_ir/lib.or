@@ -10584,9 +10584,7 @@ define nlam_lift(node: table) -> table:
     kind = get(node, "kind")
     edit synths = part([node], 0, 0)
     if kind is "Lambda":
-        ctr = slot_get_number("otir:nlam_ctr")
-        slot_set("otir:nlam_ctr", ctr + 1)
-        s = nlam_synth(node, "__nlambda_{ctr}")
+        s = nlam_synth(node, "__nlambda_{lambda_number()}")
         synths = defer_concat(append(synths, get(s, "decl")), get_list(s, "inner"))
         return {"node": get(s, "closure"), "synths": synths}
     edit out = node
@@ -16722,9 +16720,27 @@ define with_consts(d: table, names: [text], exprs: [table]) -> table:
 define note_hidden(name: text):
     if slot_has(otir_k1("constin", name)): slot_set("const:hidden", append(slot_get("const:hidden") as list of text, name))
 
+# A lambda is numbered by the function it stands in, and then in turn: one more of them is then a change in that
+# function alone, not in every one after it.
+define lambda_number() -> text:
+    number = slot_get_number("otir:lamin")
+    count = slot_int_or_zero(otir_k1("lambdas", "{number}"))
+    slot_set(otir_k1("lambdas", "{number}"), count + 1)
+    "{number}_{count}"
+
+define begin_lambdas_of(name: text):
+    slot_set("otir:lamfn", name)
+    edit number = text_hash(name)
+    loop:
+        of = otir_k1("lambdas of", "{number}")
+        if not slot_has(of) or slot_get(of) is name: break
+        number = number + 1
+    slot_set(otir_k1("lambdas of", "{number}"), name)
+    slot_set("otir:lamin", number)
+
 # A function without its lambdas, and after it the functions they became.
 define lambdas_out(decl: table, orb: text) -> [table]:
-    slot_set("otir:lamfn", get_or(decl, "name", ""))
+    begin_lambdas_of(get_or(decl, "name", ""))
     body = get_map(decl, "body")
     if get(body, "kind") is not "Block": return [decl]
     edit made: [table] = []
@@ -16736,9 +16752,7 @@ define lambdas_out(decl: table, orb: text) -> [table]:
         key = if kind is "LetOrAssign" or kind is "MutLet" then "value" else if kind is "ExprStmt" or kind is "Return" then "expr" else ""
         is_lambda = if key is "" then false else get(get_map(stmt, key), "kind") is "Lambda"
         if is_lambda:
-            n = slot_int_or_zero(otir_k1("lambdas", ""))
-            slot_set(otir_k1("lambdas", ""), n + 1)
-            lifted = nlam_synth(get_map(stmt, key), "__lambda_{n}")
+            lifted = nlam_synth(get_map(stmt, key), "__lambda_{lambda_number()}")
             made = append(made, lifted_from(decl, get_map(lifted, "decl"), orb))
             loop inner in get_list(lifted, "inner"): made = append(made, lifted_from(decl, inner, orb))
             stmts = append(stmts, set(stmt, key, get(lifted, "closure")))
@@ -16952,16 +16966,6 @@ define program_to_ir(program: table) -> IRModule:
     # closure binding, and the call would resolve to a symbol from a file that
     # is no longer being compiled.
     slot_set("otir:ep", slot_int_or_zero("otir:ep") + 1)
-
-    # Same reason, one slot the epoch bump missed: the hoisted-lambda counter.
-    # It only ever went up, so `__nlambda_N` for a given lambda depended on how
-    # many lambdas the PROCESS had lowered before it - which, in the test
-    # runner, is decided by the order list_dir happens to return the test files
-    # in. Windows and Linux hand back different orders, so the same source
-    # emitted differently-named symbols on the two hosts and the committed IR
-    # could not match on both. A module's symbol names must depend on that
-    # module and nothing else.
-    slot_set("otir:nlam_ctr", 0)
 
     # ---- Pass -2: the import graph + every orb's exports ----
     # Recorded BEFORE anything resolves a name, because resolution asks two
