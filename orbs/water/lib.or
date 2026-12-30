@@ -1195,10 +1195,31 @@ define water_corner(corner: number, _item: number, waves: list of Wave, pond: Po
     high = if me.deep > 0 then me.high else if level < -9000 then me.ground - 1 else if me.ground > level then level else me.ground - 0.02
     x = pond.low.x + (i + right + 0.5) * pond.step
     z = pond.low.z + (k + down + 0.5) * pond.step
+    about = higher(higher(a.deep, b.deep), higher(c.deep, d.deep))
     # Four dry ones have nothing to show: all their corners in one place.
     seen = level > -9000
-    place = vec3(if seen then x else 0, if seen then high else -9999, if seen then z else 0)
+    place = vec3(if seen then x else 0, if seen then high + heave(x, z, about, air.time) else -9999, if seen then z else 0)
     Lap{at: mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1)), place: place, on: vec2(i + right, k + down)}
+
+# Water that stands is never quite still: how much higher it is at a place now than where it was worked out to be. Two slow
+# waves and a quicker one, that no two places by a bank are in step with, so that the line along a wall goes up and down.
+define heave(x: f32, z: f32, deep: f32, time: f32) -> f32:
+    much = lower(deep * 0.07, 0.022)
+    much * (sin(x * 2.1 + z * 0.7 + time * 1.7) + 0.7 * sin(z * 2.9 - x * 1.1 + time * 2.3) + 0.5 * sin(x * 5.3 - z * 4.1 - time * 3.7))
+
+# How far it is to what stands up out of the water, or `far` when nothing does so near: along x and along z, one square at a time.
+define to_bank(waves: list of Wave, pond: Pond, on: Vec2, high: f32, far: f32) -> f32:
+    i = to_whole(floor(on.x + 0.5))
+    k = to_whole(floor(on.y + 0.5))
+    edit near = far
+    loop n in 1 to 4:
+        near = lower(near, bank_from(wave_near(waves, pond, i + n, k), high, (i + n - 0.5 - on.x) * pond.step, far))
+        near = lower(near, bank_from(wave_near(waves, pond, i - n, k), high, (on.x - i + n - 0.5) * pond.step, far))
+        near = lower(near, bank_from(wave_near(waves, pond, i, k + n), high, (k + n - 0.5 - on.y) * pond.step, far))
+        near = lower(near, bank_from(wave_near(waves, pond, i, k - n), high, (on.y - k + n - 0.5) * pond.step, far))
+    higher(near, 0)
+
+define bank_from(s: Wave, high: f32, away: f32, far: f32) -> f32: if s.deep <= 0 and s.ground > high then away else far
 
 define wet_high(s: Wave) -> f32: if s.deep > 0 then s.high else -10000
 
@@ -1249,7 +1270,17 @@ define water_paint(s: Lap, waves: list of Wave, pond: Pond, air: Air, near_shade
     r0 = ripple(q, scale2(go, 1.3), air.time) + 0.4 * ripple(r, scale2(go, 4.3), air.time)
     rx = ripple(vec2(q.x + 0.12, q.y), scale2(go, 1.3), air.time) + 0.4 * ripple(vec2(r.x + 0.4, r.y), scale2(go, 4.3), air.time)
     rz = ripple(vec2(q.x, q.y + 0.12), scale2(go, 1.3), air.time) + 0.4 * ripple(vec2(r.x, r.y + 0.4), scale2(go, 4.3), air.time)
-    facing = norm(vec3((left - right) / (2 * pond.step) + (r0 - rx) * strong * 2, 1, (over - under) / (2 * pond.step) + (r0 - rz) * strong * 2))
+    # Along a wall small waves come back from it, and a thin line of foam goes out and in with the water.
+    beside = 0.5
+    bank = to_bank(waves, pond, s.on, p.y, beside)
+    close = 1 - bank / beside
+    further_x = to_bank(waves, pond, vec2(s.on.x + 0.3, s.on.y), p.y, beside) - bank
+    further_z = to_bank(waves, pond, vec2(s.on.x, s.on.y + 0.3), p.y, beside) - bank
+    lap = close * calm * 0.22 * cos(bank * 46 + air.time * 5.2 + noise(vec3(p.x * 2, p.z * 2, air.time * 0.4)) * 5) / (0.3 * pond.step)
+    h0 = heave(p.x, p.z, deep, air.time)
+    hx = (h0 - heave(p.x + 0.1, p.z, deep, air.time)) * 10
+    hz = (h0 - heave(p.x, p.z + 0.1, deep, air.time)) * 10
+    facing = norm(vec3((left - right) / (2 * pond.step) + (r0 - rx) * strong * 2 + hx - further_x * lap, 1, (over - under) / (2 * pond.step) + (r0 - rz) * strong * 2 + hz - further_z * lap))
     way = scale(sub(p, air.eye), 1 / away)
     mirror = 0.03 + 0.97 * pow(1 - higher(0 - dot(way, facing), 0), 5)
     sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
@@ -1273,7 +1304,9 @@ define water_paint(s: Lap, waves: list of Wave, pond: Pond, air: Air, near_shade
     flakes = ripple(vec2(p.x * 2.6, p.z * 2.6), scale2(go, 2.6), air.time) * 0.6 + ripple(vec2(p.x * 7, p.z * 7), scale2(go, 7), air.time) * 0.4
     shore = (1 - lower(deep / 0.12, 1)) * 0.35 * lower(0.3 + fast, 1)
     white = softly(0.62 - 0.75 * lower(foam + shore, 1), 0.92 - 0.75 * lower(foam + shore, 1), flakes) * lower(foam * 3 + shore * 2, 1)
-    colour = mix(add(mix(body, seen, mirror), glitter), scale(light, 0.85), white)
+    reaches = 0.03 + 0.13 * noise(vec3(p.x * 3.1, p.z * 3.1, air.time * 0.55)) + 1.5 * h0
+    rim = (1 - softly(reaches * 0.5, reaches + 0.03, bank)) * softly(0.25, 0.6, flakes + 0.12) * 0.75
+    colour = mix(add(mix(body, seen, mirror), glitter), scale(light, 0.85), higher(white, rim))
     out = finished(colour, p, air)
     misty = in_mist(out, p, air, mist_picture)
     vec4(misty.x, misty.y, misty.z, lower(deep / 0.03, 1))
@@ -1286,6 +1319,10 @@ define softly(low: f32, high: f32, x: f32) -> f32:
     t * t * (3 - 2 * t)
 
 # --- Tests ---
+
+define test_only_deep_water_heaves_and_never_much():
+    require heave(1, 2, 0, 3) is 0
+    loop i in 0 until 60: require abs(heave(i * 0.3, i * 0.7, 5, i * 0.2)) < 0.05
 
 define run_for(edit w: Water, seconds: number):
     loop _i in 0 until round(seconds * 60): flow(edit w, 0.016666667)
