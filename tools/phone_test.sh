@@ -31,6 +31,9 @@ echo secret > Orbit.toml.pem
 mkdir kept; echo 1 > kept/beat
 "$ORBIT" phone boat.or --while=kept/beat > said.txt 2>&1 & orbit=$!
 trap 'kill "$orbit" "$launcher" 2>/dev/null; wait 2>/dev/null; cd /; rm -rf "$work"' EXIT
+# The builder begins to write what it made just as somebody looks: an empty file is no answer yet.
+for _i in $(seq 200); do [ -f build/live/boat_phone/v1.said ] && break; sleep 0.05; done
+[ -d build/live/boat_phone ] && : > build/live/boat_phone/v1.made
 beats=1
 until_said() {
     local _i

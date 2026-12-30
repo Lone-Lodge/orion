@@ -1,0 +1,1320 @@
+# lockbox - code that somebody else has written, run inside a game without being able to harm it: rules in a mod. It is written in a
+# small Orion, read as text when the game runs.
+#
+#   open_box  Lockbox  Lent            read it, once. `Lent` is what the game lends by name
+#   run_box  BoxRun  BoxTell           run one of its functions: what it answers, and what it wants done
+#   box_has                            does it have a function with that name?
+#   BoxValue  as_number  as_words  as_truth  as_list  in_table      what goes in and out
+#   Fuel                               how much one run may do
+#
+#   box = open_box(source, [Lent{name: "height_at", takes: 2}, Lent{name: "say", takes: 1, tells: true}])
+#   run = run_box(edit box, "when_built", [words("tower"), num(12)], (name, given): num(4))
+#
+# There is nothing in it that reads a file, the net, the clock or the rest of the game. It cannot go on for ever, and cannot take more
+# memory than its fuel is worth. When something is wrong in it, it is as if it had not run. See README.md.
+
+# What code in the box works with. All numbers are of one kind, whole up to 9,007,199,254,740,992.
+public type BoxValue: nothing, truly(truth), num(f64), words(text), many(list of BoxValue), named(table of BoxValue)
+
+# What the game lends. One that `tells` is a wish: it is written down and handed over when the run is done, for the game to do or
+# not. The others are questions, and are answered at once.
+public type Lent: name: text, takes: number, tells: truth = false
+
+public type BoxTell: name: text, given: list of BoxValue
+public type BoxRun: answer: BoxValue, tells: list of BoxTell
+
+# `steps` is how much one run may do, some ten milliseconds as it is, where a line or a sum is a few and a long list or text costs by its length. `kept` is how
+# much the box may hold from one run to the next, `tells` how many wishes one run may have, and `depth` how deep calls and
+# brackets may go.
+public type Fuel: steps: number = 20000, kept: number = 20000, tells: number = 200, depth: number = 100
+
+# Code that has been read. What it keeps between two runs is in `held`.
+public type Lockbox: work: list of BoxWork, held: list of BoxValue, lent: list of Lent
+
+type BoxWork: name: text, takes: number, places: number, lines: list of BoxLine
+
+type BoxDoes: either_or, both, same, other, less, more, at_most, at_least, plus, minus, times, over, floor_over, rest
+
+type BoxOwn: length_of, append_to, part_of, has_in, keys_of, get_from, join_all, split_by, contains_text, starts_text, ends_text, lower_of, upper_of, trim_of, replace_in, round_of, floor_of, ceil_of, abs_of, sqrt_of, sin_of, cos_of, min_of, max_of, clamp_of
+
+type BoxPart:
+    just(BoxValue)
+    here(number)
+    held_at(number)
+    list_of_parts(list of BoxPart)
+    table_of_parts(list of BoxPart, list of BoxPart)
+    does(BoxDoes, list of BoxPart)
+    not_so(list of BoxPart)
+    inside(list of BoxPart)
+    if_else(list of BoxPart)
+    woven(list of BoxPart)
+    as_text(list of BoxPart)
+    as_num(list of BoxPart)
+    calls(number, list of BoxPart)
+    owns(BoxOwn, list of BoxPart)
+    asks(number, list of BoxPart)
+
+# `line` is where it stands, for what is told when something is wrong.
+type BoxLine: line: number, act: BoxAct
+
+type BoxAct:
+    # Into a place of its own or one that is held, by the way there is inside of it.
+    puts(truth, number, list of BoxPart, BoxPart)
+    only(BoxPart)
+    when(BoxPart, list of BoxLine, list of BoxLine)
+    # Where the item goes, where its number or key goes or -1, the list, and what is done.
+    each(number, number, BoxPart, list of BoxLine)
+    # Where the number goes, from, to, by, and whether the last is with it.
+    counts(number, list of BoxPart, truth, list of BoxLine)
+    again_while(BoxPart, list of BoxLine)
+    gives(BoxPart)
+    leaves
+    goes_on
+
+largest_source = 200000
+# Of functions, of what is held, and of names in one function.
+most_names = 500
+# How deep a list or table may hold others, and how deep all that runs at one time may go: each takes of the program's own stack.
+most_nested = 40
+most_running = 1000
+most_exact = 9007199254740992.0
+
+# --- To read it ---
+
+type BoxSort: a_name, a_number, a_text, a_sign, a_line, goes_in, goes_out, at_end
+
+# `deep` is how far in the line is, for `a_line`.
+type BoxWord: sort: BoxSort, says: text, line: number
+
+signs_of_two = ["+=", "-=", "*=", "/=", "<=", ">=", "//", "->"]
+signs_of_one = "+-*/%<>=()[]\{},:."
+
+define is_digit(b: number) -> truth: b >= 48 and b <= 57
+define is_letter(b: number) -> truth: (b >= 97 and b <= 122) or (b >= 65 and b <= 90) or b is 95 or b > 127
+
+define cut_bytes(t: text, from: number, to: number) -> text: text_of(bytes_part(t, from, to))
+
+define fault(line: number, why: text) -> text: "line {line}: {why}"
+
+# The words of a source, with where each block begins and ends.
+define words_of(source: text, first_line: number) -> result list of BoxWord:
+    if bytes_count(source) > largest_source: return error("it is longer than {largest_source // 1000} kB")
+    size = bytes_count(source)
+    edit out: list of BoxWord = []
+    edit deeps = [0]
+    edit at = 0
+    edit line = first_line
+    edit is_new = true
+    edit brackets = 0
+    loop:
+        if is_new and brackets is 0:
+            edit deep = 0
+            loop while at < size and byte_at(source, at) is 32:
+                deep += 1
+                at += 1
+            b = if at < size then byte_at(source, at) else 10
+            if b is 9: return error(fault(line, "a line begins with a tab, and is to begin with spaces"))
+            # A line with nothing on it is nowhere.
+            if b is not 10 and b is not 13 and b is not 35:
+                if length(out) > 0: out = append(out, BoxWord{sort: a_line, says: "", line: line})
+                if deep > deeps[length(deeps) - 1]:
+                    if length(deeps) > 50: return error(fault(line, "it is too deep"))
+                    deeps = append(deeps, deep)
+                    out = append(out, BoxWord{sort: goes_in, says: "", line: line})
+                loop while deep < deeps[length(deeps) - 1]:
+                    deeps = part(deeps, 0, length(deeps) - 1)
+                    out = append(out, BoxWord{sort: goes_out, says: "", line: line})
+                if deep is not deeps[length(deeps) - 1]: return error(fault(line, "it stands under no line above"))
+            is_new = false
+        if at >= size: break
+        b = byte_at(source, at)
+        if b is 10:
+            line += 1
+            at += 1
+            is_new = true
+        else if b is 32 or b is 13: at += 1
+        else if b is 35: loop while at < size and byte_at(source, at) is not 10: at += 1
+        else if is_letter(b):
+            from = at
+            loop while at < size and (is_letter(byte_at(source, at)) or is_digit(byte_at(source, at))): at += 1
+            out = append(out, BoxWord{sort: a_name, says: cut_bytes(source, from, at), line: line})
+        else if is_digit(b):
+            from = at
+            loop while at < size and (is_digit(byte_at(source, at)) or (byte_at(source, at) is 46 and at + 1 < size and is_digit(byte_at(source, min(at + 1, size - 1))))): at += 1
+            says = cut_bytes(source, from, at)
+            if not is_number(says) or bytes_count(says) > 30: return error(fault(line, "`{part(says, 0, 30)}` is no number"))
+            out = append(out, BoxWord{sort: a_number, says: says, line: line})
+        else if b is 34:
+            from = at + 1
+            at += 1
+            edit open = 0
+            loop:
+                if at >= size or byte_at(source, at) is 10: return error(fault(line, "a text is not closed"))
+                c = byte_at(source, at)
+                if c is 92 and at + 1 < size and byte_at(source, at + 1) is not 10: at += 1
+                else if c is 123: open += 1
+                else if c is 125: open -= 1
+                else if c is 34 and open <= 0: break
+                at += 1
+            out = append(out, BoxWord{sort: a_text, says: cut_bytes(source, from, at), line: line})
+            at += 1
+        else:
+            two = if at + 2 <= size then cut_bytes(source, at, at + 2) else ""
+            sign = if has(signs_of_two, two) then two else cut_bytes(source, at, at + 1)
+            if bytes_count(sign) is 1 and not contains(signs_of_one, sign): return error(fault(line, "`{sign}` means nothing here"))
+            if has(["(", "[", "\{"], sign): brackets += 1
+            if has([")", "]", "}"], sign): brackets = max(0, brackets - 1)
+            out = append(out, BoxWord{sort: a_sign, says: sign, line: line})
+            at += bytes_count(sign)
+    out = append(out, BoxWord{sort: a_line, says: "", line: line})
+    loop _i in 1 until length(deeps): out = append(out, BoxWord{sort: goes_out, says: "", line: line})
+    ok(append(out, BoxWord{sort: at_end, says: "", line: line}))
+
+# A name in a function: `is_edit` when it may be changed, and where it is.
+type BoxName: name: text, place: number, is_edit: truth
+
+type BoxReader: words: list of BoxWord, at: number, names: list of BoxName, places: number, held: list of BoxName, works: list of BoxWork, lent: list of Lent, deep: number, loops: number
+
+define now(r: BoxReader) -> BoxWord: r.words[min(r.at, length(r.words) - 1)]
+
+define is_sign(r: BoxReader, sign: text) -> truth: now(r).sort is a_sign and now(r).says is sign
+define is_word(r: BoxReader, word: text) -> truth: now(r).sort is a_name and now(r).says is word
+
+define took(edit r: BoxReader, sign: text) -> truth:
+    if not is_sign(r, sign): return false
+    r.at += 1
+    true
+
+define took_word(edit r: BoxReader, word: text) -> truth:
+    if not is_word(r, word): return false
+    r.at += 1
+    true
+
+define said_now(r: BoxReader) -> text:
+    w = now(r)
+    choose w.sort:
+        a_name | a_number | a_sign then "`{part(w.says, 0, 40)}`"
+        a_text then "a text"
+        _ then "the end of the line"
+
+define wrong_here(r: BoxReader, why: text) -> text: fault(now(r).line, why)
+
+define need(edit r: BoxReader, sign: text) -> result truth:
+    if took(edit r, sign): return ok(true)
+    error(wrong_here(r, "there should be `{sign}` and not {said_now(r)}"))
+
+kept_words = ["define", "edit", "if", "else", "then", "loop", "in", "until", "to", "by", "while", "return", "break", "continue", "is", "not", "and", "or", "as", "true", "false", "none"]
+
+define need_name(edit r: BoxReader) -> result text:
+    w = now(r)
+    if w.sort is not a_name or has(kept_words, w.says): return error(wrong_here(r, "there should be a name and not {said_now(r)}"))
+    r.at += 1
+    ok(w.says)
+
+# Its own functions, by their names in Orion.
+type OwnWork: name: text, takes: number, does: BoxOwn
+
+own_works = [
+    OwnWork{name: "length", takes: 1, does: length_of}, OwnWork{name: "append", takes: 2, does: append_to},
+    OwnWork{name: "part", takes: 3, does: part_of}, OwnWork{name: "has", takes: 2, does: has_in},
+    OwnWork{name: "map_keys", takes: 1, does: keys_of}, OwnWork{name: "get_or", takes: 3, does: get_from},
+    OwnWork{name: "join", takes: 2, does: join_all}, OwnWork{name: "split", takes: 2, does: split_by},
+    OwnWork{name: "contains", takes: 2, does: contains_text}, OwnWork{name: "starts_with", takes: 2, does: starts_text},
+    OwnWork{name: "ends_with", takes: 2, does: ends_text}, OwnWork{name: "lower", takes: 1, does: lower_of},
+    OwnWork{name: "upper", takes: 1, does: upper_of}, OwnWork{name: "trim", takes: 1, does: trim_of},
+    OwnWork{name: "replace", takes: 3, does: replace_in}, OwnWork{name: "round", takes: 1, does: round_of},
+    OwnWork{name: "floor", takes: 1, does: floor_of}, OwnWork{name: "ceil", takes: 1, does: ceil_of},
+    OwnWork{name: "abs", takes: 1, does: abs_of}, OwnWork{name: "sqrt", takes: 1, does: sqrt_of},
+    OwnWork{name: "sin", takes: 1, does: sin_of}, OwnWork{name: "cos", takes: 1, does: cos_of},
+    OwnWork{name: "min", takes: 2, does: min_of}, OwnWork{name: "max", takes: 2, does: max_of},
+    OwnWork{name: "clamp", takes: 3, does: clamp_of}
+]
+
+own_names = loop w in own_works: collect w.name
+
+define place_among(names: list of text, name: text) -> number:
+    loop i, n in names: if n is name: return i
+    -1
+
+define name_found(names: list of BoxName, name: text) -> maybe BoxName:
+    loop back in 1 to length(names):
+        n = names[length(names) - back]
+        if n.name is name: return some(n)
+    none
+
+# Reads the code. The error tells the line. What stands outside its functions is what it holds from one run to the next, and is
+# worked out here, without anything that is lent.
+public define open_box(source: text, lent: list of Lent) -> result Lockbox:
+    example is_ok(open_box("define twice(n): n * 2", []))
+    example err_msg(open_box("define twice(n): m * 2", [])) is "line 1: nothing here is called `m`"
+    words = try words_of(source, 1)
+    edit r = BoxReader{words: words, at: 0, names: [], places: 0, held: [], works: [], lent: lent, deep: 0, loops: 0}
+    # The functions first, so that one may call another that stands below it.
+    edit top = true
+    loop i, w in words:
+        if top and w.sort is a_name and w.says is "define" and i + 1 < length(words):
+            name = words[i + 1].says
+            if has(kept_words, name) or words[i + 1].sort is not a_name: return error(fault(w.line, "a function needs a name"))
+            if any(r.works, (k: BoxWork) -> truth: k.name is name) or has(own_names, name) or any(lent, (l: Lent) -> truth: l.name is name): return error(fault(w.line, "there is something called `{name}` already"))
+            if length(r.works) >= most_names: return error(fault(w.line, "there are more than {most_names} functions"))
+            r.works = append(r.works, BoxWork{name: name, takes: takes_after(words, i + 2), places: 0, lines: []})
+        top = w.sort is a_line or w.sort is goes_out
+    edit begins: list of BoxLine = []
+    loop:
+        w = now(r)
+        if w.sort is at_end: break
+        if w.sort is a_line: r.at += 1
+        else if took_word(edit r, "define"): _ = try read_work(edit r)
+        else if w.sort is a_name:
+            is_edit = took_word(edit r, "edit")
+            name = try need_name(edit r)
+            _ = try need(edit r, "=")
+            if name_found(r.held, name) is not none or any(r.works, (k: BoxWork) -> truth: k.name is name): return error(fault(w.line, "there is something called `{name}` already"))
+            value = try read_part(edit r)
+            if uses_others(value): return error(fault(w.line, "what stands outside a function may call nothing"))
+            begins = append(begins, BoxLine{line: w.line, act: puts(true, length(r.held), [], value)})
+            if length(r.held) >= most_names: return error(fault(w.line, "more than {most_names} things are held"))
+            r.held = append(r.held, BoxName{name: name, place: length(r.held), is_edit: is_edit})
+            if now(r).sort is not a_line: return error(wrong_here(r, "there should be nothing more on the line, and there is {said_now(r)}"))
+        else: return error(wrong_here(r, "there should be `define` or a name, and not {said_now(r)}"))
+    edit t = BoxTurn{works: [], lent: [], held: loop _h in r.held: collect nothing, left: Fuel{}.steps, fuel: Fuel{}, deep: 0, tells: [], line: 0, running: 0}
+    edit places: list of BoxValue = []
+    choose run_lines(edit t, edit places, begins, no_answers):
+        error(why) then return error(fault(t.line, why))
+        ok(_flow) then if holds_too_much(t.held, Fuel{}.kept) then error("it holds more than it may from one time to the next") else ok(Lockbox{work: r.works, held: t.held, lent: lent})
+
+define no_answers(_name: text, _given: list of BoxValue) -> BoxValue: nothing
+
+define takes_after(words: list of BoxWord, from: number) -> number:
+    edit count = 0
+    edit deep = 0
+    loop i in from until length(words):
+        w = words[i]
+        if w.sort is not a_sign and w.sort is not a_name: break
+        if w.sort is a_sign and w.says is "(":
+            deep += 1
+            if i + 1 < length(words) and words[i + 1].says is not ")": count = 1
+        else if w.sort is a_sign and w.says is ")": break
+        else if w.sort is a_sign and w.says is "," and deep is 1: count += 1
+        if deep is 0: break
+    count
+
+define uses_others(p: BoxPart) -> truth:
+    choose p:
+        calls(_n, _all) | asks(_n, _all) then true
+        list_of_parts(all) | does(_d, all) | not_so(all) | inside(all) | if_else(all) | woven(all) | as_text(all) | as_num(all) | owns(_o, all) then any(all, uses_others)
+        table_of_parts(keys, all) then any(keys, uses_others) or any(all, uses_others)
+        _ then false
+
+define read_work(edit r: BoxReader) -> result truth:
+    name = try need_name(edit r)
+    r.names = []
+    r.places = 0
+    r.loops = 0
+    _ = try need(edit r, "(")
+    edit takes = 0
+    loop:
+        if took(edit r, ")"): break
+        if takes > 0: _ = try need(edit r, ",")
+        given = try need_name(edit r)
+        _ = new_name(edit r, given, false)
+        takes += 1
+        # A type may be written, for the one who reads it.
+        if took(edit r, ":"): _ = try skip_type(edit r)
+    if took(edit r, "->"): _ = try skip_type(edit r)
+    lines = answering(try read_block(edit r))
+    if r.places > most_names: return error(wrong_here(r, "`{name}` has more than {most_names} names"))
+    loop i, w in r.works: if w.name is name: r.works[i] = BoxWork{name: name, takes: takes, places: r.places, lines: lines}
+    ok(true)
+
+define skip_type(edit r: BoxReader) -> result truth:
+    _ = try need_name(edit r)
+    loop while now(r).sort is a_name: r.at += 1
+    ok(true)
+
+# What a function's last line comes to is what it answers.
+define answering(lines: list of BoxLine) -> list of BoxLine:
+    if length(lines) is 0: return lines
+    last = lines[length(lines) - 1]
+    edit out = lines
+    choose last.act:
+        only(p) then out[length(lines) - 1] = BoxLine{line: last.line, act: gives(p)}
+        when(p, yes, no) then out[length(lines) - 1] = BoxLine{line: last.line, act: when(p, answering(yes), answering(no))}
+        _ then _ = 0
+    out
+
+define new_name(edit r: BoxReader, name: text, is_edit: truth) -> number:
+    place = r.places
+    r.names = append(r.names, BoxName{name: name, place: place, is_edit: is_edit})
+    r.places += 1
+    place
+
+# What comes after a `:`, on the same line or deeper in below it. The names in it are gone after it.
+define read_block(edit r: BoxReader) -> result list of BoxLine:
+    _ = try need(edit r, ":")
+    before = r.names
+    r.deep += 1
+    if r.deep > 60: return error(wrong_here(r, "it is too deep"))
+    edit out: list of BoxLine = []
+    if now(r).sort is not a_line:
+        out = append(out, try read_line(edit r))
+    else:
+        r.at += 1
+        if now(r).sort is not goes_in: return error(wrong_here(r, "there should be something below, further in"))
+        r.at += 1
+        loop:
+            if now(r).sort is goes_out: break
+            if now(r).sort is a_line: r.at += 1
+            else: out = append(out, try read_line(edit r))
+        r.at += 1
+    r.deep -= 1
+    r.names = before
+    ok(out)
+
+# After a block the end of its last line is behind already.
+define ends_here(edit r: BoxReader) -> result truth:
+    if now(r).sort is a_line or now(r).sort is goes_out or now(r).sort is at_end: return ok(true)
+    error(wrong_here(r, "there should be nothing more on the line, and there is {said_now(r)}"))
+
+define read_line(edit r: BoxReader) -> result BoxLine:
+    line = now(r).line
+    ok(BoxLine{line: line, act: try read_act(edit r)})
+
+define read_act(edit r: BoxReader) -> result BoxAct:
+    if took_word(edit r, "if"): return read_when(edit r)
+    if took_word(edit r, "loop"):
+        r.loops += 1
+        before = r.names
+        act = try read_loop(edit r)
+        r.names = before
+        r.loops -= 1
+        return ok(act)
+    if took_word(edit r, "return"):
+        value = if now(r).sort is a_line then just(nothing) else try read_part(edit r)
+        _ = try ends_here(edit r)
+        return ok(gives(value))
+    if is_word(r, "break") or is_word(r, "continue"):
+        if r.loops is 0: return error(wrong_here(r, "{said_now(r)} is only for a loop"))
+        is_break = is_word(r, "break")
+        r.at += 1
+        _ = try ends_here(edit r)
+        return ok(if is_break then leaves else goes_on)
+    if took_word(edit r, "edit"):
+        name = try need_name(edit r)
+        _ = try need(edit r, "=")
+        value = try read_part(edit r)
+        _ = try ends_here(edit r)
+        return ok(puts(false, new_name(edit r, name, true), [], value))
+    first = now(r)
+    after = r.words[min(r.at + 1, length(r.words) - 1)]
+    if first.sort is a_name and after.sort is a_sign and after.says is "=" and not has(kept_words, first.says) and name_found(r.names, first.says) is none and name_found(r.held, first.says) is none:
+        r.at += 2
+        value = try read_part(edit r)
+        _ = try ends_here(edit r)
+        return ok(puts(false, new_name(edit r, first.says, false), [], value))
+    left = try read_part(edit r)
+    sign = now(r).says
+    if now(r).sort is a_sign and has(["=", "+=", "-=", "*=", "/="], sign):
+        r.at += 1
+        value = try read_part(edit r)
+        _ = try ends_here(edit r)
+        whole = if sign is "=" then value else does(if sign is "+=" then plus else if sign is "-=" then minus else if sign is "*=" then times else over, [left, value])
+        return put_into(r, first, left, whole)
+    _ = try ends_here(edit r)
+    ok(only(left))
+
+# `a.b[2] = v`: the name it begins with, and the way in.
+define put_into(r: BoxReader, first: BoxWord, left: BoxPart, value: BoxPart) -> result BoxAct:
+    edit way: list of BoxPart = []
+    edit p = left
+    loop:
+        choose p:
+            inside(pair) then:
+                way = [pair[1]] + way
+                p = pair[0]
+            here(place) then:
+                if not any(r.names, (n: BoxName) -> truth: n.place is place and n.is_edit): return error(fault(first.line, "`{first.says}` cannot be changed: it needs `edit` where it begins"))
+                return ok(puts(false, place, way, value))
+            held_at(place) then:
+                if not r.held[place].is_edit: return error(fault(first.line, "`{first.says}` cannot be changed: it needs `edit` where it begins"))
+                return ok(puts(true, place, way, value))
+            _ then return error(fault(first.line, "only a name can be given a value"))
+
+define read_when(edit r: BoxReader) -> result BoxAct:
+    asked = try read_part(edit r)
+    # `if a then b else c` is a value, also where it stands alone.
+    if is_word(r, "then"):
+        value = try read_answers(edit r, asked)
+        _ = try ends_here(edit r)
+        return ok(only(value))
+    yes = try read_block(edit r)
+    # `else` stands on a line of its own.
+    if now(r).sort is a_line and r.words[min(r.at + 1, length(r.words) - 1)].says is "else" and r.words[min(r.at + 1, length(r.words) - 1)].sort is a_name: r.at += 1
+    if not took_word(edit r, "else"): return ok(when(asked, yes, []))
+    if is_word(r, "if"):
+        line = now(r).line
+        r.at += 1
+        r.deep += 1
+        if r.deep > 60: return error(wrong_here(r, "it is too deep"))
+        next = try read_when(edit r)
+        r.deep -= 1
+        return ok(when(asked, yes, [BoxLine{line: line, act: next}]))
+    ok(when(asked, yes, try read_block(edit r)))
+
+define read_loop(edit r: BoxReader) -> result BoxAct:
+    if is_sign(r, ":"): return ok(again_while(just(truly(true)), try read_block(edit r)))
+    if took_word(edit r, "while"):
+        asked = try read_part(edit r)
+        return ok(again_while(asked, try read_block(edit r)))
+    one = try need_name(edit r)
+    two = if took(edit r, ",") then try need_name(edit r) else ""
+    if not took_word(edit r, "in"): return error(wrong_here(r, "there should be `in` and not {said_now(r)}"))
+    from = try read_part(edit r)
+    is_until = took_word(edit r, "until")
+    if is_until or took_word(edit r, "to"):
+        if two is not "": return error(wrong_here(r, "a loop over numbers has one name"))
+        end = try read_part(edit r)
+        by = if took_word(edit r, "by") then try read_part(edit r) else just(num(1))
+        place = new_name(edit r, one, false)
+        return ok(counts(place, [from, end, by], not is_until, try read_block(edit r)))
+    key = if two is "" then -1 else new_name(edit r, one, false)
+    place = new_name(edit r, if two is "" then one else two, false)
+    ok(each(place, key, from, try read_block(edit r)))
+
+# --- One value ---
+
+define read_part(edit r: BoxReader) -> result BoxPart:
+    r.deep += 1
+    if r.deep > 60: return error(wrong_here(r, "it is too deep"))
+    out = if took_word(edit r, "if") then try read_choice(edit r) else try read_bound(edit r, 0)
+    r.deep -= 1
+    ok(out)
+
+define read_choice(edit r: BoxReader) -> result BoxPart:
+    asked = try read_part(edit r)
+    read_answers(edit r, asked)
+
+define read_answers(edit r: BoxReader, asked: BoxPart) -> result BoxPart:
+    if not took_word(edit r, "then"): return error(wrong_here(r, "there should be `then` and not {said_now(r)}"))
+    yes = try read_part(edit r)
+    if not took_word(edit r, "else"): return error(wrong_here(r, "there should be `else` and not {said_now(r)}"))
+    ok(if_else([asked, yes, try read_part(edit r)]))
+
+# What stands between two values, and how hard it binds: `or` least.
+type BoxBinds: hard: number, does: BoxDoes
+
+nothing_binds = BoxBinds{hard: 0, does: same}
+between = {
+    "<": BoxBinds{hard: 4, does: less}, ">": BoxBinds{hard: 4, does: more}, "<=": BoxBinds{hard: 4, does: at_most}, ">=": BoxBinds{hard: 4, does: at_least},
+    "+": BoxBinds{hard: 5, does: plus}, "-": BoxBinds{hard: 5, does: minus},
+    "*": BoxBinds{hard: 6, does: times}, "/": BoxBinds{hard: 6, does: over}, "//": BoxBinds{hard: 6, does: floor_over}, "%": BoxBinds{hard: 6, does: rest}
+}
+
+define binds(r: BoxReader) -> BoxBinds:
+    w = now(r)
+    if w.sort is a_sign: return get_or(between, w.says, nothing_binds)
+    if w.sort is not a_name: return nothing_binds
+    if w.says is "or": return BoxBinds{hard: 1, does: either_or}
+    if w.says is "and": return BoxBinds{hard: 2, does: both}
+    if w.says is not "is": return nothing_binds
+    after = r.words[min(r.at + 1, length(r.words) - 1)]
+    BoxBinds{hard: 4, does: if after.sort is a_name and after.says is "not" then other else same}
+
+define read_bound(edit r: BoxReader, least: number) -> result BoxPart:
+    r.deep += 1
+    if r.deep > 60: return error(wrong_here(r, "it is too deep"))
+    edit left = if took_word(edit r, "not") then not_so([try read_bound(edit r, 3)]) else if took(edit r, "-") then does(minus, [just(num(0)), try read_bound(edit r, 7)]) else try read_inside(edit r)
+    edit count = 0
+    loop:
+        next = binds(r)
+        hard = next.hard
+        if hard is 0 or hard <= least: break
+        # Each hangs on the one before, so a long row of them is as deep as brackets.
+        count += 1
+        if count > 60: return error(wrong_here(r, "there is too much in one line"))
+        r.at += if next.does is other then 2 else 1
+        right = try read_bound(edit r, hard)
+        left = does(next.does, [left, right])
+        if hard is 4 and binds(r).hard is 4: return error(wrong_here(r, "two things are compared at a time, with `and` between"))
+    r.deep -= 1
+    ok(left)
+
+# One value and what follows on it: `.name`, `[i]`, `as text`.
+define read_inside(edit r: BoxReader) -> result BoxPart:
+    edit out = try read_one(edit r)
+    edit count = 0
+    loop:
+        count += 1
+        if count > 40: return error(wrong_here(r, "it is too deep"))
+        if took(edit r, "."):
+            w = now(r)
+            if w.sort is not a_name: return error(wrong_here(r, "there should be a name and not {said_now(r)}"))
+            r.at += 1
+            out = inside([out, just(words(w.says))])
+        else if took(edit r, "["):
+            key = try read_part(edit r)
+            _ = try need(edit r, "]")
+            out = inside([out, key])
+        else if took_word(edit r, "as"):
+            if took_word(edit r, "text"): out = as_text([out])
+            else if took_word(edit r, "number"): out = as_num([out])
+            else: return error(wrong_here(r, "there should be `text` or `number` and not {said_now(r)}"))
+        else: break
+    ok(out)
+
+define read_many(edit r: BoxReader, end: text) -> result list of BoxPart:
+    edit out: list of BoxPart = []
+    loop:
+        if took(edit r, end): break
+        if length(out) > 0:
+            _ = try need(edit r, ",")
+            if took(edit r, end): break
+        out = append(out, try read_part(edit r))
+    ok(out)
+
+define read_one(edit r: BoxReader) -> result BoxPart:
+    w = now(r)
+    r.at += 1
+    choose w.sort:
+        a_number then return ok(just(num(w.says as f64)))
+        a_text then return read_text(edit r, w)
+        a_name then return read_named(edit r, w)
+        a_sign then:
+            if w.says is "(":
+                p = try read_part(edit r)
+                _ = try need(edit r, ")")
+                return ok(p)
+            if w.says is "[": return ok(list_of_parts(try read_many(edit r, "]")))
+            if w.says is "\{":
+                edit keys: list of BoxPart = []
+                edit all: list of BoxPart = []
+                loop:
+                    if took(edit r, "}"): break
+                    if length(keys) > 0: _ = try need(edit r, ",")
+                    keys = append(keys, try read_part(edit r))
+                    _ = try need(edit r, ":")
+                    all = append(all, try read_part(edit r))
+                return ok(table_of_parts(keys, all))
+        _ then _ = 0
+    r.at -= 1
+    error(wrong_here(r, "there should be a value and not {said_now(r)}"))
+
+define read_named(edit r: BoxReader, w: BoxWord) -> result BoxPart:
+    name = w.says
+    if name is "true" or name is "false": return ok(just(truly(name is "true")))
+    if name is "none": return ok(just(nothing))
+    if has(kept_words, name):
+        r.at -= 1
+        return error(wrong_here(r, "there should be a value and not `{name}`"))
+    if took(edit r, "("):
+        given = try read_many(edit r, ")")
+        own = place_among(own_names, name)
+        work = place_among(loop k in r.works: collect k.name, name)
+        lends = place_among(loop l in r.lent: collect l.name, name)
+        if own < 0 and work < 0 and lends < 0: return error(fault(w.line, "there is no function `{name}` here"))
+        takes = if own >= 0 then own_works[own].takes else if work >= 0 then r.works[work].takes else r.lent[lends].takes
+        if length(given) is not takes: return error(fault(w.line, "`{name}` takes {takes}, and is given {length(given)}"))
+        return ok(if own >= 0 then owns(own_works[own].does, given) else if work >= 0 then calls(work, given) else asks(lends, given))
+    choose name_found(r.names, name):
+        some(n) then return ok(here(n.place))
+        none then _ = 0
+    choose name_found(r.held, name):
+        some(n) then ok(held_at(n.place))
+        none then error(fault(w.line, "nothing here is called `{name}`"))
+
+# "The {name} is {high} high": the pieces, and what stands between.
+define read_text(edit r: BoxReader, w: BoxWord) -> result BoxPart:
+    size = bytes_count(w.says)
+    edit pieces: list of BoxPart = []
+    edit plain: list of number = []
+    edit at = 0
+    loop:
+        if at >= size: break
+        b: number = byte_at(w.says, at)
+        if b is 92 and at + 1 < size:
+            c: number = byte_at(w.says, at + 1)
+            plain = append(plain, if c is 110 then 10 else c)
+            at += 2
+        else if b is 123:
+            edit end = at + 1
+            edit open = 1
+            loop while end < size and open > 0:
+                c = byte_at(w.says, end)
+                if c is 123: open += 1
+                if c is 125: open -= 1
+                end += 1
+            if open > 0: return error(fault(w.line, "a `\{` in the text is not closed"))
+            if length(plain) > 0: pieces = append(pieces, just(words(text_of(plain))))
+            plain = []
+            pieces = append(pieces, try read_within(edit r, cut_bytes(w.says, at + 1, end - 1), w.line))
+            at = end
+        else:
+            plain = append(plain, b)
+            at += 1
+    if length(pieces) is 0: return ok(just(words(text_of(plain))))
+    if length(plain) > 0: pieces = append(pieces, just(words(text_of(plain))))
+    ok(woven(pieces))
+
+define read_within(edit r: BoxReader, source: text, line: number) -> result BoxPart:
+    words = try words_of(trim(source), line)
+    edit inner = BoxReader{..r, words: words, at: 0}
+    out = try read_part(edit inner)
+    if now(inner).sort is not a_line: return error(wrong_here(inner, "there should be nothing more in the braces, and there is {said_now(inner)}"))
+    ok(out)
+
+# --- To run it ---
+
+type BoxTurn: works: list of BoxWork, lent: list of Lent, held: list of BoxValue, left: number, fuel: Fuel, deep: number, tells: list of BoxTell, line: number, running: number
+
+type BoxFlow: onward, left_loop, next_turn, answered(BoxValue)
+
+public define box_has(box: Lockbox, name: text) -> truth:
+    example not box_has(Lockbox{work: [], held: [], lent: []}, "when_built")
+    any(box.work, (w: BoxWork) -> truth: w.name is name)
+
+# Runs the function `name` with these values. `answers` is asked for what is lent, and gets the name and the values. When
+# something goes wrong the box is as it was before, nothing is told, and the error says where.
+public define run_box(edit box: Lockbox, name: text, given: list of BoxValue, answers: function(text, list of BoxValue) -> BoxValue, fuel: Fuel = Fuel{}) -> result BoxRun:
+    # no example: needs a box - proven by test_a_box_counts
+    work = place_among(loop w in box.work: collect w.name, name)
+    if work < 0: return error("there is no function `{name}` in it")
+    if box.work[work].takes is not length(given): return error("`{name}` should take {length(given)}, and takes {box.work[work].takes}")
+    edit t = BoxTurn{works: box.work, lent: box.lent, held: box.held, left: fuel.steps, fuel: fuel, deep: 0, tells: [], line: 0, running: 0}
+    choose call_work(edit t, work, given, answers):
+        error(why) then return error(fault(t.line, why))
+        ok(answer) then:
+            _ = try burn_for(edit t, answer)
+            if holds_too_much(t.held, fuel.kept): return error("it holds more than it may from one time to the next")
+            box.held = t.held
+            ok(BoxRun{answer: answer, tells: t.tells})
+
+# How much there is in a value, counted no further than `most` and a little.
+define weight_of(v: BoxValue, most: number) -> number:
+    edit out = 1
+    choose v:
+        words(t) then out += bytes_count(t) // 8
+        many(all) then loop x in all:
+            if out > most: break
+            out += weight_of(x, most - out)
+        named(all) then loop k, x in all:
+            if out > most: break
+            out += 1 + bytes_count(k) // 8 + weight_of(x, most - out)
+        _ then _ = 0
+    out
+
+define holds_too_much(held: list of BoxValue, most: number) -> truth:
+    edit room = most
+    loop h in held:
+        room -= weight_of(h, room)
+        if room < 0: return true
+    false
+
+# For what leaves the box, which the game may walk through. A list can hold the same list twice, and that one another twice: small
+# to make, and without end to go through.
+define burn_for(edit t: BoxTurn, v: BoxValue) -> result truth: burn(edit t, weight_of(v, t.left))
+
+# How deep it holds others, for what is to be put inside of something else.
+define nested(edit t: BoxTurn, v: BoxValue, deep: number) -> result truth:
+    if deep > most_nested: return error("lists and tables lie too deep in each other")
+    choose v:
+        many(all) then:
+            _ = try burn(edit t, 1 + length(all) // 4)
+            loop x in all: _ = try nested(edit t, x, deep + 1)
+            ok(true)
+        named(all) then:
+            _ = try burn(edit t, 1 + length(all) // 4)
+            loop _k, x in all: _ = try nested(edit t, x, deep + 1)
+            ok(true)
+        _ then ok(true)
+
+# Are they the same? It costs by how far it has to look.
+define alike(edit t: BoxTurn, a: BoxValue, b: BoxValue) -> result truth:
+    _ = try burn(edit t, 1)
+    choose (a, b):
+        (words(x), words(y)) then:
+            if bytes_count(x) is not bytes_count(y): return ok(false)
+            _ = try burn(edit t, bytes_count(x) // 16)
+            ok(x is y)
+        (many(x), many(y)) then:
+            if length(x) is not length(y): return ok(false)
+            loop i, v in x: if not (try alike(edit t, v, y[i])): return ok(false)
+            ok(true)
+        (named(x), named(y)) then:
+            if length(x) is not length(y): return ok(false)
+            loop k, v in x:
+                _ = try burn(edit t, bytes_count(k) // 8)
+                if not has(y, k): return ok(false)
+                if not (try alike(edit t, v, y[k])): return ok(false)
+            ok(true)
+        (num(x), num(y)) then ok(x is y)
+        (truly(x), truly(y)) then ok(x is y)
+        (nothing, nothing) then ok(true)
+        _ then ok(false)
+
+# A key into a table.
+define key_in(edit t: BoxTurn, v: BoxValue) -> result text:
+    k = try words_in(v)
+    _ = try burn(edit t, bytes_count(k) // 8)
+    ok(k)
+
+define burn(edit t: BoxTurn, much: number) -> result truth:
+    t.left -= much
+    if t.left < 0: return error("it does too much at a time, and was stopped")
+    ok(true)
+
+define call_work(edit t: BoxTurn, number_of: number, given: list of BoxValue, answers: function(text, list of BoxValue) -> BoxValue) -> result BoxValue:
+    w = t.works[number_of]
+    t.deep += 1
+    if t.deep > t.fuel.depth: return error("`{w.name}` calls itself too many times")
+    _ = try burn(edit t, 2 + w.places // 4)
+    edit places = given
+    loop _i in length(given) until w.places: places = append(places, nothing)
+    line = t.line
+    flow = try run_lines(edit t, edit places, w.lines, answers)
+    t.line = line
+    t.deep -= 1
+    choose flow:
+        answered(v) then ok(v)
+        _ then ok(nothing)
+
+define run_lines(edit t: BoxTurn, edit places: list of BoxValue, lines: list of BoxLine, answers: function(text, list of BoxValue) -> BoxValue) -> result BoxFlow:
+    t.running += 1
+    if t.running > most_running: return error("it is too deep")
+    flow = try run_each(edit t, edit places, lines, answers)
+    t.running -= 1
+    ok(flow)
+
+define run_each(edit t: BoxTurn, edit places: list of BoxValue, lines: list of BoxLine, answers: function(text, list of BoxValue) -> BoxValue) -> result BoxFlow:
+    loop l in lines:
+        t.line = l.line
+        _ = try burn(edit t, 1)
+        choose l.act:
+            puts(is_held, place, way, p) then:
+                v = try value_of(edit t, places, p, answers)
+                if length(way) is 0:
+                    if is_held: t.held[place] = v
+                    else: places[place] = v
+                else:
+                    keys = try values_of(edit t, places, way, answers)
+                    whole = if is_held then t.held[place] else places[place]
+                    new = try put_in(edit t, whole, keys, 0, v)
+                    if is_held: t.held[place] = new
+                    else: places[place] = new
+            only(p) then _ = try value_of(edit t, places, p, answers)
+            gives(p) then return ok(answered(try value_of(edit t, places, p, answers)))
+            leaves then return ok(left_loop)
+            goes_on then return ok(next_turn)
+            when(p, yes, no) then:
+                flow = try run_lines(edit t, edit places, if try truth_in(try value_of(edit t, places, p, answers)) then yes else no, answers)
+                if flow is not onward: return ok(flow)
+            again_while(p, inner) then:
+                loop:
+                    t.line = l.line
+                    _ = try burn(edit t, 1)
+                    if not (try truth_in(try value_of(edit t, places, p, answers))): break
+                    choose try run_lines(edit t, edit places, inner, answers):
+                        left_loop then break
+                        answered(v) then return ok(answered(v))
+                        _ then _ = 0
+            counts(place, span, with_last, inner) then:
+                all = try values_of(edit t, places, span, answers)
+                end = try number_in(all[1])
+                by = try number_in(all[2])
+                if by is 0.0: return error("a loop goes nowhere by 0")
+                edit i = try number_in(all[0])
+                loop:
+                    _ = try burn(edit t, 1)
+                    if (if by > 0.0 then i > end else i < end) or (i is end and not with_last): break
+                    places[place] = num(i)
+                    choose try run_lines(edit t, edit places, inner, answers):
+                        left_loop then break
+                        answered(v) then return ok(answered(v))
+                        _ then _ = 0
+                    i += by
+            each(place, key, p, inner) then:
+                whole = try value_of(edit t, places, p, answers)
+                items = try items_in(edit t, whole)
+                loop i, item in items:
+                    _ = try burn(edit t, 1)
+                    # Over a table the key comes first, as in a list its number does.
+                    choose whole:
+                        named(all) then:
+                            k = try words_in(item)
+                            if key >= 0: places[key] = item
+                            places[place] = if key < 0 then item else all[k]
+                        _ then:
+                            if key >= 0: places[key] = num(to_real(i))
+                            places[place] = item
+                    choose try run_lines(edit t, edit places, inner, answers):
+                        left_loop then break
+                        answered(v) then return ok(answered(v))
+                        _ then _ = 0
+    ok(onward)
+
+define items_in(edit t: BoxTurn, whole: BoxValue) -> result list of BoxValue:
+    choose whole:
+        many(all) then ok(all)
+        named(all) then:
+            _ = try burn(edit t, length(all) // 2)
+            ok(loop k, _v in all: collect words(k))
+        _ then error("a loop goes over a list or a table, and this is {kind_of(whole)}")
+
+define values_of(edit t: BoxTurn, places: list of BoxValue, parts: list of BoxPart, answers: function(text, list of BoxValue) -> BoxValue) -> result list of BoxValue:
+    edit out: list of BoxValue = []
+    loop p in parts: out = append(out, try value_of(edit t, places, p, answers))
+    ok(out)
+
+define kind_of(v: BoxValue) -> text:
+    choose v:
+        nothing then "none"
+        truly(_t) then "a truth"
+        num(_n) then "a number"
+        words(_t) then "a text"
+        many(_l) then "a list"
+        named(_t) then "a table"
+
+define number_in(v: BoxValue) -> result f64:
+    choose v:
+        num(n) then ok(n)
+        _ then error("there should be a number here, and there is {kind_of(v)}")
+define words_in(v: BoxValue) -> result text:
+    choose v:
+        words(w) then ok(w)
+        _ then error("there should be a text here, and there is {kind_of(v)}")
+define truth_in(v: BoxValue) -> result truth:
+    choose v:
+        truly(yes) then ok(yes)
+        _ then error("there should be true or false here, and there is {kind_of(v)}")
+define list_in(v: BoxValue) -> result list of BoxValue:
+    choose v:
+        many(all) then ok(all)
+        _ then error("there should be a list here, and there is {kind_of(v)}")
+define table_in(v: BoxValue) -> result table of BoxValue:
+    choose v:
+        named(all) then ok(all)
+        _ then error("there should be a table here, and there is {kind_of(v)}")
+
+# A number that is a place in a list of `count`, or that many of something.
+define whole_of(n: f64) -> result number:
+    if not (abs(n) <= most_exact): return error("{n} is too large for a whole number")
+    if floor(n) is not ceil(n): return error("{n} is no whole number")
+    ok(to_whole(n))
+
+define place_in(v: BoxValue, count: number) -> result number:
+    i = try whole_of(try number_in(v))
+    if i < 0 or i >= count: return error("there is no `[{i}]` in a list of {count}")
+    ok(i)
+
+define put_in(edit t: BoxTurn, whole: BoxValue, keys: list of BoxValue, at: number, v: BoxValue) -> result BoxValue:
+    if at >= length(keys):
+        _ = try nested(edit t, v, at)
+        return ok(v)
+    choose whole:
+        many(all) then:
+            _ = try burn(edit t, 1 + length(all) // 8)
+            i = try place_in(keys[at], length(all))
+            edit out = all
+            out[i] = try put_in(edit t, all[i], keys, at + 1, v)
+            ok(many(out))
+        named(all) then:
+            _ = try burn(edit t, 1 + length(all) // 4)
+            k = try key_in(edit t, keys[at])
+            if at + 1 < length(keys) and not has(all, k): return error("there is no `{k}` in the table")
+            edit out = all
+            out[k] = try put_in(edit t, if at + 1 is length(keys) then nothing else all[k], keys, at + 1, v)
+            ok(named(out))
+        _ then error("only a list or a table has something inside, and this is {kind_of(whole)}")
+
+define told(edit t: BoxTurn, v: BoxValue) -> result text:
+    out = choose v:
+        words(w) then w
+        num(n) then "{n}"
+        truly(yes) then "{yes}"
+        nothing then "none"
+        many(all) then "[{join(try told_each(edit t, all), ", ")}]"
+        named(all) then:
+            values = try told_each(edit t, loop _k, x in all: collect x)
+            keys = try told_each(edit t, loop k, _x in all: collect words(k))
+            "\{{join((loop i, k in keys: collect "{k}: {values[i]}"), ", ")}}"
+    _ = try burn(edit t, 1 + bytes_count(out) // 8)
+    ok(out)
+
+define told_each(edit t: BoxTurn, all: list of BoxValue) -> result list of text:
+    edit out: list of text = []
+    loop x in all: out = append(out, try told(edit t, x))
+    ok(out)
+
+define value_of(edit t: BoxTurn, places: list of BoxValue, p: BoxPart, answers: function(text, list of BoxValue) -> BoxValue) -> result BoxValue:
+    _ = try burn(edit t, 1)
+    t.running += 1
+    if t.running > most_running: return error("it is too deep")
+    out = try worked_out(edit t, places, p, answers)
+    t.running -= 1
+    ok(out)
+
+define worked_out(edit t: BoxTurn, places: list of BoxValue, p: BoxPart, answers: function(text, list of BoxValue) -> BoxValue) -> result BoxValue:
+    choose p:
+        just(v) then ok(v)
+        here(place) then ok(places[place])
+        held_at(place) then ok(t.held[place])
+        list_of_parts(all) then:
+            inner = try values_of(edit t, places, all, answers)
+            loop x in inner: _ = try nested(edit t, x, 1)
+            ok(many(inner))
+        table_of_parts(keys, all) then:
+            edit out: table of BoxValue = {}
+            loop i, k in keys:
+                key = try key_in(edit t, try value_of(edit t, places, k, answers))
+                x = try value_of(edit t, places, all[i], answers)
+                _ = try nested(edit t, x, 1)
+                out[key] = x
+            ok(named(out))
+        does(what, two) then:
+            a = try value_of(edit t, places, two[0], answers)
+            # What comes after is not looked at when it does not matter.
+            if what is either_or or what is both:
+                yes = try truth_in(a)
+                if yes is (what is either_or): return ok(truly(yes))
+                return ok(truly(try truth_in(try value_of(edit t, places, two[1], answers))))
+            done(edit t, what, a, try value_of(edit t, places, two[1], answers))
+        not_so(one) then ok(truly(not (try truth_in(try value_of(edit t, places, one[0], answers)))))
+        inside(two) then:
+            whole = try value_of(edit t, places, two[0], answers)
+            key = try value_of(edit t, places, two[1], answers)
+            choose whole:
+                many(all) then ok(all[try place_in(key, length(all))])
+                named(all) then:
+                    k = try key_in(edit t, key)
+                    if has(all, k) then ok(all[k]) else error("there is no `{part(k, 0, 40)}` in the table")
+                _ then error("only a list or a table has something inside, and this is {kind_of(whole)}")
+        if_else(three) then value_of(edit t, places, if try truth_in(try value_of(edit t, places, three[0], answers)) then three[1] else three[2], answers)
+        woven(all) then:
+            edit out: list of text = []
+            loop x in all:
+                piece = try told(edit t, try value_of(edit t, places, x, answers))
+                out = append(out, piece)
+            ok(words(join(out, "")))
+        as_text(one) then ok(words(try told(edit t, try value_of(edit t, places, one[0], answers))))
+        as_num(one) then:
+            v = try value_of(edit t, places, one[0], answers)
+            choose v:
+                num(n) then ok(num(n))
+                words(w) then if bytes_count(w) < 30 and is_number(w) then ok(num(w as f64)) else error("`{part(w, 0, 40)}` is no number")
+                _ then error("{kind_of(v)} cannot be made a number")
+        calls(number_of, all) then:
+            given = try values_of(edit t, places, all, answers)
+            call_work(edit t, number_of, given, answers)
+        owns(what, all) then own_done(edit t, what, try values_of(edit t, places, all, answers))
+        asks(number_of, all) then:
+            given = try values_of(edit t, places, all, answers)
+            _ = try burn(edit t, 10)
+            loop x in given: _ = try burn_for(edit t, x)
+            it = t.lent[number_of]
+            if not it.tells: return ok(answers(it.name, given))
+            if length(t.tells) >= t.fuel.tells: return error("it asks for more than {t.fuel.tells} things at a time")
+            t.tells = append(t.tells, BoxTell{name: it.name, given: given})
+            ok(nothing)
+
+define done(edit t: BoxTurn, what: BoxDoes, a: BoxValue, b: BoxValue) -> result BoxValue:
+    if what is same or what is other:
+        return ok(truly((try alike(edit t, a, b)) is (what is same)))
+    # Two texts and two lists are put after each other.
+    if what is plus:
+        choose (a, b):
+            (words(x), words(y)) then:
+                _ = try burn(edit t, (bytes_count(x) + bytes_count(y)) // 8)
+                return ok(words(x + y))
+            (many(x), many(y)) then:
+                _ = try burn(edit t, (length(x) + length(y)) // 4)
+                return ok(many(x + y))
+            _ then _ = 0
+    choose (a, b):
+        (words(x), words(y)) then:
+            _ = try burn(edit t, min(bytes_count(x), bytes_count(y)) // 16)
+            if what is less: return ok(truly(x < y))
+            if what is more: return ok(truly(x > y))
+        _ then _ = 0
+    x = try number_in(a)
+    y = try number_in(b)
+    choose what:
+        less then ok(truly(x < y))
+        more then ok(truly(x > y))
+        at_most then ok(truly(x <= y))
+        at_least then ok(truly(x >= y))
+        plus then ok(num(x + y))
+        minus then ok(num(x - y))
+        times then ok(num(x * y))
+        _ then:
+            if y is 0.0: return error("nothing can be shared by 0")
+            if what is over: return ok(num(x / y))
+            whole = x / y
+            if not (abs(whole) <= most_exact): return error("{whole} is too large for a whole number")
+            down = to_real(floor(whole))
+            ok(num(if what is floor_over then down else x - down * y))
+        # `is` and the others are done above.
+
+define rounded(n: f64, what: BoxOwn) -> result BoxValue:
+    if not (abs(n) <= most_exact): return error("{n} is too large for a whole number")
+    ok(num(to_real(if what is round_of then round(n) else if what is floor_of then floor(n) else ceil(n))))
+
+define own_done(edit t: BoxTurn, what: BoxOwn, given: list of BoxValue) -> result BoxValue:
+    a = given[0]
+    choose what:
+        length_of then:
+            choose a:
+                many(all) then ok(num(to_real(length(all))))
+                named(all) then ok(num(to_real(length(all))))
+                words(w) then:
+                    _ = try burn(edit t, bytes_count(w) // 8)
+                    ok(num(to_real(length(w))))
+                _ then error("{kind_of(a)} has no length")
+        append_to then:
+            all = try list_in(a)
+            _ = try burn(edit t, length(all) // 8)
+            _ = try nested(edit t, given[1], 1)
+            ok(many(append(all, given[1])))
+        part_of then:
+            from = try whole_of(try number_in(given[1]))
+            to = try whole_of(try number_in(given[2]))
+            choose a:
+                words(w) then:
+                    _ = try burn(edit t, bytes_count(w) // 8)
+                    last = clamp(to, 0, length(w))
+                    ok(words(part(w, clamp(from, 0, last), last)))
+                _ then:
+                    all = try list_in(a)
+                    _ = try burn(edit t, length(all) // 8)
+                    last = clamp(to, 0, length(all))
+                    ok(many(part(all, clamp(from, 0, last), last)))
+        has_in then:
+            choose a:
+                named(all) then ok(truly(has(all, try key_in(edit t, given[1]))))
+                _ then:
+                    loop x in try list_in(a): if try alike(edit t, x, given[1]): return ok(truly(true))
+                    ok(truly(false))
+        keys_of then:
+            all = try table_in(a)
+            _ = try burn(edit t, length(all))
+            ok(many(loop k, _v in all: collect words(k)))
+        get_from then:
+            all = try table_in(a)
+            k = try key_in(edit t, given[1])
+            ok(if has(all, k) then all[k] else given[2])
+        join_all then:
+            between = try words_in(given[1])
+            edit out: list of text = []
+            loop x in try list_in(a):
+                piece = try told(edit t, x)
+                _ = try burn(edit t, 1 + (bytes_count(piece) + bytes_count(between)) // 8)
+                out = append(out, piece)
+            ok(words(join(out, between)))
+        min_of | max_of then:
+            x = try number_in(a)
+            y = try number_in(given[1])
+            ok(num(if (x < y) is (what is min_of) then x else y))
+        clamp_of then:
+            x = try number_in(a)
+            low = try number_in(given[1])
+            high = try number_in(given[2])
+            ok(num(if x < low then low else if x > high then high else x))
+        round_of | floor_of | ceil_of then rounded(try number_in(a), what)
+        abs_of then ok(num(abs(try number_in(a))))
+        sqrt_of then:
+            x = try number_in(a)
+            if x < 0.0: return error("a number below 0 has no root")
+            ok(num(sqrt(x)))
+        sin_of then ok(num(sin(try number_in(a))))
+        cos_of then ok(num(cos(try number_in(a))))
+        _ then own_text(edit t, what, given)
+
+define own_text(edit t: BoxTurn, what: BoxOwn, given: list of BoxValue) -> result BoxValue:
+    a = try words_in(given[0])
+    _ = try burn(edit t, bytes_count(a) // 4)
+    if what is lower_of: return ok(words(lower(a)))
+    if what is upper_of: return ok(words(upper(a)))
+    if what is trim_of: return ok(words(trim(a)))
+    b = try words_in(given[1])
+    # The search may begin at each place and get as far as all of `b`.
+    _ = try burn(edit t, bytes_count(b) // 8 + bytes_count(a) * bytes_count(b) // 1000)
+    choose what:
+        split_by then:
+            if b is "": return error("a text cannot be split by nothing")
+            pieces = split(a, b)
+            _ = try burn(edit t, length(pieces))
+            ok(many(loop x in pieces: collect words(x)))
+        contains_text then ok(truly(contains(a, b)))
+        starts_text then ok(truly(starts_with(a, b)))
+        ends_text then ok(truly(ends_with(a, b)))
+        _ then:
+            c = try words_in(given[2])
+            if b is "": return error("nothing cannot be replaced")
+            # Each place it stands at may grow by all of `c`.
+            _ = try burn(edit t, bytes_count(a) // bytes_count(b) * bytes_count(c) // 8)
+            ok(words(replace(a, b, c)))
+
+# --- What goes in and out ---
+
+public define as_number(v: BoxValue, other: f64 = 0) -> f64:
+    example as_number(num(4)) is 4.0 and as_number(words("4"), 7) is 7.0
+    choose v:
+        # One that is no number, or without end, is none for the game.
+        num(n) then if abs(n) <= most_exact then n else other
+        _ then other
+
+public define as_words(v: BoxValue, other: text = "") -> text:
+    example as_words(words("tower")) is "tower" and as_words(nothing) is ""
+    choose v:
+        words(w) then w
+        _ then other
+
+public define as_truth(v: BoxValue, other: truth = false) -> truth:
+    example as_truth(truly(true)) and not as_truth(num(1))
+    choose v:
+        truly(yes) then yes
+        _ then other
+
+public define as_list(v: BoxValue) -> list of BoxValue:
+    example as_list(many([num(1)])) is [num(1)] and as_list(num(1)) is []
+    choose v:
+        many(all) then all
+        _ then []
+
+public define in_table(v: BoxValue, key: text) -> BoxValue:
+    example in_table(named({"high": num(3)}), "high") is num(3) and in_table(nothing, "high") is nothing
+    choose v:
+        named(all) then get_or(all, key, nothing)
+        _ then nothing
+
+# --- Tests ---
+
+define no_answer(_name: text, _given: list of BoxValue) -> BoxValue: nothing
+
+# What the function `f` answers, as text, or what is wrong.
+define said_by(source: text, given: list of BoxValue = []) -> text:
+    choose open_box(source, []):
+        error(why) then "not read: {why}"
+        ok(read) then:
+            edit box = read
+            choose run_box(edit box, "f", given, no_answer):
+                error(why) then why
+                ok(run) then:
+                    choose run.answer:
+                        words(w) then w
+                        num(n) then "{n}"
+                        truly(yes) then "{yes}"
+                        nothing then "none"
+                        many(all) then "{length(all)} in a list"
+                        named(all) then "{length(all)} in a table"
+
+define test_what_it_can_work_out():
+    require said_by("define f(): 2 + 3 * 4 - 1") is "13"
+    require said_by("define f(): (2 + 3) * -4") is "-20"
+    require said_by("define f(): 7 // 2 + 7 % 4 + 1 / 4") is "6.25"
+    require said_by("define f(): not (1 is 2) and 3 >= 3 and \"a\" < \"b\" or 1 / 0 > 1") is "true"
+    require said_by("define f(): [1, [2, 3]] is [1, [2, 3]] and \{\"a\": 1\} is not \{\"a\": 2\}") is "true"
+    require said_by("define f(): \"\{1 + 1\} of \{[1, \"x\"]\} \\\\ \{\{\"a\": none\}\}\"") is "2 of [1, x] \\ \{a: none\}"
+    require said_by("define f(n): if n > 2 then \"high\" else \"low\"", [num(3)]) is "high"
+    require said_by("define f(): join(split(upper(\"a-b\"), \"-\"), \"+\") + replace(\"xx\", \"x\", \"yz\")") is "A+Byzyz"
+    require said_by("define f(): part(\"tower\", 1, 3) + (length([1, 2]) as text) + ((\"4\" as number) + 1) as text") is "ow25"
+    require said_by("define f(): has([1, [2]], [2]) and has(\{\"a\": 1\}, \"a\") and get_or(\{\"a\": 1\}, \"b\", 5) is 5") is "true"
+    require said_by("define f(): min(3, max(1, 2)) + clamp(9, 0, 4) + round(1.6) + floor(1.6) + ceil(1.2) + abs(-1) + sqrt(4)") is "14"
+
+define test_lines_loops_and_calls():
+    require said_by("define f():\n    edit sum = 0\n    loop i in 1 to 10:\n        if i is 3: continue\n        if i > 5: break\n        sum += i\n    sum") is "12"
+    require said_by("define f():\n    edit t = \{\"a\": [1, 2]\}\n    t.a[1] += 5\n    t[\"b\"] = 1\n    \"\{t.a[1]\} \{length(t)\}\"") is "7 2"
+    require said_by("define f():\n    edit s = \"\"\n    loop k, v in \{\"a\": 1, \"b\": 2\}: s += \"\{k\}\{v\}\"\n    loop i, v in [\"x\"]: s += \"\{i\}\{v\}\"\n    s") is "a1b20x"
+    require said_by("define f(): fib(12)\ndefine fib(n):\n    if n < 2: return n\n    fib(n - 1) + fib(n - 2)") is "144"
+    require said_by("define f():\n    edit n = 9\n    loop while n > 3: n -= 2\n    if n is 3:\n        \"three\"\n    else if n is 1:\n        \"one\"\n    else:\n        \"other\"") is "three"
+    require said_by("define f():\n    edit out = []\n    loop i in 10 until 0 by -3: out = append(out, i)\n    out as text") is "[10, 7, 4, 1]"
+
+define test_a_box_counts():
+    source = "edit count = 0\ndefine f(n):\n    count += n\n    say(count)\n    if n > 9: [][0]\n    count * scale(2)\n"
+    lent = [Lent{name: "say", takes: 1, tells: true}, Lent{name: "scale", takes: 1}]
+    choose open_box(source, lent):
+        error(why) then require why is ""
+        ok(read) then:
+            edit box = read
+            twice = (_name: text, given: list of BoxValue) -> BoxValue: num(as_number(given[0]) * 2.0)
+            require box_has(box, "f") and not box_has(box, "g")
+            require run_box(edit box, "f", [num(2)], twice) is ok(BoxRun{answer: num(8), tells: [BoxTell{name: "say", given: [num(2)]}]})
+            # What went wrong has not been, and what it wanted is not told.
+            require err_msg(run_box(edit box, "f", [num(10)], twice)) is "line 5: there is no `[0]` in a list of 0"
+            require run_box(edit box, "f", [num(1)], twice) is ok(BoxRun{answer: num(12), tells: [BoxTell{name: "say", given: [num(3)]}]})
+            require err_msg(run_box(edit box, "g", [], twice)) is "there is no function `g` in it"
+            require err_msg(run_box(edit box, "f", [], twice)) is "`f` should take 0, and takes 1"
+
+define test_what_is_wrong_is_told_with_its_line():
+    require said_by("define f():\n    x = 1\n    x = 2") is "not read: line 3: `x` cannot be changed: it needs `edit` where it begins"
+    require said_by("define f(): read_file(\"a\")") is "not read: line 1: there is no function `read_file` here"
+    require said_by("define f(): length()") is "not read: line 1: `length` takes 1, and is given 0"
+    require said_by("x = f()\ndefine f(): 1") is "not read: line 1: what stands outside a function may call nothing"
+    require said_by("define f():\n\t1") is "not read: line 2: a line begins with a tab, and is to begin with spaces"
+    require said_by("define f(): \"a") is "not read: line 1: a text is not closed"
+    require said_by("define f(): 1 +") is "not read: line 1: there should be a value and not the end of the line"
+    require said_by("define f(): 1 < 2 < 3") is "not read: line 1: two things are compared at a time, with `and` between"
+    require said_by("define f():\n    1 + \"a\"") is "line 2: there should be a number here, and there is a text"
+    require said_by("define f(): 1 // 0") is "line 1: nothing can be shared by 0"
+    require said_by("define f(): [1][0.5]") is "line 1: 0.5 is no whole number"
+
+too_much = "it does too much at a time, and was stopped"
+
+# Each of these would take the game with it if it were let go on.
+define test_nothing_goes_on_for_ever():
+    require said_by("define f():\n    loop: 1") is "line 2: {too_much}"
+    require said_by("define f(): f()") is "line 1: `f` calls itself too many times"
+    deep = "define f():\n    edit a = []\n    loop i in 0 until 60: a = [a]\n    "
+    require said_by("{deep}1") is "line 3: lists and tables lie too deep in each other"
+    wide = "define f():\n    edit a = []\n    edit b = []\n    loop i in 0 until 12:\n        a = [a, a, a, a]\n        b = [b, b, b, b]\n    "
+    loop end in ["a is b", "a as text", "a", "\"\{a\}\"", "has([a], b)", "1"]: require contains(said_by("{wide}{end}"), too_much)
+    require contains(said_by("define f():\n    edit s = \"ab\"\n    loop i in 0 until 60: s = s + s\n    s"), too_much)
+    require contains(said_by("define f():\n    edit s = \"ab\"\n    loop i in 0 until 60: s = \"\{s\}\{s\}\"\n    s"), too_much)
+    require contains(said_by("define f():\n    edit s = \"ab\"\n    loop i in 0 until 60: s = replace(s, \"a\", s)\n    s"), too_much)
+    require contains(said_by("define f():\n    edit s = \"ab\"\n    loop i in 0 until 12: s = s + s\n    edit a = []\n    loop i in 0 until 3000: a = append(a, s)\n    length(join(a, \"\"))"), too_much)
+    require contains(said_by("define f():\n    loop i in 1 until 0 by 0: 1"), "a loop goes nowhere by 0")
+
+define test_nothing_lies_too_deep():
+    many_of = (sign: text, count: number) -> text: join((loop _i in 0 until count: collect sign), "")
+    loop source in ["{many_of("(", 5000)}1{many_of(")", 5000)}", many_of("[", 5000), "{many_of("-", 5000)}1", "{many_of("not ", 5000)}true", "a{many_of("[0]", 5000)}", "1{many_of(" + 1", 5000)}", many_of("if ", 5000)]: require contains(said_by("define f(a): {source}"), "not read")
+    inner = "1{many_of(" + 1", 50)}"
+    edit all = inner
+    loop _i in 0 until 25: all = "({all}){many_of(" + 1", 50)}"
+    require said_by("define f(): {all}") is "line 1: it is too deep"
+    # As deep as it may go, by many calls that each go far in.
+    far = "{many_of("(1 + ", 20)}f(n + 1){many_of(")", 20)}"
+    require contains(said_by("define f(n): {far}", [num(0)]), "it is too deep")
+
+define test_what_is_kept_has_a_limit():
+    choose open_box("edit all = []\ndefine f():\n    loop i in 0 until 1000: all = append(all, i)\n    length(all)", []):
+        error(why) then require why is ""
+        ok(read) then:
+            edit box = read
+            fuel = Fuel{steps: 10000000, kept: 2500}
+            require run_box(edit box, "f", [], no_answer, fuel) is ok(BoxRun{answer: num(1000), tells: []})
+            require run_box(edit box, "f", [], no_answer, fuel) is ok(BoxRun{answer: num(2000), tells: []})
+            loop _i in 0 until 3: require err_msg(run_box(edit box, "f", [], no_answer, fuel)) is "it holds more than it may from one time to the next"
+
+define test_wishes_have_a_limit():
+    choose open_box("define f(n): loop i in 0 until n: say(i)", [Lent{name: "say", takes: 1, tells: true}]):
+        error(why) then require why is ""
+        ok(read) then:
+            edit box = read
+            require is_ok(run_box(edit box, "f", [num(200)], no_answer))
+            require contains(err_msg(run_box(edit box, "f", [num(201)], no_answer)), "more than 200 things")
+
+# Pieces of code put after each other as they come. Whatever it is, it is read or refused, and stops.
+define test_any_heap_of_words_is_safe():
+    pieces = ["define ", "f", "g", "(", ")", ":", "\n", "\n    ", "\n        ", "edit ", "a", " = ", "1", "[", "]", "\{", "}", ",", ".", "\"", "\\", " + ", " is ", " not ", "loop ", " in ", " until ", "while ", "if ", " then ", " else ", "return ", "break", "0.5", "define f(a):\n    ", "define f(): ", " as text", " as number", "length(", "append(", "#", "9999999999999999999999", "\t", "å", "-", "//", "+="]
+    edit seed = 7
+    edit read_well = 0
+    loop _round in 0 until 3000:
+        edit source = ""
+        loop _i in 0 until 14:
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            source = "{source}{pieces[(seed // 65536) % length(pieces)]}"
+        choose open_box(source, []):
+            error(_why) then _ = 0
+            ok(read) then:
+                read_well += 1
+                edit box = read
+                loop n in ["f", "g"]: _ = run_box(edit box, n, [num(1)], no_answer, Fuel{steps: 2000})
+    require read_well > 20
