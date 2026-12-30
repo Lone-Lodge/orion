@@ -22,13 +22,15 @@ speak(edit s)                       # once a turn of the game
   uneven. So a dial can be turned while the sound goes on.
 - **Where it is heard**: `sound_outputs()` are the names of what is plugged in, and `hear_through("Headphones")` takes one of them.
   "" is the system's own, which also takes over when the chosen one is pulled out.
+- **`speak` has it made on another core** where there is one, sample for sample the same. The game's `Speakers` say what is to be heard,
+  and a helper keeps what sounding takes. `heard` makes it here and now. What `how_loud`, `beat_now` and `level_of` answer is a turn old.
 - **`orbit` links in what it needs**, and a machine without speakers plays on in silence.
   A browser is silent until somebody has touched the page.
 
 | | |
 |---|---|
 | where it comes from | `tone` `saw` `square` `noise` `drops` `steady` `drift` |
-| recorded | `recording_in` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` `recorded_by` `grains` |
+| recorded | `recording_in` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` `recorded_by` `grains` `keyed` `piece_of` |
 | how it comes and goes | `swell` `beat` `when_told` `strength` |
 | never twice the same | `vary` `one_of` |
 | what is let through | `low_pass` `high_pass` `band_pass` |
@@ -40,7 +42,7 @@ speak(edit s)                       # once a turn of the game
 | groups and zones | `set_loud` `loud_of` `make_way` `group_now` `zone_at` `hear_zones` `much_inside` |
 | the mixer | `Mixer` `Strip` `no_strip` `Mood` `set_mixer` `mixer_now` `no_mixer` `set_moods` `mood_now` `listen_only` `watch_levels` `level_of` `group_names` |
 | walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
-| without speakers | `heard` `samples_of` `write_sound` `lasts` `steps_in` |
+| without speakers | `heard` `samples_of` `write_sound` `loudness_of` `lasts` `steps_in` |
 
 **What moves it can be a sound too.** `tone_by`, `saw_by`, `square_by`, `low_pass_by`,
 `high_pass_by` and `band_pass_by` take their pitch from another sound, and `within` makes
@@ -99,6 +101,9 @@ without a gap, and `looped_by(engine, sound_dial("speed", 1))` lets the game cha
 0 to 1 and stands still if you like, and `speed` changes the pitch alone. An engine recorded once
 from slow to fast becomes one that the game drives.
 
+`keyed(violin(), notes, count, 0.35)` plays notes on a recorded instrument. Eight of them, and how to make your own,
+are in [`orchestra`](../orchestra/README.md).
+
 `play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
 comes from a place.
 
@@ -134,8 +139,12 @@ takes away as a wall, and how loose, gritty and wet it is.
 
 One thing is as loud as it was made at a metre, half that at two, duller farther off, and
 arrives when sound would. `listen_from(edit s, at, right)` is the ears, `set_room(edit s, 2, 0.3)`
-the room. At most 64 are heard at once; the faintest gives way. Everything is turned down
-together rather than crackle.
+the room. A thousand can play at once, and the 64 loudest where one stands are made. The others, and what is too faint to hear at
+all, cost next to nothing until one comes nearer. A lone fire in a field of four hundred is heard when one stands by it.
+
+Everything is turned down together rather than crackle, and never goes over a decibel under the most there is, between the samples
+too. `loudness_of(heard(edit s, 48000 * 30))` says how loud it all is as television and consoles reckon it: `lufs`, `range` from the
+quiet to the loud, and `peak`. A game for a console or a computer lies near -24, one for a phone near -17.
 
 What rushes past is higher as it comes and lower as it goes: call `move_sound` once a turn, and
 `listen_from` for ears that move. A third way, `up`, is where the top of the head points when it is not straight up. A leap of more than 8 metres in a turn is a cut and changes no pitch.

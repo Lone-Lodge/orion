@@ -97,6 +97,40 @@ function fakeDevice() {
   });
 }
 
+// A worker of a page: the same program again, in a room of its own. What is sent either way comes between two pictures, so that
+// it is the same every time, and what it does is not the game's work.
+function workersOf(page) {
+  const sent = [];
+  page.helpers = [];
+  page.helped = async () => {
+    while (sent.length) {
+      const { to, data } = sent.shift();
+      if (to.closed) continue;
+      to.hears({ data });
+      // It begins with a promise, and answers after it.
+      if (to.inside) for (let i = 0; i < 1000 && !(to.done > to.before); i++) await new Promise(setImmediate);
+    }
+  };
+  return class Worker {
+    constructor(code) { this.code = code; this.closed = false; this.waits = []; page.helpers.push(this); }
+    postMessage(data) { sent.push({ to: this.room ||= this.open(), data }); }
+    terminate() { this.closed = this.room.closed = true; }
+    open() {
+      const mine = this, room = { inside: true, done: 0, before: 0 };
+      const inside = {
+        console, WebAssembly: { ...Object.fromEntries(['Module', 'Memory', 'Table', 'Global'].map((name) => [name, WebAssembly[name]])), instantiate: async (...given) => { const it = await WebAssembly.instantiate(...given); mine.exports = it.exports; return it; } },
+        TextDecoder, TextEncoder, AbortController, URL, setTimeout, clearTimeout, performance: { now: () => page.now }, crypto: { getRandomValues: (bytes) => bytes.fill(7) },
+        navigator: { language: 'en', userAgent: '' }, postMessage: (data) => { room.done++; sent.push({ to: { hears: (e) => mine.onmessage(e) }, data }); },
+      };
+      inside.globalThis = inside;
+      vm.createContext(inside);
+      vm.runInContext(this.code, inside, { filename: 'worker.js' });
+      room.hears = (e) => { room.before = 'turn' in e.data ? room.done : -1; inside.onmessage(e); };
+      return room;
+    }
+  };
+}
+
 // A page with one canvas, whose clock goes only when it is told to.
 async function openPage(file, first, counts) {
   const hears = {}, next = [];
@@ -125,6 +159,9 @@ async function openPage(file, first, counts) {
     requestAnimationFrame: (then) => next.push(then),
     GPUBufferUsage: flags, GPUTextureUsage: flags, GPUShaderStage: flags, GPUMapMode: flags,
   };
+  inside.Worker = workersOf(page);
+  inside.Blob = class extends Blob { constructor(parts, kind) { super(parts, kind); this.parts = parts; } };
+  inside.URL = Object.assign(class extends URL {}, { createObjectURL: (blob) => blob.parts.join(''), revokeObjectURL: nothing });
   inside.globalThis = inside;
   vm.createContext(inside);
   const code = ['orion_host.js', 'orion_screen.js'].map((name) => fs.readFileSync(path.join(ROOT, 'runtime', name), 'utf8')).join('\n');
@@ -132,6 +169,7 @@ async function openPage(file, first, counts) {
   vm.runInContext(`${code}
     const hostOf = orionHost;
     orionHost = (...given) => { const host = hostOf(...given); host.env.host_exact_ms = exact; return host; };
+    orionHost.toString = () => String(hostOf);
     globalThis.orionScreen = orionScreen; globalThis.orionMeter = orionMeter;`, inside, { filename: 'orion_screen.js' });
   const wrong = [];
   const opened = inside.orionScreen(canvas, counts ? countWork(fs.readFileSync(file)) : fs.readFileSync(file), (text, isError) => { page.said += text; if (isError) wrong.push(text); }, undefined, first);
@@ -144,6 +182,7 @@ async function openPage(file, first, counts) {
     const from = process.hrtime.bigint();
     turn();
     const took = Number(process.hrtime.bigint() - from) / 1e6;
+    await page.helped();
     await asks();
     return took;
   };
@@ -170,6 +209,7 @@ async function openPage(file, first, counts) {
   };
   // Instructions the program has carried out so far.
   page.work = () => Number(exports.orion_work?.value || 0n);
+  page.aside = () => page.helpers.reduce((sum, one) => sum + Number(one.exports?.orion_work?.value || 0n), 0);
   page.memory = () => inside.orionMeter.card.memory().most / 1e6;
   // What is taken and not given back, now: by the program, on the card, and rows in the page's list of it.
   page.held = () => ({ program: Number(exports.orion_heap_held()), card: [...onCard.keys()].reduce((sum, it) => sum + it.bytes, 0), things: onCard.size, rows: inside.orionMeter.card.memory().rows });
@@ -223,7 +263,7 @@ async function measure(file, does, hz, pictures = PICTURES, counts = false) {
   tally.parts.clear();
   tally.sizes.clear();
   page.text('orion_times_text');   // what came before is not to be in it
-  const sums = {}, took = [], before = page.work();
+  const sums = {}, took = [], before = page.work(), aside = page.aside();
   for (let i = 0; i < pictures; i++) {
     took.push(await page.turn(1000 / hz));
     for (const key in COUNTS) sums[key] = (sums[key] || 0) + tally.last[key];
@@ -231,7 +271,7 @@ async function measure(file, does, hz, pictures = PICTURES, counts = false) {
   const each = (it) => Object.fromEntries(Object.entries(it).map(([key, sum]) => [key, sum / pictures]));
   const rows = (map) => [...map].map(([name, it]) => [name, each(it)]);
   took.sort((a, b) => a - b);
-  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), work: (page.work() - before) / pictures, ms: took[took.length >> 2], worst: took.at(-1), memory: page.memory(), heaviest: sent.most, times: page.text('orion_times_text') };
+  return { counts: each(sums), parts: rows(tally.parts), sizes: rows(tally.sizes), work: (page.work() - before) / pictures, aside: (page.aside() - aside) / pictures, ms: took[took.length >> 2], worst: took.at(-1), memory: page.memory(), heaviest: sent.most, times: page.text('orion_times_text') };
 }
 
 const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)} million` : n >= 1e4 ? `${Math.round(n / 1e3)} thousand` : String(Math.round(n * 10) / 10));
@@ -300,7 +340,7 @@ async function games(folder, given, writes) {
       if (hz === RATES[0]) worked[name] = found.work;
       if (ADDS[name]) found.adds = found.work - worked[ADDS[name]];
       drawn[name] = counts.draws;
-      console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  memory ${short(found.memory)} MB  instructions ${short(found.work)}${found.adds ? `, ${short(found.adds)} more than without it` : ''}`);
+      console.log(`  ${name.padEnd(14)} ${hz}/s  ${Object.keys(COUNTS).map((key) => `${key} ${short(counts[key])}`).join('  ')}  memory ${short(found.memory)} MB  instructions ${short(found.work)}${found.aside ? ` and ${short(found.aside)} on other cores` : ''}${found.adds ? `, ${short(found.adds)} more than without it` : ''}`);
       if (writes) {
         const now = saved[`${name} ${hz}`] = {};
         for (const key in COUNTS) now[key] = Math.round(counts[key] * 10) / 10;
