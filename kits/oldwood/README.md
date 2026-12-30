@@ -24,7 +24,7 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 
 ## How it works
 
-- `open_at(x, z)` is 0 where it is dense. From 0.5 there are no trees, from 0.6 the plants get low and
+- `open_at(x, z)` is 0 where it is dense. From 0.5 there are no trees, from 0.75 the plants get low and
   few, and from 1 nothing grows. A path is 1 in its middle and goes down to 0 some metres off.
 - What grows on a square of the ground is worked out once, from the numbers of the square. Only new
   squares cost anything when the eye goes on.
@@ -35,6 +35,10 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 - `load_more` brings in a part at a time, 42 in all, so that a page can tell that it goes on.
 
 ## Good to know
+
+- **Plants give way** to who goes through, and lie down for a while after: hand `wood_round` what `tracks_given` of
+  [`tracks`](../../orbs/tracks/README.md) says.
+- `lying` is logs, stumps, roots and rocks by hand, one list for each kind however many there are.
 
 - `Render.fault` is what decides how much the card gets to do: 1.2 is as fine as can be seen, 1.8 a
   good middle, also on a phone, where `render` draws coarser by itself. `oldwood(256)` has smaller pictures for

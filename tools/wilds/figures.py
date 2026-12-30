@@ -250,7 +250,7 @@ def looks(f, P, N, near, open_):
     m = k == "bark"
     if m.any():
         h = bark_height(P[m], part[m], along[m], turn[m]) / .0125
-        b = mix(np.array([.055, .038, .028]), np.array([.30, .235, .175]), np.clip(h * 1.25 - .15, 0, 1)) * (.65 + .7 * big[m, None])
+        b = mix(np.array([.055, .038, .028]), np.array([.30, .235, .175]), np.clip(h * 1.25 - .15, 0, 1)) * (.38 + .42 * big[m, None])
         mo = moss_at(P[m], N[m], f.moss)
         green = mix(np.array([.045, .06, .018]), np.array([.21, .25, .07]), noise(P[m] * 130) * .6 + .4 * big[m])
         c[m] = b * (1 - mo[:, None]) + green * mo[:, None]
@@ -283,6 +283,13 @@ def looks(f, P, N, near, open_):
     m = k == "hide"; c[m] = np.array([.17, .10, .06]) * (.6 + .8 * big[m, None]); shine[m] = .22
     m = k == "pitch"; c[m] = np.array([.062, .043, .034]) * (.6 + .8 * big[m, None]); shine[m] = .26
     m = k == "dark"; c[m] = .012
+    m = k == "skin"; c[m] = mix(np.array([.36, .20, .14]), np.array([.60, .39, .29]), np.clip(big[m] * .9 + small[m] * .3 - .1, 0, 1)); shine[m] = .18
+    m = k == "wood"; c[m] = np.array([.16, .105, .06]) * (.6 + .7 * noise(P[m] * [240, 240, 22]))[:, None]; shine[m] = .15
+    m = k == "rough"
+    if m.any():
+        # Iron that nobody oils.
+        rust = step(.30, .62, big[m] * .6 + small[m] * .5)
+        c[m] = mix(np.array([.19, .19, .20]), np.array([.16, .085, .05]), rust) * (.7 + .5 * small[m, None]); shine[m] = .85 - .6 * rust
     # Dirt gathers where little light gets in, and near the ground.
     dirt = np.clip((1 - open_) * .7 + .55 * step(.35, 0, P[:, 1]) * big, 0, 1) * (glow < .3)
     c = mix(c, np.array([.06, .045, .032]), dirt * .75); shine *= 1 - dirt
@@ -480,6 +487,67 @@ def knight(library):
     return f
 
 
+def robber(library, brute=False):
+    """One of those who wait by the road: a hood, a cloth over the mouth, patched leather over a long shirt, and a short sword. The brute has no hood
+    but a kettle hat, plates of what others have thrown away, and a maul."""
+    f = Figure(library, {"arm": 1.14, "shoulder": 1.06} if brute else {}, 13 if brute else 11)
+    f.moss, f.heart, f.heart_size = -2, np.zeros(3), 0
+    k_ = 1.22 if brute else 1
+    h, w, b, c, n, e = (f.at(k) for k in ("hips", "waist", "belly", "chest", "neck", "head"))
+    ahead = (0, 0, 1)
+    ring = lambda p, x, z, bone, thick, kind, tilt=0: f.add(kind, .004, [(bone, p + [x * np.sin(a), tilt * np.cos(a), z * np.cos(a)], thick, thick) for a in np.linspace(0, 6.283, 13)])
+    f.add("hide", .02, [("hips", h + [0, -.05, 0], .145 * k_, .108 * k_), ("waist", w, .140 * k_, .104 * k_), ("belly", b, .152 * k_, .114 * k_), ("chest", c, .170 * k_, .122 * k_), ("chest", c + [0, .12, 0], .148 * k_, .098 * k_), ("neck", n, .064, .064)], ahead)
+    f.add("cloth", .014, [("hips", h + [0, .05, 0], .155 * k_, .118 * k_), ("hips", h + [0, -.08, .004], .172 * k_, .136 * k_), ("hips", h + [0, -.24, .008], .190 * k_, .150 * k_)], ahead)
+    # Straps across the breast, a belt, a pouch and a knife.
+    f.add("pitch", .004, [("chest", c + [x * .15 * k_, .10 - .20 * (x + 1) * .5, (.098 + .034 * (1 - x * x)) * k_ + .012], .022, .009) for x in np.linspace(-1, 1, 7)], ahead)
+    ring(w + [0, -.03, .003], .160 * k_, .122 * k_, "waist", .016, "pitch")
+    f.add("gilt", .002, [("waist", w + [-.018, -.03, .128 * k_], .016, .009), ("waist", w + [.018, -.03, .128 * k_], .016, .009)], ahead)
+    f.add("pitch", .005, [("hips", h + [.150 * k_, -.005, .05], .030, .026), ("hips", h + [.156 * k_, -.075, .05], .038, .030)])
+    f.add("pitch", .002, [("hips", h + [-.150 * k_, .03, .05], .016, .010), ("hips", h + [-.165 * k_, -.14, .03], .009, .007)], (1, 0, 0))
+    # The head.
+    f.add("skin", .010, [("neck", n + [0, .04, .005], .052, .054), ("head", e + [0, .02, .020], .062, .072), ("head", e + [0, .10, .018], .074, .090), ("head", e + [0, .17, .0], .066, .080)], ahead)
+    f.add("skin", .006, [("head", e + [0, .098, .104], .010, .010), ("head", e + [0, .066, .122], .014, .014)], ahead)
+    f.both("skin", .005, [("head", e + [.012, .108, .098], .012, .010), ("head", e + [.045, .106, .084], .016, .010)], ahead)
+    f.both("dark", .001, [("head", e + [.022, .090, .1035], .009, .005), ("head", e + [.040, .090, .095], .008, .005)], ahead)
+    f.add("cloth", .010, [("head", e + [0, .052, .040], .074, .092), ("head", e + [0, -.005, .036], .068, .082), ("neck", n + [0, .045, .012], .082, .082), ("chest", n + [0, -.03, .012], .115, .098)], ahead)
+    if brute:
+        f.add("rough", .006, [("head", e + [0, .130, .004], .094, .110), ("head", e + [0, .185, .0], .088, .102), ("head", e + [0, .232, -.004], .050, .058)], ahead)
+        f.add("rough", .003, [("head", e + [.118 * np.sin(a), .122, .004 + .134 * np.cos(a)], .030, .006) for a in np.linspace(0, 6.283, 17)], (0, 1, 0))
+        f.add("rough", .008, [("chest", c + [0, -.05, .016], .178 * k_, .130 * k_), ("chest", c + [0, .04, .020], .186 * k_, .138 * k_), ("chest", c + [0, .115, .008], .150 * k_, .112 * k_)], ahead)
+    else:
+        f.add("hide", .012, [("head", e + [0, .060, -.030], .092, .086), ("head", e + [0, .135, -.022], .098, .104), ("head", e + [0, .195, -.030], .080, .088), ("head", e + [0, .232, -.062], .040, .046), ("head", e + [0, .222, -.110], .014, .016)], ahead)
+        f.add("hide", .006, [("head", e + [.094 * np.sin(a), .115 + .098 * np.cos(a), .068 - .020 * abs(np.sin(a))], .015, .022) for a in np.linspace(-2.3, 2.3, 13)], ahead)
+    f.add("hide", .015, [("neck", n + [-.10, .02, .02], .040, .034), ("neck", n + [-.08, .035, -.07], .046, .042), ("neck", n + [0, .035, -.115], .056, .046), ("neck", n + [.08, .035, -.07], .046, .042), ("neck", n + [.10, .02, .02], .040, .034)])
+    a, fo, hn, g, k = (f.at(x) for x in ("arm_l", "fore_l", "hand_l", "grip_l", "curl_l"))
+    f.both("cloth", .02, [("chest", c + [.10, .13, -.01], .068 * k_, .068 * k_), ("shoulder_l", a + [-.02, 0, 0], .070 * k_, .066 * k_), ("arm_l", f.between("arm_l", "fore_l", .5), .058 * k_, .058 * k_), ("fore_l", fo, .050 * k_, .050 * k_), ("fore_l", f.between("fore_l", "hand_l", .35), .046 * k_, .046 * k_)])
+    f.both("skin", .015, [("fore_l", f.between("fore_l", "hand_l", .3), .038 * k_, .038 * k_), ("hand_l", hn, .030 * k_, .026 * k_), ("hand_l", (hn + g) / 2, .043, .022), ("grip_l", g, .040, .018)], (0, 1, .1))
+    f.both("pitch", .004, [("fore_l", f.between("fore_l", "hand_l", .42), .046 * k_, .046 * k_), ("fore_l", f.between("fore_l", "hand_l", .70), .042 * k_, .040 * k_), ("fore_l", f.between("fore_l", "hand_l", .94), .037 * k_, .034 * k_)])
+    for z in (-.034, -.011, .012, .035): f.both("skin", .003, [("grip_l", g + [-.01, 0, z], .011, .011), ("grip_l", (g + k) / 2 + [0, .003, z], .011, .011), ("curl_l", k + [0, 0, z], .010, .010), ("curl_l", k + [.04, -.006, z * .9], .008, .008)])
+    f.both("skin", .004, [("hand_l", hn + [.03, -.005, .035], .014, .014), ("hand_l", hn + [.065, -.012, .062], .0125, .0125), ("hand_l", hn + [.10, -.02, .066], .009, .009)])
+    # One shoulder has a pad, sewn of what there was.
+    p = f.at("arm_l"); plate = "rough" if brute else "pitch"
+    for i in range(3): f.add(plate, .003, [("shoulder_l" if i == 0 else "arm_l", p + [-.040 + .042 * i, .040 - .012 * i, -.078 * k_], .032, .010), ("shoulder_l" if i == 0 else "arm_l", p + [-.026 + .044 * i, (.092 - .016 * i) * k_, 0], .038, .012), ("shoulder_l" if i == 0 else "arm_l", p + [-.040 + .042 * i, .040 - .012 * i, .082 * k_], .032, .010)], (.3, 1, 0))
+    t, s_, ft, to = (f.at(x) for x in ("thigh_l", "shin_l", "foot_l", "toes_l"))
+    f.both("cloth", .02, [("thigh_l", t + [0, .02, 0], .088 * k_, .092 * k_), ("thigh_l", f.between("thigh_l", "shin_l", .5), .078 * k_, .082 * k_), ("shin_l", s_, .062 * k_, .064 * k_), ("shin_l", f.between("shin_l", "foot_l", .3), .058, .062)])
+    f.both("pitch", .010, [("shin_l", f.between("shin_l", "foot_l", .22), .062 * k_, .066 * k_), ("shin_l", f.between("shin_l", "foot_l", .5), .056 * k_, .060 * k_), ("shin_l", f.between("shin_l", "foot_l", .85), .047, .050), ("foot_l", ft + [0, .01, 0], .048, .052)])
+    f.both("pitch", .010, [("foot_l", np.array([ft[0], .050, ft[2] - .045]), .040, .043), ("foot_l", np.array([ft[0], .050, ft[2] + .04]), .046, .044), ("toes_l", np.array([to[0], .035, to[2] + .02]), .047, .032), ("toes_l", np.array([to[0], .030, to[2] + .08]), .030, .022)], (0, 1, .1))
+    r = f.at("grip_r") + [0, -.028, 0]
+    if brute:
+        f.add("wood", .002, [("hand_r", r + [0, 0, -.34], .015, .015), ("hand_r", r + [0, 0, .30], .017, .017), ("hand_r", r + [0, 0, .86], .019, .019)])
+        f.add("rough", .006, [("hand_r", r + [0, -.115, .80], .058, .052), ("hand_r", r + [0, .115, .80], .058, .052)], (0, 0, 1))
+        f.add("rough", .003, [("hand_r", r + [0, -.125, .80], .066, .060), ("hand_r", r + [0, -.105, .80], .066, .060)], (0, 0, 1)); f.add("rough", .003, [("hand_r", r + [0, .105, .80], .066, .060), ("hand_r", r + [0, .125, .80], .066, .060)], (0, 0, 1))
+    else:
+        f.add("pitch", .002, [("hand_r", r + [0, 0, -.07], .014, .014), ("hand_r", r + [0, 0, .07], .014, .014)])
+        f.add("rough", .003, [("hand_r", r + [0, 0, -.095], .020, .020), ("hand_r", r + [0, 0, -.078], .017, .017)])
+        f.add("rough", .003, [("hand_r", r + [-.075, 0, .078], .010, .010), ("hand_r", r + [.075, 0, .078], .010, .010)])
+        f.add("blade", .001, [("hand_r", r + [0, 0, .08], .028, .006), ("hand_r", r + [0, 0, .42], .030, .006), ("hand_r", r + [0, 0, .60], .024, .005), ("hand_r", r + [.012, 0, .72], .003, .003)], (0, 1, 0))
+    f.parts = [("pitch" if kind == "hide" else kind, *rest) for kind, *rest in f.parts]
+    return f
+
+
+def brute(library): return robber(library, True)
+
+
 def warden(library):
     """Whoever plays: a broad man in black plate with his helm shut, a long coat, a mantle of fur, a cloak, a long sword and a hand that is marked for magic."""
     f = Figure(library, {"arm": 1.22, "shoulder": 1.10}, 7)
@@ -666,8 +734,11 @@ MADE = {
     "king": (king, 30000, 2048, .0105, {"stand": "Idle_Loop", "walk": "Zombie_Walk_Fwd_Loop", "slam": "Sword_Attack", "sweep": "Zombie_Scratch", "throw": "OverhandThrow", "call": "Spell_Simple_Shoot", "hit": "Hit_Chest", "die": "Death01"},
              {"waist": .04, "belly": .06, "chest": .08, "neck": -.08, "head": -.14}),
     "knight": (knight, 15000, 2048, .0058, {"stand": "Sword_Idle", "guard": "Idle_Shield_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "charge": "Sprint_Loop", "cut": "Sword_Attack", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "combo": "Sword_Regular_Combo", "heavy": "Sword_Heavy_Combo", "bash": "Shield_OneShot", "block": "Sword_Block", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01", "cast": "Spell_Simple_Shoot", "aim": "Spell_Simple_Idle_Loop"}, {}),
+    "robber": (robber, 13000, 1024, .0060, {"stand": "Sword_Idle", "rests": "Idle_FoldArms_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack", "sweep": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "block": "Sword_Block", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "die": "Death01"}, {}),
+    "brute": (brute, 14000, 1024, .0064, {"stand": "Sword_Idle", "rests": "Idle_FoldArms_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack", "sweep": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "block": "Sword_Block", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "die": "Death01"}, {}),
     "warden": (warden, 34000, 4096, .0046, {"stand": "Sword_Idle", "rests": "Idle_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "sprint": "Sprint_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack",
-        "sweeps": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "guard": "Sword_Block", "roll": "Roll", "aim": "Spell_Simple_Enter", "cast": "Spell_Simple_Shoot", "throw": "OverhandThrow", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "rise": "LayToIdle", "die": "Death01"}, {}),
+        "sweeps": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "guard": "Sword_Block", "roll": "Roll", "aim": "Spell_Simple_Enter", "cast": "Spell_Simple_Shoot", "throw": "OverhandThrow", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "rise": "LayToIdle", "die": "Death01",
+        "drinks": "Consume", "picks": "PickUp_Table", "opens": "Chest_Open", "climbs": "ClimbUp_1m", "uses": "Interact", "kneels": "Fixing_Kneeling"}, {}),
 }
 
 # Who is seen close by moves in twice as many pictures a second.
