@@ -19,6 +19,8 @@ draw_scene(edit r, seen.view, seen.copies)
 - `wildwood_to(edit w, 41)` goes to a second of the film. `film_shots` says what is seen when.
 - `wildwood_ride(edit w, -520)` puts one in the saddle, and `wildwood_rides(edit w, WoodReins{go: .., turned: ..}, dt)` rides as one wants. The horse goes
   round trees and people by itself.
+- `wildwood_stand(edit w, -196, 5)` puts one on one's feet instead, and `wildwood_walks(edit w, WoodWalker{at: .., eye: ..}, dt)` lets the world go on round who walks there.
+  `wood_ground` and `wildwood_firm` are the land and what stands firm on it, for [`adventure`](../../orbs/adventure/README.md).
 - `new_wildwood(coarse: true)` has smaller pictures and fewer plants. `people` and `foes` are how many there are.
 - It is made of [`oldwood`](../oldwood/README.md), [`vale`](../vale/README.md), [`fair`](../fair/README.md), [`villagers`](../villagers/README.md),
   [`saddled`](../saddled/README.md), [`wildlife`](../wildlife/README.md) and [`horde`](../horde/README.md).
