@@ -54,7 +54,7 @@ the bytes from [`assets`](../assets/README.md): `model_in(asset_or(files, "fox.g
 |---|---|
 | read | `model_in` `read_glb` |
 | hold | `at_rest` `stance` `mix_stance` `held_at` `with_shape` `shape_names` `movement_names` `movement_length` `has_movement` `idles_in` `add_movement` |
-| move | `Acting` `not_acting` `acts` `moves_said` `move_once` |
+| move | `Acting` `not_acting` `acts` `moves_said` `move_once` `layers_said` `layers_written` `MoveLayer` `body_areas` `below_bone` `below_nodes` |
 | as lines | `bones_at` `movement_drawn` |
 | draw | `on_card` `copies_of` `actor` `actors_of` |
 | as a shape | `whole_mesh` `box_of` |

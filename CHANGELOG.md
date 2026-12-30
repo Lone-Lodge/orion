@@ -12,9 +12,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
   `move("flinch")` in a rule has the one who is hit do something too.
-- **Graphics settings as other games have them** - Low, Medium, High and Epic, and each part by itself: anti-aliasing (off, FXAA, MSAA 4x, TAA), texture filtering, textures,
-  the sharpness of shadows and reflections, lamps with shadows, detail far off, grass and effects. A game has its own row with one line, `quality("crowd", low: 0.3, medium: 0.6, epic: 1.5)`,
-  that says what each level gives. In `game.config` the levels are now called `low`, `medium`, `high` and `epic`, before `simple`, `middle` and `full`.
+- **Several movements at once** - `moves = "dance + wave on left arm at 0.5"` lays them on each other, for all of the body or a part of it, each as much as one says, and one goes softly
+  over into the next. The window Animate has a row for each. Models from Blender do it too, with `on bone Tail`.
+- **Curves for movements made by hand** - Curves in the window Animate shows how a hand, a foot or the head goes from star to star: pull a star up, down or along, pull how steep it is
+  there (Ctrl for one side), or say straight or still. The figure follows at once. `ui` has `trace`, a line through many places.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
   burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
@@ -33,6 +34,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
   The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
 - **Cost says whether the game holds 60 and 120** - and what the card does is told in groups with a sum, as Light and Shadows, that open to show each shader.
+- **Quests are tried in every order before anybody plays** - `stuck_quests(book, {"wolf slain": 2})` tells of a quest that can never be begun or done, or can be begun so that it never
+  ends, with the shortest way there: "`wolves` can never be done after: wolf slain, promised". It stands on `check_every_state` in `tester`, which tries every move from every
+  state of any small model, 100,000 states in half a second.
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
@@ -109,6 +113,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   the one who runs. *Bend* and *Cloth* in the rings. The orb `swing` is how they swing, and `bent_along` in `flat` draws any picture along a line.
 - **Fire, smoke, rain and snow in 2D** - `effect = (name: "fire")` in the scene, or *Effects* in the rings, with eleven ready ones, and one's own as data. What glows lights what is round
   it, and `PlayEffect` plays one once. The orb `particles`. *Physics shapes* in the ring draws what the game really meets with over the picture.
+- **Graphics settings as other games have them** - Low, Medium, High and Epic, and each part by itself: anti-aliasing (off, FXAA, MSAA 4x, TAA), texture filtering, textures,
+  the sharpness of shadows and reflections, lamps with shadows, detail far off, grass and effects. A game has its own row with one line, `quality("crowd", low: 0.3, medium: 0.6, epic: 1.5)`,
+  that says what each level gives. In `game.config` the levels are now called `low`, `medium`, `high` and `epic`, before `simple`, `middle` and `full`.
 - **Aseprite files and sprite sheets** - `pictures()` in a 2D game names `.aseprite` files, sheets in rows and sheets with a .json from Aseprite or TexturePacker. Tags are
   moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
@@ -1158,6 +1165,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
+- **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
+  coarse while a land was laid out could stay so.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.

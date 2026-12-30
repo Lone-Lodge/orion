@@ -956,8 +956,9 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
     // The picture things are drawn in, which is smaller for a card that is late: of those with
     // light in them and shaped as the screen, the one that is drawn on the most. What is gathered
     // over many pictures is as large as the screen, and drawn on once in each.
+    // What a tool shows a thing in is shaped so too, and is less than a sixth as wide.
     drawn: () => things.reduce((most, it) => {
-      const alike = it?.format === LIGHT && Math.abs(it.width * canvas.height - it.height * canvas.width) < Math.max(canvas.width, canvas.height) * 2;
+      const alike = it?.format === LIGHT && Math.abs(it.width * canvas.height - it.height * canvas.width) < Math.max(canvas.width, canvas.height) * 2 && it.width * 6 >= canvas.width;
       return alike && it.asked > most.asked ? it : most;
     }, { width: 0, height: 0, asked: 0 }),
     lend,
