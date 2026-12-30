@@ -29,6 +29,7 @@ sound:
     groups = {"music": 0.5, "steps": 0.9}
     headphones = false             # hears above and behind: for headphones, not for loudspeakers
     mono = false                   # both ears get all there is
+    reads = false                  # a voice reads the menus
     away = false                   # quiet while another window is used
 steering:
     keys = {"jump": ["space", "south"], "ahead": ["w", "up"]}

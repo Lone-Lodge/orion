@@ -75,6 +75,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Walk in what you build, and say what happens there** - in Bramblewick P goes into the castle on foot from where the hand is, and back. The ring round a gatehouse, a house or a chest
   locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
   A person is put out with a press, or goes round by a way that is drawn, and wants something, thanks for it and has something to say.
+  Or they keep guard: they see, doubt, call out, give chase and remember, V on foot shows what each of them sees and knows, and R has one do it another way in the middle of it.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
@@ -88,6 +89,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   `regex_replace_by`, `regex_split`, `\b`, `{2,4}` and as few as possible. It counts letters, not bytes, and no pattern can make it stand still.
 - **Functions put together** - `compose(shout, count)` works for functions of any types: what a handed function takes tells the types. A pair out of a loop is known
   too, so `sort_by(pairs, ((a, n), (b, m)): n > m)` needs no types. What a case holds may have a name, `box(wide: f32, high: f32)`, and `"12a" as number` stops with its line.
+- **Signs over things in the world** - `over = it.at` in a `ui/*.ui` hangs a part over a thing, in 3D and in the plane, and `stays = true` keeps it at the
+  edge of the picture while the thing is outside it.
+- **Words as large on every screen** - on a screen larger than 1600x900 menus, words and the loading screen grow with it; at 4K they were less than half the size.
+- **Menus are heard** - a tick where one points, a click for a press, a step for each notch of a slider, two tones for a switch (the orb `buttons`), turned
+  up and down as a group of its own. "Read the menus aloud" has our own voice say what one comes to, in Swedish or English.
+- **Quit** stands in the menu of every game on a computer. What is played is kept first.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
