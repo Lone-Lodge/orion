@@ -169,6 +169,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   puts out its hands, and gets up as recorded people do from the back and the face. The head turns before the feet, and
   `mime_looks` tells it where to look. `held_as` in `hero` is now `held_softly`.
 - **Weight when it sets off and brakes** (`mimic`): the body leans ahead as it gets up speed and back as it slows.
+- **Who climbs is close in to the rock** (`hero`): the hips are in over the feet, the legs bent and the feet on the holds, where the body hung almost half a metre out. It no longer lets go and takes hold again and again with its chest level with the top of a hold.
 - **Over an edge it bears on its hands** (`hero`): the hands press on the edge, one foot is put down on it and the body rises over that foot. It used to go half a metre above the edge with its hands in the air.
 - **Crouching and sliding under something low is calm** - where a slide ended, the figure was crouched twice and its head jumped 80 cm in one
   picture, and its head went into the front of a low roof. It now slides in, stays crouched while there is no room, ducks where the roof slopes
