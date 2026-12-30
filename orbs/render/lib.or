@@ -1013,7 +1013,25 @@ define shine_of(k: Skin, way: Vec3, back: Vec3) -> Vec3:
     hidden = 0.5 / max(blend(2 * straight * seen, straight + seen, a), 0.001)
     edge = fifth(1 - dot(way, half))
     f = mirror_of(k)
-    scale(add(f, scale(sub(vec3(1, 1, 1), f), edge)), shape * hidden * straight * 3.14159)
+    times(scale(add(f, scale(sub(vec3(1, 1, 1), f), edge)), shape * hidden * straight * 3.14159), thrown_again(f, k.rough))
+
+# A rough surface has small pits, and light that is thrown back in one of them is thrown again until it is out. Without
+# that a rough metal is as good as black. So much more comes back, for one that takes away all but `f` each time.
+define thrown_again(f: Vec3, rough: f32) -> Vec3:
+    example thrown_again(vec3(1, 1, 1), 0) is vec3(1, 1, 1)
+    example thrown_again(vec3(1, 1, 1), 1) is vec3(2, 2, 2)
+    add(vec3(1, 1, 1), scale(f, rough * 0.5 / (1 - rough * 0.5)))
+
+# A shine that is smaller than a pixel comes and goes as the eye moves. Where the way a surface faces changes much from
+# one pixel to the next, it is as rough as all of the ways together (Tokuyoshi and Kaplanyan, 2021).
+# no example: a pixel has something beside it only on the card - proven by tools/screen_test.sh
+define shimmer_free(k: Skin) -> Skin:
+    n = k.facing
+    across = vec3(change_across(n.x), change_across(n.y), change_across(n.z))
+    down = vec3(change_down(n.x), change_down(n.y), change_down(n.z))
+    more = min((dot(across, across) + dot(down, down)) * 0.5, 0.18)
+    a = k.rough * k.rough
+    Skin{..k, rough: sqrt(sqrt(min(a * a + more, 1)))}
 
 # x * x * x * x * x from 0 to 1. Two ways that are the same may be a hair more than 1 times
 # each other, and what a card says a power of less than 0 is spreads over the whole picture.
@@ -1028,7 +1046,7 @@ define mirror_of(k: Skin) -> Vec3:
 # back by the things around, and lamps.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit(k: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    w = with_marks(just(k), s, air, lamps)
+    w = with_marks(just(shimmer_free(k)), s, air, lamps)
     lit_layers(w, s, sky(thrown_back(s.place, w.skin.facing, air), air), sky(thrown_back(s.place, w.clear.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # The same for a leaf or a blade of grass, that the sun also shines `through` in a colour of its own: what is
@@ -1213,7 +1231,7 @@ define thrown_back(place: Vec3, facing: Vec3, air: Air) -> Vec3:
 # The same when what is seen in the surface, as in a mirror, is known.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    w = with_marks(just(k), s, air, lamps)
+    w = with_marks(just(shimmer_free(k)), s, air, lamps)
     lit_layers(w, s, seen, sky(thrown_back(s.place, w.clear.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # The light that leaves what a place wears towards the eye: once for what lies lowest of what is
@@ -1336,7 +1354,7 @@ define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, open: Picture) -> V
     even = scale(times(k.colour, add(vec3(comes.x, comes.y, comes.z), scale(sub(around, around_it(s.facing, air)), free))), 1 - k.metal)
     f = mirror_of(k)
     faint = fifth(1 - dot(k.facing, back)) * (1 - k.rough) * (1 - k.rough)
-    shine = scale(times(add(scale(f, 1 - k.rough * 0.5), scale(vec3(1, 1, 1), faint)), mix(seen, around, k.rough)), if for_blocks then 0 else free)
+    shine = scale(times(add(times(scale(f, 1 - k.rough * 0.5), thrown_again(f, k.rough)), scale(vec3(1, 1, 1), faint)), mix(seen, around, k.rough)), if for_blocks then 0 else free)
     add(add(even, shine), scale(k.colour, k.glow))
 
 define lit_by_lamps(k: Skin, s: Surface, air: Air, lamps: list of Lamp, lamp_shade: Picture) -> Vec3:
@@ -1849,6 +1867,43 @@ define on_bright_screen(light: Vec3, bright: f32, peak: f32) -> Vec4:
     vec4(c.x * up, c.y * up, c.z * up, 1)
 
 # --- How all is drawn that has no look of its own ---
+
+# What one sees of a surface only from close by, where a pixel covers `seen` metres: two layers of grain, 14 and 5 millimetres
+# wide. It is a slope for `uneven`, and in the fourth number how much lighter it is. Farther off it is nothing, and costs nothing.
+public define close_grain(own: Vec3, seen: f32) -> Vec4:
+    example close_grain(vec3(1, 2, 3), 0.01) is vec4(0, 0, 0, 0)
+    part = soft_step(0.5, 0.15, seen * 70)
+    if part <= 0: return vec4(0, 0, 0, 0)
+    small = soft_step(0.5, 0.15, seen * 190)
+    # Each layer lies aslant, and not as the others do, or the squares of the noise would be seen as a weave.
+    a = slanted(scale(own, 70))
+    b = if small > 0 then slanted(scale(turned_aside(own), 190)) else vec4(0, 0, 0, 0.5)
+    # A few deep pits rather than as much up as down.
+    pits = 0 - soft_step(0.45, 0.2, a.w) * 0.55 * part
+    back = turned_back(vec3(b.x, b.y, b.z))
+    vec4(a.x * 0.45 * part + back.x * 0.35 * small, a.y * 0.45 * part + back.y * 0.35 * small, a.z * 0.45 * part + back.z * 0.35 * small, pits + (a.w - 0.4) * 0.3 * part + (b.w - 0.5) * 0.5 * small)
+
+# Noise whose squares do not lie as the axes do.
+public define slanted(p: Vec3) -> Vec4:
+    example slanted(vec3(1, 2, 3)).w < 1 is true
+    n = noise_slope(turned_aside(p))
+    way = turned_back(vec3(n.x, n.y, n.z))
+    vec4(way.x, way.y, way.z, n.w)
+
+define turned_aside(p: Vec3) -> Vec3:
+    vec3(p.x * 0.36 + p.y * 0.48 - p.z * 0.8, 0 - p.x * 0.8 + p.y * 0.6, p.x * 0.48 + p.y * 0.64 + p.z * 0.6)
+
+define turned_back(p: Vec3) -> Vec3:
+    vec3(p.x * 0.36 - p.y * 0.8 + p.z * 0.48, p.x * 0.48 + p.y * 0.6 + p.z * 0.64, 0 - p.x * 0.8 + p.z * 0.6)
+
+define test_what_is_turned_aside_is_turned_back():
+    p = vec3(1, -2, 3)
+    require distance(turned_back(turned_aside(p)), p) < 0.0001
+
+# How many metres a pixel covers at a place.
+public define pixel_wide(place: Vec3, air: Air) -> f32:
+    # no example: needs the air of a picture - proven by tools/screen_test.sh
+    distance(place, air.eye) * air.lens.y * 0.002
 
 define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
     coarse = noise_slope(scale(s.own, material.fine))
@@ -5732,7 +5787,7 @@ define make_mirrors(edit r: Render, ahead: list of Copies, given: table of Given
         there["mirrors_far"] = r.mirrors_far
     r.mirrors
 
-define in_mirrors(c: Copies) -> Copies: if is_solid(c) or is_cut(c) then c else blocky(c)
+define in_mirrors(c: Copies) -> Copies: if is_solid(c) then c else blocky(c)
 
 # The card has counted how many are seen of the finer model. Only what is solid comes `late`, so what one sees through has that amount free.
 define blocky_room(r: Render, c: Copies, i: number) -> Sorted:
@@ -6721,7 +6776,9 @@ define in_blocks_of(everything: list of Copies, r: Render, air: Air, cell: f32) 
 
 # A layer of blocks is only 64 pixels wide, and is drawn four times in a picture: a country with thousands of trees
 # is far too fine for it. So what has a coarser model for that is drawn with it.
+# A `fine_model` is as coarse there as it can be already.
 define blocky(c: Copies) -> Copies:
+    if is_cut(c): return c
     choose c.in_blocks:
         some(m) then Copies{..c, model: m}
         none then c
