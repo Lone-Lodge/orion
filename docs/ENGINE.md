@@ -85,7 +85,7 @@ title fallen:
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
-  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while.
+  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while: `wide: vec3(40, 6, 40)` has it come from all of a place that large and not from one spot in it.
 - **What is heard once** is an event, `PlaySound{sound: chime(), at: some(at), group: "steps"}`. How a group is mixed is said in the scene, and
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
 - A place with a sound of its own, as a cave or a brook, is `sound_zone = (size: (8, 3, 8), bed: "drips", room: 2.4)` on a thing: [`ambience`](../orbs/ambience/README.md).
