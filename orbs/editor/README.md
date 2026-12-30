@@ -30,6 +30,8 @@ the button in the header folds it away. What is in the hand stays there.
 - **Views**: `From above`, `From the front`, `From the side` and `Free view` are pictures of the scene beside the game's. Press and pull things in any of them;
   the right button and the wheel turn and move that view. They cost nothing while they are away, and rest while nothing moves.
 - **Layouts**, the grid at the top, or Space: `Four views`, `Animate`, and how you set the desk yourself, kept under a name for every game.
+- **Windows**: pull a tab out of the window, or press the arrow beside its cross, and the tool has a window of its own, also on another screen. More tabs can be
+  put in it. Close it and they go back. Layouts keep them too. On Windows and Linux; a page and, so far, a Mac have one window.
 - **Values**: what it is made of. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.

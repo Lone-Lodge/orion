@@ -42,9 +42,9 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | shapes in space | `ball` `capsule` `box` `hull` |
 | shapes in the plane | `circle` `pill` `rect` `polygon` |
 | one shape of several | `piece` `made_of` |
-| one that stands and loses pieces | `standing` `pull_out` `take_down` `is_out` `beside` `beside_some` |
+| one that stands and loses pieces | `standing_shape` `pull_out` `take_down` `is_out` `beside` `beside_some` |
 | ground | `land` `hills` `hills_again` |
-| bodies | `body` `fixed` `place_of` `pushed` `is_resting` `can_be` |
+| bodies | `body` `fixed` `body_matrix` `pushed` `is_resting` `can_be` |
 | layers | `things_layer` `fallen_layer` `figures_layer` `camera_layer` `climbed_layer` `all_but` `new_body_layers` `layers_of` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
 | a step of time | `new_space` `simulate` `next_step` |
@@ -52,7 +52,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 
 `hull` and `polygon` take points and answer `none` when they all lie in a line or a
 plane. The space keeps the corners, so make a hull once and use it for many bodies.
-`place_of(b)` is the matrix to draw a body with.
+`body_matrix(b)` is the matrix to draw a body with.
 
 ## Layers
 
@@ -84,7 +84,7 @@ twice at once.
 
 ## What stands and loses pieces
 
-`standing` is one shape of thousands of pieces, for a `fixed` body: a wall or a whole house.
+`standing_shape` is one shape of thousands of pieces, for a `fixed` body: a wall or a whole house.
 It costs a step no more than one body until something comes near. `pull_out(edit g.space, wall, 7)`
 takes a piece away, and what lay on it wakes; `beside` says which pieces lie against each
 other, and `ray` answers in `part` which of them it found. The orb [`fracture`](../fracture)

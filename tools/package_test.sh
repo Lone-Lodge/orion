@@ -76,7 +76,9 @@ define main() -> number:
 EOF
 
 cd "$APP"
-"$ORBIT" get || fail "orbit get errored"
+"$ORBIT" get > got.txt 2>&1 || { cat got.txt; fail "orbit get errored"; }
+[ "$(grep -c "somebody else's code" got.txt)" = 3 ] || { cat got.txt; fail "it is not said of each package that its code is somebody else's"; }
+"$ORBIT" get 2>&1 | grep -q "somebody else's code" && fail "it is said again of what is here already"
 [ -f Orbit.lock ] || fail "no Orbit.lock written"
 [ -f orbs_pkg/apkg/lib.or ] || fail "apkg not fetched"
 [ -f orbs_pkg/bpkg/lib.or ] || fail "bpkg not fetched"

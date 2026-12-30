@@ -67,4 +67,4 @@ All numbers are of one kind, whole up to 9,007,199,254,740,992. There are no typ
 | `open_box` `Lockbox` `Lent` | reads the code |
 | `run_box` `BoxRun` `BoxTell` `Fuel` | runs one of its functions |
 | `box_has` | does it have one with that name |
-| `BoxValue` `as_number` `as_words` `as_truth` `as_list` `in_table` | what goes in and out |
+| `BoxValue` `as_number` `box_words` `as_truth` `as_list` `in_table` | what goes in and out |

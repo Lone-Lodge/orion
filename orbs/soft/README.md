@@ -9,7 +9,7 @@ type Game: who: World, bodies: Column<Body>, space: Space, softs: Column<Soft>, 
 
 define fill(edit g: Game):
     cube = create(edit g.who)
-    put(edit g.softs, g.who, cube, soft_of(cushion_mesh(vec3(1, 1, 1), 0.12, 6), vec3(0, 3, 0), 0.25, jelly, glassy(vec3(0.9, 0.1, 0.2))))
+    put(edit g.softs, g.who, cube, soft_of(cushion_mesh(vec3(1, 1, 1), 0.12, 6), vec3(0, 3, 0), 0.25, jelly, glassy_coat(vec3(0.9, 0.1, 0.2))))
     drum = create(edit g.who)
     put(edit g.softs, g.who, drum, soft_of(drum_mesh(0.3, 0.9), vec3(2, 0.45, 0), 0.15, tin, metal_coat(vec3(0.2, 0.4, 0.8))))
 
@@ -31,7 +31,7 @@ once. Let them come last in the scene: what comes later is not seen through the 
 - **It meets all of `physics`.** A crate lies on jelly and a ball of lead goes far into it. What
   the one gets the other loses, so nothing is gained or lost. Soft things lie on each other
   too, and go to sleep when they are still.
-- **A shell on a body**: `worn_by` puts tin round a body that is inside it. The shell goes along,
+- **A shell on a body**: `soft_worn_by` puts tin round a body that is inside it. The shell goes along,
   takes the blow first and slows the body as it crumples. So a car is made.
 - **By hand**: `felt_along` finds what a finger points at, `grab` holds on to it, `let_be` lets go
   and `shove` is a blow.
@@ -41,11 +41,11 @@ once. Let them come last in the scene: what comes later is not seen through the 
 | | |
 |---|---|
 | forms | `cushion_mesh` `round_mesh` `drum_mesh`, or any `Mesh` |
-| to make one | `soft_of` `moved_to` `worn_by` `lighter` |
+| to make one | `soft_of` `moved_to` `soft_worn_by` `lighter` |
 | what it is made of | `jelly` `rubber` `foam` `tin` `clay`, or a `Stuff` of your own |
-| how it looks | `coat` `glassy` `metal_coat` |
+| how it looks | `coat` `glassy_coat` `metal_coat` |
 | a step of time | `move_softs`, before `simulate` |
-| to ask | `middle_of` `place_in` `dented` `is_quiet` |
+| to ask | `middle_of` `place_in_soft` `dented` `is_quiet` |
 | to touch it | `felt_along` `grab` `let_be` `shove` `mended` |
 | mud | `new_mud` `press_mud` `mark_mud` `mud_height` `mud_mesh` |
 | to draw it | `soft_paints` `drawn_softs`, or `soft_skins` as one mesh |

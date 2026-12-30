@@ -37,6 +37,7 @@ scenery 200 scenery: shown
 heaven 100 heaven: shown
 marks 100 marks: drawn
 settings 100 settings: asked for
+edges 160 edges: taken off
 sea 100 sea: rolled
 flat 100 flat: drawn
 material 100 material: worn
@@ -151,6 +152,9 @@ else
     judge "own top" "$work/own_top.txt" "top:"
     grep -q "hears that it closes" "$work/own_top.txt" || { echo "  own top: FAIL it closed without telling the program"; fail=1; }
     case "$(uname -s)" in MINGW* | MSYS*) grep -q "its own, and maximised" "$work/own_top.txt" || { echo "  own top: FAIL Windows did not maximise it"; fail=1; };; esac
+    build windows || exit 1
+    limit 60 "$work/windows" > "$work/windows.txt" 2>&1
+    judge windows "$work/windows.txt" "windows:"
     # A card that is lost: the program begins anew.
     real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
     if [ "$(uname -s)" = Linux ] && [ -n "$real" ]; then
