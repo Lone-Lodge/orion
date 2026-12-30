@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Trees of what one can learn** - the orb `talents`: experience, levels and points out of a `.talents` file, drawn as a tree, and what each talent does with the numbers
+  of the game. In Darkwood one has a bag (I), what the warden has learnt (K) and a journal (J), and a first quest: Runa by the stairs in the town has lost her son.
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
@@ -1341,6 +1343,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A value given by name is told by its own name** - `words("x", tone: [accent])` was read as the parameter that stands where `tone` was written, in a program where some name is
+  both a choice and a function.
+- **The button in the corner is gone while a page has the whole screen**, and a sign over a thing hangs right in a game with a picture of its own.
 - **A wood no longer has all its shadows drawn anew while one moves** - a list that `stays` is rooted whatever bends it, as wind and where one treads.
   In Darkwood the sun's shadows were drawn in all four rings in every picture on horseback.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped

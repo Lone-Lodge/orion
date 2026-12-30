@@ -48,3 +48,4 @@ blow cut_a:
 - **`goes`** is how many metres a stroke takes one along; `goes_now` is how fast that is just now.
 - **`bites`** holds the blade for a moment where it hits: that is where the weight of a blow comes from.
 - **`move_shown`** says which movement of the model to show, and how far into it.
+- **`style_with`** gives the style of one who has learnt more: `{"rime.harm": 1.3, "life": 1.1}`, as [`talents`](../talents) hands it out.
