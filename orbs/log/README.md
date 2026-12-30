@@ -73,8 +73,8 @@ pictures, ms: half within 3.11  19 of 20 3.40  99 of 100 14.92  longest 21.40
 ```
 
 Nothing need be written in the code to see which functions take the time: on Windows and Linux the program is looked at a thousand times a second, and
-each function is told with the line that has the most of it (as near as a call or a check in it says), how it was come to, the same for each of the worst pictures, and
-what the program waited for. Ctrl+C ends a run as if it ended by itself.
+each function is told with the line that has the most of it (as near as a call or a check in it says), how it was come to, the same for the worst pictures, what the helpers
+of `loop parallel` and `aside` did on the other cores, and what the program waited for. Ctrl+C ends a run as if it ended by itself.
 
 The same run says which lines hold the memory, how much more each holds than long before, which is what a leak looks like when everything has an owner, and what is
 taken and given back in every picture. Large values are noted each one, small ones one in each half megabyte, so little is too little to be told of.

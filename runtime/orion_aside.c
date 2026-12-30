@@ -586,6 +586,7 @@ static void aside_main(void) {
     static heap_part parts[ASIDE_MOST];
     static int taken = 0;
     orion_stack_guard();
+    look_at_me();
     aside_here = par_inside = 1;
     lock_take(&aside_lock);
     heap_part *mine = &parts[taken++];

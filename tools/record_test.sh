@@ -94,5 +94,27 @@ if grep -q "where the program was" "$work/holds.txt"; then
     says '^ +(5|6)[0-9]\.[0-9]+ MB +\+[34][0-9]\.[0-9]+  make_trail +holds.or:1$' holds.txt
     says '^ +0\.[1-9][0-9]? MB +howl +holds.or:3$' holds.txt
 fi
+# What the helpers of a parallel loop do is seen too.
+if [ "$(getconf _NPROCESSORS_ONLN)" -gt 1 ]; then
+    cat > "$work/cores.or" <<'OR'
+define heavy(n: number) -> number:
+    edit sum = 0
+    loop i in 0 until n: sum = wrapped(sum * 31 + i)
+    sum
+
+define main() -> number:
+    edit out = loop i in 0 until 64: collect 0
+    loop turn in 0 until 300:
+        loop parallel i in 0 until 64: out[i] = heavy(100000)
+        log_turn()
+    abs(out[3] % 1)
+OR
+    (cd "$work" && ../../dist/orbit.exe run --record cores.or > cores.txt 2>&1) || true
+    if grep -q "where the program was" "$work/cores.txt"; then
+        says 'what the other cores did' cores.txt
+        sed -n '/what the other cores did/,$p' "$work/cores.txt" > "$work/others.txt"
+        says ' %  heavy +cores.or:1$' others.txt
+    fi
+fi
 [ "$fail" = 0 ] && echo "  record: ok"
 exit "$fail"

@@ -1815,6 +1815,7 @@ static int thread_start(void *(*entry)(void *)) {
 static long long core_count(void) { return (long long)sysconf(_SC_NPROCESSORS_ONLN); }
 #endif
 
+static void look_at_me(void); /* orion_looks.c */
 static long long nanoseconds(void) {
 #if defined(_WIN32)
     static LARGE_INTEGER freq;
@@ -1899,6 +1900,7 @@ static void helper_main(void) {
     long long seen = 0;
     int me = __atomic_add_fetch(&par_met, 1, __ATOMIC_RELAXED), looks = PAR_LOOKS;
     orion_stack_guard();
+    look_at_me();
     par_inside = 1;
     for (;;) {
         int look = 0, slept = 0;
