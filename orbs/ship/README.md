@@ -10,12 +10,16 @@ orbit package boat.or windows web  # only these
 
 | for | what comes | made on |
 |---|---|---|
-| Windows | `dist/boat-1.0-win.zip` with one `.exe`; from a project on Windows a setup exe too | Windows, or anywhere with mingw-w64 and lld |
+| Windows | `dist/boat-1.0-win.zip` with one `.exe`; from a project `boat-1.0-setup.exe` too | Windows, or anywhere with mingw-w64 and lld |
 | the web | `dist/boat-web/index.html`, one page with all of it inside | anywhere |
 | Android | `dist/boat-1.0.apk`, only when `android` is said | anywhere with the NDK and openssl |
 | phones | the same page on a site: "Add to home screen" makes it an app, that also starts without a network | |
 | Mac | `dist/boat/Boat.app` | a Mac |
 | Linux | `dist/boat-1.0-linux.tar.gz` | Linux |
+
+The setup exe installs for the one who runs it, without admin, in a folder they choose, and shows up among the installed apps. Uninstalling takes
+away the files it put there and nothing else, so a saved game or a folder that was there before stays. A launcher or a school runs it without its
+window: `boat-1.0-setup.exe --silent --to=C:/Games/boat`, and `uninstall.exe --uninstall --silent`.
 
 What it is called and what it looks like stands in the `Orbit.toml` of the project, or beside a
 game of one file, and none of it has to:
@@ -24,7 +28,8 @@ game of one file, and none of it has to:
 title   = "The boat"
 version = "1.0"
 icon    = "icon.png"        # 256 x 256; an icon.png beside the program is found by itself
-assets  = "levels music"    # files and folders that the game reads
+assets  = "levels music"    # files and folders that the game reads; the .glb in models and the .wav and .ogg in sounds go along by themselves
+publisher = "Bo & Co"       # who made it, as Windows shows it
 held    = "wide"            # or "tall", for a game that a phone does not turn
 ```
 
@@ -52,8 +57,8 @@ On Ubuntu: `apt install clang lld gcc-mingw-w64-x86-64`.
 
 | | |
 |---|---|
-| zip | `zip_of` `read_zip`, which refuses one that is broken, too large or leads out of its folder; `leads_out(path)` |
-| Windows | `windows_resource` |
+| zip | `zip_of` `names_in_zip` `read_zip`, which refuses one that is broken, too large or leads out of its folder; `leads_out(path)` |
+| Windows | `windows_resource` `windows_facts` |
 | Mac | `mac_icon` `mac_facts` |
 | Android | `android_facts` `android_icons` `apk_of` `apk_to_sign` `apk_signed` |
 | pages | `one_page` `page_facts` `quoted` |

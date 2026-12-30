@@ -43,6 +43,8 @@ echo "hello from the payload" > "$WORK/payload/demo/hello.txt"
 printf '<html>UI_MARK' > "$WORK/ui.html"
 cd "$WORK"
 "C:/Windows/System32/tar.exe" -a -c -f pay.zip -C payload demo || fail "no zip"
+mkdir -p payload/orion-setup-demo/levels; echo one > payload/orion-setup-demo/levels/one.txt; echo x > payload/orion-setup-demo/orion-setup-demo.exe
+"C:/Windows/System32/tar.exe" -a -c -f app.zip -C payload orion-setup-demo || fail "no zip"
 
 # bare: the probe carries nothing and must say so
 "$ORBIT" build probe.or >/dev/null 2>&1 || fail "probe build errored"
@@ -70,4 +72,21 @@ NAME="$(powershell -NoProfile -Command "[Console]::OutputEncoding=[Text.Encoding
 ./probe.exe unreg; [ "$?" = "0" ] || fail "registry remove errored"
 reg query 'HKCU\Software\orion-setup-test' >/dev/null 2>&1 && fail "registry key survived remove"
 
-echo "  setup seam: stitch/read-back/unpack byte-true, registry write+remove hold"
+# The installer itself, without its window, into a folder that already has something in it: the app gets a folder of its own, and
+# uninstalling takes what was laid there and leaves what somebody else put there.
+"$ORBIT" setup orion-setup-demo 1.0 app.zip > said.txt 2>&1 || { cat said.txt; fail "no installer was made"; }
+mkdir games; echo mine > games/mine.txt
+games="$(cygpath -m "$PWD/games")"; at=games/orion-setup-demo
+key='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\orion-setup-demo'
+dist/orion-setup-demo-1.0-setup.exe --silent "--to=$games" || fail "the installer stopped"
+[ "$(cat $at/levels/one.txt)" = "one" ] && [ -f $at/orion-setup-demo.exe ] || fail "the app did not get there"
+[ -f games/levels/one.txt ] && fail "the app was laid loose among what was there"
+reg query "$key" > /dev/null 2>&1 || fail "it is not among the installed apps"
+[ "$(wc -c < $at/uninstall.exe)" -lt "$(wc -c < dist/orion-setup-demo-1.0-setup.exe)" ] || fail "the uninstaller carries the whole app"
+echo saved > $at/saved.txt
+$at/uninstall.exe --uninstall --silent
+for _i in $(seq 100); do reg query "$key" > /dev/null 2>&1 || break; sleep 0.2; done
+reg query "$key" > /dev/null 2>&1 && fail "it is still among the installed apps"
+[ "$(cd games && find . -type f | sort | tr '\n' ' ')" = "./mine.txt ./orion-setup-demo/saved.txt " ] || { find games; fail "uninstalling took too much, or too little"; }
+
+echo "  setup seam: stitch/read-back/unpack byte-true, registry write+remove hold, uninstalling takes only its own"

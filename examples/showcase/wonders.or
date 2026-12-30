@@ -7,12 +7,13 @@ use math
 use render (Copies, Copy, Material, Model, copies, model, named)
 use shape (Mesh, Corner, box_mesh, lathe)
 use visit
+use water (Water, WaterView, draw_water, fill_to, flow, new_water, new_water_view, pour)
 use world
 
-# `cradle` is Newton's: five balls of steel that hand the blow on. `loud_wall` shows what is heard, and `invaders` fly in
-# their ranks under the roof.
+# `cradle` is Newton's: five balls of steel that hand the blow on. `loud_wall` shows what is heard, `invaders` fly in
+# their ranks under the roof, and `pool` is water with real waves, from the two falls and from drops.
 public type Wonder: shows: Marvel
-public type Marvel: cradle, loud_wall, invaders
+public type Marvel: cradle, loud_wall, invaders, pool
 
 component wonder: Wonder
 
@@ -36,6 +37,7 @@ system wonders_seen(wonder, at, maybe hidden, visit: Visit, now) -> list of Copi
             art.louds = append(part(art.louds, 1, bar_count), clamp(heard_now() * 3, 0, 1))
             keep_here("wonders", art)
             named("loud wall", [copies(art.square, data(bars_of(art.louds, at, now.clock)), neon)])
+        pool then [pool_seen(at, now)]
         invaders then named("invaders", [copies(art.square, data(ranks(at, now.clock)), neon)])
 
 # --- The cradle ---
@@ -110,3 +112,60 @@ define ranks(at: Vec3, clock: f32) -> list of Copy:
                 loop x in 0 until 11 where byte_at(line, x) is 35:
                     out = append(out, Copy{at: add(middle, vec3((x - 5) * pixel, (3.5 - y) * pixel, 0)), turned: quat_none(), size: vec3(pixel * 0.9, pixel * 0.9, pixel * 1.6), paint: hues[rank]})
     out
+
+# --- The pool ---
+
+type Pool: water: Water, sheet: WaterView, begun: f32, drops: number
+
+pool_step = 0.35
+pool_top = -0.05
+pool_bed = -0.95
+isle_rows = [-8, 0, 8]
+
+# The stands lie on islands along the sides, that waves go round.
+define pool_ground(p: Vec3) -> f32:
+    example pool_ground(vec3(0, 0, 0)) is pool_bed and pool_ground(vec3(6, 0, 8)) is 0
+    if abs(abs(p.x) - 6) < 2 and any(isle_rows, (z: number) -> truth: abs(p.z - z) < 2.8) then 0 else pool_bed
+
+define full_pool(at: Vec3) -> Water:
+    edit w = Water{..new_water(add(at, vec3(-8.4, 0, -12.6)), 48, 72, pool_step, (p: Vec3) -> f32: pool_ground(sub(p, at))), edge_open: false}
+    fill_to(edit w, at, at.y + pool_top)
+    w
+
+# So much falls from each of the two falls, up and down, and is taken away over all of the pool, so that it is as full as before.
+define stirred_pool(edit w: Water, at: Vec3, clock: f32, drops: number, seconds: f32):
+    beat = 0.5 + 0.5 * sin(clock * 5.2)
+    loop side in [-3.5, 3.5]: pour(edit w, add(at, vec3(side, 0, -11.2)), 0.55 * beat * seconds, 1.4)
+    pour(edit w, add(at, vec3(0, 0, -4)), -1.1 * beat * seconds, 9)
+    if drops > 0: pour(edit w, add(at, vec3(chance_of(drops) * 5 - 2.5, 0, chance_of(drops * 3 + 1) * 20 - 9)), 0.02, 0.5)
+    flow(edit w, seconds)
+
+define chance_of(n: number) -> f32:
+    x = sin(n * 12.9898) * 43758.547
+    x - floor(x)
+
+define pool_seen(at: Vec3, now: Now) -> Copies:
+    edit art = kept_here("pool", () -> Pool: first_pool(at))
+    seconds = min(now.seconds, 0.034)
+    if seconds > 0:
+        drop = to_whole(now.clock * 1.7)
+        stirred_pool(edit art.water, at, now.clock, if drop is art.drops then 0 else drop, seconds)
+        art.drops = drop
+    seen = draw_water(edit art.sheet, art.water, 2.2)
+    keep_here("pool", art)
+    seen
+
+define first_pool(at: Vec3) -> Pool:
+    w = full_pool(at)
+    Pool{water: w, sheet: new_water_view(w), begun: 0, drops: 0}
+
+define test_the_pool_is_as_full_after_a_while():
+    at = vec3(0, 0, -113)
+    edit w = full_pool(at)
+    loop i in 0 until 600: stirred_pool(edit w, at, i / 60, if i % 40 is 0 then i else 0, 1 / 60)
+    edit most: f32 = -9
+    edit least: f32 = 9
+    loop s in w.squares where s.deep > 0:
+        most = max(most, s.ground + s.deep)
+        least = min(least, s.ground + s.deep)
+    require most < 0.35 and least > -0.4 and most - least > 0.004

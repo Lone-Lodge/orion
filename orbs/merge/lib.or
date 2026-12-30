@@ -1,0 +1,196 @@
+# merge - joins what two people did to the same scene, thing by thing.
+#
+#   merge_text(before, ours, theirs) -> Merged{text, clashes}
+#
+# A line by line merge knows nothing of what a scene is: two who each put a new thing last in it
+# clash, and what one moved is taken for something else. Here a file is what stands at its left edge,
+# with what is indented under each, all the way in, and the names say which is which. Two values for the same
+# thing's same word are the only clash there is, and both are left in the file, marked as git does.
+#
+# `orbit` gives this to git, for the .scene and .ui files of a project. See README.md.
+
+public type Merged: text: text, clashes: number
+
+# A line, what was said about it in the lines before, and what is indented under it. `name` is what it is known by among its
+# neighbours: `thing yard`, or `at` of `at = (0, 1, 2)`.
+type Stem: name: text, about: text, line: text, under: list of Stem
+
+const OURS = "<<<<<<< ours\n"
+const MIDDLE = "=======\n"
+const THEIRS = ">>>>>>> theirs\n"
+
+# Both changes to `before`, and how many places both have changed in ways of their own.
+public define merge_text(before: text, ours: text, theirs: text) -> Merged:
+    example merge_text("a = 1\nb = 1\n", "a = 2\nb = 1\n", "a = 1\nb = 2\n").text is "a = 2\nb = 2\n"
+    example merge_text("a = 1\n", "a = 2\n", "a = 3\n").clashes is 1
+    if ours is theirs or before is theirs: return Merged{text: ours, clashes: 0}
+    if before is ours: return Merged{text: theirs, clashes: 0}
+    joined(stems_of(before), stems_of(ours), stems_of(theirs))
+
+# --- What a file is made of ---
+
+type Read: lines: list of text, at: number
+
+define stems_of(source: text) -> list of Stem:
+    lines = split(replace(source, "\r", ""), "\n")
+    edit r = Read{lines: if length(lines) > 0 and lines[length(lines) - 1] is "" then part(lines, 0, length(lines) - 1) else lines, at: 0}
+    stems_from(edit r, 0)
+
+# Those that begin `depth` letters in or more, until one that begins before that.
+define stems_from(edit r: Read, depth: number) -> list of Stem:
+    edit out: list of Stem = []
+    edit seen: table of number = {}
+    loop:
+        from = r.at
+        edit about = ""
+        loop while r.at < length(r.lines) and says_nothing(r.lines[r.at]):
+            about = "{about}{r.lines[r.at]}\n"
+            r.at += 1
+        if r.at >= length(r.lines) or depth_of(r.lines[r.at]) < depth:
+            # What is said last under a thing is said of the next one, but at the end of the file nothing comes.
+            if r.at >= length(r.lines) and depth is 0 and about is not "": out = append(out, Stem{name: "", about: about, line: "", under: []})
+            else: r.at = from
+            break
+        edit line = r.lines[r.at]
+        mine = depth_of(line)
+        name = name_of(line)
+        r.at += 1
+        # A value may go on over several lines, until its brackets are shut.
+        loop while open_in(line) > 0 and r.at < length(r.lines):
+            line = "{line}\n{r.lines[r.at]}"
+            r.at += 1
+        under = stems_from(edit r, mine + 1)
+        many = get_number(seen, name) + 1
+        seen[name] = many
+        out = append(out, Stem{name: if many is 1 then name else "{name} {many}", about: about, line: "{line}\n", under: under})
+    out
+
+define get_number(seen: table of number, name: text) -> number: if has(seen, name) then seen[name] else 0
+
+define says_nothing(line: text) -> truth: trim(line) is "" or starts_with(trim(line), "#")
+
+define depth_of(line: text) -> number:
+    edit n = 0
+    loop while n < bytes_count(line) and byte_at(line, n) is 32: n += 1
+    n
+
+define name_of(line: text) -> text:
+    trim(split(split(line, "=")[0], ":")[0])
+
+# How many brackets are still open at its end, outside of what stands in quotes or after a #.
+define open_in(line: text) -> number:
+    edit open = 0
+    edit quoted = false
+    edit i = 0
+    loop while i < bytes_count(line):
+        c = byte_at(line, i)
+        if quoted and c is 92: i += 1
+        else if c is 34: quoted = not quoted
+        else if not quoted and c is 35:
+            loop while i < bytes_count(line) and byte_at(line, i) is not 10: i += 1
+        else if not quoted and (c is 40 or c is 91 or c is 123): open += 1
+        else if not quoted and (c is 41 or c is 93 or c is 125): open -= 1
+        i += 1
+    open
+
+define text_from(s: Stem) -> text: "{s.about}{s.line}{all_text(s.under)}"
+
+define all_text(all: list of Stem) -> text: join(loop s in all: text_from(s), "")
+
+define place_among(all: list of Stem, name: text) -> number:
+    loop i, s in all: if s.name is name: return i
+    -1
+
+# --- Joining ---
+
+define joined(before: list of Stem, ours: list of Stem, theirs: list of Stem) -> Merged:
+    edit out = ""
+    edit clashes = 0
+    loop name in in_order(before, ours, theirs):
+        one = joined_one(name, before, ours, theirs)
+        out = out + one.text
+        clashes += one.clashes
+    Merged{text: out, clashes: clashes}
+
+# The names as ours has them, and each that is new with them after the one it follows there.
+define in_order(before: list of Stem, ours: list of Stem, theirs: list of Stem) -> list of text:
+    edit names = loop s in ours: s.name
+    edit last = ""
+    loop i, s in theirs:
+        if not has(names, s.name):
+            # New at the end is after what we have put there ourselves.
+            is_last = place_among(before, s.name) < 0 and not any(part(theirs, i, length(theirs)), (t: Stem) -> truth: place_among(before, t.name) >= 0)
+            at = if is_last then length(names) else if last is "" then 0 else index_in(names, last) + 1
+            names = part(names, 0, at) + [s.name] + part(names, at, length(names))
+        last = s.name
+    # What is said last in the file stays last.
+    if has(names, "") then keep(names, (n: text) -> truth: n is not "") + [""] else names
+
+define index_in(names: list of text, name: text) -> number:
+    loop i, n in names: if n is name: return i
+    -1
+
+define joined_one(name: text, before: list of Stem, ours: list of Stem, theirs: list of Stem) -> Merged:
+    b = place_among(before, name)
+    o = place_among(ours, name)
+    t = place_among(theirs, name)
+    if o < 0 and t < 0: return Merged{text: "", clashes: 0}
+    if o < 0 or t < 0:
+        left = if o < 0 then theirs[t] else ours[o]
+        whole = text_from(left)
+        if b < 0: return Merged{text: whole, clashes: 0}
+        # The other took it away. That holds, if it is as it was.
+        if same_but_words(before[b], left): return Merged{text: "", clashes: 0}
+        return Merged{text: if o < 0 then "{OURS}{MIDDLE}{whole}{THEIRS}" else "{OURS}{whole}{MIDDLE}{THEIRS}", clashes: 1}
+    was = if b < 0 then Stem{name: name, about: "", line: "", under: []} else before[b]
+    mine = ours[o]
+    other = theirs[t]
+    about = if mine.about is other.about or other.about is was.about then mine.about else if mine.about is was.about then other.about else both_said(mine.about, other.about)
+    under = joined(was.under, mine.under, other.under)
+    if mine.line is other.line or other.line is was.line: return Merged{text: "{about}{mine.line}{under.text}", clashes: under.clashes}
+    if mine.line is was.line: return Merged{text: "{about}{other.line}{under.text}", clashes: under.clashes}
+    Merged{text: "{about}{OURS}{mine.line}{MIDDLE}{other.line}{THEIRS}{under.text}", clashes: under.clashes + 1}
+
+define same_but_words(a: Stem, b: Stem) -> truth:
+    if a.line is not b.line or length(a.under) is not length(b.under): return false
+    loop i in 0 until length(a.under): if a.under[i].name is not b.under[i].name or not same_but_words(a.under[i], b.under[i]): return false
+    true
+
+# Ours, and the lines of theirs that are not in it.
+define both_said(ours: text, theirs: text) -> text:
+    edit out = ours
+    loop line in split(theirs, "\n") where trim(line) is not "" and not contains("\n" + ours, "\n{line}\n"): out = "{out}{line}\n"
+    out
+
+define test_what_a_line_is_called():
+    require name_of("    at = (0, 1)") is "at" and name_of("thing yard:") is "thing yard" and name_of("score: f32 = 2") is "score"
+    require open_in("a = (1, [2,") is 2 and open_in("a = \"(\"  # (") is 0
+
+define test_two_new_things_are_both_there():
+    before = "# The yard\nthing a:\n    at = (0, 0, 0)\n    paint = (1, 1, 1)\n"
+    ours = before + "\nthing b:\n    at = (1, 0, 0)\n    paint = (1, 1, 1)\n"
+    theirs = before + "\nthing c:\n    at = (2, 0, 0)\n    paint = (1, 1, 1)\n"
+    both = merge_text(before, ours, theirs)
+    require both.clashes is 0
+    require both.text is ours + "\nthing c:\n    at = (2, 0, 0)\n    paint = (1, 1, 1)\n"
+
+define test_one_moves_it_and_the_other_paints_it():
+    before = "thing a:\n    at = (0, 0, 0)\n    paint = (1, 1, 1)\n"
+    both = merge_text(before, "thing a:\n    at = (5, 0, 0)\n    paint = (1, 1, 1)\n", "thing a:\n    at = (0, 0, 0)\n    paint = (1, 0, 0)\n    light = 2\n")
+    require both.clashes is 0 and both.text is "thing a:\n    at = (5, 0, 0)\n    paint = (1, 0, 0)\n    light = 2\n"
+
+define test_only_what_both_changed_is_marked():
+    before = "thing a:\n    at = 1\n    hp = 1\nthing b:\n    at = 1\n"
+    both = merge_text(before, "thing a:\n    at = 2\n    hp = 1\nthing b:\n    at = 1\n", "thing a:\n    at = 3\n    hp = 4\nthing b:\n    at = 9\n")
+    require both.clashes is 1
+    require both.text is "thing a:\n<<<<<<< ours\n    at = 2\n=======\n    at = 3\n>>>>>>> theirs\n    hp = 4\nthing b:\n    at = 9\n"
+
+define test_what_one_took_away_is_gone_unless_the_other_changed_it():
+    before = "thing a:\n    at = 1\nthing b:\n    at = 1\n"
+    require merge_text(before, "thing b:\n    at = 1\n", "thing a:\n    at = 1\nthing b:\n    at = 2\n").text is "thing b:\n    at = 2\n"
+    require merge_text(before, "thing b:\n    at = 1\n", "thing a:\n    at = 5\nthing b:\n    at = 1\n").clashes is 1
+
+define test_values_over_several_lines_and_words_at_the_end():
+    before = "rows = [\n    \"..(\",\n    \"##\"]\nx = 1\n# the end\n"
+    both = merge_text(before, replace(before, "x = 1", "x = 2"), replace(before, "\"##\"", "\"#.\""))
+    require both.clashes is 0 and both.text is "rows = [\n    \"..(\",\n    \"#.\"]\nx = 2\n# the end\n"

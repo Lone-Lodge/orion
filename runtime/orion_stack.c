@@ -100,6 +100,7 @@ static uintptr_t fault_sp(void *context) {
 /* A fault beside the stack pointer is a stack that ran out. Any other keeps
  * its own way to die: the instruction runs again with nobody listening. */
 static void orion_fault(int sig, siginfo_t *info, void *context) {
+    if (way_lost) siglongjmp(*way_lost, 1);
     uintptr_t at = (uintptr_t)info->si_addr, sp = fault_sp(context);
     if (sp && at < sp + 65536 && at + 65536 > sp) {
         char said[600];
@@ -109,14 +110,14 @@ static void orion_fault(int sig, siginfo_t *info, void *context) {
         orion_trail_note_trap();
         _exit(70);
     }
-    if (orion_failing) {
-        /* It may have stopped inside of malloc, and then this would wait for ever. */
-        signal(SIGALRM, SIG_DFL);
-        alarm(3);
-        snprintf(stop_words, sizeof stop_words, "the program reached for memory that is not its own");
-        has_failed();
-        alarm(0);
-    }
+    /* It may have stopped inside of malloc, and then this would wait for ever. */
+    signal(SIGALRM, SIG_DFL);
+    alarm(3);
+    snprintf(stop_words, sizeof stop_words, "the program reached for memory that is not its own");
+    fprintf(stderr, "orion: %s\n", stop_words);
+    way_note(context);
+    has_failed();
+    alarm(0);
     signal(sig, SIG_DFL);
 }
 
