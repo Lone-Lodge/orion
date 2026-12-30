@@ -47,7 +47,7 @@ typedef unsigned long Window, VisualID;
     X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
-    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
+    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
     X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
     X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 #define VK_SWAP(X) \
@@ -83,7 +83,7 @@ typedef struct {
     VkPipelineLayout layout;
     VkDescriptorSetLayout set;
     int slots;
-    char shapes[32]; /* 'b' for a list, 'p' for a picture, 'l' for layers of them, 'd' for one of how deep something is */
+    char shapes[32]; /* 'b' for a list, 'w' for one that is written, 'u' for one thing, 'p' for a picture, 'l' for layers of them, 'd' for one of how deep something is */
     char name[48];   /* of the function a shader was made of */
     char *reads;     /* with `--nsight`: what a shader calls each slot, with a space between */
     int is_called;   /* a name was found for it */
@@ -117,6 +117,8 @@ typedef struct {
     VkCommandBuffer *parts;
     int part_count, part;
 } moment;
+
+static int is_picture(char shape) { return shape != 'b' && shape != 'w' && shape != 'u'; }
 
 /* What a slot of the next draw gets: a stretch of a buffer, or a picture. */
 typedef struct { VkBuffer buffer; VkDeviceSize from, bytes; VkImageView view; } gift;
@@ -459,8 +461,9 @@ static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlag
 
 static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize bytes, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
     VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    info.size = bytes;
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    /* One thing is read four numbers at a time, also at its end. */
+    info.size = (bytes + 15) / 16 * 16;
+    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     must(pvkCreateBuffer(device, &info, NULL, buffer), "keep a list");
     VkMemoryRequirements need;
     pvkGetBufferMemoryRequirements(device, *buffer, &need);
@@ -643,10 +646,16 @@ static VkCommandBuffer commands(void) {
     return m->commands;
 }
 
+/* What the works since the last `in_order` read and wrote. */
+typedef struct { VkBuffer buffer; VkDeviceSize from, to; int writes; } stretch;
+static stretch used[256];
+static int used_count;
+
 /* Whatever was written before is there for whatever comes after. Said once for each time
  * something is `written()`: every time costs, both here and on the card. */
 static void in_order(void) {
     VkCommandBuffer to = commands();
+    used_count = 0;
     if (!unordered) return;
     unordered = 0;
     VkMemoryBarrier all = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
@@ -718,7 +727,10 @@ static void send(VkSemaphore first, VkSemaphore then, int wait) {
 static unsigned char *lend(VkDeviceSize bytes, gift *where) {
     commands();
     moment *m = &moments[moment_now];
-    VkDeviceSize even = card.limits.minStorageBufferOffsetAlignment < 16 ? 16 : card.limits.minStorageBufferOffsetAlignment;
+    VkDeviceSize even = card.limits.minStorageBufferOffsetAlignment, one = card.limits.minUniformBufferOffsetAlignment;
+    if (one > even) even = one;
+    if (even < 16) even = 16;
+    bytes = (bytes + 15) / 16 * 16;
     while (m->ring_now < m->ring_count && m->rings[m->ring_now].used + bytes > m->rings[m->ring_now].room) m->ring_now++;
     if (m->ring_now == m->ring_count) {
         m->rings = realloc(m->rings, (size_t)(m->ring_count + 1) * sizeof *m->rings);
@@ -1048,7 +1060,7 @@ i64 gpu_layers_fill(i64 id, i64 format, i64 layer, i64 level, i64 from, i64 at, 
     VkBufferImageCopy part = {(VkDeviceSize)at, (uint32_t)(row / pixels_bytes(format) * pixels_side(format)), 0, {VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)level, (uint32_t)layer, 1},
                               {0, (int32_t)top, 0}, {w ? w : 1, (uint32_t)high, 1}};
     pvkCmdCopyBufferToImage(commands(), thing_at(from)->buffer, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &part);
-    in_order();
+    written();
     return 0;
 }
 
@@ -1102,13 +1114,17 @@ static VkShaderModule module_colourless(const void *list) {
     return module;
 }
 
+static VkDescriptorType sort_of(char shape) {
+    return shape == 'b' || shape == 'w' ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : shape == 'u' ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+}
+
 /* `shapes` has a letter for each slot, as in `thing`. */
 static void layout_make(thing *t, const char *shapes) {
     VkDescriptorSetLayoutBinding slots[32];
     t->slots = (int)strlen(shapes);
     memcpy(t->shapes, shapes, (size_t)t->slots);
     for (int i = 0; i < t->slots; i++)
-        slots[i] = (VkDescriptorSetLayoutBinding){(uint32_t)i, shapes[i] != 'b' ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+        slots[i] = (VkDescriptorSetLayoutBinding){(uint32_t)i, sort_of(shapes[i]), 1,
                                                   t->kind == THING_WORK ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
     VkDescriptorSetLayoutCreateInfo set = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, (uint32_t)t->slots, slots};
     must(pvkCreateDescriptorSetLayout(device, &set, NULL, &t->set), "take a shader");
@@ -1344,8 +1360,8 @@ static VkDescriptorSet gifts_set(thing *t) {
         if (m->set_now == m->set_count) {
             m->sets = realloc(m->sets, (size_t)(m->set_count + 1) * sizeof *m->sets);
             if (!m->sets) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
-            VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024}};
-            VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, 1024, 2, sizes};
+            VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2048}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1024}};
+            VkDescriptorPoolCreateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, NULL, 0, 1024, 3, sizes};
             must(pvkCreateDescriptorPool(device, &info, NULL, &m->sets[m->set_count++]), "draw more");
         }
         VkDescriptorSetAllocateInfo info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, NULL, m->sets[m->set_now], 1, &t->set};
@@ -1356,11 +1372,13 @@ static VkDescriptorSet gifts_set(thing *t) {
     VkDescriptorBufferInfo buffers[32];
     VkDescriptorImageInfo images[32];
     for (int i = 0; i < t->slots; i++) {
-        int picture = t->shapes[i] != 'b';
-        buffers[i] = (VkDescriptorBufferInfo){gifts[i].buffer, gifts[i].from, gifts[i].bytes};
+        int one = t->shapes[i] == 'u', picture = is_picture(t->shapes[i]);
+        /* Of a list given as one thing only the first is read, and no card has to take more than this there. */
+        VkDeviceSize bytes = !one ? gifts[i].bytes : gifts[i].bytes > 16384 ? 16384 : (gifts[i].bytes + 15) / 16 * 16;
+        buffers[i] = (VkDescriptorBufferInfo){gifts[i].buffer, gifts[i].from, bytes};
         images[i] = (VkDescriptorImageInfo){t->shapes[i] == 'l' ? round_and_round : t->shapes[i] == 'd' ? past : smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
         writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, (uint32_t)i, 0, 1,
-                                           picture ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, picture ? &images[i] : NULL,
+                                           sort_of(t->shapes[i]), picture ? &images[i] : NULL,
                                            picture ? NULL : &buffers[i], NULL};
     }
     pvkUpdateDescriptorSets(device, (uint32_t)t->slots, writes, 0, NULL);
@@ -1535,10 +1553,27 @@ i64 gpu_draw_counted(i64 look, i64 counted) {
     return 0;
 }
 
-static void run_ready(i64 work) {
+/* A work waits for those before it only when it has to do with what they wrote, or writes what they
+ * read. A card that waits stands still until the last corner of what was before is done, and all that
+ * are free of each other go side by side instead. `counted`: the list that says how many turns, or 0. */
+static void run_in_order(const thing *t, i64 counted) {
+    stretch mine[33];
+    int count = 0, waits = 0;
+    for (int i = 0; i < t->slots; i++)
+        if (!is_picture(t->shapes[i]) && given[i] >= 0) mine[count++] = (stretch){gifts[i].buffer, gifts[i].from, gifts[i].from + gifts[i].bytes, t->shapes[i] == 'w'};
+    if (counted) mine[count++] = (stretch){thing_at(counted)->buffer, thing_at(counted)->from, thing_at(counted)->from + 12, 0};
+    for (int i = 0; i < used_count && !waits; i++)
+        for (int k = 0; k < count; k++)
+            waits |= (used[i].writes || mine[k].writes) && used[i].buffer == mine[k].buffer && used[i].from < mine[k].to && mine[k].from < used[i].to;
+    if (waits || !used_count || used_count + count > (int)(sizeof used / sizeof *used)) in_order();
+    memcpy(used + used_count, mine, (size_t)count * sizeof *mine);
+    used_count += count;
+}
+
+static void run_ready(i64 work, i64 counted) {
     thing *t = thing_at(work);
     pass_end();
-    in_order();
+    run_in_order(t, counted);
     stamp(t->name, NULL);
     label_in(t->name, NULL);
     runs++;
@@ -1552,7 +1587,7 @@ static void run_ready(i64 work) {
 static void run_done(void) {
     label_out();
     clock_end();
-    written();
+    unordered = 1;
 }
 
 i64 gpu_run(i64 work, i64 turns) {
@@ -1561,7 +1596,11 @@ i64 gpu_run(i64 work, i64 turns) {
     for (i64 from = 0, some; from < groups; from += some) {
         some = groups - from < SLICE ? groups - from : SLICE;
         if (from % 65535 + some > 65535) some = 65535 - from % 65535;
-        TIMED(orders, run_ready(work); pvkCmdDispatchBase(commands(), (uint32_t)(from % 65535), (uint32_t)(from / 65535), 0, (uint32_t)some, 1, 1); run_done());
+        /* Vulkan's layer looks for what begins too early in the first of these only. */
+        TIMED(orders, run_ready(work, 0);
+              if (!from) pvkCmdDispatch(commands(), (uint32_t)some, 1, 1);
+              else pvkCmdDispatchBase(commands(), (uint32_t)(from % 65535), (uint32_t)(from / 65535), 0, (uint32_t)some, 1, 1);
+              run_done());
         heavy += some * 64;
         if (groups > SLICE || heavy >= HEAVY) TIMED(handing, send_part());
     }
@@ -1569,7 +1608,7 @@ i64 gpu_run(i64 work, i64 turns) {
 }
 
 i64 gpu_run_counted(i64 work, i64 counted) {
-    TIMED(orders, run_ready(work); pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, thing_at(counted)->from); run_done());
+    TIMED(orders, run_ready(work, counted); pvkCmdDispatchIndirect(commands(), thing_at(counted)->buffer, thing_at(counted)->from); run_done());
     return 0;
 }
 
@@ -2091,6 +2130,7 @@ i64 gpu_close(void) {
     free(lent);
     lent = NULL;
     lent_room = lent_next = lent_now = 0;
+    used_count = 0;
     free(things);
     things = NULL;
     thing_count = thing_room = free_count = rows_used = 0;

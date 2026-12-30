@@ -34,8 +34,10 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
   down in the order they do in each; [`ride`](../ride) is about sitting on one.
   Change them for a giant, a horse or something that never was; it finds its own pace.
 - **Who is pushed staggers, and who is hit hard falls**: its bones become bodies in
-  `physics`, and when it has lain still for a while it gets up from how it lay. `fall`
-  throws somebody when you say so, and `lies_for: -1` leaves everybody lying.
+  `physics`, and when it has lain still for a while it gets up from how it lay. People do not fall as sacks: the
+  hands reach for the ground where they are about to land and the head is held away from it. They get up as recorded people do, by the
+  hands and the knees off the face, and by sitting up off the back. `fall`
+  throws somebody when you say so, and `lies_for: -1` leaves everybody lying, limp.
 - **The answer is the same every time**, on one core, on all of them and on the web, as
   long as `dt` is the same. A `Crowd` is a value: `kept = g` keeps the moment.
 
@@ -48,7 +50,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
 | to draw | `skeletons` `bones` `bone_count` |
 | to hear | `new_treads` `footfalls` |
 | one skeleton | `pose_of` `rest_pose` `mix_pose` `leaned` `lowered` `joints_of` `bone_at` |
-| ready moves | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_leap` `move_fall` `move_land` `move_over` `move_swim` `move_float` |
+| ready moves | `move_at` `placed` `on_its_feet` `pose_mirrored`, and `move_stand` `move_walk` `move_run` `move_sprint` `move_carry` `move_jump` `move_leap` `move_fall` `move_land` `move_over` `move_swim` `move_float` `move_rise_back` `move_rise_face` |
 | moved by somebody else | `held` in `Crowd`, `walk_alone` `limb_to` |
 
 ## To draw them
@@ -64,9 +66,9 @@ one metre wide, high and deep, and everybody's in one list. `bone_at` says which
 
 ## Ready moves
 
-How people walk, run, jump, leap and land are recordings of real people from Carnegie Mellon University, which asks
+How people walk, run, jump, leap, land and get up are recordings of real people from Carnegie Mellon University, which asks
 to be named: see [`mimic`](../mimic). How they fall, climb and swim was drawn by hand: Universal Animation Library 1
-and 2 by [Quaternius](https://quaternius.com), who gave them to everybody (CC0). They are 39 KB in
+and 2 by [Quaternius](https://quaternius.com), who gave them to everybody (CC0). They are 54 KB in
 `person.moves`, which [`tools/moves`](../../tools/moves) makes. `pose_of` uses them for everybody
 on two legs, so nothing needs to be asked for. To hold a figure in one of them yourself:
 
