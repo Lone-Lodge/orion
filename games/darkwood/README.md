@@ -12,7 +12,7 @@ orbit package darkwood.or windows                # one .exe
 **One rides as one wants**: W A S D and the mouse, Shift gallops, and 1 to 4 go to the wood, the deer, the battle and the town. The horse
 goes round trees by itself. It is evening when one comes down to the town.
 
-**5 is on foot, as the warden**, with a sword and three spells. How he fights is [`warden.style`](warden.style), read by
+**X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and three spells. How he fights is [`warden.style`](warden.style), read by
 [`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`.
 
 | Key | Pad | |

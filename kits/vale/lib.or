@@ -9,7 +9,8 @@
 #   vale_square                           the square of the town, set with stones
 #   vale_hearth                           wood laid for a large fire
 #   vale_stones                           rocks and fallen trunks
-#   vale_solids  floor_walls              what one can not go through
+#   vale_bars  bar_near                   what one can not go through, for what is steered without `physics`
+#   vale_solids  floor_walls              the same as bodies
 #
 # The town lies round 0, flat at height 0, with its gate at `gate`. The path comes from z = `far_end`.
 
@@ -385,7 +386,24 @@ public define vale_fence(m: Materials) -> Copies:
         pole(edit all, m, add(foot, vec3(0, 2.72, 0)), add(hangs, vec3(0, 0.36, 0)), 0.04)
         pole(edit all, m, add(foot, vec3(0, 2.2, 0)), add(mix(foot, hangs, 0.55), vec3(0, 2.72 - 2.36 * 0.55, 0)), 0.03)
         pole(edit all, m, add(hangs, vec3(0, 0.1, 0)), add(hangs, vec3(0, 0.38, 0)), 0.012)
+    loop f in fences():
+        n = f.n
+        a = f.a
+        b = f.b
+        side = f.side
+        pole(edit all, m, add(a, vec3(0, -0.3, 0)), add(a, vec3(0.06 * dice(n, 6, 4), 1.08 + 0.16 * dice(n, 6, 5), 0)), 0.06)
+        loop high in [0.48, 0.92]:
+            # Now and then one end has come loose.
+            down = if dice(n, to_whole(high * 10), 6) < 0.12 then high - 0.05 else 0.06 * dice(n, 6, 7)
+            pole(edit all, m, add(a, vec3(0 - side * 0.08, high, -0.18)), add(b, vec3(0 - side * 0.08, high - down, 0.2)), 0.042)
+    wearing(copies(model(all), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)
+
+# Where the old fence stands: from which post to which.
+type Fence: side: number, n: number, a: Vec3, b: Vec3
+
+define fences() -> list of Fence:
     stones = rocks()
+    edit out: list of Fence = []
     loop side in [-1, 1]:
         at_post = (n: number) -> Vec3: on_ground(add(path_at(-36 - n * 2.7), vec3(side * (4.4 + 0.3 * dice(n, 6, side + 2)), 0, 0)))
         loop n in 0 until 52:
@@ -393,12 +411,8 @@ public define vale_fence(m: Materials) -> Copies:
             a = at_post(n)
             b = at_post(n + 1)
             if any(stones, (r: Rock) -> truth: distance(r.at, a) < r.size + 0.5 or distance(r.at, b) < r.size + 0.5): continue
-            pole(edit all, m, add(a, vec3(0, -0.3, 0)), add(a, vec3(0.06 * dice(n, 6, 4), 1.08 + 0.16 * dice(n, 6, 5), 0)), 0.06)
-            loop high in [0.48, 0.92]:
-                # Now and then one end has come loose.
-                down = if dice(n, to_whole(high * 10), 6) < 0.12 then high - 0.05 else 0.06 * dice(n, 6, 7)
-                pole(edit all, m, add(a, vec3(0 - side * 0.08, high, -0.18)), add(b, vec3(0 - side * 0.08, high - down, 0.2)), 0.042)
-    wearing(copies(model(all), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)
+            out = append(out, Fence{side: side, n: n, a: a, b: b})
+    out
 
 # Wood laid for a large fire at `at`, in a ring of stones.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -438,6 +452,38 @@ define trunks() -> list of Trunk:
     out
 
 # --- What one can not go through ---
+
+# Something that stands or lies there, from `a` to `b` and `thick` metres to each side: a rock, a post, a fence, a fallen trunk.
+public type Bar: a: Vec3, b: Vec3, thick: f32
+
+# All of them. The trees are asked of the wood, see `stem_near`.
+public define vale_bars() -> list of Bar:
+    example length(vale_bars()) > 100
+    stones = loop r in rocks() where r.size > 0.3: collect Bar{a: r.at, b: r.at, thick: r.size * 0.85}
+    posts = loop n in 0 until length(way_lanterns()): collect Bar{a: way_post(-44 - n * 23.0, n), b: way_post(-44 - n * 23.0, n), thick: 0.08}
+    rails = loop f in fences(): collect Bar{a: f.a, b: f.b, thick: 0.08}
+    logs = loop t in trunks(): collect Bar{a: t.a, b: t.b, thick: t.thick}
+    stones + posts + rails + logs
+
+# Whether one of them is within `room` metres of `p`, seen from above.
+public define bar_near(all: list of Bar, p: Vec3, room: f32) -> truth:
+    example bar_near([Bar{a: vec3(0, 0, 0), b: vec3(4, 0, 0), thick: 0.1}], vec3(2, 0, 0.5), 0.45)
+    example not bar_near([Bar{a: vec3(0, 0, 0), b: vec3(4, 0, 0), thick: 0.1}], vec3(5, 0, 0), 0.45)
+    clear_of(all, p) < room
+
+# How many metres there are from `p` to the nearest of them, seen from above.
+public define clear_of(all: list of Bar, p: Vec3) -> f32:
+    example clear_of([Bar{a: vec3(0, 0, 0), b: vec3(4, 0, 0), thick: 0.5}], vec3(6, 0, 0)) is 1.5
+    edit least: f32 = 100000
+    loop q in all:
+        lx = q.b.x - q.a.x
+        lz = q.b.z - q.a.z
+        long = lx * lx + lz * lz
+        part = if long > 0 then clamp(((p.x - q.a.x) * lx + (p.z - q.a.z) * lz) / long, 0, 1) else 0
+        x = p.x - q.a.x - lx * part
+        z = p.z - q.a.z - lz * part
+        least = min(least, sqrt(x * x + z * z) - q.thick)
+    least
 
 # The ground in pieces along the path, the trees and rocks close to it, and the ground of the town.
 # no example: needs a space - proven by games/darkwood
@@ -479,13 +525,14 @@ define stones_on(f: Floor, high: f32) -> list of Piece:
 define test_one_can_ride_all_the_way():
     edit z: f32 = far_end + 30
     edit before = land_at(path_at(z))
+    stands = vale_bars()
     loop:
         if z > gate.z: break
         at = path_at(z)
         high = land_at(at)
         # No steps, no trees and no rocks where the horse goes.
         require abs(high - before) < 0.5 and wood_open(at.x, at.z) > 0.99
-        loop r in rocks(): require distance(vec3(r.at.x, 0, r.at.z), vec3(at.x, 0, at.z)) > r.size
+        require not bar_near(stands, at, 1.2)
         before = high
         z += 1
 

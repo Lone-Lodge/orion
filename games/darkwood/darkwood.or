@@ -25,11 +25,11 @@ use world
 modes = [
     mode("ride", locked, [
         action("wood", ["1", "up"], "Up in the wood"), action("deer", ["2", "left"], "To the deer"), action("battle", ["3", "right"], "To the battle"),
-        action("town", ["4", "down"], "To the town"), action("warden", ["5", "r3"], "On foot, with the sword")]),
+        action("town", ["4", "down"], "To the town"), action("warden", ["5", "r3"], "On foot, with the sword"), action("mounts", ["x", "south"], "Get off")]),
     mode("foot", locked, [
         action("light", ["mouse_left", "west"], "Strike"), action("heavy", ["e", "north"], "Strike hard"), action("guard", ["mouse_right", "l1"], "Guard, and turn a blow back"),
         action("aside", ["space", "south"], "Leap aside, or up where nobody is near"), action("rime", ["q", "l2"], "Rime"), action("thunder", ["r", "r2"], "Thunder"), action("tremor", ["c", "r1"], "Tremor"),
-        action("keep", ["tab", "mouse_middle", "r3"], "Keep an eye on one"), action("ride", ["1", "up"], "Ride")]),
+        action("keep", ["tab", "mouse_middle", "r3"], "Keep an eye on one"), action("mounts", ["x", "left"], "Get on the horse"), action("ride", ["1", "up"], "Ride")]),
     mode("film", free, [])]
 
 # The same key goes into the film and out of it.
@@ -40,21 +40,23 @@ type Halt: name: text, z: f32
 halts = [Halt{name: "wood", z: -520}, Halt{name: "deer", z: -352}, Halt{name: "battle", z: -226}, Halt{name: "town", z: -58}]
 
 event ToFilm: at: f32 = 0
-event ToRide: z: f32 = -520
+# `here` is where one is: up on the horse that stands there, looking the way `turned`.
+event ToRide: z: f32 = -520, here: truth = false, turned: f32 = 0
 # On foot, so far along the path and beside it.
-event ToFoot: z: f32 = -196, off: f32 = 1
+# `here` is beside the horse one got off.
+event ToFoot: z: f32 = -196, off: f32 = 1, here: truth = false
 
 # `at` is how far into the film it is, in seconds. `z` is where one was last put in the saddle, and `times` how many times one was.
 # `was` are the reins of the step before.
-singleton Outing: film: truth = false, at: f32 = 0, z: f32 = -520, times: number = 0, since: f32 = 0, reins: WoodReins = WoodReins{}, was: WoodReins = WoodReins{}
+singleton Outing: film: truth = false, at: f32 = 0, z: f32 = -520, times: number = 0, since: f32 = 0, reins: WoodReins = WoodReins{}, was: WoodReins = WoodReins{}, here: truth = false, leaves: truth = false
 
 # Who goes on foot. `asks` is all that was asked for, and the first of them is number `first`: a picture takes those that have come since the last. `look`
 # is how far one has turned, all in all.
-singleton Afoot: goes: truth = false, z: f32 = -196, off: f32 = 1, times: number = 0, go: Vec2 = Vec2{x: 0, y: 0}, look: Vec2 = Vec2{x: 0, y: 0}, fast: truth = false, guards: truth = false, asks: list of text = [], first: number = 0, told: WardenTold = WardenTold{life: 1, breath: 1, power: 1, rime: 1, thunder: 1, tremor: 1, felled: 0, down: false, fights: false}
+singleton Afoot: goes: truth = false, here: truth = false, mounts: truth = false, by_horse: truth = false, z: f32 = -196, off: f32 = 1, times: number = 0, go: Vec2 = Vec2{x: 0, y: 0}, look: Vec2 = Vec2{x: 0, y: 0}, fast: truth = false, guards: truth = false, asks: list of text = [], first: number = 0, told: WardenTold = WardenTold{life: 1, breath: 1, power: 1, rime: 1, thunder: 1, tremor: 1, felled: 0, down: false, fights: false}
 
 system foot_begins(it: ToFoot, edit outing: Outing, edit afoot: Afoot, edit doing: Doing):
-    outing = Outing{..outing, film: false, since: 0}
-    afoot = Afoot{..afoot, goes: true, z: it.z, off: it.off, times: afoot.times + 1}
+    outing = Outing{..outing, film: false, since: 0, leaves: false}
+    afoot = Afoot{..afoot, goes: true, here: it.here, mounts: false, z: it.z, off: it.off, times: afoot.times + 1}
     doing.now = "foot"
 
 system film_begins(it: ToFilm, edit outing: Outing, edit afoot: Afoot, edit doing: Doing):
@@ -64,8 +66,23 @@ system film_begins(it: ToFilm, edit outing: Outing, edit afoot: Afoot, edit doin
 
 system ride_begins(it: ToRide, edit outing: Outing, edit afoot: Afoot, edit doing: Doing):
     afoot.goes = false
-    outing = Outing{..outing, film: false, z: it.z, times: outing.times + 1, since: 0, reins: reins_at(it.z), was: reins_at(it.z)}
+    looks = if it.here then WoodReins{turned: it.turned} else reins_at(it.z)
+    outing = Outing{..outing, film: false, z: it.z, times: outing.times + 1, since: 0, reins: looks, was: looks, here: it.here, leaves: false}
     doing.now = "ride"
+
+# Off the horse and on again, with one key. It has to stop first, and one has to go up to it: the picture says when that is done.
+system mounts(hands, edit outing: Outing, edit afoot: Afoot, edit world):
+    if outing.film: return
+    if presses(hands, "mounts"):
+        if not afoot.goes: outing.leaves = true
+        else if afoot.by_horse: afoot.mounts = true
+    if afoot.goes: afoot.by_horse = slot_get("darkwood:by horse", false)
+    if slot_get("darkwood:down", false):
+        slot_set("darkwood:down", false)
+        if outing.leaves: send(edit world, ToFoot{here: true})
+    if slot_get("darkwood:up", false):
+        slot_set("darkwood:up", false)
+        if afoot.mounts: send(edit world, ToRide{here: true, turned: slot_get("darkwood:turned", 0.0 as f32)})
 
 system chooses(hands, outing: Outing, edit world):
     loop h in halts: if presses(hands, h.name): send(edit world, ToRide{z: h.z})
@@ -140,16 +157,26 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
     edit w = made[0]
     made = []
     edit wardens = kept_here("darkwood warden", () -> list of Warden: nobody())
-    on_foot = g.afoot.goes and foot_with(edit w, edit wardens, g.afoot, g.now, is_simple(r.effort))
+    if length(wardens) is 0:
+        choose warden_there(vec3(0, 0, 0), vec3(0, 0, 1), is_simple(r.effort)):
+            none then note_pending()
+            some(one) then:
+                wardens = [one]
+                w.build = warden_build(one)
+                w.own_rider = true
+                choose learn(edit w.fx, embed "warden.effects"):
+                    ok(_n) then _ = 0
+                    error(why) then log_error("warden.effects: {why}")
+    on_foot = g.afoot.goes and foot_with(edit w, edit wardens, g.afoot, g.now)
     if not on_foot: goes_with(edit w, g.outing, g.now)
     # Before the rest, so that what it sets off is in this picture.
     edit it: list of Copies = []
-    if on_foot:
+    if length(wardens) > 0 and (on_foot or wildwood_shows_rider(w)):
         nobody_there: list of Warden = nobody()
         keep_here("darkwood warden", nobody_there)
         edit one = wardens[0]
         wardens = []
-        it = warden_drawn(edit one, edit w.fx, render.View{..seen, eye: one.eye})
+        it = if on_foot then warden_drawn(edit one, edit w.fx, render.View{..seen, eye: one.eye}) else warden_rides(edit one, edit w.fx, w.pose, w.mount.horse.ahead, render.View{..seen, eye: wildwood_eye(w)})
         wardens = [one]
     keep_here("darkwood warden", wardens)
     out = wildwood_seen(edit w, edit r, seen)
@@ -159,21 +186,17 @@ define own_picture(edit r: Render, g: Game, seen: render.View) -> maybe OwnPictu
 define nobody() -> list of Warden: []
 
 # The one on foot as far on as the picture is. False until it has been made.
-define foot_with(edit w: Wildwood, edit wardens: list of Warden, afoot: Afoot, now: Now, coarse: truth) -> truth:
+define foot_with(edit w: Wildwood, edit wardens: list of Warden, afoot: Afoot, now: Now) -> truth:
     looks = vec3(1, 0, -0.35)
     begins = slot_get("darkwood:foot times", -1) is not afoot.times
-    if length(wardens) is 0 or begins:
-        if length(wardens) is 0:
-            choose warden_there(vec3(0, 0, 0), looks, coarse):
-                none then:
-                    note_pending()
-                    return false
-                some(one) then wardens = [one]
-            choose learn(edit w.fx, embed "warden.effects"):
-                ok(_n) then _ = 0
-                error(why) then log_error("warden.effects: {why}")
-        at = wildwood_stand(edit w, afoot.z, afoot.off)
-        warden_stands(edit wardens[0], at, looks)
+    if length(wardens) is 0: return false
+    # In the saddle again, before the game has heard of it.
+    if not begins and w.afoot is none: return false
+    if begins:
+        off_here = afoot.here and w.reins is not none
+        at = if off_here then wildwood_beside(w) else wildwood_stand(edit w, afoot.z, afoot.off)
+        warden_stands(edit wardens[0], at, if off_here then w.mount.horse.ahead else looks)
+        if off_here: wildwood_steps_off(edit w, at)
         # So that there is an eye behind it, and the feet are on the ground, in the very first picture.
         loop _i in 0 until 30: warden_goes(edit wardens[0], edit w, WardenAsks{go: vec2(0, 0), look: vec2(0, 0), fast: false, guards: false, asks: []}, 0.0166667)
         slot_set("darkwood:foot times", afoot.times)
@@ -188,8 +211,25 @@ define foot_with(edit w: Wildwood, edit wardens: list of Warden, afoot: Afoot, n
     slot_set("darkwood:asked", afoot.first + length(afoot.asks))
     looked: Vec2 = slot_get("darkwood:looked", afoot.look)
     slot_set("darkwood:looked", afoot.look)
+    way = way_to_saddle(w, warden_at(wardens[0]))
+    slot_set("darkwood:by horse", magnitude(way) < 5)
+    if not afoot.mounts: slot_set("darkwood:mounts since", clock)
+    sight = sub(wardens[0].eye.at, wardens[0].eye.from)
+    if afoot.mounts and not slot_get("darkwood:up", false) and (magnitude(way) < 0.4 or clock - slot_get("darkwood:mounts since", clock) > 5):
+        choose warden_stance(wardens[0]):
+            some(stands) then:
+                turned = atan2(sight.x, sight.z)
+                wildwood_gets_on(edit w, stands, turned)
+                slot_set("darkwood:turned", turned)
+                slot_set("darkwood:up", true)
+                slot_set("darkwood:clock", clock)
+                return false
+            none then _ = 0
+    # It goes up to the saddle by itself.
+    level = norm(vec3(sight.x, 0, sight.z))
+    go = if afoot.mounts then scale2(vec2(dot(way, vec3(0 - level.z, 0, level.x)), dot(way, level)), min(1 / max(magnitude(way), 0.01), 1)) else afoot.go
     if dt > 0 or length(asks) > 0:
-        warden_goes(edit wardens[0], edit w, WardenAsks{go: afoot.go, look: sub2(afoot.look, looked), fast: afoot.fast, guards: afoot.guards, asks: asks}, dt)
+        warden_goes(edit wardens[0], edit w, WardenAsks{go: go, look: sub2(afoot.look, looked), fast: afoot.fast, guards: afoot.guards, asks: asks}, dt)
     slot_set("darkwood:told", warden_told(wardens[0]))
     slot_set("darkwood:heard", slot_get("darkwood:heard", nothing_heard()) + warden_sounds(edit wardens[0]))
     true
@@ -209,7 +249,10 @@ define goes_with(edit w: Wildwood, outing: Outing, now: Now):
     slot_set("darkwood:clock", clock)
     if w.reins is none or slot_get("darkwood:times", -1) is not outing.times:
         slot_set("darkwood:times", outing.times)
-        wildwood_ride(edit w, outing.z)
+        # Up on the horse that stands there it is already.
+        if not outing.here or w.reins is none: wildwood_ride(edit w, outing.z)
+    if outing.leaves and not w.leaves: wildwood_gets_off(edit w)
+    if wildwood_is_down(w): slot_set("darkwood:down", true)
     turned = outing.was.turned + (outing.reins.turned - outing.was.turned) * now.part
     tilt = outing.was.tilt + (outing.reins.tilt - outing.was.tilt) * now.part
     if step > 0: wildwood_rides(edit w, WoodReins{..outing.reins, turned: turned, tilt: tilt}, min(step, 0.1))
@@ -253,6 +296,26 @@ define test_on_foot_what_is_asked_for_is_heard_once():
     require foot.afoot.go.y is 1 and foot.afoot.look.x > 0.2
     # And back into the saddle.
     require not with_keys(first, "ride", 0.2).now.game.afoot.goes
+
+# The picture answers for the horse: it has stopped, and one is up in the saddle.
+define test_one_key_leads_off_the_horse_and_on_again():
+    slot_set("darkwood:made", true)
+    slot_set("darkwood:down", false)
+    first = first_stood(orion_engine())
+    asks = with_keys(first, "mounts", 0.1)
+    require asks.now.game.outing.leaves and not asks.now.game.afoot.goes
+    slot_set("darkwood:down", true)
+    foot = with_keys(asks, "", 0.1)
+    require foot.now.game.afoot.goes and foot.now.game.afoot.here and foot.now.game.doing.now is "foot"
+    # Far from the horse nothing happens.
+    slot_set("darkwood:by horse", false)
+    require not with_keys(foot, "mounts", 0.1).now.game.afoot.mounts
+    slot_set("darkwood:by horse", true)
+    goes_up = with_keys(with_keys(foot, "", 0.1), "mounts", 0.1)
+    require goes_up.now.game.afoot.mounts
+    slot_set("darkwood:up", true)
+    rides = with_keys(goes_up, "", 0.1).now.game
+    require not rides.afoot.goes and rides.outing.here and rides.doing.now is "ride"
 
 define test_the_style_and_the_figure_know_each_other():
     g = model_in(embed "warden.glb")
