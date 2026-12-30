@@ -1573,6 +1573,11 @@ void orion_lend(long long word) {
     heap_head *cell = value_at(word);
     if (cell) count_down(cell);
 }
+/* The same for one that is surely an address. */
+void orion_lend_known(long long word) {
+    heap_head *cell = value_known(word);
+    if (cell) count_down(cell);
+}
 
 /* What came with `edit`, for the function alone. */
 long long orion_own_given(long long word) { return has_holders(value_at(word), 0) ? word : value_copy(word); }
@@ -1591,6 +1596,8 @@ long long orion_own_held(long long word) {
     orion_drop(word);
     return copy;
 }
+/* The same for one that is surely an address. */
+long long orion_own_held_known(long long word) { return has_holders(value_known(word), 1) ? word : orion_own_held(word); }
 
 /* The turn of a parallel loop that alone can reach `cell`, held once and from before the loop,
  * may write in it as in one that it made. */
@@ -1631,10 +1638,10 @@ long long orion_own_other(long long word) {
  * if only that name has it, and the name is given another value before it is read. */
 long long orion_field_move(long long record, long long at) {
     long long *fields = (long long *)(uintptr_t)record, word = fields[at];
-    if (has_holders(value_at(record), 1)) {
+    if (has_holders(value_known(record), 1)) {
         fields[at] = 0;
         field_mark(fields, at, 0);
-        take_over(value_at(word));
+        if (THREADS_LIVE) take_over(value_at(word));
     } else orion_hold(word);
     return word;
 }
@@ -1669,7 +1676,7 @@ static long long *field_copy(const long long *fields, long long at, long long wo
 
 long long orion_field_back(long long record, long long at, long long word, long long count) {
     long long *fields = (long long *)(uintptr_t)record;
-    if (word != record && has_holders(value_at(record), 1)) {
+    if (word != record && has_holders(value_known(record), 1)) {
         long long was = field_holds(fields, at) ? fields[at] : 0;
         field_mark(fields, at, 0);
         orion_keep_field(fields, at, word);
@@ -1681,11 +1688,22 @@ long long orion_field_back(long long record, long long at, long long word, long 
     orion_keep_field(made, at, word);
     return (long long)(uintptr_t)made;
 }
+/* The same for a `word` that is surely an address. */
+long long orion_field_back_known(long long record, long long at, long long word, long long count) {
+    long long *fields = (long long *)(uintptr_t)record;
+    heap_head *cell = value_known(word);
+    if (!cell || word == record || !has_holders(value_known(record), 1)) return orion_field_back(record, at, word, count);
+    long long was = fields[at] && field_holds(fields, at) ? fields[at] : 0;
+    count_up(cell);
+    fields[at] = word;
+    if (was) orion_drop(was); else field_mark(fields, at, 1);
+    return record;
+}
 
 /* The same with a word that holds nothing: a number, a truth. */
 long long orion_field_put(long long record, long long at, long long word, long long count) {
     long long *fields = (long long *)(uintptr_t)record;
-    if (!has_holders(value_at(record), 1)) return (long long)(uintptr_t)field_copy(fields, at, word, count);
+    if (!has_holders(value_known(record), 1)) return (long long)(uintptr_t)field_copy(fields, at, word, count);
     long long was = field_holds(fields, at) ? fields[at] : 0;
     fields[at] = word;
     if (was) {
