@@ -24,9 +24,16 @@ A figure is a text and a `.svg` for each piece, whose 0, 0 is the joint it turns
 each key. `planted` keeps the lowest sole on the ground, whatever the legs do. Hand it over with `cutout_from`, which says what is wrong
 with it if something is.
 
+A key comes when `at` says, from 0 to 1, and without it they are spread evenly. `mixes` gives a move something of another:
+`(move: "run", with: "wave", from: "near_upper_arm", much: 1)`. [`poser`](../poser/README.md) makes both by hand, in the picture.
+
+`pulled_pose` is a pose with a hand or a foot pulled somewhere, and the limb that follows. `figure_with` is the figure with moves that are said elsewhere, as in a scene.
+
 | | |
 |---|---|
-| a figure | `Cutout` `cutout_from` `orion_figure` `add_cutout` and in the file `CutoutFile` `CutoutBone` `CutoutSole` `CutoutKeys` |
-| how it stands | `CutoutPose` `pose_in` `mixed_poses` `sole_under` |
+| a figure | `Cutout` `cutout_from` `orion_figure` `add_cutout` and in the file `CutoutFile` `CutoutBone` `CutoutSole` `CutoutKeys` `CutoutMix` |
+| how it stands | `CutoutPose` `pose_in` `mixed_poses` `sole_under` `stood_pose` |
+| its moves | `keys_of` `key_of` `shares_of` `with_moves` `figure_with` |
+| by hand | `pulled_pose` `bones_under` `CutoutJoint` `joints_of` `bone_tip` |
 | what it does | `Acting` `new_acting` `act_on` |
 | to draw | `cutout_sprites`, for a layer of [`flat`](../flat) |
