@@ -215,6 +215,7 @@ static int fclose(FILE *f) {
 }
 /* A page's files have no folders to stand in. */
 long long mkdir_all(const char *path) { (void)path; return 1; }
+long long fs_remove_tree(const char *path) { (void)path; return -1; }
 long long remove_file(const char *path) {
     for (Stored **at = &stored; *at; at = &(*at)->next) {
         Stored *file = *at;
