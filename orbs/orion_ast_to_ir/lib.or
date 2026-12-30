@@ -6756,6 +6756,8 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
             binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), got, gens, binds)
         else:
             binds = tv_unify(slot_get("otir:psrc:" + callee + ":{i}"), if is_dynamic_read(fn_value, arg_ids[i], true) then "_" else got, gens, binds)
+    if has(node, "lands") and length(gens) > 0: binds = landed_binds(decl, ast_type_to_ir_with_scope(get_map(node, "lands"), scope), gens, binds)
+    refuse_open_lambda(fn_value, callee, gens, binds, node)
     binds = follow_binds(gens, binds)
     edit given = if key is "" then "" else "numbers with fractions"
     loop gi in 0 until length(gens):
@@ -6805,6 +6807,41 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
     slot_set(otir_k1("instret", inst), ast_type_to_ir_with_scope(get_map(decl, "ret"), scope))
     slot_set("otir:tvgen", here)
     inst
+
+# What no argument told of the type variables, the type wanted where the answer lands does.
+define landed_binds(decl: table, landed: text, gens: [text], binds: [text]) -> [text]:
+    told = tv_unify(type_src_text(get_map(decl, "ret")), landed, gens, loop _g in gens: collect "")
+    loop i, one in binds: collect if (one is "" or one is "_") and needs_instance(told[i]) and not is_real_ir(told[i]) and not says_a_number(told[i]) then told[i] else one
+
+# Whether numbers in what is wanted are whole is settled where the value is made, not here.
+define says_a_number(t: text) -> truth: contains(t, "i64") or contains(t, "f64") or contains(t, "f32") or contains(t, "_>") or contains(t, ":_")
+
+# A function made in `callee` that takes a type variable nothing tells would read what it is
+# given as plain numbers, so the call is refused. A generic body is asked about where it is used.
+define refuse_open_lambda(fn_value: IRFn, callee: text, gens: [text], binds: [text], node: table):
+    around = otir_k1("decl", if slot_has(otir_k1("instcallee", fn_value.name)) then slot_get(otir_k1("instcallee", fn_value.name)) else fn_value.name)
+    if slot_has(otir_k1("gen", fn_value.name)) or (slot_has(around) and length(owner_gens(slot_get(around))) > 0): return
+    loop i, g in gens:
+        if (binds[i] is "" or binds[i] is "_") and makes_open_lambda(get_map(slot_get(otir_k1("decl", callee)), "body"), g):
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - nothing here says what `{spoken_names(g)}` is in `{friendly_fn_name(callee)}`, and it makes a function that needs to know; keep the answer in a name with its type written, `x: {friendly_src(get_map(slot_get(otir_k1("decl", callee)), "ret"))} = {friendly_fn_name(callee)}(..)`")
+            return
+
+define friendly_src(t: table) -> text:
+    said = type_src_text(t)
+    replace(spoken_names(said), ";", ", ")
+
+# Is a function made in here that reads a parameter whose type has `g` in it?
+define makes_open_lambda(node: table, g: text) -> truth:
+    if get_or(node, "kind", "") is "MakeClosure":
+        lifted = if slot_has(otir_k1("decl", get(node, "fn"))) then get(node, "fn") else otir_resolve(get(node, "fn"))
+        if not slot_has(otir_k1("decl", lifted)): return false
+        made: table = slot_get(otir_k1("decl", lifted))
+        loop p in get_list(made, "params"):
+            if not starts_text(get(p, "name"), "_") and has(p, "type") and names_type(get_map(p, "type"), g): return true
+        return makes_open_lambda(get_map(made, "body"), g)
+    loop kid in own_kids(node, "read", "read"):
+        if makes_open_lambda(kid.n, g): return true
+    false
 
 # The lambda `name` as it is inside `within`: one that stands in a function made
 # for some types is made for them too.
@@ -14661,11 +14698,16 @@ define owner_payload(decl: table, variant: text) -> [table]:
         if get(v, "name") is variant: return get_list(v, "payload")
     []
 
+define is_choice_too(name: text) -> truth:
+    get(declared_as("tdfn", name), "kind") is "Fn" and get(declared_as("variantof", spoken_declared(name)), "kind") is "Enum"
+
 # What `callee(..)` answers with, given arguments of the types `given`.
 define owner_answer(callee: text, given: [table], names: table) -> table:
     if has(names, callee):
         held = get_map(names, callee)
         return if get(held, "kind") is "FnType" then get_map(held, "ret") else untold_type()
+    # A function in one orb and a choice in another: who asks decides, and that is not known here.
+    if is_choice_too(callee): return untold_type()
     decl = declared_as("tdfn", callee)
     if get(decl, "kind") is "Fn":
         if get_or(get_map(decl, "ret"), "name", "") is "__nothing": return untold_type()
@@ -14736,6 +14778,8 @@ define meant(node: table, want: table) -> table:
     if kind is "Block":
         edit stmts = get_list(node, "stmts")
         if length(stmts) > 0: stmts[length(stmts) - 1] = meant(stmts[length(stmts) - 1], want)
+        gathers = if length(stmts) > 0 then gathered_in(stmts[length(stmts) - 1]) else ""
+        if gathers is not "": return set(node, "stmts", loop one in stmts: collect meant_gathered(one, gathers, owner_held(want)))
         return set(node, "stmts", stmts)
     if kind is "Match":
         edit arms: [table] = []
@@ -14743,7 +14787,8 @@ define meant(node: table, want: table) -> table:
         return set(node, "arms", arms)
     if kind is "Tuple" and get(want, "kind") is "TupleType": return set(node, "items", loop i, one in meant_all(get_list(node, "items"), get_list(want, "elems")): collect if i < length(get_list(want, "elems")) then told_empty(one, get_list(want, "elems")[i]) else one)
     if kind is "StructCons" and get(want, "kind") is "Named" and (get(node, "name") is "" or get(node, "name") is get_or(want, "name", "")):
-        return set(node, "fields", loop f in get_list(node, "fields"): collect set(f, "value", meant(get_map(f, "value"), owner_field(want, get(f, "name")))))
+        from = if has(node, "spread") then set(node, "spread", meant(get_map(node, "spread"), want)) else node
+        return set(from, "fields", loop f in get_list(node, "fields"): collect set(f, "value", meant(get_map(f, "value"), owner_field(want, get(f, "name")))))
     held = owner_held(want)
     if kind is "ListLit": return set(node, "items", loop one in get_list(node, "items"): collect meant(one, held))
     if kind is "ForIn" or kind is "ForRange" or kind is "Collect": return node
@@ -14752,10 +14797,48 @@ define meant(node: table, want: table) -> table:
         loop one in get_list(node, "pairs"): pairs = append(pairs, set(one, "value", meant(get_map(one, "value"), held)))
         return set(node, "pairs", pairs)
     name = if kind is "Call" then get(node, "callee") else if kind is "MethodCall" then get(node, "method") else ""
+    made = if kind is "Call" then declared_as("tdfn", name) else untold_type()
+    if get(made, "kind") is "Fn" and length(owner_gens(made)) > 0 and not is_choice_too(name): return meant_call(node, made, want)
     decl = if name is "" or not has(want, "args") then untold_type() else declared_as("variantof", spoken_declared(name))
     if get(decl, "kind") is "Enum" and get(decl, "name") is get_or(want, "name", ""):
         return set(node, "args", meant_all(get_list(node, "args"), owner_put_all(owner_payload(decl, spoken_declared(name)), owner_gens(decl), get_list(want, "args"))))
     node
+
+# `wears("n")` where a `Deed<Win, Door>` is wanted: what is wanted may be all that tells the
+# type variables of `made`, and what its arguments are wanted as in their turn.
+define meant_call(node: table, made: table, want: table) -> table:
+    if not has(want, "args") and get(want, "kind") is not "List": return node
+    gens = owner_gens(made)
+    known = owner_match(get_map(made, "ret"), want, gens, loop _g in gens: collect untold_type())
+    set(if is_all_told(want) then set(node, "lands", want) else node, "args", meant_all(get_list(node, "args"), owner_put_all(owner_types(get_list(made, "params")), gens, known)))
+
+define is_all_told(t: table) -> truth:
+    if get(t, "kind") is "" or get(t, "kind") is "Unknown" or lacks_held(t): return false
+    loop key in ["args", "elems"]:
+        loop one in (if has(t, key) then get_list(t, key) else []):
+            if not is_all_told(one): return false
+    get(t, "kind") is not "List" or is_all_told(get_map(t, "elem"))
+
+# The list a `loop ..: collect ..` fills, when that is what this answers with.
+define gathered_in(node: table) -> text:
+    one = if get(node, "kind") is "ExprStmt" then get_map(node, "expr") else node
+    if get(one, "kind") is "Ident" and starts_text(get(one, "name"), "__yield") then get(one, "name") else ""
+
+# What is added to that list is wanted as what the list is to hold.
+define meant_gathered(node: table, name: text, held: table) -> table:
+    kind = get_or(node, "kind", "")
+    if has(node, "value") and get_or(node, "name", "") is name:
+        value = get_map(node, "value")
+        if get(value, "kind") is "Call" and (get(value, "callee") is "push" or get(value, "callee") is "append" or get(value, "callee") is "__push_inplace"):
+            args = get_list(value, "args")
+            return set(node, "value", set(value, "args", [args[0], meant(args[1], held)]))
+        return node
+    if kind is "Block": return set(node, "stmts", loop one in get_list(node, "stmts"): collect meant_gathered(one, name, held))
+    if kind is "Match": return set(node, "arms", loop arm in get_list(node, "arms"): collect set(arm, "body", meant_gathered(get_map(arm, "body"), name, held)))
+    edit out = node
+    loop key in ["body", "then", "else"]:
+        if has(node, key) and kind is not "Lambda": out = set(out, key, meant_gathered(get_map(node, key), name, held))
+    out
 
 # `(1.5, [])` in a list of `(number, list of text)`: nothing in `[]` says what it is a list of.
 define told_empty(node: table, want: table) -> table:
@@ -14776,6 +14859,7 @@ define meant_all(nodes: [table], wants: [table]) -> [table]:
 define owner_wants(callee: text, given: [table], names: table) -> [table]:
     none_told = untold_type()
     if has(names, callee): return if has(get_map(names, callee), "params") then get_list(get_map(names, callee), "params") else part([none_told], 0, 0)
+    if is_choice_too(callee): return part([none_told], 0, 0)
     decl = declared_as("tdfn", callee)
     if get(decl, "kind") is "Fn":
         wanted = owner_types(get_list(decl, "params"))

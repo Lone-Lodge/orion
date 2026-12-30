@@ -12,6 +12,8 @@ screen:
     fills = false                  # true takes the whole screen
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
+    display = 2                    # which screen, 1 for the one with the taskbar
+    in_step = false                # V-sync off
     bright = 1.1                   # and contrast: 1 is as the game was made
     most = 60                      # pictures a second at most; left out, as many as the screen shows
 picture:
@@ -24,6 +26,7 @@ picture:
 sound:
     loud = 0.8                     # everything
     groups = {"music": 0.5, "steps": 0.9}
+    headphones = false             # hears above and behind: for headphones, not for loudspeakers
     mono = false                   # both ears get all there is
     away = false                   # quiet while another window is used
 steering:
@@ -78,7 +81,7 @@ often as one likes: each begins from what the engine has.
 |---|---|
 | types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` |
 | put together | `no_settings` `settings_over` |
-| read | `much_wanted` `screen_of` `picture_said` `effort_of` `sound_of` `steering_of` |
+| read | `much_wanted` `screen_of` `size_said` `picture_said` `effort_of` `sound_of` `steering_of` |
 | put to use | `show_by` `set_screen` `render_by` `set_render` `set_help` `set_speakers` `set_steering` `set_comfort` |
 | is it right | `wrong_in` |
 

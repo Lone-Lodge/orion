@@ -62,6 +62,9 @@ define main():
 - **`within`** in `Copies` is a ball that all of a list is in. The card does not sort lists of fewer
   than 64 items, so a large piece of ground is drawn in every picture and every shadow, unless it says where it
   is: `Copies{..copies(ground, one, matte), within: ball_round(mesh)}`.
+- **`in_blocks`** in `Copies` is a model with few corners, for the light that bounces. The things round the eye are drawn in layers of
+  64 x 64 pixels for that, a layer or two in each picture, and thousands of trees or a wide ground are far too fine for it.
+  `mirrors` are drawn with it too. `flora` and `vista` have such models. The castle Bramblewick had 850,000 triangles in one layer without, and has 125,000.
 - **`balls`** in `Copies` is for a list that one ball does not fit: several that all of it is in, one for each piece
   of ground for instance. What is left on things with `Render.marks` is then looked for only where some lies, which can
   cost as much as all the light on it. `are_marked(balls)` tells in which some lies, for who wants to make two lists of
@@ -194,7 +197,7 @@ A corner function of your own gets the corners packed, 16 bytes each: `corners: 
 | for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `steadied` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `look_through` and `eye_in_use` for a tool that sees with an eye of its own, `sharpen_at` for what is sharp in it, `at_hour`, `hour_seen` for its hour, `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
-| the picture as a whole | `tone_with` for the colours of a tool's own, `picture_drawn` to paint with what was just drawn, `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
+| the picture as a whole | `picture_of` for one by itself beside the game's, `tone_with` for the colours of a tool's own, `picture_drawn` to paint with what was just drawn, `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
 | mist | `new_fog` `new_mist` `own_mist` `mist_at` |
 | in a look of your own | `own_look` `stand_whole` `stand_cut` `own_form` `own_depth` `own_going` `write_going` `read_seen` `lit` `lit_leaf` `lit_blade` `lit_with` `lit_but_sun` `lit_skin` `skin_by_day` `lamp_gets_to` `sun_into` `skin_look` `mirrored` `behind_at` `seen_through` `sun_at` `finished` `in_mist` `through_mist` `sky` `whole_sky` `on_sky` `way_on_sky` `noise` `noise_slope` `uneven` |
 

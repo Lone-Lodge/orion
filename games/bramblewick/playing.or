@@ -1,17 +1,22 @@
 # To go into the castle on one's own feet, from where the hand is, and back to building with the same key. What happens there is
 # only so while one is there: the castle that was built stands as it was when one comes back.
-use adventure (Adventure, GroundNear, ThingsNear, add_body, figures_seen, go_by, ground_under, new_adventure, things_under, water_at, who_goes)
+use adventure (Adventure, crowd_seen, GroundNear, ThingsNear, add_body, figures_seen, go_by, ground_under, new_adventure, things_under, water_at, who_goes)
 use math
-use motion (Figure)
+use motion (Figure, figure, new_crowd, person, walk)
+use rules (Line)
 use physics (Body, Space, box, fixed, new_space, piece, standing)
 use render (Copies, Eye)
 use steer (Action, Steer, action)
 use terrain (Terrain, ground_at, high_at, new_terrain)
+use telling
 use woodland (tree_kinds, trunks_near)
 use world
 
 # Who goes about in the castle. `was` is how it was a step ago, `made` which building the walls are, and `walls` who they are in the world.
-public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id
+public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id, folk: list of Goer
+
+# Somebody of the castle among those who walk: `id` is the line it comes of, `by` the places it goes round by, and `next` the one it is on its way to.
+public type Goer: id: number, who: Id, by: list of Vec3, next: number, back: truth, rests: f32
 
 # How high the ground, or the water over it, is where somebody is.
 define wet_at(land: Terrain, p: Vec3) -> f32: ground_at(land, p).water
@@ -24,7 +29,7 @@ public define walk_actions() -> list of Action:
 public define walk_from(at: Vec3, looks: Vec3, land: Terrain, bodies: Column<Body>, space: Space, made: number) -> Walk:
     # no example: needs a land - proven by test_one_walks_into_a_wall_and_not_through_it
     a = new_adventure([], vec3(at.x, max(at.y, high_at(land, at)), at.z), actions: [], looks: looks)
-    edit w = Walk{now: a, was: a, near: none, trunks: none, made: made - 1, walls: none}
+    edit w = Walk{now: a, was: a, near: none, trunks: none, made: made - 1, walls: none, folk: []}
     with_walls(edit w, bodies, space, made)
     w
 
@@ -51,6 +56,72 @@ public define with_walls(edit w: Walk, bodies: Column<Body>, space: Space, made:
     w.now = a
     w.made = made
 
+folk_paints = [vec3(0.55, 0.36, 0.3), vec3(0.32, 0.42, 0.5), vec3(0.45, 0.48, 0.32), vec3(0.6, 0.5, 0.34)]
+
+define figure_of(l: Line, land: Terrain) -> Figure:
+    a = l.points[0]
+    figure(person(1.68 + 0.05 * (l.id % 4)), vec3(a.x, high_at(land, a), a.z), norm(sub(l.points[1], a)), folk_paints[l.id % length(folk_paints)])
+
+# Everybody who has a place in the castle comes there.
+public define with_folk(edit w: Walk, lines: list of Line, land: Terrain):
+    # no example: changes what it is given - proven by test_somebody_goes_round_and_waits_for_one
+    edit a = w.now
+    loop l in lines where l.kind is "person" and length(l.points) > 1:
+        id = create(edit a.who)
+        put(edit a.crowd.figures, a.who, id, figure_of(l, land))
+        w.folk = append(w.folk, Goer{id: l.id, who: id, by: if goes_round(l) then l.points else [l.points[0]], next: 0, back: false, rests: 0})
+    w.now = a
+    w.was = a
+
+# Where the one of that line is now.
+public define goer_at(w: Walk, id: number) -> maybe Vec3:
+    # no example: needs a land - proven by test_somebody_goes_round_and_waits_for_one
+    loop g in w.folk where g.id is id and has_part(w.now.crowd.figures, w.now.who, g.who): return some(w.now.crowd.figures.items[g.who.slot].at)
+    none
+
+# They go from place to place, to and fro or round, and stop and look at one who comes near.
+define folk_go(edit w: Walk, edit a: Adventure, dt: f32):
+    here = walker_at(w)
+    loop i, g in w.folk where has_part(a.crowd.figures, a.who, g.who):
+        edit f = a.crowd.figures.items[g.who.slot]
+        edit now = g
+        off = sub(here, f.at)
+        if magnitude(off) < 2.6:
+            f.wish = vec3(0, 0, 0)
+            f.face = norm(vec3(off.x, 0, off.z))
+        else if length(g.by) < 2:
+            f.wish = vec3(0, 0, 0)
+        else:
+            to = sub(g.by[g.next], f.at)
+            flat = vec3(to.x, 0, to.z)
+            f.face = vec3(0, 0, 0)
+            f.wish = vec3(0, 0, 0)
+            if g.rests > 0: now.rests = g.rests - dt
+            else if magnitude(flat) < 0.5:
+                last = length(g.by) - 1
+                is_ring = distance(g.by[0], g.by[last]) < 0.5
+                if is_ring: now.next = (g.next + 1) % last
+                else:
+                    if g.next is last: now.back = true
+                    if g.next is 0: now.back = false
+                    now.next = g.next + (if now.back then -1 else 1)
+                    if g.next is last or g.next is 0: now.rests = 2
+            else: f.wish = scale(norm(flat), 1.2)
+        w.folk[i] = now
+        a.crowd.figures.items[g.who.slot] = f
+
+# Those who have their place in the castle, as they stand while one builds.
+public define folk_standing(lines: list of Line, land: Terrain) -> list of Copies:
+    # no example: needs a graphics card - proven by `bramblewick still folk`
+    edit crowd = new_crowd()
+    edit who = new_world()
+    loop l in lines where l.kind is "person" and length(l.points) > 1:
+        id = create(edit who)
+        put(edit crowd.figures, who, id, figure_of(l, land))
+    # The first step gives them feet to stand on.
+    walk(edit crowd, who, (p: Vec3) -> f32: high_at(land, p), 1 / 60)
+    if length(crowd.figures.items) is 0 then [] else crowd_seen(crowd, new_column(), who)
+
 # A step of it.
 public define walk_on_step(edit w: Walk, hands: Steer, land: Terrain, dt: f32):
     # no example: changes what it is given - proven by test_one_walks_into_a_wall_and_not_through_it
@@ -59,7 +130,8 @@ public define walk_on_step(edit w: Walk, hands: Steer, land: Terrain, dt: f32):
     w.near = ground_under(edit a, w.near, (p: Vec3) -> f32: high_at(land, p))
     w.trunks = things_under(edit a, w.trunks, (p: Vec3) -> list of Body: trunks_near(land, tree_kinds(), p, 10))
     water_at(edit a, wet_at(land, walker_at(w)))
-    go_by(edit a, hands, dt)
+    folk_go(edit w, edit a, dt)
+    go_by(edit a, hands, dt, (p: Vec3) -> f32: high_at(land, p))
     w.now = a
 
 public define walker_at(w: Walk) -> Vec3:
@@ -96,3 +168,19 @@ define test_one_walks_into_a_wall_and_not_through_it():
     with_walls(edit w, new_column(), new_space(vec3(0, -10, 0)), 2)
     loop _i in 0 until 400: walk_on_step(edit w, ahead, land, 1 / 60)
     require walker_at(w).z > 8
+
+define test_somebody_goes_round_and_waits_for_one():
+    land = new_terrain(3)
+    edit w = walk_from(vec3(0, 0, 0), vec3(0, 0, 1), land, new_column(), new_space(vec3(0, -10, 0)), 1)
+    with_folk(edit w, [draw_person(7, [vec3(10, 0, 0), vec3(16, 0, 0)])], land)
+    still = Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}
+    edit far: f32 = 0
+    edit back = false
+    loop _i in 0 until 1200:
+        walk_on_step(edit w, still, land, 1 / 60)
+        choose goer_at(w, 7):
+            some(p) then:
+                far = max(far, p.x)
+                back = back or far > 15 and p.x < 12
+            none then require false
+    require far > 15 and far < 17.5 and back

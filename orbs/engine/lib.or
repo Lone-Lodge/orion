@@ -13,6 +13,7 @@
 #   things_go, for what goes by itself
 #   stand_in_pieces  things_near  things_wait, for a scene too large to be there all at once
 #   Shown  new_shown  show_things  sky_of
+#   plays_in_plane  view_in_plane  sights_in_plane, for a game in the plane
 #
 # The second half is what stands in a scene: a `.scene` says what there is and how it looks, and
 # the engine draws it.
@@ -38,7 +39,7 @@ use gpu
 use helper (helper_tool, helper_turn)
 use grip (button_called, key_just_used, pad_held)
 use jpg (read_jpg)
-use inspect (Sights, ThingBox, ground_is, ground_met, thing_box)
+use inspect (Sights, ThingBox, ground_is, ground_met, thing_box, undo_passed)
 use library (Good, GoodKind, LibraryWish, library_asks, library_tool, show_library)
 use loading
 use log (log_answer, log_info, log_warn)
@@ -53,7 +54,8 @@ use photo (Photo, PhotoWish, PhotoWords, begin_photo, end_photo, new_photo, phot
 use os (delete_file, mkdir_all, read_file, remove_tree, write_file)
 use overture
 use play
-use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, effort_named, eye_at, eye_in_use, finished, just, lit_worn, look_through, mixed, mixed_over, new_render, noise_slope, own_look, picture_drawn, shown_colour, skin_look, uneven, upscaler_asked, view, way_to, with_marks)
+use preview (draw_previews)
+use render (Air, Copies, Copy, Daylight, Effort, Eye, Look, Material, Mixed, Render, Skin, Surface, as_kind, by_device, copies, day, effort_named, eye_at, eye_in_use, finished, just, lit_worn, look_through, mixed, mixed_over, new_render, noise_slope, own_look, picture_drawn, see_anew, shown_colour, skin_look, uneven, upscaler_asked, view, way_to, with_marks)
 use save
 use scene (Scene, Thing)
 use settings
@@ -61,7 +63,10 @@ use shape
 use share (share_picture)
 use sound
 use steer
+use tabs (Opens, in_another_scene, scenes_turn)
 use travel (Travel, TravelGround, Traveller, travel_at, travel_clock, travel_seen, travel_told, travel_tool)
+use ambience (AmbienceGround, SoundZone, ZonePlace, ambience_names, ambience_seen, ambience_tool)
+use mixer (MixThing, is_mixed_by_scene, mixer_tool, mixer_turn)
 use typeface
 use ui
 use widgets (Held, Setting, SettingsAt, SettingsWish, SettingsWords, held_read, held_written, setting_after, settings_moved, settings_search, settings_shown, settings_view)
@@ -77,8 +82,8 @@ public type Turn given wish: hands: Steer, began: list of text, did: list of Did
 
 # What is on the machine and not in the game: what the game has on the graphics card, the
 # speakers, and how much the picture is to be given ("simple", "middle", "full", or "" when
-# the one who plays leaves it to the engine).
-public type Stage given art: art: art, speakers: Speakers, effort: Effort, unseen: truth = false
+# the one who plays leaves it to the engine). `fine` is how many pixels are drawn for each that is seen, and 0 as many as there is time for.
+public type Stage given art: art: art, speakers: Speakers, effort: Effort, fine: f32 = 0, unseen: truth = false
 
 # A part of a game that hooks itself in. `step` takes the game a sixtieth of a second on, `over`
 # is what lies over the picture of words and buttons, and `draw` draws and lets sound. They go in the
@@ -93,8 +98,9 @@ public type MenuWords: menu: text, go_on: text, again: text, sound: text, all: t
 # anew; menu preferences use the name passed to `start_game`, defaulting to `title`. `said` and `opened` are for a game that is much more than
 # what somebody has made in it: the first is that alone, as `saved_bytes` in `save` gives it, and the second makes the whole game of it
 # again. It is then kept within a second of each change, and not only now and then. `mouse` is what the mouse is for, `modes` what one
-# does for a while with actions of its own and maybe the mouse for something else, and `doing` tells which of them the game is in.
-public type Engine given game, parts, art, wish: title: text, settings: Settings, scene: Scene<parts>, file: text, actions: list of Action, keeps: text, theme: Theme, says: MenuWords, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, prepare: function(Screen) -> art, systems: list of System<game, art, wish>, mouse: Mouse = Mouse.free, modes: list of Mode = [], doing: maybe function(game) -> text = none, said: maybe function(game) -> text = none, opened: maybe function(text, list of text) -> result game = none
+# does for a while with actions of its own and maybe the mouse for something else, and `doing` tells which of them the game is in. `scenes` are all
+# its scenes by name, for the editor to open beside each other.
+public type Engine given game, parts, art, wish: title: text, settings: Settings, scene: Scene<parts>, file: text, actions: list of Action, keeps: text, theme: Theme, says: MenuWords, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, prepare: function(Screen) -> art, systems: list of System<game, art, wish>, mouse: Mouse = Mouse.free, modes: list of Mode = [], doing: maybe function(game) -> text = none, said: maybe function(game) -> text = none, opened: maybe function(text, list of text) -> result game = none, scenes: table of Scene<parts> = {}
 
 # One way to begin a new game, as "Winter": `fresh` makes it, and `seen` is how the game that stands there now looks behind the
 # menu while somebody points at the name, so that one sees what one gets.
@@ -103,10 +109,10 @@ public type Beginning given game: name: text, fresh: function() -> game, seen: f
 # What the menu shows: all there is to choose, the ways to begin, the games that are kept, or the settings.
 type MenuPage: front_page, new_page, open_page, settings_page
 
-type MenuWish: open_menu, to_page(MenuPage), begin_one(number), open_one(number), go_on, again, to_editor, to_photo, in_photo(PhotoWish), in_settings(SettingsWish), more_speed
+type MenuWish: open_menu, to_page(MenuPage), begin_one(number), open_one(number), go_on, again, to_editor, to_photo, in_photo(PhotoWish), in_settings(SettingsWish), keep_tried, drop_tried, more_speed
 
 # What is around the game while it runs.
-type Machine given wish: ui: Ui, menu: Ui, steering: Steering, mine: Settings, now: Settings, open: truth, hands: Steer, began: list of text, did: list of Did<wish>, since: f32, all_speed: truth, desk: Desk, photo: Photo, takes: truth, noted: text, words: Ui, overture: Overture, page: MenuPage, slot: text, kept: list of text, near: number, load: Loading, has_stepped: truth, asks: truth, shown: Kept<wish>, at: SettingsAt, rows: list of Setting, usual: list of Setting, hears: text, taken: text, was_away: truth, is_away: truth, is_kept: truth, idle: f32, said: text
+type Machine given wish: ui: Ui, menu: Ui, steering: Steering, mine: Settings, now: Settings, open: truth, hands: Steer, began: list of text, did: list of Did<wish>, since: f32, all_speed: truth, desk: Desk, photo: Photo, takes: truth, noted: text, words: Ui, overture: Overture, page: MenuPage, slot: text, kept: list of text, near: number, load: Loading, has_stepped: truth, asks: truth, shown: Kept<wish>, at: SettingsAt, rows: list of Setting, usual: list of Setting, hears: text, taken: text, was_away: truth, is_away: truth, is_kept: truth, idle: f32, said: text, tries: f32, before: Settings, stood: list of number
 
 public define english() -> MenuWords:
     example english().menu is "Menu"
@@ -128,9 +134,13 @@ define swedish_others() -> table of text: {
     "Light that bounces": "Ljus som studsar", "Light that goes on from what it falls on, and colours what is beside. It costs the most of these.": "Ljus som går vidare från det som det träffar och färgar det bredvid. Det kostar mest av de här.", "Simple": "Enkelt", "Full": "Fullt",
     "Darker corners": "Mörkare hörn", "Soft shade where things meet, for when no light bounces.": "Mjuk skugga där saker möts, för när inget ljus studsar.", "Reflections": "Speglingar", "Smooth things and water show what is around them.": "Blanka saker och vatten visar det som finns runt dem.",
     "Light in the haze": "Ljus i diset", "Rays between the trees, and through a window.": "Strålar mellan träden och genom ett fönster.", "Glow": "Glöd", "What is bright spreads a little light around it.": "Det som är starkt lyser lite omkring sig.", "The sun, fire and lamps are stronger than white.": "Solen, eld och lampor är starkare än vitt.",
+    "Headphones": "Hörlurar", "You hear what is above, below and behind you. Leave it off with loudspeakers.": "Du hör vad som är över, under och bakom dig. Ha det av med högtalare.",
     "The same in both ears": "Samma i båda öronen", "For who hears with one ear, or has one loudspeaker.": "För den som hör med ett öra eller har en högtalare.", "Sound in the background": "Ljud i bakgrunden", "While another window is used.": "Medan ett annat fönster används.",
     "The picture shakes": "Bilden skakar", "At blows and heavy steps. Less of it helps against feeling sick.": "Vid smällar och tunga steg. Mindre av det hjälper mot åksjuka.", "Flashes": "Blixtar", "How strong lightning lights everything up.": "Hur starkt en blixt lyser upp allt.", "The pad shakes": "Handkontrollen skakar",
     "General": "Allmänt", "Language": "Språk", "Press once to run": "Tryck en gång för att springa", "The key need not be held down. Press it again, or stand still, to go slowly.": "Knappen behöver inte hållas nere. Tryck igen eller stå still för att gå långsamt.",
+    "By itself": "Av sig själv", "Which screen": "Vilken skärm", "The first is the one with the taskbar.": "Den första är den med aktivitetsfältet.", "Where the window is": "Där fönstret är", "The window's size": "Fönstrets storlek", "For when it does not fill the screen.": "För när det inte fyller hela skärmen.",
+    "In step with the screen": "I takt med skärmen", "V-sync. Without it what you press is seen sooner, and a picture may be torn across.": "V-sync. Utan den syns det du trycker tidigare, men en bild kan bli delad på tvären.", "Resolution": "Upplösning", "How many of the screen's pixels are drawn. By itself it is as many as there is time for.": "Hur många av skärmens pixlar som ritas. Av sig själv blir det så många som hinns med.",
+    "Heard through": "Hörs i", "By itself is what the computer uses.": "Av sig själv är det som datorn använder.", "Of the card's memory the game has": "Av grafikkortets minne har spelet", "of": "av", "Keep it like this?": "Behåll så här?", "It goes back by itself in": "Det går tillbaka av sig själv om", "Keep": "Behåll", "Go back": "Gå tillbaka",
     "Upscaling": "Uppskalning", "All pixels": "Alla pixlar", "Off": "Av", "On": "På", "Fewer pixels are drawn, and made into a sharp picture.": "Färre pixlar ritas, och görs till en skarp bild.", "Quality of upscaling": "Uppskalningens kvalitet", "Performance is fastest, and Quality sharpest.": "Performance är snabbast och Quality skarpast.",
     "Frame generation": "Bildgenerering", "Shows pictures between those that are drawn. Best from 60 a second.": "Visar bilder mellan dem som ritas. Bäst från 60 i sekunden.", "Less time from the hand to the screen.": "Kortare tid från handen till skärmen."}
 
@@ -286,6 +296,33 @@ define picture_of_bytes(name: text, bytes: text) -> list of Given:
 # no example: seen on a graphics card - proven by examples/showcase
 public define keep_here<art>(name: text, it: art): slot_set("engine:art {name}", [it])
 
+# --- For a game in the plane ---
+
+# How narrow the eye sees that stands straight before the plane.
+plane_fov = 0.3
+
+define eye_before(at: Vec2, high: f32) -> Eye:
+    Eye{from: vec3(at.x, at.y, high / 2 / tan(plane_fov / 2)), at: vec3(at.x, at.y, 0), fov: plane_fov, lean: 0, sharp_at: 0, blur: 0, near: 0.1}
+
+# Says that the game is in the plane, so that the editor has no tools for what is only in space.
+# no example: changes the editor - proven by templates/2d
+public define plays_in_plane(): slot_set("engine:in_plane", true)
+
+define in_space() -> truth: not slot_get("engine:in_plane", false)
+
+# What is seen of the plane: x and y of the middle, and z how high it is in metres. It is what the game says, or what the editor's own eye sees while it flies about.
+public define view_in_plane(at: Vec2, high: f32) -> Vec3:
+    example view_in_plane(vec2(3, 4), 8) is vec3(3, 4, 8)
+    own = eye_before(at, high)
+    eye = eye_in_use(own)
+    if eye is own then vec3(at.x, at.y, high) else vec3(eye.from.x, eye.from.y, 2 * eye.from.z * tan(eye.fov / 2))
+
+# What such a game tells the editor of where its things are: `boxes` at z 0.
+public define sights_in_plane(at: Vec2, high: f32, boxes: list of ThingBox) -> Sights:
+    example sights_in_plane(vec2(3, 4), 8, []).at is vec3(3, 4, 0)
+    eye = eye_before(at, high)
+    Sights{from: eye.from, at: eye.at, up: vec3(0, 1, 0), fov: eye.fov, boxes: boxes, in_plane: true}
+
 # How a thing looks now, for the components `paint`, `coat`, `glass`, `light`, `words`, `hidden`, `plant` and `sky`.
 # no example: needs a placed scene - proven by templates/3d
 public define looks_of given own (t: Things<own>, id: Id) -> Has<own>: part_or(t.has, t.who, id, nothing_had())
@@ -316,34 +353,35 @@ public define eye_between(was: Eye, now: Eye, part: f32) -> Eye:
 # --- What is to be heard ---
 
 # Something that sounds for as long as a system `-> list of Playing` says so. `name` is which it is: the same name goes on with the same
-# sound, and one that is no longer said dies away. `dials` are those of `sound_dial`.
-public type Playing: name: text, sound: Sound, at: maybe Vec3, loud: f32, dials: table of f32
+# sound, and one that is no longer said dies away. `dials` are those of `sound_dial`, and `group` is what it is mixed with, as "music".
+public type Playing: name: text, sound: Sound, at: maybe Vec3, loud: f32, dials: table of f32, group: text = ""
 
 # no example: needs speakers - proven by tests/suite
-public define playing(name: text, sound: Sound, at: maybe Vec3 = none, loud: f32 = 1, dials: table of f32 = {}) -> Playing: Playing{name: name, sound: sound, at: at, loud: loud, dials: dials}
+public define playing(name: text, sound: Sound, at: maybe Vec3 = none, loud: f32 = 1, dials: table of f32 = {}, group: text = "") -> Playing: Playing{name: name, sound: sound, at: at, loud: loud, dials: dials, group: group}
 
 define no_voices() -> table of number: {}
 define no_louds() -> table of f32: {}
 
 # From a place in the world, or as loud everywhere where it has none.
 # no example: needs speakers - proven by examples/showcase
-public define play_there(edit s: Speakers, what: Sound, at: maybe Vec3, loud: f32) -> number:
+public define play_there(edit s: Speakers, what: Sound, at: maybe Vec3, loud: f32, group: text = "") -> number:
     choose at:
-        some(from) then play_at(edit s, what, from, loud)
-        none then play_over(edit s, what, s.ear, vec3(1000, 1000, 1000), loud: loud)
+        some(from) then play_at(edit s, what, from, loud, group)
+        none then play_over(edit s, what, s.ear, vec3(1000, 1000, 1000), loud: loud, group: group)
 
 # Lets the speakers play what is said, seen from `eye`, and nothing else of it.
 # no example: needs speakers - proven by examples/showcase
 public define play_out(edit s: Speakers, all: list of Playing, eye: Eye):
     ahead = norm(sub(eye.at, eye.from))
-    listen_from(edit s, eye.from, norm(cross(ahead, vec3(0, 1, 0))))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    listen_from(edit s, eye.from, right, up: cross(right, ahead))
     was = slot_get("engine:voices", no_voices())
     edit now: table of number = {}
     edit louds: table of f32 = {}
     loop it in all:
         if has(was, it.name): now[it.name] = was[it.name]
         else:
-            now[it.name] = play_there(edit s, it.sound, it.at, it.loud)
+            now[it.name] = play_there(edit s, it.sound, it.at, it.loud, it.group)
         voice = now[it.name]
         if not sound.is_playing(s, voice): continue
         choose it.at:
@@ -354,6 +392,33 @@ public define play_out(edit s: Speakers, all: list of Playing, eye: Eye):
     loop name, voice in was: if not has(now, name): hush(edit s, voice, 0.3)
     slot_set("engine:voices", now)
     slot_set("engine:louds", louds)
+
+# How the groups of sounds are mixed, as the things of a scene say. A game with a loop of its own hands it to `mixer_turn` once a picture, before `speak`.
+# no example: needs a placed scene - proven by test_a_scene_mixes_its_sounds
+public define mixes_in given own (t: Things<own>) -> list of MixThing:
+    edit out: list of MixThing = []
+    loop slot in 0 until length(t.has.items):
+        if t.has.items[slot].mix is none and t.has.items[slot].mix_mood is none: continue
+        id = Id{slot: slot, turn: t.has.turns[slot]}
+        if exists(t.who, id) and not is_hidden(t, id): out = append(out, MixThing{path: path_in(t, id), mix: t.has.items[slot].mix, mood: t.has.items[slot].mix_mood})
+    out
+
+# The places in a scene that have a sound of their own. A game with a loop of its own hands them to `ambience_turn` once a picture, after `listen_from`.
+# no example: needs a placed scene - proven by test_a_scene_has_places_that_sound
+public define places_in given own (t: Things<own>) -> list of ZonePlace:
+    edit out: list of ZonePlace = []
+    loop slot in 0 until length(t.has.items):
+        choose t.has.items[slot].sound_zone:
+            none then _ = 0
+            some(zone) then:
+                id = Id{slot: slot, turn: t.has.turns[slot]}
+                if exists(t.who, id) and not is_hidden(t, id):
+                    spot = place_in(t, id)
+                    up = parent_or(t.who, id, id)
+                    above = if up is id then part_or(t.base, t.who, id, middle_of_all) else place_in(t, up)
+                    said = moved_as(t.has.items[slot]).at
+                    out = append(out, ZonePlace{path: path_in(t, id), at: spot.at, turned: spot.turned, scaled: spot.size, zone: zone, said: said, under: above.turned, under_scaled: above.size})
+    out
 
 # The same for a game in the plane, heard from `ear` a little before it: what is to the right in the picture is heard to the right.
 # no example: needs speakers - proven by tests/whole/course
@@ -494,6 +559,9 @@ warm = 110
 film_from = 8
 film_long = 14
 settles = 40
+usual_moves = ["still", "walks", "turns", "creeps"]
+# To see what blinks the light need not have come wholly to rest.
+warm_enough = 50
 # More than this is seen: light that goes up and down on something even, and what is left behind, and thin things that
 # never come to rest, which are thinner than they will be in these small pictures.
 flicker_seen = 0.6
@@ -508,12 +576,13 @@ type Looked given game: went: list of list of f32, after: list of list of f32, l
 # Goes to each place, on a computer and on a telephone, without a window. There it stands still, walks, turns and lets what
 # `moves` say move, and prints what flickers and trails, where in the picture, and which part of the drawing it comes
 # from: that without which it is gone. `asked` are words from the command line: "computer" or "telephone" for only that one, "all" to print
-# what is right too, "measure" to print it all and not look for where it comes from, "film" to keep every picture in `build/flaws`, and else the names of the places to go to.
+# what is right too, "measure" to print it all and not look for where it comes from, "film" to keep every picture in `build/flaws`, "blinks" to only count what leaps when it stands still and creeps, in half the time, and else the names of the places to go to.
 # no example: needs a graphics card - proven by tools/flaws_test.sh
 public define find_flaws given game, parts, art, wish (e: Engine<game, parts, art, wish>, places: list of Place<game>, asked: list of text):
-    loop like in ["computer", "telephone"]:
-        other = if like is "computer" then "telephone" else "computer"
-        if has(asked, other) and not has(asked, like): continue
+    likes = ["computer", "late", "telephone"]
+    loop like in likes:
+        # A computer whose card is late is only looked at when it is asked for.
+        if not has(asked, like) and (like is "late" or any(likes, (o: text) -> truth: has(asked, o))): continue
         phone = like is "telephone"
         wide = if phone then 180 else 320
         high = if phone then 320 else 180
@@ -524,12 +593,13 @@ public define find_flaws given game, parts, art, wish (e: Engine<game, parts, ar
                 return
         s = Screen{width: wide, height: high, scale: if phone then 2.8 else 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
         edit film: Film<art> = Film{stage: first_stage(e, s), screen: s, count: 0, card: 0, keeps: "", last: []}
-        names = keep(asked, (w: text) -> truth: not has(["computer", "telephone", "all", "film", "measure"], w))
+        words = likes + ["all", "film", "measure", "blinks"] + usual_moves
+        names = keep(asked, (w: text) -> truth: not has(words, w) and not any(places, (p: Place<game>) -> truth: any(p.moves, (m: Motion<game>) -> truth: m.name is w)))
         loop p in places:
             film.keeps = if has(asked, "film") then "build/flaws/{like}_{p.name}" else ""
-            if length(names) is 0 or has(names, p.name): look_at(e, edit film, p, like, has(asked, "all") or has(asked, "measure"), has(asked, "measure"))
+            if length(names) is 0 or has(names, p.name): look_at(e, edit film, p, like, asked)
         card_stop()
-    if not has(asked, "measure"): keep_flaws("{saves_folder()}/tools", e.title, slot_get("engine:flaws", no_flaws()))
+    if not has(asked, "measure") and not has(asked, "blinks"): keep_flaws("{saves_folder()}/tools", e.title, slot_get("engine:flaws", no_flaws()))
 
 # The game after some seconds in which nobody does anything.
 # no example: needs a whole game - proven by tools/flaws_test.sh
@@ -568,31 +638,40 @@ define hands_of(x: f32, turned: f32) -> Steer: Steer{go: vec2(x, 0), look: vec2(
 define with_hands given game, parts, art, wish (e: Engine<game, parts, art, wish>, g: game, hands: Steer, s: Screen) -> game:
     run_systems(e.systems, g, Turn{hands: hands, began: [], did: [], step: 1 / 60, screen: s})
 
-define look_at given game, parts, art, wish (e: Engine<game, parts, art, wish>, edit film: Film<art>, p: Place<game>, like: text, all: truth, only_measure: truth):
+define look_at given game, parts, art, wish (e: Engine<game, parts, art, wish>, edit film: Film<art>, p: Place<game>, like: text, asked: list of text):
+    only_blinks = has(asked, "blinks")
+    all = has(asked, "all") or has(asked, "measure") or only_blinks
     s = film.screen
     _ = mkdir_all("build/flaws")
     own: list of Motion<game> = p.moves
-    moves = [Motion{name: "still", step: (g: game) -> game: g}, Motion{name: "walks", step: (g: game) -> game: with_hands(e, g, hands_of(1, 0), s)}, Motion{name: "turns", step: (g: game) -> game: with_hands(e, g, hands_of(0, 0.008), s)}] + own
+    by_hand = (name: text, x: f32, turned: f32) -> Motion<game>: Motion{name: name, step: (g: game) -> game: with_hands(e, g, hands_of(x, turned), s)}
+    creeps = if any(own, (m: Motion<game>) -> truth: m.name is "creeps") then [] else [by_hand("creeps", 0, 0.0006)]
+    moves = [Motion{name: "still", step: (g: game) -> game: g}, by_hand("walks", 1, 0), by_hand("turns", 0, 0.008)] + own + creeps
+    chosen = if only_blinks then ["still", "creeps"] else asked
+    only = keep(moves, (m: Motion<game>) -> truth: has(chosen, m.name))
     try_as(Trial{like: like, without: [], anew: true})
     edit now: game = p.start
-    loop _i in 0 until warm: show(e, edit film, now, now)
+    loop _i in 0 until (if only_blinks then warm_enough else warm): show(e, edit film, now, now)
     edit faults: list of Fault<game> = []
-    loop m in moves:
+    loop m in (if length(only) is 0 then moves else only):
         before: game = now
         stands = m.name is "still"
-        seen = look_while(e, edit film, before, m, not stands)
+        seen = look_while(e, edit film, before, m, not stands and not only_blinks)
         now = seen.ends
         found = judge(seen.went, seen.after, s.width)
+        if only_blinks:
+            log_answer("{like} | {p.name} | {m.name} | blinks {to_whole(round(found.blinks))}")
+            continue
         bad = if stands then found.shimmer.much > shimmer_seen else found.trail.much > trail_seen
         flickers = found.flicker.much > flicker_seen
-        if all or flickers or bad: log_answer("{like} | {p.name} | {m.name} | flicker {hundredths(found.flicker.much)} {where_is(found.flicker)} mean {hundredths(found.even_flicker)} | {if stands then "shimmer {hundredths(found.shimmer.much)} {where_is(found.shimmer)}" else "trail {hundredths(found.trail.much)} {where_is(found.trail)}"}")
+        if all or flickers or bad: log_answer("{like} | {p.name} | {m.name} | flicker {hundredths(found.flicker.much)} {where_is(found.flicker)} mean {hundredths(found.even_flicker)} | {if stands then "shimmer {hundredths(found.shimmer.much)} {where_is(found.shimmer)}" else "trail {hundredths(found.trail.much)} {where_is(found.trail)}"} | blinks {to_whole(round(found.blinks))}")
         if flickers: faults = worse(faults, Fault{kind: "flicker", much: found.flicker.much, card: film.card, from: before, move: m})
         if bad: faults = worse(faults, Fault{kind: if stands then "shimmer" else "trail", much: if stands then found.shimmer.much else found.trail.much, card: film.card, from: before, move: m})
         if flickers or bad:
             spot = if flickers then found.flicker else if stands then found.shimmer else found.trail
             _ = write_file("build/flaws/{like}_{p.name}_{m.name}.png", png_of(s.width * 2, s.height, beside(marked(seen.last, s.width, spot), seen.still, s.width)))
     film.keeps = ""
-    if only_measure: return
+    if has(asked, "measure") or only_blinks: return
     loop f in faults:
         from = comes_from(e, edit film, f, like)
         log_answer("{like} | {p.name} | {f.move.name} | {f.kind} from {from}")
@@ -807,7 +886,7 @@ define first_stage given game, parts, art, wish (e: Engine<game, parts, art, wis
     Stage{art: prepare(s), speakers: new_speakers(), effort: by_device()}
 
 define new_machine given game, parts, art, wish (e: Engine<game, parts, art, wish>, mine: Settings, loading: LoadingScreen) -> Machine<wish>:
-    edit m = Machine{ui: new_ui(theme: e.theme), menu: new_ui(theme: e.theme), steering: new_steering(all_actions(e.actions, e.modes)), mine: mine, now: e.settings, open: false, hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], since: 0, all_speed: false, desk: new_desk(e.title), photo: new_photo(), takes: false, noted: "", words: new_ui(theme: overture_theme()), overture: new_overture(), page: front_page, slot: slot_of(e.keeps), kept: [], near: -1, load: Loading{..new_loading(e.title, loading), is_on: not takes_over()}, has_stepped: false, asks: false, shown: new_kept(), at: SettingsAt{}, rows: [], usual: [], hears: "", taken: "", was_away: false, is_away: false, is_kept: false, idle: 0, said: ""}
+    edit m = Machine{ui: new_ui(theme: e.theme), menu: new_ui(theme: e.theme), steering: new_steering(all_actions(e.actions, e.modes)), mine: mine, now: e.settings, open: false, hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], since: 0, all_speed: false, desk: new_desk(e.title), photo: new_photo(), takes: false, noted: "", words: new_ui(theme: overture_theme()), overture: new_overture(), page: front_page, slot: slot_of(e.keeps), kept: [], near: -1, load: Loading{..new_loading(e.title, loading), is_on: not takes_over()}, has_stepped: false, asks: false, shown: new_kept(), at: SettingsAt{}, rows: [], usual: [], hears: "", taken: "", was_away: false, is_away: false, is_kept: false, idle: 0, said: "", tries: 0, before: mine, stood: []}
     dress_overture(edit m.words)
     put_to_use(edit m, e.settings, all_actions(e.actions, e.modes))
     m
@@ -891,14 +970,86 @@ define groups_in(s: Settings) -> list of text:
 define settings_list(says: MenuWords, s: Settings) -> list of Setting:
     pick = max(0, position(details, detail_in(s)))
     heard = [Setting{name: "loud", says: says.all, group: says.sound, held: a_level(loud_in(s, ""), 0, 1, 0.05)}] + (loop g in groups_in(s): collect Setting{name: "group {g}", says: "{upper(part(g, 0, 1))}{part(g, 1, length(g))}", group: says.sound, held: a_level(loud_in(s, g), 0, 1, 0.05)}) + [
+        Setting{name: "headphones", says: "Headphones", hint: "You hear what is above, below and behind you. Leave it off with loudspeakers.", group: says.sound, held: a_switch(is_said(sound_of(s).headphones))},
         Setting{name: "mono", says: "The same in both ears", hint: "For who hears with one ear, or has one loudspeaker.", group: says.sound, also: says.access, held: a_switch(is_said(sound_of(s).mono))},
-        Setting{name: "away", says: "Sound in the background", hint: "While another window is used.", group: says.sound, held: a_switch(is_heard_away(s))}]
+        Setting{name: "away", says: "Sound in the background", hint: "While another window is used.", group: says.sound, held: a_switch(is_heard_away(s))}] + output_rows(says.sound, s, sound_outputs())
     heard + [
-        Setting{name: "detail", says: says.detail, hint: "By itself is what this computer has the strength for.", group: says.picture, held: one_of(says.details, pick)},
+        Setting{name: "detail", says: says.detail, hint: "{in_words(says, "By itself is what this computer has the strength for.")}{memory_told(says, card_memory())}", group: says.picture, held: one_of(says.details, pick)},
         Setting{name: "fills", says: "Whole screen", group: "{says.picture}/Screen", held: a_switch(is_said(screen_of(s).fills))},
         Setting{name: "size", says: says.size, group: says.picture, also: says.access, held: a_level(size_in(s), 0.7, 1.5, 0.1)},
         Setting{name: "meter", says: says.meter, group: "{says.picture}/Screen", held: a_switch(has_meter(s))},
-        most_setting(says, s)] + sharp_rows(says.picture, s, upscalers(), usual_upscaler()) + (if picture_drawn() is none then [] else light_rows(says.picture, s, has_strong_light(s))) + comfort_rows(says, s) + [language_row(s, says)]
+        most_setting(says, s)] + screen_rows(says.picture, s, window_displays(), window_display(), window_scale()) + sharp_rows(says.picture, s, upscalers(), usual_upscaler()) + (if picture_drawn() is none then [] else light_rows(says.picture, s, has_strong_light(s))) + comfort_rows(says, s) + [language_row(s, says)]
+
+# How large the window is, where it stands and how its pictures come, where there is a choice.
+define screen_rows(picture: text, s: Settings, there: list of Display, stands_on: number, scale: number) -> list of Setting:
+    on = screen_of(s)
+    group = "{picture}/Screen"
+    fills = is_said(on.fills)
+    edit rows: list of Setting = []
+    if length(there) > 1:
+        edit names = ["Where the window is"]
+        loop i, d in there: names = append(names, "{i + 1}: {d.width} × {d.height}")
+        said = choose on.display:
+            some(which) then which
+            none then 0
+        rows = append(rows, Setting{name: "display", says: "Which screen", hint: "The first is the one with the taskbar.", group: group, held: one_of(names, if said > length(there) then 0 else max(0, said))})
+    if length(there) > 0:
+        now = size_said(s, scale)
+        sizes = sizes_on(there[clamp(stands_on, 0, length(there) - 1)], now)
+        edit pick = 0
+        loop i, size in sizes: if size is now: pick = i
+        rows = append(rows, Setting{name: "window", says: "The window's size", hint: "For when it does not fill the screen.", group: group, rests: fills, held: one_of(loop (wide, high) in sizes: collect "{wide} × {high}", pick)})
+        if show_in_step(or_else_yes(on.in_step)): rows = append(rows, Setting{name: "in_step", says: "In step with the screen", hint: "V-sync. Without it what you press is seen sooner, and a picture may be torn across.", group: group, held: a_switch(or_else_yes(on.in_step))})
+    if picture_drawn() is not none: rows = append(rows, Setting{name: "fine", says: "Resolution", hint: "How many of the screen's pixels are drawn. By itself it is as many as there is time for.", group: group, held: one_of(loop f in fines(): collect if f is 0 then "By itself" else "{to_whole(round(f * 100))} %", fine_pick(s))})
+    rows
+
+window_sizes = [(1280, 720), (1366, 768), (1600, 900), (1920, 1080), (2560, 1080), (2560, 1440), (3440, 1440), (3840, 2160)]
+
+# Those that there is room for, and the one it has.
+define sizes_on(d: Display, now: (number, number)) -> list of (number, number):
+    edit out: list of (number, number) = []
+    edit is_in = false
+    (now_wide, now_high) = now
+    loop size in window_sizes:
+        (wide, high) = size
+        if size is now: is_in = true
+        else if not is_in and wide * high > now_wide * now_high:
+            is_in = true
+            out = append(out, now)
+        if size is now or wide < d.width and high < d.height: out = append(out, size)
+    if is_in then out else append(out, now)
+
+define or_else_yes(said: maybe truth) -> truth:
+    choose said:
+        some(yes) then yes
+        none then true
+
+# How many pixels are drawn for each of the screen's, across and down, and 0 for as the engine finds best.
+define fines() -> list of f32: [0, 1, 0.85, 0.75, 0.67, 0.5]
+define fine_in(s: Settings) -> f32: times_or(picture_said(s).fine, 0)
+define times_or(said: maybe f32, usual: f32) -> f32:
+    choose said:
+        some(x) then x
+        none then usual
+define fine_pick(s: Settings) -> number:
+    now = fine_in(s)
+    edit pick = 0
+    loop i, f in fines(): if now > 0 and i > 0 and abs(f - now) < abs(fines()[pick] - now): pick = i
+    pick
+
+# Where it is heard, when there is more than one place. One that was chosen and is not plugged in is heard by itself, and found again later.
+define output_rows(sound: text, s: Settings, there: list of text) -> list of Setting:
+    if length(there) < 2: return []
+    chosen = choose sound_of(s).output:
+        some(name) then name
+        none then ""
+    [Setting{name: "output", says: "Heard through", hint: "By itself is what the computer uses.", group: sound, held: one_of(["By itself"] + there, position(there, chosen) + 1)}]
+
+# How much of the card the game has, so that a level can be weighed against it.
+define memory_told(says: MenuWords, memory: (number, number)) -> text:
+    (has, may) = memory
+    if may <= 0 then "" else " {in_words(says, "Of the card's memory the game has")} {gigabytes(has)} {in_words(says, "of")} {gigabytes(may)} GB."
+define gigabytes(millions: number) -> text: "{millions // 1000}.{millions % 1000 // 100}"
 
 # What the level of detail has, one by one, for who would rather have something else for what it costs. A level that is chosen has all of them its own way again.
 define light_rows(picture: text, s: Settings, is_strong: truth) -> list of Setting:
@@ -1090,6 +1241,7 @@ define without_chosen(mine: Settings, name: text) -> Settings:
     else if name is "glow": drawn.glow = none
     else if name is "dazzles": drawn.dazzles = none
     else if name is "mono": heard.mono = none
+    else if name is "headphones": heard.headphones = none
     else if name is "away": heard.away = none
     else if name is "stays": steered.stays = none
     else if name is "upscaler": drawn.upscaler = none
@@ -1100,6 +1252,13 @@ define without_chosen(mine: Settings, name: text) -> Settings:
     else if name is "meter": on.meter = none
     else if name is "most": on.most = none
     else if name is "fills": on.fills = none
+    else if name is "display": on.display = none
+    else if name is "in_step": on.in_step = none
+    else if name is "window":
+        on.width = none
+        on.height = none
+    else if name is "fine": drawn.fine = none
+    else if name is "output": heard.output = none
     else if name is "loud": heard.loud = none
     else if name is "mouse": steered.mouse = none
     else if name is "stick": steered.stick = none
@@ -1149,6 +1308,7 @@ define changed_by(mine: Settings, name: text, held: Held) -> Settings:
     else if name is "glow": drawn.glow = some(yes)
     else if name is "dazzles": drawn.dazzles = some(yes)
     else if name is "mono": heard.mono = some(yes)
+    else if name is "headphones": heard.headphones = some(yes)
     else if name is "away": heard.away = some(yes)
     else if name is "stays": steered.stays = some(yes)
     else if name is "upscaler": drawn.upscaler = some(sharper_named(held))
@@ -1159,6 +1319,15 @@ define changed_by(mine: Settings, name: text, held: Held) -> Settings:
     else if name is "meter": on.meter = some(yes)
     else if name is "most": on.most = some(mosts[clamp(pick, 0, length(mosts) - 1)])
     else if name is "fills": on.fills = some(yes)
+    else if name is "display": on.display = some(pick)
+    else if name is "in_step": on.in_step = some(yes)
+    else if name is "window":
+        (wide, high) = size_named(name_picked(held))
+        # As much as gives just as many of the screen's pixels when it is counted back.
+        on.width = some(ceil(wide / window_scale()))
+        on.height = some(ceil(high / window_scale()))
+    else if name is "fine": drawn.fine = some(fines()[clamp(pick, 0, length(fines()) - 1)])
+    else if name is "output": heard.output = some(if pick is 0 then "" else name_picked(held))
     else if name is "loud": heard.loud = some(value)
     else if name is "mouse": steered.mouse = some(value)
     else if name is "stick": steered.stick = some(value)
@@ -1186,6 +1355,19 @@ define held_pick(held: Held) -> number:
     choose held:
         one_of(_names, pick) then pick
         _ then 0
+
+# "1920 × 1080" as numbers.
+define size_named(name: text) -> (number, number):
+    said = loop w in split(name, " × "): collect choose w as result number:
+        ok(n) then to_whole(n)
+        error(_why) then 0
+    if length(said) is 2 and said[0] > 0 and said[1] > 0 then (said[0], said[1]) else (1280, 720)
+
+# What the one that is picked is called.
+define name_picked(held: Held) -> text:
+    choose held:
+        one_of(names, pick) then if pick < 0 or pick >= length(names) then "" else names[pick]
+        _ then ""
 
 define held_value(held: Held) -> f32:
     choose held:
@@ -1216,7 +1398,26 @@ define page_view given wish (title_of: text, says: MenuWords, m: Machine<wish>, 
             as_page(title_of, "", all, go_on, [])
         new_page then as_page(says.begins, if m.slot is "" then "" else says.saved, (loop i, name in begins: collect entry(name, begin_one(i))) + back, to_page(front_page), [])
         open_page then as_page(says.opens, "", (loop i, name in m.kept: collect entry(name_shown(name), open_one(i))) + back, to_page(front_page), [])
-        settings_page then settings_over_picture(says, m, s)
+        settings_page then if m.tries > 0 then asks_to_keep(says, m, s) else settings_over_picture(says, m, s)
+
+# A window that was moved or made otherwise may be where nobody can reach it, so it goes back unless somebody says that it is well.
+try_for = 12
+define asks_to_keep given wish (says: MenuWords, m: Machine<wish>, s: Screen) -> Part<MenuWish>:
+    unit = max(0.1, s.scale) * m.words.size
+    pinned(Edge.centre, menu([sized(title(in_words(says, "Keep it like this?")), 30), gap(8), row([space(), words("{in_words(says, "It goes back by itself in")} {to_whole(ceil(m.tries))} s."), space()]), gap(16), row([space(), button(in_words(says, "Keep"), keep_tried), quiet(button(in_words(says, "Go back"), drop_tried)), space()], gap: 12)],
+        back: [drop_tried], wide: min(520, s.width / unit - 32), dim: dim_over_picture(m)))
+
+# As it was before what was tried.
+define give_back given wish (edit m: Machine<wish>, made: Settings, actions: list of Action):
+    m.tries = 0
+    m.mine = m.before
+    put_to_use(edit m, made, actions)
+    window_to_display(m.stood[0])
+    set_screen(m.now)
+    window_resizes(m.stood[1], m.stood[2])
+
+# Where the game is not drawn by `render` there is no picture to make soft, and what is behind goes dark instead.
+define dim_over_picture given wish (m: Machine<wish>) -> f32: if picture_drawn() is none then 0.62 * m.overture.open else 0
 
 # The settings need all of the window: their name at the top to the left, and the way back to the right.
 define settings_over_picture given wish (says: MenuWords, m: Machine<wish>, s: Screen) -> Part<MenuWish>:
@@ -1224,7 +1425,7 @@ define settings_over_picture given wish (says: MenuWords, m: Machine<wish>, s: S
     wide = min(1080, s.width / unit - 32)
     tall = s.height / unit - 170
     page = settings_view(m.words, m.rows, m.at, wide - 4 * m.words.theme.pad, tall, changed: changed_from(m.usual, m.rows), says: says.page)
-    pinned(Edge.top, menu([row([sized(title(says.settings), 34), space(), broad(heard_as(settings_search(m.at, says.page), (w: SettingsWish) -> MenuWish: in_settings(w)), 200), gap(10), sized(quiet(button(says.back, to_page(front_page))), 17)]), gap(10), heard_as(page, (w: SettingsWish) -> MenuWish: in_settings(w))], back: [to_page(front_page)], wide: wide, dim: if picture_drawn() is none then 0.62 * m.overture.open else 0), margin: 28)
+    pinned(Edge.top, menu([row([sized(title(says.settings), 34), space(), broad(heard_as(settings_search(m.at, says.page), (w: SettingsWish) -> MenuWish: in_settings(w)), 200), gap(10), sized(quiet(button(says.back, to_page(front_page))), 17)]), gap(10), heard_as(page, (w: SettingsWish) -> MenuWish: in_settings(w))], back: [to_page(front_page)], wide: wide, dim: dim_over_picture(m)), margin: 28)
 
 # "Evening" of "Island/evening".
 define name_shown(slot: text) -> text:
@@ -1274,7 +1475,7 @@ define until_ready given game, parts, art, wish (e: Engine<game, parts, art, wis
     Around{..around, kept: m, left: Screen{..around.left, events: [], down: []}, still: m.has_stepped and not m.asks and not is_stuck}
 
 define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wish>, given_now: Around<game, parts, Machine<wish> >, tools: list of Tool<game, parts>, sights: function(game, Screen) -> Sights, path: text, begins: list of Beginning<game>, changes: list of text, brings: function(game) -> list of Setting, settles: maybe function(game, text, text) -> game, told: function(game, Scene<parts>) -> maybe Scene<parts>) -> Around<game, parts, Machine<wish> >:
-    was = edited(as_told(given_now, told), tools, sights)
+    was = with_tabs(e, edited(as_told(given_now, told), tools, sights))
     edit m = was.kept
     edit g = was.now
     edit again_now = false
@@ -1352,6 +1553,7 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
                 again_now = true
                 m.open = false
             in_settings(wish) then:
+                was_mine = m.mine
                 own_did = Did{what: wish, name: did.name, value: did.value, on: did.on, pick: did.pick, written: did.written, carried: [], place: did.place}
                 edit to_usual: list of text = []
                 choose wish:
@@ -1368,20 +1570,38 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
                     if has(own_in(m.mine), name):
                         loop u in m.usual where u.name is name: g = settled_by(settles, g, name, held_written(u.held))
                     m.mine = without_chosen(m.mine, name)
-                filled = screen_of(m.now).fills
+                was_on = screen_of(m.now)
                 spoke = language_in(m.now)
                 put_to_use(edit m, e.settings, actions)
                 if language_in(m.now) is not spoke:
                     # Everything on the page is called something else now, and one stays where one was.
                     m.usual = []
                     m.at = SettingsAt{group: in_words(words_for(e.says, m.now), "General")}
-                if screen_of(m.now).fills is not filled: set_screen(m.now)
+                on = screen_of(m.now)
+                is_resized = on.width is not was_on.width or on.height is not was_on.height
+                is_moved = on.display is not was_on.display and on.display is not none and on.display is not some(0)
+                if is_resized or is_moved:
+                    m.before = was_mine
+                    m.stood = [window_display(), was.left.width, was.left.height]
+                    m.tries = try_for
+                if is_moved or on.fills is not was_on.fills or on.in_step is not was_on.in_step: set_screen(m.now)
+                if is_resized:
+                    (wide, high) = size_said(m.now, window_scale())
+                    window_resizes(wide, high)
+                # What is only tried is not kept, so that a game begun anew has what was there before.
+                if m.tries is 0: _ = save_game(path, m.mine)
+            keep_tried then:
+                m.tries = 0
                 _ = save_game(path, m.mine)
+            drop_tried then give_back(edit m, e.settings, actions)
+    if m.tries > 0:
+        m.tries -= was.left.step
+        if m.tries <= 0: give_back(edit m, e.settings, actions)
     edit left = rest_of(if has_words then m.words else m.menu, heard)
     if again_now:
         fresh: function() -> game = e.fresh
         stand: function(game, Scene<parts>) -> game = e.stand
-        g = stand(fresh(), e.scene)
+        g = stand(fresh(), if in_another_scene() then was.live.scene else e.scene)
         load_again()
         keep_now = true
     if m.photo.is_on:
@@ -1405,7 +1625,8 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
             if not has(held_before, name) and not has(m.began, name): m.began = append(m.began, name)
     window_keep_mouse(locks)
     m.since += was.left.step
-    if e.keeps is not "" and (keep_now or m.since > 20 or m.since > 0.7 and has_new(e, edit m, g)): keep_in_slot(edit m, e, g)
+    # Another scene that is tried in the editor is not the game that somebody plays.
+    if e.keeps is not "" and not in_another_scene() and (keep_now or m.since > 20 or m.since > 0.7 and has_new(e, edit m, g)): keep_in_slot(edit m, e, g)
     loop event in given_now.left.events: if event.what is "blur" or event.what is "focus": m.is_away = event.what is "blur"
     m.idle = if length(given_now.left.events) > 0 or length(given_now.left.down) > 0 then 0 else m.idle + was.left.step
     window_eases_to(enough_pictures(m.desk.is_open, m.open, m.idle))
@@ -1493,18 +1714,34 @@ public define has_editor() -> truth: slot_has("engine:worked on")
 # no example: needs a running game - proven by games/bramblewick
 public define editor_holds() -> text: if in_editor() then slot_get("engine:holds", "") else ""
 
+# "undo" or "redo" in the picture when somebody asks for that in the editor and it has nothing of its own to take back, and else "". A game
+# with an undo of its own goes back then, and what that does to its things is no new change.
+# no example: needs a running game - proven by games/bramblewick
+public define editor_undoes() -> text:
+    what = slot_get("engine:undoes", "")
+    if what is not "":
+        slot_set("engine:undoes", "")
+        slot_set("engine:went back", 2)
+    what
+
 define as_told given game, parts, wish (was: Around<game, parts, Machine<wish> >, told: function(game, Scene<parts>) -> maybe Scene<parts>) -> Around<game, parts, Machine<wish> >:
     if not was.live.is_on or not was.kept.desk.is_open: return was
+    went_back = slot_get("engine:went back", 0)
+    if went_back > 0: slot_set("engine:went back", went_back - 1)
+    # What it makes of a change in the editor is no change of its own.
+    is_answer = was.live.edits is not slot_get("engine:told of", was.live.edits)
+    slot_set("engine:told of", was.live.edits)
     choose told(was.now, was.live.scene):
         none then was
         some(scene) then
             edit live = was.live
             # The first time there is nothing to go back to.
-            if length(live.scene.things) is 0: give_scene(edit live, scene)
+            if length(live.scene.things) is 0 or went_back > 0: give_scene(edit live, scene)
             else:
-                choose write_scene(edit live, scene, "by hand"):
+                choose if is_answer then settle_scene(edit live, scene) else write_scene(edit live, scene, "by hand"):
                     ok(_) then _ = 0
                     error(why) then log_warn(why)
+            slot_set("engine:told of", live.edits)
             Around{..was, live: live}
 
 # The editor comes first of all, and only while the game is worked on.
@@ -1525,14 +1762,16 @@ define edited given game, parts, wish (was: Around<game, parts, Machine<wish> >,
     if (is_open or asks) and length(told.boxes) is 0: told = sights_by_scene(was.live.scene, if asks then 100000 else most_guessed)
     if is_open: m.desk.would_is_seen = slot_get("engine:would seen", false)
     slot_set("engine:would seen", false)
-    edit w = edit_turn(engine_tools(was.live) + [coating_tool(was.live), library_tool(was.live), brush_tool(was.live, brush_ground()), cost_tool(was.live), travel_tool(was.live, travel_ground()), helper_tool(was.live)] + (if has_masonry() then [mason_tool(was.live)] else []) + tools, Worked{game: was.now, live: was.live, desk: m.desk}, was.left, told)
+    edit w = edit_turn(engine_tools(was.live) + (if in_space() then [coating_tool(was.live)] else []) + [library_tool(was.live)] + (if in_space() then [brush_tool(was.live, brush_ground())] else []) + [cost_tool(was.live)] + (if in_space() or slot_has("engine:goers") then [travel_tool(was.live, travel_ground())] else []) + [helper_tool(was.live)] + (if is_mixed_by_scene() then [mixer_tool(was.live)] + (if in_space() then [ambience_tool(was.live, ambience_ground())] else []) else []) + (if has_masonry() then [mason_tool(was.live)] else []) + tools, Worked{game: was.now, live: was.live, desk: m.desk}, was.left, told)
     m.desk = w.desk
     # What was taken in this picture is in the hand from its first step.
     if m.desk.is_open: slot_set("engine:holds", m.desk.hand)
+    if is_open: slot_set("engine:undoes", undo_passed())
     seen_with = w.desk.told
     helper_turn(edit w.live, () -> text: told_of_game(seen_with))
     cost_turn(was.left.step)
     if m.desk.is_open: travel_seen(edit m.desk, screen_in(m.desk.room, was.left), travel_ground())
+    if m.desk.is_open: ambience_seen(edit m.desk, screen_in(m.desk.room, was.left))
     if m.desk.is_open or slot_has("engine:would"): slot_set("engine:would", if m.desk.is_open then m.desk.would else none)
     if m.desk.flies.is_on: look_through(some(Eye{from: m.desk.flies.from, at: flies_at(m.desk.flies), fov: flies_fov(m.desk.flies, told.fov), lean: 0, sharp_at: 0, blur: 0, near: flies_near(m.desk.flies)}))
     else if was.kept.desk.flies.is_on: look_through(none)
@@ -1540,7 +1779,20 @@ define edited given game, parts, wish (was: Around<game, parts, Machine<wish> >,
     if m.desk.is_open: keep_to(m.desk.room)
     Around{..was, now: w.game, live: w.live, kept: m, left: w.desk.left}
 
-can_have = "WHAT A THING CAN HAVE\n    at = (x, y, z)\n    turned = 0.25, parts of a whole turn about the up axis, and tilted = 0.1\n    size = (1, 2, 1), times as large\n    form = ball(0.5), box((1, 1, 1)), block((1, 1, 1)) with soft edges, or tube((0.2, 3)), radius and length\n    model = \"name\", and wears = \"material\"\n    paint = (0.6, 0.4, 0.3), red, green and blue from 0 to 1\n    coat = (rough: 0.8, metal: 0, glow: 2), all may be left out\n    light = (colour: (3, 2, 1), reach: 6)\n    goes = (over: 12, how: round_and_round, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (3, 0, 0))]), a way it goes by itself, from its `at`\nA thing may have things of its own under it, four spaces in, as `thing glow:`. Their `at` is from it. Names are small letters, digits and `_`, and no two alike in the same place."
+# The scenes that are open beside each other in the editor. Those that go on while they are not seen hear nothing of the hand.
+define with_tabs given game, parts, art, wish (e: Engine<game, parts, art, wish>, was: Around<game, parts, Machine<wish> >) -> Around<game, parts, Machine<wish> >:
+    # With one scene and a shut editor there is nothing to do.
+    if not was.live.is_on or not was.kept.desk.is_open and length(was.kept.desk.tabs) < 2: return was
+    edit m = was.kept
+    edit g = was.now
+    edit live = was.live
+    quiet = Screen{..was.left, events: [], down: [], step: 1 / steps_a_second()}
+    unseen = (other: game) -> game: run_systems(e.systems, other, Turn{hands: still_hands(), began: [], did: [], step: quiet.step, screen: quiet})
+    is_other = scenes_turn(edit g, edit live, edit m.desk, Opens{file: e.file, scenes: e.scenes, fresh: e.fresh, stand: e.stand, step: unseen}, was.stepped)
+    if is_other: slot_set("engine:another", true)
+    Around{..was, now: g, live: live, kept: m, is_other: is_other}
+
+can_have = "WHAT A THING CAN HAVE\n    at = (x, y, z)\n    turned = 0.25, parts of a whole turn about the up axis, and tilted = 0.1\n    size = (1, 2, 1), times as large\n    form = ball(0.5), box((1, 1, 1)), block((1, 1, 1)) with soft edges, or tube((0.2, 3)), radius and length\n    model = \"name\", and wears = \"material\"\n    paint = (0.6, 0.4, 0.3), red, green and blue from 0 to 1\n    coat = (rough: 0.8, metal: 0, glow: 2), all may be left out\n    light = (colour: (3, 2, 1), reach: 6)\n    goes = (over: 12, how: round_and_round, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (3, 0, 0))]), a way it goes by itself, from its `at`\nA thing may have things of its own under it, four spaces in, as `thing glow:`. Their `at` is from it. Names are small letters, digits and `_`, and no two alike in the same place.\n    mix = (loud: 0.8, low_pass: 8000, high_pass: 80, compress: 0.4, echo: 0.2, echo_seconds: 0.35, reverb: 0.2, reverb_seconds: 1.8, room: 0), what the group of sounds called as the thing goes through, or all of it when the thing is called everything\n    mix_mood = 0.5, seconds: the mixes in this thing and under it hold only while the game is in the mood that is called as the thing\n    sound_zone = (size: (8, 3, 8), bed: \"rain\", loud: 1, soft: 1, room: 2.4, wet: 0.2, mood: \"under_water\"), a box standing on its `at` with a sound in it: {join(ambience_names(), ", ")}. `room` is how many seconds it rings in there, and `mood` one of the moods"
 
 # What is true of this game, for an AI that is to build in it.
 define told_of_game(seen: Sights) -> text:
@@ -1622,7 +1874,8 @@ define tell_sights given own (edit w: Shown, t: Things<own>, eye: Eye):
     slot_set("engine:goers", goers_of(t, chosen))
     if w.told is not t.changed:
         w.told = t.changed
-        w.boxes = boxes_of(t, w.rooms)
+        keep_boxes(edit w.boxed, t, w.rooms)
+        w.boxes = w.boxed.boxes
     if wanted is 2 and w.told_bodies is not t.changed:
         w.told_bodies = t.changed
         w.bodies = bodies_of(t)
@@ -1649,36 +1902,66 @@ define with_figures(boxes: list of ThingBox) -> list of ThingBox:
 
 # `rooms` is what each model takes up.
 define boxes_of given own (t: Things<own>, rooms: table of ModelRoom = {}) -> list of ThingBox:
+    edit kept = no_boxes
+    keep_boxes(edit kept, t, rooms)
+    kept.boxes
+
+# The box of each thing by its place, and the number it had when that was worked out: only what has got another is looked at again.
+type BoxesKept: rooms: number, turns: list of u32, marks: list of u32, there: list of maybe ThingBox, boxes: list of ThingBox
+
+no_boxes = BoxesKept{rooms: 0, turns: [], marks: [], there: [], boxes: []}
+
+define keep_boxes given own (edit kept: BoxesKept, t: Things<own>, rooms: table of ModelRoom):
+    # A model that has come in is as large as it is, and not as was guessed.
+    if kept.rooms is not length(rooms): kept = BoxesKept{..no_boxes, rooms: length(rooms)}
+    edit turns = kept.turns
+    edit marks = kept.marks
+    edit there = kept.there
     edit out: list of ThingBox = []
-    loop id in ids(t.who):
-        it = has_now(t, id)
-        if it.at is none and it.form is none or is_hidden(t, id): continue
-        spot = place_in(t, id)
-        # What has no form of its own, as a lamp, is still to be found with a hand.
-        edit size = vec3(0.3, 0.3, 0.3)
-        edit up: f32 = 0
-        if it.model is not none and has(rooms, said(it.model, "")):
-            room = rooms[said(it.model, "")]
-            out = append(out, ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, times(room.middle, spot.size))), times(room.size, spot.size)), turned: spot.turned})
-            continue
-        choose it.form:
-            some(f) then:
-                made = form_of(f)
-                size = times(times(made.size, made.fills), spot.size)
-                if made.name is "tube": up = size.y / 2
-            none then:
-                # A plant is taken by its stem.
-                if it.plant is not none:
-                    size = times(vec3(0.6, 1.2, 0.6), spot.size)
-                    up = size.y / 2
-        choose it.line:
-            some(l) then:
-                middle, whole = built_box(path_in(t, id), l)
-                out = append(out, ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, middle)), whole), turned: spot.turned})
-                continue
+    loop slot, turn in t.who.turns:
+        if slot >= length(turns):
+            turns = append(turns, 0 as u32)
+            marks = append(marks, 0 as u32)
+            there = append(there, none)
+        # An even turn is a place where nobody is.
+        if turn % 2 is 0: continue
+        id = Id{slot: slot, turn: turn}
+        mark = change_no(t, id)
+        if turns[slot] is not turn or marks[slot] is not mark:
+            turns[slot] = turn
+            marks[slot] = mark
+            there[slot] = box_there(t, id, rooms)
+        choose there[slot]:
+            some(b) then out = append(out, b)
             none then _ = 0
-        out = append(out, ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, vec3(0, up, 0))), size), turned: spot.turned})
-    out
+    kept = BoxesKept{rooms: kept.rooms, turns: turns, marks: marks, there: there, boxes: out}
+
+define box_there given own (t: Things<own>, id: Id, rooms: table of ModelRoom) -> maybe ThingBox:
+    it = has_now(t, id)
+    if it.at is none and it.form is none or is_hidden(t, id): return none
+    spot = place_in(t, id)
+    # What has no form of its own, as a lamp, is still to be found with a hand.
+    edit size = vec3(0.3, 0.3, 0.3)
+    edit up: f32 = 0
+    if it.model is not none and has(rooms, said(it.model, "")):
+        room = rooms[said(it.model, "")]
+        return some(ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, times(room.middle, spot.size))), times(room.size, spot.size)), turned: spot.turned})
+    choose it.form:
+        some(f) then:
+            made = form_of(f)
+            size = times(times(made.size, made.fills), spot.size)
+            if made.name is "tube": up = size.y / 2
+        none then:
+            # A plant is taken by its stem.
+            if it.plant is not none:
+                size = times(vec3(0.6, 1.2, 0.6), spot.size)
+                up = size.y / 2
+    choose it.line:
+        some(l) then:
+            middle, whole = built_box(path_in(t, id), l)
+            return some(ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, middle)), whole), turned: spot.turned})
+        none then _ = 0
+    some(ThingBox{..thing_box(path_in(t, id), add(spot.at, turn(spot.turned, vec3(0, up, 0))), size), turned: spot.turned})
 
 # What stands there, for a line from the eye to meet.
 type Body: path: text, spot: Where, form: maybe Form, model: text
@@ -1721,6 +2004,9 @@ define goer_of given own (t: Things<own>, id: Id) -> Traveller:
     above = if up is id then part_or(t.base, t.who, id, middle_of_all) else place_in(t, up)
     Traveller{path: path_in(t, id), at: stands_in(above, moved_as(it)).at, turned: above.turned, size: above.size, goes: it.goes}
 
+define ambience_ground() -> AmbienceGround:
+    AmbienceGround{meets: (from: Vec3, way: Vec3) -> maybe Vec3: met_beside(from, way, "")}
+
 define travel_ground() -> TravelGround:
     TravelGround{all: () -> list of Traveller: goers_now().all, stands: goer_named, meets: met_beside}
 
@@ -1728,8 +2014,13 @@ define goer_named(path: text) -> maybe Traveller:
     loop one in goers_now().chosen: if one.path is path: return some(one)
     none
 
-# The nearest that a look meets, but for the thing itself and what is on it.
+# What goes in a game in the plane, and what is chosen there and could be given a way, for the tool Timeline. Said once a picture.
+# no example: changes the editor - proven by templates/2d
+public define goers_in_plane(all: list of Traveller, chosen: list of Traveller): slot_set("engine:goers", Goers{all: all, chosen: chosen})
+
+# The nearest that a look meets, but for the thing itself and what is on it. In the plane it is the plane itself.
 define met_beside(from: Vec3, way: Vec3, path: text) -> maybe Vec3:
+    if not in_space(): return some(if way.z > -0.001 then from else add(from, scale(way, from.z / (0 - way.z))))
     all = solid_now()
     others = Solid{..all, bodies: keep(all.bodies, (b: Body) -> truth: b.path is not path and not starts_with(b.path, "{path}."))}
     ground = if has_masonry() then ground_met((p: Vec3) -> f32: masonry_ground(p), from, way) else none
@@ -1849,14 +2140,20 @@ define one_picture given game, parts, art, wish (e: Engine<game, parts, art, wis
         _ = loading_look()
     edit stage = before
     stage.effort = effort_in(m.now)
+    stage.fine = fine_in(m.now)
     # Nothing is heard of a game that is not in sight.
     set_speakers(edit stage.speakers, if is_loading(m.load) then silent(m.now) else if m.is_away and not is_heard_away(m.now) then silent(m.now) else m.now)
     stage.unseen = is_unseen(m)
     if stage.unseen: no_picture()
+    # What the tools show by itself, whichever way the game is drawn.
+    if m.desk.is_open:
+        if coating_asks(): show_coatings()
+        draw_previews(see.screen.time, see.screen.step, see.screen.scale)
     loop p in e.systems:
         draw_it: function(Sight<game>, Stage<art>) -> Stage<art> = p.draw
         measure p.name: stage = draw_it(see, stage)
     if m.desk.is_open: hear_masonry(edit stage.speakers, m.desk.told, see.screen.step, some(m.desk.belt))
+    set_moods(edit stage.speakers, if m.open then ["menu"] else [], "the menu")
     speak(edit stage.speakers)
     stage
 
@@ -1933,7 +2230,9 @@ public type Growing: kind: text, style: maybe text, seed: maybe number, age: may
 # `seen_to` is how many metres away it and what is under it matter, for a scene in pieces: `stand_in_pieces` works it out
 # where it is not said. `painted` is one stroke of the editor's brush, on the thing it stands under. `line` is a wall, a house or a road, for a game that
 # has said what it builds with, see the orb `mason`. `goes` is a way that the thing goes by itself, see the orb `travel` and `things_go`.
-public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, locked: maybe truth, seen_to: maybe f32, painted: maybe Painted, plant: maybe Growing, line: maybe MasonLine, goes: maybe Travel, looks_at: maybe Vec3, lasts: maybe f32, scene: maybe text, own: maybe own
+# `mix` is what a group of sounds goes through, named as the thing is, and `mix_mood` makes the thing one that is there for a while: see the orb `mixer`. `sound_zone` is a
+# place with a sound of its own, see the orb `ambience`.
+public type Has given own: at: maybe Vec3, turned: maybe f32, tilted: maybe f32, size: maybe Vec3, form: maybe Form, model: maybe text, words: maybe Lettering, paint: maybe Vec3, coat: maybe Coat, wears: maybe text, glass: maybe Pane, skin: maybe truth, light: maybe Shines, sky: maybe Sky, hidden: maybe truth, locked: maybe truth, seen_to: maybe f32, painted: maybe Painted, plant: maybe Growing, line: maybe MasonLine, goes: maybe Travel, looks_at: maybe Vec3, lasts: maybe f32, scene: maybe text, mix: maybe Strip, mix_mood: maybe f32, sound_zone: maybe SoundZone, own: maybe own
 
 # Where one is that `move_thing` has moved, from what it stands under. `turns` is false for one that nobody has said a turn of.
 public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
@@ -2070,7 +2369,7 @@ public define things_where given own (t: Things<own>, test: function(Has<own>) -
 # A thing that has nothing yet, for a game that makes its scene itself: `Has{..nothing_had(), at: some(p)}`.
 # no example: needs a type - proven by games/bramblewick
 public define nothing_had given own () -> Has<own>:
-    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, locked: none, seen_to: none, painted: none, plant: none, line: none, goes: none, looks_at: none, lasts: none, scene: none, own: none}
+    Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, locked: none, seen_to: none, painted: none, plant: none, line: none, goes: none, looks_at: none, lasts: none, scene: none, mix: none, mix_mood: none, sound_zone: none, own: none}
 
 # What a thing has now.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
@@ -2707,7 +3006,7 @@ type How: in_coat, in_material, in_skin(Material), in_glass(Glass), in_file(text
 
 # What the things of a scene need on the card. One for each game, made in `prepare`. `render` is the game's to set, as
 # its mist and mood.
-public type Shown: render: Render, materials: Materials, models: table of Mesh, letters: Font, carved: Font, look: Look, skin: Look, glass: Look, kinds: table of number, meshes: list of Mesh, meshes_until: number, model: maybe Mixed, lists: list of DrawnList, free: list of truth, cooks: truth, coats: list of Coated, coats_there: Given, drawn: list of Drawn, round: list of Round, asked_from: Vec3, slots: list of SlotDrawn, seen: u32, lamps: list of Lamp, beams: list of Beam, light: Daylight, told: number, boxes: list of ThingBox, told_bodies: number, bodies: list of Body, reaches: table of f32, painted: list of SurfaceMark, masonry: MasonDrawn, files: Assets, rooms: table of ModelRoom, from_files: table of GlbModel, looked_at: f32
+public type Shown: render: Render, materials: Materials, models: table of Mesh, letters: Font, carved: Font, look: Look, skin: Look, glass: Look, kinds: table of number, meshes: list of Mesh, meshes_until: number, model: maybe Mixed, lists: list of DrawnList, free: list of truth, cooks: truth, coats: list of Coated, coats_there: Given, drawn: list of Drawn, round: list of Round, asked_from: Vec3, slots: list of SlotDrawn, seen: u32, lamps: list of Lamp, beams: list of Beam, light: Daylight, told: number, boxes: list of ThingBox, boxed: BoxesKept, told_bodies: number, bodies: list of Body, reaches: table of f32, painted: list of SurfaceMark, masonry: MasonDrawn, files: Assets, rooms: table of ModelRoom, from_files: table of GlbModel, looked_at: f32
 
 nobody = Copy{at: Vec3{x: 0, y: -1000, z: 0}, turned: Quat{x: 0, y: 0, z: 0, w: 1}, size: Vec3{x: 0.001, y: 0.001, z: 0.001}, paint: Vec3{x: 0, y: 0, z: 0}}
 in_a_kind = 48
@@ -2718,7 +3017,7 @@ no_coat = Material{rough: 0.85, metal: 0, glow: 0, grain: 0, fine: 6}
 public define new_shown(materials: list of Source = [], models: table of Mesh = {}, side: number = 1024, effort: Effort = by_device()) -> Shown:
     all = new_materials(side, append(materials, plain_white()))
     lists = [new_list("coat", in_coat), new_list("material", in_material)]
-    Shown{render: new_render(effort: effort), materials: all, models: models, letters: font_body(), carved: font_title(), look: own_look(shader_of(paint_coated)), skin: skin_look(), glass: glass_look(), kinds: {}, meshes: [], meshes_until: many_meshes, model: none, lists: lists, free: [], cooks: true, coats: [], coats_there: keep_data([coat_of(none)]), drawn: [], round: [], asked_from: vec3(0, 0, 0), slots: [], seen: 0, lamps: [], beams: [], light: day(12), told: -1, boxes: [], told_bodies: -1, bodies: [], reaches: {}, painted: [], masonry: new_mason_drawn(), files: new_assets(), rooms: rooms_of(models), from_files: {}, looked_at: 0}
+    Shown{render: new_render(effort: effort), materials: all, models: models, letters: font_body(), carved: font_title(), look: own_look(shader_of(paint_coated)), skin: skin_look(), glass: glass_look(), kinds: {}, meshes: [], meshes_until: many_meshes, model: none, lists: lists, free: [], cooks: true, coats: [], coats_there: keep_data([coat_of(none)]), drawn: [], round: [], asked_from: vec3(0, 0, 0), slots: [], seen: 0, lamps: [], beams: [], light: day(12), told: -1, boxes: [], boxed: no_boxes, told_bodies: -1, bodies: [], reaches: {}, painted: [], masonry: new_mason_drawn(), files: new_assets(), rooms: rooms_of(models), from_files: {}, looked_at: 0}
 
 define plain_white() -> Source: plain("white", vec3(1, 1, 1), 0.8)
 
@@ -3321,6 +3620,10 @@ define lowest_in(mesh: Mesh) -> f32:
 public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, given_eye: Eye, also: list of Copies = [], bright: f32 = 1, lit: list of Lamp = []):
     eye = eye_in_use(given_eye)
     tell_sights(edit w, t, eye)
+    # Of another scene nothing of the light of the one before is left.
+    if slot_get("engine:another", false):
+        slot_set("engine:another", false)
+        see_anew(edit w.render)
     library_is_open = library_asks()
     came = models_come(edit w, s.time, library_is_open)
     others = ask_who_is_near(edit w, eye.from)
@@ -3339,7 +3642,6 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, g
         slot_set("engine:remade", part(names, 1, length(names)))
     loop it in slot_get("engine:covered", no_covers()): recover(edit w.materials, it.name, it.cover)
     if slot_has("engine:covered"): slot_set("engine:covered", no_covers())
-    if coating_asks(): show_coatings()
     if slot_has("helper:now") and not slot_has("engine:names"):
         stuffs = loop s in w.materials.sources: collect s.name
         slot_set("engine:names", "{if length(w.models) > 0 then "Models there are: {join(keys(w.models), ", ")}. " else ""}Materials: {join(stuffs, ", ")}.")
@@ -3521,6 +3823,44 @@ define test_the_makers_of_cards_are_in_the_menu_where_they_are():
     require sharp_rows("Picture", no_settings(), ["dlss"])[1].rests and not sharp_rows("Picture", no_settings(), ["dlss"], "dlss")[1].rests
     loop r in all: require without_chosen(changed_by(no_settings(), r.name, r.held), r.name) is without_chosen(no_settings(), r.name)
 
+define test_a_window_has_the_sizes_there_is_room_for():
+    two = [Display{width: 1920, height: 1080}, Display{width: 2560, height: 1440}]
+    rows = screen_rows("Picture", no_settings(), two, 0, 1)
+    require rows[0].name is "display" and rows[0].held is one_of(["Where the window is", "1: 1920 × 1080", "2: 2560 × 1440"], 0)
+    require rows[1].held is one_of(["1280 × 720", "1366 × 768", "1600 × 900"], 0) and not rows[1].rests
+    mine = changed_by(changed_by(no_settings(), "window", one_of(["1280 × 720", "1600 × 900"], 1)), "display", one_of(["", "", ""], 2))
+    require size_said(mine, 1) is (1600, 900) and screen_of(mine).display is some(2)
+    # One of its own stands among them, and a screen that is not there any longer is no choice.
+    odd = Settings{..no_settings(), screen: some(OnScreen{..screen_of(mine), width: some(1500), height: some(900), fills: some(true)})}
+    require screen_rows("Picture", odd, [two[0]], 0, 1)[0].held is one_of(["1280 × 720", "1366 × 768", "1500 × 900", "1600 × 900"], 2)
+    require screen_rows("Picture", odd, two, 1, 1)[1].rests and length(screen_rows("Picture", odd, [], 0, 1)) is 0
+
+define test_it_is_heard_where_one_says():
+    there = ["Speakers", "Headphones (USB)"]
+    mine = changed_by(no_settings(), "output", one_of(["By itself"] + there, 2))
+    require sound_of(mine).output is some("Headphones (USB)") and held_pick(output_rows("Sound", mine, there)[0].held) is 2
+    # Pulled out it is heard where the computer has it, and nobody is asked when there is but one.
+    require held_pick(output_rows("Sound", mine, ["Speakers", "Television"])[0].held) is 0 and length(output_rows("Sound", mine, ["Speakers"])) is 0
+
+define test_how_finely_it_is_drawn():
+    require fine_pick(no_settings()) is 0 and fine_in(changed_by(no_settings(), "fine", one_of([], 5))) is 0.5
+    require memory_told(swedish(), (1234, 4096)) is " Av grafikkortets minne har spelet 1.2 av 4.0 GB." and memory_told(english(), (0, 0)) is ""
+
+define test_what_is_only_tried_goes_back():
+    scene: Scene<truth> = Scene{things: []}
+    e = Engine{title: "", settings: no_settings(), scene: scene, file: "", actions: [], keeps: "", theme: tool_theme(), says: english(), fresh: () -> number: 0, stand: (g: number, _s: Scene<truth>) -> number: g, prepare: (_s: Screen) -> truth: true, systems: []}
+    edit m = new_machine(e, no_settings(), orion_loading())
+    m.before = no_settings()
+    m.mine = changed_by(no_settings(), "window", one_of(["1600 × 900"], 0))
+    m.stood = [0, 1280, 720]
+    m.tries = try_for
+    put_to_use(edit m, e.settings, [])
+    show_page(edit m, settings_page)
+    s = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    require has(loop w in words_in(page_view("Glade", english(), m, s, [], false)): collect "{w}", "keep_tried")
+    give_back(edit m, e.settings, [])
+    require m.tries is 0 and size_said(m.now, 1) is (1280, 720) and not has(loop w in words_in(page_view("Glade", english(), m, s, [], false)): collect "{w}", "keep_tried")
+
 define test_what_is_chosen_lies_over_what_was_made():
     made = Settings{..no_settings(), sound: some(Heard{..sound_of(no_settings()), groups: some({"music": 0.5})})}
     all = settings_list(english(), made)
@@ -3574,6 +3914,28 @@ define test_a_menu_that_is_let_be_goes_slower():
     require enough_pictures(false, false, 9) is 0 and enough_pictures(true, false, 0) is 0 and enough_pictures(true, false, 9) is eased_hands
     require enough_pictures(false, true, 0) is eased_hands and enough_pictures(false, true, 9) is eased_menu
 
+define test_a_scene_mixes_its_sounds():
+    read = "thing sound:\n    thing music:\n        mix.loud = 0.5\n    thing steps:\n        hidden = true\n        mix.loud = 0\n    thing combat:\n        mix_mood = 0.6\n        thing music:\n            mix = (loud: 1.2, compress: 0.4)\n" as result Scene<Has<EngineTestOwn> >
+    edit t: Things<EngineTestOwn> = new_things()
+    choose read:
+        ok(scene) then: stand_things(edit t, scene)
+        error(why) then: require why is ""
+    all = mixes_in(t)
+    # What is hidden says nothing.
+    require (loop m in all: collect m.path) is ["sound.music", "sound.combat", "sound.combat.music"]
+    require all[1].mood is some(0.6) and all[1].mix is none
+
+define test_a_scene_has_places_that_sound():
+    read = "thing hill:\n    at = (10, 1, 0)\n    turned = 0.25\n    size = (1, 2, 1)\n    thing cave:\n        at = (2, 0, 0)\n        sound_zone = (size: (8, 3, 4), bed: \"drips\", room: 2.4)\n    thing shut:\n        hidden = true\n        sound_zone.size = (1, 1, 1)\n" as result Scene<Has<EngineTestOwn> >
+    edit t: Things<EngineTestOwn> = new_things()
+    choose read:
+        ok(scene) then: stand_things(edit t, scene)
+        error(why) then: require why is ""
+    all = places_in(t)
+    require length(all) is 1 and all[0].path is "hill.cave" and all[0].zone.bed is some("drips")
+    require distance(all[0].at, vec3(10, 1, -2)) < 0.001 and all[0].scaled.y is 2
+    require all[0].said is vec3(2, 0, 0) and all[0].under_scaled.y is 2
+
 define test_a_thing_stands_on_the_one_above_it():
     read = "thing table:\n    at = (1, 2, 0)\n    turned = 0.25\n    size = (2, 2, 2)\n    thing cup:\n        at = (1, 0, 0)\n        form = ball(0.1)\n        own.speed = 3\nthing air:\n    sky.hour = 9\n" as result Scene<Has<EngineTestOwn> >
     edit t: Things<EngineTestOwn> = new_things()
@@ -3610,6 +3972,30 @@ define test_the_editor_is_told_where_things_are():
     require (loop b in all: collect b.path) is ["table", "table.cup"]
     require distance(all[0].at, vec3(1, 3, 0)) < 0.001 and distance(all[0].size, vec3(2, 2, 2)) < 0.001
     require distance(all[1].at, vec3(3, 2, 0)) < 0.001 and distance(all[1].size, vec3(0.4, 0.4, 0.4)) < 0.001
+
+define test_only_the_box_of_what_has_changed_is_worked_out():
+    read = "thing table:\n    at = (1, 2, 0)\n    form = box((1, 1, 1))\n    thing cup:\n        at = (1, 0, 0)\n        form = ball(0.1)\nthing tree:\n    at = (5, 0, 0)\n    form = tube((0.5, 1))\n" as result Scene<Has<EngineTestOwn> >
+    edit t: Things<EngineTestOwn> = new_things()
+    choose read:
+        ok(scene) then stand_things(edit t, scene)
+        error(why) then:
+            require why is ""
+    edit kept = no_boxes
+    keep_boxes(edit kept, t, {})
+    require length(kept.boxes) is 3
+    # Not one of these is true, so it is seen which are worked out.
+    kept.there = loop _b in kept.there: collect some(thing_box("old", vec3(0, 0, 0), vec3(1, 1, 1)))
+    table_id = t.named["table"]
+    move_thing(edit t, table_id, vec3(2, 2, 0), none)
+    keep_boxes(edit kept, t, {})
+    # The cup stands on the table and goes with it.
+    require (loop b in kept.boxes: collect b.path) is ["table", "table.cup", "old"] and distance(kept.boxes[1].at, vec3(3, 2, 0)) < 0.001
+    change_thing(edit t, table_id, Has{..has_now(t, table_id), hidden: some(true)})
+    keep_boxes(edit kept, t, {})
+    require (loop b in kept.boxes: collect b.path) is ["old"]
+    remove_thing(edit t, t.named["tree"])
+    keep_boxes(edit kept, t, {})
+    require kept.boxes is boxes_of(t) and length(kept.boxes) is 0
 
 define test_the_editor_sees_only_what_has_come():
     town = engine_test_scene(engine_test_town())
@@ -3999,7 +4385,7 @@ define test_the_menu_is_gone_through():
         now = turn_with(now, [Event{what: "mouse_move", key: "", x: at.x, y: at.y}])
         turn_with(now, [Event{what: "mouse_down", key: "mouse_left", x: at.x, y: at.y}, Event{what: "mouse_up", key: "mouse_left", x: at.x, y: at.y}])
     live: Bridge<number, truth> = Bridge{..open_bridge("", 0), is_on: false}
-    first = Around{now: 5, kept: new_machine(e, no_settings(), orion_loading()), live: live, left: empty, stepped: 1, still: false}
+    first = Around{now: 5, kept: new_machine(e, no_settings(), orion_loading()), live: live, left: empty, stepped: 1, still: false, is_other: false}
 
     edit now = pressed_at(first, "Menu")
     # While the menu is there the game stands still, and it was kept when the menu came.
