@@ -132,6 +132,8 @@ static void takes_picture(long long turn) {
     if (!heap_asks || (turn > 30 && turn % 30)) return;
     lock_take(&take_lock);
     take_looked();
+    /* What it takes to begin is not what a picture takes. */
+    if (turn == 30) for (int i = 0; i < TAKE_WAYS; i++) take_ways[i].taken = take_ways[i].now;
     if (turn >= take_next_at) {
         for (int i = 0; i < TAKE_WAYS; i++) take_ways[i].early = take_ways[i].mid, take_ways[i].mid = take_ways[i].seen;
         take_early_at = take_mid_at;
@@ -143,7 +145,7 @@ static void takes_picture(long long turn) {
 static void takes_write(FILE *f) {
     if (!take_ways) return;
     if (!turns_recorded) take_looked();
-    fprintf(f, "held %lld %lld\n", turns_recorded, take_early_at);
+    fprintf(f, "held %lld %lld\n", turns_recorded > 30 ? turns_recorded - 30 : 0, take_early_at);
     for (int i = 0; i < TAKE_WAYS; i++) {
         const take_way *w = &take_ways[i];
         if (!w->count) continue;
