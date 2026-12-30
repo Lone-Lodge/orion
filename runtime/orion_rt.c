@@ -1245,6 +1245,27 @@ static const char *orion_file_read_live(const char *path) {
     if ((long long)got != size) ((long long *)buf)[-1] = (long long)got;
     return buf;
 }
+/* `host_lines_from` for file after file, all read to the same place. */
+const char *host_lines_of(const char *path, const char *heads) {
+    static char *held;
+    static size_t room;
+    FILE *fp = file_to_read(path);
+    if (!fp) return orion_text_empty();
+    size_t got = 0;
+    for (;;) {
+        if (room - got < 4096) {
+            char *wider = (char *)realloc(held, room = room ? room * 2 : 1 << 20);
+            if (!wider) { free(held); held = NULL; room = 0; fclose(fp); return orion_text_empty(); }
+            held = wider;
+        }
+        size_t more = fread(held + got, 1, room - got, fp);
+        if (!more) break;
+        got += more;
+    }
+    fclose(fp);
+    return lines_from(held, (long long)got, heads);
+}
+
 /* weak under EN generation: en seed-kompilator fran fore flytten bar
  * annu definitionerna som IR - weak later den lanka; nya kompilatorer
  * deklarerar bara och far C-varianterna. Kan tas bort nasta arv. */

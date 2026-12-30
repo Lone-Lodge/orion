@@ -1349,6 +1349,36 @@ void *orion_list_slice(const void *from, long long lo, long long hi) {
     return list;
 }
 
+char *orion_text_alloc(long long len);
+
+/* The lines of a file whose first letter is one of `heads`, each up to its first `(`. The compiler
+ * asks this of every orb there is before it reads a program, to know who declares what. */
+static const char *lines_from(const char *text, long long n, const char *heads) {
+    long long used = 0;
+    for (int fill = 0; ; fill = 1) {
+        char *out = fill ? orion_text_alloc(used) : NULL;
+        used = 0;
+        for (long long i = 0; i < n; i++) {
+            int wanted = 0;
+            for (const char *head = heads; *head; head++) wanted |= *head == text[i];
+            if (wanted) {
+                for (; i < n && text[i] != 10 && text[i] != '('; i++, used++)
+                    if (fill) out[used] = text[i];
+                if (fill) out[used] = 10;
+                used++;
+            }
+            const char *end = i < n ? (const char *)memchr(text + i, 10, (size_t)(n - i)) : NULL;
+            if (!end) break;
+            i = end - text;
+        }
+        if (fill) return out;
+    }
+}
+
+const char *host_lines_from(const char *text, const char *heads) {
+    return lines_from(text, ((const long long *)text)[-1], heads);
+}
+
 /* ---- In order ----
  * What `sorted` does with numbers and texts. Each item is given a key, a number
  * that orders as the item does. */
@@ -1825,7 +1855,6 @@ static int number_key_digits(long long key, char *out) {
     out[n] = 0;
     return n;
 }
-char *orion_text_alloc(long long len);
 static char *number_key_text(long long key) {
     char digits[24];
     int n = number_key_digits(key, digits);
