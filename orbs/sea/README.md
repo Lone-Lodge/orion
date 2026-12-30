@@ -38,7 +38,7 @@ draw_scene(edit render, view, land + things + [grass, sky] + draw_sea(edit sheet
 | how it is somewhere | `sea_at` `sea_high` `is_under` |
 | what floats | `float_all` `floated` `drive` |
 | draw it | `new_sea_view` `draw_sea` `wake_of` |
-| who is in the water | `Rings`: `wades` in every picture, `stirs` where something falls in, and `rings_at` in a look gives how the water leans and foams there |
+| who is in the water | `WaterRings`: `wades` in every picture, `stirs` where something falls in, and `rings_at` in a look gives how the water leans and foams there |
 | the edge of a beach | `wash_at`: how high the water stands there now, what still shines and how white it is |
 | for shaders | `rolled_over` `painted_water` `from_below` `foam_seen` `threads` |
 | under any water | `new_veil` `veiled_by` |
