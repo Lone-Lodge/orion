@@ -13,7 +13,7 @@ from scipy.signal import butter, sosfiltfilt
 RATE = 44100
 
 # name: what file, which seconds of it, ears, what is taken away under and over, how loud in LUFS, how good.
-# More than one piece are laid after each other, with a pause between where one is told.
+# More than one piece are laid after each other, with a pause between where one is told, and with `&` over each other.
 LOOPS = {
     "wind": ("wind.ogg", [None], 24, 2, 150, 5000, -26, 0),
     "rain": ("t_rain.ogg", [(1, 21)], 0, 2, 90, 9000, -26, 1),
@@ -22,8 +22,8 @@ LOOPS = {
     "fire": ("v_campfire.ogg", [(4, 32)], 0, 1, 60, 0, -28, 2),
     "crickets": ("t_crickets.mp3", [(0.3, 11.2)], 0, 2, 1500, 0, -28, 2),
     "birds": ("t_birds.ogg", [(0, 30.6)], 0, 2, 900, 0, -27, 2),
-    # Made by tools/crowd.or.
-    "crowd": ("crowd.wav", [(0, 25.9)], 0, 2, 130, 4200, -27, 0),
+    # Two rooms full of people, one over the other.
+    "crowd": ("260123.wav&23640.wav", [(0.5, 21.9), (0.2, 15.9)], 0, 2, 130, 5000, -27, 1),
     "drips": ("v_drips.ogg", [(0.5, 36)], 0, 1, 120, 0, -36, 1),
 }
 CALLS = {
@@ -86,12 +86,16 @@ def save(folder, name, x, loud, good):
 def loop(source, folder, name):
     files, cuts, seconds, ears, low, high, loud, good = LOOPS[name]
     parts = []
-    for file, cut in zip(files.split("+"), cuts):
+    for file, cut in zip(re.split("[+&]", files), cuts):
         x = read(source, file, ears)
         a, b = cut or even_piece(x, seconds)
         parts.append(x[int(a * RATE): int(b * RATE)])
     out = parts[0]
     fade = int(0.8 * RATE)
+    if "&" in files:
+        # Over each other, for as long as the shorter one lasts.
+        n = min(len(p) for p in parts)
+        out, parts = sum(p[:n] / p.std() for p in parts), []
     for p in parts[1:]:
         # The same water at the same strength.
         out = joined(out, p * (out.std() / p.std()), fade)
