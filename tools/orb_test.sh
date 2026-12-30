@@ -3,6 +3,7 @@
 #
 #   bash tools/orb_test.sh
 #   ONLY="flat ui" bash tools/orb_test.sh    # these orbs
+#   SLICE=2/3 bash tools/orb_test.sh         # the second third of them
 #
 # `example_check.sh` already runs every `example` line, and that covers the
 # one-line claims. It does NOT cover the test functions, and nobody noticed:
@@ -36,7 +37,8 @@ mkdir -p "$work"
 one() {
     local lib="$1" orb n proj rc=0 out broke known
     orb=$(basename "$(dirname "$lib")")
-    n=$(grep -c "^define test_\|^public define test_" "$lib")
+    # One that takes something is a helper of the others, and not run by itself.
+    n=$(grep -cE "^(public )?define test_[A-Za-z0-9_]*\(\)" "$lib")
     proj="$work/$orb"
     mkdir -p "$proj/src"
     printf '[package]\nname = "orbtest_%s"\nversion = "0.0.1"\n\n[orbs]\n%s = "path:../../../%s"\n' "$orb" "$orb" "$(dirname "$lib")" > "$proj/Orbit.toml"
@@ -60,6 +62,10 @@ one() {
     elif [ "$rc" != 0 ]; then
         printf '  %s: FAIL, orbit test exited %s\n%s\n' "$orb" "$rc" "$(printf '%s\n' "$out" | tail -8 | sed 's/^/    /')"
         touch "$proj.red"
+    elif [ "$(printf '%s\n' "$out" | awk '/^[0-9]+ test\(s\).* passed$/ { n += $1 } END { print n + 0 }')" != "$n" ]; then
+        # Green because nothing was asked is not green.
+        printf '  %s: FAIL, %s tests are written and orbit test did not run them all\n%s\n' "$orb" "$n" "$(printf '%s\n' "$out" | tail -4 | sed 's/^/    /')"
+        touch "$proj.red"
     else
         echo "  $orb: $n ok"
         for known in $KNOWN_RED; do
@@ -76,6 +82,7 @@ if [ -n "${ONLY:-}" ]; then
     libs=$(for lib in $libs; do case " $ONLY " in (*" $(basename "$(dirname "$lib")") "*) echo "$lib" ;; esac; done)
     [ -n "$libs" ] || { echo "orb tests: none in $ONLY"; exit 0; }
 fi
+[ -z "${SLICE:-}" ] || libs=$(printf '%s\n' $libs | awk -v at="${SLICE%/*}" -v of="${SLICE#*/}" 'NR % of == at % of')
 JOBS=$(getconf _NPROCESSORS_ONLN); [ "$JOBS" -gt 16 ] && JOBS=16
 fail=0
 printf '%s\n' $libs | xargs -P "$JOBS" -I{} bash -c 'one {}' || fail=1
