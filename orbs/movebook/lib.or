@@ -6,6 +6,8 @@
 #   move_held    how a figure of `motion` is held some seconds into one of them
 #   stood_at     the same where a figure stands
 #   lend_move    gives it to a model, on arms and legs of its own length, as one of the model's own
+#   MadeMove     one made by hand, out of keys: `made_there`, `keep_made`, `with_key`, `made_at`
+#   move_looked_at  how somebody is held in any movement there is, of `posture` or of a file
 #   acts_on      somebody who does one of them over what they do otherwise, and `over_it`, how that is held
 #
 #   why = take_moves("wave", bytes)
@@ -13,14 +15,19 @@
 #
 # They are kept for the whole program, beside the game and not in it. See README.md.
 
+use assets (folder_beside)
 use bvh
+use config
 use glb
+use iter (any, keep, sort_by)
 use math
 use motion
+use os (mkdir_all, write_file)
+use posture
 use puppet
 
 # One file: all that is in it, and where its bones are.
-type MoveFile: glb: Glb, rig: Rig
+type MoveFile: glb: Glb, rig: Rig, made: maybe MadeMove
 
 define no_files() -> table of MoveFile: {}
 define files_known() -> table of MoveFile: slot_get("movebook:files", no_files())
@@ -29,6 +36,11 @@ define files_known() -> table of MoveFile: slot_get("movebook:files", no_files()
 public define take_moves(file: text, bytes: text) -> text:
     example take_moves("cube", "solid cube") is "this is not a .bvh file"
     is_glb = bytes_count(bytes) > 4 and part(bytes, 0, 4) is "glTF"
+    if not is_glb and looks_made(bytes): return choose bytes as result MadeMove:
+        error(why) then why
+        ok(m) then:
+            take_made(file, m)
+            ""
     choose if is_glb then read_glb(bytes) else read_bvh(file, bytes):
         error(why) then why
         ok(g) then take_model_moves(file, g)
@@ -42,7 +54,7 @@ public define take_model_moves(file: text, g: Glb) -> text:
         ok(rig) then:
             edit all = files_known()
             # Only the bones and how they move: its form and its pictures are not kept for this.
-            all[file] = MoveFile{glb: Glb{..g, parts: [], images: [], grips: []}, rig: rig}
+            all[file] = MoveFile{glb: Glb{..g, parts: [], images: [], grips: []}, rig: rig, made: none}
             slot_set("movebook:files", all)
             slot_set("movebook:changed", slot_get("movebook:changed", 0) + 1)
             ""
@@ -91,6 +103,9 @@ public define move_lasts(called: text) -> f32:
 # With `in_place` it does not go anywhere: what the hips travel from the first moment to the last is taken away.
 # no example: wants a file - proven by test_a_movement_goes_to_another_body
 public define move_held(called: text, seconds: f32, b: Build, once: truth = false, in_place: truth = false) -> maybe Pose:
+    choose made_there(called):
+        none then _ = 0
+        some(m) then return some(made_held(m, if once then clamp(seconds, 0, m.seconds) else seconds, b))
     choose move_found(called):
         none then none
         some(it) then some(model_move_held(it.glb, it.rig, it.name, seconds, b, once, in_place))
@@ -135,6 +150,210 @@ define in_the_model(g: Glb, rig: Rig, b: Build, p: Pose) -> Stance:
     back = quat_back(a.turned)
     off = turn(back, scale(a.at, 1 / a.size))
     Stance{..a.stance, places: loop i, n in g.nodes: collect if n.under < 0 then NodePlace{..a.stance.places[i], at: add(a.stance.places[i].at, off)} else a.stance.places[i]}
+
+# --- Made by hand ---
+
+# A movement of one's own: how somebody is held at some moments of it, and softly from one to the next. It lies in `moves/wave.move`:
+#
+#   from = "stand"
+#   seconds = 1.2
+#   keys = [
+#       (when: 0.3, part: "left hand", by: (0.1, 0.9, 0.2)),
+#       (when: 0.6, part: "left hand", by: (0.3, 0.9, 0.2))
+#   ]
+#
+# `from` is what lies under it, one of `move_names` in `posture` or a movement in another file, that is as long as this one. After the last key it goes back to the first.
+public type MadeMove: from: text = "stand", seconds: f32 = 1, keys: list of MadeKey = []
+# From `when`, in seconds, `part` is moved and turned so. `by`, `turned` and `bent` are as in a `PostureTouch`.
+public type MadeKey: when: f32, part: text, by: maybe Vec3 = none, turned: maybe Vec3 = none, bent: maybe f32 = none
+
+define looks_made(bytes: text) -> truth:
+    start = part_or_all(bytes, 4000)
+    contains(start, "keys =") or contains(start, "seconds =") or contains(start, "from =")
+
+define part_or_all(s: text, most: number) -> text: text_of(bytes_part(s, 0, min(most, bytes_count(s))))
+
+# Makes it known, or known anew, as if it had been read from a file.
+# no example: wants the slots of a program - proven by test_a_move_is_made_by_hand
+public define take_made(file: text, m: MadeMove):
+    g = plain_body(1)
+    choose rig_of(g):
+        error(_why) then _ = 0
+        ok(rig) then:
+            b = build_of(rig)
+            many = max(to_whole(round(m.seconds * lent_often)), 1)
+            edit whole = g
+            add_movement(edit whole, file, loop i in 0 to many: collect in_the_model(g, rig, b, made_held(m, i * m.seconds / many, b)), many / m.seconds)
+            edit all = files_known()
+            all[file] = MoveFile{glb: whole, rig: rig, made: some(MadeMove{..m, seconds: max(m.seconds, least_made)})}
+            slot_set("movebook:files", all)
+            slot_set("movebook:changed", slot_get("movebook:changed", 0) + 1)
+
+# The shortest a movement can be made, in seconds.
+least_made = 0.1
+
+public define made_there(called: text) -> maybe MadeMove:
+    example made_there("nothing") is none
+    all = files_known()
+    if has(all, called) then all[called].made else none
+
+# Makes it known and writes it in the folder `moves` of the game. The answer is why it could not be written, or "". In a page it is there until that is closed.
+# no example: writes a file - proven by test_a_move_is_made_by_hand
+public define keep_made(file: text, m: MadeMove) -> text:
+    take_made(file, m)
+    _ = mkdir_all("moves")
+    folder = folder_beside("moves")
+    if folder is "": return "there is no folder to write `{file}` in"
+    choose try_write("{folder}/{file}.move", made_as_text(m)):
+        true then ""
+        false then "`moves/{file}.move` could not be written"
+
+define try_write(path: text, says: text) -> truth: write_file(path, says) is 1
+
+# As it is written in its file, one key a line.
+public define made_as_text(m: MadeMove) -> text:
+    example made_as_text(MadeMove{}) is "from = \"stand\"\nseconds = 1\nkeys = []\n"
+    lines = loop k in m.keys: collect "    " + key_as_text(k)
+    "from = {write_value(m.from)}\nseconds = {write_value(hundredths(m.seconds))}\nkeys = [{if length(lines) is 0 then "" else "\n" + join(lines, ",\n") + "\n"}]\n"
+
+define hundredths(x: f32) -> f32: round(x * 100) / 100
+define key_as_text(k: MadeKey) -> text:
+    all_of = write_value(MadeKey{when: hundredths(k.when), part: k.part, by: exact(k.by), turned: exact(k.turned), bent: k.bent})
+    replace(replace(replace(all_of, ", by: none", ""), ", turned: none", ""), ", bent: none", "")
+define exact(v: maybe Vec3) -> maybe Vec3:
+    choose v:
+        some(p) then some(vec3(round(p.x * 1000) / 1000, round(p.y * 1000) / 1000, round(p.z * 1000) / 1000))
+        none then none
+
+# How somebody is held in it, at 0 and looking along z.
+public define made_held(m: MadeMove, seconds: f32, b: Build) -> Pose:
+    example made_held(MadeMove{}, 0, person(1.8)).at.y > 0.8
+    f = figure(b, vec3(0, 0, 0), vec3(0, 0, 1))
+    held_so(made_under(m, seconds, f), f, made_at(m, seconds, "every"), not_worn)
+
+# What lies under the keys, for a figure where it is.
+public define made_under(m: MadeMove, seconds: f32, f: Figure) -> Pose:
+    example made_under(MadeMove{}, 0, figure(person(1.8), vec3(0, 0, 0), vec3(0, 0, 1))).at.y > 0.8
+    under = if is_some(made_there(m.from)) then "stand" else m.from
+    # So many times round as makes it go nearly as fast as it was.
+    rounds = max(round(m.seconds / max(any_move_seconds(under), 0.1)), 1)
+    share = seconds / max(m.seconds, least_made) * rounds
+    choose move_looked_at(under, share - floor(share), f):
+        some(p) then p
+        none then unwrap_or(shown_in("stand", 0, f), rest_pose(add(f.at, vec3(0, leg_length(f.build), 0))))
+
+# How somebody is held a `share` of the way through any movement there is, on the spot: one of `posture`, or of the files.
+public define move_looked_at(name: text, share: f32, f: Figure) -> maybe Pose:
+    example is_some(move_looked_at("walk", 0.5, figure(person(1.8), vec3(0, 0, 0), vec3(0, 0, 1))))
+    choose shown_in(name, share, f):
+        some(p) then some(p)
+        none then
+            choose move_held(name, share * move_lasts(name), f.build, once: true, in_place: true):
+                some(p) then some(stood_at(p, f))
+                none then none
+
+public define any_move_seconds(name: text) -> f32:
+    example any_move_seconds("walk") > 0.5
+    if move_seconds(name) > 0 then move_seconds(name) else move_lasts(name)
+
+# What is moved and turned `seconds` into it, for the move `named`.
+public define made_at(m: MadeMove, seconds: f32, named: text) -> Posture:
+    example length(made_at(MadeMove{keys: [MadeKey{when: 0, part: "head"}]}, 0.5, "wave").touches) is 1
+    edit touches: list of PostureTouch = []
+    loop part_name in parts_of_body:
+        its = keys_of(m, part_name)
+        if length(its) is 0: continue
+        by = loop k in its: collect unwrap_or(k.by, vec3(0, 0, 0))
+        turned = loop k in its: collect unwrap_or(k.turned, vec3(0, 0, 0))
+        way = (all_there: list of Vec3) -> Vec3: vec3(softly(its, m.seconds, seconds, loop v in all_there: collect v.x), softly(its, m.seconds, seconds, loop v in all_there: collect v.y), softly(its, m.seconds, seconds, loop v in all_there: collect v.z))
+        bends = any(its, (k: MadeKey) -> truth: is_some(k.bent))
+        touches = append(touches, PostureTouch{move: named, part: part_name, by: some(way(by)), turned: some(way(turned)), bent: if bends then some(softly(its, m.seconds, seconds, loop k in its: collect unwrap_or(k.bent, 0 as f32))) else none})
+    Posture{touches: touches, mixes: []}
+
+define by_time(keys_of_all: list of MadeKey) -> list of MadeKey: sort_by(keys_of_all, (a: MadeKey, b: MadeKey) -> truth: a.when < b.when)
+
+# Those of one part, by their time.
+define keys_of(m: MadeMove, part_name: text) -> list of MadeKey: by_time(loop k in m.keys where k.part is part_name: collect k)
+
+# From key to key and round to the first again: through each of them, softly, and never past what lies on both sides.
+define softly(its: list of MadeKey, long: f32, seconds: f32, values: list of f32) -> f32:
+    many = length(its)
+    if many is 1: return values[0]
+    at = seconds - floor(seconds / long) * long
+    edit nth = many - 1
+    loop i, k in its where k.when <= at: nth = i
+    if at < its[0].when: nth = many - 1
+    when = (i: number) -> f32: its[(i + many) % many].when + (if i < 0 then 0 - long else if i >= many then long else 0)
+    value = (i: number) -> f32: values[(i + many) % many]
+    # Before the first key it is on its way from the last.
+    from = if at < its[0].when then nth - many else nth
+    a = when_of(when, from)
+    b = when_of(when, from + 1)
+    room = max(b - a, 0.0001)
+    t = clamp((at - a) / room, 0, 1)
+    slope_a = slope(value(from) - value(from - 1), a - when_of(when, from - 1), value(from + 1) - value(from), room)
+    slope_b = slope(value(from + 1) - value(from), room, value(from + 2) - value(from + 1), when_of(when, from + 2) - b)
+    t2 = t * t
+    t3 = t2 * t
+    value(from) * (2 * t3 - 3 * t2 + 1) + slope_a * room * (t3 - 2 * t2 + t) + value(from + 1) * (3 * t2 - 2 * t3) + slope_b * room * (t3 - t2)
+
+define when_of(when: function(number) -> f32, i: number) -> f32: when(i)
+
+# How fast it goes by a key, 0 where it turns.
+define slope(before: f32, long_before: f32, after: f32, long_after: f32) -> f32:
+    if before * after <= 0: return 0
+    a = before / max(long_before, 0.0001)
+    b = after / max(long_after, 0.0001)
+    2 * a * b / (a + b)
+
+# Bones alone, with arms straight out and names as in Mixamo, `high` metres to the hips: what is made by hand is drawn on it.
+define plain_body(high: f32) -> Glb:
+    edit nodes: list of GlbNode = []
+    loop row in [
+        ["Hips", "-1", "0 1 0"], ["Chest", "0", "0 0.3 0"], ["Head", "1", "0 0.3 0"],
+        ["LeftArm", "1", "0.2 0.1 0"], ["LeftForeArm", "3", "0.3 0 0"], ["LeftHand", "4", "0.3 0 0"], ["RightArm", "1", "-0.2 0.1 0"], ["RightForeArm", "6", "-0.3 0 0"], ["RightHand", "7", "-0.3 0 0"],
+        ["LeftUpLeg", "0", "0.1 0 0"], ["LeftLeg", "9", "0 -0.45 0"], ["LeftFoot", "10", "0 -0.45 0"], ["RightUpLeg", "0", "-0.1 0 0"], ["RightLeg", "12", "0 -0.45 0"], ["RightFoot", "13", "0 -0.45 0"]]:
+        n = split(row[2], " ")
+        nodes = append(nodes, GlbNode{name: "mixamorig:{row[0]}", under: to_whole(row[1] as number), rest: NodePlace{at: scale(vec3(n[0] as number, n[1] as number, n[2] as number), high), turned: quat_none(), size: vec3(1, 1, 1)}})
+    Glb{parts: [], nodes: nodes, grips: [], shapes: [], movements: [], images: []}
+
+# So near each other two keys are the same moment, in seconds.
+same_moment = 0.02
+
+# The moments that have keys, each once.
+public define key_times(m: MadeMove) -> list of f32:
+    example key_times(MadeMove{keys: [MadeKey{when: 0.5, part: "head"}, MadeKey{when: 0.5, part: "chest"}]}) is [0.5]
+    edit out: list of f32 = []
+    loop k in by_time(m.keys) where not any(out, (t: f32) -> truth: abs(t - k.when) < same_moment): out = append(out, k.when)
+    out
+
+# With this key instead of the one that part had there. One at a moment that has others stands exactly there.
+public define with_key(m: MadeMove, key: MadeKey) -> MadeMove:
+    example length(with_key(with_key(MadeMove{}, MadeKey{when: 0.5, part: "head"}), MadeKey{when: 0.51, part: "head"}).keys) is 1
+    edit when = key.when
+    loop t in key_times(m) where abs(t - key.when) < same_moment: when = t
+    rest = keep(m.keys, (k: MadeKey) -> truth: k.part is not key.part or abs(k.when - when) >= same_moment)
+    MadeMove{..m, keys: by_time(append(rest, MadeKey{..key, when: when}))}
+
+# Without those at a moment: of one part, or of all with "".
+public define without_keys(m: MadeMove, when: f32, part_name: text = "") -> MadeMove:
+    example length(without_keys(MadeMove{keys: [MadeKey{when: 0.5, part: "head"}]}, 0.5).keys) is 0
+    MadeMove{..m, keys: keep(m.keys, (k: MadeKey) -> truth: abs(k.when - when) >= same_moment or part_name is not "" and k.part is not part_name)}
+
+# All of a moment to another.
+public define keys_moved(m: MadeMove, from: f32, to: f32) -> MadeMove:
+    example keys_moved(MadeMove{keys: [MadeKey{when: 0.5, part: "head"}]}, 0.5, 0.7).keys[0].when is 0.7 as f32
+    there = clamp(to, 0, max(m.seconds - same_moment, 0))
+    moving = loop k in m.keys where abs(k.when - from) < same_moment: collect MadeKey{..k, when: there}
+    edit out = without_keys(m, from)
+    loop k in moving: out = with_key(out, k)
+    out
+
+# Longer or shorter, with all its keys along.
+public define made_as_long(m: MadeMove, seconds: f32) -> MadeMove:
+    example made_as_long(MadeMove{keys: [MadeKey{when: 0.5, part: "head"}]}, 2).keys[0].when is 1
+    long = max(seconds, least_made)
+    MadeMove{..m, seconds: long, keys: loop k in m.keys: collect MadeKey{..k, when: k.when * long / m.seconds}}
 
 # --- Over what one does otherwise ---
 
@@ -193,22 +412,9 @@ public define over_it(p: Pose, other: Pose, much: f32, legs: f32) -> Pose:
 
 # --- Tests ---
 
-# Somebody with arms straight out and names as in Mixamo, `high` times as large as a metre to the hips.
-define test_body(high: f32, legs_only: f32 = 1) -> Glb:
-    edit nodes: list of GlbNode = []
-    loop row in [
-        ["Hips", "-1", "0 1 0"], ["Chest", "0", "0 0.3 0"], ["Head", "1", "0 0.3 0"],
-        ["LeftArm", "1", "0.2 0.1 0"], ["LeftForeArm", "3", "0.3 0 0"], ["LeftHand", "4", "0.3 0 0"], ["RightArm", "1", "-0.2 0.1 0"], ["RightForeArm", "6", "-0.3 0 0"], ["RightHand", "7", "-0.3 0 0"],
-        ["LeftUpLeg", "0", "0.1 0 0"], ["LeftLeg", "9", "0 -0.45 0"], ["LeftFoot", "10", "0 -0.45 0"], ["RightUpLeg", "0", "-0.1 0 0"], ["RightLeg", "12", "0 -0.45 0"], ["RightFoot", "13", "0 -0.45 0"]]:
-        n = split(row[2], " ")
-        is_leg = contains(row[0], "Foot") or row[0] is "LeftLeg" or row[0] is "RightLeg"
-        much = if is_leg then high * legs_only else high
-        nodes = append(nodes, GlbNode{name: "mixamorig:{row[0]}", under: to_whole(row[1] as number), rest: NodePlace{at: scale(vec3(n[0] as number, n[1] as number, n[2] as number), much), turned: quat_none(), size: vec3(1, 1, 1)}})
-    Glb{parts: [], nodes: nodes, grips: [], shapes: [], movements: [], images: []}
-
 # It lifts its left forearm straight up while its hips go a metre ahead.
 define test_waving() -> Glb:
-    edit g = test_body(1)
+    edit g = plain_body(1)
     up = (part: f32) -> Stance:
         edit s = at_rest(g)
         s.places[0].at = vec3(0, 1, part)
@@ -221,7 +427,7 @@ define test_spot(g: Glb, name: text, seconds: f32, node: text) -> Vec3: mat_poin
 
 define test_a_movement_goes_to_another_body():
     require take_model_moves("wave", test_waving()) is "" and has(moves_there(), "wave") and move_lasts("wave") is 1
-    edit tall_one = test_body(2)
+    edit tall_one = plain_body(2)
     require lend_move(edit tall_one, "wave") and not lend_move(edit tall_one, "wave") and not lend_move(edit tall_one, "nothing")
     # Its hand is over its elbow, as far as its own arm is long, and it has gone as far as its longer legs take it.
     hand = test_spot(tall_one, "wave", 1, "LeftHand")
@@ -253,3 +459,21 @@ define test_who_walks_does_it_with_the_arms_only():
     require walks.at.y is 1 and abs(walks.leg_left.upper.x) < 0.001 and abs(walks.arm_left.upper.x - bent.x) < 0.001
     stands = over_it(p, other, 1, 1)
     require stands.at.y is 0.5 and abs(stands.leg_left.upper.x - bent.x) < 0.001
+
+define test_a_move_is_made_by_hand():
+    edit m = MadeMove{seconds: 2}
+    m = with_key(m, MadeKey{when: 0, part: "left hand", by: some(vec3(0, 0, 0))})
+    m = with_key(m, MadeKey{when: 1, part: "left hand", by: some(vec3(0, 0.8, 0.2)), bent: some(1)})
+    up = (t: f32) -> f32: joints_of(person(1.75), made_held(m, t, person(1.75))).wrist_left.y
+    # Up and softly down again, as far as it was told and never past it.
+    require up(1) - up(0) > 0.5 and abs(up(2) - up(0)) < 0.001 and abs(up(0.5) - up(1.5)) < 0.01
+    loop i in 0 to 20: require up(i / 10) <= up(1) + 0.001 and up(i / 10) >= up(0) - 0.001
+    require abs(up(0.03) - up(0)) < 0.01 and abs(up(0.97) - up(1)) < 0.01
+    choose made_as_text(m) as result MadeMove:
+        ok(again) then: require length(again.keys) is 2 and again.seconds is 2 and made_as_text(again) is made_as_text(m)
+        error(why) then: require why is ""
+    require take_moves("my wave", made_as_text(m)) is "" and has(moves_there(), "my wave") and abs(move_lasts("my wave") - 2) < 0.01
+    edit tall_one = plain_body(2)
+    require lend_move(edit tall_one, "my wave") and test_spot(tall_one, "my wave", 1, "LeftHand").y - test_spot(tall_one, "my wave", 0, "LeftHand").y > 1
+    # What lies under it is another movement, and not one made by hand again.
+    require made_under(MadeMove{from: "walk"}, 0.3, figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1))) is not made_under(MadeMove{}, 0.3, figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)))
