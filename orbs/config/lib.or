@@ -35,7 +35,7 @@ type ConfigSaidKind: said_number, said_text, said_word, said_call, said_list, sa
 type ConfigSaid: kind: ConfigSaidKind, word: text, like: text, names: list of text, items: list of ConfigSaid, things: list of ConfigSaid, file: text, line: number, col: number, from: number, upto: number
 
 # Reading goes on after a fault with nothing done, so only the first is told.
-type ConfigReader: source: text, at: number, size: number, line: number, line_at: number, file: text, why: text
+type ConfigReader: source: text, at: number, size: number, line: number, line_at: number, file: text, why: text, json: truth
 
 # A page has a megabyte of stack for all of a program.
 most_deep = 40
@@ -72,7 +72,7 @@ define skip_spaces(edit r: ConfigReader):
 define skip_gap(edit r: ConfigReader):
     loop:
         b = look(r)
-        if b is 32 or b is 13:
+        if b is 32 or b is 13 or (b is 9 and r.json):
             r.at += 1
         else if b is 10:
             r.at += 1
@@ -110,6 +110,7 @@ define take_value(edit r: ConfigReader, deep: number) -> ConfigSaid:
         fault(edit r, "this is more than {most_deep} brackets deep")
     else if b is 34:
         out.kind = said_text
+        if r.json: out.like = "json"
         out.word = take_text(edit r)
     else if is_digit(b) or b is 45:
         out.kind = said_number
@@ -119,12 +120,14 @@ define take_value(edit r: ConfigReader, deep: number) -> ConfigSaid:
         take_items(edit r, edit out, 93, deep)
     else if b is 123:
         out.kind = said_table
+        if r.json: out.like = "json"
         take_items(edit r, edit out, 125, deep)
     else if b is 40:
         out.kind = said_call
         take_items(edit r, edit out, 41, deep)
     else if is_letter(b):
         out.word = take_name(edit r)
+        if r.json and out.word is "null": out.word = "none"
         if look(r) is 40:
             out.kind = said_call
             take_items(edit r, edit out, 41, deep)
@@ -203,12 +206,16 @@ define take_text(edit r: ConfigReader) -> text:
         if r.at >= r.size or b is 10:
             fault(edit r, "a text has no closing `\"`")
             return ""
-        if b is 123:
+        if b is 123 and not r.json:
             fault(edit r, "a config runs no code, so nothing can be worked out in a text; write `\\\{` for the sign itself")
             return ""
         if b is 92:
             sign = if r.at + 1 < r.size then byte_at(r.source, r.at + 1) else 0
-            real = if sign is 110 then "\n" else if sign is 116 then "\t" else if sign is 34 then "\"" else if sign is 92 then "\\" else if sign is 123 then "\{" else if sign is 125 then "\}" else ""
+            if r.json and sign is 117:
+                out = out + config_piece(r.source, from, r.at) + take_letter(edit r)
+                from = r.at
+                continue
+            real = if r.json and has(json_signs, sign) then text_of([json_real[index_in(json_signs, sign)]]) else if sign is 110 then "\n" else if sign is 116 then "\t" else if sign is 34 then "\"" else if sign is 92 then "\\" else if sign is 123 then "\{" else if sign is 125 then "\}" else ""
             if real is "":
                 fault(edit r, "`\\` stands before n, t, a quote, a brace or another `\\`")
                 return ""
@@ -220,6 +227,69 @@ define take_text(edit r: ConfigReader) -> text:
     last = config_piece(r.source, from, r.at)
     r.at += 1
     if out is "" then last else out + last
+
+# --- JSON ---
+# `text as result T` takes JSON as well. It is read as a table is, with what JSON has of its own.
+
+# What `\/`, `\b`, `\f` and `\r` stand for.
+json_signs = [47, 98, 102, 114]
+json_real = [47, 8, 12, 13]
+
+define index_in(xs: list of number, x: number) -> number:
+    edit out = 0
+    loop i, one in xs:
+        if one is x: out = i
+    out
+
+define take_four(edit r: ConfigReader) -> number:
+    edit value = 0
+    loop i in 2 until 6:
+        b = if r.at + i < r.size then byte_at(r.source, r.at + i) else 0
+        digit = if is_digit(b) then b - 48 else if b >= 97 and b <= 102 then b - 87 else if b >= 65 and b <= 70 then b - 55 else -1
+        if digit < 0:
+            fault(edit r, "four digits, 0 to 9 and a to f, are wanted after `\\u`")
+            return 0
+        value = value * 16 + digit
+    r.at += 6
+    value
+
+# `\u00e5`, and the two halves `\ud83d\ude00` of a letter further away.
+define take_letter(edit r: ConfigReader) -> text:
+    edit letter = take_four(edit r)
+    if letter >= 55296 and letter < 56320 and config_piece(r.source, r.at, r.at + 2) is "\\u":
+        low = take_four(edit r)
+        letter = if low >= 56320 and low < 57344 then 65536 + (letter - 55296) * 1024 + low - 56320 else 65533
+    if letter >= 55296 and letter < 57344: letter = 65533
+    if letter < 128: return text_of([letter])
+    if letter < 2048: return text_of([192 + letter // 64, 128 + letter % 64])
+    if letter < 65536: return text_of([224 + letter // 4096, 128 + letter // 64 % 64, 128 + letter % 64])
+    text_of([240 + letter // 262144, 128 + letter // 4096 % 64, 128 + letter // 64 % 64, 128 + letter % 64])
+
+# Where what the file says begins: after the line with its path, when it comes from `config_from`.
+define json_from(source: text) -> number:
+    if bytes_count(source) is 0 or byte_at(source, 0) is not file_mark: return 0
+    loop i in 0 until bytes_count(source):
+        if byte_at(source, i) is 10: return i + 1
+    0
+
+# Does the text begin as JSON does? No line of a config begins with a brace.
+define is_json(source: text, whole_is_record: truth) -> truth:
+    loop i in json_from(source) until bytes_count(source):
+        b = byte_at(source, i)
+        if b is 32 or b is 9 or b is 10 or b is 13: continue
+        return b is 123 or (b is 91 and not whole_is_record)
+    false
+
+define json_said(source: text) -> result ConfigSaid:
+    from = json_from(source)
+    edit r = reader_of(config_piece(source, from, bytes_count(source)), config_piece(source, 1, from - 1))
+    check_encoding(edit r)
+    r.json = true
+    skip_gap(edit r)
+    out = take_value(edit r, 0)
+    skip_gap(edit r)
+    if r.at < r.size: fault(edit r, "the value ends before {found_here(r)}")
+    if r.why is not "" then error(r.why) else ok(out)
 
 # --- Blocks and things ---
 
@@ -458,7 +528,7 @@ define without_marks(content: text) -> text:
     out + config_piece(content, from, bytes_count(content))
 
 define reader_of(source: text, file: text) -> ConfigReader:
-    ConfigReader{source: source, at: 0, size: bytes_count(source), line: 1, line_at: 0, file: file, why: ""}
+    ConfigReader{source: source, at: 0, size: bytes_count(source), line: 1, line_at: 0, file: file, why: "", json: false}
 
 define is_plain_text(source: text) -> truth:
     loop at in 0 until bytes_count(source): if byte_at(source, at) is 0 or byte_at(source, at) >= 128: return false
@@ -899,7 +969,9 @@ public define config_packed(source: text, shape_text: text) -> result text:
     if opened is 3: return error("this was packed, and has been cut or changed since")
     shape = shape_from(shape_text)
     # A number, a list, a table or a word of a choice has no lines with names: the text is the value alone.
-    if not has(shape.records, shape.whole): return value_packed(source, shape_text, shape)
+    is_record = has(shape.records, shape.whole)
+    if is_json(source, is_record): return json_packed(source, shape_text, shape)
+    if not is_record: return value_packed(source, shape_text, shape)
     whole = if is_number_line(source) then number_line(source) else try make_all(try read_files(source))
     edit top = whole
     if holds_things(shape):
@@ -911,6 +983,12 @@ public define config_packed(source: text, shape_text: text) -> result text:
         return error(told(whole.things[0], "{spoken_type(shape.whole)} has no field `things`, so no thing can stand here"))
     _ = config_begin(shape_text)
     why = put_value(shape, top, shape.whole, "the text")
+    if why is not "" then error(why) else ok(config_end())
+
+define json_packed(source: text, shape_text: text, shape: ConfigShape) -> result text:
+    whole = try json_said(source)
+    _ = config_begin(shape_text)
+    why = put_value(shape, whole, shape.whole, "the text")
     if why is not "" then error(why) else ok(config_end())
 
 define value_packed(source: text, shape_text: text, shape: ConfigShape) -> result text:
@@ -1038,7 +1116,9 @@ define with_own_apart(shape: ConfigShape, s: ConfigSaid, t: text) -> ConfigSaid:
 
 define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: text) -> text:
     members = shape.records[t]
-    s = with_own_apart(shape, given_said, t)
+    # In JSON a record is written as a table is, and may say more than is asked for.
+    in_json = given_said.kind is said_table and given_said.like is "json"
+    s = with_own_apart(shape, if in_json then ConfigSaid{..given_said, kind: said_block} else given_said, t)
     called = shape.called[t]
     plain = s.kind is said_call and s.word is ""
     if not plain and s.kind is not said_block and s.kind is not said_over:
@@ -1048,7 +1128,7 @@ define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: tex
     if s.kind is said_over and s.things[0].kind is not said_call and s.things[0].kind is not said_over:
         return told(s, "`{what}` was {spoken(s.things[0])}, so there is nothing to change a part of")
     loop i, name in s.names:
-        if name is not "" and not has(called, name):
+        if not in_json and name is not "" and not has(called, name):
             return told(s.items[i], "a `{type_name(t)}` has no `{name}`{known_words(member_names(members))}")
     loop i, m in members:
         given = field_said(s, m.name, i)
@@ -1069,8 +1149,19 @@ define tag_of(members: list of ConfigMember, name: text) -> number:
         if m.name is name: out = i
     out
 
-define put_choice(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> text:
+# `"red"` is how JSON says `red`, and `{"ball": 3}` or `{"box": [1, 2]}` how it says `ball(3)` and `box(1, 2)`.
+define choice_in_json(s: ConfigSaid, members: list of ConfigMember) -> ConfigSaid:
+    if s.like is not "json": return s
+    if s.kind is said_text: return ConfigSaid{..s, kind: said_word}
+    if s.kind is not said_table or length(s.names) is not 1: return s
+    tag = tag_of(members, s.names[0])
+    if tag < 0: return s
+    several = length(members[tag].types) is not 1 and s.items[0].kind is said_list
+    ConfigSaid{..s, kind: said_call, word: s.names[0], names: [], items: if several then s.items[0].items else s.items}
+
+define put_choice(shape: ConfigShape, given_said: ConfigSaid, t: text, what: text) -> text:
     members = shape.choices[t]
+    s = if is_maybe(shape, t) then given_said else choice_in_json(given_said, members)
     if is_maybe(shape, t):
         if s.kind is said_word and s.word is "none":
             _ = config_put(shape.nones[t], 4)
@@ -1114,6 +1205,57 @@ public define write_value given item (value: item) -> text:
 # The same for a value that is packed already, with what the compiler says of its type.
 # no example: bytes - proven by mirror's test_a_part_is_written
 public define packed_as_text(packed: text, shape_text: text) -> text: written(packed, shape_text, false)
+
+# The value as JSON, which `as result` reads too.
+public define write_json given item (value: item) -> text:
+    example write_json({"a": [1, 2]}) is "\{\"a\": [1, 2]\}"
+    shape = shape_from(__shape(value))
+    _ = config_open(__packed(value), __shape(value))
+    out = json_text_of(shape, shape.whole)
+    _ = config_done()
+    out
+
+define json_text_of(shape: ConfigShape, t: text) -> text:
+    if t is "text": return json_quoted(config_take_text())
+    if t is "f64" or t is "f32":
+        said = value_text(shape, t)
+        # JSON has no word for what is no number.
+        return if contains(said, "n") then "null" else said
+    edit out = ""
+    edit between = ""
+    item = after(t, "list:")
+    held = after(t, "map:")
+    if item is not "" or held is not "":
+        loop _i in 0 until config_take_count():
+            key = if held is "" then "" else "{json_quoted(config_take_text())}: "
+            out = "{out}{between}{key}{json_text_of(shape, if held is "" then item else held)}"
+            between = ", "
+        return if held is "" then "[{out}]" else "\{{out}\}"
+    if has(shape.records, t):
+        loop m in shape.records[t]:
+            out = "{out}{between}\"{m.name}\": {json_text_of(shape, m.types[0])}"
+            between = ", "
+        return "\{{out}\}"
+    if not has(shape.choices, t): return value_text(shape, t)
+    chosen = shape.choices[t][config_take(4)]
+    if is_maybe(shape, t): return if chosen.name is "None" then "null" else json_text_of(shape, chosen.types[0])
+    if length(chosen.types) is 0: return "\"{chosen.name}\""
+    loop one in chosen.types:
+        out = "{out}{between}{json_text_of(shape, one)}"
+        between = ", "
+    "\{\"{chosen.name}\": {if length(chosen.types) is 1 then out else "[{out}]"}\}"
+
+define json_quoted(value: text) -> text:
+    edit out = "\""
+    edit from = 0
+    loop i in 0 until bytes_count(value):
+        b = byte_at(value, i)
+        if b is 34 or b is 92 or b < 32:
+            low = b % 16
+            sign = if b is 10 then "\\n" else if b is 9 then "\\t" else if b is 13 then "\\r" else if b >= 32 then "\\" + config_piece(value, i, i + 1) else "\\u00{b // 16}{if low < 10 then "{low}" else text_of([87 + low])}"
+            out = out + config_piece(value, from, i) + sign
+            from = i + 1
+    out + config_piece(value, from, bytes_count(value)) + "\""
 
 define written(packed: text, shape_text: text, as_file: truth) -> text:
     shape = shape_from(shape_text)
@@ -1995,3 +2137,32 @@ define test_a_line_of_numbers_is_read_as_in_a_file():
             error(_why) then require false
             ok(whole) then require number_line(line) is whole
     loop other in ["oak", "1e-7", "(1, oak)", "1 2", "[1]", "(1, (2, 3))", "\"1\"", "1\nother = 2", ""]: require not is_number_line("value = {other}")
+
+type ConfigTestMood: calm, angry(number), torn(number, text)
+type ConfigTestPet: name: text, weight: f32, moods: list of ConfigTestMood, owner: maybe ConfigTestMine, scores: table of number, good: truth
+
+define test_json_is_read_and_written():
+    source = "\{\n\t\"name\": \"\\u00e5 \\ud83d\\ude00 \{x\} \\/ \\\"q\\\"\", \"weight\": 3.5, \"more\": [\{\"x\": null\}], \"moods\": [\"calm\", \{\"angry\": 3\}, \{\"torn\": [1, \"b\"]\}], \"owner\": null, \"scores\": \{\"a\": -2\}, \"good\": true\}"
+    choose source as result ConfigTestPet:
+        error(why) then wrong_here(why)
+        ok(pet) then
+            require pet.name is "å 😀 \{x\} / \"q\"" and pet.weight is 3.5 and pet.owner is none and pet.good
+            require pet.moods is [calm, angry(3), torn(1, "b")] and pet.scores["a"] is -2
+            choose write_json(pet) as result ConfigTestPet:
+                error(why) then wrong_here(why)
+                ok(again) then require again is pet
+    require write_json([some("a\n\u{1f}"), none]) is "[\"a\\n\\u001f\", null]"
+
+define test_json_that_is_wrong_says_where():
+    require config_test_pet("\{\"name\": 3\}") is "line 1:9 - `name` is a text, and this is the number 3"
+    require config_test_pet("\{\"name\": \"a\"\n\"b\"\}") is "line 2:0 - `,` or `\}` is wanted here, and this is `\"`"
+    require contains(config_test_pet("\{\"name\": \"\\u12g4\"\}"), "four digits")
+    require contains(config_test_pet("\{\} x"), "the value ends before `x`")
+
+define config_test_pet(source: text) -> text:
+    choose source as result ConfigTestPet:
+        ok(_) then ""
+        error(why) then why
+
+define wrong_here(why: text):
+    require why is ""

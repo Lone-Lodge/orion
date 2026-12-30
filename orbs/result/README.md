@@ -18,7 +18,7 @@ choose safe_div(10, 0):
 Softer forms when you do not want to branch by hand:
 
 ```orion
-n = unwrap_or(safe_div(10, 0), 0 - 1)   # fallback value
+n = safe_div(10, 0) or 0 - 1            # what it gave, or -1
 if let Ok(v) = safe_div(10, 2):         # only the happy path
     print_line("{v}")
 ```
@@ -29,4 +29,4 @@ function and binds `v` to the Ok payload otherwise.
 ## Watch out for
 
 There is deliberately no `unwrap`. Orion has no panic, so it could only lie and
-hand back a zero. Use `choose`, `if let`, `?` or `unwrap_or`.
+hand back a zero. Use `choose`, `if let`, `?` or `or`.

@@ -1372,6 +1372,138 @@ void *orion_list_slice(const void *from, long long lo, long long hi) {
     return list;
 }
 
+char *orion_text_alloc(long long len);
+
+/* The lines of a file whose first letter is one of `heads`, each up to its first `(`. The compiler
+ * asks this of every orb there is before it reads a program, to know who declares what. */
+static const char *lines_from(const char *text, long long n, const char *heads) {
+    long long used = 0;
+    for (int fill = 0; ; fill = 1) {
+        char *out = fill ? orion_text_alloc(used) : NULL;
+        used = 0;
+        for (long long i = 0; i < n; i++) {
+            int wanted = 0;
+            for (const char *head = heads; *head; head++) wanted |= *head == text[i];
+            if (wanted) {
+                for (; i < n && text[i] != 10 && text[i] != '('; i++, used++)
+                    if (fill) out[used] = text[i];
+                if (fill) out[used] = 10;
+                used++;
+            }
+            const char *end = i < n ? (const char *)memchr(text + i, 10, (size_t)(n - i)) : NULL;
+            if (!end) break;
+            i = end - text;
+        }
+        if (fill) return out;
+    }
+}
+
+const char *host_lines_from(const char *text, const char *heads) {
+    return lines_from(text, ((const long long *)text)[-1], heads);
+}
+
+/* ---- In order ----
+ * What `sorted` does with numbers and texts. Each item is given a key, a number
+ * that orders as the item does. */
+typedef struct { unsigned long long key; const char *text; } sort_item;
+
+/* Equal keys leave texts whose first eight letters are the same: the rest tells. */
+static inline int sort_before(const sort_item *a, const sort_item *b) {
+    if (a->key != b->key) return a->key < b->key;
+    return (a->key & 255) && strcmp(a->text + 8, b->text + 8) < 0;
+}
+
+/* Merges `n` items, and answers which of the two places they ended up in. */
+static sort_item *sort_texts(sort_item *from, sort_item *to, long long n) {
+    for (long long width = 1; width < n; width *= 2) {
+        for (long long lo = 0; lo < n; lo += width * 2) {
+            long long mid = lo + width < n ? lo + width : n, hi = mid + width < n ? mid + width : n;
+            long long i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+                int right = sort_before(&from[j], &from[i]);
+                to[k++] = right ? from[j] : from[i];
+                j += right;
+                i += !right;
+            }
+            memcpy(to + k, from + i, (size_t)(mid - i) * sizeof *to);
+            memcpy(to + k + (mid - i), from + j, (size_t)(hi - j) * sizeof *to);
+        }
+        sort_item *other = from;
+        from = to;
+        to = other;
+    }
+    return from;
+}
+
+/* Byte by byte from the last, and none where they all are the same. */
+static unsigned long long *sort_keys(unsigned long long *from, unsigned long long *to, long long n) {
+    if (n < 64) {
+        for (long long i = 1; i < n; i++) {
+            unsigned long long key = from[i];
+            long long at = i;
+            for (; at > 0 && from[at - 1] > key; at--) from[at] = from[at - 1];
+            from[at] = key;
+        }
+        return from;
+    }
+    unsigned long long any = 0, all = ~0ULL;
+    for (long long i = 0; i < n; i++) any |= from[i], all &= from[i];
+    for (int shift = 0; shift < 64; shift += 8) {
+        if (!((any ^ all) >> shift & 255)) continue;
+        long long place[256] = {0}, sum = 0;
+        for (long long i = 0; i < n; i++) place[from[i] >> shift & 255]++;
+        for (int b = 0; b < 256; b++) {
+            long long many = place[b];
+            place[b] = sum;
+            sum += many;
+        }
+        for (long long i = 0; i < n; i++) to[place[from[i] >> shift & 255]++] = from[i];
+        unsigned long long *other = from;
+        from = to;
+        to = other;
+    }
+    return from;
+}
+
+/* The items of `from` in order: whole numbers, fractions (1) or texts (2). */
+void *orion_list_sorted(const void *from, long long kind) {
+    const long long *old = (const long long *)from;
+    long long n = old[1], shape = list_shape(old);
+    if (n < 2) return orion_list_slice(from, 0, n);
+    long long *list = (long long *)orion_list_make_shaped(n, shape);
+    const unsigned long long top = 1ULL << 63;
+    if (kind == 2) {
+        sort_item *items = (sort_item *)owned_new(n * 2 * (long long)sizeof(sort_item), KIND_PLAIN);
+        for (long long i = 0; i < n; i++) {
+            const unsigned char *text = (const unsigned char *)(uintptr_t)old[i + 2];
+            unsigned long long key = 0;
+            int at = 0;
+            while (at < 8 && text[at]) key = key << 8 | text[at++];
+            items[i] = (sort_item){at ? key << (8 - at) * 8 : 0, (const char *)text};
+        }
+        const sort_item *done = sort_texts(items, items + n, n);
+        for (long long i = 0; i < n; i++) list[i + 2] = (long long)(uintptr_t)done[i].text;
+        plain_free((long long)(uintptr_t)items);
+        orion_keep_items(list, from);
+        return list;
+    }
+    unsigned long long *keys = (unsigned long long *)owned_new(n * 16, KIND_PLAIN);
+    for (long long i = 0; i < n; i++) {
+        unsigned long long word = (unsigned long long)(shape == SHAPE_WORD ? old[i + 2] : shape_read(shape, list_place(old, i)));
+        /* A fraction below nothing counts backwards. */
+        keys[i] = kind && word & top ? ~word : word ^ top;
+    }
+    const unsigned long long *done = sort_keys(keys, keys + n, n);
+    for (long long i = 0; i < n; i++) {
+        unsigned long long word = kind && !(done[i] & top) ? ~done[i] : done[i] ^ top;
+        if (shape == SHAPE_WORD) list[i + 2] = (long long)word;
+        else list_write(list, i, (long long)word);
+    }
+    plain_free((long long)(uintptr_t)keys);
+    orion_keep_items(list, from);
+    return list;
+}
+
 /* A copy with room to grow. */
 void *orion_list_wider(const void *from) {
     const long long *old = (const long long *)from;
@@ -1738,18 +1870,29 @@ long long orion_field_put(long long record, long long at, long long word, long l
 
 /* Texts of the same hash, which are all but always the same text. */
 static inline int same_text(const char *a, const char *b) {
-    long long n = ((const long long *)a)[-1];
     if (a == b) return 1;
+    long long n = ((const long long *)a)[-1], x, y;
     if (((const long long *)b)[-1] != n) return 0;
-    long long x, y;
-    for (; n >= 8; n -= 8, a += 8, b += 8) {
-        memcpy(&x, a, 8);
-        memcpy(&y, b, 8);
-        if (x != y) return 0;
+    if (n >= 8) {
+        /* The last eight may overlap the eight before. */
+        for (long long i = 0; i < n - 8; i += 8) {
+            memcpy(&x, a + i, 8);
+            memcpy(&y, b + i, 8);
+            if (x != y) return 0;
+        }
+        memcpy(&x, a + n - 8, 8);
+        memcpy(&y, b + n - 8, 8);
+        return x == y;
     }
-    while (n-- > 0)
-        if (*a++ != *b++) return 0;
-    return 1;
+    if (n >= 4) {
+        int v, w, last_v, last_w;
+        memcpy(&v, a, 4);
+        memcpy(&w, b, 4);
+        memcpy(&last_v, a + n - 4, 4);
+        memcpy(&last_w, b + n - 4, 4);
+        return v == w && last_v == last_w;
+    }
+    return n == 0 || (a[0] == b[0] && a[n >> 1] == b[n >> 1] && a[n - 1] == b[n - 1]);
 }
 
 /* A key that is a whole number reads as text where texts are asked for: what walks a
@@ -1764,7 +1907,6 @@ static int number_key_digits(long long key, char *out) {
     out[n] = 0;
     return n;
 }
-char *orion_text_alloc(long long len);
 static char *number_key_text(long long key) {
     char digits[24];
     int n = number_key_digits(key, digits);
@@ -1796,6 +1938,10 @@ long long orion_table_find(void *map, const char *key) {
         long long number;
         return table[2] && text_is_number_key(key, &number) ? orion_table_find_number(table, number) : -1;
     }
+    /* A small table, as a node of the compiler's or a few settings: most often the key is the very text. */
+    if (!table[3])
+        for (long long i = 0; i < table[2]; i++)
+            if (entries[i * 2] == (long long)(uintptr_t)key) return i;
     long long hash = orion_text_hash(key), found = table[6];
     if (found >> 32 == hash && found && same_text((const char *)(uintptr_t)entries[((found & 0xffffffff) - 1) * 2], key))
         return (found & 0xffffffff) - 1;
@@ -2025,6 +2171,32 @@ void *orion_table_list(const void *map, long long which) {
     for (long long i = 0; held && i < n; i++) {
         if (held == n) orion_keep(list, list[i + 2]);
         else if (table_holds(table, i * 2 + (which > 0))) orion_keep_word_at(list, i, list[i + 2]);
+    }
+    return list;
+}
+
+/* The next place `sep` stands in `at` up to `end`, or NULL. */
+static const char *next_sep(const char *at, const char *end, const char *sep, long long size) {
+    for (; end - at >= size; at++) {
+        at = (const char *)memchr(at, sep[0], (size_t)(end - at - size + 1));
+        if (!at || memcmp(at, sep, (size_t)size) == 0) return at;
+    }
+    return NULL;
+}
+
+/* What `split` in the orb `text` does. `sep` is not empty. */
+void *host_text_pieces(const char *text, const char *sep) {
+    long long size = ((const long long *)sep)[-1], n = 1;
+    const char *end = text + ((const long long *)text)[-1], *at, *next;
+    for (at = text; (next = next_sep(at, end, sep, size)); at = next + size) n++;
+    long long *list = (long long *)orion_list_make(n);
+    at = text;
+    for (long long i = 0; i < n; i++, at = next + size) {
+        next = i + 1 < n ? next_sep(at, end, sep, size) : end;
+        char *piece = orion_text_alloc(next - at);
+        memcpy(piece, at, (size_t)(next - at));
+        list[i + 2] = (long long)(uintptr_t)piece;
+        orion_keep(list, list[i + 2]);
     }
     return list;
 }

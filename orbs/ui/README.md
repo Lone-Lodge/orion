@@ -146,6 +146,9 @@ panel how:
         says = "[go] walk     [jump] jump     hold [feed] to light a beacon"
 ```
 
+Every menu hears `[menu choose]`, `[menu back]` and, on a pad, `[menu tabs]`. `key_hints(ui, [("menu choose", "Choose"), ("menu back", "Back")])` is
+the line for the foot of a menu that says so: what has no key on what the person has in their hands is left out.
+
 **A template** is a part to use again, in all the files of `ui`. What is said where it is used goes before what the template says:
 
 ```

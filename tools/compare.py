@@ -41,7 +41,9 @@ LANGUAGES = {
 # The size each program works on. Timing a build puts a new one there, so that the
 # program is another one, which no cache holds. A comment or a function nobody
 # calls would not do: a tool may see that the result is the same.
-SIZES = {"calls": 40, "garbage": 10000000, "lists": 20000000, "reals": 800, "tables": 3000000}
+SIZES = {
+    "calls": 40, "garbage": 10000000, "lists": 20000000, "reals": 800, "tables": 3000000, "nbody": 3000000, "trees": 60, "sorting": 2000000, "words": 400000, "grid": 50,
+    "matrix": 400, "intkeys": 3000000, "closures": 1000000}
 
 
 # A child starts out with the memory of whoever started it, and Python's 14 MB

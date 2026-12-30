@@ -105,6 +105,10 @@ long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; 
  * the emitter's compile-time baking: polynomial base 131, seed
  * 5381, mod 1e9+7 - no overflow in plain i64, no XOR needed. */
 #define OTX_MOD 1000000007LL
+#define OTX_POWER_4 294499921ULL
+#define OTX_POWER_8 861894827ULL
+#define OTX_POWER_12 685012975ULL
+#define OTX_POWER_16 609321120ULL
 
 /* A breath for the core while a thread looks out for another. */
 static inline void look_away(void) {
@@ -297,6 +301,101 @@ static void shortest_text(char *out, double v, int most, int narrow) {
 }
 void orion_f64_text_into(char *out, double v) { shortest_text(out, v, 17, 0); }
 
+const char *orion_text_from_c(const char *s);
+
+/* `x` with so many decimals, worked out in whole numbers so that every system and
+ * every page writes the same. Halfway goes to the even digit. */
+const char *fmt_float(double x, long long decimals) {
+    static const unsigned int tens[9] = {1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000};
+    char out[360];
+    unsigned int limb[40] = {0};
+    unsigned long long bits;
+    if (decimals < 0) decimals = 0;
+    if (decimals > 17) decimals = 17;
+    if (x != x || x - x != 0) {
+        orion_f64_text_into(out, x);
+        return orion_text_from_c(out);
+    }
+    memcpy(&bits, &x, sizeof bits);
+    int e = (int)(bits >> 52 & 2047), count = 2, sticky = 0;
+    unsigned long long m = bits & 0xfffffffffffffull;
+    if (e) m |= 1ull << 52; else e = 1;
+    e -= 1075;
+    limb[0] = (unsigned int)(m % 1000000000);
+    limb[1] = (unsigned int)(m / 1000000000);
+    for (int left = (int)decimals; e < 0 && left > 0;) {
+        int step = left > 8 ? 8 : left;
+        unsigned long long carry = 0;
+        for (int i = 0; i <= count; i++) {
+            carry += (unsigned long long)limb[i] * tens[step];
+            limb[i] = (unsigned int)(carry % 1000000000);
+            carry /= 1000000000;
+        }
+        if (limb[count]) count++;
+        left -= step;
+    }
+    int whole = e >= 0;
+    while (e > 0) {
+        int step = e > 29 ? 29 : e;
+        unsigned long long carry = 0;
+        for (int i = 0; i <= count; i++) {
+            carry += (unsigned long long)limb[i] << step;
+            limb[i] = (unsigned int)(carry % 1000000000);
+            carry /= 1000000000;
+        }
+        if (limb[count]) count++;
+        e -= step;
+    }
+    /* All but the last bit, which says which way it is rounded. */
+    while (e < 0) {
+        int step = e < -30 ? 29 : e < -1 ? -1 - e : 1;
+        int last = e == -1;
+        unsigned long long rest = 0;
+        for (int i = count - 1; i >= 0; i--) {
+            rest = rest * 1000000000 + limb[i];
+            limb[i] = (unsigned int)(rest >> step);
+            rest &= (1ull << step) - 1;
+        }
+        if (last && rest && (sticky || (limb[0] & 1))) {
+            for (int i = 0; ++limb[i] == 1000000000; i++) limb[i] = 0;
+            if (limb[count]) count++;
+        }
+        sticky |= rest != 0;
+        e += step;
+    }
+    while (count > 1 && !limb[count - 1]) count--;
+    char digits[360];
+    int n = 0;
+    for (int i = 0; i < count; i++)
+        for (unsigned int v = limb[i], k = 0; k < 9 && (v || i + 1 < count); k++, v /= 10) digits[n++] = (char)('0' + v % 10);
+    int small = whole ? 0 : (int)decimals, at = 0;
+    while (n <= small) digits[n++] = '0';
+    if (bits >> 63) out[at++] = '-';
+    while (n > small) out[at++] = digits[--n];
+    if (decimals) out[at++] = '.';
+    while (n > 0) out[at++] = digits[--n];
+    for (int i = whole ? 0 : (int)decimals; i < decimals; i++) out[at++] = '0';
+    out[at] = 0;
+    return orion_text_from_c(out);
+}
+
+const char *orion_with_decimals(double x, long long decimals) { return fmt_float(x, decimals); }
+
+/* `"{x:>8}"`: at least so many letters wide. how: 0 to the left, 1 to the right, 2 in the
+ * middle, 3 with zeros before the digits. */
+const char *orion_wide(const char *t, long long width, long long how) {
+    long long size = (long long)strlen(t), letters = 0;
+    for (long long i = 0; i < size; i++) letters += (t[i] & 0xc0) != 0x80;
+    long long more = width > letters ? width - letters : 0;
+    long long before = how == 1 || how == 3 ? more : how == 2 ? more / 2 : 0;
+    char *out = orion_text_alloc(size + more), *to = out;
+    if (how == 3 && t[0] == '-') { *to++ = '-'; t++; size--; }
+    memset(to, how == 3 ? '0' : ' ', (size_t)before);
+    memcpy(to + before, t, (size_t)size);
+    memset(to + before + size, ' ', (size_t)(more - before));
+    return out;
+}
+
 /* The same for an `f32`, where 0.1 is the nearest number 32 bits hold. */
 void orion_f32_text_into(char *out, double v) { shortest_text(out, v, 9, 1); }
 
@@ -323,11 +422,21 @@ long long orion_text_hash(const char *p) {
     if (h != 0) return h;
     long long len = ((const long long *)p)[-1];
     h = 5381;
-    /* Four bytes to a remainder: h < 2^30 and 131^4 < 2^29, so it fits. */
+    /* Four bytes are one number, below 2^30, and so are the powers of 131 it is weighed by:
+     * four such numbers and h go to one remainder. */
+#define OTX_FOUR(b) ((b)[0] * 2248091ULL + (b)[1] * 17161ULL + (b)[2] * 131ULL + (b)[3])
     long long i = 0;
-    for (; i + 4 <= len; i += 4) {
-        const unsigned char *b = (const unsigned char *)p + i;
-        h = (h * 294499921 + b[0] * 2248091LL + b[1] * 17161 + b[2] * 131 + b[3]) % OTX_MOD;
+    const unsigned char *b = (const unsigned char *)p;
+    for (; i + 16 <= len; i += 16)
+        h = (long long)(((unsigned long long)h * OTX_POWER_16 + OTX_FOUR(b + i) * OTX_POWER_12 + OTX_FOUR(b + i + 4) * OTX_POWER_8
+            + OTX_FOUR(b + i + 8) * OTX_POWER_4 + OTX_FOUR(b + i + 12)) % (unsigned long long)OTX_MOD);
+    if (i + 8 <= len) {
+        h = (long long)(((unsigned long long)h * OTX_POWER_8 + OTX_FOUR(b + i) * OTX_POWER_4 + OTX_FOUR(b + i + 4)) % (unsigned long long)OTX_MOD);
+        i += 8;
+    }
+    if (i + 4 <= len) {
+        h = (long long)(((unsigned long long)h * OTX_POWER_4 + OTX_FOUR(b + i)) % (unsigned long long)OTX_MOD);
+        i += 4;
     }
     for (; i < len; i++) h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
     if (h == 0) h = 1;
@@ -822,9 +931,9 @@ long long text_is_number(const char *s) {
     return text_number(s, &real, &whole) != 0;
 }
 
-static void not_a_number(const char *s, const char *what) {
+static void not_a_number(const char *s, const char *what, const char *where) {
     trap_enter();
-    STOP_SAY(stdout, "orion: \"%s\" is not %s\n", s, what);
+    STOP_SAY(stdout, "orion: \"%s\" is not %s%s%s\n", s, what, *where ? " at " : "", where);
     orion_trail_note_trap();
     exit(70);
 }
@@ -839,18 +948,21 @@ long long stop_with(const char *why) {
 
 /* to_whole / to_real on a text. The compiler routes the text-typed argument
  * here; numeric arguments never reach these. */
-long long orion_text_to_int(const char *s) {
+long long orion_text_to_int_at(const char *s, const char *where) {
     double real; long long whole;
     int got = text_number(s, &real, &whole);
-    if (!got) not_a_number(s, "a number");
-    if (got == 2) not_a_number(s, "a number that fits");
+    if (!got) not_a_number(s, "a number", where);
+    if (got == 2) not_a_number(s, "a number that fits", where);
     return whole;
 }
-double orion_text_to_f64(const char *s) {
+double orion_text_to_f64_at(const char *s, const char *where) {
     double real; long long whole;
-    if (!text_number(s, &real, &whole)) not_a_number(s, "a number");
+    if (!text_number(s, &real, &whole)) not_a_number(s, "a number", where);
     return real;
 }
+/* What a compiler from before the place was told calls. */
+long long orion_text_to_int(const char *s) { return orion_text_to_int_at(s, ""); }
+double orion_text_to_f64(const char *s) { return orion_text_to_f64_at(s, ""); }
 
 /* Timing primitives - backbone of the async runtime. Windows-only for now;
  * port to POSIX (clock_gettime + nanosleep) is a few extra ifdefs. */
@@ -964,6 +1076,46 @@ long long orion_require_at(long long c, const char *where) {
     if (!c) orion_contract_fail("require", where);
     return c;
 }
+/* `require y is 7` says what y was. */
+static void orion_require_fell(const char *where, const char *left, const char *right) {
+    trap_enter();
+    fflush(stdout);
+    STOP_SAY(stderr, "orion: require failed at %s\n  left:  %s\n  right: %s\n", where, left, right);
+    orion_trail_note_trap();
+    fflush(stderr);
+    exit(70);
+}
+long long orion_require_whole(long long c, const char *where, long long left, long long right) {
+    char a[32], b[32];
+    if (c) return c;
+    snprintf(a, sizeof a, "%lld", left);
+    snprintf(b, sizeof b, "%lld", right);
+    orion_require_fell(where, a, b);
+    return c;
+}
+long long orion_require_shown(long long c, const char *where, const char *left, const char *right) {
+    if (!c) orion_require_fell(where, left, right);
+    return c;
+}
+long long orion_require_text(long long c, const char *where, const char *left, const char *right) {
+    if (c) return c;
+    /* In quotes, so that a space at the end is seen. */
+    size_t a = strlen(left) + 3, b = strlen(right) + 3;
+    char *said = malloc(a + b);
+    if (!said) orion_require_fell(where, left, right);
+    snprintf(said, a, "\"%s\"", left);
+    snprintf(said + a, b, "\"%s\"", right);
+    orion_require_fell(where, said, said + a);
+    return c;
+}
+long long orion_require_real(long long c, const char *where, double left, double right) {
+    char a[40], b[40];
+    if (c) return c;
+    orion_f64_text_into(a, left);
+    orion_f64_text_into(b, right);
+    orion_require_fell(where, a, b);
+    return c;
+}
 long long orion_ensure_at(long long c, const char *where) {
     if (!c) orion_contract_fail("ensure", where);
     return c;
@@ -988,6 +1140,27 @@ __attribute__((weak)) const char *orion_file_read(const char *path) {
     if ((long long)got != size) ((long long *)buf)[-1] = (long long)got;
     return buf;
 }
+/* `host_lines_from` for file after file, all read to the same place. */
+const char *host_lines_of(const char *path, const char *heads) {
+    static char *held;
+    static size_t room;
+    FILE *fp = file_to_read(path);
+    if (!fp) return orion_text_empty();
+    size_t got = 0;
+    for (;;) {
+        if (room - got < 4096) {
+            char *wider = (char *)realloc(held, room = room ? room * 2 : 1 << 20);
+            if (!wider) { free(held); held = NULL; room = 0; fclose(fp); return orion_text_empty(); }
+            held = wider;
+        }
+        size_t more = fread(held + got, 1, room - got, fp);
+        if (!more) break;
+        got += more;
+    }
+    fclose(fp);
+    return lines_from(held, (long long)got, heads);
+}
+
 /* 1 only when every byte reached the disk. fwrite's count and fclose's
  * result were both discarded, so a full disk or a failed flush answered
  * "written" - and a caller that stores content under the hash of what it

@@ -18,7 +18,7 @@ choose find(4):
 Softer forms:
 
 ```orion
-id = unwrap_or(find(0), 0)      # fallback value
+id = find(0) or 0                # what is there, or 0
 if let Some(v) = find(4):       # only the present case
     print_line("{v}")
 ```
@@ -29,4 +29,4 @@ there is nothing, and binds `v` otherwise.
 ## Watch out for
 
 There is no `unwrap`, on purpose. Orion has no panic, so an `unwrap` could only
-lie and hand back a zero. Use `choose`, `if let`, `?` or `unwrap_or`.
+lie and hand back a zero. Use `choose`, `if let`, `?` or `or`.
