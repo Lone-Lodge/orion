@@ -13,7 +13,7 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 | `define`, `public define` | `fn`, `def`, `pub` |
 | `edit x = 0` for anything reassigned | `mut`, `let`, plain `x = 0` |
 | `loop i in 0 until n by 2:`, `loop while a > 0:`, `loop (k, v) in pairs:`, `loop c in word:` | `for`, `while`, `range` |
-| `choose x:` with `pattern then body` | `match`, `->`, `case` |
+| `choose x:` with `pattern then body`; `[first, ..rest] then` takes a list apart | `match`, `->`, `case` |
 | `is`, `is not` | `==`, `!=` |
 | `number`, `text`, `truth`, `table of T`, `list of T` | `int`, `float`, `str`, `bool`, `Map` |
 | `some` / `none`, `ok` / `error` | `Some`, `None`, `Ok`, `Err` |
