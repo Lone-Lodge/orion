@@ -16,6 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   325 figures and a town in two levels at dusk. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
   The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
   of its own in place of the scene.
+- **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.
+  `splashes_heard` in `adventure`, `Rings` in `sea`, `splash` in `vfx` and `splash_on` in `thuds`; in Bramblewick one meets it on foot (P). It costs the card nothing where nobody is.
 - **Several movements at once** - `moves = "dance + wave on left arm at 0.5"` lays them on each other, for all of the body or a part of it, each as much as one says, and one goes softly
   over into the next. The window Animate has a row for each. Models from Blender do it too, with `on bone Tail`.
 - **Curves for movements made by hand** - Curves in the window Animate shows how a hand, a foot or the head goes from star to star: pull a star up, down or along, pull how steep it is
