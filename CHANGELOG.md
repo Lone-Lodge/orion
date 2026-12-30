@@ -25,6 +25,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   gets them inside. What somebody saved there is never written over. The orb `convert`.
 - **The next start after a change is at once too** - `orbit run` begins with the last version that ran, and when only a scene or a `.ui` was changed with the one before, while the
   new one is built: 0.1 s, before 20 to 28 s for the 3D template.
+- **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
 - **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
   one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
