@@ -1055,7 +1055,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   of metres a second. `physics` now lets go of what a joint was held with as far as the joint is unsure. Beams sag no more than before, at the same speed.
 - **A save that is hurt costs one save, not the game** - the one before the last is kept beside it, `load_game` opens that when the last cannot be read,
   and `opened_older` says so. `save_soon` leaves the wait for the disk to another thread: 0 ms in place of 61 on a slow disk.
-- **Quit stands in the menu** - last on its front page in every game, but not in a page. The game is saved first.
 - **Saving by itself does not hold up the picture** - `engine` saves with `save_soon`, also when the window is closed or somebody goes to another program.
   When it cannot be saved the menu says so.
 - **A slow computer shows more pictures** - a game whose steps take longer than the time they cover takes fewer of them for each picture: 17 pictures
