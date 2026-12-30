@@ -19,6 +19,7 @@ int __attribute__((import_module("env"), import_name("host_fault_why"))) host_fa
 #include <string.h>
 #endif
 extern void (*orion_failing)(const char *why);
+extern char orion_way[];     /* the way to where it stopped, orion_way.c */
 char *orion_text_alloc(i64 len);
 i64 orion_tlen_c(const char *p);
 i64 save_put(const char *name, const char *bytes);
@@ -79,6 +80,11 @@ static void write_down(const char *why) {
     size_t from = all.n;
     if (add(&all, why, n)) for (size_t i = from; i < all.n; i++) if (all.bytes[i] == '\n') all.bytes[i] = ' ';
     say(&all, "\n");
+#if !defined(__wasm__)
+    say(&all, "way: ");
+    say(&all, orion_way);
+    say(&all, "\n");
+#endif
     say(&all, head);
     for (int k = noted > NOTES ? noted - NOTES : 0; k < noted; k++) {
         say(&all, "note: ");

@@ -173,6 +173,8 @@ define is_live() -> truth: slot_has("orbit:live")
 # A program that is worked on has F12, the orb `devtools`. One that is measured is let be as it is.
 define its_tools() -> [text]:
     if is_named(): return ["--shader-lines"]
+    # Whoever steps through a program wants to meet the program, and not F12.
+    if is_debugged(): return []
     if is_live() and not is_timed() and not slot_has("orbit:record") then (if env("ORION_SEES_STATE") is "" then ["--tools"] else ["--tools", "--state"]) else []
 
 define live_if_said():
@@ -196,6 +198,10 @@ define reaching_out(source: text) -> [text]:
 #
 # The compiler knows nothing of it, and a program without `--times` has none of it.
 define is_timed() -> truth: slot_has("orbit:times")
+define is_debugged() -> truth: slot_has("orbit:debug")
+# Does a stop in the program say the whole way there? In a page the browser does.
+# On a Mac nothing that comes with clang can read where a function stands in a program that is linked.
+define has_places() -> truth: not is_debugged() and not for_android() and os_kind() is not 2
 
 define times_if_said():
     if list_contains(args_after(2), "--times"): slot_set("orbit:times", 1)
@@ -366,7 +372,9 @@ define usage():
     eprint("  phone [file.or]             " + c_dim("on a phone on the same wifi: scan the code it shows. The page follows the code; --app hands over the Android app"))
     eprint("  launch [folder...]          " + c_dim("the launcher: your projects as cards, to start here or on the phone"))
     eprint("  learn [orb.name]            " + c_dim("the documentation of this Orion, in the browser and without a network"))
-    eprint("  debug [file.or] [args...]   " + c_dim("run with the call trail: crashes, traps and breakpoint() say how you got there"))
+    eprint("  compare [file.or]           " + c_dim("the last two runs with --record beside each other: what got slower or faster, and where it is written"))
+    eprint("  way <report>                " + c_dim("where a game that somebody plays stopped: functions and lines, out of its report or log"))
+    eprint("  debug [file.or] [args...]   " + c_dim("stop at a line, step, and see what every name is; --at file.or:12 --show x answers in text"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
@@ -792,6 +800,7 @@ define web_ir(path: text, ll: text, folder: text) -> result truth:
     # A page has no environment to ask, so the asking is built in.
     if env("ORION_LEAKS") is not "":
         compile_args = append(compile_args, "--leaks")
+    if slot_has("orbit:page packaged"): compile_args = append(compile_args, "--shipped")
     if not compiled(places.compiler, compile_args + only_used() + its_tools() + places.dirs): return error("orbit: `{path}` does not compile for a web page")
     lay_beside(ll, folder)
     if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
@@ -1259,21 +1268,32 @@ define in_parts(clang: text, args: list of text) -> list of text:
     loop a in args:
         if ends_with(a, ".ll"): program = a
         else if is_for_parts(a): flags = append(flags, a)
-    if program is "" or size_of(program) < LARGE: return args
+    if program is "": return args
+    told = if is_debugged() then types_told(read_file(program)) else {}
+    if size_of(program) < LARGE:
+        if is_debugged() or is_placed(program): write_or_stop(program, noted_well(read_file(program), told))
+        return args
     kept = path_parent(default_runtime()) + "/dist/rtcache/parts"
     mkdir_all(kept)
     forget_old(kept)
-    how = sha256_hex(join(flags, " ") + capture_stdout(clang, ["--version"]))
+    # clang would look for where names are kept, a tenth of its time, and there are no names here. It is a switch
+    # of its own workings, so it is asked first whether it knows it.
+    if is_placed(program):
+        without = ["-mllvm", "-experimental-debug-variable-locations=false"]
+        write_or_stop("{program}.empty.ll", "")
+        if run_command_quiet(clang, without + ["-c", "{program}.empty.ll", "-o", "{program}.empty.o"]) is 0: flags = flags + without
+        loop end in ["ll", "o"]: _ = remove_file("{program}.empty.{end}")
+    how = sha256_hex(join(flags, " ") + (if slot_has("orbit:record") then "record" else "") + capture_stdout(clang, ["--version"]))
     edit objects: list of text = []
     edit going: list of Making = []
     slot_set("orbit:part failed", 0)
     loop i, one in (if slot_has("orbit:loose") then split_loosely(read_file(program)) else split_program(read_file(program))):
-        object = "{kept}/{sha256_hex(how + one.ir)}.o"
+        object = "{kept}/{sha256_hex(if is_debugged() then "{how}{cwd()}{types_of(one.ir, told)}{one.ir}" else how + one.ir)}.o"
         objects = append(objects, object)
         if file_exists(object): continue
         # Another build may make the same one meanwhile, so each writes its own and puts it in place whole.
         source = "{program}.{i}.part.ll"
-        write_or_stop(source, one.ir)
+        write_or_stop(source, noted_well(one.ir, told))
         # Begun when a core is free.
         going = made_until(going, cpu_count() - 1)
         if slot_get_number("orbit:part failed") is 1: break
@@ -1288,6 +1308,15 @@ define in_parts(clang: text, args: list of text) -> list of text:
     if not file_exists(list_file): write_or_stop(list_file, named)
     loop a in args: out = append(out, if a is program then "@" + list_file else a)
     out
+
+define is_placed(program: text) -> truth: contains(read_file(program), "\n    ;fn ")
+
+define noted_well(ir: text, told: table of text) -> text:
+    if is_debugged() then with_debug(ir, told, cwd(), target_os() is 0) else if contains(ir, "\n    ;fn ") then with_places(ir, cwd(), target_os() is 0, slot_has("orbit:record")) else ir
+
+# What a part knows of types is in it as names only, and a type that is changed changes what is made of the part.
+define types_of(ir: text, told: table of text) -> text:
+    join(loop key in map_keys(told) where contains(ir, key): told[key], "\n")
 
 define is_for_parts(a: text) -> truth:
     (starts_with(a, "-O") or starts_with(a, "-m") or starts_with(a, "-f") or starts_with(a, "--target=")) and not starts_with(a, "-fuse-ld")
@@ -2085,14 +2114,399 @@ define with_phone(page: text, version: number) -> text:
 define phone_waits(name: text) -> text:
     "<!doctype html><meta name=\"viewport\" content=\"width=device-width\"><title>{name}</title><style>body\{margin:0;height:100vh;display:grid;place-content:center;text-align:center;background:#0b0c10;color:#eef;font:18px system-ui}i\{display:block;width:44px;height:44px;margin:0 auto 22px;border-radius:50%;border:3px solid #ffffff1c;border-top-color:#7fb4ff;animation:t 1s linear infinite}@keyframes t\{to\{transform:rotate(1turn)}}p\{margin:.3em;color:#99a}</style><div><i></i>{name}<p>is being built</p></div>"
 
-# `orbit debug [file.or] [fn] [args...]` - exactly `orbit run`, but the build
-# carries the call trail: every define's entry is recorded (last 64 kept), and
-# a crash, a require/index trap, or a breakpoint() in the source prints them
-# newest-first. `breakpoint()` also pauses on a terminal (Enter continues,
-# q quits); piped it reports and continues, so gates never hang.
+# `orbit debug [file.or] [args...]`: made so that a debugger knows each line and each name of it
+# (orbs/orion_debug), and run in lldb, which `runtime/orion_lldb.py` teaches how Orion's values look.
+# Somebody at the keys gets lldb itself. Where nobody is, and with `--at`, what stood where it stopped is
+# written out as text and the program goes on, so a tool or an AI reads it with one command.
+type Debugging: path: text = "", args: list of text = [], at: list of text = [], show: list of text = [], when: text = "", times: number = 1, only_build: truth = false, deep: truth = false
+
+define debugging_asked() -> Debugging:
+    edit d = Debugging{}
+    words = args_after(2)
+    edit i = 0
+    loop:
+        if i >= length(words): break
+        w = words[i]
+        next = if i + 1 < length(words) then words[i + 1] else ""
+        i += 1
+        if d.path is not "": d.args = append(d.args, w)
+        else if ends_with(w, ".or"): d.path = w
+        else if w is "--build": d.only_build = true
+        else if w is "--deep": d.deep = true
+        else if w is "--at" or w is "--show" or w is "--if" or w is "--times":
+            if next is "": die("orbit: `{w}` takes a word after it: `orbit debug --at game.or:12 --if \"hp < 0\" --show wolf.hp --times 3 game.or`")
+            if w is "--at": d.at = append(d.at, next)
+            if w is "--show": d.show = append(d.show, next)
+            if w is "--if": d.when = next
+            if w is "--times": d.times = int_from_text(next)
+            i += 1
+        else if starts_with(w, "--"): die("orbit: `orbit debug` knows --at, --if, --show, --times, --deep and --build, and not `{w}`")
+        else: d.args = append(d.args, w)
+    if d.path is "": d.path = main_file()
+    d
+
+external define orion_console_color() -> int
+
+define json_texts(all: list of text) -> text: "[" + join(loop one in all: collect "\"{json_escaped(one)}\"", ", ") + "]"
+define json_escaped(said: text) -> text: replace(replace(said, "\\", "\\\\"), "\"", "\\\"")
+
 define cmd_debug():
-    slot_set("orbit:trace", 1)
-    cmd_run()
+    d = debugging_asked()
+    slot_set("orbit:debug", 1)
+    if d.deep: slot_set("orbit:deep", 1)
+    slot_set("orbit:live", 1)
+    exe = cli_build(d.path)
+    if exe is "": exit_with(1)
+    lldb = lldb_here()
+    # Read by tools/vscode/debug.js.
+    if d.only_build:
+        print_line("\{\"exe\": \"{json_escaped(exe)}\", \"words\": \"{json_escaped(default_runtime())}/orion_lldb.py\", \"adapter\": \"{json_escaped(adapter_of(lldb))}\"\}")
+        return
+    if lldb is "":
+        eprint("orbit: no lldb here, so the program runs without a debugger. It comes with LLVM, as clang does. Any other debugger can open {exe}")
+        exit_with(run_command(exe, d.args))
+    begin = ["--no-use-colors", "-o", "command script import \"{replace(default_runtime(), "\\", "/")}/orion_lldb.py\""]
+    if length(d.at) is 0 and orion_console_color() is 1:
+        eprint(c_dim("b file.or:12 stops there, `run` begins, `n` and `s` go a line on, `orion` tells where it stands and what all names are"))
+        exit_with(run_command(lldb, part(begin, 1, 3) + ["-o", "b orion_trail_note_trap", "--", exe] + d.args))
+    told = exe + ".code"
+    _ = remove_file(told)
+    _ = env_put("ORION_DEBUG", "\{\"at\": {json_texts(d.at)}, \"show\": {json_texts(d.show)}, \"if\": \"{json_escaped(d.when)}\", \"times\": {if length(d.at) is 0 then 1000000 else d.times}, \"args\": {json_texts(d.args)}, \"code\": \"{json_escaped(told)}\", \"exe\": \"{json_escaped(exe)}\"\}")
+    said = run_to_file(lldb, ["-b", "-Q"] + begin + ["-o", "script orion_lldb.drive(lldb.debugger)"], "")
+    code = if file_exists(told) then int_from_text(read_file(told)) else if said is 0 then 1 else said
+    _ = remove_file(told)
+    exit_with(code)
+
+# The way to where a program stopped, as runtime/orion_way.c wrote it down: the program, the addresses, and what it said.
+define tell_way(noted: text):
+    rows = split(noted, "\n")
+    if length(rows) < 2 or rows[1] is "": return
+    said = trim(join(part(rows, 2, length(rows)), " "))
+    cut = last_place(said, " at ")
+    loop row in way_there(rows[0], rows[1], if cut < 0 then "" else part(said, cut + 4, length(said))): eprint(row)
+
+# One row for each function that was on the way, nearest first. Where it stopped the program has said itself, as `here`.
+define way_there(exe: text, addresses: text, here: text) -> list of text:
+    all = way_read(exe, addresses)
+    edit rows: list of Stand = []
+    loop i, s in all:
+        at = if i is 0 and ends_with(way_file(here), ".or") and (s.at is "" or way_file(s.at) is way_file(here)) then way_short(here) else s.at
+        # The same again and again is a function that calls itself.
+        if length(rows) > 0 and rows[length(rows) - 1].name is s.name and rows[length(rows) - 1].at is at: rows[length(rows) - 1].times += 1
+        else: rows = append(rows, Stand{name: s.name, at: at, times: 1})
+    wide = combine(rows, 0, (most: number, s: Stand) -> number: max(most, length(s.name)))
+    loop i, s in rows: collect "{if i is 0 then "  in   " else "  from "}{pad_right(s.name, wide, " ")}  {if s.at is "" then "" else s.at}{if s.times > 1 then ", {s.times} times and more" else ""}"
+
+type Stand: name: text, at: text, times: number
+
+# Where the last `mark` begins, or -1.
+define last_place(t: text, mark: text) -> number:
+    bits = split(t, mark)
+    if length(bits) < 2 then -1 else length(t) - length(bits[length(bits) - 1]) - length(mark)
+
+define way_file(place: text) -> text: split(place, ":")[0]
+define way_short(place: text) -> text:
+    bits = split(place, ":")
+    if length(bits) < 2 then place else "{bits[0]}:{bits[1]}"
+
+# What LLVM or the system's own tool says of the addresses, of Orion's functions only.
+define way_read(exe: text, addresses: text) -> list of Stand:
+    tool = way_tool()
+    if tool is "" or not file_exists(exe): return []
+    keep(way_rows(tool, exe, loop a in split(addresses, " ") where a is not "": a), (s) -> truth: s.times > 0)
+
+# One row with no `times` for each address, and after it the functions that stand there, the innermost first.
+define way_rows(tool: text, exe: text, addresses: list of text) -> list of Stand:
+    asked = loop a in addresses: "0x{a}"
+    how = if contains(last_part(tool), "addr2line") then ["-a", "-f", "-i", "-e", exe] else ["--output-style=GNU", "-a", "-f", "-i", "--obj={exe}"] + (if target_os() is 0 then ["--relative-address"] else [])
+    rows = split(replace(capture_stdout(tool, how + asked), "\r", ""), "\n")
+    edit found: list of Stand = []
+    edit i = 0
+    loop while i < length(rows):
+        if starts_with(rows[i], "0x"):
+            found = append(found, Stand{name: "", at: "", times: 0})
+            i += 1
+        else if i + 1 >= length(rows): break
+        else:
+            place = split(rows[i + 1], " (")[0]
+            cut = last_place(place, ":")
+            path = if cut < 0 then place else part(place, 0, cut)
+            line = if cut < 0 then "" else part(place, cut + 1, length(place))
+            if ends_with(path, ".or"): found = append(found, Stand{name: way_name(rows[i]), at: if is_number(line) and line is not "0" then "{from_here(path)}:{line}" else "", times: 1})
+            i += 2
+    found
+
+# The name as it is written: `prog__down` is one of the program's own, and `nlambda_1` has none.
+define way_name(name: text) -> text:
+    if name is "orion_main": return "main"
+    words = split(split(split(name, "$")[0], "__in_")[0], "__")
+    if contains(name, "lambda_") then "(a function written there)" else words[length(words) - 1]
+
+type Side: is: text, name: text, usual: f64, low: f64, high: f64, at: text
+
+define sides_of(path: text) -> table of Side:
+    edit found: table of Side = {}
+    loop line in split(read_file(path), "\n"):
+        bits = split(line, "\t")
+        if length(bits) < 3: continue
+        usual = bits[2] as number
+        found["{bits[0]}\t{bits[1]}"] = Side{is: bits[0], name: bits[1], usual, low: if length(bits) > 4 and bits[0] is not "function" then bits[3] as number else usual, high: if length(bits) > 4 and bits[0] is not "function" then bits[4] as number else usual, at: if length(bits) > 5 then bits[5] else ""}
+    found
+
+# `orbit compare [game.or | before after]`: the last two runs with `--record` beside each other, what changed the most first.
+define cmd_compare():
+    said = args_after(2)
+    stem = path_drop_or(if length(said) is 1 then said[0] else if length(said) is 0 then main_file() else "")
+    before = if length(said) >= 2 then said[0] else "{stem}.measured.before"
+    after = if length(said) >= 2 then said[1] else "{stem}.measured"
+    loop f in [before, after]:
+        if not is_file(f): die("orbit compare: there is no `{f}`. `orbit run --record game.or` writes what a run was like in game.measured and keeps the one before as game.measured.before. Copy one to keep it longer, and name both")
+    a = sides_of(before)
+    b = sides_of(after)
+    print_line("ms a picture                                 before     after")
+    loop key in ["picture\ta picture", "worst\t1 picture in 20", "worst\t1 picture in 100", "worst\tthe longest"]:
+        if has(a, key) and has(b, key): print_line(side_said(a[key], b[key]))
+    told_sides(a, b, "measure", "what is measured, by itself")
+    told_sides(a, b, "function", "functions, by themselves")
+    told_sides(a, b, "number", "numbers")
+
+define side_said(a: Side, b: Side) -> text:
+    change = if a.usual > 0 then "{pad_left("{if b.usual >= a.usual then "+" else ""}{to_whole((b.usual - a.usual) * 100 / a.usual)}", 6, " ")} %" else if b.usual > 0 then "     new" else ""
+    "  {pad_right(b.name, 38, " ")}{pad_left(three(a.usual), 10, " ")}{pad_left(three(b.usual), 10, " ")}{change}  {if b.at is "" then a.at else b.at}"
+
+define three(x: f64) -> text:
+    whole = to_whole(x * 1000 + 0.5)
+    "{whole // 1000}.{pad_left("{whole % 1000}", 3, "0")}"
+
+# Only what is another than it was: the middle picture of the one lies outside of the middle half of the other.
+define told_sides(a: table of Side, b: table of Side, kind: text, title: text):
+    edit rows: list of Side = []
+    edit same = 0
+    loop key in map_keys(b) + (loop k in map_keys(a) where not has(b, k): collect k):
+        none_of = Side{is: kind, name: split(key, "\t")[1], usual: 0, low: 0, high: 0, at: ""}
+        x = get_or(a, key, none_of)
+        y = get_or(b, key, none_of)
+        if x.is is not kind: continue
+        # What is counted by looking now and then differs by itself.
+        least = if kind is "function" then max(x.usual, y.usual) * 0.08 + 0.005 else max(x.usual, y.usual) * 0.03 + 0.002
+        if abs(y.usual - x.usual) <= least or (kind is "measure" and y.usual <= x.high and y.usual >= x.low): same += 1
+        else: rows = append(rows, y)
+    if length(rows) + same is 0: return
+    print_line("\n{title}")
+    loop i, y in sort_by(rows, (p, q): abs(p.usual - get_or(a, "{kind}\t{p.name}", Side{..p, usual: 0}).usual) > abs(q.usual - get_or(a, "{kind}\t{q.name}", Side{..q, usual: 0}).usual)):
+        if i >= 20: break
+        print_line(side_said(get_or(a, "{kind}\t{y.name}", Side{..y, usual: 0, at: ""}), y))
+    if same > 0: print_line(c_dim("  {same} as before"))
+
+# Where a program was when it was looked at, as runtime/orion_looks.c wrote it down: what takes the time, and what was
+# done in the pictures that took too long.
+# How a look found the program, as orion_looks.c writes it.
+WORKS = 0
+WAITS = 1
+OTHERS = 2
+
+type Looked: name: text, at: text, own: number, all: number, from: text
+
+define tell_looks(noted: text, measured: text):
+    rows = split(noted, "\n")
+    if length(rows) < 3: return
+    counts = split(rows[1], " ")
+    all = to_whole(counts[0] as number)
+    waits = to_whole(counts[1] as number)
+    if all is 0: return
+    edit seen: table of truth = {}
+    loop i in 2 until length(rows):
+        words = split(rows[i], " ")
+        loop k in (if words[0] is "memory" then 4 else 3) until length(words): seen[words[k]] = true
+    stands = stands_at(rows[0], map_keys(seen))
+    if length(stands) is 0: return
+    eprint("\nwhere the program was, looked at {all} times, one each ms" + (if waits > 0 then "; in {percent(waits, all)} of them it waited" else ""))
+    rest = keep(part(rows, 2, length(rows)), (r: text) -> truth: not starts_with(r, "memory ") and not starts_with(r, "held "))
+    # What each function takes of a picture goes with what the program measured itself.
+    said = if file_exists(measured) then read_file(measured) else ""
+    pictures = max(row_number(said, "pictures"), 1)
+    edit own = ""
+    loop f in functions_seen(rest, stands, -1, WORKS):
+        if f.own * 1000 >= all: own = "{own}function\t{f.name}\t{f.own / pictures}\t{f.own}\t\t{f.at}\n"
+    if said is not "": _ = write_file(measured, said + own)
+    told_looks(rest, stands, -1, all - waits, 12, WORKS)
+    if waits * 10 > all:
+        eprint("\nwhere it waited, for the card, a file, another core or the clock")
+        told_looks(rest, stands, -1, waits, 4, WAITS)
+    others = functions_seen(rest, stands, -1, OTHERS)
+    edit there = 0
+    loop f in others: there += f.own
+    if there * 100 > all:
+        eprint("\nwhat the other cores did, {there} ms of work in all")
+        told_looks(rest, stands, -1, there, 8, OTHERS)
+    edit slow: table of number = {}
+    edit slept: table of number = {}
+    loop row in rest:
+        words = split(row, " ")
+        if length(words) > 2 and words[0] is not "0" and words[2] is not "2": slow[words[0]] = get_or(slow, words[0], 0) + to_whole(words[1] as number)
+        if length(words) > 2 and words[2] is "1": slept[words[0]] = get_or(slept, words[0], 0) + to_whole(words[1] as number)
+    longest = keep(sort_by(map_keys(slow), (a: text, b: text) -> truth: slow[a] > slow[b]), (p: text) -> truth: slow[p] >= 3)
+    loop picture in part(longest, 0, min(3, length(longest))):
+        waited = get_or(slept, picture, 0)
+        eprint("\npicture {picture}, looked at {slow[picture]} times" + (if waited > 0 then ", and in {waited} of them it waited" else ""))
+        told_looks(rest, stands, to_whole(picture as number), slow[picture], 3, WORKS)
+        if waited * 10 > slow[picture]: told_looks(rest, stands, to_whole(picture as number), slow[picture], 2, WAITS)
+    tell_takes(rows, stands)
+
+# Which lines hold the memory, and which take and leave it in every picture.
+define tell_takes(rows: list of text, stands: table of list of Stand):
+    edit held: table of Took = {}
+    edit pictures = 0
+    edit early = 0
+    loop row in rows:
+        words = split(row, " ")
+        if words[0] is "held" and length(words) > 2:
+            pictures = to_whole(words[1] as number)
+            early = to_whole(words[2] as number)
+        if words[0] is not "memory" or length(words) < 5: continue
+        way = loop k in 4 until length(words):
+            loop s in get_or(stands, words[k], []): collect s
+        if length(way) is 0: continue
+        key = "{way[0].name}\t{way[0].at}\t{way_said(way)}"
+        if not has(held, key): held[key] = Took{name: way[0].name, at: way[0].at, from: way_said(way), now: 0, grew: 0, taken: 0}
+        held[key].now += to_whole(words[1] as number)
+        held[key].grew += to_whole(words[2] as number)
+        held[key].taken += to_whole(words[3] as number)
+    all = map_values(held)
+    edit now = 0
+    loop t in all: now += t.now
+    # One in half a megabyte is noted, so less than some of those says nothing.
+    holders = keep(sort_by(all, (a: Took, b: Took) -> truth: a.now > b.now), (t: Took) -> truth: t.now >= 2 * MB and t.now * 100 >= now)
+    if length(holders) > 0:
+        eprint("\nwhat holds the memory, {in_mb(now)} MB" + (if early > 0 then ", and what it grew since picture {early}" else ""))
+        loop t in part(holders, 0, min(12, length(holders))):
+            grew = if t.grew >= 2 * MB then "+" + in_mb(t.grew) else ""
+            eprint("  {pad_left(in_mb(t.now), 9, " ")} MB {pad_left(grew, 9, " ")}  {pad_right(t.name, 30, " ")} {t.at}")
+            if t.from is not "": eprint(c_dim("                          from {t.from}"))
+    if pictures < 30: return
+    takers = keep(sort_by(all, (a: Took, b: Took) -> truth: a.taken - a.now > b.taken - b.now), (t: Took) -> truth: t.taken - t.now >= pictures * 10000 and t.taken - t.now >= 8 * MB)
+    if length(takers) is 0: return
+    eprint("\nwhat is taken and given back, for each picture")
+    loop t in part(takers, 0, min(8, length(takers))):
+        eprint("  {pad_left(in_mb((t.taken - t.now) // pictures), 9, " ")} MB            {pad_right(t.name, 30, " ")} {t.at}")
+        if t.from is not "": eprint(c_dim("                          from {t.from}"))
+
+type Took: name: text, at: text, from: text, now: number, grew: number, taken: number
+MB = 1048576
+define in_mb(bytes: number) -> text:
+    hundredths = bytes * 100 // MB
+    "{hundredths // 100}.{pad_left("{hundredths % 100}", 2, "0")}"
+
+define percent(n: number, all: number) -> text:
+    tenths = n * 1000 // max(all, 1)
+    "{pad_left("{tenths // 10}", 3, " ")}.{tenths % 10} %"
+
+# What each function has of the time, the most first, of all pictures (-1) or of one.
+define functions_seen(rows: list of text, stands: table of list of Stand, picture: number, how: number) -> list of Looked:
+    edit lines: table of Looked = {}
+    edit whole: table of number = {}
+    edit most: table of number = {}
+    loop row in rows:
+        words = split(row, " ")
+        if length(words) < 4 or words[2] is not "{how}" or (picture >= 0 and words[0] is not "{picture}"): continue
+        times = to_whole(words[1] as number)
+        way = loop k in 3 until length(words):
+            loop s in get_or(stands, words[k], []): collect s
+        if length(way) is 0: continue
+        # Each line of its own, for the time is in lines.
+        key = "{way[0].name}\t{way[0].at}"
+        if not has(lines, key): lines[key] = Looked{name: way[0].name, at: way[0].at, own: 0, all: 0, from: ""}
+        lines[key].own += times
+        if times > get_or(most, key, 0):
+            most[key] = times
+            lines[key].from = way_said(way)
+        edit met: table of truth = {}
+        loop s in way:
+            if not has(met, s.name):
+                met[s.name] = true
+                whole[s.name] = get_or(whole, s.name, 0) + times
+    # The line that has the most of it speaks for the function.
+    edit functions: table of Looked = {}
+    loop f in sort_by(map_values(lines), (a: Looked, b: Looked) -> truth: a.own > b.own):
+        if has(functions, f.name): functions[f.name].own += f.own
+        else: functions[f.name] = Looked{..f, all: whole[f.name]}
+    sort_by(map_values(functions), (a: Looked, b: Looked) -> truth: a.own > b.own)
+
+# Who called it, and who called that.
+define way_said(way: list of Stand) -> text:
+    edit said: list of text = []
+    edit last = way[0].name
+    loop s in way:
+        if s.name is not last and length(said) < 4: said = append(said, "{s.name} {s.at}")
+        last = s.name
+    join(said, ", from ")
+
+define told_looks(rows: list of text, stands: table of list of Stand, picture: number, all: number, most: number, how: number):
+    if picture < 0 and how is WORKS: eprint("   itself  with all it calls")
+    loop i, f in functions_seen(rows, stands, picture, how):
+        if i >= most or f.own * 100 < all: break
+        eprint("  {percent(f.own, all)}  {percent(f.all, all)}  {pad_right((if how is WAITS and picture >= 0 then "waits in " else "") + f.name, 30, " ")} {f.at}")
+        if (i < 3 or picture >= 0) and f.from is not "": eprint(c_dim("                       from {f.from}"))
+
+# The rows of a `.measured` file: what kind it is, its name, and numbers.
+define row_number(said: text, kind: text) -> number:
+    loop line in split(said, "\n"):
+        bits = split(line, "\t")
+        if bits[0] is kind and length(bits) > 1: return to_whole(bits[1] as number)
+    0
+
+# What stands at each address, asked for some thousands at a time, for a command has only so much room.
+define stands_at(exe: text, addresses: list of text) -> table of list of Stand:
+    edit found: table of list of Stand = {}
+    tool = way_tool()
+    if tool is "" or not file_exists(exe): return found
+    edit from = 0
+    loop while from < length(addresses):
+        some_of = part(addresses, from, min(from + 1500, length(addresses)))
+        from += 1500
+        edit now = 0 - 1
+        loop s in way_rows(tool, exe, some_of):
+            if s.times is 0: now += 1
+            else if now >= 0 and now < length(some_of): found[some_of[now]] = append(get_or(found, some_of[now], []), s)
+    found
+
+define from_here(path: text) -> text:
+    loop here in [cwd() + "/", path_parent(default_runtime()) + "/"]:
+        if starts_with(path, here): return part(path, length(here), length(path))
+    path
+
+define way_tool() -> text:
+    clang = nb_clang()
+    beside = replace(clang, last_part(clang), if ends_with(clang, ".exe") then "llvm-symbolizer.exe" else "llvm-symbolizer")
+    if beside is not "llvm-symbolizer" and file_exists(beside): return beside
+    if os_kind() is 0: return ""
+    trim(capture_stdout("sh", ["-c", "command -v llvm-symbolizer || command -v addr2line || ls /usr/lib/llvm-*/bin/llvm-symbolizer 2>/dev/null | tail -1"]))
+
+# What an editor talks with to use lldb. It was called something else before LLVM 18, and Linux has a number after it.
+define adapter_of(lldb: text) -> text:
+    if lldb is "": return ""
+    if ends_with(lldb, "lldb") or ends_with(lldb, "lldb.exe"):
+        head = part(lldb, 0, index_of(lldb, "lldb"))
+        tail = if ends_with(lldb, ".exe") then ".exe" else ""
+        if head is not "": 
+            loop name in ["lldb-dap", "lldb-vscode"]:
+                if file_exists("{head}{name}{tail}"): return "{head}{name}{tail}"
+    if os_kind() is 0: return ""
+    loop version in ["", "-20", "-19", "-18"]:
+        found = trim(capture_stdout("sh", ["-c", "command -v lldb-dap{version} || command -v lldb-vscode{version}"]))
+        if found is not "": return found
+    loop version in 22 to 14 by -1:
+        loop name in ["lldb-dap", "lldb-vscode"]:
+            if file_exists("/usr/lib/llvm-{version}/bin/{name}"): return "/usr/lib/llvm-{version}/bin/{name}"
+    ""
+
+# lldb of the LLVM that clang came with. On Windows it is there and does not start without the Python it was made for.
+define lldb_here() -> text:
+    if env("ORION_LLDB") is not "": return env("ORION_LLDB")
+    clang = nb_clang()
+    beside = replace(clang, "clang", "lldb")
+    if contains(clang, "/") or contains(clang, "\\"): return if file_exists(beside) and capture_stdout(beside, ["--version"]) is not "" then beside else ""
+    if capture_stdout("lldb", ["--version"]) is "" then "" else "lldb"
 
 # `orbit launch [folder...]`: tools/launcher, which starts the same commands as one writes. It is
 # built when something it is made of is new, and can also be opened by itself, by a double click.
@@ -2535,6 +2949,49 @@ define packaged_files(p: Package) -> text:
     folders = loop d in list_dirs(p.out) where d is p.name or starts_with(d, "{p.name}-"): files_as_they_are("{p.out}/{d}")
     sha256_hex(join((loop f in beside where is_file(f): "{modified_at(f)} {file_size(f)} {f}") + folders, "\n"))
 
+# The program that is handed out says only addresses when it stops. The maker keeps what they mean, for `orbit way`.
+define keep_places(p: Package, built: text):
+    if not has_places(): return
+    all = "{p.out}/kept"
+    kept = "{all}/{slot_get("orbit:build")}"
+    mkdir_all(kept)
+    file_copy_or_die(built, "{kept}/{last_part(built)}")
+    if target_os() is 0:
+        if file_exists("{built}.pdb"): file_copy_or_die("{built}.pdb", "{kept}/{last_part(built)}.pdb")
+    else: _ = run_command_quiet("strip", [built])
+    write_or_stop("{kept}/what.txt", "{p.title} {p.version}, {["Windows", "Linux", "Mac"][target_os()]}\n")
+    # The ten newest.
+    others = sort_by(loop name in list_dir(all) where is_file("{all}/{name}/what.txt"): collect name, (a, b): modified_at("{all}/{a}/what.txt") > modified_at("{all}/{b}/what.txt"))
+    loop i, name in others:
+        if i >= 10: _ = remove_tree("{all}/{name}")
+
+# `orbit way [file or words]`: what a player sent, a fault report, a log or only its line of addresses, as functions and lines.
+define cmd_way():
+    said = args_after(2)
+    if length(said) is 0: die("usage: orbit way <last.save, log.txt or the line `is-3f2a9c81d0e4 1a2b 3c4d`>, where the game was packaged")
+    whole = if is_file(said[0]) then read_file(said[0]) else join(said, " ")
+    begins = index_of(whole, "is-")
+    row = if begins < 0 then "" else split(replace(part(whole, begins, min(length(whole), begins + 1000)), "\r", "\n"), "\n")[0]
+    words = split(row, " ")
+    if length(words) < 2 or length(words[0]) < 15: die("orbit: there is no way in it, a line with `is-` and addresses")
+    id = part(words[0], 3, 15)
+    edit kept = ""
+    loop all in ["dist/kept", "kept", "../kept", "build/dist/kept"]:
+        if is_file("{all}/{id}/what.txt"): kept = "{all}/{id}"
+    if kept is "": die("orbit: nothing is kept of the program {id}. `orbit package` keeps the ten newest of each game in dist/kept, and this is asked for beside `dist`")
+    edit why = ""
+    loop line in split(replace(part(whole, 0, min(length(whole), begins + 2000)), "\r", "\n"), "\n"):
+        if starts_with(line, "why: "): why = part(line, 5, length(line))
+        if starts_with(line, "orion: "): why = line
+    print_line(trim(read_file("{kept}/what.txt")))
+    if why is not "": print_line(why)
+    slot_set("orbit:for", if contains(read_file("{kept}/what.txt"), "Windows") then 0 else os_kind())
+    exe = (loop f in list_dir(kept) where f is not "what.txt" and not ends_with(f, ".pdb"): collect f)[0]
+    cut = last_place(why, " at ")
+    rows = way_there("{kept}/{exe}", part(row, 16, length(row)), if cut < 0 then "" else part(why, cut + 4, length(why)))
+    if length(rows) is 0: die("orbit: reading it takes `llvm-symbolizer`, which comes with LLVM")
+    loop r in rows: print_line(r)
+
 # Its C library is all that clang lacks.
 define has_mingw() -> truth: run_command_quiet("x86_64-w64-mingw32-gcc", ["--version"]) is 0 and run_command_quiet("ld.lld", ["--version"]) is 0
 
@@ -2548,6 +3005,7 @@ define package_program(p: Package):
         slot_set("orbit:res", p.work + "/icon.res")
     slot_set("orbit:package", built)
     if cli_build(p.path) is "": exit_with(1)
+    keep_places(p, built)
     app = "{folder}/{p.title}.app"
     contents = if system is 2 then app + "/Contents" else folder
     shipped = if system is 2 then "{contents}/MacOS/{p.name}" else "{folder}/{last_part(built)}"
@@ -3530,6 +3988,9 @@ define cli_built(path: text) -> text:
         beside: text = slot_get("orbit:beside")
         ll = "{beside}.ll"
         exe = beside
+    # Beside the usual one, which then need not be made again.
+    beside_it = if is_debugged() then "_debug" else if slot_has("orbit:record") then "_record" else ""
+    if beside_it is not "" and not packaged: exe = (if ends_with(exe, ".exe") then part(exe, 0, length(exe) - 4) else exe) + beside_it + (if ends_with(exe, ".exe") then ".exe" else "")
     if not file_exists(compiler):
         die("orbit: compiler not found at `" + compiler + "` - set [native] compiler in Orbit.toml")
     seen = if standalone or packaged or extra_link is not "" or slot_has("orbit:beside") or slot_has("orbit:warm") then "" else all_that_goes_in(path, compiler, runtime, dirs)
@@ -3559,15 +4020,19 @@ define cli_built(path: text) -> text:
     # how its compilation went. Diagnostics and failures still print.
     if standalone:
         compile_args = append(compile_args, "--quiet")
-    # `orbit debug` builds with the call trail (see cmd_debug).
-    if slot_has("orbit:trace") and slot_get_number("orbit:trace") is 1:
-        compile_args = append(compile_args, "--trace")
+    if is_debugged(): compile_args = compile_args + (if slot_has("orbit:deep") then ["--debug", "--deep"] else ["--debug"])
+    else if has_places(): compile_args = append(compile_args, "--places")
+    if packaged: compile_args = append(compile_args, "--shipped")
     if not compiled(compiler, compile_args): return ""
     lay_beside(ll, path_parent(exe))
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
     # retarget the .ll before clang, else it won't link.
     retarget(ll)
     if is_timed(): write_or_stop(ll, with_times(read_file(ll)))
+    if packaged and has_places():
+        said = read_file(ll)
+        slot_set("orbit:build", part(sha256_hex(said), 0, 12))
+        write_or_stop(ll, "{said}\n@orion_build = constant [13 x i8] c\"{slot_get("orbit:build")}\\00\"\n")
     # /STACK is a Windows PE linker flag; POSIX raises the stack via ulimit
     # (Linux) or a link-time flag (macOS - main-thread stack is capped there).
     # -Wno-override-module silences the retargeted-triple note (no-op on Win).
@@ -3588,6 +4053,13 @@ define cli_built(path: text) -> text:
         times = nb_object(runtime, "times.c")
         link_args = append(link_args, if times is "" then runtime + "/times.c" else times)
     if is_named(): link_args = append(link_args, runtime + "/names.c")
+    if is_debugged(): link_args = link_args + (if os_kind() is 0 then ["-g", "-Xlinker", "/NATVIS:{runtime}/orion.natvis"] else ["-g"])
+    else if has_places() and os_kind() is 0:
+        # What the lines are goes in a file of its own on Windows: not beside a program somebody only runs, and one that is
+        # handed out has no word of the folder it was made in.
+        lines_at = "{path_parent(runtime)}/dist/rtcache/lines"
+        mkdir_all(lines_at)
+        link_args = link_args + ["-g", "-Xlinker"] + (if packaged then ["/PDB:{exe}.pdb", "-Xlinker", "/PDBALTPATH:%_PDB%"] else ["/PDB:{lines_at}/{part(sha256_hex(cwd() + exe), 0, 16)}.pdb"])
     loop rt_flag in ["-O2", "-Wno-override-module", "-ffunction-sections", "-fdata-sections"]:
         link_args = append(link_args, rt_flag)
     # libm is a library of its own on Linux - pow, fmod, sin and cos are not
@@ -3595,6 +4067,8 @@ define cli_built(path: text) -> text:
     # Apple's linker warns about a library it is given twice, on every build.
     if crossing():
         link_args = link_args + ["--target=x86_64-w64-mingw32", "-fuse-ld=lld", "-static", "-Wl,-s", "-Wl,--stack,67108864"]
+        # What the maker keeps, and the game that is handed out has no word of the folder it was made in.
+        if has_places(): link_args = link_args + ["-Wl,--pdb={exe}.pdb", "-Wl,-Xlink=-pdbaltpath:{last_part(exe)}.pdb"]
         link_args = link_args + ["-lws2_32", "-luser32", "-lgdi32", "-lole32", "-lshell32", "-ladvapi32"]
     if os_kind() is not 0:
         link_args = append(link_args, "-lm")
@@ -3717,10 +4191,28 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
         _ = env_put("ORION_TIMES", kept)
         eprint(c_dim("what each picture's time goes to is in {kept}, new every other second"))
     if is_named(): eprint(c_dim("for NVIDIA Nsight Graphics: start {exe} from there, and everything has its name from the code"))
-    if slot_has("orbit:record"): _ = env_put("ORION_RECORD", "{path_drop_or(path)}.trace")
+    looks = "{exe}.looks"
+    if slot_has("orbit:record"):
+        _ = env_put("ORION_RECORD", "{path_drop_or(path)}.trace")
+        # The run before is kept, for `orbit compare`.
+        measured = "{path_drop_or(path)}.measured"
+        if file_exists(measured):
+            _ = remove_file("{measured}.before")
+            _ = move_path(measured, "{measured}.before")
+        _ = env_put("ORION_MEASURED", measured)
+        if has_places(): _ = env_put("ORION_LOOKS", looks)
     if env("ORION_LAUNCHER") is not "": eprint("orbit: it runs")
-    if not is_following or not wants_to_follow(): return run_command(exe, args)
-    code = run_and_follow(path, exe, args)
+    way = "{exe}.way"
+    _ = remove_file(way)
+    _ = env_put("ORION_WAY", way)
+    code = if is_following and wants_to_follow() then run_and_follow(path, exe, args) else run_command(exe, args)
+    if file_exists(looks):
+        tell_looks(read_file(looks), "{path_drop_or(path)}.measured")
+        _ = remove_file(looks)
+    if file_exists(way):
+        tell_way(read_file(way))
+        _ = remove_file(way)
+    if not is_following or not wants_to_follow(): return code
     # The documentation that the editor asked for goes with the game.
     _ = remove_file("{follow_folder(path)}/reads")
     stay_over(stays)
@@ -3991,6 +4483,7 @@ public define main():
             cmd_web()
         else if command is "debug":
             cmd_debug()
+<<<<<<< HEAD
         else if command is "version" or command is "--version":
             cmd_version()
         else if command is "__merge":
@@ -4001,6 +4494,12 @@ public define main():
             cmd_ready()
         else if command is "__warm":
             cmd_warm()
+=======
+        else if command is "compare":
+            cmd_compare()
+        else if command is "way":
+            cmd_way()
+>>>>>>> r469
         else if command is "__base":
             cmd_base()
         else if command is "__beside":

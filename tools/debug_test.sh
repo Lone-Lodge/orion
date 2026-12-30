@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# debug_test.sh - debugger v1, end to end. Proves: `orbit debug` builds with
-# the call trail and a trapped run (index out of range here) prints the last
-# calls newest-first; breakpoint() reports its enclosing function and, with
-# stdin at EOF, continues instead of hanging; a plain `orbit run` of the same
-# program prints NO trail (the instrumentation is opt-in).
+# debug_test.sh - `orbit debug`: a program stops at a line, when a name has a value, at breakpoint()
+# and at its own mistake, and says the whole way there with each name. F5 in VS Code is tried by
+# talking with lldb as the editor does. An ordinary build stops with its place, and has none of the rest.
 #
-# stdin comes from /dev/null on purpose: on a terminal breakpoint() waits for
-# Enter, which is right for a human and wrong for a gate.
+# Where there is no lldb the first half is left out, and said.
 #
 #   bash tools/debug_test.sh
 set -u
@@ -18,36 +15,48 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 fail() { echo "debug_test: FAIL - $1"; exit 1; }
 
 cat > "$WORK/prog.or" <<'EOF'
+type Wolf: name: text, hp: number, at: list of f64
+
 define inner(n: number) -> number:
     breakpoint()
     xs = [1, 2, 3]
     at(xs, n)
 
-define middle(n: number) -> number:
-    inner(n + 2)
+define middle(w: Wolf, n: number) -> number:
+    inner(n + w.hp)
 
 define main() -> number:
-    a = middle(0)
-    b = middle(5)
-    a + b
+    grey = Wolf{name: "grey", hp: 2, at: [1.5, 2.5]}
+    edit sum = 0
+    loop i in 0 until 6:
+        sum += middle(grey, i)
+    sum
 EOF
 
 cd "$WORK"
-"$ORBIT" debug prog.or < /dev/null > debug.txt 2>&1
-code=$?
-[ "$code" = "70" ] || fail "traced run should trap with 70, got $code"
-grep -q 'breakpoint in `inner`' debug.txt || fail "breakpoint did not name its function"
-grep -q 'last 5 call(s), newest first' debug.txt || fail "no call trail printed"
-grep -q 'list index 7 out of range' debug.txt || fail "the trap itself is missing"
-# newest-first: the line right after the trap's trail header is `inner`
-after=$(grep -A1 'last 5 call(s)' debug.txt | sed -n 2p)
-echo "$after" | grep -q 'inner' || fail "trail is not newest-first (got: $after)"
+seen() { grep -qF -- "$2" "$1" || { cat "$1"; fail "$3: \`$2\` is not there"; }; }
+"$ORBIT" debug --at prog.or:9 --times 1 prog.or < /dev/null > at.txt 2>&1
+if grep -q "no lldb here" at.txt; then
+    echo "  SKIP orbit debug: no lldb"
+else
+    seen at.txt 'Wolf{name: "grey", hp: 2, at: [1.5, 2.5]}' "a record"
+    seen at.txt "prog.or:15" "who called"
+    "$ORBIT" debug --at middle --if 'n > 0' --show w.name prog.or < /dev/null > if.txt 2>&1
+    seen if.txt '"grey"' "--show"
+    grep -q 'n = 0' if.txt && fail "--if stopped where n is 0"
+    "$ORBIT" debug prog.or < /dev/null > trap.txt 2>&1
+    [ $? = 70 ] || fail "a program that stops by a mistake should end with 70 in the debugger too"
+    seen trap.txt "list index 3 out of range" "the mistake"
+    seen trap.txt "xs = [1, 2, 3]" "the names where it stopped"
+    seen trap.txt "prog.or:9" "the way there"
+    if command -v node > /dev/null; then
+        node "$ROOT/tools/vscode/debug.test.js" "$ORBIT" prog.or 13 grey 'name: "grey"' > dap.txt 2>&1 || { cat dap.txt; fail "F5 in VS Code"; }
+    fi
+fi
 
 "$ORBIT" run prog.or < /dev/null > plain.txt 2>&1
-code=$?
-[ "$code" = "70" ] || fail "plain run should still trap with 70, got $code"
-grep -q 'last 5 call(s)' plain.txt && fail "untraced run printed a trail"
-grep -q 'breakpoint in' plain.txt || fail "breakpoint() should still report in an untraced run"
+[ $? = 70 ] || fail "plain run should trap with 70"
+seen plain.txt 'breakpoint in `inner`' "breakpoint() without a debugger"
 
 # Every stop says where in the source it happened, without a debug build.
 stops() {
@@ -73,4 +82,4 @@ code=$?
 [ "$code" = "70" ] || fail "too deep recursion should stop with 70, got $code"
 grep -q 'too deep recursion in `down` at .*deep\.or:4:' deep.txt || fail "too deep recursion does not say where: $(tail -1 deep.txt)"
 
-echo "  debugger: trail on trap + breakpoint + opt-in instrumentation all hold"
+echo "  debugger: it stops where it is asked to, and says the way there and what everything is"

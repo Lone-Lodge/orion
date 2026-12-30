@@ -70,6 +70,17 @@ versions follow [Semantic Versioning](https://semver.org/).
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
   mist, `ui` for its text and `loading` for its mark is asked for from the start (`ui_look`, `loading_look`). A page begins with
   the looks that do only what is seen, and a whole one is made when somebody asks for it (`look(.., held: true)`).
+- **Which picture stood still, and why** - `orbit run --record` says how even the pictures were and what took the time in the worst of them, with file and line. It looks at
+  the program a thousand times a second, so the functions that take the time are told with nothing written in the code, and what it waits for. It says which lines hold the memory, what only grows, and what is taken and left in each picture. `orbit compare` holds
+  the last two runs beside each other and says only what changed. A `measure` that lay last in another made all that came after count as a part of it, and no longer does.
+- **A stop says the whole way there** - when a program stops by a mistake or reaches for memory that is not its own, `orbit run` says each function it came
+  through and on what line. A game that was handed out writes only addresses in its log and its fault report, and `orbit way last.save` turns them into functions and lines
+  with what `orbit package` kept in `dist/kept`. What is handed out no longer has the folders of its maker in it.
+- **A real debugger** - `orbit debug game.or` stops at a line, steps, and shows every name with what it is, as Orion writes it: `Wolf{name: "grey", hp: 5}`,
+  lists, tables, `maybe` and choices, the whole way up to `main`. F5 and breakpoints in the margin work in VS Code (`tools/vscode`), and on Windows Visual Studio gets a `.pdb`.
+  Without anybody at the keys it is one command with an answer in text: `orbit debug --at game.or:12 --if "hp < 0" --show wolf.hp --times 3 game.or`.
+  Your own functions are left as they are written and the orbs are fast, so a game can be played meanwhile; `--deep` opens the orbs too.
+  It takes the place of the call trail, and of `ORION_TRACE_LOG`, `ORION_BREAK_AT` and `ORION_REPLAY`.
 - **The menu is there at once** - with `first = "menu"` in `game.config` a game shows Orion's mark and then its name and menu, and the world is made ready
   behind them. The menu moves all the while, and who plays before all is there waits only for what is left. The shaders the
   first picture needs are made first. The templates, Bramblewick and Showcase begin so.

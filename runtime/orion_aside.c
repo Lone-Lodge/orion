@@ -586,6 +586,7 @@ static void aside_main(void) {
     static heap_part parts[ASIDE_MOST];
     static int taken = 0;
     orion_stack_guard();
+    look_at_me();
     aside_here = par_inside = 1;
     lock_take(&aside_lock);
     heap_part *mine = &parts[taken++];
@@ -631,7 +632,7 @@ static int aside_threads(void) {
         if (want < 1) want = 1;
         if (want > ASIDE_MOST) want = ASIDE_MOST;
         heap_parts = 1;
-        while (!orion_trail_seq && aside_helpers < want && thread_start(aside_entry)) aside_helpers++;
+        while (aside_helpers < want && thread_start(aside_entry)) aside_helpers++;
     }
     return aside_helpers;
 }
