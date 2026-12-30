@@ -219,6 +219,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Nothing new holds up a game that goes on** - from its 30th picture a page waits for no shader: what is made ahead, or handed over by another
   core, is made beside the pictures, and smoke and fire (`vfx`) begin when the card has made what they work with. Showcase stood still 20
   times on the way through its rooms, before physics, effects and figures.
+- **A walk begins without a stop** - `walk_ahead` in `adventure` makes the body and the moves of who walks on another core, and `thuds_ahead` in `thuds`
+  the sounds of the steps. In Bramblewick P held up a picture for 480 ms and the first step on foot one for 45, counted in the cloud. A footprint copies the rows it
+  presses and no longer the whole net of 8 MB.
 - **A course among old arches** - `orbit new x 2d` begins with a course of light stone and moss, the Orion figure, stars to take and a ring to reach.
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
