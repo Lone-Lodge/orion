@@ -10,6 +10,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
+- **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
+  burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
+  the ground), with `bends`. Smoke shades the ground, and a lamp may fly with a part (`go`, `along`, `falls`). `burst` has a flash, a wave, glowing soot, a skirt of dust and clods that trail smoke, `splash` a crown and a pillar, and `torch`, `embers`, `magic`, `muzzle` and `firework` are there from the start.
+- **Fire, smoke and surfaces from the ring** - press a thing in the editor while the game runs, and point: the ball is gold, the fire is violet, and a
+  press writes it in the scene. `effect = (name: "fire", high: 1.4, tint: (0.1, 0.35, 1))` puts any effect of `vfx` in a scene (`use effects`), its height, glow, colour and
+  each part of it changed while it burns. A window beside the ring shows the surface on a ball and the effect burning by itself. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template. The castle's walls, roofs and banners each have a ring of surfaces, and wear what one points at before it is pressed.
+  In Bramblewick the walls, roofs and banners of the castle take gold, polished stone or light as well.
 - **The editor in 2D games** - F1 in a game in the plane takes hold of what stands in the picture: press it, pull it, turn it, size it, copy it and take it back, with the same
   ring as in 3D. The 2D template puts out trees, arches and stones from the ring on Space, and they are seen in the game before they are let go. What
   lies far behind stays under the hand though it goes by slower.

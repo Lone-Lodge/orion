@@ -36,7 +36,7 @@ What is heard of the land comes by itself (`heard.or`): water laps in a lake and
 and it rings among the houses. How it is mixed stands in `sound.scene`. Mixer and Sound places in the editor change it and add to it, and that is kept with the castle.
 
 Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`, `still walk`, `still yard` (the way up on foot), `still pulls` (all the handles of a thing),
-`still rules` (a locked gate and its key), `still folk` (somebody with an errand), `still guards`, `still openings` (windows, doors, lamps, banners and colours) and `still bed` (flowers).
+`still rules` (a locked gate and its key), `still folk` (somebody with an errand), `still guards`, `still openings` (windows, doors, lamps, banners and colours), `still surfaces` (gold and polished stone), `still fires` (what burns before the gate, and with `fireworks` over the towers) and `still bed` (flowers).
 `bramblewick count` says how long a pull takes.
 
 The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by
