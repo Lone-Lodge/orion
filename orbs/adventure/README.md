@@ -38,7 +38,7 @@ way. E takes and lets go, F throws. C crouches, and stands up again, and at a ru
 - **It looks along z** when it begins, or the way that is last in `new_adventure` and
   `begin_again`. Who falls `a.deepest` metres, 40 if you say nothing, begins again.
 - **`water_at(edit a, high)`**, before `go_on`, says how high a sea or a lake stands where the figure
-  is: it wades and swims by itself, the button for jumping is up in deep water and the one for taking is down.
+  is: it wades and swims by itself, the button for jumping is up in deep water, and the ones for taking and for crouching are down.
 - **`a.told = some(hands)`** makes the figure do that instead of what the player says, who then steers something
   else, such as a boat. `none` gives it back.
 - **`lift_all(edit a, by)`** takes everybody up with a ground that rises under them, as with [`acre`](../acre).
