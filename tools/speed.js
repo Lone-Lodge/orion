@@ -25,8 +25,8 @@ const ROOT = path.join(__dirname, '..'), SAVED = path.join(__dirname, 'speed.txt
 let SCALE = 2.8, WIDE = 1080 / SCALE, HIGH = 1988 / SCALE;
 // The other one that a game is played on. `render` gives it more to draw.
 const onComputer = () => { SCALE = 1; WIDE = 1600; HIGH = 900; };
-// Shadows, blocks of light and how fine it is drawn settle over some seconds.
-const WARM = 300, PICTURES = 60;
+// Shadows, blocks of light and how fine it is drawn settle over some seconds, and then the light rests.
+const WARM = 720, PICTURES = 60;
 // A card that keeps up, and one that is late: it is not to be given more to do for that.
 const RATES = [60, 26];
 
