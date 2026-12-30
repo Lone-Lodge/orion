@@ -24,6 +24,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
+- **Rules, minds, bags, quests and talks with a line of `use`** - `use ability`, `mind`, `path`, `inventory`, `quest` and `dialogue` in a game of components: `states = ["wolf"]`, `mind = "wolf"`, `walk_speed`,
+  `carries`, `pickup`, `holds_goods` and `talks` in the scene, and `.rules`, `.minds`, `.goods`, `.quests` and `.talks` beside the program, in space and in the plane. They know of each other by the facts of the game (`Note`, `fact`), and
+  are read again when they are saved while the game runs. F3 under `orbit run` shows what a figure is, wants and has just been through, and F4 the next.
+- **Abilities can more** - `cast_time`, `charges` and `look` of an ability, what is cast can be broken off, and the rules can `spawn`, `destroy` and `note`. A `lower` in a want goes by where a number began when it has no `most`.
+- **Hundreds who think cost less** - in a throng a mind looks at the eight nearest and at the others by turns: 300 who see, choose and walk among 600 take 2.5 ms a step in the cloud, a third less than before.
+- **All of a component in a system** - `places: column(at)` and `who: World`, for an orb that steps all things in one go.
+- **Text that knows its keys** - `says = "Press [jump] to leap"` in a `ui/*.ui` draws the key that jumps now: a key of the keyboard, a button of the mouse
+  or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
@@ -260,6 +268,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`fs[i](x)`, `adder(1)(x)`** - what an item, a table or a call answers is called where it stands.
 - **Tuples and functions of fractions are kept anywhere** - `list of (text, number)`, `table of (number, number)`, a tuple in a
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
+- **Systems on all cores** - a `system` that changes only its own thing goes on every core by itself, with the same answer as on one. Events of a
+  kind are heard together, `all(..)` is gathered once for all that ask for it, new things come a component at a time, and what few things have
+  is passed by. With 100,000 things: a heavy system 46 to 12 ms, 100,000 events 24 to 4, a hundred events that each look round 407 to 5, and
+  100,000 born 126 to 44. `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
+  A turn of a `loop parallel` may walk a stretch of its own, `loop i in turn * k until (turn + 1) * k`.
+- **`when life is added`, `when life is removed`** - a system that runs once for each thing that gets a component, or that had one, with what it
+  had. Each system is measured under its own name in F12. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
 - **F12 in every program with a window** - the orb `devtools`: parts of a menu are pointed at and tried otherwise, a picture's
   time is taken apart, memory that only grows is told of, and the log and the dials are there. `orbit run` and `--live` lay it
