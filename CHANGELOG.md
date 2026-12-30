@@ -211,7 +211,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   as they fall, and ivy as its first shoots. Ivy follows the whole stroke and is grown in a second or two, and takes hold of the rocks as well.
 - **What is made in a game is kept by itself** - `said` and `opened` in `Engine` say what of a game is worth keeping, as text. The engine saves it within a
   second of a change and gives it back at the next start, and a save it cannot read is put aside, not written over.
-- **Waves on the shore, and water from below** - the lakes and seas of `vista` wash up on the beach and draw back, with foam, and leave the sand dark and shiny. Against rocks, cliffs and piers they rise, sink and foam. With the
+- **Waves on the shore, and water from below** - the lakes and seas of `vista` roll in towards the beach, rise, break, wash up and draw back, with foam that thins out, and leave the sand dark and shiny. Against rocks, cliffs and piers they rise, sink and foam. With the
   eye under the surface there is water all round, light that plays on the bottom, and the sky in a window overhead. `wash_at` in `sea` tells a program the same, and in Bramblewick the waves take the footprints in the sand.
   In deep water the button one crouches with dives (`adventure`).
 - **An Orion without all its orbs** - an installed Orion may have only an outline of each orb, 210 KB for them all. `orbit` fetches what a program
@@ -1153,6 +1153,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   with fewer than 700,000 triangles (`Render.hides_from`) does not ask what is behind what. The stone of `terrace` is cut in pieces, so what nobody sees is left out:
   the 3D template has 135 drawings a picture where it had 235, and 58,000 triangles that nothing culls where it had 900,000. `only_cut` in `detail` cuts without
   making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
+- **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.
 - **Against the light one still sees** - the eye that gets used to the light (`Render.pupil`) lets what is much stronger than the most of the picture, as the sky behind a
@@ -1307,6 +1308,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Skin, mist and beams of light on a Mac** - how deep a shadow lies was read a metre wrong there, so the sun shone through a whole head and no beam was cut off by a wall. A window
   there also does what `window_does` says, and `orbit build --nsight` makes shaders that a Mac takes.
 - **Programs link on a Mac, and for Android, again**: what notes who takes memory is not there, and was called all the same.
+- **The first menu moves on while a program makes its shaders** - natively as in a page: the first pictures are gone through without drawing, all their shaders
+  are asked for at once and made side by side, and the menu is drawn meanwhile. Before, the program stood still for one shader at a time the first time it was started.
 - **What has been built is kept for three days**, as was meant: on Linux and Mac it was thrown away after four minutes, so a small change took as long as a new
   program, and two that were built at once could take a part from each other.
 - **`use character` without `use adventure` builds**: a game with a plain `use physics` made the features beside it forget which `box` they had asked for by name.
