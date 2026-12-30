@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `side_view`, `views`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -52,6 +52,8 @@ miniature 100 miniature: drawn
 inspect 100 inspect: drawn
 editor 100 editor: drawn
 preview 100 preview: drawn
+side_view 100 side_view: drawn
+views 100 views: drawn
 effect_window 100 effect_window: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
@@ -90,7 +92,7 @@ judge() {
 }
 
 # There is something to look inside only while a program is worked on.
-live() { case "$1" in inspect|editor) echo --live ;; esac; }
+live() { case "$1" in inspect|editor|views) echo --live ;; esac; }
 
 build() { (cd "$work" && "$ROOT/dist/orbit.exe" build "$1.or" -o "$1" $(live "$1")) > "$work/$1.log" 2>&1 || { cat "$work/$1.log"; return 1; }; }
 export -f live build limit

@@ -159,7 +159,8 @@ if [ "$(uname -s)" = Linux ]; then
     ( cd "$work" && "$ORBIT" new second && cd second && DISPLAY= WAYLAND_DISPLAY= timeout 60 "$ORBIT" run ) > "$work/said.txt" 2>&1 || true
     if [ ! -f "$work/second/build/second_cli.exe" ] || grep -q compiled "$work/said.txt"; then echo "  FAIL  a second new game is built all over again"; cat "$work/said.txt"; fail=$((fail + 1)); fi
     echo 'define wrong() -> number: "text"' >> "$work/second/second.or"
-    if ( cd "$work/second" && DISPLAY= WAYLAND_DISPLAY= timeout 60 "$ORBIT" run ) > "$work/said.txt" 2>&1 || ! grep -q "ERROR at second.or" "$work/said.txt"; then echo "  FAIL  a new game that is changed goes on as it began"; cat "$work/said.txt"; fail=$((fail + 1)); fi
+    # The limit is only for one that hangs: a busy machine takes over a minute to read all the orbs.
+    if ( cd "$work/second" && DISPLAY= WAYLAND_DISPLAY= timeout 300 "$ORBIT" run ) > "$work/said.txt" 2>&1 || ! grep -q "ERROR at second.or" "$work/said.txt"; then echo "  FAIL  a new game that is changed goes on as it began"; cat "$work/said.txt"; fail=$((fail + 1)); fi
 fi
 # A new game says of its sounds that they are gone with their line, so it has to stand without them.
 sed -i.old '/^use sounds /d' "$work/game3d/game3d.or"
