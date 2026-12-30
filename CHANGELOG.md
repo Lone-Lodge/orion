@@ -47,6 +47,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   finished because the key lies behind its own door.
 - **Text that knows its keys** - `says = "Press [jump] to leap"` in a `ui/*.ui` draws the key that jumps now: a key of the keyboard, a button of the mouse
   or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
+- **Signs over things in the world** - `over = it.at` in a `ui/*.ui` hangs a part over a thing, in 3D and in the plane, and `stays = true` keeps it at the
+  edge of the picture while the thing is outside it.
+- **Words as large on every screen** - on a screen larger than 1600x900 menus, words and the loading screen grow with it; at 4K they were less than half the size.
+- **Menus are heard** - a tick where one points, a click for a press, a step for each notch of a slider, two tones for a switch (the orb `buttons`), turned
+  up and down as a group of its own. "Read the menus aloud" has our own voice say what one comes to, in Swedish or English.
+- **Quit** stands in the menu of every game on a computer. What is played is kept first.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces and for
@@ -130,6 +136,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   the ring that Space opens and in the search. It is seen in the game while one points at it, and numbers are pulled out of the ring with the hand. F2 opens all of the editor.
 - **Several scenes open at once** - as tabs in the editor, each with its own changes to undo and its own view. The ones that are not seen rest or go on, and what
   is copied in one is pasted in another (`tabs`).
+- **A page for mods in every game's menu** - `mod_page` of the orb `modmenu` is where the player turns mods on and off, chooses which holds where two
+  change the same thing, and finds more in every place the game knows. A game gives it in one line, `menu_places()`, and any orb can bring a page
+  to the menu the same way. What the player has built can be given away there, as a file to a friend or to a place such as mod.io, with a photo of it.
+- **Mods may hold code, in a locked box** - the orb `lockbox` runs rules that a stranger has written, in a small Orion that is read as text. They reach
+  only what the game lends them by name, never files or the net, and always come to an end: each run has so many steps, and long texts and lists
+  cost by their length. What goes wrong has not been, and the line is told.
 - **The open editor takes half as much of a picture** - rows and boxes are worked out anew only for what has changed.
 - **See it by itself** - a tool can show a thing in a window of its own while the game goes on, turned with the hand and brought nearer with the
   wheel: `preview` and `studio`. A deed in a ring can have such a window beside the ring while it is pointed at (`with_preview`).
@@ -1127,6 +1139,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   how far the pen goes.
 - **`get_or` reads fractions out of a list in a table** - `get_or(begins, "x", [])` on a `table of list of number` gave whole
   numbers of nineteen digits when the list had been given a fraction, and compared wrongly, without an error.
+- **`try` in a function with an `edit` parameter** - it may again send on the error of a `result` that holds something else than the function's own.
 - **One value too many is refused** - `append(xs, 2, 3)` added the 2 and dropped the 3 without a word, and so did `has`, `part`,
   `contains` and most of what is built in.
 - **`remove_tree` can no longer take a whole disk** - on Windows an empty path went through the root of the drive and deleted what lay there. A path

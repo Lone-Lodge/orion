@@ -2335,6 +2335,13 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     event_y: () => page.now.y,
     event_text_bytes: () => new TextEncoder().encode(page.now.text).length,
     window_copy: (at, n) => page.copy(text(at, n)),
+    // Only a page on the net, and one that can't reach this one. A press must have come just before, or the browser says no.
+    window_visit: (at, n) => {
+      const address = text(at, n);
+      if (!address.startsWith('https://') || navigator.userActivation?.isActive === false) return 0;
+      globalThis.open(address, '_blank', 'noopener,noreferrer');
+      return 1;
+    },
     window_field: page.field,
     window_writes: (yes) => page.writes(yes),
     pads_fresh: () => (page.padTalk.fresh() ? 1 : 0),

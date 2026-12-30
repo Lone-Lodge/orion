@@ -35,6 +35,9 @@ use joins
 use library (Good, library_asks, show_goods)
 use math
 use miniature (Miniatures, can_draw_miniatures, in_forms, miniature, new_miniatures)
+use mirror (outside_bounds)
+use mods
+use modmenu
 use png (png_of)
 use render (noise, Copies, Copy, Daylight, Eye, Model, Render, coarser, copies, copy, day, draw_scene, effort_named, eye_round, leafy, model, new_render, use_effort, view, not_in_blocks)
 use roam
@@ -51,6 +54,7 @@ use toolbelt
 use tracks
 use handwork (Work, Around, line_under, reached, plain_around, near_enough, over_chalk, high_chalk, link_chalk, line_met, near_hand, out_sign, pulled_out)
 use shape
+use sharing
 use sound (Speakers, listen_from, new_speakers)
 use steer
 use story (tells_nothing, story_choices, story_goals, story_rewritten, story_written)
@@ -145,7 +149,7 @@ define main():
         Beginning{name: "Autumn", fresh: () -> Yard: at_time(new_yard(), 0.57, 17.2), seen: (y: Yard) -> Yard: at_time(y, 0.57, 17.2)},
         Beginning{name: "Winter", fresh: () -> Yard: at_time(new_yard(), 0.88, 14.6), seen: (y: Yard) -> Yard: at_time(y, 0.88, 14.6)},
         Beginning{name: "Dusk", fresh: () -> Yard: at_time(new_yard(), 0.34, 18), seen: (y: Yard) -> Yard: at_time(y, 0.34, 18)},
-        Beginning{name: "Open land", fresh: () -> Yard: yard_of(Garden{..first_garden(), lines: loop l in first_garden().lines where is_of_land(l.kind) and l.kind is not "road": collect l, roots: []}), seen: (y: Yard) -> Yard: at_time(y, 0.18, 10)}], tools: [castle_tool()], sights: castle_sights, told: (y: Yard, scene: Scene<Has<Vec3> >) -> maybe Scene<Has<Vec3> >: if y.walk is not none or is_crafting(y.craft) or y.play is not none then none else scene_after(if length(scene.things) is 0 then y.loose else scene, y.craft.now.lines))
+        Beginning{name: "Open land", fresh: () -> Yard: yard_of(Garden{..first_garden(), lines: loop l in first_garden().lines where is_of_land(l.kind) and l.kind is not "road": collect l, roots: []}), seen: (y: Yard) -> Yard: at_time(y, 0.18, 10)}], tools: [castle_tool()], sights: castle_sights, told: (y: Yard, scene: Scene<Has<Vec3> >) -> maybe Scene<Has<Vec3> >: if y.walk is not none or is_crafting(y.craft) or y.play is not none then none else scene_after(if length(scene.things) is 0 then y.loose else scene, y.craft.now.lines), places: [mod_page("Bramblewick", shared_castles(), [], "castles/*.castle")], more_begins: some(castles_of_others))
 
 # The same place at another time of the year and the day.
 define at_time(y: Yard, part: f32, hour: f32) -> Yard:
@@ -206,11 +210,74 @@ define mark_of(g: Garden) -> number:
 # `changes` in `start_game` tells of what a castle from an older version does not know of.
 define castle_opened(said: text, changes: list of text) -> result Yard:
     c = try from_saved(said, castle_of(new_yard()), changes)
-    edit y = at_time(yard_of(if has(first_castles_once, mark_of(c.garden)) then with_ivy(first_garden()) else c.garden), c.part, c.dial.hour)
+    ok(as_it_stood(if has(first_castles_once, mark_of(c.garden)) then Castle{..c, garden: with_ivy(first_garden())} else c))
+
+define as_it_stood(c: Castle) -> Yard:
+    edit y = at_time(yard_of(c.garden), c.part, c.dial.hour)
     y.dial = set_at(c.dial)
     if y.sky.by_itself is not c.by_itself: y.sky.by_itself = c.by_itself
     if not c.by_itself and c.weather < 7: bring(edit y.sky, weather_no(c.weather))
-    ok(Yard{..y, weather: c.weather, middle: c.middle, turned: c.turned, tilt: c.tilt, far: c.far, loose: loose_read(c.loose)})
+    Yard{..y, weather: c.weather, middle: c.middle, turned: c.turned, tilt: c.tilt, far: c.far, loose: loose_read(c.loose)}
+
+# --- Castles that others have made ---
+
+# What a mod may hold here: castles to begin from.
+define shared_castles() -> ModRules:
+    ModRules{version: 1, oldest: 1, opens: [ModOpen{path: "castles/", says: "castles to begin from, under New in the menu", faults: castle_faults}]}
+
+no_castle = Castle{garden: Garden{lines: [], blocks: [], roots: [], strokes: [], told: [], next: 1}, part: 0.3, dial: Dialled{fog: 0, high: 0, soft: 0, hour: 12, way: 0}, weather: 0, by_itself: false, middle: vec3(0, 0, 0), turned: 0, tilt: 0, far: 60, loose: ""}
+
+# "" when the castle in the file can be opened and built, and else what is wrong. All of it may come from a stranger.
+define castle_faults(said: text) -> text:
+    if bytes_count(said) > 3000000: return "it is larger than a castle can be"
+    c = choose from_saved(said, no_castle, []):
+        # Never read here, so it cannot be wrong either.
+        ok(it) then Castle{..it, loose: ""}
+        error(why) then return why
+    all = outside_bounds(c, shared_bounds())
+    if all is not "": return all
+    g = c.garden
+    if g.next < 1: return "the next number is {g.next}"
+    if length(g.blocks) > 400 or length(g.roots) > 4000 or length(g.strokes) > 3000: return "there is more in it than can be built"
+    lines = faults_in_lines(g.lines, g.next)
+    if lines is not "": return lines
+    loop b in g.blocks: if not is_in_reach(b.at) or b.paint < 0 or b.paint >= length(paints) or min(b.size.x, min(b.size.y, b.size.z)) < 0.05 or max(b.size.x, max(b.size.y, b.size.z)) > 30 or b.id < 1 or b.id >= g.next: return "block {b.id} cannot be built"
+    loop r in g.roots: if not is_in_reach(r.at) or abs(distance(r.facing, vec3(0, 0, 0)) - 1) > 0.1: return "root {r.id} is out of reach"
+    loop s in g.strokes:
+        why = faults_in_dabs(s.kind, s.dabs, [moss_tool, moss_tool + 1, flower_tool])
+        if why is not "": return "stroke {s.id}: {why}"
+    if c.part < 0 or c.part > 1 or c.weather < 0 or c.weather > 7 or c.dial.hour < 0 or c.dial.hour > 24: return "there is no such weather or time"
+    if not is_in_reach(c.middle) or c.far < 1 or c.far > 400 or abs(c.tilt) > 2 or max(abs(c.dial.fog), max(abs(c.dial.high), abs(c.dial.soft))) > 10: return "it is seen from outside the land"
+    ""
+
+# As they lie among the mods, read again when the player has changed something there.
+type OthersMade: turn: number, begins: list of Beginning<Yard>
+
+most_begins = 10
+
+define castles_of_others() -> list of Beginning<Yard>:
+    had = slot_get("castle:others", OthersMade{turn: 0, begins: []})
+    if had.turn is mods_turn(): return had.begins
+    edit mods = mods_now()
+    good = good_files(edit mods, "castles/")
+    # As many as there is room for in the menu, and those that hold the most in the order of the mods.
+    begins = loop f in part(good, max(0, length(good) - most_begins), length(good)): collect as_beginning(titled(mods, f.mod), f.bytes)
+    keep_mods(mods)
+    slot_set("castle:others", OthersMade{turn: mods_turn(), begins: begins})
+    begins
+
+define as_beginning(name: text, said: text) -> Beginning<Yard>:
+    Beginning{name: name, fresh: () -> Yard: opened_or_new(said), seen: (y: Yard) -> Yard: y}
+
+# Always as its maker left it, also when that is our own castle as it once was. What a stranger has mixed or placed of sounds stays out: it may be loud.
+define opened_or_new(said: text) -> Yard:
+    choose from_saved(said, no_castle, []):
+        ok(c) then as_it_stood(Castle{..c, loose: loose_said(first_loose())})
+        error(_why) then new_yard()
+
+define titled(mods: Mods, name: text) -> text:
+    loop m in mods.all where m.name is name: return mod_title(m)
+    name
 
 # --- In the engine's editor ---
 
@@ -3600,6 +3667,41 @@ define test_the_ready_castle_takes_what_a_hand_puts_on_it():
     out = norm(flat(sub(spot, tower)))
     left = line_with_id(put_on(y.craft.now, Tug{mark: none, from: spot, to: spot, path: [], turned: 0, caught: Caught.uncaught, done: false}, erase_tool, y.stands, add(spot, scale(out, 20))), 45)
     require length(left.fittings) is own - 1 and not any(left.fittings, (f: Fitting): f.kind is "gone")
+
+# The way of a castle from the one who built it, through a file, to somebody else's menu.
+define test_a_castle_of_others_is_one_to_begin_from():
+    game = "Bramblewick castles test"
+    edit before = mods_of(game)
+    loop name in mod_order(before): remove_mod(edit before, name)
+    # Its maker had a sound of thunder in the yard, which nobody else is to have.
+    stood = castle_of(new_yard())
+    guard = draw_person(stood.garden.next, [vec3(2, 0, 2), vec3(6, 0, 2)])
+    mine = Castle{..stood, garden: Garden{..stood.garden, lines: append(stood.garden.lines, guard), next: stood.garden.next + 1}, part: 0.6, loose: "thing loud:\n    at = (1, 2, 3)\n    mix = (loud: 900)\n"}
+    said = saved_bytes(mine)
+    require castle_faults(said) is ""
+    bring_mod(edit before, "crag", {"mod.config": "title = \"The keep on the crag\"", "castles/crag.castle": said})
+    # One that is cut off, and one that would stop the game when it was built.
+    dragon = Line{..mine.garden.lines[0], id: 59, kind: "dragon"}
+    wrong = saved_bytes(Castle{..mine, garden: Garden{..mine.garden, lines: append(mine.garden.lines, dragon)}})
+    bring_mod(edit before, "torn", {"mod.config": "title = \"Torn\"", "castles/torn.castle": text_of(part(bytes_of(said), 0, 900)), "castles/dragon.castle": wrong})
+    _ = mod_page(game, shared_castles())
+    # Whoever runs this may have mods of their own beside the program, and those come before.
+    others = castles_of_others()
+    all = part(others, length(others) - 1, length(others))
+    require (loop b in all: collect b.name) is ["The keep on the crag"] and length(mod_notes(mods_now())) is 2
+    begin: function() -> Yard = all[0].fresh
+    begun = castle_of(begin())
+    require begun.garden is mine.garden and begun.loose is loose_said(first_loose())
+    edit after = mods_now()
+    loop name in ["crag", "torn"]: remove_mod(edit after, name)
+
+define test_no_castle_is_seen_from_nowhere():
+    mine = castle_of(new_yard())
+    why = (c: Castle) -> text: castle_faults(saved_bytes(c))
+    require why(Castle{..mine, weather: 0 - 1}) is not "" and why(Castle{..mine, far: 0}) is not "" and why(Castle{..mine, part: 7}) is not ""
+    block = Block{id: 1, at: vec3(0, 0, 0), turned: 0, size: vec3(1, 1, 1), paint: 0}
+    with = (b: Block) -> text: why(Castle{..mine, garden: Garden{..mine.garden, blocks: [b]}})
+    require with(block) is "" and with(Block{..block, paint: 4}) is not "" and with(Block{..block, size: vec3(1, 0, 1)}) is not ""
 
 define line_with_id(g: Garden, id: number) -> Line:
     choose line_of_id(g, id):

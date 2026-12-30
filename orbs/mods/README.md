@@ -24,7 +24,8 @@ mods/winter/
 - **What the game says it can use is all that gets in.** The last argument tells what is wrong with a file,
   or "". A file that is wrong is left out and told with its line, and the rest of the mod and the game go on.
 - **The last one holds.** Where two mods say the same thing differently `mod_notes` tells which and where.
-- **A mod can do nothing but be read.** It holds no code. The game asks for a file by its name in the mod,
+- **A mod can do nothing but be read.** Only a game that opens files with code for [`lockbox`](../lockbox) lets one hold rules of its own, and those
+  reach no more than the game lends them. The game asks for a file by its name in the mod,
   and the name is looked up in a list of what the mod brought, never on the disk: paths that lead out are refused,
   links are passed over, a .zip may not grow past 256 MB, and a text cannot `use` another file.
 
@@ -77,7 +78,7 @@ why = share_mod(mods, place, "my castle", facts_of("My castle", by: "Åsa"), {"c
 | find | `mods_of` `take_given` (once a picture, for what is dropped on a page) `bring_mod` (from files the game has) |
 | open | `rule_mods` `ModRules` `open_file` `open_folder`: what the game lets them change, and in which version of it |
 | share | `ModSource` `hear_source` `share_mod` `shared_number` `take_folders` `ModAsk` `ModsFound` `open_mod_page`: places where others share theirs |
-| read | `mod_text` `mod_file` `mod_files` (all in a folder: more levels, songs, languages) |
+| read | `mod_text` `mod_file` `mod_files` (all in a folder: more levels, songs, languages) `good_files` (those of them that `faults` in what the game opens finds nothing wrong with) |
 | choose | `switch_mod` `move_mod` `remove_mod` `mod_order` |
 | tell | `mod_notes` `spoken_note` `mod_title` `mod_about` |
 | make | `facts_of` for `mod.config`, and then `pack_mod` for a .zip or `lay_mod` `unpack_mod` for a folder among the saved games |
