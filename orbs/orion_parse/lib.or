@@ -382,6 +382,9 @@ define psr_takes_all(place: table) -> truth:
     has(place, "sure") or get(place, "pattern") is "_" and not has(place, "guard")
 
 # Is this word written in a `type` of the program? Then it may be a variant, and the types tell.
+# Which of the programs that one compiler reads this is: what is noted of one says nothing of the next.
+define psr_turn() -> number: if slot_has("drv:cnum") then slot_get_number("drv:cnum") else 0
+
 define psr_may_be_variant(tokens: [table], word: text) -> truth:
     if not slot_has("psr:types_read"):
         slot_set("psr:types_read", 1)
@@ -393,8 +396,8 @@ define psr_may_be_variant(tokens: [table], word: text) -> truth:
                     within = true
                 else if get_int(token, "col") is 0:
                     within = false
-                if within: slot_set("psr:in_type:{name}", 1)
-    word is "none" or slot_has("psr:in_type:{word}")
+                if within: slot_set("psr:in_type:{psr_turn()}:{name}", 1)
+    word is "none" or slot_has("psr:in_type:{psr_turn()}:{word}")
 
 define psr_both(a: table, b: table, line: number, col: number) -> table:
     {"kind": "Binary", "op": "and", "left": a, "right": b, "line": line, "col": col}
@@ -2219,7 +2222,7 @@ define psr_wraps(node: table) -> table:
 # corpus turns over, and the two backends, the LSP and every tool go on
 # reading one name. `len` is the abbreviation `length` replaced.
 define psr_spoken_builtin(name: text) -> text:
-    name
+    if slot_has("psr:own words") and slot_has("psr:own word:{psr_turn()}:{slot_get("psr:orb")}:{name}") then "{name}__own_word" else name
 
 # The same for a TYPE word. `function` is what `fn` is spoken as now -
 # the abbreviation was the last one left in the surface. Both parse; the
@@ -3168,6 +3171,8 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                     break
                 if psr_peek_kind(tokens, de_sc) is "symbol" and psr_peek_value(tokens, de_sc) is ",":
                     de_sc = de_sc + 1
+                    # `edit a, edit b = ..` says it twice and means the same.
+                    if de_edits and psr_peek_value(tokens, de_sc) is "edit" and psr_peek_kind(tokens, de_sc + 1) is "ident": de_sc = de_sc + 1
                 else:
                     break
             if de_wrapped:
@@ -3927,7 +3932,7 @@ define psr_parse_enum(tokens: [table], position: number) -> table:
 define psr_parse_fn(tokens: [table], position: number) -> table:
     # Sitting on the declaring keyword. Advance past it.
     edit cursor = position + 1
-    name = psr_peek_value(tokens, cursor)
+    name = psr_spoken_builtin(psr_peek_value(tokens, cursor))
     # Where this declaration starts. The whole-program checks (empty body,
     # duplicate definition, declared return type vs body) had NO position at
     # all: they printed `orion: ERROR - function main has an empty body` with
@@ -4322,11 +4327,52 @@ public define psr_join_lines(tokens: [table]) -> [table]:
             out = append(out, token)
     out
 
+# The names ast_call_to_ir dispatches as BUILTINS (the `is_x = callee is ...`
+# flags below) - a call to one of these never reaches a user define, so
+# defining a function with one of these names is a compile error at the
+# define. MUST stay in sync with the dispatch flags; a name listed here but
+# not dispatched only over-rejects loudly, the reverse crashes silently.
+public define is_builtin_name(n: text) -> truth:
+    a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "__own_given" or n is "__move" or n is "__back" or n is "map_keys" or n is "map_values" or n is "map_remove"
+    b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "__interp_join" or n is "wrapped" or n is "shader_of" or n is "all_choices"
+    c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "__par_range" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
+    a or b or c
+
+# A file may have a function of its own with the name of a builtin, `push(edit s: Stack, x: number)`. Calls to it in that
+# file, and in the project's files that use it, go to it: it gets a name of its own here, which `compile_error` never shows.
+# What an orb offers under such a name is refused, since nobody who uses the orb would know.
+define psr_note_own_words(tokens: [table]):
+    edit orb = ""
+    edit said: [[text]] = []
+    edit uses: [[text]] = []
+    edit picks: table of truth = {}
+    loop i in 0 until length(tokens) - 1:
+        word = get(tokens[i], "value")
+        if word is "define":
+            before = if i > 0 then psr_peek_value(tokens, i - 1) else ""
+            if before is "public" and not has(picks, orb): picks[orb] = true
+            is_new = before is not "external" and (psr_is_symbol(tokens, i + 2, "(") or psr_peek_value(tokens, i + 2) is "given")
+            if is_new and is_builtin_name(psr_peek_value(tokens, i + 1)): said = append(said, [orb, psr_peek_value(tokens, i + 1), before])
+        else if word is "orb" and get_int(tokens[i], "col") is 0 and psr_peek_kind(tokens, i + 1) is "str": orb = psr_peek_value(tokens, i + 1)
+        else if word is "use" and get_int(tokens[i], "col") is 0: uses = append(uses, [orb, psr_peek_value(tokens, i + 1)])
+    loop one in said:
+        from = one[0]
+        is_own = from is "" or slot_has("drv:own:{psr_turn()}:{from}")
+        is_offered = one[2] is "public" or not has(picks, from)
+        if is_offered and not is_own: continue
+        slot_set("psr:own words", 1)
+        slot_set("psr:own word:{psr_turn()}:{from}:{one[1]}", 1)
+        if is_offered:
+            loop u in uses where u[1] is from: slot_set("psr:own word:{psr_turn()}:{u[0]}:{one[1]}", 1)
+
 public define self_parse(all_tokens: [table]) -> table:
     unclosed = psr_unclosed(all_tokens)
     tokens = if unclosed >= 0 then all_tokens else psr_join_lines(all_tokens)
     if unclosed >= 0:
         return {"kind": "Program", "decls": append([], {"kind": "Stray", "why": psr_unclosed_why(tokens, unclosed), "line": psr_peek_line(tokens, unclosed), "col": psr_peek_col(tokens, unclosed)})}
+    psr_note_own_words(tokens)
+    slot_set("psr:orb", "")
+    _ = slot_forgotten("psr:types_read")
     edit cursor = psr_skip_newlines(tokens, 0)
     edit decls = []
     loop:
@@ -4462,6 +4508,7 @@ public define self_parse(all_tokens: [table]) -> table:
             decls = append(decls, set(get_map(use_result, "node"), "reexport", if is_pub then 1 else 0))
             cursor = get_int(use_result, "next")
         if is_orbmark:
+            slot_set("psr:orb", psr_peek_value(tokens, cursor + 1))
             decls = append(decls, {"kind": "OrbMark", "name": psr_peek_value(tokens, cursor + 1)})
             cursor = cursor + 2
         if is_type_decl:
