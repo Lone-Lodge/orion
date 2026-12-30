@@ -30,7 +30,7 @@ speak(edit s)                       # once a turn of the game
 | | |
 |---|---|
 | where it comes from | `tone` `saw` `square` `noise` `drops` `steady` `drift` |
-| recorded | `recording_in` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` `recorded_by` `grains` `keyed` `piece_of` |
+| recorded | `recording_in` `kept_recording` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` `recorded_by` `grains` `keyed` `piece_of` |
 | how it comes and goes | `swell` `beat` `when_told` `strength` |
 | never twice the same | `vary` `one_of` |
 | what is let through | `low_pass` `high_pass` `band_pass` |
@@ -96,6 +96,9 @@ _ = play_at(edit s, recorded(door), at)
 wrong is silent, and the log says why; `read_squeezed` and `read_wav` hand you the reason instead. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
 play it where something is. `recorded(door, 0.8)` is slower and deeper, `looped` goes round
 without a gap, and `looped_by(engine, sound_dial("speed", 1))` lets the game change its speed.
+
+`recording_in` reads the file each time. `kept_recording("door", embed "door.ogg")` reads it once and keeps it, so it can stand in a system that is
+asked for every picture.
 
 `grains(take, place, speed)` makes a sound out of short pieces from one place in a recording: `place` goes from
 0 to 1 and stands still if you like, and `speed` changes the pitch alone. An engine recorded once

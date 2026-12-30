@@ -40,6 +40,9 @@ const GAMES = {
   showcase_editor: [['key', 'F1']],
   bramblewick: [],
   greenhouse: [],
+  // What `orbit new` begins from.
+  template2d: [],
+  template3d: [],
   // Ten thousand things in a scene, half of them moving, the same in a list by hand, and a walk through a scene in pieces.
   things: [['set_way', 0n]],
   things_hand: [['set_way', 1n]],

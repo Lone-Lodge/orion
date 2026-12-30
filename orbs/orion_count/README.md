@@ -20,6 +20,8 @@ orion_ast_to_ir -> orion_pack -> orion_lanes -> orion_count -> orion_emit_llvm
   taken over by the function's own. So its count says whether anyone else has it,
   and it is copied only then (`own_given`). A field that is written in leaves its
   record for as long as that takes (`field_move`, `field_back`).
+- `p.xs = append(p.xs, v)` asks once: does nobody else have the list or the record, and is there room? Then the
+  item is written where the list lies, and nothing leaves the record or is counted (`lent_lists`).
 - `edit row = rows[i]` copies the row, but where `rows[i] = ...` comes before `row` is
   used, the count is asked for after that write, and nothing is copied (`taken_out`).
 - A value read from a variable, list, table or record needs no count of its own
