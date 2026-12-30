@@ -668,6 +668,7 @@ i64 gpu_step_back(i64 w, i64 h) { return gpu_begin(w, h); }
 /* Here the screen sets the pace, and nothing is made beside the program. */
 i64 gpu_rest(i64 ms) { (void)ms; return 1; }
 i64 gpu_coming(i64 id) { (void)id; return 0; }
+i64 gpu_rehearse(i64 on) { (void)on; return 0; }
 static int is_let_be;
 /* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }
