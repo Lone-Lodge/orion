@@ -13,6 +13,9 @@ use orion_pack
 # the source where it could stop.
 public define sure_mark() -> text: "sure"
 
+# What a read, or a write of a record, has in `rhs` when its list is known to hold what it should, and
+# only its place is asked for.
+public define shape_known() -> number: 1
 # A number read from a record in such a loop.
 public define lane_mark() -> text: "lane"
 
@@ -32,7 +35,7 @@ type Lanes: head: number, last: number, index: number, limit: number, up_to: tru
 # reckon, make values, and read and write its own.
 define still_ops() -> table of truth:
     edit ops = lane_ops()
-    loop op in ["param", "const_str", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "text_concat", "text_join", "text_len", "text_byte_at", "int_to_text", "truth_text", "list_lit", "map_lit", "struct_cons", "int_to_ptr", "bits_of_real", "real_of_bits", "list_push", "list_push_mut", "map_get", "map_has", "map_len", "map_set_val", "item_push", "item_push_mut", "item_lit", "var_lend", "own_given", "own_held", "field_move", "field_back", "return", "vec_dot", "lanes_ok", "lanes_own", "list_put", "item_put", "text_hash", "text_contains", "text_cpoff", "map_keys", "map_values", "text_letters", "f64_to_text", "f32_to_text", "call_part"]:
+    loop op in ["param", "const_str", "text_eq", "text_ne", "text_lt", "text_le", "text_gt", "text_ge", "text_concat", "text_join", "text_len", "text_byte_at", "int_to_text", "truth_text", "list_lit", "map_lit", "struct_cons", "int_to_ptr", "bits_of_real", "real_of_bits", "list_push", "list_push_mut", "map_get", "map_has", "map_len", "map_set_val", "item_push", "item_push_mut", "item_lit", "var_lend", "own_given", "own_held", "field_move", "field_back", "return", "vec_dot", "lanes_ok", "lanes_item", "lanes_own", "list_put", "item_put", "text_hash", "text_contains", "text_cpoff", "map_keys", "map_values", "text_letters", "f64_to_text", "f32_to_text", "call_part"]:
         ops[op] = true
     ops
 
@@ -273,7 +276,15 @@ define is_same(insts: list of Inst, lanes: Lanes, id: number) -> truth:
     if inst.op is "field_load": is_same(insts, lanes, inst.value)
     else if inst.op is "list_set_val" or inst.op is "item_set": is_same(insts, lanes, inst.value)
     else if inst.op is "load": is_same_variable(insts, lanes, inst.value)
+    else if inst.op is "list_at": is_row(insts, lanes, inst)
     else: false
+
+# `rows[y]` in a loop over `x`: a list in a list, when the loop puts no other there.
+define is_row(insts: list of Inst, lanes: Lanes, inst: Inst) -> truth:
+    if not starts_text(inst.type_text, "list:") or not stands_still(insts, lanes, inst.lhs) or not is_same(insts, lanes, inst.value): return false
+    loop i in lanes.head to lanes.last:
+        if insts[i].op is "list_set_val" and scalar_shape(list_held(insts, insts[i])) < 0: return false
+    true
 
 define is_same_variable(insts: list of Inst, lanes: Lanes, home: number) -> truth:
     if home >= lanes.head:
@@ -295,12 +306,16 @@ define puts_back(insts: list of Inst, id: number, home: number) -> truth:
 public define is_access(op: text) -> truth:
     op is "list_at" or op is "list_set_val" or op is "item_at" or op is "item_set"
 
+# Words, and none of them an address that the list has to let go of.
+public define holds_nothing() -> number: 9
+
 # The shape a list must have for what `inst` does with it (runtime/orion_heap.c).
 define shape_asked(insts: list of Inst, inst: Inst) -> number:
     if inst.op is "item_at": return shape_number(inst.type_text)
     held = list_held(insts, inst)
     if inst.op is "item_set": return shape_number(held)
     scalar = scalar_shape(held)
+    if inst.op is "list_set_val" and held is "i64" and is_bare_number(insts, inst.rhs): return holds_nothing()
     if scalar < 0 then 8 else scalar
 
 define list_held(insts: list of Inst, inst: Inst) -> text:
@@ -312,14 +327,14 @@ define list_held(insts: list of Inst, inst: Inst) -> text:
 # `at + i` goes through a list as `i` does, when `at` stays what it is. What such an `at`
 # is made of has to be small, and is asked about before the loop: then no sum on the way
 # can be too large, and need not ask.
-define small_bits() -> number: 30
+define small_bits() -> number: 28
 
 # How many bits a whole number that stays the same through the loop can take, or 99 when
 # it does not stay the same.
 define fixed_bits(insts: list of Inst, lanes: Lanes, id: number) -> number:
     inst = insts[id]
     if id < lanes.head: return if inst.type_text is "i64" then small_bits() else 99
-    if inst.op is "iconst": return if inst.value < 1073741824 and inst.value > 0 - 1073741824 then small_bits() else 99
+    if inst.op is "iconst": return if inst.value < 268435456 and inst.value > 0 - 268435456 then small_bits() else 99
     if inst.op is "iadd" or inst.op is "isub": return max_of(fixed_bits(insts, lanes, inst.lhs), fixed_bits(insts, lanes, inst.rhs)) + 1
     if inst.op is "imul": return fixed_bits(insts, lanes, inst.lhs) + fixed_bits(insts, lanes, inst.rhs)
     if inst.type_text is not "i64": return 99
@@ -341,23 +356,43 @@ define is_along(insts: list of Inst, lanes: Lanes, id: number) -> truth:
 
 define max_of(a: number, b: number) -> number: if a > b then a else b
 
-# Is `inst` a read or a write where the loop's own number says, of nothing but a number? A
-# whole number written may take the place of something else, and is left alone.
+# Is it the same place in every turn, `xs[i]` in a loop over `j`?
+define stands_still(insts: list of Inst, lanes: Lanes, id: number) -> truth:
+    fixed_bits(insts, lanes, id) < 62
+
+# Is it added up in the loop? What it is made of has to be small then.
+define is_reckoned(insts: list of Inst, lanes: Lanes, id: number) -> truth:
+    op = insts[id].op
+    id > lanes.head and (op is "iadd" or op is "isub" or op is "imul")
+
+# Is `inst` a read or a write where the loop's own number says, or always in one place, of nothing
+# but a number? A whole number written may take the place of something else, so then the list is asked
+# if it holds anything, and one that may be something else itself is left alone.
 define is_sure(insts: list of Inst, lanes: Lanes, inst: Inst) -> truth:
-    if not is_access(inst.op) or not is_along(insts, lanes, inst.lhs):
+    if not is_access(inst.op) or not is_same(insts, lanes, inst.value) or not (is_along(insts, lanes, inst.lhs) or stands_still(insts, lanes, inst.lhs)):
         return false
     if inst.op is "item_at" or inst.op is "item_set":
         return true
     held = list_held(insts, inst)
-    scalar_shape(held) >= 0 and (inst.op is "list_at" or held is not "i64")
+    inst.op is "list_at" or (scalar_shape(held) >= 0 and (held is not "i64" or is_bare_number(insts, inst.rhs)))
+
+# Is it surely a number and no value of ours, by how it is made?
+define is_bare_number(insts: list of Inst, id: number) -> truth:
+    inst = insts[id]
+    if inst.op is "select" or inst.op is "phi": return inst.lhs < id and inst.rhs < id and is_bare_number(insts, inst.lhs) and is_bare_number(insts, inst.rhs)
+    inst.type_text is "truth" or starts_text(inst.op, "icmp_") or starts_text(inst.op, "bit_") or has(["iconst", "iadd", "isub", "imul", "idiv", "imod", "shl", "shr", "fptosi", "list_len"], inst.op)
 
 define touches_lists(insts: list of Inst, lanes: Lanes) -> truth:
     edit sure = 0
     loop i in lanes.head to lanes.last:
         inst = insts[i]
         if is_access(inst.op):
-            if list_held(insts, inst) is "" or not is_same(insts, lanes, inst.value):
+            if not is_same(insts, lanes, inst.value):
+                # `rows[i][j]`: another list in every turn, which is asked about each time it is read.
+                if inst.op is "list_at" or inst.op is "item_at": continue
                 return false
+            if insts[inst.value].op is "list_at" and (inst.op is "list_set_val" or inst.op is "item_set"): return false
+            if list_held(insts, inst) is "": return false
             if is_sure(insts, lanes, inst): sure = sure + 1
     sure > 0
 
@@ -409,6 +444,15 @@ define read_before(insts: list of Inst, lanes: Lanes, id: number, ids: list of n
     if id < lanes.head or has(so_far.same, "{id}"):
         return so_far
     inst = insts[id]
+    if inst.op is "list_at":
+        # Whether there is a row is asked with whether it is long enough.
+        outer = read_before(insts, lanes, inst.value, ids, at, so_far, reads)
+        placed = fixed_before(insts, lanes, inst.lhs, ids, at, outer, reads)
+        row = Inst{..inst, op: "lanes_item", value: found_at(inst.value, ids, placed.same), lhs: found_at(inst.lhs, ids, placed.same), rhs: 0, name: ""}
+        known = with_line(placed, row, at)
+        edit rows = known.same
+        rows["{id}"] = line_at(known, row)
+        return Before{lines: known.lines, same: rows}
     # A list written in place is the list it was.
     from = if inst.op is "load" then so_far else read_before(insts, lanes, inst.value, ids, at, so_far, reads)
     edit lines = from.lines
@@ -495,9 +539,11 @@ define found_at(id: number, ids: list of number, same: table of number) -> numbe
 define all_before(insts: list of Inst, lanes: Lanes, ids: list of number, at: number, reads: table of number) -> Before:
     edit before = Before{lines: [], same: {}}
     loop i in lanes.head to lanes.last:
-        if is_access(insts[i].op):
+        if is_access(insts[i].op) and is_same(insts, lanes, insts[i].value):
             before = read_before(insts, lanes, insts[i].value, ids, at, before, reads)
-            if is_sure(insts, lanes, insts[i]): before = along_before(insts, lanes, insts[i].lhs, ids, at, before, reads)
+            if is_sure(insts, lanes, insts[i]):
+                at_lhs = insts[i].lhs
+                before = if stands_still(insts, lanes, at_lhs) then fixed_before(insts, lanes, at_lhs, ids, at, before, reads) else along_before(insts, lanes, at_lhs, ids, at, before, reads)
     before
 
 # Fewer turns than this, and it takes longer to ask about the lists than to run the loop.
@@ -506,7 +552,7 @@ define fewest_turns() -> number: 8
 # Is there more to ask than how long the lists are?
 define asks_much(whole: list of Inst, insts: list of Inst, lanes: Lanes) -> truth:
     loop i in lanes.head to lanes.last:
-        if whole[i].op is "field_move" or (is_sure(insts, lanes, insts[i]) and insts[i].lhs is not lanes.index): return true
+        if whole[i].op is "field_move" or (is_sure(insts, lanes, insts[i]) and is_reckoned(insts, lanes, insts[i].lhs)): return true
     false
 
 # The first question: is the loop long enough to ask the others?
@@ -525,11 +571,11 @@ define question(whole: list of Inst, insts: list of Inst, lanes: Lanes, ids: lis
     # How large may it be, whatever is added to the loop's number?
     edit parts: list of number = []
     loop i in lanes.head to lanes.last:
-        if is_sure(insts, lanes, insts[i]) and insts[i].lhs is not lanes.index: parts = made_from(insts, lanes, insts[i].lhs, parts)
+        if is_sure(insts, lanes, insts[i]) and is_reckoned(insts, lanes, insts[i].lhs): parts = made_from(insts, lanes, insts[i].lhs, parts)
     edit small: list of number = if length(parts) > 0 then [start, limit] else []
     loop id in parts: small = append(small, found_at(id, ids, before.same))
     loop id in small:
-        loop end in [1073741824, 0 - 1073741824]:
+        loop end in [268435456, 0 - 268435456]:
             before = with_line(before, ir_iconst(end), at)
             test = Inst{..ir_iadd(id, line_at(before, ir_iconst(end))), op: if end > 0 then "icmp_lt" else "icmp_gt"}
             before = with_line(before, test, at)
@@ -540,18 +586,22 @@ define question(whole: list of Inst, insts: list of Inst, lanes: Lanes, ids: lis
             mine = Inst{op: "lanes_own", type_text: "i64", value: found_at(whole[i].value, ids, before.same), lhs: whole[i].lhs, rhs: 0, name: "", args: []}
             before = with_line(before, mine, at)
             if not has(answers, line_at(before, mine)): answers = append(answers, line_at(before, mine))
-        if not is_access(inst.op):
+        if not is_access(inst.op) or not is_same(insts, lanes, inst.value):
             continue
         sure = is_sure(insts, lanes, inst)
+        still = sure and stands_still(insts, lanes, inst.lhs)
         edit from = start
         edit to = limit
-        if sure:
+        if still:
+            from = found_at(inst.lhs, ids, before.same)
+            to = from
+        else if sure:
             before = along_at(insts, lanes, inst.lhs, start, ids, at, before)
             before = along_at(insts, lanes, inst.lhs, limit, ids, at, before)
             from = along_found(insts, lanes, inst.lhs, start, ids, before)
             to = along_found(insts, lanes, inst.lhs, limit, ids, before)
         # 0 asks for the shape alone, 1 for room before the end, 2 for room with it.
-        reach = if not sure then 0 else if lanes.up_to then 2 else 1
+        reach = if not sure then 0 else if still or lanes.up_to then 2 else 1
         asked = Inst{op: "lanes_ok", type_text: "i64", value: found_at(inst.value, ids, before.same), lhs: to, rhs: from, name: "", args: [shape_asked(insts, inst), reach]}
         key = "lanes_ok:{asked.value}:{to}:{from}:{asked.args}"
         if not has(before.same, key):
@@ -574,12 +624,12 @@ define fast_copy(insts: list of Inst, lanes: Lanes, ids: list of number, at: num
     labels = labels_inside(insts, lanes)
     edit small: table of truth = {}
     loop i in lanes.head to lanes.last:
-        if is_sure(insts, lanes, insts[i]): small = sums_to(insts, lanes, insts[i].lhs, small)
+        if is_sure(insts, lanes, insts[i]) and not stands_still(insts, lanes, insts[i].lhs): small = sums_to(insts, lanes, insts[i].lhs, small)
     edit mine = ids
     edit out: list of Inst = []
     loop i in lanes.head to lanes.last:
         inst = insts[i]
-        if has(same, "{i}") and not is_access(inst.op):
+        if has(same, "{i}") and (inst.op is "list_at" or not is_access(inst.op)):
             mine = append(mine, same["{i}"])
             continue
         if inst.op is "store" and is_put_back(insts, lanes, inst):
@@ -596,7 +646,9 @@ define fast_copy(insts: list of Inst, lanes: Lanes, ids: list of number, at: num
         # A write that need not ask answers nothing either: the list is known.
         puts = writes and is_sure(insts, lanes, inst)
         op = if not puts then inst.op else if inst.op is "item_set" then "item_put" else "list_put"
-        out = append(out, Inst{..moved, op: op, name: name, value: if has(small, "{i}") then 0 else moved.value})
+        # What the list is made of has been asked about too, so only the place is left to ask for.
+        asks_place = is_access(inst.op) and is_same(insts, lanes, inst.value) and inst.op is not "list_set_val" and not is_sure(insts, lanes, inst)
+        out = append(out, Inst{..moved, op: op, name: name, value: if has(small, "{i}") then 0 else moved.value, rhs: if asks_place then shape_known() else moved.rhs})
         mine = append(mine, if writes then mine[inst.value] else at + length(out) - 1)
     out
 

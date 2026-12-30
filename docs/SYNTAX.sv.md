@@ -36,6 +36,10 @@ define greet_all(scores: table of number):
 
 `maybe` och `result` bor i `orbs/core` och finns i varje program utan `use`. De tar aldrig ett
 namn ifrån dig: en egen enum, en egen variant eller en egen funktion vid samma namn vinner alltid.
+`dag = if känd then dag else return error("nej")`: den ena vägen ger ett värde, den andra lämnar funktionen.
+`find(namn) or error("finns inte")` gör en `maybe` till ett `result`. `?` lämnar bara vidare det som funktionen själv kan svara med.
+`find(namn) or "ingen"` ger det som finns i en `maybe` eller en `result`, annars det som står efter `or`. Det räknas ut bara
+när det behövs, och flera i rad frågas i tur och ordning: `mitt(x) or ditt(x) or 0`.
 Funktionerna ÖVER dem (`unwrap_or`, `is_some`, `err_msg`) ligger kvar bakom `use option` / `use result`.
 
 En tables **element är dess nyckel**. `table of T` säger vad värdena är, precis som
@@ -49,7 +53,7 @@ En table vars värden verkligen skiljer sig vägrar också, och hänvisar till
 
 **En nyckel som saknas stoppar programmet**, precis som ett index utanför en lista: `t[k]`,
 `get(t, k)`, `get_int`, `get_map` och `get_list` hittar aldrig på ett värde. Fråga `has(t, k)` först, eller säg vad som gäller i stället
-med `get_or(t, k, 0)`.
+med `t[k] or 0`. Det går likadant med en lista: `xs[9] or 0`. I en tabell med sanningar är `t[k] or x` ett vanligt `or`; där heter det `get_or(t, k, false)`.
 
 En text är tecken, inte bytes. `length("räksmörgås")` är 10, `bytes_count` är 13, och
 `part(s, index_of(s, "ö"), index_of(s, "ö") + 1)` ger `"ö"`. Det var byte överallt förut,
@@ -225,6 +229,9 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   `n if n > 50 then` frågar en sak till. Ett värde får stå inne i ett mönster: `wolf(3) then`,
   `some(1 to 9) then`, `bear(_, "Bo") then`, `some(op(plus)) then`. `choose (a, b):` tar flera värden på en gång:
   `(some(x), none) then`, `(up, 1 to 9) then`, `(_, true) then`. Saknas ett fall vägras programmet, och felet säger vilket.
+- En lista tas isär i ett mönster: `[] then`, `["go", way] then`, `[first, ..rest] then`. `[]` och `[first, ..rest]`
+  tar tillsammans varje lista. `loop let [first, ..rest] = left:` går också.
+- På en rad står komma mellan fallen: `choose way: up then down, down then up`.
 - `u, v = v, u` byter plats: hela högersidan läses först. `edit a, b = pair` tar isär i namn som får ändras.
 - En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).
 - Kedjor av `each`/`keep`/`collect` fuserar - inga mellanlistor.
@@ -309,18 +316,22 @@ define work() -> text:
 ## Builtins (ingen `use`)
 
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
-- Ordning: `sorted(xs)` för tal och texter, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
+- Ordning: `sorted(xs)` för tal och texter, `sort_by_key(players, (p): p.hp)` efter något hos var och en, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
   `max_by(players, (p): p.hp)` och `min_by`.
 - Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`.
 - `read_line()` svarar med nästa rad som någon skriver, `some(rad)`, eller `none` när det är slut. På en sida alltid `none`.
 - `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
+- `lookup(t, k)` ger `some(värdet)` under nyckeln eller `none`: `lookup(priser, "te") or 0`.
+- `find_where(xs, (x): x > 5)` ger `some(det första)` eller `none`.
 - `has(t, k)` frågar en table efter en nyckel och `has(xs, v)` en lista efter ett värde.
   `get_or(t, k, d)` och `get_or(xs, i, d)` ger `d` när nyckeln eller platsen inte finns.
 - `is` jämför det som finns inuti: två listor, tabeller eller egna typer är lika när alla delar är
   det. Bara det som håller en funktion, och en bar `table`, vägras.
 - Allt utom funktioner kan skrivas ut, och ser ut som det skrivs i ett program:
   `"{[1, 2]}"` är `[1, 2]`, `"{p}"` är `Point{x: 1, name: "a"}`.
-- Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`.
+- Utskrift: `print`, `print_line`, interpolation `"{uttryck}"`. Efter ett kolon står hur värdet formas:
+  `"{x:.2}"` två decimaler, `"{x:8}"` minst åtta tecken brett (tal till höger, annat till vänster),
+  `"{x:<8}"`, `"{x:>8}"` och `"{x:^8}"` väljer sida, `"{m:02}"` nollor före. `"{x:8.2}"` är båda.
 - Tal: `abs` `min` `max` `clamp` `floor` `ceil` `round` `sqrt` `sin` `cos` … **en** uppsättning.
   Det fanns en `f*`-familj bredvid (`fmin`, `fabs`, …) med identiska kroppar; `number` gör den överflödig.
   Svaret följer anropet: `min(3, 5)` är ett heltal även om någon annan skriver `min(0.5, 1)`.
@@ -418,6 +429,9 @@ fort, och hämtar filen med `want` i `assets` eller genom `stream` när den beh�
 Orben `mirror` läser en typ åt andra hållet: `fields_of(monster)` ger namn, typ och värde för varje fält, och
 `change_at(edit game, "monsters[3].hp", "40")` ändrar ett av dem. Kompilatorn skriver vägen in i de typer som någon
 frågar om, och inget för de andra.
+
+`text as result T` läser också JSON: `choose file_read("save.json") as result Save:`, och `write_json(värde)` skriver
+vilket värde som helst så. Ett objekt får säga mer än typen frågar efter, `null` är `none` och `"red"` är valet `red`.
 
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker
 i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben ställer dem i en

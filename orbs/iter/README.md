@@ -11,6 +11,7 @@ evens   = keep(xs, (x): x % 2 is 0)
 total   = combine(xs, 0, (acc, x): acc + x)      # sum
 names   = sorted(["pear", "apple"])              # numbers or texts, smallest first
 ranked  = sort_by(players, (a, b): a.score > b.score)
+named   = sort_by_key(players, (p): p.name)
 best    = max_by(players, (p): p.score)
 ```
 
