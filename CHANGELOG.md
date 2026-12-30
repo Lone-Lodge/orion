@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
   `move("flinch")` in a rule has the one who is hit do something too.
+- **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.
+  `splashes_heard` in `adventure`, `Rings` in `sea`, `splash` in `vfx` and `splash_on` in `thuds`; in Bramblewick one meets it on foot (P). It costs the card nothing where nobody is.
 - **Finer grass** - `turf` has twice as many blades close by, each a thin arc, combed in tufts with a few dry ones, and as few further off as before.
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
   burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
