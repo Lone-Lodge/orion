@@ -54,6 +54,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   locks it, puts something in it, or makes a place one to reach, and it is played at once: a locked gate has its iron down until somebody has the key.
   A person is put out with a press, or goes round by a way that is drawn, and wants something, thanks for it and has something to say.
   Or they keep guard: they see, doubt, call out, give chase and remember, V on foot shows what each of them sees and knows, and R has one do it another way in the middle of it.
+- **Showcase is a house one walks through** - doors that slide open, steps that sound of what the floor is, a sound for each room, a pool where the water is worked out and
+  runs over from the falls, a sky with clouds over the glass, lawns in the greenhouse and a land that is cut through so one sees its earth.
+- **The 3D template can be begun again** - at the ring, with all of the stars back.
 - **Rules said on the thing itself** - the orb `story`: a door that opens with a key, a chest with something in it, a place to reach, somebody with an
   errand and lines of their own, as words in the scene and with no code. It tells at once what cannot be meant, also a game that cannot be
   finished because the key lies behind its own door.
@@ -1100,6 +1103,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
+- **Plants cost nothing while they stand still** - `garden` went through every plant of the scene, and wrote a text for each, as soon as anything at all had moved, which in a
+  living scene is every picture. Now only when one of the plants has been changed: a tenth of the time in the Showcase.
+- **No doorway in the Showcase stops who walks** - fire, cloth and bricks were made when somebody came near, all in one picture. They are made on another core, and one at a time.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
 - **A new project gives a setup exe on Windows** - only one with its program in `src/` did, which is not how `orbit new` makes them.
