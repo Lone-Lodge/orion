@@ -343,6 +343,7 @@ i64 gpu_prompt(i64 how) { return 0; }
 /* Always shown in step here. */
 i64 gpu_in_step(i64 on) { return 0; }
 i64 gpu_memory(i64 all) { return 0; }
+i64 gpu_filtering(i64 most) { return 0; } /* the shaders say it themselves here */
 i64 gpu_smooth(i64 id) {
     thing_at(id).smooth = YES;
     return 0;
@@ -671,6 +672,8 @@ i64 gpu_coming(i64 id) { (void)id; return 0; }
 i64 gpu_rehearse(i64 on) { (void)on; return 0; }
 static int is_let_be;
 /* Nobody sees the window: what it shows stays, and nothing is drawn onto it this time. */
+/* No windows beside the first are opened here yet. */
+i64 gpu_show_beside(i64 which, i64 picture) { (void)which, (void)picture; return 0; }
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     @autoreleasepool {

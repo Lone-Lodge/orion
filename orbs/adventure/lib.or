@@ -3,7 +3,8 @@
 #   Adventure  new_adventure  figure_actions
 #   go_on, once for each picture; go_by, for a game that reads what is held itself
 #   figure_models, once, and figure_copies, `eye` and `copy_of_body`, to draw it
-#   add_body  add_walls  ground_under  things_under  leaves_tracks  new_walk_treads  walk_on  water_at  splashes_heard  begin_again  lift_all  who_goes
+#   add_body  add_walls  ground_under  things_under  leaves_tracks  new_walk_treads  water_at  splashes_heard  begin_again  lift_all  who_goes
+#   walk_on  walk_on_land  land_told  goes_on_land       # a land that says what it is: how high, how wet, what is heard, who stands there
 #   move_now  firm_there  needs_its_hands             # for what puts right how it is held
 #   act_begins  act_begins_at  act_ends  acting                    # kneel, sit, greet and more
 #
@@ -211,7 +212,7 @@ public define add_body(edit a: Adventure, b: Body) -> Id:
 # no more than one body until somebody is near.
 # no example: changes what it is given - proven by test_walls_of_many_pieces_stand
 public define add_walls(edit a: Adventure, stones: list of Piece) -> Id:
-    walls = standing(edit a.space, stones)
+    walls = standing_shape(edit a.space, stones)
     add_body(edit a, fixed(walls, vec3(0, 0, 0)))
 
 # The land about the figure, which goes along with it: a few squares are firm, however large the land is.
@@ -292,18 +293,44 @@ public define things_under(edit a: Adventure, before: maybe ThingsNear, things: 
 
 define flat_place(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
 
-type LandTold: ground: function(Vec3) -> f32
+# What a land is to one who goes on it, asked place by place: `high` is how high it is firm, `wet` how high water stands there, `on` what is heard under a
+# foot, by the names of `material_of` in `sound` and more than one where something rustles as well, and `stands` the bodies near a place that one goes
+# round: trunks, posts. Give it another `mark` when what is firm has changed, as when a lake has frozen.
+public type LandTold: high: function(Vec3) -> f32, wet: function(Vec3) -> f32 = dry_there, on: function(Vec3) -> list of text = nothing_heard, stands: function(Vec3) -> list of Body = nobody_there, mark: number = 0
 
-# In a game of components: say it once, in `before_start()`, and the land that `ground` tells the height of is firm.
+define dry_there(_p: Vec3) -> f32: -1000000
+define nothing_heard(_p: Vec3) -> list of text: []
+define nobody_there(_p: Vec3) -> list of Body: []
+
+# What `goes_on_land` made firm the last time.
+public type LandFelt: ground: maybe GroundNear = none, things: maybe ThingsNear = none, mark: number = 0
+
+# Makes a land firm about the figure and wet where it is wet: all of `ground_under`, `things_under` and `water_at` for a land that says what it is. Call it
+# before each `go_by`, and keep `felt` until the next time.
+# no example: changes what it is given - proven by test_a_land_that_says_what_it_is
+public define goes_on_land(edit a: Adventure, edit felt: LandFelt, land: LandTold):
+    if felt.mark is not land.mark:
+        felt.mark = land.mark
+        felt.ground = choose felt.ground:
+            some(b) then some(GroundNear{..b, at: vec3(1000000, 0, 0)})
+            none then none
+    felt.ground = ground_under(edit a, felt.ground, land.high)
+    felt.things = things_under(edit a, felt.things, land.stands)
+    if has_part(a.crowd.figures, a.who, a.id): water_at(edit a, land.wet(a.crowd.figures.items[a.id.slot].at))
+
+# In a game of components: say it once, in `before_start()`, and the land is firm that `ground` tells the height of. `walk_on_land` takes all that a land can say,
+# and is said again when it has another `mark`.
 # no example: changes what the program walks on - proven by tools/whole_test.sh
-public define walk_on(ground: function(Vec3) -> f32): slot_set("adventure:land", LandTold{ground: ground})
+public define walk_on(ground: function(Vec3) -> f32): walk_on_land(LandTold{high: ground})
+# no example: changes what the program walks on - proven by tools/whole_test.sh
+public define walk_on_land(land: LandTold): slot_set("adventure:land", land)
 
-# The same as `ground_under`, for the land that `walk_on` told of, if any.
-# no example: changes what it is given - proven by tools/whole_test.sh
-public define ground_told(edit a: Adventure, before: maybe GroundNear) -> maybe GroundNear:
-    if not slot_has("adventure:land"): return before
+# The land that `walk_on` or `walk_on_land` told of, if any.
+# no example: changes with what the program has been told - proven by tools/whole_test.sh
+public define land_told() -> maybe LandTold:
+    if not slot_has("adventure:land"): return none
     told: LandTold = slot_get("adventure:land")
-    ground_under(edit a, before, told.ground)
+    some(told)
 
 # How high the water stands where the figure is, for a sea or a lake: call it before `go_on`. It wades
 # and swims by itself, and in deep water the button for jumping is up and the ones for taking and for crouching are down.
@@ -401,7 +428,7 @@ define begin_act(edit a: Adventure, name: text, goes: truth, at: Vec3, ahead: Ve
     if m.takes[take].arms:
         mime_take(edit a.mimes, m, a.id, take, 0)
         return true
-    first = begins_at(m, take, a.crowd.figures.items[slot].build, at, norm(vec3(ahead.x, 0, ahead.z)))
+    first = take_begins_at(m, take, a.crowd.figures.items[slot].build, at, norm(vec3(ahead.x, 0, ahead.z)))
     a.does = Act{name: name, goes: goes, at: first.at, ahead: first.ahead, since: 0}
     if not goes: mime_take(edit a.mimes, m, a.id, take, 0)
     true
@@ -523,7 +550,7 @@ define look_on(edit a: Adventure, st: Steer, dt: f32):
             stays = room < 0.6 or (not a.inside and not opens) or sunk
             a.ducks = clamp(a.ducks + (if stays then dt else 0 - dt) * 3, 0, 1)
             under = neck.y + room - 0.12 - (if a.inside then 0 else a.how.over)
-            who = Actor{at: vec3(eyes.x, f.at.y, eyes.z), face: vec3(0, 0, 0), high: max(0.2, (if room < 0.6 then min(eyes.y, under) else eyes.y - (if a.inside then 0 else 0.15 * a.ducks)) - f.at.y), speed: f.speed}
+            who = Filmed{at: vec3(eyes.x, f.at.y, eyes.z), face: vec3(0, 0, 0), high: max(0.2, (if room < 0.6 then min(eyes.y, under) else eyes.y - (if a.inside then 0 else 0.15 * a.ducks)) - f.at.y), speed: f.speed}
             if a.inside:
                 a.eye = through_eyes(edit a.camera, who, st.look.x, st.look.y, dt)
             else:
@@ -875,6 +902,26 @@ define test_walls_of_many_pieces_stand():
     held_for(edit a, ["w"], 200)
     require place_of(a).z < 2.4 and place_of(a).z > 1.5
 
+define test_a_land_that_says_what_it_is():
+    pond = (p: Vec3) -> f32: if p.z < -6 then -1.8 else 0
+    trunk = Body{..fixed(box(vec3(0.6, 4, 0.6)), vec3(3, 2, -4))}
+    land = LandTold{high: pond, wet: (_p: Vec3) -> f32: 0 - 0.1, stands: (_p: Vec3) -> list of Body: [trunk]}
+    loop x in [0.0, 3.0]:
+        edit a = new_adventure([], vec3(x, 0, 0), looks: vec3(0, 0, -1))
+        edit felt = LandFelt{}
+        loop _i in 0 until 420:
+            goes_on_land(edit a, edit felt, land)
+            held_for(edit a, ["w"], 1)
+        # One goes into the water, and the other is stopped by the trunk.
+        if x is 0: require place_of(a).z < -7 and place_of(a).y < -0.8 and place_of(a).y > -1.75
+        else: require place_of(a).z > -4
+        # It has frozen, and one stands on it.
+        if x is 0:
+            loop _i in 0 until 60:
+                goes_on_land(edit a, edit felt, LandTold{high: (_p: Vec3) -> f32: 0, mark: 1})
+                held_for(edit a, [], 1)
+            require abs(place_of(a).y) < 0.05
+
 # It walks further than the squares reach, up a slope and over their edge.
 define test_a_land_is_firm_wherever_one_goes():
     slope = (p: Vec3) -> f32: max(0, 0 - p.z) * 0.2
@@ -1133,7 +1180,7 @@ define test_figures_go_evenly_between_steps():
     require distance(from, to) > 0.005 and distance(seen, mix(from, to, 0.5)) < 0.001
 
 # Where a corner of the body is as it is drawn.
-define corner_at(p: mannequin.MannePelt, i: number, bones: list of mannequin.Pull) -> Vec3:
+define corner_at(p: mannequin.MannePelt, i: number, bones: list of mannequin.SkinPull) -> Vec3:
     edit at = vec3(0, 0, 0)
     c = p.mesh.corners[i].at
     loop k in 0 until 4:

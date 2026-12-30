@@ -27,7 +27,7 @@ loop slot in trees.shown: draw_wood(trees.things[slot])
   thing may only depend on its square.
 - **As exact far away as at home.** An `f32` has centimetres left a hundred kilometres out.
   So all places are counted from a `Home`, in whole metres, that moves along with
-  `home_near`; `moved` says how much to add to what was counted from the old one.
+  `home_near`; `home_moved` says how much to add to what was counted from the old one.
 
 `things` can hold anything: ground, woods, the people of a village, a cave.
 
@@ -35,7 +35,7 @@ loop slot in trees.shown: draw_wood(trees.things[slot])
 |---|---|
 | squares | `square_at` `low_of` `width_of` `name_of` `far_off` |
 | the world | `new_roam` `roam_to` `make_more` `make_in_pieces` `nothing_begun` `make_aside` `nothing_sent` `waiting` `made_at` `look_again` `is_new_in` |
-| far from the middle | `home_near` `moved` |
+| far from the middle | `home_near` `home_moved` |
 
 ## What to look out for
 

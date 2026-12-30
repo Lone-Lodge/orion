@@ -18,8 +18,11 @@ screen:
     bright = 1.1                   # and contrast: 1 is as the game was made
     most = 60                      # pictures a second at most; left out, as many as the screen shows
 picture:
-    level = "middle"               # simple, middle, full or by_device
+    level = "medium"               # low, medium, high, epic or by_device
     glow = false                   # one thing otherwise than the level has it
+    parts = {"plants": "low"}      # what `quality` in `render` is asked for: low, medium, high or epic
+    edges = "taa"                  # how steps are taken off the edges: off, fxaa, msaa or taa; left out, what suits the device
+    filtering = 16                 # how sharp the ground is that goes away from the eye, 1 to 16
     upscaler = "auto"              # who makes it sharp: auto, own, dlss or fsr
     detail = "quality"             # of how many pixels: auto, native, quality, balanced, performance, ultra
     between = true                 # pictures between those that are drawn, on Windows

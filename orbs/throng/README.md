@@ -7,8 +7,8 @@ other. On top of [`motion`](../motion) and, to be seen, [`render`](../render).
 type Game: people: Throng, close: Close
 
 edit t = new_throng(floor_of(vec3(-50, 0, -50), vec3(50, 0, 50), 0.8, ground))
-square = add_place(edit t, Place{..place(vec3(0, 0, 0), 12), act: cheers})
-street = add_place(edit t, place(vec3(45, 0, 0), 4))
+square = add_place(edit t, CrowdPlace{..place(vec3(0, 0, 0), 12), act: cheers})
+street = add_place(edit t, crowd_place(vec3(45, 0, 0), 4))
 loop i in 0 until 5000: _ = enter(edit t, vec3(i % 90 - 45, 0, i // 90 - 25), i % 2)
 
 stroll(edit t, 1 / 60)
@@ -17,7 +17,7 @@ stroll(edit t, 1 / 60)
 `ground` answers how high the ground is at a place, and `no_floor` where nobody can stand.
 `stroll` is a step of time.
 
-- **Say where, not how.** Everybody is on the way to a `Place`, stays there for a while, does
+- **Say where, not how.** Everybody is on the way to a `CrowdPlace`, stays there for a while, does
   what one does there (`stands`, `talks`, `cheers`, `looks_up`) and goes on to another.
   `send` tells one of them where to go, and `draws: 0` is a place nobody goes to unasked.
 - **One map for each place, and not a way for each person.** It says from every square which
@@ -33,7 +33,7 @@ stroll(edit t, 1 / 60)
 
 | | |
 |---|---|
-| where | `floor_of` `floor_again` `place` `add_place` `change_place` `way_at` |
+| where | `floor_of` `floor_again` `crowd_place` `add_place` `change_place` `way_at` |
 | who | `person_kinds` `new_throng` `enter` `keep_first` `send` `scare` |
 | a step of time | `stroll` |
 | something to do | `works_of` `more_spots` `comes_to_work` `at_work` `busy_with` `keep_working` `nearest_one` |
@@ -45,7 +45,7 @@ stroll(edit t, 1 / 60)
 
 ```orion
 edit t = new_throng(floor_among(houses, vec3(-26, 0, -30), vec3(26, 0, 26), 0.4))
-edit w = works_of(edit t, [Spot{at: vec3(3, 0, 2), ahead: vec3(0, 0, 1), does: "sit", high: 0.47, stay: 50}, ..])
+edit w = works_of(edit t, [CrowdSpot{at: vec3(3, 0, 2), ahead: vec3(0, 0, 1), does: "sit", high: 0.47, stay: 50}, ..])
 who = comes_to_work(edit t, edit w, ["sit", "buy", "watch"])
 
 stroll(edit t, dt)
@@ -53,7 +53,7 @@ at_work(edit t, edit w, dt)
 busy_with(w, who)                  # "sit", or "" on the way
 ```
 
-- **The place says what can be done there.** Each looks for a `Spot` that is free and that it can use, goes there round
+- **The place says what can be done there.** Each looks for a `CrowdSpot` that is free and that it can use, goes there round
   what is in the way, turns the right way, stays a while and finds another. Nobody shares one.
 - **Who has come costs next to nothing**: the others see it, but it only looks up now and then. So there can be thousands.
 - **Outside the floor** they go straight between spots that are near each other, for fields without walls.

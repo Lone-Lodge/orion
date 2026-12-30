@@ -158,6 +158,18 @@ steered: a rule that one could cheat with belongs to the game. An orb brings its
 The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
 shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/gentle/README.md) how much is wanted.
 
+**How much there is of something** follows the level that is chosen, Low, Medium, High or Epic, with one line where it is used:
+
+```orion
+use render
+
+many = to_whole(400 * quality("crowd", low: 0.3, medium: 0.6, epic: 1.5, hint: "How many walk in the square."))
+```
+
+1 is as it was made and what High has. The row "Crowd" comes in the menu by itself, under Picture and Quality, goes with the level, and can be chosen alone.
+Ask once a picture, and not once for each thing. The engine's own rows are made so too: the sharpness of shadows and reflections, lamps with shadows, detail far off,
+grass, effects and textures, each only in a game that has such a thing. `game.config` says what a game begins with: `level = "medium"` and `parts = {"crowd": "low"}`.
+
 What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
 
 **What the game says itself** goes before what `start.or` says. All of it can be left out:
@@ -193,7 +205,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 
 | | what it brings |
 |---|---|
-| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own; `lets_through` and `layer` say who goes through what |
+| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`outdoors`](../orbs/outdoors) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown |
 | [`ability`](../orbs/ability) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program |
 | [`mind`](../orbs/mind) | `mind`: figures that see, remember, choose and act, by the `.minds`; takes in `ability` and `path` |
 | [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |

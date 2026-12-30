@@ -4,7 +4,7 @@ What one plays is shown to friends in Discord, and words and pictures go to a ch
 
 ```orion
 edit link = discord_link("123456789012345678")
-show_playing(edit link, Playing{doing: "On the island", place: "Day 3", since: started, party: 1, room: 4})
+show_playing(edit link, DiscordStatus{doing: "On the island", place: "Day 3", since: started, party: 1, room: 4})
 close_discord(edit link)                              # when the game ends
 ```
 

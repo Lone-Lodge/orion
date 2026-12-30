@@ -32,6 +32,7 @@ draw_scene(edit render, view, country_in(seen, v) + [outside(seen, houses)] + la
 |---|---|
 | to count | `land_in` `land_follows` `roofs_over` |
 | the same on another core | `read_ground` `lay_ground` |
+| for who walks on it | `ice_thick` |
 | to see | `climate_style` `country_in` `waters_in` |
 
 ## What it does not do

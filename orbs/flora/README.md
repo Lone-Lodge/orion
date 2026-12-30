@@ -8,16 +8,16 @@ t = planted(grown(oak(), 3))
 edit g = grove(t, [copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])
 
 # For each picture:
-draw_scene(edit r, v, standing(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}, season: Season{..summer(), turned: 0.6}))
+draw_scene(edit r, v, standing_plants(edit g, v.eye.from, Wind{way: vec3(1, 0, 0), time: time}, season: Season{..summer(), turned: 0.6}))
 ```
 
 | | |
 |---|---|
-| kinds | `plant_names` `plant_text` `plant_named`, and each by its own name: `oak` `apple` `hydrangea` `grass` ... |
-| styles | `style_names` `style_text` `style_named` `Style`: `real` `painted` `glade` `toy` `wild` `dream` |
+| kinds | `plant_names` `plant_text` `plant_named`, and each by its own name: `oak` `apple` `hydrangea` `grass_plant` ... |
+| styles | `style_names` `style_text` `style_named` `Style`: `real` `painted_style` `glade` `toy` `wild` `dream` |
 | a recipe | `Plant` `Shoot` `Sits` `Outline` `buds_of` `Bud` |
-| grow | `grown` `Grown` `GrownPart` `Limb` `Tinted` `put_together` `flecks_of` |
-| draw | `planted` `Planted` `grove` `Grove` `standing` `Wind` `Season` `summer` `forget_grove` `forget_planted` `repainted` `same_form` |
+| grow | `grown` `GrownPlant` `GrownPart` `PlantLimb` `Tinted` `put_together` `flecks_of` |
+| draw | `planted` `Planted` `grove` `Grove` `standing_plants` `Wind` `Season` `summer` `forget_grove` `forget_planted` `repainted` `same_form` |
 | on another core | `made_ready` `Prepared` `planted_from` |
 
 ## A plant of your own
@@ -56,8 +56,8 @@ The orb [`nursery`](../nursery/README.md) shapes one with sliders.
 - **Same shapes, again and again.** A plant has a few shapes of limb (`shapes`), turned and of different size.
   [`detail`](../detail/README.md) cuts each shape in pieces, and the card picks: every leaf near the eye, fewer and larger
   farther away.
-- **It gives way for who goes there**: `standing(.., nudges: nudges_in(t))`, with the `Tracks` of [`tracks`](../tracks).
-- **Far away it is a cloud of flecks**, as large as the leaves in it. `standing(.., near: 80)` says where they begin.
+- **It gives way for who goes there**: `standing_plants(.., nudges: nudges_in(t))`, with the `Tracks` of [`tracks`](../tracks).
+- **Far away it is a cloud of flecks**, as large as the leaves in it. `standing_plants(.., near: 80)` says where they begin.
 - **How it is drawn is a style**, a text of its own for any plant: `grown(oak(), 3, style: glade())`. One line each for how much
   the leaves lie on round crowns, their size, the colours of light and shade, how soft the light is and more; see `Style`.
   Only its colours and light changed? `repainted` does that at once, without growing anew.

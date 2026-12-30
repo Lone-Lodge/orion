@@ -26,7 +26,7 @@ if skin_over(edit s, c): show(s.tiles, s.new, s.gone)
 - **Strokes are in metres and not in cells**, so the same ones can be laid in a coarser net for somebody
   who is far away. From one cliff to a whole land it is the same strokes.
 - **A `Clay` is a value.** Keep the one from before, and that is undo; the cubes that are the same are shared. A
-  hand that is still pulling starts from it over and over, and `go_on` adds to a dig, a heap or a smoothing.
+  hand that is still pulling starts from it over and over, and `go_on_shaping` adds to a dig, a heap or a smoothing.
 - **It is rough by itself** on the sides and below, and nearly even on top, where somebody is to build.
 
 ## To see it
@@ -49,7 +49,7 @@ A rock may have many storeys over each other. `new_floor` follows one of them ou
 
 | | |
 |---|---|
-| shape | `new_clay` `stroke` `knead` `go_on` `kneaded` |
+| shape | `new_clay` `stroke` `knead` `go_on_shaping` `kneaded` |
 | to see | `new_skin` `skin_over` |
 | to use | `rock_in` `top_under` `touched` `new_floor` `on_floor` `is_floor` |
 

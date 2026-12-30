@@ -11,6 +11,10 @@ static int wnd_seen(void) { return SEEN_FRONT; }
 static double wnd_hertz(void) { return 0; }
 #include "../../runtime/pads.h"
 
+/* There is no window here to ask how large it is. */
+i64 wnd_width(void) { return 0; }
+i64 wnd_height(void) { return 0; }
+
 i64 wnd_pump(void) { return 0; }
 i64 wnd_close(void) { return 0; }
 static void window_where(window_place *p) { (void)p; }

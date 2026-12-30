@@ -26,7 +26,7 @@ define step(edit g: Game):
   every `step` metres, and `cloth_of` one from any mesh. `points`, `speed`, `on` and the rest
   are there to read and change.
 - **Hold it where you like.** `hold` keeps a point at a place, and `let_loose` lets go. `fasten`
-  says where on something a point sits, and `carry` where that something is now: a mast that
+  says where on something a point sits, and `carry_cloth` where that something is now: a mast that
   sways, a ship, a chest.
 - **The wind is a function**, asked for a place. `breeze` has gusts and whirls that go along
   with it, which is what makes a flag wave. `pull` in a cloth is how hard the wind takes in it,
@@ -35,7 +35,7 @@ define step(edit g: Game):
   `hard_bar` and `hard_box`. Those for all are handed to `move_cloths`, and those for one are in its
   `near`. `went` gives them speed, so that they take the cloth along.
 - **It tears** where it is stretched by more than the `tears` of its fabric, and `slash` cuts it
-  along a blade. What comes loose falls and blows away. `touched` finds what a finger points at.
+  along a blade. What comes loose falls and blows away. `cloth_touched` finds what a finger points at.
 - **The answer is the same every time**, on one core, on all of them and in a page, as long as
   `dt` is the same. A `Column<Cloth>` is a value: `kept = g` keeps the moment.
 
@@ -43,10 +43,10 @@ define step(edit g: Game):
 |---|---|
 | to make one | `cloth` `cloak` `cloth_of` |
 | fabrics | `linen` `wool` `canvas` `silk`, or a `Fabric` of your own |
-| to hold it | `hold` `fasten` `carry` `let_loose` `point_near` `slip` |
+| to hold it | `hold` `fasten` `carry_cloth` `let_loose` `point_near` `slip` |
 | a step of time | `move_cloths` `breeze` |
 | what it lies against | `hard_ball` `hard_bar` `hard_box` `went`, and for other things made of points `hard_near` `push_out` |
-| to break it | `slash` `touched`, and `tears` in its fabric |
+| to break it | `slash` `cloth_touched`, and `tears` in its fabric |
 | to draw it | `cloth_look` `drawn_cloths` `dye`, with `plain` `stripes` `bands` `checks` `cross_on` `disc` |
 | as one mesh | `sew` |
 
@@ -57,7 +57,7 @@ define step(edit g: Game):
 ```orion
 all = skeletons(crowd, bodies, who)
 edit c = cloaks.items[slot]
-carry(edit c, all.joints[wearer].shoulders, all.poses[wearer].chest)
+carry_cloth(edit c, all.joints[wearer].shoulders, all.poses[wearer].chest)
 c.near = went(body_of_wearer, c.near, dt)
 cloaks.items[slot] = c
 ```
