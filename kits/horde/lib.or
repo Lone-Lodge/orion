@@ -1,6 +1,7 @@
 # horde - a battle by the hundred: knights hold a line against rotlings, creatures of roots with embers inside, and their king.
 #
 #   Battle  battle  fight_on  fighters  learn_battle  burns
+#   guest_at  cuts  chills  frozen_now  foes_near  Foe  GuestStruck                    one who plays is in it too
 #
 #   edit fight = battle(at, from, ground, knights: 60, rotlings: 260)
 #   fight_on(edit fight, ground, 1 / 60)
@@ -16,14 +17,16 @@ use math
 use render (Copies)
 use vfx
 
-type Side: knight, caster, rotling, king
+# `guest` is whoever plays: the game says where it is, and what it does.
+type Side: knight, caster, rotling, king, guest
 
 # `waits` until it has something to do.
 type Doing: goes, strikes, reels, lies
 
 # `until` is when it is done with what it does, `lands` when its blow falls, or -1 when it has. `foe` is the number of the one it goes
-# for, or -1, `push` where those too close to it want it, and `post` where it holds.
-type Fighter: side: Side, look: Extra, doing: Doing, until: f32, lands: f32, foe: number, push: Vec3, post: Vec3, life: f32, speed: f32
+# for, or -1, `push` where those too close to it want it, and `post` where it holds. `flung` is how fast a blow still carries it, and
+# `cold` until when frost has it.
+type Fighter: side: Side, look: Extra, doing: Doing, until: f32, lands: f32, foe: number, push: Vec3, post: Vec3, life: f32, speed: f32, flung: Vec3 = Vec3{x: 0, y: 0, z: 0}, cold: f32 = -1
 
 type Bolt: from: Vec3, to: Vec3, begins: f32, ends: f32
 
@@ -33,7 +36,13 @@ type Happened: what: text, at: Vec3, way: Vec3, wide: f32, when: f32
 # How each kind moves, by its numbers in `Folk`.
 type Moves: stand: number, walk: number, run: number, blows: list of number, reels: number, thrown: number, dies: number
 
-public type Battle: knights: Folk, rotlings: Folk, kings: Folk, all: list of Fighter, bolts: list of Bolt, happened: list of Happened, fires: list of Vec3, time: f32, steps: number, at: Vec3, from: Vec3, moves: table of Moves, fallen: number
+public type Battle: knights: Folk, rotlings: Folk, kings: Folk, all: list of Fighter, bolts: list of Bolt, happened: list of Happened, fires: list of Vec3, time: f32, steps: number, at: Vec3, from: Vec3, moves: table of Moves, fallen: number, guest: number = -1, at_guest: number = 0, after_guest: number = 0, struck: list of GuestStruck = []
+
+# Somebody has struck at the guest: from where, which way the blow goes, how much it takes, and who it was, as a number for `cuts`.
+public type GuestStruck: from: Vec3, way: Vec3, harm: f32, who: number
+
+# One that a blade or a spell found, or one that is near. `frozen` is whether frost had it, and `falls` that this was the end of it.
+public type Foe: who: number, at: Vec3, falls: truth, frozen: truth, large: truth
 
 define dice(n: number, turn: number) -> f32:
     h = wrapped((n * 73856093 + turn * 83492791 + 1) * 6364136223846793005 + 1442695040888963407)
@@ -77,6 +86,12 @@ public define battle(at: Vec3, from: Vec3, ground: function(Vec3) -> f32, knight
         collect vec3(p.x, ground(p), p.z)
     b
 
+# Only whoever plays can take any of this, and each time so much is gone it reels.
+king_life = 48
+king_reels = 12
+# How long it lies before another comes.
+king_away = 20
+
 define one_there(b: Battle, side: Side, n: number, post: Vec3, ahead: Vec3, ground: function(Vec3) -> f32) -> Fighter:
     m = moves_for(b, side)
     at = vec3(post.x, ground(post), post.z)
@@ -91,7 +106,7 @@ define one_there(b: Battle, side: Side, n: number, post: Vec3, ahead: Vec3, grou
         _ then 3.2
     life = choose side:
         rotling then 1.5
-        king then 1000000
+        king then king_life
         _ then 12
     Fighter{side: side, look: look, doing: goes, until: 0, lands: -1, foe: -1, push: vec3(0, 0, 0), post: at, life: life, speed: speed}
 
@@ -101,6 +116,7 @@ define moves_for(b: Battle, side: Side) -> Moves:
         caster then b.moves["caster"]
         rotling then b.moves["rotling"]
         king then b.moves["king"]
+        guest then b.moves["knight"]
 
 define folk_for(b: Battle, side: Side) -> Folk:
     choose side:
@@ -108,7 +124,9 @@ define folk_for(b: Battle, side: Side) -> Folk:
         king then b.kings
         _ then b.knights
 
-define are_foes(a: Side, b: Side) -> truth: (a is Side.knight or a is Side.caster) is not (b is Side.knight or b is Side.caster)
+define is_man(s: Side) -> truth: s is Side.knight or s is Side.caster or s is Side.guest
+
+define are_foes(a: Side, b: Side) -> truth: is_man(a) is not is_man(b)
 
 define wide_of(side: Side) -> f32: if side is Side.king then 1.7 else 0.42
 
@@ -119,9 +137,10 @@ define reach_of(side: Side) -> f32:
         caster then 24
         rotling then 1.35
         king then 3.4
+        guest then 0
 
 # The nearest foe, and which way those who stand too close push.
-define looks_round(b: Battle, i: number, edit f: Fighter):
+define looks_round(edit b: Battle, i: number, edit f: Fighter):
     edit best: f32 = 1600
     edit foe = -1
     edit push = vec3(0, 0, 0)
@@ -138,9 +157,12 @@ define looks_round(b: Battle, i: number, edit f: Fighter):
             d = sqrt(far) + 0.001
             much = (room - d) / d * (if o.side is Side.king then 3 else 1)
             push = add(push, vec3(dx * much, 0, dz * much))
+        # Only some of them turn to the guest: a fight one can see through, and the rest keep to the line.
+        if k is b.guest and f.side is Side.rotling and f.foe is not k and b.after_guest >= go_together: continue
         if far < best and are_foes(f.side, o.side):
             best = far
             foe = k
+    if foe >= 0 and foe is b.guest and f.foe is not foe: b.after_guest += 1
     f.foe = foe
     f.push = push
 
@@ -164,12 +186,23 @@ public define fight_on(edit b: Battle, ground: function(Vec3) -> f32, dt: f32):
         since = b.time - 0.1
         b.happened = keep(b.happened, (h: Happened) -> truth: h.when > since)
     now = b.time
+    b.struck = keep(b.struck, (_s: GuestStruck) -> truth: false)
+    # So many strike at the guest at once, and the others wait round it for their turn.
+    b.at_guest = sum(loop f in b.all where f.foe is b.guest and f.doing is Doing.strikes: collect 1)
+    b.after_guest = sum(loop f in b.all where f.foe is b.guest and f.doing is not Doing.lies: collect 1)
     loop i in 0 until length(b.all):
+        if i is b.guest: continue
         edit f = b.all[i]
         m = moves_for(b, f.side)
+        # What frost has goes and strikes as through deep water.
+        slow = if now < f.cold then 0.22 else 1
+        flying = magnitude(f.flung)
+        if flying > 0.05:
+            f.look.at = on_land(add(f.look.at, scale(f.flung, dt)), ground)
+            f.flung = scale(f.flung, max(1 - 5.5 * dt, 0))
         folk = folk_for(b, f.side)
         # A tenth of them in each step.
-        if (i + b.steps) % 10 is 0 and f.doing is not lies: looks_round(b, i, edit f)
+        if (i + b.steps) % 10 is 0 and f.doing is not lies: looks_round(edit b, i, edit f)
         choose f.doing:
             lies then
                 ends = move_seconds(folk, f.look.does) * 0.97
@@ -179,15 +212,18 @@ public define fight_on(edit b: Battle, ground: function(Vec3) -> f32, dt: f32):
                 if now > f.until - 1.5: f.look.at = add(f.look.at, vec3(0, -0.45 * dt, 0))
                 if now > f.until: comes_back(edit b, edit f, i, ground)
             reels then
-                f.look = moved_on(f.look, dt)
+                f.look = moved_on(f.look, dt * slow)
+                f.until += dt * (1 - slow)
                 if now > f.until: f.doing = goes
             strikes then
-                f.look = moved_on(f.look, dt)
+                f.look = moved_on(f.look, dt * slow)
+                f.until += dt * (1 - slow)
+                if f.lands >= 0: f.lands += dt * (1 - slow)
                 if f.lands >= 0 and now >= f.lands:
                     f.lands = -1
                     blow_lands(edit b, f, i)
                 if now > f.until: f.doing = goes
-            goes then walks_on(edit b, edit f, i, m, folk, ground, dt)
+            goes then walks_on(edit b, edit f, i, m, folk, ground, dt * slow)
         # A blow may have changed it in the meantime.
         b.all[i] = f
     edit left: list of Bolt = []
@@ -202,8 +238,8 @@ define comes_back(edit b: Battle, edit f: Fighter, i: number, ground: function(V
     b.fallen += 1
     n = b.fallen * 7 + i
     across = vec3(b.from.z, 0, 0 - b.from.x)
-    post = if f.side is Side.rotling then add(b.at, add(scale(across, (dice(n, 5) - 0.5) * 46), scale(b.from, 32 + 9 * dice(n, 4)))) else add(b.at, add(scale(across, (dice(n, 5) - 0.5) * 30), scale(b.from, -13)))
-    f = Fighter{..one_there(b, f.side, i + 2000, post, scale(b.from, if f.side is Side.rotling then -1 else 1), ground), post: if f.side is Side.rotling then post else f.post}
+    post = if f.side is Side.rotling then add(b.at, add(scale(across, (dice(n, 5) - 0.5) * 46), scale(b.from, 32 + 9 * dice(n, 4)))) else if f.side is Side.king then add(b.at, scale(b.from, 34)) else add(b.at, add(scale(across, (dice(n, 5) - 0.5) * 30), scale(b.from, -13)))
+    f = Fighter{..one_there(b, f.side, i + 2000, post, scale(b.from, if f.side is Side.rotling or f.side is Side.king then -1 else 1), ground), post: if f.side is Side.rotling then post else f.post}
 
 define faces(edit f: Fighter, way: Vec3, dt: f32):
     off = atan2(way.x, way.z) - f.look.way
@@ -225,15 +261,26 @@ define walks_on(edit b: Battle, edit f: Fighter, i: number, m: Moves, folk: Folk
     if f.side is Side.king: goal = if dot(sub(f.look.at, b.at), b.from) > 3.2 then add(b.at, scale(b.from, 3)) else f.look.at
     way = sub(goal, f.look.at)
     flat = vec3(way.x, 0, way.z)
+    if has_foe and f.foe is b.guest and f.side is Side.rotling and far < waits_at and (b.at_guest >= strike_together or dice(b.steps // 40, i) < 0.35):
+        # Its turn has not come: it goes round, near enough to leap in.
+        faces(edit f, way, dt)
+        out = scale(flat, 1 / max(far, 0.1))
+        round = vec3(out.z, 0, 0 - out.x)
+        goes = add(add(scale(round, if i % 2 is 0 then 0.8 else -0.8), scale(out, clamp(far - waits_at + 0.6, -1.6, 0.8))), scale(f.push, 1.2))
+        f.look.at = on_land(add(f.look.at, scale(goes, dt)), ground)
+        f.look = moved_on(now_does(f.look, m.walk, dice(i, 23)), dt)
+        return
     if has_foe and far < reach_of(f.side) and (f.side is not Side.caster or far > 5):
         faces(edit f, sub(b.all[f.foe].look.at, f.look.at), dt)
         if f.side is Side.caster and dice(b.steps, i) > 0.006:
             f.look = moved_on(now_does(f.look, m.stand), dt)
             return
-        which = m.blows[to_whole(dice(b.steps + i, 21) * length(m.blows)) % length(m.blows)]
+        # At the guest it lifts its arm first, so that whoever plays can see it come.
+        which = if f.foe is b.guest then m.blows[0] else m.blows[to_whole(dice(b.steps + i, 21) * length(m.blows)) % length(m.blows)]
         long = move_seconds(folk, which)
         f.look = Extra{..now_does(f.look, which), at_does: 0}
         f.doing = strikes
+        if f.foe is b.guest: b.at_guest += 1
         f.until = b.time + long * 0.96 + 0.25 * dice(b.steps + i, 22)
         f.lands = b.time + long * 0.45
         return
@@ -260,6 +307,8 @@ define blow_lands(edit b: Battle, f: Fighter, i: number):
     if f.side is Side.king:
         there = add(f.look.at, scale(ahead, 2.9))
         b.happened = append(b.happened, Happened{what: "ground_breaks", at: there, way: vec3(0, 0, 0), wide: 1, when: b.time})
+        if b.guest >= 0 and b.all[b.guest].doing is not lies and distance(b.all[b.guest].look.at, there) < 3.2:
+            b.struck = append(b.struck, GuestStruck{from: f.look.at, way: norm(sub(b.all[b.guest].look.at, f.look.at)), harm: 34, who: i})
         loop k in 0 until length(b.all):
             o = b.all[k]
             if (o.side is Side.knight) and o.doing is not lies and distance(o.look.at, there) < 2.9: hurts(edit b, k, 5, sub(o.look.at, f.look.at), true)
@@ -272,6 +321,11 @@ define blow_lands(edit b: Battle, f: Fighter, i: number):
         b.bolts = append(b.bolts, Bolt{from: from, to: add(o.look.at, vec3(0, 0.2, 0)), begins: b.time, ends: b.time + 0.35 + far / 19})
         return
     if o.doing is lies or distance(o.look.at, f.look.at) > reach_of(f.side) + (if o.side is Side.king then 2.2 else 0.7): return
+    if f.foe is b.guest:
+        # Whether it goes in is for the game to say.
+        to = sub(o.look.at, f.look.at)
+        if dot(norm(vec3(to.x, 0, to.z)), ahead) > 0.5: b.struck = append(b.struck, GuestStruck{from: f.look.at, way: ahead, harm: 9, who: i})
+        return
     at = add(mix(f.look.at, o.look.at, 0.62), vec3(0, 1.15 + 0.35 * dice(b.steps, i), 0))
     if dice(b.steps + i, 24) < 0.3: b.happened = append(b.happened, Happened{what: "sparks", at: at, way: add(scale(ahead, 1.6), vec3(0, 1.5, 0)), wide: 1, when: b.time})
     hurts(edit b, f.foe, 1, ahead, false)
@@ -279,7 +333,7 @@ define blow_lands(edit b: Battle, f: Fighter, i: number):
 # `much` is taken from its life, and it reels or falls.
 define hurts(edit b: Battle, k: number, much: f32, way: Vec3, throws: truth):
     edit o = b.all[k]
-    if o.doing is lies or o.side is Side.king: return
+    if o.doing is lies or o.side is Side.king or o.side is Side.guest: return
     m = moves_for(b, o.side)
     folk = folk_for(b, o.side)
     o.life -= much
@@ -296,6 +350,87 @@ define hurts(edit b: Battle, k: number, much: f32, way: Vec3, throws: truth):
         o.look = Extra{..now_does(o.look, does), at_does: 0}
         o.until = b.time + move_seconds(folk, does)
     b.all[k] = o
+
+# --- Whoever plays is in it too ---
+
+# As many as `strike_together` strike at the guest at once, and the others of the `go_together` that go for it wait round it, so far off.
+strike_together = 3
+go_together = 9
+waits_at = 3.3
+
+# The guest is `at` a place, on its feet or not. They go for it as for any knight, and what strikes at it is in `b.struck` after each step.
+# no example: needs a graphics card - proven by games/darkwood
+public define guest_at(edit b: Battle, at: Vec3, stands: truth = true):
+    if b.guest < 0:
+        b.guest = length(b.all)
+        b.all = append(b.all, Fighter{side: guest, look: extra(at, 0), doing: goes, until: 0, lands: -1, foe: -1, push: vec3(0, 0, 0), post: at, life: 1, speed: 0})
+    edit f = b.all[b.guest]
+    f.look.at = at
+    f.doing = if stands then goes else lies
+    b.all[b.guest] = f
+
+# What there is within `reach` metres of `at`, before one that looks along `ahead`: `wide` is the whole angle, in radians.
+# no example: needs a graphics card - proven by games/darkwood
+public define foes_near(b: Battle, at: Vec3, ahead: Vec3, reach: f32, wide: f32 = 6.3) -> list of Foe:
+    loop k, o in b.all:
+        if is_man(o.side) or o.doing is lies: continue
+        to = vec3(o.look.at.x - at.x, 0, o.look.at.z - at.z)
+        far = magnitude(to)
+        if far - wide_of(o.side) > reach: continue
+        # Who stands quite close is before one whatever the angle.
+        if far > 0.7 and wide < 6.28 and dot(scale(to, 1 / far), ahead) < cos(min(wide * 0.5 + 0.35 / far, 3.14)): continue
+        collect Foe{who: k, at: o.look.at, falls: false, frozen: b.time < o.cold, large: o.side is Side.king}
+
+# A blade goes through all these: each loses `harm`, and is flung `flings` metres a second away from `from`. Who is hit always reels, and `throws` has
+# them over. What frost holds breaks. The answer is what became of each.
+# no example: needs a graphics card - proven by games/darkwood
+public define cuts(edit b: Battle, them: list of Foe, from: Vec3, harm: f32, flings: f32, throws: truth = false) -> list of Foe:
+    loop it in them:
+        o = b.all[it.who]
+        way = norm(vec3(o.look.at.x - from.x, 0, o.look.at.z - from.z))
+        if o.side is Side.king: collect Foe{..it, falls: king_is_cut(edit b, it.who, if it.frozen then harm * 1.5 else harm, way)}
+        else:
+            hurts(edit b, it.who, if it.frozen then harm * 3 else harm, way, throws)
+            edit now = b.all[it.who]
+            now.flung = scale(way, flings)
+            now.cold = -1
+            if now.doing is not lies and now.doing is not reels:
+                m = moves_for(b, now.side)
+                now.doing = reels
+                now.lands = -1
+                now.look = Extra{..now_does(now.look, m.reels), at_does: 0}
+                now.until = b.time + move_seconds(folk_for(b, now.side), m.reels) + 0.25
+            b.all[it.who] = now
+            collect Foe{..it, falls: now.doing is lies, frozen: it.frozen}
+
+# The king does not give way for one blow, but for many. True when it falls.
+define king_is_cut(edit b: Battle, k: number, harm: f32, way: Vec3) -> truth:
+    edit o = b.all[k]
+    m = moves_for(b, o.side)
+    was = o.life
+    o.life -= harm
+    falls = o.life <= 0
+    if falls:
+        o.doing = lies
+        o.look = Extra{..now_does(o.look, m.dies), at_does: 0}
+        o.until = b.time + king_away
+        b.happened = append(b.happened, Happened{what: "ground_breaks", at: o.look.at, way: way, wide: 1.5, when: b.time})
+    else if floor(was / king_reels) > floor(o.life / king_reels):
+        o.doing = reels
+        o.look = Extra{..now_does(o.look, m.reels), at_does: 0}
+        o.until = b.time + move_seconds(b.kings, m.reels)
+    if falls or o.doing is reels: o.lands = -1
+    b.all[k] = o
+    falls
+
+# Frost takes all these for `seconds`.
+# no example: needs a graphics card - proven by games/darkwood
+public define chills(edit b: Battle, them: list of Foe, seconds: f32):
+    loop it in them: b.all[it.who].cold = b.time + seconds
+
+# Where those stand that frost has, for who shows it.
+# no example: needs a graphics card - proven by games/darkwood
+public define frozen_now(b: Battle) -> list of Vec3: loop o in b.all where b.time < o.cold and o.doing is not lies: collect o.look.at
 
 define bursts(edit b: Battle, at: Vec3, wide: f32):
     loop k in 0 until length(b.all):
