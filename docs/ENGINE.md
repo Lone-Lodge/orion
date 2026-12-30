@@ -68,6 +68,7 @@ title fallen:
 | `score: Score` | a singleton, `edit score: Score` to change it |
 | `it: Fell` | an event: the system runs when it is sent, and not in every step |
 | `foes: all(at, life)` | all that have these. `rows_in(foes)` goes through them, `near(foes, at, 12)` those within twelve metres |
+| `places: column(at)`, `who: World` | one component of all things and the world itself, to read: for an orb that steps all of them in one go |
 | `edit world` | `send`, `spawn`, `destroy`, `add_components` and `remove_component(edit world, me, poison)` |
 
 - **A system changes its own thing and nothing else.** What is to happen to another is an event to it. So two systems are never
@@ -76,6 +77,8 @@ title fallen:
 - **The order** is as it is written in a file. Between files the one that changes a component goes before the one that reads it,
   and after that they go in the order of `use`. `after fell` says it where that is not enough.
 - **Not everything is done in every step**: `every 0.5 seconds` spreads the things over the steps, and `when life changes` waits for it.
+- **Facts** are numbers by name that all parts of a game share: `send(edit world, Note{name: "bell rung"})` adds one, and `fact(facts, "bell rung")` with `facts: Facts`
+  reads it. Rules, quests, talks and bags go by the same ones, so they need not know of each other.
 - **Each system is measured** under its own name, `system burn`: F12 and `orbit worst` say which of them takes the time.
 - **What comes and goes is heard**: `when life is added` runs once for each thing that gets a life, born with it or given it later, and
   `when life is removed` once for each that had one, with what it had, also when the thing itself is gone. That one reads `life` and no other component.
@@ -171,6 +174,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
 | `ways_to_begin()` | what is under "New" in the menu: `[WayToBegin{name: "Winter", sends: [send(Season{at: 2})]}]` |
 | `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/loading/README.md) |
+| `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/modmenu/README.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
@@ -190,13 +194,24 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | | what it brings |
 |---|---|
 | [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own; `lets_through` and `layer` say who goes through what |
+| [`ability`](../orbs/ability) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program |
+| [`mind`](../orbs/mind) | `mind`: figures that see, remember, choose and act, by the `.minds`; takes in `ability` and `path` |
+| [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
+| [`path`](../orbs/path) | `walk_speed`, and `GoTo` finds the way round what is `solid` |
+| [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
+| [`quest`](../orbs/quest) | quests by the `.quests`, that follow the facts of the game |
+| [`dialogue`](../orbs/dialogue) | `talks`: somebody to talk with, by the `.talks` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`garden`](../orbs/garden) | `plant` in the scene grows |
+| [`effects`](../orbs/effects) | `effect` in the scene burns, smokes or sprays |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
 | [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
 | [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
+
+With these orbs the ring of the editor has the states, minds, goods and talks of the game for the thing one points at, and F3 shows what the nearest figure is, wants and has
+just been through (F4: the next). An orb of your own puts what it has there with a `define state_deeds(g: Game) -> list of PlayDeed` as `ability` does. A finished game has neither.
 
 What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says while
 `in_editor()` what room each thing takes, and then it can be picked, framed and pulled: `takes_room(it.look, middle, size, turned)`.
@@ -224,7 +239,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 |---|---|
 | `game.or` | a line of `use` for each part of the game; called what the game is called |
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
-| `heroes.rules` | numbers and abilities as text, beside the code they belong to |
+| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use mind`; `.goods`, `.quests` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
 | `scenes/` | places, as `.scene` |
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |

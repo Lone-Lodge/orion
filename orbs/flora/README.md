@@ -56,6 +56,7 @@ The orb [`nursery`](../nursery/README.md) shapes one with sliders.
 - **Same shapes, again and again.** A plant has a few shapes of limb (`shapes`), turned and of different size.
   [`detail`](../detail/README.md) cuts each shape in pieces, and the card picks: every leaf near the eye, fewer and larger
   farther away.
+- **It gives way for who goes there**: `standing(.., nudges: nudges_in(t))`, with the `Tracks` of [`tracks`](../tracks).
 - **Far away it is a cloud of flecks**, as large as the leaves in it. `standing(.., near: 80)` says where they begin.
 - **How it is drawn is a style**, a text of its own for any plant: `grown(oak(), 3, style: glade())`. One line each for how much
   the leaves lie on round crowns, their size, the colours of light and shade, how soft the light is and more; see `Style`.

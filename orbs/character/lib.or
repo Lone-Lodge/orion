@@ -1,0 +1,93 @@
+# --- Somebody on two legs who goes where something else decides ---
+# A path, a mind or a game moves the thing, and the figure goes there on its feet: it leans, turns and takes steps as long as it is fast.
+# With no `main`, `use character` is all: `character = 1.8` in the scene. README.md has the rest.
+use math
+use motion
+use physics
+use world
+
+# How quick it is to take up a new speed: it is told where it is, so its body may not lag behind its place.
+quick_to_follow = 4
+
+# One step on for a figure that is to be at `at`, turned as `turned` says (1 is all the way round). Its feet stay where they are set down.
+public define goes_with(before: Walked, at: Vec3, turned: f32, ground: function(Vec3) -> f32, seconds: f32) -> Walked:
+    example goes_with(stands_at(1.8, vec3(0, 0, 0), 0), vec3(1, 0, 0), 0, (_p: Vec3) -> f32: 0, 0.1).figure.at is vec3(1, 0, 0)
+    if seconds <= 0: return before
+    was = before.figure.at
+    gone = scale(sub(vec3(at.x, 0, at.z), vec3(was.x, 0, was.z)), 1 / seconds)
+    # Farther than anybody runs in one step is to have been put there.
+    if magnitude(gone) > 14: return stands_at(before.figure.build.high, at, turned, before.figure.paint)
+    now = walk_alone(Figure{..before.figure, wish: if magnitude(gone) < 0.05 then vec3(0, 0, 0) else gone, face: way_of(turned)}, before.feet, ground, seconds, eager: quick_to_follow)
+    Walked{..now, figure: Figure{..now.figure, at: vec3(at.x, now.figure.at.y, at.z)}}
+
+public define stands_at(high: f32, at: Vec3, turned: f32, paint: Vec3 = vec3(0.74, 0.725, 0.69)) -> Walked:
+    example stands_at(1.8, vec3(1, 0, 0), 0).figure.at.x is 1
+    it = figure(person(high), at, way_of(turned), paint)
+    Walked{figure: it, feet: feet_of(it)}
+
+define way_of(turned: f32) -> Vec3: vec3(sin(turned * 6.2831855), 0, cos(turned * 6.2831855))
+
+# --- Who is no more ---
+
+# Those who have fallen and what they lie on, in a world of their own: nothing in the game stands on them or is moved by them.
+public type Fallen: who: World = new_world(), crowd: Crowd = new_crowd(), bodies: Column<Body> = new_column(), space: Space = new_space(vec3(0, -9.81, 0)), left: Column<f32> = new_column()
+
+# Somebody loses hold of its body with the speed it had, and lies for so many seconds. `near` is what is firm round it, as fixed bodies.
+# no example: changes what it is given - proven by test_who_falls_lies_on_the_floor_and_is_gone_in_time
+public define falls_down(edit f: Fallen, it: Walked, near: list of Body, seconds: f32):
+    id = create(edit f.who)
+    put(edit f.crowd.figures, f.who, id, it.figure)
+    put(edit f.crowd.feet, f.who, id, it.feet)
+    put(edit f.left, f.who, id, seconds)
+    loop b in near:
+        stone = create(edit f.who)
+        put_under(edit f.who, stone, id)
+        put(edit f.bodies, f.who, stone, b)
+    fall(edit f.crowd, edit f.bodies, edit f.space, edit f.who, id)
+
+# no example: changes what it is given - proven by test_who_falls_lies_on_the_floor_and_is_gone_in_time
+public define lies_on(edit f: Fallen, seconds: f32):
+    if population(f.who) is 0 or seconds <= 0: return
+    simulate(edit f.bodies, edit f.space, f.who, seconds)
+    loop id in ids(f.who):
+        if has_part(f.left, f.who, id):
+            f.left.items[id.slot] -= seconds
+            if f.left.items[id.slot] <= 0: _ = remove(edit f.who, id)
+
+# --- Tests ---
+
+define test_who_falls_lies_on_the_floor_and_is_gone_in_time():
+    edit f = Fallen{}
+    edit it = stands_at(1.8, vec3(0, 0, 0), 0)
+    loop i in 1 to 60: it = goes_with(it, vec3(0, 0, i * 3 / 60), 0, (_p: Vec3) -> f32: 0, 1 / 60)
+    falls_down(edit f, it, [fixed(box(vec3(20, 2, 20)), vec3(0, -1, 0))], 5)
+    require skeletons(f.crowd, f.bodies, f.who).poses[0].at.y > 0.8
+    loop _i in 0 until 120: lies_on(edit f, 1 / 60)
+    lying = skeletons(f.crowd, f.bodies, f.who).poses[0].at
+    # On the floor and not through it, and on the way it was going.
+    require lying.y < 0.4 and lying.y > 0 and lying.z > 3.2
+    loop _i in 0 until 200: lies_on(edit f, 1 / 60)
+    require population(f.who) is 0
+
+define test_the_feet_stand_still_while_the_body_goes():
+    edit it = stands_at(1.8, vec3(0, 0, 0), 0)
+    flat = (_p: Vec3) -> f32: 0
+    edit slides: f32 = 0
+    edit steps = 0
+    loop i in 1 to 240:
+        before = it
+        it = goes_with(it, vec3(0, 0, i * 1.4 / 60), 0, flat, 1 / 60)
+        # A foot that is down before and after has not moved.
+        loop pair in [(before.feet.foot_left, it.feet.foot_left), (before.feet.foot_right, it.feet.foot_right)]:
+            was, now = pair
+            if was.gone >= 1 and now.gone >= 1: slides = max(slides, distance(was.at, now.at))
+            if was.gone >= 1 and now.gone < 1: steps += 1
+    require abs(it.figure.at.z - 5.6) < 0.001
+    require slides < 0.001
+    require steps > 5 and steps < 14
+    require abs(it.feet.foot_left.at.z - 5.6) < 0.9
+
+define test_who_is_put_elsewhere_has_not_gone_there():
+    edit it = stands_at(1.8, vec3(0, 0, 0), 0)
+    it = goes_with(it, vec3(50, 0, 0), 0.25, (_p: Vec3) -> f32: 0, 1 / 60)
+    require it.figure.speed is vec3(0, 0, 0) and it.figure.ahead.x > 0.99

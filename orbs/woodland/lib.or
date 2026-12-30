@@ -4,7 +4,7 @@
 #   Woodland  new_woodland  leave_to     what is kept, and a `Style` for `vista` that leaves those trees to it
 #   follow_woods  woods_changed          while the land is shaped
 #   woods_in                             draws them
-#   is_wooded  trees_in  trees_on        what stands where
+#   is_wooded  trees_in  trees_on        what stands where, and `trunks_near` as bodies that one cannot walk through
 #   springs_up                           how what is new comes up, for things of your own
 #
 #   edit woods = new_woodland(leafy_kinds())
@@ -17,6 +17,8 @@
 use aside
 use flora (Grove, Planted, Season, Wind, forget_grove, grove, grown, plant_named, planted, standing, style_named, summer)
 use math
+use option (unwrap_or)
+use physics (Body, all_but, camera_layer, capsule, fixed)
 use render (Copies, Copy)
 use soon (Later, there, unmade)
 use terrain
@@ -167,6 +169,24 @@ public define trees_on(land: Terrain, kinds: list of Kind, low: Vec2, wide: f32)
             out[which] = append(out[which], Copy{at: p.at, turned: p.turned, size: vec3(p.size.y, p.size.y, p.size.y), paint: if p.sprout is Sprout.fir then needle_tone(p.at) else tone_at(p.at)})
     out
 
+# The trunks within `reach` metres of a place, as bodies for `physics` that somebody walks into and not through: what
+# `things_under` in `adventure` asks for. A bush has none, and one goes through it. A camera sees past them.
+public define trunks_near(land: Terrain, kinds: list of Kind, at: Vec3, reach: f32) -> list of Body:
+    # no example: wants a wood - proven by test_a_trunk_is_firm_and_a_bush_is_not
+    edit out: list of Body = []
+    loop which, those in trees_on(land, kinds, vec2(at.x - reach, at.z - reach), reach * 2) where length(those) > 0:
+        slim = slim_of(kinds[which])
+        loop t in those where slim * t.size.y > 0.06:
+            wide = slim * t.size.y
+            long = min(t.size.y * 0.5, 5)
+            out = append(out, Body{..fixed(capsule(wide, long), add(t.at, vec3(0, long / 2, 0))), meets: all_but(camera_layer)})
+    out
+
+# How thick the trunk of a kind is, half of it, for each metre that the tree is high.
+define slim_of(k: Kind) -> f32:
+    stem = plant_named(k.plant).things[0].has
+    unwrap_or(stem.thick, 0.1) * style_named(k.style).wood * 0.9 / unwrap_or(stem.long, 1)
+
 define chance_at(at: Vec3, turn: number) -> f32:
     x = sin(at.x * 12.9898 + at.z * 78.233 + turn * 37.7) * 437.585
     x - floor(x)
@@ -183,9 +203,9 @@ define needle_tone(at: Vec3) -> Vec3:
     scale(mix(vec3(0.92, 1, 0.8), vec3(0.62, 0.86, 1), chance_at(at, 2)), 0.72 + 0.34 * chance_at(at, 3))
 
 # The trees for `draw_scene`, those within `near` metres leaf by leaf. A kind that has not grown yet is not there.
-# Leaves draw aside for `clears` as in `standing` of `flora`.
+# Leaves draw aside for `clears`, and give way for `nudges`, as in `standing` of `flora`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define woods_in(edit w: Woodland, eye: Vec3, wind: Wind, near: f32 = 110, season: Season = summer(), clears: Vec4 = vec4(0, 0, 0, 0)) -> list of Copies:
+public define woods_in(edit w: Woodland, eye: Vec3, wind: Wind, near: f32 = 110, season: Season = summer(), clears: Vec4 = vec4(0, 0, 0, 0), nudges: list of Nudge = []) -> list of Copies:
     loop old in w.risen:
         edit gone = old
         forget_grove(edit gone)
@@ -196,11 +216,11 @@ public define woods_in(edit w: Woodland, eye: Vec3, wind: Wind, near: f32 = 110,
         choose w.groves[i]:
             some(g) then:
                 edit it = if w.moved then planted_again(g, places_of(w, i, g.plant.grown.high)) else g
-                if length(it.places) > 0: out = out + standing(edit it, eye, wind, near: near, season: season, clears: clears)
+                if length(it.places) > 0: out = out + standing(edit it, eye, wind, near: near, season: season, clears: clears, nudges: nudges)
                 rising = loop y in w.young where y.which is i: collect Copy{..y.tree, size: scale(times(y.tree.size, young_size(y, w.time)), 1 / g.plant.grown.high)}
                 if length(rising) > 0:
                     edit those = grove(g.plant, rising)
-                    out = out + standing(edit those, eye, wind, near: near, season: season, clears: clears)
+                    out = out + standing(edit those, eye, wind, near: near, season: season, clears: clears, nudges: nudges)
                     w.risen = append(w.risen, those)
                 w.groves[i] = some(it)
             none then:
@@ -287,6 +307,15 @@ define test_trees_stand_where_the_land_says():
     require not has(loop c in places_of(w, w.young[0].which, 1): collect is_same(c, w.young[0].tree), true)
     follow_woods(edit w, land, 2)
     require length(w.young) is 0 and w.moved
+
+define test_a_trunk_is_firm_and_a_bush_is_not():
+    land = with_lines(new_terrain(11), [draw_land(1, "wood", [vec3(-60, 0, -60), vec3(60, 0, -60), vec3(60, 0, 60), vec3(-60, 0, 60), vec3(-60, 0, -60)])])
+    stands = trees_on(land, leafy_kinds(), vec2(-20, -20), 40)
+    edit tall = 0
+    loop i in 0 until 5: tall += length(stands[i])
+    trunks = trunks_near(land, leafy_kinds(), vec3(0, 0, 0), 20)
+    require tall > 3 and length(trunks) is tall
+    loop b in trunks: require b.mass is 0 and has(loop those in stands: collect any(those, (t: Copy) -> truth: t.at.x is b.at.x and t.at.z is b.at.z), true)
 
 define test_what_grows_up_swings_a_little():
     edit most: f32 = 0

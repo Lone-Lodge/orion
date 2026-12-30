@@ -3415,6 +3415,9 @@ define apart_note(kind: text, name: text, orb: text):
         if length(owners) > 0:
             slot_set(otir_k1("apartany", ""), 1)
 
+# Does the orb see only the names it lists out of the other one?
+define is_limited(orb: text, other: text) -> truth: slot_has(otir_k2("onlyn", orb, other)) and not slot_has(otir_k2("alln", orb, other))
+
 # Where `orb` has `name` from, as a list of one, or of none when that cannot be
 # told. Its own comes first, then what it asked for by name, then the orbs it uses.
 define apart_from(kind: text, name: text, orb: text) -> [text]:
@@ -3430,7 +3433,7 @@ define apart_from(kind: text, name: text, orb: text) -> [text]:
             others = append(others, one)
             if otir_sees(orb, one) and (kind is not "fn" or slot_has(otir_k2("pub", one, name))):
                 if slot_has(otir_k3("only", orb, one, name)): asked = append(asked, one)
-                else if not slot_has(otir_k2("onlyn", orb, one)): seen = append(seen, one)
+                else if not is_limited(orb, one): seen = append(seen, one)
     if length(asked) > 0: return asked
     seen = own_files_first(seen)
     # One that an orb keeps to itself is not meant when another orb gives the name away.
@@ -3919,7 +3922,7 @@ define otir_resolve(name: text) -> text:
         if otir_sees(orb, p2):
             by_name = slot_has(otir_k3("only", orb, p2, name))
             # An import list also LIMITS: a name not on it is not visible.
-            limited = slot_has(otir_k2("onlyn", orb, p2))
+            limited = is_limited(orb, p2)
             if by_name:
                 if named is 0:
                     hits = 0
@@ -6136,7 +6139,7 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
                     current_fn = ms_fp.function
                     matched_id = ms_fp.id
                 # A function in a choice is asked about below, by what the choice says it holds.
-                if not (has(prov, "holds") and is_fn_type(fld_val_ty)) and value_clashes(current_fn, matched_id, decl_field_type, not is_open_source(src, gens)):
+                if not (has(prov, "holds") and is_fn_type(fld_val_ty)) and not is_sent_on(get_map(prov, "value"), fld_val_ty, decl_field_type) and value_clashes(current_fn, matched_id, decl_field_type, not is_open_source(src, gens)):
                     fc_line = if has(prov, "line") then get_int(prov, "line") else (if has(node, "line") then get_int(node, "line") else 0)
                     fc_col = if has(prov, "col") then get_int(prov, "col") else 0
                     compile_error("orion: ERROR at {otir_where(fc_line, fc_col)} - field `{decl_name}` of `{struct_name}` is declared `{friendly_beside(decl_field_type, fld_val_ty)}` but got a `{friendly_beside(fld_val_ty, decl_field_type)}`")
@@ -7309,6 +7312,10 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if has(node, "cleanup"):
             cur_fn = ast_block_to_ir(cur_fn, inner_r.scope, get_map(node, "cleanup")).function
         edit failed_id = tmp_id
+        got_word = outcome_word(get_value_type(cur_fn, tmp_id))
+        gives_word = outcome_word(fn_value.return_type)
+        if got_word is not "" and gives_word is not "" and got_word is not gives_word:
+            compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `try` sends a `{got_word}` on from a function that answers with a `{gives_word}`; ask with `choose` and say there what it becomes")
         if has(node, "gives"):
             gives = ast_expr_to_ir(cur_fn, scope_bind(inner_r.scope, "?failed", tmp_id), get_map(node, "gives"))
             cur_fn = gives.function
@@ -9154,6 +9161,15 @@ define edits_callee(orb: text, name: text) -> table:
     if slot_has(edits_key("*", name)):
         return slot_get(edits_key("*", name))
     {}
+
+# "result" or "maybe" for a type that is one, and "" for the others.
+define outcome_word(type_text: text) -> text:
+    word = split(friendly_type(type_text), " ")[0]
+    if word is "result" or word is "maybe" then word else ""
+
+# What `try` sends on has failed, and holds nothing of what it would have held: an error of one `result` is one of any other.
+define is_sent_on(value: table, got: text, wanted: text) -> truth:
+    get(value, "kind") is "Ident" and get(value, "name") is "?failed" and outcome_word(got) is not "" and outcome_word(got) is outcome_word(wanted)
 
 # What the function hands back where it would have answered `value`.
 define edits_give(value: table, names: [text], exprs: [table]) -> table:
@@ -11649,7 +11665,7 @@ define loose_decl(callee: text) -> text:
         if otir_sees(orb, other):
             if slot_has(otir_k3("only", orb, other, callee)):
                 return loose_note(other, callee)
-            if (found is "" or is_own_file(other)) and not slot_has(otir_k2("onlyn", orb, other)):
+            if (found is "" or is_own_file(other)) and not is_limited(orb, other):
                 found = loose_note(other, callee)
     found
 
@@ -16034,6 +16050,9 @@ public define ast_program_to_ir(program: table) -> IRModule:
                 # A list is a LIMIT, not a hint: from this orb you see these
                 # names and nothing else.
                 slot_set(otir_k2("onlyn", orb_pre, target), 1)
+            else:
+                # Unless the whole orb is asked for beside it, as when the features of a game are laid in one file.
+                slot_set(otir_k2("alln", orb_pre, target), 1)
             loop oi in 0 until length(only_list):
                 slot_set(otir_k3("only", orb_pre, target, only_list[oi]), 1)
         if pk is "Const": slot_set(otir_k2("attop", orb_pre, get(pd, "name")), 1)
