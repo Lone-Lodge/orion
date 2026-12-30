@@ -90,6 +90,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A course over the hills** - `orbit new mygame 3d` begins with a course to run: a yard with a gate, a rock to climb, ledges over a valley, stars to take, a ramp
   and a ring where it ends. The kit `terrace` makes the stone in any size from a line in the scene (`terrace`, `arch`, `hills`), and
   the trees, rocks and flowers are models from Blender in `models/`, made by `tools/templates/models.py`.
+- **Rock, stone and earth from close by** - `rocky` in `scenery` draws rock that has split along flat sides, with cracks, lichen and moss, and what is `outside` and the
+  land of `vista` have grain down to 5 millimetres where the eye is near (`close_grain` in `render`, for a look of your own).
+  `worn_rock_mesh` in `shape` is a rock with worn edges and ledges, as fine as one likes, for `fine_model`.
 - **What one draws is bare** - in Bramblewick a house, a wall, a tower or a hall begins as walls and roof, and windows, doors, dormers, chimneys, lamps
   and banners stand where a hand puts them. The castle that is there from the beginning is built the same way: each of its windows can be
   taken away or changed, its stone, roofs and doors have other colours, and a road that goes through its wall opens it. `bare` in `rules` does it for any kit.
@@ -998,6 +1001,23 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **Against the light one still sees** - the eye that gets used to the light (`Render.pupil`) lets what is much stronger than the most of the picture, as the sky behind a
+  castle, count less.
+- **Lamps shine into skin** - what `lit_skin` and `skin_look` draw lets the light of lamps in as it does the sun's: the edge of a shadow on skin, wax or
+  jade is soft and takes the colour of what is inside.
+- **Hills of rock** - where the land of `vista` is too steep for grass it has cracks and swellings, grey here and warmer there, and no longer a pattern as in
+  woven cloth. `split_rock` in `render` is the same for a look of your own.
+- **Work on the card goes side by side** - a `compute` waits for those before it only when it reads what they wrote, or writes what they read. In Bramblewick more
+  than half of the waits are gone. The screen tests ask Vulkan's own layer whether anything begins too early.
+- **Small shine keeps still, and rough metal is as light as it is** - where the way a surface faces changes much from one pixel to the next, `lit` takes it as rougher, so
+  wet stone and thin edges do not glitter as the eye moves. Light that is thrown about in the pits of a rough metal comes out again.
+- **Moonlight instead of blue** - night and dusk in `heaven` and `skydial` are nearer to grey, as a night looks to the eye, also in games with the plain sky of `render`. A sunset lays less rose on what it does not reach.
+- **Less to do for a picture while lighter shaders are made** - `render` looks through the text of a shader once for what a list has no use for, and not again in every picture.
+- **What is the same in a whole picture is read as fast as a number in the shader** - what a shader is given as one thing and not as a list, such as the
+  `Air` of `render`, now lies where a card keeps such things (a uniform buffer, on Windows, Linux, Macs and in a page). Counted for an RTX 3050 with Mesa's compiler
+  the pixels of a house take 22 % less by night and 31 % less by day.
+- **The light asks in an order that leaves less to keep** - the sun first, then the light round about, and the lamps last, laid on the rest; and what lies clear
+  over a skin is no turn of a loop. A card like that then has room for 24 groups of pixels at once on houses and ground by night and not 16, and 28 by day and not 20.
 - **More pixels at a time in houses and ground** - the light of `render` keeps fewer numbers for each pixel while it works, so a card has room for more of
   them at once: a quarter less at night and a sixth less by day, as Mesa counts it. The light is the same.
 - **Lit windows cost less at night** - lamps that lie together get a square of cells of their own, wherever the eye is, and what a place asks
@@ -1111,11 +1131,16 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Mirrors without steps** - what a pane or a lake mirrors from outside of the picture ends softly and slantwise, and no longer as a stair of blocks. The panes of
+  Bramblewick are a little bent, as old glass is.
+- **No dotted line where a lake meets a cliff** - foam thinner than a pixel is drawn as wide as one and as much fainter.
 - A large game could not be built for the web on Windows, "The command line is too long": the parts it is linked from are named in a file.
 - `orbit package linux web` made both in the same folder, and one took away what the other was making.
 - `ok(x) then` in a `choose` was refused in a program that uses `net` or `file`, which have a function called `ok`.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
+- **A picture of layers is whole before it is read** - what drew with `layers` right after a part of it was laid in could begin too early on a fast card, and
+  show what lay there before.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
 - **Plants cost nothing while they stand still** - `garden` went through every plant of the scene, and wrote a text for each, as soon as anything at all had moved, which in a
   living scene is every picture. Now only when one of the plants has been changed: a tenth of the time in the Showcase.
