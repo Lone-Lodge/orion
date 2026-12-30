@@ -3,6 +3,7 @@
 # The compiler puts this in a program that uses `adventure` and has no `main`.
 use animate (FigureMet, animate_tool, animated)
 use camera (Behind, on_foot)
+use doors (Swing, swing_heard, swing_leaf, swing_on)
 use math
 use editor (Tool, Worked)
 use engine (hold_model, model_there, told_to_do, want_moves)
@@ -11,12 +12,12 @@ use log
 use mannequin (Stand)
 use motion (Build, Figure, Pose, person, tall)
 use movebook (ActsNow, acts_nothing, acts_on, model_move_held, move_held, move_lasts, over_it, stood_at)
-use physics (Body, BodyLayers, Piece, all_but, box, climbed_layer, figures_layer, fixed, layers_of, new_body_layers, things_layer)
+use physics (Body, BodyLayers, Meeting, Piece, all_but, ball, body, box, climbed_layer, figures_layer, fixed, layers_of, meetings, new_body_layers, things_layer)
 use posture (Posture, PostureWorn, no_posture, not_worn, worn_on)
 use puppet (Rig, build_of, puppet, rig_of)
 use render (Copies)
 use steer (Steer)
-use thuds (step_on, thuds_ahead)
+use thuds (hit_on, step_on, thuds_ahead)
 use widgets (Held, Setting)
 use world
 
@@ -36,6 +37,15 @@ component climbable: truth
 
 # What a thing that is `solid` sounds like to walk on, as `material_of` in `sound` has it: "wood", "stone", "metal", "carpet", "gravel". Without it, it is stone.
 component underfoot: text
+
+# A thing that is `solid` and swings open for who `walks`, by the edge at the low end of its longer side. `false` is a locked one.
+component door: truth
+# How far it is open, and where it hangs when it is shut.
+component door_kept: DoorKept only engine
+type DoorKept: swing: Swing = Swing{}, at: Vec3, turned: f32
+
+# A thing that lies loose, and what it weighs in kilos. It falls and rolls, is pushed by who walks into it, and taken and thrown by who can lift it.
+component loose: f32
 
 # What is put right in how who `walks` moves. The tool Animate in the editor writes it.
 component posture: Posture
@@ -67,8 +77,8 @@ define body_worn(name: text) -> maybe Rig:
             slot_set("adventure:worn", append(keep(slot_get("adventure:worn", no_bodies()), (b: WornBody) -> truth: b.name is not name), WornBody{name: name, nodes: g.nodes, rig: found}))
             found
 
-# The figure and all that is solid about it. `wears` is the model it is, and `build` how that is built. `stood` is what it was made of, and `at` where the figure was after its last step.
-singleton Walk: adventure: maybe Adventure = none, wears: text = "", build: Build = person(1.75), before: maybe Adventure = none, stood: list of Body = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
+# The figure and all that is solid about it. `stood` is what of the scene is in its world. `wears` is the model it is, and `build` how that is built. `at` is where the figure was after its last step.
+singleton Walk: adventure: maybe Adventure = none, wears: text = "", build: Build = person(1.75), before: maybe Adventure = none, stood: list of StoodThing = [], walls: list of Piece = [], land: maybe GroundNear = none, at: maybe Vec3 = none, layers: BodyLayers = new_body_layers(), own: u32 = 4
 
 # Its steps. `ground` is what the land sounds like, and `loud` how much of it is heard: a game may set both.
 singleton WalkSteps: ground: text = "grass", loud: f32 = 1, soles: Soles = Soles{}, count: number = 0
@@ -86,7 +96,7 @@ system walk_settings(it: WalkView) -> list of Setting:
         Setting{name: "walkview.follows", says: "Turns along by itself", hint: "The view swings in behind the one who walks when nobody turns it.", group: "Camera/On foot", also: "Accessibility", held: a_switch(it.follows)}
     ]
 
-system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), walkers: all(at, walks), layered: all(layer), looks: all(model), sizes: all(size), open: all(lets_through), rocks: all(climbable)) every 0.25 seconds:
+system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, extent, solid), lies_loose: all(at, turned, extent, loose), walkers: all(at, walks), layered: all(layer), looks: all(model), sizes: all(size), open: all(lets_through), rocks: all(climbable), ajar: all(door_kept), faces: all(look), laid: all(lies), view: View) every 0.25 seconds:
     edit layers = walk.layers
     edit own = figures_layer
     loop walker in rows_in(walkers):
@@ -104,19 +114,29 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
                     build = sized(rig, tall_of)
                 none then _ = 0
     known = length(layers.names)
-    stood = loop it in rows_in(solids) where it.solid:
+    free = loop it in rows_in(lies_loose): collect it.id
+    ways = loop it in rows_in(ajar) where it.door_kept.swing.open > 0: collect it.id
+    edit told: list of StoodThing = []
+    loop it in rows_in(solids) where it.solid and not has(free, it.id) and not has(ways, it.id):
         edit lets: u32 = 0
         loop other in rows_in(open) where other.id is it.id: lets = layers_of(edit layers, other.lets_through)
         edit group = things_layer
         loop other in rows_in(rocks) where other.id is it.id and other.climbable: group = things_layer + climbed_layer
-        collect Body{..fixed(box(it.extent), it.at), group: group, turned: quat_about(vec3(0, 1, 0), it.turned * 6.2831855), meets: all_but(lets)}
+        told = append(told, StoodThing{id: it.id, body: Body{..fixed(box(it.extent), it.at), group: group, turned: turned_up(it.turned), meets: all_but(lets)}})
+    loop it in rows_in(lies_loose) where it.extent.x > 0:
+        edit round = false
+        loop other in rows_in(faces) where other.id is it.id: round = is_ball(view.things, other.look)
+        shape = if round then ball(it.extent.x / 2) else box(it.extent)
+        edit turned = turned_up(it.turned)
+        loop other in rows_in(laid) where other.id is it.id: turned = quat_times(turned, other.lies)
+        told = append(told, StoodThing{id: it.id, body: Body{..body(shape, it.at), mass: max(it.loose, 0.1), turned: turned, bounce: if round then 0.4 else 0}})
     # A name that is spelled wrong would let nobody through, and say nothing.
     if length(layers.names) > max(known, length(walk.layers.names)):
         loop name in part(layers.names, known, length(layers.names)): log_warn("lets_through = \"{name}\", but nobody has layer = \"{name}\"")
     walk.layers = layers
-    if stood is not walk.stood or own is not walk.own or firm.pieces is not walk.walls or walk.adventure is none or build is not walk.build:
+    if own is not walk.own or firm.pieces is not walk.walls or walk.adventure is none or build is not walk.build:
         loop walker in rows_in(walkers):
-            edit a = new_adventure(stood, walker.at, looks: vec3(0, 0, -1), build: build)
+            edit a = new_adventure([], walker.at, looks: vec3(0, 0, -1), build: build)
             if length(firm.pieces) > 0: _ = add_walls(edit a, firm.pieces)
             choose walk.adventure:
                 some(before) then:
@@ -126,12 +146,55 @@ system ground_is_felt(edit walk: Walk, firm: Firm, solids: all(at, turned, exten
             a.crowd.figures.items[a.id.slot].group = own
             walk.adventure = some(a)
             walk.land = none
-            walk.stood = stood
+            walk.stood = []
             walk.own = own
             walk.walls = firm.pieces
             walk.at = some(walker.at)
     walk.wears = wears
     walk.build = build
+    if told is not walk.stood: stand_them(edit walk, told)
+
+define turned_up(turned: f32) -> Quat: quat_about(vec3(0, 1, 0), turned * 6.2831855)
+
+define is_ball(things: maybe Things<Own>, path: text) -> truth:
+    choose things:
+        none then false
+        some(t) then:
+            choose thing_named(t, path):
+                none then false
+                some(id) then:
+                    choose looks_of(t, id).form:
+                        some(ball(_r)) then true
+                        _ then false
+
+# What is new or another than it was is put in the world, what is gone is taken out, and the rest stays as it is. So who stands there notices
+# nothing when a door opens elsewhere, and what has been knocked over lies where it fell.
+define stand_them(edit walk: Walk, told: list of StoodThing):
+    choose walk.adventure:
+        none then _ = 0
+        some(before) then:
+            edit a = before
+            edit was: table of number = {}
+            loop i, it in walk.stood: was["{it.id.slot}.{it.id.turn}"] = i
+            edit stays = loop _it in walk.stood: collect false
+            edit out: list of StoodThing = []
+            loop it in told:
+                i = get_or(was, "{it.id.slot}.{it.id.turn}", -1)
+                if i >= 0 and is_as_it_stood(walk.stood[i], it):
+                    stays[i] = true
+                    out = append(out, StoodThing{..it, there: walk.stood[i].there})
+                else: out = append(out, StoodThing{..it, there: add_body(edit a, it.body)})
+            loop i, it in walk.stood where not stays[i]: _ = remove(edit a.who, it.there)
+            walk.stood = out
+            walk.adventure = some(a)
+
+# What lies loose is where the world has it, however it is turned.
+define is_as_it_stood(was: StoodThing, now: StoodThing) -> truth:
+    if now.body.mass is 0: return was.body is now.body
+    was.body.mass is now.body.mass and was.body.shape is now.body.shape and was.body.at is now.body.at
+
+# Something of the scene in the world of who walks: `id` is who it is in the game, `there` in that world, and `body` how it was told.
+type StoodThing: id: Id, body: Body, there: Id = Id{slot: 0, turn: 0}
 
 system walk_about(edit at, _walks, hands, edit walk: Walk, edit view: View, wants: WalkView, now) after ground_is_felt:
     choose walk.adventure:
@@ -152,6 +215,63 @@ system walk_about(edit at, _walks, hands, edit walk: Walk, edit view: View, want
             view.eye = some(a.eye)
             walk.adventure = some(a)
         none then _ = 0
+
+# A door swings away from who comes, and shuts behind them. It stands in nobody's way while it is open.
+system doors_swing(door, edit at, edit turned, extent, maybe door_kept, maybe underfoot, me, walk: Walk, edit steps: WalkSteps, now, edit world) after walk_about:
+    kept = choose door_kept:
+        some(k) then k
+        none then DoorKept{at: at, turned: turned}
+    wide = max(extent.x, extent.z)
+    # One that is made with its long side along z hangs in the same way.
+    more: f32 = if extent.z > extent.x then 0.25 else 0
+    off = choose walk.at:
+        some(p) then turn(turned_up(0 - kept.turned - more), sub(p, sub(kept.at, vec3(0, extent.y / 2, 0))))
+        none then vec3(0, 1000000, 0)
+    was = kept.swing
+    s = swing_on(was, if door then off else vec3(0, 1000000, 0), wide, now.seconds)
+    if s is was: return
+    leaf = swing_leaf(s, kept.at, kept.turned + more, wide)
+    at = leaf.at
+    turned = leaf.turned - more
+    if swing_heard(was, s) > 0:
+        steps.count += 1
+        on = choose underfoot:
+            some(what) then what
+            none then "wood"
+        send(edit world, PlaySound{sound: hit_on(on, steps.count, swing_heard(was, s)), at: some(kept.at)})
+    add_components(edit world, me, Entity{door_kept: some(DoorKept{..kept, swing: s})})
+
+# What lies loose is where it has fallen or been carried.
+system loose_things_go(loose, edit at, edit turned, maybe lies, me, edit walk: Walk, edit world) after walk_about:
+    if loose <= 0: return
+    choose walk.adventure:
+        none then _ = 0
+        some(a) then:
+            loop i, it in walk.stood where it.id is me and has_part(a.bodies, a.who, it.there):
+                b = a.bodies.items[it.there.slot]
+                if b.at is at and lies is some(b.turned): return
+                # The game has put it elsewhere, and it is told of that the next time.
+                if it.body.at is not at: return
+                at = b.at
+                walk.stood[i].body.at = b.at
+                turned = 0
+                add_components(edit world, me, Entity{lies: some(b.turned)})
+
+# What falls and is knocked about is heard, by what it is made of.
+system knocks_are_heard(walk: Walk, named: all(underfoot), lies_loose: all(at, turned, extent, loose), edit steps: WalkSteps, now, edit world) after walk_about:
+    choose walk.adventure:
+        none then _ = 0
+        some(a) then:
+            if length(rows_in(lies_loose)) is 0 or now.seconds <= 0: return
+            loop m in meetings(a.space) where m.began:
+                loop it in walk.stood where it.body.mass > 0 and (it.there is m.a or it.there is m.b):
+                    hard = m.push / it.body.mass / 2
+                    if hard < 0.25: continue
+                    edit on = "wood"
+                    loop other in rows_in(named) where other.id is it.id: on = other.underfoot
+                    steps.count += 1
+                    send(edit world, PlaySound{sound: hit_on(on, steps.count, min(hard, 2)), at: some(m.at), loud: min(1, 0.3 + hard * 0.4)})
+                    break
 
 system steps_are_heard(walk: Walk, edit steps: WalkSteps, solids: all(at, turned, extent, solid), named: all(underfoot), edit footing: Footing, now, edit world) after walk_about:
     thuds_ahead()

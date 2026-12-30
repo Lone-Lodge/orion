@@ -126,6 +126,20 @@ thing that is `solid` says what it sounds like to walk on, by the names of `mate
 (`WalkSteps.ground`). Whoever lays a ground of its own writes `Footing.on`, as the kit `terrace` does. They are in the group `steps` of the mixer, and `WalkSteps.loud = 0` is
 for a game with steps of its own. Who has no such system asks `steps_heard`.
 
+**Doors and what lies loose** answer who walks:
+
+```
+thing door:                     # opens for who comes, away from them, and shuts behind them
+    solid = true
+    door = true                 # `false` is a locked one
+thing crate:                    # falls, slides when one walks into it, is taken with E and thrown with F
+    form = box((0.5, 0.5, 0.5))
+    loose = 12                  # kilos; it can lift some twenty
+```
+
+Both are heard, by `underfoot` or else as wood. A thing with `form = ball(0.2)` rolls. A door is as wide as its form and hangs by the edge at the low end of it:
+see [`doors`](../doors). What is `solid` may be moved, come and go while somebody stands there.
+
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 
 A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:
