@@ -20,7 +20,8 @@
 
 public type Source: name: text, path: text, src: text
 
-# `mode` is "edit", "maybe" or "". `kind` is "component", "me", "now", "world", "event", "singleton" or "all".
+# `mode` is "edit", "maybe" or "". `kind` is "component", "me", "now", "world", "event", "singleton", "all",
+# "who" for the world itself, or "column" for all there is of one component.
 # `shown` is the name in the system itself: `_shade` for a component that is only asked for and not read.
 type SysParam: mode: text, name: text, shown: text, kind: text, type_text: text, fields: list of text
 
@@ -145,6 +146,9 @@ define sys_read(known: SysAll, files: list of Source, f: number, at: number, lin
     tail = part(line, closes + 1, bytes_count(line))
     arrow = split(split(tail, ":")[0], "-> list of ")
     made.gives = if length(arrow) > 1 then trim(arrow[1]) else ""
+    if any(["when", "every", "after", "on server"], (word: text) -> truth: contains(made.gives, " {word}")):
+        sys_wrong(from, at, "`{name}` gives something to be seen, and that is asked for at every picture: it says nothing of when it runs. To send an event there, take `edit world` and `send(edit world, ...)`")
+        made.gives = split(made.gives, " ")[0]
     pieces = split(tail, ":")
     if length(pieces) < 2:
         sys_wrong(from, at, "the head of a system ends with `:`")
@@ -173,6 +177,7 @@ define sys_read(known: SysAll, files: list of Source, f: number, at: number, lin
     own = keep(made.params, (p: SysParam) -> truth: p.kind is "component")
     if length(own) > 0 and all(own, (p: SysParam) -> truth: p.mode is "maybe"): sys_wrong(from, at, "`{name}` would be for every thing there is; let one of its components be there without `maybe`")
     if length(own) is 0 and any(made.params, (p: SysParam) -> truth: p.kind is "me"): sys_wrong(from, at, "`{name}` asks for `me` and for no component, so there is no thing it is for")
+    loop p in made.params where p.kind is "column" and has(made.changes, p.fields[0]): sys_wrong(from, at, "`{name}` changes `{p.fields[0]}` and asks for all of it at once; use `all({p.fields[0]})`")
     if made.when is not "" and not any(own, (p: SysParam) -> truth: p.name is made.when and p.mode is not "maybe"): sys_wrong(from, at, "`when {made.when} {made.turns}` needs `{made.when}` among the parameters")
     if made.turns is "is removed" and any(own, (p: SysParam) -> truth: p.name is not made.when or p.mode is not ""): sys_wrong(from, at, "`when {made.when} is removed` gets what there was, and the thing itself may be gone: `{name}` asks for `{made.when}` to read, and for no other component")
     made
@@ -200,6 +205,12 @@ define sys_param(known: SysAll, from: Source, at: number, system: text, said: te
         return SysParam{..made, kind: "component", type_text: "number"}
     if any(known.events, (n: SysEvent) -> truth: n.name is type_text): return SysParam{..made, kind: "event"}
     if has(known.singletons, type_text): return SysParam{..made, kind: "singleton"}
+    if type_text is "World" and mode is "": return SysParam{..made, kind: "who", fields: ["World"]}
+    if starts_with(type_text, "column("):
+        field = trim(part(type_text, 7, max(7, bytes_count(type_text) - 1)))
+        if mode is not "": sys_wrong(from, at, "`{name}` is only read; a system changes its own thing")
+        if not any(known.components, (p: SysComponent) -> truth: p.name is field): sys_wrong(from, at, "`{system}` asks for `{field}`, and nothing says `component {field}: ...`")
+        return SysParam{..made, kind: "column", type_text: sys_component(known, field), fields: [field]}
     if starts_with(type_text, "all ") or starts_with(type_text, "all("):
         opens = bytes_count(split(type_text, "(")[0])
         fields = sys_apart(part(type_text, opens + 1, max(opens + 1, bytes_count(type_text) - 1)))
@@ -360,6 +371,7 @@ define sys_type(p: SysParam) -> text:
     if p.kind is "now": return "Now"
     if p.kind is "world": return "Commands"
     if p.kind is "all": return "Rows<{sys_row(p)}>"
+    if p.kind is "column": return "Column<{p.type_text}>"
     (if p.mode is "maybe" then "maybe " else "") + p.type_text
 
 # Two systems that ask for the same components get the same rows, whatever each of them calls them.
@@ -711,6 +723,8 @@ define sys_run(known: SysAll, s: Sys) -> list of text:
         if p.kind is "singleton": gives = append(gives, "{lead}g.{lower(p.type_text)}")
         if p.kind is "all" or p.kind is "now": gives = append(gives, p.name)
         if p.kind is "event": gives = gives + ["heard", "from", "upto"]
+        if p.kind is "who": gives = append(gives, "g.who")
+        if p.kind is "column": gives = append(gives, "g.{p.fields[0]}")
         if p.kind is "world": gives = append(gives, "edit g.commands")
     if s.every is not "" and has_own: gives = gives + ["beats", "g.now.step % beats"]
     if s.when is not "": gives = gives + ["g.was_{s.name}", "g.was_turns_{s.name}", "g.was_who_{s.name}"]

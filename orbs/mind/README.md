@@ -29,6 +29,23 @@ mind villager:
     wants = {"put_out": 100, "scold": 14}
 ```
 
+In a game of components `use mind` is all: what has `mind = "villager"` in the scene is led by that mind in the `.minds` files beside the program,
+goes by the rules of `ability` (`use mind` takes them in), and finds its way with `path` when it has a `walk_speed`. With a number `speed` in the rules it
+goes as fast as that says, so who is slowed goes slowly.
+
+```
+thing alva:
+    states = ["person"]
+    team = 1
+    mind = "villager"
+    walk_speed = 1.6
+    places = {"home": [(0, 0, 0)]}      # for `own("home")`
+    band = "bakers"                     # those with the same act together
+```
+
+`thoughts(thinking, rules, me, name)` is why it does what it does, a line for each step, and `MakeSound{word, at}` is heard by those who `notice` it.
+The files are read again when they are saved while the game runs. A program with a `main` does the same itself:
+
 ```orion
 villagers = read_minds(file_read("village.minds"), book)     # a result, with what is wrong and where
 give_mind(edit g.minds, villagers, g.who, alva, "villager")

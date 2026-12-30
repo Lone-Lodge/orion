@@ -10,3 +10,4 @@ A game never calls this. The compiler (`orion_systems`) writes the calls, only f
 - `ui_followed(path, source, parts)` looks at the file ten times a second and gives `parts` as they are. `source` is what the program was built from.
 - `ui_text_now(path, line, was)`, `ui_size_now`, `ui_truth_now` are the value that stands at that line now, or `was`.
 - `as_size(said)` is a number out of a text.
+- `file_followed(folder, name, built)` is what a file beside the program says now, looked at ten times a second, or `built` when nothing is followed. `.rules`, `.minds`, `.goods`, `.quests` and `.talks` go through it.

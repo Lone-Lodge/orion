@@ -1,0 +1,57 @@
+# --- Something to set out to do, for a game of components ---
+# The quests stand in the `.quests` files beside the program, which are read again when they are saved while the game runs. They ask `Facts` for
+# what they are `of`, `need` and `fail` by, and so know what is in the bag, what was said and what the rules have noted, without a line of code.
+# The compiler puts this in a program that uses `quest` and has no `main`.
+use config
+use log
+use ui
+use ui_live (file_followed)
+use world
+
+event BeginQuest: name: text
+event DropQuest: name: text
+# A quest has begun, a goal is reached or lost, and so on. What a quest `adds` is sent as a `Reward` already.
+event QuestTold: what: QuestWhat, quest: text, goal: text, says: text
+
+singleton Questing: quests: Quests = new_quests(), book: QuestBook = no_quest_book(), files: table of text = {}, fault: text = "", is_read: truth = false
+
+define quests_files() -> table of text:
+    edit all: table of text = {}
+    all["EACH_FILE.quests"] = file_followed("FOLLOWED_FROM", "EACH_FILE.quests", embed "EACH_FILE.quests")
+    all
+
+system quests_are_read(edit questing: Questing, now):
+    if questing.is_read and now.step % 6 is not 0: return
+    files = quests_files()
+    if questing.is_read and files is questing.files: return
+    questing.files = files
+    questing.is_read = true
+    choose read_quests(texts_as_one(files)):
+        ok(book) then:
+            questing.book = book
+            questing.fault = ""
+        error(why) then:
+            questing.fault = why
+            log_error("the quests: {why}")
+
+system quests_are_followed(edit questing: Questing, edit facts: Facts, now, edit world) every 0.1 seconds:
+    loop n in follow_quests(edit questing.quests, questing.book, (name: text) -> number: fact(facts, name), now.seconds):
+        # `lighthouse.done` and `lighthouse.oil` are facts too, for talks and for other quests.
+        loop end in ["begun", "done", "failed"]: facts.numbers["{n.quest}.{end}"] = quest_fact(questing.quests, "{n.quest}.{end}")
+        if n.goal is not "": facts.numbers["{n.quest}.{n.goal}"] = quest_fact(questing.quests, "{n.quest}.{n.goal}")
+        if length(n.adds) > 0: send(edit world, Reward{what: n.adds})
+        send(edit world, QuestTold{what: n.what, quest: n.quest, goal: n.goal, says: n.says})
+
+system quest_begun(it: BeginQuest, edit questing: Questing): _ = begin_quest(edit questing.quests, questing.book, it.name)
+system quest_dropped(it: DropQuest, edit questing: Questing): drop_quest(edit questing.quests, it.name)
+
+# How far one has come with the newest. A game with a look of its own says `system quests_seen` itself.
+system quests_seen(questing: Questing, facts: Facts) -> list of Part:
+    names = quests_now(questing.quests)
+    if length(names) is 0: return []
+    goals = goals_now(questing.quests, questing.book, names[0], (one: text) -> number: fact(facts, one))
+    [pinned(ui.Edge.top_left, panel([toned(words(quest_says(questing.book, names[0])), accent_tint)] + loop g in goals: collect goal_line(g)))]
+
+define goal_line(g: Goal) -> Part<Event>:
+    line = words(if g.all < 2 then g.says else "{g.says} {min(g.count, g.all)}/{g.all}")
+    if g.met then toned(line, good_tint) else line
