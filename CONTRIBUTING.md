@@ -54,8 +54,7 @@ belongs to which line and `dial`: see `orbs/vfx/examples`.
 - **The simplest thing that works.** Fewer files, fewer concepts.
 - **A comment says what the code cannot.** A why, a trap, a measured number. If
   it repeats the line below it, delete it.
-- **One subject line, lower case, saying what is now true.** `parser: a rule
-  body ends at patch and law`, not `fix parser bug`.
+- **One pull request, one commit.** Its words follow the form below.
 - **No retired spellings.** `orbit run tools/orbstat.or` reports them for
   every library orb (the compiler's own `orion_*` are skipped); keep it clean.
 
@@ -69,7 +68,40 @@ You cannot push here, and that is the point: fork, branch off `dev`, and open a
 pull request. CI runs `gates.sh --touched` on every one, on Linux and Windows, against `dev` as it is
 that minute, so a newer `dev` need not be taken in unless the two clash. After the merge every
 gate runs on `dev`, on macOS too. Is it red, it is mended or the change taken back before
-anything else goes in: `quick` lets through only a title that begins with "Mend dev" or "Revert".
+anything else goes in: `quick` lets through only a title that begins with "!Update Mend dev", or the tag `#Undo`.
+
+### The words of a change
+
+A pull request goes into `dev` as one commit, and its number is the CL number:
+
+```
+!Update CL-494 Fix black menu while a game loads
+
+- Menu is drawn before the world
+
+#Build
+```
+
+- **`!Add`, `!Update` or `!Del`**, then a short clear title: a capital letter first, no full stop, 72
+  characters at most. The pull request has the same title without the number.
+- **A few short points** when there is more to say: what it is or why, not how. Leave them out otherwise.
+- **Tags last**, if any. Put points and tags first in the pull request's text, before any heading.
+
+| Tag | What it does |
+|---|---|
+| `#Build` | packs the games for Windows, Linux and Mac after the merge |
+| `#Pages` | packs the games as web pages after the merge |
+| `#Docs` | makes the docs again from the code after the merge |
+| `#Major` `#Minor` `#Patch` | the change raises the version: `bash tools/cl.sh version minor` |
+| `#Slow` | every gate is run before the merge, not only what is touched |
+| `#Perf` | measures what a picture costs before and after, and warns of what got slower |
+| `#Undo CL-494` | takes that change back: `bash tools/cl.sh undo 494` |
+| the name of a DLC | the change belongs to that DLC |
+
+What `#Build`, `#Pages` and `#Docs` make lies in the run `tags` on GitHub for two weeks. Push after you
+have written `#Slow`: words alone do not start the gates again.
+
+`bash tools/cl.sh merge 494` checks the words, writes the commit and merges. Use it and not the button.
 
 `main` only moves for a release, and only by the maintainer.
 

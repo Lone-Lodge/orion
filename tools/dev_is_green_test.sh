@@ -15,16 +15,18 @@ END
 chmod +x "$work/gh"
 export RUNS="$work" GITHUB_REPOSITORY=a/b PATH="$work:$PATH"
 fail=0
-# asked wanted title newest before oldest
+# asked wanted title newest before oldest [text]
 asked() {
     printf '%s' "$3" > "$work/3"; printf '%s' "$4" > "$work/2"; printf '%s' "$5" > "$work/1"
-    if bash "$ROOT/tools/dev_is_green.sh" "$2" > "$work/said"; then local got=in; else local got=out; fi
+    if bash "$ROOT/tools/dev_is_green.sh" "$2" "${6:-}" > "$work/said"; then local got=in; else local got=out; fi
     [ $got = "$1" ] || { echo "  FAIL  \"$2\" is let $got after $3 / $4 / $5: $(head -1 "$work/said")"; fail=1; }
 }
 good=success,success bad=failure,success
 asked in "a word" $good $bad $bad
 asked out "a word" $bad $good $good
-asked in "Mend dev: a word" $bad $good $good
+asked in "!Update Mend dev: a word" $bad $good $good
+asked in "!Del A word" $bad $good $good "#Undo CL-12"
+asked out "!Del A word" $bad $good $good "takes back #Undo CL-12"
 # The newest goes on: with one answer, with none, or red already.
 asked out "a word" "success,none yet" $bad $good
 asked out "a word" success $bad $good
