@@ -13,6 +13,8 @@ extern const char orion_build[] __attribute__((weak));
 #endif
 #if !defined(_WIN32)
 #include <unwind.h>
+#include <setjmp.h>
+#include <signal.h>
 #endif
 
 static int way_far;
@@ -59,9 +61,26 @@ static _Unwind_Reason_Code way_step(struct _Unwind_Context *c, void *base) {
     if (at > (uintptr_t)base && at < WAY_ENDS) way_add(at - (uintptr_t)base - (exact ? 0 : 1));
     return way_far < WAY_MOST ? _URC_NO_REASON : _URC_END_OF_STACK;
 }
+/* Where a thread stands when it is stopped anywhere at all, what is written of its stack may not be true of just that
+ * instruction, and then who follows it reaches for nothing. `orion_fault` comes back here from that, and what was seen is kept. */
+static ORION_TLS sigjmp_buf *way_lost;
+static void way_follow(_Unwind_Trace_Fn step, void *into) {
+    sigjmp_buf here, *const before = way_lost;
+    if (!sigsetjmp(here, 1)) {
+        sigset_t faults, was;
+        sigemptyset(&faults);
+        sigaddset(&faults, SIGSEGV);
+        sigaddset(&faults, SIGBUS);
+        way_lost = &here;
+        pthread_sigmask(SIG_UNBLOCK, &faults, &was);
+        _Unwind_Backtrace(step, into);
+        pthread_sigmask(SIG_SETMASK, &was, NULL);
+    }
+    way_lost = before;
+}
 static void way_walk(void *context) {
     (void)context;   /* it finds the way out of a signal by itself */
-    _Unwind_Backtrace(way_step, (void *)way_base());
+    way_follow(way_step, (void *)way_base());
 }
 #endif
 

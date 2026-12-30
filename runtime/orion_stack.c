@@ -100,6 +100,7 @@ static uintptr_t fault_sp(void *context) {
 /* A fault beside the stack pointer is a stack that ran out. Any other keeps
  * its own way to die: the instruction runs again with nobody listening. */
 static void orion_fault(int sig, siginfo_t *info, void *context) {
+    if (way_lost) siglongjmp(*way_lost, 1);
     uintptr_t at = (uintptr_t)info->si_addr, sp = fault_sp(context);
     if (sp && at < sp + 65536 && at + 65536 > sp) {
         char said[600];

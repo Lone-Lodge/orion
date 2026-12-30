@@ -112,10 +112,10 @@ static void look_here(int sig, siginfo_t *info, void *context) {
     int was = errno;
     look_way w = {{0}, 0};
     if (look_is_other) {
-        _Unwind_Backtrace(look_step, &w);
+        way_follow(look_step, &w);
         if (w.count > 1) look_noted(w.at + 1, w.count - 1, LOOK_OTHER);
     } else if (look_asked) {
-        _Unwind_Backtrace(look_step, &w);
+        way_follow(look_step, &w);
         /* The first is this function. */
         if (look_asked == 2) look_waits_at = w;
         else if (w.count > 1) look_noted(w.at + 1, w.count - 1, LOOK_WORKS);
