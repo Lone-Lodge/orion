@@ -88,13 +88,13 @@ $name"*) return 0 ;; esac; done
             # They look at whole games, so what they see comes from all that draws.
             flaws_test|blinks_test) about "$gate" || draws || continue ;;
             value_check|count_test|speed_test|play_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
-            docs_check|orb_shapes|orb_form_test) ;;
+            docs_check|orb_shapes|orb_form_test|shared_names_test) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
         slow="$slow $gate"
     done
     # The tests of a few orbs are one gate. Those of all of them take a quarter of an hour, and are cut.
-    [ -z "${ONLY// /}" ] || slices="${slices/ orb_test/}"
+    [ -z "${ONLY// /}" ] || [ "$(echo $ONLY | wc -w)" -gt 40 ] || slices="${slices/ orb_test/}"
     [ -z "${REACHED// /}" ] || { slow="$slow reached"; slices="$slices reached"; }
     echo "  changed: $(echo $files | wc -w) files, orbs: ${ONLY:-none}${compiler:+ and the compiler}; reached: $(echo $REACHED | wc -w)"
 fi
