@@ -5,8 +5,8 @@ What happens in [`physics`](../physics/README.md) is heard by itself, through
 crate sounds as wood on a stone floor and as wood on gravel when it comes out in the yard.
 
 ```orion
-define stuff_of(id: Id) -> maybe Stuff:
-    some(Stuff{what: material_of(name_of(id)), size: size_of(id)})
+define stuff_of(id: Id) -> maybe HeardStuff:
+    some(HeardStuff{what: material_of(name_of(id)), size: size_of(id)})
 
 before = bodies.items
 simulate(edit bodies, edit space, who, tick)

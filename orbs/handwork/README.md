@@ -68,6 +68,6 @@ every machine, so this is all there is to save, and somebody else, or an AI, can
 | | |
 |---|---|
 | the hand | `new_hand` `hand_turn` `hand_does` |
-| what is made | `work_with` `worked` `without` `doubled` `turned_by` `raised` `dressed` `like_first` |
-| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` `hand_lines` `over_chalk` `high_chalk` `link_chalk` `out_sign` `near_enough` `reached` `pulled_out` |
+| what is made | `work_with` `worked` `work_without` `doubled` `turned_by` `raised` `lines_dressed` `like_first` |
+| around it | `plain_around` `line_met` `line_under` `grips_of` `hand_signs` `hand_lines` `over_chalk` `high_chalk` `link_chalk` `out_sign` `near_enough` `reach_line` `pulled_out` |
 | text | `work_text` `work_from` |

@@ -30,7 +30,7 @@ speak(edit s)                       # once a turn of the game
 | | |
 |---|---|
 | where it comes from | `tone` `saw` `square` `noise` `drops` `steady` `drift` |
-| recorded | `recording_in` `kept_recording` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` `recorded_by` `grains` `keyed` `piece_of` |
+| recorded | `recording_in` `kept_recording` `read_wav` `read_squeezed` `recorded` `looped` `looped_by` `recorded_by` `grains` `keyed_sound` `piece_of` |
 | how it comes and goes | `swell` `beat` `when_told` `strength` |
 | never twice the same | `vary` `one_of` |
 | what is let through | `low_pass` `high_pass` `band_pass` |
@@ -40,7 +40,7 @@ speak(edit s)                       # once a turn of the game
 | the speakers | `new_speakers` `speak` `play` `play_at` `play_over` `is_playing` `hush` |
 | while it is heard | `set_dial` `tell` `move_sound` `swap_sound` `beat_now` `play_on_beat` `listen_from` `set_headphones` `has_headphones` `how_loud` |
 | groups and zones | `set_loud` `loud_of` `make_way` `group_now` `zone_at` `hear_zones` `much_inside` |
-| the mixer | `Mixer` `Strip` `no_strip` `Mood` `set_mixer` `mixer_now` `no_mixer` `set_moods` `mood_now` `listen_only` `watch_levels` `level_of` `group_names` |
+| the mixer | `Mixer` `Strip` `no_strip` `MixMood` `set_mixer` `mixer_now` `no_mixer` `set_moods` `mood_now` `listen_only` `watch_levels` `level_of` `group_names` |
 | walls and rooms | `hear_walls` `met_wall` `bends_to` `set_room` |
 | without speakers | `heard` `samples_of` `write_sound` `loudness_of` `lasts` `steps_in` |
 
@@ -104,7 +104,7 @@ asked for every picture.
 0 to 1 and stands still if you like, and `speed` changes the pitch alone. An engine recorded once
 from slow to fast becomes one that the game drives.
 
-`keyed(violin(), notes, count, 0.35)` plays notes on a recorded instrument. Eight of them, and how to make your own,
+`keyed_sound(violin(), notes, count, 0.35)` plays notes on a recorded instrument. Eight of them, and how to make your own,
 are in [`orchestra`](../orchestra/README.md).
 
 `play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
@@ -181,7 +181,7 @@ The measurements are of the dummy head KEMAR, by **Bill Gardner and Keith Martin
 ```orion
 set_mixer(edit s, Mixer{
     strips: {"music": Strip{..no_strip(), loud: some(0.7), room: some(0)}, "steps": Strip{..no_strip(), reverb: some(0.1)}},
-    moods: [Mood{name: "under water", seconds: 0.35, strips: {"": Strip{..no_strip(), low_pass: some(450)}}}]})
+    moods: [MixMood{name: "under water", seconds: 0.35, strips: {"": Strip{..no_strip(), low_pass: some(450)}}}]})
 set_moods(edit s, ["under water"], "place")        # and [] when one is up again
 ```
 

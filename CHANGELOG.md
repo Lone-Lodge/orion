@@ -141,6 +141,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   settings of every game. `key_hints` in `ui` has it for a game's own menus.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
   holds only those it asks for.
+- **A public name means one thing** - 118 names that two or more orbs shared have names of their own, as `CrowdPlace` in `throng` and `LandPlace` in `terrain`, so that a program that uses both need not say
+  which, and none stops building because an orb took a name. `shared_names_test` refuses new ones. 45 are left, to go when their orbs are joined.
 - **Every orb says what it is in one form** - an `Orb.toml` holds its name, version and one line of what it is, also for the 15 that had none. The list of what an orb uses is gone from there:
   it stands in the `use` lines, and the list by hand was wrong in 19 of 90. A gate, `orb_form_test`, keeps it so.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
