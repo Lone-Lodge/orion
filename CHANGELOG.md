@@ -1149,6 +1149,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
+- **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
+  coarse while a land was laid out could stay so.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.
