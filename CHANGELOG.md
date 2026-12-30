@@ -77,6 +77,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `[a, b] = split(..)` and `if some(x) = ..` are answered with how it is written.
 - A whole game compiles in about seven eighths of the time (Vårdeld 27.8 s, now 23.8): the search for the numbers with fractions goes one round less over every function.
 - `if let some(x) = word then length(x) else 0` gives a value. A pair with a fraction comes out of a `maybe (text, number)`.
+- One new line in a game no longer compiles the whole engine again: what the compiler makes by itself is named by where it stands and not in turn, so the finished parts of `ui`, `editor` and the rest are used as they are. Vårdeld: 34 s, was 61.
+- A function written for several types is kept once where the copies are the same instructions: a large game is a tenth to a fourth less program.
+- `f(x, y: k)` finds `k` also in `loop parallel` and in a function written on the spot.
+- `define main(words: list of text)` is given the words the program was started with. It built and crashed.
 - `find_where(users, (u): u.id is 3) or error("no such user")` makes a `result` of a `maybe`.
 - `?` where the function cannot answer with the failure is an error; it gave a random number, or a crash. In a function with `edit` it hands
   on the error of a `result` of another type.
@@ -223,6 +227,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Nothing new holds up a game that goes on** - from its 30th picture a page waits for no shader: what is made ahead, or handed over by another
   core, is made beside the pictures, and smoke and fire (`vfx`) begin when the card has made what they work with. Showcase stood still 20
   times on the way through its rooms, before physics, effects and figures.
+- **A walk begins without a stop** - `walk_ahead` in `adventure` makes the body and the moves of who walks on another core, and `thuds_ahead` in `thuds`
+  the sounds of the steps. In Bramblewick P held up a picture for 480 ms and the first step on foot one for 45, counted in the cloud. A footprint copies the rows it
+  presses and no longer the whole net of 8 MB.
+- **What has no moss is not searched for it** - `by_cells`, `marks_come` and `marked_side` in `render` make two lists of what stands still, and the one that nothing
+  of `Render.marks` lies on is drawn with a shader that does not look for any. 48,000 of the 57,000 stones of the castle in Bramblewick are in it.
+- **The ground asks the card for less** - `country_skin` in `vista` looks its noise up (`slanted_in`, `hills_in` and `close_grain_in` in `render`) and lays one size of it on before it
+  asks for the next. Counted for an RTX 3050 the card has room for 28 groups of pixels at once and not 20 by day, and for 24 and not 16 with lamps. A look of your own
+  gives it `grains: Layers`.
 - **A course among old arches** - `orbit new x 2d` begins with a course of light stone and moss, the Orion figure, stars to take and a ring to reach.
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move

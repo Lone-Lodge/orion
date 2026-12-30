@@ -56,7 +56,7 @@ ask() {
     done
 }
 # The functions, whatever numbers the texts and lambdas in them were given.
-functions() { sed -n '/^define /,/^}/p' "$1" | sed -E 's/@\.(str|list|const|clist)[a-z_]*[0-9]+/@/g; s/\$[0-9]+/$/g; s/lambda_[0-9]+/lambda/g' | sort; }
+functions() { sed -n '/^define /,/^}/p' "$1" | sed -E 's/@\.(str|list|const|clist)[a-z_]*[0-9]+/@/g; s/\$[0-9]+/$/g; s/lambda_[0-9_]+/lambda/g' | sort; }
 same() {
     ask
     case "$said" in ok*) ;; *) wrong "$1: $said"; return ;; esac
