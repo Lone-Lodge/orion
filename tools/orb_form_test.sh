@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 red="$(for dir in orbs/*/ kits/*/; do
     dir="${dir%/}"; orb="${dir##*/}"
     case "$orb" in (orion_*) continue ;; esac
-    [ -f "$dir/lib.or" ] || continue
+    ls "$dir"/*.or > /dev/null 2>&1 || continue
     [ -f "$dir/Orb.toml" ] || { echo "$dir has no Orb.toml"; continue; }
     [ -f "$dir/README.md" ] || echo "$dir has no README.md"
     tr -d '\r' < "$dir/Orb.toml" | awk -v at="$dir/Orb.toml" -v orb="$orb" '

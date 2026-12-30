@@ -64,7 +64,7 @@ A `LivingFace` is a value without the form: save it, send it, or keep a column o
 
 ## In a film
 
-[`film`](../film) has numbers that go from one to another, dials, and a place that is looked at. Give one dial to each feeling:
+[`film`](../camera/docs/film.md) has numbers that go from one to another, dials, and a place that is looked at. Give one dial to each feeling:
 
 ```orion
 feel(edit f, Feelings{..calm, afraid: dial_now(told, "alva.afraid", 0), angry: dial_now(told, "alva.angry", 0)}, 0.2)

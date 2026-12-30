@@ -171,7 +171,7 @@ emit(edit fx, flakes, Birth{..birth(vec3(0, 8, 0), 20), wide: 10, size: 0.03, li
 It asks for what it wants by name, in any order after `motes`: `births`, `cells`, `solids`,
 `heights`, `room`. `alive` gives a place to what is born, `air_at` is the air there, `mote_carried`
 takes it along and `stopped` keeps it out of walls and ground. `flake_look` is a `look` of `render`
-that reads `motes`. [`scenery`](../scenery/README.md) makes its rain and snow so.
+that reads `motes`. [`scenery`](../weather/docs/scenery.md) makes its rain and snow so.
 
 ## How it works
 
