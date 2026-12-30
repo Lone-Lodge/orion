@@ -26,7 +26,7 @@ bash tools/small_install.sh "$work/packages" "$work/in" || fail "no install"
 ORBIT="$work/in/dist/orbit.exe"
 export ORION_PACKAGES; ORION_PACKAGES="$(np "$work/packages")"
 runs() { "$ORBIT" "$@" > "$work/said" 2>&1; }
-has() { [ -f "$work/in/orbs/$1/lib.or" ]; }
+has() { [ -f "$work/in/orbs/$1/Orb.toml" ] || [ -f "$work/in/orbs/$1/lib.or" ]; }
 
 cd "$work"
 ORION_PACKAGES=/nowhere runs new hello windowless || fail "a first program needs something that is not installed"
