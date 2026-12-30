@@ -39,6 +39,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - The arms of a `choose` may stand on one line, `choose way: up then down, down then up`.
 - A function written for any type is handed on by its name, `each(rows, max_of)`; `each(rows, (r): r[0])` where `rows` holds fractions, and
   `combine(words, [], (t, w): append(t, w))` without a written type.
+- `find_where(users, (u): u.id is 3) or error("no such user")` makes a `result` of a `maybe`.
+- `?` where the function cannot answer with the failure is an error; it gave a random number, or a crash. In a function with `edit` it hands
+  on the error of a `result` of another type.
 - `find_where(users, (u): u.id is 3)` gives a `maybe`.
 - `max(xs)` and `sort_by(xs, (x): x.age)` are refused with the right word, `max_of` and `sort_by_key`.
 - `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with
