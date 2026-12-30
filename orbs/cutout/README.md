@@ -34,6 +34,6 @@ A key comes when `at` says, from 0 to 1, and without it they are spread evenly. 
 | a figure | `Cutout` `cutout_from` `orion_figure` `add_cutout` and in the file `CutoutFile` `CutoutBone` `CutoutSole` `CutoutKeys` `CutoutMix` |
 | how it stands | `CutoutPose` `pose_in` `mixed_poses` `sole_under` `stood_pose` |
 | its moves | `keys_of` `key_of` `shares_of` `with_moves` `figure_with` |
-| by hand | `pulled_pose` `bones_under` `CutoutJoint` `joints_of` `bone_tip` |
-| what it does | `Acting` `new_acting` `act_on` |
+| by hand | `pulled_pose` `bones_under` `CutoutJoint` `cutout_joints` `bone_tip` |
+| what it does | `CutoutActing` `new_acting` `act_on` |
 | to draw | `cutout_sprites`, for a layer of [`flat`](../flat) |
