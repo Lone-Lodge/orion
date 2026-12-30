@@ -110,9 +110,12 @@ async function openPage(file, first, counts) {
     getContext: () => dull({ getCurrentTexture: () => ({ width: canvas.width, height: canvas.height }) }),
   };
   const flags = new Proxy({}, { get: () => 0 });
+  // As a browser where a program cannot stand and wait, whichever node this is: there is nothing to wait for here, and a program that was
+  // left in the middle of a turn would go on by a clock that is not the page's. tests/screen/front.js has the other kind.
+  const machine = Object.fromEntries(Object.getOwnPropertyNames(WebAssembly).filter((name) => name !== 'Suspending' && name !== 'promising').map((name) => [name, WebAssembly[name]]));
   class Clock extends Date { constructor(...given) { super(...(given.length ? given : [page.now])); } static now() { return Math.floor(page.now); } }
   const inside = {
-    console, WebAssembly, CustomEvent, TextDecoder, TextEncoder, AbortController, MessageChannel, URL, setTimeout, clearTimeout, Date: Clock,
+    console, WebAssembly: machine, CustomEvent, TextDecoder, TextEncoder, AbortController, URL, setTimeout, clearTimeout, Date: Clock,
     performance: { now: () => page.now }, devicePixelRatio: SCALE, addEventListener: nothing, removeEventListener: nothing,
     // Everything is drawn by lot the same way each time.
     crypto: { getRandomValues: (bytes) => bytes.fill(7) },
@@ -120,12 +123,10 @@ async function openPage(file, first, counts) {
     navigator: { language: 'en', userAgent: '', gpu: { requestAdapter: async () => dull({ limits: {}, features: new Set(), info: {}, requestDevice: async () => fakeDevice() }) } },
     document: { ...element(), body: element(), documentElement: { lang: 'en' }, createElement: element, hasFocus: () => true, activeElement: canvas },
     requestAnimationFrame: (then) => next.push(then),
-    File, Blob,
     GPUBufferUsage: flags, GPUTextureUsage: flags, GPUShaderStage: flags, GPUMapMode: flags,
   };
   inside.globalThis = inside;
   vm.createContext(inside);
-  // The browser can wait for the card in the middle of a turn, and there is nothing to wait for here.
   const code = ['orion_host.js', 'orion_screen.js'].map((name) => fs.readFileSync(path.join(ROOT, 'runtime', name), 'utf8')).join('\n');
   inside.exact = () => performance.now();
   vm.runInContext(`${code}
