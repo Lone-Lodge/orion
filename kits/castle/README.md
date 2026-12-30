@@ -48,6 +48,7 @@ goes through a wall opens it. `castle_opened_up` turns the windows that a line h
   the foot of a line, for grass and trees that make room and flowers that come up beside.
 
 - `is_pane` and `is_slate` say which finished parts are windows and roof, for a look of their own.
+- `castle_panes` gives the panes of all that is built, dark glass by themselves: a game puts the sky in them by day and a light behind them by night.
 - `castle_met` answers what a look meets, without going through each stone. `grow_vine` in
   [`vine`](../../orbs/vine) takes it, and ivy climbs the walls and leaves the windows free.
 - `tips_of` says where the roofs of the towers end, for flags.
