@@ -50,14 +50,21 @@ copied in one is pasted in another. Only the one you see is drawn. The others re
 **The magnet** in the header lets what is pulled go in steps: so many centimetres, so many degrees, each set beside it. So does what is let go from the Library, and what is pasted. What stands on
 something also lies close to the side of what it comes near, as a chest to a wall. **Ctrl** has it the other way while one pulls.
 
-Press with **Shift**, in the picture or in the tree, to choose several. For a finger there is a tick under the tree: while it is lit each press takes one more.
+Press with **Shift**, in the picture or in the tree, to choose several, or pull with Shift for a frame round them. For a finger there is a tick under the tree: while it is lit each press takes one more.
 
 **A press on a thing in the picture** opens a ring round the hand with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the tools
 have for just that thing, as another style for a wall. **Ask AI** in it is a field right there, where "this" is the thing. The ring is in nobody's way: a pull in the middle takes the thing
-along, and it goes when the hand does. The right button without a pull opens it for all that are chosen.
+along, and it goes when the hand does. How far it has gone is by the hand, and digits typed while one pulls say just how far: metres along an arrow, degrees round a
+ring, how long a side is to be. Esc puts it back. The right button without a pull opens it for all that are chosen.
 
 **Space** opens a ring with all there is to take, round the mouse and in every game: the empty hand, the pens of what the game builds with, the brush, things to put right there, and the
 editor's own. What is taken is in the hand whether its tool is on the desk or not, and Esc puts it down.
+
+**Template** in the ring makes a template of the thing, so that many can be made from it. When one of them is changed, **Change all** gives the change to every other;
+where each stands is its own. Both are in the menu of the tree too.
+
+**A finished game** is made while one goes on: *Finished game for Windows*, *for the web* or *for Android* in the search or under Space, under `orbit run`. It is `orbit package`, and
+where it lies is said when it is ready.
 
 **Tab** puts everything away but the picture, and brings it back. The rings, the keys and F2 work as before.
 
@@ -66,7 +73,7 @@ The **right button** on a thing in the tree brings up what can be done with it: 
 everything. What is hidden has a shut eye in the tree, to press on. Pull a row to put it before or after another, where the line shows, or on another to have it in that one: it stands where it stood in the world.
 What is put in a thing goes with it when that is moved. A game that finds a thing by its name has to be told the new one itself.
 
-Keys go to the thing that is chosen, when nobody writes in a field: **Delete**, **Ctrl D** for one more beside it, **Ctrl C, X, V** (what
+Keys go to the thing that is chosen, when nobody writes in a field: **Delete**, **Ctrl D** for one more, as far on as the last copy was moved, so that a fence or a stair is that key a few times, **Ctrl C, X, V** (what
 is copied is the thing as text, so it can be pasted in another game or in a mail), **Alt** and pull for a copy, **Ctrl Z** and **Ctrl Y**,
 **F** to go to it, **End** for down on what is under, **H** to hide it, arrows and page up and down for a bit at a time, and **Esc** to let
 go of it. The tool Keys, in the list of tools, has them all. With nothing chosen they are the game's.

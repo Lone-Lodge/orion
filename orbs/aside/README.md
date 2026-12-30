@@ -15,9 +15,11 @@ choose brought(job):
 | | |
 |---|---|
 | `aside(work, given)` | begins `work(given)` and answers with a `Job` |
+| `aside_in_order(work, given)` | the same by the one helper that remembers: jobs in order, and what one leaves with `slot_set` the next finds with `slot_get` |
 | `brought(job)` | what came of it, once; `none` as long as it is not done |
 | `is_done(job)` | is it? |
 | `wait_for(job)` | the answer, for who cannot go on without it |
+| `can_wait()`, `wait_until_done(job)` | can one wait here, which a page cannot, and do it; then `brought` has the answer |
 | `helpers()` | how many jobs there are hands for, 0 where there are none |
 
 `loop parallel` is for what has to be done before the next line. This is for what may come a

@@ -467,10 +467,10 @@ public define day(given_hour: f32) -> Daylight:
     dusk = lights * (1 - soft_step(0.1, 0.5, up))
     strong = soft_step(-0.02, 0.16, up)
     warm = scale(mix(vec3(1, 0.42, 0.13), vec3(1, 0.93, 0.8), noon), strong * (3.9 - noon * 1.4))
-    cold = scale(vec3(0.42, 0.56, 1), soft_step(0.02, 0.25, -up) * 0.22)
+    cold = scale(vec3(0.56, 0.63, 0.82), soft_step(0.02, 0.25, -up) * 0.22)
     moon = norm(vec3(0 - way.x, abs(way.y), 0.42))
-    above = add(mix(vec3(0.006, 0.011, 0.034), vec3(0.17, 0.36, 0.72), lights), scale(vec3(0.05, 0, 0.04), dusk))
-    horizon = mix(mix(vec3(0.014, 0.022, 0.05), vec3(0.62, 0.74, 0.86), lights), vec3(1, 0.44, 0.16), dusk * 0.72)
+    above = add(mix(vec3(0.0075, 0.0112, 0.0225), vec3(0.17, 0.36, 0.72), lights), scale(vec3(0.05, 0, 0.04), dusk))
+    horizon = mix(mix(vec3(0.0165, 0.0225, 0.037), vec3(0.62, 0.74, 0.86), lights), vec3(1, 0.44, 0.16), dusk * 0.72)
     Daylight{
         sun: if up > 0 then way else moon, sunlight: if up > 0 then warm else cold,
         above: above, horizon: horizon, below: mix(vec3(0.02, 0.024, 0.036), vec3(0.24, 0.2, 0.16), lights),
@@ -766,11 +766,15 @@ public define sky(way: Vec3, air: Air) -> Vec3:
     # When the sun is low the warm colours lie around it, and the other side is cold.
     low = soft_step(0.5, 0.12, air.sun.y)
     aside = 0.5 - 0.5 * dot(way, norm(vec3(air.sun.x, 0, air.sun.z)))
-    edge = if air.away.x < 0 then mix(air.horizon, scale(mix(air.above, air.horizon, 0.45), 1.25), low * soft_step(0.1, 0.8, aside)) else mix(air.away, air.horizon, (1 - aside) * (1 - aside))
+    edge = if air.away.x < 0 then between(air.horizon, scale(between(air.above, air.horizon, 0.45), 1.25), low * soft_step(0.1, 0.8, aside)) else between(air.away, air.horizon, (1 - aside) * (1 - aside))
     clear = mix(edge, air.above, pow(clamp(way.y, 0, 1), 0.5))
     ground = mix(clear, air.below, soft_step(0, -0.25, way.y))
     glow = 0.05 * pow(toward, 5) + 0.12 * pow(toward, 60) + 0.5 * pow(toward, 900)
     add(ground, scale(air.sunlight, glow))
+
+# As `mix`, for two that are the same in the whole picture: a card reads them where they lie, and need not keep how far apart they
+# are until the next that asks.
+define between(a: Vec3, b: Vec3, part: f32) -> Vec3: add(scale(a, 1 - part), scale(b, part))
 
 # How much of the sun gets to a place: 0 in the shadow and 1 in the light.
 # no example: runs on the card - proven by tools/screen_test.sh
@@ -1013,7 +1017,23 @@ define shine_of(k: Skin, way: Vec3, back: Vec3) -> Vec3:
     hidden = 0.5 / max(blend(2 * straight * seen, straight + seen, a), 0.001)
     edge = fifth(1 - dot(way, half))
     f = mirror_of(k)
-    scale(add(f, scale(sub(vec3(1, 1, 1), f), edge)), shape * hidden * straight * 3.14159)
+    times(scale(add(f, scale(sub(vec3(1, 1, 1), f), edge)), shape * hidden * straight * 3.14159), thrown_again(f, k.rough))
+
+# A rough surface has small pits, and light that is thrown back in one of them is thrown again until it is out. Without
+# that a rough metal is as good as black. So much more comes back, for one that takes away all but `f` each time.
+define thrown_again(f: Vec3, rough: f32) -> Vec3:
+    add(vec3(1, 1, 1), scale(f, rough * 0.5 / (1 - rough * 0.5)))
+
+# A shine that is smaller than a pixel comes and goes as the eye moves. Where the way a surface faces changes much from
+# one pixel to the next, it is as rough as all of the ways together (Tokuyoshi and Kaplanyan, 2021).
+# no example: a pixel has something beside it only on the card - proven by tools/screen_test.sh
+define shimmer_free(k: Skin) -> Skin:
+    n = k.facing
+    across = vec3(change_across(n.x), change_across(n.y), change_across(n.z))
+    down = vec3(change_down(n.x), change_down(n.y), change_down(n.z))
+    more = min((dot(across, across) + dot(down, down)) * 0.5, 0.18)
+    a = k.rough * k.rough
+    Skin{..k, rough: sqrt(sqrt(min(a * a + more, 1)))}
 
 # x * x * x * x * x from 0 to 1. Two ways that are the same may be a hair more than 1 times
 # each other, and what a card says a power of less than 0 is spreads over the whole picture.
@@ -1028,7 +1048,7 @@ define mirror_of(k: Skin) -> Vec3:
 # back by the things around, and lamps.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit(k: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    w = with_marks(just(k), s, air, lamps)
+    w = with_marks(just(shimmer_free(k)), s, air, lamps)
     lit_layers(w, s, sky(thrown_back(s.place, w.skin.facing, air), air), sky(thrown_back(s.place, w.clear.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # The same for a leaf or a blade of grass, that the sun also shines `through` in a colour of its own: what is
@@ -1052,7 +1072,7 @@ public define lit_blade(k: Skin, s: Surface, through: Vec3, air: Air, lamps: lis
     v = clamp(0.5 - s.across.y / s.across.z * 0.5, 0, 1)
     ground = colour_at(open, u, v)
     comes = if open.width < 2 then around_it(s.facing, air) else vec3(ground.x, ground.y, ground.z)
-    add(times(sun, air.sunlight), add(times(skin.colour, comes), lit_by_lamps(skin, s, air, lamps, lamp_shade)))
+    lit_by_lamps(add(times(sun, air.sunlight), times(skin.colour, comes)), skin, s, air, lamps, lamp_shade)
 
 # The sun that comes round to where it does not shine, `much` of it from 0 to 1: add it to `lit` or `lit_leaf` for soft
 # shadows, as in what is painted, or in what the light goes far into.
@@ -1213,7 +1233,7 @@ define thrown_back(place: Vec3, facing: Vec3, air: Air) -> Vec3:
 # The same when what is seen in the surface, as in a mirror, is known.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    w = with_marks(just(k), s, air, lamps)
+    w = with_marks(just(shimmer_free(k)), s, air, lamps)
     lit_layers(w, s, seen, sky(thrown_back(s.place, w.clear.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # The light that leaves what a place wears towards the eye: once for what lies lowest of what is
@@ -1240,21 +1260,25 @@ smooth_below = 0.45
 define lit_layers(w: Worn, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     edit sun: f32 = 0
     if dot(w.skin.facing, air.sun) > 0 or w.over > 0 and dot(w.clear.facing, air.sun) > 0: sun = sun_at(s.place, s.facing, air, near_shade, far_shade)
-    # In a loop, so that a card has the light to make ready once and not twice.
-    layers = if w.over < 0.01 or air.mist < 0 then 1 else 2
-    edit sum = vec3(0, 0, 0)
-    loop i in 0 until layers:
-        k = if i is 0 then w.skin else Skin{..w.clear, colour: vec3(0, 0, 0), metal: 0, glow: 0}
-        back = towards_eye(k, s, air)
-        rim = 1 - max(dot(k.facing, back), 0)
-        light = add(scale(thrown(k, air.sun, back, air.sunlight), sun), lit_but_sun(k, s, if i is 0 then seen else above, air, lamps, lamp_shade, open))
-        if i is 0:
-            sum = light
-            if w.sheen > 0:
-                comes = add(scale(sky(k.facing, air), 0.6), scale(air.sunlight, max(dot(k.facing, air.sun), 0) * 0.3))
-                sum = add(sum, scale(times(mix(k.colour, vec3(1, 1, 1), 0.3), comes), w.sheen * rim * rim * rim))
-        else: sum = add(scale(sum, 1 - w.over * (0.04 + 0.96 * fifth(rim) * (1 - k.rough))), scale(light, w.over))
+    round_it = light_round(s, air, open)
+    edit sum = lit_as(w.skin, s, seen, air, lamps, lamp_shade, round_it, sun)
+    if w.sheen > 0:
+        rim = 1 - max(dot(w.skin.facing, towards_eye(w.skin, s, air)), 0)
+        comes = add(scale(sky(w.skin.facing, air), 0.6), scale(air.sunlight, max(dot(w.skin.facing, air.sun), 0) * 0.3))
+        sum = add(sum, scale(times(mix(w.skin.colour, vec3(1, 1, 1), 0.3), comes), w.sheen * rim * rim * rim))
+    # Not a turn of a loop with what lies under it: a card then keeps all that either of them asks for until both are done,
+    # and what wears nothing pays for it too.
+    if w.over >= 0.01 and air.mist >= 0:
+        k = Skin{..w.clear, colour: vec3(0, 0, 0), metal: 0, glow: 0}
+        rim = 1 - max(dot(k.facing, towards_eye(k, s, air)), 0)
+        light = lit_as(k, s, above, air, lamps, lamp_shade, round_it, sun)
+        sum = add(scale(sum, 1 - w.over * (0.04 + 0.96 * fifth(rim) * (1 - k.rough))), scale(light, w.over))
     sum
+
+# The light of one skin when it is known what comes from `round_it` and how much of the `sun`. The lamps come last and are
+# laid on the rest, so that three numbers are kept while they are asked.
+define lit_as(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, lamp_shade: Picture, round_it: Vec4, sun: f32) -> Vec3:
+    lit_by_lamps(add(scale(thrown(k, air.sun, towards_eye(k, s, air), air.sunlight), sun), lit_by_sky(k, s, seen, air, round_it)), k, s, air, lamps, lamp_shade)
 
 # A block sends the same light everywhere, so it does not shine towards the eye.
 define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
@@ -1263,7 +1287,7 @@ define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
 # All of that but the sun: for a look that lets the sun in in its own way.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_but_sun(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, lamp_shade: Picture, open: Picture) -> Vec3:
-    add(lit_by_sky(k, s, seen, air, open), lit_by_lamps(k, s, air, lamps, lamp_shade))
+    lit_by_lamps(lit_by_sky(k, s, seen, air, light_round(s, air, open)), k, s, air, lamps, lamp_shade)
 
 # The light that comes to a surface from all round, and as the fourth number how much of the sky's light that is, 1 at most.
 # `open` is half as wide as what is drawn, so of the four closest of it those count that lie on the same surface: with
@@ -1324,23 +1348,24 @@ define lies_alike(told: f32, facing: Vec3) -> f32:
     lies = facing.y * facing.y
     if lies > 0.3 and lies < 0.7 or (lies > 0.5) is (told < 0) then 1 else 0.001
 
-define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, open: Picture) -> Vec3:
+define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, comes: Vec4) -> Vec3:
     for_blocks = air.mist < 0
     back = towards_eye(k, s, air)
     # How much sky the place sees, and what light it gets from the things that hide the
     # rest, looked up where it is in the picture.
-    comes = light_round(s, air, open)
     free = comes.w
     # The sky lights from above, and the ground throws some back from below. Where the surface is uneven it leans that way.
     around = around_it(k.facing, air)
     even = scale(times(k.colour, add(vec3(comes.x, comes.y, comes.z), scale(sub(around, around_it(s.facing, air)), free))), 1 - k.metal)
     f = mirror_of(k)
     faint = fifth(1 - dot(k.facing, back)) * (1 - k.rough) * (1 - k.rough)
-    shine = scale(times(add(scale(f, 1 - k.rough * 0.5), scale(vec3(1, 1, 1), faint)), mix(seen, around, k.rough)), if for_blocks then 0 else free)
+    shine = scale(times(add(times(scale(f, 1 - k.rough * 0.5), thrown_again(f, k.rough)), scale(vec3(1, 1, 1), faint)), mix(seen, around, k.rough)), if for_blocks then 0 else free)
     add(add(even, shine), scale(k.colour, k.glow))
 
-define lit_by_lamps(k: Skin, s: Surface, air: Air, lamps: list of Lamp, lamp_shade: Picture) -> Vec3:
-    edit sum = vec3(0, 0, 0)
+# `so_far` is the rest of the light, that the lamps are laid on. It comes first, for that is the answer where `idle_now` leaves
+# this out.
+define lit_by_lamps(so_far: Vec3, k: Skin, s: Surface, air: Air, lamps: list of Lamp, lamp_shade: Picture) -> Vec3:
+    edit sum = so_far
     near = lamps_at(s.place, lamps)
     if near.count is 0: return sum
     back = towards_eye(k, s, air)
@@ -1423,12 +1448,12 @@ define let_in(shade: Picture, ring: InRing, lets: Vec3) -> Vec3:
 # and through what is thin.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_skin(k: Skin, s: Surface, lets: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
-    add(skin_by_day(k, s, lets, air, near_shade, far_shade, open), lit_by_lamps(k, s, air, lamps, lamp_shade))
+    skin_by_lamps(skin_by_day(k, s, lets, air, near_shade, far_shade, open), k, s, lets, air, lamps, lamp_shade)
 
 # The same with no lamps: for what no lamp should reach, as the inside of a mouth.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define skin_by_day(k: Skin, s: Surface, lets: Vec3, air: Air, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec3:
-    rest = lit_by_sky(k, s, sky(thrown_back(s.place, k.facing, air), air), air, open)
+    rest = lit_by_sky(k, s, sky(thrown_back(s.place, k.facing, air), air), air, light_round(s, air, open))
     got = sun_into(s.place, air, lets, near_shade, far_shade)
     straight = dot(k.facing, air.sun)
     # On something as round as a face, and what comes in on the other side.
@@ -1441,6 +1466,55 @@ public define skin_by_day(k: Skin, s: Surface, lets: Vec3, air: Air, near_shade:
     back = towards_eye(k, s, air)
     shine = add(scale(thrown(bare, air.sun, back, air.sunlight), 0.7), scale(thrown(wet, air.sun, back, air.sunlight), 0.3))
     add(rest, add(times(times(soft, got), air.sunlight), scale(shine, got.z)))
+
+# The light of lamps in the same, as `sun_into` and `skin_by_day` have it: round the edge of its own shadow it glows red.
+define skin_by_lamps(so_far: Vec3, k: Skin, s: Surface, lets: Vec3, air: Air, lamps: list of Lamp, lamp_shade: Picture) -> Vec3:
+    edit sum = so_far
+    near = lamps_at(s.place, lamps)
+    if near.count is 0: return sum
+    back = towards_eye(k, s, air)
+    round = scale(lets, 40)
+    loop i in 0 until near.count:
+        n = lamp_number(near, i, lamps)
+        l = lamps[n]
+        shape = lamps[n + 2]
+        to = sub(closest_on(l, shape, s.place, vec3(0, 0, 0)), s.place)
+        away = magnitude(to)
+        if away < l.reach:
+            way = scale(to, 1 / max(away, 0.001))
+            straight = dot(k.facing, way)
+            fade = 1 - pow(away / l.reach, 4)
+            strong = fade * fade / (away * away + 0.25) * aimed_at(l, shape, s.place)
+            if strong > 0.0001 and straight > -0.6:
+                got = lamp_into(s.place, lamps[n + 1], lets, lamp_shade)
+                soft = times(k.colour, vec3(goes_round(straight, round.x), goes_round(straight, round.y), goes_round(straight, round.z)))
+                seen_in = norm(sub(closest_on(l, shape, s.place, sub(scale(k.facing, 2 * dot(k.facing, back)), back)), s.place))
+                sum = add(sum, times(add(times(soft, got), scale(shine_of(k, seen_in, back), got.z)), scale(l.colour, strong)))
+    sum
+
+# `lamp_gets_to` for a place inside something, for each colour. `lets` is as in `sun_into`.
+define lamp_into(place: Vec3, its: Lamp, lets: Vec3, lamp_shade: Picture) -> Vec3:
+    if its.reach < 0: return vec3(1, 1, 1)
+    d = sub(place, its.at)
+    size = lamp_shade.width / 12
+    on = on_a_face(d)
+    x = clamp((on.x * 0.5 + 0.5) * size - 0.5, 1, size - 2.001)
+    y = clamp((0.5 - on.y * 0.5) * size - 0.5, 1, size - 2.001)
+    slot = to_whole(its.reach)
+    column = to_whole(floor(x) + (slot % 4 * 3 + on.face % 3) * size)
+    row = to_whole(floor(y) + (slot // 4 * 2 + on.face // 3) * size)
+    right = x - floor(x)
+    down = y - floor(y)
+    # What leans away from the lamp is no deeper in for that.
+    slack = on.deep * 2 / size * 2.5
+    edit sum = vec3(0, 0, 0)
+    loop j in 0 until 4:
+        tall = if j is 0 then 1 - down else if j is 3 then down else 1
+        loop i in 0 until 4:
+            across = if i is 0 then 1 - right else if i is 3 then right else 1
+            deep = max(on.deep - metres_on_a_face(read_deep(pixel_at(lamp_shade, column + i - 1, row + j - 1)), its.colour.y) - slack, 0)
+            sum = add(sum, scale(vec3(exp(0 - deep / lets.x), exp(0 - deep / lets.y), exp(0 - deep / lets.z)), across * tall / 9))
+    mix(vec3(1, 1, 1), sum, its.colour.x)
 
 # How much light a place gets that leans `straight` from it, when light goes `far` past the edge.
 define goes_round(straight: f32, far: f32) -> f32:
@@ -1849,6 +1923,70 @@ define on_bright_screen(light: Vec3, bright: f32, peak: f32) -> Vec4:
     vec4(c.x * up, c.y * up, c.z * up, 1)
 
 # --- How all is drawn that has no look of its own ---
+
+# Rock that has split along three ways, here and there: how the side a place is on leans, for `uneven`, and in the fourth
+# number how deep in a crack it is. `bent` is some noise, in metres, so that no crack runs quite straight, and `seen` what
+# `pixel_wide` says.
+public define split_rock(p: Vec3, bent: f32, seen: f32) -> Vec4:
+    example split_rock(vec3(1, 2, 3), 0, 0).w <= 1
+    a = split_at(dot(p, vec3(0.55, 0.8, 0.24)) + bent, 1.3, seen)
+    b = split_at(dot(p, vec3(-0.77, 0.42, 0.48)) + bent, 0.9, seen)
+    c = split_at(dot(p, vec3(0.3, -0.35, 0.89)) - bent, 0.6, seen)
+    lean = add(scale(vec3(0.55, 0.8, 0.24), a.y), add(scale(vec3(-0.77, 0.42, 0.48), b.y), scale(vec3(0.3, -0.35, 0.89), c.y)))
+    vec4(lean.x, lean.y, lean.z, max(a.x, max(b.x, c.x)))
+
+# How deep in a crack `along` metres is on the way across the cracks, that come `often` a metre, and how the side it is on leans.
+define split_at(along: f32, often: f32, seen: f32) -> Vec2:
+    x = along * often
+    n = floor(x)
+    # To the crack at the low side of it, which not all have.
+    left = (x - n) / often
+    here = crack_lot(n)
+    thin = 0.006 + 0.014 * crack_lot(n + 40) + seen * 0.7
+    way = clamp((left / thin - 0.3) / 0.7, 0, 1)
+    vec2(if here > 0.45 then 1 - way * way * (3 - 2 * way) else 0, here - 0.5)
+
+define crack_lot(n: f32) -> f32:
+    x = n * 0.6180339 + 0.137
+    y = (x - floor(x)) * 91.17
+    y - floor(y)
+
+# What one sees of a surface only from close by, where a pixel covers `seen` metres: two layers of grain, 14 and 5 millimetres
+# wide. It is a slope for `uneven`, and in the fourth number how much lighter it is. Farther off it is nothing, and costs nothing.
+public define close_grain(own: Vec3, seen: f32) -> Vec4:
+    example close_grain(vec3(1, 2, 3), 0.01) is vec4(0, 0, 0, 0)
+    part = soft_step(0.5, 0.15, seen * 70)
+    if part <= 0: return vec4(0, 0, 0, 0)
+    small = soft_step(0.5, 0.15, seen * 190)
+    # Each layer lies aslant, and not as the others do, or the squares of the noise would be seen as a weave.
+    a = slanted(scale(own, 70))
+    b = if small > 0 then slanted(scale(turned_aside(own), 190)) else vec4(0, 0, 0, 0.5)
+    # A few deep pits rather than as much up as down.
+    pits = 0 - soft_step(0.45, 0.2, a.w) * 0.55 * part
+    back = turned_back(vec3(b.x, b.y, b.z))
+    vec4(a.x * 0.45 * part + back.x * 0.35 * small, a.y * 0.45 * part + back.y * 0.35 * small, a.z * 0.45 * part + back.z * 0.35 * small, pits + (a.w - 0.4) * 0.3 * part + (b.w - 0.5) * 0.5 * small)
+
+# Noise whose squares do not lie as the axes do.
+public define slanted(p: Vec3) -> Vec4:
+    example slanted(vec3(1, 2, 3)).w < 1 is true
+    n = noise_slope(turned_aside(p))
+    way = turned_back(vec3(n.x, n.y, n.z))
+    vec4(way.x, way.y, way.z, n.w)
+
+define turned_aside(p: Vec3) -> Vec3:
+    vec3(p.x * 0.36 + p.y * 0.48 - p.z * 0.8, 0 - p.x * 0.8 + p.y * 0.6, p.x * 0.48 + p.y * 0.64 + p.z * 0.6)
+
+define turned_back(p: Vec3) -> Vec3:
+    vec3(p.x * 0.36 - p.y * 0.8 + p.z * 0.48, p.x * 0.48 + p.y * 0.6 + p.z * 0.64, 0 - p.x * 0.8 + p.z * 0.6)
+
+define test_what_is_turned_aside_is_turned_back():
+    p = vec3(1, -2, 3)
+    require distance(turned_back(turned_aside(p)), p) < 0.0001
+
+# How many metres a pixel covers at a place.
+public define pixel_wide(place: Vec3, air: Air) -> f32:
+    # no example: needs the air of a picture - proven by tools/screen_test.sh
+    distance(place, air.eye) * air.lens.y * 0.002
 
 define paint_solid(s: Surface, air: Air, material: Material, sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec4:
     coarse = noise_slope(scale(s.own, material.fine))
@@ -2383,16 +2521,23 @@ define light_met(m: Met, way: Vec3, unknown: Vec3, blocks: Picture) -> Vec4:
     second = if flat_x and flat_y then vec3(0, if out.y < 0 then -1 else 1, 0) else vec3(0, 0, if out.z < 0 then -1 else 1)
     a = clamp(abs(dot(out, first)), 0, 0.5)
     b = clamp(abs(dot(out, second)), 0, 0.5)
+    # What leans goes on in the block before or behind the one beside.
+    deeper = if flat_x and flat_y then vec3(0, 0, 1) else if flat_x then vec3(0, 1, 0) else vec3(1, 0, 0)
     edit sum = vec3(0, 0, 0)
     edit all: f32 = 0
     loop i in 0 until 4:
-        at = add(m.block, add(scale(first, i % 2), scale(second, i // 2)))
-        c = block_at(blocks, part, m.side as number, layer_low(blocks, part, at.y, cell_of(blocks, part)), at.x, at.y, at.z)
+        beside = add(m.block, add(scale(first, i % 2), scale(second, i // 2)))
         much = (if i % 2 is 0 then 1 - a else a) * (if i // 2 is 0 then 1 - b else b)
-        if c.w > 1.5:
-            sum = add(sum, scale(vec3(c.x, c.y, c.z), much))
-            all += much
-    vec4(sum.x / max(all, 0.001), sum.y / max(all, 0.001), sum.z / max(all, 0.001), 0)
+        loop n in 0 until 3:
+            at = add(beside, scale(deeper, if n is 2 then -1 else n))
+            c = block_at(blocks, part, m.side as number, layer_low(blocks, part, at.y, cell_of(blocks, part)), at.x, at.y, at.z)
+            if c.w > 1.5:
+                sum = add(sum, scale(vec3(c.x, c.y, c.z), much))
+                all += much
+                break
+    # Where it ends the sky comes in, over a part of a block and across the corners, or every tower would have steps.
+    there = soft_step(0.55, 0.9, all)
+    vec4(sum.x / max(all, 0.001) * there, sum.y / max(all, 0.001) * there, sum.z / max(all, 0.001) * there, 1 - there)
 
 # What `lit_with` takes for the sky's light on what faces `facing`.
 define around_it(facing: Vec3, air: Air) -> Vec3:
@@ -3356,16 +3501,23 @@ define got_used(was: f32, goal: f32, p: Pupils) -> f32:
 # and it is how light things look and not how much light there is that is added up,
 # or one lamp would make all the rest black.
 define see_light(_f: Flat, air: Air, smallest: Picture, was: Picture, pupils: Pupils) -> Vec4:
-    edit sum: f32 = 0
-    edit weight: f32 = 0
-    loop i in 0 until 64:
-        x = (i % 8 + 0.5) / 8
-        y = (i // 8 + 0.5) / 8
-        c = colour_at(smallest, x, y)
-        w = 1.1 - 2 * ((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5))
-        sum += w * log2(max(strength(c) * air.bright, 0.0001))
-        weight += w
-    goal = opened(pow(2, sum / weight), pupils)
+    edit all: f32 = 0
+    edit goal_at: f32 = 100
+    # Twice: what is much stronger than the most of it, as the sky behind a castle, then counts less, or all that stands against
+    # the light would be black.
+    loop _n in 0 until 2:
+        edit sum: f32 = 0
+        edit weight: f32 = 0
+        loop i in 0 until 64:
+            x = (i % 8 + 0.5) / 8
+            y = (i // 8 + 0.5) / 8
+            here = log2(max(strength(colour_at(smallest, x, y)) * air.bright, 0.0001))
+            w = (1.1 - 2 * ((x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5))) * (1 - 0.8 * soft_step(0, 1, here - goal_at))
+            sum += w * here
+            weight += w
+        all = sum / weight
+        goal_at = all
+    goal = opened(pow(2, all), pupils)
     vec4(if pupils.at_once > 0 then goal else got_used(colour_at(was, 0.5, 0.5).x, goal, pupils), 0, 0, 1)
 
 # What the colours of a place do to light that is as bright as it will be shown.
@@ -5733,7 +5885,7 @@ define make_mirrors(edit r: Render, ahead: list of Copies, given: table of Given
         there["mirrors_far"] = r.mirrors_far
     r.mirrors
 
-define in_mirrors(c: Copies) -> Copies: if is_solid(c) or is_cut(c) then c else blocky(c)
+define in_mirrors(c: Copies) -> Copies: if is_solid(c) then c else blocky(c)
 
 # The card has counted how many are seen of the finer model. Only what is solid comes `late`, so what one sees through has that amount free.
 define blocky_room(r: Render, c: Copies, i: number) -> Sorted:
@@ -6048,7 +6200,9 @@ define barer_yet(edit r: Render, l: Look, idle: list of text, whose: text) -> Lo
     if length(idle) is 0 and not is_page: return l
     key = "{l.id} {join(idle, " ")}"
     if not has(r.barer, key):
-        names = keep(idle, (name: text) -> truth: contains(l.shaders[1], "done {name}\n") or ends_with(l.shaders[1], "done {name}"))
+        # Asked once: a shader is a long text to look through, and this comes for each list in each picture until the leaner one is there.
+        if not has(r.lean_of, key): r.lean_of[key] = keep(idle, (name: text) -> truth: contains(l.shaders[1], "done {name}\n") or ends_with(l.shaders[1], "done {name}"))
+        names = r.lean_of[key]
         # A browser takes seconds to make the largest whole ones. So a page begins with the leaner ones, and the whole one is never
         # made unless all it does is seen.
         if length(names) is 0: r.barer[key] = l
@@ -6058,7 +6212,6 @@ define barer_yet(edit r: Render, l: Look, idle: list of text, whose: text) -> Lo
         else if not has(r.leaner, key) and r.drawn_so_far % 10 is 0:
             r.drawn_so_far += 1
             r.leaner[key] = unmade()
-            r.lean_of[key] = names
         # To write a shader takes some 30 ms, so that is done on another core.
         if has(r.leaner, key):
             edit later = r.leaner[key]
@@ -6722,7 +6875,9 @@ define in_blocks_of(everything: list of Copies, r: Render, air: Air, cell: f32) 
 
 # A layer of blocks is only 64 pixels wide, and is drawn four times in a picture: a country with thousands of trees
 # is far too fine for it. So what has a coarser model for that is drawn with it.
+# A `fine_model` is as coarse there as it can be already.
 define blocky(c: Copies) -> Copies:
+    if is_cut(c): return c
     choose c.in_blocks:
         some(m) then Copies{..c, model: m}
         none then c
@@ -7015,6 +7170,16 @@ define test_a_sun_that_goes_slowly_takes_steps():
     r.sun_age = 0.05
     require not now_other(held_sun(r, turned(0.01)), sun)
     require now_other(held_sun(r, turned(0.2)), sun)
+
+define test_a_picture_without_lamps_keeps_the_rest_of_the_light():
+    # A function that is left out answers with the first it is given of its kind: that is the light before the lamps.
+    said = shader_of(paint_solid)
+    require contains(said, "done lit_by_lamps")
+    first = split(split(said, "done lit_by_lamps")[0], "function ")
+    words = split(split(first[length(first) - 1], "\n")[0], " ")
+    require words[1] is words[2]
+    left = split(split(without(said, ["lit_by_lamps"]), "done lit_by_lamps")[0], "function ")
+    require contains(left[length(left) - 1], "given 0\nreturn")
 
 define test_the_matrix_of_the_sun_says_what_the_shader_does():
     loop i in 0 until rings:
@@ -7515,6 +7680,12 @@ define test_the_grain_goes_with_the_thing():
     face = Face{a: 0, b: 0, c: 0}
     own = loop x in [0.0, 1.7]: collect stand_by(0, face, copy(vec3(x, 0, 0), vec3(1, 2, 1), vec3(1, 1, 1)), corners, air_of(morning())).own
     require own[0] is own[1]
+
+define test_a_rough_metal_throws_more_back_and_a_smooth_one_does_not():
+    require thrown_again(vec3(1, 1, 1), 0).x is 1
+    require abs(thrown_again(vec3(1, 0.5, 0), 1).x - 2) < 0.001
+    require abs(thrown_again(vec3(1, 0.5, 0), 1).y - 1.5) < 0.001
+    require thrown_again(vec3(1, 0.5, 0), 1).z is 1
 
 define test_what_is_rough_all_over_has_no_mirror_to_pay_for():
     none_there = ["with_marks", "in_blocks"]

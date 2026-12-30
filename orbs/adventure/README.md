@@ -115,6 +115,11 @@ thing hero:
 **A blow or a wave while it walks**: `send(edit world, PlayMove{to: hero, move: "sword/Slash"})` has it do a movement of its model or of the folder `moves` once, with all of
 the body when it stands and with what is above the legs when it is on its way. `moves = "wave"` on it in the scene does it over and over. It lets go while the figure falls, climbs, slides or swims.
 
+Its steps are heard, recorded and never two alike in a row, softer when it steals along and harder when it runs or comes down from a jump. `underfoot = "wood"` on a
+thing that is `solid` says what it sounds like to walk on, by the names of `material_of` in [`sound`](../sound/README.md); without it, it is stone, and the land is grass
+(`WalkSteps.ground`). Whoever lays a ground of its own writes `Footing.on`, as the kit `terrace` does. They are in the group `steps` of the mixer, and `WalkSteps.loud = 0` is
+for a game with steps of its own. Who has no such system asks `steps_heard`.
+
 `posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../animate/README.md).
 
 A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:

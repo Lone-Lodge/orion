@@ -31,6 +31,9 @@ the hills, the clouds and the dark plants in the front.
 
 All that a runner of [`tiles`](../../orbs/tiles) `can` has its move here, with dust under it and light after a dash. From high up it rolls.
 
+Its steps are heard as its feet come down, moss under `#` and stone under `%`: `steps.loud`, `steps.moss` and `steps.stone` of `WalkSteps` say how
+loud and on what, by the names of [`thuds`](../../orbs/thuds).
+
 `crate = true` is a crate to push. `hero.runs.says = "celebrate"` with `for_long` in seconds makes who runs do one of the moves of
 [`cutout`](../../orbs/cutout).
 
