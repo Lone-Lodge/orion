@@ -3575,8 +3575,144 @@ public define emit_changed(lowered: IRModule, changed: table of number) -> text:
     loop i in which: chunks = append(chunks, emit_fn(all[i], module, i, facts) + "\n")
     orion_text_join(chunks)
 
-public define emit_module(lowered: IRModule) -> text:
+# The same function written for two types is most often the same instructions: `ui` for the events of one game and
+# for those of the editor. One of them is kept, and whoever called the others calls it. A third of a whole game.
+#
+# All copies of a function are first taken for one, and are told apart until nothing more differs, so that two that
+# call each other, or themselves, are found as well.
+define one_of_each(module: IRModule) -> IRModule:
+    edit copies: table of [number] = {}
+    loop i, f in module.functions:
+        of = copied_from(f.name)
+        copies[of] = append(get_or(copies, of, part([0], 0, 0)), i)
+    # What each function counts as for whoever calls it: the first one it is still the same as.
+    edit same: table of text = {}
+    edit groups: list of [number] = []
+    loop of in map_keys(copies):
+        group = copies[of]
+        if length(group) < 2: continue
+        loop i in group: same[module.functions[i].name] = module.functions[group[0]].name
+        groups = append(groups, group)
+    if length(groups) is 0: return module
+    # Once by everything but what they call, which never changes.
+    edit apart: list of [number] = []
+    loop group in groups:
+        edit firsts = part([0], 0, 0)
+        edit within: list of [number] = []
+        loop i in group:
+            edit at = 0
+            loop:
+                if at >= length(firsts) or same_but_calls(module.functions[firsts[at]], module.functions[i]): break
+                at = at + 1
+            if at < length(firsts): within = set(within, at, append(within[at], i))
+            else:
+                firsts = append(firsts, i)
+                within = append(within, [i])
+        loop one in within:
+            loop i in one: same[module.functions[i].name] = module.functions[one[0]].name
+            if length(one) > 1: apart = append(apart, one)
+    # Then by what they call, as long as that tells any two apart.
+    loop:
+        edit left: list of [number] = []
+        edit told = false
+        # Asked of what held when the round began.
+        held = same
+        loop one in apart:
+            edit firsts: table of number = {}
+            edit within: list of [number] = []
+            loop i in one:
+                key = calls_as(module.functions[i], held)
+                if has(firsts, key): within = set(within, firsts[key], append(within[firsts[key]], i))
+                else:
+                    firsts[key] = length(within)
+                    within = append(within, [i])
+            if length(within) > 1:
+                told = true
+                loop few in within:
+                    loop i in few: same[module.functions[i].name] = module.functions[few[0]].name
+            loop few in within where length(few) > 1: left = append(left, few)
+        apart = left
+        if not told: break
+    edit kept: list of IRFn = []
+    loop f in module.functions:
+        if get_or(same, f.name, f.name) is not f.name: continue
+        edit made = f
+        loop j, inst in f.instructions where names_one(inst):
+            now = get_or(same, inst.name, inst.name)
+            if now is not inst.name: made.instructions[j].name = now
+        kept = append(kept, made)
+    IRModule{functions: kept}
+
+# `ui__paint$31` is a copy of `ui__paint`.
+define copied_from(name: text) -> text:
+    edit at = bytes_count(name) - 1
+    loop:
+        if at < 1 or byte_at(name, at) < 48 or byte_at(name, at) > 57: break
+        at = at - 1
+    if at < 1 or at is bytes_count(name) - 1 or byte_at(name, at) is not 36: return name
+    part(name, 0, at)
+
+define names_one(inst: Inst) -> truth: inst.op is "call" or inst.op is "fn_ref" or inst.op is "make_closure" or inst.op is "closure_call"
+
+define same_but_calls(a: IRFn, b: IRFn) -> truth:
+    if lies_as(a.return_type) is not lies_as(b.return_type) or length(a.params) is not length(b.params) or length(a.instructions) is not length(b.instructions): return false
+    loop i, p in a.params:
+        if lies_as(p.type_text) is not lies_as(b.params[i].type_text): return false
+    loop i, x in a.instructions:
+        y = b.instructions[i]
+        if x.op is not y.op or x.value is not y.value or x.lhs is not y.lhs or x.rhs is not y.rhs or x.args is not y.args: return false
+        if x.type_text is not y.type_text and lies_as(x.type_text) is not lies_as(y.type_text): return false
+        if x.name is not y.name and not names_one(x): return false
+    true
+
+define calls_as(f: IRFn, same: table of text) -> text:
+    edit called: list of text = []
+    loop inst in f.instructions where names_one(inst): called = append(called, get_or(same, inst.name, inst.name))
+    join(called, " ")
+
+# What the emitter goes by in a type: a record that is not packed in lists is one like any other, and so is a choice.
+define lies_as(type_text: text) -> text:
+    if not contains(type_text, "struct:") and not contains(type_text, "enum:"): return type_text
+    key = "emit:lies:{slot_get_number("pack:round")}:{type_text}"
+    if slot_has(key): return slot_get(key)
+    edit out: list of text = []
+    edit at = 0
+    edit from = 0
+    n = bytes_count(type_text)
+    loop:
+        if at >= n: break
+        head = if stands_at(type_text, "struct:", at) then 7 else if stands_at(type_text, "enum:", at) then 5 else 0
+        if head is 0:
+            at = at + 1
+            continue
+        edit end = at + head
+        edit deep = 0
+        loop:
+            if end >= n: break
+            b = byte_at(type_text, end)
+            if b is 60: deep = deep + 1
+            else if b is 62: deep = deep - 1
+            else if deep is 0 and not is_in_a_name(b): break
+            if deep < 0: break
+            end = end + 1
+        if head is 5 or shape_size(part(type_text, at, end)) is 0: out = append(out, part(type_text, from, at + head))
+        else: out = append(out, part(type_text, from, end))
+        from = end
+        at = end
+    out = append(out, part(type_text, from, n))
+    made = join(out, "")
+    slot_set(key, made)
+    made
+
+define is_in_a_name(b: number) -> truth: b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b is 95 or b is 36
+
+define stands_at(whole: text, start: text, at: number) -> truth:
+    at + bytes_count(start) <= bytes_count(whole) and part(whole, at, at + bytes_count(start)) is start
+
+public define emit_module(given: IRModule) -> text:
     begin_shapes()
+    # A program that is written anew piece by piece, and one with every type told, keep what they were given.
+    lowered = if keeps_base() or debugs() then given else one_of_each(given)
     made = IRModule{functions: if debugs() then taken_out(pack_records(lowered.functions)) else join_numbers(taken_out(short_loops(lane_loops(pack_records(hand_over_parts(inline_records(lowered.functions)))))))}
     strings = collect_strings(made)
     module = IRModule{functions: lists_kept(made.functions, made.functions)}
@@ -3650,3 +3786,12 @@ public define emit_module(lowered: IRModule) -> text:
     chunks = append(chunks, "  ret i32 %ret32\n")
     chunks = append(chunks, "\}\n")
     orion_text_join(chunks)
+
+# Written for `Cat` and for `Dog` alike; the one for texts asks for something else.
+define test_one_of_each():
+    turned = (name: text, back: text, of: text): IRFn{name: name, return_type: of, params: [], instructions: [ir_call(back, part([0], 0, 0), of)]}
+    named = (name: text): IRFn{name: name, return_type: "text", params: [], instructions: [ir_const_str(name)]}
+    given = [turned("on$1", "back$1", "struct:Cat"), turned("on$2", "back$2", "struct:Dog"), turned("back$1", "on$1", "struct:Cat"), turned("back$2", "on$2", "struct:Dog"), named("on$3"), turned("main", "on$2", "i64")]
+    left = one_of_each(IRModule{functions: given}).functions
+    require (loop f in left: collect f.name) is ["on$1", "back$1", "on$3", "main"]
+    require left[3].instructions[0].name is "on$1"
